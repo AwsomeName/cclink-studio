@@ -1,3 +1,9 @@
+import {
+  prepareRemotePrompt,
+  publishSuggestion,
+  type RemoteSuggestionSource,
+  type PromptSuggestionTarget,
+} from '../agent-core/backends/prompt-suggestion'
 import { inspectCodexHostHarness } from './codexhost-probe'
 import { CodexHostRetry } from './codexhost-retry'
 import { sessionKey } from './codexhost-session-key'
@@ -37,7 +43,11 @@ import {
   type CodexHostWorkspaceSessions,
 } from '../../shared/codexhost-session'
 import type { TransientImageAttachment } from '../../shared/image-attachment'
-import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
+import {
+  remoteWorkspaceRef,
+  workspaceRefKey,
+  type RemoteWorkspaceRef,
+} from '../../shared/workspace-ref'
 import {
   CODEXHOST_REQUEST_TIMEOUT_MS,
   CodexHostClient,
@@ -83,6 +93,7 @@ const ELSEWHERE_MS = 30 * 60_000
 const CONFINED_MODES = new Set([':read-only', ':workspace'])
 
 export interface CodexHostSessionServiceOptions {
+  promptSuggestion?: RemoteSuggestionSource
   permissionMode?: () => PermissionMode | undefined
   authorize?: (input: RemoteTurnRequest) => Promise<RemoteToolAuthorizationPlan>
   connections: CodexHostConnections
@@ -125,6 +136,7 @@ interface MachineLink {
 }
 
 interface OwnedTurn {
+  suggestion?: PromptSuggestionTarget
   id: string
   epoch?: string
   machineId: string
@@ -1193,8 +1205,22 @@ export class CodexHostSessionService {
         (t) =>
           t.id === turn.id && ['completed', 'failed', 'interrupted', 'unknown'].includes(t.state),
       )
-    )
+    ) {
+      const last = projected.turns.at(-1)
+      if (
+        turn.suggestion &&
+        epoch &&
+        last?.id === turn.id &&
+        last.state === 'completed' &&
+        !last.summaryOnly &&
+        !runtime.stopping.has(turn.id) &&
+        !runtime.reasons.has(turn.id) &&
+        !projected.interactions.length &&
+        projected.suggestion
+      )
+        publishSuggestion(turn.suggestion, projected.suggestion)
       this.invalidate(runtime)
+    }
     if (
       runtime.home?.turnId &&
       projected.turns.some(
@@ -1525,11 +1551,27 @@ export class CodexHostSessionService {
     const attempt = link?.attempt
     runtime.delivery = undefined
     if (link) link.lastSend = 'submitting'
+    const prompt = prepareRemotePrompt(
+      message,
+      home || !mode ? undefined : this.options.promptSuggestion,
+      sessionKey(session),
+      workspaceRefKey(
+        remoteWorkspaceRef(
+          {
+            endpointId: session.machineId,
+            workspaceId: session.workspacePath,
+            path: session.workspacePath,
+          },
+          'codexhost',
+        ),
+      )!,
+      (text) => text.length <= MAX_MESSAGE_CHARS,
+    )
     const starting = client.chat('turn/start', {
       threadId,
       clientUserMessageId: messageId,
       ...(home ? { permissions: ':read-only', approvalPolicy: 'on-request' } : {}),
-      input: [...(message ? [{ type: 'text', text: message }] : []), ...images],
+      input: [...(message ? [{ type: 'text', text: prompt.text }] : []), ...images],
     })
     runtime.starting = starting
     let id: string | undefined
@@ -1570,6 +1612,7 @@ export class CodexHostSessionService {
       return id
     runtime.automaticTurn = {
       id,
+      suggestion: prompt.target?.(id),
       epoch,
       mode,
       machineId: connection.id,

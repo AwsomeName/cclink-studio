@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
@@ -14,7 +14,7 @@ process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43500 + Math.floor(Math
 const studio = createDevelopmentSmoke(import.meta.url, { requires: live ? 'agent' : undefined })
 const { rootDir, runDir, logFile } = studio
 if (live && studio.offline) throw Error('Live Agent disabled in offline mode')
-const workspace = join(studio.home, 'workspace')
+const workspace = join(await realpath(studio.home), 'workspace')
 console.log(JSON.stringify({ runDir, live }))
 const userData = join(runDir, 'user-data')
 let page

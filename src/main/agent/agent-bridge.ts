@@ -1834,23 +1834,46 @@ export class AgentBridge {
     this.suggestionLifetime = new AbortController()
   }
 
-  private promptSuggestionFor(
+  // Remote providers verify success and ownership against their own turn facts.
+  // Capture the lifetime before sending, even when the Host assigns the id later.
+  remotePromptSuggestion(conversationId: string, workspaceKey: string) {
+    if (this.deps.getSettingsSnapshot?.().promptSuggestions === false) return
+    const { signal } = this.suggestionLifetime
+    return (runId: string) => this.suggestionTarget(conversationId, runId, workspaceKey, signal)
+  }
+
+  private promptSuggestionFor(conversationId: string, runId: string, workspaceKey: string) {
+    return this.suggestionTarget(
+      conversationId,
+      runId,
+      workspaceKey,
+      this.suggestionLifetime.signal,
+      () => {
+        const run = this.runtimeStateStore.getRun(conversationId, runId)
+        return (
+          run?.status === 'succeeded' &&
+          run.workspaceKey === workspaceKey &&
+          this.runtimeStateStore.latestRunId(conversationId) === runId &&
+          this.conversationWorkspaceKeys.get(conversationId) === workspaceKey &&
+          !this.rendererSuppressedConversationIds.has(conversationId)
+        )
+      },
+    )
+  }
+
+  private suggestionTarget(
     conversationId: string,
     runId: string,
     workspaceKey: string,
+    signal: AbortSignal,
+    current?: () => boolean,
   ): NonNullable<AgentSendOptions['promptSuggestion']> {
-    const { signal } = this.suggestionLifetime
     return {
       signal,
       publish: (suggestion) => {
-        const run = this.runtimeStateStore.getRun(conversationId, runId)
         if (
           signal.aborted ||
-          run?.status !== 'succeeded' ||
-          run.workspaceKey !== workspaceKey ||
-          this.runtimeStateStore.latestRunId(conversationId) !== runId ||
-          this.conversationWorkspaceKeys.get(conversationId) !== workspaceKey ||
-          this.rendererSuppressedConversationIds.has(conversationId) ||
+          (current && !current()) ||
           this.deps.getSettingsSnapshot?.().promptSuggestions === false ||
           !this.mainWindow ||
           this.mainWindow.isDestroyed()

@@ -1,3 +1,5 @@
+import { workspaceRefKey } from '../../shared/workspace-ref'
+import type { RemoteSuggestionSource } from '../agent-core/backends/prompt-suggestion'
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -67,12 +69,13 @@ function createService(
     sessions: CclinkRemoteSession[]
     messages: Record<string, CclinkRemoteMessage[]>
   } = { version: 1, sessions: [storedSession], messages: {} },
+  source?: RemoteSuggestionSource,
 ) {
   const store = {
     load: vi.fn(async () => loadedState),
     save: vi.fn(async () => undefined),
   }
-  const service = new CclinkRemoteService({} as never, null, store as never)
+  const service = new CclinkRemoteService({} as never, null, store as never, undefined, source)
   const handle = (message: CclinkProtocolMessage) =>
     (
       service as unknown as {
@@ -638,6 +641,93 @@ describe('CclinkRemoteService runtime protocol', () => {
       expect.objectContaining({ uploadId, phase: 'cancelled', error: '图片上传已取消' }),
     )
     expect(service.cancelAgentImageUpload(uploadId)).toBe(false)
+  })
+
+  it.each(['success', 'foreign', 'error', 'disabled', 'limit'])(
+    'keeps CCLink suggestions transient and bound to the accepted request (%s)',
+    async (scenario) => {
+      const publish = vi.fn()
+      const controller = new AbortController()
+      const bind = vi.fn(() => ({ signal: controller.signal, publish }))
+      const source = vi.fn(() => bind)
+      const { service, handle } = createService(undefined, source)
+      await service.initialize()
+      installOnlineServer(service)
+      const transport = new ReceivingTransport()
+      service.getRequestRouter().attach(transport)
+      vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
+      const original = scenario === 'limit' ? 'x'.repeat(8192) : '检查布局'
+      await service.sendAgentMessage(remoteRef, 'session-1', original)
+      const sent = transport.sent[0]!.message
+      if (scenario === 'limit') {
+        expect(sent).toMatchObject({ content: original })
+        expect(source).not.toHaveBeenCalled()
+      } else {
+        expect(sent).toMatchObject({ content: expect.stringContaining('[[CCLINK_NEXT:') })
+        expect(source).toHaveBeenCalledWith('session-1', workspaceRefKey(remoteRef))
+        expect(bind).toHaveBeenCalledWith('remote-user-' + sent.request_id)
+      }
+      const id = scenario === 'foreign' ? 'another' : sent.request_id
+      const ids = { request_id: id, trace_id: id }
+      const scope = { session_id: 'session-1', msg_id: 'm' }
+      for (const delta of ['已检查。\n[[CCLI', 'NK_NEXT:再检查窄屏]]']) {
+        await handle({ ...createCclinkEnvelope('stream_chunk', ids), ...scope, delta })
+        expect(JSON.stringify(service.listMessages('session-1'))).not.toContain('[[CC')
+      }
+      if (scenario === 'disabled') controller.abort()
+      const end = {
+        ...createCclinkEnvelope('stream_end', ids),
+        ...scope,
+        final_text: '已检查。\n[[CCLINK_NEXT:再检查窄屏]]',
+        exit_code: scenario === 'error' ? 1 : 0,
+      }
+      await handle(end)
+      await handle(end)
+      const messages = service.listMessages('session-1')
+      expect(messages[0]).toMatchObject({ content: original })
+      expect(messages.at(-1)).toMatchObject({ content: '已检查。' })
+      expect(publish.mock.calls).toEqual(scenario === 'success' ? [['再检查窄屏']] : [])
+      service.getRequestRouter().detach()
+    },
+  )
+
+  it('never reuses a prior stream suggestion or loses the current one to a late terminal event', async () => {
+    const publish = vi.fn()
+    const { service, handle } = createService(undefined, () => () => ({
+      signal: new AbortController().signal,
+      publish,
+    }))
+    await service.initialize()
+    installOnlineServer(service)
+    const transport = new ReceivingTransport()
+    service.getRequestRouter().attach(transport)
+    vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
+    const send = async () => {
+      await service.sendAgentMessage(remoteRef, 'session-1', '检查布局')
+      const id = transport.sent.at(-1)!.message.request_id!
+      return { request_id: id, trace_id: id }
+    }
+    const scope = { session_id: 'session-1', msg_id: 'same' }
+    const first = await send()
+    await handle({
+      ...createCclinkEnvelope('stream_chunk', first),
+      ...scope,
+      delta: '第一轮\n[[CCLINK_NEXT:旧建议]]',
+    })
+    await handle({ ...createCclinkEnvelope('agent_status', first), ...scope, status: 'failed' })
+    const second = await send()
+    await handle({ ...createCclinkEnvelope('stream_end', second), ...scope, exit_code: 0 })
+    expect(publish).not.toHaveBeenCalled()
+    const third = await send()
+    await handle({
+      ...createCclinkEnvelope('stream_chunk', third),
+      ...scope,
+      delta: '第三轮\n[[CCLINK_NEXT:新建议]]',
+    })
+    await handle({ ...createCclinkEnvelope('stream_end', first), ...scope, exit_code: 1 })
+    await handle({ ...createCclinkEnvelope('stream_end', third), ...scope, exit_code: 0 })
+    expect(publish.mock.calls).toEqual([['新建议']])
+    service.getRequestRouter().detach()
   })
 
   it('stops local tracking without claiming remote cancellation and ignores late stopped events', async () => {

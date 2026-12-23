@@ -4,6 +4,8 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { deliverPromptSuggestion } from '../../features/agent-composer/use-prompt-suggestion'
+import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import * as attachments from '../../features/agent-conversations/image-attachments'
@@ -114,6 +116,105 @@ async function pasteImage() {
   })
   expect(event.defaultPrevented).toBe(true)
 }
+
+it.each(['cclink', 'codexhost'] as const)(
+  'uses the shared suggestion lifecycle and draft in %s',
+  async (transport) => {
+    const workspace = { ...ref, transport }
+    const conversationId = 'a'
+    const settings = useSettingsStore.getState().settings
+    const toggle = (promptSuggestions: boolean) =>
+      act(async () => useSettingsStore.setState({ settings: { ...settings, promptSuggestions } }))
+    const turn = async (id: string, completed: boolean) => {
+      await act(async () => {
+        if (transport === 'codexhost') {
+          useCodexHostSessionStore.setState({
+            views: {
+              a: {
+                session: { ...summary('a'), origin: 'studio' },
+                link: 'online',
+                epoch: 'test',
+                interactions: [],
+                activeTurnId: completed ? undefined : id,
+                turns: [{ id, state: completed ? 'completed' : 'running', items: [] }],
+              },
+            },
+          })
+        } else {
+          useCclinkStore.setState({
+            activeSessionsRef: workspace,
+            selectedSessionId: 'a',
+            sessions: [
+              {
+                id: 'a',
+                name: 'a',
+                serverId: workspace.endpointId,
+                workspaceId: workspace.workspaceId,
+                workspacePath: workspace.path,
+                status: completed ? 'idle' : 'active',
+                createdAt: 1,
+                updatedAt: 1,
+                contextUsage: 0,
+                messageCount: 1,
+              },
+            ],
+            messages: {
+              [remoteAgentComposerKey(workspace, 'a')]: [
+                { type: 'user', id, timestamp: 1, content: '检查布局' },
+              ],
+            },
+          })
+        }
+      })
+    }
+    const hint = (runId: string, workspaceKey = workspaceRefKey(workspace)!) =>
+      act(async () =>
+        deliverPromptSuggestion({
+          type: 'prompt_suggestion',
+          conversationId,
+          workspaceKey,
+          runId,
+          suggestion: '再检查窄屏',
+        }),
+      )
+    const ghost = () => host.querySelector('.agent-prompt-suggestion')
+    await show(workspace)
+    if (transport === 'codexhost')
+      await act(async () => useCodexHostSessionStore.getState().select(ref, conversationId))
+    try {
+      await turn('restored', true)
+      await hint('restored')
+      expect(ghost()).toBeNull()
+      await turn('first', false)
+      await hint('first', 'other')
+      await turn('first', true)
+      expect(ghost()).toBeNull()
+      await hint('first')
+      expect(ghost()?.textContent).toContain('再检查窄屏')
+      await toggle(false)
+      await toggle(true)
+      await hint('first')
+      expect(ghost()).toBeNull()
+      await turn('second', false)
+      await hint('second')
+      expect(ghost()).toBeNull()
+      await turn('second', true)
+      expect(ghost()?.textContent).toContain('再检查窄屏')
+      const input = host.querySelector('textarea')!
+      expect(input.value).toBe('')
+      await act(async () => {
+        input.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+        )
+      })
+      expect(input.value).toBe('再检查窄屏')
+      expect(ghost()).toBeNull()
+      expect(host.querySelector('.agent-messages')?.textContent).not.toContain('再检查窄屏')
+    } finally {
+      await act(async () => useSettingsStore.setState({ settings }))
+    }
+  },
+)
 
 it.each(['cclink', 'codexhost'] as const)(
   'adds and removes a pasted image in the actual %s draft through the shared composer',

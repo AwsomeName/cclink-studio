@@ -15,7 +15,8 @@ import { useTerminalReason } from '../../features/workspace-open/project-tools'
 import { useConversationFileOpener } from '../../features/agent-conversations/use-conversation-file-opener'
 import { useTerminalConfirmationViewModels } from './terminal-confirmation-view-model'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { workspaceRefLabel, type WorkspaceRef } from '@shared/workspace-ref'
+import { useSettingsStore } from '../../stores/settings-store'
+import { workspaceRefKey, workspaceRefLabel, type WorkspaceRef } from '@shared/workspace-ref'
 import { buildActiveContextChips } from '../../features/agent-conversations/view-model'
 import type { QueueFacts } from '../../features/agent-conversations/queued-message-list'
 import {
@@ -51,7 +52,6 @@ import {
 type FollowUpTarget = Parameters<typeof followUpButtons>[0]
 type InputFacts = Pick<
   AgentPanelComposerModel,
-  | 'suggestionSource'
   | 'value'
   | 'onChange'
   | 'onSubmit'
@@ -61,6 +61,7 @@ type InputFacts = Pick<
   | 'disabled'
   | 'uploadProgress'
 > & {
+  suggestionSource?: Omit<NonNullable<AgentPanelComposerModel['suggestionSource']>, 'workspaceKey'>
   images?: ImageDraft
   enhancements?: Omit<NonNullable<AgentPanelComposerModel['enhancements']>, 'images'>
   queue?: QueueFacts
@@ -331,6 +332,8 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     onValueChange: input.onChange,
   })
   const workspaceName = workspaceRefLabel(session.context.activeWorkspaceRef)
+  const workspaceKey = workspaceRefKey(session.context.activeWorkspaceRef)
+  const suggestionsEnabled = useSettingsStore((s) => s.settings.promptSuggestions !== false)
   const steerKey = useCommandShortcutLabel(AGENT_FOLLOW_UP.supplement.id)
   const target = commandTarget(followUp?.target)
   useEffect(() => {
@@ -440,9 +443,13 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
   const composer: AgentPanelComposerModel = {
     ...presentation,
     commandTarget: target,
-    suggestionSource: input.suggestionSource,
+    suggestionSource:
+      suggestionsEnabled && workspaceKey && input.suggestionSource
+        ? { ...input.suggestionSource, workspaceKey }
+        : undefined,
     suggestionBlocked:
-      !input.available ||
+      // An accepted send can still hold the submit lock during its first read.
+      (!input.available && input.suggestionSource?.completed !== false) ||
       Boolean(
         session.permissions.length ||
         pendingQuestion ||

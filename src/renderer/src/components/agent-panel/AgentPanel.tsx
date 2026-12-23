@@ -1311,7 +1311,6 @@ export function LocalAgentPanelController({
           reviewConversationId: activeConversationId,
           localAttachmentConversationId: activeConversationId,
           suggestionSource:
-            settings.promptSuggestions !== false &&
             !reading &&
             activeWorkspaceRef.kind === 'local' &&
             suggestionRun &&
@@ -1319,7 +1318,6 @@ export function LocalAgentPanelController({
               activeConversation.runStatus === 'completed')
               ? {
                   conversationId: activeConversationId,
-                  workspaceKey: activeWorkspaceRef.path,
                   runId: suggestionRun,
                   runtime: binding.kind,
                   completed: activeConversation.runStatus === 'completed',

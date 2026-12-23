@@ -184,6 +184,7 @@ export function RemoteAgentController({
     ? (messages[remoteAgentComposerKey(workspaceRef, activeSession.id)] ?? [])
     : []
   const activeSessionId = activeSession?.id ?? null
+  const suggestionTurn = activeMessages.findLast((message) => message.type === 'user')?.id
 
   // An unavailable pinned tab must never bind the new-session draft during a refresh.
   const remoteWorkspaceKey = remoteAgentComposerKey(workspaceRef, sessionId ?? activeSessionId)
@@ -678,6 +679,18 @@ export function RemoteAgentController({
             : undefined,
         syncing: loading,
         input: {
+          suggestionSource:
+            activeSessionId &&
+            suggestionTurn &&
+            (!sending || queue?.projectedDispatch) &&
+            agentAvailable
+              ? {
+                  conversationId: activeSessionId,
+                  runId: suggestionTurn,
+                  runtime: String(workspaceGeneration),
+                  completed: !running && !sending,
+                }
+              : undefined,
           textareaRef: inputRef,
           reply: replying ? 'submitting' : pendingQuestion ? 'pending' : undefined,
           // Image jobs remain session-scoped. Only moveImageImport can carry an

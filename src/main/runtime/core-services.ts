@@ -687,6 +687,7 @@ export async function bootstrapMainProcessServices(
     )
     // ADR 0045: same connection store; the provider is the only reader of tokens for files.
     const codexHostSessions = new CodexHostSessionService({
+      promptSuggestion: (id, key) => runtime.agentBridge?.remotePromptSuggestion(id, key),
       permissionMode: () => runtime.permissionManager?.getMode(),
       authorize: (input) =>
         runtime.toolHost?.authorizeRemoteTurn(input) ?? Promise.resolve({ behavior: 'confirm' }),
@@ -1389,6 +1390,8 @@ export async function bootstrapMainProcessServices(
           'cclink-state.json',
         ),
       ]),
+      undefined,
+      (id, key) => runtime.agentBridge?.remotePromptSuggestion(id, key),
     )
     await runtime.cclinkRemoteService.initialize()
     runtime.cclinkIpcUnsubscribe = registerCclinkRemoteIpc(

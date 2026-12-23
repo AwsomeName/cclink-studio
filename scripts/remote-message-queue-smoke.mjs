@@ -239,8 +239,14 @@ try {
       assert.equal(await queueFixture('count'), sentBeforeFailure + 2)
       assert.equal(await queueFixture('last'), `MANUAL_RETRY_${mode}`)
       await page.screenshot({ path: join(runDir, `remote-failure-retry-${mode}.png`) })
-      await queueFixture('complete')
+      await queueFixture('complete', '检查窄屏布局')
       await panel.getByRole('button', { name: '发送', exact: true }).waitFor()
+      await panel.locator('.agent-prompt-suggestion').waitFor({ timeout: 5000 })
+      assert.equal(await input.inputValue(), '')
+      await input.press(mode === 'right' ? 'Enter' : 'Tab')
+      assert.equal(await input.inputValue(), '检查窄屏布局')
+      assert.equal(await queueFixture('count'), sentBeforeFailure + 2)
+      await input.fill('')
     }
     for (const mode of ['right', 'center']) {
       await page.evaluate(async (mode) => {

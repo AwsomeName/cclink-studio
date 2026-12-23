@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CodexHostSessionChangedEvent } from '../../shared/codexhost-session'
-import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
+import { workspaceRefKey, type RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import {
   CodexHostIdentityError,
   CodexHostError,
@@ -93,6 +93,7 @@ describe('CodexHostSessionService', () => {
     respond: ReturnType<typeof vi.fn>
     openEvents: ReturnType<typeof vi.fn>
   }
+  const promptSuggestion = vi.fn()
   const authorize = vi.fn()
   const onTurnSettled = vi.fn()
   let fullAccess = false
@@ -115,7 +116,9 @@ describe('CodexHostSessionService', () => {
     }
     fullAccess = false
     authorize.mockReset().mockResolvedValue({ behavior: 'allow' })
+    promptSuggestion.mockReset()
     service = new CodexHostSessionService({
+      promptSuggestion,
       random: () => 0.5,
       authorize,
       onTurnSettled: onTurnSettled.mockClear(),
@@ -133,6 +136,58 @@ describe('CodexHostSessionService', () => {
     service.dispose()
     rmSync(directory, { recursive: true, force: true })
   })
+
+  it.each(['completed', 'failed', 'interrupted', 'unknown', 'supplemented'])(
+    'separates prompt metadata and delivers only a live owned successful Host turn (%s)',
+    async (status) => {
+      const publish = vi.fn()
+      const bind = vi.fn(() => ({ signal: new AbortController().signal, publish }))
+      promptSuggestion.mockReturnValue(bind)
+      service.setChatEnabled(MACHINE, true)
+      const session = await service.createSession({ ref, harness: 'codex', text: '检查布局' })
+      expect(promptSuggestion).toHaveBeenCalledWith(sessionKey(session), workspaceRefKey(ref))
+      expect(bind).toHaveBeenCalledWith('t1')
+      const input = client.chat.mock.calls[1]![1].input
+      expect(input[0].text).toContain('[[CCLINK_NEXT:')
+      const snapshot = (state: string, text: string) => ({
+        cursor: { epoch: 'e1', sequence: 4 },
+        activeTurnId: state === 'inProgress' ? 't1' : undefined,
+        turnsPage: {
+          data: [
+            {
+              id: 't1',
+              status: state === 'supplemented' ? 'completed' : state,
+              items: [
+                { type: 'userMessage', id: 'u', content: input },
+                { type: 'agentMessage', id: 'a', text },
+                ...(state === 'supplemented'
+                  ? [
+                      {
+                        type: 'userMessage',
+                        id: 'u2',
+                        content: [{ type: 'text', text: '改查宽屏' }],
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          ],
+        },
+      })
+      client.snapshot.mockResolvedValue(snapshot('inProgress', '已检查。\n[[CCLINK_NE'))
+      const live = await service.readSession(sessionKey(session))
+      expect(live.turns[0]?.items).toEqual([
+        { kind: 'user', id: 'u', text: '检查布局' },
+        { kind: 'assistant', id: 'a', text: '已检查。' },
+      ])
+      expect(publish).not.toHaveBeenCalled()
+      client.snapshot.mockResolvedValue(snapshot(status, '已检查。\n[[CCLINK_NEXT:再检查窄屏]]'))
+      const view = await service.readSession(sessionKey(session))
+      expect(JSON.stringify(view)).not.toContain('再检查窄屏')
+      await service.readSession(sessionKey(session))
+      expect(publish.mock.calls).toEqual(status === 'completed' ? [['再检查窄屏']] : [])
+    },
+  )
 
   it('keeps same-named Host threads apart in storage, dispatch, events and removal', async () => {
     const a = {

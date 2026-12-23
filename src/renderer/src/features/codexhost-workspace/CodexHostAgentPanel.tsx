@@ -228,6 +228,10 @@ function CodexHostController({
   const machineName = entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost'
   const session = entry?.data?.sessions.find((item) => item.id === sessionId) ?? view?.session
   const lastTurn = view?.turns.at(-1)
+  // A fast Host may already be done in the first snapshot. The receipt binds
+  // the composer to its exact turn before that read, including a new session.
+  const acceptedTurn = localSends?.findLast((send) => send.turnId)?.turnId
+  const suggestionTurn = view?.activeTurnId ?? acceptedTurn ?? lastTurn?.id
   const stopping = lastTurn?.state === 'stopping' || pendingAction?.kind === 'stop'
   const active =
     Boolean(view?.activeTurnId) || (lastTurn ? ACTIVE_STATES.has(lastTurn.state) : false)
@@ -807,6 +811,24 @@ function CodexHostController({
       items: localSends.flatMap((entry) => (entry.images === undefined ? [] : [entry])),
     },
     input: {
+      suggestionSource:
+        sessionId &&
+        suggestionTurn &&
+        connected &&
+        !held &&
+        !viewError &&
+        (active || acceptedTurn || lastTurn?.state === 'completed')
+          ? {
+              conversationId: sessionId,
+              runId: suggestionTurn,
+              runtime: 'codexhost',
+              completed:
+                !active &&
+                !busy &&
+                lastTurn?.id === suggestionTurn &&
+                lastTurn.state === 'completed',
+            }
+          : undefined,
       textareaRef: inputRef,
       maxLength: 100000,
       value: draft,

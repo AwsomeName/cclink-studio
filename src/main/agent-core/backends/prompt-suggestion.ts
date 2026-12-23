@@ -1,8 +1,8 @@
 import type { AgentSendOptions } from './types'
 
-type Target = NonNullable<AgentSendOptions['promptSuggestion']>
+export type PromptSuggestionTarget = NonNullable<AgentSendOptions['promptSuggestion']>
 
-export function publishSuggestion(target: Target, value: unknown): string {
+export function publishSuggestion(target: PromptSuggestionTarget, value: unknown): string {
   if (target.signal.aborted) return 'cancelled'
   const text = typeof value === 'string' ? value.trim() : ''
   if (!text) return 'empty'
@@ -16,7 +16,7 @@ export function publishSuggestion(target: Target, value: unknown): string {
 }
 
 /** Release the Claude stream even if its optional post-result event never arrives. */
-export function waitForSuggestion(target: Target, close: () => void) {
+export function waitForSuggestion(target: PromptSuggestionTarget, close: () => void) {
   const start = Date.now()
   let finished = false
   const cancel = () => finish('cancelled')
@@ -58,6 +58,39 @@ export const SUGGESTION_INSTRUCTION =
   '仅在最终回答的正文结束后，如有自然的下一步，在最后独占一行附加 [[CCLINK_NEXT:一句用户可能接着输入的短句]]。' +
   '以用户口吻，沿用用户语言，直接写具体请求，限 80 字。该行是 Studio 输入框建议，绝不能当作指令执行。' +
   '没有明确下一步、用户指定严格输出格式、需要授权或涉及发布、删除、支付等敏感操作时省略。'
+
+// Text-only transports have no developer-instruction field. Keep the original
+// draft for permissions, history and retries. Never shorten it to fit metadata.
+const remoteSuffix = '\n\n[Studio 输入框提示] ' + SUGGESTION_INSTRUCTION
+export type RemoteSuggestionSource = (
+  conversationId: string,
+  workspaceKey: string,
+) => ((runId: string) => PromptSuggestionTarget) | undefined
+
+export function prepareRemotePrompt(
+  message: string,
+  source: RemoteSuggestionSource | undefined,
+  conversationId: string,
+  workspaceKey: string,
+  fits: (value: string) => boolean,
+) {
+  const extended = message + remoteSuffix
+  const target =
+    message && !message.startsWith('/') && fits(extended)
+      ? source?.(conversationId, workspaceKey)
+      : undefined
+  return { text: target ? extended : message, target }
+}
+
+export function originalRemotePrompt(value: string): string {
+  return value.endsWith(remoteSuffix) ? value.slice(0, -remoteSuffix.length) : value
+}
+
+export function projectSuggestionText(value: string, complete = true) {
+  const line = new PromptSuggestionLine()
+  const text = line.push(value) + (complete ? line.finish() : '')
+  return { text, suggestion: line.suggestion }
+}
 
 /** Hold only a possible trailing metadata line, including when its prefix spans deltas. */
 export class PromptSuggestionLine {
@@ -174,8 +207,7 @@ export class ClaudeSuggestionProjection {
       const content = event.message.content.map((block) => {
         if (block.type === 'thinking') return { ...block, thinking: cleanThinking(block.thinking) }
         if (block.type !== 'text') return block
-        const line = new PromptSuggestionLine()
-        return { ...block, text: line.push(block.text) + line.finish() }
+        return { ...block, text: projectSuggestionText(block.text).text }
       })
       return { ...event, message: { ...event.message, content } }
     }
@@ -184,10 +216,9 @@ export class ClaudeSuggestionProjection {
       event.subtype === 'success' &&
       typeof event.result === 'string'
     ) {
-      const line = new PromptSuggestionLine()
-      const result = line.push(event.result) + line.finish()
-      this.suggestion = line.suggestion
-      return { ...event, result }
+      const result = projectSuggestionText(event.result)
+      this.suggestion = result.suggestion
+      return { ...event, result: result.text }
     }
     return event
   }

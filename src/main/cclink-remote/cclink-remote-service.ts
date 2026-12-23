@@ -1,4 +1,12 @@
 import {
+  prepareRemotePrompt,
+  originalRemotePrompt,
+  projectSuggestionText,
+  publishSuggestion,
+  type RemoteSuggestionSource,
+  type PromptSuggestionTarget,
+} from '../agent-core/backends/prompt-suggestion'
+import {
   remoteAgentComposerKey,
   remoteSessionRef,
   sessionMatchesRemoteWorkspace,
@@ -91,6 +99,7 @@ type RemoteToolAuthorizationHost = Pick<
 > &
   Partial<Pick<McpToolHost, 'authorizeClassifiedTool'>>
 interface ActiveAgentRequest {
+  suggestion?: PromptSuggestionTarget
   terminals?: { ref: RemoteWorkspaceRef; keys: string[]; generation: number; calls: Set<string> }
   requestId: string
   /** Only a turn started by this Studio instance has a verified permission snapshot. */
@@ -210,6 +219,7 @@ export class CclinkRemoteService implements RemoteProvider {
     private readonly runtimeStateStore?: CclinkRuntimeStateStore,
     private readonly createTimTransport: () => TimTransport = () =>
       new TimTransport(new TencentChatAdapter()),
+    private readonly promptSuggestion?: RemoteSuggestionSource,
   ) {
     this.requestRouter.onProtocolEvent((event) => {
       void this.handleProtocolMessage(event.serverId, event.message)
@@ -842,6 +852,14 @@ export class CclinkRemoteService implements RemoteProvider {
         if (!target) throw Error('远程终端已失效或正在重连，请核对后重新挂载')
         return { ...target, ref: 't' + (i + 1) }
       })
+      const userId = `remote-user-${requestId}`
+      const prompt = prepareRemotePrompt(
+        normalized,
+        this.promptSuggestion,
+        sessionId,
+        workspaceRefKey(ref)!,
+        (text) => Buffer.byteLength(text, 'utf8') <= 8 * 1024,
+      )
       const message = {
         ...(terminal_mounts?.length ? { terminal_mounts } : {}),
         ...createCclinkEnvelope('user_text', { request_id: requestId, trace_id: requestId }),
@@ -850,7 +868,7 @@ export class CclinkRemoteService implements RemoteProvider {
         workspace_id: ref.workspaceId,
         workspace_path: ref.path,
         project_mode: 'remote_workspace' as const,
-        content: normalized,
+        content: prompt.text,
         ...(imageUrls.length > 0 ? { images: imageUrls } : {}),
       }
       // The Agent can answer before the transport promise settles. Publish the user
@@ -861,18 +879,22 @@ export class CclinkRemoteService implements RemoteProvider {
         accepted = true
         this.recordSessionProtocolEvent(ref.endpointId, message, 'outbound')
         // A late delivery receipt may update history, but cannot restore a revoked grant.
-        if (generation === this.connectionGeneration)
+        if (generation === this.connectionGeneration) {
+          // A status-only terminal can leave partial text under a reused message id.
+          this.clearSessionStreams(ref.endpointId, sessionId)
           this.activeAgentRequests.set(sessionId, {
             requestId,
+            suggestion: prompt.target?.(userId),
             permissionMode,
             ...(terminalKeys?.length
               ? { terminals: { keys: terminalKeys, ref, generation, calls: new Set<string>() } }
               : {}),
           })
+        }
         this.stoppedAgentSessionsWithoutRequest.delete(sessionId)
         const userMessage: CclinkRemoteMessage = {
           type: 'user',
-          id: `remote-user-${requestId}`,
+          id: userId,
           content: normalized || `图片消息（${imageUrls.length} 张）`,
           timestamp: nowSeconds(),
           ...(imageUrls.length > 0 ? { images: imageUrls } : {}),
@@ -1022,9 +1044,7 @@ export class CclinkRemoteService implements RemoteProvider {
       this.activeAgentRequests.delete(sessionId)
       this.stoppedAgentRequestIds.delete(sessionId)
       this.stoppedAgentSessionsWithoutRequest.delete(sessionId)
-      for (const [key, stream] of this.streams) {
-        if (stream.sessionId === sessionId) this.streams.delete(key)
-      }
+      this.clearSessionStreams(ref.endpointId, sessionId)
       this.sessions.delete(sessionId)
       this.messages.delete(sessionId)
       await this.saveState()
@@ -1057,10 +1077,7 @@ export class CclinkRemoteService implements RemoteProvider {
     }
     this.activeAgentRequests.delete(sessionId)
     this.clearToolApprovals(sessionId)
-    for (const [key, stream] of this.streams) {
-      if (stream.sessionId === sessionId && stream.serverId === ref.endpointId)
-        this.streams.delete(key)
-    }
+    this.clearSessionStreams(ref.endpointId, sessionId)
 
     const systemMessage: CclinkRemoteMessage = {
       type: 'system',
@@ -2512,7 +2529,9 @@ export class CclinkRemoteService implements RemoteProvider {
         const remoteMessage: CclinkRemoteMessage = {
           type: 'user',
           id: `remote-user-${event.request_id || randomUUID()}`,
-          content: event.content || (images.length > 0 ? `图片消息（${images.length} 张）` : ''),
+          content:
+            originalRemotePrompt(event.content || '') ||
+            (images.length > 0 ? `图片消息（${images.length} 张）` : ''),
           timestamp: nowSeconds(),
           ...(images.length > 0 ? { images } : {}),
         }
@@ -2598,7 +2617,7 @@ export class CclinkRemoteService implements RemoteProvider {
         const remoteMessage: CclinkRemoteMessage = {
           type: 'agentText',
           id: `remote-agent-${event.msg_id}`,
-          content: buffer.content,
+          content: projectSuggestionText(buffer.content, message.cc_type === 'agent_text').text,
           timestamp: nowSeconds(),
         }
         this.appendMessage(event.session_id, remoteMessage)
@@ -2616,6 +2635,8 @@ export class CclinkRemoteService implements RemoteProvider {
           session_id: string
           msg_id: string
           final_text?: string
+          exit_code?: number
+          final_state?: string
           error?: string
           code?: string
         }
@@ -2632,9 +2653,17 @@ export class CclinkRemoteService implements RemoteProvider {
           }
         }
         const key = JSON.stringify([serverId, event.session_id, event.msg_id])
-        const buffer = this.streams.get(key)
-        this.streams.delete(key)
-        const finalText = event.final_text ?? buffer?.content ?? ''
+        const terminalBelongsToTrackedRequest = this.terminalBelongsToTrackedRequest(
+          event.session_id,
+          message,
+        )
+        // Late terminal events can carry their own final text, but cannot consume
+        // the current request's buffered answer or its pending suggestion.
+        const buffer = terminalBelongsToTrackedRequest ? this.streams.get(key) : undefined
+        if (buffer) this.streams.delete(key)
+        const { text: finalText, suggestion } = projectSuggestionText(
+          event.final_text ?? buffer?.content ?? '',
+        )
         let remoteMessage: CclinkRemoteMessage | undefined
         const repeatedTerminalText = finalText
           ? this.hasRepeatedTerminalText(event.session_id, event.msg_id, finalText)
@@ -2656,11 +2685,19 @@ export class CclinkRemoteService implements RemoteProvider {
           }
           this.appendMessage(event.session_id, remoteMessage)
         }
-        const terminalBelongsToTrackedRequest = this.terminalBelongsToTrackedRequest(
-          event.session_id,
-          message,
-        )
         if (terminalBelongsToTrackedRequest) {
+          const active = this.activeAgentRequests.get(event.session_id)
+          if (
+            active?.suggestion &&
+            suggestion &&
+            (message.request_id === active.requestId || message.trace_id === active.requestId) &&
+            !event.error &&
+            !event.code &&
+            (event.exit_code ?? 0) === 0 &&
+            (!event.final_state ||
+              ['final', 'success', 'final_success', 'completed'].includes(event.final_state))
+          )
+            publishSuggestion(active.suggestion, suggestion)
           this.setSessionStatus(event.session_id, 'idle')
           this.settleAgentRequest(event.session_id, message)
         }
@@ -3003,6 +3040,12 @@ export class CclinkRemoteService implements RemoteProvider {
       return true
     }
     return this.stoppedAgentSessionsWithoutRequest.has(sessionId)
+  }
+
+  private clearSessionStreams(serverId: string, sessionId: string): void {
+    for (const [key, stream] of this.streams) {
+      if (stream.sessionId === sessionId && stream.serverId === serverId) this.streams.delete(key)
+    }
   }
 
   private settleAgentRequest(sessionId: string, message: CclinkProtocolMessage): void {

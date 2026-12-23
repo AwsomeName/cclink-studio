@@ -1,3 +1,7 @@
+import {
+  originalRemotePrompt,
+  projectSuggestionText,
+} from '../agent-core/backends/prompt-suggestion'
 import { codexUsageLimit } from '../../shared/agent-handoff'
 import type {
   CodexHostInteractionView,
@@ -32,6 +36,8 @@ const NATIVE_APPROVALS = new Set([
 ])
 
 export interface ProjectedSnapshot {
+  /** Main-only. Never returned with the session view. */
+  suggestion?: string
   epoch?: string
   activeTurnId?: string
   turns: CodexHostTurnView[]
@@ -145,6 +151,7 @@ export function projectSnapshot(
   ).map(record)
   // Oldest first; CodexHost pages are not guaranteed to be ordered for display.
   rawTurns.sort((a, b) => numberOf(a['startedAt']) - numberOf(b['startedAt']))
+  let suggestion: string | undefined
   const turns = rawTurns
     .filter((turn) => text(turn['id']))
     .map((turn): CodexHostTurnView => {
@@ -159,6 +166,21 @@ export function projectSnapshot(
       const exhausted =
         state === 'failed' && codexUsageLimit(record(turn['error'])['codexErrorInfo'])
       const raw = turn['items']
+      const items = (Array.isArray(raw) ? raw : [])
+        .map((item) => projectItem(record(item)))
+        .filter((item): item is CodexHostItemView => item !== null)
+      suggestion = undefined
+      for (const item of items) {
+        if (item.kind !== 'assistant') continue
+        const result = projectSuggestionText(
+          item.text,
+          state !== 'running' && state !== 'running-elsewhere',
+        )
+        item.text = clip(result.text)
+        // A user supplement or another step can follow a progress message.
+        // Only the final assistant item can speak for the completed turn.
+        if (item === items.at(-1)) suggestion = result.suggestion
+      }
       const replayable =
         exhausted &&
         turn['itemsView'] !== 'summary' &&
@@ -176,9 +198,7 @@ export function projectSnapshot(
         ...(reason ? { interruptReason: reason } : {}),
         ...(turn['itemsView'] === 'summary' ? { summaryOnly: true } : {}),
         ...(state === 'failed' && error ? { error: clip(error, 500) } : {}),
-        items: (Array.isArray(turn['items']) ? turn['items'] : [])
-          .map((item) => projectItem(record(item)))
-          .filter((item): item is CodexHostItemView => item !== null),
+        items,
       }
     })
 
@@ -188,6 +208,7 @@ export function projectSnapshot(
     ...(activeTurnId ? { activeTurnId } : {}),
     turns,
     interactions,
+    ...(suggestion ? { suggestion } : {}),
   } satisfies ProjectedSnapshot
 }
 
@@ -213,6 +234,7 @@ function turnState(
  * ("# Files mentioned by the user: … ## My request: …"); show only the words the user typed.
  */
 export function userRequest(value: string): string {
+  value = originalRemotePrompt(value)
   if (!value.startsWith('# Files mentioned by the user:')) return value
   const marker = '\n## My request:\n'
   const at = value.lastIndexOf(marker)
@@ -237,13 +259,13 @@ function projectItem(item: Record<string, unknown>): CodexHostItemView | null {
       return {
         kind: 'user',
         id,
-        text: clip(images ? userRequest(value) : value),
+        text: clip(images ? userRequest(value) : originalRemotePrompt(value)),
         ...(images ? { images } : {}),
       }
     }
     case 'agentMessage':
       return typeof item['text'] === 'string' && item['text'].trim()
-        ? { kind: 'assistant', id, text: clip(item['text']) }
+        ? { kind: 'assistant', id, text: item['text'] }
         : null
     case 'commandExecution':
       return {

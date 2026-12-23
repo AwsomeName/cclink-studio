@@ -249,8 +249,8 @@ export function AgentCapabilitiesSettings({
           <div>
             <h3>下一句建议</h3>
             <p id="prompt-suggestions-description">
-              本地项目中，Codex 和 Claude 可在回复后给出下一句建议。按 Tab 或 Enter 采纳，再按 Enter
-              发送。仅在运行时支持时显示，可能消耗模型额度。
+              本地和远程项目可在回复后给出下一句建议。按 Tab 或 Enter 采纳，再按 Enter
+              发送。建议可能消耗模型额度，远端原始记录可能包含提示指令和建议。
             </p>
           </div>
           <Toggle

@@ -113,7 +113,16 @@ const peer = createServer(async (req, res) => {
             content: params.input,
             clientId: params.clientUserMessageId,
           },
-          { id: 'answer-' + n, type: 'agentMessage', text: 'fixture-answer-' + n },
+          {
+            id: 'answer-' + n,
+            type: 'agentMessage',
+            text:
+              'fixture-answer-' +
+              n +
+              (params.input[0].text.includes('[[CCLINK_NEXT:')
+                ? '\n[[CCLINK_NEXT:检查窄屏布局]]'
+                : ''),
+          },
         ],
       }
       turns.unshift(turn)
@@ -468,7 +477,12 @@ try {
   await consent.getByRole('checkbox').check()
   await button(consent, '确认开启并发送').click()
   await panel.getByText('fixture-answer-1', { exact: true }).first().waitFor()
+  await panel.locator('.agent-prompt-suggestion').waitFor()
+  assert.ok(!(await panel.innerText()).includes('CCLINK_NEXT'))
+  await input.press('Enter')
+  assert.equal(await input.inputValue(), '检查窄屏布局')
   assert.equal(turns.length, 1)
+  console.log('PASS first snapshot suggestion adopted without sending or exposing metadata')
   await input.fill('fixture next')
   rejectSnapshot = true
   await send.click()

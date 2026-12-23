@@ -173,7 +173,17 @@ module.exports = () => {
           success ? { success: true } : { success: false, error: '夹具：回复未确认，请重试' },
         )
       },
-      complete() {
+      complete(suggestion) {
+        if (suggestion) {
+          for (const window of BrowserWindow.getAllWindows())
+            window.webContents.send('agent:stream', {
+              type: 'prompt_suggestion',
+              conversationId: session.id,
+              runId: `user-${sent.length}`,
+              workspaceKey: `cclink://${ref.endpointId}/${ref.workspaceId}`,
+              suggestion,
+            })
+        }
         session.status = 'idle'
         emit('completed', {
           type: 'agentText',
