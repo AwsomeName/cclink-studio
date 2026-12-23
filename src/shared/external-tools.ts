@@ -27,7 +27,7 @@ export interface ExternalToolInfo {
   website: string
   /** One command the user can copy and run themselves; Studio never runs it. */
   installCommand?: string
-  /** The same project install command can update an existing dependency. */
+  /** Detection and install guidance follow the active local workspace. */
   projectDependency?: boolean
   /** Studio keeps a user-chosen executable for this tool (only FreeCAD has an owner for it). */
   pathConfigurable: boolean
@@ -77,9 +77,8 @@ export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
   wrangler: {
     id: 'wrangler',
     name: 'Cloudflare Wrangler',
-    purpose: 'Workers、Pages 和 D1 命令行工具。请在目标项目根目录运行安装或更新命令。',
+    purpose: 'Workers、Pages 和 D1 命令行工具。请在当前项目根目录运行安装命令。',
     website: 'https://developers.cloudflare.com/workers/wrangler/install-and-update/',
-    installCommand: 'npm install --save-dev wrangler@latest',
     projectDependency: true,
     pathConfigurable: false,
   },
@@ -173,6 +172,8 @@ export interface ExternalToolStatus {
   /** Why it is missing or unusable, or a note about a ready tool (e.g. not logged in). */
   detail: string | null
   checkedAt: number | null
+  /** Fixed command selected by the probe for this workspace. Never executed by Studio. */
+  installCommand?: string
   /** Explicit policy for tools with managed updates or a blocked installation. */
   installAction?: 'install' | 'repair' | 'update' | 'blocked'
   /** The running or last one-click install / uninstall, if any. */

@@ -35,7 +35,7 @@ export function createExternalToolProbes(
 ): Record<ExternalToolId, ExternalToolProbe> {
   return {
     wrangler: () =>
-      probeWrangler(deps.workspace().workspacePath, deps.files, () => onPath('wrangler')),
+      probeWrangler(deps.workspace().workspacePath, deps.files, executables(onPath('wrangler'))),
     freerouting: probeFreerouting,
     codexhost: async () => {
       if (process.platform !== 'darwin')
@@ -128,7 +128,7 @@ export function createExternalToolProbes(
           }
         }
       }
-      const git = await onPath('git')
+      const git = await firstExecutable(onPath('git'))
       if (!git) return { state: 'missing', detail: 'PATH 中没有 git' }
       return { state: 'ready', path: git, version: await firstLine(git, ['--version'], signal) }
     },
@@ -141,7 +141,7 @@ export function createExternalToolProbes(
       if (runtime.available) return { state: 'ready', version: runtime.version }
       // A plain FFmpeg without libass/libx264 is installed but can't render subtitles.
       const plain =
-        (await onPath('ffmpeg')) ??
+        (await firstExecutable(onPath('ffmpeg'))) ??
         (await firstExecutable(['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg']))
       return { state: plain ? 'unusable' : 'missing', path: plain, detail: runtime.reason ?? null }
     },
@@ -228,19 +228,23 @@ async function firstLine(
   }
 }
 
-async function firstExecutable(candidates: string[]): Promise<string | null> {
+async function* executables(candidates: string[]): AsyncGenerator<string> {
   for (const candidate of candidates) {
     try {
       await access(candidate, constants.X_OK)
-      return candidate
+      yield candidate
     } catch {
       /* next */
     }
   }
+}
+
+async function firstExecutable(candidates: string[]): Promise<string | null> {
+  for await (const candidate of executables(candidates)) return candidate
   return null
 }
 
-function onPath(name: string): Promise<string | null> {
+function onPath(name: string): string[] {
   const entries = (process.env.PATH ?? '').split(delimiter).filter(Boolean)
-  return firstExecutable(entries.map((entry) => join(entry, name)))
+  return entries.map((entry) => join(entry, name))
 }

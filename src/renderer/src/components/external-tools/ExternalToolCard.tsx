@@ -66,14 +66,17 @@ export function ExternalToolCard({
     if (next.state === 'ready' && !wasReady) callbacks.current.onReady?.(next)
   }, [])
 
-  const check = useCallback(async (): Promise<void> => {
+  const check = useCallback(async (): Promise<ExternalToolStatus | null> => {
     setBusy('check')
     setError(null)
     const wasReady = status?.state === 'ready'
     try {
-      accept(await window.cclinkStudio.runtimeComponents.checkExternalTool(toolId), wasReady)
+      const next = await window.cclinkStudio.runtimeComponents.checkExternalTool(toolId)
+      accept(next, wasReady)
+      return next
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
+      return null
     } finally {
       setBusy(null)
     }
@@ -152,10 +155,24 @@ export function ExternalToolCard({
     }
   }
 
+  const installCommand = info.projectDependency ? status?.installCommand : info.installCommand
   const copyCommand = async (): Promise<void> => {
-    if (!info.installCommand) return
-    await copyTextToClipboard(info.installCommand)
-    showToast('安装命令已复制，请在终端里运行', 'success')
+    if (!installCommand) return
+    if (info.projectDependency) {
+      // The user may have installed dependencies in the terminal since opening settings.
+      const current = await check()
+      if (!current) return
+      if (current.installCommand !== installCommand) {
+        showToast('项目依赖配置已变化，请核对后重新复制', 'info')
+        return
+      }
+    }
+    try {
+      await copyTextToClipboard(installCommand)
+      showToast('安装命令已复制，请在终端里运行', 'success')
+    } catch {
+      setError('复制安装命令失败，请重试')
+    }
   }
 
   const state = busy === 'check' || !status ? 'checking' : status.state
@@ -288,14 +305,15 @@ export function ExternalToolCard({
               选择路径
             </button>
           )}
-          {(status?.state !== 'ready' || info.projectDependency) && info.installCommand && (
+          {(status?.state !== 'ready' || info.projectDependency) && installCommand && (
             <button
               type="button"
               className="settings-secondary-btn"
-              title={info.installCommand}
+              title={installCommand}
+              disabled={busy !== null}
               onClick={() => void copyCommand()}
             >
-              {status?.state === 'ready' ? '复制安装或更新命令' : '复制安装命令'}
+              复制安装命令
             </button>
           )}
           <button

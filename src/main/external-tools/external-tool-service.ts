@@ -12,6 +12,7 @@ import type { InstallProgress, InstallReceipt, UserAppRelease } from './user-app
 
 export interface ExternalToolProbeResult {
   state: 'ready' | 'missing' | 'unusable'
+  installCommand?: string
   installAction?: ExternalToolStatus['installAction']
   path?: string | null
   version?: string | null
@@ -293,6 +294,7 @@ export class ExternalToolService {
       version: result.version?.trim().slice(0, 120) || null,
       detail: result.detail ? this.displayPath(result.detail).slice(0, 400) : null,
       checkedAt: this.now(),
+      ...(result.installCommand && { installCommand: result.installCommand }),
     }
     const receipt = await this.options.installer?.readReceipt(id).catch(() => null)
     if (id === 'codexhost') {
