@@ -122,6 +122,19 @@ describe('IPC invoke contracts', () => {
     ])
     expect(() => altiumIpcContracts.indexParts.parseArgs([{ roots: [] }])).toThrow()
     expect(Object.keys(fsIpcContracts)).toEqual(Object.keys(fsIpc))
+    const pasteTarget = {
+      targetWorkspacePath: '/workspace',
+      targetDirectory: '/workspace/docs',
+      internalRevision: 3,
+    }
+    expect(fsIpcContracts.pasteFiles.parseArgs([pasteTarget])).toEqual([pasteTarget])
+    expect(() =>
+      fsIpcContracts.pasteFiles.parseArgs([{ ...pasteTarget, internalRevision: -1 }]),
+    ).toThrow()
+    expect(() =>
+      fsIpcContracts.pasteFiles.parseArgs([{ ...pasteTarget, sourcePath: '/other' }]),
+    ).toThrow()
+    expect(() => fsIpcContracts.fileCopyRevision.parseArgs(['extra'])).toThrow()
     expect(fsIpcContracts.readFile.parseArgs(['/workspace/note.md'])).toEqual([
       '/workspace/note.md',
     ])

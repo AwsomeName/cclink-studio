@@ -24,11 +24,7 @@ import type {
 import type { AgentMessageImageAsset } from '@shared/image-attachment'
 import type { AgentBackendState, AgentMessageRemedy, AgentMountedResource } from '../../types'
 import type { AgentRunConfigurationReceipt } from '@shared/agent-role'
-import {
-  useAgentStore,
-  type AgentConversationState,
-  type AgentRunTerminalReason,
-} from '../../stores/agent-store'
+import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
 import {
   buildAgentSendPayload,
   isMessageFile,
@@ -111,11 +107,7 @@ interface ConversationRunStore {
     imageDraftResources?: AgentMountedResource[],
     imageDraftText?: string,
   ) => string
-  cancelStreaming: (
-    conversationId?: string,
-    reason?: AgentRunTerminalReason,
-    runId?: string,
-  ) => void
+  cancelStreaming: ReturnType<typeof useAgentStore.getState>['cancelStreaming']
   markRunCancelling: (conversationId: string, runId: string) => void
   applyRuntimeRunStatus: (record: NonNullable<AgentAbortResult['run']>) => void
   setBackendState: (state: AgentBackendState, conversationId?: string) => void
@@ -409,6 +401,13 @@ export function createConversationRunController({
       return pruneBrowserSnapshot(pending, () => true)
     }
     const sendSnapshot = getStore().conversations[conversationId]
+    // Only retract this run's optimistic row before dispatch. The user may have
+    // added other messages or renamed the conversation while file I/O was pending.
+    const preview = sendSnapshot.activeImageDraft
+    const unsent =
+      !resume && preview?.runId === runId
+        ? { messageId: preview.messageId, previousTitle: conversation.title }
+        : undefined
     // Stream events can settle or replace a run before the IPC call returns.
     // A late transport error must never restore an already completed request.
     const settledResult = (
@@ -451,7 +450,12 @@ export function createConversationRunController({
           }
         : draft
       if (queued) store.restoreQueuedMessage({ ...queued, ...restored }, conversationId)
-      else store.restoreFailedMessage(text, { ...conversation, ...restored }, conversationId)
+      else
+        store.restoreFailedMessage(
+          text,
+          { ...conversation, ...restored, originalInput: content },
+          conversationId,
+        )
       // Restoring a direct draft must not force the next Enter into an empty paused queue.
       if (!getStore().conversations[conversationId]?.queuedMessages?.length) {
         if (invalidAffairIds?.length)
@@ -476,7 +480,7 @@ export function createConversationRunController({
         runId,
         stop: () => {
           restoreDraft(undefined, true)
-          store.cancelStreaming(conversationId, 'cancelled', runId)
+          store.cancelStreaming(conversationId, 'cancelled', runId, unsent)
           resolve(null)
         },
       })
@@ -590,7 +594,9 @@ export function createConversationRunController({
       if (stale) return stale
       const error = errorMessage(cause)
       restoreDraft()
-      store.cancelStreaming(conversationId, 'error', runId)
+      if (unsent && pendingSends.get(conversationId) !== runId)
+        store.cancelStreaming(conversationId, 'error', runId, unsent)
+      else store.cancelStreaming(conversationId, 'error', runId)
       store.addSystemMessage(`发送失败: ${error}`, conversationId)
       store.setBackendState('error', conversationId)
       return { status: 'failed', error, runId }

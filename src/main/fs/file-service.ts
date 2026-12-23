@@ -945,9 +945,10 @@ export class FileService {
       fsConstants.O_NOFOLLOW |
       (options.exclusive ? fsConstants.O_EXCL : fsConstants.O_TRUNC)
     const handle = await open(diskPath, flags, 0o600)
-    const opened = await handle.stat()
+    let opened: Awaited<ReturnType<typeof handle.stat>> | undefined
     let published = false
     try {
+      opened = await handle.stat()
       const parentAfter = await realpath(dirname(diskPath))
       if (parentAfter !== parentBefore) {
         throw new Error('OUTSIDE_WORKSPACE: 目标父目录在打开过程中发生变化')
@@ -980,13 +981,22 @@ export class FileService {
       published = true
       return safe
     } finally {
-      await handle.close()
-      if (!published) {
-        try {
-          const current = await lstat(diskPath)
-          if (current.dev === opened.dev && current.ino === opened.ino) await unlink(diskPath)
-        } catch {
-          // 只清理由本次独占创建且身份未变化的文件。
+      try {
+        await handle.close()
+      } catch (error) {
+        // Preserve the original write error and still clean up the partial copy.
+        if (published) {
+          published = false
+          throw error
+        }
+      } finally {
+        if (!published && opened && options.exclusive) {
+          try {
+            const current = await lstat(diskPath)
+            if (current.dev === opened.dev && current.ino === opened.ino) await unlink(diskPath)
+          } catch {
+            // 只清理由本次独占创建且身份未变化的文件。
+          }
         }
       }
     }

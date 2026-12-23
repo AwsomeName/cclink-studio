@@ -175,18 +175,22 @@ try {
     )
   })
   await field.fill('确认前停止')
+  const previewRow = p.locator('.agent-message.user').filter({ hasText: '确认前停止' })
   await p.locator('[data-agent-action="send"]:visible').first().click()
   const stop = p.locator('[data-agent-action="stop"]:visible').first()
   await stop.waitFor()
+  await previewRow.first().waitFor()
   assert.equal(await session.app.evaluate(() => typeof globalThis.releasePasteCheck), 'function')
   await stop.click()
   await attachments.first().waitFor()
+  await previewRow.first().waitFor({ state: 'detached' })
   assert.equal(await field.inputValue(), '确认前停止')
   await session.app.evaluate(() => globalThis.releasePasteCheck())
   await p.evaluate(
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   )
   assert.equal(await session.app.evaluate(() => globalThis.pasteSendCount), 0)
+  assert.equal(await previewRow.count(), 0)
   assert.deepEqual(await attachments.allTextContents(), ['报价 单.pdf'])
   console.log('PASS stop during preflight restores the file draft and prevents dispatch')
 } catch (e) {

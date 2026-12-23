@@ -13,6 +13,7 @@ export function restoreFailedDraft(
   mountedResources: AgentMountedResource[],
   contextKey: string,
   browserTargetLost = false,
+  originalInput = content,
 ): AgentConversationState {
   const cleared = { ...conversation, activeImageDraft: undefined }
   const containsDraft = (text: string, attachments: AgentImageAttachment[]): boolean =>
@@ -50,7 +51,7 @@ export function restoreFailedDraft(
   return {
     ...cleared,
     ...(draft
-      ? { input: draft.text, pendingImages: draft.images, mountedResources }
+      ? { input: originalInput, pendingImages: draft.images, mountedResources }
       : { queuedMessages: items }),
     messageQueuePauseReason:
       !draft || conversation.queuedMessages?.length

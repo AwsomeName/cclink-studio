@@ -407,11 +407,6 @@ export interface FsApiContract {
 }
 
 export const fsIpc = {
-  fileCopyRevision: defineIpcCall<[], number>('fs:fileCopyRevision', 'workspace'),
-  pasteFiles: defineIpcCall<[ClipboardTarget], ClipboardCopies | null>(
-    'fs:pasteFiles',
-    'workspace',
-  ),
   getHomePath: defineIpcCall<[], string>('fs:getHomePath'),
   readDir: defineIpcCall<[string], FsDirEntry[]>('fs:readDir'),
   browseDirectory: defineIpcCall<[FsBrowseDirectoryInput], FsBrowseDirectoryResult>(
@@ -497,6 +492,11 @@ export const fsIpc = {
   mkdir: defineIpcCall<[string], void>('fs:mkdir', 'workspace'),
   rename: defineIpcCall<[string, string], void>('fs:rename', 'workspace'),
   move: defineIpcCall<[string, string], void>('fs:move', 'workspace'),
+  fileCopyRevision: defineIpcCall<[], number>('fs:fileCopyRevision', 'workspace'),
+  pasteFiles: defineIpcCall<[ClipboardTarget], ClipboardCopies | null>(
+    'fs:pasteFiles',
+    'workspace',
+  ),
   copyEntry: defineIpcCall<[FsCopyEntryInput], FsCopyEntryResult>('fs:copyEntry', 'workspace'),
   delete: defineIpcCall<[string], void>('fs:delete', 'workspace'),
   extractZip: defineIpcCall<[string], FsExtractZipResult>('fs:extractZip', 'workspace'),

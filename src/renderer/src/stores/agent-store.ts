@@ -240,7 +240,7 @@ interface AgentState {
   setMessageQueuePauseReason: (reason: string | null, conversationId: string) => void
   restoreFailedMessage: (
     content: string,
-    snapshot: AgentConversationState & PendingMessageResources,
+    snapshot: AgentConversationState & PendingMessageResources & { originalInput?: string },
     conversationId: string,
   ) => void
   submitUserMessage: (
@@ -282,6 +282,7 @@ interface AgentState {
     conversationId?: string,
     reason?: AgentRunTerminalReason,
     runId?: string,
+    unsent?: { messageId: string; previousTitle: string },
   ) => void
   setBackendState: (state: AgentBackendState, conversationId?: string) => void
   setSessionId: (
@@ -2100,6 +2101,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           snapshot.mountedResources,
           conversationQueueContextKey(snapshot),
           snapshot.browserTargetLost,
+          snapshot.originalInput,
         ),
         updatedAt: Date.now(),
       })),
@@ -2474,11 +2476,28 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           : state.pendingConfirmations,
     })),
 
-  cancelStreaming: (conversationId, reason = 'cancelled', runId) =>
+  cancelStreaming: (conversationId, reason = 'cancelled', runId, unsent) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => {
         if (runId && conversation.activeRunId && conversation.activeRunId !== runId) {
           return conversation
+        }
+        if (unsent && runId) {
+          if (conversation.activeRunId !== runId) return conversation
+          const preview = conversation.messages.find(
+            (m) => m.id === unsent.messageId && m.role === 'user',
+          )
+          if (preview) {
+            conversation = {
+              ...conversation,
+              messages: conversation.messages.filter((m) => m !== preview),
+              title:
+                unsent.previousTitle === '新会话' &&
+                conversation.title === preview.rawText.slice(0, 24)
+                  ? unsent.previousTitle
+                  : conversation.title,
+            }
+          }
         }
         const failed = reason === 'error' || reason === 'stream-ended'
         if (failed)

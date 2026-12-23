@@ -6,6 +6,7 @@ import { setWorkspaceStatePath } from '../../utils/workspace-state'
 import { createConversationRunController } from './conversation-run-controller'
 import { installConversationMessageQueue } from './conversation-message-queue'
 import { EDIT_PAUSE, STOP_PAUSE } from './conversation-queue'
+import { quotaMaterial, reviewMaterial } from './remote-review'
 import {
   buildAgentConversationWorkspaceSnapshot,
   normalizeConversationSnapshot,
@@ -579,6 +580,94 @@ describe('message-only local files', () => {
     expect(api.sendMessage).not.toHaveBeenCalled()
     expect(conversation().mountedResources).toEqual([attachment])
     expect(conversation().input).toBe('请核对')
+    expect(conversation().messages.filter((m) => m.role === 'user')).toEqual([])
+  })
+  it('keeps a cancelled mixed draft out of saved history and subsequent handoff material', async () => {
+    const { controller, api } = harness()
+    const store = useAgentStore.getState()
+    const title = conversation().title
+    const image = {
+      id: 'cancelled',
+      name: 'pic.png',
+      mediaType: 'image/png' as const,
+      data: 'AQID',
+      size: 3,
+    }
+    store.addMountedResource(attachment, id)
+    store.addPendingImages([image], id)
+    let release!: () => void
+    resolveLocalFile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ path: file.ref.path })
+        }),
+    )
+    const sending = controller.send('未发送的内容')
+    store.addSystemMessage('保留这条提示', id)
+    await controller.abort()
+    await sending
+    release()
+    expect(api.sendMessage).not.toHaveBeenCalled()
+    expect(conversation().pendingImages).toEqual([image])
+    expect(conversation().title).toBe(title)
+    expect(conversation().messages.at(-1)?.rawText).toBe('保留这条提示')
+    store.removeMountedResource(attachment.id, id)
+    store.removePendingImage(image.id, id)
+    store.setInput('新请求', id)
+    expect(reviewMaterial(conversation())).not.toContain('未发送的内容')
+    const material = quotaMaterial(conversation())
+    expect(material?.history).toEqual([])
+    expect(material?.text).not.toContain('未发送的内容')
+    const snapshot = buildAgentConversationWorkspaceSnapshot(useAgentStore.getState(), null)
+    expect(JSON.stringify(snapshot.conversations[id].messages)).not.toContain('未发送的内容')
+  })
+  it('restores the exact input and keeps only the retried message when the old file check finishes late', async () => {
+    const { controller, api } = harness()
+    useAgentStore.getState().addMountedResource(attachment, id)
+    let release!: () => void
+    resolveLocalFile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ path: file.ref.path })
+        }),
+    )
+    const first = controller.send('')
+    await controller.abort()
+    await first
+    expect(conversation().input).toBe('')
+    expect(conversation().mountedResources).toEqual([attachment])
+    const retry = controller.send('')
+    release()
+    expect((await retry).status).toBe('accepted')
+    expect(api.sendMessage).toHaveBeenCalledOnce()
+    expect(conversation().messages.filter((m) => m.role === 'user')).toHaveLength(1)
+  })
+  it('retracts only the in-flight row and keeps newer edits when earlier text is identical', async () => {
+    const { controller, api } = harness()
+    const store = useAgentStore.getState()
+    store.addUserMessage('同样的内容', id)
+    const original = conversation().messages.at(-1)!
+    store.addMountedResource(attachment, id)
+    let release!: () => void
+    resolveLocalFile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ path: file.ref.path })
+        }),
+    )
+    const first = controller.send('同样的内容')
+    store.renameConversation(id, '新的会话名')
+    store.setInput('保留新草稿', id)
+    await controller.abort()
+    await first
+    release()
+    expect(conversation().messages.filter((m) => m.role === 'user')).toEqual([original])
+    expect(conversation().title).toBe('新的会话名')
+    expect(conversation().input).toBe('保留新草稿')
+    expect(conversation().queuedMessages).toMatchObject([
+      { content: '同样的内容', mountedResources: [attachment] },
+    ])
+    expect(api.sendMessage).not.toHaveBeenCalled()
   })
   it('restores a file-only message on a later runtime rejection', async () => {
     const { controller } = harness()
@@ -669,6 +758,11 @@ describe('message-only local files', () => {
       expect(api.abort).not.toHaveBeenCalled()
       expect(stop.status).toBe('accepted')
       expect(stopped).toBe('cancelled')
+      expect(
+        conversation()
+          .messages.filter((m) => m.role === 'user')
+          .map((m) => m.rawText),
+      ).toEqual(row ? ['上一轮'] : [])
       if (row) {
         expect(conversation().queuedMessages).toEqual([row])
         expect(conversation().messageQueuePauseReason).toBeTruthy()
@@ -714,6 +808,7 @@ describe('message-only local files', () => {
     expect(api.sendMessage).not.toHaveBeenCalled()
     expect(api.abort).not.toHaveBeenCalled()
     expect(conversation().queuedMessages).toHaveLength(2)
+    expect(conversation().messages.filter((m) => m.role === 'user')).toHaveLength(0)
   })
   it('hands cancellation to main as soon as the file message has been dispatched', async () => {
     const { controller, api } = harness()

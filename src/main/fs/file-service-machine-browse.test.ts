@@ -68,13 +68,15 @@ describe('Finder paste', () => {
     )
     for (const path of paths) expect(await readFile(path, 'utf8')).toBe('# note')
   })
-  it.each(['file', 'screenshot'])(
-    'removes only the incomplete %s after a short write',
+  it.each(['file', 'screenshot', 'write and close failure', 'close failure'])(
+    'removes only the incomplete copy after a write error (%s)',
     async (kind) => {
       const files = service()
       const target = { targetWorkspacePath: workspace, targetDirectory: workspace }
       const source =
-        kind === 'file' ? { paths: [join(outside, 'note.md')] } : { png: Buffer.from('sample') }
+        kind === 'screenshot'
+          ? { png: Buffer.from('sample') }
+          : { paths: [join(outside, 'note.md')] }
       const paste = () =>
         files.withAccess({ rendererId: 7 }, () => files.pasteFiles(target, source))
       const existing = join(workspace, 'note.md')
@@ -86,10 +88,18 @@ describe('Finder paste', () => {
         this: typeof handle,
       ) {
         await this.write(Buffer.from('ab'))
+        if (kind === 'write and close failure' || kind === 'close failure') {
+          const close = this.close.bind(this)
+          this.close = async () => {
+            await close()
+            throw Object.assign(Error('close failed'), { code: 'EIO' })
+          }
+        }
+        if (kind === 'close failure') return
         throw Object.assign(Error('disk full'), { code: 'ENOSPC' })
       })
       try {
-        if (kind === 'file') expect((await paste()).errors).toHaveLength(1)
+        if (kind !== 'screenshot') expect((await paste()).errors).toHaveLength(1)
         else await expect(paste()).rejects.toMatchObject({ code: 'ENOSPC' })
         expect(fault).toHaveBeenCalledOnce()
       } finally {
@@ -100,7 +110,7 @@ describe('Finder paste', () => {
       const retry = await paste()
       expect(retry.copied).toHaveLength(1)
       expect(await readFile(retry.copied[0].destinationPath, 'utf8')).toBe(
-        kind === 'file' ? '# note' : 'sample',
+        kind === 'screenshot' ? 'sample' : '# note',
       )
     },
   )
