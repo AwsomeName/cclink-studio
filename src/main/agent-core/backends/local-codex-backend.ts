@@ -544,7 +544,7 @@ export class LocalCodexBackend implements IAgentBackend {
       const noTools = options.disableBuiltinTools && allowed?.length === 0
       if (!noTools) this.sessionToken = this.toolHost.createToolSession(this.context)
       const tools = filterToolsByScope(
-        this.toolHost.getToolsVisibleTo(this.context),
+        this.sessionToken ? this.toolHost.getToolSessionTools(this.sessionToken) : [],
         this.scope,
       ).filter(
         (tool) =>

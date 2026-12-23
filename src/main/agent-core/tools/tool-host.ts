@@ -46,7 +46,10 @@ interface JsonRpcRequest {
   params?: unknown
 }
 
-type McpRequestContext = ToolExecutionContext
+interface McpToolSession {
+  context: ToolExecutionContext
+  tools: readonly ToolDefinition[]
+}
 
 function permittedInRun(context: ToolExecutionContext, name: string): boolean {
   if (context.scheduledTaskPolicy && !context.scheduledTaskPolicy.allowedTools.includes(name))
@@ -93,7 +96,7 @@ export class McpToolHost {
   /** Agent 工具授权的唯一策略 owner。 */
   private readonly authorizationBroker: AgentToolAuthorizationBroker
   /** 单轮 Agent 进程 → CCLink Studio 会话的短期映射 */
-  private readonly toolSessions = new Map<string, ToolExecutionContext>()
+  private readonly toolSessions = new Map<string, McpToolSession>()
   private readonly toolSessionAbortControllers = new Map<
     string,
     { cancel: AbortController; release: AbortController }
@@ -216,18 +219,30 @@ export class McpToolHost {
     const token = randomUUID()
     const cancel = new AbortController()
     const release = new AbortController()
-    this.toolSessions.set(token, {
+    const sessionContext = {
       ...context,
       abortSignal: cancel.signal,
       sessionEndSignal: AbortSignal.any([cancel.signal, release.signal]),
+    }
+    // MCP advertises listChanged: false. A workspace switch during thread startup
+    // must not change the inventory that the backend will verify for this run.
+    this.toolSessions.set(token, {
+      context: sessionContext,
+      tools: this.getToolsVisibleTo(sessionContext),
     })
     this.toolSessionAbortControllers.set(token, { cancel, release })
     return token
   }
 
+  getToolSessionTools(token: string): readonly ToolDefinition[] {
+    const session = this.toolSessions.get(token)
+    if (!session) throw new Error('本轮工具会话已结束')
+    return session.tools
+  }
+
   /** 释放一轮 MCP 工具会话。 */
   releaseToolSession(token: string): void {
-    const context = this.toolSessions.get(token)
+    const context = this.toolSessions.get(token)?.context
     if (context?.conversationId && context.agentRunId)
       this.authorizationBroker.finishRun(context.conversationId, context.agentRunId)
     this.toolSessions.delete(token)
@@ -237,7 +252,7 @@ export class McpToolHost {
 
   /** 取消中的 run 会撤销等待确认、通知在途工具，并等待所有本机工具调用真正结束。 */
   async cancelToolSession(token: string): Promise<void> {
-    const context = this.toolSessions.get(token)
+    const context = this.toolSessions.get(token)?.context
     this.toolSessions.delete(token)
     this.toolSessionAbortControllers.get(token)?.cancel.abort()
     this.toolSessionAbortControllers.delete(token)
@@ -264,11 +279,12 @@ export class McpToolHost {
           this.writeHttpError(res, 404, -32000, 'Not Found')
           return
         }
-        const context = this.resolveRequestContext(req.url)
-        if (!context) {
+        const session = this.resolveToolSession(req.url)
+        if (!session) {
           this.writeHttpError(res, 401, -32001, 'Unauthorized')
           return
         }
+        const { context } = session
         if (req.method !== 'POST') {
           this.writeHttpError(res, 405, -32000, 'Method Not Allowed')
           return
@@ -308,7 +324,7 @@ export class McpToolHost {
           commandSignal = AbortSignal.any([context.sessionEndSignal, disconnected.signal])
         }
         const results = await Promise.all(
-          requests.map((r) => this.handleJsonRpc(r, context, commandSignal)),
+          requests.map((r) => this.handleJsonRpc(r, session, commandSignal)),
         )
 
         const resultList = results.filter((r) => r !== null)
@@ -377,7 +393,7 @@ export class McpToolHost {
     console.log('[McpToolHost] 已关闭')
   }
 
-  private resolveRequestContext(rawUrl: string | undefined): McpRequestContext | null {
+  private resolveToolSession(rawUrl: string | undefined): McpToolSession | null {
     const url = new URL(rawUrl ?? '/', 'http://127.0.0.1')
     if (url.pathname !== '/mcp') return null
     const token = url.searchParams.get('session')
@@ -408,7 +424,7 @@ export class McpToolHost {
    */
   private async handleJsonRpc(
     req: JsonRpcRequest,
-    context: McpRequestContext,
+    session: McpToolSession,
     commandSignal?: AbortSignal,
   ): Promise<object | null> {
     if (!req || typeof req !== 'object' || Array.isArray(req)) {
@@ -437,7 +453,7 @@ export class McpToolHost {
 
         case 'tools/list':
           return jsonRpcResult(id, {
-            tools: this.getToolsVisibleTo(context).map((t) => ({
+            tools: session.tools.map((t) => ({
               name: t.name,
               description: t.description,
               inputSchema: t.inputSchema,
@@ -455,8 +471,8 @@ export class McpToolHost {
           const toolName = callParams.name
           const args = callParams.arguments ?? {}
           const result = await this.trackToolCall(
-            context,
-            this.handleToolCall(toolName, args, context, commandSignal),
+            session.context,
+            this.handleToolCall(toolName, args, session, commandSignal),
           )
           return jsonRpcResult(id, result)
         }
@@ -483,7 +499,7 @@ export class McpToolHost {
   private async handleToolCall(
     toolName: string,
     args: Record<string, unknown>,
-    context: McpRequestContext,
+    session: McpToolSession,
     commandSignal?: AbortSignal,
   ): Promise<{
     content: Array<
@@ -491,6 +507,7 @@ export class McpToolHost {
     >
     isError?: boolean
   }> {
+    const { context } = session
     if (this.cancelledToolSessions.has(context)) return cancelledToolResult()
     const scheduledPolicyFailure = await validateScheduledTaskToolCall(toolName, args, context)
     if (scheduledPolicyFailure) {
@@ -540,7 +557,12 @@ export class McpToolHost {
       }
     }
 
-    if (module.isVisible && !module.isVisible(context)) {
+    // The initial list is an upper bound, never a grant. Recheck live access
+    // even when the tool was advertised before the user switched projects.
+    if (
+      !session.tools.some((tool) => tool.name === toolName) ||
+      (module.isVisible && !module.isVisible(context))
+    ) {
       return {
         content: [
           {
@@ -745,7 +767,7 @@ function cancelledToolResult(): {
 async function validateScheduledTaskToolCall(
   toolName: string,
   args: Record<string, unknown>,
-  context: McpRequestContext,
+  context: ToolExecutionContext,
 ): Promise<string | null> {
   const policy = context.scheduledTaskPolicy
   if (!policy) return null

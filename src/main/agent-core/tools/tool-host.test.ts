@@ -4,6 +4,9 @@ import { PassThrough } from 'node:stream'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { cloudModule } from '../../mcp/modules/cloud-services'
+import type { TrustedRendererGuard } from '../../ipc/trusted-renderer-guard'
+import type { CloudService } from '../../cloud-services/service'
 import {
   MAX_MCP_BATCH_REQUESTS,
   MAX_MCP_REQUEST_BYTES,
@@ -132,6 +135,64 @@ describe('McpToolHost tool session context', () => {
     expect(host.getToolsVisibleTo({ agentBackend: 'codex' }).map((tool) => tool.name)).toContain(
       'web_search',
     )
+  })
+
+  it('keeps the MCP inventory stable across project switches and checks live access on calls', async () => {
+    let active = '/a'
+    const cloud = cloudModule(
+      {
+        workspaceActivation: () => ({ workspacePath: active, generation: 1 }),
+      } as TrustedRendererGuard,
+      () => ({}) as CloudService,
+      () => true,
+    )
+    const cloudCall = vi.spyOn(cloud, 'execute')
+    const execute = vi.fn(async () => ({ ok: true }))
+    host = new McpToolHost({ needsConfirmation: () => false, requestConfirmation: vi.fn() })
+    host.registerModule(cloud)
+    host.registerModule(createModule(execute))
+    const port = await host.start()
+    const start = (rootPath: string, agentRunId: string) =>
+      host!.createToolSession({
+        conversationId: 'chat-' + rootPath,
+        agentRunId,
+        agentBackend: 'codex',
+        trustedWorkspace: { kind: 'local', rootPath, workspaceKey: rootPath },
+      })
+    const names = async (token: string) =>
+      (await callMcp(port, token, 'tools/list')).result.tools.map((t: { name: string }) => t.name)
+    const call = async (token: string, name: string) =>
+      (await callMcp(port, token, 'tools/call', { name, arguments: { action: 'list' } })).result
+
+    const a = start('/a', 'first')
+    const expected = host.getToolSessionTools(a).map((tool) => tool.name)
+    expect(expected).toContain('cloud_service')
+    // Switch after Codex configuration, before its first HTTP tools/list.
+    active = '/b'
+    const b = start('/b', 'second')
+    const background = start('/a', 'third')
+    expect(await names(a)).toEqual(expected)
+    expect((await call(a, 'cloud_service')).isError).toBe(true)
+    expect((await call(a, 'test_write')).isError).toBeUndefined()
+    expect(execute).toHaveBeenCalledWith(
+      'test_write',
+      expect.anything(),
+      expect.objectContaining({
+        trustedWorkspace: expect.objectContaining({ rootPath: '/a' }),
+      }),
+    )
+    active = '/a'
+    expect(await names(b)).toEqual(expected)
+    expect(await names(background)).not.toContain('cloud_service')
+    expect((await call(b, 'cloud_service')).isError).toBe(true)
+    expect((await call(background, 'cloud_service')).isError).toBe(true)
+    expect(cloudCall).not.toHaveBeenCalled()
+    host.setModuleEnabled('test', false)
+    expect((await call(a, 'test_write')).isError).toBe(true)
+    expect(execute).toHaveBeenCalledTimes(1)
+    host.releaseToolSession(a)
+    await host.cancelToolSession(b)
+    for (const token of [a, b]) expect(() => host!.getToolSessionTools(token)).toThrow('已结束')
   })
 
   it('attaches conversationId to tool confirmation requests', async () => {

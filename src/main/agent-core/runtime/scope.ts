@@ -77,7 +77,10 @@ export function toolBelongsToScope(toolName: string, scope: AgentScope): boolean
 }
 
 /** 按作用域过滤工具表（system prompt 工具表用） */
-export function filterToolsByScope(tools: ToolDefinition[], scope: AgentScope): ToolDefinition[] {
+export function filterToolsByScope(
+  tools: readonly ToolDefinition[],
+  scope: AgentScope,
+): ToolDefinition[] {
   return tools.filter((t) => toolBelongsToScope(t.name, scope))
 }
 
