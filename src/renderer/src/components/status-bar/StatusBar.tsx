@@ -268,6 +268,7 @@ export function StatusBar(): React.ReactElement {
           )}
         </div>
 
+        <QuotaStatusItem />
         <div className="status-bar-center">
           <StatusBarClock />
           <Toast />
@@ -279,7 +280,7 @@ export function StatusBar(): React.ReactElement {
               activeWorkspaceRef.kind === 'local' && !switchingPath ? activeWorkspaceRef.path : null
             }
           />
-          <QuotaStatusItem />
+          <div id="status-local-quota" />
 
           <button
             type="button"

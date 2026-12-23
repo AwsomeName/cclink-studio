@@ -13,9 +13,48 @@ import { CodexHostHostsPanel } from '../../components/settings/compute-slots/Cod
 import { ComputeSlotsSettings } from '../../components/settings/compute-slots/ComputeSlotsSettings'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { QuotaStatusItem } from './QuotaStatusItem'
+import type { RemoteHostView } from './remote-hosts'
+import * as hostViews from './remote-hosts'
+import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import { useCclinkStore } from '../../stores/cclink-store'
+import { useAgentHostStatusStore } from '../cclink-remote/cclink-agent-host-status'
+import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
 import { useRuntimeQuotaStore } from './runtime-quota-store'
 
+const remote = { hosts: [] as RemoteHostView[] }
+
 const NOW = Date.now()
+
+function makeHost(id: string, overrides: Partial<RemoteHostView> = {}): RemoteHostView {
+  return {
+    id,
+    name: `${id} 主机`,
+    short: id,
+    source: 'CodexHost',
+    status: 'online',
+    label: '在线',
+    detail: '',
+    checked: '刚刚',
+    high: false,
+    quotaFailed: false,
+    stale: false,
+    busy: false,
+    runtimes: [],
+    action: '刷新',
+    disabled: false,
+    run: vi.fn(),
+    canRefresh: true,
+    ...overrides,
+  }
+}
+
+const click = (selector: string) =>
+  act(() => document.body.querySelector<HTMLButtonElement>(selector)!.click())
+
+function renderItem(): void {
+  root ??= createRoot(container)
+  act(() => root?.render(<QuotaStatusItem />))
+}
 
 function makeWindow(
   used: number | null,
@@ -170,10 +209,13 @@ beforeEach(() => {
     },
   }
 
+  remote.hosts = []
+  vi.spyOn(hostViews, 'useRemoteHosts').mockImplementation(() => remote.hosts)
   initialStoreState = useRuntimeQuotaStore.getState()
   useRuntimeQuotaStore.setState({
     board: null,
     error: null,
+    localError: null,
     busy: new Set(),
     candidate: null,
     lastThisMachineRefreshAt: NOW,
@@ -204,191 +246,244 @@ afterEach(() => {
 })
 
 describe('QuotaStatusItem & QuotaPopover interactions', () => {
-  it('打开远端仅按需刷新该机，显示真实窗口并区分上次记录', () => {
-    const local = makeNode('local', [makeRuntime('claude-local', '本机 Claude', [makeWindow(15)])])
-    const remote = makeNode(
-      'codexhost:air',
-      [
-        makeRuntime('claude-code', 'Claude Code', [makeWindow(58)], {
-          status: 'not-installed',
-          executionScope: 'host-mediated',
-        }),
-      ],
-      { probedAt: NOW - 70_000 },
-    )
-    useRuntimeQuotaStore.setState({
-      board: makeBoard([local, remote]),
-      refreshIfStale: initialStoreState.refreshIfStale,
+  it('跟随真实状态仓库并隔离同名来源、回环、入站共享和退出账号', async () => {
+    vi.mocked(hostViews.useRemoteHosts).mockRestore()
+    const projects = useOpenProjectsStore.getState()
+    const sessions = useCodexHostSessionStore.getState()
+    const cloud = useCclinkStore.getState()
+    const agent = useAgentHostStatusStore.getState()
+    const refreshServers = vi.fn()
+    let notify = () => {}
+    const device = { name: 'Studio', root: '/', online: true, ai: 'off', remember: true }
+    const studioPairing = vi.fn().mockResolvedValue({
+      state: {
+        devices: [
+          { ...device, id: 'far', incoming: false },
+          { ...device, id: 'guest', incoming: true },
+        ],
+      },
     })
-    root = createRoot(container)
-    act(() => root?.render(<QuotaStatusItem />))
-    act(() => container.querySelector<HTMLButtonElement>('.rq-remote-btn')?.click())
+    Object.assign(window.cclinkStudio, {
+      studioPairing,
+      onStudioPairingDevicesChanged: (cb: () => void) => {
+        notify = cb
+        return () => {}
+      },
+    })
+    const ref = {
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'far',
+      workspaceId: 'p',
+      path: '/work',
+    } as const
+    const runtime = makeRuntime('codex', 'Codex', [makeWindow(95)])
+    try {
+      useRuntimeQuotaStore.setState({
+        board: makeBoard([
+          makeNode('local', []),
+          makeNode('codexhost:near', [], { thisMachine: true }),
+          makeNode('codexhost:far', [runtime], { name: 'Studio' }),
+        ]),
+      })
+      useOpenProjectsStore.setState({
+        openRemoteWorkspaceRefs: [ref, { ...ref, workspaceId: 'b' }],
+      })
+      useCodexHostSessionStore.setState({ links: { far: 'online' } })
+      useAgentHostStatusStore.setState({
+        status: {
+          agentId: 'self',
+          enabled: false,
+          supported: true,
+          version: null,
+          detail: null,
+          pendingVersion: null,
+          lastCheckedAt: null,
+          updateError: null,
+          pairing: false,
+          phase: 'disabled',
+        },
+      })
+      useCclinkStore.setState({
+        session: { loggedIn: true, user: null },
+        realtime: { ...cloud.realtime, state: 'online' },
+        servers: ['self', 'far'].map((id) => ({
+          id,
+          name: 'Studio',
+          hostname: 'Studio',
+          os: 'darwin',
+          status: 'online' as const,
+          agentVersion: '1',
+          lastSeen: NOW,
+          workspaces: [],
+        })),
+        refreshServers,
+      })
+      await act(async () => {
+        renderItem()
+      })
+      const chips = () => Array.from(container.querySelectorAll<HTMLElement>('[data-host-id]'))
+      expect(chips().map((c) => c.dataset.hostId)).toEqual([
+        'codexhost:far',
+        'cclink:far',
+        'lan:far',
+      ])
+      expect(chips().map((c) => c.querySelector('.rq-chip-name')?.textContent)).toEqual([
+        'Studio',
+        'Studio·2',
+        'Studio·3',
+      ])
+      expect(
+        chips().every(
+          (c) => !c.textContent?.includes('在线') && c.querySelector('.rq-glyph-online'),
+        ),
+      ).toBe(true)
+      click('[data-host-overview]')
+      click('[data-refresh-remote]')
+      expect(useRuntimeQuotaStore.getState().refreshNodes).toHaveBeenCalledExactlyOnceWith([
+        'codexhost:far',
+      ])
+      click('[data-open-host="codexhost:far"]')
+      act(() => useCodexHostSessionStore.setState({ links: { far: 'offline' } }))
+      expect(chips()[0].classList.contains('rq-chip-offline')).toBe(true)
+      expect(document.body.querySelector('.rq-card')?.textContent).toContain('上次 95%')
+      expect(document.body.querySelector('.rq-card')?.textContent).not.toContain('可用')
+      click('[data-host-id="lan:far"]')
+      expect(document.body.querySelector('.rq-remote-host')).toBeNull()
+      act(() =>
+        useCodexHostSessionStore.setState({
+          links: { far: 'online' },
+          interruptedAt: { far: NOW + 1 },
+        }),
+      )
+      expect(document.body.querySelector('.rq-notice')?.textContent).toContain('仅共享')
+      act(() => useCclinkStore.setState({ serversStale: true }))
+      expect(chips()[1].title).toContain('待核实')
+      act(() => useCclinkStore.setState({ session: { loggedIn: false, user: null } }))
+      studioPairing.mockResolvedValue({ state: { devices: [] } })
+      await act(async () => notify())
+      expect(chips().map((c) => c.dataset.hostId)).toEqual(['codexhost:far'])
+      expect(document.body.querySelector('.rq-popover-body')).toBeNull()
+      expect(refreshServers).not.toHaveBeenCalled()
+      expect(studioPairing.mock.calls).toEqual([[{ action: 'status' }], [{ action: 'status' }]])
+    } finally {
+      act(() => {
+        root?.unmount()
+        root = null
+      })
+      useCodexHostSessionStore.setState(sessions)
+      useOpenProjectsStore.setState(projects)
+      useCclinkStore.setState(cloud)
+      useAgentHostStatusStore.setState(agent)
+    }
+  })
+
+  it('打开远端仅按需刷新该机，只显示该机窗口并区分上次记录', () => {
+    const local = makeNode('local', [makeRuntime('claude-local', '本机 Claude', [makeWindow(15)])])
+    useRuntimeQuotaStore.setState({ board: makeBoard([local]) })
+    const runtimes = [makeRuntime('claude-code', 'Claude Code', [makeWindow(58)])]
+    remote.hosts = [makeHost('codexhost:air', { runtimes })]
+    renderItem()
+    click('[data-host-id="codexhost:air"]')
     const store = useRuntimeQuotaStore.getState()
-    expect(store.refreshNodes).toHaveBeenCalledExactlyOnceWith([remote.nodeId])
-    expect(store.refreshThisMachine).not.toHaveBeenCalled()
+    expect(store.refreshIfStale).toHaveBeenCalledExactlyOnceWith({ nodeId: 'codexhost:air' })
     const card = () => document.body.querySelector('.rq-remote-host .rq-card')?.textContent
     expect(card()).toContain('已用 58%')
-    expect(card()).not.toContain('15%')
-    const retained = makeRuntime(
-      'claude-code',
-      'Claude Code',
-      [makeWindow(58, { retained: true })],
-      {
-        status: 'probe-failed',
-        detail: '额度刷新失败，显示上次记录',
-      },
-    )
-    act(() => {
-      useRuntimeQuotaStore.setState({
-        board: makeBoard([local, { ...remote, probedAt: Date.now(), runtimes: [retained] }]),
-      })
-      store.refreshIfStale({ nodeId: remote.nodeId })
-    })
-    expect(store.refreshNodes).toHaveBeenCalledTimes(1)
+    expect(document.body.querySelector('.rq-popover-body')?.textContent).not.toContain('15%')
+
+    remote.hosts = [makeHost('codexhost:air', { runtimes, status: 'offline', label: '已断联' })]
+    renderItem()
     expect(card()).toContain('上次 58%')
-    expect(card()).toContain('额度刷新失败')
+    expect(store.refreshIfStale).toHaveBeenCalledTimes(1)
   })
 
-  it('切换按钮只写当前选中主机且圆点为 ●，其他主机告警用右侧独立「! 远端：… / ! 本机：…」按钮', () => {
-    const localBroken = makeNode('local', [
-      makeRuntime('codex', 'Codex', [], { status: 'probe-failed', detail: '探测超时' }),
-      makePaygClaude('deepseek'),
-    ])
-    const remoteAuthFailed = makeNode('codexhost:gpu', [], {
-      name: 'prod-gpu',
-      online: false,
-      status: 'auth-failed',
-      detail: '认证失败',
-    })
-    useRuntimeQuotaStore.setState({ board: makeBoard([localBroken, remoteAuthFailed]) })
+  it('未检查或断联的主机打开时不自动检查或重连，动作只作用于该机', () => {
+    const offline = makeHost('a', { status: 'offline', action: '重连', canRefresh: false })
+    const unchecked = makeHost('b', { status: 'unchecked', action: '检查' })
+    remote.hosts = [offline, unchecked]
+    renderItem()
+    click('[data-host-id="a"]')
+    click('[data-host-id="b"]')
+    expect(useRuntimeQuotaStore.getState().refreshIfStale).not.toHaveBeenCalled()
+    expect(offline.run).not.toHaveBeenCalled()
+    click('[data-host-action]')
+    expect(unchecked.run).toHaveBeenCalledTimes(1)
+    expect(offline.run).not.toHaveBeenCalled()
 
-    root = createRoot(container)
-    act(() => {
-      root?.render(<QuotaStatusItem />)
-    })
-
-    const trigger = container.querySelector<HTMLButtonElement>('[data-status-item="runtime-quota"]')
-    act(() => {
-      trigger?.click()
-    })
-
-    const switcher = document.body.querySelector<HTMLButtonElement>('.rq-switcher')
-    expect(switcher?.textContent?.replace(/\s+/g, ' ').trim()).toBe('● 本机 ▾')
-    expect(switcher?.textContent).not.toContain('远端')
-    expect(switcher?.textContent).not.toContain('▲')
-    expect(switcher?.querySelector('.rq-host-dot')?.classList.contains('rq-danger')).toBe(true)
-
-    const warning = document.body.querySelector<HTMLButtonElement>('.rq-warning')
-    expect(warning?.textContent?.replace(/\s+/g, ' ').trim()).toBe('! 远端：鉴权!')
-
-    // 点击唯一远端告警按钮直接切到该远端主机，同时右侧告警变为本机故障
-    act(() => {
-      warning?.click()
-    })
-    expect(switcher?.textContent?.replace(/\s+/g, ' ').trim()).toBe('● prod-gpu ▾')
-    expect(document.body.textContent).not.toMatch(/去更新连接|管理远程主机|添加远程主机/)
-    expect(useRuntimeQuotaStore.getState().discoverLocal).not.toHaveBeenCalled()
-    const localWarning = document.body.querySelector<HTMLButtonElement>('.rq-warning')
-    expect(localWarning?.textContent?.replace(/\s+/g, ' ').trim()).toBe('! 本机：失败')
-  })
-
-  it('主机菜单作为 rq-head 内绝对叠层展开，弹窗内菜单外 pointerdown 收起菜单且不关弹窗', () => {
-    const local = makeNode('local', [makeRuntime('codex', 'Codex', [makeWindow(15)])])
-    const remote = makeNode(
-      'codexhost:mac',
-      [makeRuntime('antigravity', 'Antigravity CLI', [makeWindow(28)])],
-      { name: 'mac-studio' },
+    // 状态变化不切换当前主机；主机移除后面板关闭。
+    remote.hosts = [offline, { ...unchecked, status: 'online' }]
+    renderItem()
+    expect(document.body.querySelector('.rq-popover-body')?.getAttribute('aria-label')).toContain(
+      'b 主机',
     )
-    useRuntimeQuotaStore.setState({ board: makeBoard([local, remote]) })
-
-    root = createRoot(container)
-    act(() => {
-      root?.render(<QuotaStatusItem />)
-    })
-
-    act(() => {
-      container.querySelector<HTMLButtonElement>('[data-status-item="runtime-quota"]')?.click()
-    })
-
-    const switcher = document.body.querySelector<HTMLButtonElement>('.rq-switcher')
-    act(() => {
-      switcher?.click()
-    })
-
-    const menu = document.body.querySelector<HTMLDivElement>('.rq-head > .rq-host-menu')
-    expect(menu).not.toBeNull()
-
-    const scrollBody = document.body.querySelector<HTMLDivElement>('.rq-body-scroll')
-    act(() => {
-      scrollBody?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
-    })
-
-    expect(document.body.querySelector('.rq-host-menu')).toBeNull()
-    expect(document.body.querySelector('.rq-popover-body')).not.toBeNull()
+    expect(useRuntimeQuotaStore.getState().refreshIfStale).not.toHaveBeenCalled()
+    remote.hosts = [offline]
+    renderItem()
+    expect(document.body.querySelector('.rq-popover-body')).toBeNull()
   })
 
-  it('刷新/探测期间保持当前选中的远端主机不回跳本机，仅在节点被移除或归并 thisMachine 时回落本机', () => {
-    const local = makeNode('local', [makeRuntime('codex', 'Codex', [makeWindow(10)])])
-    const remote = makeNode('codexhost:mac', [makeRuntime('codex', 'Codex', [makeWindow(40)])], {
-      name: 'mac-studio',
-    })
-    useRuntimeQuotaStore.setState({ board: makeBoard([local, remote]) })
+  it('批量刷新只调用可刷新且空闲的远程主机，本机刷新只作用于本机', () => {
+    const ready = makeHost('a')
+    const busy = makeHost('b', { busy: true })
+    const unmanaged = makeHost('c', { canRefresh: false })
+    remote.hosts = [ready, busy, unmanaged]
+    renderItem()
+    click('[aria-label="刷新本机运行时额度"]')
+    expect(useRuntimeQuotaStore.getState().refreshThisMachine).toHaveBeenCalledTimes(1)
+    expect(ready.run).not.toHaveBeenCalled()
 
-    root = createRoot(container)
-    act(() => {
-      root?.render(<QuotaStatusItem />)
-    })
+    click('[data-host-overview]')
+    click('[data-refresh-remote]')
+    expect(ready.run).toHaveBeenCalledTimes(1)
+    expect(busy.run).not.toHaveBeenCalled()
+    expect(unmanaged.run).not.toHaveBeenCalled()
+    expect(useRuntimeQuotaStore.getState().refreshAll).not.toHaveBeenCalled()
 
-    // 从状态栏远端胶囊打开，选中 mac-studio
-    act(() => {
-      container.querySelector<HTMLButtonElement>('.rq-remote-btn')?.click()
-    })
-    expect(
-      document.body
-        .querySelector<HTMLButtonElement>('.rq-switcher')
-        ?.textContent?.replace(/\s+/g, ' ')
-        .trim(),
-    ).toBe('● mac-studio ▾')
+    click('[data-open-host="c"]')
+    expect(document.body.querySelector('.rq-popover-body')?.getAttribute('aria-label')).toContain(
+      'c 主机',
+    )
+  })
 
-    // 模拟刷新中途一帧尚未返回远端节点（busy 非空）：必须保持选中 mac-studio 并显示检查中
-    act(() => {
-      useRuntimeQuotaStore.setState({
-        board: makeBoard([local]),
-        busy: new Set(['*']),
-      })
-    })
-    expect(
-      document.body
-        .querySelector<HTMLButtonElement>('.rq-switcher')
-        ?.textContent?.replace(/\s+/g, ' ')
-        .trim(),
-    ).toBe('● mac-studio ▾')
-    expect(document.body.querySelector('.rq-remote-host')?.textContent).toContain('检查中')
+  it('空间不足时折叠为 +N 且异常主机优先保留；无配对时不显示远端入口', () => {
+    renderItem()
+    expect(container.querySelector('.rq-hosts')?.childElementCount).toBe(0)
 
-    // 刷新完成后主机离线但仍在配置中：依然停留在 mac-studio 并显示离线
-    act(() => {
-      useRuntimeQuotaStore.setState({
-        board: makeBoard([local, { ...remote, online: false, status: 'offline' }]),
-        busy: new Set(),
-      })
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100)
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.querySelectorAll('[data-host-id]').length > 1 ? 200 : 100
     })
-    expect(
-      document.body
-        .querySelector<HTMLButtonElement>('.rq-switcher')
-        ?.textContent?.replace(/\s+/g, ' ')
-        .trim(),
-    ).toBe('● mac-studio ▾')
-    expect(document.body.querySelector('.rq-remote-host')?.textContent).toContain('已离线')
+    remote.hosts = [makeHost('a'), makeHost('b'), makeHost('c', { status: 'offline' })]
+    renderItem()
+    const ids = Array.from(container.querySelectorAll<HTMLElement>('[data-host-id]')).map(
+      (element) => element.dataset.hostId,
+    )
+    expect(ids).toEqual(['c'])
+    expect(container.querySelector('[data-host-overview]')?.textContent).toBe('+2')
+  })
 
-    // 节点真正从配置移除且不在刷新中：回落本机
-    act(() => {
-      useRuntimeQuotaStore.setState({
-        board: makeBoard([local]),
-        busy: new Set(),
-      })
+  it('本机面板只含本机信息，并挂载到状态栏的本机插槽', () => {
+    const slot = document.createElement('div')
+    slot.id = 'status-local-quota'
+    document.body.appendChild(slot)
+    useRuntimeQuotaStore.setState({
+      board: makeBoard([
+        makeNode('local', [makeRuntime('codex', 'Codex', [makeWindow(10)])]),
+        makeNode('codexhost:mac', [makeRuntime('codex', 'Codex', [makeWindow(97)])]),
+      ]),
     })
-    expect(document.body.querySelector('.rq-remote-host')).toBeNull()
-    expect(document.body.querySelector('.rq-popover-body strong')?.textContent).toContain('本机')
+    renderItem()
+    const trigger = slot.querySelector<HTMLButtonElement>('[data-status-item="runtime-quota"]')!
+    expect(trigger.title).not.toContain('远端')
+    act(() => trigger.click())
+    const body = document.body.querySelector('.rq-popover-body')!
+    expect(body.querySelector('strong')?.textContent).toContain('本机')
+    expect(body.textContent).not.toContain('97%')
+    act(() => root?.unmount())
+    root = null
+    slot.remove()
   })
 
   it('agy 一个模型池占一个标题行、每个窗口一行；Claude 订阅只在有数据时显示', () => {

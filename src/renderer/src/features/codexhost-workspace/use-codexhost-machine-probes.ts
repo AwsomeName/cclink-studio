@@ -1,3 +1,5 @@
+import { useRuntimeQuotaStore } from '../runtime-quota/runtime-quota-store'
+import { hostConnection, useHostConnections } from './host-connection'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CodexHostMachine } from '@shared/codexhost-workspace'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
@@ -41,32 +43,19 @@ export function useCodexHostMachineProbes(initialMachineId?: string | null) {
     return () => clearInterval(timer)
   }, [hasRateLimited])
 
-  const links = useCodexHostSessionStore((s) => s.links)
-  const retries = useCodexHostSessionStore((s) => s.retries)
-  const localOffline = useCodexHostSessionStore((s) => s.localOffline)
-  const refs = useOpenProjectsStore((s) => s.openRemoteWorkspaceRefs)
+  const connections = useHostConnections()
+  const { links, openRemoteWorkspaceRefs: refs } = connections
   const probeMachine = useCallback((machineId: string, manual = true) => {
     const seq = (probeSeqRef.current[machineId] ?? 0) + 1
     probeSeqRef.current[machineId] = seq
-    const live = useCodexHostSessionStore.getState()
-    const link = live.links[machineId]
-    if (
-      link &&
-      link !== 'idle' &&
-      link !== 'online' &&
-      useOpenProjectsStore
-        .getState()
-        .openRemoteWorkspaceRefs.some(
-          (ref) => ref.transport === 'codexhost' && ref.endpointId === machineId,
-        )
-    ) {
-      if (
-        manual &&
-        (link === 'offline' || link === 'reconnecting') &&
-        !live.localOffline[machineId] &&
-        !live.retries[machineId]?.limited
-      )
-        void window.cclinkStudio.computeSlots.refresh({ nodeId: 'codexhost:' + machineId })
+    const live = hostConnection(
+      machineId,
+      useCodexHostSessionStore.getState(),
+      useOpenProjectsStore.getState().openRemoteWorkspaceRefs,
+    )
+    if (live && live.link !== 'online') {
+      if (manual && live.canRetry)
+        void useRuntimeQuotaStore.getState().refreshNodes(['codexhost:' + machineId])
       return
     }
     setProbes((prev) => ({ ...prev, [machineId]: { kind: 'probing' } }))
@@ -162,9 +151,9 @@ export function useCodexHostMachineProbes(initialMachineId?: string | null) {
   for (const ref of refs) {
     if (ref.transport !== 'codexhost') continue
     const id = ref.endpointId
-    const link = links[id]
-    if (!link || link === 'idle' || link === 'online') continue
-    const retry = retries[id]
+    const connection = hostConnection(id, connections, refs)
+    if (!connection || connection.link === 'online') continue
+    const { link, schedule: retry } = connection
     if (link === 'connecting' || link === 'checking') current[id] = { kind: 'probing' }
     else
       current[id] = {
@@ -179,13 +168,7 @@ export function useCodexHostMachineProbes(initialMachineId?: string | null) {
                 ? 'rate-limited'
                 : 'offline',
         retryAfterUntil: retry?.limited ? Math.ceil(retry.at / 1000) : undefined,
-        recovery: localOffline[id]
-          ? '本机断网，联网后自动恢复'
-          : link === 'identity-mismatch'
-            ? '主机身份不符，已停止重连'
-            : retry
-              ? '下次检查 ' + new Date(retry.at).toLocaleTimeString()
-              : undefined,
+        recovery: connection.recovery,
       }
   }
 

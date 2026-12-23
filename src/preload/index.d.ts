@@ -75,6 +75,7 @@ export interface CCLinkStudioAPI {
   companyAccounts: CompanyAccountsApiContract
   webSearch: WebSearchApiContract
   computeSlots: ComputeSlotsApiContract
+  onStudioPairingDevicesChanged: (callback: () => void) => () => void
   studioPairing: (
     input: import('../shared/ipc/studio-pairing').PairAction,
   ) => Promise<import('../shared/ipc/studio-pairing').PairResult>

@@ -355,10 +355,10 @@ try {
     null,
     { timeout: 30000 },
   )
-  const capsule = page.locator('.rq-remote-btn')
-  await capsule.filter({ hasText: '14%' }).waitFor()
-  assert.match(await capsule.innerText(), /1机/)
-  assert.match(await capsule.getAttribute('title'), /Fake-Study-Mac.*14%/)
+  const capsule = page.locator('[data-host-id][title^="Fake-Study-Mac"]')
+  await capsule.waitFor()
+  assert.match(await capsule.getAttribute('title'), /上次可达/)
+  assert.doesNotMatch(await capsule.innerText(), /%/)
   await item.filter({ hasText: /订阅额度 · 未接入|未登录/ }).waitFor()
   const localStatusText = (await item.innerText()).replace(/\s+/g, ' ').trim()
   assert.doesNotMatch(localStatusText, /按量/)
@@ -371,29 +371,16 @@ try {
     /Studio 直用 · 按量，见模型用量/,
   )
 
-  // Open from the local status bar entry → open host switcher → still open after 1.5s → pick remote.
+  // Local quota and each host have independent entries and share one floating surface.
   await item.click()
   const popover = page.locator('.rq-popover')
   await popover.waitFor()
-  const localSwitcher = popover.getByRole('button', { name: '选择主机：本机' })
-  await localSwitcher.waitFor()
   await assertReadOnly(popover)
-  assert.equal((await localSwitcher.innerText()).replace(/\s+/g, ' ').trim(), '● 本机 ▾')
-  await popover.locator('.rq-foot').waitFor()
+  assert.match(await popover.innerText(), /本机/)
+  assert.doesNotMatch(await popover.innerText(), /Fake-Study-Mac|te\*+er@example.com/)
   assert.equal(await popover.locator('[data-claude-subscription]').count(), 0)
-  const boxBeforeMenu = await popover.boundingBox()
-  assert.ok(boxBeforeMenu)
-  await localSwitcher.click()
-  const hostMenu = popover.locator('.rq-host-menu')
-  await hostMenu.waitFor()
-  await assertReadOnly(popover)
-  const boxWithMenu = await popover.boundingBox()
-  assert.ok(boxWithMenu)
-  assert.ok(Math.abs(boxWithMenu.height - boxBeforeMenu.height) <= 1)
-  await new Promise((done) => setTimeout(done, 1500))
-  assert.equal(await hostMenu.isVisible(), true, 'host switcher menu must stay open after 1.5s')
-  await hostMenu.getByRole('option', { name: /Fake-Study-Mac/ }).click()
-  await hostMenu.waitFor({ state: 'hidden' })
+  await capsule.click()
+  await popover.locator('.rq-host-title', { hasText: 'Fake-Study-Mac' }).waitFor()
   const remoteBlock = popover.locator('.rq-body-scroll .rq-remote-host', {
     hasText: 'te****er@example.com',
   })
@@ -403,20 +390,11 @@ try {
     await popover.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
     'the popover must not scroll sideways',
   )
-  const switcherBox = await popover.locator('.rq-switcher').boundingBox()
-  assert.ok(switcherBox && switcherBox.width <= 177, 'the host switcher keeps its width cap')
-  const remoteSwitcher = popover.getByRole('button', { name: '选择主机：Fake-Study-Mac' })
-  assert.equal((await remoteSwitcher.innerText()).replace(/\s+/g, ' ').trim(), '● Fake-Study-Mac ▾')
-  const boxAfterSwitch = await popover.boundingBox()
-  assert.ok(boxAfterSwitch)
-  assert.ok(
-    Math.abs(boxAfterSwitch.y + boxAfterSwitch.height - (boxBeforeMenu.y + boxBeforeMenu.height)) <=
-      1,
-    'top-* popover bottom edge must stay anchored when content height changes',
-  )
+  assert.match(await remoteBlock.innerText(), /已用 14%/)
+  assert.equal(await popover.count(), 1)
   await page.keyboard.press('Escape')
   await popover.waitFor({ state: 'hidden' })
-  pass('local entry → switcher menu stays open > 1.5s → selects remote without bottom-edge jump')
+  pass('local quota and remote host open separate snapshots in one popover')
 
   await capsule.click()
   await page
@@ -427,21 +405,18 @@ try {
   // Disconnect only the disposable study server, retaining its last successful snapshot.
   await new Promise((resolve) => study.close(resolve))
   try {
-    await page.getByRole('button', { name: '刷新本机与远端运行时额度', exact: true }).click()
-    await capsule.filter({ hasText: '离线' }).waitFor()
-    assert.doesNotMatch(await capsule.innerText(), /%/)
     await capsule.click()
-    const history = page.locator('.rq-body-scroll .rq-remote-host')
-    await history.waitFor()
-    assert.match(await history.innerText(), /上次 \d{2}:\d{2}，已离线/)
-    assert.match(await history.innerText(), /上次 14%/)
-    await page.getByRole('button', { name: '选择主机：Fake-Study-Mac' }).click()
-    const offlineRow = page.getByRole('option').filter({ hasText: 'Fake-Study-Mac' })
-    assert.match(await offlineRow.innerText(), /离线/)
+    await popover.locator('[data-host-action]').click()
+    const history = page.locator('.rq-remote-offline')
+    await history.filter({ hasText: '上次 14%' }).waitFor()
+    assert.doesNotMatch(await capsule.innerText(), /%/)
+    await page.locator('[data-host-overview]').click()
+    const offlineRow = page.locator('.rq-host-open').filter({ hasText: 'Fake-Study-Mac' })
+    await offlineRow.waitFor()
+    assert.match(await offlineRow.innerText(), /离线|不可达|超时|无法连接/)
     assert.doesNotMatch(await offlineRow.innerText(), /%/)
-    await page.screenshot({ path: join(evidence, '4b-host-switcher-offline.png') })
-    await page.keyboard.press('Escape')
-    await offlineRow.waitFor({ state: 'hidden' })
+    await page.screenshot({ path: join(evidence, '4b-host-overview-offline.png') })
+    await offlineRow.click()
     await history.waitFor()
     await page.keyboard.press('Escape')
   } finally {

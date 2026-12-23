@@ -129,6 +129,7 @@ interface CodexHostSessionState {
   syncNotices: Record<string, SyncNotice>
   views: Record<string, CodexHostSessionView>
   viewErrors: Record<string, string>
+  interruptedAt: Record<string, number>
   links: Record<string, CodexHostLinkState>
   deferBackground: Record<string, boolean>
   fileRevisions: Record<string, number>
@@ -805,6 +806,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   syncNotices: {},
   views: {},
   viewErrors: {},
+  interruptedAt: {},
   links: {},
   fileRevisions: {},
   deferBackground: {},
@@ -1279,6 +1281,10 @@ export function startCodexHostSessionSync(): void {
         : recovering
           ? { ...state.restoring, ...Object.fromEntries(selectedOnMachine.map((id) => [id, true])) }
           : state.restoring,
+      interruptedAt:
+        event.link !== 'idle' && event.link !== 'connecting' && !hasCodexHostStream(event.link)
+          ? { ...state.interruptedAt, [event.machineId]: Date.now() }
+          : state.interruptedAt,
       links: { ...state.links, [event.machineId]: event.link },
       fileRevisions: event.refreshFiles
         ? {

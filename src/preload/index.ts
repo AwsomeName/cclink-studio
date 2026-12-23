@@ -75,7 +75,11 @@ import {
   codexHostWorkspaceIpcEvents,
   type CodexHostWorkspaceApiContract,
 } from '../shared/ipc/codexhost-workspace'
-import { studioPairingIpc, type PairAction } from '../shared/ipc/studio-pairing'
+import {
+  studioPairingIpc,
+  studioPairingIpcEvents,
+  type PairAction,
+} from '../shared/ipc/studio-pairing'
 import { parseCodexHostSessionChangedEvent } from '../shared/codexhost-session'
 import { techDailyApi } from './techdaily-api'
 import { dietApi } from './diet-api'
@@ -545,6 +549,11 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   companyAccounts: companyAccountsApi,
   webSearch: webSearchApi,
   computeSlots: computeSlotsApi,
+  onStudioPairingDevicesChanged: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on(studioPairingIpcEvents.devicesChanged, listener)
+    return () => ipcRenderer.removeListener(studioPairingIpcEvents.devicesChanged, listener)
+  },
   studioPairing: (input: PairAction) => invokeIpcContract(studioPairingIpc.manage, input),
   codexHostWorkspace: {
     closeDirectories: () => invokeIpcContract(codexHostWorkspaceIpc.closeDirectories),

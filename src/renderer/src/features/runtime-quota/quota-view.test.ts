@@ -1,3 +1,5 @@
+import { quotaHost, shortNames } from './remote-hosts'
+import { hostConnection } from '../codexhost-workspace/host-connection'
 import { describe, expect, it, vi } from 'vitest'
 import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -17,12 +19,10 @@ import {
   formatQuotaWindowLabel,
   formatResetParts,
   isThisMachineRefreshing,
-  localHostRow,
   localPaygClaudeProvider,
   popoverSections,
   quotaLevel,
   quotaStatusSummary,
-  remoteQuotaSummary,
   representativeWindow,
   runtimeQuotaLine,
 } from './quota-view'
@@ -136,18 +136,17 @@ describe('quotaLevel', () => {
     const snapshot = board([node('local', [local]), host])
     const summary = quotaStatusSummary(snapshot, NOW)
     expect(summary.segments[0].used).toBe(14)
-    expect(summary.remote.segment?.used).toBe(57)
+    expect(summary.title).not.toContain('57%')
     expect(popoverSections(snapshot).localRuntimes).toEqual([local])
-    expect(summary.remote.hosts[0].runtimes).toEqual([remote])
+    expect(quotaHost(host, undefined, NOW, 0, false).runtimes).toEqual([remote])
     expect(isHiddenByDefault(remote)).toBe(false)
     expect(remote.status).toBe('not-installed')
-    expect(remoteQuotaSummary([{ ...host, runtimes: [] }], NOW).segment).toBeUndefined()
+    expect(quotaHost({ ...host, runtimes: [] }, undefined, NOW, 0, false).runtimes).toEqual([])
     const previous = runtime('claude-code', 'Claude Code', [window(100, { retained: true })], {
       status: 'probe-failed',
     })
-    const partial = remoteQuotaSummary([{ ...host, runtimes: [previous] }], NOW)
-    expect(partial.segment).toBeUndefined()
-    expect(partial.hosts[0].tight).toBe(false)
+    const partial = quotaHost({ ...host, runtimes: [previous] }, undefined, NOW, 0, false)
+    expect(partial).toMatchObject({ high: false, stale: true, quotaFailed: true })
   })
   it('80/90/100 分界，null 为未知', () => {
     expect(quotaLevel(null)).toBe('unknown')
@@ -441,7 +440,7 @@ describe('quotaStatusSummary', () => {
     expect(summary.segments.map((s) => s.text)).toEqual(['5h0%', '待刷新'])
   })
 
-  it('本机无窗口的 Claude 用本机 CodexHost 的订阅值补位，远端只计数', () => {
+  it('本机无窗口的 Claude 用本机 CodexHost 的订阅值补位，远端不混入本机', () => {
     const value = board([
       node('local', [runtime('claude-code', 'Claude Code', [], { accounts: [] })]),
       node('codexhost:near', [runtime('claude-code', 'Claude Code', [window(100)])]),
@@ -454,7 +453,7 @@ describe('quotaStatusSummary', () => {
       viaLocalHost: true,
       resetShort: '3h0m',
     })
-    expect(summary.remote).toMatchObject({ online: 0, total: 1, issue: true })
+    expect(summary.title).not.toContain('远端')
   })
 
   it('第四个运行时的 tier 2 告警优先占槽，最终按固定序显示', () => {
@@ -732,7 +731,7 @@ describe('popoverSections', () => {
     expect(sections.hasLocalHost).toBe(true)
     expect(sections.hosts[0].unique.map((item) => item.runtimeId)).toEqual(['pi', 'claude-code'])
     expect(sections.hosts[0].duplicates.map((item) => item.runtimeId)).toEqual(['codex'])
-    expect(sections.remote).toMatchObject({ online: 0, total: 1 })
+    expect(sections.hosts.every((h) => h.node.thisMachine)).toBe(true)
     expect(localPaygClaudeProvider(value)).toBe('deepseek')
   })
 
@@ -802,7 +801,7 @@ describe('底栏错误提示', () => {
     })
     const state = {
       ...useRuntimeQuotaStore.getState(),
-      error,
+      localError: error,
       board: board([local]),
       busy: new Set(['this-machine']),
     }
@@ -829,73 +828,116 @@ describe('底栏错误提示', () => {
   })
 })
 
-describe('remote quota capsule', () => {
-  const host = (id: string, used: number | null, overrides: Partial<ComputeSlotNode> = {}) =>
-    node(id, [runtime('codex', 'Codex', [window(used)])], { thisMachine: false, ...overrides })
-  it('omits local nodes and picks the most urgent live remote window', () => {
-    expect(remoteQuotaSummary([node('local', [])], NOW).total).toBe(0)
-    const normal = host('first', 42)
-    expect(remoteQuotaSummary([normal], NOW).text).toBe('5h42%')
-    const offline = host('offline', 100, { online: false, status: 'timeout' })
-    expect(remoteQuotaSummary([normal, host('second', 93), offline], NOW)).toMatchObject({
-      total: 3,
-      text: '5h93%',
-      alert: true,
-      issue: true,
-    })
-    expect(remoteQuotaSummary([offline], NOW)).toMatchObject({ text: '离线', alert: false })
+describe('按主机显示连接与额度', () => {
+  const machine = node('codexhost:far', [runtime('codex', 'Codex', [window(93)])], {
+    thisMachine: false,
   })
-  it('warns on live failures and tight windows independently of the selected runtime', () => {
-    const broken = runtime('agy', 'agy', [], { status: 'probe-failed' })
-    const local = node('local', [runtime('codex', 'Codex', [window(20)])])
-    const loopback = node('loopback', [runtime('claude', 'Claude', [window(93)])])
-    expect(localHostRow(board([local, loopback]), NOW, false)).toMatchObject({
-      segment: { used: 93 },
-      warning: { text: '93%', danger: false },
-    })
-    expect(localHostRow(board([local]), NOW, true).warning?.text).toBe('失败')
-    const failedHost = host('remote', null, { runtimes: [broken] })
-    expect(remoteQuotaSummary([failedHost], NOW).hosts[0].warning?.danger).toBe(true)
-    expect(remoteQuotaSummary([{ ...failedHost, online: false }], NOW).hosts[0].warning).toBeNull()
-    expect(remoteQuotaSummary([host('expired', 100)], NOW + 86400000).hosts[0].warning).toBeNull()
+  const project = {
+    kind: 'remote',
+    transport: 'codexhost',
+    endpointId: 'far',
+    workspaceId: 'p',
+    path: '/work',
+  } as const
+  function connection(
+    link: Parameters<typeof hostConnection>[1]['links'][string],
+    watching = true,
+    limited = false,
+    offline = false,
+  ) {
+    return hostConnection(
+      'far',
+      {
+        links: { far: link },
+        localOffline: { far: offline },
+        retries: { far: { at: NOW + 60000, limited } },
+      },
+      watching ? [project] : [],
+    )
+  }
+  it('缩写重复时仍能区分', () => {
+    expect(shortNames(['Mac Studio', '书房 Mac mini', 'Studio', '书房'])).toEqual([
+      'Studio',
+      '书房',
+      'Studio·2',
+      '书房·2',
+    ])
   })
-  it('opens the same host that supplies the capsule across urgency tiers', () => {
-    const small = host('small', 30)
-    const medium = host('medium', 64)
-    const repair = host('repair', null, { online: false, status: 'auth-failed' })
-    const tight = host('tight', 92)
-    for (const [hosts, id, text] of [
-      [[small, medium], 'medium', '5h64%'],
-      [[small, medium, repair], 'repair', '鉴权!'],
-      [[repair, tight, medium], 'tight', '5h92%'],
-    ] as const) {
-      const summary = remoteQuotaSummary([...hosts], NOW)
-      expect(summary.text).toBe(text)
-      expect(summary.hosts[0].node.nodeId).toBe(id)
-    }
+  it('关闭项目后忽略残留链路，单次检查不冒充在线', () => {
+    const old = connection('online', false)
+    expect(old).toBeUndefined()
+    expect(quotaHost(machine, old, NOW, 0, false)).toMatchObject({
+      status: 'checked',
+      label: '上次可达',
+      canRefresh: false,
+    })
+    expect(
+      quotaHost(
+        { ...machine, online: false, status: 'not-probed', probedAt: null },
+        old,
+        NOW,
+        0,
+        false,
+      ),
+    ).toMatchObject({ status: 'unchecked', high: false })
   })
   it.each([
-    ['auth-failed', '鉴权!'],
-    ['incompatible', '鉴权!'],
-    ['probing', '检查…'],
-    ['not-probed', '未查'],
-  ] as const)('maps %s to %s', (status, text) => {
-    expect(
-      remoteQuotaSummary(
-        [
-          host('one', 95, {
-            online: false,
-            status,
-            probedAt: status === 'not-probed' ? null : NOW,
-          }),
-        ],
-        NOW,
-      ).text,
-    ).toBe(text)
+    ['auth-failed', 'auth'],
+    ['incompatible', 'auth'],
+    ['identity-mismatch', 'auth'],
+    ['offline', 'offline'],
+    ['reconnecting', 'reconnecting'],
+    ['checking', 'checking'],
+  ] as const)('实时 %s 优先于成功的历史检查', (link, status) => {
+    const host = quotaHost(machine, connection(link), NOW, 0, false)
+    expect(host).toMatchObject({ status, stale: true, high: false, canRefresh: false })
   })
-  it('keeps unknown and expired values distinct and follows the busy key', () => {
-    expect(remoteQuotaSummary([host('one', null)], NOW).text).toBe('—')
-    expect(remoteQuotaSummary([host('one', null)], NOW, new Set(['one'])).text).toBe('检查…')
-    expect(remoteQuotaSummary([host('one', 76)], NOW + 86400000).text).toBe('待刷')
+  it('限流、断网时不能手动触发检查', () => {
+    expect(quotaHost(machine, connection('offline', true, true), NOW, 0, false)).toMatchObject({
+      status: 'limited',
+      disabled: true,
+    })
+    expect(
+      quotaHost(machine, connection('offline', true, false, true), NOW, 0, false),
+    ).toMatchObject({ status: 'network', disabled: true })
+  })
+  it('重连不复活旧读数，只有有效的高用量才告警', () => {
+    const live = connection('online')
+    expect(quotaHost(machine, live, NOW, NOW + 1, false)).toMatchObject({
+      status: 'online',
+      stale: true,
+      high: false,
+    })
+    expect(quotaHost(machine, live, NOW, 0, false)).toMatchObject({ high: true, canRefresh: true })
+    expect(quotaHost(machine, live, NOW + 86400000, 0, false).high).toBe(false)
+    expect(quotaHost(machine, live, NOW, 0, false, 'failed')).toMatchObject({
+      status: 'online',
+      quotaFailed: true,
+      high: false,
+    })
+  })
+  it('本机和单个远端请求的错误各自清除', async () => {
+    const previous = useRuntimeQuotaStore.getState()
+    const snapshot = board([machine])
+    const { run } = previous
+    try {
+      useRuntimeQuotaStore.setState({ board: snapshot })
+      const failure = async () => ({
+        success: false as const,
+        error: { code: 'UNKNOWN', message: '读取失败' },
+      })
+      const success = async () => ({ success: true as const, value: snapshot })
+      await run(machine.nodeId, failure)
+      expect(useRuntimeQuotaStore.getState().localError).toBeNull()
+      await run('this-machine', failure)
+      await run('this-machine', success)
+      expect(useRuntimeQuotaStore.getState().nodeErrors.get(machine.nodeId)).toBe('读取失败')
+      await run('this-machine', failure)
+      await run(machine.nodeId, success)
+      expect(useRuntimeQuotaStore.getState().localError).toBe('读取失败')
+      expect(useRuntimeQuotaStore.getState().nodeErrors.size).toBe(0)
+    } finally {
+      useRuntimeQuotaStore.setState(previous)
+    }
   })
 })

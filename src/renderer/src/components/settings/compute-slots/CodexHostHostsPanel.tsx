@@ -1,6 +1,8 @@
 import { ExternalToolCard } from '../../external-tools/ExternalToolCard'
-import { useOpenProjectsStore } from '../../../stores/open-projects-store'
-import { useCodexHostSessionStore } from '../../../features/codexhost-workspace/codexhost-session-store'
+import {
+  hostConnection,
+  useHostConnections,
+} from '../../../features/codexhost-workspace/host-connection'
 import { LoginStartupRow } from '../LoginStartupRow'
 import { IconLink } from '../../common/Icons'
 import { useAppPageStore } from '../../../stores/app-page-store'
@@ -259,42 +261,19 @@ function CodexHostCard({
   const machineId = node.nodeId.startsWith('codexhost:')
     ? node.nodeId.slice('codexhost:'.length)
     : null
-  const watching = useOpenProjectsStore((s) =>
-    s.openRemoteWorkspaceRefs.some(
-      (ref) => ref.transport === 'codexhost' && ref.endpointId === machineId,
-    ),
-  )
-  const link = useCodexHostSessionStore((s) =>
-    watching && machineId ? s.links[machineId] : undefined,
-  )
-  const schedule = useCodexHostSessionStore((s) =>
-    watching && machineId ? s.retries[machineId] : undefined,
-  )
-  const localOffline = useCodexHostSessionStore(
-    (s) => watching && machineId && s.localOffline[machineId],
-  )
-  const live = link && link !== 'idle' ? link : undefined
-  const online = live ? live === 'online' : node.online
+  const connections = useHostConnections()
+  const connection = machineId
+    ? hostConnection(machineId, connections, connections.openRemoteWorkspaceRefs)
+    : undefined
+  const live = connection?.link
+  const online = connection ? live === 'online' && !connection.localOffline : node.online
   const blocked =
-    live === 'incompatible' ||
-    live === 'identity-mismatch' ||
-    live === 'auth-failed' ||
-    (!live && (node.status === 'auth-failed' || node.status === 'incompatible'))
-  const retry = live === 'reconnecting' || live === 'offline'
+    connection?.blocked ?? (node.status === 'auth-failed' || node.status === 'incompatible')
   const status = busy
     ? NODE_STATUS.probing
-    : live
+    : connection
       ? {
-          label: {
-            online: '在线',
-            connecting: '连接中',
-            checking: '检查连接中',
-            incompatible: '版本不兼容',
-            offline: localOffline ? '本机断网' : '离线 · 仍在重试',
-            reconnecting: '正在重连',
-            'auth-failed': '授权被拒绝',
-            'identity-mismatch': '主机身份不符',
-          }[live],
+          label: connection.label,
           tone: online ? ('ok' as const) : blocked ? ('bad' as const) : ('warn' as const),
         }
       : NODE_STATUS[node.status]
@@ -349,19 +328,13 @@ function CodexHostCard({
       extraActions={extraActions}
       remove={node.capabilities.canRemove ? { onRemove } : null}
       detail={
-        retry
+        connection?.retry
           ? {
-              text:
-                '保留原项目，等待主机恢复。无需重新添加。' +
-                (schedule
-                  ? (schedule.limited ? '主机限流，' : '') +
-                    '下次尝试 ' +
-                    new Date(schedule.at).toLocaleTimeString()
-                  : ''),
+              text: '保留原项目，等待主机恢复。无需重新添加。' + (connection.recovery ?? ''),
               bad: false,
             }
-          : live && blocked
-            ? { text: '已停止重连，请核对主机身份与登录链接。', bad: true }
+          : connection?.blocked
+            ? { text: connection.recovery!, bad: true }
             : !live && node.detail
               ? { text: node.detail, bad: !node.online }
               : null

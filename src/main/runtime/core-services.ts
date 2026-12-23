@@ -60,6 +60,7 @@ import { isUpdateFinalizing } from '../../shared/update'
 import { registerUpdaterIpc } from '../ipc/updater-ipc'
 import { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { affairHomes } from '../owner/affair-homes'
+import { studioPairingIpcEvents } from '../../shared/ipc/studio-pairing'
 import { workspaceStateIpcEvents } from '../../shared/ipc/workspace-state'
 import { draftRemoteHome } from '../workspace/remote-home-draft'
 import { registerWorkspaceStateIpc } from '../workspace/workspace-state-ipc'
@@ -668,6 +669,8 @@ export async function bootstrapMainProcessServices(
       (id) => runtime.codexHostSessionService?.connectionBusy(id) ?? false,
     )
     runtime.studioPairing = new StudioPairing(app.getPath('userData'), (id) => {
+      const win = runtime.mainWindow
+      if (win && !win.isDestroyed()) win.webContents.send(studioPairingIpcEvents.devicesChanged)
       runtime.codexHostRemoteProvider?.reset(id)
       runtime.codexHostSessionService?.credentialsChanged(id)
     })

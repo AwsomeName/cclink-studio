@@ -15,6 +15,8 @@ export const AUTO_REFRESH_AFTER_MS = 60_000
 interface RuntimeQuotaState {
   board: ComputeSlotBoard | null
   error: string | null
+  localError: string | null
+  nodeErrors: ReadonlyMap<string, string>
   /** Busy keys: `*` full refresh, `this-machine`, a node id, `add`, `import`. */
   busy: ReadonlySet<string>
   lastThisMachineRefreshAt: number
@@ -57,6 +59,8 @@ export const useRuntimeQuotaStore = create<RuntimeQuotaState>((set, get) => {
   return {
     board: null,
     error: null,
+    localError: null,
+    nodeErrors: new Map(),
     busy: new Set(),
     lastThisMachineRefreshAt: 0,
     lastFullRefreshAt: 0,
@@ -69,19 +73,34 @@ export const useRuntimeQuotaStore = create<RuntimeQuotaState>((set, get) => {
       }
       const result = await api().getBoard()
       if (result.success) set({ board: result.value, error: null })
-      else set({ error: result.error.message })
+      else set({ error: result.error.message, localError: result.error.message })
     },
 
     async run(key, action) {
+      if (get().busy.has(key)) return false
       setBusy(key, true)
+      const finish = (error: string | null, board?: ComputeSlotBoard) => {
+        set((state) => {
+          const nodeErrors = new Map(state.nodeErrors)
+          if (key === '*' && !error) nodeErrors.clear()
+          else if (state.board?.nodes.some((node) => node.nodeId === key)) {
+            if (error) nodeErrors.set(key, error)
+            else nodeErrors.delete(key)
+          }
+          return {
+            board: board ?? state.board,
+            error,
+            nodeErrors,
+            localError: key === 'this-machine' || key === '*' ? error : state.localError,
+          }
+        })
+        return error === null
+      }
       try {
         const result = await action()
-        if (result.success) {
-          set({ board: result.value, error: null })
-          return true
-        }
-        set({ error: result.error.message })
-        return false
+        return result.success ? finish(null, result.value) : finish(result.error.message)
+      } catch {
+        return finish('读取额度失败，请稍后重试。')
       } finally {
         setBusy(key, false)
       }

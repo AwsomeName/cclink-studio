@@ -28,3 +28,5 @@ export type PairResult = { state: PairState; error?: string }
 export const studioPairingIpc = {
   manage: defineIpcCall<[PairAction], PairResult>('studio-pairing:manage'),
 }
+
+export const studioPairingIpcEvents = { devicesChanged: 'studio-pairing:devices-changed' } as const

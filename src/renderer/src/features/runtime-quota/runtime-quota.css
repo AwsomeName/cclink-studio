@@ -219,66 +219,209 @@
 .rq-more-narrow {
   display: none;
 }
-.rq-remote-btn {
-  align-self: center;
-  height: 16px;
-  display: inline-flex;
+/* 远程主机条：宽度由状态栏给定，内容按实测宽度收文字、折 +N。 */
+#status-local-quota {
+  display: flex;
+  flex: none;
+}
+
+.status-bar > .rq-hosts:empty {
+  display: none;
+}
+
+/* Without paired hosts keep the original centred clock. With hosts reserve only
+   the space actually used by the surrounding controls. */
+.status-bar:has(> .rq-hosts:not(:empty)) {
+  display: flex;
+  gap: 8px;
+}
+
+.status-bar:has(> .rq-hosts:not(:empty)) > .status-bar-left {
+  max-width: 25cqi;
+}
+
+.status-bar:has(> .rq-hosts:not(:empty)) > .status-bar-right {
+  gap: 8px;
+}
+
+.status-bar > .rq-hosts:not(:empty) {
+  min-width: 54px;
+}
+
+@container statusbar (max-width: 1340px) {
+  .rq-hosts:not(:empty) ~ .status-bar-right .status-bar-edition {
+    display: none;
+  }
+}
+
+@container statusbar (max-width: 1180px) {
+  .rq-hosts:not(:empty) ~ .status-bar-right .framework-diagnostics-status .status-bar-text,
+  .status-bar:has(> .rq-hosts:not(:empty)) .status-bar-running-work .status-bar-text {
+    display: none;
+  }
+}
+
+@container statusbar (max-width: 1050px) {
+  .rq-hosts:not(:empty) ~ .status-bar-right .update-badge.phase-idle .status-bar-text {
+    display: none;
+  }
+}
+
+@container statusbar (max-width: 630px) {
+  .rq-hosts:not(:empty) ~ .status-bar-center:not(:has(.toast)),
+  .rq-hosts:not(:empty) ~ .status-bar-center:has(.toast) .status-bar-clock {
+    display: none;
+  }
+
+  .status-bar:has(> .rq-hosts:not(:empty)) > .status-bar-left {
+    max-width: 30cqi;
+    overflow: hidden;
+    gap: 4px;
+  }
+}
+
+@container statusbar (max-width: 480px) {
+  .rq-hosts:not(:empty) ~ .status-bar-right .rq-seg-value,
+  .rq-hosts:not(:empty) ~ .status-bar-right .rq-more,
+  .rq-hosts:not(:empty) ~ .status-bar-right .rq-seg-reset {
+    display: none;
+  }
+}
+
+.rq-hosts {
+  display: flex;
+  flex: 1 1 0;
   align-items: center;
-  justify-content: center;
-  gap: 1px;
-  max-width: 88px;
-  box-sizing: border-box;
+  gap: 5px;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
   overflow: hidden;
   white-space: nowrap;
-  color: inherit;
-  background: rgba(0, 0, 0, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.45);
-  border-radius: 4px;
-  padding: 0 3px;
-  margin-left: 3px;
-  cursor: pointer;
+  color: #fff;
+  font-size: 11.5px;
+}
+.rq-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.16);
+  color: #fff;
   font: inherit;
-  font-size: 10px;
+  line-height: 16px;
+  cursor: pointer;
 }
-.rq-local:has(+ .rq-remote-btn)::before {
-  content: '';
-  position: absolute;
-  right: 0;
-  top: 4px;
-  bottom: 4px;
-  border-right: 1px solid rgba(255, 255, 255, 0.28);
+.rq-hosts[data-compact] {
+  gap: 1px;
+  padding: 0;
+  font-size: 11px;
 }
-@media (width < 880px) {
-  .rq-local:has(+ .rq-remote-btn:not(.rq-remote-alert))::before {
-    display: none;
-  }
+.rq-hosts[data-compact] .rq-chip {
+  padding: 0 1px;
+  gap: 2px;
 }
-.rq-remote-high {
-  background: rgba(0, 0, 0, 0.32);
+.rq-chip:hover {
+  background: rgba(0, 0, 0, 0.28);
 }
-.rq-remote-tight {
+.rq-chip:focus-visible {
+  outline: 1px solid #fff;
+  outline-offset: -1px;
+}
+.rq-chip-name {
+  max-width: 68px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rq-chip-state {
+  font-size: 10.5px;
+}
+.rq-chip-tag {
+  padding: 0 3px;
+  border-radius: 2px;
   background: #ebb02a;
-  color: #1b1400;
+  color: #1c1404;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 13px;
 }
-.rq-remote-exhausted,
-.rq-remote-auth {
-  background: #9e2a2b;
-  color: white;
+.rq-chip-high {
+  border-color: #f0b93b;
 }
-.rq-remote-offline.rq-remote-btn {
+.rq-chip-offline {
+  border-color: #f49ca5;
+  background: #9f2936;
+  font-weight: 600;
+}
+.rq-chip.rq-chip-offline:hover {
+  background: #b5303f;
+}
+.rq-chip-limited {
+  border-color: #fca5a5;
+  background: #c24b32;
+}
+.rq-chip-auth {
+  border-color: #f6b26b;
+  background: rgba(168, 78, 18, 0.52);
+}
+.rq-chip-reconnecting {
+  border-color: rgba(125, 211, 252, 0.55);
+}
+.rq-chip-banner {
   border-style: dashed;
-  opacity: 0.75;
 }
-@media (width < 1020px) {
-  .rq-remote-btn svg,
-  .rq-remote-period {
-    display: none;
-  }
+.rq-chip-all {
+  border-color: transparent;
+  background: transparent;
 }
-@media (width < 880px) {
-  .rq-remote-btn:not(.rq-remote-alert) {
-    display: none;
-  }
+.rq-chip[aria-expanded='true'] {
+  border-color: #fff;
+  box-shadow: inset 0 0 0 1px #fff;
+}
+.rq-glyph {
+  flex: none;
+  color: #cbd5e1;
+}
+.rq-glyph-online,
+.rq-glyph-qfail {
+  color: #4ade80;
+}
+.rq-chip .rq-glyph-offline,
+.rq-chip .rq-glyph-limited {
+  color: #fff;
+}
+.rq-popover .rq-glyph-offline,
+.rq-popover .rq-glyph-limited {
+  color: var(--rq-bad);
+}
+.rq-glyph-auth {
+  color: #fdba74;
+}
+.rq-glyph-reconnecting,
+.rq-glyph-checking {
+  color: #7dd3fc;
+}
+.rq-popover .rq-glyph-online,
+.rq-popover .rq-glyph-qfail {
+  color: var(--rq-ok);
+}
+.rq-popover .rq-glyph-reconnecting,
+.rq-popover .rq-glyph-checking {
+  color: var(--rq-high);
+}
+.rq-popover .rq-glyph-auth {
+  color: var(--rq-warn);
+}
+.rq-popover .rq-glyph-unchecked,
+.rq-popover .rq-glyph-checked,
+.rq-popover .rq-glyph-network {
+  color: var(--text-secondary);
 }
 .rq-warn-mark {
   width: 14px;
@@ -316,6 +459,7 @@
 }
 
 .rq-popover {
+  max-width: calc(100vw - 16px);
   white-space: normal;
   width: 404px;
   max-height: min(560px, calc(100vh - 80px));
@@ -607,17 +751,7 @@
   margin-top: 8px;
 }
 .rq-remote-offline {
-  opacity: 0.6;
-}
-.rq-node-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text-secondary);
-}
-.rq-node-dot.rq-node-online {
-  background: var(--rq-ok);
+  opacity: 0.85;
 }
 .rq-foot {
   flex-wrap: wrap;
@@ -701,75 +835,100 @@
 .rq-head button {
   white-space: nowrap;
 }
-.rq-head > .rq-switcher {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 176px;
-  overflow: hidden;
-}
 .rq-popover-body,
 .rq-body-scroll {
   overflow-x: hidden;
 }
-.rq-host-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  max-height: min(216px, 40vh);
-  padding: 4px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--bg-sidebar);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
-}
-.rq-host-options,
 .rq-body-scroll {
+  flex: 1 1 auto;
   overflow-y: auto;
   min-height: 0;
 }
-.rq-body-scroll {
-  flex: 1 1 auto;
+
+/* 远程主机面板与总览。 */
+.rq-popover-wide {
+  width: 444px;
 }
-.rq-host-options button {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  width: 100%;
-  border: 0;
-  border-radius: 4px;
-}
-.rq-host-options button[aria-selected='true'] {
-  background: var(--bg-hover);
-}
-.rq-host-options button > span:first-child {
-  width: 1em;
-}
-.rq-host-menu > .rq-link {
-  margin-top: 2px;
-  padding: 5px 8px 3px;
-  border-top: 1px solid var(--border-color);
-}
-.rq-host-dot {
-  color: var(--text-secondary);
-}
-.rq-online {
+.rq-local-dot {
   color: var(--rq-ok);
 }
-.rq-host-dot.rq-danger,
-.rq-head .rq-danger {
+.rq-host-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rq-conn-online,
+.rq-conn-qfail {
+  color: var(--rq-ok);
+}
+.rq-conn-offline,
+.rq-conn-limited {
   color: var(--rq-bad);
 }
-.rq-host-dot.rq-urgent,
-.rq-head .rq-urgent {
+.rq-conn-auth {
   color: var(--rq-warn);
 }
-.rq-head .rq-warning {
-  background: color-mix(in srgb, currentColor 12%, var(--bg-primary));
+.rq-conn-reconnecting,
+.rq-conn-checking {
+  color: var(--rq-high);
+}
+.rq-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding-top: 8px;
+  font-size: 11px;
+}
+.rq-notice {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.rq-host-list {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.rq-host-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  padding: 4px 8px 4px 0;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: var(--rq-card-bg);
+}
+.rq-popover .rq-host-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.rq-host-id {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.rq-host-state {
+  max-width: 100px;
+  font-size: 11px;
+}
+.rq-host-checked {
+  flex: none;
+  font-size: 10.5px;
+}
+.rq-host-act {
+  flex: none;
 }
 
 /* Compact rows: one line per window, pools grouped under one title line. */
