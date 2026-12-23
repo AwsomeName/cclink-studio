@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { delivery } from './delivery.mjs'
+import { delivery, mainCiRuns, taskSummary } from './delivery.mjs'
 import { affectedChecks } from './affected.mjs'
 import { releaseStages } from '../oss-release.mjs'
 import { newerDelivery, scheduledVerification, runMacSteps } from './verify-mac.mjs'
@@ -276,6 +276,9 @@ test('preflight shows committed, excluded, checking and failed work without stag
   saveRecord(path, { sha, state: 'failure', failures: ['workflow'] })
   mkdirSync(join(source, 'outputs'))
   write('outputs/local.patch')
+  repo.noteSuperseded(sha)
+  repo.noteSuperseded(base)
+  assert.equal(readRecord(macResultPath(common, base)).state, 'superseded')
   const status = repo.status()
   assert.equal(status.since, 'v1.0.0')
   assert.deepEqual(status.commits, [
@@ -529,4 +532,51 @@ test('status, menu, IPC and browser changes cover cross-domain regressions once'
   const steps = affectedChecks(['src/StatusBar.tsx', 'scripts/workflow-smoke.mjs'])
   assert.equal(steps.flat().filter((s) => s === 'smoke:workflow').length, 1)
   assert.ok(steps.flat().includes('scripts/finder-paste-smoke.mjs'))
+})
+
+test('live summaries only query main push CI and retain the exact delivery filter', () => {
+  for (const sha of [undefined, 'a'.repeat(40)]) {
+    const runs = mainCiRuns(sha, (file, args) => {
+      assert.equal(file, 'gh')
+      assert.deepEqual(args.slice(0, 10), [
+        'run',
+        'list',
+        '--repo',
+        'AwsomeName/cclink-studio',
+        '--workflow',
+        'ci.yml',
+        '--event',
+        'push',
+        '--branch',
+        'main',
+      ])
+      assert.deepEqual(args.slice(10, 12), sha ? ['--commit', sha] : ['--limit', '100'])
+      return '[{"conclusion":"cancelled"}]'
+    })
+    assert.equal(runs[0].conclusion, 'cancelled')
+  }
+  assert.match(
+    readFileSync('scripts/oss-release.mjs', 'utf8'),
+    /printDeliveryStatus\(repo.status\(\{ refreshCi: true \}\)\)/,
+  )
+})
+
+test('retry summaries preserve prior failure counts and both active sessions', () => {
+  const task = { message: 'fix', paths: ['a'], state: 'failed', startedAt: '1' }
+  const attempts = [
+    task,
+    { ...task, startedAt: '2' },
+    { ...task, paths: ['b'] },
+    { ...task, state: 'checking', startedAt: '3' },
+    { ...task, state: 'committing', startedAt: '4' },
+  ]
+  const summary = taskSummary(attempts)
+  assert.equal(summary.length, 3)
+  assert.deepEqual(
+    summary.map((t) => t.state),
+    ['committing', 'checking', 'failed'],
+  )
+  assert.equal(summary[0].previousFailures, 2)
+  assert.deepEqual(summary[2].paths, ['b'])
+  assert.deepEqual(taskSummary(attempts), summary)
 })

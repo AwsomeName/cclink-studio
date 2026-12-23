@@ -15,6 +15,7 @@ import {
   saveRecord,
   withLock,
 } from './coordination.mjs'
+import { command } from './source-checks.mjs'
 import { affectedChecks, runAffected } from './affected.mjs'
 
 const repository =
@@ -23,6 +24,45 @@ const split = (value) => value.split('\0').filter(Boolean)
 const clean = (value) => value.replace(/\n$/, '')
 const remote = 'refs/remotes/origin/main'
 const local = 'refs/heads/main'
+
+export function mainCiRuns(sha, run = command) {
+  return JSON.parse(
+    run('gh', [
+      'run',
+      'list',
+      '--repo',
+      'AwsomeName/cclink-studio',
+      '--workflow',
+      'ci.yml',
+      '--event',
+      'push',
+      '--branch',
+      'main',
+      ...(sha ? ['--commit', sha] : ['--limit', '100']),
+      '--json',
+      'url,status,conclusion,headSha',
+    ]),
+  )
+}
+
+// Keep simultaneously active sessions distinct. Collapse earlier failed attempts only
+// when a later submission has the same title and exact ordered Git path set.
+export function taskSummary(attempts) {
+  const jobs = []
+  const latest = new Map()
+  for (const entry of [...attempts].sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
+    const task = { ...entry }
+    const key = JSON.stringify([task.message, task.paths])
+    const next = latest.get(key)
+    if (next && task.state === 'failed') {
+      next.previousFailures = (next.previousFailures ?? 0) + 1
+      continue
+    }
+    if (!next) latest.set(key, task)
+    jobs.push(task)
+  }
+  return jobs
+}
 
 export function delivery(
   root = process.cwd(),
@@ -243,8 +283,31 @@ export function delivery(
       return sha
     })
   }
-  function status() {
+  function noteSuperseded(sha) {
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw Error('无效 Mac SHA')
+    mkdirSync(join(directory, 'mac'), { recursive: true, mode: 0o700 })
+    try {
+      saveRecord(
+        macResultPath(common, sha),
+        { sha, state: 'superseded', updatedAt: new Date() },
+        { exclusive: true },
+      )
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
+  }
+  function status({ refreshCi = false } = {}) {
     guard()
+    const live = new Map()
+    if (refreshCi) {
+      try {
+        for (const run of mainCiRuns()) {
+          if (!live.has(run.headSha)) live.set(run.headSha, run)
+        }
+      } catch {
+        console.warn('CI 汇总刷新失败，仅显示本机记录。正式发布仍须核验精确 SHA。')
+      }
+    }
     const base = git(['rev-parse', remote])
     const tip = head()
     const tag = git(['tag', '--merged', tip, '--sort=-version:refname', '--list', 'v*'])
@@ -259,6 +322,8 @@ export function delivery(
     const patches = lstatSync(outputs, { throwIfNoEntry: false })?.isDirectory()
       ? readdirSync(outputs).filter((file) => /\.(patch|diff)$/.test(file))
       : []
+    const queue = macQueue(common)
+    const desktop = readRecord(macLock(common))
     const commits = git([
       'log',
       '--first-parent',
@@ -270,12 +335,17 @@ export function delivery(
       .map((line) => {
         const [sha, message] = line.split('\0')
         const mac = readRecord(macResultPath(common, sha))
-        const ci = readRecord(ciPath(sha))
+        const ci = live.get(sha) ?? readRecord(ciPath(sha))
         return {
           sha,
           message,
           registered: !!readRecord(receipt(sha)),
-          mac: mac?.state,
+          mac:
+            desktop?.sha === sha
+              ? 'running'
+              : queue.some((job) => job.sha === sha)
+                ? 'queued'
+                : mac?.state,
           failures: mac?.failures,
           ci: ci?.conclusion || ci?.status,
         }
@@ -290,20 +360,25 @@ export function delivery(
         .split('\n')
         .filter((s) => s.startsWith('branch refs/heads/codex/'))
         .map((s) => s.slice(18)),
-      tasks: records(tasks)
-        .filter((t) => t.state !== 'failed' || t.paths.some(touchesDirty))
-        .map((t) => (t.state !== 'failed' && !isAlive(t.pid) ? { ...t, state: 'interrupted' } : t)),
+      refreshedCi: [...live.keys()],
+      tasks: taskSummary(
+        records(tasks)
+          .filter((t) => t.state !== 'failed' || t.paths.some(touchesDirty))
+          .map((t) =>
+            t.state !== 'failed' && !isAlive(t.pid) ? { ...t, state: 'interrupted' } : t,
+          ),
+      ),
       publisher: readRecord(publisherLock(common)),
-      queue: macQueue(common),
+      queue,
       mac: readRecord(macResultPath(common, tip)),
-      ci: readRecord(ciPath(tip)),
+      ci: live.get(tip) ?? readRecord(ciPath(tip)),
       originMain: base,
       localOnly: git(['rev-list', '--reverse', base + '..HEAD'])
         .split('\n')
         .filter(Boolean)
         .map((sha) => ({ sha, registered: !!readRecord(receipt(sha)) })),
       lock: readRecord(mainLock(common)),
-      desktop: readRecord(macLock(common)),
+      desktop,
       latest: readRecord(latestPath(common)),
     }
   }
@@ -315,13 +390,13 @@ export function delivery(
     git(['worktree', 'add', '-b', 'codex/' + name, path, remote])
     return path
   }
-  return { submit, flush, resume, status, snapshot, isolate, noteCi }
+  return { submit, flush, resume, status, snapshot, isolate, noteCi, noteSuperseded }
 }
 
 // Keep the short release scope ahead of the full local inventory on a busy worktree.
 export function printDeliveryStatus(status) {
-  const { commits, tasks, patches, uncommitted, isolated, queue, ...details } = status
-  console.log('交付汇总（本机记录）', status.since, '→', status.head)
+  const { commits, tasks, patches, uncommitted, isolated, queue, refreshedCi, ...details } = status
+  console.log('交付汇总', status.since, '→', status.head)
   const local = new Set(status.localOnly.map((entry) => entry.sha))
   for (const entry of commits) {
     console.log(
@@ -329,7 +404,7 @@ export function printDeliveryStatus(status) {
       entry.message,
       local.has(entry.sha) ? '仅本地' : '已在 origin/main',
       entry.registered ? '已登记' : '未登记',
-      'Linux',
+      refreshedCi.includes(entry.sha) ? 'Linux' : 'Linux 本机记录',
       entry.ci ?? '未记录',
       'Mac',
       entry.mac ?? '未记录',

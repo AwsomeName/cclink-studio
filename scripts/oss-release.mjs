@@ -511,7 +511,7 @@ export async function releaseStages(common, { prepare, verify, current, remote, 
 async function release(options) {
   const sourceSha = releaseCandidate()
   const repo = delivery(projectRoot)
-  printDeliveryStatus(repo.status())
+  printDeliveryStatus(repo.status({ refreshCi: true }))
   const currentVersion = readPackageAt(sourceSha).version
   const targetVersion = options.patch ? incrementPatch(currentVersion) : options.version
   if (compareStableVersions(targetVersion, currentVersion) <= 0) {
