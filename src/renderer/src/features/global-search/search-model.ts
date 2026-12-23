@@ -36,6 +36,7 @@ export function externalUrl(source: Source, value: string) {
 
 export interface SearchRow {
   mcp?: McpListing
+  provider?: string
   id: string
   title: string
   description: string

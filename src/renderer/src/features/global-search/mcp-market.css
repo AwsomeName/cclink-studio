@@ -122,3 +122,39 @@
     padding-block: 3px;
   }
 }
+.mm-panel .mm-search {
+  background: var(--accent);
+  color: white;
+  padding: 5px 9px;
+  white-space: nowrap;
+}
+.mm-panel .mm-search:hover {
+  background: var(--accent-hover);
+}
+.mm-search kbd {
+  font: 11px system-ui;
+  padding: 0 4px;
+  background: #0002;
+  border-radius: 3px;
+}
+.mm-tools [role='status'] {
+  margin-left: auto;
+  font-size: 11px;
+}
+.mm-panel .mm-provider {
+  color: var(--gs-ink);
+  border-color: var(--gs-line);
+  background: var(--gs-tint);
+}
+@media (max-width: 550px) {
+  .mm-search kbd {
+    display: none;
+  }
+}
+.mm-panel .gs-detail h2 button {
+  font-size: 12px;
+}
+.mm-panel .gs-empty .mm-row button {
+  width: auto;
+  min-height: 28px;
+}

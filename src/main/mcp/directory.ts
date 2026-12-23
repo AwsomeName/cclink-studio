@@ -5,7 +5,9 @@ import { join, delimiter, isAbsolute } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import {
   directoryListing,
-  githubPage,
+  serverPage,
+  skillPage,
+  type OnlineQuery,
   type DirectoryPage,
   type DirectoryQuery,
   type McpListing,
@@ -15,7 +17,12 @@ const snapshotUrl =
   'https://raw.githubusercontent.com/AwsomeName/cclink-studio/mcp-catalog/catalog.ndjson'
 const maxBytes = 90 * 1024 * 1024
 const maxAge = 24 * 60 * 60 * 1000
-const githubLimit = 25
+const endpoints = {
+  github: 'https://api.mcp.github.com/v0.1/servers',
+  registry: 'https://registry.modelcontextprotocol.io/v0.1/servers',
+  skills: 'https://skills.sh/api/search',
+}
+class DirectoryBusy extends Error {}
 
 async function fetchBounded(url: URL, limit: number, ms: number) {
   const response = await fetch(url, {
@@ -23,12 +30,11 @@ async function fetchBounded(url: URL, limit: number, ms: number) {
     signal: AbortSignal.timeout(ms),
     headers: { accept: 'application/json' },
   })
-  if (!response.ok || !response.body)
-    throw Error(
-      response.status === 429 || response.status === 403
-        ? '目录限流，请稍后重试'
-        : '目录暂时无法连接',
-    )
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => undefined)
+    if (response.status === 403 || response.status === 429) throw new DirectoryBusy()
+    throw Error('目录暂时无法连接')
+  }
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
@@ -128,8 +134,8 @@ export class McpDirectory {
   private reading?: Promise<void>
   private refreshing?: Promise<DirectoryPage>
   private checked = 0
-  private githubCache = new Map<string, { at: number; page: DirectoryPage }>()
-  private lookup?: Promise<DirectoryPage>
+  private onlineCache = new Map<string, { at: number; page: DirectoryPage }>()
+  private pending = new Map<string, Promise<DirectoryPage>>()
   constructor(
     private readonly cacheFile?: string,
     private readonly request = fetchBounded,
@@ -178,33 +184,53 @@ export class McpDirectory {
     }
   }
 
-  private async github(input: Extract<DirectoryQuery, { kind: 'github' }>): Promise<DirectoryPage> {
-    const url = new URL('https://api.mcp.github.com/v0.1/servers')
-    url.searchParams.set('version', 'latest')
-    url.searchParams.set('limit', String(githubLimit))
-    if (input.query.trim()) url.searchParams.set('search', input.query.trim())
-    if (input.cursor) url.searchParams.set('cursor', input.cursor)
-    const key = url.href
-    const cached = this.githubCache.get(key)
-    if (cached && Date.now() - cached.at < 300000) return cached.page
-    if (this.lookup) throw Error('请等待上次 GitHub 查询结束')
-    this.lookup = (async () => {
-      const bytes = await this.request(url, 12 * 1024 * 1024, 15000)
-      const page = githubPage(JSON.parse(bytes.toString('utf8')))
-      if (this.githubCache.size >= 12)
-        this.githubCache.delete(this.githubCache.keys().next().value!)
-      this.githubCache.set(key, { at: Date.now(), page })
-      return page
-    })()
-    try {
-      return await this.lookup
-    } finally {
-      this.lookup = undefined
+  private async online(input: OnlineQuery): Promise<DirectoryPage> {
+    const url = new URL(endpoints[input.kind])
+    const skills = input.kind === 'skills'
+    if (skills) {
+      url.searchParams.set('q', input.query)
+      url.searchParams.set('limit', '30')
+    } else {
+      url.searchParams.set('version', 'latest')
+      url.searchParams.set('limit', '25')
+      url.searchParams.set('search', input.query)
+      if (input.cursor) url.searchParams.set('cursor', input.cursor)
     }
+    const key = url.href
+    const cached = this.onlineCache.get(key)
+    if (cached && Date.now() - cached.at < 300000) return cached.page
+    const pending = this.pending.get(key)
+    if (pending) return pending
+    if (this.pending.size >= 6) return { items: [], total: 0, failure: 'limited' }
+    const lookup = async (): Promise<DirectoryPage> => {
+      let bytes: Buffer
+      try {
+        bytes = await this.request(url, (skills ? 1 : 12) * 1024 * 1024, 15000)
+      } catch (error) {
+        return {
+          items: [],
+          total: 0,
+          failure: error instanceof DirectoryBusy ? 'limited' : 'unavailable',
+        }
+      }
+      try {
+        const data: unknown = JSON.parse(bytes.toString('utf8'))
+        const page = input.kind === 'skills' ? skillPage(data) : serverPage(data, input.kind)
+        if (this.onlineCache.size >= 12)
+          this.onlineCache.delete(this.onlineCache.keys().next().value!)
+        this.onlineCache.set(key, { at: Date.now(), page })
+        return page
+      } catch {
+        return { items: [], total: 0, failure: 'invalid' }
+      }
+    }
+    const task = lookup().finally(() => this.pending.delete(key))
+    this.pending.set(key, task)
+    return task
   }
 
   async query(input: DirectoryQuery): Promise<DirectoryPage> {
-    if (input.kind === 'github') return this.github(input)
+    if (input.kind !== 'local' && input.kind !== 'refresh') return this.online(input)
     await (this.reading ??= this.load())
     if (input.kind === 'refresh') {
       return (this.refreshing ??= this.refresh().finally(() => {

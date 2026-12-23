@@ -19,19 +19,31 @@ export interface McpListing {
   version?: string
   repo: string
   category: McpCategory
-  source: 'official' | 'github' | 'curated' | 'configured'
+  source: 'official' | 'registry' | 'github' | 'curated' | 'configured'
   options: McpTemplate[]
   license?: string
   archived?: boolean
   access?: string
   serverId?: string
 }
+// Online skills are metadata only. Never treat their slugs as installed Studio skill IDs.
+export interface SkillListing {
+  id: string
+  label: string
+  repo: string
+  installs?: number
+}
+export type OnlineQuery =
+  | { kind: 'github' | 'registry'; query: string; cursor?: string }
+  | { kind: 'skills'; query: string }
 export type DirectoryQuery =
   | { kind: 'local'; query: string; category?: McpCategory; offset: number }
   | { kind: 'refresh' }
-  | { kind: 'github'; query: string; cursor?: string }
+  | OnlineQuery
 export interface DirectoryPage {
   items: McpListing[]
+  skills?: SkillListing[]
+  failure?: 'limited' | 'unavailable' | 'invalid'
   total: number
   cursor?: string
   updated?: string
@@ -146,7 +158,7 @@ export function categoryFor(text: string): McpCategory {
 
 export function directoryListing(
   value: unknown,
-  source: 'official' | 'github',
+  source: 'official' | 'registry' | 'github',
 ): McpListing | undefined {
   const s = object(value)
   const id = s.name
@@ -183,22 +195,77 @@ export function officialMetadata(row: unknown) {
   return object(object(object(row)._meta)['io.modelcontextprotocol.registry/official'])
 }
 
-export function githubPage(page: unknown): DirectoryPage {
+const licenseIds = new Map([
+  ['Apache License 2.0', 'Apache-2.0'],
+  ['MIT License', 'MIT'],
+  ['BSD 3-Clause "New" or "Revised" License', 'BSD-3-Clause'],
+  ['BSD 2-Clause "Simplified" License', 'BSD-2-Clause'],
+  ['Mozilla Public License 2.0', 'MPL-2.0'],
+  ['GNU General Public License v3.0', 'GPL-3.0'],
+])
+
+export function serverPage(page: unknown, source: 'github' | 'registry'): DirectoryPage {
   const data = object(page)
-  if (!Array.isArray(data.servers)) throw Error('GitHub 目录格式已变化')
+  if (!Array.isArray(data.servers)) throw Error('MCP 目录格式已变化')
   const items: McpListing[] = []
-  for (const row of array(data.servers).slice(0, 50)) {
+  const seen = new Set<string>()
+  for (const row of array(data.servers.slice(0, 25))) {
     const meta = officialMetadata(row)
     if ((meta.status && meta.status !== 'active') || meta.isLatest === false) continue
-    const entry = directoryListing(row.server, 'github')
-    if (entry) items.push(entry)
+    const server = object(row.server)
+    const entry = directoryListing(server, source)
+    if (!entry || seen.has(entry.id)) continue
+    seen.add(entry.id)
+    if (source === 'github' && entry.repo) {
+      const publisher = object(
+        object(server._meta)['io.modelcontextprotocol.registry/publisher-provided'],
+      )
+      const github = object(publisher.github)
+      if (github.nameWithOwner === entry.repo && typeof github.license === 'string')
+        entry.license = licenseIds.get(github.license)
+    }
+    items.push(entry)
   }
   const cursor = object(data.metadata).nextCursor
   return {
     items,
     total: items.length,
-    ...(typeof cursor === 'string' && cursor.length <= 2048 ? { cursor } : {}),
+    ...(typeof cursor === 'string' &&
+    cursor.length <= 2048 &&
+    cursor &&
+    !/[\p{Cc}\p{Cf}]/u.test(cursor)
+      ? { cursor }
+      : {}),
   }
+}
+
+export function skillPage(page: unknown): DirectoryPage {
+  const rows = object(page).skills
+  if (!Array.isArray(rows)) throw Error('Skills 目录格式已变化')
+  const skills = new Map<string, SkillListing>()
+  for (const { source, skillId, installs } of array(rows.slice(0, 30))) {
+    if (
+      typeof source !== 'string' ||
+      !/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/i.test(source) ||
+      source.endsWith('/.') ||
+      source.endsWith('/..')
+    )
+      continue
+    if (typeof skillId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,159}$/i.test(skillId)) continue
+    const id = source + '/' + skillId
+    const key = source.toLowerCase() + '/' + skillId
+    if (!skills.has(key))
+      skills.set(key, {
+        id,
+        label: skillId,
+        repo: source,
+        ...(typeof installs === 'number' && Number.isSafeInteger(installs) && installs >= 0
+          ? { installs }
+          : {}),
+      })
+  }
+  if (rows.length && !skills.size) throw Error('Skills 条目无效')
+  return { items: [], skills: [...skills.values()], total: skills.size }
 }
 
 // The first line describes the rest of the file. One server per line allows

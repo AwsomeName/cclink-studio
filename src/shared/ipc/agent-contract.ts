@@ -270,6 +270,12 @@ export const agentIpcContracts = {
   }),
 } as const
 
+const onlineTerm = z
+  .string()
+  .max(256)
+  .regex(/^[^\p{Cc}\p{Cf}]+$/u)
+  .trim()
+  .min(1)
 const directoryQuery = z.discriminatedUnion('kind', [
   z
     .object({
@@ -282,11 +288,17 @@ const directoryQuery = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('refresh') }).strict(),
   z
     .object({
-      kind: z.literal('github'),
-      query: z.string().max(256),
-      cursor: z.string().min(1).max(2048).optional(),
+      kind: z.enum(['github', 'registry']),
+      query: onlineTerm,
+      cursor: z
+        .string()
+        .min(1)
+        .max(2048)
+        .regex(/^[^\p{Cc}\p{Cf}]+$/u)
+        .optional(),
     })
     .strict(),
+  z.object({ kind: z.literal('skills'), query: onlineTerm }).strict(),
 ])
 
 export const agentMcpIpcContracts = {
