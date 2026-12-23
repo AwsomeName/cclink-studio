@@ -14,6 +14,7 @@ const layouts = [
   'trim tools compact media',
   'trim tools compact media small',
   'trim tools compact media small tiny',
+  'trim tools compact media small tiny stacked',
 ]
 
 export function useStatusBarLayout() {

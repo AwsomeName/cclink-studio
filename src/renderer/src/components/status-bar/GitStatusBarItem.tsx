@@ -18,6 +18,7 @@ import {
   needsInitialSpacePush,
 } from './git-status-view-model'
 import { useEscapeDismiss } from '../common/dismissable-layer'
+import { listenForOutsideActivation } from '../common/outside-activation'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 
 interface GitStatusBarItemProps {
@@ -69,14 +70,7 @@ export function GitStatusBarItem({
 
   useEffect(() => {
     if (!open) return
-    const handlePointerDown = (event: MouseEvent): void => {
-      if (rootRef.current?.contains(event.target as Node)) return
-      setOpen(false)
-    }
-    document.addEventListener('mousedown', handlePointerDown)
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown)
-    }
+    return listenForOutsideActivation(rootRef, null, () => setOpen(false))
   }, [open])
 
   useEffect(() => {

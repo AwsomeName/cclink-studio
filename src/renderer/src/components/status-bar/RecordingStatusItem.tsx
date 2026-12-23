@@ -10,6 +10,7 @@ import {
   type RecordingSpeed,
 } from '../../../../shared/recording'
 import { useEscapeDismiss } from '../common/dismissable-layer'
+import { listenForOutsideActivation } from '../common/outside-activation'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 import { IconClose, IconFolder } from '../common/Icons'
 import { useFsStore } from '../../stores/fs-store'
@@ -68,11 +69,7 @@ export function RecordingStatusItem({
 
   useEffect(() => {
     if (!open) return
-    const close = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setPanel(null)
-    }
-    document.addEventListener('pointerdown', close)
-    return () => document.removeEventListener('pointerdown', close)
+    return listenForOutsideActivation(root, null, () => setPanel(null))
   }, [open])
 
   useEffect(() => {

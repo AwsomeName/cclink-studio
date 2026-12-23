@@ -257,12 +257,16 @@
 .status-bar[data-fit~='small'] .status-bar-center:has(.toast) {
   grid-row: 1;
   grid-column: 1/-1;
+  /* A long success message must not set the intrinsic width of either grid. */
+  contain: inline-size;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  width: calc(100cqi - 2px);
+  width: auto;
   max-width: 100%;
   min-height: var(--statusbar-height);
 }
 .status-bar[data-fit~='small'] .status-bar-center > .toast {
+  width: 100%;
   max-width: 100%;
 }
 .status-bar[data-fit~='small'] .status-bar-right {
@@ -324,6 +328,22 @@
 }
 .status-bar[data-fit~='small'] .status-bar-center .toast-with-action .toast-message {
   flex: 1;
+}
+
+/* Keep live controls reachable even when both groups exceed one row at tiny. */
+.status-bar[data-fit~='stacked'] {
+  height: auto;
+  flex-shrink: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.status-bar[data-fit~='stacked'] .status-bar-center:not(:has(.toast)) {
+  display: none;
+}
+.status-bar[data-fit~='stacked'] :is(.status-bar-left, .status-bar-right) {
+  grid-column: 1;
+  flex-wrap: wrap;
+  min-height: var(--statusbar-height);
+  height: auto;
 }
 
 @container statusbar (max-width: 1550px) {

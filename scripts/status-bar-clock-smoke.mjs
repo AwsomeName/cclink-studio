@@ -106,9 +106,17 @@ async function verifyTimeZoneSetting() {
   pass('timezone survives an Electron restart and can be switched back to system time')
 }
 
+async function addRunningWork() {
+  await page.evaluate(async () => {
+    const { useAgentStore } = await import('/src/stores/agent-store.ts')
+    const agent = useAgentStore.getState()
+    agent.setLoading(true, agent.createConversation({ activate: false }))
+  })
+}
+
 // Optional real MP4 capture in the disposable Studio window only.
 async function verifyNarrowRecording() {
-  const project = join(temporary, 'home', '录屏验收')
+  const project = join(temporary, 'home', '录屏验收多状态组合')
   await mkdir(project)
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
@@ -144,7 +152,24 @@ async function verifyNarrowRecording() {
     /[1-9]/.test(document.querySelector('.recording-duration')?.textContent ?? ''),
   )
   assert.equal(await page.evaluate(() => innerWidth), 400)
+  await addRunningWork()
+  await installQuotaFixture()
+  await page.evaluate(async () => {
+    const { useVoiceInputStore } =
+      await import('/src/features/voice-input/voice-input-controller.ts')
+    window.statusFixture.setCount(8)
+    useVoiceInputStore.setState({
+      notice: { owner: 'fixture', action: 'copy', text: '测试文字', message: '语音文字未插入' },
+    })
+  })
+  await page.locator('.voice-status').waitFor()
+  await page.locator('[data-host-id="codexhost:fixture-8"]').waitFor()
+  const combined = await checkBarBounds(400)
+  assert.match(combined.fit, /stacked/, JSON.stringify(combined))
   await page.locator('.status-bar').screenshot({ path: join(evidence, 'recording-400.png') })
+  await page.locator('.status-more').click()
+  await page.locator('.status-more-panel').waitFor()
+  await page.keyboard.press('Escape')
   await stop.click()
   await page.getByText('录屏已保存', { exact: true }).waitFor()
   const state = await page.evaluate(() =>
@@ -154,21 +179,26 @@ async function verifyNarrowRecording() {
   assert.equal(state.workspacePath, project)
   assert(state.frames > 0)
   await page.keyboard.press('Escape')
+  await page.evaluate(async () => {
+    const { useVoiceInputStore } =
+      await import('/src/features/voice-input/voice-input-controller.ts')
+    useVoiceInputStore.setState({ notice: null })
+    window.statusFixture.restore()
+  })
+  const restored = await checkBarBounds(400)
+  assert.doesNotMatch(restored.fit, /stacked/, JSON.stringify(restored))
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setContentSize(1461, 780),
   )
-  pass('real local recording started from More and saved via the exposed stop button at 400px')
+  pass('400px: More and real stop/save with pending voice text, running work and eight hosts')
 }
 
-async function verifyRemoteLayout() {
+async function installQuotaFixture() {
   // Only the fixture owns remote identities and refresh results. No pairing or network I/O.
   await page.evaluate(async () => {
-    const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-    const { useFsStore } = await import('/src/stores/fs-store.ts')
     const { useRuntimeQuotaStore } =
       await import('/src/features/runtime-quota/runtime-quota-store.ts')
-    const { useTabStore } = await import('/src/stores/tab-store.ts')
-    const { useUpdateStore } = await import('/src/stores/update-store.ts')
+    const previous = useRuntimeQuotaStore.getState()
     const now = Date.now()
     const runtime = (runtimeId, usedPercent) => ({
       runtimeId,
@@ -231,11 +261,58 @@ async function verifyRemoteLayout() {
     })
     window.statusFixture = {
       calls,
+      restore: () => useRuntimeQuotaStore.setState(previous),
       setCount: (n) =>
         useRuntimeQuotaStore.setState({
           board: { nodes: nodes.slice(0, n + 1), sources: [], refreshedAt: now },
         }),
     }
+  })
+}
+
+async function checkBarBounds(width) {
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
+      ),
+  )
+  const metrics = await page.locator('.status-bar').evaluate((bar) => {
+    const visible = Array.from(bar.querySelectorAll('button')).filter((b) =>
+      b.checkVisibility({ visibilityProperty: true }),
+    )
+    const clipped = visible.filter((b) => {
+      const r = b.getBoundingClientRect()
+      return (
+        r.left < 0 ||
+        r.right > innerWidth ||
+        !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+      )
+    })
+    return {
+      clockFits: ['.status-bar-clock', '.status-bar-center'].every((selector) => {
+        const el = bar.querySelector(selector)
+        return el.scrollWidth <= el.clientWidth + 1
+      }),
+      width: innerWidth,
+      clipped: clipped.map((b) => b.title),
+      text: bar.innerText.replaceAll('\n', ' '),
+      fit: bar.dataset.fit,
+    }
+  })
+  assert(metrics.clockFits, JSON.stringify(metrics))
+  assert.equal(metrics.width, width)
+  assert.deepEqual(metrics.clipped, [])
+  return metrics
+}
+
+async function verifyRemoteLayout() {
+  await installQuotaFixture()
+  await page.evaluate(async () => {
+    const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
+    const { useFsStore } = await import('/src/stores/fs-store.ts')
+    const { useTabStore } = await import('/src/stores/tab-store.ts')
+    const { useUpdateStore } = await import('/src/stores/update-store.ts')
     useTabStore.setState({ activeTabId: null })
     useUpdateStore.setState((s) => ({
       snapshot: { ...s.snapshot, phase: 'idle', availableRelease: null },
@@ -256,38 +333,7 @@ async function verifyRemoteLayout() {
   })
   const resize = async (width) => {
     await page.setViewportSize({ width, height: 780 })
-    await page.evaluate(
-      () =>
-        new Promise((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
-        ),
-    )
-    const metrics = await page.locator('.status-bar').evaluate((bar) => {
-      const visible = Array.from(bar.querySelectorAll('button')).filter((b) =>
-        b.checkVisibility({ visibilityProperty: true }),
-      )
-      const clipped = visible.filter((b) => {
-        const r = b.getBoundingClientRect()
-        return (
-          r.left < 0 ||
-          r.right > innerWidth ||
-          !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
-        )
-      })
-      return {
-        clockFits: ['.status-bar-clock', '.status-bar-center'].every((selector) => {
-          const el = bar.querySelector(selector)
-          return el.scrollWidth <= el.clientWidth + 1
-        }),
-        width: innerWidth,
-        clipped: clipped.map((b) => b.title),
-        text: bar.innerText.replaceAll('\n', ' '),
-        fit: bar.dataset.fit,
-      }
-    })
-    assert(metrics.clockFits, JSON.stringify(metrics))
-    assert.equal(metrics.width, width)
-    assert.deepEqual(metrics.clipped, [])
+    const metrics = await checkBarBounds(width)
     if ([1461, 1000, 400].includes(width) && metrics.text.includes('副Mac-Pro'))
       await page
         .locator('.status-bar')
@@ -323,11 +369,18 @@ async function verifyRemoteLayout() {
   await page.keyboard.press('Escape')
   await choose('朗读')
   await page.locator('.tts-player-panel').waitFor()
-  await page.keyboard.press('Escape')
-  await choose('录屏')
+  await more.press('Enter')
+  const menu = page.locator('.status-more-panel')
+  await menu.waitFor()
+  assert.equal(await page.locator('.tts-player-panel').count(), 0)
+  await menu.getByRole('button', { name: '录屏', exact: true }).press('Enter')
   await page.locator('.recording-popover').waitFor()
   assert(await page.locator('.recording-primary').isDisabled())
+  await more.press('Space')
+  await menu.waitFor()
+  assert.equal(await page.locator('.recording-popover').count(), 0)
   await page.keyboard.press('Escape')
+  pass('keyboard activation switches between More, TTS and recording without stacking panels')
   await choose('刷新本机运行时额度')
   assert.deepEqual(await page.evaluate(() => window.statusFixture.calls), [
     'codexhost:fixture-1',
@@ -349,12 +402,41 @@ async function verifyRemoteLayout() {
   await resize(400)
   await choose('Git 状态')
   await page.getByRole('dialog', { name: 'Git 状态', exact: true }).waitFor()
+  await more.press('Enter')
+  await menu.waitFor()
+  assert.equal(await page.locator('.git-status-popover').count(), 0)
   await page.keyboard.press('Escape')
+  await verifyDownloadActions()
   await resize(1440)
   await page.locator('.status-bar-clock').waitFor()
   pass(
     'offline host, overview, Git, TTS, recording permissions and local quota remain reachable at 400px',
   )
+}
+
+async function verifyDownloadActions() {
+  for (const width of [400, 540, 700]) {
+    await page.setViewportSize({ width, height: 780 })
+    await page.evaluate(async () => {
+      const { useToastStore } = await import('/src/components/common/Toast.tsx')
+      useToastStore
+        .getState()
+        .show('已下载：' + '项目现场调试视频最终验收文件'.repeat(5) + '.mp4（下载）', 'success', {
+          durationMs: 8000,
+          actions: ['在 Finder 中显示', '打开'].map((label) => ({
+            label,
+            run: () => window.statusFixture.calls.push(label),
+          })),
+        })
+    })
+    await page.locator('.toast-dismiss').waitFor()
+    assert.equal(await page.locator('.toast-action').count(), 2)
+    await checkBarBounds(width)
+    await page.locator('.toast-action').last().click()
+    assert.equal(await page.evaluate(() => window.statusFixture.calls.pop()), '打开')
+    await page.locator('.toast').waitFor({ state: 'detached' })
+  }
+  pass('long download success keeps both actions and dismissal inside the window')
 }
 
 async function verifyClockLayout() {
@@ -365,6 +447,7 @@ async function verifyClockLayout() {
   await page.locator('.status-bar-clock').waitFor({ timeout: 90000 })
   await closeFirstUseDialog(page)
   if (process.argv.includes('--recording')) await verifyNarrowRecording()
+  else await addRunningWork()
   await page.evaluate(async () => {
     const { useTabStore } = await import('/src/stores/tab-store.ts')
     useTabStore
@@ -373,15 +456,11 @@ async function verifyClockLayout() {
   })
   await page.locator('.status-bar-url').waitFor({ state: 'attached' })
   await page.evaluate(async () => {
-    const { useAgentStore } = await import('/src/stores/agent-store.ts')
     const { useGitStore } = await import('/src/stores/git-store.ts')
     const { useUpdateStore } = await import('/src/stores/update-store.ts')
     const { useBrowserStore } = await import('/src/stores/browser-store.ts')
     const { useTabStore } = await import('/src/stores/tab-store.ts')
     const { useFsStore } = await import('/src/stores/fs-store.ts')
-    const agent = useAgentStore.getState()
-    const conversationId = agent.createConversation({ activate: false })
-    agent.setLoading(true, conversationId)
     const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
     const workspacePath = useFsStore.getState().workspacePath || '/fixture/status-bar'
     useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: workspacePath } })

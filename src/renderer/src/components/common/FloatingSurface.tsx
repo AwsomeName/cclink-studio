@@ -17,6 +17,7 @@ import {
 } from './floating-surface-position'
 import { useFloatingSurfaceRegistration } from './floating-surface-registry'
 import { useEscapeDismiss } from './dismissable-layer'
+import { listenForOutsideActivation } from './outside-activation'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 
 interface FloatingSurfaceProps {
@@ -124,9 +125,7 @@ export function FloatingSurface({
   useEffect(() => {
     if (!open) return
 
-    const handlePointerDown = (event: PointerEvent): void => {
-      const target = event.target as Node
-      if (anchorRef.current?.contains(target) || surfaceRef.current?.contains(target)) return
+    return listenForOutsideActivation(anchorRef, surfaceRef, (target) => {
       if (
         target instanceof Element &&
         target.closest('.unified-context-menu') &&
@@ -134,11 +133,7 @@ export function FloatingSurface({
       )
         return
       onRequestClose()
-    }
-    document.addEventListener('pointerdown', handlePointerDown, true)
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true)
-    }
+    })
   }, [anchorRef, onRequestClose, open])
 
   if (!open) return null

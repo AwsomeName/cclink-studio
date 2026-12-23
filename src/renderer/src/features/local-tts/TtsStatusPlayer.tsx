@@ -7,6 +7,7 @@ import { executeTtsCommand } from './tts-commands'
 import { useTabStore } from '../../stores/tab-store'
 import { useFloatingSurfaceRegistration } from '../../components/common/floating-surface-registry'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
+import { listenForOutsideActivation } from '../../components/common/outside-activation'
 import './local-tts.css'
 
 const labels: Record<TtsPhase, string> = {
@@ -51,17 +52,12 @@ export function TtsStatusPlayer(): React.ReactElement {
     }
     place()
     window.addEventListener('resize', place)
-    const outside = (event: PointerEvent) => {
-      if (
-        !rootRef.current?.contains(event.target as Node) &&
-        !panelRef.current?.contains(event.target as Node)
-      )
-        useTtsStore.setState({ open: false })
-    }
-    document.addEventListener('pointerdown', outside)
+    const removeOutside = listenForOutsideActivation(rootRef, panelRef, () =>
+      useTtsStore.setState({ open: false }),
+    )
     return () => {
       window.removeEventListener('resize', place)
-      document.removeEventListener('pointerdown', outside)
+      removeOutside()
     }
   }, [open])
   const active =
