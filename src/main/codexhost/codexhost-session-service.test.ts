@@ -1,3 +1,4 @@
+import { SnapshotTurns, knownTurns, restoreTurns } from './codexhost-snapshot-turns'
 import { sessionKey, projectSession } from './codexhost-session-key'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -188,6 +189,303 @@ describe('CodexHostSessionService', () => {
       expect(publish.mock.calls).toEqual(status === 'completed' ? [['再检查窄屏']] : [])
     },
   )
+
+  describe('verified incremental snapshots', () => {
+    const done = {
+      id: 'past',
+      status: 'completed',
+      startedAt: 0,
+      fingerprint: 'f',
+      items: [{ type: 'agentMessage', id: 'answer', text: 'first' }],
+    }
+    const stub = { id: done.id, status: done.status, fingerprint: 'f', unchanged: true, items: [] }
+    const known = { knownTurns: [{ id: done.id, fingerprint: 'f' }] }
+    function snapshot(...data: unknown[]) {
+      return {
+        thread: { id: 'th1', cwd: ref.path },
+        cursor: { epoch: 'e1', sequence: 3 },
+        turnsPage: { data },
+      }
+    }
+    let hello: () => void
+    let change: (method: string, sequence: number) => void
+    beforeEach(async () => {
+      store.upsert({
+        id: 'th1',
+        machineId: MACHINE,
+        workspacePath: ref.path,
+        title: 'test',
+        createdAt: 1,
+        updatedAt: 1,
+        harness: 'codex',
+      })
+      Object.assign(client, { supportsKnownTurns: true })
+      client.openEvents.mockResolvedValue(
+        new ReadableStream({
+          start(controller) {
+            change = (method, sequence) => {
+              const event = {
+                type: 'changed',
+                threadId: 'th1',
+                method,
+                cursor: { epoch: 'e1', sequence },
+              }
+              controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + '\n'))
+            }
+            hello = () =>
+              controller.enqueue(
+                new TextEncoder().encode(
+                  JSON.stringify({
+                    type: 'hello',
+                    reset: true,
+                    cursor: { epoch: 'e1', sequence: 1 },
+                  }) + '\n',
+                ),
+              )
+          },
+        }),
+      )
+      service.watch([MACHINE])
+      hello()
+      await vi.waitFor(() => expect(events.at(-1)?.link).toBe('online'))
+      client.snapshot.mockResolvedValueOnce(snapshot(done))
+      await service.readSession('th1', false)
+      expect(client.snapshot).toHaveBeenCalledWith('th1', { knownTurns: [] })
+    })
+
+    it('restores only offered rows, keeps approvals live, and replaces changed fingerprints', async () => {
+      const current = approvalSnapshot()
+      const live = { ...current.turnsPage.data[0], fingerprint: 'ignore' }
+      client.snapshot.mockResolvedValueOnce({ ...current, ...snapshot(live, stub) })
+      const view = await service.readSession('th1')
+      expect(client.snapshot).toHaveBeenLastCalledWith('th1', known)
+      expect(view.turns.map((t) => t.state)).toEqual(['completed', 'waiting-approval'])
+      expect(view.turns[0]?.items).toEqual([{ kind: 'assistant', id: 'answer', text: 'first' }])
+      expect(view.interactions.map((i) => i.requestId)).toEqual(['r1'])
+      client.snapshot.mockResolvedValueOnce(
+        snapshot({ ...done, fingerprint: 'new', items: [{ ...done.items[0], text: 'second' }] }),
+      )
+      const updated = await service.readSession('th1')
+      expect(client.snapshot).toHaveBeenLastCalledWith('th1', known)
+      expect(updated.interactions).toEqual([])
+      expect(updated.turns).toHaveLength(1)
+      expect(updated.turns[0]?.items[0]).toMatchObject({ text: 'second' })
+      client.snapshot.mockResolvedValueOnce(snapshot())
+      expect((await service.readSession('th1')).turns).toEqual([])
+      expect(client.snapshot).toHaveBeenLastCalledWith('th1', {
+        knownTurns: [{ id: 'past', fingerprint: 'new' }],
+      })
+    })
+
+    it('recovers a bad delta once without retrying a write or accepting placeholders on a full read', async () => {
+      client.snapshot
+        .mockResolvedValueOnce(snapshot({ ...stub, fingerprint: 'wrong' }))
+        .mockResolvedValueOnce(snapshot(done))
+      expect((await service.readSession('th1')).turns[0]?.items).toHaveLength(1)
+      expect(client.snapshot).toHaveBeenLastCalledWith('th1', { knownTurns: [] })
+      client.snapshot
+        .mockResolvedValueOnce({ ...snapshot(stub), cursor: { epoch: 'other' } })
+        .mockResolvedValueOnce(snapshot(stub))
+      await expect(service.readSession('th1')).rejects.toMatchObject({ code: 'FAILED' })
+      expect(client.snapshot).toHaveBeenCalledTimes(5)
+      expect(client.chat).not.toHaveBeenCalled()
+    })
+
+    function delayReply() {
+      let release!: (value: unknown) => void
+      let fail!: (error: Error) => void
+      const reply = new Promise((resolve, reject) => {
+        release = resolve
+        fail = reject
+      })
+      return { reply, release, fail }
+    }
+
+    it.each(['snapshot', 'missing thread', 'history'])(
+      'keeps the latest busy state and fingerprints after a late %s',
+      async (stage) => {
+        const { reply, release, fail } = delayReply()
+        const older = { ...snapshot(stub), cursor: { epoch: 'e1', sequence: 4 } }
+        const delayed = vi.fn(() => reply)
+        if (stage === 'history') {
+          client.snapshot.mockResolvedValueOnce({
+            ...older,
+            turnsPage: { ...older.turnsPage, nextCursor: 'next' },
+          })
+          client.call.mockResolvedValueOnce({}).mockImplementationOnce(delayed)
+        } else client.snapshot.mockImplementationOnce(delayed)
+        const earlier = service.readSession('th1')
+        await vi.waitFor(() => expect(delayed).toHaveBeenCalledOnce())
+        const current = {
+          ...snapshot({ ...done, fingerprint: 'fresh' }),
+          activeTurnId: 'active',
+          cursor: { epoch: 'e1', sequence: 5 },
+        }
+        client.snapshot.mockResolvedValueOnce(current)
+        await service.readSession('th1', false)
+        expect(service.connectionBusy(MACHINE)).toBe(true)
+        if (stage === 'missing thread') fail(new CodexHostError('remote-error', 'thread not found'))
+        else release(stage === 'history' ? { data: [] } : older)
+        await expect(earlier).rejects.toMatchObject({ code: 'STALE' })
+        expect(service.connectionBusy(MACHINE)).toBe(true)
+        client.snapshot.mockResolvedValueOnce(current)
+        await service.readSession('th1', false)
+        expect(client.snapshot).toHaveBeenLastCalledWith('th1', {
+          knownTurns: [{ id: done.id, fingerprint: 'fresh' }],
+        })
+        expect(client.snapshot).toHaveBeenCalledTimes(4)
+      },
+    )
+
+    it.each([
+      { owned: false, laterApproval: true },
+      { owned: true, laterApproval: true },
+      { owned: false, laterApproval: false },
+      { owned: true, laterApproval: false },
+    ])(
+      'rechecks only newer events at the original deadline %j',
+      async ({ owned, laterApproval }) => {
+        vi.useFakeTimers()
+        try {
+          if (owned) {
+            service.setChatEnabled(MACHINE, true)
+            client.snapshot.mockResolvedValueOnce(snapshot(stub))
+            await service.sendMessage({ sessionId: 'th1', text: 'test' })
+          }
+          const id = owned ? 't1' : 'running'
+          client.snapshot.mockResolvedValueOnce({
+            ...snapshot({ id, status: 'inProgress', items: [] }),
+            activeTurnId: id,
+          })
+          await service.readSession('th1', false, false)
+          change('turn/completed', 4)
+          await vi.advanceTimersByTimeAsync(100)
+          const { reply, release } = delayReply()
+          client.snapshot.mockReturnValueOnce(reply)
+          const reading = service.readSession('th1', false, false)
+          await vi.advanceTimersByTimeAsync(10)
+          const reads = client.snapshot.mock.calls.length
+          if (laterApproval) {
+            change('item/commandExecution/requestApproval', 5)
+            change('interaction/updated', 6)
+            await vi.advanceTimersByTimeAsync(0)
+            client.snapshot.mockResolvedValueOnce({
+              ...approvalSnapshot(),
+              thread: { id: 'th1', cwd: ref.path },
+              cursor: { epoch: 'e1', sequence: 6 },
+            })
+          }
+          release({ ...snapshot({ ...done, id }), cursor: { epoch: 'e1', sequence: 4 } })
+          await reading
+          await vi.advanceTimersByTimeAsync(139)
+          expect(client.snapshot).toHaveBeenCalledTimes(reads)
+          await vi.advanceTimersByTimeAsync(1)
+          expect(service.connectionBusy(MACHINE)).toBe(laterApproval)
+          await vi.advanceTimersByTimeAsync(250)
+          expect(client.snapshot).toHaveBeenCalledTimes(reads + Number(laterApproval))
+          expect(client.respond).not.toHaveBeenCalled()
+        } finally {
+          vi.useRealTimers()
+        }
+      },
+    )
+
+    it('lets an already dispatched recheck land after retiring the earlier owned turn', async () => {
+      vi.useFakeTimers()
+      try {
+        service.setChatEnabled(MACHINE, true)
+        client.snapshot.mockResolvedValueOnce(snapshot(stub))
+        await service.sendMessage({ sessionId: 'th1', text: 'test' })
+        const terminal = delayReply()
+        const approval = delayReply()
+        client.snapshot.mockReturnValueOnce(terminal.reply).mockReturnValueOnce(approval.reply)
+        const reading = service.readSession('th1', false)
+        change('item/commandExecution/requestApproval', 5)
+        await vi.advanceTimersByTimeAsync(250)
+        expect(client.snapshot).toHaveBeenCalledTimes(4)
+        terminal.release(snapshot({ ...done, id: 't1' }))
+        await reading
+        approval.release({ ...approvalSnapshot(), cursor: { epoch: 'e1', sequence: 5 } })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(service.connectionBusy(MACHINE)).toBe(true)
+        expect(client.respond).not.toHaveBeenCalled()
+        expect(client.chat).toHaveBeenCalledOnce()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('does not restore a running turn when its review finishes after completion', async () => {
+      service.setChatEnabled(MACHINE, true)
+      client.snapshot
+        .mockResolvedValueOnce(snapshot(stub))
+        .mockResolvedValueOnce(structuredApproval())
+      await service.sendMessage({ sessionId: 'th1', text: 'write it' })
+      const decision = delayReply()
+      authorize.mockReturnValueOnce(decision.reply)
+      const earlier = service.readSession('th1')
+      await vi.waitFor(() => expect(authorize).toHaveBeenCalledOnce())
+      client.snapshot.mockResolvedValueOnce(snapshot({ ...done, id: 't1' }))
+      await service.readSession('th1', false)
+      expect(service.connectionBusy(MACHINE)).toBe(false)
+      decision.release({ behavior: 'allow' })
+      await expect(earlier).rejects.toMatchObject({ code: 'STALE' })
+      expect(service.connectionBusy(MACHINE)).toBe(false)
+      expect(client.respond).not.toHaveBeenCalled()
+    })
+
+    it('never reuses a page across a reset even if the epoch string is unchanged', async () => {
+      const start = events.length
+      hello()
+      await vi.waitFor(() => expect(events.length).toBeGreaterThan(start))
+      client.snapshot.mockResolvedValueOnce(snapshot(done))
+      await service.readSession('th1')
+      expect(client.snapshot).toHaveBeenLastCalledWith('th1', { knownTurns: [] })
+    })
+
+    it('bounds retained pages and keeps projects, active rows and evicted offers separate', () => {
+      const cache = new SnapshotTurns('e1', Buffer.byteLength(JSON.stringify(done)))
+      cache.remember('a', snapshot(done))
+      const page = cache.get('a')
+      cache.remember('b', snapshot(done))
+      expect(cache.get('a')).toBeUndefined()
+      expect(knownTurns(cache.get('b'))).toEqual(known.knownTurns)
+      expect(restoreTurns(snapshot(stub), page)).toEqual(snapshot(done))
+      expect(restoreTurns(snapshot(stub), cache.get('a'))).toBeUndefined()
+      expect(restoreTurns({ ...snapshot(stub), activeTurnId: done.id }, page)).toBeUndefined()
+      cache.remember('b', snapshot({ ...done, fingerprint: 'x'.repeat(129) }))
+      expect(cache.get('b')).toBeUndefined()
+    })
+
+    it('uses the same hints for preflight, but still requires live permission and an exact receipt', async () => {
+      service.setChatEnabled(MACHINE, true)
+      const send = () => service.sendMessage({ sessionId: 'th1', text: 'test' })
+      client.snapshot.mockResolvedValueOnce({ ...snapshot(stub), activeTurnId: 'other' })
+      await expect(send()).rejects.toMatchObject({ code: 'BUSY' })
+      expect(client.snapshot).toHaveBeenLastCalledWith('th1', known)
+      client.snapshot.mockResolvedValueOnce({
+        ...snapshot(stub),
+        configuration: { effectivePermissionModeId: ':full' },
+      })
+      await expect(send()).rejects.toMatchObject({ code: 'UNATTENDED' })
+      expect(client.chat).not.toHaveBeenCalled()
+      client.snapshot.mockResolvedValueOnce(snapshot(stub))
+      client.chat.mockRejectedValueOnce(new CodexHostError('timeout', 'lost'))
+      await expect(send()).rejects.toMatchObject({ code: 'DELIVERY_UNKNOWN' })
+      client.snapshot.mockResolvedValueOnce(snapshot(stub))
+      expect((await service.readSession('th1')).delivery?.state).toBe('unknown')
+      await expect(send()).rejects.toMatchObject({ code: 'DELIVERY_UNKNOWN' })
+      const clientId = client.chat.mock.calls[0]![1].clientUserMessageId
+      client.snapshot.mockResolvedValueOnce(
+        snapshot(
+          { id: 'new', status: 'completed', items: [{ type: 'userMessage', clientId }] },
+          stub,
+        ),
+      )
+      expect((await service.readSession('th1')).delivery?.state).toBe('accepted')
+      expect(client.chat).toHaveBeenCalledTimes(1)
+    })
+  })
 
   it('keeps same-named Host threads apart in storage, dispatch, events and removal', async () => {
     const a = {

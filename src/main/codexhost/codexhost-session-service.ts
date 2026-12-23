@@ -58,12 +58,12 @@ import {
   record,
   text,
   type CodexHostEventCursor,
-  type CodexHostKnownTurn,
   type CodexHostClientOptions,
 } from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
 import type { CodexHostConnections } from './codexhost-remote-provider'
 import { parseCodexHostOrigin } from './codexhost-origin'
+import { SnapshotTurns, knownTurns, restoreTurns } from './codexhost-snapshot-turns'
 import { projectSnapshot } from './codexhost-session-projection'
 import type { CodexHostSessionStore } from './codexhost-session-store'
 import { RECENT_TURNS, readOlderTurns, readTurnPage } from './codexhost-turn-history'
@@ -125,6 +125,7 @@ interface MachineLink {
   localOffline?: boolean
   resets?: number
   supportsKnownTurns?: boolean
+  recent?: SnapshotTurns
   steady?: boolean
   deferBackground?: boolean
   attempt?: AbortController
@@ -152,7 +153,6 @@ interface OwnedTurn {
 }
 
 interface SessionRuntime {
-  preflightTurns?: CodexHostKnownTurn[]
   delivery?: CodexHostDelivery
   submitting?: boolean
   home?: { command: string; turnId?: string }
@@ -178,6 +178,9 @@ interface SessionRuntime {
   automaticTurn?: OwnedTurn
   approval?: CodexHostSessionView['approval']
   refresh?: ReturnType<typeof setTimeout>
+  refreshRevision: number
+  readsStarted: number
+  readsLanded: number
   generation?: number
 }
 
@@ -523,18 +526,26 @@ export class CodexHostSessionService {
 
   private invalidate(runtime: SessionRuntime) {
     runtime.generation = (runtime.generation ?? 0) + 1
+    this.retireTurn(runtime, runtime.refreshRevision)
+  }
+
+  // A terminal snapshot retires ownership, but newer reads (including a fired timer) stay valid.
+  private retireTurn(runtime: SessionRuntime, refreshRevision: number) {
     runtime.confirmedStop = undefined
     runtime.automaticTurn?.controller.abort()
     runtime.starting = undefined
     runtime.automaticTurn = undefined
-    clearTimeout(runtime.refresh)
-    runtime.refresh = undefined
+    if (runtime.refreshRevision === refreshRevision) {
+      clearTimeout(runtime.refresh)
+      runtime.refresh = undefined
+    }
   }
 
   private clearRuntime(id: string) {
     const runtime = this.runtimes.get(id)
     if (!runtime) return
     this.invalidate(runtime)
+    for (const link of this.links.values()) link.recent?.forget(id)
     this.runtimes.delete(id)
   }
 
@@ -927,15 +938,12 @@ export class CodexHostSessionService {
     session: CodexHostSessionSummary,
     afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>,
   ): Promise<void> {
-    // The ordinary preflight only needs fresh metadata. Never omit a turn for display,
-    // receipt reconciliation, or afterStop, which must inspect the last interruption.
-    const link = this.links.get(connection.id)
-    const known =
-      !afterStop && link?.supportsKnownTurns
-        ? this.runtime(sessionKey(session)).preflightTurns
-        : undefined
+    // A replacement must inspect the actual interruption, even on a cache hit.
+    const known = afterStop
+      ? []
+      : knownTurns(this.links.get(connection.id)?.recent?.get(sessionKey(session)))
     const snapshot = await this.remote(connection, () =>
-      known?.length
+      known.length
         ? client.snapshot(session.id, { knownTurns: known })
         : client.snapshot(session.id),
     )
@@ -1010,6 +1018,7 @@ export class CodexHostSessionService {
     client: CodexHostClient,
     session: CodexHostSessionSummary,
     includeHistory: boolean,
+    cache?: SnapshotTurns,
   ): Promise<{ snapshot: Record<string, unknown>; elsewhere?: string }> {
     let thread: Record<string, unknown> = {}
     try {
@@ -1023,13 +1032,23 @@ export class CodexHostSessionService {
     }
     await this.requireOwnCwd(session, thread)
     if (record(thread['status'])['type'] !== 'notLoaded') {
-      const fingerprints = this.links.get(session.machineId)?.supportsKnownTurns
-      const snapshot = fingerprints
-        ? await client.snapshot(session.id, { knownTurns: [] })
-        : await client.snapshot(session.id)
-      await this.requireOwnCwd(session, record(snapshot.thread))
-      if (!Array.isArray(record(snapshot.turnsPage).data))
-        throw new CodexHostSessionError('FAILED', '远端会话快照不完整，请刷新会话')
+      const offered = cache?.get(sessionKey(session))
+      const read = async (page: typeof offered) => {
+        const snapshot = cache
+          ? await client.snapshot(session.id, { knownTurns: knownTurns(page) })
+          : await client.snapshot(session.id)
+        await this.requireOwnCwd(session, record(snapshot.thread))
+        const matches =
+          cache &&
+          record(snapshot.cursor).epoch === cache.epoch &&
+          record(snapshot.thread).id === session.id
+        return restoreTurns(snapshot, matches ? page : undefined)
+      }
+      let snapshot = await read(offered)
+      // A malformed delta is never an empty conversation. Retry the read only, once.
+      if (!snapshot && offered && this.links.get(session.machineId)?.recent === cache)
+        snapshot = await read(undefined)
+      if (!snapshot) throw new CodexHostSessionError('FAILED', '远端会话快照不完整，请刷新会话')
       return { snapshot }
     }
     const page = await readTurnPage(client, session.id, includeHistory ? RECENT_TURNS : 1)
@@ -1070,32 +1089,28 @@ export class CodexHostSessionService {
     let snapshot: Record<string, unknown>
     let elsewhere: string | undefined
     let historyIncomplete = false
+    const ticket = ++runtime.readsStarted
+    const refreshRevision = runtime.refreshRevision
+    const cache = watched?.recent
     const resets = watched?.resets
     const stale = () =>
-      watched &&
-      (watched.attempt !== attempt ||
-        attempt?.signal.aborted ||
-        watched.resets !== resets ||
-        this.links.get(connection.id) !== watched)
+      runtime.readsLanded > ticket ||
+      runtime.generation !== generation ||
+      this.runtimes.get(key) !== runtime ||
+      (watched &&
+        (watched.attempt !== attempt ||
+          attempt?.signal.aborted ||
+          watched.resets !== resets ||
+          this.links.get(connection.id) !== watched))
     try {
-      ;({ snapshot, elsewhere } = await this.readContent(client, session, includeHistory))
+      ;({ snapshot, elsewhere } = await this.readContent(client, session, includeHistory, cache))
       const page = record(snapshot['turnsPage'])
       const cursor = text(page['nextCursor'])
-      if (stale()) throw new CodexHostSessionError('STALE', '连接已变化，请重新核对会话')
-      if (
-        watched?.supportsKnownTurns &&
-        runtime.generation === generation &&
-        Array.isArray(page.data)
-      ) {
-        runtime.preflightTurns = page.data.slice(0, RECENT_TURNS).flatMap((raw: unknown) => {
-          const turn = record(raw)
-          const id = text(turn.id)
-          const fingerprint = text(turn.fingerprint)
-          return id && id.length <= 512 && fingerprint && fingerprint.length <= 128
-            ? [{ id, fingerprint }]
-            : []
-        })
-      }
+      if (stale()) throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
+      // Only a newer reply supersedes this read. Starting another read must not starve updates.
+      runtime.readsLanded = ticket
+      if (cache && watched?.recent === cache && record(snapshot.thread).id === session.id)
+        cache.remember(key, snapshot)
       historyIncomplete = !!cursor && !includeHistory
       if (includeHistory && cursor) {
         const epoch = text(record(snapshot['cursor'])['epoch']) ?? ''
@@ -1135,20 +1150,15 @@ export class CodexHostSessionService {
         }
       }
     } catch (error) {
-      if (!stale() && threadGone(error)) {
-        if (
-          runtime.starting ||
-          runtime.generation !== generation ||
-          this.runtimes.get(key) !== runtime
-        )
+      if (threadGone(error)) {
+        if (stale() || runtime.starting)
           throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
         this.clearRuntime(key)
         return { session, link, turns: [], interactions: [], removed: true }
       }
       throw this.mapError(error, connection, attempt)
     }
-    if (stale() || runtime.generation !== generation || this.runtimes.get(key) !== runtime)
-      throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
+    if (stale()) throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
     const epoch = text(record(snapshot['cursor'])['epoch'])
     // A turn that was running under an older epoch was interrupted by the Host restarting.
     if (epoch && runtime.activeTurn && runtime.activeTurn.epoch !== epoch) {
@@ -1190,23 +1200,6 @@ export class CodexHostSessionService {
       runtime.approval = undefined
     }
     if (
-      automatic &&
-      turn &&
-      runtime.automaticTurn === turn &&
-      epoch &&
-      projected.activeTurnId === turn.id
-    ) {
-      turn.epoch = epoch
-      const handled = new Set<CodexHostRequestId>()
-      for (const item of projected.interactions) {
-        if (
-          await this.answerOwned(session, connection, client, runtime, turn, epoch, item, snapshot)
-        )
-          handled.add(item.requestId)
-      }
-      if (handled.size) projected = projectSnapshot(snapshot, runtime, handled)
-    }
-    if (
       turn &&
       runtime.automaticTurn === turn &&
       !projected.activeTurnId &&
@@ -1228,7 +1221,7 @@ export class CodexHostSessionService {
         projected.suggestion
       )
         publishSuggestion(turn.suggestion, projected.suggestion)
-      this.invalidate(runtime)
+      this.retireTurn(runtime, refreshRevision)
     }
     if (
       runtime.home?.turnId &&
@@ -1246,6 +1239,48 @@ export class CodexHostSessionService {
     runtime.hasPendingWork = !!projected.activeTurnId || projected.interactions.length > 0
     if (projected.activeTurnId && epoch) {
       runtime.activeTurn = { id: projected.activeTurnId, epoch }
+    } else if (
+      runtime.refresh &&
+      runtime.refreshRevision === refreshRevision &&
+      !runtime.automaticTurn &&
+      !runtime.hasPendingWork &&
+      !runtime.stopping.size &&
+      epoch &&
+      runtime.activeTurn?.epoch === epoch &&
+      projected.turns.some(
+        (t) =>
+          t.id === runtime.activeTurn?.id &&
+          ['completed', 'interrupted', 'failed'].includes(t.state),
+      )
+    ) {
+      // A read started after the event has already confirmed this exact turn ended.
+      clearTimeout(runtime.refresh)
+      runtime.refresh = undefined
+    }
+    // Commit the snapshot before awaiting an approval. A slow reviewer must never write
+    // the old busy state back over a newer terminal snapshot.
+    if (
+      automatic &&
+      turn &&
+      runtime.automaticTurn === turn &&
+      epoch &&
+      projected.activeTurnId === turn.id
+    ) {
+      turn.epoch = epoch
+      const handled = new Set<CodexHostRequestId>()
+      for (const item of projected.interactions) {
+        if (
+          await this.answerOwned(session, connection, client, runtime, turn, epoch, item, snapshot)
+        )
+          handled.add(item.requestId)
+        // Concurrent reads may share a decision for this turn, but never revive a retired one.
+        if (
+          runtime.readsLanded > ticket &&
+          (runtime.automaticTurn !== turn || runtime.activeTurn?.id !== turn.id)
+        )
+          throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
+      }
+      if (handled.size) projected = projectSnapshot(snapshot, runtime, handled)
     }
     return {
       session,
@@ -1638,8 +1673,7 @@ export class CodexHostSessionService {
   private schedulePendingRead(id: string, sourceMachineId?: string) {
     const runtime = this.runtimes.get(id)
     const turn = runtime?.automaticTurn
-    if (!runtime || runtime.refresh || !(turn || runtime.hasPendingWork || runtime.stopping.size))
-      return
+    if (!runtime || !(turn || runtime.hasPendingWork || runtime.stopping.size)) return
     const machineId = turn?.machineId ?? this.machineOf(id)
     if (
       !machineId ||
@@ -1647,10 +1681,13 @@ export class CodexHostSessionService {
       !hasCodexHostStream(this.links.get(machineId)?.state)
     )
       return
+    // Coalesce events without moving the deadline. An in-flight read covers only prior events.
+    runtime.refreshRevision++
+    if (runtime.refresh) return
     runtime.refresh = setTimeout(() => {
       runtime.refresh = undefined
-      if (!this.disposed && runtime.automaticTurn === turn)
-        void this.readSession(id, false, !!turn).catch(() => {
+      if (!this.disposed && this.runtimes.get(id) === runtime)
+        void this.readSession(id, false, !!runtime.automaticTurn).catch(() => {
           /* The next Host invalidation re-reads the facts. */
         })
     }, 250)
@@ -1921,7 +1958,13 @@ export class CodexHostSessionService {
   private runtime(sessionId: string): SessionRuntime {
     let runtime = this.runtimes.get(sessionId)
     if (!runtime) {
-      runtime = { reasons: new Map(), stopping: new Set() }
+      runtime = {
+        reasons: new Map(),
+        stopping: new Set(),
+        refreshRevision: 0,
+        readsStarted: 0,
+        readsLanded: 0,
+      }
       this.runtimes.set(sessionId, runtime)
     }
     return runtime
@@ -2074,6 +2117,7 @@ export class CodexHostSessionService {
       link.steady = false
       link.deferBackground = retry.flapping
       const attempt = new AbortController()
+      link.recent = undefined
       link.attempt = attempt
       const abortAttempt = () => attempt.abort()
       link.controller.signal.addEventListener('abort', abortAttempt, { once: true })
@@ -2280,11 +2324,9 @@ export class CodexHostSessionService {
       const refreshFiles = Boolean(reset || (opened && link.retries > 0))
       if (reset || opened) {
         if (refreshFiles) this.options.invalidateFileAccess?.(machineId)
+        link.recent = link.supportsKnownTurns && epoch ? new SnapshotTurns(epoch) : undefined
         for (const [id, runtime] of this.runtimes)
-          if ((runtime.history || runtime.preflightTurns) && this.machineOf(id) === machineId) {
-            runtime.history = undefined
-            runtime.preflightTurns = undefined
-          }
+          if (runtime.history && this.machineOf(id) === machineId) runtime.history = undefined
       }
       onOnline()
       // hello's cursor is the end of a replay: keep the old one until the replay was handled.
