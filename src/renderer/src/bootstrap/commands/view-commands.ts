@@ -110,10 +110,8 @@ export function createViewCommands(deps: ViewCommandDeps): Command[] {
       label: '切换主题（深色/浅色）',
       category: '主题',
       action: () => {
-        const cur = document.documentElement.getAttribute('data-theme') || 'dark'
-        const next = cur === 'dark' ? 'light' : 'dark'
-        document.documentElement.setAttribute('data-theme', next)
-        useThemeStore.getState().setTheme(next)
+        const { resolvedTheme, setTheme } = useThemeStore.getState()
+        setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')
       },
     },
   ]

@@ -60,6 +60,7 @@ if (typeof window !== 'undefined') {
 }
 
 export const windowApi: WindowApiContract = {
+  setThemeSource: (theme) => invokeIpcContract(windowIpc.setThemeSource, theme),
   copyContextImage: async () => {
     const target = contextImage
     contextImage = undefined

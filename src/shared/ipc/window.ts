@@ -7,6 +7,13 @@ export interface WindowOperationResult {
   success: boolean
 }
 
+export type ThemeSource = 'dark' | 'light' | 'system'
+type ThemeSourceResult = { success: true; resolvedTheme: 'dark' | 'light' } | { success: false }
+
+export function isThemeSource(value: unknown): value is ThemeSource {
+  return value === 'dark' || value === 'light' || value === 'system'
+}
+
 export interface ToggleFullscreenResult extends WindowOperationResult {
   fullscreen?: boolean
 }
@@ -90,6 +97,7 @@ export function isMenuCommand(value: unknown): value is MenuCommandId {
   return menuCommandIds.some((id) => id === value)
 }
 export interface WindowApiContract {
+  setThemeSource: (theme: ThemeSource) => Promise<ThemeSourceResult>
   syncMenuKeys: (keys: MenuKeys) => Promise<WindowOperationResult>
   onMenuCommand: (callback: (command: MenuCommandId) => void) => () => void
   copyContextImage: () => Promise<WindowOperationResult>
@@ -108,6 +116,13 @@ export interface WindowApiContract {
 }
 
 export const windowIpc = {
+  setThemeSource: defineIpcInvoke<[ThemeSource], ThemeSourceResult>(
+    'window:setThemeSource',
+    (args) => {
+      if (args.length !== 1 || !isThemeSource(args[0])) throw new Error('无效的主题设置')
+      return [args[0]]
+    },
+  ),
   syncMenuKeys: defineIpcInvoke<[MenuKeys], WindowOperationResult>(
     'window:syncMenuKeys',
     (args) => {

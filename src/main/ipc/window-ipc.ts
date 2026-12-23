@@ -9,7 +9,7 @@
  * - window:focusRenderer    — 从内嵌视图把原生焦点切回工作台
  */
 
-import { app, type BrowserWindow } from 'electron'
+import { app, nativeTheme, type BrowserWindow } from 'electron'
 import type { WindowRecorder } from '../recording/window-recorder'
 import { windowIpc, type MenuKeys } from '../../shared/ipc/window'
 import { windowIpcEvents } from '../../shared/ipc/window'
@@ -23,6 +23,16 @@ export function registerWindowIpc(
   recorder?: WindowRecorder,
   syncMenuKeys?: (keys: MenuKeys) => void,
 ): () => void {
+  registerTrustedIpcContract(windowIpc.setThemeSource, trustedRendererGuard, (event, theme) => {
+    if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents)
+      return { success: false } as const
+    // Chromium 会同步更新已有和新建网页的 prefers-color-scheme，无需刷新页面。
+    nativeTheme.themeSource = theme
+    return {
+      success: true,
+      resolvedTheme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
+    } as const
+  })
   registerTrustedIpcContract(windowIpc.syncMenuKeys, trustedRendererGuard, (event, keys) => {
     if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !syncMenuKeys)
       return { success: false }

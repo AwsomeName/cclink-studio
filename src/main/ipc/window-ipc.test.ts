@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { app } from 'electron'
+import { app, nativeTheme } from 'electron'
 import { registerWindowIpc } from './window-ipc'
 
 const mockIpcMain = vi.hoisted(() => ({
@@ -11,6 +11,12 @@ const mockIpcMain = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   app: { quit: vi.fn() },
+  nativeTheme: {
+    themeSource: 'system',
+    get shouldUseDarkColors() {
+      return this.themeSource !== 'light'
+    },
+  },
   ipcMain: mockIpcMain,
 }))
 
@@ -18,6 +24,27 @@ describe('registerWindowIpc', () => {
   beforeEach(() => {
     mockIpcMain.handlers.clear()
     mockIpcMain.handle.mockClear()
+  })
+
+  it('only accepts an explicit theme source from the trusted main window', () => {
+    const sender = createWebContents()
+    const mainWindow = createMainWindow(sender)
+    registerWindowIpc(mainWindow as never, createGuard(sender) as never)
+    const apply = mockIpcMain.handlers.get('window:setThemeSource')!
+    expect(() => apply({ sender: {} }, 'dark')).toThrow('untrusted')
+    expect(() => apply({ sender }, 'auto')).toThrow()
+    expect(() => apply({ sender }, 'dark', 'light')).toThrow()
+    expect(nativeTheme.themeSource).toBe('system')
+    for (const theme of ['dark', 'light', 'system']) {
+      expect(apply({ sender }, theme)).toEqual({
+        success: true,
+        resolvedTheme: theme === 'light' ? 'light' : 'dark',
+      })
+      expect(nativeTheme.themeSource).toBe(theme)
+    }
+    mainWindow.isDestroyed.mockReturnValue(true)
+    expect(apply({ sender }, 'light')).toEqual({ success: false })
+    expect(nativeTheme.themeSource).toBe('system')
   })
 
   it('moves native focus back to the trusted workbench renderer', () => {

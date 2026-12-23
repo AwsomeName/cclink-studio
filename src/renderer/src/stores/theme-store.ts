@@ -1,6 +1,7 @@
 import { create } from 'zustand'
+import { isThemeSource, type ThemeSource } from '@shared/ipc/window'
 
-export type Theme = 'dark' | 'light' | 'system'
+export type Theme = ThemeSource
 
 interface ThemeState {
   /** 用户选择的主题 */
@@ -17,7 +18,7 @@ function loadSavedTheme(): Theme {
   try {
     if (typeof localStorage === 'undefined') return 'dark'
     const saved = localStorage.getItem('cclink-studio-theme')
-    if (saved === 'dark' || saved === 'light' || saved === 'system') return saved
+    if (isThemeSource(saved)) return saved
   } catch {
     // localStorage 不可用
   }
@@ -37,24 +38,39 @@ function applyTheme(resolved: 'dark' | 'light'): void {
   document.documentElement.setAttribute('data-theme', resolved)
 }
 
-export const useThemeStore = create<ThemeState>((set) => {
+export const useThemeStore = create<ThemeState>((set, get) => {
+  function updateSystemTheme(resolvedTheme: ThemeState['resolvedTheme']): void {
+    if (get().theme !== 'system' || get().resolvedTheme === resolvedTheme) return
+    applyTheme(resolvedTheme)
+    set({ resolvedTheme })
+  }
+
+  let revision = 0
+  async function syncNativeTheme(theme: Theme): Promise<void> {
+    if (typeof window === 'undefined' || !window.cclinkStudio?.window?.setThemeSource) return
+    const request = ++revision
+    try {
+      const result = await window.cclinkStudio.window.setThemeSource(theme)
+      if (request !== revision) return
+      // 从指定颜色切回系统时，后台窗口可能尚未收到媒体查询的 change 事件。
+      if (result.success) updateSystemTheme(result.resolvedTheme)
+      else console.warn('[Theme] 主窗口未应用主题设置')
+    } catch (error) {
+      console.warn('[Theme] 原生主题同步失败', error)
+    }
+  }
+
   const initial = loadSavedTheme()
   const resolved = resolveTheme(initial)
 
   // 初始化时应用主题
   applyTheme(resolved)
+  void syncNativeTheme(initial)
 
   // 监听系统主题变化（仅在 system 模式下生效）
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
-    mediaQuery.addEventListener('change', () => {
-      const current = useThemeStore.getState().theme
-      if (current === 'system') {
-        const newResolved = resolveTheme('system')
-        applyTheme(newResolved)
-        set({ resolvedTheme: newResolved })
-      }
-    })
+    mediaQuery.addEventListener('change', () => updateSystemTheme(resolveTheme('system')))
   }
 
   return {
@@ -64,6 +80,7 @@ export const useThemeStore = create<ThemeState>((set) => {
     setTheme: (theme) => {
       const resolved = resolveTheme(theme)
       applyTheme(resolved)
+      void syncNativeTheme(theme)
       try {
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem('cclink-studio-theme', theme)
