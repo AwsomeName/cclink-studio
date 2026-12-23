@@ -1250,9 +1250,7 @@ async function main() {
       'saved math Markdown was blocked when reopened',
     )
     assert(
-      ((await editor.textContent()) ?? '').includes(
-        'w_{t+1} = w_t + \\eta x_t y_t',
-      ),
+      ((await editor.textContent()) ?? '').includes('w_{t+1} = w_t + \\eta x_t y_t'),
       'reopened Markdown did not retain display math',
     )
     return 'inline/display math stayed editable and survived save/reopen as plain text'
@@ -1607,6 +1605,10 @@ async function main() {
     await page
       .locator('[data-context-action="file.paste-entry"]')
       .evaluate((element) => element.click())
+    await activeFileTree
+      .locator('.file-tree-children .file-tree-item.file', { hasText: 'todo-renamed 副本.txt' })
+      .first()
+      .waitFor({ timeout: 10_000 })
     const duplicateCopy = await page.evaluate(
       async (path) => window.cclinkStudio.fs.stat(path),
       `${workspaceDir}/archive/todo-renamed 副本.txt`,

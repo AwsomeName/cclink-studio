@@ -178,11 +178,14 @@ export function createDevelopmentSmoke(
 }
 
 export function createViewSmokeRuntime(url) {
-  return createRuntime(createSmokeRuntime(url))
+  return createRuntime({
+    ...createSmokeRuntime(url),
+    fileClipboard: basename(new URL(url).pathname) === 'workflow-smoke.mjs',
+  })
 }
 
 function createRuntime(
-  { runDir, logFile, rootDir, rendererOrigin, kicad, terminal },
+  { runDir, logFile, rootDir, rendererOrigin, kicad, terminal, fileClipboard },
   integration,
   development = false,
   scenario,
@@ -269,6 +272,7 @@ function createRuntime(
             TMPDIR: home,
             CCLINK_STUDIO_TEST_FREEROUTING: freerouting,
             CCLINK_SMOKE_TERMINAL: terminal ? '1' : undefined,
+            CCLINK_SMOKE_FILE_CLIPBOARD: fileClipboard ? '1' : undefined,
             CCLINK_SMOKE_KICAD: kicad ? '1' : undefined,
             CCLINK_SMOKE_HOME: home,
             ELECTRON_RUN_AS_NODE: undefined,

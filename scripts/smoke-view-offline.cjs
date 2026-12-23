@@ -31,6 +31,30 @@ net.Socket.prototype.connect = function (...args) {
   return connect.apply(this, args)
 }
 const cp = require('node:child_process')
+// The internal file-tree copy needs a stable pasteboard generation across both
+// IPC calls. Keep the user's Finder contents and osascript outside this fixture.
+function offlinePasteboard(argv) {
+  if (
+    process.env.CCLINK_SMOKE_FILE_CLIPBOARD !== '1' ||
+    !Array.isArray(argv) ||
+    argv.length !== 4 ||
+    argv[0] !== '-l' ||
+    argv[1] !== 'JavaScript' ||
+    argv[2] !== '-e'
+  )
+    return
+  const script = argv[3]
+  if (script === "ObjC.import('AppKit'); Number($.NSPasteboard.generalPasteboard.changeCount)")
+    return '1\n'
+  if (
+    typeof script === 'string' &&
+    script.includes('const board = $.NSPasteboard.generalPasteboard') &&
+    script.includes('const items = board.pasteboardItems') &&
+    script.trimEnd().endsWith('JSON.stringify({revision,urls})')
+  )
+    return JSON.stringify({ revision: 1, urls: [] })
+}
+
 for (const key of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']) {
   const original = cp[key]
   function check(file, args) {
@@ -128,6 +152,10 @@ for (const key of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFi
   const custom = require('node:util').promisify.custom
   if (original[custom])
     cp[key][custom] = async function (file, ...args) {
+      if (key === 'execFile' && file === '/usr/bin/osascript') {
+        const stdout = offlinePasteboard(args[0])
+        if (stdout !== undefined) return { stdout, stderr: '' }
+      }
       check(file, args)
       return original[custom].call(this, file, ...args)
     }
