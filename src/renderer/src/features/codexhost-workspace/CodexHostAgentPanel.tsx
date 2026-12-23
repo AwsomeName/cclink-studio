@@ -35,6 +35,7 @@ import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/worksp
 import { useUIStore } from '../../stores/ui-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
+  codexHostWorkspaceEntry,
   EMPTY_DRAFT,
   enqueueCodexHostMessage,
   stopCodexHost,
@@ -93,8 +94,7 @@ const itemStatus = (status: string): string => ITEM_STATUS_TEXT[status] ?? statu
 const ACTIVE_STATES = new Set(['running', 'waiting-question', 'waiting-approval', 'stopping'])
 
 export function useWorkspaceEntry(workspaceRef: RemoteWorkspaceRef) {
-  const key = workspaceRefKey(workspaceRef)!
-  const entry = useCodexHostSessionStore((state) => state.workspaces[key])
+  const entry = useCodexHostSessionStore((state) => codexHostWorkspaceEntry(state, workspaceRef))
   const link = useCodexHostSessionStore((state) => state.links[workspaceRef.endpointId])
   useEffect(() => {
     startCodexHostSessionSync()

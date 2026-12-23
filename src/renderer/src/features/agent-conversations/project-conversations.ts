@@ -1,3 +1,4 @@
+import { useClearArchivedPins } from './session-pins'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
 import { isHubWorkspace } from '../workspace-open/fixed-spaces-store'
@@ -93,6 +94,7 @@ export function useProjectSessions(workspace: WorkspaceRef, source?: string) {
     () => projectConversationGroups(order, conversations, workspace, source),
     [order, conversations, workspace, source],
   )
+  useClearArchivedPins(workspace, workspace.kind === 'remote' ? [] : groups.closed)
   return { groups, active, activeId: active?.id ?? '', pending }
 }
 

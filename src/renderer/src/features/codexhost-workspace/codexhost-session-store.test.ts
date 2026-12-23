@@ -48,6 +48,28 @@ afterEach(() => {
 })
 
 describe('CodexHost session store', () => {
+  it.each([true, false])(
+    'drops the old selection after a directory change (list success: %s)',
+    async (success) => {
+      const { readSession } = activeSession()
+      const key = workspaceRefKey(ref)!
+      const get = useCodexHostSessionStore.getState
+      const data = get().workspaces[key].data!
+      const listSessions = vi
+        .fn()
+        .mockResolvedValue(
+          success
+            ? { success, value: { ...data, sessions: [] } }
+            : { success, error: { message: '离线' } },
+        )
+      Object.assign(window.cclinkStudio.codexHostWorkspace, { listSessions })
+      await get().loadWorkspace({ ...ref, path: '/new-root' })
+      expect(get().workspaces[key].selectedSessionId).toBeNull()
+      expect(get().workspaces[key].data?.sessions ?? []).toEqual([])
+      expect(readSession).not.toHaveBeenCalled()
+    },
+  )
+
   it('retries only the selected read after an online timeout, without re-sending anything', async () => {
     vi.useFakeTimers()
     try {

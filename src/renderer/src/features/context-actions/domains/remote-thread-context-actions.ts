@@ -1,5 +1,5 @@
 import { sessionPinCommand } from './session-pin-command'
-import { clearSessionPin } from '../../agent-conversations/session-pins'
+import { clearSessionPin, preparePinArchive } from '../../agent-conversations/session-pins'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import type { Command } from '../../../stores/command-store'
 import { useCclinkStore } from '../../../stores/cclink-store'
@@ -162,9 +162,10 @@ export function createRemoteThreadContextCommands(): Command[] {
         const workspace = captureActiveWorkspaceTarget()
         const store = useCclinkStore.getState()
         const selected = store.selectedSessionId === session.id
+        const finishPinArchive = preparePinArchive(workspace, session)
         if (!(await store.setSessionArchived(session.id, true)))
           throw new Error(useCclinkStore.getState().error || '归档失败')
-        const restorePin = clearSessionPin(workspace, session.id)
+        const restorePin = finishPinArchive()
         const reopen = closeSessionTabs(target)
         if (!inDock(context)) return
         const fallback = useCclinkStore.getState().selectedSessionId

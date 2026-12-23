@@ -1,6 +1,12 @@
+import { useEffect } from 'react'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useUIStore } from '../../stores/ui-store'
-import { isWorkspaceTargetCurrent, type WorkspaceTarget } from '../../stores/workspace-store'
+import {
+  captureActiveWorkspaceTarget,
+  useWorkspaceStore,
+  isWorkspaceTargetCurrent,
+  type WorkspaceTarget,
+} from '../../stores/workspace-store'
 import { isWorkspaceStateRestoring } from '../../utils/workspace-state'
 
 // Layout is already owner-scoped. Include the remote root in case a host rebinds its workspace id.
@@ -32,20 +38,50 @@ export function toggleSessionPin(key: string) {
   setSessionPin(key, order)
 }
 
-// Called after a successful archive/delete. Only the matching undo may restore this order.
+// Only an explicit archive is evidence. Search, pagination and disconnection can all hide live rows.
+export function useClearArchivedPins(ref: WorkspaceRef, archived: readonly PinRow[]) {
+  const pins = useUIStore((s) => s.sessionPins)
+  const committing = useWorkspaceStore((s) => s.committing)
+  const { generation, ownerRevision } = captureActiveWorkspaceTarget()
+  useEffect(() => {
+    if (committing || !archived.length || !Object.keys(pins).length) return
+    if (
+      !isWorkspaceTargetCurrent({ generation, ownerRevision, ref }) ||
+      isWorkspaceStateRestoring()
+    )
+      return
+    const store = useUIStore.getState()
+    if (store.sessionPins !== pins) return
+    for (const row of archived) {
+      const key = sessionPinKey(ref, row.id, row.hubSource)
+      if (pins[key]) store.setSessionPin(key, null)
+    }
+  }, [archived, committing, pins, ref, generation, ownerRevision])
+}
+
 export function clearSessionPin(workspace: WorkspaceTarget, id: string, source?: string | null) {
   if (!isWorkspaceTargetCurrent(workspace) || isWorkspaceStateRestoring()) return
   const key = sessionPinKey(workspace.ref, id, source)
   const { sessionPins, setSessionPin } = useUIStore.getState()
   const order = sessionPins[key]
-  if (!order) return
-  setSessionPin(key, null)
+  if (order) setSessionPin(key, null)
+  return order
+}
+
+// The list can receive the confirmed archive before the command's promise settles.
+export function preparePinArchive(workspace: WorkspaceTarget, { id, hubSource }: PinRow) {
+  const key = sessionPinKey(workspace.ref, id, hubSource)
+  const before = useUIStore.getState().sessionPins[key]
   return () => {
-    if (
-      isWorkspaceTargetCurrent(workspace) &&
-      !isWorkspaceStateRestoring() &&
-      !useUIStore.getState().sessionPins[key]
-    )
-      setSessionPin(key, order)
+    const order = clearSessionPin(workspace, id, hubSource) ?? before
+    if (!order) return
+    return () => {
+      if (
+        isWorkspaceTargetCurrent(workspace) &&
+        !isWorkspaceStateRestoring() &&
+        !useUIStore.getState().sessionPins[key]
+      )
+        useUIStore.getState().setSessionPin(key, order)
+    }
   }
 }

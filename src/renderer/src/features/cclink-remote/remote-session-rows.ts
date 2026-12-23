@@ -1,3 +1,5 @@
+import { useMemo } from 'react'
+import { useClearArchivedPins } from '../agent-conversations/session-pins'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import type { CclinkRemoteSession } from '@shared/cclink'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -38,32 +40,36 @@ export function useRemoteSessionRows(ref: RemoteWorkspaceRef) {
   const messages = useCclinkStore((s) => s.messages)
   const remoteMessageQueues = useCclinkStore((s) => s.remoteMessageQueues)
   const controls = useCclinkStore((s) => s.remoteControls)
-  const rows = sessions
-    .filter((s) => sessionMatchesRemoteWorkspace(s, ref))
-    .map((session) => {
-      const badge = remoteSessionBadge({ messages, remoteMessageQueues }, ref, session)
-      const archived = session.status === 'archived'
-      const text = [
-        session.name,
-        session.workspacePath,
-        session.serverId,
-        archived ? '已归档 archived' : badge ? '响应中 active' : '空闲 idle',
-        badge,
-        ref.endpointName,
-      ]
-        .join(' ')
-        .toLocaleLowerCase()
-      return {
-        session,
-        id: session.id,
-        title: session.name,
-        updatedAt: session.updatedAt,
-        active: selected === session.id,
-        badge,
-        archived,
-        stopping: !!controls[remoteAgentComposerKey(ref, session.id)]?.submitting,
-        matches: (query: string) => text.includes(query.trim().toLocaleLowerCase()),
-      }
-    })
+  const scoped = useMemo(
+    () => sessions.filter((s) => sessionMatchesRemoteWorkspace(s, ref)),
+    [sessions, ref],
+  )
+  const archivedSessions = useMemo(() => scoped.filter((s) => s.status === 'archived'), [scoped])
+  useClearArchivedPins(ref, archivedSessions)
+  const rows = scoped.map((session) => {
+    const badge = remoteSessionBadge({ messages, remoteMessageQueues }, ref, session)
+    const archived = session.status === 'archived'
+    const text = [
+      session.name,
+      session.workspacePath,
+      session.serverId,
+      archived ? '已归档 archived' : badge ? '响应中 active' : '空闲 idle',
+      badge,
+      ref.endpointName,
+    ]
+      .join(' ')
+      .toLocaleLowerCase()
+    return {
+      session,
+      id: session.id,
+      title: session.name,
+      updatedAt: session.updatedAt,
+      active: selected === session.id,
+      badge,
+      archived,
+      stopping: !!controls[remoteAgentComposerKey(ref, session.id)]?.submitting,
+      matches: (query: string) => text.includes(query.trim().toLocaleLowerCase()),
+    }
+  })
   return { rows, loading, error }
 }

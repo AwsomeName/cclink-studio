@@ -1,5 +1,5 @@
 import { sessionPinCommand } from './session-pin-command'
-import { clearSessionPin } from '../../agent-conversations/session-pins'
+import { preparePinArchive } from '../../agent-conversations/session-pins'
 import { captureActiveWorkspaceTarget } from '../../../stores/workspace-store'
 import { closeSessionTabs, offerArchiveUndo } from './session-archive'
 import { conversationWorkspaceKey } from '../../agent-conversations/conversation-workspace-state'
@@ -39,10 +39,11 @@ async function archiveThread(context?: CommandContext) {
   const { id, updatedAt } = item
   const workspace = captureActiveWorkspaceTarget()
   const selected = useAgentStore.getState().activeConversationId === id
+  const finishPinArchive = preparePinArchive(workspace, item)
   await useAgentStore.getState().archiveConversation(id)
   const archivedAt = useAgentStore.getState().conversations[id]?.archivedAt
   if (!archivedAt) return
-  const restorePin = clearSessionPin(workspace, id, item.hubSource)
+  const restorePin = finishPinArchive()
   const reopen = closeSessionTabs(target)
   if (!inDock(context)) return
   const fallback = useAgentStore.getState().activeConversationId

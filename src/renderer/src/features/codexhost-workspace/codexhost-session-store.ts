@@ -164,6 +164,16 @@ function listTicket(key: string) {
 function belongsToRef(session: CodexHostSessionView['session'], ref: RemoteWorkspaceRef) {
   return session.machineId === ref.endpointId && session.workspacePath === ref.path
 }
+
+// A host can rebind a workspace id to a new directory before its next list arrives.
+export function codexHostWorkspaceEntry(
+  state: Pick<CodexHostSessionState, 'workspaces'>,
+  ref: RemoteWorkspaceRef,
+) {
+  const entry = state.workspaces[workspaceRefKey(ref)!]
+  return entry?.data?.sessions.some((session) => !belongsToRef(session, ref)) ? undefined : entry
+}
+
 const readsStarted = new Map<string, number>()
 const readsLanded = new Map<string, number>()
 
@@ -822,7 +832,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     if (!current() || (result.success && result.value.sessions.some((s) => !belongsToRef(s, ref))))
       return
     set((state) => {
-      const previous = state.workspaces[key]
+      const previous = codexHostWorkspaceEntry(state, ref)
       const entry: WorkspaceEntry = result.success
         ? {
             data: result.value,
@@ -861,7 +871,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     if (!current() || (result.success && result.value.sessions.some((s) => !belongsToRef(s, ref))))
       return
     if (!result.success) throw new Error(result.error.message)
-    setWorkspaceData(key, result.value)
+    setWorkspaceData(ref, result.value)
     await get().refreshActivities(ref)
   },
   select(ref, sessionId, afterSend = false) {
@@ -1076,13 +1086,14 @@ function finishHeld(id: string, held: HeldMessage, received: boolean) {
   useCodexHostSessionStore.setState((state) => ({ held: omit(state.held, id) }))
 }
 
-function setWorkspaceData(key: string, data: CodexHostWorkspaceSessions): void {
+function setWorkspaceData(ref: RemoteWorkspaceRef, data: CodexHostWorkspaceSessions): void {
+  const key = workspaceRefKey(ref)!
   useCodexHostSessionStore.setState((state) => ({
     workspaces: {
       ...state.workspaces,
       [key]: {
         data,
-        selectedSessionId: state.workspaces[key]?.selectedSessionId ?? null,
+        selectedSessionId: codexHostWorkspaceEntry(state, ref)?.selectedSessionId ?? null,
       },
     },
   }))
@@ -1364,7 +1375,7 @@ export function startCodexHostSessionSync(): void {
               result.value.sessions.some((s) => !belongsToRef(s, ref))
             )
               return
-            setWorkspaceData(key, result.value)
+            setWorkspaceData(ref, result.value)
             void latest.refreshActivities(ref, false)
           })
           .catch(() => {

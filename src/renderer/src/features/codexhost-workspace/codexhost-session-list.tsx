@@ -1,4 +1,4 @@
-import { useSessionPins } from '../agent-conversations/session-pins'
+import { useClearArchivedPins, useSessionPins } from '../agent-conversations/session-pins'
 import { useMemo, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
@@ -19,6 +19,7 @@ import {
 } from '../agent-conversations/session-sidebar-primitives'
 import { useWorkspaceEntry } from './CodexHostAgentPanel'
 import {
+  codexHostWorkspaceEntry,
   codexHostActivityBadge,
   useCodexHostSessionStore,
   type CodexHostSessionActivity,
@@ -64,6 +65,12 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
       }),
     }
   })
+  const sessions = entry?.data?.sessions
+  const archived = useMemo(
+    () => sessions?.filter((session) => session.archivedAt) ?? [],
+    [sessions],
+  )
+  useClearArchivedPins(workspaceRef, archived)
   return {
     rows,
     loaded: Boolean(entry?.data),
@@ -79,7 +86,7 @@ export function useCodexHostActivityCounts(
   workspaceRef: RemoteWorkspaceRef | null,
 ): Record<SessionActivityFilter, number> {
   const entry = useCodexHostSessionStore((state) =>
-    workspaceRef ? state.workspaces[workspaceRefKey(workspaceRef)!] : undefined,
+    workspaceRef ? codexHostWorkspaceEntry(state, workspaceRef) : undefined,
   )
   const link = useCodexHostSessionStore((state) =>
     workspaceRef ? state.links[workspaceRef.endpointId] : undefined,

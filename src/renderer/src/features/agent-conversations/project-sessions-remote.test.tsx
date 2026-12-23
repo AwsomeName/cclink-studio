@@ -9,6 +9,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useUIStore } from '../../stores/ui-store'
 import * as codex from '../codexhost-workspace/codexhost-session-store'
+import { createCodexHostThreadContextCommands } from '../context-actions/domains/codexhost-thread-context-actions'
 import { ContextMenuHost } from '../context-actions/ContextMenuHost'
 import { useRegisterContextActions } from '../context-actions/use-register-context-actions'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
@@ -217,34 +218,46 @@ it.each(['cclink', 'codexhost'] as const)(
   },
 )
 
+function showArchived(archived: boolean) {
+  const entry = codex.useCodexHostSessionStore.getState().workspaces[key]
+
+  useCclinkStore.setState({
+    sessions: [{ ...remote, status: archived ? 'archived' : 'idle' }],
+  })
+  codex.useCodexHostSessionStore.setState({
+    workspaces: {
+      [key]: {
+        ...entry,
+        data: {
+          ...entry.data!,
+          sessions: [archived ? { ...hostThread, archivedAt: 10 } : hostThread],
+        },
+      },
+    },
+  })
+}
+
 it.each(['cclink', 'codexhost'] as const)(
   'restores the original %s pin only on archive undo',
   async (transport) => {
     const workspace = remoteWorkspaceRef(ref, transport)
     const kind = transport === 'cclink' ? 'remote-thread' : 'codexhost-thread'
-    const entry = codex.useCodexHostSessionStore.getState().workspaces[key]
+    let finish!: () => void
+    const receipt = new Promise<void>((resolve) => {
+      finish = resolve
+    })
     useCclinkStore.setState({
       sessions: [remote],
       setSessionArchived: async (_, archived) => {
-        useCclinkStore.setState({
-          sessions: [{ ...remote, status: archived ? 'archived' : 'idle' }],
-        })
+        showArchived(archived)
+        if (archived) await receipt
         return true
       },
     })
     codex.useCodexHostSessionStore.setState({
       updateSession: async ({ archived }) => {
-        codex.useCodexHostSessionStore.setState({
-          workspaces: {
-            [key]: {
-              ...entry,
-              data: {
-                ...entry.data!,
-                sessions: [archived ? { ...hostThread, archivedAt: 10 } : hostThread],
-              },
-            },
-          },
-        })
+        showArchived(!!archived)
+        if (archived) await receipt
       },
     })
     mount(workspace)
@@ -256,6 +269,7 @@ it.each(['cclink', 'codexhost'] as const)(
     const saved = useUIStore.getState().sessionPins
     await action('archive')
     expect(useUIStore.getState().sessionPins).toEqual({})
+    await act(async () => finish())
     await act(async () => {
       useToastStore.getState().action!.run()
     })
@@ -268,3 +282,38 @@ it.each(['cclink', 'codexhost'] as const)(
     expect(useUIStore.getState().sessionPins).toEqual({})
   },
 )
+
+it.each(['cclink', 'codexhost'] as const)(
+  'drops a stale %s pin on a confirmed archive from outside the dock, even if the dock is collapsed',
+  async (transport) => {
+    const workspace = remoteWorkspaceRef(ref, transport)
+    const kind = transport === 'cclink' ? 'remote-thread' : 'codexhost-thread'
+    useCclinkStore.setState({ sessions: [remote] })
+    mount(workspace)
+    await click('.dock-more')
+    await click('[data-context-action="' + kind + '.pin"]')
+    expect(bySelector('.dock-pin')).toBeTruthy()
+    await click('.dock-heading')
+    act(() => showArchived(true))
+    act(() => showArchived(false))
+    await click('.dock-heading')
+    expect(bySelector('.dock-session-row')).toBeTruthy()
+    expect(Boolean(bySelector('.dock-pin'))).toBe(false)
+    expect(useUIStore.getState().sessionPins).toEqual({})
+  },
+)
+
+it('never lists or pins the old CodexHost directory when a workspace key is rebound', () => {
+  mount({ ...hostWorkspace, path: '/another-root' })
+  expect(bySelector('.dock-session-row')).toBeNull()
+  const pin = createCodexHostThreadContextCommands().find(
+    (c) => c.id === 'codexHost.toggleSessionPin',
+  )!
+  expect(() =>
+    pin.action({
+      source: 'context-menu',
+      target: { kind: 'codexhost-thread', workspaceKey: key, sessionId: hostThread.id },
+    }),
+  ).toThrow('项目已切换')
+  expect(useUIStore.getState().sessionPins).toEqual({})
+})

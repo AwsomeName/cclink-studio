@@ -1,5 +1,5 @@
 import { sessionPinCommand } from './session-pin-command'
-import { clearSessionPin } from '../../agent-conversations/session-pins'
+import { preparePinArchive } from '../../agent-conversations/session-pins'
 import { offerArchiveUndo } from './session-archive'
 import type { Command } from '../../../stores/command-store'
 import { useUIStore } from '../../../stores/ui-store'
@@ -10,6 +10,7 @@ import {
   useWorkspaceStore,
 } from '../../../stores/workspace-store'
 import {
+  codexHostWorkspaceEntry,
   codexHostActivityBadge,
   stopCodexHost,
   useCodexHostSessionStore,
@@ -29,7 +30,7 @@ function current(context?: CommandContext) {
   )
     return null
   const store = useCodexHostSessionStore.getState()
-  const session = store.workspaces[target.workspaceKey]?.data?.sessions.find(
+  const session = codexHostWorkspaceEntry(store, ref)?.data?.sessions.find(
     (item) => item.id === target.sessionId,
   )
   if (!session) return null
@@ -153,10 +154,11 @@ export function createCodexHostThreadContextCommands(): Command[] {
         const workspace = captureActiveWorkspaceTarget()
         const entry = () => useCodexHostSessionStore.getState().workspaces[workspaceRefKey(ref)!]
         const selected = entry()?.selectedSessionId === session.id
+        const finishPinArchive = preparePinArchive(workspace, session)
         await useCodexHostSessionStore
           .getState()
           .updateSession({ sessionId: session.id, archived: true })
-        const restorePin = clearSessionPin(workspace, session.id)
+        const restorePin = finishPinArchive()
         const stamp = current(context)?.session.archivedAt
         if (!inDock(context) || !stamp) return
         const fallback = entry()?.selectedSessionId
