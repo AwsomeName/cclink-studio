@@ -1,4 +1,4 @@
-import { app, clipboard, type BrowserWindow } from 'electron'
+import { app, clipboard, dialog, type BrowserWindow } from 'electron'
 import type {
   CodexHostConnectionInput,
   VerifiedCodexHostManifest,
@@ -85,6 +85,39 @@ export function registerComputeSlotsIpc(
       throw new Error('请重新粘贴登录信息')
     return draft
   }
+  registerTrustedIpcContract(computeSlotsIpc.editRoutes, guard, (_event, input) =>
+    result(async (service) => {
+      const current = input.action === 'link' ? readDraft(input.draftId) : undefined
+      await service.routes.edit(
+        input,
+        async (name, addresses, peer) => {
+          const { response } = await dialog.showMessageBox({
+            type: 'warning',
+            buttons: ['取消', peer ? '信任并检查' : '保存并检查'],
+            defaultId: 0,
+            cancelId: 0,
+            message: peer ? '确认这是可信局域网中的原电脑' : '为「' + name + '」添加连接地址',
+            detail:
+              addresses.join('\n') +
+              '\n\n' +
+              (peer
+                ? '本机网络接口和对端设备标识为 ' +
+                  peer +
+                  '。HTTP 将明文传输整机访问令牌。仅在可信网络中确认。'
+                : '仅添加由这台电脑提供的地址。' +
+                  (current
+                    ? '将使用该链接自带的凭据。'
+                    : '检查时会向这些地址发送已配对主机的整机访问令牌。') +
+                  '局域网 HTTP 首次可达时还需确认设备。'),
+          })
+          return response === 1
+        },
+        current?.connection,
+      )
+      if (current && draft === current) clearDraft()
+      return service.getBoard()
+    }),
+  )
   registerTrustedIpcContract(computeSlotsIpc.previewCodexHostInput, guard, (_event, input) =>
     result(async (service) => {
       const previous = draft

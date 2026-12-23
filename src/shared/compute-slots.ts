@@ -107,7 +107,23 @@ export interface ComputeSlotDiagnosticEntry {
   detail: string | null
 }
 
+export interface CodexHostAddress {
+  id: string
+  address: string
+  kind: CodexHostOriginKind
+  status: 'pending' | 'checking' | 'selected' | 'failed' | 'blocked' | 'trust' | 'limited'
+  detail: string
+}
+
+export type CodexHostRouteAction = { nodeId: string } & (
+  | { action: 'add'; addresses: string[] }
+  | { action: 'link'; draftId: string }
+  | { action: 'check' }
+  | { action: 'remove' | 'trust'; addressId: string }
+)
+
 export interface ComputeSlotNode {
+  addresses?: CodexHostAddress[]
   source: ComputeSlotSource
   nodeId: string
   name: string

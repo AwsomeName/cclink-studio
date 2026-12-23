@@ -77,6 +77,14 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     private readonly probeClient?: (connection: CodexHostConnection) => CodexHostClient | null,
   ) {}
 
+  get routes() {
+    return this.store.routes
+  }
+  addresses(nodeId: string) {
+    const id = connectionIdOf(nodeId)
+    return id ? this.store.addresses(id) : undefined
+  }
+
   async getSourceStatus(): Promise<ComputeSlotSourceStatus> {
     const count = this.store.list().length
     return {
@@ -95,13 +103,24 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     options: ComputeSlotProbeOptions,
   ): Promise<ComputeSlotNode | null> {
     const id = connectionIdOf(nodeId)
+    if (id) await this.store.routes.ensure(id)
+    if (options.signal.aborted) return null
     const connection = id ? this.store.get(id) : null
     if (!connection) return null
+    if (connection.routePending)
+      return failedNode(
+        describe({ ...connection, originKind: parseCodexHostOrigin(connection.origin).kind }),
+        this.source,
+        'unreachable',
+        'UNREACHABLE',
+        '暂无可用地址，请管理连接地址',
+        this.now(),
+      )
     const client = this.probeClient
       ? this.probeClient(connection)
       : new CodexHostClient({
           ...connection,
-          fetchImpl: this.fetchImpl,
+          fetchImpl: connection.fetchImpl ?? this.fetchImpl,
         })
     if (!client) return null
     const snapshot = await probeCodexHost(client, { signal: options.signal, now: this.now })
@@ -141,7 +160,7 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     if (!parsed.ok) {
       return parsed
     }
-    const existing = this.store.list().find((item) => item.origin === parsed.origin)
+    const existing = this.store.owner(parsed.origin)
     return {
       ok: true,
       host: new URL(parsed.origin).host,
@@ -194,7 +213,7 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     verifiedManifest?: CodexHostManifest,
   ): Promise<CodexHostSaveResult> {
     const id = requireConnectionId(nodeId)
-    const current = this.store.get(id)
+    const current = this.store.primary(id)
     if (!current) throw new Error('找不到这台机器，请刷新看板')
     const parsed = parseCodexHostConnection(connection)
     if (!parsed.ok) return inputFailure(parsed.message, parsed.host)
@@ -215,7 +234,7 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
         incomingHostname: manifest.hostname,
       }
     }
-    const latest = this.store.get(id)
+    const latest = this.store.primary(id)
     if (!latest || latest.origin !== current.origin || latest.token !== current.token)
       throw new Error('连接已变化，请重新测试')
     this.store.replaceConnection(id, {
@@ -230,7 +249,7 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     parsed: ParsedCodexHost,
     manifest: CodexHostManifest,
   ): Extract<CodexHostSaveOutcome, { status: 'duplicate' }> | undefined {
-    const sameOrigin = this.store.list().find((item) => item.origin === parsed.origin)
+    const sameOrigin = this.store.owner(parsed.origin)
     const sameMachine =
       sameOrigin ?? (manifest.nodeId ? this.store.findByRemoteNodeId(manifest.nodeId) : null)
     if (sameMachine) {

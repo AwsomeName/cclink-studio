@@ -72,6 +72,7 @@ export class ComputeSlotService {
     private readonly localDiscovery: LocalCodexHostDiscovery = defaultDiscovery,
     observedSource?: { subscribe(listener: () => void): () => void },
   ) {
+    if (codexHost?.routes) codexHost.routes.onChange = () => this.emitChanged()
     this.unsubscribeObserved = observedSource?.subscribe(() => this.emitChanged())
   }
 
@@ -122,6 +123,34 @@ export class ComputeSlotService {
               capabilities: descriptor.capabilities,
             }
           : unprobedNode(descriptor, adapter.source)
+        if (
+          adapter.source === 'codexhost' &&
+          !descriptor.thisMachine &&
+          this.codexHost?.addresses
+        ) {
+          node.addresses = this.codexHost.addresses(descriptor.nodeId)
+          const id = descriptor.nodeId.slice('codexhost:'.length)
+          const verified = this.codexHost.routes?.verifiedAt(id)
+          if (node.addresses?.some((a) => a.status === 'selected')) {
+            node.endpointSummary = descriptor.endpointSummary
+            if (verified && verified > (node.probedAt ?? 0)) {
+              node.status = 'online'
+              node.online = true
+              node.probedAt = verified
+              node.detail = null
+              node.errorCode = null
+            }
+          } else if (
+            this.codexHost.routes?.managed(id) &&
+            !node.addresses?.some((a) => a.status === 'checking')
+          ) {
+            node.online = false
+            node.status = 'unreachable'
+            node.detail = node.addresses?.length
+              ? '暂无通过核验的地址'
+              : '已保留配对，请添加连接地址'
+          }
+        }
         const observed = adapter.observedRuntimes?.(descriptor.nodeId) ?? []
         if (observed.length) {
           for (const runtime of observed) {
@@ -244,6 +273,10 @@ export class ComputeSlotService {
   }
 
   /** Offline preview of a pasted link; no network, no token in the result. */
+  get routes() {
+    return this.requireCodexHost().routes
+  }
+
   previewCodexHostInput(connection: CodexHostConnectionInput): CodexHostInputPreview {
     return this.requireCodexHost().preview(connection)
   }

@@ -8,6 +8,7 @@ import {
 import { invokeIpcContract } from './ipc-contract-client'
 
 export const computeSlotsApi: ComputeSlotsApiContract = {
+  editRoutes: (input) => invokeIpcContract(computeSlotsIpc.editRoutes, input),
   getBoard: () => invokeIpcContract(computeSlotsIpc.getBoard),
   refresh: (input) => invokeIpcContract(computeSlotsIpc.refresh, input),
   cancel: (input) => invokeIpcContract(computeSlotsIpc.cancel, input),

@@ -1,3 +1,4 @@
+import { CodexHostRoutesDialog } from './CodexHostRoutesDialog'
 import { ExternalToolCard } from '../../external-tools/ExternalToolCard'
 import {
   hostConnection,
@@ -259,6 +260,7 @@ function CodexHostCard({
   onUpdate: () => void
   onRemove: () => void
 }): React.ReactElement {
+  const [routes, setRoutes] = useState(false)
   const [address, ...hostname] = node.endpointSummary.split(' · ')
   const machineId = node.nodeId.startsWith('codexhost:')
     ? node.nodeId.slice('codexhost:'.length)
@@ -289,65 +291,80 @@ function CodexHostCard({
   if (node.thisMachine && node.status === 'auth-failed' && detectedHere)
     extraActions.push({ label: '重新读取本机令牌', onClick: onImport })
   if (node.capabilities.canUpdateAuth && !node.thisMachine)
-    extraActions.push({ label: '更新连接', onClick: onUpdate, primary: blocked })
+    extraActions.push(
+      { label: '添加连接地址', onClick: () => setRoutes(true), primary: true },
+      { label: '更新连接', onClick: onUpdate, primary: blocked },
+    )
   return (
-    <HostCard
-      transport="codexhost"
-      machineId={machineId ?? node.nodeId}
-      guidance={
-        node.thisMachine
-          ? '本机服务由「允许访问本机」管理。'
-          : '若电脑刚重启，请确认已登录系统，CodexHost 和原入口正在运行。地址变化时，复制同一台电脑的新链接更新连接。'
-      }
-      checkLabel={!online && !blocked ? '原址重试' : undefined}
-      name={node.name}
-      tags={[
-        {
-          label: detectedHere ? '本机' : node.thisMachine ? '本机回环' : '远程',
-          className: `cs-source-${node.thisMachine ? 'local' : 'codexhost'}`,
-        },
-      ]}
-      status={status}
-      summary={[
-        `连接地址　${address}`,
-        !live && node.observedAt ? '上次成功 ' + new Date(node.observedAt).toLocaleString() : '',
-        hostname.length > 0 ? `主机名　${hostname.join(' · ')}` : '',
-        node.sourceVersion ? `CodexHost v${node.sourceVersion}` : '',
-      ]
-        .filter(Boolean)
-        .join('　·　')}
-      open={
-        machineId
-          ? {
-              disabled: !online,
-              onOpen: () => {
-                useAppPageStore.getState().showWorkbench()
-                useWorkspaceOpenStore.getState().show('codexhost', { initialMachineId: machineId })
-              },
-            }
-          : undefined
-      }
-      busy={busy}
-      onCheck={onCheck}
-      onCancel={onCancel}
-      rename={
-        node.capabilities.canRename ? { onRename, hint: '只修改本机 Studio 中的显示名称。' } : null
-      }
-      extraActions={extraActions}
-      remove={node.capabilities.canRemove ? { onRemove } : null}
-      detail={
-        connection?.retry
-          ? {
-              text: '保留原项目，等待主机恢复。无需重新添加。' + (connection.recovery ?? ''),
-              bad: false,
-            }
-          : connection?.blocked
-            ? { text: connection.recovery!, bad: true }
-            : !live && node.detail
-              ? { text: node.detail, bad: !node.online }
-              : null
-      }
-      diagnostics={node.diagnostics}
-    />
+    <>
+      {routes && <CodexHostRoutesDialog nodeId={node.nodeId} onClose={() => setRoutes(false)} />}
+      <HostCard
+        transport="codexhost"
+        machineId={machineId ?? node.nodeId}
+        guidance={
+          node.thisMachine
+            ? '本机服务由「允许访问本机」管理。'
+            : '若电脑刚重启，请确认已登录系统，CodexHost 和原入口正在运行。可离线添加多个连接地址，或用原主机的新登录链接更新连接。'
+        }
+        checkLabel={!online && !blocked ? '原址重试' : undefined}
+        name={node.name}
+        tags={[
+          {
+            label: detectedHere ? '本机' : node.thisMachine ? '本机回环' : '远程',
+            className: `cs-source-${node.thisMachine ? 'local' : 'codexhost'}`,
+          },
+        ]}
+        status={status}
+        summary={[
+          node.addresses?.length === 0
+            ? '待添加地址'
+            : `连接地址　${node.addresses?.find((a) => a.status === 'selected')?.address ?? address}`,
+          node.addresses && node.addresses.length > 1
+            ? '共 ' + node.addresses.length + ' 条 · 局域网优先'
+            : '',
+          !live && node.observedAt ? '上次成功 ' + new Date(node.observedAt).toLocaleString() : '',
+          hostname.length > 0 ? `主机名　${hostname.join(' · ')}` : '',
+          node.sourceVersion ? `CodexHost v${node.sourceVersion}` : '',
+        ]
+          .filter(Boolean)
+          .join('　·　')}
+        open={
+          machineId
+            ? {
+                disabled: !online,
+                onOpen: () => {
+                  useAppPageStore.getState().showWorkbench()
+                  useWorkspaceOpenStore
+                    .getState()
+                    .show('codexhost', { initialMachineId: machineId })
+                },
+              }
+            : undefined
+        }
+        busy={busy}
+        onCheck={onCheck}
+        onCancel={onCancel}
+        rename={
+          node.capabilities.canRename
+            ? { onRename, hint: '只修改本机 Studio 中的显示名称。' }
+            : null
+        }
+        extraActions={extraActions}
+        remove={node.capabilities.canRemove ? { onRemove } : null}
+        detail={
+          connection?.retry
+            ? {
+                text: '保留原项目，等待主机恢复。无需重新添加。' + (connection.recovery ?? ''),
+                bad: false,
+              }
+            : connection?.blocked
+              ? { text: connection.recovery!, bad: true }
+              : !live && node.detail
+                ? { text: node.detail, bad: !node.online }
+                : null
+        }
+        diagnostics={node.diagnostics}
+      />
+    </>
   )
 }

@@ -2,6 +2,7 @@ import type { AccessAction, AccessStatus } from '../codexhost-access'
 import type { DesktopAction, LocalDesktopStatus } from '../codexhost-desktop'
 import { defineIpcCall } from './contract'
 import type {
+  CodexHostRouteAction,
   CodexHostInputPreview,
   CodexHostVerification,
   CodexHostSaveOutcome,
@@ -44,6 +45,9 @@ export interface StartupStatus {
 }
 
 export const computeSlotsIpc = {
+  editRoutes: defineIpcCall<[CodexHostRouteAction], ComputeSlotResult<ComputeSlotBoard>>(
+    'compute-slots:edit-routes',
+  ),
   getBoard: defineIpcCall<[], ComputeSlotResult<ComputeSlotBoard>>('compute-slots:get-board'),
   refresh: defineIpcCall<[ComputeSlotRefreshInput], ComputeSlotResult<ComputeSlotBoard>>(
     'compute-slots:refresh',
@@ -107,6 +111,7 @@ export function parseComputeSlotsChangedEvent(value: unknown): number | null {
 }
 
 export interface ComputeSlotsApiContract {
+  editRoutes(input: CodexHostRouteAction): Promise<ComputeSlotResult<ComputeSlotBoard>>
   getBoard(): Promise<ComputeSlotResult<ComputeSlotBoard>>
   refresh(input: ComputeSlotRefreshInput): Promise<ComputeSlotResult<ComputeSlotBoard>>
   cancel(input: { nodeId?: string }): Promise<ComputeSlotResult<null>>

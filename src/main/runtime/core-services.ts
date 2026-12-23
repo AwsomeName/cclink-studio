@@ -687,6 +687,7 @@ export async function bootstrapMainProcessServices(
     )
     // ADR 0045: same connection store; the provider is the only reader of tokens for files.
     const codexHostSessions = new CodexHostSessionService({
+      routes: codexHostConnections.routes,
       promptSuggestion: (id, key) => runtime.agentBridge?.remotePromptSuggestion(id, key),
       permissionMode: () => runtime.permissionManager?.getMode(),
       authorize: (input) =>
@@ -747,7 +748,11 @@ export async function bootstrapMainProcessServices(
   }
   // Registered even when a provider failed: its own workspaces then report unavailable (ADR 0045).
   registerPairing(() => runtime.studioPairing, runtime.trustedRendererGuard)
-  registerCodexHostWorkspaceIpc(() => runtime.codexHostRemoteProvider, runtime.trustedRendererGuard)
+  registerCodexHostWorkspaceIpc(
+    () => runtime.codexHostRemoteProvider,
+    runtime.trustedRendererGuard,
+    (id) => runtime.codexHostSessionService?.prepareMachine(id),
+  )
   registerCodexHostSessionIpc(() => runtime.codexHostSessionService, runtime.trustedRendererGuard)
   registerRemoteProviderIpc(
     (transport) =>

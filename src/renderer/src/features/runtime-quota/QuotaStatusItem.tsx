@@ -1,3 +1,4 @@
+import { CodexHostRoutesDialog } from '../../components/settings/compute-slots/CodexHostRoutesDialog'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { IconMonitor } from '../../components/common/Icons'
@@ -51,6 +52,7 @@ export function QuotaStatusItem(): React.ReactElement {
   const load = useRuntimeQuotaStore((s) => s.load)
   const busy = useRuntimeQuotaStore((s) => s.busy)
   const localError = useRuntimeQuotaStore((s) => s.localError)
+  const [routes, setRoutes] = useState<string | null>(null)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [now, setNow] = useState(() => Date.now())
   // Render inline until the status bar slot has committed.
@@ -250,10 +252,20 @@ export function QuotaStatusItem(): React.ReactElement {
             />
           )}
           {selected && (
-            <RemoteHostPanel key={selected.id} host={selected} now={now} onClose={close} />
+            <RemoteHostPanel
+              onRoutes={(id) => {
+                close()
+                setRoutes(id)
+              }}
+              key={selected.id}
+              host={selected}
+              now={now}
+              onClose={close}
+            />
           )}
         </div>
       </FloatingSurface>
+      {routes && <CodexHostRoutesDialog nodeId={routes} onClose={() => setRoutes(null)} />}
     </>
   )
 }

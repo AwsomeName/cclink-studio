@@ -91,7 +91,11 @@ export function RemoteHostBar({
         const tone = hostTone(host)
         const high = isHighUsage(host)
         const stateText =
-          tone === 'unchecked' && host.label === '待核实' ? host.label : BAR_TEXT[tone]
+          host.status === 'online' && host.route
+            ? host.route
+            : tone === 'unchecked' && host.label === '待核实'
+              ? host.label
+              : BAR_TEXT[tone]
         const title = `${host.name} · ${host.source} · ${host.label}${host.quotaFailed ? ' · 额度查询失败' : ''}${high ? ' · 高用量' : ''} · 最近检查：${host.checked}`
         return (
           <button

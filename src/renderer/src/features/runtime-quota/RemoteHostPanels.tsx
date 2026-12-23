@@ -23,9 +23,11 @@ export function RemoteHostPanel({
   host,
   now,
   onClose,
+  onRoutes,
 }: {
   host: RemoteHostView
   now: number
+  onRoutes?: (id: string) => void
   onClose: () => void
 }): React.ReactElement {
   // Only the state at open time decides: a reconnect finishing later must not start a probe.
@@ -62,6 +64,14 @@ export function RemoteHostPanel({
           <span>简称：{host.short}</span>
           <span>最近检查：{host.checked}</span>
         </div>
+        {host.source === 'CodexHost' && onRoutes && (
+          <div className="rq-meta">
+            <button type="button" onClick={() => onRoutes(host.id)}>
+              ＋ 添加连接地址
+            </button>
+            <span className="rq-muted">{host.route ?? '离线也可管理地址'}</span>
+          </div>
+        )}
         {host.detail && <div className="rq-notice">{host.detail}</div>}
         {host.source === 'CodexHost' && (
           <div className={`rq-remote-host${stale ? ' rq-remote-offline' : ''}`}>

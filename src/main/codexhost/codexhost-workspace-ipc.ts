@@ -20,6 +20,7 @@ const invalid = () => ({
 export function registerCodexHostWorkspaceIpc(
   getProvider: () => CodexHostRemoteProvider | null,
   guard: TrustedRendererGuard,
+  prepareMachine?: (id: string) => Promise<void> | undefined,
 ): void {
   const watched = new WeakSet<Electron.WebContents>()
   function watch(sender: Electron.WebContents) {
@@ -82,7 +83,11 @@ export function registerCodexHostWorkspaceIpc(
       invalid,
     ),
     guard,
-    (_event, input) => result((provider) => provider.listProjects(input.machineId)),
+    (_event, input) =>
+      result(async (provider) => {
+        await prepareMachine?.(input.machineId)
+        return provider.listProjects(input.machineId)
+      }),
   )
   const pathSchema = z.string().min(1).max(4096)
   registerTrustedIpcContract(
@@ -96,7 +101,8 @@ export function registerCodexHostWorkspaceIpc(
     ),
     guard,
     (event, input) =>
-      result((provider) => {
+      result(async (provider) => {
+        await prepareMachine?.(input.machineId)
         watch(event.sender)
         return provider.prepareOpen(input.machineId, input.path, event.sender.id)
       }, '无法确认远端文件夹，请检查连接与路径后重试'),

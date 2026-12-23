@@ -73,7 +73,25 @@ function bind<Args extends unknown[], Value>(
   )
 }
 
+const routeNode = z.object({ nodeId: z.string().regex(/^codexhost:[a-f0-9-]{36}$/i) }).strict()
 export const computeSlotsContracts = {
+  editRoutes: bind(
+    computeSlotsIpc.editRoutes,
+    z.tuple([
+      z.discriminatedUnion('action', [
+        routeNode.extend({
+          action: z.literal('add'),
+          addresses: z.array(z.string().trim().min(1).max(512)).min(1).max(16),
+        }),
+        routeNode.extend({ action: z.literal('link'), draftId: z.string().uuid() }),
+        routeNode.extend({ action: z.literal('check') }),
+        routeNode.extend({
+          action: z.enum(['remove', 'trust']),
+          addressId: z.union([z.literal('primary'), z.string().uuid()]),
+        }),
+      ]),
+    ]),
+  ),
   getBoard: bind(computeSlotsIpc.getBoard, z.tuple([])),
   refresh: bind(computeSlotsIpc.refresh, z.tuple([refreshSchema])),
   cancel: bind(computeSlotsIpc.cancel, z.tuple([optionalNodeSchema])),

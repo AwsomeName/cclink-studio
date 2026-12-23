@@ -32,6 +32,7 @@ export interface RemoteHostView {
   detail: string
   checked: string
   high: boolean
+  route?: string
   quotaFailed: boolean
   stale: boolean
   busy: boolean
@@ -143,6 +144,14 @@ export function quotaHost(
           : status === 'unchecked'
             ? '检查连接'
             : '刷新额度'
+  const selected = node.addresses?.find((a) => a.status === 'selected')
+  const route = selected
+    ? selected.kind === 'lan'
+      ? '局域网'
+      : selected.kind === 'tailscale'
+        ? 'Tailscale'
+        : '公网'
+    : undefined
   const label =
     live?.label ??
     (status === 'checked'
@@ -156,6 +165,7 @@ export function quotaHost(
           : NODE_STATUS[node.status].label)
   return {
     id: node.nodeId,
+    route,
     name: node.name,
     short: '',
     source: 'CodexHost',

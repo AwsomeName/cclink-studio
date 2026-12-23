@@ -5,6 +5,7 @@ import {
   type PromptSuggestionTarget,
 } from '../agent-core/backends/prompt-suggestion'
 import { inspectCodexHostHarness } from './codexhost-probe'
+import type { CodexHostRoutes } from './codexhost-routes'
 import { CodexHostRetry } from './codexhost-retry'
 import { sessionKey } from './codexhost-session-key'
 import type { PermissionMode } from '../../shared/settings-constants'
@@ -93,6 +94,7 @@ const ELSEWHERE_MS = 30 * 60_000
 const CONFINED_MODES = new Set([':read-only', ':workspace'])
 
 export interface CodexHostSessionServiceOptions {
+  routes?: CodexHostRoutes
   promptSuggestion?: RemoteSuggestionSource
   permissionMode?: () => PermissionMode | undefined
   authorize?: (input: RemoteTurnRequest) => Promise<RemoteToolAuthorizationPlan>
@@ -114,6 +116,8 @@ export interface CodexHostSessionServiceOptions {
 }
 
 interface MachineLink {
+  selecting?: boolean
+  replayThrough?: CodexHostEventCursor
   probe?: Promise<void>
   lastDisconnect?: string
   lastSend?: string
@@ -207,6 +211,7 @@ export class CodexHostSessionService {
   private readonly directory: CodexHostThreadDirectory
   /** File, directory and conversation calls all report a broken Web → Host channel here. */
   readonly createClient = (connection: CodexHostConnection): CodexHostClient => {
+    if (connection.routePending) throw new CodexHostError('unreachable', '正在检查已保存的连接地址')
     const attempt = this.links.get(connection.id)?.attempt
     const onHostFailure: CodexHostClientOptions['onHostFailure'] = (failure) => {
       if (!attempt || attempt.signal.aborted) return
@@ -292,6 +297,10 @@ export class CodexHostSessionService {
           parseCodexHostOrigin(connection.origin).kind === 'loopback'
         )
           continue
+        if (options.routes?.managed(id)) {
+          options.routes.networkChanged(id)
+          continue
+        }
         if (link.state === 'online' && link.attempt) {
           void this.recheckRpc(id, link.attempt, this.createClient(connection))
         } else if (!link.rateLimited) link.retryNow?.()
@@ -1845,8 +1854,11 @@ export class CodexHostSessionService {
           link.state !== 'identity-mismatch' &&
           link.state !== 'auth-failed'
         ) {
-          link.controller.abort()
-          this.setLinkState(connection.id, link, 'auth-failed', [])
+          if (this.options.routes?.managed(connection.id)) link.attempt?.abort(error)
+          else {
+            link.controller.abort()
+            this.setLinkState(connection.id, link, 'auth-failed', [])
+          }
         }
         return new CodexHostSessionError('FAILED', '令牌失效，请更新登录链接')
       }
@@ -1966,14 +1978,42 @@ export class CodexHostSessionService {
     return true
   }
 
-  private startLink(machineId: string): void {
+  async prepareMachine(machineId: string) {
+    if (!this.links.has(machineId)) await this.options.routes?.ensure(machineId)
+  }
+
+  private startLink(machineId: string, previous?: MachineLink): void {
     const link: MachineLink = { retries: 0, state: 'idle', controller: new AbortController() }
     this.links.set(machineId, link)
-    this.setLinkState(machineId, link, 'connecting', [])
+    if (previous) {
+      link.cursor = previous.cursor
+      link.replayThrough = previous.cursor
+      link.retries = previous.retries + 1
+    }
+    const routes = this.options.routes
+    if (routes && !this.options.connections.get(machineId)?.studioPeer)
+      routes.watch(machineId, {
+        cursor: () => link.cursor,
+        online: () => hasCodexHostStream(link.state),
+        limitedUntil: () => (link.rateLimited ? link.retryAt : undefined),
+        changed: () => {
+          if (this.links.get(machineId) !== link || link.selecting) return
+          // Preserve session runtimes, approvals, delivery receipts and the replay cursor.
+          this.stopLink(machineId, link, true)
+          this.startLink(machineId, link)
+        },
+      })
+    if (
+      !previous ||
+      !hasCodexHostStream(previous.state) ||
+      this.options.connections.get(machineId)?.routePending
+    )
+      this.setLinkState(machineId, link, 'connecting', [])
     void this.runLink(machineId, link)
   }
 
-  private stopLink(machineId: string, link: MachineLink): void {
+  private stopLink(machineId: string, link: MachineLink, handover = false): void {
+    if (!handover) this.options.routes?.unwatch(machineId)
     link.controller.abort()
     clearTimeout(link.offlineTimer)
     if (link.timer) clearTimeout(link.timer)
@@ -1985,13 +2025,26 @@ export class CodexHostSessionService {
     const retry = new CodexHostRetry(this.options.random)
     let first = true
     while (!this.disposed && this.links.get(machineId) === link) {
+      const routes = this.options.routes
+      if (routes?.managed(machineId)) {
+        link.selecting = true
+        try {
+          await routes.ensure(machineId)
+        } finally {
+          link.selecting = false
+        }
+        if (this.links.get(machineId) !== link || link.controller.signal.aborted) return
+      }
       const connection = this.options.connections.get(machineId)
       if (!connection) {
         this.stopLink(machineId, link)
         return
       }
       const kind = parseCodexHostOrigin(connection.origin).kind
-      const offline = () => kind !== 'loopback' && this.options.networkOnline?.() === false
+      const offline = () =>
+        !routes?.managed(machineId) &&
+        kind !== 'loopback' &&
+        this.options.networkOnline?.() === false
       if (offline()) {
         link.localOffline = true
         link.lastDisconnect = 'local-offline'
@@ -2034,17 +2087,22 @@ export class CodexHostSessionService {
         // Relay v2 verifies the manifest first, including any pre-handshake node fallback.
         const openTimeout = 5000 + (kind === 'relay-v2' ? CODEXHOST_REQUEST_TIMEOUT_MS : 0)
         const connecting = setTimeout(() => attempt.abort('open-timeout'), openTimeout)
-        const client = this.createClient(connection)
-        const stream = await client
-          .openEvents(link.cursor, attempt.signal)
-          .finally(() => clearTimeout(connecting))
+        const prepared = routes?.take(machineId, attempt.signal)
+        let stream: ReadableStream<Uint8Array>
+        let client: CodexHostClient
+        try {
+          client = prepared?.client ?? this.createClient(connection)
+          stream = prepared?.stream ?? (await client.openEvents(link.cursor, attempt.signal))
+        } finally {
+          clearTimeout(connecting)
+        }
         // Don't consume even the first hello or reset backoff until the Host answers.
         // Studio peers have their own status handshake and may share files without AI.
         try {
           attempt.signal.throwIfAborted()
           link.supportsKnownTurns = client.supportsKnownTurns
           stage = 'rpc'
-          if (!connection.studioPeer) await verifyCodexHostRpc(client, attempt.signal)
+          if (!prepared && !connection.studioPeer) await verifyCodexHostRpc(client, attempt.signal)
           stage = 'stream'
           attempt.signal.throwIfAborted()
         } catch (error) {
@@ -2079,6 +2137,7 @@ export class CodexHostSessionService {
         })
         attempt.signal.throwIfAborted()
         link.lastDisconnect = 'stream-eof'
+        routes?.disconnected(connection, undefined, !link.steady)
       } catch (caught) {
         if (this.links.get(machineId) !== link || link.controller.signal.aborted) return
         const reason: unknown = attempt.signal.reason
@@ -2090,27 +2149,31 @@ export class CodexHostSessionService {
           reason === 'host-disconnected'
             ? reason
             : stage + '-' + (error instanceof CodexHostError ? error.code : 'error')
-        if (
-          error instanceof CodexHostError &&
-          !(error instanceof CodexHostIdentityError) &&
-          error.code === 'incompatible'
-        ) {
-          this.setLinkState(machineId, link, 'incompatible', 'all')
-          return
-        }
-        if (error instanceof CodexHostIdentityError) {
-          this.setLinkState(machineId, link, 'identity-mismatch', 'all')
-          return
-        }
-        if (error instanceof CodexHostError && error.code === 'rate-limited')
-          rateWait = (error.detail.retryAfterSec ?? 60) * 1000
-        if (
-          error instanceof CodexHostError &&
-          (error.code === 'auth' || error.code === 'local-token-rejected')
-        ) {
-          // An invalid token stops retrying until the user updates the connection.
-          this.setLinkState(machineId, link, 'auth-failed', 'all')
-          return
+        if (routes?.managed(machineId)) {
+          routes.disconnected(connection, error, openedAt !== undefined && !link.steady)
+        } else {
+          if (
+            error instanceof CodexHostError &&
+            !(error instanceof CodexHostIdentityError) &&
+            error.code === 'incompatible'
+          ) {
+            this.setLinkState(machineId, link, 'incompatible', 'all')
+            return
+          }
+          if (error instanceof CodexHostIdentityError) {
+            this.setLinkState(machineId, link, 'identity-mismatch', 'all')
+            return
+          }
+          if (error instanceof CodexHostError && error.code === 'rate-limited')
+            rateWait = (error.detail.retryAfterSec ?? 60) * 1000
+          if (
+            error instanceof CodexHostError &&
+            (error.code === 'auth' || error.code === 'local-token-rejected')
+          ) {
+            // An invalid token stops retrying until the user updates the connection.
+            this.setLinkState(machineId, link, 'auth-failed', 'all')
+            return
+          }
         }
       } finally {
         clearTimeout(stableTimer)
@@ -2209,7 +2272,10 @@ export class CodexHostSessionService {
     const sequence = typeof cursor['sequence'] === 'number' ? cursor['sequence'] : undefined
     if (event['type'] === 'hello') {
       const reset = event['reset'] === true || (link.cursor && link.cursor.epoch !== epoch)
-      if (reset) link.resets = (link.resets ?? 0) + 1
+      if (reset) {
+        link.replayThrough = undefined
+        link.resets = (link.resets ?? 0) + 1
+      }
       const opened = !hasCodexHostStream(link.state)
       const refreshFiles = Boolean(reset || (opened && link.retries > 0))
       if (reset || opened) {
@@ -2235,6 +2301,12 @@ export class CodexHostSessionService {
       return
     }
     if (event['type'] !== 'changed') return
+    // The old stream kept delivering while the new route was being verified.
+    // Ignore only the overlap from that same Host generation.
+    if (link.replayThrough && epoch && sequence !== undefined) {
+      if (epoch === link.replayThrough.epoch && sequence <= link.replayThrough.sequence) return
+      link.replayThrough = undefined
+    }
     if (epoch && sequence !== undefined) link.cursor = { epoch, sequence }
     const threadId = text(event['threadId'])
     // Other clients' Threads may be new here, or may have moved in the list.

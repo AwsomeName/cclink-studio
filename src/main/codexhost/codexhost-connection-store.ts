@@ -1,3 +1,4 @@
+import { CodexHostRoutes } from './codexhost-routes'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
 import { writePrivateJson } from './private-json-file'
@@ -47,6 +48,8 @@ const combinedSchema = fileSchema.extend({
 
 export type CodexHostConnection = z.infer<typeof connectionSchema> & {
   /** In-memory adapter only. Studio peers never enter this store. */
+  routePending?: boolean
+  fetchImpl?: typeof fetch
   studioPeer?: true
   relayTransport?: RelayV2Transport
 }
@@ -67,6 +70,7 @@ export interface AddCodexHostConnectionInput {
 }
 
 export class CodexHostConnectionStore {
+  readonly routes: CodexHostRoutes
   private readonly relayFile: string
   private readonly rollbackFile: string
   private readonly transports = new Map<
@@ -82,17 +86,36 @@ export class CodexHostConnectionStore {
     private readonly busy?: (id: string) => boolean,
   ) {
     this.directory = join(userDataPath, 'codexhost')
+    this.routes = new CodexHostRoutes(this, this.directory)
     this.filePath = join(this.directory, 'connections.json')
     this.relayFile = join(this.directory, 'connections-relay-v2.json')
     this.rollbackFile = join(this.directory, 'connection-switch.json')
   }
 
   list(): CodexHostConnectionSummary[] {
-    return this.load().map(summarize)
+    return this.load().map((base) => summarize(this.routes.resolve(base)))
+  }
+
+  otherOwner(id: string, origin: string) {
+    return this.load().some((other) => other.id !== id && this.routes.includes(other, origin))
+  }
+
+  owner(origin: string) {
+    return this.load().find((other) => this.routes.includes(other, origin))
+  }
+
+  addresses(id: string) {
+    const base = this.load().find((row) => row.id === id)
+    return base ? this.routes.summary(base) : undefined
   }
 
   /** Main-process only: the full record including the token. */
   get(id: string): CodexHostConnection | null {
+    const base = this.primary(id)
+    return base ? this.routes.resolve(base) : null
+  }
+
+  primary(id: string): CodexHostConnection | null {
     const record = this.load().find((connection) => connection.id === id)
     if (!record) return null
     if (!record.origin.startsWith('relay-v2:')) return record
@@ -109,6 +132,7 @@ export class CodexHostConnectionStore {
   }
 
   dispose() {
+    this.routes.dispose()
     for (const { transport } of this.transports.values()) transport.dispose()
     this.transports.clear()
   }
@@ -116,6 +140,7 @@ export class CodexHostConnectionStore {
   private changed(id: string) {
     this.transports.get(id)?.transport.dispose()
     this.transports.delete(id)
+    this.routes.reset(id, !this.load().some((row) => row.id === id))
     this.credentialsChanged?.(id)
   }
 
@@ -128,7 +153,7 @@ export class CodexHostConnectionStore {
     }
     const { origin } = parseCodexHostOrigin(input.origin)
     const connections = this.load()
-    if (connections.some((connection) => connection.origin === origin)) {
+    if (connections.some((connection) => this.routes.includes(connection, origin))) {
       throw new Error('这个地址已经添加过')
     }
     if (connections.length >= MAX_CONNECTIONS) throw new Error(`最多添加 ${MAX_CONNECTIONS} 台主机`)
@@ -168,7 +193,7 @@ export class CodexHostConnectionStore {
 
   /** Remember the device id once the machine has answered (older records lack it). */
   setRemoteNodeId(id: string, remoteNodeId: string): void {
-    const current = this.get(id)
+    const current = this.primary(id)
     if (!current || current.remoteNodeId) return
     this.update(id, (connection) => ({ ...connection, remoteNodeId }))
   }
@@ -186,7 +211,7 @@ export class CodexHostConnectionStore {
       throw new Error('访问令牌格式无效')
     }
     const { origin } = parseCodexHostOrigin(input.origin)
-    const current = this.get(id)
+    const current = this.primary(id)
     if (
       !current ||
       (current.remoteNodeId
@@ -194,7 +219,7 @@ export class CodexHostConnectionStore {
         : current.origin !== origin)
     )
       throw new Error('主机身份不匹配，未修改原连接')
-    if (this.load().some((connection) => connection.id !== id && connection.origin === origin)) {
+    if (this.otherOwner(id, origin)) {
       throw new Error('这个地址已经属于看板上的另一台机器')
     }
     if (
@@ -202,6 +227,8 @@ export class CodexHostConnectionStore {
       this.busy?.(id)
     )
       throw new Error('这台主机还有正在进行的对话或审批，结束后再更新连接。')
+    if (origin !== current.origin && this.routes.replaceExtra(current, origin, token))
+      return summarize({ ...current, origin })
     const updated = this.update(id, (connection) => ({
       ...connection,
       origin,

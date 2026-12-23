@@ -1,0 +1,72 @@
+.cs-dialog.cs-routes {
+  width: min(900px, calc(100vw - 64px));
+  max-height: calc(100vh - 80px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.cs-routes .cs-toolbar {
+  margin: 0;
+}
+.cs-route-form,
+.cs-route-projects > div {
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  border-radius: 6px;
+  padding: 12px;
+}
+.cs-route-form {
+  display: grid;
+  gap: 8px;
+}
+.cs-route-form textarea {
+  padding: 8px;
+  resize: vertical;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  font: 13px/1.6 monospace;
+}
+.cs-route-row {
+  display: grid;
+  grid-template-columns: 100px minmax(120px, 1fr) minmax(130px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px;
+  border-bottom: 1px solid var(--border-color);
+}
+.cs-route-row.selected {
+  background: color-mix(in srgb, var(--cs-ok) 12%, transparent);
+}
+.cs-route-row.selected span {
+  color: var(--cs-ok);
+}
+.cs-route-row.checking {
+  color: var(--accent);
+}
+.cs-route-row:is(.failed, .blocked, .trust, .limited) span:nth-child(3) {
+  color: var(--cs-warn);
+}
+.cs-route-projects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.cs-route-thread {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.cs-route-thread span:last-child {
+  color: var(--text-secondary);
+  flex: none;
+}
+@media (max-width: 680px) {
+  .cs-route-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
