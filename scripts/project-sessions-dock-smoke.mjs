@@ -146,7 +146,7 @@ try {
     .locator('.dock-session-row .dock-more .dock-time')
     .first()
     .waitFor({ state: 'attached' })
-  for (const width of [320, 273, 200, 160]) {
+  for (const width of [320, 284, 273, 200, 160]) {
     const sash = await page.getByRole('separator', { name: '侧栏宽度', exact: true }).boundingBox()
     const x = sash.x + sash.width / 2,
       y = sash.y + sash.height / 2
@@ -161,6 +161,16 @@ try {
         1,
       width,
     )
+    const filters = dock.locator('.dock-filters')
+    assert.equal(await filters.locator('button').count(), 2)
+    const all = await filter('全部').boundingBox()
+    const archived = await filter('归档').boundingBox()
+    assert.equal(all.width, archived.width, 'equal filter widths at ' + width)
+    const track = await filters.boundingBox()
+    const row = await dock.locator('.dock-session-row').first().boundingBox()
+    assert.equal(track.x, row.x)
+    assert.equal(track.width, row.width)
+    assert.equal(await filters.locator('.dock-archive-count').isVisible(), width > 239)
     await active.hover()
     const title = target.locator('.dock-session-title')
     const before = (await title.boundingBox()).width
@@ -226,7 +236,8 @@ try {
     })
   }, waiting)
   await menu.waitFor({ state: 'detached' })
-  await dock.locator('.dock-badge.waiting').filter({ hasText: '3' }).waitFor()
+  await wait.locator('..').locator('.dock-track.waiting').waitFor({ state: 'attached' })
+  assert.equal(await dock.locator('.dock-track').count(), 3)
   assert.deepEqual((await order()).slice(0, 3), [waiting, ...runningOrder])
   const pin = async (button, label) => {
     await button.press('Shift+F10')
@@ -292,17 +303,16 @@ try {
     await page.keyboard.press('Escape')
   }
   await heading.click()
-  await dock.locator('.dock-counts .dock-badge.waiting').waitFor()
+  await dock.locator('.dock-counts .dock-badge.waiting').filter({ hasText: '3' }).waitFor()
   await dock.getByRole('button', { name: '搜索项目会话' }).click()
   await input.waitFor()
   await input.press('Escape')
-  await filter('待关注').click()
-  assert.equal(await rows.count(), 3)
+  assert.equal(await filter('全部').getAttribute('aria-pressed'), 'true')
+  const beforeRead = await rows.count()
   await active.click()
-  await dock.locator('.dock-badge').filter({ hasText: '2' }).waitFor()
-  assert.equal(await rows.count(), 2)
-  await filter('全部').click()
   await active.locator('..').locator('.dock-more .dock-time').waitFor({ state: 'attached' })
+  assert.equal(await dock.locator('.dock-track').count(), 2)
+  assert.equal(await rows.count(), beforeRead)
   await target.press('Shift+F10')
   await opt('归档会话').click()
   await filter('归档').click()
@@ -324,9 +334,9 @@ try {
   await top.locator('.dock-pin').waitFor()
   assert.match(await top.textContent(), /检查侧栏/)
   console.log('PASS session pins: restored after Electron restart')
-  console.log('PASS session dock: stale menu, busy guard, collapse, attention and completion')
+  console.log('PASS session dock: stale menu, busy guard, collapse and completion')
   console.log(
-    'PASS session dock: rename, selection, tabs, archive/undo, restore, search and four widths',
+    'PASS session dock: rename, selection, tabs, archive/undo, restore, search and equal filters at five widths',
   )
 } catch (error) {
   if (session?.page && process.env.SESSION_EVIDENCE)

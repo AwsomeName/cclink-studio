@@ -563,7 +563,7 @@ function DockContent({
   /** Loads sessions older than the listed ones. */
   more?: React.ReactNode
 }): React.ReactElement {
-  const [filter, setFilter] = useState<'全部' | '待关注' | '已归档'>('全部')
+  const [showArchived, setShowArchived] = useState(false)
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
   const sorted = expanded
@@ -583,7 +583,7 @@ function DockContent({
   const resetFilters = () => {
     setSearch(false)
     setQuery('')
-    setFilter('全部')
+    setShowArchived(false)
   }
   const afterOpen = (archived: boolean) => {
     if (archived) resetFilters()
@@ -599,12 +599,9 @@ function DockContent({
       {attention > 99 ? '99+' : attention}
     </span>
   )
-  const other = filter === '已归档' ? current : closed
-  const rows = expanded
-    ? (filter === '已归档' ? closed : current).filter(
-        (row) => (filter !== '待关注' || row.badge) && row.matches(query),
-      )
-    : []
+  const visible = showArchived ? closed : current
+  const other = showArchived ? current : closed
+  const rows = expanded ? visible.filter((row) => row.matches(query)) : []
   const matchesElsewhere =
     expanded && !rows.length && query.trim() ? other.filter((row) => row.matches(query)).length : 0
   return (
@@ -635,35 +632,23 @@ function DockContent({
       {expanded && (
         <div id="project-sessions-body">
           <div className="dock-filters" role="group" aria-label="筛选项目会话">
-            {(['全部', '待关注', '已归档'] as const).map((label) => (
-              <button
-                type="button"
-                key={label}
-                aria-label={
-                  label === '待关注' && attention
-                    ? '待关注 ' + attention
-                    : label === '已归档'
-                      ? '已归档 ' + closedCount
-                      : label
-                }
-                aria-pressed={filter === label}
-                title={
-                  label === '全部'
-                    ? '全部未归档会话'
-                    : label === '待关注'
-                      ? '待确认、运行中与新完成'
-                      : '已归档 ' + closedCount
-                }
-                onClick={() => setFilter(label)}
-              >
-                {label === '已归档' ? '归档' : label}
-                {label === '待关注' ? (
-                  count
-                ) : label === '已归档' ? (
-                  <span className="dock-archive-count">{closedCount}</span>
-                ) : null}
-              </button>
-            ))}
+            <button
+              type="button"
+              aria-pressed={!showArchived}
+              title="全部未归档会话"
+              onClick={() => setShowArchived(false)}
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              aria-label={'已归档 ' + closedCount}
+              aria-pressed={showArchived}
+              title={'已归档 ' + closedCount}
+              onClick={() => setShowArchived(true)}
+            >
+              归档<span className="dock-archive-count">{closedCount}</span>
+            </button>
           </div>
           {search && (
             <div className="dock-search">
@@ -731,28 +716,19 @@ function DockContent({
             )}
             {!rows.length && !notice && (
               <div className="dock-empty">
-                {query.trim()
-                  ? '没有匹配的会话'
-                  : filter === '已归档'
-                    ? '暂无已归档会话'
-                    : filter === '待关注'
-                      ? '暂无待关注会话'
-                      : '暂无项目会话'}
+                {query.trim() ? '没有匹配的会话' : showArchived ? '暂无已归档会话' : '暂无项目会话'}
                 {matchesElsewhere > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setFilter(filter === '已归档' ? '全部' : '已归档')}
-                  >
-                    查看{filter === '已归档' ? '未归档' : '已归档'}中的 {matchesElsewhere} 条匹配
+                  <button type="button" onClick={() => setShowArchived(!showArchived)}>
+                    查看{showArchived ? '未归档' : '已归档'}中的 {matchesElsewhere} 条匹配
                   </button>
                 )}
-                {!query.trim() && filter === '全部' && (
+                {!query.trim() && !showArchived && (
                   <>
                     <button type="button" onClick={newConversation}>
                       + 新建项目会话
                     </button>
                     {closedCount > 0 && (
-                      <button type="button" onClick={() => setFilter('已归档')}>
+                      <button type="button" onClick={() => setShowArchived(true)}>
                         查看已归档 ({closedCount})
                       </button>
                     )}
@@ -760,7 +736,7 @@ function DockContent({
                 )}
               </div>
             )}
-            {filter === '全部' && more}
+            {!showArchived && more}
           </div>
         </div>
       )}

@@ -278,6 +278,9 @@ it.each(['cclink', 'codexhost'] as const)(
     expect(useUIStore.getState().sessionPins).toEqual(saved)
     expect(bySelector('.dock-pin')).toBeTruthy()
     await action('archive')
+    expect(Array.from(host.querySelectorAll('.dock-filters button'), (b) => b.textContent)).toEqual(
+      ['全部', '归档1'],
+    )
     await click('.dock-filters [aria-label="已归档 1"]')
     await click('.dock-session-open')
     expect(bySelector('.dock-pin')).toBeNull()

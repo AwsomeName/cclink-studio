@@ -88,23 +88,24 @@
   color: var(--dock-running);
 }
 #project-sessions-body {
+  --dock-inset: 7px;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
 .dock-filters {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   flex: none;
   gap: 3px;
-  margin: 0 12px 7px;
+  margin: 0 var(--dock-inset) 7px;
   padding: 3px;
   border-radius: 8px;
   color: var(--text-secondary);
   background: color-mix(in srgb, var(--bg-sidebar) 92%, black);
 }
 .dock-filters button {
-  flex: 1 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -113,10 +114,6 @@
   height: 25px;
   padding-inline: 5px;
   white-space: nowrap;
-}
-.dock-filters button:last-child {
-  flex: 0 0 auto;
-  min-width: 40px;
 }
 .dock-filters button[aria-pressed='true'] {
   background: var(--dock-selected);
@@ -152,7 +149,7 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 0 7px 8px;
+  padding: 0 var(--dock-inset) 8px;
   scrollbar-width: thin;
 }
 .dock-group {
@@ -363,14 +360,10 @@
   }
   .dock-filters {
     gap: 1px;
-    margin-inline: 6px;
   }
   .dock-filters button {
     gap: 3px;
     padding-inline: 3px;
-  }
-  .dock-filters button:last-child {
-    min-width: 28px;
   }
   .project-sessions-dock header {
     padding-inline: 5px;
@@ -402,8 +395,8 @@
     font-size: 11px;
     padding-inline: 1px;
   }
-  .dock-session-list {
-    padding-inline: 3px;
+  #project-sessions-body {
+    --dock-inset: 3px;
   }
   .dock-session-row {
     font-size: 12px;

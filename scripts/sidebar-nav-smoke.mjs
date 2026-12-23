@@ -130,7 +130,7 @@ try {
     },
     { conversationId: id, workspaceKey: project },
   )
-  await page.locator('.dock-filters [aria-label="运行中 1"]').waitFor()
+  await row.locator('..').locator('.dock-track.running').waitFor({ state: 'attached' })
   const tab = () => page.locator('.tab.active').first().getAttribute('data-workbench-tab-id')
   const original = await tab()
   async function checkOriginalTab(step) {
