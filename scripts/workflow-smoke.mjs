@@ -1647,7 +1647,7 @@ async function main() {
     const layoutHandle = page.locator('[data-layout-area="sidebar"]').first()
     await verifyMouseAndKeyboardMenu(layoutHandle, 'layout.reset-size')
 
-    const workspaceStatus = page.locator('[data-status-item="workspace"]')
+    const workspaceStatus = page.locator('.status-bar-workspace[data-status-item="workspace"]')
     await verifyMouseAndKeyboardMenu(workspaceStatus, 'status.copy')
     await openRendererContextMenu(workspaceStatus)
     assert(
