@@ -34,6 +34,7 @@ import type { SaveImageRequest, ImageSaveResult } from '../../shared/ipc/browser
 import { BrowserSessionDownloads } from './browser-session-downloads'
 import type { BrowserDownloadStore } from './browser-download-store'
 import type { BrowserTaskRuntime } from './browser-task-runtime'
+import { browserWorkspaceError } from './browser-task-errors'
 import { randomUUID } from 'node:crypto'
 import { onDemandAutomation } from '../playwright/browser-automation-mode'
 import type { PlaywrightBridge } from '../playwright/playwright-bridge'
@@ -3503,7 +3504,8 @@ export class BrowserManager {
     return chooseSiteAccount(origin, accounts, (options) => {
       signal?.throwIfAborted()
       const win = this.win()
-      if (!win || this.getHostWorkspaceKey() !== workspaceKey) throw new Error('来源项目已切换')
+      if (!win) throw browserWorkspaceError('unavailable')
+      if (this.getHostWorkspaceKey() !== workspaceKey) throw browserWorkspaceError('switched')
       return dialog.showMessageBox(win, { ...options, signal })
     })
   }
@@ -3534,7 +3536,7 @@ export class BrowserManager {
     unassignedBlank = false,
   ): Promise<string> {
     signal?.throwIfAborted()
-    if (this.getHostWorkspaceKey() !== workspaceKey) throw new Error('来源项目已切换')
+    if (this.getHostWorkspaceKey() !== workspaceKey) throw browserWorkspaceError('inactive')
     const initialUrl = url || 'about:blank'
     if (initialUrl !== 'about:blank' && !['http:', 'https:'].includes(new URL(initialUrl).protocol))
       throw new Error('新网页仅支持 HTTP 或 HTTPS 地址')
@@ -3597,7 +3599,7 @@ export class BrowserManager {
     const deadline = Date.now() + 8000
     while (!binding() && Date.now() < deadline) {
       signal?.throwIfAborted()
-      if (this.currentWorkspaceKey !== workspaceKey) throw new Error('来源项目已切换')
+      if (this.currentWorkspaceKey !== workspaceKey) throw browserWorkspaceError('switched')
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
     signal?.throwIfAborted()

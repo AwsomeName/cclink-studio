@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
-const root = await mkdtemp(join(tmpdir(), 'studio-agent-background-'))
+import { seedWorkspaceProfile } from './smoke-workspace-profile.mjs'
+const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-agent-background-')))
 const studio = createDevelopmentSmoke(import.meta.url, { directory: root, scenario: 'background' })
 const workspace = join(studio.home, 'workspace')
 let page
@@ -29,6 +30,7 @@ try {
       componentSetupPageSeenVersion: 99,
     }),
   )
+  await seedWorkspaceProfile(join(root, 'user-data'), workspace)
   const browser = await studio.launch()
   page = browser.page
   const fixture = (name, arg) => browser.fixture('scenario:' + name, arg)
@@ -93,6 +95,38 @@ try {
   const status = () => fixture('list', workspace)
   const view = page.getByRole('button', { name: '查看网页', exact: true }).first()
   const observe = (tabId, url) => fixture('observe', { tabId, url })
+  // A local run can issue its first browser call after the user has switched projects.
+  const elsewhere = join(workspace, 'other')
+  await mkdir(elsewhere)
+  const switchTo = (path) =>
+    page.evaluate(async (path) => {
+      const { openWorkspaceRef } =
+        await import('/src/features/workspace-open/workspace-open-controller.ts')
+      await openWorkspaceRef({ kind: 'local', path })
+    }, path)
+  const local = {
+    ...context,
+    agentRunId: randomUUID(),
+    conversationId: randomUUID(),
+    trustedWorkspace: { kind: 'local', rootPath: workspace, workspaceKey: workspace },
+  }
+  const localTool = (name, params = {}) => fixture('invoke', { name, params, context: local })
+  await switchTo(elsewhere)
+  const otherTab = await current()
+  await assert.rejects(localTool('new_tab'), /切回/)
+  assert.equal(await current(), otherTab)
+  assert.deepEqual(await fixture('list', elsewhere), [])
+  await switchTo(workspace)
+  const beforeRetry = await current()
+  const blank = await localTool('new_tab')
+  assert.equal(blank.url, 'about:blank')
+  const retry = await localTool('navigate', { url: url + '?retry' })
+  await localTool('wait_for_selector', { selector: '#q' })
+  assert.equal((await observe(retry.tabId, url + '?retry')).attached, false)
+  assert.equal(await current(), beforeRetry)
+  assert.deepEqual(await fixture('list', elsewhere), [])
+  console.log('PASS local project switch, rejected background open and explicit retry')
+  await fixture('finish', local.conversationId)
   await input.click()
   await input.fill('测试输入')
   const firstFocus = await focused()
@@ -220,7 +254,9 @@ try {
     .locator('[data-workbench-tab-id="' + first.tabId + '"]')
     .first()
     .click()
-  await page.locator('[data-workbench-tab-id="' + second.tabId + '"] .tab-close').click()
+  const backgroundTab = page.locator('[data-workbench-tab-id="' + second.tabId + '"]').first()
+  await backgroundTab.hover()
+  await backgroundTab.locator('.tab-close').click()
   await wait(350)
   await assert.rejects(invoke('navigate', { url: url + '?unwanted' }), /中断|失效|关闭/)
   assert.equal(await current(), first.tabId)

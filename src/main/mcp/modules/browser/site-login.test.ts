@@ -30,8 +30,18 @@ function setup(binding: SiteLoginBinding) {
   const urls = new Map<string, string>()
   let current = 'about:blank'
   const profiles = new Map<string, { profileId: string; accountId?: string; draftId?: string }>()
+  const listeners = new Set<(key: string | null) => void>()
   const manager = {
     getHostWorkspaceKey: vi.fn(() => workspaceKey),
+    onMainWorkspaceChanged(callback: (key: string | null) => void) {
+      listeners.add(callback)
+      callback(manager.getHostWorkspaceKey())
+      return () => listeners.delete(callback)
+    },
+    activate(key: string) {
+      manager.getHostWorkspaceKey.mockReturnValue(key)
+      for (const listener of listeners) listener(key)
+    },
     getViewWorkspaceKey: () => workspaceKey,
     isAgentCreatedTab: (id: string) => profiles.has(id),
     getViewAccountId: (id: string) => profiles.get(id)?.accountId ?? null,
@@ -91,9 +101,62 @@ function setup(binding: SiteLoginBinding) {
     null,
     async () => 'project',
   )
-  return { tasks, manager, service, tools, page }
+  return { tasks, manager, service, tools, page, listeners }
 }
 describe('未挂载时按项目站点解析 Agent 登录', () => {
+  it.each(['browser_new_tab', 'browser_navigate'])(
+    '%s 在另一项目中不解析登录或借用页面，切回后同一轮可重试',
+    async (name) => {
+      const { tools, tasks, manager, service, listeners } = setup(draft)
+      const params = name === 'browser_new_tab' ? {} : { url }
+      manager.activate('/other')
+      await expect(tools.execute(name, params, context)).rejects.toThrow(/不在前台.*切回/)
+      expect(service.beginDraft).not.toHaveBeenCalled()
+      expect(service.resolveSiteLogin).not.toHaveBeenCalled()
+      expect(manager.openWorkspaceTab).not.toHaveBeenCalled()
+      expect(tasks.getActiveTaskForConversation('chat')).toBeNull()
+      manager.activate(workspaceKey)
+      await tools.execute(name, params, context)
+      expect(tasks.getActiveTaskForConversation('chat')?.correlation).toMatchObject({
+        workspaceKey,
+        agentRunId: 'run',
+      })
+      expect(listeners.size).toBe(0)
+    },
+  )
+  it('创建空白草稿期间切走又切回，旧请求停止并回收未绑定的草稿', async () => {
+    const { tools, manager, service, listeners } = setup(draft)
+    service.beginDraft.mockImplementationOnce(async () => {
+      manager.activate('/other')
+      manager.activate(workspaceKey)
+      return { success: true, data: { draftId: 'blank', browserProfileId: 'empty' } }
+    })
+    await expect(tools.execute('browser_new_tab', {}, context)).rejects.toThrow('期间已切换项目')
+    expect(manager.openWorkspaceTab).not.toHaveBeenCalled()
+    expect(service.cancelDraft).toHaveBeenCalledExactlyOnceWith(
+      'project',
+      'blank',
+      'empty',
+      expect.any(Function),
+    )
+    expect(listeners.size).toBe(0)
+  })
+  it('选择账号期间切走又切回，不沿用旧选择或请求网站', async () => {
+    const { tools, manager, service, listeners } = setup(choice)
+    manager.chooseAgentSiteAccount.mockImplementationOnce(async () => {
+      manager.activate('/other')
+      manager.activate(workspaceKey)
+      return 'A'
+    })
+    await expect(tools.execute('browser_navigate', { url }, context)).rejects.toThrow(
+      '期间已切换项目',
+    )
+    expect(service.resolveSiteLogin).toHaveBeenCalledOnce()
+    expect(manager.openWorkspaceTab).not.toHaveBeenCalled()
+    expect(manager.navigate).not.toHaveBeenCalled()
+    expect(service.cancelDraft).not.toHaveBeenCalled()
+    expect(listeners.size).toBe(0)
+  })
   it.each(['browser_navigate', 'browser_new_tab'])(
     '%s 从登记账号打开官网，再跳转到同站用户中心',
     async (name) => {
@@ -191,7 +254,7 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
       expect(manager.openWorkspaceTab).toHaveBeenCalledWith(
         workspaceKey,
         'about:blank',
-        undefined,
+        expect.any(AbortSignal),
         { profileId: 'profile', accountId: 'A' },
         false,
       )
@@ -254,7 +317,7 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
     expect(manager.openWorkspaceTab).toHaveBeenCalledWith(
       workspaceKey,
       'about:blank',
-      undefined,
+      expect.any(AbortSignal),
       { profileId: 'profile', draftId: 'D' },
       false,
     )
