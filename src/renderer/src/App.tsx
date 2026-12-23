@@ -292,7 +292,10 @@ function MainLayout(): React.ReactElement {
   const agentInCenter = !inHub && agentPanelMode === 'center'
   const agentInRight = agentPanelMode === 'right' || (inHub && agentPanelMode === 'center')
   const searchAgentOpen = useAppPageStore((s) => s.page === 'settings' && s.searchAgentOpen)
-  const workbenchCovered = appPage === 'settings' || inWechat
+  const firstUse = useFixedSpacesStore((s) => s.firstUse)
+  const firstUseBusy = useFixedSpacesStore((s) => s.firstUseBusy)
+  const firstUseVisible = firstUse && appPage !== 'settings' && !inWechat
+  const workbenchCovered = appPage === 'settings' || inWechat || firstUseVisible
   const agentPanelVisible = !workbenchCovered && agentPanelMode !== 'hidden'
   const listVisible = agentPanelVisible && agentContentMode === 'list'
   const deskSelected = useAgentStore((s) => s.activeConversationId.startsWith('owner-desk-'))
@@ -467,9 +470,10 @@ function MainLayout(): React.ReactElement {
   }
 
   return (
-    <div className="main-window">
+    <div className="main-window" data-personal-setup={firstUseVisible || undefined}>
       <div
         className="app-topbar"
+        inert={firstUseVisible && firstUseBusy}
         onClickCapture={(e) => {
           if (appPage === 'workbench' || !(e.target instanceof Element)) return
           const button = e.target.closest('button')
@@ -534,6 +538,7 @@ function MainLayout(): React.ReactElement {
           <WorkbenchBrand />
         </div>
         <ProjectStrip
+          personalSetup={firstUseVisible}
           openButton={
             <button
               ref={workspaceOpenButtonRef}
@@ -679,6 +684,7 @@ function MainLayout(): React.ReactElement {
           />
         )}
       </WechatConnectionContext.Provider>
+      <PersonalFirstUseOverlay visible={firstUseVisible} />
       <HubProvider active={hubWorkspace}>
         <div className="main-area" style={workbenchCovered ? { display: 'none' } : undefined}>
           <div
@@ -719,7 +725,6 @@ function MainLayout(): React.ReactElement {
             />
           )}
 
-          <PersonalFirstUseOverlay />
           {agentInCenter ? (
             searchAgentOpen ? null : (
               <div className="agent-panel-center-shell">

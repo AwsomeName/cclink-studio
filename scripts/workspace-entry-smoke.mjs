@@ -77,6 +77,24 @@ try {
   await page.locator('.app-topbar-new').click()
   const composer = page.locator('textarea[aria-label="对话消息"]:visible')
   await composer.fill('KEEP_LOCAL_DRAFT')
+  const fixed = (name) =>
+    page.locator('.project-strip-spaces').getByRole('button', { name, exact: true })
+  const wizard = page.getByRole('dialog', { name: '设置我的空间' })
+  const openFirstUse = async (from) => {
+    await fixed('我的空间').click()
+    await wizard.waitFor()
+    verify(
+      `first use isolates the workbench from ${from}`,
+      (await fixed('我的空间').getAttribute('aria-current')) === 'page' &&
+        (await page.locator('.project-strip-item.active').count()) === 1 &&
+        (await page
+          .locator(
+            '.workspace-sidebar-shell:visible, .agent-side-shell:visible, .agent-panel-center-shell:visible, .app-topbar-new:visible, .status-bar-workspace:visible',
+          )
+          .count()) === 0 &&
+        (await composer.count()) === 0,
+    )
+  }
   const raw = [
     '---',
     'cclink: reminder/1',
@@ -120,6 +138,10 @@ try {
   await switchTo(remote)
   await settle()
   verify('remote selected', (await ui()).workspace === 'codexhost')
+  await openFirstUse('offline CodexHost')
+  await page.locator('.project-strip-item[data-workspace-key]').click()
+  await wizard.waitFor({ state: 'detached' })
+  verify('cancel returns to offline remote', (await ui()).workspace === 'codexhost')
   await page.evaluate(async () =>
     (await import('/src/stores/app-page-store.ts')).useAppPageStore
       .getState()
@@ -136,8 +158,37 @@ try {
     (await ui()).local === 'KEEP_LOCAL_DRAFT' &&
       (await composer.inputValue()) === 'KEEP_LOCAL_DRAFT',
   )
-  const fixed = (name) =>
-    page.locator('.project-strip-spaces').getByRole('button', { name, exact: true })
+  await openFirstUse('local')
+  await wizard.getByRole('button', { name: /导入本地日记/ }).click()
+  await wizard.getByRole('button', { name: '选择文件夹…' }).waitFor()
+  await page.keyboard.press('Escape')
+  await wizard.waitFor({ state: 'detached' })
+  verify(
+    'cancel keeps project and draft without creating a personal workspace',
+    (await ui()).workspace === 'local-audit' &&
+      (await composer.inputValue()) === 'KEEP_LOCAL_DRAFT' &&
+      !(await page.evaluate(
+        async () => (await window.cclinkStudio.workspaceState.getFixedSpaces()).personal,
+      )),
+  )
+  await openFirstUse('local again')
+  await wizard.getByRole('button', { name: /从已有仓库恢复/ }).click()
+  const address = wizard.getByLabel('Git 项目地址')
+  await address.fill('https://github.com/example/diary.git')
+  await wizard.getByRole('button', { name: '去 GitHub 设置' }).click()
+  await wizard.waitFor({ state: 'hidden' })
+  await page.locator('.app-topbar-settings').click()
+  await wizard.waitFor()
+  verify(
+    'settings preserves restore form',
+    (await address.inputValue()) === 'https://github.com/example/diary.git',
+  )
+  await page.locator(`.project-strip-item[data-project-path="${path}"]`).click()
+  await wizard.waitFor({ state: 'detached' })
+  verify(
+    'project tab returns to original draft',
+    (await composer.inputValue()) === 'KEEP_LOCAL_DRAFT',
+  )
   await fixed('项目管理').click()
   await page.locator('.hub-nav [data-route=engineering]').click()
   await page.locator('.hub-card').first().waitFor()
@@ -254,12 +305,20 @@ try {
     'notification restores the exact Hub chat from another project',
     (await ui()).workspace === '项目管理' && (await composer.inputValue()) === 'MODEL_DRAFT',
   )
-  await fixed('我的空间').click()
-  const wizard = page.getByRole('dialog', { name: '设置我的空间' })
-  await wizard.waitFor()
+  await openFirstUse('Hub')
   await wizard.getByRole('button', { name: '进入我的空间' }).click()
   await wizard.waitFor({ state: 'detached', timeout: 30000 })
   await page.locator('.personal-diary-home').first().waitFor()
+  verify(
+    'personal workspace owns the sidebar and composer after setup',
+    (await ui()).workspace === '我的空间' &&
+      (await page
+        .locator('.workspace-sidebar-shell')
+        .getByRole('button', { name: '今天', exact: true })
+        .first()
+        .isVisible()) &&
+      !['KEEP_LOCAL_DRAFT', 'MODEL_DRAFT'].includes(await composer.inputValue()),
+  )
   const day = async () =>
     page.evaluate(async () => {
       const d = (
@@ -291,6 +350,9 @@ try {
     pages.push((await day())[0])
   }
   verify('personal entry parity', pages[0] === pages[1])
+  await page.locator(`.project-strip-item[data-project-path="${path}"]`).click()
+  await page.locator(`.project-strip-item[data-project-path="${path}"].active`).waitFor()
+  verify('original draft survives setup', (await composer.inputValue()) === 'KEEP_LOCAL_DRAFT')
   console.log('FAILED', failed)
   if (failed.length) process.exitCode = 1
 } catch (e) {

@@ -41,6 +41,7 @@ import { useFloatingSurfaceRegistration } from '../common/floating-surface-regis
 
 import { CompanySpaceDialog } from '../../features/workspace-open/CompanySpaceDialog'
 import {
+  dismissIdleFirstUse,
   useFixedSpacesStore,
   refreshFixedSpaces,
   openPersonalSpace,
@@ -88,7 +89,13 @@ function ProjectRunCount({ count = 0 }: { count?: number }): React.ReactElement 
   )
 }
 
-export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): React.ReactElement {
+export function ProjectStrip({
+  openButton,
+  personalSetup,
+}: {
+  openButton: React.ReactNode
+  personalSetup: boolean
+}): React.ReactElement {
   const spaces = useFixedSpacesStore((state) => state.spaces)
   const affairs = useOwners((s) => s.items),
     views = useAffairPresentations()
@@ -369,7 +376,10 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
               ['项目管理', hubPath, openResearchBoard, IconProjects],
             ] as const
           ).map(([label, path, open, Icon]) => {
-            const active = !!path && path === activePath
+            // Setup is the visible page; the underlying project stays bound until confirmation.
+            const active = personalSetup
+              ? open === openPersonalSpace
+              : !!path && path === activePath
             return (
               <button
                 key={label}
@@ -387,7 +397,11 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                 }}
                 {...(path && projectMenuHandlers({ kind: 'project', workspaceKey: path, path }))}
                 onClick={() => {
-                  if (active) useUIStore.getState().showProjectNav(path === hubPath)
+                  if (personalSetup) {
+                    if (active) return
+                    dismissIdleFirstUse()
+                    if (path && path === activePath) return
+                  } else if (active) useUIStore.getState().showProjectNav(path === hubPath)
                   void open().catch((error) => showToast(String(error), 'error'))
                 }}
               >
@@ -433,7 +447,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                 ref.kind === 'local'
                   ? { kind: 'project', workspaceKey: key, path: ref.path }
                   : { kind: 'remote-workspace', workspaceKey: key }
-              const active = key === activeWorkspaceKey
+              const active = !personalSetup && key === activeWorkspaceKey
               const dropClass = dragOver?.key === key ? `drop-${dragOver.placement}` : ''
               const remote = ref.kind === 'remote'
               const path = ref.path
@@ -460,6 +474,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                   disabled={workspaceBusy}
                   onClick={() => {
                     if (suppressClickRef.current) return
+                    if (personalSetup && key === activeWorkspaceKey) return dismissIdleFirstUse()
                     if (remote) void activateRemoteProject(ref)
                     else void activateProject(path)
                   }}

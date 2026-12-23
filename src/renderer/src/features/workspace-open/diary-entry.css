@@ -1,4 +1,14 @@
-.main-area:has(> .de-overlay) > :is(.workbench, .agent-panel-center-shell) {
+/* Keep project navigation available, but no controls targeting the previous workspace. */
+.main-window[data-personal-setup] > .status-bar,
+.main-window[data-personal-setup]
+  .app-topbar
+  :is(
+    [data-project-nav-button],
+    .gs-entry,
+    .wx-entry,
+    .app-topbar-bot-actions,
+    .app-topbar-agent-actions
+  ) {
   display: none;
 }
 .de-overlay {
