@@ -25,6 +25,7 @@ describe('Wrangler external tool', () => {
   let root: string
   let bin: string
   let launcher: string
+  let runtime: string
   let service: ExternalToolService
   beforeEach(async () => {
     dir = await realpath(await mkdtemp(join(tmpdir(), 'wrangler-test-')))
@@ -32,7 +33,10 @@ describe('Wrangler external tool', () => {
     bin = join(root, 'node_modules/.bin')
     launcher = join(bin, 'wrangler')
     await mkdir(bin, { recursive: true })
-    vi.stubEnv('PATH', '')
+    runtime = join(dir, 'runtime')
+    await mkdir(runtime)
+    await symlink(process.execPath, join(runtime, 'node'))
+    vi.stubEnv('PATH', runtime)
     service = new ExternalToolService({
       probes: createExternalToolProbes({
         workspace: () => ({ workspacePath: root, generation: 1 }),
@@ -62,9 +66,7 @@ describe('Wrangler external tool', () => {
     )
     await writeFile(
       entry,
-      '#!' +
-        process.execPath +
-        '\nrequire("node:fs").writeFileSync(' +
+      '#!/usr/bin/env node\nrequire("node:fs").writeFileSync(' +
         JSON.stringify(join(dir, 'executed')) +
         ', "")\n',
       {
@@ -76,7 +78,7 @@ describe('Wrangler external tool', () => {
   async function globalInstall(...before: string[]) {
     const path = join(dir, 'wrangler')
     await symlink(await install(dir, '4.175.0'), path)
-    vi.stubEnv('PATH', [...before, dir].join(delimiter))
+    vi.stubEnv('PATH', [...before, dir, runtime].join(delimiter))
     return path
   }
 
@@ -137,14 +139,155 @@ describe('Wrangler external tool', () => {
 
   const basedir = 'basedir=$(dirname "$0")'
   const invoke = 'exec node "$basedir/../wrangler/bin/wrangler.js" "$@"'
+
+  async function installLauncher(kind: string) {
+    const global = await globalInstall()
+    if (kind === 'PATH') return realpath(global)
+    const entry = await install(root, '4.120.0')
+    if (kind === 'pnpm')
+      await writeFile(launcher, ['#!/bin/sh', basedir, invoke].join('\n'), { mode: 0o755 })
+    else await symlink(entry, launcher)
+    return entry
+  }
+
+  it.each(['project', 'PATH'])(
+    'checks the CLI loaded by the official %s launcher and recovers',
+    async (kind) => {
+      const entry = await installLauncher(kind)
+      await writeFile(entry, '#!/usr/bin/env node\nrequire("../wrangler-dist/cli.js")\n')
+      const cli = join(dirname(entry), '../wrangler-dist/cli.js')
+      expect((await check()).state).toBe('unusable')
+      await mkdir(dirname(cli))
+      await writeFile(cli, '')
+      expect((await check()).state).toBe('unusable')
+      await writeFile(cli, 'console.log("ok")')
+      expect((await check()).state).toBe('ready')
+      await unlink(cli)
+      await symlink(entry, cli)
+      expect((await check()).state).toBe('unusable')
+    },
+  )
+
+  it.each(['npm', 'pnpm', 'PATH'])(
+    'requires a usable Node for the selected %s launcher',
+    async (kind) => {
+      const entry = await installLauncher(kind)
+      vi.stubEnv('PATH', dir)
+      expect(await check()).toMatchObject({
+        state: 'unusable',
+        detail: expect.stringContaining('Node'),
+      })
+      const node = join(dir, 'node')
+      await writeFile(node, 'damaged node\n', { mode: 0o755 })
+      expect((await check()).state).toBe('unusable')
+      await unlink(node)
+      await symlink(process.execPath, node)
+      expect((await check()).state).toBe('ready')
+      await writeFile(entry, '#!' + join(dir, 'missing/node') + '\nconsole.log(1)')
+      // A shim calls node explicitly, so the JS file's shebang does not choose its runtime.
+      expect((await check()).state).toBe(kind === 'pnpm' ? 'ready' : 'unusable')
+    },
+  )
+
+  it('keeps npm precedence across conflicting locks and suppresses ambiguous commands', async () => {
+    await symlink(await install(root, '4.120.0'), launcher)
+    const pkg = {
+      packageManager: 'npm@10.9.7',
+      dependencies: { wrangler: '^4' },
+      devDependencies: { wrangler: '^3' },
+    }
+    await writeFile(join(root, 'package.json'), JSON.stringify(pkg))
+    await writeFile(
+      join(root, 'package-lock.json'),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: { '': pkg, 'node_modules/wrangler': { version: '3.1.0' } },
+      }),
+    )
+    expect(await check()).toMatchObject({ state: 'unusable', installCommand: 'npm ci' })
+    await writeFile(join(root, 'yarn.lock'), '')
+    const conflict = await check()
+    expect(conflict.state).toBe('unusable')
+    expect(conflict.installCommand).toBeUndefined()
+    await writeFile(
+      join(root, 'package.json'),
+      JSON.stringify({ ...pkg, packageManager: undefined }),
+    )
+    expect((await check()).state).toBe('unusable')
+    await unlink(join(root, 'yarn.lock'))
+    expect(await check()).toMatchObject({ state: 'unusable', installCommand: 'npm ci' })
+  })
+
+  it.each(['package-lock.json', 'npm-shrinkwrap.json'])(
+    'reserves npm ci for a matching %s',
+    async (lock) => {
+      const pkg = { devDependencies: { wrangler: '^4.110.0' } }
+      await writeFile(join(root, 'package.json'), JSON.stringify(pkg))
+      const writeLock = (packages: object) =>
+        writeFile(join(root, lock), JSON.stringify({ lockfileVersion: 3, packages }))
+      for (const packages of [
+        { '': {} },
+        { '': pkg },
+        { '': pkg, 'node_modules/wrangler': { version: '3.0.0' } },
+        {
+          '': { devDependencies: { wrangler: '^3' } },
+          'node_modules/wrangler': { version: '4.120.0' },
+        },
+      ]) {
+        await writeLock(packages)
+        expect(await check()).toMatchObject({
+          state: 'missing',
+          installCommand: 'npm install',
+          detail: expect.stringContaining('锁文件'),
+        })
+      }
+      await writeLock({ '': pkg, 'node_modules/wrangler': { version: '4.120.0' } })
+      expect((await check()).installCommand).toBe('npm ci')
+      await writeFile(join(root, lock), '{')
+      expect((await check()).installCommand).toBeUndefined()
+    },
+  )
+
+  it('checks the npm file: lock link before suggesting a clean install', async () => {
+    const pkg = { devDependencies: { wrangler: 'file:./source' } }
+    await writeFile(join(root, 'package.json'), JSON.stringify(pkg))
+    const writeLock = (resolved: string) =>
+      writeFile(
+        join(root, 'package-lock.json'),
+        JSON.stringify({
+          lockfileVersion: 3,
+          packages: {
+            '': pkg,
+            source: { name: 'wrangler', version: '4.120.0' },
+            'node_modules/wrangler': { link: true, resolved },
+          },
+        }),
+      )
+    await writeLock('other')
+    expect((await check()).installCommand).toBe('npm install')
+    await writeLock('source')
+    expect((await check()).installCommand).toBe('npm ci')
+  })
+
+  it('uses shrinkwrap first and rechecks the legacy lock when it is removed', async () => {
+    await writeFile(
+      join(root, 'package.json'),
+      JSON.stringify({ devDependencies: { wrangler: '^4' } }),
+    )
+    const legacy = (version: string) =>
+      JSON.stringify({ lockfileVersion: 1, dependencies: { wrangler: { version } } })
+    const shrinkwrap = join(root, 'npm-shrinkwrap.json')
+    await writeFile(join(root, 'package-lock.json'), legacy('4.120.0'))
+    await writeFile(shrinkwrap, legacy('3.0.0'))
+    expect((await check()).installCommand).toBe('npm install')
+    await unlink(shrinkwrap)
+    expect((await check()).installCommand).toBe('npm ci')
+  })
+
   it.each(['npm', 'pnpm', 'PATH'])(
     'rejects a damaged %s entry without executing it',
     async (kind) => {
-      const global = await globalInstall()
-      const entry = kind === 'PATH' ? await realpath(global) : await install(root, '4.120.0')
-      if (kind === 'npm') await symlink(entry, launcher)
-      if (kind === 'pnpm')
-        await writeFile(launcher, ['#!/bin/sh', basedir, invoke].join('\n'), { mode: 0o755 })
+      const entry = await installLauncher(kind)
       expect((await check()).state).toBe('ready')
       for (const body of [
         '',
@@ -180,6 +323,10 @@ describe('Wrangler external tool', () => {
     expect((await check()).state).toBe('unusable')
     await rm(node, { recursive: true })
     await writeFile(node, '', { mode: 0o755 })
+    expect((await check()).state).toBe('unusable')
+    await writeFile(node, 'not executable format\n')
+    expect((await check()).state).toBe('unusable')
+    await writeFile(node, '#!/bin/sh\nexit 1\n')
     expect((await check()).state).toBe('unusable')
     await chmod(node, 0o644)
     expect((await check()).state).toBe('ready')
@@ -450,7 +597,19 @@ describe('Wrangler external tool', () => {
           devDependencies: { wrangler: '4.110.0' },
         }),
       )
-      if (lock) await writeFile(join(root, lock), '')
+      if (lock)
+        await writeFile(
+          join(root, lock),
+          lock === 'package-lock.json'
+            ? JSON.stringify({
+                lockfileVersion: 3,
+                packages: {
+                  '': { devDependencies: { wrangler: '4.110.0' } },
+                  'node_modules/wrangler': { version: '4.110.0' },
+                },
+              })
+            : '',
+        )
       expect(await check()).toMatchObject({ state: 'missing', installCommand: command })
       await symlink(await install(root, '4.110.0'), launcher)
       expect(await check()).toMatchObject({ state: 'ready', installCommand: command })

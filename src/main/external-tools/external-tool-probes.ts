@@ -35,7 +35,12 @@ export function createExternalToolProbes(
 ): Record<ExternalToolId, ExternalToolProbe> {
   return {
     wrangler: () =>
-      probeWrangler(deps.workspace().workspacePath, deps.files, executables(onPath('wrangler'))),
+      probeWrangler(
+        deps.workspace().workspacePath,
+        deps.files,
+        executables(onPath('wrangler')),
+        () => firstExecutable(onPath(process.platform === 'win32' ? 'node.exe' : 'node')),
+      ),
     freerouting: probeFreerouting,
     codexhost: async () => {
       if (process.platform !== 'darwin')
