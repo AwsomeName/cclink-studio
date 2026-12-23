@@ -145,6 +145,7 @@ export function RecordingStatusItem({
         ref={trigger}
         type="button"
         className={'status-bar-item recording-trigger' + (live ? ' live' : '')}
+        data-overflow={!slot && !live && !busy ? label : undefined}
         aria-label={label}
         aria-expanded={open}
         disabled={busy || pending}
@@ -156,8 +157,9 @@ export function RecordingStatusItem({
         <span className="recording-dot" />
         {live ? (
           <>
-            <span>{duration(snapshot.elapsedMs / 1000)}</span>
-            <span className="recording-speed">{snapshot.speed}×</span> ■ 停止
+            <span className="recording-duration">{duration(snapshot.elapsedMs / 1000)}</span>
+            <span className="recording-speed">{snapshot.speed}×</span>
+            <span className="recording-stop">■ 停止</span>
           </>
         ) : (
           label

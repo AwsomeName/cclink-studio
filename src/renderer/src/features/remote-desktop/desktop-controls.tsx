@@ -332,6 +332,7 @@ export function RemoteDesktopStatusItem({ tab }: { tab: Tab }): React.ReactEleme
         aria-haspopup="menu"
         aria-expanded={open}
         title={`${view.deviceName} · ${view.endpoint}`}
+        data-overflow={`远程桌面 ${view.deviceName} · ${label}`}
         aria-label={`远程桌面 ${view.deviceName} · ${label}`}
         onClick={() => setOpen(!open)}
       >

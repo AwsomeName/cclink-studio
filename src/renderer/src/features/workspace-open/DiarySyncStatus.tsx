@@ -23,6 +23,7 @@ export function DiarySyncStatus({
       type="button"
       className={'diary-sync status-bar-item' + (paused ? ' paused' : '')}
       onClick={onOpenGit}
+      data-overflow={'同步：' + label}
       aria-label={'同步：' + label}
     >
       <span className="diary-sync-icon" aria-hidden="true">

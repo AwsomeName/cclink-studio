@@ -169,6 +169,7 @@ export function GitStatusBarItem({
         className={`status-bar-item git-status-trigger ${open ? 'active' : ''}`}
         aria-expanded={open}
         aria-haspopup="dialog"
+        data-overflow="Git 状态"
         title={`${branchLabel} · ${snapshot.changeCount} 个变更`}
         onClick={() => {
           setOpen((value) => !value)
@@ -192,6 +193,7 @@ export function GitStatusBarItem({
           type="button"
           className="status-bar-item git-sync-split"
           disabled={busy}
+          data-overflow={`Git · ${syncing ? stage : action} ${counts}`}
           aria-label={`${action} ${counts}`}
           title={reason || action}
           onClick={runSync}

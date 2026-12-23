@@ -83,6 +83,7 @@ export function TtsStatusPlayer(): React.ReactElement {
       <button
         type="button"
         className="tts-status-title"
+        data-overflow={active ? label + ' · 朗读控制' : '朗读'}
         ref={triggerRef}
         title={`${snapshot?.source?.title ?? '本地朗读'} · ${label}`}
         aria-label="展开本地朗读播放器"

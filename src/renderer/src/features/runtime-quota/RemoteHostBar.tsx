@@ -66,12 +66,9 @@ export function RemoteHostBar({
   })
 
   const hiddenCount = Math.max(0, step - COMPACT_STEP)
-  const kept = new Set(
-    [...hosts]
-      .sort((a, b) => hostPriority(a) - hostPriority(b))
-      .slice(0, hosts.length - hiddenCount),
-  )
-  const hidden = hosts.filter((host) => !kept.has(host))
+  const ranked = hiddenCount ? [...hosts].sort((a, b) => hostPriority(a) - hostPriority(b)) : hosts
+  const visible = ranked.slice(0, hosts.length - hiddenCount)
+  const hidden = ranked.slice(visible.length)
   const hiddenPriority = Math.min(...hidden.map(hostPriority))
   const moreTitle = `查看全部 ${hosts.length} 台远程主机 · 另有 ${hidden.length} 台：${hidden
     .map((host) => `${host.name}（${host.label}）`)
@@ -90,37 +87,35 @@ export function RemoteHostBar({
           本机断网
         </button>
       )}
-      {hosts
-        .filter((host) => kept.has(host))
-        .map((host) => {
-          const tone = hostTone(host)
-          const high = isHighUsage(host)
-          const stateText =
-            tone === 'unchecked' && host.label === '待核实' ? host.label : BAR_TEXT[tone]
-          const title = `${host.name} · ${host.source} · ${host.label}${host.quotaFailed ? ' · 额度查询失败' : ''}${high ? ' · 高用量' : ''} · 最近检查：${host.checked}`
-          return (
-            <button
-              type="button"
-              key={host.id}
-              className={`rq-chip rq-chip-${tone}${high ? ' rq-chip-high' : ''}`}
-              data-host-id={host.id}
-              title={title}
-              aria-label={title}
-              aria-haspopup="dialog"
-              aria-expanded={selectedId === host.id}
-              onClick={() => onHost(host.id)}
-            >
-              <HostGlyph host={host} />
-              <span className="rq-chip-name">{host.short}</span>
-              {high && step < NAMES_STEP && (
-                <span className="rq-chip-tag" aria-hidden="true">
-                  高
-                </span>
-              )}
-              {step < NAMES_STEP && stateText && <span className="rq-chip-state">{stateText}</span>}
-            </button>
-          )
-        })}
+      {visible.map((host) => {
+        const tone = hostTone(host)
+        const high = isHighUsage(host)
+        const stateText =
+          tone === 'unchecked' && host.label === '待核实' ? host.label : BAR_TEXT[tone]
+        const title = `${host.name} · ${host.source} · ${host.label}${host.quotaFailed ? ' · 额度查询失败' : ''}${high ? ' · 高用量' : ''} · 最近检查：${host.checked}`
+        return (
+          <button
+            type="button"
+            key={host.id}
+            className={`rq-chip rq-chip-${tone}${high ? ' rq-chip-high' : ''}`}
+            data-host-id={host.id}
+            title={title}
+            aria-label={title}
+            aria-haspopup="dialog"
+            aria-expanded={selectedId === host.id}
+            onClick={() => onHost(host.id)}
+          >
+            <HostGlyph host={host} />
+            <span className="rq-chip-name">{host.short}</span>
+            {high && step < NAMES_STEP && (
+              <span className="rq-chip-tag" aria-hidden="true">
+                高
+              </span>
+            )}
+            {step < NAMES_STEP && stateText && <span className="rq-chip-state">{stateText}</span>}
+          </button>
+        )
+      })}
       {hidden.length > 0 ? (
         <button
           type="button"

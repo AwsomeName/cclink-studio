@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
+import { closeFirstUseDialog } from './first-use-dialog.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const timezoneOnly = process.argv.includes('--timezone-only')
@@ -23,6 +24,7 @@ await writeFile(
   join(temporary, 'profile/settings.json'),
   JSON.stringify({
     componentSetupPageSeenVersion: 99,
+    browserAutomationMode: 'legacy-cdp',
     ...(timezoneOnly ? { startupWorkspaceTarget: 'unfiled' } : {}),
   }),
 )
@@ -46,6 +48,7 @@ const pass = (check) => {
 const launch = () =>
   _electron.launch({
     executablePath: electronPath,
+    timeout: 60000,
     args: [join(temporary, 'launch.cjs')],
     cwd: repository,
     env: {
@@ -103,18 +106,272 @@ async function verifyTimeZoneSetting() {
   pass('timezone survives an Electron restart and can be switched back to system time')
 }
 
+// Optional real MP4 capture in the disposable Studio window only.
+async function verifyNarrowRecording() {
+  const project = join(temporary, 'home', '录屏验收')
+  await mkdir(project)
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+  }, project)
+  await page.getByRole('button', { name: '新建或打开项目', exact: true }).first().click()
+  await page
+    .getByRole('button', { name: /打开已有项目/ })
+    .first()
+    .click()
+  await page.locator('.status-bar-workspace').filter({ hasText: '录屏验收' }).waitFor()
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(400, 780),
+  )
+  await page.locator('.status-more').click()
+  await page
+    .locator('.status-more-panel')
+    .getByRole('button', { name: '录屏', exact: true })
+    .click()
+  await app.evaluate(({ app, BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (!win.isFocused()) {
+      app.focus({ steal: true })
+      win.focus()
+    }
+  })
+  await page.waitForFunction(() => document.hasFocus())
+  await page.getByRole('button', { name: '开始录制', exact: true }).click()
+  const stop = page.locator('.status-bar .recording-trigger.live')
+  const failure = page.locator('.recording-popover [role="alert"]')
+  await stop.or(failure).first().waitFor()
+  if (await failure.isVisible()) throw Error(await failure.innerText())
+  await page.waitForFunction(() =>
+    /[1-9]/.test(document.querySelector('.recording-duration')?.textContent ?? ''),
+  )
+  assert.equal(await page.evaluate(() => innerWidth), 400)
+  await page.locator('.status-bar').screenshot({ path: join(evidence, 'recording-400.png') })
+  await stop.click()
+  await page.getByText('录屏已保存', { exact: true }).waitFor()
+  const state = await page.evaluate(() =>
+    window.cclinkStudio.window.recording({ action: 'status' }),
+  )
+  assert.equal(state.phase, 'saved')
+  assert.equal(state.workspacePath, project)
+  assert(state.frames > 0)
+  await page.keyboard.press('Escape')
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(1461, 780),
+  )
+  pass('real local recording started from More and saved via the exposed stop button at 400px')
+}
+
+async function verifyRemoteLayout() {
+  // Only the fixture owns remote identities and refresh results. No pairing or network I/O.
+  await page.evaluate(async () => {
+    const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
+    const { useFsStore } = await import('/src/stores/fs-store.ts')
+    const { useRuntimeQuotaStore } =
+      await import('/src/features/runtime-quota/runtime-quota-store.ts')
+    const { useTabStore } = await import('/src/stores/tab-store.ts')
+    const { useUpdateStore } = await import('/src/stores/update-store.ts')
+    const now = Date.now()
+    const runtime = (runtimeId, usedPercent) => ({
+      runtimeId,
+      name: runtimeId,
+      status: 'ready',
+      observedAt: now,
+      executionScope: 'studio-direct',
+      accounts: [
+        {
+          accountId: runtimeId,
+          displayLabel: 'fixture',
+          authState: 'authenticated',
+          observedAt: now,
+          windows: [
+            {
+              windowId: runtimeId,
+              label: '周',
+              scope: null,
+              periodType: 'weekly',
+              resetsAt: null,
+              usedPercent,
+              observedAt: now,
+            },
+          ],
+        },
+      ],
+    })
+    const node = (name, idx) => ({
+      name,
+      nodeId: idx === 0 ? 'local' : 'codexhost:fixture-' + idx,
+      source: idx === 0 ? 'local' : 'codexhost',
+      thisMachine: idx === 0,
+      online: idx !== 8,
+      status: idx === 8 ? 'offline' : 'online',
+      diagnostics: [],
+      observedAt: now,
+      probedAt: now,
+      capabilities: { reportsQuotas: true },
+      runtimes:
+        idx === 0
+          ? [runtime('codex', 3), runtime('antigravity', 9), runtime('claude-local', 7)]
+          : [runtime('codex', 55)],
+    })
+    const nodes = [
+      '本机',
+      '美区-Air',
+      '副Mac-Pro',
+      '主机A',
+      '主机B',
+      '主机C',
+      '主机D',
+      '主机E',
+      'GPU-01',
+    ].map(node)
+    const calls = []
+    useRuntimeQuotaStore.setState({
+      refreshIfStale: () => {},
+      refreshThisMachine: async () => calls.push('local'),
+      refreshNodes: async (ids) => calls.push(...ids),
+    })
+    window.statusFixture = {
+      calls,
+      setCount: (n) =>
+        useRuntimeQuotaStore.setState({
+          board: { nodes: nodes.slice(0, n + 1), sources: [], refreshedAt: now },
+        }),
+    }
+    useTabStore.setState({ activeTabId: null })
+    useUpdateStore.setState((s) => ({
+      snapshot: { ...s.snapshot, phase: 'idle', availableRelease: null },
+    }))
+    useFsStore.setState({ switchingPath: null })
+    useWorkspaceStore.setState({
+      activeWorkspaceRef: {
+        kind: 'remote',
+        transport: 'codexhost',
+        endpointId: 'fixture-2',
+        workspaceId: 'fixture',
+        path: '/fixture',
+        endpointName: '副Mac-Pro',
+      },
+      refreshRemoteStatus: async () => {},
+    })
+    window.statusFixture.setCount(2)
+  })
+  const resize = async (width) => {
+    await page.setViewportSize({ width, height: 780 })
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
+        ),
+    )
+    const metrics = await page.locator('.status-bar').evaluate((bar) => {
+      const visible = Array.from(bar.querySelectorAll('button')).filter((b) =>
+        b.checkVisibility({ visibilityProperty: true }),
+      )
+      const clipped = visible.filter((b) => {
+        const r = b.getBoundingClientRect()
+        return (
+          r.left < 0 ||
+          r.right > innerWidth ||
+          !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+        )
+      })
+      return {
+        clockFits: ['.status-bar-clock', '.status-bar-center'].every((selector) => {
+          const el = bar.querySelector(selector)
+          return el.scrollWidth <= el.clientWidth + 1
+        }),
+        width: innerWidth,
+        clipped: clipped.map((b) => b.title),
+        text: bar.innerText.replaceAll('\n', ' '),
+        fit: bar.dataset.fit,
+      }
+    })
+    assert(metrics.clockFits, JSON.stringify(metrics))
+    assert.equal(metrics.width, width)
+    assert.deepEqual(metrics.clipped, [])
+    if ([1461, 1000, 400].includes(width) && metrics.text.includes('副Mac-Pro'))
+      await page
+        .locator('.status-bar')
+        .screenshot({ path: join(evidence, 'remote-' + width + '.png') })
+  }
+  const workspace = page.locator('.status-bar-workspace .status-bar-text')
+  await resize(1461)
+  assert(await workspace.evaluate((e) => e.scrollWidth <= e.clientWidth))
+  assert.equal(await page.locator('.rq-chip-name:visible').count(), 2)
+  await page.locator('[data-host-id="codexhost:fixture-1"]').click()
+  await page.locator('[data-host-action]').click()
+  await page.locator('.rq-refresh-btn').click()
+  assert.deepEqual(await page.evaluate(() => window.statusFixture.calls), [
+    'codexhost:fixture-1',
+    'local',
+  ])
+  assert.match(await workspace.innerText(), /副Mac-Pro/)
+  pass('wide remote names and separate refresh scopes without workspace activation')
+  await page.evaluate(() => window.statusFixture.setCount(8))
+  for (const width of [1200, 1000, 860, 770, 700, 540, 480, 400]) await resize(width)
+  assert(await page.locator('[data-host-id="codexhost:fixture-8"]').isVisible())
+  await page.locator('[data-host-overview]').click()
+  await page.locator('.rq-host-list').waitFor()
+  assert.equal(await page.locator('[data-open-host]').count(), 8)
+  await page.keyboard.press('Escape')
+  const more = page.locator('.status-more')
+  const choose = async (name) => {
+    await more.click()
+    await page.locator('.status-more-panel').getByRole('button', { name }).click()
+  }
+  await choose(/Git/)
+  await page.locator('.home-sync-panel').waitFor()
+  await page.keyboard.press('Escape')
+  await choose('朗读')
+  await page.locator('.tts-player-panel').waitFor()
+  await page.keyboard.press('Escape')
+  await choose('录屏')
+  await page.locator('.recording-popover').waitFor()
+  assert(await page.locator('.recording-primary').isDisabled())
+  await page.keyboard.press('Escape')
+  await choose('刷新本机运行时额度')
+  assert.deepEqual(await page.evaluate(() => window.statusFixture.calls), [
+    'codexhost:fixture-1',
+    'local',
+    'local',
+  ])
+  await page.locator('.rq-trigger-btn').click()
+  await page.locator('.rq-popover-body').waitFor()
+  await page.keyboard.press('Escape')
+  await page.evaluate(async () => {
+    const { useFsStore } = await import('/src/stores/fs-store.ts')
+    const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
+    const { useGitStore } = await import('/src/stores/git-store.ts')
+    const path = useGitStore.getState().workspacePath
+    useFsStore.setState({ workspacePath: path })
+    useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path } })
+  })
+  await page.locator('.git-status-trigger').waitFor({ state: 'attached' })
+  await resize(400)
+  await choose('Git 状态')
+  await page.getByRole('dialog', { name: 'Git 状态', exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await resize(1440)
+  await page.locator('.status-bar-clock').waitFor()
+  pass(
+    'offline host, overview, Git, TTS, recording permissions and local quota remain reachable at 400px',
+  )
+}
+
 async function verifyClockLayout() {
   app = await launch()
   page = await app.firstWindow()
   page.setDefaultTimeout(15000)
-  await page.locator('.status-bar-clock').waitFor()
+  page.on('pageerror', (error) => console.error('renderer', error.message))
+  await page.locator('.status-bar-clock').waitFor({ timeout: 90000 })
+  await closeFirstUseDialog(page)
+  if (process.argv.includes('--recording')) await verifyNarrowRecording()
   await page.evaluate(async () => {
     const { useTabStore } = await import('/src/stores/tab-store.ts')
     useTabStore
       .getState()
       .openTab({ type: 'browser', title: '时钟布局验收', icon: '🌐', initialUrl: 'about:blank' })
   })
-  await page.locator('.status-bar-url').waitFor()
+  await page.locator('.status-bar-url').waitFor({ state: 'attached' })
   await page.evaluate(async () => {
     const { useAgentStore } = await import('/src/stores/agent-store.ts')
     const { useGitStore } = await import('/src/stores/git-store.ts')
@@ -125,10 +382,16 @@ async function verifyClockLayout() {
     const agent = useAgentStore.getState()
     const conversationId = agent.createConversation({ activate: false })
     agent.setLoading(true, conversationId)
+    const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
+    const workspacePath = useFsStore.getState().workspacePath || '/fixture/status-bar'
+    useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: workspacePath } })
+    useFsStore.setState({ workspacePath })
     useGitStore.setState({
+      workspacePath,
       loadWorkspace: async () => {},
       refresh: async () => {},
       snapshot: {
+        workspacePath,
         availability: 'available',
         branch: 'feature/' + 'long-branch-name-'.repeat(15),
         changeCount: 123456,
@@ -199,29 +462,41 @@ async function verifyClockLayout() {
           return {
             side,
             ...box(group),
-            items: [...group.children].filter((e) => e.getBoundingClientRect().width > 0).map(box),
+            items: [...group.children]
+              .filter(
+                (e) =>
+                  e.getBoundingClientRect().width > 0 &&
+                  getComputedStyle(e).visibility === 'visible',
+              )
+              .map(box),
           }
         }),
       }
     })
-    assert.equal(layout.height, 22)
-    for (const item of [layout.clock, ...layout.sides.flatMap((side) => side.items)]) {
+    assert.equal(layout.height, 24)
+    if (width >= 760) assert(layout.clock.width > 0, JSON.stringify(layout))
+    for (const item of [
+      ...(layout.clock.width ? [layout.clock] : []),
+      ...layout.sides.flatMap((side) => side.items),
+    ]) {
       assert(
         item.top >= layout.bar.top - 0.5 && item.bottom <= layout.bar.bottom + 0.5,
         JSON.stringify(layout),
       )
     }
+    const [left, right] = layout.sides
     assert(
-      Math.abs((layout.clock.left + layout.clock.right) / 2 - layout.viewport / 2) < 1,
+      left.left >= 0 && right.right <= layout.viewport && left.right <= right.left,
       JSON.stringify(layout),
     )
-    assert.equal(layout.full, width > 1124)
-    assert.equal(await page.locator('.status-bar-edition').isVisible(), width > 784)
-    assert.equal(await page.locator('.status-bar-url').isVisible(), width > 784)
+    if (layout.clock.width) {
+      assert(left.right <= layout.clock.left && layout.clock.right <= right.left)
+      if (Math.abs(left.width - right.width) < 1)
+        assert(Math.abs((layout.clock.left + layout.clock.right) / 2 - layout.viewport / 2) < 1)
+    }
+    if (width >= 1400) assert(layout.full)
     assert(await runningWork.isVisible())
-    assert.equal(await runningWork.locator('.status-bar-text').isVisible(), width > 1124)
     for (const side of layout.sides) {
-      assert(side.side === 'left' ? side.right < layout.clock.left : side.left > layout.clock.right)
       let previous = side.left
       for (const item of side.items) {
         assert(item.left >= previous - 1 && item.right <= side.right + 1, JSON.stringify(layout))
@@ -230,7 +505,7 @@ async function verifyClockLayout() {
     }
     if ([1400, 900, 640].includes(width))
       await page.screenshot({ path: join(evidence, `width-${width}.png`) })
-    pass(`width ${width}: centered, 22px high, correct format, long labels contained`)
+    pass(`width ${width}: adaptive, 24px high, correct format, long labels contained`)
   }
   await runningWork.click()
   await page
@@ -251,15 +526,22 @@ async function verifyClockLayout() {
   })
   assert(hit, 'Git popover must not be clipped by the new layout')
   await page.keyboard.press('Escape')
-  await page.locator('.update-badge').click()
+  if (await page.locator('.status-more').isVisible()) {
+    await page.locator('.status-more').click()
+    await page
+      .locator('.status-more-panel button')
+      .filter({ hasText: /可更新至|检查更新/ })
+      .click()
+  } else await page.locator('.update-badge').click()
   await page.locator('.update-panel').waitFor()
   await page.keyboard.press('Escape')
   pass('Git popover and update panel remain usable')
 
+  await verifyRemoteLayout()
   await page.clock.install({ time: new Date('2026-12-31T23:59:59') })
   await page.clock.pauseAt(new Date('2026-12-31T23:59:59'))
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  assert.match(await page.locator('.status-bar-clock').innerText(), /12\/31 · 23:59/)
+  assert.match(await page.locator('.status-bar-clock').innerText(), /12\/31.* · 23:59/)
   await page.clock.runFor(1000)
   await page.waitForFunction(() =>
     document.querySelector('.status-bar-clock').textContent.includes('01/01 · 00:00'),

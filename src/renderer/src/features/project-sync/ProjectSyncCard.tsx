@@ -185,6 +185,7 @@ export function ProjectSyncStatus({ path }: { path: string }): React.ReactElemen
         'status-bar-item project-sync-status' + (isProjectSyncPaused(state) ? ' alert' : '')
       }
       onClick={() => openProjectSyncSettings(path)}
+      data-overflow={'同步：' + projectSyncLabel(state)}
       aria-label={'同步：' + projectSyncLabel(state)}
     >
       {isProjectSyncPaused(state) ? '⚠' : '↻'} {projectSyncLabel(state)}

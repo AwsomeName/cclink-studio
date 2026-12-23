@@ -1,0 +1,343 @@
+.status-bar {
+  position: relative;
+  container: statusbar / inline-size;
+  min-height: var(--statusbar-height);
+  height: var(--statusbar-height);
+  background: var(--bg-statusbar);
+  color: white;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) max-content minmax(max-content, 1fr);
+  align-items: center;
+  padding: 0 8px;
+  font-size: 12px;
+  column-gap: 8px;
+}
+.status-bar-left,
+.status-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--statusbar-height);
+}
+.status-bar-right {
+  justify-content: flex-end;
+}
+.status-bar-left > *,
+.status-bar-right > * {
+  flex: none;
+  white-space: nowrap;
+}
+.status-bar button.status-bar-item:focus-visible {
+  outline: 1px solid white;
+  outline-offset: -1px;
+}
+.status-bar .status-bar-workspace,
+.status-bar .status-bar-workspace-switch {
+  max-width: min(270px, 24cqi);
+}
+.status-bar .status-bar-workspace:has(.status-source) {
+  opacity: 1;
+}
+.status-bar-left:has(.status-bar-workspace-switch) .status-bar-workspace {
+  display: none;
+}
+.status-bar .status-bar-url,
+.status-bar .remote-desktop-status {
+  max-width: 15cqi;
+}
+.status-bar-left .git-status-trigger {
+  min-width: 0;
+  max-width: 20cqi;
+  overflow: hidden;
+}
+.status-bar-left .status-bar-running-work:has(.work-pending, .work-failed) {
+  background: #ffffff19;
+  box-shadow: inset 0 0 0 1px #ffffff40;
+  height: 19px;
+  opacity: 1;
+}
+.status-bar-left .rq-hosts {
+  contain: inline-size;
+  flex: 1 1 0;
+  min-width: 156px;
+  padding-left: 8px;
+  border-left: 1px solid #ffffff45;
+}
+.status-bar-left .rq-hosts:empty {
+  display: none;
+}
+.status-bar .status-remote-git,
+.status-bar .status-more {
+  background: none;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  height: 100%;
+}
+.status-bar .rq-machine {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  background: #ffffff1f;
+  padding: 0 4px;
+  border-radius: 3px;
+}
+.rq-machine > span,
+.status-bar .status-more {
+  display: none;
+}
+.status-bar .rq-used {
+  font-size: 10px;
+  opacity: 0.84;
+}
+.status-bar .framework-diagnostics-status {
+  border-left: 1px solid #ffffff45;
+  padding-left: 9px;
+}
+.status-bar .status-bar-edition {
+  max-width: 160px;
+}
+.status-bar .update-badge {
+  max-width: 185px;
+}
+.status-bar .status-more:hover,
+.status-bar .status-remote-git:hover,
+.status-bar .status-more[aria-expanded='true'] {
+  background: #ffffff24;
+}
+.status-more-panel {
+  min-width: 190px;
+  padding: 4px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: var(--shadow-elevated);
+  overflow: auto;
+}
+.status-more-panel button,
+.status-more-panel small {
+  display: block;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  border-radius: 4px;
+  font-size: 12px;
+}
+.status-more-panel button {
+  cursor: pointer;
+}
+.status-more-panel button:is(:hover, :focus-visible) {
+  background: var(--bg-tertiary);
+}
+.status-more-panel small,
+.status-more-panel button:disabled {
+  color: var(--text-secondary);
+}
+
+/* Preserve workspace identity and time before folding the tools. */
+.status-bar[data-fit~='trim']
+  :is(
+    .status-bar-edition,
+    .status-bar-url,
+    .git-status-lines,
+    .rq-seg-reset,
+    .tts-secondary-control
+  ) {
+  display: none;
+}
+.status-bar[data-fit~='trim'] .status-bar-left {
+  gap: 4px;
+}
+.status-bar[data-fit~='trim'] .status-bar-right {
+  gap: 3px;
+}
+.status-bar[data-fit~='tools'] .status-more {
+  display: flex;
+}
+.status-bar[data-fit~='tools'] :is(.status-bar-clock-full, .status-git-reason, .rq-used) {
+  display: none;
+}
+.status-bar[data-fit~='tools'] .status-bar-clock-compact {
+  display: inline;
+}
+.status-bar[data-fit~='tools']:has(.phase-available, .phase-readyToInstall, .phase-failed)
+  .status-more::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffe59c;
+}
+/* Leave the real triggers mounted at the More anchor, including recording and
+   TTS controllers. Their real popovers stay outside these hidden elements. */
+.status-bar[data-fit~='tools'] :is(.framework-diagnostics-status, .update-badge, .update-details),
+.status-bar[data-fit~='media']
+  :is(.status-remote-git, .tts-status-root, .recording-trigger[data-overflow]),
+.status-bar[data-fit~='tiny'] .status-bar-left button[data-overflow],
+.status-bar[data-fit~='small'] .rq-refresh-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 0;
+  height: var(--statusbar-height);
+  visibility: hidden;
+}
+.status-bar[data-fit~='media'] .recording-root:has(.recording-trigger[data-overflow]) {
+  width: 0;
+}
+.status-bar[data-fit~='compact'] .work-count:not(:first-child),
+.status-bar[data-fit~='compact'] .recording-speed,
+.status-bar[data-fit~='compact'] .recording-stop,
+.status-bar[data-fit~='compact'] .rq-seg-period {
+  display: none;
+}
+.status-bar[data-fit~='compact'] .tts-status-title {
+  max-width: 62px;
+}
+.status-bar[data-fit~='compact'] .status-bar-workspace {
+  max-width: 148px;
+}
+.status-bar[data-fit~='compact'] .rq-hosts {
+  min-width: 114px;
+}
+.status-bar[data-fit~='compact'] .git-status-trigger {
+  max-width: 130px;
+}
+.status-bar[data-fit~='media']
+  :is(.status-source, .status-bar-ai, .rq-segments, .rq-placeholder, .rq-failed-text) {
+  display: none;
+}
+.status-bar[data-fit~='media'] .rq-machine > span {
+  display: inline;
+}
+.status-bar[data-fit~='media'] .rq-machine {
+  gap: 0;
+}
+.status-bar[data-fit~='media'] .rq-machine svg {
+  margin-right: 3px;
+}
+.status-bar[data-fit~='media']
+  .rq-local:has(.rq-seg-level-exhausted, .rq-seg-state-failed, .rq-seg-level-tight)
+  .rq-machine {
+  background: #9f2936;
+}
+.status-bar[data-fit~='small'] {
+  column-gap: 0;
+  padding: 0 4px;
+}
+.status-bar[data-fit~='small'] .status-bar-left,
+.status-bar[data-fit~='small'] .status-bar-right {
+  gap: 2px;
+}
+.status-bar[data-fit~='small'] .status-bar-workspace {
+  max-width: 95px;
+}
+.status-bar[data-fit~='small'] .rq-hosts {
+  min-width: 100px;
+  padding: 0 2px;
+}
+.status-bar[data-fit~='small'] .status-bar-clock {
+  display: none;
+}
+.status-bar[data-fit~='small'] .recording-trigger {
+  padding: 0 3px;
+  gap: 3px;
+}
+.status-bar[data-fit~='small'] .status-bar-item {
+  padding-inline: 2px;
+}
+.status-bar[data-fit~='small']:has(.toast) {
+  height: auto;
+  flex-shrink: 0;
+}
+.status-bar[data-fit~='small'] .status-bar-center:has(.toast) {
+  grid-row: 1;
+  grid-column: 1/-1;
+  min-width: 0;
+  width: calc(100cqi - 2px);
+  max-width: 100%;
+  min-height: var(--statusbar-height);
+}
+.status-bar[data-fit~='small'] .status-bar-center > .toast {
+  max-width: 100%;
+}
+.status-bar[data-fit~='small'] .status-bar-right {
+  grid-column: 3;
+}
+.status-bar[data-fit~='small']
+  :is(.git-sync-split, .project-sync-status, .diary-sync, .remote-desktop-status) {
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.status-bar[data-fit~='small'] .git-status-trigger {
+  max-width: 84px;
+}
+.status-bar[data-fit~='small'] .git-status-popover {
+  position: fixed;
+  bottom: 32px;
+  left: 8px;
+}
+.status-bar[data-fit~='tiny']
+  :is(
+    .rq-machine svg,
+    .status-more svg,
+    .status-bar-workspace svg,
+    .work-count svg,
+    .voice-status > span:not(.voice-dot)
+  ) {
+  display: none;
+}
+.status-bar[data-fit~='tiny'] .status-bar-workspace {
+  max-width: 72px;
+}
+.status-bar[data-fit~='tiny'] .rq-hosts {
+  min-width: 84px;
+}
+.status-bar[data-fit~='tiny'] .rq-chip-name {
+  max-width: 42px;
+}
+.status-bar[data-fit~='tiny'] .status-bar-workspace-switch {
+  max-width: 64px;
+}
+.status-bar[data-fit~='tiny'] .git-status-root {
+  position: static;
+}
+.status-bar[data-fit~='tiny'] .status-more {
+  padding-inline: 2px;
+}
+.status-bar[data-fit~='tiny'] .status-bar-running-work {
+  gap: 0;
+}
+.status-bar[data-fit~='tiny'] .status-bar-running-work:has(.work-empty) .status-bar-text {
+  display: none;
+}
+.status-bar[data-fit~='small'] .rq-local {
+  position: static;
+}
+.status-bar[data-fit~='small'] .status-bar-center .toast-with-action {
+  flex-wrap: wrap;
+}
+.status-bar[data-fit~='small'] .status-bar-center .toast-with-action .toast-message {
+  flex: 1;
+}
+
+@container statusbar (max-width: 1550px) {
+  .status-bar-left:has(.rq-hosts:not(:empty)) ~ .status-bar-right .status-bar-edition {
+    display: none;
+  }
+}
+.status-bar .recording-trigger.live .recording-dot {
+  border-radius: 1px;
+}
+.status-bar .rq-hosts[data-compact] {
+  padding-left: 5px;
+  gap: 3px;
+}
+.status-bar[data-fit~='tiny'] .rq-hosts[data-compact] {
+  padding-left: 2px;
+}

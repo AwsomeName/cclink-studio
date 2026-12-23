@@ -16,13 +16,13 @@
   font-size: 11px;
   padding: 3px 5px;
 }
-.status-bar-left > .tts-status-root {
+.status-bar-right > .tts-status-root {
   display: flex;
   align-items: center;
-  flex: 0 1 230px;
+  flex: none;
   min-width: 66px;
   gap: 1px;
-  border-left: 1px solid currentColor;
+  border-left: 1px solid #ffffff45;
   padding-left: 7px;
   height: 20px;
 }
@@ -40,7 +40,7 @@
   height: 22px;
   flex-shrink: 0;
 }
-.status-bar-left > .tts-status-root:has(> .tts-status-title:only-child) {
+.status-bar-right > .tts-status-root:has(> .tts-status-title:only-child) {
   flex: 0 0 auto;
   min-width: 0;
 }
@@ -65,9 +65,6 @@
 }
 .tts-status-title svg {
   flex-shrink: 0;
-}
-.status-bar-left:has(.tts-status-root) > .status-bar-workspace {
-  flex: 0 1 auto;
 }
 .tts-player-panel {
   position: fixed;
@@ -207,9 +204,6 @@
 }
 @container statusbar (max-width: 1100px) {
   .tts-status-root .tts-secondary-control {
-    display: none;
-  }
-  .status-bar-left:has(.tts-status-root.active) > .status-bar-workspace {
     display: none;
   }
 }

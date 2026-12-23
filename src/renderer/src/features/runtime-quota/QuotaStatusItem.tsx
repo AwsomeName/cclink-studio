@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { IconMonitor } from '../../components/common/Icons'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
 import { LocalQuotaPanel } from './LocalQuotaPanel'
 import {
@@ -141,6 +142,7 @@ export function QuotaStatusItem(): React.ReactElement {
         <button
           type="button"
           className="status-bar-item rq-refresh-btn"
+          data-overflow={refreshLabel}
           title={refreshLabel}
           aria-label={refreshLabel}
           onClick={onRefresh}
@@ -153,12 +155,16 @@ export function QuotaStatusItem(): React.ReactElement {
           ref={triggerRef}
           data-status-item="runtime-quota"
           title={`运行时额度（已用比例 · 点击${panelKind === 'local' ? '收起' : '展开'}详情）\n${statusTitle}${refreshError ? `\n刷新失败：${refreshError}` : ''}`}
-          aria-label={`${statusLabel}${refreshError ? ` · 刷新失败：${refreshError}` : ''}`}
+          aria-label={`本机 · ${statusLabel}${refreshError ? ` · 刷新失败：${refreshError}` : ''}`}
           aria-expanded={panelKind === 'local'}
           aria-haspopup="dialog"
           aria-busy={refreshing}
           onClick={() => toggle({ kind: 'local' })}
         >
+          <span className="rq-machine">
+            <IconMonitor size={12} />
+            本机<span>额度</span>
+          </span>
           {failed ? (
             <span className="status-bar-text rq-failed-text">
               <span aria-hidden="true">!</span>刷新失败
@@ -180,6 +186,7 @@ export function QuotaStatusItem(): React.ReactElement {
                     : '未检查'}
             </span>
           )}
+          {summary.mode === 'segments' && <span className="rq-used">已用</span>}
           {refreshError && !failed && (
             <span className="rq-warn-mark" aria-hidden="true">
               !

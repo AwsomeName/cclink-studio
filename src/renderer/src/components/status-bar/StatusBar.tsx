@@ -35,7 +35,8 @@ import {
   IconLink,
   IconProjects,
   IconGlobe,
-  IconRefresh,
+  IconCloudDownload,
+  IconBranch,
 } from '../common/Icons'
 import { Toast, useToastStore } from '../common/Toast'
 import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
@@ -51,6 +52,7 @@ import { useCommandStore } from '../../stores/command-store'
 import { GitStatusBarItem } from './GitStatusBarItem'
 import { AiStatusBarItem } from './AiStatusBarItem'
 import { RecordingStatusItem } from './RecordingStatusItem'
+import { StatusBarMore, useStatusBarLayout } from './StatusBarMore'
 import { StatusBarClock } from './StatusBarClock'
 import { GitOperationDialog } from './GitOperationDialog'
 import { useEscapeDismiss } from '../common/dismissable-layer'
@@ -60,6 +62,7 @@ import { QuotaStatusItem } from '../../features/runtime-quota/QuotaStatusItem'
 
 export function StatusBar(): React.ReactElement {
   useImageDownloadNotifications()
+  const bar = useStatusBarLayout()
   const activeTab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
   const currentUrl = useBrowserStore((s) =>
     activeTab?.type === 'browser' ? s.tabs[activeTab.id]?.url : undefined,
@@ -183,7 +186,7 @@ export function StatusBar(): React.ReactElement {
 
   return (
     <>
-      <div className="status-bar">
+      <div className="status-bar" ref={bar}>
         <div className="status-bar-left">
           <RunningWork
             contextProps={
@@ -206,13 +209,15 @@ export function StatusBar(): React.ReactElement {
           <span
             className="status-bar-item status-bar-workspace"
             title={workspaceKey ?? '未归档'}
-            {...(activeWorkspaceRef.kind === 'local'
-              ? { style: { display: 'none' } }
-              : statusContextProps('workspace'))}
+            {...statusContextProps('workspace')}
           >
             {activeWorkspaceRef.kind === 'remote' && <IconGlobe size={12} />}
             <span className="status-bar-text">
-              {activeWorkspaceRef.kind === 'remote' ? '远程 · ' : ''}
+              {activeWorkspaceRef.kind !== 'global' && (
+                <span className="status-source">
+                  {activeWorkspaceRef.kind === 'remote' ? '远程' : '本机'} ·{' '}
+                </span>
+              )}
               {activeWorkspaceRef.kind === 'local' &&
               activeWorkspaceRef.path === personal?.workspacePath
                 ? '我的空间'
@@ -228,11 +233,16 @@ export function StatusBar(): React.ReactElement {
           {projectSettings?.settings.type === 'diary' && <AiStatusBarItem />}
           {activeWorkspaceRef.kind === 'remote' ? (
             <ProjectSyncButton
-              className="status-bar-item"
+              className="status-bar-item status-remote-git"
+              data-overflow="Git · 暂不支持"
               placement="top-start"
               title="当前设备未提供 Git 接口，查看可用操作"
             >
-              Git · 暂不支持
+              <IconBranch size={12} />
+              <span>
+                Git<span className="status-git-reason"> · 暂不支持</span>
+              </span>
+              <IconChevronDown size={11} />
             </ProjectSyncButton>
           ) : diaryPath ? (
             <DiarySyncStatus
@@ -250,7 +260,6 @@ export function StatusBar(): React.ReactElement {
               contextProps={statusContextProps('git')}
             />
           )}
-          <TtsStatusPlayer />
           <VoiceInputStatusItem />
 
           {activeTab?.type === 'remote-desktop' && <RemoteDesktopStatusItem tab={activeTab} />}
@@ -266,25 +275,27 @@ export function StatusBar(): React.ReactElement {
               <span className="status-bar-text">{truncateUrl(currentUrl)}</span>
             </span>
           )}
+          <QuotaStatusItem />
         </div>
 
-        <QuotaStatusItem />
         <div className="status-bar-center">
           <StatusBarClock />
           <Toast />
         </div>
 
         <div className="status-bar-right">
+          <div id="status-local-quota" />
+          <TtsStatusPlayer />
           <RecordingStatusItem
             workspacePath={
               activeWorkspaceRef.kind === 'local' && !switchingPath ? activeWorkspaceRef.path : null
             }
           />
-          <div id="status-local-quota" />
 
           <button
             type="button"
             className="status-bar-item framework-diagnostics-status"
+            data-overflow="复制框架日志"
             onClick={() =>
               void executeCommand('diagnostics.copyFrameworkLogs', { source: 'toolbar' })
             }
@@ -299,6 +310,7 @@ export function StatusBar(): React.ReactElement {
           <button
             type="button"
             className={`status-bar-item update-badge phase-${updateSnapshot.phase}`}
+            data-overflow={updateLabel}
             disabled={updating}
             onClick={canInstall ? () => void installAndRestart() : openUpdatePanel}
             {...statusContextProps('update')}
@@ -311,7 +323,7 @@ export function StatusBar(): React.ReactElement {
             }
             aria-label={updateLabel}
           >
-            <IconRefresh size={12} />
+            <IconCloudDownload size={13} />
             <span className="status-bar-text" role="status">
               {updateLabel}
             </span>
@@ -321,6 +333,7 @@ export function StatusBar(): React.ReactElement {
             <button
               type="button"
               className="status-bar-item update-details"
+              data-overflow="查看更新详情"
               title="查看更新详情"
               aria-label="查看更新详情"
               onClick={openUpdatePanel}
@@ -329,7 +342,7 @@ export function StatusBar(): React.ReactElement {
             </button>
           )}
 
-          {/* 右侧：版本 */}
+          <StatusBarMore bar={bar} />
           <span
             className="status-bar-item status-bar-edition"
             title={`${APP_EDITION_LABEL} · 本地开源桌面工作台`}
