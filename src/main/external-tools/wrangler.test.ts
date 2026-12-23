@@ -1,12 +1,14 @@
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileService } from '../fs/file-service'
 import { createExternalToolProbes } from './external-tool-probes'
 import { ExternalToolService } from './external-tool-service'
 import { EXTERNAL_TOOLS } from '../../shared/external-tools'
 import { userAppRelease } from './user-app-catalog'
+import { shimTargets } from './wrangler-shim'
 
 describe('Wrangler external tool', () => {
   let dir: string
@@ -48,9 +50,17 @@ describe('Wrangler external tool', () => {
       join(pkg, 'package.json'),
       JSON.stringify({ name: 'wrangler', version, bin: { wrangler: './bin/wrangler.js' } }),
     )
-    await writeFile(entry, '#!/bin/sh\n/usr/bin/touch "' + join(dir, 'executed') + '"\n', {
-      mode: 0o755,
-    })
+    await writeFile(
+      entry,
+      '#!' +
+        process.execPath +
+        '\nrequire("node:fs").writeFileSync(' +
+        JSON.stringify(join(dir, 'executed')) +
+        ', "")\n',
+      {
+        mode: 0o755,
+      },
+    )
     return entry
   }
   async function globalInstall(...before: string[]) {
@@ -78,37 +88,175 @@ describe('Wrangler external tool', () => {
     await expect(realpath(join(dir, 'executed'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('accepts a pnpm shim for this package only and rejects broken or mixed targets', async () => {
+  it('reports an incompatible project version even with a working global install', async () => {
+    await globalInstall()
+    await symlink(await install(root, '4.120.0'), launcher)
+    const devDependencies = { wrangler: '4.110.0' }
+    await writeFile(join(root, 'package.json'), JSON.stringify({ devDependencies }))
+    await writeFile(
+      join(root, 'package-lock.json'),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: { '': { devDependencies }, 'node_modules/wrangler': { version: '4.110.0' } },
+      }),
+    )
+    expect(await check()).toMatchObject({
+      state: 'unusable',
+      path: launcher,
+      version: '4.120.0',
+      detail: expect.stringContaining('项目声明'),
+      installCommand: 'npm ci',
+    })
+    await writeFile(join(root, 'yarn.lock'), '')
+    expect(await check()).toMatchObject({ state: 'unusable' })
+    expect((await check()).installCommand).toBeUndefined()
+  })
+
+  it.each([
+    ['dependencies', '^4.110.0', 'ready'],
+    ['optionalDependencies', '~4.110.0', 'unusable'],
+    ['peerDependencies', '>=4.119 <5 || ^6', 'ready'],
+    ['devDependencies', 'npm:wrangler@^3', 'unusable'],
+    ['dependencies', 'latest', 'unusable'],
+    ['dependencies', null, 'unusable'],
+  ])('checks %s version %s against the installed version', async (field, spec, state) => {
+    await symlink(await install(root, '4.120.0'), launcher)
+    await writeFile(join(root, 'package.json'), JSON.stringify({ [field]: { wrangler: spec } }))
+    expect((await check()).state).toBe(state)
+  })
+
+  const basedir = 'basedir=$(dirname "$0")'
+  const invoke = 'exec node "$basedir/../wrangler/bin/wrangler.js" "$@"'
+  it.each([
+    ['missing basedir', [invoke]],
+    ['early exit', [basedir, 'exit 1', invoke]],
+    ['wrong base', ['basedir=/tmp', invoke]],
+    ['reassigned base', [basedir, 'basedir=/tmp', invoke]],
+    ['wrong interpreter', [basedir, invoke], '#!/bin/false'],
+    ['two calls', [basedir, invoke, invoke]],
+    ['unfinished branch', [basedir, 'if [ -x "$basedir/node" ]; then', invoke]],
+    [
+      'mixed targets',
+      [
+        basedir,
+        'if [ -x "$basedir/node" ]; then',
+        invoke.replace('node ', '"$basedir/node" ').replace('wrangler/', 'other/'),
+        'else',
+        invoke,
+        'fi',
+      ],
+    ],
+  ] as const)(
+    'rejects a broken launcher with %s',
+    async (_, lines, header: string = '#!/bin/sh') => {
+      await install(root, '4.177.0')
+      await globalInstall()
+      await writeFile(launcher, [header, ...lines].join('\n') + '\n', { mode: 0o755 })
+      expect((await check()).state).toBe('unusable')
+      await expect(realpath(join(dir, 'executed'))).rejects.toMatchObject({ code: 'ENOENT' })
+    },
+  )
+
+  it('accepts a runnable shim without executing it during detection', async () => {
     await install(root, '4.177.0')
-    const invoke = 'exec node "$basedir/../wrangler/bin/wrangler.js" "$@"'
-    for (const [script, state] of [
-      ['exit 1', 'unusable'],
-      [invoke + '\nexec node "$basedir/../other/bin/wrangler.js" "$@"', 'unusable'],
-      [invoke, 'ready'],
-    ]) {
-      await writeFile(launcher, '#!/bin/sh\n' + script + '\n', { mode: 0o755 })
-      expect((await check()).state).toBe(state)
-    }
+    await writeFile(launcher, ['#!/bin/sh', basedir, invoke].join('\n') + '\n', { mode: 0o755 })
+    expect((await check()).state).toBe('ready')
+    const marker = join(dir, 'executed')
+    await expect(realpath(marker)).rejects.toMatchObject({ code: 'ENOENT' })
+    // Run only our temporary fixture to prove the positive example actually starts.
+    execFileSync(launcher, {
+      env: { PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter) },
+      timeout: 5000,
+    })
+    expect(await realpath(marker)).toBe(marker)
+  })
+
+  it('checks complete npm and pnpm Windows launchers including the base and both branches', () => {
+    const target = '..\\wrangler\\bin\\wrangler.js'
+    const npm = [
+      '@ECHO off',
+      'GOTO start',
+      ':find_dp0',
+      'SET dp0=%~dp0',
+      'EXIT /b',
+      ':start',
+      'SETLOCAL',
+      'CALL :find_dp0',
+      'IF EXIST "%dp0%\\node.exe" (',
+      '  SET "_prog=%dp0%\\node.exe"',
+      ') ELSE (',
+      '  SET "_prog=node"',
+      '  SET PATHEXT=%PATHEXT:;.JS;=;%',
+      ')',
+      'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\' +
+        target +
+        '" %*',
+    ].join('\r\n')
+    const pnpm = [
+      '@SETLOCAL',
+      '@IF NOT DEFINED NODE_PATH (',
+      '  @SET "NODE_PATH=C:\\example"',
+      ') ELSE (',
+      '  @SET "NODE_PATH=C:\\example;%NODE_PATH%"',
+      ')',
+      '@IF EXIST "%~dp0\\node.exe" (',
+      '  "%~dp0\\node.exe"  "%~dp0\\' + target + '" %*',
+      ') ELSE (',
+      '  @SET PATHEXT=%PATHEXT:;.JS;=;%',
+      '  node  "%~dp0\\' + target + '" %*',
+      ')',
+    ].join('\r\n')
+    expect(shimTargets(npm, true)).toEqual([target])
+    expect(shimTargets(pnpm, true)).toEqual([target, target])
+    expect(() => shimTargets(npm.replace('CALL :find_dp0', 'EXIT 1'), true)).toThrow()
+    expect(() => shimTargets(pnpm.replace('  node ', '  echo '), true)).toThrow()
   })
 
   it('resolves both pnpm launch branches to the linked workspace package', async () => {
     const pkg = join(root, 'linked/node_modules/wrangler')
     await install(join(root, 'linked'), '4.120.0')
     await symlink(pkg, join(root, 'node_modules/wrangler'), 'dir')
+    await writeFile(
+      join(root, 'package.json'),
+      JSON.stringify({
+        devDependencies: { wrangler: 'link:./linked/node_modules/wrangler' },
+      }),
+    )
     const target = '"$basedir/../../linked/node_modules/wrangler/bin/wrangler.js" "$@"'
     await writeFile(
       launcher,
       [
         '#!/bin/sh',
+        'basedir=$(dirname "$(echo "$0" | sed -e \'s,\\\\,/,g\')")',
+        'case `uname` in',
+        '    *CYGWIN*|*MINGW*|*MSYS*)',
+        '        if command -v cygpath > /dev/null 2>&1; then',
+        '            basedir=`cygpath -w "$basedir"`',
+        '        fi',
+        '    ;;',
+        'esac',
+        'if [ -z "$NODE_PATH" ]; then',
+        '  export NODE_PATH="/example/node_modules"',
+        'else',
+        '  export NODE_PATH="/example/node_modules:$NODE_PATH"',
+        'fi',
         'if [ -x "$basedir/node" ]; then',
         '  exec "$basedir/node"  ' + target,
         'else',
         '  exec node  ' + target,
         'fi',
+        '# cmd-shim-target=' + join(pkg, 'bin/wrangler.js'),
       ].join('\n'),
       { mode: 0o755 },
     )
     expect(await check()).toMatchObject({ state: 'ready', version: '4.120.0' })
+    await writeFile(
+      join(root, 'package.json'),
+      JSON.stringify({
+        devDependencies: { wrangler: 'link:./another' },
+      }),
+    )
+    expect((await check()).state).toBe('unusable')
   })
 
   it.each(['package', 'launcher', 'outside'])(
@@ -123,6 +271,26 @@ describe('Wrangler external tool', () => {
           'dir',
         )
       expect(await check()).toMatchObject({ state: 'unusable', version: null })
+    },
+  )
+
+  it.each(['directory', 'executable'])(
+    'skips a PATH %s symlink through another project’s .bin',
+    async (kind) => {
+      const other = join(dir, 'other')
+      const foreign = join(other, 'node_modules/.bin')
+      const alias = join(dir, 'alias')
+      await mkdir(foreign, { recursive: true })
+      await symlink(await install(other, '4.130.0'), join(foreign, 'wrangler'))
+      if (kind === 'directory') await symlink(foreign, alias, 'dir')
+      else {
+        await mkdir(alias)
+        await symlink('../other/node_modules/.bin/wrangler', join(alias, 'wrangler'))
+      }
+      vi.stubEnv('PATH', alias)
+      expect((await check()).state).toBe('missing')
+      const path = await globalInstall(alias)
+      expect(await check()).toMatchObject({ state: 'ready', path, version: '4.175.0' })
     },
   )
 

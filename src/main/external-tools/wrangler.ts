@@ -1,9 +1,11 @@
 import { constants } from 'node:fs'
-import { access, lstat, realpath, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { access, lstat, readlink, realpath, stat } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { satisfies, valid } from 'semver'
 import { readAuthorizedFile } from '../fs/authorized-file'
 import type { FileService } from '../fs/file-service'
 import type { ExternalToolProbeResult } from './external-tool-service'
+import { shimTargets } from './wrangler-shim'
 
 const manifestLimit = 128 * 1024
 type Files = Pick<FileService, 'readBoundedUtf8' | 'resolveLocalFile'>
@@ -13,7 +15,7 @@ function packageVersion(text: string): string {
   if (
     name !== 'wrangler' ||
     typeof version !== 'string' ||
-    !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version) ||
+    !valid(version) ||
     !['bin/wrangler.js', './bin/wrangler.js'].includes(bin?.wrangler)
   )
     throw Error('Invalid Wrangler package')
@@ -58,20 +60,29 @@ const managers = [
   },
 ]
 
-// Workspace data only selects a fixed command. Never interpolate a dependency spec or a script.
-async function guidance(root: string, files: Files) {
+async function projectInfo(root: string, files: Files) {
   const manifest = join(root, 'package.json')
   const pkg = (await present(manifest))
     ? JSON.parse(await files.readBoundedUtf8(manifest, manifestLimit))
     : {}
   if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) throw Error()
-  const declared = [
+  const specs: unknown[] = [
     'dependencies',
     'devDependencies',
     'optionalDependencies',
     'peerDependencies',
-  ].some((key) => Object.hasOwn(pkg[key] ?? {}, 'wrangler'))
-  const hint = pkg.packageManager
+  ]
+    .filter((key) => Object.hasOwn(pkg[key] ?? {}, 'wrangler'))
+    .map((key) => pkg[key].wrangler)
+  // Conflicting lockfiles suppress the command, but must not discard version requirements.
+  const installCommand = await guidance(root, pkg.packageManager, specs.length > 0).catch(
+    () => undefined,
+  )
+  return { specs, installCommand }
+}
+
+// Workspace data only selects a fixed command. Never interpolate a dependency spec or a script.
+async function guidance(root: string, hint: unknown, declared: boolean) {
   const match =
     typeof hint === 'string' ? /^(npm|pnpm|yarn|bun)(?:@(\d+)[\w.+-]*)?$/.exec(hint) : null
   if (hint !== undefined && !match) throw Error()
@@ -84,12 +95,24 @@ async function guidance(root: string, files: Files) {
   const manager = lock ?? managers.find((m) => m.name === match?.[1]) ?? managers[0]
   const frozen =
     manager.name === 'yarn' && Number(match?.[2]) >= 2 ? 'yarn install --immutable' : manager.frozen
-  const installCommand = !declared ? manager.add : lock ? frozen : manager.name + ' install'
-  return {
-    declared,
-    installCommand,
-    note: installCommand === 'npm ci' ? 'npm ci 会按锁文件重建 node_modules。' : '',
+  return !declared ? manager.add : lock ? frozen : manager.name + ' install'
+}
+
+async function matchesProject(
+  root: string,
+  specs: unknown[],
+  installed: { manifest: string; version: string },
+  files: Files,
+) {
+  for (const spec of specs) {
+    if (typeof spec !== 'string' || !spec.trim() || spec.length > 1024) return false
+    if (spec.startsWith('link:') || spec.startsWith('file:')) {
+      const source = resolve(root, spec.slice(5), 'package.json')
+      if ((await files.resolveLocalFile(source).catch(() => null)) !== installed.manifest)
+        return false
+    } else if (!satisfies(installed.version, spec.replace(/^npm:wrangler@/, ''))) return false
   }
+  return true
 }
 
 // npm creates a symlink; pnpm commonly creates a shell shim. Check every launch branch
@@ -101,30 +124,36 @@ async function localVersion(pkg: string, path: string, files: Files) {
   if (entry !== join(dirname(manifest), 'bin/wrangler.js')) throw Error()
   const target = await files.resolveLocalFile(path)
   await access(target, constants.X_OK)
-  if (target === entry) return version
+  if (target === entry) return { manifest, version }
   if ((await lstat(path)).isSymbolicLink()) throw Error()
   const shim = await files.readBoundedUtf8(path, 64 * 1024)
-  const lines = shim.split(/\r?\n/).map((line) => line.trim())
-  const windows = path.endsWith('.cmd')
-  const calls = lines.filter((line) => (windows ? /%\*/.test(line) : /^exec\s/.test(line)))
-  const invocation = windows
-    ? /"(?:%dp0%|%~dp0)[\\/]?([^"%]+)"\s+%\*$/i
-    : /^exec\s+(?:node|"\$basedir\/node")\s+"\$basedir\/([^"$\x60\\]+)"\s+"\$@"$/
-  if (!calls.length || calls.length > 2) throw Error()
-  for (const call of calls) {
-    const relative = invocation.exec(call)?.[1]
-    if (!relative || (await files.resolveLocalFile(join(dirname(target), relative))) !== entry)
-      throw Error()
+  for (const relative of shimTargets(shim, path.endsWith('.cmd'))) {
+    if ((await files.resolveLocalFile(join(dirname(target), relative))) !== entry) throw Error()
   }
-  return version
+  return { manifest, version }
+}
+
+// Keep the directory of each link visible. realpath(path) alone erases .bin on the last hop.
+async function globalEntry(path: string) {
+  const projectBin = /[/\\]node_modules[/\\]\.bin(?:[/\\]|$)/i
+  for (let hop = 0; hop < 40; hop++) {
+    if (projectBin.test(path)) return null
+    const parent = await realpath(dirname(path))
+    if (projectBin.test(parent)) return null
+    const file = join(parent, basename(path))
+    if (!(await lstat(file)).isSymbolicLink()) return file
+    path = resolve(parent, await readlink(file))
+  }
+  throw Error('Too many Wrangler symlinks')
 }
 
 async function globalCopy(candidates: AsyncIterable<string>): Promise<ExternalToolProbeResult> {
   let unverified: string | undefined
   for await (const path of candidates) {
-    if (!isAbsolute(path) || /[/\\]node_modules[/\\]\.bin[/\\]/.test(path)) continue
+    if (!isAbsolute(path)) continue
     try {
-      const entry = await realpath(path)
+      const entry = await globalEntry(path)
+      if (!entry) continue
       const pkg = dirname(dirname(entry))
       if (
         basename(pkg) !== 'wrangler' ||
@@ -162,23 +191,26 @@ export async function probeWrangler(
   candidates: AsyncIterable<string>,
 ): Promise<ExternalToolProbeResult> {
   if (!root) return globalCopy(candidates)
-  const project = await guidance(root, files).catch(() => null)
+  const project = await projectInfo(root, files).catch(() => null)
   const modules = join(root, 'node_modules')
   const pkg = join(modules, 'wrangler')
   const path = join(modules, '.bin', process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler')
   let result: ExternalToolProbeResult
   try {
     if ((await present(pkg)) || (await present(path))) {
-      const version = await localVersion(pkg, path, files)
+      const installed = await localVersion(pkg, path, files)
+      const matches = project && (await matchesProject(root, project.specs, installed, files))
       result = {
-        state: 'ready',
+        state: matches ? 'ready' : 'unusable',
         path,
-        version,
-        detail: '当前项目已安装。仅检查安装文件，未执行命令或验证登录。',
+        version: installed.version,
+        detail: matches
+          ? '当前项目已安装。仅检查安装文件，未执行命令或验证登录。'
+          : '未能确认已安装的 Wrangler 符合项目声明，请核对 package.json 并恢复项目依赖。',
       }
-    } else if (project?.declared) {
+    } else if (project?.specs.length) {
       result = { state: 'missing', detail: '项目已声明 Wrangler，请按项目依赖安装。' }
-    } else if (!project) {
+    } else if (!project?.installCommand) {
       result = { state: 'missing', detail: '当前项目未检出 Wrangler。' }
     } else {
       result = await globalCopy(candidates)
@@ -190,6 +222,11 @@ export async function probeWrangler(
       detail: '项目中的 Wrangler 安装不完整或启动器不匹配，请重新安装。',
     }
   }
-  const note = project?.note ?? '请核对项目的 package.json 和锁文件，暂不提供安装命令。'
-  return { ...result, installCommand: project?.installCommand, detail: result.detail + note }
+  const installCommand = project?.installCommand
+  const note = !installCommand
+    ? '请核对项目的 package.json 和锁文件，暂不提供安装命令。'
+    : installCommand === 'npm ci'
+      ? 'npm ci 会按锁文件重建 node_modules。'
+      : ''
+  return { ...result, installCommand, detail: result.detail + note }
 }
