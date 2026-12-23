@@ -79,7 +79,7 @@ import {
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import { searchSettings, settingTarget, type SettingsSectionId } from './settings-search'
-import { mcpCatalog } from '../../features/global-search/mcp-catalog'
+import { resolvePreset } from '../../features/global-search/mcp-catalog'
 type AppSettingKey = Extract<keyof AppSettings, string>
 
 const SETTINGS_SECTIONS: Array<{
@@ -388,7 +388,9 @@ export function SettingsPage({
 
   useEffect(() => {
     if (initialSection) {
-      const preset = mcpCatalog.find((entry) => 'mcp:' + entry.id === initialSection)
+      const preset = initialSection.startsWith('mcp:')
+        ? resolvePreset(initialSection.slice(4))
+        : undefined
       const hit = settingTarget(preset ? 'search:externalMcp' : initialSection)
       if (
         navigateRef.current(

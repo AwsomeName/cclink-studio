@@ -20,6 +20,7 @@ import { listBuiltinAgentSkills } from '../agent/agent-skill-registry'
 import type { PermissionManager } from '../mcp/permission'
 import type { SettingsService } from '../settings/settings-service'
 import type { McpClientManager } from '../mcp/client-manager'
+import { McpDirectory } from '../mcp/directory'
 import type {
   AgentCapabilityStatus,
   AgentConversationContinuity,
@@ -766,6 +767,8 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
   })
 
   // ─── 外部 MCP Server 管理 ──────────────────────────
+  const directory = new McpDirectory()
+  handle(agentMcpIpc.directory, (_event, input) => directory.query(input))
 
   // 列出所有外部 server
   handle(agentMcpIpc.listServers, () => {

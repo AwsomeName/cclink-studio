@@ -1,5 +1,6 @@
 import { handoffKindSchema, localHandoffKindSchema } from '../agent-handoff'
 import { z } from 'zod'
+import { categories } from '../mcp-directory'
 import type { IpcInvokeDefinition } from './contract'
 import { bindIpcParser, bindNoArgsIpc, ipcArgs } from './contract'
 import { absolutePathSchema, boundedIdentifierSchema } from './input-schema'
@@ -269,7 +270,30 @@ export const agentIpcContracts = {
   }),
 } as const
 
+const directoryQuery = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('local'),
+      query: z.string().max(256),
+      category: z.enum(categories).optional(),
+      offset: z.number().int().min(0).max(400000),
+    })
+    .strict(),
+  z.object({ kind: z.literal('refresh') }).strict(),
+  z
+    .object({
+      kind: z.literal('github'),
+      query: z.string().max(256),
+      cursor: z.string().min(1).max(2048).optional(),
+    })
+    .strict(),
+])
+
 export const agentMcpIpcContracts = {
+  directory: bindIpcParser(agentMcpIpc.directory, (args) => {
+    requireArgs(args, 1, agentMcpIpc.directory.channel)
+    return ipcArgs(directoryQuery.parse(args[0]))
+  }),
   listServers: bindNoArgsIpc(agentMcpIpc.listServers),
   addServer: bindIpcParser(
     agentMcpIpc.addServer,

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { skillCatalog } from '@shared/skills/catalog'
 import { isOwnerConversationId } from '@shared/owner/profile'
-import type { ExternalMcpServer } from '@shared/ipc/agent'
+import { useMcpServers, refreshMcp, toggleMcp } from '../../stores/external-mcp-store'
 import {
   IconSearch,
   IconSettings,
@@ -43,7 +43,15 @@ import {
   type Source,
   type SearchRow,
 } from './search-model'
-import { mcpCatalog, configuredServer } from './mcp-catalog'
+import type { McpListing } from '@shared/mcp-directory'
+import {
+  MarketDetail,
+  MarketIcon,
+  MarketBar,
+  marketBadge,
+  TransportLabels,
+  useMcpMarket,
+} from './mcp-market'
 import { useLocalResults } from './local-results'
 import './global-search.css'
 
@@ -113,7 +121,7 @@ function SearchDialog() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [detail, setDetail] = useState('')
-  const [servers, setServers] = useState<ExternalMcpServer[]>()
+  const servers = useMcpServers()
   const [serverError, setServerError] = useState('')
   const { skills, error: skillsError } = useAgentSkills()
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
@@ -124,14 +132,22 @@ function SearchDialog() {
   const theme = useThemeStore((s) => s.theme)
   const q = query.trim()
   const local = useLocalResults(source === 'local', q, all)
-  const mcp = source === 'mcp' ? mcpCatalog.find((item) => item.id === detail) : undefined
+  const [selection, setSelection] = useState<McpListing>()
+  const market = useMcpMarket(source === 'mcp', q, servers)
+  const mcp = source === 'mcp' && detail ? selection : undefined
+  const pickingSource =
+    q.startsWith('@') &&
+    !q.includes(' ') &&
+    (source !== 'mcp' || sourceIds.some((id) => id.startsWith(q.slice(1).toLowerCase())))
+  const showMarket = source === 'mcp' && !pickingSource
+  const openSettings = (route: string) =>
+    void perform(() => useAppPageStore.getState().openSettings(route))
   const skill =
     source === 'skills' ? skillCatalog.find((item) => item.skillId === detail) : undefined
   const installed = (id: string) =>
     skills.some((item) => item.skillId === id && item.available && item.version === 1)
   const mounted = (id: string) =>
     target?.mountedSkills.some((item) => item.skillId === id && item.version === 1)
-  const configured = mcp && servers && configuredServer(mcp, servers)
   const url = externalUrl(source, q)
   const web = ['google', 'arxiv', 'github'].includes(source)
   const Icon = source === 'local' ? IconSearch : icons[source]
@@ -153,19 +169,13 @@ function SearchDialog() {
     if (source !== 'mcp') return
     let active = true
     setServerError('')
-    setServers(undefined)
-    void window.cclinkStudio.agent.listMcpServers().then(
-      (value) => {
-        if (active) setServers(value)
-      },
-      (cause) => {
-        if (active) setServerError(String(cause))
-      },
-    )
+    void refreshMcp().catch((cause) => {
+      if (active) setServerError(String(cause))
+    })
     return () => {
       active = false
     }
-  }, [source])
+  }, [source, workspace])
 
   function choose(next: Source, value = query) {
     updateSearch({ source: next, query: value, index: 0 })
@@ -196,7 +206,7 @@ function SearchDialog() {
     }
   }
   function getRows(): SearchRow[] {
-    if (q.startsWith('@') && !q.includes(' '))
+    if (pickingSource)
       return sourceIds
         .filter((id) => id.startsWith(q.slice(1).toLowerCase()))
         .map((id) => ({
@@ -208,27 +218,23 @@ function SearchDialog() {
         }))
     if (source === 'settings') return searchSettings(q).map(settingsRow)
     if (source === 'mcp')
-      return mcpCatalog
-        .filter((item) => matches(q, item.label, item.description, item.repo, item.access))
-        .map((item) => {
-          const server = servers && configuredServer(item, servers)
-          return {
-            id: item.id,
-            title: item.label,
-            kind: item.url ? 'HTTP' : 'stdio',
-            description: item.repo.split('/').slice(0, 2).join('/') + '  ·  ' + item.description,
-            badge: server
-              ? server.enabled
-                ? '已配置 · 已启用'
-                : '已配置 · 未启用'
-              : item.archived
-                ? '已归档'
-                : servers
-                  ? '未配置'
-                  : '状态未知',
-            action: () => setDetail(item.id),
-          }
-        })
+      return market.entries.map((item) => ({
+        id: item.id,
+        title: item.label,
+        kind: 'MCP',
+        mcp: item,
+        description: [
+          item.source === 'curated' ? item.repo : item.source === 'configured' ? '' : item.id,
+          item.description,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        badge: marketBadge(item, servers, market.runners),
+        action: () => {
+          setSelection(item)
+          setDetail(item.id)
+        },
+      }))
     if (source === 'skills')
       return skillCatalog
         .filter((item) =>
@@ -331,7 +337,7 @@ function SearchDialog() {
     >
       <div
         ref={dialog}
-        className="gs-panel"
+        className={showMarket ? 'gs-panel mm-panel' : 'gs-panel'}
         role="dialog"
         aria-modal="true"
         aria-label="全局搜索"
@@ -418,47 +424,20 @@ function SearchDialog() {
               返回列表
             </button>
             <h2>
-              {mcp?.label ?? skill?.label} <code>{detail}</code>
+              {mcp?.label ?? skill?.label}{' '}
+              <code>{mcp?.serverId ? mcp.options[0]?.transport : detail}</code>
             </h2>
             <p>{mcp?.description ?? skill?.description}</p>
             {mcp && (
-              <>
-                <p>
-                  来源　
-                  <button
-                    className="gs-link"
-                    onClick={() =>
-                      void perform(() => openUrl('https://github.com/' + mcp.repo, mcp.label))
-                    }
-                  >
-                    {mcp.repo} ↗
-                  </button>
-                </p>
-                <p>权限　{mcp.access}</p>
-                <pre>
-                  {mcp.url
-                    ? 'HTTP  ' + mcp.url
-                    : 'stdio  ' + [mcp.command, ...(mcp.args ?? [])].join(' ')}
-                </pre>
-                <p>
-                  {configured
-                    ? '已配置 · ' +
-                      configured.name +
-                      (configured.enabled ? ' · 当前项目已启用' : ' · 当前项目未启用')
-                    : '配置全局共享，启用状态按本地项目保存。新配置默认关闭。'}
-                </p>
-                {!mcp.archived && (
-                  <button
-                    className="gs-primary"
-                    disabled={busy || !servers}
-                    onClick={() =>
-                      void perform(() => useAppPageStore.getState().openSettings('mcp:' + mcp.id))
-                    }
-                  >
-                    {configured ? '查看配置' : '去配置'}
-                  </button>
-                )}
-              </>
+              <MarketDetail
+                entry={mcp}
+                servers={servers}
+                runners={market.runners}
+                busy={busy}
+                open={(url) => void perform(() => openUrl(url, mcp.label))}
+                settings={openSettings}
+                toggle={(server) => void perform(() => toggleMcp(server), false)}
+              />
             )}
             {skill && (
               <>
@@ -539,32 +518,40 @@ function SearchDialog() {
           </div>
         ) : (
           <>
-            <div className="gs-heading">
-              <span>{context}</span>
-              <span>{rows.length} 项</span>
-              {source === 'local' && (
-                <div className="gs-scope">
-                  <button
-                    aria-pressed={!all}
-                    onClick={() => {
-                      updateSearch({ all: false, index: 0 })
-                      back()
-                    }}
-                  >
-                    当前 · {local.project}
-                  </button>
-                  <button
-                    aria-pressed={all}
-                    onClick={() => {
-                      updateSearch({ all: true, index: 0 })
-                      back()
-                    }}
-                  >
-                    全部本地项目
-                  </button>
-                </div>
-              )}
-            </div>
+            {showMarket ? (
+              <MarketBar
+                market={market}
+                focus={() => input.current?.focus()}
+                manage={() => openSettings('search:externalMcp')}
+              />
+            ) : (
+              <div className="gs-heading">
+                <span>{context}</span>
+                <span>{rows.length} 项</span>
+                {source === 'local' && (
+                  <div className="gs-scope">
+                    <button
+                      aria-pressed={!all}
+                      onClick={() => {
+                        updateSearch({ all: false, index: 0 })
+                        back()
+                      }}
+                    >
+                      当前 · {local.project}
+                    </button>
+                    <button
+                      aria-pressed={all}
+                      onClick={() => {
+                        updateSearch({ all: true, index: 0 })
+                        back()
+                      }}
+                    >
+                      全部本地项目
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             <div
               className="gs-list"
               ref={list}
@@ -594,31 +581,68 @@ function SearchDialog() {
                     }}
                   >
                     <span className="gs-glyph">
-                      <Glyph size={15} />
+                      {row.mcp ? <MarketIcon entry={row.mcp} /> : <Glyph size={15} />}
                     </span>
                     <span className="gs-copy">
                       <b>
-                        {row.title} <code>{row.kind}</code>
+                        {row.title}{' '}
+                        {row.mcp ? <TransportLabels entry={row.mcp} /> : <code>{row.kind}</code>}
                       </b>
                       <small>{row.description}</small>
                     </span>
-                    {row.badge && <span className="gs-badge">{row.badge}</span>}
+                    {row.badge && (
+                      <span className="gs-badge" data-state={row.mcp ? row.badge : undefined}>
+                        {row.badge}
+                      </span>
+                    )}
                     <IconChevronRight size={13} />
                   </button>
                 )
               })}
               {!rows.length && (
                 <div className="gs-empty">
-                  {web && !q
-                    ? '输入关键词，按回车在 ' + sources[source] + ' 搜索'
-                    : !q
-                      ? '输入关键词开始搜索'
-                      : local.hint.startsWith('正在') && source === 'local'
-                        ? '正在搜索…'
-                        : '没有匹配项，请更换关键词或搜索来源'}
+                  {showMarket
+                    ? market.loading
+                      ? '正在搜索…'
+                      : market.oss
+                        ? '没有匹配的已核实开源项目，可取消「仅开源」'
+                        : market.view === '已添加'
+                          ? '没有匹配的已添加服务'
+                          : market.view === '精选'
+                            ? '精选中没有匹配项，请切换到「全部」或补充搜索'
+                            : '没有匹配项，请更换关键词或补充搜索'
+                    : web && !q
+                      ? '输入关键词，按回车在 ' + sources[source] + ' 搜索'
+                      : !q
+                        ? '输入关键词开始搜索'
+                        : local.hint.startsWith('正在') && source === 'local'
+                          ? '正在搜索…'
+                          : '没有匹配项，请更换关键词或搜索来源'}
                 </div>
               )}
             </div>
+            {showMarket && (market.hasMore || market.cursor) && (
+              <div className="mm-row mm-more">
+                {market.hasMore && (
+                  <button
+                    className="gs-link"
+                    disabled={market.paging}
+                    onClick={() => void market.more()}
+                  >
+                    加载更多本地结果
+                  </button>
+                )}
+                {market.cursor && (
+                  <button
+                    className="gs-link"
+                    disabled={market.searching}
+                    onClick={() => void market.github(market.cursor)}
+                  >
+                    更多 GitHub 结果
+                  </button>
+                )}
+              </div>
+            )}
           </>
         )}
         <footer>
@@ -629,7 +653,17 @@ function SearchDialog() {
                 (source === 'mcp' || source === 'skills' ? '查看详情' : '打开') +
                 '　 Esc 关闭'}
           </span>
-          <span>{busy ? '处理中…' : web ? '确认后联网' : '@来源 + 空格切换'}</span>
+          <span>
+            {busy
+              ? '处理中…'
+              : web
+                ? '确认后联网'
+                : showMarket
+                  ? workspace.kind === 'local'
+                    ? '当前项目 · ' + workspace.path.split(/[\\/]/).pop()
+                    : '仅普通本地项目可启用'
+                  : '@来源 + 空格切换'}
+          </span>
         </footer>
       </div>
     </div>

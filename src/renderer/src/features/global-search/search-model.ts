@@ -1,9 +1,10 @@
+import type { McpListing } from '@shared/mcp-directory'
 import { buildBrowserSearchUrl } from '../browser/browser-address'
 
 export const sources = {
   local: '本地',
   settings: 'Studio 设置',
-  mcp: '开源 MCP 广场',
+  mcp: 'MCP 广场',
   skills: '开源 Skills 广场',
   google: 'Google',
   github: 'GitHub',
@@ -34,6 +35,7 @@ export function externalUrl(source: Source, value: string) {
 }
 
 export interface SearchRow {
+  mcp?: McpListing
   id: string
   title: string
   description: string

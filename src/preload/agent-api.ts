@@ -178,6 +178,7 @@ export const agentApi: AgentApiContract = {
   },
   getPermissionMode: () => invokeIpcContract(agentIpc.getPermissionMode),
   setPermissionMode: (mode) => invokeIpcContract(agentIpc.setPermissionMode, mode),
+  mcpDirectory: (input) => invokeIpcContract(agentMcpIpc.directory, input),
   listMcpServers: () => invokeIpcContract(agentMcpIpc.listServers),
   addMcpServer: (server) => invokeIpcContract(agentMcpIpc.addServer, server),
   removeMcpServer: (name) => invokeIpcContract(agentMcpIpc.removeServer, name),

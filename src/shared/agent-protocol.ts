@@ -463,6 +463,9 @@ export interface AgentApiContract {
   getPermissionMode(): Promise<import('./settings-constants').PermissionMode>
   setPermissionMode(mode: import('./settings-constants').PermissionMode): Promise<void>
 
+  mcpDirectory(
+    input: import('./mcp-directory').DirectoryQuery,
+  ): Promise<import('./mcp-directory').DirectoryPage>
   listMcpServers(): Promise<ExternalMcpServer[]>
   addMcpServer(server: ExternalMcpServerInput): Promise<AgentCommandResult>
   removeMcpServer(name: string): Promise<boolean>

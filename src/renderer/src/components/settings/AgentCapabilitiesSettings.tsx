@@ -1,6 +1,10 @@
+import { refreshMcp, toggleMcp, useMcpServers } from '../../stores/external-mcp-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import type { McpTemplate } from '@shared/mcp-directory'
+import { updateSearch } from '../../features/global-search/search-store'
 import { PERMISSION_MODE_OPTIONS } from '../../features/agent-composer/composer-view-model'
 import { AiReviews } from '../AiReviews'
-import { configuredServer, mcpCatalog } from '../../features/global-search/mcp-catalog'
+import { configuredServer, resolvePreset } from '../../features/global-search/mcp-catalog'
 import { useRef, useCallback, useEffect, useMemo, useState } from 'react'
 import type {
   AgentCapabilityStatus,
@@ -26,6 +30,9 @@ interface AgentCapabilitiesSettingsProps {
 }
 
 interface McpFormState {
+  template?: McpTemplate
+  from?: string
+  values?: Record<string, string>
   originalName: string | null
   name: string
   transport: ExternalMcpServer['transport']
@@ -81,7 +88,9 @@ export function AgentCapabilitiesSettings({
 }: AgentCapabilitiesSettingsProps): React.ReactElement {
   const [capabilities, setCapabilities] = useState<AgentCapabilityStatus[]>([])
   const [modules, setModules] = useState<AgentToolModuleStatus[]>([])
-  const [servers, setServers] = useState<ExternalMcpServer[]>([])
+  const generation = useWorkspaceStore((s) => s.generation)
+  const listed = useMcpServers()
+  const servers = listed ?? []
   const [expandedModules, setExpandedModules] = useState<Set<string>>(new Set())
   const [pendingModules, setPendingModules] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
@@ -93,14 +102,13 @@ export function AgentCapabilitiesSettings({
     setLoading(true)
     setError(null)
     try {
-      const [nextCapabilities, nextModules, nextServers] = await Promise.all([
+      const [nextCapabilities, nextModules] = await Promise.all([
         window.cclinkStudio.agent.getCapabilities(),
         window.cclinkStudio.agent.listToolModules(),
-        window.cclinkStudio.agent.listMcpServers(),
+        refreshMcp(),
       ])
       setCapabilities(nextCapabilities)
       setModules(nextModules)
-      setServers(nextServers)
     } catch (nextError: unknown) {
       setError(errorMessage(nextError))
     } finally {
@@ -110,33 +118,41 @@ export function AgentCapabilitiesSettings({
 
   useEffect(() => {
     void refresh()
-  }, [refresh])
+  }, [refresh, generation])
 
   const external = useRef<HTMLDivElement>(null)
   const handled = useRef<typeof request>(undefined)
   useEffect(() => {
     if (!request?.preset || handled.current === request || loading || savingServer) return
-    const entry = mcpCatalog.find((item) => item.id === request.preset && !item.archived)
-    if (!entry || error) return
+    const entry = resolvePreset(request.preset)
+    if (!entry || !listed) return
+    setError(null)
     handled.current = request
     const existing = configuredServer(entry, servers)
     if (!existing) {
+      const template = entry.options[0]
+      if (!template || entry.archived || template.blocked || entry.serverId) return
+      const base = entry.suggestedName ?? entry.id
+      let name = base
+      for (let i = 2; servers.some((server) => server.name === name); i++) name = base + '-' + i
       if (form && !window.confirm('放弃当前 MCP 表单中尚未保存的输入？')) return
       setForm({
         ...EMPTY_FORM,
         enabled: false,
-        name: servers.some((server) => server.name === entry.id) ? '' : entry.id,
-        transport: entry.url ? 'http' : 'stdio',
-        url: entry.url ?? '',
-        command: entry.command ?? '',
-        args: entry.args?.join('\n') ?? '',
+        name,
+        template,
+        from: entry.label,
+        transport: template.transport,
+        url: template.url ?? '',
+        command: template.command ?? '',
+        args: template.args?.join('\n') ?? '',
       })
     }
   }, [request, loading, savingServer, servers, form, error])
 
   useEffect(() => {
     if (!request?.preset || handled.current !== request) return
-    const entry = mcpCatalog.find((item) => item.id === request.preset)
+    const entry = resolvePreset(request.preset)
     if (!entry) return
     const existing = configuredServer(entry, servers)
     const row = existing
@@ -183,14 +199,7 @@ export function AgentCapabilitiesSettings({
   const toggleExternalServer = async (server: ExternalMcpServer): Promise<void> => {
     setError(null)
     try {
-      const updated = await window.cclinkStudio.agent.updateMcpServer(server.name, {
-        enabled: !server.enabled,
-      })
-      if (!updated) throw Error('无法更新 MCP Server，检查当前本地项目')
-      const latest = await window.cclinkStudio.agent.listMcpServers()
-      setServers(latest)
-      if (!server.enabled && !latest.find((item) => item.name === server.name)?.enabled)
-        setError('请在普通本地项目中启用 MCP')
+      await toggleMcp(server)
     } catch (e) {
       setError(errorMessage(e))
     }
@@ -226,8 +235,7 @@ export function AgentCapabilitiesSettings({
         if (!result.success) throw new Error(result.error ?? '添加 MCP Server 失败')
       }
       setForm(null)
-      const latest = await window.cclinkStudio.agent.listMcpServers()
-      setServers(latest)
+      const latest = await refreshMcp()
       if (server.enabled && !latest.find((item) => item.name === server.name)?.enabled)
         setError('已保存，当前项目未启用。请在普通本地项目中核对地址或命令后打开开关。')
     } catch (nextError: unknown) {
@@ -244,7 +252,7 @@ export function AgentCapabilitiesSettings({
       setError(`无法删除 MCP Server: ${server.name}`)
       return
     }
-    setServers((current) => current.filter((item) => item.name !== server.name))
+    await refreshMcp().catch((e) => setError(errorMessage(e)))
     if (form?.originalName === server.name) setForm(null)
   }
 
@@ -255,7 +263,7 @@ export function AgentCapabilitiesSettings({
     try {
       const copied = await window.cclinkStudio.agent.copyMcpServer(server.name, newName)
       if (!copied) throw new Error(`无法复制 MCP Server: ${server.name}`)
-      setServers(await window.cclinkStudio.agent.listMcpServers())
+      await refreshMcp()
     } catch (nextError: unknown) {
       setError(errorMessage(nextError))
     }
@@ -265,7 +273,7 @@ export function AgentCapabilitiesSettings({
     setError(null)
     try {
       await window.cclinkStudio.agent.reloadMcpConfig()
-      setServers(await window.cclinkStudio.agent.listMcpServers())
+      await refreshMcp()
     } catch (nextError: unknown) {
       setError(errorMessage(nextError))
     }
@@ -476,6 +484,20 @@ export function AgentCapabilitiesSettings({
             <button
               type="button"
               className="agent-capabilities-icon-button"
+              style={{ width: 'auto', whiteSpace: 'nowrap' }}
+              onClick={() =>
+                updateSearch({
+                  open: true,
+                  source: 'mcp',
+                  ...(request?.preset ? {} : { query: '', index: 0 }),
+                })
+              }
+            >
+              {request?.preset ? '返回 MCP 广场' : 'MCP 广场'}
+            </button>
+            <button
+              type="button"
+              className="agent-capabilities-icon-button"
               title="从配置文件重新加载"
               onClick={() => void reloadExternalConfig()}
             >
@@ -578,6 +600,11 @@ function McpServerForm({
           <IconClose size={13} />
         </button>
       </div>
+      {form.from && (
+        <p className="wide">
+          来自 MCP 广场 · {form.from}　请核对连接目标和所需权限。保存后默认关闭。
+        </p>
+      )}
       <label>
         <span>名称</span>
         <input
@@ -591,7 +618,13 @@ function McpServerForm({
         <select
           value={form.transport}
           onChange={(event) =>
-            set('transport', event.target.value as ExternalMcpServer['transport'])
+            onChange({
+              ...form,
+              transport: event.target.value as ExternalMcpServer['transport'],
+              template: undefined,
+              values: undefined,
+              from: undefined,
+            })
           }
         >
           <option value="stdio">stdio</option>
@@ -654,6 +687,27 @@ function McpServerForm({
           </label>
         </>
       )}
+      {form.template?.needsPath && (
+        <p className="wide">请在参数末尾追加允许读写的目录绝对路径，每行一个。</p>
+      )}
+      {form.template?.fields?.map((key) => (
+        <label className="wide" key={key}>
+          <span>
+            {key} · {form.template?.required?.includes(key) ? '必填' : '可选'}
+          </span>
+          <input
+            type="password"
+            autoComplete="off"
+            value={form.values?.[key] ?? ''}
+            placeholder={
+              key.toLowerCase() === 'authorization'
+                ? 'Bearer 加空格和访问令牌'
+                : '填入后保存到本机凭证服务'
+            }
+            onChange={(e) => set('values', { ...form.values, [key]: e.target.value })}
+          />
+        </label>
+      ))}
       {form.hasStoredCredentials && (
         <label className="wide agent-mcp-enabled">
           <input
@@ -690,6 +744,14 @@ function buildServer(form: McpFormState): ExternalMcpServerInput {
   if (form.transport === 'stdio') {
     const command = form.command.trim()
     if (!command) throw new Error('stdio MCP 必须填写命令')
+    if (
+      form.template?.needsPath &&
+      !form.args
+        .split('\n')
+        .slice(form.template.args?.length ?? 0)
+        .some((line) => /^(?:\/|[a-z]:[\\/])/i.test(line.trim()))
+    )
+      throw Error('请在参数末尾追加允许访问的目录绝对路径')
     const credentials = buildCredentialMutation(form, 'env')
     return {
       name,
@@ -722,9 +784,15 @@ function buildCredentialMutation(
 ): ExternalMcpServerInput['credentials'] | undefined {
   if (form.clearCredentials) return null
   const raw = kind === 'env' ? form.env : form.headers
-  if (!raw.trim()) return undefined
-  const parsed = parseRecord(raw, kind === 'env' ? '环境变量' : '请求头')
-  return parsed ? { [kind]: parsed } : undefined
+  const parsed = parseRecord(raw, kind === 'env' ? '环境变量' : '请求头') ?? {}
+  const values = {
+    ...parsed,
+    ...Object.fromEntries(Object.entries(form.values ?? {}).filter(([, v]) => v.trim())),
+  }
+  for (const key of form.template?.required ?? []) {
+    if (!Object.hasOwn(values, key) || !values[key].trim()) throw Error('请填写 ' + key)
+  }
+  return Object.keys(values).length ? { [kind]: values } : undefined
 }
 
 function parseRecord(value: string, label: string): Record<string, string> | undefined {

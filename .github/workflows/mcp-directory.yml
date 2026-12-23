@@ -1,0 +1,43 @@
+name: MCP directory
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '31 4 * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mcp-directory.yml'
+      - 'scripts/mcp-directory.mjs'
+      - 'src/shared/mcp-directory.ts'
+
+concurrency: mcp-directory
+permissions:
+  contents: write
+jobs:
+  snapshot:
+    if: github.repository == 'AwsomeName/cclink-studio' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read last successful catalog
+        run: |
+          if git ls-remote --exit-code origin refs/heads/mcp-catalog; then
+            git fetch --depth=1 origin refs/heads/mcp-catalog
+            git show FETCH_HEAD:catalog.ndjson > "$RUNNER_TEMP/catalog.ndjson"
+            git rev-parse FETCH_HEAD > "$RUNNER_TEMP/parent"
+          fi
+      - run: node scripts/mcp-directory.mjs "$RUNNER_TEMP/catalog.ndjson"
+      - name: Publish only catalog.ndjson on the data branch
+        run: |
+          blob=$(git hash-object -w "$RUNNER_TEMP/catalog.ndjson")
+          tree=$(printf '100644 blob %s\tcatalog.ndjson\n' "$blob" | git mktree)
+          parent=()
+          if test -f "$RUNNER_TEMP/parent"; then
+            parent=(-p "$(cat "$RUNNER_TEMP/parent")")
+          fi
+          commit=$(git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit-tree "$tree" "${parent[@]}" -m "Update public MCP directory")
+          git push origin "$commit:refs/heads/mcp-catalog"

@@ -302,6 +302,10 @@ export const agentIpc = {
 } as const
 
 export const agentMcpIpc = {
+  directory: defineIpcCall<
+    [input: import('../mcp-directory').DirectoryQuery],
+    import('../mcp-directory').DirectoryPage
+  >('mcp:directory'),
   listServers: defineIpcCall<[], ExternalMcpServer[]>('mcp:listServers'),
   addServer: defineIpcCall<[server: ExternalMcpServerInput], AgentCommandResult>('mcp:addServer'),
   removeServer: defineIpcCall<[name: string], boolean>('mcp:removeServer'),

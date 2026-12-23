@@ -5,7 +5,7 @@ import {
   settingRoute,
   settingTarget,
 } from '../../components/settings/settings-search'
-import { configuredServer, mcpCatalog } from './mcp-catalog'
+import { configuredServer, curated, presetRoute, resolvePreset, personalEntry } from './mcp-catalog'
 import type { ExternalMcpServer } from '@shared/ipc/agent'
 
 describe('Studio 全局搜索', () => {
@@ -36,13 +36,53 @@ describe('Studio 全局搜索', () => {
       for (const item of searchSettings(query)) expect(settingTarget(settingRoute(item))).toBe(item)
   })
   it('按服务来源识别 MCP，忽略同名的其他配置', () => {
-    const entry = mcpCatalog.find((row) => row.id === 'github')!
+    const entry = curated.find((row) => row.id === 'github')!
     const fake = {
       name: 'github',
       transport: 'http',
       url: 'https://example.com/',
     } as ExternalMcpServer
-    const actual = { ...fake, name: 'other', url: entry.url }
+    const actual = { ...fake, name: 'other', url: entry.options[0].url }
     expect(configuredServer(entry, [fake, actual])).toBe(actual)
+  })
+
+  it('每次只预填所选传输，用户自己的副本按 serverId 管理', () => {
+    const item = curated.find((i) => i.id === 'context7')!
+    const remote = presetRoute(item, item.options[0])
+    const local = presetRoute(item, item.options[1])
+    expect(resolvePreset(remote.slice(4))).toBeUndefined()
+    expect(resolvePreset(local.slice(4))).toMatchObject({
+      suggestedName: 'context7',
+      options: [{ command: 'npx' }],
+    })
+    const server: ExternalMcpServer = {
+      name: 'docs',
+      serverId: 'a',
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', '@upstash/context7-mcp@1.0.0'],
+      enabled: false,
+      credentialConfigured: false,
+      credentialMissing: false,
+      envKeys: [],
+      headerNames: [],
+    }
+    const copy = { ...server, serverId: 'b', name: 'copy' }
+    expect(configuredServer(item, [server])).toBe(server)
+    expect(configuredServer(personalEntry(copy), [server, copy])).toBe(copy)
+    expect(
+      configuredServer(item, [{ ...server, args: ['@upstash/context7-mcp-other'] }]),
+    ).toBeUndefined()
+  })
+  it('精选条目都有可核对的地址或固定版本号，OAuth 与归档项不提供直接安装', () => {
+    expect(new Set(curated.map((item) => item.id)).size).toBe(curated.length)
+    for (const item of curated) {
+      for (const option of item.options) {
+        if (option.transport === 'stdio') expect(option.args?.at(-1)).toMatch(/(?:@|==)\d+\.\d+/)
+        else expect(option.url).toMatch(/^https:\/\//)
+      }
+    }
+    expect(curated.find((i) => i.id === 'sqlite')?.archived).toBe(true)
+    expect(curated.find((i) => i.id === 'notion')?.options[0].blocked).toContain('OAuth')
   })
 })
