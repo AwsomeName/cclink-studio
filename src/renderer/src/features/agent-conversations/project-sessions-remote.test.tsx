@@ -109,6 +109,7 @@ it('renders only this CCLink project, disables archive and delete during a run, 
   expect(bySelector('[role=menu]')).toBeNull()
   expect(bySelector('.dock-stop')).toBeNull()
   expect(bySelector('.dock-more .dock-track.running')).toBeTruthy()
+  expect(bySelector('.dock-group')).toBeNull()
   await click('.dock-more')
   expect(stopAgentRun).not.toHaveBeenCalled()
   expect(menu().at(-1)).toBe('停止运行')
@@ -123,6 +124,7 @@ it('renders only this CCLink project, disables archive and delete during a run, 
   expect(bySelector('.dock-more .dock-track.running')).toBeTruthy()
   act(() => useCclinkStore.setState({ sessions: [remote] }))
   expect(bySelector('.dock-more .dock-time')).toBeTruthy()
+  expect(bySelector('.dock-group').textContent).toBe('更早')
 })
 it('uses the same row menu and inline editor on CodexHost, without local-only commands', async () => {
   const updateSession = vi.fn().mockResolvedValue(undefined)

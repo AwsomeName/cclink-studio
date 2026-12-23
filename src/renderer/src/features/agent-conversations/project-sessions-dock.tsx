@@ -128,19 +128,19 @@ function SessionRows({
     }
   }, [today])
   const calendar = sessionCalendar(today)
-  const counts = { 置顶: 0, 待确认: 0, 运行中: 0 }
+  const counts = { 置顶: 0, 待确认: 0 }
   const section = ({ pinOrder, badge }: DockSession) =>
-    pinOrder ? '置顶' : badge === '待确认' || badge === '运行中' ? badge : null
+    pinOrder ? '置顶' : badge === '待确认' ? badge : null
   for (const row of rows) {
     const name = section(row)
     if (name) counts[name]++
   }
-  let previous = ''
+  let previous: string | null = null
   return rows.map((row) => {
     const stamp = calendar(row.updatedAt)
     const name = section(row)
-    const group = name ?? stamp.day
-    const heading = previous !== group
+    const group = name ?? (row.badge === '运行中' ? null : stamp.day)
+    const heading = group !== null && previous !== group
     previous = group
     return (
       <React.Fragment key={row.id}>

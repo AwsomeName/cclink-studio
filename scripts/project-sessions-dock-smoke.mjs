@@ -214,6 +214,7 @@ try {
     0,
   )
   assert.deepEqual((await order()).slice(0, 2), runningOrder)
+  assert.equal(await dock.locator('.dock-group').filter({ hasText: '运行中' }).count(), 0)
   await sendStatus({ ...first, updatedAt: Date.now() })
   await session.app.evaluate(({ BrowserWindow }, conversationId) => {
     BrowserWindow.getAllWindows()[0].webContents.send('agent:requestConfirmation', {
@@ -258,9 +259,8 @@ try {
   await pin(wait, '取消置顶')
   await pin(active, '取消置顶')
   console.log('PASS session pins: menu, selection, archive, undo, running, waiting and completion')
-  assert.deepEqual((await dock.locator('.dock-group').allTextContents()).slice(0, 3), [
+  assert.deepEqual((await dock.locator('.dock-group').allTextContents()).slice(0, 2), [
     '待确认1',
-    '运行中1',
     '今天',
   ])
   await run.locator('..').locator('.dock-more').click()
