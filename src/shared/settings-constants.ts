@@ -211,7 +211,7 @@ export interface AppSettings {
   notifyFailure: boolean
   notifyMessage: boolean
   notifyPreview: boolean
-  /** 状态栏时钟和编辑器插入时间戳使用的 IANA 时区，system 表示跟随系统 */
+  /** 状态栏、对话消息和编辑器插入时间戳使用的 IANA 时区，system 表示跟随系统 */
   clockTimeZone: string
 
   // ─── 工作区 ───

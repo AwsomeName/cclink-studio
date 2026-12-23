@@ -859,7 +859,7 @@ export function SettingsPage({
                 <div className="settings-label">
                   <label htmlFor="clock-time-zone">时区</label>
                   <span className="settings-description">
-                    状态栏的日期时间和编辑器插入的时间戳都按此时区。
+                    状态栏、对话消息和编辑器插入的时间戳都使用此时区。
                   </span>
                 </div>
                 <div className="settings-control">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { useSettingsStore } from '../../stores/settings-store'
+import { studioClockParts } from '../../utils/studio-clock'
 
 export function StatusBarClock(): React.ReactElement {
   const clockTimeZone = useSettingsStore((state) => state.settings.clockTimeZone)
@@ -31,24 +32,11 @@ export function StatusBarClock(): React.ReactElement {
     }
   }, [])
 
-  const formatter = new Intl.DateTimeFormat('zh-CN', {
-    timeZone: clockTimeZone === 'system' ? undefined : clockTimeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    weekday: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  })
-  const { year, month, day, weekday, hour, minute } = Object.fromEntries(
-    formatter.formatToParts(now).map(({ type, value }) => [type, value]),
-  )
+  const { year, month, day, weekday, time, timeZone } = studioClockParts(now, clockTimeZone)
   const monthDay = `${month}/${day}`
-  const time = `${hour}:${minute}`
   const full = `${year}/${monthDay} ${weekday} · ${time}`
   const source = clockTimeZone === 'system' ? '本机时间' : '状态栏时间'
-  const description = `${source}：${full}（${formatter.resolvedOptions().timeZone}）`
+  const description = `${source}：${full}（${timeZone}）`
 
   return (
     <time

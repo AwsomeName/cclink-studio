@@ -16,6 +16,7 @@ import {
 } from './markdown-table-ops'
 import { splitAfterSelectedImage } from './markdown-image-flow'
 import { useSettingsStore } from '../../stores/settings-store'
+import { studioClockParts } from '../../utils/studio-clock'
 
 interface MarkdownKeyboardShortcutOptions {
   openLinkEditor: (editor: Editor) => boolean
@@ -234,24 +235,8 @@ export function formatInsertedTimestamp(
   action: 'insert-time' | 'insert-date-time',
   timeZone: string,
 ): string {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-CA', {
-      timeZone: timeZone === 'system' ? undefined : timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hourCycle: 'h23',
-    })
-      .formatToParts(date)
-      .map(({ type, value }) => [type, value]),
-  )
-  const time = `${parts.hour}:${parts.minute}`
-  return action === 'insert-time'
-    ? time
-    : `${parts.year}-${parts.month}-${parts.day} ${time}:${parts.second}`
+  const { year, month, day, time, second } = studioClockParts(date, timeZone)
+  return action === 'insert-time' ? time : `${year}-${month}-${day} ${time}:${second}`
 }
 
 export function runMarkdownEditorAction(

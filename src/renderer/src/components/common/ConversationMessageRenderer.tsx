@@ -10,6 +10,8 @@ import {
 import { memo, useState, useContext, useEffect, useRef } from 'react'
 import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useSettingsStore } from '../../stores/settings-store'
+import { studioClockParts } from '../../utils/studio-clock'
 import { SyncRepositoryReply } from '../../features/project-sync/SyncRepositoryReply'
 import { ReminderFromReply } from '../../features/reminders/ReminderForm'
 import './message-actions.css'
@@ -50,6 +52,13 @@ type ContentRenderUnit =
   | { type: 'block'; block: ContentBlock }
   | { type: 'tool_group'; blocks: ToolContentBlock[] }
   | { type: 'thinking_group'; blocks: ThinkingContentBlock[] }
+
+const MessageTime = memo(function MessageTime({ timestamp }: { timestamp: number }) {
+  const clockTimeZone = useSettingsStore((state) => state.settings.clockTimeZone)
+  const instant = new Date(timestamp)
+  if (timestamp <= 0 || !Number.isFinite(instant.getTime())) return null
+  return <time>{studioClockParts(instant, clockTimeZone).time}</time>
+})
 
 export const ConversationMessageRenderer = memo(function ConversationMessageRenderer({
   message,
@@ -208,15 +217,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
         {hasAuthor && (
           <div className="agent-chat-author">
             {author ? (author.avatar ?? <IconRobot size={14} />) : <IconRobot size={14} />}
-            {author?.name ?? '助手'}{' '}
-            {message.timestamp > 0 ? (
-              <time>
-                {new Date(message.timestamp).toLocaleTimeString('zh-CN', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </time>
-            ) : null}
+            {author?.name ?? '助手'} <MessageTime timestamp={message.timestamp} />
             {actions}
           </div>
         )}
