@@ -1,5 +1,15 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -127,6 +137,119 @@ describe('Wrangler external tool', () => {
 
   const basedir = 'basedir=$(dirname "$0")'
   const invoke = 'exec node "$basedir/../wrangler/bin/wrangler.js" "$@"'
+  it.each(['npm', 'pnpm', 'PATH'])(
+    'rejects a damaged %s entry without executing it',
+    async (kind) => {
+      const global = await globalInstall()
+      const entry = kind === 'PATH' ? await realpath(global) : await install(root, '4.120.0')
+      if (kind === 'npm') await symlink(entry, launcher)
+      if (kind === 'pnpm')
+        await writeFile(launcher, ['#!/bin/sh', basedir, invoke].join('\n'), { mode: 0o755 })
+      expect((await check()).state).toBe('ready')
+      for (const body of [
+        '',
+        '#!/usr/bin/env node\n  ',
+        '#!/missing-node\nconsole.log(1)',
+        '#!/usr/bin/env node\n\0',
+      ]) {
+        await writeFile(entry, body)
+        expect(await check()).toMatchObject({ state: 'unusable', version: null })
+      }
+      await expect(realpath(join(dir, 'executed'))).rejects.toMatchObject({ code: 'ENOENT' })
+    },
+  )
+
+  it('validates the local Node branch only when the shim selects it', async () => {
+    await install(root, '4.120.0')
+    await globalInstall()
+    const node = join(bin, 'node')
+    await writeFile(
+      launcher,
+      [
+        '#!/bin/sh',
+        basedir,
+        'if [ -x "$basedir/node" ]; then',
+        invoke.replace('node ', '"$basedir/node" '),
+        'else',
+        invoke,
+        'fi',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+    await mkdir(node)
+    expect((await check()).state).toBe('unusable')
+    await rm(node, { recursive: true })
+    await writeFile(node, '', { mode: 0o755 })
+    expect((await check()).state).toBe('unusable')
+    await chmod(node, 0o644)
+    expect((await check()).state).toBe('ready')
+    await writeFile(node, '#!/bin/sh\nexec node "$@"\n')
+    await chmod(node, 0o755)
+    expect((await check()).state).toBe('ready')
+    await rm(node)
+    await mkdir(node)
+    await writeFile(launcher, ['#!/bin/sh', basedir, invoke].join('\n'))
+    expect((await check()).state).toBe('ready')
+  })
+
+  it('matches file: directory copies by package and entry, while link: requires the same target', async () => {
+    const source = dirname(dirname(await install(join(root, 'local'), '4.120.0')))
+    const copy = join(root, 'node_modules/.pnpm/wrangler@file+local/node_modules/wrangler')
+    await cp(source, copy, { recursive: true })
+    await symlink(copy, join(root, 'node_modules/wrangler'), 'dir')
+    await writeFile(launcher, ['#!/bin/sh', basedir, invoke].join('\n'), { mode: 0o755 })
+    await writeFile(join(root, 'pnpm-lock.yaml'), '')
+    const declare = (protocol: string) =>
+      writeFile(
+        join(root, 'package.json'),
+        JSON.stringify({
+          devDependencies: { wrangler: protocol + './local/node_modules/wrangler' },
+        }),
+      )
+    await declare('file:')
+    expect(await check()).toMatchObject({
+      state: 'ready',
+      version: '4.120.0',
+      installCommand: 'pnpm install --frozen-lockfile',
+    })
+    await declare('link:')
+    expect((await check()).state).toBe('unusable')
+    await declare('file:')
+    await install(join(root, 'local'), '4.121.0')
+    expect((await check()).state).toBe('unusable')
+    await install(join(root, 'local'), '4.120.0')
+    await writeFile(
+      join(source, 'bin/wrangler.js'),
+      '#!/usr/bin/env node\nconsole.log("different")\n',
+    )
+    expect((await check()).state).toBe('unusable')
+  })
+
+  it.each([
+    ['npm', { devDependencies: '4.120.0', peerDependencies: '^3' }, 'ready'],
+    ['npm', { devDependencies: '^3', peerDependencies: '^4' }, 'unusable'],
+    ['pnpm', { dependencies: '^4', peerDependencies: '^3' }, 'ready'],
+    ['npm', { optionalDependencies: '^4', dependencies: '^3' }, 'ready'],
+    ['npm', { devDependencies: '^4', dependencies: '^3' }, 'ready'],
+    ['pnpm', { devDependencies: '^4', dependencies: '^3' }, 'unusable'],
+    ['pnpm', { peerDependencies: '^3' }, 'unusable'],
+  ] as const)(
+    'uses the effective %s dependency in %j',
+    async (packageManager, declarations, state) => {
+      await symlink(await install(root, '4.120.0'), launcher)
+      await writeFile(
+        join(root, 'package.json'),
+        JSON.stringify({
+          packageManager,
+          ...Object.fromEntries(
+            Object.entries(declarations).map(([key, wrangler]) => [key, { wrangler }]),
+          ),
+        }),
+      )
+      expect(await check()).toMatchObject({ state, installCommand: packageManager + ' install' })
+    },
+  )
+
   it.each([
     ['missing basedir', [invoke]],
     ['early exit', [basedir, 'exit 1', invoke]],
@@ -206,8 +329,8 @@ describe('Wrangler external tool', () => {
       '  node  "%~dp0\\' + target + '" %*',
       ')',
     ].join('\r\n')
-    expect(shimTargets(npm, true)).toEqual([target])
-    expect(shimTargets(pnpm, true)).toEqual([target, target])
+    expect(shimTargets(npm, true)).toEqual({ targets: [target], localNode: 'node.exe' })
+    expect(shimTargets(pnpm, true)).toEqual({ targets: [target, target], localNode: 'node.exe' })
     expect(() => shimTargets(npm.replace('CALL :find_dp0', 'EXIT 1'), true)).toThrow()
     expect(() => shimTargets(pnpm.replace('  node ', '  echo '), true)).toThrow()
   })

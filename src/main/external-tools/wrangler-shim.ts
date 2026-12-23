@@ -1,12 +1,13 @@
 // Only accept complete, known Node launchers. An isolated exec line says nothing
 // about how the script sets its base directory or whether it reaches that line.
-export function shimTargets(script: string, windows: boolean): string[] {
+export function shimTargets(script: string, windows: boolean) {
   const lines = script
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
   let index = 0
   const targets: string[] = []
+  let localNode: 'node' | 'node.exe' | null = windows ? 'node.exe' : null
   function take(...patterns: (string | RegExp)[]) {
     for (const pattern of patterns) {
       const line = lines[index++]
@@ -48,6 +49,7 @@ export function shimTargets(script: string, windows: boolean): string[] {
     }
     const node = /^exec[ \t]+node[ \t]+"\$basedir\/([^"$\x60\\]+)"[ \t]+"\$@"$/
     if (lines[index] === 'if [ -x "$basedir/node" ]; then') {
+      localNode = 'node'
       take(
         'if [ -x "$basedir/node" ]; then',
         /^exec[ \t]+"\$basedir\/node"[ \t]+"\$basedir\/([^"$\x60\\]+)"[ \t]+"\$@"$/,
@@ -96,5 +98,5 @@ export function shimTargets(script: string, windows: boolean): string[] {
     )
   }
   if (index !== lines.length || !targets.length) throw Error('Unexpected Wrangler launcher')
-  return targets
+  return { targets, localNode }
 }
