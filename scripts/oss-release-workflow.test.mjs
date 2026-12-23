@@ -36,7 +36,7 @@ test('release validation reuses exact successful main CI without rerunning the f
   assert.equal(parse(workflow).permissions.statuses, 'read')
   assert.equal(parse(workflow).jobs.package.needs, 'validate')
   const cli = readFileSync('scripts/oss-release.mjs', 'utf8')
-  const verify = cli.indexOf('await verifyMac(sourceSha, true)')
+  const verify = cli.indexOf('await verifyMac(sourceSha, true, { release: true })')
   const check = cli.indexOf('assertSourceChecks(', verify)
   assert.ok(
     verify > 0 &&

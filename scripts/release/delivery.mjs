@@ -1,16 +1,20 @@
 import { execFileSync } from 'node:child_process'
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join, posix, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { latestPath, mainLock, macLock, readRecord, withLock } from './coordination.mjs'
+import {
+  isAlive,
+  latestPath,
+  mainLock,
+  macLock,
+  macQueue,
+  publisherLock,
+  macResultPath,
+  readRecord,
+  records,
+  saveRecord,
+  withLock,
+} from './coordination.mjs'
 import { affectedChecks, runAffected } from './affected.mjs'
 
 const repository =
@@ -19,12 +23,6 @@ const split = (value) => value.split('\0').filter(Boolean)
 const clean = (value) => value.replace(/\n$/, '')
 const remote = 'refs/remotes/origin/main'
 const local = 'refs/heads/main'
-
-function save(path, data) {
-  const tmp = path + '.' + process.pid
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
-  renameSync(tmp, path)
-}
 
 export function delivery(
   root = process.cwd(),
@@ -155,11 +153,24 @@ export function delivery(
     }
     if (git(['ls-remote', '--heads', 'origin', local]).split(/\s/)[0] !== sha || head() !== sha)
       throw Error('远端或本地 main 已变化，请重新核对')
-    if (readRecord(receipt(sha))) save(latestPath(common), { sha })
+    if (readRecord(receipt(sha))) saveRecord(latestPath(common), { sha })
     return sha
   }
 
-  async function submit(message, files) {
+  const tasks = join(directory, 'tasks')
+  const ciPath = (sha) => join(directory, 'ci', sha + '.json')
+  function noteCi(run) {
+    if (!/^[0-9a-f]{40}$/.test(run.headSha)) throw Error('无效 CI SHA')
+    mkdirSync(join(directory, 'ci'), { recursive: true, mode: 0o700 })
+    saveRecord(ciPath(run.headSha), {
+      status: run.status,
+      conclusion: run.conclusion,
+      url: run.url,
+      observedAt: new Date(),
+    })
+  }
+
+  async function submit(message, files, { repair = false } = {}) {
     if (!message.trim() || /^chore: prepare v/.test(message))
       throw Error('请提供开发提交说明，版本仅由发布脚本创建')
     const candidate = await withLock(mainLock(common), { kind: 'snapshot' }, () => {
@@ -167,35 +178,62 @@ export function delivery(
       pending()
       return selected
     })
+    const previous = readRecord(macResultPath(common, candidate.base))
+    candidate.repair =
+      repair ||
+      files.some((file) => /^scripts\/[^/]+-smoke\.mjs$/.test(file)) ||
+      (previous?.state === 'failure' &&
+        candidate.checks.some(([name]) =>
+          previous.failures?.some((group) => name === 'smoke:' + group),
+        ))
+    const task = {
+      message,
+      pid: process.pid,
+      paths: candidate.paths,
+      tree: candidate.tree,
+      repair: candidate.repair,
+      startedAt: new Date(),
+    }
+    mkdirSync(tasks, { recursive: true, mode: 0o700 })
+    const path = join(tasks, candidate.tree + '-' + process.pid + '.json')
     console.log('待交付文件', candidate.paths, '专项检查', candidate.checks)
-    await check(candidate, common)
-    return withLock(mainLock(common), { kind: 'delivery' }, async () => {
-      refresh()
-      const current = snapshot(files)
-      if (current.diff !== candidate.diff)
-        throw Error('专项检查后文件或基线内容已变化，请复核后重试')
-      git(['merge-base', '--is-ancestor', candidate.base, current.base])
-      git(['add', '--', ...files])
-      git(['commit', '--only', '-m', message, '--', ...files])
-      const sha = head()
-      if (
-        git(['show', '-s', '--format=%P', sha]) !== current.base ||
-        git(['rev-parse', sha + '^{tree}']) !== current.tree
-      )
-        throw Error('实际提交与复核范围不符，保留本地提交，禁止推送 ' + sha)
-      mkdirSync(directory, { recursive: true, mode: 0o700 })
-      save(receipt(sha), {
-        sha,
-        parent: current.base,
-        tree: current.tree,
-        testedTree: candidate.tree,
-        paths: current.paths,
-        checks: current.checks,
-        state: 'ready',
+    saveRecord(path, { ...task, state: 'checking' })
+    try {
+      await check(candidate, common)
+      saveRecord(path, { ...task, state: 'committing' })
+      const submitted = await withLock(mainLock(common), { kind: 'delivery' }, async () => {
+        refresh()
+        const current = snapshot(files)
+        if (current.diff !== candidate.diff)
+          throw Error('专项检查后文件或基线内容已变化，请复核后重试')
+        git(['merge-base', '--is-ancestor', candidate.base, current.base])
+        git(['add', '--', ...files])
+        git(['commit', '--only', '-m', message, '--', ...files])
+        const sha = head()
+        if (
+          git(['show', '-s', '--format=%P', sha]) !== current.base ||
+          git(['rev-parse', sha + '^{tree}']) !== current.tree
+        )
+          throw Error('实际提交与复核范围不符，保留本地提交，禁止推送 ' + sha)
+        mkdirSync(directory, { recursive: true, mode: 0o700 })
+        saveRecord(receipt(sha), {
+          sha,
+          parent: current.base,
+          tree: current.tree,
+          testedTree: candidate.tree,
+          paths: current.paths,
+          checks: current.checks,
+          state: 'ready',
+        })
+        console.log('已登记 ' + sha)
+        return flush(sha, false)
       })
-      console.log('已登记 ' + sha)
-      return flush(sha, false)
-    })
+      rmSync(path, { force: true })
+      return submitted
+    } catch (error) {
+      saveRecord(path, { ...task, state: 'failed' })
+      throw error
+    }
   }
 
   async function resume() {
@@ -208,8 +246,57 @@ export function delivery(
   function status() {
     guard()
     const base = git(['rev-parse', remote])
+    const tip = head()
+    const tag = git(['tag', '--merged', tip, '--sort=-version:refname', '--list', 'v*'])
+      .split('\n')
+      .find((name) => /^v\d+\.\d+\.\d+$/.test(name))
+    const uncommitted = split(git(['status', '--porcelain=v1', '-z', '--no-renames']))
+    const dirty = new Set(uncommitted.map((file) => file.slice(3)))
+    const untrackedDirs = [...dirty].filter((file) => file.endsWith('/'))
+    const touchesDirty = (file) =>
+      dirty.has(file) || untrackedDirs.some((dir) => file.startsWith(dir))
+    const outputs = join(root, 'outputs')
+    const patches = lstatSync(outputs, { throwIfNoEntry: false })?.isDirectory()
+      ? readdirSync(outputs).filter((file) => /\.(patch|diff)$/.test(file))
+      : []
+    const commits = git([
+      'log',
+      '--first-parent',
+      '--format=%H%x00%s',
+      ...(tag ? [tag + '..' + tip] : ['-30', tip]),
+    ])
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [sha, message] = line.split('\0')
+        const mac = readRecord(macResultPath(common, sha))
+        const ci = readRecord(ciPath(sha))
+        return {
+          sha,
+          message,
+          registered: !!readRecord(receipt(sha)),
+          mac: mac?.state,
+          failures: mac?.failures,
+          ci: ci?.conclusion || ci?.status,
+        }
+      })
     return {
-      head: head(),
+      head: tip,
+      since: tag ?? '最近 30 笔',
+      commits,
+      uncommitted,
+      patches,
+      isolated: git(['worktree', 'list', '--porcelain'])
+        .split('\n')
+        .filter((s) => s.startsWith('branch refs/heads/codex/'))
+        .map((s) => s.slice(18)),
+      tasks: records(tasks)
+        .filter((t) => t.state !== 'failed' || t.paths.some(touchesDirty))
+        .map((t) => (t.state !== 'failed' && !isAlive(t.pid) ? { ...t, state: 'interrupted' } : t)),
+      publisher: readRecord(publisherLock(common)),
+      queue: macQueue(common),
+      mac: readRecord(macResultPath(common, tip)),
+      ci: readRecord(ciPath(tip)),
       originMain: base,
       localOnly: git(['rev-list', '--reverse', base + '..HEAD'])
         .split('\n')
@@ -228,5 +315,38 @@ export function delivery(
     git(['worktree', 'add', '-b', 'codex/' + name, path, remote])
     return path
   }
-  return { submit, flush, resume, status, snapshot, isolate }
+  return { submit, flush, resume, status, snapshot, isolate, noteCi }
+}
+
+// Keep the short release scope ahead of the full local inventory on a busy worktree.
+export function printDeliveryStatus(status) {
+  const { commits, tasks, patches, uncommitted, isolated, queue, ...details } = status
+  console.log('交付汇总（本机记录）', status.since, '→', status.head)
+  const local = new Set(status.localOnly.map((entry) => entry.sha))
+  for (const entry of commits) {
+    console.log(
+      entry.sha.slice(0, 10),
+      entry.message,
+      local.has(entry.sha) ? '仅本地' : '已在 origin/main',
+      entry.registered ? '已登记' : '未登记',
+      'Linux',
+      entry.ci ?? '未记录',
+      'Mac',
+      entry.mac ?? '未记录',
+      entry.failures?.join(', ') ?? '',
+    )
+  }
+  console.log(
+    '未纳入工作区改动',
+    uncommitted.length,
+    '项，独立补丁',
+    patches.length,
+    '个，隔离工作树',
+    isolated.length,
+    '个',
+  )
+  console.dir(
+    { tasks, patches, isolated, queue, ...details, uncommitted },
+    { depth: null, maxArrayLength: null },
+  )
 }

@@ -3,8 +3,8 @@
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { assertSourceChecks, resolveSourceCiState } from './release/source-checks.mjs'
-import { delivery } from './release/delivery.mjs'
-import { mainLock, withLock } from './release/coordination.mjs'
+import { delivery, printDeliveryStatus } from './release/delivery.mjs'
+import { mainLock, publisherLock, withLock } from './release/coordination.mjs'
 import { verifyMac } from './release/verify-mac.mjs'
 import { withReleaseWorktree } from './release/worktree.mjs'
 import { dirname, resolve } from 'node:path'
@@ -242,11 +242,6 @@ function releaseCandidate() {
     throw new Error(`package.json 存在未提交改动，无法创建纯版本提交:\n${packageChanges}`)
   }
 
-  const ignoredChanges = git(['status', '--porcelain'], { capture: true, quiet: true }).stdout
-  if (ignoredChanges) {
-    console.log('\n当前工作区的其他未提交改动不会进入本次发布：')
-    console.log(ignoredChanges)
-  }
   return head
 }
 
@@ -265,9 +260,9 @@ function assertCurrentSourceLease(sourceSha) {
   assertReleaseSourceLease(sourceSha, currentHead, getRemoteMainSha())
 }
 
-function releaseLockPath() {
+function commonDirectory() {
   const common = git(['rev-parse', '--git-common-dir'], { capture: true, quiet: true }).stdout
-  return mainLock(resolve(projectRoot, common))
+  return resolve(projectRoot, common)
 }
 
 function assertTagAvailable(tag) {
@@ -501,82 +496,114 @@ async function printReleaseSummary(tag, token) {
   console.log('\n发布已公开，稳定通道可以发现该版本。')
 }
 
+// A publisher is exclusive. Writers only need to wait for the two Git mutations.
+export async function releaseStages(common, { prepare, verify, current, remote, commit, monitor }) {
+  const write = (task) => withLock(mainLock(common), { kind: 'release' }, task)
+  const source = await write(prepare)
+  await verify(source)
+  const result = await write(() => {
+    assertReleaseSourceLease(source, current(), remote())
+    return commit(source)
+  })
+  return monitor(result)
+}
+
 async function release(options) {
-  return withLock(releaseLockPath(), { kind: 'release' }, async () => {
-    const sourceSha = releaseCandidate()
-    const currentVersion = readPackageAt(sourceSha).version
-    const targetVersion = options.patch ? incrementPatch(currentVersion) : options.version
-    if (compareStableVersions(targetVersion, currentVersion) <= 0) {
-      throw new Error(`目标版本必须高于当前版本: ${currentVersion} -> ${targetVersion}`)
-    }
-    const tag = `v${targetVersion}`
-    assertTagAvailable(tag)
-    await confirmRelease(tag, false, options.yes)
-    // Recover registered commits only after confirmation, under the same main lock.
-    delivery(projectRoot).flush(sourceSha)
-    await verifyMac(sourceSha, true)
-    assertCurrentSourceLease(sourceSha)
-    const token = getGitHubToken()
-    await waitForSuccessfulSourceCi(sourceSha, token)
-    assertSourceChecks(repository.owner + '/' + repository.name, sourceSha)
-    assertCurrentSourceLease(sourceSha)
-
-    const packagePath = resolve(projectRoot, 'package.json')
-    prepareReleaseVersion(packagePath, targetVersion, () => {
+  const sourceSha = releaseCandidate()
+  const repo = delivery(projectRoot)
+  printDeliveryStatus(repo.status())
+  const currentVersion = readPackageAt(sourceSha).version
+  const targetVersion = options.patch ? incrementPatch(currentVersion) : options.version
+  if (compareStableVersions(targetVersion, currentVersion) <= 0) {
+    throw new Error(`目标版本必须高于当前版本: ${currentVersion} -> ${targetVersion}`)
+  }
+  const tag = `v${targetVersion}`
+  assertTagAvailable(tag)
+  await confirmRelease(tag, false, options.yes)
+  const token = getGitHubToken()
+  return releaseStages(commonDirectory(), {
+    prepare: () => repo.flush(sourceSha),
+    verify: async () => {
+      const state = await verifyMac(sourceSha, true, { release: true })
+      if (state === 'superseded') throw Error('发布源码已被更新提交接替，请复核交付范围后重新发布')
       assertCurrentSourceLease(sourceSha)
-      git(['diff', '--check', '--', 'package.json'])
-      git(['commit', '--only', 'package.json', '-m', `chore: prepare ${tag}`])
-    })
-    const releaseSha = git(['rev-parse', 'HEAD'], { capture: true, quiet: true }).stdout
-    const releaseParent = git(['rev-parse', `${releaseSha}^`], {
-      capture: true,
-      quiet: true,
-    }).stdout
-    assertReleaseCommitLease(sourceSha, releaseParent, getRemoteMainSha())
-    const releaseChanges = git(['diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'], {
-      capture: true,
-      quiet: true,
-    }).stdout
-    if (releaseChanges !== 'package.json') {
-      throw new Error(`版本提交包含了 package.json 以外的文件:\n${releaseChanges}`)
-    }
-    if (
-      !isVersionOnlyPackageChange(
-        readPackageAt(`${releaseSha}^`),
-        readPackageAt(releaseSha),
-        targetVersion,
-      )
-    ) {
-      throw new Error('版本提交修改了 package.json.version 以外的字段')
-    }
-    git(['tag', '-a', tag, '-m', `CCLink Studio 开源版 ${tag}`])
-    await withReleaseWorktree(releaseSha, (worktreePath) => {
-      run(
-        process.execPath,
-        ['scripts/oss-release-preflight.mjs', '--source-dir', '.', '--tag', tag, '--mode', 'plan'],
-        { cwd: worktreePath },
-      )
-      if (options.localArtifacts) {
-        run('pnpm', ['install', '--frozen-lockfile'], { cwd: worktreePath })
-        run('pnpm', ['package:local', '--', '--no-install'], { cwd: worktreePath })
-        copyLocalArtifacts(worktreePath)
-      }
-    })
-    const currentReleaseSha = git(['rev-parse', 'HEAD'], { capture: true, quiet: true }).stdout
-    if (currentReleaseSha !== releaseSha) {
-      throw new Error(
-        `版本提交后本地 main 发生漂移:\nexpected=${releaseSha}\nHEAD=${currentReleaseSha}`,
-      )
-    }
-    assertReleaseCommitLease(sourceSha, releaseParent, getRemoteMainSha())
-    git(['push', '--atomic', 'origin', `${releaseSha}:refs/heads/main`, `refs/tags/${tag}`])
+      await waitForSuccessfulSourceCi(sourceSha, token)
+    },
+    current: releaseCandidate,
+    remote: getRemoteMainSha,
+    commit: async () => {
+      assertTagAvailable(tag)
+      assertSourceChecks(repository.owner + '/' + repository.name, sourceSha)
+      assertCurrentSourceLease(sourceSha)
 
-    const startedAt = Date.now()
-    await dispatchWorkflow(tag, token)
-    console.log(`\n已触发 ${tag} 的 release-oss 工作流。`)
-    if (!options.wait) return
-    await waitForWorkflow({ sourceSha: releaseSha, token, startedAt })
-    await printReleaseSummary(tag, token)
+      const packagePath = resolve(projectRoot, 'package.json')
+      prepareReleaseVersion(packagePath, targetVersion, () => {
+        assertCurrentSourceLease(sourceSha)
+        git(['diff', '--check', '--', 'package.json'])
+        git(['commit', '--only', 'package.json', '-m', `chore: prepare ${tag}`])
+      })
+      const releaseSha = git(['rev-parse', 'HEAD'], { capture: true, quiet: true }).stdout
+      const releaseParent = git(['rev-parse', `${releaseSha}^`], {
+        capture: true,
+        quiet: true,
+      }).stdout
+      assertReleaseCommitLease(sourceSha, releaseParent, getRemoteMainSha())
+      const releaseChanges = git(['diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'], {
+        capture: true,
+        quiet: true,
+      }).stdout
+      if (releaseChanges !== 'package.json') {
+        throw new Error(`版本提交包含了 package.json 以外的文件:\n${releaseChanges}`)
+      }
+      if (
+        !isVersionOnlyPackageChange(
+          readPackageAt(`${releaseSha}^`),
+          readPackageAt(releaseSha),
+          targetVersion,
+        )
+      ) {
+        throw new Error('版本提交修改了 package.json.version 以外的字段')
+      }
+      git(['tag', '-a', tag, '-m', `CCLink Studio 开源版 ${tag}`])
+      await withReleaseWorktree(releaseSha, (worktreePath) => {
+        run(
+          process.execPath,
+          [
+            'scripts/oss-release-preflight.mjs',
+            '--source-dir',
+            '.',
+            '--tag',
+            tag,
+            '--mode',
+            'plan',
+          ],
+          { cwd: worktreePath },
+        )
+        if (options.localArtifacts) {
+          run('pnpm', ['install', '--frozen-lockfile'], { cwd: worktreePath })
+          run('pnpm', ['package:local', '--', '--no-install'], { cwd: worktreePath })
+          copyLocalArtifacts(worktreePath)
+        }
+      })
+      const currentReleaseSha = git(['rev-parse', 'HEAD'], { capture: true, quiet: true }).stdout
+      if (currentReleaseSha !== releaseSha) {
+        throw new Error(
+          `版本提交后本地 main 发生漂移:\nexpected=${releaseSha}\nHEAD=${currentReleaseSha}`,
+        )
+      }
+      assertReleaseCommitLease(sourceSha, releaseParent, getRemoteMainSha())
+      git(['push', '--atomic', 'origin', `${releaseSha}:refs/heads/main`, `refs/tags/${tag}`])
+
+      const startedAt = Date.now()
+      await dispatchWorkflow(tag, token)
+      console.log(`\n已触发 ${tag} 的 release-oss 工作流。`)
+      return { releaseSha, startedAt }
+    },
+    monitor: async ({ releaseSha, startedAt }) => {
+      if (!options.wait) return
+      await waitForWorkflow({ sourceSha: releaseSha, token, startedAt })
+      await printReleaseSummary(tag, token)
+    },
   })
 }
 
@@ -601,11 +628,9 @@ async function main() {
     usage()
     return
   }
-  if (options.dispatchOnly) {
-    await dispatchOnly(options)
-  } else {
-    await release(options)
-  }
+  await withLock(publisherLock(commonDirectory()), { kind: 'release' }, () =>
+    options.dispatchOnly ? dispatchOnly(options) : release(options),
+  )
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

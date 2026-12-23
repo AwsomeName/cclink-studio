@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { withReleaseWorktree } from './worktree.mjs'
 import { macSteps, runStep } from './verify-mac.mjs'
-import { macLock, withLock } from './coordination.mjs'
+import { withMacQueue } from './coordination.mjs'
 import { command } from './source-checks.mjs'
 
 // Only isolated, offline scenarios. Live accounts and paired hosts need separate acceptance.
@@ -50,6 +50,22 @@ export function affectedChecks(paths) {
   if (touches(/runtime-quota|remote-host|codexhost|studio-pairing/i)) {
     add('runtime-quota/', 'codexhost-connection-store.test')
   }
+  if (
+    touches(
+      /status-bar|StatusBar|RunningWork|running-work|context-action|context-menu|project-strip/i,
+    )
+  ) {
+    add('status-bar/', 'context-actions.test', 'context-menu-trigger.test')
+    steps.push(['verify:context-actions'])
+    desktop.add('workflow')
+  }
+  if (
+    touches(
+      /^src\/(?:main\/(?:ipc|browser|runtime)\/|preload\/|shared\/(?:ipc\/|.*-contract\.ts$))/,
+    )
+  ) {
+    add('ipc-contract.test')
+  }
   for (const path of paths) if (/^src\/.*\.test\.tsx?$/.test(path)) tests.add(path)
   if (tests.size) steps.push(['exec', 'vitest', 'run', ...tests])
   if (touches(/^(src\/|tsconfig|pnpm-lock\.yaml)/)) steps.push(['typecheck'])
@@ -69,7 +85,7 @@ export function affectedChecks(paths) {
   return steps
 }
 
-export async function runAffected({ base, tree, checks }, common) {
+export async function runAffected({ base, tree, checks, repair }, common) {
   if (!checks.length) return
   await withReleaseWorktree(base, async (source, root) => {
     const git = (...args) => command('git', ['-C', source, ...args]).trim()
@@ -98,7 +114,10 @@ export async function runAffected({ base, tree, checks }, common) {
         },
       }
       const run = () => runStep(source, root, step)
-      if (desktop) await withLock(macLock(common), { kind: 'affected', tree }, run)
+      if (desktop)
+        await withMacQueue(common, { kind: repair ? 'repair' : 'affected', tree }, (slot) =>
+          slot(args.join(' '), run),
+        )
       else await run()
     }
     if (git('write-tree') !== tree || git('diff', '--name-only')) throw Error('专项验证修改了源码')

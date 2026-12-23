@@ -1,4 +1,13 @@
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import {
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -11,26 +20,38 @@ export function readRecord(path) {
   }
 }
 
-export async function withLock(path, record, task, { superseded, interval = 1000 } = {}) {
+export function saveRecord(path, data, { exclusive = false } = {}) {
+  const tmp = path + '.' + randomUUID()
+  try {
+    writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
+    // Publish complete JSON even when another session reads the lock at acquisition.
+    if (exclusive) linkSync(tmp, path)
+    else renameSync(tmp, path)
+  } finally {
+    rmSync(tmp, { force: true })
+  }
+}
+
+export async function withLock(path, record, task, { superseded, interval = 1000, canEnter } = {}) {
   const deadline = Date.now() + 60 * 60_000
   let waiting = false
   while (true) {
     if (superseded?.()) return 'superseded'
+    if (Date.now() >= deadline) throw Error('仓库正在使用，请核对持锁进程 ' + path)
+    if (canEnter && !canEnter()) {
+      if (!waiting)
+        console.log('Mac 验证排队', record.kind, record.sha ?? record.tree ?? record.step)
+      waiting = true
+      await delay(interval)
+      continue
+    }
     try {
-      writeFileSync(
-        path,
-        JSON.stringify({ pid: process.pid, startedAt: new Date(), ...record }) + '\n',
-        {
-          flag: 'wx',
-          mode: 0o600,
-        },
-      )
+      saveRecord(path, { pid: process.pid, startedAt: new Date(), ...record }, { exclusive: true })
       break
     } catch (error) {
       if (error.code !== 'EEXIST') throw error
       if (record.kind === 'release' && readRecord(path)?.kind === 'release')
         throw Error('已有正式发布正在运行，请跟踪原发布')
-      if (Date.now() >= deadline) throw Error('仓库正在使用，请核对持锁进程 ' + path)
       if (!waiting) console.log('等待仓库任务完成 ' + path)
       waiting = true
       await delay(interval)
@@ -45,5 +66,70 @@ export async function withLock(path, record, task, { superseded, interval = 1000
 }
 
 export const mainLock = (common) => join(common, 'cclink-release.lock')
+export const publisherLock = (common) => join(common, 'studio-publisher.lock')
 export const macLock = (common) => join(common, 'studio-mac.lock')
 export const latestPath = (common) => join(common, 'studio-delivery', 'latest.json')
+export const macResultPath = (common, sha) => join(common, 'studio-delivery', 'mac', sha + '.json')
+
+export function isAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error.code !== 'ESRCH'
+  }
+}
+
+export function records(directory) {
+  try {
+    return readdirSync(directory)
+      .filter((file) => file.endsWith('.json'))
+      .map((file) => readRecord(join(directory, file)))
+      .filter(Boolean)
+  } catch (error) {
+    if (error.code === 'ENOENT') return []
+    throw error
+  }
+}
+
+const priority = ['repair', 'affected', 'verify']
+const queueDir = (common) => join(common, 'studio-mac-queue')
+export function macQueue(common) {
+  return records(queueDir(common))
+    .filter((job) => isAlive(job.pid) && priority.includes(job.kind))
+    .sort(
+      (a, b) =>
+        priority.indexOf(a.kind) - priority.indexOf(b.kind) ||
+        Number(BigInt(a.order) - BigInt(b.order)) ||
+        a.id.localeCompare(b.id),
+    )
+}
+
+// Keep one ticket for the whole suite, but only hold the desktop during a step.
+// A focused check may run at the next boundary, never inside an active Electron run.
+export async function withMacQueue(common, record, task, { superseded, interval = 500 } = {}) {
+  if (!priority.includes(record.kind)) throw Error('未知的 Mac 检查类型')
+  const id = randomUUID()
+  const path = join(queueDir(common), id + '.json')
+  mkdirSync(queueDir(common), { recursive: true, mode: 0o700 })
+  const ticket = {
+    ...record,
+    id,
+    pid: process.pid,
+    enqueuedAt: new Date().toISOString(),
+    order: process.hrtime.bigint().toString(),
+  }
+  saveRecord(path, ticket)
+  try {
+    const run = (step, execute) =>
+      withLock(macLock(common), { ...ticket, step }, execute, {
+        interval,
+        superseded,
+        canEnter: () => macQueue(common)[0]?.id === id,
+      })
+    return await task(run)
+  } finally {
+    rmSync(path, { force: true })
+  }
+}

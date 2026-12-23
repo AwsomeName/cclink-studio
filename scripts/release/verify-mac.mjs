@@ -1,9 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { createWriteStream, mkdirSync, copyFileSync, existsSync } from 'node:fs'
 import { finished } from 'node:stream/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { withLock, macLock, readRecord, latestPath } from './coordination.mjs'
+import { withMacQueue, macResultPath, readRecord, saveRecord, latestPath } from './coordination.mjs'
 import { command, groups, macContext, macDescription, macPassed } from './source-checks.mjs'
 import { withReleaseWorktree } from './worktree.mjs'
 
@@ -52,7 +53,8 @@ export async function runMacSteps(root, execute) {
       console.error(error.message)
     }
   }
-  if (failures.length) throw new Error('Mac 检查失败 ' + failures.join(', '))
+  if (failures.length)
+    throw Object.assign(new Error('Mac 检查失败 ' + failures.join(', ')), { failures })
 }
 
 export async function runStep(source, root, step) {
@@ -155,16 +157,93 @@ export function newerDelivery(common, sha, gitCommand = git) {
   )
 }
 
-export async function verifyMac(sha, report = false, { queued = false } = {}) {
+// Waiters share the outcome of an overlapping attempt, including failure.
+// Only the owner status on GitHub can authorize a successful reuse.
+export async function scheduledVerification(
+  common,
+  sha,
+  {
+    report,
+    superseded,
+    passed,
+    setStatus,
+    execute,
+    interval,
+    before = readRecord(macResultPath(common, sha)),
+  },
+) {
+  const path = macResultPath(common, sha)
+  const attempt = randomUUID()
+  const result = { sha, attempt, pid: process.pid }
+  function record(state) {
+    if (!report) return
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    saveRecord(path, { ...result, state, updatedAt: new Date() })
+  }
+  return withMacQueue(
+    common,
+    { kind: 'verify', sha },
+    async (run) => {
+      const decision = await run('prepare', () => {
+        if (report && passed()) return 'reuse'
+        const last = readRecord(path)
+        if (
+          report &&
+          last &&
+          (last.attempt !== before?.attempt || before?.state === 'pending') &&
+          ['failure', 'superseded'].includes(last.state)
+        )
+          throw Error('同一提交的 Mac 检查未通过，请核对日志后重试 ' + sha)
+        return 'start'
+      })
+      if (decision === 'superseded') return decision
+      if (decision === 'reuse') {
+        console.log('复用 Mac 完整检查 ' + sha)
+        return
+      }
+      const cancelled = new DOMException('更新提交已接替当前 Mac 检查', 'AbortError')
+      try {
+        record('pending')
+        if (report) setStatus('pending')
+        await execute(async (step, check) => {
+          result.step = step
+          if ((await run(step, check)) === 'superseded' || superseded()) throw cancelled
+        })
+        if (superseded()) throw cancelled
+        if (report) setStatus('success')
+        record('success')
+        console.log('Mac 完整检查通过 ' + sha)
+      } catch (error) {
+        const replaced = error === cancelled
+        if (report) {
+          result.failures = error.failures ?? (result.step ? [result.step] : [])
+          try {
+            setStatus(replaced ? 'error' : 'failure')
+          } catch {
+            console.error('未能登记终态，未通过的检查仍阻止发布')
+          }
+          record(replaced ? 'superseded' : 'failure')
+        }
+        if (replaced) return 'superseded'
+        throw error
+      }
+    },
+    { superseded, interval },
+  )
+}
+
+export async function verifyMac(sha, report = false, { queued = false, release = false } = {}) {
   const locks = resolve(git('rev-parse', '--git-common-dir'))
-  const superseded = () => queued && newerDelivery(locks, sha)
+  const superseded = () => (queued || release) && newerDelivery(locks, sha)
   if (superseded()) return 'superseded'
   if (!/^[0-9a-f]{40}$/.test(sha) || git('rev-parse', 'HEAD') !== sha)
     throw new Error('源码 SHA 已变化')
+  const before = readRecord(macResultPath(locks, sha)) ?? null
   if (report && macPassed(repo, sha)) {
     console.log('复用 Mac 完整检查 ' + sha)
     return
   }
+
   if (
     process.platform !== 'darwin' ||
     process.arch !== 'arm64' ||
@@ -187,52 +266,40 @@ export async function verifyMac(sha, report = false, { queued = false } = {}) {
     )
       throw new Error('验证脚本存在未提交改动')
   }
-  return withLock(
-    macLock(locks),
-    { sha, kind: 'verify' },
-    async (waiting) => {
-      if (waiting && report && macPassed(repo, sha)) return
-      if (report) publish(sha, 'pending')
-      try {
-        await withReleaseWorktree(sha, async (source, root) => {
-          const checkSource = () => {
-            if (
-              git('-C', source, 'rev-parse', 'HEAD') !== sha ||
-              git('-C', source, 'diff', '--name-only', 'HEAD')
-            )
-              throw new Error('隔离源码被修改')
+  return scheduledVerification(locks, sha, {
+    report,
+    superseded,
+    before,
+    passed: () => macPassed(repo, sha),
+    setStatus: (state) => publish(sha, state),
+    execute: async (run) => {
+      await withReleaseWorktree(sha, async (source, root) => {
+        const checkSource = () => {
+          if (
+            git('-C', source, 'rev-parse', 'HEAD') !== sha ||
+            git('-C', source, 'diff', '--name-only', 'HEAD')
+          )
+            throw new Error('隔离源码被修改')
+        }
+        checkSource()
+        try {
+          await runMacSteps(root, async (step) => {
+            await run(step.name, () => runStep(source, root, step))
+            checkSource()
+          })
+        } catch (error) {
+          const evidence = join(locks, 'studio-mac-logs', sha)
+          mkdirSync(evidence, { recursive: true, mode: 0o700 })
+          for (const step of macSteps(root)) {
+            const path = join(root, step.name, 'check.log')
+            if (existsSync(path)) copyFileSync(path, join(evidence, step.name + '.log'))
           }
-          checkSource()
-          try {
-            await runMacSteps(root, async (step) => {
-              await runStep(source, root, step)
-              checkSource()
-            })
-          } catch (error) {
-            const evidence = join(locks, 'studio-mac-logs', sha)
-            mkdirSync(evidence, { recursive: true, mode: 0o700 })
-            for (const step of macSteps(root)) {
-              const path = join(root, step.name, 'check.log')
-              if (existsSync(path)) copyFileSync(path, join(evidence, step.name + '.log'))
-            }
-            console.error('本机失败日志 ' + evidence)
-            throw error
-          }
-        })
-        if (report) publish(sha, 'success')
-        console.log('Mac 完整检查通过 ' + sha)
-      } catch (error) {
-        if (report)
-          try {
-            publish(sha, 'failure')
-          } catch {
-            console.error('未能登记失败，之前的 pending 仍阻止发布')
-          }
-        throw error
-      }
+          console.error('本机失败日志 ' + evidence)
+          throw error
+        }
+      })
     },
-    { superseded },
-  )
+  })
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

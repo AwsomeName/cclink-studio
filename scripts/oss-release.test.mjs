@@ -49,7 +49,13 @@ test('keeps local artifacts opt-in and commits only the version file before push
   assert.ok(localPackage > localPackageGuard)
   assert.ok(atomicPush > versionCommit)
   assert.doesNotMatch(releaseScript, /'HEAD:refs\/heads\/main'/)
-  assert.match(releaseScript, /withLock\(releaseLockPath\(\), \{ kind: 'release' \}/)
+  assert.match(
+    releaseScript,
+    /withLock\(publisherLock\(commonDirectory\(\)\), \{ kind: 'release' \}/,
+  )
+  assert.match(releaseScript, /withLock\(mainLock\(common\), \{ kind: 'release' \}, task\)/)
+  assert.match(releaseScript, /current: releaseCandidate,\s+remote: getRemoteMainSha,/)
+  assert.match(releaseScript, /if \(state === 'superseded'\) throw Error/)
   assert.match(releaseScript, /assertCurrentSourceLease\(sourceSha\)/)
 })
 
