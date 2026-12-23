@@ -1,9 +1,14 @@
 import {
+  submitConversationDraft,
+  recoverConversationDraft,
+  omitKey,
+} from '../agent-conversations/conversation-submission'
+import {
   EDIT_PAUSE,
   editingLastQueuedMessage,
   shouldEnqueue,
+  insertWaiting,
   changeWaiting,
-  queueMessage,
   queueFull,
   QUEUE_FULL,
 } from '../agent-conversations/conversation-queue'
@@ -185,21 +190,18 @@ export const createRemoteMessageQueueSlice: StateCreator<
       set({ error: '单条远程消息不能超过 8 KiB，请拆分后发送' })
       return false
     }
-    const drafts = { ...state.remoteAgentDrafts }
-    const images = { ...state.remoteAgentImages }
-    delete drafts[key]
-    delete images[key]
+    const { item: submitted } = submitConversationDraft({ text: content, images: pendingImages })
     const keys = state.remoteTerminalMounts[key]?.flatMap((r) =>
       r.ref.terminalMount ? [r.ref.terminalMount] : [],
     )
     const item = {
-      ...queueMessage(content, pendingImages),
+      ...submitted,
       ...(keys?.length ? { terminalMounts: keys } : {}),
     }
     set({
       error: null,
-      remoteAgentDrafts: drafts,
-      remoteAgentImages: images,
+      remoteAgentDrafts: omitKey(state.remoteAgentDrafts, key),
+      remoteAgentImages: omitKey(state.remoteAgentImages, key),
       remoteMessageQueues: {
         ...state.remoteMessageQueues,
         [key]: {
@@ -211,7 +213,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
             dispatchId: null,
             awaitingCompletion: session?.status === 'active',
           }),
-          items: mustQueue ? [...(current?.items ?? []), item] : [],
+          items: mustQueue ? insertWaiting(current?.items, item) : [],
           ...(!mustQueue ? { directSubmission: item, pauseReason: null } : {}),
         },
       },
@@ -288,19 +290,20 @@ export const createRemoteMessageQueueSlice: StateCreator<
       if (!ownsDispatch()) return
       set((state) => {
         const current = state.remoteMessageQueues[key]
-        const restoreDraft =
-          direct &&
-          !current.items.length &&
-          !state.remoteAgentDrafts[key]?.trim() &&
-          !state.remoteAgentImages[key]?.length &&
-          !imageImportBlockReason('remote:' + key)
-        const items = direct && !restoreDraft ? [item, ...current.items] : current.items
+        const { draft, items } = direct
+          ? recoverConversationDraft(
+              item,
+              { text: state.remoteAgentDrafts[key], images: state.remoteAgentImages[key] },
+              current.items,
+              { imageScope: 'remote:' + key, keepOrder: true },
+            )
+          : { draft: undefined, items: current.items }
         return {
           error: reason,
-          ...(restoreDraft
+          ...(draft
             ? {
-                remoteAgentDrafts: { ...state.remoteAgentDrafts, [key]: item.content },
-                remoteAgentImages: { ...state.remoteAgentImages, [key]: item.pendingImages },
+                remoteAgentDrafts: { ...state.remoteAgentDrafts, [key]: draft.text },
+                remoteAgentImages: { ...state.remoteAgentImages, [key]: draft.images },
               }
             : {}),
           remoteMessageQueues: {

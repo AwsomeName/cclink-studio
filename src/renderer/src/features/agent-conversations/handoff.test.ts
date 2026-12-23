@@ -381,6 +381,47 @@ async function firstRemoteTurn() {
   expect(chat().remoteReview).toBeUndefined()
   return { ...setup, one, session }
 }
+it.each([true, false])(
+  'projects a local relay while the Host receipt is pending and preserves new edits (accepted: %s)',
+  async (accepted) => {
+    const { startReview } = await firstRemoteTurn()
+    let respond!: () => void
+    startReview.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          respond = () =>
+            resolve(
+              accepted
+                ? { success: true, value: { sessionId: 'host', turnId: 'two' } }
+                : { success: false, error: { code: 'BUSY', message: 'busy' } },
+            )
+        }),
+    )
+    const text = 'relay in flight'
+    store().setInput(text, id)
+    const pending = createConversationRunController({ conversationId: id }).send(text)
+    expect(chat().input).toBe('')
+    expect(chat().handoff?.submission?.text).toBe(text)
+    await vi.waitFor(() => expect(startReview).toHaveBeenCalledTimes(2))
+    const rows = () => chat().messages.filter((m) => m.role === 'user' && m.rawText === text)
+    expect(rows()).toHaveLength(0)
+    expect(
+      buildAgentConversationWorkspaceSnapshot(store(), null).conversations[id].handoff?.submission,
+    ).toBeUndefined()
+    store().setInput('later', id)
+    respond()
+    expect((await pending).status).toBe(accepted ? 'accepted' : 'failed')
+    expect(chat().input).toBe('later')
+    expect(chat().handoff?.submission).toBeUndefined()
+    expect(rows()).toHaveLength(accepted ? 1 : 0)
+    if (!accepted) {
+      expect(chat().queuedMessages?.[0].content).toBe(text)
+      expect(chat().messageQueuePauseReason).toBeTruthy()
+    }
+    expect(startReview).toHaveBeenCalledTimes(2)
+  },
+)
+
 it('resumes the very same read-only thread across reload without reauthorizing or running locally, until manual selection', async () => {
   const { startReview, readSession, session, one } = await firstRemoteTurn()
   const restored = normalizeConversationSnapshot(

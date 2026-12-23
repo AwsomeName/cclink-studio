@@ -1,4 +1,4 @@
-import { imageImportBlockReason } from './image-import-jobs'
+import { recoverConversationDraft } from './conversation-submission'
 import { pauseReplacements } from './conversation-queue'
 import { isTransientMount } from './payload'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
@@ -27,33 +27,33 @@ export function restoreFailedDraft(
 
   // Persistent mounts stay in the composer after sending. They are safe to restore
   // only if unchanged; a newly mounted file/browser is also a newer draft.
-  const draftEmpty =
-    !conversation.input.trim() &&
-    !conversation.pendingImages?.length &&
-    !imageImportBlockReason('local:' + conversation.id) &&
-    conversationQueueContextKey(conversation) === contextKey &&
-    JSON.stringify(conversation.mountedResources) ===
-      JSON.stringify(mountedResources.filter((resource) => !isTransientMount(resource)))
+  const { draft, items } = recoverConversationDraft(
+    {
+      id: crypto.randomUUID(),
+      content,
+      createdAt: Date.now(),
+      contextKey,
+      ...(browserTargetLost ? { browserTargetLost } : {}),
+      mountedResources,
+      pendingImages: images,
+    },
+    { text: conversation.input, images: conversation.pendingImages },
+    conversation.queuedMessages,
+    {
+      imageScope: 'local:' + conversation.id,
+      contextChanged:
+        conversationQueueContextKey(conversation) !== contextKey ||
+        JSON.stringify(conversation.mountedResources) !==
+          JSON.stringify(mountedResources.filter((resource) => !isTransientMount(resource))),
+    },
+  )
   return {
     ...cleared,
-    ...(draftEmpty
-      ? { input: content, pendingImages: images, mountedResources }
-      : {
-          queuedMessages: [
-            {
-              id: crypto.randomUUID(),
-              content,
-              createdAt: Date.now(),
-              contextKey,
-              ...(browserTargetLost ? { browserTargetLost } : {}),
-              mountedResources,
-              pendingImages: images,
-            },
-            ...(conversation.queuedMessages ?? []),
-          ],
-        }),
+    ...(draft
+      ? { input: draft.text, pendingImages: draft.images, mountedResources }
+      : { queuedMessages: items }),
     messageQueuePauseReason:
-      !draftEmpty || conversation.queuedMessages?.length
+      !draft || conversation.queuedMessages?.length
         ? '发送失败，请检查后重试'
         : (conversation.messageQueuePauseReason ?? null),
   }

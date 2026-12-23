@@ -1,4 +1,3 @@
-import { remoteSubmission } from '../../components/agent-panel/remote-submission'
 import { ChatConsentDialog } from './ChatConsentDialog'
 import { refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
 import { shouldEnqueue } from '../agent-conversations/conversation-queue'
@@ -288,9 +287,8 @@ function CodexHostController({
     }
     if (sessionId && enqueue) {
       try {
-        enqueueCodexHostMessage(sessionId, message, attached, view)
+        enqueueCodexHostMessage(sessionId, message, attached, view, sourceDraft)
         setError(null)
-        updateDraft(draftKey, () => EMPTY_DRAFT)
       } catch (error) {
         setError(error instanceof Error ? error.message : String(error))
       }
@@ -299,7 +297,7 @@ function CodexHostController({
     const withImages = attached.length > 0 ? { images: attached } : {}
     const finish = store.beginAction(draftKey)
     if (!finish) return
-    const submission = store.submitDraft(draftKey, sourceDraft)
+    const submission = store.submitDraft(draftKey, sourceDraft, imageScope)
     setError(null)
     try {
       const api = window.cclinkStudio.codexHostWorkspace
@@ -713,18 +711,6 @@ function CodexHostController({
     [turns, sessionId, workspaceRef, syncedIds],
   )
   const timeline = [...projected]
-  for (const entry of localSends ?? [])
-    if (entry.images !== undefined)
-      timeline.push(
-        remoteSubmission(
-          draftKey,
-          workspaceRefKey(workspaceRef),
-          entry.id,
-          entry.text,
-          entry.images,
-          entry.accepted,
-        ),
-      )
   const permissions: AgentPanelPermissionModel[] = []
   for (const interaction of view?.interactions ?? []) {
     const respond = async (actionId: string, answers?: Record<string, string[]>) => {
@@ -811,14 +797,15 @@ function CodexHostController({
     notices,
     permissions,
     timeline,
+    submissions: localSends && {
+      conversationId: draftKey,
+      workspaceKey: workspaceRefKey(workspaceRef),
+      items: localSends.flatMap((entry) => (entry.images === undefined ? [] : [entry])),
+    },
     input: {
       textareaRef: inputRef,
       maxLength: 100000,
       value: draft,
-      directSending:
-        !draft &&
-        !images.length &&
-        localSends?.some((entry) => entry.images !== undefined && !entry.accepted),
       onChange: setDraft,
       followUp: target
         ? {

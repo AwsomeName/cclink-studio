@@ -92,7 +92,7 @@ interface ConversationRunStore {
   restoreFailedMessage: ReturnType<typeof useAgentStore.getState>['restoreFailedMessage']
   setMessageImageAssets: (conversationId: string, assets: AgentMessageImageAsset[]) => void
   conversations: Record<string, AgentConversationState>
-  setInput: (text: string, conversationId?: string) => void
+  submitUserMessage: ReturnType<typeof useAgentStore.getState>['submitUserMessage']
   addUserMessage: (
     content: string,
     conversationId?: string,
@@ -117,7 +117,6 @@ interface ConversationRunStore {
   markRunCancelling: (conversationId: string, runId: string) => void
   applyRuntimeRunStatus: (record: NonNullable<AgentAbortResult['run']>) => void
   setBackendState: (state: AgentBackendState, conversationId?: string) => void
-  clearTransientResources: (conversationId?: string, consumedIds?: string[]) => void
   setRunConfigurationReceipt: (receipt: AgentRunConfigurationReceipt) => boolean
   beginContextCompaction: (conversationId?: string) => string
   finishContextCompaction: (
@@ -325,32 +324,34 @@ export function createConversationRunController({
       !text.startsWith('/') &&
       grant?.localImageIds?.length &&
       conversation.runtimeBinding?.kind === 'codex'
-    let history: AgentImageAttachment[] = []
-    if (carry) {
-      const refs = manualReturnRefs(conversation, images.length)
-      if (refs.length) {
-        try {
-          history = await readHistoryImages(conversationId, refs)
-        } catch {
-          const error = '无法读取交接图片，未发送。请检查原图或撤销本会话的主机授权。'
-          store.addSystemMessage(error, conversationId)
-          return { status: 'failed', error }
-        }
-        if (
-          getStore().conversations[conversationId] !== current ||
-          imageImportBlockReason('local:' + conversationId)
-        )
-          return { status: 'failed', error: '会话或草稿已变化，请核对后重新发送。' }
-      }
-    }
-    if (!resume && !queued && !textOnly) store.setInput('', conversationId)
     const displayText = reading ? text + '\n\n〔资料 · ' + reading.label + '〕' : text
-    if (!resume)
-      store.addUserMessage(
-        displayText,
-        conversationId,
-        transientMessageResources(conversation.mountedResources, images),
-      )
+    const resources = transientMessageResources(conversation.mountedResources, images)
+    const refs = carry ? manualReturnRefs(conversation, images.length) : []
+    const direct = !resume && !queued && !textOnly
+    const settle = direct
+      ? store.submitUserMessage(displayText, conversationId, resources, !!refs.length)
+      : undefined
+    let history: AgentImageAttachment[] = []
+    if (refs.length) {
+      const snapshot = getStore().conversations[conversationId]
+      try {
+        history = await readHistoryImages(conversationId, refs)
+      } catch {
+        settle?.(false)
+        const error = '无法读取交接图片，未发送。请检查原图或撤销本会话的主机授权。'
+        store.addSystemMessage(error, conversationId)
+        return { status: 'failed', error }
+      }
+      if (
+        getStore().conversations[conversationId] !== snapshot ||
+        imageImportBlockReason('local:' + conversationId)
+      ) {
+        settle?.(false)
+        return { status: 'failed', error: '会话或草稿已变化，请核对后重新发送。' }
+      }
+      settle?.(true)
+    }
+    if (!resume && !direct) store.addUserMessage(displayText, conversationId, resources)
     // A queued item owns its resource snapshot; a later draft must not become this Run's context.
     const runId = queued
       ? store.beginRun(
@@ -362,17 +363,12 @@ export function createConversationRunController({
           conversation.mountedResources,
         )
       : images.length
-        ? store.beginRun(conversationId, undefined, undefined, text)
+        ? store.beginRun(conversationId, undefined, conversation.mountedResources, text)
         : store.beginRun(conversationId)
     if (carry)
       store.updateHandoff(conversationId, {
         handoff: { ...conversation.handoff, localImageRunId: runId },
       })
-    const consumedIds = [
-      ...images.map((image) => image.id),
-      ...conversation.mountedResources.filter(isTransientMount).map((resource) => resource.id),
-    ]
-    if (!queued) store.clearTransientResources(conversationId, consumedIds)
     // Auto-dispatch transfers the row to the transcript at launch. A manual selection
     // stays locked in its original position until the provider confirms acceptance.
     if (queued && !selected) {

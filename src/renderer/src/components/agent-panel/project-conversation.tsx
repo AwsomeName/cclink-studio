@@ -1,3 +1,7 @@
+import {
+  submissionMessage,
+  type SubmissionPreview,
+} from '../../features/agent-conversations/conversation-submission'
 import { droppedLocalFile, hasLocalFileDrag } from '../../features/local-browse/local-file-drag'
 import { attachLocalEntry } from '../../features/context-actions/domains/tab-conversation-actions'
 import { fileFormat } from '@shared/file-types'
@@ -100,6 +104,7 @@ export interface ProjectSession extends Pick<
   diagnostics: AgentPanelViewModel['header']['diagnostics']
   context: Parameters<typeof buildActiveContextChips>[0]
   activities?: AgentPanelViewModel['activities']
+  submissions?: { conversationId: string; workspaceKey: string | null; items: SubmissionPreview[] }
   syncing?: boolean
   cost?: number | null
   input: InputFacts
@@ -276,7 +281,29 @@ function followUpActions(follow: InputFacts['followUp']) {
 
 /** One interaction policy. Providers retain ownership of drafts, receipts and dispatch. */
 export function ProjectConversation({ session }: { session: ProjectSession }) {
-  const { input, variant, timelineKey, timeline, status } = session
+  const { variant, timelineKey, status, submissions } = session
+  const timeline = useMemo(() => {
+    if (!submissions?.items.length) return session.timeline
+    const { conversationId, workspaceKey, items } = submissions
+    return [
+      ...session.timeline,
+      ...items.map((preview) => ({
+        kind: 'message' as const,
+        detached: true,
+        conversationId,
+        workspaceKey,
+        id: preview.id,
+        message: submissionMessage(preview),
+      })),
+    ]
+  }, [session.timeline, submissions])
+  const input = {
+    ...session.input,
+    directSending:
+      !session.input.value.trim() &&
+      !session.input.images?.items.length &&
+      submissions?.items.some((item) => !item.accepted),
+  }
   const { toolbar, textareaRef, followUp } = input
   const openFile = useConversationFileOpener(session.fileWorkspace)
   const confirmations = useTerminalConfirmationViewModels()

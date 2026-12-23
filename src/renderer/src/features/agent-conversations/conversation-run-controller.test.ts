@@ -69,7 +69,7 @@ function createHarness(conversation = createConversation()) {
     restoreQueuedMessage: vi.fn(),
     setMessageQueuePauseReason: vi.fn(),
     restoreFailedMessage: vi.fn(),
-    setInput: vi.fn(),
+    submitUserMessage: vi.fn(),
     addUserMessage: vi.fn(),
     setMessageImageAssets: vi.fn(),
     addSystemMessage: vi.fn(),
@@ -78,7 +78,6 @@ function createHarness(conversation = createConversation()) {
     markRunCancelling: vi.fn(),
     applyRuntimeRunStatus: vi.fn(),
     setBackendState: vi.fn(),
-    clearTransientResources: vi.fn(),
     beginContextCompaction: vi.fn(() => 'compact-1'),
     finishContextCompaction: vi.fn(),
     setRunConfigurationReceipt: vi.fn(() => true),
@@ -139,10 +138,7 @@ describe('conversation-run-controller', () => {
       invalidAffairIds: ['first'],
     })
     await expect(controller.send('讨论')).resolves.toMatchObject({ status: 'failed' })
-    expect(store.clearTransientResources).toHaveBeenCalledWith(
-      'agent-1',
-      mounts.map((r) => r.id),
-    )
+    expect(store.submitUserMessage).toHaveBeenCalledWith('讨论', 'agent-1', mounts, false)
     expect(store.restoreFailedMessage).toHaveBeenCalledWith(
       '讨论',
       expect.objectContaining({ mountedResources: [mounts[1]] }),
@@ -172,7 +168,7 @@ describe('conversation-run-controller', () => {
           error: expect.stringContaining('图片正在处理'),
         })
       }
-      expect(store.setInput).not.toHaveBeenCalled()
+      expect(store.submitUserMessage).not.toHaveBeenCalled()
       expect(store.enqueueMessage).not.toHaveBeenCalled()
       expect(store.enqueueReplacement).not.toHaveBeenCalled()
       expect(agentApi.sendMessage).not.toHaveBeenCalled()
@@ -270,14 +266,12 @@ describe('conversation-run-controller', () => {
       status: 'accepted',
       runId: 'run-1',
     })
-    expect(store.setInput).toHaveBeenCalledWith('', 'agent-1')
-    expect(store.addUserMessage).toHaveBeenCalledWith('你好', 'agent-1', [])
+    expect(store.submitUserMessage).toHaveBeenCalledWith('你好', 'agent-1', [], false)
     expect(store.beginRun).toHaveBeenCalledWith('agent-1')
     expect(agentApi.sendMessage).toHaveBeenCalledWith(
       'agent-1',
       expect.objectContaining({ message: '你好', runId: 'run-1', sessionId: 'session-1' }),
     )
-    expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1', expect.any(Array))
     expect(store.setRunConfigurationReceipt).toHaveBeenCalledWith(
       expect.objectContaining({
         roleRef: { roleId: 'default-assistant', version: 1 },
@@ -301,7 +295,7 @@ describe('conversation-run-controller', () => {
   })
 
   it('主进程没有返回角色配置回执时停止本轮运行', async () => {
-    const { store, agentApi, controller } = createHarness()
+    const { agentApi, controller } = createHarness()
     agentApi.sendMessage.mockResolvedValue({ success: true })
 
     await expect(controller.send('检查角色')).resolves.toMatchObject({
@@ -309,7 +303,6 @@ describe('conversation-run-controller', () => {
       error: expect.stringContaining('实际角色配置'),
     })
     expect(agentApi.abort).toHaveBeenCalledWith('agent-1', 'run-1')
-    expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1', expect.any(Array))
   })
 
   it('allows an image-only turn and detaches its image data from the next draft', async () => {
@@ -328,13 +321,18 @@ describe('conversation-run-controller', () => {
       status: 'accepted',
       runId: 'run-1',
     })
-    expect(store.addUserMessage).toHaveBeenCalledWith('请查看我发送的图片。', 'agent-1', [
-      expect.objectContaining({
-        kind: 'image',
-        label: 'screen.png',
-        ref: { type: 'image', mediaType: 'image/png', size: 3 },
-      }),
-    ])
+    expect(store.submitUserMessage).toHaveBeenCalledWith(
+      '请查看我发送的图片。',
+      'agent-1',
+      [
+        expect.objectContaining({
+          kind: 'image',
+          label: 'screen.png',
+          ref: { type: 'image', mediaType: 'image/png', size: 3 },
+        }),
+      ],
+      false,
+    )
     expect(agentApi.sendMessage).toHaveBeenCalledWith(
       'agent-1',
       expect.objectContaining({
@@ -342,7 +340,6 @@ describe('conversation-run-controller', () => {
         images: [image],
       }),
     )
-    expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1', expect.any(Array))
     expect(agentApi.saveMessageImages).toHaveBeenCalledWith('agent-1', [image])
     expect(store.setMessageImageAssets).toHaveBeenCalledWith('agent-1', [
       { id: 'image-1', assetId: `${'a'.repeat(64)}.png` },
@@ -363,9 +360,12 @@ describe('conversation-run-controller', () => {
     agentApi.saveMessageImages.mockResolvedValue({ success: false, error: '图片保存失败' })
     await expect(controller.send('看看图片')).resolves.toMatchObject({ status: 'accepted' })
     expect(store.addSystemMessage).toHaveBeenCalledWith('图片保存失败', 'agent-1')
-    expect(store.addUserMessage).toHaveBeenCalledWith('看看图片', 'agent-1', [
-      expect.objectContaining({ previewDataUrl: 'data:image/png;base64,AQID' }),
-    ])
+    expect(store.submitUserMessage).toHaveBeenCalledWith(
+      '看看图片',
+      'agent-1',
+      [expect.objectContaining({ previewDataUrl: 'data:image/png;base64,AQID' })],
+      false,
+    )
     expect(store.setMessageImageAssets).not.toHaveBeenCalled()
     expect(agentApi.sendMessage).toHaveBeenCalledOnce()
   })
@@ -424,8 +424,7 @@ describe('conversation-run-controller', () => {
         message: expect.stringContaining(reference.materials),
       }),
     )
-    expect(store.setInput).toHaveBeenCalledWith('', 'agent-1')
-    expect(store.addUserMessage.mock.calls[0][0]).toBe('查阅资料\n\n〔资料 · 示例产品〕')
+    expect(store.submitUserMessage.mock.calls[0][0]).toBe('查阅资料\n\n〔资料 · 示例产品〕')
     expect(store.enqueueMessage).not.toHaveBeenCalled()
   })
 
@@ -451,11 +450,11 @@ describe('conversation-run-controller', () => {
       )
       await expect(controller.send(text, reference)).resolves.toMatchObject({ status: 'accepted' })
       expect(agentApi.saveMessageImages).toHaveBeenCalledWith('agent-1', [screenshot])
-      expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1', [screenshot.id])
-      expect(store.addUserMessage).toHaveBeenCalledWith(
+      expect(store.submitUserMessage).toHaveBeenCalledWith(
         (text || '请查看我发送的图片。') + '\n\n〔资料 · 示例〕',
         'agent-1',
         [expect.objectContaining({ kind: 'image' })],
+        false,
       )
       expect(agentApi.sendMessage).toHaveBeenCalledWith(
         'agent-1',
@@ -492,7 +491,7 @@ describe('conversation-run-controller', () => {
       { id: 'file', kind: 'file', label: 'example', ref: { type: 'file', path: '/example' } },
     ]
     await expect(controller.send('问', reference)).resolves.toMatchObject({ status: 'failed' })
-    expect(store.clearTransientResources).not.toHaveBeenCalled()
+    expect(store.submitUserMessage).not.toHaveBeenCalled()
     expect(agentApi.sendMessage).not.toHaveBeenCalled()
     expect(agentApi.saveMessageImages).not.toHaveBeenCalled()
   })
@@ -518,7 +517,7 @@ describe('conversation-run-controller', () => {
       'agent-1',
       expect.objectContaining({ toolAccess: 'none' }),
     )
-    expect(store.setInput).not.toHaveBeenCalled()
+    expect(store.submitUserMessage).not.toHaveBeenCalled()
     expect(store.enqueueMessage).not.toHaveBeenCalled()
   })
 
@@ -594,7 +593,6 @@ describe('conversation-run-controller', () => {
     expect(store.addSystemMessage).toHaveBeenCalledWith('发送失败: runtime unavailable', 'agent-1')
     expect(store.setBackendState).toHaveBeenCalledWith('error', 'agent-1')
     expect(store.restoreFailedMessage).toHaveBeenCalledWith('hello', expect.any(Object), 'agent-1')
-    expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1', expect.any(Array))
   })
 
   it('Claude 运行时失效时在系统消息上附带启用 Studio 管理版本的入口', async () => {

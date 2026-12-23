@@ -1,4 +1,8 @@
 import {
+  submissionMessage,
+  submitConversationDraft,
+} from '../features/agent-conversations/conversation-submission'
+import {
   captureActiveWorkspaceTarget,
   isWorkspaceTargetCurrent,
   useWorkspaceStore,
@@ -14,7 +18,6 @@ import {
   queueAfterStop,
   pauseReplacements,
   replacementMessage,
-  queueMessage,
   changeWaiting,
 } from '../features/agent-conversations/conversation-queue'
 import { markConversationDelta } from '../features/agent-conversations/conversation-save-batches'
@@ -240,6 +243,12 @@ interface AgentState {
     snapshot: AgentConversationState & PendingMessageResources,
     conversationId: string,
   ) => void
+  submitUserMessage: (
+    content: string,
+    conversationId: string,
+    resources: AgentMountedResource[],
+    deferHistory?: boolean,
+  ) => (accepted: boolean) => void
   addUserMessage: (
     content: string,
     conversationId?: string,
@@ -416,6 +425,33 @@ function changeLocalWaiting(
       hasTransientResources: current.mountedResources.some(isTransientMount),
     },
   )
+}
+
+function consumeComposer(
+  conversation: AgentConversationState,
+  cleared: { text: string; images: AgentImageAttachment[] },
+) {
+  return {
+    ...conversation,
+    input: cleared.text,
+    pendingImages: cleared.images,
+    mountedResources: conversation.mountedResources.filter(
+      (resource) => !isTransientMount(resource),
+    ),
+    updatedAt: Date.now(),
+  }
+}
+
+function appendUserMessage(conversation: AgentConversationState, message: AgentMessage) {
+  return {
+    ...conversation,
+    title:
+      conversation.title === '新会话'
+        ? message.rawText.slice(0, 24) || conversation.title
+        : conversation.title,
+    messages: [...conversation.messages, message],
+    updatedAt: Date.now(),
+  }
 }
 
 function updateConversation(
@@ -1932,22 +1968,19 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   enqueueMessage: (content, conversationId) => {
     const current = get().conversations[conversationId]
     if (!current || current.archivedAt || queueFull(current.queuedMessages)) return null
-    const message = queueMessage(content, current.pendingImages ?? [])
+    const { item: message, cleared } = submitConversationDraft({
+      text: content,
+      images: current.pendingImages ?? [],
+    })
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
-        ...conversation,
+        ...consumeComposer(conversation, cleared),
         queuedMessages: insertWaiting(conversation.queuedMessages, {
           ...message,
           createdAt: Date.now(),
           contextKey: conversationQueueContextKey(conversation),
           mountedResources: conversation.mountedResources,
         }),
-        input: '',
-        pendingImages: [],
-        mountedResources: conversation.mountedResources.filter(
-          (resource) => !isTransientMount(resource),
-        ),
-        updatedAt: Date.now(),
       })),
     )
     return message.id
@@ -2073,31 +2106,57 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     )
   },
 
+  submitUserMessage: (content, id, resources, deferHistory = false) => {
+    const original = get().conversations[id]
+    const { preview, cleared, item } = submitConversationDraft({
+      text: content,
+      images: original.pendingImages ?? [],
+    })
+    const message = submissionMessage(preview, { resources })
+    set((state) =>
+      updateConversation(state, id, (conversation) => {
+        const consumed = consumeComposer(conversation, cleared)
+        return deferHistory
+          ? { ...consumed, handoff: { ...conversation.handoff, submission: preview } }
+          : appendUserMessage(consumed, message)
+      }),
+    )
+    // Only the same in-flight handoff can promote the preview or recover its draft.
+    return (accepted) =>
+      set((state) =>
+        updateConversation(state, id, (conversation) => {
+          if (conversation.handoff?.submission !== preview) return conversation
+          const settled = {
+            ...conversation,
+            handoff: { ...conversation.handoff, submission: undefined },
+          }
+          if (accepted) return appendUserMessage(settled, message)
+          return restoreFailedDraft(
+            settled,
+            original.input || content,
+            item.pendingImages,
+            original.mountedResources,
+            conversationQueueContextKey(original),
+          )
+        }),
+      )
+  },
+
   addUserMessage: (content, conversationId, resources) =>
     set((state) =>
-      updateConversation(state, conversationId, (conversation) => {
-        const messageId = `user-${crypto.randomUUID()}`
-        const messages = [
-          ...conversation.messages,
-          {
-            id: messageId,
-            role: 'user' as const,
-            content: [{ type: 'text' as const, text: content }],
-            rawText: content,
-            timestamp: Date.now(),
-            ...(resources?.length ? { resources } : {}),
-          },
-        ]
-        return {
-          ...conversation,
-          title:
-            conversation.title === '新会话'
-              ? content.slice(0, 24) || conversation.title
-              : conversation.title,
-          messages,
-          updatedAt: Date.now(),
-        }
-      }),
+      updateConversation(state, conversationId, (conversation) =>
+        appendUserMessage(
+          conversation,
+          submissionMessage(
+            {
+              id: 'user-' + crypto.randomUUID(),
+              text: content,
+              images: 0,
+            },
+            { resources },
+          ),
+        ),
+      ),
     ),
 
   setMessageImageAssets: (conversationId, assets) =>

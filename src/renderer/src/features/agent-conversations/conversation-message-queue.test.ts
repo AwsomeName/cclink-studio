@@ -59,6 +59,46 @@ afterEach(() => {
   dispose = undefined
 })
 
+it('consumes the composer and projects the local message in the same update before attachment IO', async () => {
+  const { controller, api } = harness()
+  const store = useAgentStore.getState()
+  const image = {
+    id: 'photo',
+    name: 'photo.png',
+    mediaType: 'image/png' as const,
+    data: 'AQID',
+    size: 3,
+  }
+  store.setInput('first', id)
+  store.addPendingImages([image], id)
+  let save!: () => void
+  api.saveMessageImages.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        save = () => resolve({ success: true, assets: [] })
+      }),
+  )
+  const frames: { input: string; images: number; messages: string[] }[] = []
+  const unsubscribe = useAgentStore.subscribe(({ conversations }) => {
+    const current = conversations[id]
+    frames.push({
+      input: current.input,
+      images: current.pendingImages?.length ?? 0,
+      messages: current.messages.filter((m) => m.role === 'user').map((m) => m.rawText),
+    })
+  })
+  const pending = controller.send('first')
+  unsubscribe()
+  expect(frames[0]).toEqual({ input: '', images: 0, messages: ['first'] })
+  expect(api.sendMessage).not.toHaveBeenCalled()
+  store.setInput('first', id)
+  save()
+  expect(await pending).toMatchObject({ status: 'accepted' })
+  expect(conversation().input).toBe('first')
+  expect(conversation().messages.filter((m) => m.role === 'user')).toHaveLength(1)
+  expect(api.sendMessage).toHaveBeenCalledWith(id, expect.objectContaining({ images: [image] }))
+})
+
 describe('send a selected queue row now', () => {
   async function running() {
     const test = harness()

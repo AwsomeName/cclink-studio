@@ -231,17 +231,24 @@ export async function dispatchReview(
       : undefined
   const quotaRunId = request?.quotaRunId
   const draft = request?.images ?? []
-  let images = draft
-  if (request?.history.length) {
-    try {
-      images = [...(await readHistoryImages(id, request.history)), ...draft]
-    } catch {
-      store().addSystemMessage('历史图片读取失败，未发送。请重新添加图片或手动切换。', id)
-      return
-    }
-  }
-  if (images.length && !request?.grant.images) return
+  // Only a manual relay consumes the composer. An automatic quota replay
+  // already has a local history row and must revalidate the original draft.
+  let settle =
+    request && !quotaRunId
+      ? store().submitUserMessage(request.prompt, id, transientMessageResources([], draft), true)
+      : undefined
+  const preview = store().conversations[id]?.handoff?.submission
   try {
+    let images = draft
+    if (request?.history.length) {
+      try {
+        images = [...(await readHistoryImages(id, request.history)), ...draft]
+      } catch {
+        store().addSystemMessage('历史图片读取失败，未发送。请重新添加图片或手动切换。', id)
+        return
+      }
+    }
+    if (images.length && !request?.grant.images) return
     const hash = await digest(text)
     const now = store().conversations[id]
     const last = now?.messages.findLast((m) => m.role === 'user')
@@ -256,8 +263,10 @@ export async function dispatchReview(
           now.mountedResources.length ||
           now.mountedSkills.length ||
           now.scope.kind !== 'all' ||
-          (now.pendingImages?.length ?? 0) !== draft.length ||
-          draft.some((img, i) => img !== now.pendingImages?.[i]) ||
+          (settle
+            ? !preview || now.handoff.submission !== preview || now.pendingImages?.length
+            : (now.pendingImages?.length ?? 0) !== draft.length ||
+              draft.some((img, i) => img !== now.pendingImages?.[i])) ||
           request.grant.workspaceKey !==
             (now.runtime.workspaceRef ? workspaceRefKey(now.runtime.workspaceRef) : null))) ||
       (quotaRunId &&
@@ -296,17 +305,17 @@ export async function dispatchReview(
     if (request) {
       const accepted = store().conversations[id]
       if (accepted?.handoff?.remote !== request.grant) return
-      if (accepted.input.trim() === request.prompt) store().setInput('', id)
-      if (draft.length) {
+      settle?.(true)
+      settle = undefined
+      if (quotaRunId && accepted.input.trim() === request.prompt) store().setInput('', id)
+      if (quotaRunId && draft.length) {
         store().clearTransientResources(
           id,
           draft.map((img) => img.id),
         )
-        if (quotaRunId && accepted.messageQueuePauseReason === now.messageQueuePauseReason)
+        if (accepted.messageQueuePauseReason === now.messageQueuePauseReason)
           store().setMessageQueuePauseReason(null, id)
       }
-      if (!quotaRunId)
-        store().addUserMessage(request.prompt, id, transientMessageResources([], draft))
     }
     const live = store().conversations[id]
     if (!live || (request && live.handoff?.remote !== request.grant)) return
@@ -378,6 +387,8 @@ export async function dispatchReview(
         },
       })
     store().addSystemMessage('远端状态未确认，请到 CodexHost 检查，未重发。', id)
+  } finally {
+    settle?.(false)
   }
 }
 

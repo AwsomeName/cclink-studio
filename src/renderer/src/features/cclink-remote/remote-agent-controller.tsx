@@ -1,4 +1,4 @@
-import { remoteSubmission } from '../../components/agent-panel/remote-submission'
+import { submissionPreview } from '../agent-conversations/conversation-submission'
 import { studioToolPermissions } from '../../components/agent-panel/studio-tool-permissions'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -540,17 +540,6 @@ export function RemoteAgentController({
       },
     ]
   })
-  const submission = queue?.directSubmission
-  if (submission)
-    timeline.push(
-      remoteSubmission(
-        conversationId,
-        remoteWorkspaceKey,
-        submission.id,
-        submission.content,
-        submission.pendingImages.length,
-      ),
-    )
   const pending = useAgentStore((s) => s.pendingConfirmations)
   const terminalPermissions = studioToolPermissions(
     pending.filter(
@@ -673,6 +662,11 @@ export function RemoteAgentController({
         activities: [],
         permissions: [...terminalPermissions, ...filePermissions, ...toolPermissions],
         timeline,
+        submissions: queue?.directSubmission && {
+          conversationId,
+          workspaceKey: remoteWorkspaceKey,
+          items: [submissionPreview(queue.directSubmission)],
+        },
         fileWorkspace: workspaceRef,
         terminalUnavailable: !agentAvailable
           ? '远程设备不可用'
@@ -686,7 +680,6 @@ export function RemoteAgentController({
           // Image jobs remain session-scoped. Only moveImageImport can carry an
           // existing submit intent to the real session within this workspace generation.
           imageDraftKey: String(workspaceGeneration),
-          directSending: Boolean(queue?.directSubmission && !draft.trim() && !pendingImages.length),
           queue: {
             items: queue?.items ?? [],
             pauseReason: pendingRemotePause(queue),

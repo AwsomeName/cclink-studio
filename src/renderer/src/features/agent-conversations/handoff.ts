@@ -24,6 +24,8 @@ import { imageImportBlockReason } from './image-import-jobs'
 
 const store = useAgentStore.getState
 export interface HandoffOptions {
+  /** In flight only. The workspace snapshot saves the grant, never an unconfirmed send. */
+  submission?: import('./conversation-submission').SubmissionPreview
   auto?: boolean
   remote?: RemoteGrant
   api?: HandoffRequest['api']

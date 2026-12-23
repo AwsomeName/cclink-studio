@@ -1,3 +1,10 @@
+import {
+  submitConversationDraft,
+  recoverConversationDraft,
+  omitKey as omit,
+  type ConversationDraft as Draft,
+  type SubmissionPreview,
+} from '../agent-conversations/conversation-submission'
 import { cancelImageImport, useImageImportJobs } from '../agent-conversations/image-import-jobs'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import type { CodexHostStopInput } from '@shared/ipc/codexhost-workspace'
@@ -14,7 +21,6 @@ import {
   queueAfterStop,
   stopGuard,
   replacementMessage,
-  queueMessage,
   type QueueMessage,
 } from '../agent-conversations/conversation-queue'
 import type { TransientImageAttachment } from '@shared/image-attachment'
@@ -77,10 +83,6 @@ interface HeldMessage {
   queueId?: string
 }
 
-interface Draft {
-  text: string
-  images: TransientImageAttachment[]
-}
 export const EMPTY_DRAFT: Draft = { text: '', images: [] }
 
 interface CodexHostSessionState {
@@ -139,6 +141,7 @@ interface CodexHostSessionState {
   submitDraft(
     key: string,
     draft: Draft,
+    imageScope: string,
   ): {
     accept(sessionId: string): void
     cancel(): void
@@ -162,12 +165,7 @@ function belongsToRef(session: CodexHostSessionView['session'], ref: RemoteWorks
 const readsStarted = new Map<string, number>()
 const readsLanded = new Map<string, number>()
 
-interface LocalSend {
-  id: string
-  text: string
-  /** Only direct submissions need a timeline row. Never retain image bytes here. */
-  images?: number
-  accepted?: boolean
+type LocalSend = (SubmissionPreview | { id: string; text: string; images?: undefined }) & {
   timer?: ReturnType<typeof setTimeout>
 }
 
@@ -226,18 +224,25 @@ export function enqueueCodexHostMessage(
   content: string,
   images: TransientImageAttachment[],
   view: CodexHostSessionView | undefined,
+  sourceDraft?: Draft,
 ): void {
   if (view && view.session.id !== sessionId) throw Error('队列与会话不匹配')
-  if (queueFull(useCodexHostSessionStore.getState().outboxes[sessionId]?.items))
-    throw new Error(QUEUE_FULL)
-  const message = queueMessage(content, images)
-  useCodexHostSessionStore.getState().updateOutbox(sessionId, (box) => ({
-    ...box,
-    ...(!box.items.length
-      ? { turnId: view?.activeTurnId ?? view?.turns.at(-1)?.id, epoch: view?.epoch }
-      : {}),
-    items: insertWaiting(box.items, message),
-  }))
+  const state = useCodexHostSessionStore.getState()
+  if (sourceDraft && state.drafts[sessionId] !== sourceDraft) return
+  const box = state.outboxes[sessionId] ?? { items: [] }
+  if (queueFull(box.items)) throw new Error(QUEUE_FULL)
+  const { item } = submitConversationDraft({ text: content, images })
+  useCodexHostSessionStore.setState({
+    // BUSY moves an earlier submission, not the draft currently being edited.
+    ...(sourceDraft ? { drafts: omit(state.drafts, sessionId) } : {}),
+    outboxes: withOutbox(state.outboxes, sessionId, {
+      ...box,
+      ...(!box.items.length
+        ? { turnId: view?.activeTurnId ?? view?.turns.at(-1)?.id, epoch: view?.epoch }
+        : {}),
+      items: insertWaiting(box.items, item),
+    }),
+  })
 }
 
 /** Only a matching terminal snapshot can release a replacement. The interrupt RPC is an acknowledgement. */
@@ -834,13 +839,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   trackLocalSend(sessionId, text) {
     return watchLocalSend(sessionId, { id: crypto.randomUUID(), text: clipCodexHostText(text) })
   },
-  submitDraft(key, draft) {
+  submitDraft(key, draft, imageScope) {
     const owner = get().pendingActions[key]
-    const entry = {
-      id: crypto.randomUUID(),
-      text: clipCodexHostText(draft.text.trim()),
-      images: draft.images.length,
-    }
+    const { item, preview } = submitConversationDraft(draft)
+    const entry = { ...preview, text: clipCodexHostText(preview.text) }
     set((state) => ({
       drafts: omit(state.drafts, key),
       localSends: { ...state.localSends, [key]: [...(state.localSends[key] ?? []), entry] },
@@ -870,7 +872,13 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         if (settled) return
         cancel()
         if (get().pendingActions[key] !== owner) return
-        if (!get().drafts[target]) {
+        const recovery = recoverConversationDraft(
+          item,
+          get().drafts[target],
+          get().outboxes[target]?.items,
+          { imageScope },
+        )
+        if (recovery.draft) {
           get().updateDraft(target, () => draft)
         } else if (target.startsWith('new:')) {
           get().hold(target, { messageId: '', submitted: draft, unsent: true })
@@ -878,7 +886,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
           // Keep subsequent typing intact. Recovery must never dispatch automatically.
           get().updateOutbox(target, (box) => ({
             ...box,
-            items: [queueMessage(draft.text, draft.images), ...box.items],
+            items: recovery.items,
             pauseReason: '发送失败，原消息已保留，请核对后继续',
           }))
         }
@@ -1129,12 +1137,6 @@ function withOutbox(outboxes: Record<string, Outbox>, id: string, box: Outbox) {
   return box.items.length || editingLastQueuedMessage(box)
     ? { ...outboxes, [id]: box }
     : omit(outboxes, id)
-}
-
-function omit<T>(record: Record<string, T>, key: string): Record<string, T> {
-  const next = { ...record }
-  delete next[key]
-  return next
 }
 
 let started = false
