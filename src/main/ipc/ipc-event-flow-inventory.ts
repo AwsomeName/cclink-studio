@@ -2,6 +2,7 @@ import { companyWorkspaceIpcEvents } from '../../shared/company-workspace/compan
 import { mediaProjectsIpcEvents } from '../../shared/media-production/media-project-contract'
 import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-task-contract'
 import { computeSlotsIpcEvents } from '../../shared/ipc/compute-slots'
+import { studioPairingIpcEvents } from '../../shared/ipc/studio-pairing'
 import { codexHostWorkspaceIpcEvents } from '../../shared/ipc/codexhost-workspace'
 import { workTaskIpcEvents } from '../../shared/ipc/work-task'
 import { edaIpcEvents } from '../../shared/ipc/eda'
@@ -508,6 +509,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/features/work-task/ShortWorkSidebar.tsx'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['devicesChanged'],
+    definitions: studioPairingIpcEvents,
+    owner: 'Studio Pairing',
+    definitionFile: 'src/shared/ipc/studio-pairing.ts',
+    definitionName: 'studioPairingIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/runtime/core-services.ts'],
+    bridgeFiles: ['src/preload/index.ts'],
+    consumerFiles: ['src/renderer/src/features/runtime-quota/remote-hosts.ts'],
+    payloadBoundary: 'no-payload',
+    evidenceTerms: ['onStudioPairingDevicesChanged'],
   }),
   ...expandEventGroup({
     keys: ['changed'],
