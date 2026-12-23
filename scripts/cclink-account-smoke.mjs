@@ -175,6 +175,14 @@ try {
     await p.waitForFunction((w) => innerWidth === w, width)
     const menu = await dialog.boundingBox()
     const trigger = await p.locator('.cclink-account-trigger').boundingBox()
+    const bot = await p.locator('.app-topbar-bot-actions').boundingBox()
+    const chat = await p.locator('.app-topbar-agent-actions').boundingBox()
+    for (const group of [bot, chat]) {
+      assert.equal(group.y, trigger.y, `顶栏分组未对齐 ${width}`)
+      assert.equal(group.height, trigger.height, `顶栏分组高度不一致 ${width}`)
+    }
+    const gaps = [bot.x - trigger.x - trigger.width, chat.x - bot.x - bot.width]
+    assert.deepEqual(gaps, width <= 740 ? [2, 2] : [10, 6], `顶栏分组间距异常 ${width}`)
     assert.ok(menu.x >= 0 && menu.x + menu.width <= width, `账号菜单超出窗口 ${width}`)
     assert.ok(
       Math.abs(menu.x - Math.max(10, trigger.x + trigger.width - menu.width)) < 1,

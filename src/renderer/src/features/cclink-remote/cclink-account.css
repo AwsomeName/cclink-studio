@@ -12,7 +12,7 @@
   gap: 6px;
   margin-left: 15px;
   padding: 0 8px;
-  height: 30px;
+  height: var(--topbar-control-height);
   border-radius: 8px;
   border: 1px solid var(--topbar-edge);
   font-size: 12px;
