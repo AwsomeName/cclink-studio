@@ -69,7 +69,7 @@ export interface EditorContextSurface {
   paste: () => void | Promise<void>
   selectAll: () => void
   moveFind?: (direction: 1 | -1) => void
-  openFind: () => void
+  openFind: (query?: string) => void
   closeFind: () => void
   save?: () => boolean | void | Promise<boolean | void>
   supportsMarkdownAction?: (action: MarkdownEditorAction) => boolean

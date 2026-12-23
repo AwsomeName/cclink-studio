@@ -78,35 +78,8 @@ import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
-type SettingsSectionId =
-  | 'diagnostics'
-  | 'data-connections'
-  | 'cclink'
-  | 'codexhost'
-  | 'studio-pairing'
-  | 'web-accounts'
-  | 'personal-wechat'
-  | 'roles'
-  | 'appearance'
-  | 'updates'
-  | 'components'
-  | 'connections'
-  | 'provider-keys'
-  | 'agent-models'
-  | 'search-service'
-  | 'agent-capabilities'
-  | 'owner-defaults'
-  | 'compute-slots'
-  | 'model-usage'
-  | 'browser'
-  | 'network'
-  | 'editor'
-  | 'git-backup'
-  | 'cad'
-  | 'shortcuts'
-  | 'reminders'
-  | 'voice-input'
-  | 'about'
+import { searchSettings, settingTarget, type SettingsSectionId } from './settings-search'
+import { mcpCatalog } from '../../features/global-search/mcp-catalog'
 type AppSettingKey = Extract<keyof AppSettings, string>
 
 const SETTINGS_SECTIONS: Array<{
@@ -143,333 +116,6 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'diagnostics', label: '运行状态与诊断', group: '应用', icon: IconTool },
   { id: 'updates', label: '更新', group: '应用', icon: IconCloud },
   { id: 'about', label: '关于', group: '应用', icon: IconSettings },
-]
-
-const SETTINGS_SEARCH_INDEX: Array<{
-  focusHost?: boolean
-  sectionId: SettingsSectionId
-  label: string
-  description: string
-  keywords: string[]
-  provider?: ModelProvider
-  service?: ConnectionServiceId
-}> = [
-  {
-    sectionId: 'personal-wechat',
-    label: '个人微信',
-    description: '管理本机微信连接、组件状态和读取权限。',
-    keywords: ['微信', 'wechat', '好友', '群聊', '聊天记录', '收件箱'],
-  },
-  {
-    sectionId: 'owner-defaults',
-    label: 'Bot 全局默认',
-    description: '算力位顺序、取证通道、保存位置和提醒',
-    keywords: ['Bot', '交办', '联网上限', '参考目录'],
-  },
-  {
-    sectionId: 'network',
-    label: '网络与代理',
-    description: '让内嵌浏览器、Agent、终端和 git 走指定代理或直连。',
-    keywords: ['proxy', 'clash', 'network', 'vpn', '代理', '网络', '翻墙', '直连'],
-  },
-  {
-    sectionId: 'compute-slots',
-    label: '运行时额度',
-    description:
-      '查看本机 Codex、agy、Claude Code 与 CodexHost 的账号和额度用了多少；每台电脑上的每个 AI 是一个算力位。',
-    keywords: [
-      'quota',
-      'rate limit',
-      'agy',
-      'codex',
-      'claude',
-      '额度',
-      '算力',
-      '算力位',
-      '运行时',
-      '订阅',
-      '账号',
-    ],
-  },
-  {
-    sectionId: 'cclink',
-    label: 'CCLink',
-    description: '账号连接、生成配对码、允许访问本机、托管 Agent 和登录后自启。',
-    keywords: [
-      '手机',
-      '添加 CCLink 主机',
-      '远程设备',
-      '配对码',
-      '重启',
-      '托管',
-      '解绑',
-      'agent',
-      'cclink',
-    ],
-  },
-  {
-    sectionId: 'studio-pairing',
-    label: '局域网目录共享',
-    description: '使用六位数字码配对 Studio，管理共享目录和 AI 访问请求。',
-    keywords: ['局域网目录共享', '六位码', '目录共享'],
-  },
-  {
-    sectionId: 'codexhost',
-    label: 'CodexHost',
-    description:
-      '管理 CodexHost 主机，识别本机、查看连接地址、重命名和检查连接。登录链接、允许访问本机和登录后自启。',
-    keywords: [
-      'codexhost',
-      'remote',
-      'host',
-      'pair',
-      '远程主机',
-      '添加远程主机',
-      '远程电脑',
-      '添加电脑',
-      '连接电脑',
-      '远程连接',
-      '接入',
-      '一键接入',
-      '本机 codexhost',
-      '开启远程访问',
-      '可信局域网',
-      '官方加密中转',
-      '复制登录链接',
-      '本机',
-      '远程',
-      '主机',
-      '电脑',
-      '多机',
-      '配对',
-      '添加主机',
-      '主机管理',
-      '重命名主机',
-      '主机改名',
-      '查看 IP',
-      'IP 地址',
-      '检查连接',
-      '更新连接',
-      '移除主机',
-      '添加机器',
-      '登录链接',
-      '远程工作空间',
-      '远程访问这台电脑',
-    ],
-  },
-  {
-    sectionId: 'model-usage',
-    label: '模型用量',
-    description: '查看输入、输出、缓存、活跃度与调用明细，回填和导出本地统计。',
-    keywords: ['usage', 'token', '用量', '统计', '消耗', '活跃', '费用'],
-  },
-  {
-    sectionId: 'appearance',
-    label: '主题、字号与时区',
-    description: '调整主题、界面字号、缩放和状态栏时钟时区。',
-    keywords: ['theme', 'font', 'zoom', 'timezone', '主题', '字号', '缩放', '时间', '时区'],
-  },
-  {
-    sectionId: 'appearance',
-    label: '工作台个性化',
-    description: '自定义工作台名称和图标，创建桌面替身。',
-    keywords: [
-      'name',
-      'icon',
-      'alias',
-      'dock',
-      '名称',
-      '图标',
-      '替身',
-      '桌面',
-      '快捷方式',
-      '启动页',
-    ],
-  },
-  {
-    sectionId: 'updates',
-    label: '更新通道',
-    description: '选择只接收正式版，或同时接收公开测试版。',
-    keywords: ['update', 'release', 'beta', '更新', '测试版', '预发布'],
-  },
-  {
-    sectionId: 'components',
-    label: '安装 CodexHost',
-    description: '在组件管理的外部工具中安装、修复或更新本机 CodexHost。',
-    keywords: ['codexhost', '一键安装', '外部工具', '安装 codexhost'],
-    focusHost: true,
-  },
-  {
-    sectionId: 'components',
-    label: '组件管理',
-    description: '查看 Runtime、能力插件和内容包的安装与更新状态。',
-    keywords: ['component', 'runtime', 'plugin', 'npm', 'wrangler', '组件', '插件', '版本', '更新'],
-  },
-  {
-    sectionId: 'agent-models',
-    label: 'Agent 与模型',
-    description: '使用本机 Codex，配置 Claude Code 备选。',
-    keywords: ['agent', 'claude', 'codex', 'acp', 'openai', 'model', 'api', '模型'],
-  },
-  {
-    sectionId: 'agent-capabilities',
-    label: '下一句建议',
-    description: '在空输入框显示 Codex 或 Claude 给出的下一句建议。',
-    keywords: ['输入', '预测', '提示', '补全', 'suggestion', 'tab'],
-  },
-  {
-    sectionId: 'agent-capabilities',
-    label: 'Agent 工具与 MCP',
-    description: '管理内置工具、外部 MCP、运行状态和权限策略。',
-    keywords: ['agent', 'tool', 'mcp', 'permission', '工具', '能力', '权限'],
-  },
-  {
-    sectionId: 'connections',
-    service: 'meshy',
-    label: 'Meshy 3D 生成',
-    description: '配置 Meshy API Key。',
-    keywords: ['meshy', '3d', 'key', '模型生成'],
-  },
-  {
-    sectionId: 'connections',
-    service: 'jimeng',
-    label: '即梦图像生成',
-    description: '配置火山引擎 AK/SK。',
-    keywords: ['jimeng', '即梦', 'image', '图片', '图像生成', '配图'],
-  },
-  {
-    sectionId: 'connections',
-    service: 'pexels',
-    label: 'Pexels 素材搜索',
-    description: '配置图片与视频素材搜索 Key。',
-    keywords: ['pexels', '素材', '图片', '视频', 'key'],
-  },
-  {
-    sectionId: 'connections',
-    service: 'cloudflare',
-    label: 'Cloudflare 云服务',
-    description: '配置账户 ID 和 API Token，管理项目可用连接。',
-    keywords: ['cloudflare', '云服务', 'worker', 'pages', 'd1'],
-  },
-  {
-    sectionId: 'connections',
-    service: 'github',
-    label: 'GitHub 账号与 Token',
-    description: '保存并验证 GitHub 认证。',
-    keywords: ['github', 'token', 'git', '账号'],
-  },
-  {
-    sectionId: 'browser',
-    label: '下载保存位置',
-    description: '设置浏览器下载与图片保存的文件夹。',
-    keywords: [
-      'download',
-      'save',
-      'folder',
-      'directory',
-      'image',
-      '下载',
-      '保存',
-      '目录',
-      '文件夹',
-      '图片',
-      '另存为',
-    ],
-  },
-  {
-    sectionId: 'browser',
-    label: 'Agent 接管网页',
-    description: '选择按需接管或旧版 CDP，下次启动生效。',
-    keywords: ['playwright', 'cdp', '浏览器', '自动化', '按需接管', '旧版'],
-  },
-  {
-    sectionId: 'browser',
-    label: '浏览器默认值',
-    description: '配置新浏览器 Tab 的缩放和设备模式。',
-    keywords: ['browser', 'zoom', 'device', '浏览器'],
-  },
-  {
-    sectionId: 'editor',
-    label: '编辑器',
-    description: '配置编辑器字体、字号、换行和隐藏文件显示。',
-    keywords: ['editor', 'markdown', 'file', '编辑器', '文件'],
-  },
-  {
-    sectionId: 'reminders',
-    label: '通知与提醒',
-    description: '管理个人和项目提醒计划、Mac 通知偏好。',
-    keywords: ['通知', '提醒', 'notification', 'reminder', '作息', '条件'],
-  },
-  {
-    sectionId: 'voice-input',
-    label: '语音输入',
-    description: '选择麦克风并测试，设置没说话多久自动结束录音。',
-    keywords: ['voice', 'mic', 'microphone', 'dictation', '语音', '麦克风', '听写', '录音'],
-  },
-  {
-    sectionId: 'shortcuts',
-    label: '快捷键',
-    description: '查找命令、修改组合键或恢复默认键位。',
-    keywords: ['shortcut', 'keybinding', 'command', '快捷键', '按键', '查找'],
-  },
-  {
-    sectionId: 'cad',
-    label: '硬件与 CAD',
-    description: '启用 STEP/STP 结构件预览，配置本机 FreeCAD 和 CAD 转换缓存。',
-    keywords: ['cad', 'freecad', 'step', 'stp', 'hardware', '结构件', '硬件', '预览'],
-  },
-  {
-    sectionId: 'agent-models',
-    service: 'opencode',
-    label: '本机 OpenCode',
-    description: '安装、更新并选择 OpenAI、Go 订阅或 DeepSeek。',
-    keywords: ['opencode', 'openai', 'openai api key', 'acp', '一键安装', '推理强度'],
-  },
-  {
-    sectionId: 'provider-keys',
-    label: '服务商与密钥',
-    provider: 'deepseek',
-    description: 'DeepSeek 密钥可用于内置 Claude Code、本机 OpenCode 和联网搜索。',
-    keywords: ['deepseek', '密钥', '服务商', 'key', 'api key 与连接'],
-  },
-  {
-    sectionId: 'provider-keys',
-    provider: 'opencode-go',
-    label: 'OpenCode Go 订阅',
-    description: '连接个人密钥并核对订阅用量。',
-    keywords: ['go', '订阅', 'opencode'],
-  },
-  {
-    sectionId: 'provider-keys',
-    provider: 'openai',
-    label: 'OpenAI 项目密钥',
-    description: '管理 OpenCode 使用的项目 API Key。',
-    keywords: ['openai', 'gpt', 'key'],
-  },
-  {
-    sectionId: 'search-service',
-    label: '联网搜索',
-    description: '设置搜索服务、密钥、默认策略和并发上限。',
-    keywords: ['搜索', 'deepseek', '网页', 'exa', 'tavily', '豆包', 'you.com', '并发'],
-  },
-  {
-    sectionId: 'connections',
-    label: '其他服务连接',
-    description: '管理 Agent、Git、数据源和扩展使用的本机凭证文件。',
-    keywords: ['credential', 'secret', 'token', 'key', '凭证', '密钥'],
-  },
-  {
-    sectionId: 'git-backup',
-    label: 'Git 备份',
-    description: '配置 GitHub 账号并手动备份当前项目。',
-    keywords: ['git', 'github', 'backup', '备份', '仓库', 'token'],
-  },
-  {
-    sectionId: 'about',
-    label: '开源壳边界',
-    description: '查看 CCLink Studio 开源壳说明。',
-    keywords: ['cclink', 'studio', 'oss', '开源'],
-  },
 ]
 
 function normalizeSection(section?: string): SettingsSectionId {
@@ -597,6 +243,7 @@ function SettingsRow({
   return (
     <div
       className={`settings-row ${modified ? 'modified' : ''}`}
+      data-setting-key={settingKey}
       data-context-target="setting"
       tabIndex={-1}
       onContextMenu={(event) => {
@@ -643,10 +290,12 @@ export function SettingsPage({
   sectionRequest,
 }: SettingsPageProps = {}): React.ReactElement {
   const workspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
+  const [target, setTarget] = useState<{ key?: string; preset?: string }>({})
+  const content = useRef<HTMLElement>(null)
   const [location, setLocation] = useState<SettingsLocation>(
     () =>
       (!initialSection && lastLocation()) || {
-        section: normalizeSection(initialSection),
+        section: settingTarget(initialSection)?.sectionId ?? normalizeSection(initialSection),
         service: connectionServiceFromSection(initialSection),
       },
   )
@@ -739,10 +388,19 @@ export function SettingsPage({
 
   useEffect(() => {
     if (initialSection) {
-      navigateRef.current(
-        normalizeSection(initialSection),
-        connectionServiceFromSection(initialSection),
-      )
+      const preset = mcpCatalog.find((entry) => 'mcp:' + entry.id === initialSection)
+      const hit = settingTarget(preset ? 'search:externalMcp' : initialSection)
+      if (
+        navigateRef.current(
+          hit?.sectionId ?? normalizeSection(initialSection),
+          hit ? (hit.service ?? 'claude') : connectionServiceFromSection(initialSection),
+          hit?.provider,
+          hit?.focusHost ? 'component' : undefined,
+        )
+      ) {
+        setSearchQuery('')
+        setTarget({ key: hit?.key, preset: preset?.id })
+      }
     }
   }, [initialSection, sectionRequest])
 
@@ -775,22 +433,10 @@ export function SettingsPage({
     if (activeSection === 'connections') void refreshClaudeRuntimeStatus()
   }, [activeSection, refreshClaudeRuntimeStatus])
 
-  const searchResults = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase()
-    if (!query) return []
-    // Name and keyword hits come before description-only hits.
-    const rank = (item: (typeof SETTINGS_SEARCH_INDEX)[number]): number =>
-      item.label.toLowerCase().includes(query) ||
-      item.keywords.some((keyword) => keyword.toLowerCase().includes(query))
-        ? 0
-        : item.description.toLowerCase().includes(query)
-          ? 1
-          : 2
-    return SETTINGS_SEARCH_INDEX.map((item, index) => ({ item, index, rank: rank(item) }))
-      .filter((entry) => entry.rank < 2)
-      .sort((a, b) => a.rank - b.rank || a.index - b.index)
-      .map((entry) => entry.item)
-  }, [searchQuery])
+  const searchResults = useMemo(
+    () => (searchQuery.trim() ? searchSettings(searchQuery) : []),
+    [searchQuery],
+  )
 
   const update = (partial: Partial<AppSettings>): void => {
     void updateSettings(partial)
@@ -979,6 +625,26 @@ export function SettingsPage({
     await refreshCredentialStatus()
   }
 
+  const [missing, setMissing] = useState(false)
+  useEffect(() => {
+    setMissing(false)
+    if (!target.key || target.preset) return
+    const row = content.current?.querySelector<HTMLElement>(
+      '[data-setting-key="' + target.key + '"]',
+    )
+    if (!row) {
+      setMissing(true)
+      return
+    }
+    row.classList.add('settings-search-hit')
+    row.scrollIntoView?.({ block: target.key === 'externalMcp' ? 'start' : 'center' })
+    const control = row.querySelector<HTMLElement>(
+      'input:not(:disabled),select:not(:disabled),button:not(:disabled):not(.settings-reset-setting)',
+    )
+    ;(target.key === 'externalMcp' ? row : (control ?? row)).focus({ preventScroll: true })
+    return () => row.classList.remove('settings-search-hit')
+  }, [target])
+
   const connectionsBusy = connectionBusy || credentialBusy || secretBusy || claudeRuntimeBusy
   const navigateSettings = (
     section: SettingsSectionId,
@@ -1007,6 +673,7 @@ export function SettingsPage({
     }
     setConnectionDirty(false)
     if (section === 'agent-models' && service !== 'claude') service = 'opencode'
+    setTarget({})
     setLocation({ section, service, provider, hostTarget })
     // 外部定位或搜索切换时重置表单，页内选择则沿用表单自身的清理与确认流程。
     setFormKey((key) => key + 1)
@@ -1044,8 +711,10 @@ export function SettingsPage({
                       result.provider,
                       result.focusHost ? 'component' : undefined,
                     )
-                  )
+                  ) {
                     setSearchQuery('')
+                    setTarget({ key: result.key })
+                  }
                 }}
               >
                 <span>{result.label}</span>
@@ -1086,7 +755,8 @@ export function SettingsPage({
         )}
       </aside>
 
-      <main className="settings-content" data-section={activeSection}>
+      <main ref={content} className="settings-content" data-section={activeSection}>
+        {missing && <p role="alert">此设置当前不可用，请检查所在分区。</p>}
         {![
           'diagnostics',
           'components',
@@ -1167,7 +837,7 @@ export function SettingsPage({
           <section className="settings-section">
             <h3>界面</h3>
             <div className="settings-group">
-              <div className="settings-row">
+              <div className="settings-row" data-setting-key="theme">
                 <div className="settings-label">
                   <span>主题</span>
                   <span className="settings-description">选择界面主题。</span>
@@ -1704,7 +1374,7 @@ export function SettingsPage({
         )}
 
         {activeSection === 'agent-capabilities' && (
-          <AgentCapabilitiesSettings settings={settings} updateSettings={update} />
+          <AgentCapabilitiesSettings request={target} settings={settings} updateSettings={update} />
         )}
 
         {activeSection === 'browser' && <DownloadLocationSettings />}

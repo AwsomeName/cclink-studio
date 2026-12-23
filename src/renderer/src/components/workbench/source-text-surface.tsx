@@ -114,13 +114,17 @@ export function useSourceText(
     const row = line && !query ? splitHitLine(value, line) : null
     return row ? { from: row[0].length, to: row[0].length + row[1].length } : undefined
   }, [hit, line, query, value])
-  const openFind = useCallback(() => {
-    setFindOpen(true)
-    requestAnimationFrame(() => {
-      findInputRef.current?.focus()
-      findInputRef.current?.select()
-    })
-  }, [])
+  const openFind = useCallback(
+    (term?: unknown) => {
+      if (typeof term === 'string') setFind({ navigation, query: term, index: 0 })
+      setFindOpen(true)
+      requestAnimationFrame(() => {
+        findInputRef.current?.focus()
+        findInputRef.current?.select()
+      })
+    },
+    [navigation],
+  )
   const closeFind = useCallback(() => {
     setFindOpen(false)
     requestAnimationFrame(() => textareaRef.current?.focus())

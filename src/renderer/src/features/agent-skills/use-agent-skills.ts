@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react'
 import type { AgentSkillSummary } from '@shared/agent-skill'
 
+const subscribers = new Set<(skills: AgentSkillSummary[]) => void>()
+
+export async function installAgentSkill(id: string) {
+  await pendingSkills?.catch(() => undefined)
+  cachedSkills = await window.cclinkStudio.agent.installSkill(id)
+  for (const listener of subscribers) listener(cachedSkills)
+}
+
 let cachedSkills: AgentSkillSummary[] | null = null
 let pendingSkills: Promise<AgentSkillSummary[]> | null = null
 
@@ -25,6 +33,7 @@ export function useAgentSkills(): {
   const [revision, setRevision] = useState(0)
 
   useEffect(() => {
+    subscribers.add(setSkills)
     let cancelled = false
     void loadSkills()
       .then((nextSkills) => {
@@ -37,6 +46,7 @@ export function useAgentSkills(): {
         setError(cause instanceof Error ? cause.message : String(cause))
       })
     return () => {
+      subscribers.delete(setSkills)
       cancelled = true
     }
   }, [revision])

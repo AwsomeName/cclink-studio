@@ -1,6 +1,7 @@
 import { PERMISSION_MODE_OPTIONS } from '../../features/agent-composer/composer-view-model'
 import { AiReviews } from '../AiReviews'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { configuredServer, mcpCatalog } from '../../features/global-search/mcp-catalog'
+import { useRef, useCallback, useEffect, useMemo, useState } from 'react'
 import type {
   AgentCapabilityStatus,
   AgentToolModuleStatus,
@@ -19,6 +20,7 @@ import { Toggle } from '../common/Toggle'
 import { WebSearchAccess } from './web-search-access'
 
 interface AgentCapabilitiesSettingsProps {
+  request?: { preset?: string }
   settings: AppSettings
   updateSettings: (partial: Partial<AppSettings>) => void
 }
@@ -73,6 +75,7 @@ const CAPABILITY_STATE_LABEL: Record<AgentCapabilityStatus['state'], string> = {
 }
 
 export function AgentCapabilitiesSettings({
+  request,
   settings,
   updateSettings,
 }: AgentCapabilitiesSettingsProps): React.ReactElement {
@@ -108,6 +111,46 @@ export function AgentCapabilitiesSettings({
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  const external = useRef<HTMLDivElement>(null)
+  const handled = useRef<typeof request>(undefined)
+  useEffect(() => {
+    if (!request?.preset || handled.current === request || loading || savingServer) return
+    const entry = mcpCatalog.find((item) => item.id === request.preset && !item.archived)
+    if (!entry || error) return
+    handled.current = request
+    const existing = configuredServer(entry, servers)
+    if (!existing) {
+      if (form && !window.confirm('放弃当前 MCP 表单中尚未保存的输入？')) return
+      setForm({
+        ...EMPTY_FORM,
+        enabled: false,
+        name: servers.some((server) => server.name === entry.id) ? '' : entry.id,
+        transport: entry.url ? 'http' : 'stdio',
+        url: entry.url ?? '',
+        command: entry.command ?? '',
+        args: entry.args?.join('\n') ?? '',
+      })
+    }
+  }, [request, loading, savingServer, servers, form, error])
+
+  useEffect(() => {
+    if (!request?.preset || handled.current !== request) return
+    const entry = mcpCatalog.find((item) => item.id === request.preset)
+    if (!entry) return
+    const existing = configuredServer(entry, servers)
+    const row = existing
+      ? Array.from(external.current?.querySelectorAll<HTMLElement>('[data-server]') ?? []).find(
+          (el) => el.dataset.server === existing.name,
+        )
+      : external.current?.querySelector<HTMLElement>('.agent-mcp-form')
+    if (!row) return
+    row.classList.add('settings-search-hit')
+    row.scrollIntoView?.({ block: 'center' })
+    if (existing) row.focus({ preventScroll: true })
+    else row.querySelector('input')?.focus({ preventScroll: true })
+    return () => row.classList.remove('settings-search-hit')
+  }, [request, servers, !!form, loading])
 
   const orderedCapabilities = useMemo(
     () =>
@@ -415,7 +458,12 @@ export function AgentCapabilitiesSettings({
         </div>
       </div>
 
-      <div className="agent-capabilities-block">
+      <div
+        className="agent-capabilities-block"
+        ref={external}
+        tabIndex={-1}
+        data-setting-key="externalMcp"
+      >
         <div className="agent-capabilities-block-title">
           <div>
             <h3>外部 MCP</h3>
@@ -446,7 +494,12 @@ export function AgentCapabilitiesSettings({
 
         <div className="agent-mcp-list">
           {servers.map((server) => (
-            <div className="agent-mcp-row" key={server.name}>
+            <div
+              className="agent-mcp-row"
+              tabIndex={-1}
+              data-server={server.name}
+              key={server.name}
+            >
               <span
                 className={`agent-capability-dot ${server.enabled ? 'available' : 'disabled'}`}
               />

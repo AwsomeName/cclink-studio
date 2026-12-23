@@ -231,6 +231,16 @@ export const agentIpcContracts = {
       z.enum(['update', 'copy']).parse(args[1]),
     )
   }),
+  installSkill: bindIpcParser(agentIpc.installSkill, (args) => {
+    requireArgs(args, 1, agentIpc.installSkill.channel)
+    return ipcArgs(
+      z
+        .string()
+        .max(64)
+        .regex(/^[a-z][a-z0-9-]*$/)
+        .parse(args[0]),
+    )
+  }),
   listSkills: bindNoArgsIpc(agentIpc.listSkills),
   listCommands: bindOptionalConversation(agentIpc.listCommands),
   closeConversation: bindConversation(agentIpc.closeConversation),

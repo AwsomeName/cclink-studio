@@ -419,7 +419,11 @@ interface FsState {
   /** 设置当前选中路径 */
   setSelectedPath: (path: string | null) => void
   /** 搜索文件 */
-  searchFiles: (query: string, requestId: string) => Promise<FsSearchWorkspaceResult>
+  searchFiles: (
+    query: string,
+    requestId: string,
+    scope?: 'current' | 'registered',
+  ) => Promise<FsSearchWorkspaceResult>
   /** 进入内联编辑模式（新建文件/文件夹 或 重命名节点） */
   startEditing: (
     editPath: string | 'new-folder' | 'new-file',
@@ -1151,7 +1155,7 @@ export const useFsStore = create<FsState>((set, get) => ({
     )
   },
 
-  searchFiles: async (query, requestId) => {
+  searchFiles: async (query, requestId, scope) => {
     const current = captureTreeProjection(get)
     const workspacePath = get().workspacePath
     const workspaceState = useWorkspaceStore.getState()
@@ -1163,13 +1167,23 @@ export const useFsStore = create<FsState>((set, get) => ({
     ) {
       throw new Error('当前没有可搜索的本地工作空间')
     }
+    const projects =
+      scope === 'registered'
+        ? await window.cclinkStudio.workspaceState.listLocalWorkspaces(getWorkspaceStateOwnerKey())
+        : undefined
+    if (!current()) throw Error('工作空间已变化，搜索结果已失效')
     const result = await window.cclinkStudio.fs.searchWorkspace({
+      ...(projects
+        ? { projectPaths: projects.slice(0, 256).map((project) => project.workspacePath) }
+        : {}),
+      ...(scope ? { scope, includeText: true, maxResults: 100 } : {}),
       workspaceKey: workspacePath,
       generation: workspaceState.generation,
       requestId,
       query,
     })
     if (!current()) throw new Error('工作空间已变化，搜索结果已失效')
+    if (projects && projects.length > 256) result.truncated = true
     return result
   },
 

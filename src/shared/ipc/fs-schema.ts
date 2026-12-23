@@ -67,6 +67,9 @@ export const fsSearchWorkspaceSchema = z
     requestId: z.string().uuid(),
     query: z.string().trim().min(1).max(256),
     maxResults: z.number().int().min(1).max(500).optional(),
+    scope: z.enum(['current', 'registered']).optional(),
+    includeText: z.boolean().optional(),
+    projectPaths: z.array(fsPathSchema).max(256).optional(),
   })
   .strict()
 

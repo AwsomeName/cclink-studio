@@ -278,6 +278,7 @@ export const agentIpc = {
     [token: string, decision: AgentRoleImportDecision],
     AgentRoleMutationResult
   >('agent:commitImportRole'),
+  installSkill: defineIpcCall<[skillId: string], AgentSkillSummary[]>('agent:installSkill'),
   listSkills: defineIpcCall<[], AgentSkillSummary[]>('agent:listSkills'),
   listCommands: defineIpcCall<[conversationId?: string], AgentCommandSummary[]>(
     'agent:listCommands',

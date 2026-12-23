@@ -54,7 +54,8 @@ export function useMarkdownFind(editor: Editor | null, fileKey: string) {
     })
   }, [editor])
 
-  const openFind = useCallback((): void => {
+  const openFind = useCallback((query?: unknown): void => {
+    if (typeof query === 'string') setFindQuery(query)
     setFindOpen(true)
     window.requestAnimationFrame(() => {
       findInputRef.current?.focus()

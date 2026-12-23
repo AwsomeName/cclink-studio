@@ -95,6 +95,7 @@ export const agentApi: AgentApiContract = {
   previewImportRole: (roleJsonPath) => invokeIpcContract(agentIpc.previewImportRole, roleJsonPath),
   commitImportRole: (token, decision) =>
     invokeIpcContract(agentIpc.commitImportRole, token, decision),
+  installSkill: (skillId: string) => invokeIpcContract(agentIpc.installSkill, skillId),
   listSkills: () => invokeIpcContract(agentIpc.listSkills),
   listCommands: (conversationId?: string) =>
     invokeIpcContract(agentIpc.listCommands, conversationId),

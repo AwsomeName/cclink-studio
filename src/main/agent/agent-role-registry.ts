@@ -360,11 +360,12 @@ export class AgentRoleRegistry {
 
   constructor(
     private readonly store = new AgentRoleStore(),
-    private readonly skills = new BuiltinAgentSkillRegistry(),
+    readonly skills = new BuiltinAgentSkillRegistry(),
   ) {}
 
   async load(): Promise<void> {
     this.snapshot = await this.store.load()
+    await this.skills.load(join(dirname(this.store.filePath), 'skills'))
   }
 
   async flush(): Promise<void> {

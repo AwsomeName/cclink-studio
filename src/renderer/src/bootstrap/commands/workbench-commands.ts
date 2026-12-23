@@ -1,3 +1,4 @@
+import { updateSearch } from '../../features/global-search/search-store'
 import { macKeyboard, macShortcut } from '@shared/keybindings'
 import { runBrowserFind } from '../../features/browser/browser-find-controller'
 import { getKicadSurface } from '../../features/eda/kicad-surface'
@@ -105,6 +106,21 @@ export function createWorkbenchCommands(standard = false): Command[] {
         if (useWorkspaceStore.getState().activeWorkspaceRef.kind === 'local') {
           useAppPageStore.getState().openWechat()
         }
+      },
+    },
+    {
+      id: 'workbench.globalSearch',
+      label: '全局搜索',
+      category: '工作台',
+      configurable: true,
+      shortcutPolicy: {
+        scope: 'global',
+        inputPolicy: 'allow',
+        defaultBindings: [{ code: 'KeyP', modifiers: ['primary'] }],
+      },
+      action: () => {
+        useCommandStore.getState().closePalette()
+        updateSearch({ open: true })
       },
     },
     {

@@ -360,6 +360,40 @@ describe('FileService', () => {
     expect(limited.truncated).toBe(true)
   })
 
+  it('limits text hits to the active project or requested registered roots and ignores links and hidden content', async () => {
+    const [current, other, outside] = ['current', 'other', 'outside'].map((name) =>
+      join(tempDir, name),
+    )
+    for (const dir of [current, other, outside]) {
+      await mkdir(dir)
+      await writeFile(join(dir, 'example.ts'), 'first\nconst word="SearchNeedle"')
+      await writeFile(join(dir, '.private.md'), 'SearchNeedle')
+    }
+    await symlink(join(outside, 'example.ts'), join(current, 'link.ts'))
+    const service = new FileService({
+      getActiveWorkspace: () => current,
+      listRegisteredWorkspaces: () => [current, other],
+    })
+    const request = {
+      workspaceKey: current,
+      requestId: 'query',
+      generation: 1,
+      query: 'searchneedle',
+      includeText: true,
+      projectPaths: [other, outside],
+    }
+    const a = await service.searchWorkspace({ ...request, scope: 'current' })
+    expect(a.results).toMatchObject([{ root: current, line: 2, name: 'example.ts' }])
+    const b = await service.withAccess({ rendererId: 3 }, () =>
+      service.searchWorkspace({ ...request, scope: 'registered' }),
+    )
+    expect(b.results.map((hit) => hit.root)).toEqual([current, other])
+    expect(b.results[1].snippet).toContain('SearchNeedle')
+    await expect(service.searchWorkspace({ ...request, scope: 'registered' })).rejects.toThrow(
+      '工作台',
+    )
+  })
+
   it('rejects a search bound to another or switched workspace', async () => {
     const workspaceA = join(tempDir, 'workspace-a')
     const workspaceB = join(tempDir, 'workspace-b')

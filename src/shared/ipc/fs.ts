@@ -24,6 +24,9 @@ export interface FsSearchWorkspaceInput {
   requestId: string
   query: string
   maxResults?: number
+  scope?: 'current' | 'registered'
+  includeText?: boolean
+  projectPaths?: string[]
 }
 
 export interface FsSearchWorkspaceResult {
@@ -31,7 +34,15 @@ export interface FsSearchWorkspaceResult {
   generation: number
   requestId: string
   query: string
-  results: Array<Pick<FsDirEntry, 'name' | 'path' | 'type' | 'extension'>>
+  results: Array<
+    Pick<FsDirEntry, 'name' | 'path' | 'type' | 'extension'> & {
+      root?: string
+      snippet?: string
+      line?: number
+    }
+  >
+  roots?: string[]
+  skippedRoots?: number
   truncated: boolean
   scannedEntries: number
 }

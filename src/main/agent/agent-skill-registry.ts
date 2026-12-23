@@ -1,3 +1,7 @@
+import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
+import { join } from 'node:path'
+import { skillCatalog } from '../../shared/skills/catalog'
+import { randomUUID } from 'node:crypto'
 import { createHash } from 'node:crypto'
 import type { AgentSkillRef } from '../../shared/agent-role'
 import type { AgentSkillSummary } from '../../shared/agent-skill'
@@ -42,13 +46,69 @@ export function listBuiltinAgentSkills(): AgentSkillSummary[] {
   return BUILTIN_AGENT_SKILLS.map(({ markdown: _markdown, ...skill }) => ({ ...skill }))
 }
 
-export class BuiltinAgentSkillRegistry {
-  private readonly skills = new Map(
-    BUILTIN_AGENT_SKILLS.map((skill) => [`${skill.skillId}@${skill.version}`, skill]),
+function createCatalog() {
+  return new Map<string, BuiltinAgentSkill>(
+    BUILTIN_AGENT_SKILLS.map((skill) => [skill.skillId + '@' + skill.version, skill]),
   )
+}
+
+// Studio 的一个主进程对应一个 userData。角色和所有 Agent Bridge 共享该目录的安装状态。
+const studioSkills = createCatalog()
+
+export class BuiltinAgentSkillRegistry {
+  private directory?: string
+  constructor(private readonly skills = studioSkills) {}
+
+  static isolated() {
+    return new BuiltinAgentSkillRegistry(createCatalog())
+  }
+
+  private package(skillId: string): BuiltinAgentSkill {
+    const entry = skillCatalog.find((item) => item.skillId === skillId)
+    if (!entry) throw Error('未知的 Skill')
+    const { version, label, description } = entry
+    const markdown = normalizeBuiltinSkill(entry.markdown)
+    return {
+      skillId,
+      version,
+      label,
+      name: skillId,
+      description,
+      markdown,
+      source: 'builtin',
+      available: true,
+      contentHash: hashContent(markdown),
+    }
+  }
+
+  // 只识别本版本随附的包。磁盘中的内容永远不作为可执行指令载入。
+  async load(directory: string) {
+    this.directory = directory
+    for (const entry of skillCatalog) {
+      const skill = this.package(entry.skillId)
+      const key = skill.skillId + '@' + skill.version
+      const path = join(directory, key, 'SKILL.md')
+      const saved = await readFile(path, 'utf8').catch(() => null)
+      if (saved === skill.markdown) this.skills.set(key, skill)
+      else this.skills.delete(key)
+    }
+  }
+
+  async install(skillId: string) {
+    if (!this.directory) throw Error('本地技能目录未就绪')
+    const skill = this.package(skillId)
+    const key = skill.skillId + '@' + skill.version
+    const dir = join(this.directory, key)
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    const temp = join(dir, randomUUID() + '.tmp')
+    await writeFile(temp, skill.markdown, { mode: 0o600, flag: 'wx' })
+    await rename(temp, join(dir, 'SKILL.md'))
+    this.skills.set(key, skill)
+    return this.list()
+  }
 
   list(): AgentSkillSummary[] {
-    return listBuiltinAgentSkills()
+    return Array.from(this.skills.values(), ({ markdown: _markdown, ...summary }) => summary)
   }
 
   resolve(ref: AgentSkillRef): BuiltinAgentSkill | null {

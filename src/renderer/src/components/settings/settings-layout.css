@@ -188,3 +188,10 @@
     border-bottom: 1px solid var(--border-color);
   }
 }
+
+.settings-content .settings-search-hit {
+  outline: 1px solid var(--accent, #508fd8);
+  outline-offset: -1px;
+  background: color-mix(in srgb, var(--accent, #508fd8) 13%, transparent);
+  scroll-margin-block: 12px;
+}

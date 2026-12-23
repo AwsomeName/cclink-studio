@@ -417,6 +417,7 @@ export interface AgentApiContract {
     workspaceRef?: import('./workspace-ref').WorkspaceRef,
   ): Promise<void>
   listRoles(): Promise<import('./agent-role').AgentRoleSummary[]>
+  installSkill(skillId: string): Promise<import('./agent-skill').AgentSkillSummary[]>
   listSkills(): Promise<import('./agent-skill').AgentSkillSummary[]>
   /** 当前会话可透传的后端原生 “/” 命令（ADR 0032）。 */
   listCommands(conversationId?: string): Promise<import('./agent-command').AgentCommandSummary[]>

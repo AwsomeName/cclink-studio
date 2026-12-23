@@ -292,6 +292,7 @@ export class FileService {
     this.externalWriteGrants.delete(rendererId)
     for (const key of this.pendingExternalWrites.keys())
       if (key.startsWith(rendererId + ':')) this.pendingExternalWrites.delete(key)
+    this.searches.delete(rendererId)
     this.activatedWorkspacePaths.delete(rendererId)
   }
 
@@ -1119,57 +1120,170 @@ export class FileService {
   }
 
   /** 主进程拥有的有界工作空间搜索；不跟随符号链接，且在扫描期间持续复核工作空间。 */
+  private readonly searches = new Map<number, string>()
+
   async searchWorkspace(input: FsSearchWorkspaceInput): Promise<FsSearchWorkspaceResult> {
     const root = resolve(input.workspaceKey)
-    const activeRoot = this.getCurrentAccessRoot()
-    if (!activeRoot || resolve(activeRoot) !== root) {
-      throw new Error('STALE_WORKSPACE: 搜索请求不属于当前工作空间')
+    const context = this.accessContexts.getStore()
+    const renderer = context?.rendererId
+    const globalSearch = !!input.scope || input.includeText
+    const assertCurrent = () => {
+      context?.assertCurrent?.()
+      const active = this.getCurrentAccessRoot()
+      if (
+        !active ||
+        resolve(active) !== root ||
+        (globalSearch && renderer !== undefined && this.searches.get(renderer) !== input.requestId)
+      )
+        throw Error('STALE_WORKSPACE: 搜索请求已失效')
     }
-    const safeRoot = await this.validatePath(root)
-    const canonicalRoot = await realpath(safeRoot)
+    if (globalSearch && renderer !== undefined) this.searches.set(renderer, input.requestId)
+    assertCurrent()
+    const roots = new Set([root])
+    if (input.scope === 'registered') {
+      if (
+        renderer === undefined ||
+        context?.trustedWorkspace ||
+        context?.ownerDeskFiles ||
+        context?.spaceEdit
+      )
+        throw Error('仅工作台可搜索全部本地项目')
+      const registered = new Set(this.listRegisteredWorkspaces().map((path) => resolve(path)))
+      for (const path of input.projectPaths ?? [])
+        if (registered.has(resolve(path))) roots.add(resolve(path))
+    }
     const query = input.query.trim().toLocaleLowerCase()
     const limit = input.maxResults ?? DEFAULT_SEARCH_RESULT_LIMIT
     const results: FsSearchWorkspaceResult['results'] = []
-    let scannedEntries = 0
-    let truncated = false
-    const pending = [safeRoot]
-
-    while (pending.length > 0) {
-      const active = this.getCurrentAccessRoot()
-      if (!active || resolve(active) !== root) {
-        throw new Error('STALE_WORKSPACE: 搜索期间工作空间已切换')
+    const candidates: typeof results = []
+    const pending = Array.from(roots, (base) => ({ base, directory: base }))
+    const accepted = new Map<string, string>()
+    const seen = new Set<string>()
+    let scannedEntries = 0,
+      skippedRoots = 0,
+      truncated = false
+    for (let i = 0; i < pending.length; i++) {
+      assertCurrent()
+      const { directory, base } = pending[i]
+      let entries
+      try {
+        const canonical = await realpath(await this.validatePath(directory))
+        if (directory === base) accepted.set(base, canonical)
+        if (!isPathWithin(accepted.get(base)!, canonical))
+          throw Error('OUTSIDE_WORKSPACE: 搜索目录逃逸工作空间')
+        if (seen.has(canonical)) continue
+        seen.add(canonical)
+        entries = await readdir(directory, { withFileTypes: true })
+      } catch (error) {
+        if (!globalSearch || directory === root) throw error
+        if (directory === base) {
+          skippedRoots++
+          accepted.delete(base)
+        } else truncated = true
+        continue
       }
-      const directory = pending.pop()!
-      const canonicalDirectory = await realpath(directory)
-      if (!isPathWithin(canonicalRoot, canonicalDirectory)) {
-        throw new Error('OUTSIDE_WORKSPACE: 搜索目录逃逸工作空间')
-      }
-      const entries = await readdir(directory, { withFileTypes: true })
       for (const entry of entries) {
-        scannedEntries += 1
-        const entryPath = join(directory, entry.name)
-        if (entry.isSymbolicLink()) continue
-        const type = entry.isDirectory() ? ('directory' as const) : ('file' as const)
-        if (entry.name.toLocaleLowerCase().includes(query)) {
+        scannedEntries++
+        if (globalSearch && scannedEntries > 50000) {
+          truncated = true
+          break
+        }
+        if (entry.isSymbolicLink() || (!entry.isDirectory() && !entry.isFile())) continue
+        const path = join(directory, entry.name)
+        const extension = entry.isFile() ? extname(entry.name).toLowerCase() : undefined
+        const item: (typeof results)[number] = {
+          name: entry.name,
+          path,
+          type: entry.isFile() ? 'file' : 'directory',
+          extension,
+          ...(globalSearch ? { root: base } : {}),
+        }
+        const hidden = entry.name.startsWith('.')
+        if (
+          entry.isDirectory() &&
+          !SEARCH_IGNORED_DIRECTORIES.has(entry.name) &&
+          !(globalSearch && hidden)
+        )
+          pending.push({ base, directory: path })
+        if (globalSearch && !entry.isFile()) continue
+        const subject = globalSearch ? relative(base, path) : entry.name
+        if (subject.toLocaleLowerCase().includes(query)) {
           if (results.length >= limit) {
             truncated = true
             break
           }
-          results.push({
-            name: entry.name,
-            path: entryPath,
-            type,
-            extension: entry.isFile() ? extname(entry.name).toLowerCase() : undefined,
-          })
-        }
-        if (entry.isDirectory() && !SEARCH_IGNORED_DIRECTORIES.has(entry.name)) {
-          pending.push(entryPath)
+          results.push(item)
+        } else if (
+          input.includeText &&
+          !hidden &&
+          extension &&
+          /^(?:\.(?:md|mdx|txt|csv|ts|tsx|js|jsx|mjs|cjs|css|scss|html|json|jsonc|yaml|yml|toml|xml|ini|py|go|rs|java|c|cpp|h|hpp|swift|sh|sql|vue|rb|kt|tex))$/.test(
+            extension,
+          )
+        ) {
+          if (candidates.length < 1200) candidates.push(item)
+          else truncated = true
         }
       }
-      if (truncated) break
+      if (results.length >= limit || (globalSearch && scannedEntries > 50000)) {
+        truncated ||= i + 1 < pending.length
+        break
+      }
     }
-
-    return { ...input, query: input.query.trim(), results, truncated, scannedEntries }
+    let bytes = 0
+    for (let i = 0; i < candidates.length; i += 6) {
+      assertCurrent()
+      if (results.length >= limit || bytes >= 24 * 1024 * 1024) {
+        truncated = true
+        break
+      }
+      const matches = await Promise.all(
+        candidates.slice(i, i + 6).map(async (item) => {
+          try {
+            const { buffer } = await readAuthorizedFile(
+              async (path) => {
+                assertCurrent()
+                const safe = await this.validatePath(path)
+                const real = await realpath(safe)
+                if (!isPathWithin(accepted.get(item.root!)!, real)) throw Error('OUTSIDE_WORKSPACE')
+                // Keep the registered spelling on repeat checks (macOS /var → /private/var).
+                return safe
+              },
+              item.path,
+              512 * 1024,
+            )
+            bytes += buffer.length
+            if (buffer.includes(0)) return
+            const text = buffer.toString('utf8')
+            const at = text.toLocaleLowerCase().indexOf(query)
+            if (at < 0) return
+            const line = text.slice(0, at).split('\n').length
+            const snippet = text
+              .slice(Math.max(text.lastIndexOf('\n', at) + 1, at - 45), at + 105)
+              .split('\n')[0]
+              .trim()
+            return { ...item, line, snippet }
+          } catch {
+            truncated = true
+            return
+          }
+        }),
+      )
+      for (const item of matches)
+        if (item) {
+          if (results.length < limit) results.push(item)
+          else truncated = true
+        }
+    }
+    assertCurrent()
+    return {
+      ...input,
+      query: input.query.trim(),
+      results,
+      truncated,
+      scannedEntries,
+      ...(globalSearch ? { roots: [...accepted.keys()], skippedRoots } : {}),
+    }
   }
 
   private agentRelocationRoot() {

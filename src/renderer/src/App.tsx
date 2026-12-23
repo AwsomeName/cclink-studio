@@ -40,6 +40,7 @@ import {
 } from './components/common/Icons'
 import { ErrorBoundary } from './components/common/ErrorBoundary'
 import { PanelErrorFallback } from './components/common/ErrorFallback'
+import { GlobalSearch, SearchEntry } from './features/global-search/GlobalSearch'
 import { CommandPalette } from './components/command-palette/CommandPalette'
 import {
   buildKeyboardContextMenuInput,
@@ -554,6 +555,7 @@ function MainLayout(): React.ReactElement {
             </button>
           }
         />
+        <SearchEntry />
         <div className="app-topbar-right">
           {activeWorkspaceRef.kind === 'local' && (
             <WechatEntry entryRef={wechatEntry} status={wechatStatus} />
@@ -786,6 +788,7 @@ function MainLayout(): React.ReactElement {
       </HubProvider>
       <StatusBar />
       <CommandPalette />
+      <GlobalSearch />
       <ShortcutHelp context={inlineShortcutHelp ? null : shortcutHelp} />
       <ContextMenuHost />
       <WorkspaceOpenSurface anchorRef={workspaceOpenButtonRef} />

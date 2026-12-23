@@ -525,9 +525,18 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     )
   })
 
+  handle(agentIpc.installSkill, (_event, skillId) => {
+    const registry = deps.getAgentRoleRegistry?.()
+    if (!registry) throw Error('Skill 注册表未就绪')
+    return registry.skills.install(skillId)
+  })
   handle(agentIpc.listSkills, () => {
     const agentBridge = requireAgentBridge()
-    return agentBridge?.listSkills() ?? listBuiltinAgentSkills()
+    return (
+      agentBridge?.listSkills() ??
+      deps.getAgentRoleRegistry?.()?.skills?.list() ??
+      listBuiltinAgentSkills()
+    )
   })
 
   handle(agentIpc.listCommands, async (_event, ...args) => {
