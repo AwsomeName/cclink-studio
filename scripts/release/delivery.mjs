@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join, posix, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { setTimeout as delay } from 'node:timers/promises'
 import {
   isAlive,
   latestPath,
@@ -67,7 +66,7 @@ export function taskSummary(attempts) {
 
 export function delivery(
   root = process.cwd(),
-  { check = runAffected, trusted = (url) => repository.test(url), schedule, batchMs = 0 } = {},
+  { check = runAffected, trusted = (url) => repository.test(url) } = {},
 ) {
   const git = (args, env = {}) =>
     clean(
@@ -83,14 +82,6 @@ export function delivery(
   const common = resolve(root, git(['rev-parse', '--git-common-dir']))
   const directory = join(common, 'studio-delivery')
   const receipt = (sha) => join(directory, sha + '.json')
-  const batchPath = (sha) => join(directory, 'batches', sha + '.json')
-  const jobPath = (sha) => join(directory, 'jobs', sha + '.json')
-  function job(sha) {
-    const item = readRecord(jobPath(sha))
-    return item?.state === 'running' && !isAlive(item.pid)
-      ? { ...item, state: 'interrupted' }
-      : item
-  }
   const head = () => git(['rev-parse', 'HEAD'])
   const guard = () => {
     if (git(['rev-parse', '--show-prefix']) || git(['symbolic-ref', '-q', 'HEAD']) !== local)
@@ -176,7 +167,7 @@ export function delivery(
         !isDeepStrictEqual(record.paths, paths) ||
         !isDeepStrictEqual(record.checks, affectedChecks(paths)) ||
         record.tree !== git(['rev-parse', sha + '^{tree}']) ||
-        record.state !== 'ready'
+        !['ready', 'local'].includes(record.state)
       )
         throw Error('禁止代推未登记或范围不符的提交 ' + sha + '，请先核对归属')
       backlog.push(sha)
@@ -191,59 +182,39 @@ export function delivery(
     return pending()
   }
 
+  let checkedSha
+  async function checkLocal(expected) {
+    guard()
+    if (head() !== expected) throw Error('专项检查前 main 已变化')
+    const localCommits = pending()
+      .map((sha) => readRecord(receipt(sha)))
+      .filter((row) => row.state === 'local')
+    if (!localCommits.length) return
+    const paths = [...new Set(localCommits.flatMap((row) => row.paths))]
+    const checks = affectedChecks(paths)
+    await check(
+      { base: expected, tree: git(['rev-parse', expected + '^{tree}']), paths, checks },
+      common,
+    )
+    if (head() !== expected) throw Error('专项检查期间 main 已变化，请重新核对')
+    checkedSha = expected
+  }
+
   // Caller owns the shared release lock. Never substitute a moving HEAD for the reviewed tip.
   function flush(expected = head(), fetch = true) {
     const backlog = fetch ? refresh() : pending()
     const sha = backlog.at(-1) ?? git(['rev-parse', remote])
     if (sha !== expected || sha !== head()) throw Error('推送前 main 已变化')
+    if (checkedSha !== sha && backlog.some((id) => readRecord(receipt(id)).state === 'local'))
+      throw Error('本地提交尚未由发版会话统一完成专项检查')
     if (backlog.length) {
       console.log('推送已登记提交', backlog)
       git(['push', '--no-follow-tags', 'origin', sha + ':' + local])
     }
     if (git(['ls-remote', '--heads', 'origin', local]).split(/\s/)[0] !== sha || head() !== sha)
       throw Error('远端或本地 main 已变化，请重新核对')
-    if (readRecord(receipt(sha))) {
-      saveRecord(latestPath(common), { sha })
-      mkdirSync(join(directory, 'batches'), { recursive: true, mode: 0o700 })
-      for (const member of backlog.length ? backlog : [sha]) saveRecord(batchPath(member), { sha })
-    }
+    if (readRecord(receipt(sha))) saveRecord(latestPath(common), { sha })
     return sha
-  }
-
-  // Only the first waiter pushes the reviewed chain. The others report their
-  // own commit and the exact tip that actually triggered CI.
-  async function publish(member, retry = false) {
-    if (!retry && batchMs) {
-      const deadline = Date.now() + 60_000
-      await delay(batchMs)
-      while (
-        Date.now() < deadline &&
-        !readRecord(batchPath(member)) &&
-        records(tasks).some(
-          (task) => ['checking', 'committing'].includes(task.state) && isAlive(task.pid),
-        )
-      )
-        await delay(500)
-    }
-    return withLock(mainLock(common), { kind: 'delivery' }, async () => {
-      guard()
-      const sent = readRecord(batchPath(member))
-      if (sent && !retry) {
-        git(['merge-base', '--is-ancestor', member, sent.sha])
-        git(['merge-base', '--is-ancestor', sent.sha, remote])
-        return sent.sha
-      }
-      if (retry && member !== head()) throw Error('恢复期间 main 已变化，请重新核对')
-      git(['merge-base', '--is-ancestor', member, head()])
-      const sha = flush()
-      if (!readRecord(receipt(sha))) throw Error('当前提交没有本机交付登记，不能自动执行')
-      if (member !== sha && !sent) saveRecord(batchPath(member), { sha })
-      if (schedule && job(sha)?.state !== 'running') {
-        mkdirSync(join(directory, 'jobs'), { recursive: true, mode: 0o700 })
-        await schedule(sha, jobPath(sha))
-      }
-      return sha
-    })
   }
 
   const tasks = join(directory, 'tasks')
@@ -256,6 +227,38 @@ export function delivery(
       conclusion: run.conclusion,
       url: run.url,
       observedAt: new Date(),
+    })
+  }
+
+  function recordCommit(message, files, candidate, current, tested) {
+    git(['add', '--', ...files])
+    git(['commit', '--only', '-m', message, '--', ...files])
+    const sha = head()
+    if (
+      git(['show', '-s', '--format=%P', sha]) !== current.base ||
+      git(['rev-parse', sha + '^{tree}']) !== current.tree
+    )
+      throw Error('实际提交与复核范围不符，保留本地提交，禁止推送 ' + sha)
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    saveRecord(receipt(sha), {
+      sha,
+      parent: current.base,
+      tree: current.tree,
+      testedTree: tested ? candidate.tree : undefined,
+      paths: current.paths,
+      checks: current.checks,
+      state: tested ? 'ready' : 'local',
+    })
+    console.log('已登记 ' + sha)
+
+    return sha
+  }
+
+  function commitLocal(message, files) {
+    if (!message.trim() || /^chore: prepare v/.test(message)) throw Error('请提供开发提交说明')
+    return withLock(mainLock(common), { kind: 'local' }, () => {
+      const current = snapshot(files)
+      return recordCommit(message, files, current, current, false)
     })
   }
 
@@ -296,29 +299,9 @@ export function delivery(
         if (current.diff !== candidate.diff)
           throw Error('专项检查后文件或基线内容已变化，请复核后重试')
         git(['merge-base', '--is-ancestor', candidate.base, current.base])
-        git(['add', '--', ...files])
-        git(['commit', '--only', '-m', message, '--', ...files])
-        const sha = head()
-        if (
-          git(['show', '-s', '--format=%P', sha]) !== current.base ||
-          git(['rev-parse', sha + '^{tree}']) !== current.tree
-        )
-          throw Error('实际提交与复核范围不符，保留本地提交，禁止推送 ' + sha)
-        mkdirSync(directory, { recursive: true, mode: 0o700 })
-        saveRecord(receipt(sha), {
-          sha,
-          parent: current.base,
-          tree: current.tree,
-          testedTree: candidate.tree,
-          paths: current.paths,
-          checks: current.checks,
-          state: 'ready',
-        })
-        console.log('已登记 ' + sha)
-        return sha
+        const sha = recordCommit(message, files, candidate, current, true)
+        return flush(sha, false)
       })
-      saveRecord(path, { ...task, state: 'registered', sha: submitted })
-      await publish(submitted)
       rmSync(path, { force: true })
       return submitted
     } catch (error) {
@@ -328,7 +311,11 @@ export function delivery(
   }
 
   async function resume() {
-    return publish(head(), true)
+    return withLock(mainLock(common), { kind: 'resume' }, async () => {
+      const sha = flush()
+      if (!readRecord(receipt(sha))) throw Error('当前提交没有本机交付登记，不能自动执行')
+      return sha
+    })
   }
   function noteSuperseded(sha) {
     if (!/^[0-9a-f]{40}$/.test(sha)) throw Error('无效 Mac SHA')
@@ -382,20 +369,17 @@ export function delivery(
       .map((line) => {
         const [sha, message] = line.split('\0')
         const mac = readRecord(macResultPath(common, sha))
-        const batch = readRecord(batchPath(sha))?.sha
-        const state = job(sha)
         const ci = live.get(sha) ?? readRecord(ciPath(sha))
         return {
           sha,
           message,
-          batch,
           registered: !!readRecord(receipt(sha)),
           mac:
-            desktop?.sha === sha || queue.some((job) => job.sha === sha && job.headless)
+            desktop?.sha === sha
               ? 'running'
               : queue.some((job) => job.sha === sha)
                 ? 'queued'
-                : (mac?.state ?? state?.mac ?? state?.state),
+                : mac?.state,
           // Older superseded records used the last visited step as a failure.
           failures: mac?.state === 'superseded' && !mac.supersededAt ? undefined : mac?.failures,
           ci: ci?.conclusion || ci?.status,
@@ -421,7 +405,6 @@ export function delivery(
       ),
       publisher: readRecord(publisherLock(common)),
       queue,
-      verification: job(tip),
       mac: readRecord(macResultPath(common, tip)),
       ci: live.get(tip) ?? readRecord(ciPath(tip)),
       originMain: base,
@@ -442,12 +425,9 @@ export function delivery(
     git(['worktree', 'add', '-b', 'codex/' + name, path, remote])
     return path
   }
-  function progress(member) {
-    const sha = readRecord(batchPath(member))?.sha ?? member
-    return { sha, verification: job(sha), ci: readRecord(ciPath(sha)) }
-  }
   return {
-    common,
+    commitLocal,
+    checkLocal,
     submit,
     flush,
     resume,
@@ -456,7 +436,6 @@ export function delivery(
     isolate,
     noteCi,
     noteSuperseded,
-    progress,
   }
 }
 
@@ -471,7 +450,6 @@ export function printDeliveryStatus(status) {
       entry.message,
       local.has(entry.sha) ? '仅本地' : '已在 origin/main',
       entry.registered ? '已登记' : '未登记',
-      entry.batch && entry.batch !== entry.sha ? '随批次 ' + entry.batch.slice(0, 10) : '',
       refreshedCi.includes(entry.sha) ? 'Linux' : 'Linux 本机记录',
       entry.ci ?? '未记录',
       'Mac',

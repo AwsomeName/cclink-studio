@@ -521,6 +521,7 @@ async function release(options) {
   assertTagAvailable(tag)
   await confirmRelease(tag, false, options.yes)
   const token = getGitHubToken()
+  await repo.checkLocal(sourceSha)
   return releaseStages(commonDirectory(), {
     prepare: () => repo.flush(sourceSha),
     verify: async () => {

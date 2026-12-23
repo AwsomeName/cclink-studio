@@ -214,9 +214,7 @@ export async function scheduledVerification(
         if (report) setStatus('pending')
         await execute(async (step, check) => {
           result.step = step
-          const desktop = step !== 'install' && step !== 'verify'
-          if ((await run(step, check, { desktop })) === 'superseded' || shouldStop())
-            throw cancelled
+          if ((await run(step, check)) === 'superseded' || shouldStop()) throw cancelled
         })
         if (shouldStop()) throw cancelled
         if (report) setStatus('success')

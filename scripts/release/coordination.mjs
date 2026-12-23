@@ -135,37 +135,16 @@ export async function withMacQueue(common, record, task, { superseded, interval 
   }
   saveRecord(path, ticket)
   try {
-    let admitted = false
-    const run = (step, execute, { desktop = true } = {}) => {
-      // The admitted suite keeps the first verification ticket throughout.
-      // Only focused Electron checks can use the desktop during a headless step.
-      if (!desktop) {
-        if (ticket.kind !== 'verify' || !admitted || !['install', 'verify'].includes(step))
-          throw Error('未经调度或需要桌面的检查不能并行')
-        if (superseded?.()) return 'superseded'
-        delete ticket.yieldThrough
-        ticket.headless = step
-        saveRecord(path, ticket)
-        return execute()
-      }
+    const run = (step, execute) => {
       if (ticket.kind === 'verify') {
-        delete ticket.headless
         ticket.yieldThrough = process.hrtime.bigint().toString()
         saveRecord(path, ticket)
       }
-      return withLock(
-        macLock(common),
-        { ...ticket, step },
-        (waiting) => {
-          if (step === 'prepare') admitted = true
-          return execute(waiting)
-        },
-        {
-          interval,
-          superseded,
-          canEnter: () => macQueue(common)[0]?.id === id,
-        },
-      )
+      return withLock(macLock(common), { ...ticket, step }, execute, {
+        interval,
+        superseded,
+        canEnter: () => macQueue(common)[0]?.id === id,
+      })
     }
     return await task(run)
   } finally {
