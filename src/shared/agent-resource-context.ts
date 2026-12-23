@@ -3,6 +3,8 @@ import type { BrowserPageDiagnosticSummary, BrowserViewState } from './ipc/brows
 import type { PermissionMode } from './settings-constants'
 import type { WorkspaceRef } from './workspace-ref'
 
+export const MAX_CONTEXT_RESOURCES = 20
+
 export type AgentTaskIntentKind =
   | 'browser_login'
   | 'browser_navigation'

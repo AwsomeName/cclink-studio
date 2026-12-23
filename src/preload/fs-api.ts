@@ -1,8 +1,11 @@
-import { ipcRenderer, type IpcRendererEvent } from 'electron'
+import { webUtils, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { fsIpc, fsIpcEvents, parseFsWatchDirEvent, type FsApiContract } from '../shared/ipc/fs'
 import { invokeIpcContract } from './ipc-contract-client'
 
 export const fsApi: FsApiContract = {
+  pathForFile: (file) => webUtils.getPathForFile(file),
+  fileCopyRevision: () => invokeIpcContract(fsIpc.fileCopyRevision),
+  pasteFiles: (input) => invokeIpcContract(fsIpc.pasteFiles, input),
   getHomePath: () => invokeIpcContract(fsIpc.getHomePath),
   readDir: (dirPath) => invokeIpcContract(fsIpc.readDir, dirPath),
   browseDirectory: (input) => invokeIpcContract(fsIpc.browseDirectory, input),

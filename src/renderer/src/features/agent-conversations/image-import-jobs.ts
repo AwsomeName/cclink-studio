@@ -160,7 +160,14 @@ export function startImageImport(
           .slice(available)
           .map((image) => `${image.name}：当前附件已满（最多 ${MAX_AGENT_IMAGES} 张），请重新添加`),
       )
-      const ready = result.attachments.slice(0, available)
+      const ready = result.attachments
+        .slice(0, available)
+        .filter(
+          (image) =>
+            !target
+              .getImages()
+              .some((existing) => existing.name === image.name && existing.data === image.data),
+        )
       if (ready.length) {
         target.accept(ready)
         const saved = target.getImages()

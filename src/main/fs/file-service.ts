@@ -1,3 +1,4 @@
+import type { ClipboardSource } from './file-clipboard'
 import { externalOpenQueue } from './external-open-queue'
 import { checkLocalAvailability, inspectLocalContent } from './inspect-local-file'
 import {
@@ -6,6 +7,7 @@ import {
   isMacPackagePath,
   packageOpenError,
   type LocalFileInfo,
+  type LocalFileCheckMode,
 } from '../../shared/local-open'
 import { machineBrowseGuard, MACHINE_BROWSE_PROTECTED } from './machine-browse'
 export { MACHINE_BROWSE_PROTECTED } from './machine-browse'
@@ -55,6 +57,8 @@ import type {
   FsBeginFileRelocationInput,
   FsCommitFileRelocationInput,
   FsFileRelocationJournalEntry,
+  ClipboardTarget,
+  ClipboardCopies,
   FsCopyEntryInput,
   FsCopyEntryResult,
   FsExtractZipResult,
@@ -94,6 +98,7 @@ import {
   type KicadProjectPreview,
 } from '../../shared/kicad-preview'
 
+const MAX_PASTE_FILE_BYTES = 256 * 1024 * 1024
 const FILE_PICKER_CAPABILITY_TTL_MS = 2 * 60 * 1000
 const FILE_PICKER_CAPABILITY_MAX_USES = 32
 const NON_PROJECT_DIRECTORIES = new Set(['.git', '.hg', '.svn', 'node_modules'])
@@ -531,17 +536,19 @@ export class FileService {
     return { path: canonical, size: info.size }
   }
 
-  async inspectLocalFile(
-    requested: string,
-    mode?: 'identity' | 'availability',
-  ): Promise<LocalFileInfo> {
+  async inspectLocalFile(requested: string, mode?: LocalFileCheckMode): Promise<LocalFileInfo> {
     const rendererId = this.accessContexts.getStore()?.rendererId
     if (rendererId === undefined) throw Error('仅工作台可打开本机文件')
     try {
       const { path, size } = await this.localFileIdentity(requested)
       const workspacePath = this.findKnownWorkspaceRoot(rendererId, path, true)
       if (mode === 'identity') return { path, size, workspacePath }
-      if (mode === 'availability') {
+      if (
+        mode === 'attachment' &&
+        (!(await lstat(requested)).isFile() || /\.alias$/i.test(requested))
+      )
+        throw Error('仅支持普通文件，链接或替身已跳过')
+      if (mode === 'availability' || mode === 'attachment') {
         await checkLocalAvailability(path)
         await this.readAuthorizedFile(path, Infinity, 0)
         return { path, size, workspacePath }
@@ -2189,6 +2196,56 @@ export class FileService {
     await rename(safeOld, safeNew)
   }
 
+  async pasteFiles(
+    input: ClipboardTarget,
+    source: NonNullable<ClipboardSource>,
+  ): Promise<ClipboardCopies> {
+    const check = () => {
+      this.accessContexts.getStore()?.assertCurrent?.()
+      if (
+        !this.accessContexts.getStore()?.rendererId ||
+        this.getActiveWorkspace() !== input.targetWorkspacePath
+      )
+        throw Error('请先切换到目标文件所在的本地项目')
+    }
+    check()
+    const target = await this.validateWorkspaceTarget(
+      input.targetWorkspacePath,
+      input.targetDirectory,
+      { allowWorkspaceRoot: true, write: true },
+    )
+    if ('png' in source) {
+      const name = '截图 ' + new Date().toISOString().replaceAll(':', '-').slice(0, 19) + '.png'
+      const destinationPath = await uniqueCopyPath(target.targetPath, name, false)
+      await this.validatePath(destinationPath, 'write')
+      check()
+      await writeFile(destinationPath, source.png, { flag: 'wx', mode: 0o600 })
+      return { copied: [{ sourcePath: '', destinationPath }], errors: [] }
+    }
+    const result: ClipboardCopies = { copied: [], errors: [] }
+    for (const path of source.paths) {
+      check()
+      try {
+        const info = await this.inspectLocalFile(path, 'attachment')
+        if (info.size > MAX_PASTE_FILE_BYTES) throw Error('单个文件超过粘贴上限 256 MiB')
+        check()
+        result.copied.push(await this.copyValidatedEntry(info.path, target.targetPath, true))
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        const reason =
+          code === 'ENOENT'
+            ? '原件已移动或删除'
+            : code === 'EACCES' || code === 'EPERM'
+              ? '没有访问权限'
+              : code
+                ? '复制失败'
+                : (error as Error).message
+        result.errors.push(basename(path) + '：' + reason)
+      }
+    }
+    return result
+  }
+
   /** 复制文件或目录；目标同名时生成不覆盖的“副本”名称。 */
   async copyEntry(input: FsCopyEntryInput): Promise<FsCopyEntryResult> {
     const sourceScope = await this.validateWorkspaceTarget(
@@ -2207,41 +2264,52 @@ export class FileService {
       throw new Error('不能复制工作区根目录')
     }
 
-    const [sourceStat, targetStat] = await Promise.all([
-      lstat(sourceScope.targetPath),
-      stat(targetScope.targetPath),
-    ])
+    return this.copyValidatedEntry(sourceScope.targetPath, targetScope.targetPath, false)
+  }
+
+  private async copyValidatedEntry(
+    sourcePath: string,
+    targetDirectory: string,
+    external: boolean,
+  ): Promise<FsCopyEntryResult> {
+    const [sourceStat, targetStat] = await Promise.all([lstat(sourcePath), stat(targetDirectory)])
+    if (external && !sourceStat.isFile()) throw Error('仅支持粘贴普通文件')
     if (!targetStat.isDirectory()) throw new Error('ENOTDIR: 粘贴目标不是文件夹')
     if (
       sourceStat.isDirectory() &&
-      (targetScope.targetPath === sourceScope.targetPath ||
-        targetScope.targetPath.startsWith(`${sourceScope.targetPath}${sep}`))
+      (targetDirectory === sourcePath || targetDirectory.startsWith(`${sourcePath}${sep}`))
     ) {
       throw new Error('EINVAL: 文件夹不能复制到自身或其子目录')
     }
 
-    const markdownDocument = sourceStat.isFile() && isMarkdownDocumentPath(sourceScope.targetPath)
+    const markdownDocument = !external && sourceStat.isFile() && isMarkdownDocumentPath(sourcePath)
     const destinationPath = markdownDocument
-      ? await uniqueMarkdownCopyPath(targetScope.targetPath, basename(sourceScope.targetPath))
-      : await uniqueCopyPath(
-          targetScope.targetPath,
-          basename(sourceScope.targetPath),
-          sourceStat.isDirectory(),
-        )
+      ? await uniqueMarkdownCopyPath(targetDirectory, basename(sourcePath))
+      : await uniqueCopyPath(targetDirectory, basename(sourcePath), sourceStat.isDirectory())
+    if (external) {
+      await this.validatePath(destinationPath, 'write')
+      this.accessContexts.getStore()?.assertCurrent?.()
+      // Finder imports only the selected bytes, never a linked .assets directory.
+      const data = await this.readAuthorizedFile(sourcePath, MAX_PASTE_FILE_BYTES)
+      this.accessContexts.getStore()?.assertCurrent?.()
+      await this.validatePath(destinationPath, 'write')
+      await writeFile(destinationPath, data.buffer, { flag: 'wx', mode: 0o600 })
+      return { sourcePath, destinationPath }
+    }
     if (markdownDocument) {
-      const source = await this.readTextDocument(sourceScope.targetPath)
+      const source = await this.readTextDocument(sourcePath)
       await this.saveMarkdownDocumentAs({
-        sourcePath: sourceScope.targetPath,
+        sourcePath,
         targetPath: destinationPath,
         content: source.content,
       })
       return {
-        sourcePath: sourceScope.targetPath,
+        sourcePath,
         destinationPath,
       }
     }
     try {
-      await cp(sourceScope.targetPath, destinationPath, {
+      await cp(sourcePath, destinationPath, {
         recursive: sourceStat.isDirectory(),
         force: false,
         errorOnExist: true,
@@ -2254,7 +2322,7 @@ export class FileService {
       throw error
     }
     return {
-      sourcePath: sourceScope.targetPath,
+      sourcePath,
       destinationPath,
     }
   }

@@ -112,10 +112,6 @@ function parentPath(path: string): string {
   return index > 0 ? path.slice(0, index) : '/'
 }
 
-function pasteTargetDirectory(target: FileTarget): string {
-  return target.fileType === 'directory' ? target.path : parentPath(target.path)
-}
-
 function toWorkspaceRelativePath(filePath: string, workspacePath: string | null): string {
   if (!workspacePath) return filePath
   const root = workspacePath.replace(/\/+$/, '')
@@ -470,10 +466,10 @@ export function createFileContextCommands(): Command[] {
       shortcut: '⌘C',
       contextOnly: true,
       category: '文件',
-      action: (context) => {
+      action: async (context) => {
         const target = requireFileTarget(context)
         if (!target.workspaceKey) throw new Error('当前文件没有本地工作区归属')
-        useFsStore.getState().copyEntryToClipboard({
+        await useFsStore.getState().copyEntryToClipboard({
           workspacePath: target.workspaceKey,
           path: target.path,
           name: target.name,
@@ -491,30 +487,30 @@ export function createFileContextCommands(): Command[] {
       risk: 'local-write',
       enabled: (context) => {
         const target = fileTarget(context)
-        const clipboardEntry = useFsStore.getState().clipboardEntry
-        if (!target) return { enabled: false, reason: '粘贴目标已失效' }
-        if (!clipboardEntry) return { enabled: false, reason: '尚未复制文件或文件夹' }
-        const targetDirectory = pasteTargetDirectory(target)
-        if (
-          clipboardEntry.fileType === 'directory' &&
-          (targetDirectory === clipboardEntry.path ||
-            targetDirectory.startsWith(`${clipboardEntry.path}/`))
-        ) {
-          return { enabled: false, reason: '文件夹不能复制到自身或其子目录' }
-        }
-        return true
+        return target?.workspaceKey ? true : { enabled: false, reason: '粘贴目标已失效' }
       },
       action: async (context) => {
-        const target = requireFileTarget(context)
+        const raw = fileTarget(context)
+        const target =
+          raw &&
+          raw.fileType === 'directory' &&
+          raw.path === useFsStore.getState().workspacePath &&
+          raw.workspaceKey === raw.path
+            ? raw
+            : requireFileTarget(context)
         const result = await useFsStore.getState().pasteClipboardEntry(target.path, target.fileType)
         if (!result) {
           throw new Error(useFsStore.getState().operationError ?? '文件粘贴失败')
         }
+        const message =
+          result.count && result.count > 1
+            ? '已粘贴 ' + result.count + ' 个文件'
+            : '已粘贴为 ' + result.destinationPath.split('/').at(-1)
         useToastStore
           .getState()
           .show(
-            `已粘贴为 ${result.destinationPath.slice(result.destinationPath.lastIndexOf('/') + 1)}`,
-            'success',
+            result.errors?.length ? message + '，已跳过 ' + result.errors.join('、') : message,
+            result.errors?.length ? 'warning' : 'success',
           )
       },
     },

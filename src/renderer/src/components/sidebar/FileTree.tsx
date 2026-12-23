@@ -375,8 +375,10 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
       <div
         className={`file-tree ${dropTargetPath === workspacePath ? 'drop-target-root' : ''}`}
         ref={treeRef}
+        tabIndex={0}
         onClick={(event) => {
           if (event.target !== event.currentTarget) return
+          event.currentTarget.focus()
           setSelectedPath(null)
           useFsStore.setState({ lastSelectedPath: null })
         }}
@@ -392,8 +394,17 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
           })
           if (!shortcut) return
           const fsState = useFsStore.getState()
-          if (!fsState.workspacePath || !fsState.selectedPath) return
-          const node = findFileTreeNode(fsState.tree, fsState.selectedPath)
+          if (!fsState.workspacePath) return
+          const node = fsState.selectedPath
+            ? findFileTreeNode(fsState.tree, fsState.selectedPath)
+            : shortcut === 'paste'
+              ? {
+                  type: 'directory' as const,
+                  path: fsState.workspacePath,
+                  name: fsState.workspacePath.split('/').at(-1)!,
+                  extension: '',
+                }
+              : null
           if (!node) return
           event.preventDefault()
           event.stopPropagation()

@@ -22,7 +22,7 @@ import {
 } from '../features/agent-conversations/conversation-queue'
 import { markConversationDelta } from '../features/agent-conversations/conversation-save-batches'
 import { deskRuntimeBinding } from '@shared/owner/overrides'
-import { isTransientMount } from '../features/agent-conversations/payload'
+import { isMessageFile, isTransientMount } from '../features/agent-conversations/payload'
 import {
   pruneBrowserSnapshot,
   withoutClosedBrowserMounts,
@@ -2237,7 +2237,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         activeRunId: runId,
         activeImageDraft:
           conversation.messages.at(-1)?.role === 'user' &&
-          conversation.messages.at(-1)?.resources?.some((resource) => resource.kind === 'image')
+          conversation.messages
+            .at(-1)
+            ?.resources?.some((resource) => resource.kind === 'image' || isMessageFile(resource))
             ? {
                 runId,
                 messageId: conversation.messages.at(-1)!.id,

@@ -315,6 +315,7 @@ export interface AgentComposerToolbarProps {
   onCompactContext?: (instructions: string) => void
   onOpenResourceMenu?: () => void
   onOpenSkillMenu?: () => void
+  onAddFiles?: (files: File[]) => void
   onAddImages?: (files: File[]) => void
   imageDisabledReason?: string
   menuRequest?: { menu: 'runtime' | 'permission' | 'context'; nonce: number } | null
@@ -360,6 +361,7 @@ export function AgentComposerToolbarView({
   onOpenResourceMenu,
   onOpenSkillMenu,
   onAddImages,
+  onAddFiles,
 
   menu: { openMenu, setOpenMenu },
   sendButton,
@@ -466,13 +468,15 @@ export function AgentComposerToolbarView({
           <input
             ref={imageInputRef}
             type="file"
-            accept={AGENT_IMAGE_ACCEPT}
+            accept={onAddFiles ? undefined : AGENT_IMAGE_ACCEPT}
             multiple
             hidden
             onChange={(event) => {
               const files = Array.from(event.target.files ?? [])
               event.target.value = ''
-              if (files.length > 0 && !imageDisabledReason) onAddImages?.(files)
+              if (!files.length) return
+              if (onAddFiles) onAddFiles(files)
+              else if (!imageDisabledReason) onAddImages?.(files)
             }}
           />
           <button
@@ -491,18 +495,20 @@ export function AgentComposerToolbarView({
             onRequestClose={() => setOpenMenu(null)}
           >
             <button
-              disabled={!onAddImages || !!imageDisabledReason}
+              disabled={!onAddFiles && (!onAddImages || !!imageDisabledReason)}
               onClick={() => {
                 setOpenMenu(null)
-                if (!imageDisabledReason) imageInputRef.current?.click()
+                if (onAddFiles || !imageDisabledReason) imageInputRef.current?.click()
               }}
             >
               <IconFile size={13} />
               <span>
-                <strong>添加图片</strong>
+                <strong>{onAddFiles ? '添加文件或图片' : '添加图片'}</strong>
                 <em>
-                  {imageDisabledReason ??
-                    (onAddImages ? 'PNG、JPEG、GIF 或 WebP' : '当前会话不支持添加图片')}
+                  {onAddFiles
+                    ? '仅用于本条消息 · 可拖入或粘贴'
+                    : (imageDisabledReason ??
+                      (onAddImages ? 'PNG、JPEG、GIF 或 WebP' : '当前会话不支持添加图片'))}
                 </em>
               </span>
             </button>

@@ -1,6 +1,6 @@
 import { recoverConversationDraft } from './conversation-submission'
 import { pauseReplacements } from './conversation-queue'
-import { isTransientMount } from './payload'
+import { isMessageFile, isTransientMount } from './payload'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import { conversationQueueContextKey, type AgentConversationState } from './conversation-state'
 import type { AgentMountedResource } from '../../types'
@@ -69,7 +69,8 @@ export function recoverFailedImageDraft(
   const cleared = { ...conversation, activeImageDraft: undefined }
   const message = conversation.messages.find((item) => item.id === retry.messageId)
   const images = previewImages(message?.resources ?? [])
-  if (!message || !images?.length) return cleared
+  if (!message || !images || (!images.length && !retry.mountedResources.some(isMessageFile)))
+    return cleared
   const origin = retry.queueOrigin
   if (origin) {
     // A queued send always goes back to its own row, even with an empty composer.
@@ -91,7 +92,9 @@ export function recoverFailedImageDraft(
         },
         ...(conversation.queuedMessages ?? []),
       ],
-      messageQueuePauseReason: '图片消息发送失败，请检查后重试',
+      messageQueuePauseReason: images.length
+        ? '图片消息发送失败，请检查后重试'
+        : '文件消息发送失败，请检查后重试',
     }
   }
   const content =

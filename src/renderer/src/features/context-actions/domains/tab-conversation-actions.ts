@@ -93,53 +93,108 @@ async function mountConversationResource(
 }
 
 export async function attachLocalEntry(path: string, dropConversationId?: string) {
+  const result = await attachLocalFiles([path], dropConversationId)
+  if (result.errors.length) throw Error(result.errors.join('、'))
+}
+
+/** Attachment gestures are scoped to one draft. Explicit resource commands stay pinned. */
+export async function attachLocalFiles(
+  paths: string[],
+  conversationId?: string,
+  imageNames: string[] = [],
+  current = () => true,
+) {
   const workspace = activeWorkspace()
-  if (workspace.kind === 'remote') throw Error(REMOTE_REASON)
-  const id = dropConversationId ?? useAgentStore.getState().activeConversationId
+  const id = conversationId ?? useAgentStore.getState().activeConversationId
   const validate = () => {
     const conversation = useAgentStore.getState().conversations[id]
     if (
+      workspace.kind === 'remote' ||
+      conversation?.runtime.location !== 'local' ||
+      conversation?.handoff?.remote?.active
+    )
+      throw Error(REMOTE_REASON)
+    if (
+      !current() ||
       activeWorkspace() !== workspace ||
-      !conversation ||
       conversation.archivedAt ||
       workspaceRefKey(conversation.runtime.workspaceRef ?? { kind: 'global' }) !==
         workspaceRefKey(workspace)
     )
-      throw Error('请先打开当前工作台的会话')
+      throw Error('会话已切换，未附加文件')
+    return conversation
   }
   validate()
-  const info = await window.cclinkStudio.fs.resolveLocalFile(path, 'availability')
-  const inside =
-    workspace.kind === 'local' &&
-    isCurrentProjectFile(info.path, workspace.path, info.workspacePath)
-  if (!inside) {
-    if (!dropConversationId) throw Error('只能添加当前项目内的文件')
+  const errors: string[] = []
+  const files = new Map<string, number>()
+  const outside: string[] = []
+  for (const path of paths) {
+    validate()
+    try {
+      const info = await window.cclinkStudio.fs.resolveLocalFile(path, 'attachment')
+      if (info.path.length > 1024) throw Error('路径太长，请缩短文件路径')
+      if (files.has(info.path)) continue
+      const inside =
+        workspace.kind === 'local' &&
+        isCurrentProjectFile(info.path, workspace.path, info.workspacePath)
+      if (!inside) {
+        if (!conversationId) throw Error('只能添加当前项目内的文件')
+        outside.push(info.path)
+      }
+      files.set(info.path, info.size)
+    } catch (error) {
+      errors.push(path.split('/').at(-1) + '：' + (error as Error).message)
+    }
+  }
+  const mounted = (path: string) =>
+    validate().mountedResources.some((r) => r.kind === 'file' && r.ref.path === path)
+  const confirm = outside.filter((path) => !mounted(path))
+  if (confirm.length) {
     const answer = await window.cclinkStudio.dialog.showMessageBox({
       type: 'question',
       title: '附加本机文件',
-      message: '将项目外文件附加到本机会话？',
-      detail: info.path,
+      message: '将项目外文件引用附加到本条消息？',
+      detail: [
+        '仅引用原件，不复制到项目。',
+        ...confirm,
+        imageNames.length ? '同批图片附件：' + imageNames.join('、') : '',
+        ...errors,
+      ]
+        .filter(Boolean)
+        .join('\n'),
       buttons: ['附加', '取消'],
       defaultId: 1,
       cancelId: 1,
     })
-    if (answer.response !== 0) return
+    if (answer.response !== 0) return { cancelled: true, errors: [] }
   }
   validate()
-  if (!dropConversationId) {
-    useUIStore.getState().showAgentChat()
-    requestAnimationFrame(focusAgentComposer)
+  for (const [path, size] of files) {
+    const label = path.split('/').at(-1)!
+    if (conversationId && mounted(path)) {
+      errors.push(label + ' 已在当前草稿中')
+      continue
+    }
+    const resource = {
+      id: path.length > 500 ? 'file:' + crypto.randomUUID() : 'file:' + path,
+      kind: 'file' as const,
+      label,
+      detail: path,
+      ref: { type: 'file' as const, path },
+    }
+    if (conversationId)
+      await mountFileResource(
+        { ...resource, messageOnly: true, detail: path + ' · ' + size + ' B' },
+        id,
+        workspace.kind === 'local' ? workspace.path : null,
+      )
+    else {
+      useUIStore.getState().showAgentChat()
+      requestAnimationFrame(focusAgentComposer)
+      await mountConversationResource(resource, id)
+    }
   }
-  await mountConversationResource(
-    {
-      id: 'file:' + info.path,
-      kind: 'file',
-      label: info.path.split('/').at(-1)!,
-      detail: info.path,
-      ref: { type: 'file', path: info.path },
-    },
-    id,
-  )
+  return { cancelled: false, errors }
 }
 
 function requireTab(context?: CommandContext): Tab {

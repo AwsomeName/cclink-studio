@@ -49,6 +49,9 @@ export function localFileOwnership(
   }
 }
 
+export type LocalFileCheckMode = 'identity' | 'availability' | 'attachment'
+export const MAX_PASTE_FILES = 20
+
 export interface LocalFileInfo {
   path: string
   workspacePath: string | null

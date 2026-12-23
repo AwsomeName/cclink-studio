@@ -97,11 +97,16 @@ export function resolveAgentMessageText(
       ? '请结合当前对话查看我选中的文本和附带的图片。'
       : '请结合当前对话查看我选中的文本。'
   }
+  if (resources.some(isMessageFile))
+    return images.length ? '请查看我发送的文件和图片。' : '请查看我发送的文件。'
   return images.length ? '请查看我发送的图片。' : ''
 }
 
+export const isMessageFile = (resource: AgentMountedResource) =>
+  resource.kind === 'file' && resource.messageOnly === true
+
 export const isTransientMount = (resource: AgentMountedResource) =>
-  resource.kind === 'file-range' || resource.kind === 'owner-affair'
+  isMessageFile(resource) || resource.kind === 'file-range' || resource.kind === 'owner-affair'
 
 export function transientMessageResources(
   resources: AgentMountedResource[],

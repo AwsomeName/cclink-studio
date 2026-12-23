@@ -1,3 +1,4 @@
+import { MAX_CONTEXT_RESOURCES } from '@shared/agent-resource-context'
 import type { ReadingScope } from './reading-context'
 import { QUEUE_FULL, STOP_PAUSE, shouldEnqueue } from './conversation-queue'
 import { manualReturnRefs, sendRemote } from './remote-review'
@@ -30,6 +31,7 @@ import {
 } from '../../stores/agent-store'
 import {
   buildAgentSendPayload,
+  isMessageFile,
   isTransientMount,
   resolveAgentMessageText,
   transientMessageResources,
@@ -244,6 +246,17 @@ export function createConversationRunController({
     const text = resolveAgentMessageText(content, conversation.mountedResources, images)
     if (!text) return { status: 'ignored', reason: 'empty' }
     if (conversation.archivedAt) return { status: 'ignored', reason: 'archived' }
+    const files = conversation.mountedResources.filter(isMessageFile)
+    if (files.length && conversation.mountedResources.length > MAX_CONTEXT_RESOURCES)
+      return {
+        status: 'failed',
+        error: `本条消息包含超过 ${MAX_CONTEXT_RESOURCES} 项资源，请移除部分附件或挂载后发送`,
+      }
+    if (
+      files.length &&
+      (conversation.runtime.location !== 'local' || conversation.handoff?.remote?.active)
+    )
+      return { status: 'failed', error: '远端接力不支持本机文件，请移除附件后发送' }
     if (conversation.handoff?.remote?.active) {
       if (queued || noTools || resume || forceQueue)
         return { status: 'failed', error: '远端接力只接受普通图文，请手动核对。' }
@@ -362,7 +375,7 @@ export function createConversationRunController({
           ]),
           conversation.mountedResources,
         )
-      : images.length
+      : images.length || files.length
         ? store.beginRun(conversationId, undefined, conversation.mountedResources, text)
         : store.beginRun(conversationId)
     if (carry)
@@ -448,6 +461,17 @@ export function createConversationRunController({
     }
 
     try {
+      for (const file of files) {
+        const path = file.ref.path
+        const resolved =
+          path &&
+          (await window.cclinkStudio.fs.resolveLocalFile(path, 'attachment').catch(() => null))
+        const stale = settledResult('preparing')
+        if (stale) return stale
+        if (workspaceKey && !workspaceActive()) throw Error('工作空间已切换，未发送文件')
+        if (!resolved || resolved.path !== path)
+          throw Error(file.label + ' 已失效或不可访问，请移除或重新添加')
+      }
       if (!resume && images.length > 0) {
         const saved = await agentApi.saveMessageImages(conversationId, images).catch(() => ({
           success: false as const,
@@ -461,6 +485,8 @@ export function createConversationRunController({
       const draft = liveDraft()
       if (draft.browserTargetLost)
         throw new Error('目标网页已关闭，消息未发送，请核对网页后重新发送')
+      if (files.length && workspaceKey && !workspaceActive())
+        throw Error('工作空间已切换，未发送文件')
       if (hasPage && !workspaceActive())
         throw new Error('工作空间已切换，消息未发送，请返回原工作空间核对网页')
       const payload = buildAgentSendPayload(

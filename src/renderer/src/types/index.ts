@@ -92,6 +92,7 @@ export type AgentMountedResourceKind = import('@shared/ipc/agent').AgentSendReso
 
 /** 会话已挂载资源：M3 先作为前端会话状态，M5 再进入发送协议。 */
 export interface AgentMountedResource {
+  messageOnly?: true
   id: string
   kind: AgentMountedResourceKind
   label: string

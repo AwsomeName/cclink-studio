@@ -173,6 +173,14 @@ export const fsScopedPathSchema = z
   })
   .strict()
 
+export const clipboardTargetSchema = z
+  .object({
+    targetWorkspacePath: fsPathSchema,
+    targetDirectory: fsPathSchema,
+    internalRevision: z.number().int().nonnegative().optional(),
+  })
+  .strict()
+
 export const fsCopyEntrySchema = z
   .object({
     sourceWorkspacePath: fsPathSchema,

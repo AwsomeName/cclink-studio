@@ -65,6 +65,8 @@ describe('fs-store workspace switching', () => {
           isDirectory: vi.fn().mockResolvedValue(true),
           rename: vi.fn().mockResolvedValue(undefined),
           move: vi.fn().mockResolvedValue(undefined),
+          fileCopyRevision: vi.fn().mockResolvedValue(1),
+          pasteFiles: vi.fn().mockResolvedValue(null),
           copyEntry: vi.fn().mockResolvedValue({
             sourcePath: '/Users/apple/project/source',
             destinationPath: '/Users/apple/project/source 副本',
@@ -1501,7 +1503,7 @@ describe('fs-store workspace switching', () => {
       selectedPath: sourcePath,
     })
 
-    useFsStore.getState().copyEntryToClipboard({
+    await useFsStore.getState().copyEntryToClipboard({
       workspacePath,
       path: sourcePath,
       name: 'note.txt',
@@ -1527,6 +1529,35 @@ describe('fs-store workspace switching', () => {
         children: [expect.objectContaining({ path: destinationPath })],
       }),
     ])
+  })
+
+  it('prefers the newer Finder copy even when the stale folder would be recursive', async () => {
+    const workspacePath = '/Users/apple/project'
+    const path = workspacePath + '/docs'
+    const result = { destinationPath: path + '/fresh.pdf', sourcePath: '/tmp/fresh.pdf' }
+    const fs = window.cclinkStudio.fs
+    vi.mocked(fs.pasteFiles).mockResolvedValue({ copied: [result], errors: ['跳过目录'] })
+    useFsStore.setState({
+      workspacePath,
+      clipboardEntry: {
+        revision: Promise.resolve(1),
+        workspacePath,
+        path,
+        fileType: 'directory',
+        name: 'docs',
+      },
+    })
+    expect(await useFsStore.getState().pasteClipboardEntry(path, 'directory')).toMatchObject({
+      ...result,
+      count: 1,
+      errors: ['跳过目录'],
+    })
+    expect(fs.pasteFiles).toHaveBeenCalledWith({
+      targetWorkspacePath: workspacePath,
+      targetDirectory: path,
+      internalRevision: 1,
+    })
+    expect(fs.copyEntry).not.toHaveBeenCalled()
   })
 
   it('rejects pasting a copied directory into itself before IPC', async () => {

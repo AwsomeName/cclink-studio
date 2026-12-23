@@ -1,5 +1,6 @@
 import { externalOpenQueue } from './external-open-queue'
 import { BrowserWindow, dialog, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { fileCopyRevision, readFileClipboard } from './file-clipboard'
 import { FileService } from './file-service'
 import { SettingsService } from '../settings/settings-service'
 import { randomUUID } from 'crypto'
@@ -8,6 +9,7 @@ import { registerTrustedIpcContract } from '../ipc/trusted-renderer-guard'
 import type { IpcInvokeContract } from '../../shared/ipc/contract'
 import { fsIpcContracts as fsIpc } from '../../shared/ipc/fs-contract'
 import { fsIpcEvents, type FsWatchDirEvent } from '../../shared/ipc/fs'
+import type { LocalFileCheckMode } from '../../shared/local-open'
 import type { FsRenderOptions } from '../../shared/ipc/fs'
 
 const FILE_PRIVACY_SETTINGS_URL =
@@ -81,7 +83,7 @@ export function registerFsIpc(
     return { workspacePath: null, hasFiles }
   })
   handle(fsIpc.workbenchReadyForExternalOpen, () => externalOpenQueue.takeReadyBatches())
-  handle(fsIpc.resolveLocalFile, (_event, path, mode?: 'identity' | 'availability') =>
+  handle(fsIpc.resolveLocalFile, (_event, path, mode?: LocalFileCheckMode) =>
     fs.inspectLocalFile(path, mode),
   )
   handle(fsIpc.releaseExternalWrite, (event, path) =>
@@ -206,6 +208,11 @@ export function registerFsIpc(
     await fs.move(oldPath, newPath)
   })
 
+  handle(fsIpc.fileCopyRevision, () => fileCopyRevision())
+  handle(fsIpc.pasteFiles, async (_event, input) => {
+    const source = await readFileClipboard(input.internalRevision)
+    return source && fs.pasteFiles(input, source)
+  })
   handle(fsIpc.copyEntry, async (_event, input) => {
     return fs.copyEntry(input)
   })

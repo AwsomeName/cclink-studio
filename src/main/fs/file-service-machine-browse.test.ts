@@ -52,6 +52,63 @@ function service(confirm?: () => Promise<'once' | 'session' | false>) {
   })
 }
 
+describe('Finder paste', () => {
+  it('copies only ordinary files with exclusive names, rejects protected sources and outside writes', async () => {
+    const files = service()
+    const paste = (targetDirectory = workspace) =>
+      files.withAccess({ rendererId: 7 }, () =>
+        files.pasteFiles(
+          { targetWorkspacePath: workspace, targetDirectory },
+          {
+            paths: [
+              join(outside, 'note.md'),
+              join(outside, 'nested'),
+              join(studioData, 'session.json'),
+              join(outside, 'missing'),
+            ],
+          },
+        ),
+      )
+    await symlink(join(outside, 'note.md'), join(outside, 'linked'))
+    await expect(
+      files.withAccess({ rendererId: 7 }, () =>
+        files.inspectLocalFile(join(outside, 'linked'), 'attachment'),
+      ),
+    ).rejects.toThrow('链接')
+    await mkdir(join(outside, 'note.assets'))
+    const first = await paste()
+    expect(first.copied).toHaveLength(1)
+    expect(first.errors).toHaveLength(3)
+    expect(await readdir(workspace)).toEqual(['note.md'])
+    await writeFile(join(workspace, 'note.md'), 'keep')
+    const second = await paste()
+    expect(await readFile(second.copied[0].destinationPath, 'utf8')).toBe('# note')
+    expect(second.copied[0].destinationPath).toBe(join(workspace, 'note 副本.md'))
+    expect(await readFile(join(workspace, 'note.md'), 'utf8')).toBe('keep')
+    await expect(paste(outside)).rejects.toThrow()
+  })
+  it('saves clipboard PNG bytes and checks activation before writing', async () => {
+    const files = service()
+    const target = { targetWorkspacePath: workspace, targetDirectory: workspace }
+    const image = { png: Buffer.from([137, 80, 78, 71]) }
+    const result = await files.withAccess({ rendererId: 7 }, () => files.pasteFiles(target, image))
+    expect(result.copied[0].destinationPath).toMatch(/截图 .*png$/)
+    expect(await readFile(result.copied[0].destinationPath)).toEqual(image.png)
+    await expect(
+      files.withAccess(
+        {
+          rendererId: 7,
+          assertCurrent: () => {
+            throw Error('switched')
+          },
+        },
+        () => files.pasteFiles(target, image),
+      ),
+    ).rejects.toThrow('switched')
+    expect(await readdir(workspace)).toHaveLength(1)
+  })
+})
+
 describe('ADR 0082 machine browsing', () => {
   it('lets the workbench renderer list and read outside every project', async () => {
     const files = service()

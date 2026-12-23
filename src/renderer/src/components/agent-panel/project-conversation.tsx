@@ -3,14 +3,18 @@ import {
   type SubmissionPreview,
 } from '../../features/agent-conversations/conversation-submission'
 import { droppedLocalFile, hasLocalFileDrag } from '../../features/local-browse/local-file-drag'
-import { attachLocalEntry } from '../../features/context-actions/domains/tab-conversation-actions'
+import { classifyPaste } from '../../features/local-browse/paste-files'
+import {
+  attachLocalEntry,
+  attachLocalFiles,
+} from '../../features/context-actions/domains/tab-conversation-actions'
 import { fileFormat } from '@shared/file-types'
 import { MAX_AGENT_SOURCE_IMAGE_BYTES } from '@shared/agent-image-limits'
 import { RemoteConversationTerminal } from '../../features/terminal/conversation-code-run-button'
 import { useTerminalReason } from '../../features/workspace-open/project-tools'
 import { useConversationFileOpener } from '../../features/agent-conversations/use-conversation-file-opener'
 import { useTerminalConfirmationViewModels } from './terminal-confirmation-view-model'
-import { useEffect, useMemo, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { workspaceRefLabel, type WorkspaceRef } from '@shared/workspace-ref'
 import { buildActiveContextChips } from '../../features/agent-conversations/view-model'
 import type { QueueFacts } from '../../features/agent-conversations/queued-message-list'
@@ -62,7 +66,7 @@ type InputFacts = Pick<
   queue?: QueueFacts
   toolbar: Omit<
     AgentPanelComposerModel['toolbar'],
-    'loading' | 'onAddImages' | 'imageDisabledReason'
+    'loading' | 'onAddImages' | 'onAddFiles' | 'imageDisabledReason'
   >
   textareaRef: RefObject<HTMLTextAreaElement | null>
   available: boolean
@@ -358,6 +362,52 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     }
     preparation.add(files)
   }
+  const localId = !input.reading && !input.reply ? input.localAttachmentConversationId : undefined
+  const batch = useRef<symbol | null>(null)
+  const [addingFiles, setAddingFiles] = useState(false)
+  useEffect(() => {
+    setAddingFiles(false)
+    return () => {
+      batch.current = null
+    }
+  }, [localId, timelineKey])
+  const addFiles = async (entries: File[]) => {
+    const { files, paths, errors } = classifyPaste(entries, (file) =>
+      window.cclinkStudio.fs.pathForFile(file),
+    )
+    const notify = (message: string) => useToastStore.getState().show(message, 'warning')
+    if (paths.length && !localId)
+      errors.push('此会话不支持附加本机文件，已跳过 ' + paths.length + ' 个文件')
+    if (paths.length && localId) {
+      if (batch.current) {
+        notify('正在核对附件，请稍后再试')
+        return
+      }
+      const key = Symbol()
+      batch.current = key
+      setAddingFiles(true)
+      try {
+        const result = await attachLocalFiles(
+          paths,
+          localId,
+          files.map((f) => f.name),
+          () => batch.current === key,
+        )
+        if (result.cancelled || batch.current !== key) return
+        errors.push(...result.errors)
+      } catch (error) {
+        if (batch.current === key) notify((error as Error).message)
+        return
+      } finally {
+        if (batch.current === key) {
+          batch.current = null
+          setAddingFiles(false)
+        }
+      }
+    }
+    if (files.length) addImages(files)
+    if (errors.length) notify(errors.join('、'))
+  }
   const presentation = composerPresentation(input, variant, steerKey, preparation)
   const submit = usePreparedImageSend(
     preparation,
@@ -409,12 +459,13 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       ...toolbar,
       loading: presentation.submitting,
       onAddImages: images ? addImages : undefined,
+      onAddFiles: localId ? addFiles : undefined,
       imageDisabledReason,
     },
     textareaRef,
     value: input.value,
     onChange: input.onChange,
-    canSubmit: presentation.canSubmit && !preparation.send,
+    canSubmit: presentation.canSubmit && !preparation.send && !addingFiles,
     submitLabel: preparation.send ? '等待处理' : presentation.submitLabel,
     onSubmit: submit,
     disabled: input.disabled,
@@ -432,12 +483,10 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     followUps: input.running && !input.reading ? followUpActions(followUp) : undefined,
     onKeyDownBeforeSubmit: history,
     onPaste: (event) => {
-      const files = Array.from(event.clipboardData.files).filter((file) =>
-        file.type.startsWith('image/'),
-      )
+      const files = Array.from(event.clipboardData.files)
       if (files.length) {
         event.preventDefault()
-        addImages(files)
+        void addFiles(files)
       }
     },
     onDragOver: (event) => {
@@ -485,8 +534,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       const files = Array.from(event.dataTransfer.files)
       if (!files.length) return
       event.preventDefault()
-      const droppedImages = files.filter((file) => file.type.startsWith('image/'))
-      if (droppedImages.length) addImages(droppedImages)
+      void addFiles(files)
     },
   }
   return (

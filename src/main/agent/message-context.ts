@@ -4,7 +4,10 @@ import type {
   AgentImageAttachment,
   AgentSendResource,
 } from '../../shared/ipc/agent'
-import type { AgentResourceContextSnapshot } from '../../shared/agent-resource-context'
+import {
+  MAX_CONTEXT_RESOURCES,
+  type AgentResourceContextSnapshot,
+} from '../../shared/agent-resource-context'
 import type { WorkspaceRef } from '../../shared/workspace-ref'
 import type { AgentConversationConfiguration } from '../../shared/agent-role'
 import type { AgentSkillRef } from '../../shared/agent-role'
@@ -72,7 +75,6 @@ export interface AgentResolvedSkillContext {
   markdown: string
 }
 
-const MAX_CONTEXT_RESOURCES = 20
 const MAX_CONTEXT_SKILLS = 8
 const MAX_FIELD_LENGTH = 180
 const MAX_FILE_RANGE_BYTES = 32 * 1024
@@ -157,7 +159,14 @@ function normalizeResources(resources?: AgentSendResource[]): AgentSendResource[
           ...(resource.kind === 'owner-affair'
             ? { affairId: resource.ref.affairId, affair: resource.ref.affair }
             : {}),
-          ...(resource.ref.path ? { path: truncate(resource.ref.path) } : {}),
+          ...(resource.ref.path
+            ? {
+                path:
+                  resource.kind === 'file'
+                    ? resource.ref.path.slice(0, 1024)
+                    : truncate(resource.ref.path),
+              }
+            : {}),
           ...(resource.ref.tabId ? { tabId: truncate(resource.ref.tabId) } : {}),
           ...(resource.ref.workspaceKey !== undefined
             ? {

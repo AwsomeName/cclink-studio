@@ -525,6 +525,71 @@ describe('browser targets during pending sends', () => {
   })
 })
 
+describe('message-only local files', () => {
+  const file = {
+    id: 'file:/tmp/note.pdf',
+    label: 'note.pdf',
+    kind: 'file' as const,
+    ref: { type: 'file' as const, path: '/tmp/note.pdf' },
+  }
+  const attachment = { ...file, messageOnly: true as const }
+  const resolveLocalFile = vi.fn()
+  beforeEach(() => {
+    resolveLocalFile.mockReset().mockResolvedValue({ path: file.ref.path })
+    vi.stubGlobal('window', { cclinkStudio: { fs: { resolveLocalFile } } })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+  it.each([true, false])(
+    'sends file-only messages exactly once and preserves pinned resources (busy %s)',
+    async (busy) => {
+      const { controller, api } = harness()
+      const store = useAgentStore.getState()
+      if (busy) await controller.send('上一轮')
+      const pinned = { ...file, id: 'file:/tmp/pin', ref: { ...file.ref, path: '/tmp/pin' } }
+      store.addMountedResource(pinned, id)
+      store.addMountedResource(attachment, id)
+      expect((await controller.send('')).status).toBe(busy ? 'queued' : 'accepted')
+      expect(conversation().mountedResources).toEqual([pinned])
+      if (busy) {
+        store.finishStreamingMessage(id, conversation().activeRunId!)
+        await settle()
+      }
+      expect(api.sendMessage).toHaveBeenLastCalledWith(
+        id,
+        expect.objectContaining({ resources: [pinned, file], message: '请查看我发送的文件。' }),
+      )
+      expect(
+        conversation()
+          .messages.filter((m) => m.role === 'user')
+          .at(-1)?.resources,
+      ).toEqual([attachment])
+      store.finishStreamingMessage(id, conversation().activeRunId!)
+      await controller.send('新一轮')
+      expect(api.sendMessage).toHaveBeenLastCalledWith(
+        id,
+        expect.objectContaining({ resources: [pinned] }),
+      )
+    },
+  )
+  it('restores a missing original without submitting it', async () => {
+    const { controller, api } = harness()
+    resolveLocalFile.mockRejectedValueOnce(Error('missing'))
+    useAgentStore.getState().addMountedResource(attachment, id)
+    expect(await controller.send('请核对')).toMatchObject({ status: 'failed' })
+    expect(api.sendMessage).not.toHaveBeenCalled()
+    expect(conversation().mountedResources).toEqual([attachment])
+    expect(conversation().input).toBe('请核对')
+  })
+  it('restores a file-only message on a later runtime rejection', async () => {
+    const { controller } = harness()
+    const store = useAgentStore.getState()
+    store.addMountedResource(attachment, id)
+    await controller.send('请核对')
+    store.cancelStreaming(id, 'error', conversation().activeRunId!)
+    expect(conversation().mountedResources).toEqual([attachment])
+  })
+})
+
 describe('conversation message queue', () => {
   it.each([false, true])('sends a selection once without typed text (queued: %s)', async (busy) => {
     const { api, controller } = harness()

@@ -1,6 +1,4 @@
 import { app, clipboard, type Input } from 'electron'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { createConnection, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { desktopIpc, type RemoteDesktopDevice } from '../../shared/ipc/remote-desktop'
@@ -13,26 +11,7 @@ import type { RuntimeService } from '../runtime/service-registry'
 import { packClipboardImage } from './apple-image-clipboard'
 import { RemoteDesktopDeviceStore, type StoredDesktopDevice } from './device-store'
 
-// Electron exposes pasteboard contents but not NSPasteboard.changeCount. Read only
-// the generation, asynchronously, without opening another app or copying any contents.
-const run = promisify(execFile)
-async function pasteboardRevision(): Promise<number | null> {
-  try {
-    const { stdout } = await run(
-      '/usr/bin/osascript',
-      [
-        '-l',
-        'JavaScript',
-        '-e',
-        "ObjC.import('AppKit'); Number($.NSPasteboard.generalPasteboard.changeCount)",
-      ],
-      { timeout: 2000, maxBuffer: 128 },
-    )
-    return /^\d+$/.test(stdout.trim()) ? Number(stdout.trim()) : null
-  } catch {
-    return null
-  }
-}
+import { pasteboardRevision } from '../fs/file-clipboard'
 
 interface Session {
   remoteCopy?: { sequence: number; expires: number; baseline: Promise<number | null> }

@@ -8158,6 +8158,47 @@ summary.agent-panel-activity-heading {
   white-space: nowrap;
 }
 
+.agent-file-attachments {
+  margin: 6px 9px 0;
+  max-height: 132px;
+  overflow-y: auto;
+}
+.agent-file-attachments > div {
+  display: flex;
+  align-items: center;
+  padding: 3px 7px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-workbench);
+  border-radius: 6px;
+}
+.agent-file-attachments > div + div {
+  margin-top: 4px;
+}
+.agent-file-attachments button {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.agent-file-attachments button:first-child {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.agent-file-attachments strong,
+.agent-file-attachments small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.agent-file-attachments strong {
+  font-size: 12px;
+}
+.agent-file-attachments small {
+  font-size: 10px;
+  opacity: 0.75;
+}
 .agent-image-attachment-strip {
   min-width: 0;
   display: flex;

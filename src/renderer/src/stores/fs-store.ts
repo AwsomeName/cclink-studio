@@ -344,6 +344,7 @@ function projectFileTreeRelocation(
 export type { FileTreeNode } from '../utils/workspace-tree'
 
 export interface FileClipboardEntry {
+  revision?: Promise<number>
   workspacePath: string
   path: string
   name: string
@@ -431,12 +432,12 @@ interface FsState {
   /** 确认重命名 */
   confirmRename: (oldPath: string, newName: string) => Promise<boolean>
   /** 将文件或目录记录为待复制资源。 */
-  copyEntryToClipboard: (entry: FileClipboardEntry) => void
+  copyEntryToClipboard: (entry: FileClipboardEntry) => Promise<void>
   /** 将待复制资源粘贴到目录目标，或文件目标的父目录。 */
   pasteClipboardEntry: (
     targetPath: string,
     targetType: 'file' | 'directory',
-  ) => Promise<FsCopyEntryResult | null>
+  ) => Promise<(FsCopyEntryResult & { count?: number; errors?: string[] }) | null>
   /** 把文件或目录移动到当前工作空间内的目标目录。 */
   moveEntry: (sourcePath: string, targetDir: string) => Promise<boolean>
   /** 确认新建文件夹（从 state.newFolderParent 读取父目录） */
@@ -1256,16 +1257,23 @@ export const useFsStore = create<FsState>((set, get) => ({
     }
   },
 
-  copyEntryToClipboard: (entry) => {
-    set({ clipboardEntry: entry, operationError: null })
+  copyEntryToClipboard: async (entry) => {
+    const next = { ...entry, revision: window.cclinkStudio.fs.fileCopyRevision() }
+    set({ clipboardEntry: next, operationError: null })
+    try {
+      await next.revision
+    } catch (error) {
+      if (get().clipboardEntry === next) set({ clipboardEntry: null })
+      throw error
+    }
   },
 
   pasteClipboardEntry: async (targetPath, targetType) => {
     const current = captureTreeProjection(get)
     const workspacePath = get().workspacePath
     const clipboardEntry = get().clipboardEntry
-    if (!workspacePath || !clipboardEntry) {
-      set({ operationError: '粘贴失败: 尚未复制文件或文件夹' })
+    if (!workspacePath) {
+      set({ operationError: '粘贴失败: 请先打开本地项目' })
       return null
     }
     const targetDirectory = targetType === 'directory' ? targetPath : parentDir(targetPath)
@@ -1273,22 +1281,34 @@ export const useFsStore = create<FsState>((set, get) => ({
       set({ operationError: '粘贴失败: 目标不属于当前项目' })
       return null
     }
-    if (
-      clipboardEntry.fileType === 'directory' &&
-      (targetDirectory === clipboardEntry.path ||
-        targetDirectory.startsWith(`${clipboardEntry.path}/`))
-    ) {
-      set({ operationError: '粘贴失败: 文件夹不能复制到自身或其子目录' })
-      return null
-    }
-
     try {
-      const result = await window.cclinkStudio.fs.copyEntry({
-        sourceWorkspacePath: clipboardEntry.workspacePath,
-        sourcePath: clipboardEntry.path,
+      const internalRevision = await clipboardEntry?.revision
+      if (!current() || clipboardEntry !== get().clipboardEntry) return null
+      const batch = await window.cclinkStudio.fs.pasteFiles({
         targetWorkspacePath: workspacePath,
         targetDirectory,
+        internalRevision,
       })
+      if (!current()) return null
+      let result: FsCopyEntryResult
+      if (batch) {
+        if (!batch.copied.length) throw Error(batch.errors.join('、') || '没有可粘贴的文件')
+        result = batch.copied.at(-1)!
+      } else {
+        if (!clipboardEntry || clipboardEntry !== get().clipboardEntry)
+          throw Error('剪贴板已变化，请重新复制')
+        if (
+          clipboardEntry.fileType === 'directory' &&
+          isPathWithin(clipboardEntry.path, targetDirectory)
+        )
+          throw Error('文件夹不能复制到自身或其子目录')
+        result = await window.cclinkStudio.fs.copyEntry({
+          sourceWorkspacePath: clipboardEntry.workspacePath,
+          sourcePath: clipboardEntry.path,
+          targetWorkspacePath: workspacePath,
+          targetDirectory,
+        })
+      }
       if (!current()) return null
       set((state) => {
         const expandedPaths =
@@ -1309,14 +1329,9 @@ export const useFsStore = create<FsState>((set, get) => ({
         { expandedPaths: get().expandedPaths, selectedPath: result.destinationPath },
         workspacePath,
       )
-      return result
+      return batch ? { ...result, count: batch.copied.length, errors: batch.errors } : result
     } catch (err) {
       const error = describeError(err)
-      console.error('[FileSystem] 复制粘贴失败', {
-        sourcePath: clipboardEntry.path,
-        targetDirectory,
-        error,
-      })
       if (!current()) return null
       set({ operationError: '粘贴失败: ' + error })
       await get().refreshDir(targetDirectory)

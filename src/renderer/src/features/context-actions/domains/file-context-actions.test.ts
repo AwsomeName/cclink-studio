@@ -96,12 +96,9 @@ describe('file context clipboard', () => {
     })
   })
 
-  it('pastes through the filesystem store and reports an unavailable clipboard', async () => {
+  it('allows Finder paste without a prior internal copy', async () => {
     const command = createFileContextCommands().find((item) => item.id === 'fileTree.pasteEntry')!
-    expect(command.enabled?.({ source: 'context-menu', target: fileTarget })).toEqual({
-      enabled: false,
-      reason: '尚未复制文件或文件夹',
-    })
+    expect(command.enabled?.({ source: 'context-menu', target: fileTarget })).toBe(true)
 
     const pasteClipboardEntry = vi.fn().mockResolvedValue({
       sourcePath: '/workspace/source.md',

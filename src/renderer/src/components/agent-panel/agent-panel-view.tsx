@@ -60,6 +60,7 @@ import {
   ResourceCandidateMenu,
   SlashCandidateMenu,
 } from '../../features/agent-conversations/context-candidate-menu'
+import { isMessageFile } from '../../features/agent-conversations/payload'
 import { MountedResourceBar } from '../../features/agent-conversations/mounted-resource-bar'
 import { VoiceInputStrip, VoiceMicButton } from '../../features/voice-input/VoiceInput'
 import { useComposerVoiceInput } from '../../features/voice-input/use-composer-voice-input'
@@ -1364,6 +1365,9 @@ export function ComposerFrame({
   )
 
   const enhancements = model.enhancements
+  const mounts = enhancements?.mountedResources
+  const pinned = mounts?.items.filter((r) => !isMessageFile(r)) ?? []
+  const attachments = mounts?.items.filter(isMessageFile) ?? []
   const toolbar = model.toolbar
   const toolbarMenu = useComposerMenu(toolbar.menuRequest)
   const compactContextTone = compact
@@ -1451,7 +1455,7 @@ export function ComposerFrame({
         {!compact ? (
           <MountedResourceBar
             unavailableReason={toolbar.onOpenResourceMenu ? undefined : '当前会话不支持挂资源'}
-            resources={enhancements?.mountedResources?.items ?? []}
+            resources={pinned}
             onRemove={(id) => enhancements?.mountedResources?.onRemove(id)}
             onOpen={enhancements?.mountedResources?.onOpen}
           />
@@ -1468,7 +1472,7 @@ export function ComposerFrame({
             <div className={`agent-input-top-slot${cardToneClass}`}>
               <MountedResourceBar
                 compact
-                resources={enhancements?.mountedResources?.items ?? []}
+                resources={pinned}
                 onRemove={(id) => enhancements?.mountedResources?.onRemove(id)}
                 onOpen={enhancements?.mountedResources?.onOpen}
                 skills={enhancements?.mountedSkills?.items ?? []}
@@ -1496,6 +1500,25 @@ export function ComposerFrame({
               />
             </div>
           ) : null}
+          {attachments.length > 0 && (
+            <div className="agent-file-attachments" aria-label="本条消息的文件引用">
+              {attachments.map((file) => (
+                <div key={file.id}>
+                  <button type="button" title={file.detail} onClick={() => mounts?.onOpen?.(file)}>
+                    <strong>{file.label}</strong>
+                    <small>本机原件 · 仅本条消息</small>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={'移除 ' + file.label}
+                    onClick={() => mounts?.onRemove(file.id)}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           {enhancements?.images ? (
             <ImageAttachmentStrip
               images={enhancements.images.items}

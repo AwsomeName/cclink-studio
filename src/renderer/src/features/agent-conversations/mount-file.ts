@@ -14,7 +14,7 @@ export async function mountFileResource(
 ): Promise<string> {
   const path = resource.ref.path
   const file =
-    resource.kind === 'file' && path && isMarkdownDocumentPath(path)
+    !resource.messageOnly && resource.kind === 'file' && path && isMarkdownDocumentPath(path)
       ? await window.cclinkStudio.fs.readFile(path)
       : null
   if (!useAgentStore.getState().conversations[conversationId]) return ''

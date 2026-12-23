@@ -1,4 +1,4 @@
-import type { LocalFileInfo } from '../local-open'
+import type { LocalFileInfo, LocalFileCheckMode } from '../local-open'
 import type { PresentationPreview } from './fs-schema'
 import { defineIpcCall } from './contract'
 import type { AltiumPreview, AltiumRenderOptions } from '../altium-preview'
@@ -345,11 +345,25 @@ export interface FsCopyEntryResult {
   destinationPath: string
 }
 
+export interface ClipboardTarget {
+  targetWorkspacePath: string
+  targetDirectory: string
+  internalRevision?: number
+}
+
+export interface ClipboardCopies {
+  copied: FsCopyEntryResult[]
+  errors: string[]
+}
+
 export interface FsApiContract {
+  pathForFile: (file: File) => string
+  fileCopyRevision: () => Promise<number>
+  pasteFiles: (input: ClipboardTarget) => Promise<ClipboardCopies | null>
   getHomePath: () => Promise<string>
   readDir: (dirPath: string) => Promise<FsDirEntry[]>
   browseDirectory: (input: FsBrowseDirectoryInput) => Promise<FsBrowseDirectoryResult>
-  resolveLocalFile: (path: string, mode?: 'identity' | 'availability') => Promise<LocalFileInfo>
+  resolveLocalFile: (path: string, mode?: LocalFileCheckMode) => Promise<LocalFileInfo>
   externalOpenStartup: () => Promise<{ workspacePath: string | null; hasFiles: boolean }>
   workbenchReadyForExternalOpen: () => Promise<string[][]>
   onExternalOpenPending: (callback: () => void) => () => void
@@ -393,6 +407,11 @@ export interface FsApiContract {
 }
 
 export const fsIpc = {
+  fileCopyRevision: defineIpcCall<[], number>('fs:fileCopyRevision', 'workspace'),
+  pasteFiles: defineIpcCall<[ClipboardTarget], ClipboardCopies | null>(
+    'fs:pasteFiles',
+    'workspace',
+  ),
   getHomePath: defineIpcCall<[], string>('fs:getHomePath'),
   readDir: defineIpcCall<[string], FsDirEntry[]>('fs:readDir'),
   browseDirectory: defineIpcCall<[FsBrowseDirectoryInput], FsBrowseDirectoryResult>(
@@ -404,10 +423,9 @@ export const fsIpc = {
   workbenchReadyForExternalOpen: defineIpcCall<[], string[][]>(
     'fs:workbench-ready-for-external-open',
   ),
-  resolveLocalFile: defineIpcCall<
-    [path: string, mode?: 'identity' | 'availability'],
-    LocalFileInfo
-  >('fs:resolveLocalFile'),
+  resolveLocalFile: defineIpcCall<[path: string, mode?: LocalFileCheckMode], LocalFileInfo>(
+    'fs:resolveLocalFile',
+  ),
   releaseExternalWrite: defineIpcCall<[string], void>('fs:releaseExternalWrite'),
   revealLocalPath: defineIpcCall<[string], void>('fs:revealLocalPath'),
   openFilePrivacySettings: defineIpcCall<[], void>('fs:openFilePrivacySettings'),

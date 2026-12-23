@@ -6,6 +6,7 @@ import {
   fsDocumentTargetPathSchema,
   fsBrowseDirectorySchema,
   fsCopyEntrySchema,
+  clipboardTargetSchema,
   fsBeginFileRelocationSchema,
   fsCommitFileRelocationSchema,
   fsFileRelocationOperationIdSchema,
@@ -53,6 +54,7 @@ export const fsIpcContracts = {
   resolveLocalFile: bindIpcParser(fsIpc.resolveLocalFile, (args) => {
     if (args.length === 1) return ipcArgs(fsPathSchema.parse(args[0]))
     requireArgs(args, 2, fsIpc.resolveLocalFile.channel)
+    if (args[1] === 'attachment') return ipcArgs(fsPathSchema.parse(args[0]), 'attachment' as const)
     if (args[1] === 'availability')
       return ipcArgs(fsPathSchema.parse(args[0]), 'availability' as const)
     if (args[1] !== 'identity') throw Error('本机文件检查模式无效')
@@ -139,6 +141,11 @@ export const fsIpcContracts = {
   mkdir: bindPath(fsIpc.mkdir),
   rename: bindPathPair(fsIpc.rename),
   move: bindPathPair(fsIpc.move),
+  fileCopyRevision: bindNoArgsIpc(fsIpc.fileCopyRevision),
+  pasteFiles: bindIpcParser(fsIpc.pasteFiles, (args) => {
+    requireArgs(args, 1, fsIpc.pasteFiles.channel)
+    return ipcArgs(clipboardTargetSchema.parse(args[0]))
+  }),
   copyEntry: bindIpcParser(fsIpc.copyEntry, (args) => {
     requireArgs(args, 1, fsIpc.copyEntry.channel)
     return ipcArgs(fsCopyEntrySchema.parse(args[0]))
