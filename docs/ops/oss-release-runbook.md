@@ -10,7 +10,7 @@ pnpm release -- --patch
 pnpm release -- --version 0.2.0
 ```
 
-该命令核对同一份 `main` 源码的本机 Mac 完整检查和 Linux 普通 CI。缺少 Mac 结果时自动补跑，Linux 检查仍在进行时有界等待，
+独立发版会话用该命令集中检查和推送已登记的本地提交，再核对同一份 `main` 源码的本机 Mac 完整检查和 Linux 普通 CI。缺少 Mac 结果时自动补跑，Linux 检查仍在进行时有界等待，
 成功后只创建修改 `package.json.version` 的版本提交和不可变 Tag，原子推送并触发
 GitHub Actions，等待签名、公证和正式 Release。CI 失败、超时或远端 `main` 漂移时停止。
 全部自动门禁通过后，工作流直接公开稳定 Release；真实用户安装与更新反馈属于发布后测试。
@@ -24,8 +24,8 @@ GitHub Actions，等待签名、公证和正式 Release。CI 失败、超时或�
 
 常规版本发布只执行以下闭环：
 
-1. 确认当前 `main` 精确 SHA 已触发远端普通 CI；若仍在运行，发布命令会自动等待。
-2. 运行 `pnpm release -- --patch` 或指定更高的稳定版本。
+1. 复核双方独有提交。远端领先时先通过同步入口快进并复核，本地领先时由正式入口统一推送。
+2. 运行 `pnpm release -- --patch` 或指定更高的稳定版本。发布命令等待候选源码 SHA 的 CI 和 Mac 验证通过。
 3. 等待 `release-oss.yml` 完成，并确认公开稳定 Release 包含规定的四项 arm64 资产。
 
 同一源码 SHA 的 Linux CI 与本机 Mac 完整检查均通过后，常规发版不得默认再次在本地运行
@@ -47,9 +47,13 @@ pnpm deliver -- --plan -- src/main/fs/file-clipboard.ts src/main/fs/file-clipboa
 pnpm deliver -- -m "修复剪贴板读取" -- src/main/fs/file-clipboard.ts src/main/fs/file-clipboard.test.ts
 ```
 
-开发会话只做任务所需的针对性验证，核对文件后直接提交本地 main。命令不访问远端、不申请 Mac、不启动后台任务。`--status` 只看本地记录，`--plan` 列出发版时的专项检查。旧的 `--repair` 同样只提交本地，`--resume` 不再可用。
+开发会话只做任务所需的针对性验证，核对文件后直接提交本地 main，报告 SHA 后结束。禁止查询、轮询或修复 CI，也不得安排后台跟踪。命令不访问远端、不申请 Mac、不启动后台任务。`--status` 只看本地提交与工作区清单，`--plan` 列出发版时的专项检查。旧的 `--repair` 同样只提交本地，`--resume` 不再可用。
 
-只有独立发版会话负责同步、推送、CI 排查修复和正式发布。核对本地 main 上的全部提交、未提交文件、隔离工作树和补丁。仅同步时使用 `node scripts/release/sync-main.mjs`。正式发布使用 `pnpm release -- --patch --yes`。两者按父提交、文件、树和登记核对线性积压，对候选 SHA 集中执行原有专项检查，确认没有漂移后一次推送。专项失败、未登记、远端分叉或 SHA 变化时停止。正式发布仍要求同一源码 SHA 的 Ubuntu CI、完整 Mac 验证和六组 smoke 全通过。复用同一 SHA 的成功结果。开发会话无需跟踪这些检查。
+只有独立发版会话负责以下工作。
+
+1. 复核双方独有提交、未提交文件、隔离工作树和补丁。仅同步时运行 `node scripts/release/sync-main.mjs`。远端领先则快进，本地领先则集中检查并推送，最后核对双方 SHA。遇到分叉或快进会覆盖本地修改时停止，不自动合并、暂存或强推。
+2. 用户明确要求正式发布时，远端领先先同步并重新核对。本地领先可直接使用 `pnpm release -- --patch --yes`。同步和发布共用推送前检查，按父提交、文件、树和登记核对待推送范围，对候选 SHA 集中执行专项检查，确认没有漂移后一次推送。专项失败、未登记或 SHA 变化时停止。
+3. 统一检查候选源码的 Ubuntu CI、完整 Mac 验证和六组 smoke，复用同一 SHA 的成功结果。发版会话负责查日志并修复失败，用 `pnpm deliver` 登记修复，复核新范围后再验证。运行机故障可恢复后重试原检查。不得让开发会话分别跟踪各自提交。
 
 ## Mac 运行机调度
 
@@ -61,8 +65,7 @@ pnpm deliver -- -m "修复剪贴板读取" -- src/main/fs/file-clipboard.ts src/
 
 1. 在可交互的 Apple Silicon Mac 上使用 Node 22 和仓库固定的 pnpm。仅验证自己确认过的可信提交，
    不把开发机注册为公开仓库的自托管 runner。外部 PR 在人工审阅后再用独立检出验证。
-2. 独立发版会话通过正式入口调度 Mac 检查。经单独核对的可信提交也可手动执行 `pnpm verify:mac --report`。普通开发者可运行
-   `pnpm verify:mac` 做同一套检查，不写 GitHub 状态。两者均针对已提交的 HEAD。
+2. 独立发版会话通过正式入口调度 Mac 检查。需要单独排查时，发版会话可对已核对的可信 HEAD 执行 `pnpm verify:mac`，加 `--report` 才写入 GitHub 状态。
 3. 脚本用独立工作树安装锁定依赖，执行完整 `pnpm verify`，再依次运行 local、ui、workflow、
    restore、update-recovery 和 auth-window 六组 smoke。每组有单独的日志、运行目录和超时，
    登录窗口维持原 CI 的配置持久化范围。测试失败仍运行后续组，任一项失败都阻止通过。
@@ -118,15 +121,15 @@ credential helper，不配置成仓库文件或环境变量。
 ## 发布前
 
 1. 确认当前目录是 `cclink-studio` 仓库，不是 `cclink-dev` 迁移期运维工作区。
-2. 确认 `main` 与 `origin/main` 一致，且该源码提交的普通 CI 已触发。
+2. 核对 `main` 与 `origin/main` 的差异和本地登记，按[多会话交付](#多会话交付)处理。
 3. 确认 `package.json` 没有未提交改动；其他本地改动可以保留，但不会进入发布。
 4. 确认目标版本高于当前稳定版本，且本地和远端不存在同名 Tag。
 
 ```bash
-git switch main
-git pull --ff-only origin main
-git status --short
-git ls-remote origin HEAD
+git status -sb
+git fetch origin main --tags
+git log --left-right --oneline HEAD...origin/main
+pnpm deliver -- --status
 ```
 
 发布脚本会校验仓库、分支、远端、版本和 Tag。工作区可以存在其他未提交文件；脚本
@@ -149,7 +152,7 @@ release vX.Y.Z
 
 确认后依次执行：
 
-1. 校验当前 `main` 与 `origin/main` 一致，复用或补跑 Mac 完整检查，并等待该 SHA 的 Linux CI 成功。
+1. 集中检查并推送已登记提交，核对当前 `main` 与 `origin/main` 一致，复用或补跑 Mac 完整检查，并等待该 SHA 的 Linux CI 成功。
 2. 仅更新 `package.json.version`。
 3. 使用 `git commit --only package.json` 创建 `chore: prepare vX.Y.Z` 提交。
 4. 创建 annotated `vX.Y.Z` Tag。

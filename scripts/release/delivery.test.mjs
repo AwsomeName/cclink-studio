@@ -4,16 +4,15 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { delivery, mainCiRuns, taskSummary } from './delivery.mjs'
+import { delivery, mainCiRuns } from './delivery.mjs'
 import { affectedChecks } from './affected.mjs'
 import { releaseStages } from '../oss-release.mjs'
-import { newerDelivery, scheduledVerification, runMacSteps } from './verify-mac.mjs'
+import { scheduledVerification, runMacSteps } from './verify-mac.mjs'
 import {
   withLock,
   mainLock,
   macLock,
   readRecord,
-  latestPath,
   withMacQueue,
   macQueue,
   macResultPath,
@@ -50,15 +49,18 @@ function fixture(t, check = async () => {}) {
   return { repo, source, origin, common, git, write, base, remote }
 }
 
-test('three tasks on the same main publish scoped commits without touching staged or unrelated edits', async (t) => {
+test('three tasks on main create scoped local commits without touching staged or unrelated edits', async (t) => {
   const { repo, write, git, remote, base } = fixture(t)
   write('file.txt', 'draft')
   write('keep')
   git('add', 'keep')
   const files = ['first.txt', 'second.txt', 'space and [1].txt']
   files.forEach((file) => write(file))
-  const tips = await Promise.all(files.map((file) => repo.submit('deliver ' + file, [file])))
+  const tips = await Promise.all(files.map((file) => repo.commitLocal('deliver ' + file, [file])))
   assert.equal(new Set(tips).size, 3)
+  assert.equal(remote(), base)
+  assert.equal(repo.status().localOnly.length, 3)
+  assert.equal(await repo.syncMain(), git('rev-parse', 'HEAD'))
   assert.equal(remote(), git('rev-parse', 'HEAD'))
   assert.deepEqual(git('diff', '--name-only', base, remote()).split('\n'), files)
   assert.equal(git('diff', '--cached', '--name-only'), 'keep')
@@ -68,28 +70,24 @@ test('three tasks on the same main publish scoped commits without touching stage
   assert.equal(repo.status().localOnly.length, 0)
 })
 
-test('unregistered local ancestor and unrelated staged paths cannot be published by recovery', async (t) => {
+test('unregistered ancestors block a release sync but never block local development', async (t) => {
   const { repo, git, write, remote, base } = fixture(t)
   write('file.txt', 'not for release')
   git('commit', '-qam', 'private')
   write('next')
-  await assert.rejects(repo.submit('other', ['next']), /未登记/)
-  await assert.rejects(repo.resume(), /未登记/)
-  assert.throws(repo.flush, /未登记/)
+  await repo.commitLocal('other', ['next'])
+  await assert.rejects(repo.syncMain(), /未登记/)
   assert.equal(remote(), base)
-  assert.equal(repo.status().localOnly[0].registered, false)
+  assert.deepEqual(
+    repo.status().localOnly.map((item) => item.registered),
+    [false, true],
+  )
 })
 
-test('stop before commit if checks fail, files change or an explicit scope is missing', async (t) => {
-  let fail = true
-  const { repo, write, git, base } = fixture(t, async () => {
-    if (fail) throw Error('broken')
-    write('file.txt', 'concurrent')
-  })
+test('local delivery requires explicit, unstaged task files', async (t) => {
+  const { repo, write, git, base } = fixture(t)
   write('file.txt', 'approved')
-  await assert.rejects(repo.submit('sample', ['file.txt']), /broken/)
-  fail = false
-  await assert.rejects(repo.submit('sample', ['file.txt']), /已变化/)
+  await assert.rejects(repo.commitLocal('sample', []), /文件路径/)
   for (const path of ['.', '.git/config', '../draft', '.env', 'outputs/example', '/tmp/file'])
     assert.throws(() => repo.snapshot([path]), /路径/)
   assert.throws(() => repo.snapshot(['file.txt', 'file.txt']), /文件路径/)
@@ -103,7 +101,8 @@ test('failed push retains exact receipt, rejects tampering and resumes without a
   const hook = join(origin, 'hooks', 'pre-receive')
   writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
   write('new')
-  await assert.rejects(repo.submit('sample', ['new']), /push/)
+  await repo.commitLocal('sample', ['new'])
+  await assert.rejects(repo.syncMain(), /push/)
   const sha = git('rev-parse', 'HEAD')
   assert.notEqual(sha, base)
   assert.equal(remote(), base)
@@ -112,28 +111,25 @@ test('failed push retains exact receipt, rejects tampering and resumes without a
   assert.deepEqual(initial.paths, ['new'])
   rmSync(hook)
   writeFileSync(receipt, JSON.stringify({ ...initial, paths: ['other'] }))
-  await assert.rejects(repo.resume(), /范围/)
+  await assert.rejects(repo.syncMain(), /范围/)
   assert.equal(remote(), base)
   writeFileSync(receipt, JSON.stringify(initial))
-  assert.equal(await repo.resume(), sha)
+  assert.equal(await repo.syncMain(), sha)
   assert.equal(remote(), sha)
-  assert.equal(readRecord(latestPath(common)).sha, sha)
-  assert.equal(await repo.resume(), sha)
+  assert.equal(await repo.syncMain(), sha)
 })
 
 test('confirmed release only retries the complete registered chain matching its candidate', async (t) => {
-  const { repo, write, origin, remote, git, base } = fixture(t)
-  const hook = join(origin, 'hooks', 'pre-receive')
-  writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  const { repo, write, remote, git, base } = fixture(t)
   for (const name of ['task-a', 'task-b']) {
     write(name)
-    await assert.rejects(repo.submit(name, [name]), /push/)
+    await repo.commitLocal(name, [name])
   }
-  rmSync(hook)
   const latest = git('rev-parse', 'HEAD')
   assert.equal(repo.status().localOnly.length, 2)
   assert.throws(() => repo.flush(base), /变化/)
   assert.equal(remote(), base)
+  await repo.checkLocal(latest)
   assert.equal(repo.flush(latest), latest)
   assert.equal(remote(), latest)
 })
@@ -148,7 +144,7 @@ test('release lock keeps new deliveries out until released and is freed on failu
         /已有正式发布/,
       )
       write('later')
-      waiting = repo.submit('later', ['later'])
+      waiting = repo.commitLocal('later', ['later'])
       await new Promise((resolve) => setTimeout(resolve, 50))
       assert.equal(git('rev-parse', 'HEAD'), base)
       assert.equal(remote(), base)
@@ -157,7 +153,8 @@ test('release lock keeps new deliveries out until released and is freed on failu
     /simulated release failure/,
   )
   const tip = await waiting
-  assert.equal(remote(), tip)
+  assert.equal(remote(), base)
+  assert.equal(git('rev-parse', 'HEAD'), tip)
   assert.ok(!existsSync(mainLock(common)))
 })
 
@@ -169,7 +166,8 @@ test('an excluded worktree keeps its own commits and changes out of main', async
     git('-C', dir, 'add', 'held')
     git('-C', dir, 'commit', '-qm', 'local only')
     write('public')
-    await repo.submit('ready', ['public'])
+    await repo.commitLocal('ready', ['public'])
+    await repo.syncMain()
     assert.equal(git('ls-tree', remote(), '--', 'held'), '')
     assert.equal(git('-C', dir, 'show', 'HEAD:held'), 'local')
   } finally {
@@ -177,49 +175,138 @@ test('an excluded worktree keeps its own commits and changes out of main', async
   }
 })
 
-test('five pushes keep the running check and only the newest queued descendant', async (t) => {
-  const { repo, common, git, write } = fixture(t)
-  const ran = []
-  const waiters = []
-  const request = (sha) =>
-    withLock(
-      macLock(common),
-      { sha },
-      async () => {
-        ran.push(sha)
-      },
+test('development CLI works without origin or GitHub and never dispatches checks', (t) => {
+  const { repo, source, git, write, common } = fixture(t)
+  git('remote', 'remove', 'origin')
+  const gh = join(common, 'gh')
+  writeFileSync(gh, '#!/bin/sh\ntouch "$0.called"\nexit 1\n', { mode: 0o755 })
+  const cli = (...args) =>
+    execFileSync(
+      process.execPath,
+      [join(process.cwd(), 'scripts/release/deliver.mjs'), '--', ...args],
       {
-        interval: 5,
-        superseded: () => newerDelivery(common, sha, git),
+        cwd: source,
+        encoding: 'utf8',
+        stdio: 'pipe',
+        env: { ...process.env, PATH: common + ':' + process.env.PATH },
       },
     )
-  write('a')
-  const first = await repo.submit('a', ['a'])
-  let last
-  await withLock(macLock(common), { sha: first }, async () => {
-    ran.push(first)
-    for (const file of ['b', 'c', 'd', 'e']) {
-      write(file)
-      last = await repo.submit(file, [file])
-      waiters.push(request(last))
-    }
-    assert.deepEqual(ran, [first])
+  write('codexhost.ts')
+  assert.match(cli('--plan', '--', 'codexhost.ts'), /releaseChecks/)
+  assert.match(cli('-m', 'local', '--', 'codexhost.ts'), /已提交本地 main/)
+  write('fix')
+  assert.match(cli('--repair', '-m', 'local fix', '--', 'fix'), /未推送/)
+  assert.doesNotMatch(cli('--status'), /Linux|Mac|CI|queue/)
+  assert.throws(() => cli('--resume'), /开发只提交本地/)
+  assert.equal(existsSync(gh + '.called'), false)
+  assert.equal(repo.submit, undefined)
+  assert.equal(repo.resume, undefined)
+  assert.deepEqual(macQueue(common), [])
+  assert.equal(git('rev-list', '--count', 'HEAD'), '3')
+})
+
+function advanceRemote({ git, origin, source }, name = 'upstream.txt') {
+  const other = join(source, '..', 'other')
+  git('clone', '--quiet', origin, other)
+  writeFileSync(join(other, name), 'upstream\n')
+  git('-C', other, 'add', name)
+  git(
+    '-C',
+    other,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=developer@example.org',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '-qm',
+    'upstream',
+  )
+  git('-C', other, 'push', 'origin', 'main')
+  return git('-C', other, 'rev-parse', 'HEAD')
+}
+
+test('release sync fetches and fast-forwards without disturbing unrelated edits or the index', async (t) => {
+  const f = fixture(t, () => assert.fail('nothing to push'))
+  const upstream = advanceRemote(f)
+  f.write('staged')
+  f.git('add', 'staged')
+  f.write('file.txt', 'draft')
+  assert.equal(await f.repo.syncMain(), upstream)
+  assert.equal(f.git('rev-parse', 'HEAD'), upstream)
+  assert.equal(f.git('diff', '--cached', '--name-only'), 'staged')
+  assert.equal(f.git('diff', '--name-only'), 'file.txt')
+  assert.equal(f.remote(), upstream)
+})
+
+test('fast-forward refuses overlapping edits, including ignored files', async (t) => {
+  for (const name of ['file.txt', 'ignored']) {
+    const f = fixture(t)
+    const upstream = advanceRemote(f, name)
+    f.write('.gitignore', 'ignored')
+    f.write(name, 'draft')
+    await assert.rejects(f.repo.syncMain(), /merge/)
+    assert.equal(readFileSync(join(f.source, name), 'utf8'), 'draft\n')
+    assert.equal(f.git('rev-parse', 'HEAD'), f.base)
+    assert.equal(f.remote(), upstream)
+  }
+})
+
+test('divergence preserves both tips and skips release checks', async (t) => {
+  const f = fixture(t, () => assert.fail('diverged'))
+  const upstream = advanceRemote(f)
+  f.write('local')
+  const tip = await f.repo.commitLocal('local', ['local'])
+  await assert.rejects(f.repo.syncMain(), /分叉/)
+  assert.equal(f.git('rev-parse', 'HEAD'), tip)
+  assert.equal(f.remote(), upstream)
+})
+
+test('a legacy receipt cannot bypass the release session checks', async (t) => {
+  const checked = []
+  const f = fixture(t, async (candidate) => checked.push(candidate.paths))
+  f.write('old')
+  const tip = await f.repo.commitLocal('old', ['old'])
+  const receipt = join(f.common, 'studio-delivery', tip + '.json')
+  saveRecord(receipt, { ...readRecord(receipt), state: 'ready' })
+  assert.throws(() => f.repo.flush(tip), /专项检查/)
+  await f.repo.syncMain()
+  assert.deepEqual(checked, [['old']])
+  assert.equal(f.remote(), tip)
+})
+
+test('release sync rejects a different push URL before fetching or publishing', async (t) => {
+  const f = fixture(t)
+  const upstream = advanceRemote(f)
+  f.git('remote', 'set-url', '--push', 'origin', f.source)
+  await assert.rejects(f.repo.syncMain(), /不是预期/)
+  assert.equal(f.git('rev-parse', 'origin/main'), f.base)
+  assert.equal(f.remote(), upstream)
+})
+
+test('release sync stops on remote drift during checks', async (t) => {
+  let upstream
+  const f = fixture(t, async () => {
+    upstream = advanceRemote(f)
   })
-  assert.deepEqual(await Promise.all(waiters), [
-    'superseded',
-    'superseded',
-    'superseded',
-    undefined,
-  ])
-  assert.deepEqual(ran, [first, last])
-  assert.equal(
-    newerDelivery(common, first, () => first),
-    false,
-  )
-  assert.equal(
-    newerDelivery(common, first, () => last),
-    false,
-  )
+  f.write('one')
+  const tip = await f.repo.commitLocal('first', ['one'])
+  await assert.rejects(f.repo.syncMain(), /远端 main 已变化/)
+  assert.equal(f.remote(), upstream)
+  assert.equal(f.git('rev-parse', 'HEAD'), tip)
+})
+
+test('sync refuses to include a new development commit during release checks', async (t) => {
+  const f = fixture(t, async () => {
+    f.write('later')
+    await f.repo.commitLocal('later', ['later'])
+  })
+  f.write('one')
+  await f.repo.commitLocal('first', ['one'])
+  await assert.rejects(f.repo.syncMain(), /专项检查期间/)
+  assert.equal(f.remote(), f.base)
+  assert.equal(f.repo.status().localOnly.length, 2)
 })
 
 test('changed domains map to focused tests, one build and isolated desktop scenarios', () => {
@@ -256,49 +343,22 @@ test('changed domains map to focused tests, one build and isolated desktop scena
   )
 })
 
-test('preflight shows committed, excluded, checking and failed work without staging it', async (t) => {
-  let fail = true
-  const { repo, write, git, common, base, source } = fixture(t, async (candidate) => {
-    assert.ok(
-      repo.status().tasks.some((task) => task.tree === candidate.tree && task.state === 'checking'),
-    )
-    if (fail) throw Error('smoke failed')
-  })
+test('local inventory excludes CI and desktop state even when a Mac failure is recorded', async (t) => {
+  const { repo, write, git, common, base, source } = fixture(t)
   git('tag', 'v1.0.0', base)
   write('draft')
   write('file.txt', 'ready')
-  await assert.rejects(repo.submit('work in progress', ['draft']), /smoke failed/)
-  fail = false
-  const sha = await repo.submit('ready', ['file.txt'])
-  repo.noteCi({ headSha: sha, status: 'completed', conclusion: 'failure', url: 'ci-run' })
-  const path = macResultPath(common, sha)
+  const sha = await repo.commitLocal('ready', ['file.txt'])
   mkdirSync(join(common, 'studio-delivery', 'mac'))
-  saveRecord(path, { sha, state: 'failure', failures: ['workflow'] })
+  saveRecord(macResultPath(common, sha), { sha, state: 'failure', failures: ['workflow'] })
   mkdirSync(join(source, 'outputs'))
   write('outputs/local.patch')
-  repo.noteSuperseded(sha)
-  repo.noteSuperseded(base)
-  assert.equal(readRecord(macResultPath(common, base)).state, 'superseded')
   const status = repo.status()
   assert.equal(status.since, 'v1.0.0')
-  assert.deepEqual(status.commits, [
-    {
-      sha,
-      message: 'ready',
-      registered: true,
-      mac: 'failure',
-      failures: ['workflow'],
-      ci: 'failure',
-    },
-  ])
+  assert.deepEqual(status.commits, [{ sha, message: 'ready', registered: true }])
   assert.deepEqual(status.patches, ['local.patch'])
-  assert.equal(status.tasks[0].state, 'failed')
-  assert.equal(status.tasks[0].message, 'work in progress')
   assert.ok(status.uncommitted.includes('?? draft'))
   assert.equal(git('diff', '--cached', '--stat'), '')
-  assert.equal(status.ci.url, 'ci-run')
-  await repo.submit('fix', ['draft'], { repair: true })
-  assert.deepEqual(repo.status().tasks, [])
 })
 
 test('release permits repairs during verification and refuses a changed tip before creating a version', async (t) => {
@@ -314,7 +374,7 @@ test('release permits repairs during verification and refuses a changed tip befo
           assert.ok(!existsSync(mainLock(common)))
           await assert.rejects(release(), /已有正式发布/)
           write('fix')
-          await repo.submit('fix', ['fix'], { repair: true })
+          await repo.commitLocal('fix', ['fix'])
         },
         current: () => git('rev-parse', 'HEAD'),
         remote,
@@ -323,7 +383,7 @@ test('release permits repairs during verification and refuses a changed tip befo
       }),
     )
   await assert.rejects(release(), /漂移/)
-  assert.notEqual(remote(), base)
+  assert.equal(remote(), base)
   assert.equal(git('tag', '--list'), '')
   assert.ok(!existsSync(mainLock(common)) && !existsSync(publisherLock(common)))
 })
@@ -451,63 +511,14 @@ test('focused arrivals during a yield cannot keep extending the same break', asy
   assert.deepEqual(macQueue(common), [])
 })
 
-test('continuous pushes finish the active delivery and coalesce only unstarted descendants', async (t) => {
-  const common = queueFixture(t)
-  let latest = 0
-  const states = []
-  const steps = []
-  const pending = []
-  const request = (sha) =>
-    scheduledVerification(common, sha, {
-      report: true,
-      superseded: () => sha !== String(latest),
-      passed: () => false,
-      setStatus: (state) => states.push([sha, state]),
-      interval: 5,
-      execute: (run) =>
-        runMacSteps(common, (step) =>
-          run(step.name, () => {
-            steps.push([sha, step.name])
-            if (sha === '0') pending.push(request(String(++latest)))
-          }),
-        ),
-    })
-  await request('0')
-  const outcomes = await Promise.all(pending)
-  const suite = [
-    'install',
-    'verify',
-    'local',
-    'ui',
-    'workflow',
-    'restore',
-    'update-recovery',
-    'auth-window',
-  ]
-  assert.deepEqual(outcomes, [...Array(7).fill('superseded'), undefined])
-  assert.deepEqual(
-    steps,
-    ['0', '8'].flatMap((sha) => suite.map((name) => [sha, name])),
-  )
-  assert.deepEqual(states, [
-    ['0', 'pending'],
-    ['0', 'success'],
-    ['8', 'pending'],
-    ['8', 'success'],
-  ])
-  assert.equal(readRecord(macResultPath(common, '0')).state, 'success')
-  assert.equal(readRecord(macResultPath(common, '8')).state, 'success')
-  assert.deepEqual(macQueue(common), [])
-})
-
-test('a newer push cannot hide a running delivery failure or skip later smoke groups', async (t) => {
+test('a failed Mac check still runs later smoke groups for the same release', async (t) => {
   const common = queueFixture(t)
   const steps = []
   const states = []
   await assert.rejects(
     scheduledVerification(common, 'broken', {
       report: true,
-      superseded: () => steps.includes('verify'),
+      superseded: () => false,
       passed: () => false,
       setStatus: (state) => states.push(state),
       execute: (run) =>
@@ -533,7 +544,6 @@ test('a release candidate still stops between groups on source drift', async (t)
   const verify = (sha) =>
     scheduledVerification(common, sha, {
       report: true,
-      release: true,
       superseded: () => sha === 'old' && newer,
       passed: () => false,
       setStatus: (state) => states.push([sha, state]),
@@ -570,7 +580,7 @@ test('a release candidate still stops between groups on source drift', async (t)
   assert.deepEqual(macQueue(common), [])
 })
 
-test('overlapping delivery and release for a SHA share success or failure, separate retry still works', async (t) => {
+test('overlapping release checks for a SHA share success or failure, separate retry still works', async (t) => {
   const common = queueFixture(t)
   for (const fail of [false, true]) {
     const sha = fail ? 'broken' : 'green'
@@ -664,28 +674,8 @@ test('live summaries only query main push CI and retain the exact delivery filte
   }
   assert.match(
     readFileSync('scripts/oss-release.mjs', 'utf8'),
-    /printDeliveryStatus\(repo.status\(\{ refreshCi: true \}\)\)/,
+    /printDeliveryStatus\(repo.releaseStatus\(\)\)/,
   )
-})
-
-test('retry summaries preserve prior failure counts and both active sessions', () => {
-  const task = { message: 'fix', paths: ['a'], state: 'failed', startedAt: '1' }
-  const attempts = [
-    task,
-    { ...task, startedAt: '2' },
-    { ...task, paths: ['b'] },
-    { ...task, state: 'checking', startedAt: '3' },
-    { ...task, state: 'committing', startedAt: '4' },
-  ]
-  const summary = taskSummary(attempts)
-  assert.equal(summary.length, 3)
-  assert.deepEqual(
-    summary.map((t) => t.state),
-    ['committing', 'checking', 'failed'],
-  )
-  assert.equal(summary[0].previousFailures, 2)
-  assert.deepEqual(summary[2].paths, ['b'])
-  assert.deepEqual(taskSummary(attempts), summary)
 })
 
 test('superseding a release after a green UI group reports only actual earlier failures', async (t) => {
@@ -696,7 +686,6 @@ test('superseding a release after a green UI group reports only actual earlier f
     const states = []
     const outcome = await scheduledVerification(common, sha, {
       report: true,
-      release: true,
       superseded: () => newer,
       passed: () => false,
       setStatus: (state) => states.push(state),

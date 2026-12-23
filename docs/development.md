@@ -85,7 +85,7 @@ pnpm package:local
 由 Vite 写入 renderer bundle 后不再重复复制完整 npm 包。`pnpm verify:package-boundary`
 负责检查这些边界；它不设置安装包体积阈值。
 
-常用验证：
+以下命令供按需选用。开发会话只做当前任务的针对性检查，全量验证由独立发版会话负责。
 
 ```bash
 pnpm typecheck
@@ -233,13 +233,14 @@ Studio 的 Android 能力只支持用户自有真机：
 
 任一问题没有明确答案时，先补设计，不进入实现。需要违反架构宪法时，先提交 `docs/decisions/` ADR。
 
-合入前必须满足：
+开发会话核对本任务差异和针对性验证结果，确认以下条件后用 [多会话交付](ops/oss-release-runbook.md#多会话交付) 的 `pnpm deliver -- -m "说明" -- 文件…` 提交本地 `main`。报告本地 SHA 和验证结果即结束。禁止拉取、推送、查询或等待 CI、安排后台跟踪或运行 Mac 全检。
 
-- `pnpm verify` 通过。
-- 受影响的 smoke 测试通过。
+- 本任务的针对性检查通过。
 - 没有把凭证新增到工作空间、普通设置、日志、诊断或 renderer 全量状态；明文凭证只能进入 `CredentialService` 管理的独立本地文件。
 - 没有新增系统钥匙串依赖、未校验 IPC、跨 store 隐式事务或不可释放的监听器/子进程。
 - 功能和降级路径都有测试，文档描述的是当前事实而非未来承诺。
+
+独立发版会话统一负责双向同步、候选源码检查、CI 排查修复与发布。正式发布前必须通过同一源码 SHA 的 Linux CI、本机 `pnpm verify` 和六组 smoke，补齐受影响的专项检查。
 
 ## IPC 边界
 
@@ -281,8 +282,7 @@ Developer ID 签名和公证配置。唯一 Studio 打包目标的强制检查�
 - 工作流完成 Developer ID 签名、Apple 公证、staple 和制品验证。
 - 工作流在全部自动门禁通过后直接创建公开稳定 Release。
 
-维护者从与 `origin/main` 一致、源码 CI 已全绿且 `package.json` 无本地改动的
-`main` 执行；其他未提交开发文件会被保留并排除在发布之外：
+独立发版会话复核本地和远端 `main` 的差异。仅同步时使用 `node scripts/release/sync-main.mjs`。远端领先先快进并复核，分叉时停止。用户明确要求发版且 `package.json` 无本地改动时，从已核对的 `main` 执行正式命令。其他未提交开发文件会被保留并排除在发布之外。
 
 ```bash
 pnpm release -- --patch
@@ -290,8 +290,8 @@ pnpm release -- --patch
 pnpm release -- --version 0.1.3
 ```
 
-开发收尾用 [多会话交付](ops/oss-release-runbook.md#多会话交付) 的 `pnpm deliver -- -m "说明" -- 文件…`，提交并推送后会自动调度本机验证。正式命令复用同一 SHA 已通过的 Linux CI 和本机 Mac 完整检查，缺少 Mac 结果时自动补跑。只创建修改 `package.json.version` 的版本
-提交，在独立临时 worktree 中完成发布预检，然后创建不可变 Tag、原子推送并触发
+正式命令先集中检查并推送已登记的本地提交，再复用同一 SHA 已通过的 Linux CI 和本机 Mac 完整检查，缺少 Mac 结果时自动补跑。只创建修改 `package.json.version` 的版本
+提交和不可变 Tag，在独立临时 worktree 中完成发布预检，然后原子推送并触发
 GitHub 发布工作流，等待公开稳定 Release 完成。正式签名、公证和 DMG 只在线上
 执行；需要额外本地 ad-hoc 包时显式提供 `--local-artifacts`。
 若 main 与 Tag 已成功推送，但工作流触发失败，可只重试远端构建：

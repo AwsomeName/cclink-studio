@@ -488,7 +488,7 @@ Browser `WebContentsView` 位于 renderer 视图之外，普通 React 浮层可�
 - 键盘支持方向键、Home/End、Tab/Shift+Tab、Enter/Space 和 Escape；初始焦点在可见帧前建立，禁用项暴露明确原因，菜单在紧凑视口内自动避让。
 - 工作台状态诊断已纳入最近 50 条脱敏上下文操作失败，可区分构建失败、陈旧目标、权限拒绝和领域执行失败。
 - 2026-07-22 焦点时序修正提交 `c2d8262` 已在全新 detached worktree 通过 `pnpm install --frozen-lockfile`、`pnpm verify`（155 files / 937 tests）和 `pnpm smoke:standalone`（local 9/9、UI 6/6、workflow 9/9、restore 4/4）；远端 CI run `29905998042` 的 verify 和 smoke job 均通过。
-- 用户接受简化验收，H1-H5 结合 workflow、诊断脱敏、stale-target、contribution 隔离以及 M3 既有人工回归证据全部通过；M5 功能边界关闭，验收记录提交后的最新 HEAD 仍须完成最终干净门禁与远端 CI 后才可合并。
+- 用户接受简化验收，H1-H5 结合 workflow、诊断脱敏、stale-target、contribution 隔离以及 M3 既有人工回归证据全部通过；M5 功能边界关闭，验收记录提交后的干净环境检查与远端 CI 由独立发版会话统一核验。
 
 ## 测试策略
 

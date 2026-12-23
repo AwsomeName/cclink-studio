@@ -68,7 +68,6 @@ export async function withLock(path, record, task, { superseded, interval = 1000
 export const mainLock = (common) => join(common, 'cclink-release.lock')
 export const publisherLock = (common) => join(common, 'studio-publisher.lock')
 export const macLock = (common) => join(common, 'studio-mac.lock')
-export const latestPath = (common) => join(common, 'studio-delivery', 'latest.json')
 export const macResultPath = (common, sha) => join(common, 'studio-delivery', 'mac', sha + '.json')
 
 export function isAlive(pid) {

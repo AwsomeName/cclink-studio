@@ -144,7 +144,7 @@ function usage() {
   --no-wait                触发 GitHub Actions 后立即返回
   -h, --help               显示帮助
 
-脚本只从已通过 CI 的 main 创建版本提交；本地产物为显式可选项。
+独立发版会话统一检查并推送已登记的本地提交，源码 CI 和 Mac 检查通过后创建版本提交。
 正式签名、公证和 DMG 统一由 GitHub Actions 从不可变 Tag 生成。
 所有发布门禁通过后会自动公开稳定 Release。`)
 }
@@ -511,7 +511,8 @@ export async function releaseStages(common, { prepare, verify, current, remote, 
 async function release(options) {
   const sourceSha = releaseCandidate()
   const repo = delivery(projectRoot)
-  printDeliveryStatus(repo.status({ refreshCi: true }))
+  repo.fetchMain(sourceSha)
+  printDeliveryStatus(repo.releaseStatus())
   const currentVersion = readPackageAt(sourceSha).version
   const targetVersion = options.patch ? incrementPatch(currentVersion) : options.version
   if (compareStableVersions(targetVersion, currentVersion) <= 0) {

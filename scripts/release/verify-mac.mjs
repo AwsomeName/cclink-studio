@@ -4,7 +4,7 @@ import { createWriteStream, mkdirSync, copyFileSync, existsSync } from 'node:fs'
 import { finished } from 'node:stream/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { withMacQueue, macResultPath, readRecord, saveRecord, latestPath } from './coordination.mjs'
+import { withMacQueue, macResultPath, readRecord, saveRecord } from './coordination.mjs'
 import { command, groups, macContext, macDescription, macPassed } from './source-checks.mjs'
 import { withReleaseWorktree } from './worktree.mjs'
 
@@ -149,15 +149,6 @@ function publish(sha, state) {
   ])
 }
 
-export function newerDelivery(common, sha, gitCommand = git) {
-  const latest = readRecord(latestPath(common))?.sha
-  if (!latest || latest === sha || !/^[0-9a-f]{40}$/.test(latest)) return false
-  return (
-    gitCommand('rev-parse', 'refs/remotes/origin/main') === latest &&
-    gitCommand('merge-base', sha, latest) === sha
-  )
-}
-
 // Waiters share the outcome of an overlapping attempt, including failure.
 // Only the owner status on GitHub can authorize a successful reuse.
 export async function scheduledVerification(
@@ -165,7 +156,6 @@ export async function scheduledVerification(
   sha,
   {
     report,
-    release = false,
     superseded,
     passed,
     setStatus,
@@ -177,10 +167,6 @@ export async function scheduledVerification(
   const path = macResultPath(common, sha)
   const attempt = randomUUID()
   const result = { sha, attempt, pid: process.pid }
-  // Development deliveries coalesce only until admitted. A release must still
-  // stop on source drift even after its isolated worktree has started running.
-  let started = false
-  const shouldStop = () => (!started || release) && superseded()
   function record(state) {
     if (!report) return
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
@@ -200,7 +186,6 @@ export async function scheduledVerification(
           ['failure', 'superseded'].includes(last.state)
         )
           throw Error('同一提交的 Mac 检查未通过，请核对日志后重试 ' + sha)
-        started = true
         return 'start'
       })
       if (decision === 'superseded') return decision
@@ -214,9 +199,9 @@ export async function scheduledVerification(
         if (report) setStatus('pending')
         await execute(async (step, check) => {
           result.step = step
-          if ((await run(step, check)) === 'superseded' || shouldStop()) throw cancelled
+          if ((await run(step, check)) === 'superseded' || superseded()) throw cancelled
         })
-        if (shouldStop()) throw cancelled
+        if (superseded()) throw cancelled
         if (report) setStatus('success')
         record('success')
         console.log('Mac 完整检查通过 ' + sha)
@@ -237,13 +222,13 @@ export async function scheduledVerification(
         throw error
       }
     },
-    { superseded: shouldStop, interval },
+    { superseded, interval },
   )
 }
 
-export async function verifyMac(sha, report = false, { queued = false, release = false } = {}) {
+export async function verifyMac(sha, report = false, { release = false } = {}) {
   const locks = resolve(git('rev-parse', '--git-common-dir'))
-  const superseded = () => (queued || release) && newerDelivery(locks, sha)
+  const superseded = () => release && git('rev-parse', 'HEAD') !== sha
   if (superseded()) return 'superseded'
   if (!/^[0-9a-f]{40}$/.test(sha) || git('rev-parse', 'HEAD') !== sha)
     throw new Error('源码 SHA 已变化')
@@ -277,7 +262,6 @@ export async function verifyMac(sha, report = false, { queued = false, release =
   }
   return scheduledVerification(locks, sha, {
     report,
-    release,
     superseded,
     before,
     passed: () => macPassed(repo, sha),

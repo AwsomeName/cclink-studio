@@ -3,15 +3,12 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } fr
 import { join, posix, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
-  isAlive,
-  latestPath,
   mainLock,
   macLock,
   macQueue,
   publisherLock,
   macResultPath,
   readRecord,
-  records,
   saveRecord,
   withLock,
 } from './coordination.mjs'
@@ -45,25 +42,6 @@ export function mainCiRuns(sha, run = command) {
   )
 }
 
-// Keep simultaneously active sessions distinct. Collapse earlier failed attempts only
-// when a later submission has the same title and exact ordered Git path set.
-export function taskSummary(attempts) {
-  const jobs = []
-  const latest = new Map()
-  for (const entry of [...attempts].sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
-    const task = { ...entry }
-    const key = JSON.stringify([task.message, task.paths])
-    const next = latest.get(key)
-    if (next && task.state === 'failed') {
-      next.previousFailures = (next.previousFailures ?? 0) + 1
-      continue
-    }
-    if (!next) latest.set(key, task)
-    jobs.push(task)
-  }
-  return jobs
-}
-
 export function delivery(
   root = process.cwd(),
   { check = runAffected, trusted = (url) => repository.test(url) } = {},
@@ -86,10 +64,6 @@ export function delivery(
   const guard = () => {
     if (git(['rev-parse', '--show-prefix']) || git(['symbolic-ref', '-q', 'HEAD']) !== local)
       throw Error('请在 main 工作树根目录执行，分支任务不会自动并入 main')
-    for (const flag of [[], ['--push']]) {
-      if (!trusted(git(['remote', 'get-url', ...flag, '--all', 'origin'])))
-        throw Error('origin 不是预期的 Studio 仓库')
-    }
     for (const item of [
       'MERGE_HEAD',
       'CHERRY_PICK_HEAD',
@@ -141,9 +115,8 @@ export function delivery(
         changed.some((file) => !paths.includes(file))
       )
         throw Error('存在无变化文件或范围不符')
-      const diff = git(['diff', '--no-renames', '--raw', '--no-abbrev', '-z', base, tree])
       if (head() !== base) throw Error('取样期间 main 发生变化，请重新核对')
-      return { base, tree, paths: changed, checks: affectedChecks(changed), diff }
+      return { base, tree, paths: changed, checks: affectedChecks(changed) }
     } finally {
       rmSync(temp, { recursive: true, force: true })
     }
@@ -154,8 +127,10 @@ export function delivery(
     let parent = git(['rev-parse', remote])
     const backlog = []
     if (tip === parent) return backlog
-    if (git(['merge-base', parent, tip]) !== parent)
-      throw Error('远端已前进或分叉，请先核对本地 ' + tip + ' 与远端 ' + parent)
+    const base = git(['merge-base', parent, tip])
+    if (base === tip)
+      throw Error('远端领先，请由发版会话运行 node scripts/release/sync-main.mjs 快进并复核')
+    if (base !== parent) throw Error('双方分叉，请先核对本地 ' + tip + ' 与远端 ' + parent)
     for (const sha of git(['rev-list', '--reverse', parent + '..' + tip]).split('\n')) {
       const record = readRecord(receipt(sha))
       const paths = pathsBetween(parent, sha)
@@ -176,19 +151,49 @@ export function delivery(
     return backlog
   }
 
-  function refresh() {
+  function guardRemote() {
     guard()
+    for (const flag of [[], ['--push']]) {
+      if (!trusted(git(['remote', 'get-url', ...flag, '--all', 'origin'])))
+        throw Error('origin 不是预期的 Studio 仓库')
+    }
+  }
+
+  function fetchMain(expected) {
+    guardRemote()
     git(['fetch', '--quiet', 'origin', 'main:refs/remotes/origin/main', '--tags'])
-    return pending()
+    if (head() !== expected) throw Error('同步期间 main 已变化，请重新核对')
+    return git(['rev-parse', remote])
+  }
+
+  const remoteHead = () => git(['ls-remote', '--heads', 'origin', local]).split(/\s/)[0]
+
+  // Only the sync command can advance local main. Release keeps its reviewed candidate fixed.
+  async function syncMain() {
+    return withLock(publisherLock(common), { kind: 'release' }, async () => {
+      const tip = head()
+      const upstream = fetchMain(tip)
+      if (tip !== upstream && git(['merge-base', tip, upstream]) === tip) {
+        return withLock(mainLock(common), { kind: 'release' }, () => {
+          guardRemote()
+          if (head() !== tip || remoteHead() !== upstream) throw Error('快进前 main 已变化')
+          git(['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', upstream])
+          if (head() !== upstream || remoteHead() !== upstream) throw Error('快进后 main 已变化')
+          return upstream
+        })
+      }
+      await checkLocal(tip)
+      return withLock(mainLock(common), { kind: 'release' }, () => flush(tip))
+    })
   }
 
   let checkedSha
   async function checkLocal(expected) {
     guard()
     if (head() !== expected) throw Error('专项检查前 main 已变化')
-    const localCommits = pending()
-      .map((sha) => readRecord(receipt(sha)))
-      .filter((row) => row.state === 'local')
+    checkedSha = undefined
+    // Legacy ready receipts describe individual checks, never the combined candidate.
+    const localCommits = pending().map((sha) => readRecord(receipt(sha)))
     if (!localCommits.length) return
     const paths = [...new Set(localCommits.flatMap((row) => row.paths))]
     const checks = affectedChecks(paths)
@@ -201,36 +206,22 @@ export function delivery(
   }
 
   // Caller owns the shared release lock. Never substitute a moving HEAD for the reviewed tip.
-  function flush(expected = head(), fetch = true) {
-    const backlog = fetch ? refresh() : pending()
+  function flush(expected) {
+    guardRemote()
+    const backlog = pending()
     const sha = backlog.at(-1) ?? git(['rev-parse', remote])
     if (sha !== expected || sha !== head()) throw Error('推送前 main 已变化')
-    if (checkedSha !== sha && backlog.some((id) => readRecord(receipt(id)).state === 'local'))
-      throw Error('本地提交尚未由发版会话统一完成专项检查')
+    if (backlog.length && checkedSha !== sha) throw Error('本地提交尚未由发版会话统一完成专项检查')
     if (backlog.length) {
+      if (remoteHead() !== git(['rev-parse', remote])) throw Error('推送前远端 main 已变化')
       console.log('推送已登记提交', backlog)
       git(['push', '--no-follow-tags', 'origin', sha + ':' + local])
     }
-    if (git(['ls-remote', '--heads', 'origin', local]).split(/\s/)[0] !== sha || head() !== sha)
-      throw Error('远端或本地 main 已变化，请重新核对')
-    if (readRecord(receipt(sha))) saveRecord(latestPath(common), { sha })
+    if (remoteHead() !== sha || head() !== sha) throw Error('远端或本地 main 已变化，请重新核对')
     return sha
   }
 
-  const tasks = join(directory, 'tasks')
-  const ciPath = (sha) => join(directory, 'ci', sha + '.json')
-  function noteCi(run) {
-    if (!/^[0-9a-f]{40}$/.test(run.headSha)) throw Error('无效 CI SHA')
-    mkdirSync(join(directory, 'ci'), { recursive: true, mode: 0o700 })
-    saveRecord(ciPath(run.headSha), {
-      status: run.status,
-      conclusion: run.conclusion,
-      url: run.url,
-      observedAt: new Date(),
-    })
-  }
-
-  function recordCommit(message, files, candidate, current, tested) {
+  function recordCommit(message, files, current) {
     git(['add', '--', ...files])
     git(['commit', '--only', '-m', message, '--', ...files])
     const sha = head()
@@ -244,10 +235,9 @@ export function delivery(
       sha,
       parent: current.base,
       tree: current.tree,
-      testedTree: tested ? candidate.tree : undefined,
       paths: current.paths,
       checks: current.checks,
-      state: tested ? 'ready' : 'local',
+      state: 'local',
     })
     console.log('已登记 ' + sha)
 
@@ -258,106 +248,22 @@ export function delivery(
     if (!message.trim() || /^chore: prepare v/.test(message)) throw Error('请提供开发提交说明')
     return withLock(mainLock(common), { kind: 'local' }, () => {
       const current = snapshot(files)
-      return recordCommit(message, files, current, current, false)
+      return recordCommit(message, files, current)
     })
   }
 
-  async function submit(message, files, { repair = false } = {}) {
-    if (!message.trim() || /^chore: prepare v/.test(message))
-      throw Error('请提供开发提交说明，版本仅由发布脚本创建')
-    const candidate = await withLock(mainLock(common), { kind: 'snapshot' }, () => {
-      const selected = snapshot(files)
-      pending()
-      return selected
-    })
-    const previous = readRecord(macResultPath(common, candidate.base))
-    candidate.repair =
-      repair ||
-      files.some((file) => /^scripts\/[^/]+-smoke\.mjs$/.test(file)) ||
-      (previous?.state === 'failure' &&
-        candidate.checks.some(([name]) =>
-          previous.failures?.some((group) => name === 'smoke:' + group),
-        ))
-    const task = {
-      message,
-      pid: process.pid,
-      paths: candidate.paths,
-      tree: candidate.tree,
-      repair: candidate.repair,
-      startedAt: new Date(),
-    }
-    mkdirSync(tasks, { recursive: true, mode: 0o700 })
-    const path = join(tasks, candidate.tree + '-' + process.pid + '.json')
-    console.log('待交付文件', candidate.paths, '专项检查', candidate.checks)
-    saveRecord(path, { ...task, state: 'checking' })
-    try {
-      await check(candidate, common)
-      saveRecord(path, { ...task, state: 'committing' })
-      const submitted = await withLock(mainLock(common), { kind: 'delivery' }, async () => {
-        refresh()
-        const current = snapshot(files)
-        if (current.diff !== candidate.diff)
-          throw Error('专项检查后文件或基线内容已变化，请复核后重试')
-        git(['merge-base', '--is-ancestor', candidate.base, current.base])
-        const sha = recordCommit(message, files, candidate, current, true)
-        return flush(sha, false)
-      })
-      rmSync(path, { force: true })
-      return submitted
-    } catch (error) {
-      saveRecord(path, { ...task, state: 'failed' })
-      throw error
-    }
-  }
-
-  async function resume() {
-    return withLock(mainLock(common), { kind: 'resume' }, async () => {
-      const sha = flush()
-      if (!readRecord(receipt(sha))) throw Error('当前提交没有本机交付登记，不能自动执行')
-      return sha
-    })
-  }
-  function noteSuperseded(sha) {
-    if (!/^[0-9a-f]{40}$/.test(sha)) throw Error('无效 Mac SHA')
-    mkdirSync(join(directory, 'mac'), { recursive: true, mode: 0o700 })
-    try {
-      saveRecord(
-        macResultPath(common, sha),
-        { sha, state: 'superseded', updatedAt: new Date() },
-        { exclusive: true },
-      )
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error
-    }
-  }
-  function status({ refreshCi = false } = {}) {
+  function status() {
     guard()
-    const live = new Map()
-    if (refreshCi) {
-      try {
-        for (const run of mainCiRuns()) {
-          if (!live.has(run.headSha)) live.set(run.headSha, run)
-        }
-      } catch {
-        console.warn('CI 汇总刷新失败，仅显示本机记录。正式发布仍须核验精确 SHA。')
-      }
-    }
-    const base = git(['rev-parse', remote])
     const tip = head()
+    const base = git(['for-each-ref', '--format=%(objectname)', remote]) || undefined
     const tag = git(['tag', '--merged', tip, '--sort=-version:refname', '--list', 'v*'])
       .split('\n')
       .find((name) => /^v\d+\.\d+\.\d+$/.test(name))
     const uncommitted = split(git(['status', '--porcelain=v1', '-z', '--no-renames']))
-    const dirty = new Set(uncommitted.map((file) => file.slice(3)))
-    const untrackedDirs = [...dirty].filter((file) => file.endsWith('/'))
-    const touchesDirty = (file) =>
-      dirty.has(file) || untrackedDirs.some((dir) => file.startsWith(dir))
     const outputs = join(root, 'outputs')
     const patches = lstatSync(outputs, { throwIfNoEntry: false })?.isDirectory()
       ? readdirSync(outputs).filter((file) => /\.(patch|diff)$/.test(file))
       : []
-    const queue = macQueue(common)
-    const desktop = readRecord(macLock(common))
     const commits = git([
       'log',
       '--first-parent',
@@ -368,22 +274,7 @@ export function delivery(
       .filter(Boolean)
       .map((line) => {
         const [sha, message] = line.split('\0')
-        const mac = readRecord(macResultPath(common, sha))
-        const ci = live.get(sha) ?? readRecord(ciPath(sha))
-        return {
-          sha,
-          message,
-          registered: !!readRecord(receipt(sha)),
-          mac:
-            desktop?.sha === sha
-              ? 'running'
-              : queue.some((job) => job.sha === sha)
-                ? 'queued'
-                : mac?.state,
-          // Older superseded records used the last visited step as a failure.
-          failures: mac?.state === 'superseded' && !mac.supersededAt ? undefined : mac?.failures,
-          ci: ci?.conclusion || ci?.status,
-        }
+        return { sha, message, registered: !!readRecord(receipt(sha)) }
       })
     return {
       head: tip,
@@ -395,27 +286,42 @@ export function delivery(
         .split('\n')
         .filter((s) => s.startsWith('branch refs/heads/codex/'))
         .map((s) => s.slice(18)),
-      refreshedCi: [...live.keys()],
-      tasks: taskSummary(
-        records(tasks)
-          .filter((t) => t.state !== 'failed' || t.paths.some(touchesDirty))
-          .map((t) =>
-            t.state !== 'failed' && !isAlive(t.pid) ? { ...t, state: 'interrupted' } : t,
-          ),
-      ),
-      publisher: readRecord(publisherLock(common)),
-      queue,
-      mac: readRecord(macResultPath(common, tip)),
-      ci: live.get(tip) ?? readRecord(ciPath(tip)),
       originMain: base,
-      localOnly: git(['rev-list', '--reverse', base + '..HEAD'])
-        .split('\n')
-        .filter(Boolean)
-        .map((sha) => ({ sha, registered: !!readRecord(receipt(sha)) })),
-      lock: readRecord(mainLock(common)),
-      desktop,
-      latest: readRecord(latestPath(common)),
+      localOnly: base
+        ? git(['rev-list', '--reverse', base + '..' + tip])
+            .split('\n')
+            .filter(Boolean)
+            .map((sha) => ({ sha, registered: !!readRecord(receipt(sha)) }))
+        : [],
     }
+  }
+
+  function releaseStatus() {
+    const summary = status()
+    const live = new Map()
+    try {
+      for (const run of mainCiRuns()) {
+        if (!live.has(run.headSha)) live.set(run.headSha, run)
+      }
+    } catch {
+      console.warn('CI 汇总刷新失败。正式发布仍须核验精确 SHA。')
+    }
+    const queue = macQueue(common)
+    const desktop = readRecord(macLock(common))
+    for (const entry of summary.commits) {
+      const { sha } = entry
+      const mac = readRecord(macResultPath(common, sha))
+      const ci = live.get(sha)
+      entry.mac =
+        desktop?.sha === sha
+          ? 'running'
+          : queue.some((job) => job.sha === sha)
+            ? 'queued'
+            : mac?.state
+      entry.failures = mac?.state === 'superseded' && !mac.supersededAt ? undefined : mac?.failures
+      entry.ci = ci?.conclusion || ci?.status
+    }
+    return { ...summary, queue, desktop, publisher: readRecord(publisherLock(common)) }
   }
   function isolate(name) {
     guard()
@@ -428,34 +334,36 @@ export function delivery(
   return {
     commitLocal,
     checkLocal,
-    submit,
+    fetchMain,
+    syncMain,
     flush,
-    resume,
     status,
+    releaseStatus,
     snapshot,
     isolate,
-    noteCi,
-    noteSuperseded,
   }
 }
 
 // Keep the short release scope ahead of the full local inventory on a busy worktree.
 export function printDeliveryStatus(status) {
-  const { commits, tasks, patches, uncommitted, isolated, queue, refreshedCi, ...details } = status
+  const { commits, patches, uncommitted, isolated, ...details } = status
   console.log('交付汇总', status.since, '→', status.head)
   const local = new Set(status.localOnly.map((entry) => entry.sha))
   for (const entry of commits) {
-    console.log(
+    const location = !status.originMain
+      ? '无远端跟踪记录'
+      : local.has(entry.sha)
+        ? '仅本地'
+        : '已在本地 origin/main 记录中'
+    const parts = [
       entry.sha.slice(0, 10),
       entry.message,
-      local.has(entry.sha) ? '仅本地' : '已在 origin/main',
+      location,
       entry.registered ? '已登记' : '未登记',
-      refreshedCi.includes(entry.sha) ? 'Linux' : 'Linux 本机记录',
-      entry.ci ?? '未记录',
-      'Mac',
-      entry.mac ?? '未记录',
-      entry.failures?.length ? '失败步骤 ' + entry.failures.join(', ') : '',
-    )
+    ]
+    if ('ci' in entry) parts.push('Linux', entry.ci ?? '未记录', 'Mac', entry.mac ?? '未记录')
+    if (entry.failures?.length) parts.push('失败步骤', entry.failures.join(', '))
+    console.log(...parts)
   }
   console.log(
     '未纳入工作区改动',
@@ -466,8 +374,5 @@ export function printDeliveryStatus(status) {
     isolated.length,
     '个',
   )
-  console.dir(
-    { tasks, patches, isolated, queue, ...details, uncommitted },
-    { depth: null, maxArrayLength: null },
-  )
+  console.dir({ patches, isolated, ...details, uncommitted }, { depth: null, maxArrayLength: null })
 }
