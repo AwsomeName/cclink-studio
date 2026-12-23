@@ -136,6 +136,7 @@ export interface AgentBridgeOptions {
   modelName?: string
   /** 旧调用方的工作区回退；正常发送优先使用会话自身 workspaceRef。 */
   getWorkspacePath?: () => string
+  personalMemory?: import('../personal-memory/agent').MemoryAgent
   syncAddressContext?: (path: string) => Promise<string | undefined>
   /** 获取当前设置快照，用于构建 Agent 资源事实包。 */
   getSettingsSnapshot?: () => AppSettings
@@ -192,6 +193,7 @@ export class AgentBridge {
   /** 主进程观察并验证过的 Claude session 缓存；持久信任由 runtimeStateStore 提供。 */
   private readonly trustedClaudeSessions = new Map<string, TrustedAgentSessionRecord>()
   private readonly deps: {
+    personalMemory?: AgentBridgeOptions['personalMemory']
     syncAddressContext?: AgentBridgeOptions['syncAddressContext']
     openCode?: AgentBridgeOptions['openCode']
     playwrightBridge: PlaywrightBridge | null
@@ -244,6 +246,7 @@ export class AgentBridge {
     this.permissionManager = permissionManager
     this.roleRegistry = options?.roleRegistry ?? new BuiltinAgentRoleRegistry()
     this.deps = {
+      personalMemory: options?.personalMemory,
       syncAddressContext: options?.syncAddressContext,
       openCode: options?.openCode,
       playwrightBridge,
@@ -705,8 +708,37 @@ export class AgentBridge {
                   : [],
               )
           : undefined
+      const personal = ordinaryAgentChat(conversationId)
+        ? await this.deps.personalMemory
+            ?.prepare(
+              ordinaryLocalTools &&
+                context?.workspaceRef?.kind === 'local' &&
+                !boardDesign &&
+                !workTask &&
+                !ownerSession &&
+                !browserTask &&
+                !sendPlan.options.forceVisibleBrowser &&
+                this.runtime.getScope(conversationId).kind === 'all' &&
+                (effectiveRuntime.kind !== 'acp' || isOpenCode(effectiveRuntime))
+                ? {
+                    conversation: conversationId,
+                    run: runId,
+                    root: context.workspaceRef.path,
+                    agent: effectiveRuntime.kind === 'acp' ? 'opencode' : effectiveRuntime.kind,
+                  }
+                : undefined,
+              conversationId,
+              message,
+            )
+            .catch(() => ({ reset: true, prompt: '' }))
+        : undefined
+      if (personal?.reset) {
+        this.resetSession(conversationId)
+        runtimeSessionMode = 'new'
+      }
+      const prefix = [studioContext, personal?.prompt].filter(Boolean).join('\n')
       await this.runtime.sendMessage(
-        buildAgentMessageWithContext(studioContext ? `${studioContext}\n${message}` : message, {
+        buildAgentMessageWithContext(prefix ? prefix + '\n' + message : message, {
           boardDesign,
           pdfMounts,
           resources: context?.resources,
@@ -784,7 +816,10 @@ export class AgentBridge {
           resourceContext,
           // Bot history stays visible in Studio. Only the trusted native session may carry it
           // into a turn, otherwise the renderer snapshot can replay a revoked rule or role.
-          continuity: isOwnerConversationId(conversationId) ? undefined : context?.continuity,
+          continuity:
+            personal?.reset || isOwnerConversationId(conversationId)
+              ? undefined
+              : context?.continuity,
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
           ownerExecutionId: context?.ownerExecutionId,

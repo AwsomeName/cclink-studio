@@ -1,3 +1,4 @@
+import { MemoryAccount } from '../personal-memory/cloudflare'
 import { observe } from './observability'
 import { randomUUID } from 'node:crypto'
 import { readFile, writeFile, rename, unlink } from 'node:fs/promises'
@@ -128,6 +129,10 @@ export class CloudService {
     if (!fields?.verified || !fields.token)
       throw new CloudError('disconnected', '请在 Studio 设置中验证 Cloudflare 连接')
     return fields.token
+  }
+  // Main-only client. Neither API tokens nor arbitrary URLs cross IPC.
+  memoryAccount(account: string) {
+    return new MemoryAccount(account, () => this.token(account))
   }
   private cf(account: string) {
     return new Cloudflare(account, this.token(account))

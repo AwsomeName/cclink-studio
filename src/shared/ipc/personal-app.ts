@@ -1,3 +1,4 @@
+import type { MemoryRequest, MemoryReply } from '../personal-memory'
 import type { SpaceLayout } from '../personal-space'
 import { defineIpcCall } from './contract'
 import type { z } from 'zod'
@@ -195,11 +196,13 @@ export interface FrontendStatus {
   error?: string
 }
 export const personalAppIpc = {
+  memory: defineIpcCall<[MemoryRequest], MemoryReply>('personal-app:memory'),
   frontend: defineIpcCall<[FrontendRequest], FrontendStatus>('personal-app:frontend'),
   workspace: defineIpcCall<[CustomRequest], CustomStatus>('personal-app:workspace'),
   control: defineIpcCall<[PersonalAppRequest], PersonalAppStatus>('personal-app:control'),
 } as const
 export interface PersonalAppApi {
+  memory(input: MemoryRequest): Promise<MemoryReply>
   frontend(input: FrontendRequest): Promise<FrontendStatus>
   workspace(input: CustomRequest): Promise<CustomStatus>
   control(input: PersonalAppRequest): Promise<PersonalAppStatus>

@@ -201,7 +201,11 @@ export function CloudflareSettings({
       )}
       {confirm ? (
         <>
-          <p>删除密钥将暂停 {current?.projects} 个项目的访问。保留项目关联和云端资源。</p>
+          <p>
+            删除密钥将暂停 {current?.projects}{' '}
+            个项目的访问。保留项目关联和云端资源。若已同步记忆，请先在「我的空间 →
+            记忆」撤回。删除密钥后旧副本仍可能可读。
+          </p>
           <div className="connections-actions">
             <button className="settings-secondary-btn" disabled={busy} onClick={() => ask(false)}>
               取消

@@ -19,6 +19,7 @@ import {
   defaultBuiltInChoice,
 } from '../workspace-open/diary-builtin-tasks'
 import { importDiaryTasks } from '../space-views/DiaryTasksView'
+import { MemoryPage } from '../personal-memory/MemoryPage'
 import { PersonalDiaryHome } from '../space-views/PersonalDiaryHome'
 import { Space } from '../../../../../resources/personal-app/template/App'
 import { SpaceElements } from '../space-host/space-elements'
@@ -244,7 +245,9 @@ export function PersonalAppHome({
           if (
             action === 'apply' ||
             nav.page === '今天' ||
-            (nav.page !== '个性化' && !layout.pages.some((item) => item.id === nav.page))
+            (nav.page !== '记忆' &&
+              nav.page !== '个性化' &&
+              !layout.pages.some((item) => item.id === nav.page))
           )
             nav.setPage(layout.home === '文件' ? '今天' : layout.home)
         } else if (result.mode === 'default' || !result.enabled) {
@@ -291,8 +294,8 @@ export function PersonalAppHome({
   const patch = state?.mode === 'live' ? state.componentPages?.[page] : undefined
   const toolbarPages = actionPages.filter((id) => !state?.componentPages?.[id]?.part)
   const routed = preview ? !!state.pages?.length : isolated.length + actionPages.length > 0
-  const actionOnly = !preview && actionPages.includes(page)
-  const customPage = !preview && isolated.includes(page)
+  const actionOnly = !preview && page !== '记忆' && actionPages.includes(page)
+  const customPage = !preview && page !== '记忆' && isolated.includes(page)
   const guest = loaded && (!state.layout || (routed && preview))
   const route = preview
     ? state?.pages?.includes(sample)
@@ -348,6 +351,7 @@ export function PersonalAppHome({
           .filter(Boolean)
           .join('。')
   if (!settings) {
+    if (page === '记忆') return <MemoryPage key={workspacePath} root={workspacePath} />
     if (state.mode === 'live' && !state.layout && page === '应用')
       return (
         <div className="personal-app-panel">

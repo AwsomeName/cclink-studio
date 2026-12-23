@@ -23,6 +23,8 @@ export type ScopedGit = (args: string[], cwd?: string) => Promise<string>
 
 /** What one synced folder shares. My Space and projects use the same engine (ADR 0026). */
 export interface SyncScope {
+  /** A device-owned projection uses a separate ref and never merges workspaces. */
+  projection?: { ref: string; prepare: (git: ScopedGit, tip: string) => Promise<void> }
   /** Used in user-facing errors: “空间” or “项目”. */
   noun: string
   commitMessage: string
@@ -80,6 +82,7 @@ export async function diaryRemoteTip(
   url: string,
   branch: string,
   upstream?: string,
+  allowNewBranch = false,
 ) {
   const refs = await git(['ls-remote', '--symref', '--', url, 'HEAD', 'refs/heads/*'])
   const ref =
@@ -87,7 +90,7 @@ export async function diaryRemoteTip(
   if (!ref.startsWith('refs/heads/')) throw Error('项目分支无效')
   await git(['check-ref-format', ref])
   const remoteLine = refs.split('\n').find((l) => l.split('\t')[1] === ref)
-  if (!remoteLine && refs.trim()) throw Error('同步分支已变化，请核对项目地址')
+  if (!remoteLine && refs.trim() && !allowNewBranch) throw Error('同步分支已变化，请核对项目地址')
   const target = remoteLine?.split('\t')[0] || ''
   return { ref, target }
 }
@@ -164,7 +167,13 @@ export async function syncScoped(
   const origin = await prepareSyncOrigin(root, git, branch, url, input, ctx.savedSync)
   // Follow the configured upstream branch if present, otherwise the remote default.
   url = origin.url
-  const { ref, target } = await diaryRemoteTip(git, url, branch, origin.upstream)
+  const { ref, target } = await diaryRemoteTip(
+    git,
+    url,
+    branch,
+    scope.projection?.ref ?? origin.upstream,
+    !!scope.projection,
+  )
   if (
     target &&
     ctx.savedSync?.head &&
@@ -189,6 +198,7 @@ export async function syncScoped(
     !(await value(['merge-base', ctx.savedSync.head, target]).catch(() => ''))
   )
     throw Error('仓库历史与上次同步无关，已暂停同步。')
+  await scope.projection?.prepare(git, target)
   const staged = () => git(['diff', '--cached', '--no-renames', '--name-only', '-z', '--'])
   if (await git(['ls-files', '-u'])) throw Error('仓库中还有未完成的合并，请先处理')
   checkPaths(listed(await staged()))

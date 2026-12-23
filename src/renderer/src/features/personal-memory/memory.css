@@ -1,0 +1,208 @@
+.pm {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.pm-page {
+  height: 100%;
+  min-width: 0;
+  width: 100%;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  overflow: auto;
+  container-type: inline-size;
+}
+.pm-grid {
+  display: grid;
+  grid-template-columns: minmax(200px, 33%) minmax(0, 1fr);
+  margin-top: 10px;
+  border-top: 1px solid var(--border-color);
+  min-height: 0;
+}
+.pm-grid aside,
+.pm-grid article {
+  padding: 12px 0;
+}
+.pm-grid aside {
+  border-right: 1px solid var(--border-color);
+  padding-right: 10px;
+  max-height: 75vh;
+  overflow: auto;
+}
+.pm-grid article {
+  padding-left: 16px;
+  user-select: text;
+}
+.pm :is(h2, h3, p) {
+  margin: 9px 0;
+}
+.pm h2 {
+  font-size: 18px;
+}
+.pm h3 {
+  font-size: 14px;
+}
+.pm pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  background: var(--bg-secondary);
+  padding: 10px;
+  border-radius: 5px;
+  user-select: text;
+}
+.pm section {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color);
+}
+.pm small,
+.pm p,
+.pm-item span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.pm button,
+.pm select,
+.pm input:not([type='checkbox']),
+.pm textarea {
+  color: inherit;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  font: inherit;
+  padding: 4px 8px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.pm textarea,
+.pm input:not([type='checkbox']) {
+  width: 100%;
+  margin: 4px 0;
+}
+.pm button,
+.pm summary {
+  cursor: pointer;
+}
+.pm button {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.pm button:not(:disabled):hover,
+.pm button[aria-pressed='true'] {
+  background: color-mix(in srgb, #3782dc 18%, transparent);
+  border-color: #4489d0;
+}
+.pm button.primary,
+.pm button.primary:not(:disabled):hover {
+  background: #2369b7;
+  color: white;
+  border-color: #408be2;
+}
+.pm button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.pm :is(input, select, textarea, button):focus-visible {
+  outline: 1px solid #4489d0;
+}
+.pm-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.pm-row > * {
+  min-width: 0;
+}
+.pm-row .spacer {
+  flex: 1;
+}
+.pm button.pm-item,
+.pm-folders > button {
+  width: 100%;
+  display: flex;
+  text-align: left;
+  gap: 4px;
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 8px;
+}
+.pm-folders > button {
+  align-items: center;
+  justify-content: space-between;
+}
+.pm-folders {
+  padding: 6px;
+  max-height: 45vh;
+  overflow: auto;
+}
+.pm button.pm-item {
+  flex-direction: column;
+  border-bottom-color: var(--border-color);
+}
+.pm-item span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.pm .good {
+  color: color-mix(in srgb, #21b471 80%, var(--text-primary));
+}
+.pm .warn,
+.pm [role='alert'] {
+  color: color-mix(in srgb, #e19b25 80%, var(--text-primary));
+}
+.pm-modal {
+  width: min(540px, 90vw);
+  max-height: 84vh;
+  margin: auto;
+  padding: 20px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  box-shadow: 0 16px 80px #0005;
+  overflow: auto;
+}
+.pm-modal::backdrop {
+  background: #0006;
+}
+.pm-modal .pm-close {
+  float: right;
+}
+.pm-modal label {
+  display: block;
+  margin: 8px 0;
+}
+.pm-modal label select {
+  display: block;
+  width: 100%;
+}
+.pm-modal .pm-row label {
+  flex: 1;
+}
+.pm-proposal {
+  margin: 6px 10px;
+  max-height: 38vh;
+  overflow: auto;
+}
+.pm-proposal section {
+  padding: 10px;
+  border: 1px solid #3680ca75;
+  border-radius: 6px;
+}
+@container (max-width:520px) {
+  .pm-grid {
+    display: block;
+  }
+  .pm-grid aside {
+    border: 0;
+    max-height: 200px;
+  }
+  .pm-grid article {
+    padding-left: 0;
+  }
+}

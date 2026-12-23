@@ -1,0 +1,192 @@
+import { randomUUID } from 'node:crypto'
+import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import {
+  library,
+  type Library,
+  type MemoryRequest,
+  type Draft,
+  type Note,
+  projectMemory,
+  remaining,
+  address,
+} from '../../shared/personal-memory'
+import { memoryRejection } from '../../shared/owner/memory'
+
+export class MemoryError extends Error {}
+export function check(value: unknown, message: string): asserts value {
+  if (!value) throw new MemoryError(message)
+}
+export function validate(text: string) {
+  const rejection = memoryRejection(text)
+  check(
+    !rejection &&
+      !/(?:password|密码|令牌|api[_ -]?key|token)\s*[:：=]\s*\S+|(?:当前任务|交办)进度\s*[:：]/i.test(
+        text,
+      ),
+    rejection ?? '不要保存凭证、授权或实时任务进度',
+  )
+}
+function fresh(): Library {
+  return library.parse({
+    format: 1,
+    installation: randomUUID(),
+    revision: 1,
+    entries: [],
+    uses: [],
+    folders: [
+      { name: '未分类', id: randomUUID(), github: false, cloudflare: false, search: false },
+    ],
+    github: { copies: [], pending: [] },
+    cloudflare: { copies: [], pending: [] },
+  })
+}
+export class MemoryStore {
+  private data?: Library
+  private queue = Promise.resolve()
+  constructor(private file: string) {}
+  private async load() {
+    if (!this.data) {
+      try {
+        this.data = library.parse(JSON.parse(await readFile(this.file, 'utf8')))
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
+          throw new MemoryError('读取个人记忆失败，已停止写入。请检查本机文件。')
+        await this.persist(fresh())
+      }
+    }
+    return this.data!
+  }
+  private async persist(next: Library) {
+    const tmp = this.file + '.' + randomUUID()
+    try {
+      const data = library.parse(next)
+      const json = JSON.stringify(data)
+      check(Buffer.byteLength(json) < 16 * 1024 * 1024, '个人记忆已达本机容量上限')
+      await writeFile(tmp, json, { flag: 'wx', mode: 0o600 })
+      await rename(tmp, this.file)
+      this.data = data
+    } finally {
+      await unlink(tmp).catch(() => {})
+    }
+  }
+  async read() {
+    const job = this.queue.then(async () => structuredClone(await this.load()))
+    this.queue = job.then(
+      () => {},
+      () => {},
+    )
+    return job
+  }
+  changed(revision: number) {
+    return this.data?.revision !== revision
+  }
+  update<T>(edit: (data: Library) => T) {
+    const job = this.queue.then(async () => {
+      const data = structuredClone(await this.load())
+      const result = edit(data)
+      await this.persist(data)
+      return result
+    })
+    this.queue = job.then(
+      () => {},
+      () => {},
+    )
+    return job
+  }
+}
+export function saveNote(data: Library, draft: Draft, source: string, id?: string) {
+  const prior = data.entries.find((e) => e.id === id)
+  check(!id || prior, '条目已删除')
+  const folder = data.folders.find((f) => f.id === draft.folder)
+  check(folder, '文件夹不存在')
+  check(!draft.inject || (folder.search && draft.enabled), '请先启用条目并允许文件夹搜索')
+  validate(draft.title + '\n' + draft.text)
+  if (!prior) validate(source)
+  const now = Date.now()
+  const note: Note = {
+    ...draft,
+    id: prior?.id ?? randomUUID(),
+    version: (prior?.version ?? 0) + 1,
+    source: prior?.source ?? source,
+    createdAt: prior?.createdAt ?? now,
+    updatedAt: now,
+  }
+  if (prior) Object.assign(prior, note)
+  else data.entries.unshift(note)
+}
+export function editLibrary(
+  data: Library,
+  input: MemoryRequest,
+  repository?: string,
+  source?: string,
+) {
+  check('revision' in input && input.revision === data.revision, '记忆已变化，请重新核对后保存')
+  if (input.op === 'folder') {
+    const f = input.folder
+    const prior = data.folders.find((p) => p.id === f.id)
+    validate(f.name)
+    check(!data.folders.some((p) => p.name === f.name && p.id !== f.id), '文件夹名称重复')
+    if (prior === data.folders[0]) check(f.name === prior.name, '未分类不能改名')
+    for (const target of ['github', 'cloudflare'] as const) {
+      if (!f[target] || prior?.[target]) continue
+      const dest =
+        target === 'github'
+          ? repository
+          : data.deploy?.step === 5
+            ? address(data.deploy)
+            : undefined
+      check(dest && dest === input[target], '请先配置并核对同步目标')
+      const state = data[target]
+      if (state.destination !== dest) {
+        check(
+          !state.copies.length && !state.pending.length && !data.folders.some((p) => p[target]),
+          '请先撤回原目标的副本',
+        )
+        data[target] = { destination: dest, copies: [], pending: [], attempts: [] }
+      }
+    }
+    for (const e of data.entries.filter((e) => e.folder === f.id)) {
+      if (!f.search) e.inject = false
+      if (prior?.name !== f.name || prior.search !== f.search) {
+        e.version++
+        e.updatedAt = Date.now()
+      }
+    }
+    if (prior) Object.assign(prior, f)
+    else data.folders.push(f)
+  } else if (input.op === 'removeFolder') {
+    check(data.folders[0].id !== input.id, '未分类不能删除')
+    data.folders = data.folders.filter((f) => f.id !== input.id)
+    for (const e of data.entries.filter((e) => e.folder === input.id)) {
+      e.folder = data.folders[0].id
+      e.inject = false
+      e.updatedAt = Date.now()
+      e.version++
+    }
+  } else if (input.op === 'remove') {
+    data.entries = data.entries.filter((e) => e.id !== input.id)
+    data.uses = data.uses.filter((e) => e.id !== input.id)
+  } else if (input.op === 'save')
+    saveNote(data, input.draft, input.file ? '导入 · ' + input.file : '手写', input.id)
+  else if (input.op === 'decide' && input.draft && source) saveNote(data, input.draft, source)
+  else throw new MemoryError('操作无效')
+  data.revision++
+  for (const t of ['github', 'cloudflare'] as const) {
+    const diff = remaining(data, t)
+    if (!diff.send.length && !diff.remove.length) data[t].error = undefined
+  }
+}
+export function projection(data: Library, target: 'github' | 'cloudflare') {
+  const desired = projectMemory(data, target)
+  const state = data[target]
+  const { remove } = remaining(data, target)
+  // Prioritize withdrawal. Never send a newly added record as part of a removal.
+  const prior = new Set(state.copies.map((e) => e.id))
+  const rows = remove.length ? desired.filter((e) => prior.has(e.id)) : desired
+  const body = JSON.stringify(rows)
+  if (Buffer.byteLength(body) > 1500000) {
+    if (remove.length) return { rows: [], body: '[]' }
+    throw new MemoryError('单个目标超过 1.5 MB，请减少勾选范围')
+  }
+  return { rows, body }
+}

@@ -1,3 +1,5 @@
+import { PersonalMemory } from '../personal-memory/service'
+import { captureForegroundWorkspace } from '../ipc/trusted-renderer-guard'
 import { FrontendRuntime } from './frontend-runtime'
 import { CustomRuntime } from './custom-runtime'
 import type { CustomHost } from './custom-project'
@@ -58,6 +60,7 @@ type Mount = {
 }
 
 export class PersonalAppRuntime {
+  readonly memory: PersonalMemory
   private readonly choice = new AppChoice(join(app.getPath('userData'), 'personal-app'))
   private views?: PersonalViews
   private readonly frontends: FrontendRuntime
@@ -76,8 +79,27 @@ export class PersonalAppRuntime {
     private spaces: WorkspaceStateService,
     private files: FileService,
     guard: TrustedRendererGuard,
-    private runtime: SpaceServices & CustomHost,
+    private runtime: SpaceServices &
+      CustomHost &
+      Pick<import('../runtime/app-runtime').CclinkStudioRuntimeState, 'cloudService'>,
   ) {
+    this.memory = new PersonalMemory(
+      join(app.getPath('userData'), 'personal-memory.json'),
+      spaces,
+      runtime,
+    )
+    registerTrustedIpcContract(personalAppIpcContracts.memory, guard, (event, input) => {
+      const ref = guard.workspaceActivation?.().ref
+      if (
+        this.disposed ||
+        win.isDestroyed() ||
+        event.sender !== win.webContents ||
+        ref?.kind !== 'local'
+      )
+        return { error: '仅支持本地工作空间' }
+      const current = captureForegroundWorkspace(guard, event)
+      return this.memory.handle(input, ref.path, () => !this.disposed && current(ref))
+    })
     this.custom = new CustomRuntime(
       win,
       spaces,
@@ -287,6 +309,7 @@ export class PersonalAppRuntime {
   }
   dispose() {
     this.disposed = true
+    this.memory.sync.stop()
     this.custom.dispose()
     this.end()
     this.unsubscribe()

@@ -125,12 +125,14 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
           apiBaseUrl: settings.apiBaseUrl,
           apiKey: settings.apiKey,
           modelName: settings.modelName,
+          personalMemory: runtime.personalApp?.memory?.agent,
           syncAddressContext: async (path) => runtime.gitWorkspaceService?.syncAddressContext(path),
           getWorkspacePath: () =>
             runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? '',
           onRunStatus: (run) => {
             runtime.scheduledTaskService?.reminders?.notifications.run(run)
             if (run.status !== 'running' && run.status !== 'cancelling') {
+              runtime.personalApp?.memory?.agent.end(run.conversationId, run.runId)
               runtime.computeSlotService?.noteAgentRunSettled()
             }
           },

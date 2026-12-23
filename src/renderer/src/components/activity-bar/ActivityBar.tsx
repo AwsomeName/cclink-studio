@@ -47,6 +47,7 @@ import {
   IconHeart,
   IconDiet,
   IconMind,
+  IconBookmark,
   IconHistory,
   IconNewspaper,
   IconList,
@@ -374,6 +375,7 @@ function ProjectActivities(): React.ReactElement {
       健康: IconHeart,
       饮食: IconDiet,
       心理: IconMind,
+      记忆: IconBookmark,
       Git: IconRefresh,
       个性化: ActivityPersonalizationIcon,
       应用: ActivityProjectsIcon,
@@ -399,7 +401,7 @@ function ProjectActivities(): React.ReactElement {
         !isPersonal ||
         customPages ||
         page === layout.home ||
-        ['今天', '日记', '计划'].includes(page),
+        ['今天', '日记', '计划', '记忆'].includes(page),
       hint: hint ? syncIndicator.label : label,
       badge: hint ? <span className="ds-dot" aria-hidden="true" /> : undefined,
       open: () => {
@@ -416,6 +418,7 @@ function ProjectActivities(): React.ReactElement {
   const switching = useFsStore((s) => !!s.switchingPath || s.loading || s.picking)
   if (workspaceType === 'diary') {
     entries.push(...hostingEntries, ...pages.map(diaryEntry))
+    if (isPersonal && !pages.some((p) => p.id === '记忆')) entries.push(diaryEntry({ id: '记忆' }))
   } else {
     entries.push({
       id: 'workspace-home',
@@ -604,7 +607,10 @@ function ProjectActivities(): React.ReactElement {
       recommended: false,
     })
   const showPlans =
-    workspaceType === 'diary' && diaryPage === '计划' && homeSelected && sidebarVisible
+    workspaceType === 'diary' &&
+    (diaryPage === '计划' || (isPersonal && diaryPage === '记忆')) &&
+    homeSelected &&
+    sidebarVisible
   return (
     <>
       <div className="activity-bar-main">

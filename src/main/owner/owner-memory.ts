@@ -1,3 +1,4 @@
+import { withinBudget } from './memory-selection'
 import { constants } from 'node:fs'
 import {
   appendFile,
@@ -399,12 +400,11 @@ export class OwnerMemoryService {
       const active = (await this.load(ownerId)).entries.filter((e) => e.status === 'active')
       const used: MemoryInjection['used'] = []
       const lines: string[] = []
-      let rules = 0
-      for (const e of active
-        .filter((x) => x.kind === 'rule')
-        .sort((a, b) => b.updatedAt - a.updatedAt)) {
-        if (rules + e.text.length > RULE_BUDGET) break
-        rules += e.text.length
+      for (const e of withinBudget(
+        active.filter((x) => x.kind === 'rule').sort((a, b) => b.updatedAt - a.updatedAt),
+        RULE_BUDGET,
+        (e) => e.text,
+      )) {
         lines.push('规则 ' + e.id + '：' + e.text)
         used.push({ id: e.id, version: e.version })
       }

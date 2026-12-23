@@ -250,7 +250,13 @@ export const frontendSchema = z.union([
     .extend({ action: z.literal('bounds'), rect: requestSchema.options[4].shape.rect })
     .strict(),
 ])
+import { memoryRequest } from '../personal-memory'
 export const personalAppIpcContracts = {
+  memory: bindIpcParser(
+    personalAppIpc.memory,
+    (args) => ipcArgs(z.tuple([memoryRequest]).parse(args)[0]),
+    () => ({ error: '请检查记忆内容、名称、邮箱及同步目标' }),
+  ),
   frontend: bindIpcParser(personalAppIpc.frontend, (args) =>
     ipcArgs(z.tuple([frontendSchema]).parse(args)[0]),
   ),

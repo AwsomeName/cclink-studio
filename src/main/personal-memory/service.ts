@@ -1,0 +1,148 @@
+import { shell } from 'electron'
+import {
+  address,
+  type MemoryReply,
+  type MemoryRequest,
+  type MemoryView,
+} from '../../shared/personal-memory'
+import type { WorkspaceStateService } from '../workspace/workspace-state-service'
+import type { AgentBridge } from '../agent/agent-bridge'
+import { MemoryAgent } from './agent'
+import { MemoryStore, editLibrary, MemoryError, check } from './store'
+import { MemorySync, branch, type Hosts } from './sync'
+
+export class PersonalMemory {
+  readonly agent: MemoryAgent
+  readonly sync: MemorySync
+  private store: MemoryStore
+  constructor(
+    file: string,
+    private spaces: WorkspaceStateService,
+    private host: Hosts & { agentBridge: AgentBridge | null },
+  ) {
+    this.store = new MemoryStore(file)
+    this.sync = new MemorySync(this.store, host)
+    this.agent = new MemoryAgent(
+      this.store,
+      (root) => this.identity(root),
+      (b) => host.agentBridge?.getRunStatus(b.conversation, b.run)?.status === 'running',
+    )
+    this.sync.start()
+  }
+  private async identity(root: string) {
+    const id = this.spaces.listLocalWorkspaces().find((w) => w.workspacePath === root)?.projectId
+    check(id, '请在已登记的本地项目中使用个人记忆')
+    await this.spaces.verifyLocalIdentity(root, id)
+    return id
+  }
+  private async repository() {
+    return (await this.host.gitWorkspaceService?.memoryRepository().catch(() => undefined))
+      ?.repository
+  }
+  async handle(input: MemoryRequest, root: string, current: () => boolean): Promise<MemoryReply> {
+    try {
+      const review = input.op === 'review' || input.op === 'decide'
+      const space = this.spaces.getFixedSpaces().personal
+      check(
+        review || (space?.workspacePath === root && space.diaryRootConfirmed),
+        '请从我的空间打开记忆',
+      )
+      if (input.op === 'review' || input.op === 'decide') {
+        const proposal = this.agent.review(input.conversation, input.run, root)
+        const state = await this.store.read()
+        const uses = state.uses.filter(
+          (u) => u.conversation === input.conversation && u.run === input.run,
+        )
+        if (!proposal && !uses.length && input.op === 'review') return { empty: true }
+        const workspace = await this.identity(root)
+        check(current() && (!proposal || proposal.workspace === workspace), '来源项目已变化')
+        if (input.op === 'review') {
+          return {
+            review: {
+              revision: state.revision,
+              folders: proposal ? state.folders : [],
+              workspace,
+              uses: uses
+                .filter((u) => u.workspace === workspace)
+                .map((u) => ({
+                  ...u,
+                  title: state.entries.find((e) => e.id === u.id)?.title ?? '已删除',
+                })),
+              proposal: proposal && {
+                ticket: proposal.ticket,
+                text: proposal.text,
+                source: proposal.source,
+              },
+            },
+          }
+        }
+        check(proposal && proposal.ticket === input.ticket, '提议已失效')
+        if (input.draft) {
+          check(
+            !input.draft.workspace || input.draft.workspace === workspace,
+            '请在我的空间调整项目范围',
+          )
+          await this.store.update((data) => {
+            check(
+              current() && this.agent.review(input.conversation, input.run, root) === proposal,
+              '提议已失效',
+            )
+            editLibrary(
+              data,
+              input,
+              undefined,
+              proposal.source + ' · ' + input.conversation.slice(0, 200),
+            )
+          })
+          this.sync.sync()
+        }
+        this.agent.dismiss(input.conversation)
+        return { empty: true }
+      }
+      const repository = await this.repository()
+      check(current(), '工作空间已切换')
+      if (input.op === 'deploy' || input.op === 'retry') await this.sync.deploy(input, current)
+      else if (input.op === 'sync') this.sync.sync(input.target)
+      else if (input.op === 'open') {
+        const d = (await this.store.read()).deploy
+        check(
+          current() && d && address(d) && (d.step === 5 || (d.step === 4 && d.challenge)),
+          '请先完成访问策略配置',
+        )
+        await shell.openExternal(address(d) + (d.challenge ? '/verify?id=' + d.challenge : '/'))
+      } else if (input.op !== 'list') {
+        await this.store.update((data) => {
+          check(current(), '工作空间已切换')
+          editLibrary(data, input, repository)
+        })
+        this.sync.sync()
+      }
+      const data = await this.store.read()
+      check(current(), '工作空间已切换')
+      const view: MemoryView = {
+        revision: data.revision,
+        format: data.format,
+        folders: data.folders,
+        entries: data.entries,
+        uses: data.uses,
+        github: data.github,
+        cloudflare: data.cloudflare,
+        deploy: data.deploy,
+        repository,
+        branch: branch(data),
+        running: this.sync.running.filter((x) => x !== 'check'),
+        workspaces: this.spaces
+          .listLocalWorkspaces()
+          .flatMap((w) => (w.projectId ? [{ id: w.projectId, path: w.workspacePath }] : [])),
+      }
+      return { view }
+    } catch (e) {
+      return {
+        error:
+          e instanceof MemoryError
+            ? e.message
+            : '记忆操作失败，请检查本机存储、输入长度和连接后重试。',
+      }
+    }
+  }
+}

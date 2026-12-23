@@ -1,3 +1,4 @@
+import { syncMemoryBranch, type MemoryExport } from './memory-branch'
 import { readSyncOrigin, displayRepository, prepareSyncOrigin, sameRepository } from './sync-origin'
 import { previewDiaryTree } from './diary-repository-preview'
 import type { DiaryPreviewInput, DiaryRepositoryPreview } from '../../shared/git'
@@ -936,6 +937,54 @@ export class GitWorkspaceService {
     const run = async (args: string[]) => (await runner.run(root, args)).stdout
     const branch = (await run(['symbolic-ref', '--short', 'HEAD'])).trim()
     await prepareSyncOrigin(root, run, branch, input.url, input, saved ?? undefined)
+  }
+
+  async memoryRepository() {
+    const space = this.workspaceStateService.getFixedSpaces().personal
+    if (!space?.diaryRootConfirmed) return
+    const saved = (await this.workspaceStateService.getSnapshot(space.workspacePath)).sections[
+      'personal-diary-sync'
+    ] as GitTransferSnapshot | undefined
+    if (!saved?.remoteUrl || saved.pendingRemoteUrl || saved.conflict || !saved.target) return
+    const repo = parseGitHubHttpsRepository(saved.remoteUrl)
+    if (repo)
+      return { root: space.workspacePath, url: repo.url, repository: repo.owner + '/' + repo.name }
+  }
+
+  async exportMemory(input: MemoryExport) {
+    const current = await this.memoryRepository()
+    if (
+      !current ||
+      current.repository !== input.repository ||
+      this.activeOperations.has(current.root)
+    )
+      throw Error('同步目标已变化或正在使用')
+    this.activeOperations.add(current.root)
+    try {
+      const authentication = await this.resolveAuthentication(current.url)
+      if (!authentication) throw Error('请先连接 GitHub')
+      const check = async () => {
+        const fullName = await this.verifyDiaryRepository(
+          { url: current.url, token: authentication.token },
+          {},
+        )
+        if (
+          !fullName ||
+          fullName.toLowerCase() !== input.repository.toLowerCase() ||
+          (await this.memoryRepository())?.url !== current.url ||
+          !input.valid()
+        )
+          throw Error('请重新核对记忆目标')
+      }
+      await check()
+      return await syncMemoryBranch(input, current.url, {
+        runner: this.transferRunner,
+        authentication,
+        beforeSyncWrite: check,
+      })
+    } finally {
+      this.activeOperations.delete(current.root)
+    }
   }
 
   private async verifyDiaryRepository(

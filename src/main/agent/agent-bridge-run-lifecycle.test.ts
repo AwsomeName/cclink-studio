@@ -1,3 +1,5 @@
+import { MemoryStore, saveNote } from '../personal-memory/store'
+import { MemoryAgent } from '../personal-memory/agent'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -84,6 +86,7 @@ function createBridge(
   runtimeStateStore?: AgentRuntimeStateStore,
   cancelToolSession: ReturnType<typeof vi.fn> = vi.fn(),
   syncAddressContext?: (path: string) => Promise<string | undefined>,
+  personalMemory?: MemoryAgent,
 ): {
   bridge: AgentBridge
   send: ReturnType<typeof vi.fn>
@@ -107,6 +110,7 @@ function createBridge(
       {
         apiKey: 'test-key',
         syncAddressContext,
+        personalMemory,
         claudeConfigDir,
         sessionCompatibilityFingerprint: 'runtime-fingerprint',
         ...(runtimeStateStore ? { runtimeStateStore } : {}),
@@ -119,6 +123,63 @@ function createBridge(
 describe('AgentBridge run lifecycle', () => {
   beforeEach(() => queryMock.mockReset())
 
+  it('only injects personal references in the selected interactive runtime and workspace', async () => {
+    const workspace = await realpath(claudeConfigDir)
+    const store = new MemoryStore(join(workspace, 'memory.json'))
+    await store.update((s) => {
+      const folder = s.folders[0]
+      folder.search = true
+      saveNote(
+        s,
+        {
+          folder: folder.id,
+          title: '偏好',
+          text: '先写结论',
+          enabled: true,
+          inject: true,
+          agent: 'claude-code',
+          workspace: 'registered',
+        },
+        '手写',
+      )
+    })
+    const memory = new MemoryAgent(
+      store,
+      async (root) => (root === workspace ? 'registered' : 'other'),
+      (b) => bridge.getRunStatus(b.conversation, b.run)?.status === 'running',
+    )
+    const { bridge } = createBridge(
+      { cancelForRun: vi.fn() },
+      undefined,
+      undefined,
+      undefined,
+      memory,
+    )
+    queryMock.mockReturnValue({
+      close: vi.fn(),
+      getContextUsage: async () => null,
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'result', subtype: 'success', is_error: false, session_id: 'q', result: 'ok' }
+      },
+    })
+    try {
+      for (const [i, interactive] of [true, false].entries()) {
+        const conversation = 'agent-12' + i + '-memory'
+        await bridge.sendMessage('记住，内容精简', conversation, {
+          workspaceRef: { kind: 'local', path: workspace },
+          runId: 'r' + i,
+          ...(interactive ? { interactiveLocalMessage: true as const } : {}),
+        })
+        await vi.waitFor(() => expect(queryMock).toHaveBeenCalledTimes(i + 1))
+        const prompt = queryMock.mock.calls[i][0].prompt
+        const content = (await prompt[Symbol.asyncIterator]().next()).value.message.content
+        expect(content.includes('先写结论')).toBe(interactive)
+        expect(!!memory.review(conversation, 'r' + i, workspace)).toBe(interactive)
+      }
+    } finally {
+      await bridge.destroy()
+    }
+  })
   it('supplies the verified sync address only for an explicit interactive local question', async () => {
     const workspace = await realpath(claudeConfigDir)
     const resolve = vi.fn(async () => 'https://github.com/example/diary.git')

@@ -20,7 +20,12 @@ export function reason(error: unknown) {
 }
 
 // Only our two fixed API origins may receive credentials. Never echo response bodies.
-export async function request(url: string, token: string, body?: object): Promise<unknown> {
+export async function request(
+  url: string,
+  token: string,
+  body?: object,
+  options?: { method?: 'POST' | 'GET' | 'PUT'; script?: boolean; create?: boolean },
+): Promise<unknown> {
   const github = url.startsWith('https://api.github.com/repos/')
   if (
     !github &&
@@ -38,9 +43,15 @@ export async function request(url: string, token: string, body?: object): Promis
         Accept: 'application/json',
         'User-Agent': 'CCLink-Studio',
         ...(github ? { 'X-GitHub-Api-Version': '2026-03-10' } : {}),
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
+        ...(options?.create ? { 'If-None-Match': '*' } : {}),
       },
-      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+      ...(body
+        ? {
+            method: options?.method ?? 'POST',
+            body: body instanceof FormData ? body : JSON.stringify(body),
+          }
+        : {}),
     })
     if (!response.ok) {
       const status = response.status
@@ -73,7 +84,17 @@ export async function request(url: string, token: string, body?: object): Promis
       }
       parts.push(value)
     }
-    return JSON.parse(Buffer.concat(parts).toString('utf8'))
+    const bytes = Buffer.concat(parts)
+    if (options?.script) {
+      const type = response.headers.get('content-type') ?? ''
+      if (!type.includes('multipart/')) return bytes.toString('utf8')
+      const form = await new Response(bytes, { headers: { 'Content-Type': type } }).formData()
+      const module = form.get('reader.mjs')
+      if ([...form.keys()].some((k) => !['reader.mjs', 'metadata'].includes(k)) || !module)
+        return null
+      return typeof module === 'string' ? module : module.text()
+    }
+    return JSON.parse(bytes.toString('utf8'))
   } catch (e) {
     if (e instanceof CloudError) throw e
     throw new CloudError('network', provider + ' 网络或响应异常，请稍后重查')

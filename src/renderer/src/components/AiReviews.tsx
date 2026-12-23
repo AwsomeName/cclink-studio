@@ -2,7 +2,16 @@ import { useState, useEffect } from 'react'
 import type { ReviewRow } from '@shared/ai-review'
 import { useAgentStore } from '../stores/agent-store'
 
+import { MemoryProposal } from '../features/personal-memory/MemoryProposal'
 export function AiReviews({ conversationId }: { conversationId?: string }) {
+  return (
+    <>
+      {conversationId && <MemoryProposal conversation={conversationId} />}
+      <ReviewList conversationId={conversationId} />
+    </>
+  )
+}
+function ReviewList({ conversationId }: { conversationId?: string }) {
   const [rows, setRows] = useState<ReviewRow[] | null>()
   // A result belongs to the turn that caused it; under a later turn it would read as that turn's.
   const turnStart = useAgentStore((state) =>
