@@ -1,4 +1,4 @@
-import { lstat, stat, open } from 'node:fs/promises'
+import { lstat, stat, open, type FileHandle } from 'node:fs/promises'
 import { constants as fsConstants } from 'node:fs'
 import { PreviewSizeLimitError } from './office-preview'
 
@@ -12,6 +12,32 @@ export async function readAuthorizedFile(
   buffer: Buffer
   fileStat: Awaited<ReturnType<typeof stat>>
 }> {
+  const {
+    path,
+    fileStat,
+    value: buffer,
+  } = await inspectAuthorizedFile(validate, filePath, maxBytes, async (handle, size) => {
+    if (prefixBytes === undefined && !Number.isFinite(maxBytes)) return handle.readFile()
+    // Bound the read even if another process grows the file after stat().
+    const data = Buffer.alloc(prefixBytes === undefined ? size + 1 : Math.min(size, prefixBytes))
+    let offset = 0
+    while (offset < data.length) {
+      const { bytesRead } = await handle.read(data, offset, data.length - offset, offset)
+      if (!bytesRead) break
+      offset += bytesRead
+    }
+    return data.subarray(0, offset)
+  })
+  return { path, buffer, fileStat }
+}
+
+// Readers that scan in chunks must share the same pinned descriptor and final checks.
+export async function inspectAuthorizedFile<T>(
+  validate: (path: string) => Promise<string>,
+  filePath: string,
+  maxBytes: number,
+  inspect: (handle: Pick<FileHandle, 'read' | 'readFile'>, size: number) => Promise<T>,
+) {
   const safe = await validate(filePath)
   const before = await lstat(safe)
   if (!before.isFile()) throw new Error('文件不是普通文件')
@@ -32,22 +58,7 @@ export async function readAuthorizedFile(
     if (!opened.isFile()) throw new Error('文件不是普通文件')
     if (opened.size > maxBytes)
       throw new PreviewSizeLimitError(`文件超过预览大小限制（${maxBytes / 1024 / 1024} MB）`)
-    let buffer: Buffer
-    if (prefixBytes !== undefined || Number.isFinite(maxBytes)) {
-      // Bound the read even if another process grows the file after stat().
-      const data = Buffer.alloc(
-        prefixBytes === undefined ? opened.size + 1 : Math.min(opened.size, prefixBytes),
-      )
-      let offset = 0
-      while (offset < data.length) {
-        const { bytesRead } = await handle.read(data, offset, data.length - offset, offset)
-        if (!bytesRead) break
-        offset += bytesRead
-      }
-      buffer = data.subarray(0, offset)
-    } else {
-      buffer = await handle.readFile()
-    }
+    const value = await inspect(handle, opened.size)
     const [openedAfterRead, pathAfterRead] = await Promise.all([handle.stat(), stat(safe)])
     if (
       openedAfterRead.dev !== opened.dev ||
@@ -64,7 +75,7 @@ export async function readAuthorizedFile(
       throw new Error('SOURCE_CHANGED: 文件在读取期间发生变化')
     }
     await validate(safe)
-    return { path: safe, buffer, fileStat: openedAfterRead }
+    return { path: safe, value, fileStat: openedAfterRead }
   } finally {
     await handle.close()
   }

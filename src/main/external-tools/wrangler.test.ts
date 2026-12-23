@@ -139,6 +139,15 @@ describe('Wrangler external tool', () => {
 
   const basedir = 'basedir=$(dirname "$0")'
   const invoke = 'exec node "$basedir/../wrangler/bin/wrangler.js" "$@"'
+  const localNodeShim = [
+    '#!/bin/sh',
+    basedir,
+    'if [ -x "$basedir/node" ]; then',
+    invoke.replace('node ', '"$basedir/node" '),
+    'else',
+    invoke,
+    'fi',
+  ].join('\n')
 
   async function installLauncher(kind: string) {
     const global = await globalInstall()
@@ -186,6 +195,24 @@ describe('Wrangler external tool', () => {
       await writeFile(entry, '#!' + join(dir, 'missing/node') + '\nconsole.log(1)')
       // A shim calls node explicitly, so the JS file's shebang does not choose its runtime.
       expect((await check()).state).toBe(kind === 'pnpm' ? 'ready' : 'unusable')
+    },
+  )
+
+  it.each(['npm', 'pnpm', 'PATH'])(
+    'rejects a native non-Node executable selected by %s and detects recovery',
+    async (kind) => {
+      await installLauncher(kind)
+      const node = join(kind === 'pnpm' ? bin : dir, 'node')
+      if (kind === 'pnpm') await writeFile(launcher, localNodeShim)
+      await cp('/usr/bin/false', node)
+      await chmod(node, 0o755)
+      expect(await check()).toMatchObject({
+        state: 'unusable',
+        detail: expect.stringContaining('Node'),
+      })
+      await unlink(node)
+      expect((await check()).state).toBe('ready')
+      await expect(realpath(join(dir, 'executed'))).rejects.toMatchObject({ code: 'ENOENT' })
     },
   )
 
@@ -248,6 +275,84 @@ describe('Wrangler external tool', () => {
     },
   )
 
+  function pnpmLock(specifier: string, version: string) {
+    return [
+      "lockfileVersion: '9.0'",
+      'importers:',
+      '  .:',
+      '    devDependencies:',
+      '      wrangler:',
+      '        specifier: ' + specifier,
+      '        version: ' + version,
+    ].join('\n')
+  }
+
+  it('checks the pnpm root importer before suggesting a frozen install', async () => {
+    const lock = join(root, 'pnpm-lock.yaml')
+    const manifest = join(root, 'package.json')
+    const pkg = { devDependencies: { wrangler: '^4' } }
+    await writeFile(manifest, JSON.stringify(pkg))
+    const synced = pnpmLock('^4', '4.120.0(typescript@5.9.3)')
+    for (const text of [
+      "lockfileVersion: '9.0'\nimporters:\n  .: {}",
+      pnpmLock('^3', '3.1.0'),
+      pnpmLock('^4', '3.1.0'),
+      synced.replace('devDependencies:', 'dependencies:'),
+      synced + '\n      extra: {specifier: ^1, version: 1.0.0}',
+    ]) {
+      await writeFile(lock, text)
+      expect(await check()).toMatchObject({
+        state: 'missing',
+        installCommand: 'pnpm install --no-frozen-lockfile',
+        detail: expect.stringContaining('可能更新锁文件'),
+      })
+    }
+    await writeFile(lock, synced + '\n  packages/app: {}')
+    expect((await check()).installCommand).toBe('pnpm install --frozen-lockfile')
+    await writeFile(manifest, JSON.stringify({ ...pkg, dependencies: { extra: '^1' } }))
+    expect((await check()).installCommand).toBe('pnpm install --no-frozen-lockfile')
+    await writeFile(manifest, JSON.stringify(pkg))
+    expect((await check()).installCommand).toBe('pnpm install --frozen-lockfile')
+  })
+
+  it('recognizes a standalone pnpm 6.0 lock and rechecks local paths', async () => {
+    const spec = 'file:./source'
+    await writeFile(
+      join(root, 'package.json'),
+      JSON.stringify({
+        devDependencies: { wrangler: spec },
+        peerDependencies: { wrangler: '^4' },
+      }),
+    )
+    const writeLock = (target: string) =>
+      writeFile(
+        join(root, 'pnpm-lock.yaml'),
+        [
+          "lockfileVersion: '6.0'",
+          'devDependencies:',
+          '  wrangler:',
+          '    specifier: ' + spec,
+          '    version: file:' + target,
+          'packages: {}',
+        ].join('\n'),
+      )
+    await writeLock('other')
+    expect((await check()).installCommand).toBe('pnpm install --no-frozen-lockfile')
+    await writeLock('source')
+    expect((await check()).installCommand).toBe('pnpm install --frozen-lockfile')
+  })
+
+  it('withholds pnpm commands for unreadable locks without hiding the installed version', async () => {
+    await symlink(await install(root, '4.120.0'), launcher)
+    await writeFile(join(root, 'package.json'), '{"devDependencies":{"wrangler":"^4"}}')
+    for (const text of ['', 'importers: [', pnpmLock('^4', '4.120.0').replace('9.0', '99.0')]) {
+      await writeFile(join(root, 'pnpm-lock.yaml'), text)
+      const result = await check()
+      expect(result).toMatchObject({ state: 'ready', version: '4.120.0' })
+      expect(result.installCommand).toBeUndefined()
+    }
+  })
+
   it('checks the npm file: lock link before suggesting a clean install', async () => {
     const pkg = { devDependencies: { wrangler: 'file:./source' } }
     await writeFile(join(root, 'package.json'), JSON.stringify(pkg))
@@ -306,19 +411,7 @@ describe('Wrangler external tool', () => {
     await install(root, '4.120.0')
     await globalInstall()
     const node = join(bin, 'node')
-    await writeFile(
-      launcher,
-      [
-        '#!/bin/sh',
-        basedir,
-        'if [ -x "$basedir/node" ]; then',
-        invoke.replace('node ', '"$basedir/node" '),
-        'else',
-        invoke,
-        'fi',
-      ].join('\n'),
-      { mode: 0o755 },
-    )
+    await writeFile(launcher, localNodeShim, { mode: 0o755 })
     await mkdir(node)
     expect((await check()).state).toBe('unusable')
     await rm(node, { recursive: true })
@@ -345,7 +438,10 @@ describe('Wrangler external tool', () => {
     await cp(source, copy, { recursive: true })
     await symlink(copy, join(root, 'node_modules/wrangler'), 'dir')
     await writeFile(launcher, ['#!/bin/sh', basedir, invoke].join('\n'), { mode: 0o755 })
-    await writeFile(join(root, 'pnpm-lock.yaml'), '')
+    await writeFile(
+      join(root, 'pnpm-lock.yaml'),
+      pnpmLock('file:./local/node_modules/wrangler', 'file:local/node_modules/wrangler'),
+    )
     const declare = (protocol: string) =>
       writeFile(
         join(root, 'package.json'),
@@ -608,7 +704,9 @@ describe('Wrangler external tool', () => {
                   'node_modules/wrangler': { version: '4.110.0' },
                 },
               })
-            : '',
+            : lock === 'pnpm-lock.yaml'
+              ? pnpmLock('4.110.0', '4.110.0')
+              : '',
         )
       expect(await check()).toMatchObject({ state: 'missing', installCommand: command })
       await symlink(await install(root, '4.110.0'), launcher)

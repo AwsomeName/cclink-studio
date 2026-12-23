@@ -1,8 +1,9 @@
 import { constants } from 'node:fs'
-import { access, lstat, readlink, realpath } from 'node:fs/promises'
+import { access, lstat, readlink, realpath, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { satisfies, valid } from 'semver'
-import { readAuthorizedFile } from '../fs/authorized-file'
+import { parse as parseYaml } from 'yaml'
+import { inspectAuthorizedFile, readAuthorizedFile } from '../fs/authorized-file'
 import type { FileService } from '../fs/file-service'
 import type { ExternalToolProbeResult } from './external-tool-service'
 import { shimTargets } from './wrangler-shim'
@@ -13,17 +14,58 @@ type FindNode = () => Promise<string | null>
 class InvalidNode extends Error {}
 
 // Restrict reads to the original canonical file, including during revalidation.
-function readPinned(path: string, files: Files | undefined, limit: number, prefix?: number) {
-  return readAuthorizedFile(
-    async (target) => {
-      const actual = files ? await files.resolveLocalFile(target) : await realpath(target)
-      if (actual !== path) throw Error('Unexpected Wrangler file')
-      return path
-    },
-    path,
-    limit,
-    prefix,
-  )
+function pin(path: string, files?: Files) {
+  return async (target: string) => {
+    const actual = files ? await files.resolveLocalFile(target) : await realpath(target)
+    if (actual !== path) throw Error('Unexpected Wrangler file')
+    return path
+  }
+}
+
+// Standalone Node embeds its built-ins. A small dynamically linked launcher
+// can instead import node::Start from libnode. Never load or run either one.
+async function inspectNode(handle: Pick<FileHandle, 'read'>, size: number) {
+  const limit = Math.min(size, 128 * 1024 * 1024)
+  const buffer = Buffer.alloc(Math.min(limit, 1024 * 1024))
+  let builtins = false
+  let options = false
+  let start = false
+  let libnode = false
+  let offset = 0
+  let carry = 0
+  while (offset < limit) {
+    const length = Math.min(buffer.length - carry, limit - offset)
+    const { bytesRead } = await handle.read(buffer, carry, length, offset)
+    if (!bytesRead) break
+    const chunk = buffer.subarray(0, carry + bytesRead)
+    if (!offset) {
+      if (
+        size === bytesRead &&
+        size <= 1024 &&
+        /^#!\/bin\/sh\nexec node "\$@"\n?$/.test(chunk.toString())
+      )
+        return 'forward'
+      if (chunk.length < 64) throw Error()
+      const magic = chunk.readUInt32BE(0)
+      const native =
+        process.platform === 'darwin'
+          ? [0xcffaedfe, 0xfeedfacf, 0xcafebabe, 0xcafebabf].includes(magic)
+          : process.platform === 'win32'
+            ? chunk.readUInt16BE(0) === 0x4d5a
+            : magic === 0x7f454c46
+      if (!native) throw Error()
+    }
+    builtins ||= chunk.includes('node:internal/')
+    options ||= chunk.includes('NODE_OPTIONS')
+    start ||= chunk.includes('_ZN4node5StartEiPPc')
+    libnode ||= chunk.includes('libnode.')
+    if ((builtins && options) || (start && libnode)) return 'node'
+    offset += bytesRead
+    // Keep every marker visible across a chunk boundary.
+    carry = Math.min(32, chunk.length)
+    chunk.copy(buffer, 0, chunk.length - carry)
+  }
+  throw Error()
 }
 
 // A shim can override PATH. Never run the chosen executable to inspect it.
@@ -38,29 +80,17 @@ async function checkNode(findNode: FindNode, override?: string, files?: Files): 
     const canonical = await realpath(path)
     const local = override && (!onPath || (await realpath(onPath)) !== canonical)
     if (local && (!files || (await files.resolveLocalFile(path)) !== canonical)) throw Error()
-    const { buffer, fileStat } = await readPinned(
+    const { value } = await inspectAuthorizedFile(
+      pin(canonical, local ? files : undefined),
       canonical,
-      local ? files : undefined,
       Infinity,
-      1024,
+      inspectNode,
     )
     // A local forwarding shim still needs a separate working PATH runtime.
-    if (
-      override &&
-      fileStat.size === buffer.length &&
-      /^#!\/bin\/sh\nexec node "\$@"\n?$/.test(buffer.toString())
-    ) {
+    if (value === 'forward') {
+      if (!override) throw Error()
       return await checkNode(findNode)
     }
-    if (buffer.length < 64) throw Error()
-    const magic = buffer.readUInt32BE(0)
-    const native =
-      process.platform === 'darwin'
-        ? [0xcffaedfe, 0xfeedfacf, 0xcafebabe, 0xcafebabf].includes(magic)
-        : process.platform === 'win32'
-          ? buffer.readUInt16BE(0) === 0x4d5a
-          : magic === 0x7f454c46
-    if (!native) throw Error()
   } catch {
     throw new InvalidNode('未能核实启动 Wrangler 所需的 Node.js，请检查 Node 安装与 PATH。')
   }
@@ -70,7 +100,7 @@ async function checkNode(findNode: FindNode, override?: string, files?: Files): 
 // workspace's FileService boundary and pin both reads to their canonical paths.
 async function inspectPackage(manifest: string, files?: Files) {
   async function read(path: string, limit: number, prefix?: number) {
-    return readPinned(path, files, limit, prefix)
+    return readAuthorizedFile(pin(path, files), path, limit, prefix)
   }
   const decoder = new TextDecoder('utf-8', { fatal: true })
   const { name, version, bin, main } = JSON.parse(
@@ -118,12 +148,16 @@ const managers = [
     locks: ['npm-shrinkwrap.json', 'package-lock.json'],
     add: 'npm install --save-dev wrangler',
     frozen: 'npm ci',
+    checkLock: npmLockMatches,
+    update: 'npm install',
   },
   {
     name: 'pnpm',
     locks: ['pnpm-lock.yaml'],
     add: 'pnpm add -D wrangler',
     frozen: 'pnpm install --frozen-lockfile',
+    checkLock: pnpmLockMatches,
+    update: 'pnpm install --no-frozen-lockfile',
   },
   {
     name: 'yarn',
@@ -146,9 +180,10 @@ const dependencyFields = [
   'peerDependencies',
 ]
 const npmFields = ['devDependencies', 'optionalDependencies', 'dependencies', 'peerDependencies']
+type Dependencies = Record<string, Record<string, unknown>>
 
 // Peer ranges describe consumers. Only use them if no direct dependency exists.
-function dependencySpec(pkg: Record<string, Record<string, unknown>>, manager?: string): unknown {
+function dependencySpec(pkg: Dependencies, manager?: string): unknown {
   const select = (fields: string[]) => {
     const field = fields.find((key) => Object.hasOwn(pkg[key] ?? {}, 'wrangler'))
     return field ? pkg[field].wrangler : undefined
@@ -163,27 +198,26 @@ function matchesVersion(version: string, spec: string) {
   return range.length > 0 && range.length <= 1024 && satisfies(version, range)
 }
 
-// npm ci rejects an out-of-date root dependency tree. Never run npm to
-// decide which command to offer, or substitute manifest text into a command.
-async function npmLockMatches(
-  path: string,
-  files: Files,
-  pkg: Record<string, Record<string, unknown>>,
-  spec: string,
-) {
-  const lock = JSON.parse(await files.readBoundedUtf8(path, 8 * 1024 * 1024))
-  if (lock?.lockfileVersion === 1) return matchesVersion(lock.dependencies?.wrangler?.version, spec)
-  if (![2, 3].includes(lock?.lockfileVersion) || !lock.packages?.['']) throw Error()
-  const lockedRoot = lock.packages['']
+function sameDeclarations(pkg: Dependencies, lockedRoot: Dependencies) {
   for (const field of dependencyFields) {
     const current = pkg[field] ?? {}
     const recorded = lockedRoot[field] ?? {}
     if (
       Object.keys(current).length !== Object.keys(recorded).length ||
-      Object.keys(current).some((key) => current[key] !== recorded[key])
+      Object.keys(current).some(
+        (key) => !Object.hasOwn(recorded, key) || current[key] !== recorded[key],
+      )
     )
       return false
   }
+  return true
+}
+
+function npmLockMatches(text: string, pkg: Dependencies, spec: string, root: string) {
+  const lock = JSON.parse(text)
+  if (lock?.lockfileVersion === 1) return matchesVersion(lock.dependencies?.wrangler?.version, spec)
+  if (![2, 3].includes(lock?.lockfileVersion) || !lock.packages?.['']) throw Error()
+  if (!sameDeclarations(pkg, lock.packages[''])) return false
   const installed = lock.packages['node_modules/wrangler']
   if (!installed) return false
   if (spec.startsWith('file:')) {
@@ -191,11 +225,66 @@ async function npmLockMatches(
     return (
       installed.link === true &&
       typeof resolved === 'string' &&
-      resolve(dirname(path), spec.slice(5)) === resolve(dirname(path), resolved) &&
+      resolve(root, spec.slice(5)) === resolve(root, resolved) &&
       !!lock.packages[resolved]?.version
     )
   }
   return matchesVersion(installed.version, spec)
+}
+
+function pnpmLockMatches(text: string, pkg: Dependencies, spec: string, root: string) {
+  // Only the importer section is needed. Avoid parsing the much larger
+  // transitive package and snapshot tables synchronously on the main thread.
+  const [header] = text.split(/^(?:packages|snapshots):/m, 1)
+  if (header.length > 2 * manifestLimit) throw Error()
+  const lock = parseYaml(header, { maxAliasCount: 0, logLevel: 'error' })
+  const version = lock?.lockfileVersion
+  if (!['9.0', '6.0', 9, 6].includes(version)) throw Error()
+  const importer = Number(version) === 6 && !lock.importers ? lock : lock.importers?.['.']
+  if (!importer || typeof importer !== 'object' || Array.isArray(importer)) throw Error()
+
+  // pnpm records each name once, including auto-installed peers as dependencies.
+  const expected: Dependencies = {}
+  const recorded: Dependencies = {}
+  const seen = new Set<string>()
+  for (const field of dependencyFields) {
+    const peer = field === 'peerDependencies'
+    if (peer && lock.settings?.autoInstallPeers === false) continue
+    const target = peer ? 'dependencies' : field
+    const deps = (expected[target] ??= Object.create(null))
+    for (const [name, value] of Object.entries(pkg[field] ?? {})) {
+      if (seen.has(name)) continue
+      seen.add(name)
+      if (lock.settings?.excludeLinksFromLockfile && String(value).startsWith('link:')) continue
+      deps[name] = value
+    }
+    if (peer) continue
+    recorded[field] = Object.fromEntries(
+      Object.entries(importer[field] ?? {}).map(([name, entry]) => {
+        if (
+          !entry ||
+          typeof entry !== 'object' ||
+          !('specifier' in entry) ||
+          typeof entry.specifier !== 'string' ||
+          !('version' in entry) ||
+          typeof entry.version !== 'string'
+        )
+          throw Error()
+        return [name, entry.specifier]
+      }),
+    )
+  }
+  if (!sameDeclarations(expected, recorded)) return false
+  const field = dependencyFields.find((key) => Object.hasOwn(recorded[key] ?? {}, 'wrangler'))
+  if (!field) return false
+  const locked = importer[field].wrangler.version
+  if (typeof locked !== 'string') return false
+  if (spec.startsWith('file:') || spec.startsWith('link:'))
+    return (
+      locked.startsWith(spec.slice(0, 5)) &&
+      resolve(root, spec.slice(5)) === resolve(root, locked.slice(5))
+    )
+  return matchesVersion(locked.split('(', 1)[0], spec)
 }
 
 async function projectInfo(root: string, files: Files) {
@@ -207,18 +296,19 @@ async function projectInfo(root: string, files: Files) {
   const manager = await projectManager(root, pkg.packageManager).catch(() => null)
   const spec = dependencySpec(pkg, manager?.name)
   const installCommand = spec !== undefined ? manager?.restore : manager?.add
-  if (installCommand === 'npm ci' && manager?.lock) {
-    const synced =
-      typeof spec === 'string'
-        ? await npmLockMatches(manager.lock, files, pkg, spec).catch(() => null)
-        : null
-    if (synced === null) return { spec, installCommand: undefined }
-    if (!synced)
-      return {
-        spec,
-        installCommand: 'npm install',
-        note: '项目声明与锁文件不一致，npm install 可能更新锁文件。',
-      }
+  if (spec !== undefined && manager?.lock && manager.checkLock) {
+    try {
+      if (typeof spec !== 'string') throw Error()
+      const text = await files.readBoundedUtf8(manager.lock, 8 * 1024 * 1024)
+      if (!manager.checkLock(text, pkg, spec, root))
+        return {
+          spec,
+          installCommand: manager.update,
+          note: '项目声明与锁文件不一致，' + manager.update + ' 可能更新锁文件。',
+        }
+    } catch {
+      return { spec, installCommand: undefined }
+    }
   }
   return { spec, installCommand }
 }
@@ -246,9 +336,8 @@ async function projectManager(root: string, hint: unknown) {
   const frozen =
     manager.name === 'yarn' && Number(match?.[2]) >= 2 ? 'yarn install --immutable' : manager.frozen
   return {
-    name: manager.name,
+    ...manager,
     lock,
-    add: manager.add,
     restore: lock ? frozen : manager.name + ' install',
   }
 }
