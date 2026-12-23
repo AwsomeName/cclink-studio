@@ -1,17 +1,10 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process'
-import {
-  closeSync,
-  copyFileSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { assertSourceChecks, resolveSourceCiState } from './release/source-checks.mjs'
+import { delivery } from './release/delivery.mjs'
+import { mainLock, withLock } from './release/coordination.mjs'
 import { verifyMac } from './release/verify-mac.mjs'
 import { withReleaseWorktree } from './release/worktree.mjs'
 import { dirname, resolve } from 'node:path'
@@ -235,18 +228,12 @@ function assertRepositoryRemote() {
   }
 }
 
-function assertLatestMain() {
+function releaseCandidate() {
   assertRepositoryRemote()
   const branch = git(['branch', '--show-current'], { capture: true, quiet: true }).stdout
   if (branch !== 'main') throw new Error(`必须从 main 分支发布，当前分支是 ${branch || 'detached'}`)
 
-  git(['fetch', 'origin', 'main', '--tags', '--prune'])
   const head = git(['rev-parse', 'HEAD'], { capture: true, quiet: true }).stdout
-  const remoteMain = git(['rev-parse', 'origin/main'], { capture: true, quiet: true }).stdout
-  if (head !== remoteMain) {
-    throw new Error(`本地 main 不是最新远端基线:\nHEAD=${head}\norigin/main=${remoteMain}`)
-  }
-
   const packageChanges = git(['status', '--porcelain', '--', 'package.json'], {
     capture: true,
     quiet: true,
@@ -278,33 +265,9 @@ function assertCurrentSourceLease(sourceSha) {
   assertReleaseSourceLease(sourceSha, currentHead, getRemoteMainSha())
 }
 
-function acquireReleaseLock() {
-  const gitCommonDir = git(['rev-parse', '--git-common-dir'], {
-    capture: true,
-    quiet: true,
-  }).stdout
-  const lockPath = resolve(projectRoot, gitCommonDir, 'cclink-release.lock')
-  let fileDescriptor
-  try {
-    fileDescriptor = openSync(lockPath, 'wx', 0o600)
-    writeFileSync(
-      fileDescriptor,
-      `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })}\n`,
-    )
-    closeSync(fileDescriptor)
-  } catch (error) {
-    if (fileDescriptor !== undefined) closeSync(fileDescriptor)
-    if (error?.code === 'EEXIST') {
-      const holder = readFileSync(lockPath, 'utf8').trim()
-      throw new Error(`已有正式发布正在占用仓库: ${holder || lockPath}`)
-    }
-    rmSync(lockPath, { force: true })
-    throw error
-  }
-  console.log(`\n已获取发布锁: ${lockPath}`)
-  return () => {
-    rmSync(lockPath, { force: true })
-  }
+function releaseLockPath() {
+  const common = git(['rev-parse', '--git-common-dir'], { capture: true, quiet: true }).stdout
+  return mainLock(resolve(projectRoot, common))
 }
 
 function assertTagAvailable(tag) {
@@ -539,9 +502,8 @@ async function printReleaseSummary(tag, token) {
 }
 
 async function release(options) {
-  const releaseLock = acquireReleaseLock()
-  try {
-    const sourceSha = assertLatestMain()
+  return withLock(releaseLockPath(), { kind: 'release' }, async () => {
+    const sourceSha = releaseCandidate()
     const currentVersion = readPackageAt(sourceSha).version
     const targetVersion = options.patch ? incrementPatch(currentVersion) : options.version
     if (compareStableVersions(targetVersion, currentVersion) <= 0) {
@@ -550,7 +512,8 @@ async function release(options) {
     const tag = `v${targetVersion}`
     assertTagAvailable(tag)
     await confirmRelease(tag, false, options.yes)
-
+    // Recover registered commits only after confirmation, under the same main lock.
+    delivery(projectRoot).flush(sourceSha)
     await verifyMac(sourceSha, true)
     assertCurrentSourceLease(sourceSha)
     const token = getGitHubToken()
@@ -614,9 +577,7 @@ async function release(options) {
     if (!options.wait) return
     await waitForWorkflow({ sourceSha: releaseSha, token, startedAt })
     await printReleaseSummary(tag, token)
-  } finally {
-    releaseLock()
-  }
+  })
 }
 
 async function dispatchOnly(options) {

@@ -49,7 +49,7 @@ test('keeps local artifacts opt-in and commits only the version file before push
   assert.ok(localPackage > localPackageGuard)
   assert.ok(atomicPush > versionCommit)
   assert.doesNotMatch(releaseScript, /'HEAD:refs\/heads\/main'/)
-  assert.match(releaseScript, /acquireReleaseLock\(\)/)
+  assert.match(releaseScript, /withLock\(releaseLockPath\(\), \{ kind: 'release' \}/)
   assert.match(releaseScript, /assertCurrentSourceLease\(sourceSha\)/)
 })
 

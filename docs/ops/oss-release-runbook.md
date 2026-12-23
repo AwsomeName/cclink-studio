@@ -37,6 +37,26 @@ GitHub Actions，等待签名、公证和正式 Release。CI 失败、超时或�
 公证、打包边界、更新 Manifest、发布工作流时，才升级为额外本地验证或独立产物复核；执行
 前先说明原因。`--no-wait` 仅用于用户明确接受后台完成的场景，不能据此提前宣称发布成功。
 
+## 多会话交付
+
+在共享 `main` 的仓库根目录，先复核每个文件的全部改动及归属。路径必须逐个列出，包含新文件和删除的旧路径。示例中的路径替换为本任务文件。
+
+```bash
+pnpm deliver -- --status
+pnpm deliver -- --plan -- src/main/fs/file-clipboard.ts src/main/fs/file-clipboard.test.ts
+pnpm deliver -- -m "修复剪贴板读取" -- src/main/fs/file-clipboard.ts src/main/fs/file-clipboard.test.ts
+```
+
+- `--status` 只读本地，显示最近获取的远端基线、领先提交、锁和最近一次交付目标。正式提交会主动刷新远端。`--plan` 展示本任务快照和检查命令，不触发推送。
+- 每个会话用独立索引生成选中文件的快照。所有任务检查差异格式。涉及应用源码时增加类型检查，文件树和粘贴还跑 Finder 与 workflow，Markdown 跑保存重开，快捷键跑 Mac 快捷键，远程对话跑离线消息队列，主机状态跑连接和额度测试，发布代码跑发布和打包边界检查。相关 Electron 测试使用隔离工作树、锁定依赖和独立测试目录。按 [映射表](../../scripts/release/affected.mjs) 补充其他必要测试。
+- 检查后与正式发布共用 Git 公共目录下的 `cclink-release.lock`。重新核对选中文件原始内容和待提交内容，其他会话可以先交付不重叠的文件。只提交明确列出的文件，保留其他工作区和暂存改动。同一文件归属混合时不要调用提交命令。命令不能从文件内容推断归属。
+- 在公共 Git 目录的 `studio-delivery/<SHA>.json` 记录已通过专项验证的提交，按父提交、文件清单、检查项目、源码树核对整段线性积压。登记只用于协调本机可信任务，不能代替 GitHub 和 Mac 正式验证。遇到未登记提交、远端分叉或登记失配会停止，不会跳过父提交推送后续工作。
+- 推送使用完整 SHA。GitHub 自动运行 Ubuntu CI，本机调用同一套 Mac 全检。命令在前台等待，可由开发会话后台跟踪。等待中的旧目标如果已被同一仓库最新登记推送的后代包含，会退出并明确提示接替。运行中的测试继续，旧结果不会记到新 SHA。正式发布和显式单独验证固定目标，不被接替。
+- 进程中断或推送失败后先查看 `--status`，确认提交归属并用 `pnpm deliver -- --resume` 重新核对、推送积压、继续验证。确认正式发布后，脚本也会检查并接续已登记积压。失败状态不能放行。锁等待上限一小时，超时核对持有进程，不按时间自动清锁。
+- 明确排除本轮发布或仅本地开发的任务，在编辑前运行 `pnpm deliver -- --isolate example`，进入打印的同级独立目录，基于本地 `origin/main` 创建 `codex/example` 分支。保留任务工作树直到工作另有安排。不会移动已有文件、自动合并或推送独立分支。
+
+本流程由开发会话调用，未安装 Git 钩子或常驻服务。普通 `git push` 只触发远端 CI。要求等其他会话完成时，发布会话应先确认各任务完成和交付范围，再调用正式入口。
+
 ## Mac 运行机调度
 
 普通推送和 PR 只申请 Ubuntu。正式发布中仅 `package` 使用一台受 `studio-release` 保护的
@@ -47,7 +67,7 @@ GitHub Actions，等待签名、公证和正式 Release。CI 失败、超时或�
 
 1. 在可交互的 Apple Silicon Mac 上使用 Node 22 和仓库固定的 pnpm。仅验证自己确认过的可信提交，
    不把开发机注册为公开仓库的自托管 runner。外部 PR 在人工审阅后再用独立检出验证。
-2. 推送后立即执行 `pnpm verify:mac --report`，与 Linux CI 同时运行。普通开发者可运行
+2. `pnpm deliver` 在推送后直接调度 Mac 检查。经单独核对的可信提交也可手动执行 `pnpm verify:mac --report`。普通开发者可运行
    `pnpm verify:mac` 做同一套检查，不写 GitHub 状态。两者均针对已提交的 HEAD。
 3. 脚本用独立工作树安装锁定依赖，执行完整 `pnpm verify`，再依次运行 local、ui、workflow、
    restore、update-recovery 和 auth-window 六组 smoke。每组有单独的日志、运行目录和超时，

@@ -290,7 +290,7 @@ pnpm release -- --patch
 pnpm release -- --version 0.1.3
 ```
 
-开发推送后在本机执行 `pnpm verify:mac --report`。正式命令复用同一 SHA 已通过的 Linux CI 和本机 Mac 完整检查，缺少 Mac 结果时自动补跑。只创建修改 `package.json.version` 的版本
+开发收尾用 [多会话交付](ops/oss-release-runbook.md#多会话交付) 的 `pnpm deliver -- -m "说明" -- 文件…`，提交并推送后会自动调度本机验证。正式命令复用同一 SHA 已通过的 Linux CI 和本机 Mac 完整检查，缺少 Mac 结果时自动补跑。只创建修改 `package.json.version` 的版本
 提交，在独立临时 worktree 中完成发布预检，然后创建不可变 Tag、原子推送并触发
 GitHub 发布工作流，等待公开稳定 Release 完成。正式签名、公证和 DMG 只在线上
 执行；需要额外本地 ad-hoc 包时显式提供 `--local-artifacts`。
