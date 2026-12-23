@@ -392,6 +392,67 @@ try {
       assert(!(await ghost.isVisible()), 'old hint restored after re-enabling')
       console.log({ mode, ok: true })
     }
+    await page.evaluate(async (id) => {
+      const { useAgentStore } = await import('/src/stores/agent-store.ts')
+      const store = useAgentStore.getState()
+      window.suggestionSmoke.mode('right')
+      store.switchConversation(id)
+      store.addUserMessage('检查布局', id)
+    }, id)
+    await frame.locator('textarea.agent-input').first().waitFor()
+    const finalRun = await start()
+    await predict(finalRun)
+    await frame.locator('.agent-prompt-suggestion').first().waitFor()
+    const other = await page.evaluate(async (id) => {
+      const { useAgentStore } = await import('/src/stores/agent-store.ts')
+      const store = useAgentStore.getState()
+      const other = store.createConversation({
+        runtime: store.conversations[id].runtime,
+        activate: true,
+      })
+      store.addUserMessage('对照会话', other)
+      return other
+    }, id)
+    const panel = (target) =>
+      page
+        .locator('.agent-panel-side [data-agent-command-conversation="' + target + '"]:visible')
+        .first()
+    const switchTo = async (target) => {
+      await page.evaluate(async (id) => {
+        const { useAgentStore } = await import('/src/stores/agent-store.ts')
+        useAgentStore.getState().switchConversation(id)
+      }, target)
+      await panel(target).waitFor()
+    }
+    await panel(other).waitFor()
+    assert(
+      !(await panel(other).locator('.agent-prompt-suggestion').count()),
+      'hint crossed conversations',
+    )
+    await switchTo(id)
+    await panel(id).locator('.agent-prompt-suggestion').waitFor()
+    page = (await studio.launch()).page
+    await page.evaluate(async (path) => {
+      const { openWorkspaceRef } =
+        await import('/src/features/workspace-open/workspace-open-controller.ts')
+      await openWorkspaceRef({ kind: 'local', path })
+      const { useUIStore } = await import('/src/stores/ui-store.ts')
+      useUIStore.getState().showAgentChat()
+      useUIStore.getState().setAgentPanelMode('right', 'user')
+    }, workspace)
+    await switchTo(id)
+    const restored = panel(id).locator('.agent-prompt-suggestion')
+    await restored.waitFor({ timeout: 12000 })
+    const editor = panel(id).locator('textarea.agent-input')
+    assert((await restored.locator('span').textContent()) === '补充窄屏测试', 'wrong restored hint')
+    assert((await editor.inputValue()) === '', 'restored as draft')
+    await editor.press('Tab')
+    assert((await editor.inputValue()) === '补充窄屏测试', 'restored hint not editable')
+    await editor.fill('')
+    await switchTo(other)
+    await switchTo(id)
+    assert(!(await restored.count()), 'adopted hint came back')
+    console.log({ switched: true, restarted: true, adopted: true })
   }
   console.log({ ok: true, live })
 } catch (error) {
@@ -401,9 +462,12 @@ try {
   if (page) {
     const report = page
       .evaluate(async (id) => {
-        const c = window.suggestionSmoke?.current()
+        const { useAgentStore } = await import('/src/stores/agent-store.ts')
+        const c = useAgentStore.getState().conversations[id]
         const summary = {
           runStatus: c?.runStatus,
+          hasRun: Boolean(c?.lastRunId),
+          hasSavedHint: Boolean(localStorage.getItem('cclink.composer.suggestions.v1')),
           binding: c?.runtimeBinding?.kind,
           inputLength: c?.input?.length,
           mounts: c?.mountedResources?.length,

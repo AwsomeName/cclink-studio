@@ -1,3 +1,4 @@
+import { safeSuggestion } from '../../../shared/prompt-suggestion'
 import type { AgentSendOptions } from './types'
 
 export type PromptSuggestionTarget = NonNullable<AgentSendOptions['promptSuggestion']>
@@ -37,17 +38,6 @@ export function waitForSuggestion(target: PromptSuggestionTarget, close: () => v
     close()
   }
   return finish
-}
-
-// Inline suggestions are plain user text. Avoid commands, invisible controls and sensitive actions.
-function safeSuggestion(text: string): boolean {
-  return (
-    text.length <= 240 &&
-    !/^[/@!]|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text) &&
-    !/发布|推送|删除|付款|支付|转账|授权|批准|确认提交|\b(?:publish|deploy|delete|pay|approve|git push)\b/i.test(
-      text,
-    )
-  )
 }
 
 // Codex 0.179 advertises thread/prediction/request but responds with -32601.
