@@ -9,12 +9,18 @@ import { EXTERNAL_TOOLS, type ExternalToolId } from '../../shared/external-tools
 import { AdbBridge } from '../android/adb-bridge'
 import type { MediaRenderService } from '../media-production/media-render-service'
 import type { SettingsService } from '../settings/settings-service'
-import { createExternalToolProbes } from './external-tool-probes'
+import {
+  createExternalToolProbes,
+  type ExternalToolProbeDependencies,
+} from './external-tool-probes'
 import { ExternalToolService } from './external-tool-service'
 import { userAppRelease } from './user-app-catalog'
 import { UserAppInstaller } from './user-app-installer'
 
-export interface StudioExternalToolsDependencies {
+export interface StudioExternalToolsDependencies extends Pick<
+  ExternalToolProbeDependencies,
+  'workspace' | 'files'
+> {
   settings: () => SettingsService | null
   mediaRender: () => MediaRenderService | null
   adbBridge: () => AdbBridge | null
@@ -40,6 +46,7 @@ export function createStudioExternalToolService(
     trash: (path) => shell.trashItem(path),
   })
   return new ExternalToolService({
+    workspaceGeneration: () => deps.workspace().generation,
     installer: {
       release: (id) => (id === 'freerouting' ? signedFreeroutingRelease() : userAppRelease(id)),
       install: (release, signal, onProgress) => installer.install(release, signal, onProgress),
@@ -53,6 +60,8 @@ export function createStudioExternalToolService(
       await openCommandLineToolsInstaller()
     },
     probes: createExternalToolProbes({
+      files: deps.files,
+      workspace: deps.workspace,
       freecadPath: () => deps.settings()?.getAll().freecadPath,
       mediaRender: deps.mediaRender,
       // Discovery only; a bridge of our own when Android automation hasn't started.

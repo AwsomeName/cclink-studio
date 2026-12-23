@@ -1362,6 +1362,15 @@ export async function bootstrapMainProcessServices(
         },
       ),
     externalTools: createStudioExternalToolService({
+      files: runtime.fileService,
+      workspace: () => {
+        const service = runtime.workspaceStateService!
+        const active = service.getActiveLocalWorkspace()
+        return active.workspacePath &&
+          isFixedSpacePath(service.getFixedSpaces(), active.workspacePath)
+          ? { ...active, workspacePath: null }
+          : active
+      },
       settings: () => runtime.settingsService,
       mediaRender: () => runtime.mediaRenderService,
       adbBridge: () => runtime.adbBridge,

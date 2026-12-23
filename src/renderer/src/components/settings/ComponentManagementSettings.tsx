@@ -10,6 +10,7 @@ import type {
 } from '@shared/ipc/runtime-components'
 import { APP_VERSION } from '../../app-metadata'
 import { useSettingsStore } from '../../stores/settings-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { ExternalToolsSection } from '../external-tools/ExternalToolsSection'
 import { WECHAT_RISK_CONFIRM } from '../../features/wechat-inbox/wechat-connection'
 
@@ -243,6 +244,7 @@ export function ComponentManagementSettings({
   onHost,
 }: { focusHost?: boolean; onHost?: () => void } = {}): React.ReactElement {
   const loadSettings = useSettingsStore((state) => state.loadSettings)
+  const generation = useWorkspaceStore((state) => state.generation)
   const [claudeStatus, setClaudeStatus] = useState<ClaudeRuntimeStatus | null>(null)
   const [managedClaudeStatus, setManagedClaudeStatus] = useState<ManagedClaudeRuntimeStatus | null>(
     null,
@@ -648,7 +650,7 @@ export function ComponentManagementSettings({
         </table>
       </div>
       {installMessage && <p className="settings-description">{installMessage}</p>}
-      <ExternalToolsSection focusHost={focusHost} onHost={onHost} />
+      <ExternalToolsSection key={generation} focusHost={focusHost} onHost={onHost} />
     </section>
   )
 }

@@ -8,6 +8,7 @@ export const EXTERNAL_TOOL_IDS = [
   'codexhost',
   'agy',
   'git',
+  'wrangler',
   'ffmpeg',
   'freecad',
   'blender',
@@ -26,6 +27,8 @@ export interface ExternalToolInfo {
   website: string
   /** One command the user can copy and run themselves; Studio never runs it. */
   installCommand?: string
+  /** The same project install command can update an existing dependency. */
+  projectDependency?: boolean
   /** Studio keeps a user-chosen executable for this tool (only FreeCAD has an owner for it). */
   pathConfigurable: boolean
   /**
@@ -70,6 +73,15 @@ export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
     installCommand: 'xcode-select --install',
     pathConfigurable: false,
     systemInstall: { label: '安装 Apple 命令行工具' },
+  },
+  wrangler: {
+    id: 'wrangler',
+    name: 'Cloudflare Wrangler',
+    purpose: 'Workers、Pages 和 D1 命令行工具。请在目标项目根目录运行安装或更新命令。',
+    website: 'https://developers.cloudflare.com/workers/wrangler/install-and-update/',
+    installCommand: 'npm install --save-dev wrangler@latest',
+    projectDependency: true,
+    pathConfigurable: false,
   },
   ffmpeg: {
     id: 'ffmpeg',

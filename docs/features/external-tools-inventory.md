@@ -62,7 +62,7 @@ KiCad 10.0.8 已由用户用 brew 装好（需要管理员密码，用户自己�
 | 2 用户目录应用 | 官方签名、已公证的桌面应用 | 一键下载官方 DMG，校验后装到 `~/Applications` | Blender、FreeCAD、KiCad（整目录） | 二、三 |
 | 2' 命令行工具  | 有 Developer ID 签名的 zip | 一键下载，校验后装到 Studio 的 `userData`     | FFmpeg、adb（ADR 0044）           | 第三刀 |
 | 2'' 系统安装器 | 操作系统自带的安装程序     | 调起系统安装窗口，用户在窗口里确认            | git（Apple 命令行工具）           | 第三刀 |
-| 3 检测与引导   | 其余全部                   | 重新检测、选择路径、打开官网、复制安装命令    | Codex、agy                        | 第一刀 |
+| 3 检测与引导   | 其余全部                   | 重新检测、选择路径、打开官网、复制安装命令    | Codex、agy、Wrangler              | 第一刀 |
 
 ### 第 3 级的边界
 
@@ -72,6 +72,9 @@ KiCad 10.0.8 已由用户用 brew 装好（需要管理员密码，用户自己�
   Studio 本身是 GPL-3.0，且由用户点击后自行下载，不随包分发。
 - **git**：检测仍不触发 Xcode CLT 安装框；只有用户点“安装 Apple 命令行工具”时才调起。
 - **Codex、agy**：有各自的安装器和账号登录，仍只检测和引导。
+- **Cloudflare Wrangler**：按[官方安装说明](https://developers.cloudflare.com/workers/wrangler/install-and-update/)使用项目开发依赖。组件管理复用外部工具卡片和 `ExternalToolService`，仅在当前普通本地项目根目录核对 `node_modules/wrangler` 的包名、版本、命令入口及 `.bin` 启动文件。项目副本损坏时提示重新安装。没有项目副本时，单独标明可识别的 PATH 中的 npm 安装。不会运行项目代码、自动下载、传递 Cloudflare 令牌或改变[云服务](cloud-services.md)的审批流程。
+
+  验收时打开一个未安装 Wrangler 的 npm 项目，在「设置 → 组件管理 → 外部工具」复制命令，在该项目终端运行，点「重新检测」，对照 `npm ls wrangler --depth=0` 和卡片上的版本及路径。切换到另一个项目，确认不会沿用前一个项目的结果。已安装时可复制更新命令，Studio 不卸载项目依赖。
 
 ### 第 2 级的约束
 

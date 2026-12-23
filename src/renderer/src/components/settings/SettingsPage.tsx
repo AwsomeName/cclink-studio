@@ -303,7 +303,7 @@ const SETTINGS_SEARCH_INDEX: Array<{
     sectionId: 'components',
     label: '组件管理',
     description: '查看 Runtime、能力插件和内容包的安装与更新状态。',
-    keywords: ['component', 'runtime', 'plugin', 'npm', '组件', '插件', '版本', '更新'],
+    keywords: ['component', 'runtime', 'plugin', 'npm', 'wrangler', '组件', '插件', '版本', '更新'],
   },
   {
     sectionId: 'agent-models',

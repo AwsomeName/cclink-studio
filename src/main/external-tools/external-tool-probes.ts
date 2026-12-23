@@ -6,6 +6,9 @@ import { access } from 'node:fs/promises'
 import { delimiter, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { ExternalToolId } from '../../shared/external-tools'
+import type { ActiveLocalWorkspaceSnapshot } from '../../shared/ipc/workspace-state'
+import type { FileService } from '../fs/file-service'
+import { probeWrangler } from './wrangler'
 import { resolveCodexExecutable } from '../agent-core/backends/codex-app-server'
 import { AGY_PROFILE, probeAcpRuntime } from '../agent-core/backends/local-acp-backend'
 import type { AdbBridge } from '../android/adb-bridge'
@@ -19,6 +22,8 @@ import type { ExternalToolProbe, ExternalToolProbeResult } from './external-tool
 const execFileAsync = promisify(execFile)
 
 export interface ExternalToolProbeDependencies {
+  workspace: () => ActiveLocalWorkspaceSnapshot
+  files: Pick<FileService, 'readBoundedUtf8' | 'resolveLocalFile'>
   freecadPath: () => string | undefined
   mediaRender: () => MediaRenderService | null
   adbBridge: () => AdbBridge
@@ -29,6 +34,8 @@ export function createExternalToolProbes(
   deps: ExternalToolProbeDependencies,
 ): Record<ExternalToolId, ExternalToolProbe> {
   return {
+    wrangler: () =>
+      probeWrangler(deps.workspace().workspacePath, deps.files, () => onPath('wrangler')),
     freerouting: probeFreerouting,
     codexhost: async () => {
       if (process.platform !== 'darwin')

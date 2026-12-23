@@ -34,6 +34,7 @@ export interface ExternalToolInstaller {
 
 export interface ExternalToolServiceOptions {
   probes: Record<ExternalToolId, ExternalToolProbe>
+  workspaceGeneration?: () => number
   /** Opens a system file dialog and saves the chosen executable; null when cancelled. */
   choosePath?: (toolId: ExternalToolId) => Promise<string | null>
   openWebsite: (toolId: ExternalToolId) => Promise<void>
@@ -57,11 +58,14 @@ export interface ExternalToolServiceOptions {
  * tools with a pinned official build (one at a time per tool, progress kept in memory).
  */
 export class ExternalToolService {
-  private readonly statuses = new Map<ExternalToolId, ExternalToolStatus>()
+  private readonly statuses = new Map<
+    ExternalToolId,
+    { generation: number; status: ExternalToolStatus }
+  >()
   private readonly installs = new Map<ExternalToolId, ExternalToolInstall>()
   private readonly controllers = new Map<ExternalToolId, AbortController>()
   private readonly receipts = new Map<ExternalToolId, string | null>()
-  private readonly inFlight = new Map<ExternalToolId, Promise<ExternalToolStatus>>()
+  private readonly inFlight = new Map<ExternalToolId, { generation: number; task: Promise<void> }>()
   private readonly now: () => number
   private readonly timeoutMs: number
   private readonly home: string
@@ -74,24 +78,33 @@ export class ExternalToolService {
     this.home = options.home ?? homedir()
   }
 
+  private generation(id: ExternalToolId): number {
+    return EXTERNAL_TOOLS[id].projectDependency ? (this.options.workspaceGeneration?.() ?? 0) : 0
+  }
+
+  private cached(id: ExternalToolId) {
+    const entry = this.statuses.get(id)
+    return entry?.generation === this.generation(id) ? entry.status : undefined
+  }
+
   /** Last known status of every tool; tools never checked are detected now. */
   async list(): Promise<ExternalToolStatus[]> {
-    await Promise.all(
-      EXTERNAL_TOOL_IDS.map((id) =>
-        this.statuses.has(id) ? undefined : (this.inFlight.get(id) ?? this.check(id)),
-      ),
-    )
+    await Promise.all(EXTERNAL_TOOL_IDS.map((id) => (this.cached(id) ? undefined : this.check(id))))
     // A focused card may already have started installing while slower tools were probed.
     return EXTERNAL_TOOL_IDS.map((id) => this.view(id))
   }
 
   async check(id: ExternalToolId): Promise<ExternalToolStatus> {
+    const generation = this.generation(id)
     let running = this.inFlight.get(id)
-    if (!running) {
-      running = this.probe(id).finally(() => this.inFlight.delete(id))
+    if (running?.generation !== generation) {
+      const task = this.probe(id, generation).finally(() => {
+        if (this.inFlight.get(id)?.task === task) this.inFlight.delete(id)
+      })
+      running = { generation, task }
       this.inFlight.set(id, running)
     }
-    await running
+    await running.task
     return this.view(id)
   }
 
@@ -105,7 +118,8 @@ export class ExternalToolService {
     const release = await installer?.release(id)
     if (!installer || !release) throw new Error('这个工具不支持一键安装，请打开官网手动安装')
     if (this.isBusy(id)) return this.view(id)
-    if (!this.statuses.has(id) || this.statuses.get(id)?.installAction) await this.check(id)
+    const previousStatus = this.cached(id)
+    if (!previousStatus || previousStatus.installAction) await this.check(id)
     const current = this.view(id)
     if (
       this.isBusy(id) ||
@@ -143,7 +157,7 @@ export class ExternalToolService {
         this.receipts.set(id, this.displayPath(receipt.path))
         // Re-check before clearing the install: the card polls only while an install is active,
         // so its last poll must already carry the new status.
-        await this.inFlight.get(id)
+        await this.inFlight.get(id)?.task
         const verified = await this.check(id)
         if (verified.state !== 'ready')
           throw new Error(verified.detail || '安装完成后复检未通过，请重新检测')
@@ -238,7 +252,7 @@ export class ExternalToolService {
         message: error instanceof Error ? error.message : String(error),
       })
     }
-    await this.inFlight.get(id)
+    await this.inFlight.get(id)?.task
     return this.check(id)
   }
 
@@ -252,7 +266,7 @@ export class ExternalToolService {
     return this.options.openWebsite(id)
   }
 
-  private async probe(id: ExternalToolId): Promise<ExternalToolStatus> {
+  private async probe(id: ExternalToolId, generation: number): Promise<void> {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     let result: ExternalToolProbeResult
@@ -295,9 +309,9 @@ export class ExternalToolService {
         }
       }
     }
-    this.statuses.set(id, status)
+    if (generation !== this.generation(id)) return
+    this.statuses.set(id, { generation, status })
     this.receipts.set(id, receipt ? this.displayPath(receipt.path) : null)
-    return status
   }
 
   private isBusy(id: ExternalToolId): boolean {
@@ -306,7 +320,7 @@ export class ExternalToolService {
   }
 
   private view(id: ExternalToolId): ExternalToolStatus {
-    const status = this.statuses.get(id) ?? {
+    const status = this.cached(id) ?? {
       id,
       state: 'checking' as const,
       path: null,

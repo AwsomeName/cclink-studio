@@ -121,9 +121,38 @@ describe('ExternalToolService', () => {
     })
   })
 
+  it('keeps the current project result when an older Wrangler check finishes late', async () => {
+    let generation = 1
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => (finish = resolve))
+    const wrangler = vi.fn<ExternalToolProbe>(async () => {
+      const version = String(generation)
+      if (generation === 1) await pending
+      return { state: 'ready', version }
+    })
+    const service = new ExternalToolService({
+      probes: probes({ wrangler }),
+      workspaceGeneration: () => generation,
+      openWebsite: async () => undefined,
+    })
+    const first = service.list()
+    generation++
+    const listVersion = async () =>
+      (await service.list()).find((tool) => tool.id === 'wrangler')?.version
+    expect(await listVersion()).toBe('2')
+    finish()
+    await first
+    expect(await listVersion()).toBe('2')
+    generation++
+    expect(await listVersion()).toBe('3')
+    expect(wrangler).toHaveBeenCalledTimes(3)
+  })
+
   it('only accepts catalog tool ids over IPC', () => {
     const parse = runtimeComponentsIpcContracts.checkExternalTool.parseArgs
     expect(parse(['ffmpeg'])).toEqual(['ffmpeg'])
+    expect(parse(['wrangler'])).toEqual(['wrangler'])
+    expect(() => parse(['wrangler', 'deploy'])).toThrow()
     expect(() => parse(['rm -rf'])).toThrow('外部工具 ID 不在允许目录')
     expect(() => parse(['git', 'extra'])).toThrow()
   })

@@ -288,14 +288,14 @@ export function ExternalToolCard({
               选择路径
             </button>
           )}
-          {status?.state !== 'ready' && info.installCommand && (
+          {(status?.state !== 'ready' || info.projectDependency) && info.installCommand && (
             <button
               type="button"
               className="settings-secondary-btn"
               title={info.installCommand}
               onClick={() => void copyCommand()}
             >
-              复制安装命令
+              {status?.state === 'ready' ? '复制安装或更新命令' : '复制安装命令'}
             </button>
           )}
           <button
