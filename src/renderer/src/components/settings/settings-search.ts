@@ -137,7 +137,7 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
     sectionId: 'updates',
     key: 'updateTrack',
     label: '更新通道',
-    description: '应用 › 更新',
+    description: '系统与应用 › 更新',
     keywords: ['updateTrack', '版本'],
   },
   {
@@ -172,7 +172,7 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
     sectionId: 'agent-capabilities',
     key: 'externalMcp',
     label: '外部 MCP',
-    description: 'AI 与服务 › Agent 行为与工具',
+    description: 'Agent › Agent 行为与工具',
     keywords: ['externalMcp', 'MCP Server 服务 配置 工具'],
   },
   {
