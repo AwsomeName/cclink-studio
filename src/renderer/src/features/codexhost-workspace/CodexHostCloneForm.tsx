@@ -1,14 +1,11 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CodexHostMachine } from '@shared/codexhost-workspace'
-import { parseGitHubHttpsRepository } from '@shared/git/project-sync'
-import { isCloneFolderName } from '@shared/git/remote-clone'
+import { isCloneFolderName, parseRemoteCloneRepository } from '@shared/git/remote-clone'
 import { IconClose } from '../../components/common/Icons'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import type { InlineOpenError } from './codexhost-workspace-picker-model'
 import './codexhost-folder-picker.css'
 import './codexhost-clone-form.css'
-
-type CloneAuth = 'saved' | 'temporary' | 'public'
 
 type OptionsState =
   | { kind: 'loading' }
@@ -39,10 +36,10 @@ export interface CodexHostCloneFormProps {
 }
 
 function describeUrlProblem(value: string): string {
-  if (/^https?:\/\/(?:[^/]*@|.*[?#])/iu.test(value)) {
+  if (/^(?:https?:\/\/(?:[^/]*@|.*[?#])|ssh:\/\/(?:[^/@]*:[^/]*@|.*[?#]))/iu.test(value)) {
     return '仓库地址不能包含账号、Token、查询参数或片段，请移除后重试。'
   }
-  return '暂不支持这个地址。目前仅支持 GitHub HTTPS 仓库，例如 https://github.com/owner/repo.git，不支持 SSH 和其他 Git 服务。'
+  return '暂不支持这个地址。请填写 HTTPS 或 SSH 仓库地址，例如 https://github.com/owner/repo.git。'
 }
 
 export function CodexHostCloneForm({
@@ -61,7 +58,8 @@ export function CodexHostCloneForm({
   const [optionsAttempt, setOptionsAttempt] = useState(0)
   const [url, setUrl] = useState('')
   const [editedName, setEditedName] = useState<string | null>(null)
-  const [askingToken, setAskingToken] = useState(false)
+  /** Why a temporary token is needed; the token dialog is open while this is set. */
+  const [tokenReason, setTokenReason] = useState<string | null>(null)
   const [phase, setPhase] = useState<Phase>({ kind: 'form' })
   const submitButton = useRef<HTMLButtonElement>(null)
   /** Only the request stored here may change this view or open a project. */
@@ -70,7 +68,8 @@ export function CodexHostCloneForm({
   const attempted = useRef(false)
   const startOpen = useRef(onStartOpen)
 
-  const repo = parseGitHubHttpsRepository(url)
+  const repo = parseRemoteCloneRepository(url.trim())
+  const github = repo?.kind === 'github-https'
   const urlProblem = url.trim() && !repo ? describeUrlProblem(url.trim()) : ''
   const name = (editedName ?? repo?.name ?? '').trim()
   const nameValid = isCloneFolderName(name)
@@ -130,7 +129,7 @@ export function CodexHostCloneForm({
   }, [])
 
   useEscapeDismiss(!opening, () => {
-    if (askingToken) closeToken()
+    if (tokenReason !== null) closeToken()
     else if (running) void cancel()
     else onBack(attempted.current)
   })
@@ -141,26 +140,23 @@ export function CodexHostCloneForm({
   }
 
   function closeToken(): void {
-    setAskingToken(false)
+    setTokenReason(null)
     submitButton.current?.focus()
   }
 
-  function submit(): void {
-    if (!canSubmit || options.kind !== 'ready') return
-    if (options.connected) void clone('saved')
-    else setAskingToken(true)
-  }
-
-  async function clone(auth: CloneAuth, token?: string): Promise<void> {
+  /** Without a token the remote computer's own Git access is used; main handles any fallback. */
+  async function clone(token?: string): Promise<void> {
     if (!canSubmit || !repo || activeRequest.current) return
+    if (token !== undefined && !github) return
     const requestId = crypto.randomUUID()
     activeRequest.current = requestId
     cancelWanted.current = false
     attempted.current = true
-    setAskingToken(false)
+    setTokenReason(null)
     setPhase({ kind: 'running', cancelling: false })
 
     let next: Phase
+    let askToken: string | null = null
     try {
       const result = await window.cclinkStudio.codexHostWorkspace.cloneProject({
         machineId: machine.id,
@@ -168,16 +164,23 @@ export function CodexHostCloneForm({
         parent,
         url: repo.url,
         name,
-        ...(auth === 'temporary' ? { auth, token: token ?? '' } : { auth }),
+        ...(token === undefined
+          ? { auth: 'remote' as const }
+          : { auth: 'temporary' as const, token }),
       })
       if (result.success) next = { kind: 'cloned', path: result.value.path, name }
       else if (result.error.code === 'CLONE_UNKNOWN')
         next = { kind: 'unknown', message: result.error.message || UNKNOWN_MESSAGE }
-      else
+      else if (result.error.code === 'TOKEN_REQUIRED' && cancelWanted.current)
+        // Nothing was cloned and the user no longer wants it, so do not ask for a token.
+        next = { kind: 'form', notice: { tone: 'warn', message: '已取消克隆。' } }
+      else {
+        if (result.error.code === 'TOKEN_REQUIRED' && github) askToken = result.error.message
         next = {
           kind: 'form',
           notice: { tone: cancelWanted.current ? 'warn' : 'bad', message: result.error.message },
         }
+      }
     } catch {
       // The request may already have reached the remote computer, so this is not a plain failure.
       next = { kind: 'unknown', message: UNKNOWN_MESSAGE }
@@ -186,8 +189,9 @@ export function CodexHostCloneForm({
     if (activeRequest.current !== requestId) return
     activeRequest.current = null
     setPhase(next)
-    // The saved GitHub sign-in may be what failed; read it again before the next attempt.
-    if (next.kind === 'form') reloadOptions()
+    setTokenReason(askToken)
+    // Conditions may have changed. Not under the token dialog: reloading would block its submit.
+    if (next.kind === 'form' && askToken === null) reloadOptions()
     if (next.kind === 'cloned' && !cancelWanted.current) startOpen.current(next.path, next.name)
   }
 
@@ -213,7 +217,7 @@ export function CodexHostCloneForm({
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          submit()
+          void clone()
         }}
       >
         <div className="chf-clone-body">
@@ -235,7 +239,7 @@ export function CodexHostCloneForm({
               className={urlProblem ? 'bad' : undefined}
               role={urlProblem ? 'alert' : undefined}
             >
-              {urlProblem || '目前仅支持 GitHub HTTPS 地址'}
+              {urlProblem || '支持 HTTPS 和 SSH 仓库地址'}
             </small>
           </div>
           <div className="chf-clone-row">
@@ -319,9 +323,11 @@ export function CodexHostCloneForm({
       )
     return (
       <small>
-        {options.connected
-          ? '使用 Studio 已连接的 GitHub 账号，无需填写 Token。'
-          : 'Studio 尚未连接 GitHub。提交时可填写仅本次使用的 Token，公开仓库可跳过。'}
+        {repo && !github
+          ? '使用远端电脑上已配置的 Git 凭据或 SSH 密钥。'
+          : options.connected
+            ? '优先使用远端电脑的 Git 权限，需要时使用 Studio 已连接的 GitHub 账号。'
+            : '优先使用远端电脑的 Git 权限，需要时再填写仅本次使用的 Token。'}
       </small>
     )
   }
@@ -455,13 +461,13 @@ export function CodexHostCloneForm({
           : phase.kind === 'unknown'
             ? renderUnknown(phase.message)
             : renderCloned(phase)}
-      {askingToken && repo && (
+      {tokenReason !== null && repo && github && (
         <TemporaryTokenDialog
+          reason={tokenReason}
           source={'github.com/' + repo.owner + '/' + repo.name}
           destination={cleanMachineName + ' · ' + target}
           onClose={closeToken}
-          onSkip={() => void clone('public')}
-          onSubmit={(token) => void clone('temporary', token)}
+          onSubmit={(token) => void clone(token)}
         />
       )}
     </div>
@@ -470,16 +476,16 @@ export function CodexHostCloneForm({
 
 /** The token lives only in this uncontrolled input and is wiped on every way out. */
 function TemporaryTokenDialog({
+  reason,
   source,
   destination,
   onClose,
-  onSkip,
   onSubmit,
 }: {
+  reason: string
   source: string
   destination: string
   onClose: () => void
-  onSkip: () => void
   onSubmit: (token: string) => void
 }): React.ReactElement {
   const id = useId()
@@ -538,6 +544,7 @@ function TemporaryTokenDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={id + '-title'}
+        aria-describedby={id + '-reason'}
         onKeyDown={keepFocusInside}
       >
         <div className="chf-token-head">
@@ -552,6 +559,9 @@ function TemporaryTokenDialog({
           </button>
         </div>
         <div className="chf-token-body">
+          <div id={id + '-reason'} className="chs-picker-callout warn">
+            {reason}
+          </div>
           <dl>
             <dt>源仓库</dt>
             <dd>{source}</dd>
@@ -577,9 +587,6 @@ function TemporaryTokenDialog({
           </div>
         </div>
         <div className="chf-token-foot">
-          <button type="button" className="chs-picker-link-btn" onClick={() => leave(onSkip)}>
-            公开仓库，跳过
-          </button>
           <button type="button" className="chs-picker-secondary-btn" onClick={() => leave(onClose)}>
             取消
           </button>

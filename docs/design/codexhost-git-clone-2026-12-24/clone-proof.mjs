@@ -222,7 +222,11 @@ export async function fixture(root) {
     res.writeHead(400).end()
   })
   const server = createServer(tls, async (req, res) => {
-    if (!req.headers.authorization || req.headers.authorization !== stats.expected) {
+    if (req.headers.authorization) stats.authRequests = (stats.authRequests ?? 0) + 1
+    if (
+      !stats.anonymous &&
+      (!req.headers.authorization || req.headers.authorization !== stats.expected)
+    ) {
       stats.denied++
       await stats.challenge?.()
       res.writeHead(401, { 'www-authenticate': 'Basic realm="lab"' }).end()

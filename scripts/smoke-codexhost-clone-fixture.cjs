@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- isolated Electron smoke only. */
 const { once } = require('node:events')
 const { randomUUID, createHash } = require('node:crypto')
-const { readFileSync, existsSync } = require('node:fs')
+const { readFileSync, writeFileSync, appendFileSync, existsSync } = require('node:fs')
 const { join, dirname } = require('node:path')
 const assert = require('node:assert/strict')
 const WebSocket = require('ws')
@@ -27,10 +27,17 @@ function client(origin, token) {
 
   return web
 }
+const pickerCases = ['anonymous', 'authorized', 'saved', 'denied', 'picker']
+function savedMarker(machineId) {
+  return createHash('sha256')
+    .update('fixture-only:' + machineId)
+    .digest('hex')
+}
+
 async function run({ root, origin, token, sessionId, src, mode, marker, challenged, signal }) {
   signal?.throwIfAborted()
   assert(/^https:\/\/127\.0\.0\.1:\d+\/fixture\.git$/.test(src))
-  assert(/^[a-f0-9]{64}$/.test(marker))
+  if (marker !== undefined) assert(/^[a-f0-9]{64}$/.test(marker))
   const cwd = join(root, 'parent')
   const web = client(origin, token)
   const id = randomUUID()
@@ -66,18 +73,22 @@ async function run({ root, origin, token, sessionId, src, mode, marker, challeng
         }),
       )
     assert(/^\/private\/tmp\/host-native-[a-zA-Z0-9]+$/.test(root))
-    assert(['ok', 'invalid', 'occupied', 'picker'].includes(mode))
-    const command =
-      'mkdir ' +
-      mode +
-      ' || exit 73; exec /usr/bin/env -i PATH=/usr/bin:/bin HOME=' +
-      root +
-      ' LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_SSL_CAINFO=' +
-      root +
-      '/ca.pem GIT_ALLOW_PROTOCOL=https git -c credential.helper= -c credential.username=fixture -c http.followRedirects=false -c core.hooksPath=/dev/null -c submodule.recurse=false clone -q -- ' +
-      src +
-      ' ' +
-      mode
+    assert(['ok', 'invalid', 'occupied', ...pickerCases].includes(mode))
+    // Never inherit a real Git config. The authorized case has its own test-only helper.
+    const challenge = join(root, 'challenge')
+    writeFileSync(challenge, '')
+    const config = mode === 'authorized' ? root + '/fixture.gitconfig' : '/dev/null'
+    const options = marker ? '-c credential.username=fixture' : ''
+    const command = [
+      `mkdir ${mode} || exit 73; cd ${mode} || exit 74;`,
+      `/usr/bin/env -i PATH=/usr/bin:/bin HOME=${root} LC_ALL=C GIT_CONFIG_GLOBAL=${config}`,
+      `GIT_CONFIG_NOSYSTEM=1 GIT_SSL_CAINFO=${root}/ca.pem GIT_ALLOW_PROTOCOL=https`,
+      `GIT_TERMINAL_PROMPT=${marker ? 1 : 0} git ${options} -c http.followRedirects=false`,
+      `-c core.hooksPath=/dev/null -c submodule.recurse=false clone -q -- ${src} .;`,
+      // Only rmdir our own, still-identical empty directory on confirmed fixture denial.
+      'rc=$?; if [ "$rc" -eq 128 ] && [ -s ' + challenge + ' ]; then',
+      `[ . -ef ../${mode} ] && rmdir ../${mode} || exit 74; fi; exit "$rc"`,
+    ].join(' ')
     const done = new Promise((resolve, reject) => {
       socket.on('error', reject)
       socket.on('close', () => reject(Error('stream closed')))
@@ -98,6 +109,7 @@ async function run({ root, origin, token, sessionId, src, mode, marker, challeng
           screen += item.data
           // Test-only signal from our own loopback server. A prompt alone cannot authenticate Git.
           if (
+            marker &&
             !sent &&
             screen
               .trimEnd()
@@ -141,12 +153,24 @@ module.exports = (runtime) => {
   const supports = (c) => c.origin === config.origin && c.id === config.machineId
   runtime.codexHostRemoteProvider.options.firstClone = {
     supports,
-    connected: () => false,
+    connected: () => readFileSync(join(root, 'account'), 'utf8') === 'connected',
     async run(c, input, signal) {
       signal.throwIfAborted()
-      assert(supports(c) && input.parent === parent && input.name === 'picker')
-      assert(input.url === 'https://github.com/fixture/picker.git' && input.auth === 'temporary')
-      assert(createHash('sha256').update(input.token).digest('hex') === config.hash)
+      const mode = input.name
+      assert(supports(c) && input.parent === parent && pickerCases.includes(mode))
+      assert(input.url === 'https://github.com/fixture/' + mode + '.git')
+      let marker
+      if (input.auth === 'temporary') {
+        const digest = createHash('sha256').update(input.token).digest('hex')
+        assert(digest === config.hash || digest === config.invalidHash)
+        marker = input.token
+      } else if (input.auth === 'saved') {
+        marker = savedMarker(c.id)
+      } else {
+        assert(input.auth === 'remote' && !('token' in input))
+      }
+      appendFileSync(join(root, 'attempts'), mode + ' ' + input.auth + '\n')
+      const challenged = () => readFileSync(join(root, 'challenge'), 'utf8') === 'denied'
       const web = client(c.origin, c.token)
       const { sessionId } = await web('session/create', {
         request: { cwd: parent, initialModel: { harnessId: 'codex' } },
@@ -158,14 +182,19 @@ module.exports = (runtime) => {
         token: c.token,
         sessionId,
         src: config.src,
-        mode: 'picker',
-        marker: input.token,
-        challenged: () => existsSync(join(root, 'challenge')),
+        mode,
+        marker,
+        challenged,
         signal,
       })
-      assert.equal(code, 0)
-      assert(sent && !screen.includes(input.token))
-      const gitDir = join(parent, 'picker', '.git')
+      if (marker) assert(!screen.includes(marker))
+      if (code === 73) return { kind: 'occupied' }
+      if (code === 128 && challenged() && !existsSync(join(parent, mode))) {
+        return { kind: 'authentication' }
+      }
+      if (code !== 0) return { kind: 'unknown' }
+      assert.equal(sent, !!marker)
+      const gitDir = join(parent, mode, '.git')
       assert(readFileSync(join(gitDir, 'config'), 'utf8').includes('url = ' + config.src + '\n'))
       const head = readFileSync(join(gitDir, 'refs/heads/pilot'), 'utf8').trim()
       assert.equal(head, config.head)
@@ -175,3 +204,4 @@ module.exports = (runtime) => {
 }
 module.exports.client = client
 module.exports.run = run
+module.exports.savedMarker = savedMarker

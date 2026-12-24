@@ -1,8 +1,8 @@
 # 在 CodexHost 上从 Git 新建项目
 
-**最新结论见 [原版 Host 实测与三方复核](native-host-review.md)。** 原版 CodexHost 0.55.0 在同机直连下能通过 Web 草稿终端完成首次克隆。测试使用随机值，Studio 能打开结果。真实双机、Relay、GitHub 私有库、凭据保护和 AI 任务号触发均未完成联合验收。正式应用没有接入克隆按钮。
+**当前状态**　隔离版先使用远端 Git 权限。公开库和远端有权限的仓库不弹窗。仅 GitHub HTTPS 明确鉴权失败时，才按需使用 Studio 已连接账号或临时 Token。正式应用尚未注册执行器，入口未开放。真实双机、Relay、GitHub 私有库、真实远端 SSH 及凭据保护未验收。此前的[原版 Host 实测与三方复核](native-host-review.md)记录了选择原生终端的依据。
 
-[操作原型](index.html) · [Claude Opus 评估报告](claude-opus-review.md) · [目录选择](picker.png) · [仓库与目标](form.png) · [临时 Token](token.png) · [已连接](connected.png) · [打开结果](result.png)
+[早期交互原型](index.html) · [Claude Opus 评估报告](claude-opus-review.md) · [目录选择](picker.png) · [仓库与目标](form.png) · [临时 Token](token.png) · [已连接](connected.png) · [打开结果](result.png)
 
 用户已指定此原型和原生终端方案开工。agy 参考隔离运行的 Studio 远端目录和 Git 临时认证界面重画了表单，移除了原有的示例仓库快捷按钮。顶部状态切换仅用于演示。原型离线运行，使用示例数据。**请点「填入演示值」，不要输入真实令牌。**
 
@@ -16,11 +16,28 @@ Claude Opus 5.6 编写了目录入口、克隆表单、临时输入框及交互�
 CCLINK_STUDIO_SMOKE_RENDERER_PORT=38757 node --no-warnings --experimental-transform-types docs/design/codexhost-git-clone-2026-12-24/native-host-proof.mjs --local-host-test --offline --live-view --picker
 ```
 
-本轮实际动作是粘贴测试父目录，点「从 Git 克隆」，输入测试地址，检查子目录，点「克隆并打开」。首次填入示例值按 Esc，重新打开后输入框为空。提交随机测试值后，原版 Web 草稿终端启动 Git，Studio 只打开子目录。分支、HEAD 和 16 MiB 文件内容核验通过。项目文件和隔离 Host 日志共检查 63 个文件，未检出测试值及对应 Basic 编码。
+### 授权场景验收
 
-为避免外发凭据，[隔离执行器](../../../scripts/smoke-codexhost-clone-fixture.cjs)只接受测试主机、固定示例地址和匹配随机测试摘要的输入。界面的示例 GitHub 地址映射到临时 HTTPS 仓库，触发密码输入还依赖测试源的 401 信号。测试不代表真实 GitHub 认证或跨机加密已通过。已连接免填、公开库跳过、取消和重试打开另有组件或单元测试。本轮只处理 GitHub HTTPS 表单，尚不支持 SSH 和其他托管服务。
+agy 评估后同意先用远端 Git，要求鉴权失败后能在原目录安全重试。Claude Opus 5.6 调整了表单和主进程。下面各行共用同一个「克隆并打开」入口，使用隔离 Electron、同机原版 Host 和回环 HTTPS Git 服务。每次成功均核验子项目、HEAD、分支和 16 MiB 文件。实验记录尝试方式，不记录输入值。
 
-## 试用路径
+| 场景 | 实际尝试顺序 | 验收重点 |
+| --- | --- | --- |
+| 匿名仓库 | 远端 | 请求没有 Git 授权头，未要求登录 |
+| 远端已有权限 | 远端 | Git 使用测试主机独有的模拟凭据助手 |
+| 已连接账号有权 | 远端 → 模拟 Studio 账号 | 无弹窗，重新核验原父目录 |
+| 已连接账号无权 | 远端 → 模拟 Studio 账号 → 错误临时值 → 正确临时值 | 重新弹窗时输入为空，原路径可用，不循环使用账号 |
+| Studio 未连接 | 远端 → 临时值 | 另测 Esc 后手动重新提交，输入框为空 |
+| 已有同名目录 | 独占创建失败 | 不请求仓库，保留已有内容 |
+| SSH 和其他 HTTPS | 仅远端 | 表单和主进程测试，未连接真实服务器 |
+| 网络、取消、未知结果、打开失败 | 不自动重放 | 单元和组件测试，打开失败只重试打开 |
+
+[隔离执行器](../../../scripts/smoke-codexhost-clone-fixture.cjs)只接受固定测试地址、目标和临时测试值。示例 GitHub 地址映射到回环仓库，账号由测试程序模拟。原版 Host 使用受控测试目录，不读取用户的 Git 配置或系统凭据。授权拒绝由测试服务器的信号与 Git 结果共同验证。目标已存在、目录不为空、无法确认归属或结果未知时，不允许清理和自动重试。正式接入条件见 [ADR 0090 提案](../../decisions/0090-codexhost-first-clone.md)。
+
+本轮在 macOS 同机联测通过了上述五条界面路径。核对项目文件和隔离 Host 日志共 188 个文件，未发现测试标记及对应 Basic 编码。检查范围不含真实凭据、跨机传输或多客户端接管。[交互终端](../../decisions/0091-codexhost-terminal.md)有单独的授权范围，不能据此启用自动克隆。
+
+## 早期原型试用路径
+
+以下仅描述历史演示。此次调整已取代演示中先弹 Token 窗、手动跳过公开库的流程。
 
 1. 在 `~/Projects` 点击「从 Git 克隆」，也可以先选一个文件夹作为父目录。「打开」仍直接进入已有目录。
 2. 输入仓库地址，检查自动填写的子目录和目标路径。将子目录名改为 `atlas` 可试同名拦截，改回新名称后可继续。

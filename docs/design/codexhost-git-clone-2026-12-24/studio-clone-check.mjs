@@ -26,6 +26,10 @@ export async function openPicker(studio, profile, machineId, origin, token) {
   const first = page.getByRole('button', { name: '关闭首次使用', exact: true }).first()
   if (await first.isVisible()) await first.click()
   assert.equal(await page.evaluate(() => window.cclinkStudio.agent.getPermissionMode()), 'strict')
+  return showPicker(page)
+}
+
+export async function showPicker(page) {
   await page.evaluate(async () =>
     (await import('/src/features/workspace-open/workspace-open-store.ts')).useWorkspaceOpenStore
       .getState()

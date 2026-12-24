@@ -93,8 +93,95 @@ describe('CodexHostCloneForm', () => {
     await render()
     await fill('仓库地址', REPO)
   }
+  const tokenRequired = (message = '远端没有权限') => ({
+    success: false,
+    error: { code: 'TOKEN_REQUIRED', message },
+  })
+  /** The first attempt without a token fails, which opens the dialog. */
+  async function openTokenDialog() {
+    await render()
+    await fill('仓库地址', REPO)
+    api.cloneProject.mockResolvedValueOnce(tokenRequired())
+    await click('克隆并打开')
+    expect(dialog()).not.toBeNull()
+  }
 
-  it('derives an editable folder and full target, then clones with the saved account', async () => {
+  it.each([true, false])(
+    'first tries the access of the remote computer (connected: %s)',
+    async (connected) => {
+      api.cloneOptions.mockResolvedValue({ success: true, value: { connected, enabled: true } })
+      await render()
+      await fill('仓库地址', REPO)
+      const settle = deferClone()
+      await click('克隆并打开')
+      expect(dialog()).toBeNull()
+      expect(api.cloneProject.mock.calls[0]?.[0]).toMatchObject({ auth: 'remote' })
+      expect(api.cloneProject.mock.calls[0]?.[0]).not.toHaveProperty('token')
+      await settle({ success: true, value: { path: PARENT + '/studio-web' } })
+      expect(dialog()).toBeNull()
+      expect(onStartOpen).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it.each(['git@github.com:acme/web.git', 'https://gitlab.com/acme/web.git'])(
+    'clones %s with remote access only and never asks for a token',
+    async (url) => {
+      await render()
+      await fill('仓库地址', url)
+      expect(field('子目录名').value).toBe('web')
+      for (const code of ['AUTH_FAILED', 'TOKEN_REQUIRED']) {
+        api.cloneProject.mockResolvedValueOnce({
+          success: false,
+          error: { code, message: '请在远端配置' },
+        })
+        await click('克隆并打开')
+        expect(api.cloneProject.mock.lastCall?.[0]).toMatchObject({ auth: 'remote' })
+        expect(container.textContent).toContain('请在远端配置')
+        expect(dialog()).toBeNull()
+      }
+    },
+  )
+
+  it.each(['NETWORK', 'OCCUPIED', 'CANCELLED', 'AUTH_FAILED', 'UNAVAILABLE'])(
+    'shows %s in the form without asking for a token or repeating',
+    async (code) => {
+      await render()
+      await fill('仓库地址', REPO)
+      api.cloneProject.mockResolvedValueOnce({ success: false, error: { code, message: '原因' } })
+      await click('克隆并打开')
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('原因')
+      expect(dialog()).toBeNull()
+      expect(api.cloneProject).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it.each(['accepted', 'undelivered'])(
+    'does not ask for a token after a cancellation (%s)',
+    async (kind) => {
+      await render()
+      await fill('仓库地址', REPO)
+      const settle = deferClone()
+      if (kind === 'undelivered') api.cancelClone.mockRejectedValueOnce(new Error('offline'))
+      await click('克隆并打开')
+      await click('取消克隆')
+      await settle(tokenRequired())
+      expect(dialog()).toBeNull()
+      expect(container.textContent).toContain('已取消克隆')
+    },
+  )
+
+  it('does not ask for a token when the result arrives after closing', async () => {
+    await render()
+    await fill('仓库地址', REPO)
+    const settle = deferClone()
+    await click('克隆并打开')
+    await act(async () => root.render(null))
+    await settle(tokenRequired())
+    expect(dialog()).toBeNull()
+    expect(api.cloneProject).toHaveBeenCalledTimes(1)
+  })
+
+  it('derives an editable folder and full target, then clones and opens it', async () => {
     await useSavedAccount()
     expect(api.cloneOptions).toHaveBeenCalledWith({ machineId: MACHINE_ID })
     expect(field('子目录名').value).toBe('studio-web')
@@ -113,14 +200,14 @@ describe('CodexHostCloneForm', () => {
       parent: PARENT,
       url: REPO + '.git',
       name: 'web',
-      auth: 'saved',
+      auth: 'remote',
     })
     expect(onStartOpen.mock.calls).toEqual([[PARENT + '/web', 'web']])
   })
 
   it.each([
-    ['git@github.com:acme/web.git', '目前仅支持 GitHub HTTPS'],
-    ['https://gitlab.com/acme/web.git', '目前仅支持 GitHub HTTPS'],
+    ['file:///tmp/web.git', '暂不支持这个地址'],
+    ['not a repository', '暂不支持这个地址'],
     ['https://user:secret@github.com/acme/web.git', '不能包含账号'],
     ['https://github.com/acme/web.git?token=x', '不能包含账号'],
   ])('rejects %s', async (url, message) => {
@@ -157,10 +244,10 @@ describe('CodexHostCloneForm', () => {
     expect(dialog()).toBeNull()
   })
 
-  it('sends a temporary token once and wipes the input before sending', async () => {
-    await render()
-    await fill('仓库地址', REPO)
-    await click('克隆并打开')
+  it('sends a temporary token once, and asks again with an empty input if it fails', async () => {
+    await openTokenDialog()
+    expect(dialog()!.textContent).toContain('远端没有权限')
+    expect(dialog()!.textContent).not.toContain('跳过')
     const input = field('GitHub Token')
     expect(input.type).toBe('password')
     expect(document.activeElement).toBe(input)
@@ -169,27 +256,38 @@ describe('CodexHostCloneForm', () => {
     let valueWhenSent: string | undefined
     api.cloneProject.mockImplementationOnce(async () => {
       valueWhenSent = input.value
-      return { success: false, error: { code: 'AUTH_FAILED', message: '无法访问仓库' } }
+      return tokenRequired('临时 Token 无法访问仓库')
     })
     await click('继续', dialog()!)
     expect(valueWhenSent).toBe('')
-    expect(api.cloneProject).toHaveBeenCalledWith(
-      expect.objectContaining({ auth: 'temporary', token: TOKEN }),
+    expect(api.cloneProject).toHaveBeenLastCalledWith(
+      expect.objectContaining({ auth: 'temporary', token: TOKEN, requestId: 'request-2' }),
     )
-    expect(container.textContent).toContain('无法访问仓库')
+    expect(dialog()!.textContent).toContain('临时 Token 无法访问仓库')
+    expect(field('GitHub Token').value).toBe('')
+    expect(document.activeElement).toBe(field('GitHub Token'))
     expect(container.innerHTML).not.toContain(TOKEN)
     expect(onStartOpen).not.toHaveBeenCalled()
 
-    await click('克隆并打开')
-    expect(field('GitHub Token').value).toBe('')
+    // The second token goes straight out, without another remote or saved round.
+    await fill('GitHub Token', 'second-value')
+    await click('继续', dialog()!)
+    expect(api.cloneProject.mock.calls.map(([value]) => value.auth)).toEqual([
+      'remote',
+      'temporary',
+      'temporary',
+    ])
+    expect(api.cloneProject).toHaveBeenLastCalledWith(
+      expect.objectContaining({ token: 'second-value', requestId: 'request-3' }),
+    )
+    expect(dialog()).toBeNull()
+    expect(onStartOpen).toHaveBeenCalledTimes(1)
   })
 
   it.each(['取消', '关闭 Token 窗口', 'Escape', 'unmount'])(
-    'wipes the token on %s without cloning',
+    'wipes the token on %s without cloning again',
     async (way) => {
-      await render()
-      await fill('仓库地址', REPO)
-      await click('克隆并打开')
+      await openTokenDialog()
       const input = field('GitHub Token')
       await fill('GitHub Token', TOKEN)
       if (way === 'unmount') await act(async () => root.render(null))
@@ -200,22 +298,11 @@ describe('CodexHostCloneForm', () => {
       else await click(way, dialog()!)
       expect(input.value).toBe('')
       expect(dialog()).toBeNull()
-      expect(api.cloneProject).not.toHaveBeenCalled()
+      expect(api.cloneProject).toHaveBeenCalledTimes(1)
       expect(onBack).not.toHaveBeenCalled()
+      if (way !== 'unmount') expect(button('克隆并打开').disabled).toBe(false)
     },
   )
-
-  it('skips the token for a public repository', async () => {
-    await render()
-    await fill('仓库地址', REPO)
-    await click('克隆并打开')
-    const input = field('GitHub Token')
-    await fill('GitHub Token', TOKEN)
-    await click('公开仓库，跳过', dialog()!)
-    expect(input.value).toBe('')
-    expect(api.cloneProject.mock.calls[0]?.[0]).toMatchObject({ auth: 'public' })
-    expect(api.cloneProject.mock.calls[0]?.[0]).not.toHaveProperty('token')
-  })
 
   it.each(['CLONE_UNKNOWN', 'rejected'])('never repeats an uncertain clone (%s)', async (kind) => {
     await useSavedAccount()
@@ -227,6 +314,7 @@ describe('CodexHostCloneForm', () => {
       })
     await click('克隆并打开')
     expect(container.textContent).toContain('克隆结果待确认')
+    expect(dialog()).toBeNull()
     expect(button('克隆并打开')).toBeUndefined()
     expect(api.cloneProject).toHaveBeenCalledTimes(1)
     expect(onStartOpen).not.toHaveBeenCalled()
