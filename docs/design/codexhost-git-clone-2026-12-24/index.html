@@ -1,0 +1,2164 @@
+<!doctype html>
+<html lang="zh-CN">
+<!--
+  参考截图细节说明（基于当前目录 2x 真实应用截图，CSS 尺寸按 1/2 还原）：
+  1. folders.png（约 760x540 逻辑像素）：
+     - 暗色灰阶面板（#242424/#262626 底色、#383838 细边框、10px 圆角），无外部依赖。
+     - 顶栏两行：第一行左侧「← 返回」按钮、「Studio Mac」标题、绿色「在线」状态胶囊；右侧刷新、添加电脑、关闭按钮。第二行左侧位置/连接类型（本原型使用「局域网」示例），右侧蓝色「连接详情 ▸」。
+     - 路径栏：独立分隔行，全宽暗色圆角输入框（#1e1e1e）配搜索图标、清除按钮及右侧「前往」按钮。
+     - 主体左右分栏：左侧 156px 导航栏（浏览目录/最近打开/已知项目 + 「远端位置」分组下的主目录，选中态为深蓝底 #223a57 与蓝图标 #3b9eff）；右侧顶部面包屑与「筛选当前目录」输入框，下方为目录行列表（蓝色文件夹线框图标 + 名称 + 右侧带边框箭头按钮），单击选中、双击或点箭头进入。
+     - 底栏：左侧操作提示，右侧「取消」与蓝色主按钮「打开“Projects”」，本原型在底栏新增次按钮「从 Git 克隆」。
+  2. picker.png：
+     - 复用相同顶栏、路径栏、左侧导航与底栏框架；切至「已知项目」或「最近打开」时右侧切换对应列表与空态/项目列表视图，底栏提示与主按钮文案随之联动。
+  3. git.png：
+     - 沿用深色 Git 表单视觉：顶部返回箭头与标题、紧凑字段标签、深灰输入框（聚焦态蓝色描边 #1684fc）、说明提示文案及底部主操作按钮；在此基础上改为面板内原位切换，适配远端单次克隆、完整目标路径预览、安全拦截及执行/核验状态机。
+-->
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Studio Mac 远端目录与 Git 克隆原型</title>
+  <style>
+    :root {
+      --bg-page: #141416;
+      --bg-panel: #242424;
+      --bg-sidebar: #202020;
+      --bg-content: #262626;
+      --bg-input: #1c1c1c;
+      --bg-btn: #2d2d2d;
+      --bg-btn-hover: #363636;
+      --bg-row-hover: rgba(255, 255, 255, 0.04);
+      --bg-row-active: rgba(36, 121, 224, 0.22);
+      --border: #363636;
+      --border-strong: #454545;
+      --text-primary: #ececec;
+      --text-secondary: #a8a8a8;
+      --text-muted: #7a7a7a;
+      --accent: #1684fc;
+      --accent-hover: #2d92ff;
+      --accent-text: #4aa3ff;
+      --green-bg: rgba(52, 199, 89, 0.16);
+      --green-text: #4cd964;
+      --amber-bg: rgba(255, 179, 64, 0.14);
+      --amber-border: rgba(255, 179, 64, 0.35);
+      --amber-text: #f5b951;
+      --red-bg: rgba(255, 86, 86, 0.13);
+      --red-border: rgba(255, 86, 86, 0.36);
+      --red-text: #ff7a7a;
+      --radius-panel: 10px;
+      --radius-ctrl: 6px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg-page);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 18px 14px 24px;
+      gap: 12px;
+    }
+
+    /* 外部克制原型演示控制条 */
+    .demo-bar {
+      width: 100%;
+      max-width: 760px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 6px 10px;
+      background: #1b1b1e;
+      border: 1px solid #2e2e33;
+      border-radius: 8px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .demo-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .demo-tag {
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: #2b2b30;
+      border: 1px solid #3c3c44;
+      color: #c8c8d0;
+      font-weight: 500;
+      letter-spacing: 0.2px;
+    }
+
+    .demo-scenarios {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .demo-pill {
+      appearance: none;
+      background: transparent;
+      color: var(--text-secondary);
+      border: 1px solid transparent;
+      border-radius: 5px;
+      padding: 2px 7px;
+      font-size: 11px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .demo-pill:hover {
+      background: #28282d;
+      color: var(--text-primary);
+    }
+
+    .demo-pill.active {
+      background: rgba(22, 132, 252, 0.2);
+      border-color: rgba(74, 163, 255, 0.45);
+      color: #8cc4ff;
+    }
+
+    .demo-reset {
+      appearance: none;
+      background: #252529;
+      border: 1px solid #383840;
+      color: #c8c8d0;
+      border-radius: 5px;
+      padding: 2px 8px;
+      font-size: 11px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .demo-reset:hover {
+      background: #303036;
+      color: #fff;
+    }
+
+    /* 主面板：精确约 760x540，自适应窄屏 */
+    .studio-panel {
+      width: 100%;
+      max-width: 760px;
+      height: 540px;
+      min-height: 480px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-panel);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.52);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* 通用紧凑控件 */
+    .btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--radius-ctrl);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-btn);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-family: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-btn-hover);
+      border-color: #555;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-icon {
+      width: 28px;
+      padding: 0;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 500;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-secondary);
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: transparent;
+      color: var(--text-primary);
+    }
+
+    .input {
+      width: 100%;
+      height: 30px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-ctrl);
+      color: var(--text-primary);
+      padding: 0 10px;
+      font-size: 12px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.12s;
+    }
+
+    .input:focus {
+      border-color: var(--accent);
+    }
+
+    .input.mono {
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+
+    .input.error {
+      border-color: var(--red-text);
+    }
+
+    svg.ico {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      display: block;
+    }
+
+    /* 顶栏 */
+    .panel-header {
+      padding: 10px 14px 8px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-panel);
+      flex-shrink: 0;
+    }
+
+    .header-row-1 {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .host-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--green-bg);
+      color: var(--green-text);
+      font-size: 11px;
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--green-text);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .header-row-2 {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 6px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .link-btn {
+      appearance: none;
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--accent-text);
+      font-size: 12px;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+
+    .link-btn:hover {
+      text-decoration: underline;
+    }
+
+    .conn-drawer {
+      margin-top: 8px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      background: #1d1d1f;
+      border: 1px solid #333;
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: none;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .conn-drawer.open {
+      display: flex;
+    }
+
+    .conn-drawer strong {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    /* 路径栏 */
+    .path-bar {
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-panel);
+      flex-shrink: 0;
+    }
+
+    .path-input-wrap {
+      flex: 1;
+      position: relative;
+      display: flex;
+      align-items: center;
+      min-width: 0;
+    }
+
+    .path-input-wrap .ico-search {
+      position: absolute;
+      left: 9px;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+
+    .path-input-wrap .input {
+      padding-left: 28px;
+      padding-right: 26px;
+    }
+
+    .path-clear {
+      position: absolute;
+      right: 6px;
+      width: 18px;
+      height: 18px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+      padding: 0;
+    }
+
+    .path-clear:hover {
+      color: var(--text-primary);
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    /* 主体区：浏览视图 */
+    .view-container {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .browse-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+
+    .sidebar {
+      width: 156px;
+      flex-shrink: 0;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      padding: 10px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      overflow-y: auto;
+    }
+
+    .nav-item {
+      appearance: none;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-family: inherit;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .nav-item:hover {
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-primary);
+    }
+
+    .nav-item.active {
+      background: var(--bg-row-active);
+      color: #fff;
+      font-weight: 500;
+    }
+
+    .nav-item.active .ico {
+      color: var(--accent-text);
+    }
+
+    .nav-group-label {
+      margin: 12px 10px 4px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .content-pane {
+      flex: 1;
+      min-width: 0;
+      background: var(--bg-content);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .content-toolbar {
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .breadcrumbs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      overflow: hidden;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .crumb-btn {
+      appearance: none;
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-family: inherit;
+      cursor: pointer;
+      padding: 2px 4px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .crumb-btn:hover {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-primary);
+    }
+
+    .crumb-btn.current {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .filter-input {
+      width: 150px;
+      height: 26px;
+      font-size: 12px;
+    }
+
+    .list-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 10px;
+    }
+
+    .dir-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      user-select: none;
+    }
+
+    .dir-row:hover {
+      background: var(--bg-row-hover);
+    }
+
+    .dir-row.selected {
+      background: var(--bg-row-active);
+      border-color: rgba(74, 163, 255, 0.35);
+    }
+
+    .dir-row-main {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .dir-name {
+      color: var(--text-primary);
+      font-size: 13px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .dir-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .dir-enter-btn {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: #2b2b2b;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .dir-enter-btn:hover {
+      background: #383838;
+      color: #fff;
+      border-color: #4c4c4c;
+    }
+
+    .empty-state {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      font-size: 12px;
+      text-align: center;
+      padding: 24px;
+      gap: 6px;
+    }
+
+    /* 底栏 */
+    .panel-footer {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-panel);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .footer-hint {
+      font-size: 12px;
+      color: var(--text-muted);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .footer-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* 原位 Git 克隆表单视图（参考 git.png 深色紧凑布局） */
+    .clone-view {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-content);
+      overflow: hidden;
+    }
+
+    .clone-subbar {
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-panel);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .clone-subbar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .clone-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #fff;
+      white-space: nowrap;
+    }
+
+    .clone-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .field-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .field-label {
+      font-size: 12px;
+      color: #d4d4d4;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .field-label-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .sample-repos {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .repo-chip {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: #1f1f21;
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-family: var(--font-mono);
+      cursor: pointer;
+    }
+
+    .repo-chip:hover {
+      border-color: #505058;
+      color: var(--text-primary);
+      background: #29292d;
+    }
+
+    .repo-chip.active {
+      border-color: rgba(74, 163, 255, 0.55);
+      background: rgba(22, 132, 252, 0.16);
+      color: #9bccff;
+    }
+
+    .repo-badge {
+      font-family: var(--font-sans);
+      font-size: 10px;
+      padding: 0 4px;
+      border-radius: 3px;
+      background: #2e2e33;
+      color: #b4b4bc;
+    }
+
+    .target-preview {
+      padding: 9px 11px;
+      border-radius: 6px;
+      background: #1c1c1e;
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .target-preview-line {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .target-path {
+      font-family: var(--font-mono);
+      color: #8cc4ff;
+      word-break: break-all;
+    }
+
+    .policy-note {
+      font-size: 11px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+
+    .alert-box {
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      line-height: 1.45;
+      display: none;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .alert-box.show {
+      display: flex;
+    }
+
+    .alert-error {
+      background: var(--red-bg);
+      border: 1px solid var(--red-border);
+      color: var(--red-text);
+    }
+
+    .alert-warn {
+      background: var(--amber-bg);
+      border: 1px solid var(--amber-border);
+      color: var(--amber-text);
+    }
+
+    /* 执行 / 等待审批 / 异常 / 成功视图 */
+    .state-card {
+      margin: auto;
+      width: 100%;
+      max-width: 520px;
+      background: #1e1e20;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .state-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .state-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #fff;
+    }
+
+    .state-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+
+    .steps-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 8px 10px;
+      background: #171719;
+      border: 1px solid #2d2d30;
+      border-radius: 6px;
+    }
+
+    .step-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .step-item.active {
+      color: #8cc4ff;
+    }
+
+    .step-item.done {
+      color: var(--green-text);
+    }
+
+    .step-item.warn {
+      color: var(--amber-text);
+    }
+
+    .step-item.err {
+      color: var(--red-text);
+    }
+
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 96px 1fr;
+      gap: 6px 10px;
+      padding: 10px 12px;
+      background: #171719;
+      border: 1px solid #2d2d30;
+      border-radius: 6px;
+      font-size: 12px;
+    }
+
+    .kv-k {
+      color: var(--text-muted);
+    }
+
+    .kv-v {
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      word-break: break-all;
+    }
+
+    .state-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .spin {
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .toast {
+      position: absolute;
+      bottom: 56px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #141416;
+      border: 1px solid #45454c;
+      color: var(--text-primary);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s;
+      z-index: 20;
+      max-width: 90%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .toast.show {
+      opacity: 1;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* 窄屏自适应 */
+    @media (max-width: 640px) {
+      .studio-panel {
+        height: auto;
+        min-height: 520px;
+      }
+      .browse-body {
+        flex-direction: column;
+      }
+      .sidebar {
+        width: 100%;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+        flex-direction: row;
+        align-items: center;
+        overflow-x: auto;
+        padding: 6px 8px;
+      }
+      .nav-group-label {
+        display: none;
+      }
+      .nav-item {
+        width: auto;
+        white-space: nowrap;
+        padding: 5px 8px;
+      }
+      .field-row {
+        grid-template-columns: 1fr;
+      }
+      .filter-input {
+        width: 112px;
+      }
+      .panel-footer {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+      }
+      .footer-actions {
+        justify-content: flex-end;
+      }
+      #btnAddHost,
+      .clone-subbar-hint,
+      .field-label-sub {
+        display: none;
+      }
+      .host-title {
+        overflow: visible;
+        text-overflow: clip;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 面板外克制小型原型演示控件 -->
+  <div class="demo-bar" aria-label="原型模拟控制条">
+    <div class="demo-bar-left">
+      <span class="demo-tag">原型模拟</span>
+      <span>克隆场景：</span>
+      <div class="demo-scenarios" id="scenarioGroup">
+        <button type="button" class="demo-pill active" data-scenario="normal">正常</button>
+        <button type="button" class="demo-pill" data-scenario="approval">等待审批</button>
+        <button type="button" class="demo-pill" data-scenario="auth">鉴权失败</button>
+        <button type="button" class="demo-pill" data-scenario="disconnect">断线待核验</button>
+      </div>
+    </div>
+    <button type="button" class="demo-reset" id="btnGlobalReset">重置演示</button>
+  </div>
+
+  <!-- Studio Mac 面板主体（约 760x540） -->
+  <main class="studio-panel" id="studioPanel">
+
+    <!-- 顶栏 -->
+    <header class="panel-header">
+      <div class="header-row-1">
+        <div class="header-left">
+          <button type="button" class="btn" id="btnTopBack" title="返回上级或主机列表">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 3.5L6 8l4.5 4.5"/><path d="M6.5 8h6.5"/></svg>
+            <span>返回</span>
+          </button>
+          <span class="host-title">Studio Mac</span>
+          <span class="status-pill"><span class="status-dot"></span><span>在线</span></span>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-icon" id="btnRefresh" title="刷新目录">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5"/><path d="M13 3.2v2.6h-2.6"/></svg>
+          </button>
+          <button type="button" class="btn" id="btnAddHost">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
+            <span>添加电脑</span>
+          </button>
+          <button type="button" class="btn btn-icon" id="btnClose" title="关闭面板">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="header-row-2">
+        <span>局域网 · 示例远端主机</span>
+        <button type="button" class="link-btn" id="btnConnDetail" aria-expanded="false">
+          <span>连接详情</span>
+          <svg class="ico" viewBox="0 0 16 16" fill="currentColor" style="width:11px;height:11px"><path d="M6 4l5 4-5 4V4z"/></svg>
+        </button>
+      </div>
+
+      <div class="conn-drawer" id="connDrawer">
+        <span>通道：<strong>LAN 加密隧道（模拟）</strong></span>
+        <span>主机标识：<strong>studio-mac.local</strong></span>
+        <span>远端 Git：<strong>已就绪（使用远端已配置授权）</strong></span>
+      </div>
+    </header>
+
+    <!-- 视图 1：目录浏览视图 -->
+    <section class="view-container" id="viewBrowse">
+      <div class="path-bar">
+        <div class="path-input-wrap">
+          <svg class="ico ico-search" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.2"/><path d="M10.4 10.4L13.5 13.5"/></svg>
+          <input type="text" class="input mono" id="pathInput" value="~/Projects" aria-label="远端路径">
+          <button type="button" class="path-clear" id="btnPathClear" title="清空路径">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" style="width:12px;height:12px"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+          </button>
+        </div>
+        <button type="button" class="btn" id="btnPathGo">前往</button>
+      </div>
+
+      <div class="browse-body">
+        <aside class="sidebar" aria-label="目录导航">
+          <button type="button" class="nav-item active" data-nav="browse">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.3 1.4H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5z"/></svg>
+            <span>浏览目录</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="recent">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.3"/></svg>
+            <span>最近打开</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="known">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>
+            <span>已知项目</span>
+          </button>
+
+          <div class="nav-group-label">远端位置</div>
+          <button type="button" class="nav-item" data-nav="home">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.5L8 3l5.5 4.5"/><path d="M4.2 6.8V13h7.6V6.8"/></svg>
+            <span>主目录</span>
+          </button>
+        </aside>
+
+        <div class="content-pane">
+          <div class="content-toolbar">
+            <div class="breadcrumbs" id="breadcrumbs"></div>
+            <input type="text" class="input filter-input" id="filterInput" placeholder="筛选当前目录" aria-label="筛选当前目录">
+          </div>
+          <div class="list-scroll" id="dirList"></div>
+        </div>
+      </div>
+
+      <footer class="panel-footer">
+        <div class="footer-hint" id="browseHint">单击选中，双击或点右箭头进入目录</div>
+        <div class="footer-actions">
+          <button type="button" class="btn" id="btnCancelBrowse">取消</button>
+          <button type="button" class="btn" id="btnOpenClone">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5v6M11.5 7.5c0 2.2-2.5 2.5-7 2.5"/></svg>
+            <span>从 Git 克隆</span>
+          </button>
+          <button type="button" class="btn btn-primary" id="btnOpenDir">打开“Projects”</button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- 视图 2：原位 Git 克隆表单 -->
+    <section class="clone-view hidden" id="viewClone">
+      <div class="clone-subbar">
+        <div class="clone-subbar-left">
+          <button type="button" class="btn btn-ghost" id="btnBackToBrowse" style="height:24px;padding:0 6px;">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>
+            <span>返回目录</span>
+          </button>
+          <span class="clone-title">从 Git 克隆到 Studio Mac</span>
+        </div>
+        <span class="field-label-sub clone-subbar-hint">单次克隆 · 不覆盖不同步</span>
+      </div>
+
+      <div class="clone-body">
+        <div class="field">
+          <div class="field-label">
+            <span>示例 GitHub 仓库（点击填入）</span>
+            <span class="field-label-sub">支持 HTTPS 或 SSH</span>
+          </div>
+          <div class="sample-repos" id="sampleRepoList"></div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="repoUrlInput">
+            <span>仓库地址</span>
+            <span class="field-label-sub">禁止在地址中内嵌令牌或密码</span>
+          </label>
+          <input type="text" class="input mono" id="repoUrlInput" placeholder="https://github.com/org/repo.git 或 git@github.com:org/repo.git" autocomplete="off">
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label class="field-label" for="parentDirDisplay">
+              <span>远端父目录</span>
+              <span class="field-label-sub">来自当前选中/浏览目录</span>
+            </label>
+            <input type="text" class="input mono" id="parentDirDisplay" readonly>
+          </div>
+          <div class="field">
+            <label class="field-label" for="subDirInput">
+              <span>子目录名</span>
+              <span class="field-label-sub">自动带出，可修改</span>
+            </label>
+            <input type="text" class="input mono" id="subDirInput" placeholder="例如 acme-web" autocomplete="off">
+          </div>
+        </div>
+
+        <div class="target-preview">
+          <div class="target-preview-line">
+            <span style="color:var(--text-secondary)">完整远端目标</span>
+            <span class="target-path" id="fullTargetPath">~/Projects/</span>
+          </div>
+          <div class="policy-note">
+            由远端 AI 在目标位置新建目录并执行一次克隆，不覆盖已有目录，也不做持续同步。私有库沿用远端已配置的 Git / SSH 授权。
+          </div>
+        </div>
+
+        <div class="alert-box alert-error" id="cloneErrorBox" role="alert">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11h.01"/></svg>
+          <span id="cloneErrorText"></span>
+        </div>
+      </div>
+
+      <footer class="panel-footer">
+        <div class="footer-hint" id="cloneFooterHint">目标主机：Studio Mac（局域网 · 模拟）</div>
+        <div class="footer-actions">
+          <button type="button" class="btn" id="btnCancelClone">取消</button>
+          <button type="button" class="btn btn-primary" id="btnSubmitClone">克隆并打开</button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- 视图 3：远端执行 / 审批 / 鉴权失败 / 断线核验 / 成功结果 -->
+    <section class="clone-view hidden" id="viewExec">
+      <div class="clone-subbar">
+        <div class="clone-subbar-left">
+          <span class="clone-title" id="execSubTitle">远端克隆执行中</span>
+        </div>
+        <span class="field-label-sub" id="execBadge">模拟远端任务</span>
+      </div>
+
+      <div class="clone-body">
+        <div class="state-card">
+          <div class="state-head">
+            <span id="stateIconSlot"></span>
+            <div class="state-title" id="stateTitle">正在向 Studio Mac 下发单次克隆任务</div>
+          </div>
+          <div class="state-desc" id="stateDesc">正在检查远端目标目录并执行 git clone，请稍候。</div>
+
+          <div class="steps-list" id="execSteps"></div>
+
+          <div class="kv-grid hidden" id="resultKv"></div>
+
+          <div class="state-actions" id="stateActions"></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* 示例文件系统（仅示例数据，不含真实路径或机器信息） */
+      const initialFs = {
+        '~': ['Desktop', 'Documents', 'Projects'],
+        '~/Desktop': ['design-mock'],
+        '~/Documents': ['specs'],
+        '~/Projects': ['atlas', 'demo-api', 'notes'],
+        '~/Projects/atlas': ['packages', 'scripts'],
+        '~/Projects/demo-api': ['cmd', 'internal'],
+        '~/Projects/notes': ['weekly']
+      };
+
+      const sampleRepos = [
+        {
+          label: 'acme/studio-web',
+          url: 'https://github.com/acme/studio-web.git',
+          visibility: '公开',
+          branch: 'main',
+          commit: 'a4f92c1'
+        },
+        {
+          label: 'acme/ops-runner (SSH)',
+          url: 'git@github.com:acme/ops-runner.git',
+          visibility: '私有',
+          branch: 'main',
+          commit: '7e21b08'
+        },
+        {
+          label: 'acme/atlas (同名冲突示例)',
+          url: 'https://github.com/acme/atlas.git',
+          visibility: '公开',
+          branch: 'main',
+          commit: 'c190d4a'
+        }
+      ];
+
+      const recentProjects = [
+        { name: 'atlas', path: '~/Projects/atlas', time: '今天 14:20' },
+        { name: 'demo-api', path: '~/Projects/demo-api', time: '昨天 19:05' }
+      ];
+
+      const knownProjects = [
+        { name: 'atlas', path: '~/Projects/atlas', tag: 'TypeScript' },
+        { name: 'demo-api', path: '~/Projects/demo-api', tag: 'Go' },
+        { name: 'notes', path: '~/Projects/notes', tag: 'Markdown' }
+      ];
+
+      let fs = cloneFs(initialFs);
+      let currentNav = 'browse';
+      let currentPath = '~/Projects';
+      let selectedItem = null; // 选中的子目录完整路径
+      let filterText = '';
+      let scenario = 'normal'; // normal | approval | auth | disconnect
+      let cloneParentDir = '~/Projects';
+      let subDirManuallyEdited = false;
+      let activeTimers = [];
+      let lastExecJob = null;
+
+      /* DOM 引用 */
+      const el = {
+        scenarioGroup: document.getElementById('scenarioGroup'),
+        btnGlobalReset: document.getElementById('btnGlobalReset'),
+        btnTopBack: document.getElementById('btnTopBack'),
+        btnRefresh: document.getElementById('btnRefresh'),
+        btnAddHost: document.getElementById('btnAddHost'),
+        btnClose: document.getElementById('btnClose'),
+        btnConnDetail: document.getElementById('btnConnDetail'),
+        connDrawer: document.getElementById('connDrawer'),
+        viewBrowse: document.getElementById('viewBrowse'),
+        viewClone: document.getElementById('viewClone'),
+        viewExec: document.getElementById('viewExec'),
+        pathInput: document.getElementById('pathInput'),
+        btnPathClear: document.getElementById('btnPathClear'),
+        btnPathGo: document.getElementById('btnPathGo'),
+        breadcrumbs: document.getElementById('breadcrumbs'),
+        filterInput: document.getElementById('filterInput'),
+        dirList: document.getElementById('dirList'),
+        browseHint: document.getElementById('browseHint'),
+        btnCancelBrowse: document.getElementById('btnCancelBrowse'),
+        btnOpenClone: document.getElementById('btnOpenClone'),
+        btnOpenDir: document.getElementById('btnOpenDir'),
+        btnBackToBrowse: document.getElementById('btnBackToBrowse'),
+        sampleRepoList: document.getElementById('sampleRepoList'),
+        repoUrlInput: document.getElementById('repoUrlInput'),
+        parentDirDisplay: document.getElementById('parentDirDisplay'),
+        subDirInput: document.getElementById('subDirInput'),
+        fullTargetPath: document.getElementById('fullTargetPath'),
+        cloneErrorBox: document.getElementById('cloneErrorBox'),
+        cloneErrorText: document.getElementById('cloneErrorText'),
+        btnCancelClone: document.getElementById('btnCancelClone'),
+        btnSubmitClone: document.getElementById('btnSubmitClone'),
+        execSubTitle: document.getElementById('execSubTitle'),
+        execBadge: document.getElementById('execBadge'),
+        stateIconSlot: document.getElementById('stateIconSlot'),
+        stateTitle: document.getElementById('stateTitle'),
+        stateDesc: document.getElementById('stateDesc'),
+        execSteps: document.getElementById('execSteps'),
+        resultKv: document.getElementById('resultKv'),
+        stateActions: document.getElementById('stateActions'),
+        toast: document.getElementById('toast')
+      };
+
+      function cloneFs(obj) {
+        const out = {};
+        Object.keys(obj).forEach(function (k) {
+          out[k] = obj[k].slice();
+        });
+        return out;
+      }
+
+      function clearTimers() {
+        activeTimers.forEach(function (id) { clearTimeout(id); });
+        activeTimers = [];
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        el.toast.textContent = msg;
+        el.toast.classList.add('show');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          el.toast.classList.remove('show');
+        }, 2200);
+      }
+
+      function createSvg(paths, extraClass, size) {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 16 16');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '1.5');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('class', 'ico' + (extraClass ? ' ' + extraClass : ''));
+        if (size) {
+          svg.style.width = size + 'px';
+          svg.style.height = size + 'px';
+        }
+        paths.forEach(function (d) {
+          const p = document.createElementNS(ns, 'path');
+          p.setAttribute('d', d);
+          svg.appendChild(p);
+        });
+        return svg;
+      }
+
+      function getBaseName(p) {
+        if (p === '~') return '主目录';
+        const parts = p.split('/').filter(Boolean);
+        return parts[parts.length - 1] || '主目录';
+      }
+
+      function normalizePath(raw) {
+        let p = (raw || '').trim().replace(/\/+$/, '');
+        if (!p || p === '~') return '~';
+        if (!p.startsWith('~/')) return null;
+        return p;
+      }
+
+      function showView(name) {
+        el.viewBrowse.classList.toggle('hidden', name !== 'browse');
+        el.viewClone.classList.toggle('hidden', name !== 'clone');
+        el.viewExec.classList.toggle('hidden', name !== 'exec');
+      }
+
+      /* 渲染面包屑 */
+      function renderBreadcrumbs() {
+        el.breadcrumbs.textContent = '';
+        if (currentNav === 'recent') {
+          const span = document.createElement('span');
+          span.className = 'crumb-btn current';
+          span.textContent = '最近打开';
+          el.breadcrumbs.appendChild(span);
+          return;
+        }
+        if (currentNav === 'known') {
+          const span = document.createElement('span');
+          span.className = 'crumb-btn current';
+          span.textContent = '已知项目';
+          el.breadcrumbs.appendChild(span);
+          return;
+        }
+
+        const segments = currentPath === '~' ? ['~'] : currentPath.split('/');
+        let acc = '';
+        segments.forEach(function (seg, idx) {
+          acc = idx === 0 ? '~' : acc + '/' + seg;
+          const target = acc;
+          if (idx > 0) {
+            const sep = document.createElement('span');
+            sep.textContent = '>';
+            sep.style.color = 'var(--text-muted)';
+            el.breadcrumbs.appendChild(sep);
+          }
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'crumb-btn' + (idx === segments.length - 1 ? ' current' : '');
+          if (idx === 0) {
+            btn.appendChild(createSvg(['M2.5 7.5L8 3l5.5 4.5', 'M4.2 6.8V13h7.6V6.8']));
+            const label = document.createElement('span');
+            label.textContent = '主目录';
+            btn.appendChild(label);
+          } else {
+            btn.textContent = seg;
+          }
+          btn.addEventListener('click', function () {
+            navigateTo(target);
+          });
+          el.breadcrumbs.appendChild(btn);
+        });
+      }
+
+      /* 渲染目录或项目列表 */
+      function renderList() {
+        el.dirList.textContent = '';
+        const q = filterText.trim().toLowerCase();
+
+        if (currentNav === 'recent' || currentNav === 'known') {
+          const source = currentNav === 'recent' ? recentProjects : knownProjects;
+          const items = source.filter(function (it) {
+            return !q || it.name.toLowerCase().includes(q) || it.path.toLowerCase().includes(q);
+          });
+          if (!items.length) {
+            renderEmpty('没有匹配的项目记录，可切换到「浏览目录」查找。');
+            updateBrowseFooter();
+            return;
+          }
+          items.forEach(function (it) {
+            const row = document.createElement('div');
+            row.className = 'dir-row' + (selectedItem === it.path ? ' selected' : '');
+
+            const main = document.createElement('div');
+            main.className = 'dir-row-main';
+            const folderIco = createSvg(['M2 4.5a1 1 0 0 1 1-1h3.2l1.3 1.4H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5z']);
+            folderIco.style.color = 'var(--accent-text)';
+            main.appendChild(folderIco);
+
+            const nameEl = document.createElement('span');
+            nameEl.className = 'dir-name';
+            nameEl.textContent = it.name;
+            main.appendChild(nameEl);
+
+            const metaEl = document.createElement('span');
+            metaEl.className = 'dir-meta';
+            metaEl.textContent = it.path;
+            main.appendChild(metaEl);
+
+            row.appendChild(main);
+
+            const rightMeta = document.createElement('span');
+            rightMeta.className = 'dir-meta';
+            rightMeta.textContent = it.time || it.tag || '';
+            row.appendChild(rightMeta);
+
+            row.addEventListener('click', function () {
+              selectedItem = it.path;
+              renderList();
+              updateBrowseFooter();
+            });
+            row.addEventListener('dblclick', function () {
+              selectedItem = it.path;
+              openSelectedOrCurrent();
+            });
+            el.dirList.appendChild(row);
+          });
+          updateBrowseFooter();
+          return;
+        }
+
+        const children = (fs[currentPath] || []).filter(function (name) {
+          return !q || name.toLowerCase().includes(q);
+        });
+
+        if (!children.length) {
+          renderEmpty(q ? '当前目录下没有匹配的文件夹。' : '当前目录为空，可直接在此处克隆新仓库。');
+          updateBrowseFooter();
+          return;
+        }
+
+        children.forEach(function (name) {
+          const full = currentPath + '/' + name;
+          const row = document.createElement('div');
+          row.className = 'dir-row' + (selectedItem === full ? ' selected' : '');
+
+          const main = document.createElement('div');
+          main.className = 'dir-row-main';
+
+          const folderIco = createSvg(['M2 4.5a1 1 0 0 1 1-1h3.2l1.3 1.4H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5z']);
+          folderIco.style.color = 'var(--accent-text)';
+          main.appendChild(folderIco);
+
+          const nameEl = document.createElement('span');
+          nameEl.className = 'dir-name';
+          nameEl.textContent = name;
+          main.appendChild(nameEl);
+
+          row.appendChild(main);
+
+          const enterBtn = document.createElement('button');
+          enterBtn.type = 'button';
+          enterBtn.className = 'dir-enter-btn';
+          enterBtn.title = '进入 ' + name;
+          enterBtn.appendChild(createSvg(['M6.5 4.5L10 8l-3.5 3.5'], '', 13));
+          enterBtn.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            navigateTo(full);
+          });
+          row.appendChild(enterBtn);
+
+          row.addEventListener('click', function () {
+            selectedItem = selectedItem === full ? null : full;
+            renderList();
+            updateBrowseFooter();
+          });
+
+          row.addEventListener('dblclick', function () {
+            navigateTo(full);
+          });
+
+          el.dirList.appendChild(row);
+        });
+
+        updateBrowseFooter();
+      }
+
+      function renderEmpty(text) {
+        const box = document.createElement('div');
+        box.className = 'empty-state';
+        box.textContent = text;
+        el.dirList.appendChild(box);
+      }
+
+      function getEffectiveTargetDir() {
+        return selectedItem || currentPath;
+      }
+
+      function updateBrowseFooter() {
+        const target = getEffectiveTargetDir();
+        const label = getBaseName(target);
+        el.btnOpenDir.textContent = '打开“' + label + '”';
+        if (currentNav === 'browse') {
+          el.browseHint.textContent = selectedItem
+            ? '已选中 ' + selectedItem + '（将作为打开或克隆父目录）'
+            : '单击选中，双击或点右箭头进入目录';
+        } else {
+          el.browseHint.textContent = '选择项目，或点「浏览目录」查找其他文件夹';
+        }
+      }
+
+      function navigateTo(path) {
+        if (!fs[path]) {
+          fs[path] = [];
+        }
+        currentNav = 'browse';
+        currentPath = path;
+        selectedItem = null;
+        filterText = '';
+        el.filterInput.value = '';
+        el.pathInput.value = path;
+        syncNavHighlight();
+        renderBreadcrumbs();
+        renderList();
+      }
+
+      function syncNavHighlight() {
+        document.querySelectorAll('.nav-item').forEach(function (btn) {
+          const nav = btn.getAttribute('data-nav');
+          const isActive = (nav === currentNav) || (nav === 'home' && currentNav === 'browse' && currentPath === '~');
+          btn.classList.toggle('active', isActive && !(nav === 'browse' && currentPath === '~' && false));
+        });
+        // 保持浏览目录在非主目录时高亮
+        document.querySelectorAll('.nav-item').forEach(function (btn) {
+          const nav = btn.getAttribute('data-nav');
+          if (currentNav === 'browse') {
+            btn.classList.toggle('active', nav === 'browse');
+          } else {
+            btn.classList.toggle('active', nav === currentNav);
+          }
+        });
+      }
+
+      function openSelectedOrCurrent() {
+        const target = getEffectiveTargetDir();
+        showToast('模拟打开远端工作目录：' + target);
+      }
+
+      /* 克隆表单逻辑 */
+      function renderSampleRepos() {
+        el.sampleRepoList.textContent = '';
+        sampleRepos.forEach(function (repo) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'repo-chip' + (el.repoUrlInput.value.trim() === repo.url ? ' active' : '');
+
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = repo.label;
+          btn.appendChild(nameSpan);
+
+          const badge = document.createElement('span');
+          badge.className = 'repo-badge';
+          badge.textContent = repo.visibility;
+          btn.appendChild(badge);
+
+          btn.addEventListener('click', function () {
+            el.repoUrlInput.value = repo.url;
+            subDirManuallyEdited = false;
+            autoFillSubDir();
+            renderSampleRepos();
+            validateCloneForm();
+          });
+          el.sampleRepoList.appendChild(btn);
+        });
+      }
+
+      function extractRepoName(url) {
+        const trimmed = (url || '').trim();
+        if (!trimmed) return '';
+        let tail = '';
+        const sshMatch = trimmed.match(/^git@[^:\s]+:(.+)$/);
+        if (sshMatch) {
+          tail = sshMatch[1];
+        } else {
+          const parts = trimmed.split('/').filter(Boolean);
+          tail = parts[parts.length - 1] || '';
+        }
+        const segs = tail.split('/').filter(Boolean);
+        let name = segs[segs.length - 1] || '';
+        name = name.replace(/\.git$/i, '');
+        return name;
+      }
+
+      function autoFillSubDir() {
+        if (subDirManuallyEdited) return;
+        const guessed = extractRepoName(el.repoUrlInput.value);
+        el.subDirInput.value = guessed;
+      }
+
+      function validateCloneForm() {
+        const url = el.repoUrlInput.value.trim();
+        const sub = el.subDirInput.value.trim();
+        const fullTarget = cloneParentDir + '/' + (sub || '<子目录>');
+        el.fullTargetPath.textContent = fullTarget;
+
+        let err = '';
+        el.repoUrlInput.classList.remove('error');
+        el.subDirInput.classList.remove('error');
+
+        if (!url) {
+          err = '请输入或选择一个 Git 仓库地址（HTTPS 或 SSH）。';
+        } else if (/^https?:\/\/[^/\s@]+@/i.test(url) || /^ssh:\/\/[^/\s@]+:[^/\s@]+@/i.test(url) || (/^https?:\/\//i.test(url) && /[?#]/.test(url))) {
+          err = '已拦截：仓库地址包含内嵌凭证、查询参数或片段令牌。请移除敏感参数，私有库将沿用远端授权。';
+          el.repoUrlInput.classList.add('error');
+        } else if (/(?:^|\/|:)\.\.(?:\/|$)/.test(url)) {
+          err = '已拦截：仓库地址包含非法的 .. 路径片段。';
+          el.repoUrlInput.classList.add('error');
+        } else if (!(/^https:\/\/[^/\s?#]+(?:\/[^/\s?#]+){2,}$/i.test(url) || /^git@[^:\s]+:[^/\s]+(?:\/[^/\s]+)+$/i.test(url))) {
+          err = '仓库地址格式无效，请使用标准 HTTPS（https://host/group/repo.git）或 SSH（git@host:group/repo.git）地址。';
+          el.repoUrlInput.classList.add('error');
+        } else if (!sub) {
+          err = '请输入有效的子目录名。';
+          el.subDirInput.classList.add('error');
+        } else if (sub === '.' || sub === '..' || /[\/\\:*?"<>|\s]/.test(sub) || sub.startsWith('.')) {
+          err = '已拦截：子目录名包含非法字符、路径分隔符或相对路径片段，仅允许单个安全目录名。';
+          el.subDirInput.classList.add('error');
+        } else {
+          const existing = fs[cloneParentDir] || [];
+          if (existing.includes(sub)) {
+            err = '已拦截：远端目录 ' + cloneParentDir + '/' + sub + ' 已存在。为避免数据风险，不支持覆盖或拉取已有目录，请修改子目录名。';
+            el.subDirInput.classList.add('error');
+          }
+        }
+
+        if (err) {
+          el.cloneErrorText.textContent = err;
+          el.cloneErrorBox.classList.add('show');
+          el.btnSubmitClone.disabled = true;
+          return false;
+        } else {
+          el.cloneErrorBox.classList.remove('show');
+          el.btnSubmitClone.disabled = false;
+          return true;
+        }
+      }
+
+      function enterCloneView() {
+        cloneParentDir = getEffectiveTargetDir();
+        el.parentDirDisplay.value = cloneParentDir;
+        if (!el.repoUrlInput.value.trim()) {
+          el.repoUrlInput.value = sampleRepos[0].url;
+        }
+        subDirManuallyEdited = false;
+        autoFillSubDir();
+        renderSampleRepos();
+        validateCloneForm();
+        showView('clone');
+      }
+
+      /* 远端执行与状态机 */
+      function setStateIcon(type) {
+        el.stateIconSlot.textContent = '';
+        let svg;
+        if (type === 'loading') {
+          svg = createSvg(['M8 2a6 6 0 1 1-4.24 1.76'], 'spin', 18);
+          svg.style.color = 'var(--accent-text)';
+        } else if (type === 'ok') {
+          svg = createSvg(['M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2z', 'M5.3 8.2l1.9 1.9 3.6-3.8'], '', 18);
+          svg.style.color = 'var(--green-text)';
+        } else if (type === 'warn') {
+          svg = createSvg(['M8 2.2L14 13H2L8 2.2z', 'M8 6.5v3', 'M8 11.2h.01'], '', 18);
+          svg.style.color = 'var(--amber-text)';
+        } else {
+          svg = createSvg(['M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2z', 'M5.5 5.5l5 5', 'M10.5 5.5l-5 5'], '', 18);
+          svg.style.color = 'var(--red-text)';
+        }
+        el.stateIconSlot.appendChild(svg);
+      }
+
+      function renderSteps(items) {
+        el.execSteps.textContent = '';
+        items.forEach(function (st) {
+          const row = document.createElement('div');
+          row.className = 'step-item ' + (st.state || '');
+          let ico;
+          if (st.state === 'done') {
+            ico = createSvg(['M3.5 8.5l3 3 6-6.5'], '', 13);
+          } else if (st.state === 'active') {
+            ico = createSvg(['M8 2.5a5.5 5.5 0 1 1-3.9 1.6'], 'spin', 13);
+          } else if (st.state === 'warn') {
+            ico = createSvg(['M8 3.5v4.5', 'M8 11h.01'], '', 13);
+          } else if (st.state === 'err') {
+            ico = createSvg(['M4.5 4.5l7 7', 'M11.5 4.5l-7 7'], '', 13);
+          } else {
+            ico = createSvg(['M8 5.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z'], '', 13);
+          }
+          row.appendChild(ico);
+          const span = document.createElement('span');
+          span.textContent = st.text;
+          row.appendChild(span);
+          el.execSteps.appendChild(row);
+        });
+      }
+
+      function renderKv(pairs) {
+        el.resultKv.textContent = '';
+        if (!pairs || !pairs.length) {
+          el.resultKv.classList.add('hidden');
+          return;
+        }
+        el.resultKv.classList.remove('hidden');
+        pairs.forEach(function (pair) {
+          const k = document.createElement('div');
+          k.className = 'kv-k';
+          k.textContent = pair[0];
+          const v = document.createElement('div');
+          v.className = 'kv-v';
+          v.textContent = pair[1];
+          el.resultKv.appendChild(k);
+          el.resultKv.appendChild(v);
+        });
+      }
+
+      function renderActions(buttons) {
+        el.stateActions.textContent = '';
+        buttons.forEach(function (cfg) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'btn' + (cfg.primary ? ' btn-primary' : '');
+          b.textContent = cfg.label;
+          b.addEventListener('click', cfg.onClick);
+          el.stateActions.appendChild(b);
+        });
+      }
+
+      function startCloneExecution() {
+        if (!validateCloneForm()) return;
+        clearTimers();
+
+        const url = el.repoUrlInput.value.trim();
+        const sub = el.subDirInput.value.trim();
+        const fullTarget = cloneParentDir + '/' + sub;
+        const matched = sampleRepos.find(function (r) { return r.url === url; });
+
+        lastExecJob = {
+          url: url,
+          parent: cloneParentDir,
+          sub: sub,
+          target: fullTarget,
+          branch: matched ? matched.branch : 'main',
+          commit: matched ? matched.commit : '9b4e10d'
+        };
+
+        showView('exec');
+        el.execSubTitle.textContent = '远端克隆执行中';
+        el.execBadge.textContent = '单次任务 · 模拟';
+        setStateIcon('loading');
+        el.stateTitle.textContent = '正在向 Studio Mac 下发克隆任务';
+        el.stateDesc.textContent = '目标路径：' + fullTarget + '（使用远端主机授权，仅执行一次克隆）';
+        renderKv([]);
+        renderSteps([
+          { state: 'active', text: '校验远端目录不存在冲突' },
+          { state: '', text: '在 Studio Mac 执行 git clone' },
+          { state: '', text: '核验分支与提交并准备新会话目录' }
+        ]);
+        renderActions([
+          { label: '取消并返回', onClick: function () { clearTimers(); showView('clone'); } }
+        ]);
+
+        if (scenario === 'approval') {
+          activeTimers.push(setTimeout(showApprovalState, 550));
+        } else if (scenario === 'auth') {
+          activeTimers.push(setTimeout(showAuthFailedState, 650));
+        } else if (scenario === 'disconnect') {
+          activeTimers.push(setTimeout(showDisconnectState, 750));
+        } else {
+          runNormalProgress();
+        }
+      }
+
+      function runNormalProgress() {
+        activeTimers.push(setTimeout(function () {
+          renderSteps([
+            { state: 'done', text: '远端目录校验通过（无同名目录）' },
+            { state: 'active', text: '正在 Studio Mac 拉取仓库对象...' },
+            { state: '', text: '核验分支与提交并准备新会话目录' }
+          ]);
+        }, 450));
+
+        activeTimers.push(setTimeout(function () {
+          renderSteps([
+            { state: 'done', text: '远端目录校验通过（无同名目录）' },
+            { state: 'done', text: '远端单次克隆完成' },
+            { state: 'active', text: '正在核验 HEAD 分支与工作区状态...' }
+          ]);
+        }, 1050));
+
+        activeTimers.push(setTimeout(showSuccessState, 1550));
+      }
+
+      function showApprovalState() {
+        el.execSubTitle.textContent = '等待远端审批';
+        el.execBadge.textContent = '场景模拟：等待审批';
+        setStateIcon('warn');
+        el.stateTitle.textContent = '等待 Studio Mac 确认本次克隆操作';
+        el.stateDesc.textContent = '远端策略要求对新目录写入进行一次确认。批准后将继续执行，不会重复派发任务。';
+        renderSteps([
+          { state: 'done', text: '远端目录校验通过（无同名目录）' },
+          { state: 'warn', text: '等待远端主机审批确认' },
+          { state: '', text: '核验分支与提交并准备新会话目录' }
+        ]);
+        renderKv([
+          ['目标路径', lastExecJob.target],
+          ['仓库地址', lastExecJob.url]
+        ]);
+        renderActions([
+          { label: '取消', onClick: function () { clearTimers(); showView('clone'); } },
+          {
+            label: '模拟远端已批准',
+            primary: true,
+            onClick: function () {
+              el.execSubTitle.textContent = '远端克隆执行中';
+              setStateIcon('loading');
+              el.stateTitle.textContent = '已获批准，正在执行克隆';
+              el.stateDesc.textContent = '正在 Studio Mac 上完成单次克隆并核验结果。';
+              renderKv([]);
+              renderActions([]);
+              runNormalProgress();
+            }
+          }
+        ]);
+      }
+
+      function showAuthFailedState() {
+        el.execSubTitle.textContent = '远端鉴权失败';
+        el.execBadge.textContent = '场景模拟：鉴权失败';
+        setStateIcon('err');
+        el.stateTitle.textContent = '无法访问该远端仓库（鉴权失败）';
+        el.stateDesc.textContent = 'Studio Mac 当前未获得该仓库的读取权限，且未创建任何残留目录。请在远端主机检查 SSH Key 或 Git 凭据助手后重试。';
+        renderSteps([
+          { state: 'done', text: '远端目录校验通过（无同名目录）' },
+          { state: 'err', text: 'git clone 返回权限错误（128），已中止' }
+        ]);
+        renderKv([
+          ['仓库地址', lastExecJob.url],
+          ['目标路径', lastExecJob.target + '（未创建）']
+        ]);
+        renderActions([
+          { label: '返回修改地址', onClick: function () { showView('clone'); } },
+          {
+            label: '已修复远端授权，重试',
+            primary: true,
+            onClick: function () {
+              setScenario('normal');
+              startCloneExecution();
+            }
+          }
+        ]);
+      }
+
+      function showDisconnectState() {
+        el.execSubTitle.textContent = '连接中断 · 待核验';
+        el.execBadge.textContent = '只核验不重发';
+        setStateIcon('warn');
+        el.stateTitle.textContent = '局域网连接暂时中断，克隆状态待核验';
+        el.stateDesc.textContent = '单次克隆指令已发送至 Studio Mac。为避免重复克隆或覆盖冲突，恢复连接后将仅核验远端结果，不会重发克隆指令。';
+        renderSteps([
+          { state: 'done', text: '单次克隆指令已下发' },
+          { state: 'warn', text: '连接断开，等待只读核验远端目录与提交' }
+        ]);
+        renderKv([
+          ['目标路径', lastExecJob.target],
+          ['重发策略', '禁止重发（仅核验远端状态）']
+        ]);
+        renderActions([
+          { label: '返回目录浏览', onClick: function () { showView('browse'); } },
+          {
+            label: '核验远端结果',
+            primary: true,
+            onClick: function () {
+              el.execSubTitle.textContent = '正在核验远端结果';
+              setStateIcon('loading');
+              el.stateTitle.textContent = '正在连接 Studio Mac 核验目录状态';
+              el.stateDesc.textContent = '仅执行只读状态检查，不重新触发 git clone。';
+              renderSteps([
+                { state: 'done', text: '单次克隆指令已下发' },
+                { state: 'active', text: '只读核验目标目录、分支与最新提交...' }
+              ]);
+              renderActions([]);
+              activeTimers.push(setTimeout(showSuccessState, 650));
+            }
+          }
+        ]);
+      }
+
+      function showSuccessState() {
+        // 将新克隆目录写入示例文件系统，便于返回浏览时看到
+        if (!fs[lastExecJob.parent]) fs[lastExecJob.parent] = [];
+        if (!fs[lastExecJob.parent].includes(lastExecJob.sub)) {
+          fs[lastExecJob.parent].push(lastExecJob.sub);
+          fs[lastExecJob.parent].sort();
+        }
+        if (!fs[lastExecJob.target]) {
+          fs[lastExecJob.target] = ['src', 'docs'];
+        }
+
+        el.execSubTitle.textContent = '克隆完成并已打开';
+        el.execBadge.textContent = '核验通过 · 模拟结果';
+        setStateIcon('ok');
+        el.stateTitle.textContent = '已打开新项目';
+        el.stateDesc.textContent = '远端单次克隆与核验已通过，已打开新项目，后续新会话将在新目录中开始。';
+        renderSteps([
+          { state: 'done', text: '远端单次克隆完成' },
+          { state: 'done', text: '目标目录、分支与提交核验通过' },
+          { state: 'done', text: '已打开新项目，后续新会话将在新目录中开始' }
+        ]);
+        renderKv([
+          ['远端目标', lastExecJob.target],
+          ['当前分支', lastExecJob.branch],
+          ['最新提交', lastExecJob.commit],
+          ['会话目录', 'Studio Mac:' + lastExecJob.target]
+        ]);
+        renderActions([
+          {
+            label: '返回目录浏览',
+            onClick: function () {
+              navigateTo(lastExecJob.parent);
+              selectedItem = lastExecJob.target;
+              renderList();
+              showView('browse');
+            }
+          },
+          {
+            label: '重新演示',
+            primary: true,
+            onClick: resetDemo
+          }
+        ]);
+      }
+
+      function setScenario(next) {
+        scenario = next;
+        el.scenarioGroup.querySelectorAll('.demo-pill').forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-scenario') === next);
+        });
+      }
+
+      function resetDemo() {
+        clearTimers();
+        setScenario('normal');
+        fs = cloneFs(initialFs);
+        currentNav = 'browse';
+        currentPath = '~/Projects';
+        selectedItem = null;
+        filterText = '';
+        el.filterInput.value = '';
+        el.pathInput.value = '~/Projects';
+        el.repoUrlInput.value = '';
+        el.subDirInput.value = '';
+        subDirManuallyEdited = false;
+        syncNavHighlight();
+        renderBreadcrumbs();
+        renderList();
+        showView('browse');
+        showToast('已重置为初始演示状态');
+      }
+
+      /* 事件绑定 */
+      el.scenarioGroup.addEventListener('click', function (ev) {
+        const btn = ev.target.closest('.demo-pill');
+        if (!btn) return;
+        setScenario(btn.getAttribute('data-scenario'));
+        showToast('已切换模拟场景：' + btn.textContent);
+      });
+
+      el.btnGlobalReset.addEventListener('click', resetDemo);
+
+      el.btnConnDetail.addEventListener('click', function () {
+        const open = el.connDrawer.classList.toggle('open');
+        el.btnConnDetail.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+
+      el.btnTopBack.addEventListener('click', function () {
+        if (!el.viewClone.classList.contains('hidden') || !el.viewExec.classList.contains('hidden')) {
+          clearTimers();
+          showView('browse');
+          return;
+        }
+        if (currentPath !== '~') {
+          const parent = currentPath.split('/').slice(0, -1).join('/') || '~';
+          navigateTo(parent);
+        } else {
+          showToast('已在主目录层级（模拟）');
+        }
+      });
+
+      el.btnRefresh.addEventListener('click', function () {
+        renderList();
+        showToast('已刷新当前远端目录（模拟）');
+      });
+
+      el.btnAddHost.addEventListener('click', function () {
+        showToast('原型仅演示 Studio Mac 单机克隆流程');
+      });
+
+      el.btnClose.addEventListener('click', function () {
+        showToast('原型面板保持打开，可点上方「重置演示」');
+      });
+
+      el.btnPathClear.addEventListener('click', function () {
+        el.pathInput.value = '';
+        el.pathInput.focus();
+      });
+
+      function handlePathGo() {
+        const norm = normalizePath(el.pathInput.value);
+        if (!norm) {
+          showToast('请输入以 ~ 开头的示例远端路径，例如 ~/Projects');
+          return;
+        }
+        if (!fs[norm]) {
+          showToast('示例目录中不存在该路径：' + norm);
+          return;
+        }
+        navigateTo(norm);
+      }
+
+      el.btnPathGo.addEventListener('click', handlePathGo);
+      el.pathInput.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') handlePathGo();
+      });
+
+      el.filterInput.addEventListener('input', function () {
+        filterText = el.filterInput.value;
+        renderList();
+      });
+
+      document.querySelectorAll('.nav-item').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const nav = btn.getAttribute('data-nav');
+          if (nav === 'home') {
+            navigateTo('~');
+            return;
+          }
+          currentNav = nav;
+          selectedItem = null;
+          syncNavHighlight();
+          renderBreadcrumbs();
+          renderList();
+        });
+      });
+
+      el.btnCancelBrowse.addEventListener('click', function () {
+        selectedItem = null;
+        renderList();
+        showToast('已取消选择');
+      });
+
+      el.btnOpenDir.addEventListener('click', openSelectedOrCurrent);
+      el.btnOpenClone.addEventListener('click', enterCloneView);
+
+      el.btnBackToBrowse.addEventListener('click', function () { showView('browse'); });
+      el.btnCancelClone.addEventListener('click', function () { showView('browse'); });
+
+      el.repoUrlInput.addEventListener('input', function () {
+        autoFillSubDir();
+        renderSampleRepos();
+        validateCloneForm();
+      });
+
+      el.subDirInput.addEventListener('input', function () {
+        subDirManuallyEdited = true;
+        validateCloneForm();
+      });
+
+      el.btnSubmitClone.addEventListener('click', startCloneExecution);
+
+      /* 初始化 */
+      syncNavHighlight();
+      renderBreadcrumbs();
+      renderList();
+    })();
+  </script>
+</body>
+</html>
