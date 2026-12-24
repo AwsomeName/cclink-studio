@@ -3,6 +3,7 @@ import { EditorView } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import { getEditorContextSurface } from '../context-actions/editor-context-surface'
 import { useCclinkStore } from '../../stores/cclink-store'
+import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
 import {
   clearRemoteFileDraft,
   getRemoteFileDraft,
@@ -872,6 +873,111 @@ it('shows embedded image data, rejects arbitrary schemes and reuses the read-onl
       expect(el.querySelectorAll('.markdown-search-match')).toHaveLength(2)
     },
   )
+})
+
+it('checks read-only Markdown in place across repeated stream resets', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
+  const previous = useCodexHostSessionStore.getState()
+  let revision = 0
+  const reset = () =>
+    act(async () => {
+      useCodexHostSessionStore.setState({
+        links: { device: 'online' },
+        fileRevisions: { device: ++revision },
+      })
+    })
+  const reply = (text: string) => ({
+    success: true,
+    value: { kind: 'text', text, complete: true, sha256: text, rendered: undefined },
+  })
+  try {
+    await checkTextTab(
+      { transport: 'codexhost', preview: true, path: '/repo/a.md', text: '# Alpha\n\nbody' },
+      async (el, api) => {
+        const click = (title: string) =>
+          act(async () => {
+            Array.from(el.querySelectorAll('button'))
+              .find((button) => button.textContent === title)!
+              .click()
+          })
+        await click('大纲')
+        const editor = el.querySelector<HTMLElement>('.tiptap')!
+        const scroller = el.querySelector<HTMLElement>('[role="document"]')!
+        const outline = el.querySelector('.markdown-outline')
+        expect(outline).not.toBeNull()
+        scroller.scrollTop = 120
+        const expectUntouched = () => {
+          expect(el.querySelector('.tiptap')).toBe(editor)
+          expect(el.querySelector('.tiptap h1')?.textContent).toBe('Alpha')
+          expect(el.querySelector('[role="document"]')).toBe(scroller)
+          expect(el.querySelector('.markdown-outline')).toBe(outline)
+          expect(scroller.scrollTop).toBe(120)
+          expect(el.textContent).not.toContain('正在读取远程文件')
+        }
+        const holdNextRead = () => {
+          let finish!: (value: ReturnType<typeof reply>) => void
+          api.preview.mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                finish = resolve
+              }),
+          )
+          return (text: string) => act(async () => finish(reply(text)))
+        }
+
+        // Resets during a check merge into one follow-up, and the expired reply is not shown.
+        const finishExpired = holdNextRead()
+        const finishFollowUp = holdNextRead()
+        await reset()
+        await reset()
+        await reset()
+        expect(api.preview).toHaveBeenCalledTimes(2)
+        expectUntouched()
+        await finishExpired('# Expired')
+        expect(api.preview).toHaveBeenCalledTimes(3)
+        expectUntouched()
+        await finishFollowUp('# Alpha\n\nbody')
+        expectUntouched()
+
+        // Failure keeps the old document; the next recovery clears the error.
+        api.preview.mockRejectedValueOnce(new Error('链路中断'))
+        await reset()
+        expect(el.querySelector('[role="alert"]')?.textContent).toContain(
+          '此前读取的内容：链路中断',
+        )
+        expectUntouched()
+        await reset()
+        expect(el.querySelector('[role="alert"]')).toBeNull()
+        expectUntouched()
+
+        // A remote change is still picked up.
+        api.preview.mockResolvedValueOnce(reply('# Beta'))
+        await reset()
+        expect(el.querySelector('.tiptap h1')?.textContent).toBe('Beta')
+
+        // A manual reload supersedes both the check in flight and the queued one.
+        const finishStale = holdNextRead()
+        await reset()
+        await reset()
+        api.preview.mockResolvedValueOnce(reply('# Manual'))
+        const calls = api.preview.mock.calls.length
+        await act(async () =>
+          el.querySelector<HTMLButtonElement>('[aria-label="重新读取"]')!.click(),
+        )
+        await finishStale('# Stale')
+        expect(api.preview).toHaveBeenCalledTimes(calls + 1)
+        expect(el.querySelector('.tiptap h1')?.textContent).toBe('Manual')
+      },
+    )
+  } finally {
+    useCodexHostSessionStore.setState(previous, true)
+  }
 })
 
 it('edits writable remote Markdown in place without saving or resolving a local path', async () => {

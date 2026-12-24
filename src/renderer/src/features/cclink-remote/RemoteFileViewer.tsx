@@ -154,8 +154,15 @@ function RemoteDocumentTab({
   const createSession = useCclinkStore((state) => state.createSession)
   const updateTabDirty = useTabStore((state) => state.updateTabDirty)
   const dirty = content !== null && savedContent !== null && content !== savedContent
+  // Recoveries arriving during a read collapse into one follow-up read.
+  const [recoveryPending, setRecoveryPending] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const backgroundRead = useRef(false)
+  const outdated = useRef(false)
   useRemoteRecovery(ref, () => {
-    if (!dirty && !conflict && !saving.current && !pendingMutation) setRevision((v) => v + 1)
+    if (dirty || conflict || saving.current || pendingMutation) return
+    outdated.current = true
+    setRecoveryPending(true)
   })
   const writable =
     !conflict &&
@@ -222,17 +229,40 @@ function RemoteDocumentTab({
   useEffect(() => {
     let cancelled = false
     lifetime.current = Symbol()
-    setContent(null)
-    setSavedContent(null)
-    setSha256(null)
-    setComplete(false)
-    setConflict(false)
-    setStatus(null)
-    setPendingMutation(null)
-    setLoading(true)
-    setError(null)
-    setPreview(undefined)
-    setPrefix(undefined)
+    // A background read keeps the mounted document and only applies what comes back.
+    const background = backgroundRead.current
+    backgroundRead.current = false
+    setChecking(background)
+    if (!background) {
+      setContent(null)
+      setSavedContent(null)
+      setSha256(null)
+      setComplete(false)
+      setConflict(false)
+      setStatus(null)
+      setPendingMutation(null)
+      setLoading(true)
+      setError(null)
+      setPreview(undefined)
+      setPrefix(undefined)
+      // A full read already covers any recovery still waiting.
+      setRecoveryPending(false)
+    }
+    outdated.current = false
+    // A background reply is dropped if another recovery arrived after it was requested.
+    const expired = () => cancelled || (background && outdated.current)
+    // Keeping the same status object keeps Markdown resources, and so the editor, mounted.
+    const applyStatus = (next: RemoteStatus) =>
+      setStatus((current) =>
+        current &&
+        current.state === next.state &&
+        current.endpointName === next.endpointName &&
+        (['read', 'write', 'preview', 'download'] as const).every(
+          (key) => current.capabilities.file[key] === next.capabilities.file[key],
+        )
+          ? current
+          : next,
+      )
     let release: (() => void) | undefined
     async function load() {
       const draft = await restoreRemoteFileDraft(tab.id, ref, remoteFile.path, () => !cancelled)
@@ -247,23 +277,33 @@ function RemoteDocumentTab({
       try {
         const nextStatus = await window.cclinkStudio.remote.getStatus(ref)
         if (cancelled) return
-        setStatus(nextStatus)
+        if (!background) setStatus(nextStatus)
         const result = await remoteFileSource(ref, nextStatus).read(remoteFile.path)
+        if (expired()) {
+          if (result.kind === 'preview') result.release?.()
+          return
+        }
+        if (background) {
+          applyStatus(nextStatus)
+          setError(null)
+        }
         if (result.kind === 'preview') {
-          if (cancelled) {
-            result.release?.()
-            return
-          }
           release = result.release
+          if (background) {
+            setContent(null)
+            setSavedContent(null)
+            setSha256(null)
+            setComplete(false)
+            setPrefix(undefined)
+          }
           setPreview(result.result)
           return
         }
-        if (cancelled) return
         if (!result.complete && draft) {
           showUnverifiedDraft('远程文件未读完')
           return
         }
-        if (result.complete && result.rendered) setPreview(result.rendered)
+        setPreview(result.complete ? result.rendered : undefined)
         setComplete(result.complete)
         setPrefix(result.prefix)
         if (draft?.path === remoteFile.path && draft.content !== result.text) {
@@ -291,10 +331,14 @@ function RemoteDocumentTab({
     }
     void load()
       .catch((readError: unknown) => {
-        if (!cancelled) setError(readError instanceof Error ? readError.message : String(readError))
+        if (expired()) return
+        const message = readError instanceof Error ? readError.message : String(readError)
+        setError(background ? '自动核对失败，当前显示的是此前读取的内容：' + message : message)
       })
       .finally(() => {
-        if (!cancelled) setLoading(false)
+        if (cancelled) return
+        setLoading(false)
+        setChecking(false)
       })
     return () => {
       cancelled = true
@@ -415,6 +459,16 @@ function RemoteDocumentTab({
 
   const recovering = conflict && !complete
   const format = fileFormat(remoteFile.path)
+  // HTML still reloads in full so that its static assets are refreshed too.
+  const canCheckInBackground = content !== null && !preview && !writable && format !== 'html'
+  useEffect(() => {
+    if (!recoveryPending || loading || checking) return
+    setRecoveryPending(false)
+    if (dirty || conflict || saving.current || pendingMutation) return
+    backgroundRead.current = canCheckInBackground
+    if (canCheckInBackground) setChecking(true)
+    setRevision((v) => v + 1)
+  }, [recoveryPending, loading, checking, dirty, conflict, pendingMutation, canCheckInBackground])
   const kicad = /\.kicad_(sch|pcb)$/i.test(remoteFile.path)
   const remoteTextPreview = complete && (kicad || !!preview)
   const presentation = contentPresentation({ ...tab, remoteTextPreview })
