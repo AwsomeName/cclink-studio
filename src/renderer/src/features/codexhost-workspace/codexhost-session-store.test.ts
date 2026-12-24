@@ -562,12 +562,14 @@ describe('CodexHost session store', () => {
     id = 'next'
     state = 'running'
     await refreshActivity('th1')
-    markSeen('th1')
+    markSeen('th1', id)
     expect(badge()).toBe('运行中')
     state = 'completed'
     await refreshActivity('th1')
     expect(badge()).toBe('新完成')
-    markSeen('th1')
+    markSeen('th1', 'previous-turn')
+    expect(badge()).toBe('新完成')
+    markSeen('th1', id)
     expect(badge()).toBeNull()
   })
 

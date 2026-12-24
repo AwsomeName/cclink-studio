@@ -126,6 +126,20 @@ it('renders only this CCLink project, disables archive and delete during a run, 
   expect(bySelector('.dock-more .dock-time')).toBeTruthy()
   expect(bySelector('.dock-group').textContent).toBe('更早')
 })
+it('keeps the CodexHost result unread until the matching turn is viewed', async () => {
+  const store = codex.useCodexHostSessionStore
+  store.setState({
+    activities: { one: { state: 'completed', turnId: 'new', waiting: false, preview: '结果' } },
+  })
+  mount(hostWorkspace)
+  await click('.dock-session-open')
+  expect(bySelector('.dock-session-open').getAttribute('aria-label')).toContain('结果未查看')
+  expect(bySelector('.dock-track.completed').textContent).toBe('未读')
+  act(() => store.getState().markSeen('one', 'new'))
+  expect(bySelector('.dock-track.completed')).toBeNull()
+  expect(bySelector('.dock-time')).toBeTruthy()
+})
+
 it('uses the same row menu and inline editor on CodexHost, without local-only commands', async () => {
   const updateSession = vi.fn().mockResolvedValue(undefined)
   codex.useCodexHostSessionStore.setState({ updateSession })

@@ -20,7 +20,7 @@ import {
   captureActiveWorkspaceTarget,
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
-import { conversationBusyStatus } from './conversation-state'
+import { conversationBusyStatus, unseenCompletionAt } from './conversation-state'
 import { ConversationTitleEditor } from './conversation-title-editor'
 import { IconSearch } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
@@ -47,13 +47,7 @@ export function conversationActivityBadge(
 ) {
   const busy = conversationBusyStatus(conversation, pending)
   if (busy) return busy
-  if (
-    conversation.runStatus === 'completed' &&
-    conversation.lastRunEventAt &&
-    conversation.lastRunEventAt !== conversation.viewedCompletionAt
-  )
-    return '新完成'
-  return null
+  return unseenCompletionAt(conversation) ? '新完成' : null
 }
 
 /** 右栏收起时，「会话列表」按钮上的小圆点：本项目别的对话在等确认或在运行。 */

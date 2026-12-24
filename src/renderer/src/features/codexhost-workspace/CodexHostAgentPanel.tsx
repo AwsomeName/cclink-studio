@@ -36,7 +36,6 @@ import { useStudioPermission } from '../agent-composer/use-studio-permission'
 import { PERMISSION_MODE_OPTIONS } from '../agent-composer/composer-view-model'
 import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
-import { useUIStore } from '../../stores/ui-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
   cancelHostSwitch,
@@ -45,6 +44,7 @@ import {
   switchBlock,
   codexHostTabSession,
   codexHostWorkspaceEntry,
+  codexHostActivityBadge,
   EMPTY_DRAFT,
   enqueueCodexHostMessage,
   stopCodexHost,
@@ -204,16 +204,15 @@ function CodexHostController({
   const viewError = useCodexHostSessionStore((state) =>
     sessionId ? state.viewErrors[sessionId] : undefined,
   )
-  const chatVisible = useUIStore(
-    (state) => pinnedSessionId !== undefined || state.agentContentMode !== 'list',
-  )
-  const activity = useCodexHostSessionStore((state) =>
-    sessionId ? state.activities[sessionId] : undefined,
-  )
-  useEffect(() => {
-    if (sessionId && activity && chatVisible)
-      useCodexHostSessionStore.getState().markSeen(sessionId)
-  }, [sessionId, activity, chatVisible])
+  const unreadTurn = useCodexHostSessionStore((state) => {
+    if (!sessionId) return
+    const activity = state.activities[sessionId]
+    if (codexHostActivityBadge(activity, state.seenTurns[sessionId], link) === '新完成')
+      return activity?.turnId
+  })
+  const markViewed = useCallback(() => {
+    if (sessionId && unreadTurn) useCodexHostSessionStore.getState().markSeen(sessionId, unreadTurn)
+  }, [sessionId, unreadTurn])
   const workspaceKey = workspaceRefKey(workspaceRef)!
   const choice = useCodexHostSessionStore((state) => state.draftHarness[workspaceKey])
   const draftChoice = choice?.path === workspaceRef.path ? choice : undefined
@@ -904,6 +903,16 @@ function CodexHostController({
     context: { activeWorkspaceRef: workspaceRef, scope: { kind: 'all' } },
     variant,
     timelineKey: JSON.stringify([workspaceRefKey(workspaceRef), sessionId]),
+    onCompletionViewed:
+      !restoring &&
+      !viewError &&
+      !view?.removed &&
+      lastTurn?.state === 'completed' &&
+      lastTurn.id === unreadTurn &&
+      lastTurn.items.length &&
+      projected.length
+        ? markViewed
+        : undefined,
     title: session?.title ?? '新会话',
     workbenchSessionId: entry && !session?.archivedAt && !view?.removed ? sessionId : undefined,
     pinned: pinnedSessionId !== undefined,

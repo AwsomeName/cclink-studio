@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef } from 'react'
+import { useContext, useLayoutEffect, useRef } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import {
@@ -43,7 +43,7 @@ export function AgentWorkspace({
   const filter = useUIStore((state) => state.sessionActivityFilter)
   const archived = useUIStore((state) => state.agentArchivedOnly)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const { groups, active, activeId, pending } = useProjectSessions(workspace, reading?.source)
+  const { groups, activeId, pending } = useProjectSessions(workspace, reading?.source)
   const codexHostArchived = useCodexHostSessionStore((state) =>
     codexHost
       ? (state.workspaces[workspaceKey]?.data?.sessions.filter((item) => item.archivedAt).length ??
@@ -54,17 +54,6 @@ export function AgentWorkspace({
     ? conversationsByActivity(groups.current, activeId, pending)[filter]
     : null
   const codexHostCounts = useCodexHostActivityCounts(codexHost && filter ? workspace : null)
-  useEffect(() => {
-    if (
-      !listVisible &&
-      workspace.kind !== 'remote' &&
-      active?.runStatus === 'completed' &&
-      active.lastRunEventAt &&
-      active.viewedCompletionAt !== active.lastRunEventAt
-    ) {
-      useAgentStore.getState().markCompletionViewed(active.id)
-    }
-  }, [listVisible, workspace, active])
   useLayoutEffect(() => {
     if (listVisible && scrollRef.current)
       scrollRef.current.scrollTop = filter ? 0 : (listScrollPositions.get(listKey) ?? 0)

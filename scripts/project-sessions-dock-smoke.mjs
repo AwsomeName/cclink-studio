@@ -146,7 +146,7 @@ try {
     .locator('.dock-session-row .dock-more .dock-time')
     .first()
     .waitFor({ state: 'attached' })
-  for (const width of [320, 284, 273, 200, 160]) {
+  const resizeSidebar = async (width) => {
     const sash = await page.getByRole('separator', { name: '侧栏宽度', exact: true }).boundingBox()
     const x = sash.x + sash.width / 2,
       y = sash.y + sash.height / 2
@@ -161,6 +161,9 @@ try {
         1,
       width,
     )
+  }
+  for (const width of [320, 284, 273, 200, 160]) {
+    await resizeSidebar(width)
     const filters = dock.locator('.dock-filters')
     assert.equal(await filters.locator('button').count(), 2)
     const all = await filter('全部').boundingBox()
@@ -214,6 +217,29 @@ try {
     session.app.evaluate(({ BrowserWindow }, data) => {
       BrowserWindow.getAllWindows()[0].webContents.send('agent:runStatus', data)
     }, event)
+  const complete = async ({ conversationId, runId, ...rest }, text) => {
+    await session.app.evaluate(
+      ({ BrowserWindow }, data) => {
+        const contents = BrowserWindow.getAllWindows()[0].webContents
+        const { conversationId, runId, text } = data
+        for (const event of [
+          { type: 'message_start', message: { id: 'reply-' + runId } },
+          { type: 'content_block_start', index: 0, content_block: { type: 'text', text } },
+        ])
+          contents.send('agent:stream', { type: 'stream_event', conversationId, runId, event })
+      },
+      { conversationId, runId, text },
+    )
+    const completedAt = Date.now()
+    await sendStatus({
+      ...rest,
+      conversationId,
+      runId,
+      status: 'succeeded',
+      updatedAt: completedAt,
+      completedAt,
+    })
+  }
   const order = () => rows.evaluateAll((els) => els.map((el) => el.dataset.conversationId))
   const runningOrder = [second.conversationId, first.conversationId]
   await sendStatus(first)
@@ -258,12 +284,21 @@ try {
   assert.deepEqual((await order()).slice(0, 3), pinned)
   assert.equal(await dock.locator('.dock-group').first().textContent(), '置顶3')
   await shot('pinned')
-  const completedAt = Date.now()
-  await sendStatus({ ...first, status: 'succeeded', updatedAt: completedAt, completedAt })
-  await active
-    .locator('..')
-    .locator('.dock-more .dock-track.completed')
-    .waitFor({ state: 'attached' })
+  await complete(first, '后台完成的测试结果')
+  const unread = active.locator('..').locator('.dock-more .dock-track.completed')
+  await active.hover()
+  await unread.waitFor()
+  assert.equal(await unread.textContent(), '未读')
+  assert.match(await active.getAttribute('aria-label'), /运行已完成，结果未查看/)
+  assert(await unread.evaluate((el) => el.scrollWidth <= el.parentElement.clientWidth))
+  await shot('unread-160')
+  await active.locator('..').locator('.dock-more').click()
+  await menu.waitFor()
+  await page.keyboard.press('Escape')
+  // Escape returns keyboard focus to the menu button, which still shows the ellipsis.
+  await active.focus()
+  await active.hover()
+  await unread.waitFor()
   await wait.locator('..').locator('.dock-more .dock-track.waiting').waitFor({ state: 'attached' })
   assert.deepEqual((await order()).slice(0, 3), pinned)
   await pin(run, '取消置顶')
@@ -309,10 +344,38 @@ try {
   await input.press('Escape')
   assert.equal(await filter('全部').getAttribute('aria-pressed'), 'true')
   const beforeRead = await rows.count()
-  await active.click()
+  // The isolated macOS app runs without activation. Give only its test page focus.
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await resizeSidebar(350)
+  await complete(second, '中间标签页的测试结果')
+  const secondUnread = run.locator('..').locator('.dock-track.completed')
+  await secondUnread.waitFor()
+  await unread.waitFor()
+  await shot('unread-350')
+  await active.press('Enter')
+  await page.locator('.agent-workspace .agent-messages').getByText('后台完成的测试结果').waitFor()
   await active.locator('..').locator('.dock-more .dock-time').waitFor({ state: 'attached' })
   assert.equal(await dock.locator('.dock-track').count(), 2)
+  await secondUnread.waitFor()
   assert.equal(await rows.count(), beforeRead)
+  const foreground = { ...record(first.conversationId, Date.now()), runId: 'foreground' }
+  await sendStatus(foreground)
+  await active.locator('..').locator('.dock-track.running').waitFor({ state: 'attached' })
+  await complete(foreground, '前台完成的测试结果')
+  await page.locator('.agent-workspace .agent-messages').getByText('前台完成的测试结果').waitFor()
+  await active.locator('..').locator('.dock-time').waitFor({ state: 'attached' })
+  await run.click({ button: 'right' })
+  await opt('在中间标签页打开').click()
+  await page
+    .locator('.agent-panel-center .agent-messages')
+    .getByText('中间标签页的测试结果')
+    .waitFor()
+  await run.locator('..').locator('.dock-time').waitFor({ state: 'attached' })
+  assert.equal(await active.getAttribute('aria-current'), 'true')
+  await shot('viewed-350')
+  await cdp.detach()
+  console.log('PASS unread results: pinned, menu, compact, keyboard and foreground completion')
   await target.press('Shift+F10')
   await opt('归档会话').click()
   await filter('归档').click()

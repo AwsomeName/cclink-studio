@@ -35,6 +35,31 @@ afterEach(() => {
 })
 
 describe('project session dock', () => {
+  it('acknowledges only the displayed completion and preserves its time and other results', () => {
+    const store = useAgentStore.getState()
+    const get = (id: string) => useAgentStore.getState().conversations[id]
+    const badge = (id: string) => conversationActivityBadge(get(id), [])
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => ++now)
+    const a = store.createConversation()
+    const b = store.createConversation()
+    store.finishStreamingMessage(a)
+    store.finishStreamingMessage(b)
+    const first = get(a).lastRunEventAt!
+    store.switchConversation(a)
+    expect(badge(a)).toBe('新完成')
+    const run = store.beginRun(a)
+    expect(badge(a)).toBe('运行中')
+    store.finishStreamingMessage(a, run)
+    const latest = get(a).lastRunEventAt!
+    store.markCompletionViewed(a, first)
+    expect(badge(a)).toBe('新完成')
+    store.markCompletionViewed(a, latest)
+    expect(badge(a)).toBeNull()
+    expect(get(a).updatedAt).toBe(latest)
+    expect(badge(b)).toBe('新完成')
+  })
+
   it('uses local calendar days for both seconds and milliseconds, including across years', () => {
     const stamp = sessionCalendar(new Date(2027, 0, 1, 0, 3))
     expect(stamp(new Date(2027, 0, 1, 0, 1).getTime())).toEqual({ day: '今天', time: '00:01' })

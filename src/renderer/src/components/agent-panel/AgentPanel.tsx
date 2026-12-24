@@ -17,6 +17,7 @@ import { useContext, useEffect, useRef, useCallback, useState, useMemo } from 'r
 import {
   canChangeConversationRuntime,
   conversationQueueContextKey,
+  unseenCompletionAt,
 } from '../../features/agent-conversations/conversation-state'
 import {
   useAgentStore,
@@ -182,6 +183,11 @@ export function LocalAgentPanelController({
   const conversations = useAgentStore((s) => s.conversations)
   const activeConversationId = useAgentStore((s) => pinnedId ?? s.activeConversationId)
   const activeConversation = conversations[activeConversationId]
+  const completedAt = unseenCompletionAt(activeConversation)
+  const markViewed = useCallback(() => {
+    if (completedAt)
+      useAgentStore.getState().markCompletionViewed(activeConversationId, completedAt)
+  }, [activeConversationId, completedAt])
   const {
     messages,
     input,
@@ -1167,6 +1173,7 @@ export function LocalAgentPanelController({
             : undefined,
         variant,
         timelineKey,
+        onCompletionViewed: completedAt && timeline.length ? markViewed : undefined,
         editTitle: {
           id: activeConversationId,
           annotation: conversations[activeConversationId]?.annotation,

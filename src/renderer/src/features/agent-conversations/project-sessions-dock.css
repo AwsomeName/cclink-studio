@@ -180,6 +180,10 @@
 .dock-session-row:has(.dock-track) {
   color: var(--text-primary);
 }
+.dock-session-row:has(.dock-track.completed) .dock-session-title {
+  color: var(--text-active);
+  font-weight: 500;
+}
 .dock-session-row:is(:hover, :focus-within, .menu-open) {
   background: var(--bg-hover);
 }
@@ -228,6 +232,13 @@
 .dock-track {
   display: grid;
   place-items: center;
+}
+.dock-track.completed {
+  grid-auto-flow: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 .dock-track i {
   width: 6px;

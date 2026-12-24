@@ -80,6 +80,7 @@ import {
   type AgentComposerToolbarProps,
 } from '../../features/agent-composer/AgentComposerToolbar'
 import { useConversationScroll } from '../../features/agent-conversations/use-conversation-scroll'
+import { useCompletionViewed } from '../../features/agent-conversations/use-completion-viewed'
 import {
   QueuedMessageList,
   type QueuedMessageListModel,
@@ -291,6 +292,7 @@ export interface AgentPanelViewModel {
   runtime: AgentPanelRuntime
   variant: AgentPanelVariant
   timelineKey: string
+  onCompletionViewed?: () => void
   header: AgentPanelHeaderModel
   contextChips: AgentContextChip[]
   notices: AgentPanelNoticeModel[]
@@ -438,6 +440,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
     .join('|')
   const compact = model.variant === 'side'
   const conversationScroll = useConversationScroll(model.timelineKey, timelineRevision)
+  useCompletionViewed(conversationScroll.listRef, model.timelineKey, model.onCompletionViewed)
 
   return (
     <div

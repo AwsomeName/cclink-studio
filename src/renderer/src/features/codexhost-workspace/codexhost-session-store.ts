@@ -135,7 +135,7 @@ interface CodexHostSessionState {
   activities: Record<string, CodexHostSessionActivity>
   /** Latest turn the user has seen per session; a completed turn beyond it is「新完成」. */
   seenTurns: Record<string, string>
-  markSeen(sessionId: string): void
+  markSeen(sessionId: string, viewedTurn: string): void
   refreshActivity(sessionId: string): Promise<void>
   refreshActivities(ref: RemoteWorkspaceRef, force?: boolean): Promise<void>
   updateSession(input: CodexHostSessionUpdate): Promise<void>
@@ -602,10 +602,15 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   },
   activities: {},
   seenTurns: {},
-  markSeen(sessionId) {
+  markSeen(sessionId, viewedTurn) {
     const { turnId, state: turnState } = get().activities[sessionId] ?? {}
     // A turn still running is not seen yet: it may finish after the user moved on.
-    if (turnId && !isRunning(turnState) && get().seenTurns[sessionId] !== turnId)
+    if (
+      turnId &&
+      turnId === viewedTurn &&
+      turnState === 'completed' &&
+      get().seenTurns[sessionId] !== turnId
+    )
       set((state) => ({ seenTurns: { ...state.seenTurns, [sessionId]: turnId } }))
   },
   async refreshActivity(sessionId) {

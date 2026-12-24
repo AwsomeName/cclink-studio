@@ -102,7 +102,14 @@ type InputFacts = Pick<
 
 export interface ProjectSession extends Pick<
   AgentPanelViewModel,
-  'variant' | 'runtime' | 'timelineKey' | 'timeline' | 'permissions' | 'notices' | 'restoreArchived'
+  | 'variant'
+  | 'runtime'
+  | 'timelineKey'
+  | 'timeline'
+  | 'permissions'
+  | 'notices'
+  | 'restoreArchived'
+  | 'onCompletionViewed'
 > {
   fileWorkspace?: WorkspaceRef | null
   pinned?: boolean
@@ -589,6 +596,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
           variant,
           timelineKey,
           timeline,
+          onCompletionViewed: session.onCompletionViewed,
           composer,
           header: {
             title: session.title,

@@ -85,6 +85,7 @@ import {
   createAgentConversationState,
   canChangeConversationRuntime,
   conversationBusyStatus,
+  unseenCompletionAt,
   DEFAULT_CONVERSATION_ID,
   type AgentContextCompactionState,
   type AgentConversationState,
@@ -191,7 +192,7 @@ interface AgentState {
   archiveConversation: (id: string) => Promise<void>
   restoreArchivedConversation: (id: string, undo?: ArchiveUndo) => Promise<void>
   deleteConversation: (id: string) => Promise<void>
-  markCompletionViewed: (id: string) => void
+  markCompletionViewed: (id: string, completedAt: number) => void
   renameConversation: (id: string, title: string, annotation?: string) => void
   loadAffairHistory: (affairId: string) => Promise<void>
   updateHandoff: (
@@ -1564,12 +1565,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   restoreArchivedConversation: (id, undo) => changeConversationHistory(id, 'restore', undo),
   deleteConversation: (id) => changeConversationHistory(id, 'delete'),
 
-  markCompletionViewed: (id) =>
+  markCompletionViewed: (id, completedAt) =>
     set((state) =>
-      updateConversation(state, id, (conversation) => ({
-        ...conversation,
-        viewedCompletionAt: conversation.lastRunEventAt ?? undefined,
-      })),
+      updateConversation(state, id, (conversation) =>
+        unseenCompletionAt(conversation) === completedAt
+          ? { ...conversation, viewedCompletionAt: completedAt }
+          : conversation,
+      ),
     ),
   renameConversation: (id, title, annotation) =>
     set((state) =>

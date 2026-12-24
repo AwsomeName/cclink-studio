@@ -258,8 +258,10 @@ function CompactSessionRow({
       if (command === openId) setOpening(false)
     }
   }
-  const time = formatRelativeSessionTime(updatedAt)
-  const tooltip = [title, pinOrder ? '已置顶' : null, archived ? '已归档' : badge, detail, time]
+  const unread = badge === '新完成'
+  const time = unread ? stamp.time : formatRelativeSessionTime(updatedAt)
+  const activity = unread ? '运行已完成，结果未查看' : badge
+  const tooltip = [title, pinOrder ? '已置顶' : null, archived ? '已归档' : activity, detail, time]
     .filter(Boolean)
     .join(' · ')
   const status = badge ? statusClass[badge] : ''
@@ -331,6 +333,7 @@ function CompactSessionRow({
             {badge ? (
               <span aria-hidden="true" className={'dock-track ' + status}>
                 <i />
+                {unread && '未读'}
               </span>
             ) : (
               <span aria-hidden="true" className="dock-time">

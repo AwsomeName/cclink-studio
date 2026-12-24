@@ -157,6 +157,13 @@ export interface AgentConversationState {
   archivedAt: number | null
 }
 
+export function unseenCompletionAt(conversation: AgentConversationState): number | undefined {
+  const at = conversation.lastRunEventAt
+  return conversation.runStatus === 'completed' && at && at !== conversation.viewedCompletionAt
+    ? at
+    : undefined
+}
+
 export function conversationBusyStatus(
   conversation: AgentConversationState,
   pending: readonly ToolConfirmationRequest[],
