@@ -544,6 +544,37 @@ describe('CodexHost session store', () => {
     },
   )
 
+  it('keeps a newly submitted first turn unread when it finishes before the first read', async () => {
+    const get = useCodexHostSessionStore.getState
+    const readSession = vi.fn(async () => ({
+      success: true,
+      value: {
+        ...view(0),
+        turns: [
+          {
+            id: 'fast',
+            state: 'completed',
+            items: [
+              { kind: 'user', id: 'u', text: '任务' },
+              { kind: 'assistant', id: 'a', text: '结果' },
+            ],
+          },
+        ],
+      },
+    }))
+    vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })
+    const draft = 'new:' + workspaceRefKey(ref)
+    const submission = get().submitDraft(draft, { text: '任务', images: [] }, 'scope')
+    submission.accept('th1', 'fast')
+    await get().readAfterSend('th1')
+    const badge = () => codexHostActivityBadge(get().activities.th1, get().seenTurns.th1, 'online')
+    expect(badge()).toBe('新完成')
+    await get().loadSession('th1')
+    expect(badge()).toBe('新完成')
+    get().markSeen('th1', 'fast')
+    expect(badge()).toBeNull()
+  })
+
   it('reports a turn that finishes after the user looked at it and moved on', async () => {
     let state: 'running' | 'completed' = 'completed'
     let id = 'old'

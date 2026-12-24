@@ -544,6 +544,32 @@ describe('applyAgentStreamEventToStore', () => {
     expect(useAgentStore.getState().messages.at(-1)?.isStreaming).toBe(false)
   })
 
+  it.each(['succeeded', 'cancelled', 'failed'] as const)(
+    'ignores late completion after the runtime recorded %s',
+    (status) => {
+      const store = useAgentStore.getState()
+      const conversationId = store.activeConversationId
+      const current = () => useAgentStore.getState().conversations[conversationId]
+      const runId = store.beginRun(conversationId)
+      const now = Date.now()
+      applyAgentRunStatusToStore({
+        conversationId,
+        runId,
+        status,
+        workspaceKey: null,
+        startedAt: now,
+        updatedAt: now,
+        completedAt: now,
+      })
+      if (status === 'succeeded')
+        store.markCompletionViewed(conversationId, current().lastRunEventAt!)
+      const terminal = current()
+      expect(terminal.activeRunId).toBeNull()
+      applyAgentCompleteToStore({ conversationId, runId })
+      expect(current()).toBe(terminal)
+    },
+  )
+
   it('忽略任务完成后迟到的流事件，避免重新出现假游标', () => {
     const conversationId = useAgentStore.getState().activeConversationId
     const runId = useAgentStore.getState().beginRun(conversationId)

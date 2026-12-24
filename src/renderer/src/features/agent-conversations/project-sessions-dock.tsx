@@ -259,7 +259,8 @@ function CompactSessionRow({
     }
   }
   const unread = badge === '新完成'
-  const time = unread ? stamp.time : formatRelativeSessionTime(updatedAt)
+  const unreadTime = stamp.day === '昨天' ? '昨天 ' + stamp.time : stamp.time
+  const time = unread ? unreadTime : formatRelativeSessionTime(updatedAt)
   const activity = unread ? '运行已完成，结果未查看' : badge
   const tooltip = [title, pinOrder ? '已置顶' : null, archived ? '已归档' : activity, detail, time]
     .filter(Boolean)

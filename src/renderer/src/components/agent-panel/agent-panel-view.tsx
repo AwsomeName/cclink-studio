@@ -440,7 +440,12 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
     .join('|')
   const compact = model.variant === 'side'
   const conversationScroll = useConversationScroll(model.timelineKey, timelineRevision)
-  useCompletionViewed(conversationScroll.listRef, model.timelineKey, model.onCompletionViewed)
+  useCompletionViewed(
+    conversationScroll.listRef,
+    model.timelineKey,
+    model.onCompletionViewed,
+    timelineRevision,
+  )
 
   return (
     <div

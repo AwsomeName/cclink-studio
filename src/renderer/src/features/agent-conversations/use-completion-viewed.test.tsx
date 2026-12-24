@@ -20,6 +20,13 @@ it('waits for the foreground timeline and its latest output, ignoring stale obse
       disconnect() {}
     },
   )
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const viewed = vi.fn()
@@ -60,3 +67,78 @@ it('waits for the foreground timeline and its latest output, ignoring stale obse
     vi.unstubAllGlobals()
   }
 })
+
+it.each(['panel grows', 'content collapses'])(
+  'acknowledges the end when %s without a scroll event',
+  (change) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    let intersect!: (visible: boolean) => void
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+          intersect = (visible) => callback([{ isIntersecting: visible }])
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const observed = new Map<Element, () => void>()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private callback: () => void) {}
+        observe(element: Element) {
+          observed.set(element, this.callback)
+        }
+        disconnect() {
+          observed.clear()
+        }
+      },
+    )
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const viewed = vi.fn()
+    function Timeline({ revision }: { revision: string }) {
+      const ref = useRef<HTMLDivElement>(null)
+      useCompletionViewed(ref, 'a', viewed, revision)
+      return (
+        <div ref={ref}>
+          <p key={revision} />
+        </div>
+      )
+    }
+    try {
+      act(() => root.render(<Timeline revision="initial" />))
+      const list = host.firstElementChild!
+      let clientHeight = 200
+      let scrollHeight = 600
+      Object.defineProperties(list, {
+        clientHeight: { get: () => clientHeight },
+        scrollHeight: { get: () => scrollHeight },
+      })
+      intersect(true)
+      expect(viewed).not.toHaveBeenCalled()
+      const grows = change === 'panel grows'
+      if (!grows) {
+        act(() => root.render(<Timeline revision="loaded" />))
+        intersect(true)
+      }
+      if (grows) clientHeight = 600
+      else scrollHeight = 200
+      const resized = observed.get(grows ? list : list.firstElementChild!)
+      expect(resized).toBeDefined()
+      resized!()
+      resized!()
+      expect(viewed).toHaveBeenCalledOnce()
+    } finally {
+      act(() => root.unmount())
+      expect(observed.size).toBe(0)
+      host.remove()
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  },
+)

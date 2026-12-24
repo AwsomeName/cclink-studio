@@ -486,8 +486,12 @@ function landActivity(
   if ((activityLanded.get(id) ?? 0) > ticket) return {}
   activityLanded.set(id, ticket)
   const activity = activityOf(view)
-  // What had already ended when Studio first looked is not news.
-  const seen = !state.activities[id] && activity.turnId && !isRunning(activity.state)
+  // Ignore pre-existing history, but not our own turn that finished before the first read.
+  const seen =
+    !state.activities[id] &&
+    activity.turnId &&
+    !isRunning(activity.state) &&
+    !state.localSends[id]?.some((entry) => entry.turnId === activity.turnId)
   return {
     activities: { ...state.activities, [id]: activity },
     ...(seen ? { seenTurns: { ...state.seenTurns, [id]: activity.turnId! } } : {}),

@@ -128,12 +128,24 @@ it('renders only this CCLink project, disables archive and delete during a run, 
 })
 it('keeps the CodexHost result unread until the matching turn is viewed', async () => {
   const store = codex.useCodexHostSessionStore
+  const yesterday = new Date()
+  yesterday.setDate(yesterday.getDate() - 1)
+  yesterday.setHours(14, 30, 0, 0)
+  const entry = store.getState().workspaces[key]
   store.setState({
+    workspaces: {
+      [key]: {
+        ...entry,
+        data: { ...entry.data!, sessions: [{ ...hostThread, updatedAt: yesterday.getTime() }] },
+      },
+    },
     activities: { one: { state: 'completed', turnId: 'new', waiting: false, preview: '结果' } },
   })
   mount(hostWorkspace)
   await click('.dock-session-open')
-  expect(bySelector('.dock-session-open').getAttribute('aria-label')).toContain('结果未查看')
+  expect(bySelector('.dock-session-open').getAttribute('aria-label')).toContain(
+    '结果未查看 · 昨天 14:30',
+  )
   expect(bySelector('.dock-track.completed').textContent).toBe('未读')
   act(() => store.getState().markSeen('one', 'new'))
   expect(bySelector('.dock-track.completed')).toBeNull()
