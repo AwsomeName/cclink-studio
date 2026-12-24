@@ -27,6 +27,16 @@ export function hostTone(host: RemoteHostView): string {
   return host.status
 }
 
+/** Why this host's readings are not current; empty when they are. */
+export function hostQuotaState(host: RemoteHostView): string {
+  if (host.busy) return '检查中'
+  const reachable = host.status === 'online' || host.status === 'checked'
+  if (host.quotaFailed && (reachable || host.status === 'unchecked')) return '刷新失败'
+  if (!reachable) return host.label
+  if (host.stale) return host.runtimes.length ? '已过期' : '未检查'
+  return ''
+}
+
 /** Shape plus colour, so the state stays readable without colour vision. */
 export function HostGlyph({ host }: { host: RemoteHostView }): React.ReactElement {
   const tone = hostTone(host)

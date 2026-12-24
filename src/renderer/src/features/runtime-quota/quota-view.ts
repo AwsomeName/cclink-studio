@@ -540,9 +540,30 @@ export function quotaStatusSummary(
     ...[...hostOnlySubscriptions.values()].map((runtime) => ({ runtime, fromHostOnly: true })),
   ].sort((a, b) => runtimeOrder(a.runtime, b.runtime))
 
-  const built = entries.map(({ runtime, fromHostOnly }) =>
-    buildSegment(runtime, hosts, now, fromHostOnly),
+  return summarizeSegments(
+    entries.map(({ runtime, fromHostOnly }) => buildSegment(runtime, hosts, now, fromHostOnly)),
+    now,
+    '本机暂无已接入的订阅额度（点击查看详情或接入 CodexHost）',
   )
+}
+
+/** Same summary for one remote host's subscription runtimes; never mixes in another machine. */
+export function remoteQuotaSummary(
+  runtimes: readonly ComputeSlotRuntime[],
+  now: number,
+): QuotaStatusSummary {
+  return summarizeSegments(
+    [...runtimes].sort(runtimeOrder).map((runtime) => buildSegment(runtime, [], now)),
+    now,
+    '该主机没有可显示的订阅额度',
+  )
+}
+
+function summarizeSegments(
+  built: BuiltSegment[],
+  now: number,
+  emptyTitle: string,
+): QuotaStatusSummary {
   const all = built.map((item) => item.segment)
   if (all.length === 0) {
     return {
@@ -551,7 +572,7 @@ export function quotaStatusSummary(
       overflow: 0,
       primary: null,
       label: '订阅额度 · 未接入',
-      title: '本机暂无已接入的订阅额度（点击查看详情或接入 CodexHost）',
+      title: emptyTitle,
     }
   }
   if (all.every((segment) => segment.level === 'none' && segment.text === '未知')) {

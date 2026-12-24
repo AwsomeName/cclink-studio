@@ -14,7 +14,7 @@
   --rq-link: var(--accent);
 }
 
-/* 状态栏条目：蓝底上并排本机运行时；只有超阈值那一段变色。 */
+/* 状态栏条目：蓝底上并排项目主机运行时；只有超阈值那一段变色。 */
 .rq-status {
   position: relative;
   display: inline-flex;
@@ -213,6 +213,21 @@
   border-radius: 3px;
   background: rgba(255, 255, 255, 0.16);
   font-size: 10.5px;
+}
+/* 右侧跟随远程项目：状态词始终可见。 */
+.rq-host-quota .rq-trigger-btn {
+  gap: 4px;
+}
+.rq-host-quota .rq-refresh-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.rq-quota-state {
+  padding: 0 4px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 3px;
+  font-size: 10.5px;
+  line-height: 14px;
 }
 .rq-seg-narrow-only,
 .rq-more-mid,
@@ -780,6 +795,19 @@
   flex: 1 1 auto;
   overflow-y: auto;
   min-height: 0;
+}
+
+/* 右侧浮层的机器切换：只换查看对象，不改状态栏归属。 */
+.rq-switch {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+.rq-popover .rq-switch button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--bg-hover);
 }
 
 /* 远程主机面板与总览。 */

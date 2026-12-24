@@ -16,6 +16,7 @@ import { QuotaStatusItem } from './QuotaStatusItem'
 import type { RemoteHostView } from './remote-hosts'
 import * as hostViews from './remote-hosts'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useAgentHostStatusStore } from '../cclink-remote/cclink-agent-host-status'
 import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
@@ -169,6 +170,11 @@ const makeBoard = (nodes: ComputeSlotNode[]): ComputeSlotBoard => ({
 let container: HTMLDivElement
 let root: Root | null = null
 let initialStoreState: ReturnType<typeof useRuntimeQuotaStore.getState>
+const initialWorkspace = useWorkspaceStore.getState().activeWorkspaceRef
+const activate = (activeWorkspaceRef: typeof initialWorkspace) =>
+  act(() => useWorkspaceStore.setState({ activeWorkspaceRef }))
+const quotaTrigger = '[data-status-item="runtime-quota"]'
+const quotaText = () => document.body.querySelector(quotaTrigger)?.textContent
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -240,12 +246,154 @@ afterEach(() => {
     root = null
   }
   container.remove()
+  useWorkspaceStore.setState({ activeWorkspaceRef: initialWorkspace })
   useRuntimeQuotaStore.setState(initialStoreState)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 describe('QuotaStatusItem & QuotaPopover interactions', () => {
+  it('右侧跟随工作空间，刷新、取消和迟到的读数均按主机隔离', async () => {
+    vi.mocked(hostViews.useRemoteHosts).mockRestore()
+    Object.assign(window.cclinkStudio, {
+      studioPairing: async () => ({ state: { devices: [] } }),
+      onStudioPairingDevicesChanged: () => () => {},
+    })
+    const projects = useOpenProjectsStore.getState()
+    const sessions = useCodexHostSessionStore.getState()
+    const ref = {
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'a',
+      workspaceId: 'p',
+      path: '/p',
+    } as const
+    const other = { ...ref, endpointId: 'b' }
+    const runtime = (used: number) => makeRuntime('codex', 'Codex', [makeWindow(used)])
+    const board = (a: number) =>
+      makeBoard([
+        makeNode('local', [runtime(12)]),
+        makeNode('codexhost:loop', [], { thisMachine: true }),
+        makeNode('codexhost:a', [runtime(a)], { name: '书房' }),
+        makeNode('codexhost:b', [runtime(43)], { name: '客厅' }),
+      ])
+    const cancel = vi.fn()
+    try {
+      useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [ref, other] })
+      useCodexHostSessionStore.setState({ links: { a: 'online', b: 'online' } })
+      useRuntimeQuotaStore.setState({ board: board(78), cancel })
+      await act(async () => {
+        renderItem()
+      })
+      const store = useRuntimeQuotaStore.getState()
+      expect(quotaText()).toContain('12%')
+      activate(ref)
+      expect(quotaText()).toContain('书房')
+      expect(quotaText()).toContain('78%')
+      expect(quotaText()).not.toContain('12%')
+      expect(store.refreshIfStale).not.toHaveBeenCalled()
+      expect(store.refreshNodes).not.toHaveBeenCalled()
+      click('.rq-refresh-btn')
+      expect(store.refreshNodes).toHaveBeenCalledExactlyOnceWith(['codexhost:a'])
+      act(() => useRuntimeQuotaStore.setState({ busy: new Set(['codexhost:a', 'this-machine']) }))
+      click('.rq-refresh-btn')
+      expect(cancel).toHaveBeenCalledExactlyOnceWith('codexhost:a')
+      click(quotaTrigger)
+      expect(document.body.querySelector('.rq-remote-host')?.textContent).toContain('78%')
+      activate(other)
+      act(() => useRuntimeQuotaStore.setState({ board: board(99), busy: new Set() }))
+      expect(quotaText()).toContain('客厅')
+      expect(quotaText()).toContain('43%')
+      expect(quotaText()).not.toContain('99%')
+      expect(document.body.querySelector('.rq-popover-body')?.textContent ?? '').not.toContain(
+        '99%',
+      )
+      click('.rq-refresh-btn')
+      expect(store.refreshNodes).toHaveBeenLastCalledWith(['codexhost:b'])
+      expect(store.refreshThisMachine).not.toHaveBeenCalled()
+      act(() => useCodexHostSessionStore.setState({ links: { b: 'offline' } }))
+      expect(quotaText()).toContain('离线')
+      expect(quotaText()).not.toContain('%')
+      expect(document.querySelector<HTMLButtonElement>('.rq-refresh-btn')?.disabled).toBe(true)
+      click(quotaTrigger)
+      expect(document.body.querySelector('.rq-remote-host')?.textContent).toContain('上次 43%')
+      expect(store.refreshNodes).toHaveBeenCalledTimes(2)
+      activate({ ...ref, endpointId: 'loop' })
+      expect(quotaText()).toContain('12%')
+      click('.rq-refresh-btn')
+      expect(store.refreshThisMachine).toHaveBeenCalledTimes(1)
+      activate({ kind: 'local', path: '/p' })
+      expect(quotaText()).toContain('12%')
+    } finally {
+      act(() => {
+        root?.unmount()
+        root = null
+      })
+      useOpenProjectsStore.setState(projects)
+      useCodexHostSessionStore.setState(sessions)
+    }
+  })
+
+  it('切换详情不改变项目归属，主机缺失、无额度和旧读数都不回退到本机', () => {
+    const ref = {
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'a',
+      endpointName: '书房',
+      workspaceId: 'p',
+      path: '/p',
+    } as const
+    const local = makeNode('local', [makeRuntime('codex', 'Codex', [makeWindow(12)])])
+    const host = makeHost('codexhost:a', {
+      name: '书房',
+      short: '书房',
+      runtimes: [makeRuntime('codex', 'Codex', [makeWindow(97)])],
+    })
+    useRuntimeQuotaStore.setState({ board: makeBoard([local]), localError: '本机检查超时' })
+    activate(ref)
+    renderItem()
+    expect(quotaText()).toContain('未找到主机')
+    expect(quotaText()).not.toContain('%')
+    click(quotaTrigger)
+    click('[data-switch-machine="local"]')
+    expect(document.querySelector('.rq-popover-body')?.textContent).toContain('12%')
+    expect(quotaText()).not.toContain('12%')
+    remote.hosts = [
+      host,
+      makeHost('cclink:a', {
+        short: '书房·2',
+        source: 'CCLink',
+        manage: true,
+        canRefresh: false,
+      }),
+    ]
+    renderItem()
+    click('[data-switch-machine="project"]')
+    expect(quotaText()).toContain('97%')
+    expect(document.querySelector(quotaTrigger)?.getAttribute('title')).not.toContain(
+      '本机检查超时',
+    )
+    click('[data-switch-machine="overview"]')
+    click('[data-open-host="cclink:a"]')
+    expect(document.querySelector('.rq-remote-host')).toBeNull()
+    expect(quotaText()).toContain('97%')
+    activate({ ...ref, transport: 'cclink' })
+    expect(document.querySelector('.rq-popover-body')).toBeNull()
+    expect(quotaText()).toContain('书房·2')
+    expect(quotaText()).toContain('暂无额度')
+    expect(quotaText()).not.toContain('%')
+    expect(document.querySelector<HTMLButtonElement>('.rq-refresh-btn')?.disabled).toBe(true)
+    remote.hosts = [{ ...host, stale: true }]
+    activate(ref)
+    expect(quotaText()).toContain('已过期')
+    expect(quotaText()).not.toContain('%')
+    remote.hosts = [{ ...host, stale: true, quotaFailed: true }]
+    renderItem()
+    expect(quotaText()).toContain('刷新失败')
+    expect(quotaText()).not.toContain('%')
+    expect(host.run).not.toHaveBeenCalled()
+  })
+
   it('跟随真实状态仓库并隔离同名来源、回环、入站共享和退出账号', async () => {
     vi.mocked(hostViews.useRemoteHosts).mockRestore()
     const projects = useOpenProjectsStore.getState()

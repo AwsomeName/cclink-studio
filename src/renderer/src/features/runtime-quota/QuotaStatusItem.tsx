@@ -7,12 +7,16 @@ import { LocalQuotaPanel } from './LocalQuotaPanel'
 import {
   isThisMachineRefreshing,
   quotaStatusSummary,
+  remoteQuotaSummary,
   type QuotaSegment,
   type QuotaStatusSummary,
 } from './quota-view'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useAgentHostStatusStore } from '../cclink-remote/cclink-agent-host-status'
+import { HostGlyph, hostQuotaState } from './remote-host-view'
 import { RemoteHostBar } from './RemoteHostBar'
-import { RemoteHostList, RemoteHostPanel } from './RemoteHostPanels'
-import { useRemoteHosts } from './remote-hosts'
+import { CloseButton, RemoteHostList, RemoteHostPanel } from './RemoteHostPanels'
+import { shortNames, useRemoteHosts } from './remote-hosts'
 import { RefreshGlyph } from './RuntimeCard'
 import { RuntimeIcon } from './RuntimeIcon'
 import { useRuntimeQuotaStore } from './runtime-quota-store'
@@ -41,11 +45,17 @@ export function cancelThisMachine(): () => void {
   return unsubscribe
 }
 
-type Panel = { kind: 'local' } | { kind: 'overview' } | { kind: 'host'; id: string }
+/** `right`: opened from the right-hand entry and anchored there, whichever machine it shows. */
+type Panel = { right?: boolean } & (
+  | { kind: 'local' }
+  | { kind: 'overview' }
+  | { kind: 'missing' }
+  | { kind: 'host'; id: string }
+)
 
 /**
- * Status bar entries: remote hosts fill the middle of the bar, this computer's subscription
- * runtimes are portaled to the right. One floating panel follows whichever button opened it.
+ * Status bar entries: remote hosts fill the middle of the bar, the subscription runtimes of the
+ * active project's machine are portaled to the right. One floating panel follows its opener.
  */
 export function QuotaStatusItem(): React.ReactElement {
   const board = useRuntimeQuotaStore((s) => s.board)
@@ -56,16 +66,40 @@ export function QuotaStatusItem(): React.ReactElement {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [now, setNow] = useState(() => Date.now())
   // Render inline until the status bar slot has committed.
-  const [localSlot, setLocalSlot] = useState<HTMLElement | null>(null)
+  const [entrySlot, setEntrySlot] = useState<HTMLElement | null>(null)
   const cancelSubscription = useRef<(() => void) | null>(null)
   const hostsRef = useRef<HTMLDivElement>(null)
-  const localRef = useRef<HTMLDivElement>(null)
+  const entryRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const hosts = useRemoteHosts(now)
+  const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const thisAgentId = useAgentHostStatusStore((s) => s.status?.agentId)
+
+  // The project's machine, or null for this computer (including its own loopback endpoints).
+  let remote: { id: string; name: string } | null = null
+  if (workspace.kind === 'remote') {
+    const id = `${workspace.transport}:${workspace.endpointId}`
+    const loopback =
+      workspace.transport === 'cclink'
+        ? workspace.endpointId === thisAgentId
+        : !!board?.nodes.some((node) => node.nodeId === id && node.thisMachine)
+    if (!loopback) remote = { id, name: workspace.endpointName || '远程主机' }
+  }
+  const remoteId = remote?.id ?? null
+  const remoteHost = hosts.find((host) => host.id === remoteId)
+  const boardPending = !board && workspace.kind === 'remote' && workspace.transport === 'codexhost'
+  const missingText = !boardPending ? '未找到主机' : localError ? '读取失败' : '读取中'
+
+  // Reset during render, so the previous machine's panel never paints next to the new entry.
+  const [shownRemoteId, setShownRemoteId] = useState(remoteId)
+  if (shownRemoteId !== remoteId) {
+    setShownRemoteId(remoteId)
+    if (panel?.right) setPanel(null)
+  }
 
   useLayoutEffect(() => {
-    setLocalSlot(document.getElementById('status-local-quota'))
+    setEntrySlot(document.getElementById('status-local-quota'))
   }, [])
 
   useEffect(() => {
@@ -78,27 +112,64 @@ export function QuotaStatusItem(): React.ReactElement {
     }
   }, [load])
 
-  const summary = quotaStatusSummary(board, now)
-  const refreshing = isThisMachineRefreshing(board, busy)
+  const summary = remote
+    ? remoteQuotaSummary(remoteHost?.runtimes ?? [], now)
+    : quotaStatusSummary(board, now)
+  const localRefreshing = isThisMachineRefreshing(board, busy)
+  const refreshing = remote ? !!remoteHost?.busy : localRefreshing
   const local = board?.nodes.find((node) => node.source === 'local')
-  const refreshError = localError ?? (local?.errorCode === 'TIMEOUT' ? local.detail : null)
-  const failed = !!refreshError && summary.mode !== 'segments'
+  const localRefreshError = localError ?? (local?.errorCode === 'TIMEOUT' ? local.detail : null)
+  const refreshError = remote ? null : localRefreshError
+  const hostState = remote ? (remoteHost ? hostQuotaState(remoteHost) : missingText) : ''
+  const showSegments = !hostState && summary.mode === 'segments'
+  const failed = remote ? hostState === '刷新失败' : !!refreshError && !showSegments
   const firstProbe = refreshing && summary.mode === 'unchecked'
-  const statusLabel = failed ? '运行时额度' : firstProbe ? '运行时额度 · 检查中' : summary.label
-  const statusTitle = firstProbe ? '正在检查本机额度' : summary.title
-  const onRefresh = () => {
-    if (refreshing) {
+  const machine = remoteHost?.name ?? remote?.name ?? '本机'
+  const shortName = remoteHost?.short ?? (remote ? shortNames([machine])[0] : machine)
+  const statusLabel =
+    hostState || (failed ? '运行时额度' : firstProbe ? '运行时额度 · 检查中' : summary.label)
+  const statusTitle = [
+    remote && machine + ' · 当前项目所在主机',
+    hostState || (firstProbe ? '正在检查本机额度' : summary.title),
+    remoteHost?.detail,
+    remoteHost && '最近检查：' + remoteHost.checked,
+    refreshError && '刷新失败：' + refreshError,
+  ]
+    .filter(Boolean)
+    .join('\n')
+  const refreshLocal = () => {
+    if (localRefreshing) {
       cancelSubscription.current?.()
       cancelSubscription.current = cancelThisMachine()
     } else {
       void useRuntimeQuotaStore.getState().refreshThisMachine()
     }
   }
-  const refreshLabel = refreshing ? '取消刷新本机运行时额度' : '刷新本机运行时额度'
+  // Offline hosts expose a reconnect action in their panel, never behind the quota refresh icon.
+  const canRefresh =
+    !remote ||
+    (!!remoteHost &&
+      !remoteHost.manage &&
+      !remoteHost.disabled &&
+      (remoteHost.busy ||
+        remoteHost.canRefresh ||
+        remoteHost.status === 'checked' ||
+        remoteHost.status === 'unchecked'))
+  const refreshLabel = canRefresh
+    ? `${refreshing ? '取消刷新' : '刷新'}${machine}运行时额度`
+    : `${machine} 暂不可刷新额度`
 
   const selected = panel?.kind === 'host' ? hosts.find((host) => host.id === panel.id) : undefined
+  const right = !!panel?.right
+  const projectPanel: Panel = !remote
+    ? { kind: 'local', right: true }
+    : remoteHost
+      ? { kind: 'host', id: remote.id, right: true }
+      : { kind: 'missing', right: true }
   const gone =
-    (panel?.kind === 'host' && !selected) || (panel?.kind === 'overview' && hosts.length === 0)
+    (panel?.kind === 'host' && !selected) ||
+    (panel?.kind === 'overview' && hosts.length === 0) ||
+    (panel?.kind === 'missing' && (!remote || !!remoteHost))
   const open = panel !== null && !gone
   useEffect(() => {
     if (gone) setPanel(null)
@@ -110,7 +181,7 @@ export function QuotaStatusItem(): React.ReactElement {
   const anchorRef = useMemo(
     () => ({
       get current(): HTMLElement | null {
-        if (panelKind === 'local') return localRef.current
+        if (right) return entryRef.current
         const root = hostsRef.current
         const chip = Array.from(root?.querySelectorAll<HTMLElement>('[data-host-id]') ?? []).find(
           (element) => element.dataset.hostId === panelId,
@@ -118,12 +189,13 @@ export function QuotaStatusItem(): React.ReactElement {
         return chip ?? root?.querySelector<HTMLElement>('[data-host-overview]') ?? root
       },
     }),
-    [panelKind, panelId],
+    // A new identity per view also repositions the surface when its size changes.
+    [right, panelKind, panelId],
   )
 
   const close = () => {
     if (bodyRef.current?.contains(document.activeElement)) {
-      const opener = panelKind === 'local' ? triggerRef.current : anchorRef.current
+      const opener = right ? triggerRef.current : anchorRef.current
       opener?.focus()
     }
     setPanel(null)
@@ -131,15 +203,17 @@ export function QuotaStatusItem(): React.ReactElement {
   const toggle = (next: Panel) =>
     setPanel((current) =>
       current?.kind === next.kind &&
+      !current.right &&
       (current.kind !== 'host' || (next.kind === 'host' && current.id === next.id))
         ? null
         : next,
     )
+  const toggleRight = () => setPanel((current) => (current?.right ? null : projectPanel))
 
-  const localEntry = (
-    <div ref={localRef} className="rq-status">
+  const projectEntry = (
+    <div ref={entryRef} className="rq-status">
       <div
-        className={`rq-local rq-mode-${failed ? 'failed' : summary.mode}${refreshing ? ' rq-refreshing' : ''}`}
+        className={`rq-local${remote ? ' rq-host-quota' : ''} rq-mode-${failed ? 'failed' : summary.mode}${refreshing ? ' rq-refreshing' : ''}`}
       >
         <button
           type="button"
@@ -147,7 +221,8 @@ export function QuotaStatusItem(): React.ReactElement {
           data-overflow={refreshLabel}
           title={refreshLabel}
           aria-label={refreshLabel}
-          onClick={onRefresh}
+          disabled={!canRefresh}
+          onClick={remote ? remoteHost?.run : refreshLocal}
         >
           <RefreshGlyph spinning={refreshing} />
         </button>
@@ -156,22 +231,25 @@ export function QuotaStatusItem(): React.ReactElement {
           className="status-bar-item rq-trigger-btn"
           ref={triggerRef}
           data-status-item="runtime-quota"
-          title={`运行时额度（已用比例 · 点击${panelKind === 'local' ? '收起' : '展开'}详情）\n${statusTitle}${refreshError ? `\n刷新失败：${refreshError}` : ''}`}
-          aria-label={`本机 · ${statusLabel}${refreshError ? ` · 刷新失败：${refreshError}` : ''}`}
-          aria-expanded={panelKind === 'local'}
+          title={`运行时额度（已用比例 · 点击${right ? '收起' : '展开'}详情）\n${statusTitle}`}
+          aria-label={`${machine} · ${statusLabel}${refreshError ? ` · 刷新失败：${refreshError}` : ''}`}
+          aria-expanded={right}
           aria-haspopup="dialog"
           aria-busy={refreshing}
-          onClick={() => toggle({ kind: 'local' })}
+          onClick={toggleRight}
         >
           <span className="rq-machine">
-            <IconMonitor size={12} />
-            本机<span>额度</span>
+            {remoteHost ? <HostGlyph host={remoteHost} /> : <IconMonitor size={12} />}
+            {shortName}
+            <span>额度</span>
           </span>
-          {failed ? (
+          {hostState ? (
+            <span className="rq-quota-state">{hostState}</span>
+          ) : failed ? (
             <span className="status-bar-text rq-failed-text">
               <span aria-hidden="true">!</span>刷新失败
             </span>
-          ) : summary.mode === 'segments' ? (
+          ) : showSegments ? (
             <StatusSegments summary={summary} />
           ) : (
             <span className="status-bar-text rq-placeholder">
@@ -182,13 +260,15 @@ export function QuotaStatusItem(): React.ReactElement {
               {summary.mode === 'unknown'
                 ? '额度未知'
                 : summary.mode === 'no-subscription'
-                  ? '订阅额度 · 未接入'
+                  ? remote
+                    ? '暂无额度'
+                    : '订阅额度 · 未接入'
                   : refreshing
                     ? '检查中…'
                     : '未检查'}
             </span>
           )}
-          {summary.mode === 'segments' && <span className="rq-used">已用</span>}
+          {showSegments && <span className="rq-used">已用</span>}
           {refreshError && !failed && (
             <span className="rq-warn-mark" aria-hidden="true">
               !
@@ -198,18 +278,17 @@ export function QuotaStatusItem(): React.ReactElement {
       </div>
     </div>
   )
-
   return (
     <>
       <RemoteHostBar
         hosts={hosts}
         rootRef={hostsRef}
-        selectedId={panelId}
-        overviewOpen={panelKind === 'overview'}
+        selectedId={right ? null : panelId}
+        overviewOpen={!right && panelKind === 'overview'}
         onHost={(id) => toggle({ kind: 'host', id })}
         onOverview={() => toggle({ kind: 'overview' })}
       />
-      {localSlot ? createPortal(localEntry, localSlot) : localEntry}
+      {entrySlot ? createPortal(projectEntry, entrySlot) : projectEntry}
       <FloatingSurface
         anchorRef={anchorRef}
         open={open}
@@ -228,15 +307,66 @@ export function QuotaStatusItem(): React.ReactElement {
               ? `${selected.name} 连接与运行时额度`
               : panelKind === 'overview'
                 ? '全部远程主机'
-                : '运行时额度'
+                : panelKind === 'missing'
+                  ? `${remote?.name} 运行时额度`
+                  : '运行时额度'
           }
         >
+          {right && (remote || hosts.length > 0) && (
+            <nav className="rq-switch" aria-label="切换查看的机器">
+              {remote && (
+                <button
+                  type="button"
+                  data-switch-machine="project"
+                  aria-pressed={panelKind === 'missing' || panelId === remote.id}
+                  onClick={() => setPanel(projectPanel)}
+                >
+                  当前项目 · {shortName}
+                </button>
+              )}
+              <button
+                type="button"
+                data-switch-machine="local"
+                aria-pressed={panelKind === 'local'}
+                onClick={() => setPanel({ kind: 'local', right: true })}
+              >
+                本机
+              </button>
+              {hosts.length > 0 && (
+                <button
+                  type="button"
+                  data-switch-machine="overview"
+                  aria-pressed={
+                    panelKind === 'overview' || (panelKind === 'host' && panelId !== remote?.id)
+                  }
+                  onClick={() => setPanel({ kind: 'overview', right: true })}
+                >
+                  全部远程主机 ({hosts.length})
+                </button>
+              )}
+            </nav>
+          )}
+          {panelKind === 'missing' && remote && (
+            <>
+              <header className="rq-head">
+                <strong className="rq-ellipsis">{remote.name}</strong>
+                <span className="rq-pill">{missingText}</span>
+                <span className="rq-spacer" />
+                <CloseButton onClose={close} />
+              </header>
+              <div className="rq-notice">
+                {boardPending
+                  ? (localError ?? '正在读取主机与额度记录。')
+                  : '当前项目所在主机不在已连接的主机列表中，没有可显示的额度。'}
+              </div>
+            </>
+          )}
           {panelKind === 'local' && (
             <LocalQuotaPanel
               now={now}
-              refreshing={refreshing}
-              refreshError={refreshError}
-              onRefresh={onRefresh}
+              refreshing={localRefreshing}
+              refreshError={localRefreshError}
+              onRefresh={refreshLocal}
               onClose={close}
             />
           )}
@@ -247,7 +377,7 @@ export function QuotaStatusItem(): React.ReactElement {
               onSelect={(id) => {
                 // The clicked row unmounts; keep keyboard focus inside the panel.
                 bodyRef.current?.focus()
-                setPanel({ kind: 'host', id })
+                setPanel({ kind: 'host', id, right })
               }}
             />
           )}
