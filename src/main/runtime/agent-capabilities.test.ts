@@ -84,6 +84,19 @@ describe('getAgentCapabilities', () => {
     })
   })
 
+  it('points disabled web search to its current settings group', () => {
+    const runtime = createRuntimeState(true)
+    runtime.toolHost = {
+      getRegisteredModules: () => [{ name: 'web-search', enabled: true, tools: [] }],
+    } as never
+    runtime.webSearchService = { getStatus: () => ({ state: 'disabled' }) } as never
+
+    expect(getAgentToolModules(runtime)[0]).toMatchObject({
+      available: false,
+      reason: '去“模型与服务 · 联网搜索”启用',
+    })
+  })
+
   it('reports scheduled-task module and runtime degradation without a second status owner', () => {
     const runtime = createRuntimeState(true)
     runtime.toolHost = {

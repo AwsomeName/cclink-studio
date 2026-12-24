@@ -28,7 +28,7 @@ import './compute-slots.css'
 type Filter = 'all' | ComputeSlotSource
 
 /**
- * 设置 → AI 与服务 → 运行时额度 (one row per 算力位): read-only, on-demand view of every machine's
+ * 设置 → 模型与服务 → 运行时额度 (one row per 算力位): read-only, on-demand view of every machine's
  * agents and quotas. Reads the shared quota mirror, so the status bar and this page show one
  * snapshot; leaving the page does not cancel a refresh started elsewhere.
  */

@@ -27,7 +27,7 @@ import '../../../features/runtime-quota/runtime-quota.css'
 import './compute-slots.css'
 
 /**
- * 设置 → 资源管理 → CodexHost → CodexHost 主机: where computers are paired, updated and
+ * 设置 → 远程与共享 → CodexHost → CodexHost 主机: where computers are paired, updated and
  * removed. The read-only quota board uses the same store.
  */
 export function CodexHostHostsPanel({

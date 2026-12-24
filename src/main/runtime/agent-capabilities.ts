@@ -240,7 +240,7 @@ function getModuleAvailability(
             available: false,
             reason:
               status.state === 'disabled'
-                ? '去“AI 与服务 · 联网搜索”启用'
+                ? '去“模型与服务 · 联网搜索”启用'
                 : (status.reason ?? '联网搜索不可用'),
           }
     }
