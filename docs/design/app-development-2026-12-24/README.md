@@ -1,6 +1,6 @@
-# App 开发 · 交互评审
+# App 开发 · 产品基线
 
-**本轮请从这里开始**　[新版交互原型](v2/index.html) · [产品方案](v2/plan.md) · [融入 Studio 的方案](v2/integration.md) · [试用路线和验证范围](v2/README.md)
+**当前定稿**　[产品基线与真实目录约定](v2/baseline.md) · [交互原型](v2/index.html) · [产品方案](v2/plan.md) · [融入 Studio 的方案](v2/integration.md) · [试用路线和验证范围](v2/README.md)
 
 新版先看三栏联动。在左侧首排点「App 开发」，从项目会话上方的功能树选择「阅读页」或「收藏夹列表」。中间标签和右侧 Agent 会同步切换。再从中间待办或右侧建议跳转，观察左树选中项。
 
