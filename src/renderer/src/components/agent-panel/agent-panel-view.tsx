@@ -1146,6 +1146,10 @@ export function ComposerFrame({
   // Fixed heights are temporary overrides. Each mount starts in content-sized mode,
   // including installations that used to persist a tall, empty composer.
   const [height, setHeight] = useState<number | null>(null)
+  const [maxHeight, setMaxHeight] = useState(MAX_COMPOSER_HEIGHT)
+  const resized = height !== null
+  // Keep the chosen height, so it returns when the panel has room for it again.
+  const resizedHeight = height === null ? null : Math.min(height, maxHeight)
   const focusRenderer = useCallback(() => {
     if (rendererFocusRequestPendingRef.current) return
     rendererFocusRequestPendingRef.current = true
@@ -1158,21 +1162,51 @@ export function ComposerFrame({
         rendererFocusRequestPendingRef.current = false
       })
   }, [])
+  const measureMaxHeight = useCallback((): number => {
+    const main = resolvedMainRef.current
+    const composer = composerRef.current
+    const mainBox = main?.getBoundingClientRect()
+    if (!main || !composer || !mainBox?.height) return MAX_COMPOSER_HEIGHT
+    const composerBox = composer.getBoundingClientRect()
+    const messages = main.querySelector(':scope > .agent-messages')
+    // The composer is the last item in the column. Its distance to the bottom is
+    // negative when content overflows, so this excludes every other sibling.
+    const available =
+      mainBox.bottom -
+      composerBox.bottom -
+      (parseFloat(getComputedStyle(composer).marginBottom) || 0) +
+      composerBox.height +
+      (messages?.getBoundingClientRect().height ?? 0)
+    // In a small panel the messages give up their reserved height first.
+    return Math.min(
+      MAX_COMPOSER_HEIGHT,
+      Math.max(MIN_COMPOSER_HEIGHT, available - MIN_MESSAGES_HEIGHT),
+    )
+  }, [resolvedMainRef])
   const clampHeight = useCallback(
-    (nextHeight: number): number => {
-      const mainHeight = resolvedMainRef.current?.getBoundingClientRect().height ?? 0
-      const availableHeight =
-        mainHeight > 0
-          ? Math.max(MIN_COMPOSER_HEIGHT, mainHeight - MIN_MESSAGES_HEIGHT)
-          : nextHeight
-      return Math.min(
-        Math.max(nextHeight, MIN_COMPOSER_HEIGHT),
-        MAX_COMPOSER_HEIGHT,
-        availableHeight,
-      )
-    },
-    [resolvedMainRef],
+    (nextHeight: number): number =>
+      Math.min(Math.max(nextHeight, MIN_COMPOSER_HEIGHT), measureMaxHeight()),
+    [measureMaxHeight],
   )
+
+  useLayoutEffect(() => {
+    const main = resolvedMainRef.current
+    const composer = composerRef.current
+    if (!resized || !main || !composer) return
+    const update = (): void => {
+      const next = measureMaxHeight()
+      // Ignore subpixel differences so our own resize cannot cause another one.
+      setMaxHeight((current) => (Math.abs(current - next) < 1 ? current : next))
+    }
+    update()
+    // Messages fill the remaining space, so they resize whenever a sibling does.
+    const observer = new ResizeObserver(update)
+    observer.observe(main)
+    observer.observe(composer)
+    const messages = main.querySelector(':scope > .agent-messages')
+    if (messages) observer.observe(messages)
+    return () => observer.disconnect()
+  }, [measureMaxHeight, resized, resolvedMainRef])
 
   const startResize = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
@@ -1337,16 +1371,19 @@ export function ComposerFrame({
         aria-label="调整消息区和输入区高度"
         aria-orientation="horizontal"
         aria-valuemin={MIN_COMPOSER_HEIGHT}
-        aria-valuemax={MAX_COMPOSER_HEIGHT}
-        aria-valuenow={height ?? undefined}
+        aria-valuemax={resized ? maxHeight : MAX_COMPOSER_HEIGHT}
+        aria-valuenow={resizedHeight ?? undefined}
         tabIndex={0}
         onPointerDown={startResize}
         onDoubleClick={() => setHeight(null)}
         onKeyDown={(event) => {
           if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
           event.preventDefault()
-          const current =
-            height ?? composerRef.current?.getBoundingClientRect().height ?? MIN_COMPOSER_HEIGHT
+          // Attachments can make the composer taller than its chosen height.
+          const current = Math.max(
+            resizedHeight ?? 0,
+            composerRef.current?.getBoundingClientRect().height ?? 0,
+          )
           setHeight(clampHeight(current + (event.key === 'ArrowUp' ? 12 : -12)))
         }}
       />
@@ -1362,8 +1399,8 @@ export function ComposerFrame({
       )}
       <div
         ref={composerRef}
-        className={`agent-composer-wrap ${height === null ? '' : 'resized'}`}
-        style={height === null ? undefined : { height }}
+        className={`agent-composer-wrap ${resized ? 'resized' : ''}`}
+        style={resizedHeight === null ? undefined : { height: resizedHeight }}
         data-agent-landmark="composer"
         data-agent-command-host={model.commandTarget?.host}
         data-agent-command-epoch={model.commandTarget?.epoch}

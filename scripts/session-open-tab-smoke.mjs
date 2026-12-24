@@ -290,6 +290,17 @@ try {
         (value) => document.querySelector('.agent-panel-side textarea')?.value === value,
         draft + '-edit',
       )
+
+      await page.evaluate(async () => {
+        const { useAgentStore } = await import('/src/stores/agent-store.ts')
+        const store = useAgentStore.getState()
+        for (let i = 0; i < 20; i++)
+          store.addUserMessage(
+            i + ' 这条消息随窗口宽度重新换行。'.repeat(10),
+            store.activeConversationId,
+          )
+      })
+      for (const panel of [center, side]) await checkConversationLayout(panel)
     }
     if (transport === 'codexhost') {
       const select = (id) =>
@@ -323,4 +334,70 @@ try {
   } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 3 })
   }
+}
+
+async function checkConversationLayout(panel) {
+  const result = await panel.evaluate(async (node) => {
+    const list = node.querySelector('.agent-messages')
+    const handle = node.querySelector('.agent-composer-resize-handle')
+    const toolbar = node.querySelector('.agent-composer-toolbar')
+    const originalStyle = node.style.cssText
+    const settle = async () => {
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame)
+    }
+    const bottomGap = () => list.scrollHeight - list.clientHeight - list.scrollTop
+    const wheel = (deltaY, deltaX = 0) =>
+      list.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY, deltaX }))
+    // Simulate a resource resolving after the last render, without changing the timeline.
+    const expansion = document.createElement('div')
+    try {
+      Object.assign(node.style, {
+        position: 'fixed',
+        width: '496px',
+        height: '810px',
+        transition: 'none',
+      })
+      await settle()
+      const rows = list.querySelectorAll('[data-scroll-message]')
+      rows[rows.length - 1].append(expansion)
+      expansion.style.height = '220px'
+      await settle()
+      const afterGrowth = bottomGap()
+      wheel(100000)
+      await settle()
+      wheel(0, 60)
+      node.style.height = '750px'
+      await settle()
+      const afterHorizontal = bottomGap()
+      wheel(-1200)
+      await settle()
+      const top = () => list.getBoundingClientRect().top
+      const anchor = [...rows].find((row) => row.getBoundingClientRect().bottom > top())
+      const offset = () => anchor.getBoundingClientRect().top - top()
+      const before = offset()
+      node.style.width = '320px'
+      await settle()
+      const moved = Math.abs(offset() - before)
+      handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientY: 700 }))
+      window.dispatchEvent(new PointerEvent('pointermove', { clientY: 0 }))
+      window.dispatchEvent(new PointerEvent('pointerup'))
+      await settle()
+      node.style.height = '480px'
+      await settle()
+      const clipped = toolbar.getBoundingClientRect().bottom - node.getBoundingClientRect().bottom
+      return { afterGrowth, afterHorizontal, moved, clipped, historyGap: bottomGap() }
+    } finally {
+      expansion.remove()
+      handle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      node.style.cssText = originalStyle
+      await settle()
+      wheel(100000)
+      await settle()
+    }
+  })
+  console.log('Conversation layout', result)
+  assert(Math.abs(result.afterGrowth) < 2, 'Late resource growth hid the last reply')
+  assert(Math.abs(result.afterHorizontal) < 2, 'Horizontal scrolling cancelled following')
+  assert(result.moved < 2 && result.historyGap > 500, 'Resizing lost the reading position')
+  assert(result.clipped <= 0, 'Reducing pane height clipped the composer toolbar')
 }

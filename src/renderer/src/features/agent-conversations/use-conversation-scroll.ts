@@ -48,25 +48,32 @@ function readingAnchor(list: HTMLDivElement) {
   }
 }
 
+function isAnchorInPlace(
+  list: HTMLDivElement,
+  anchor: NonNullable<ConversationScrollPosition['anchor']>,
+): boolean {
+  return list.children[anchor.index]?.getAttribute('data-scroll-message') === anchor.id
+}
+
 function readingTop(list: HTMLDivElement, position?: ConversationScrollPosition) {
   const anchor = position?.anchor
   if (anchor) {
-    for (let i = 0; i < list.children.length; i++) {
-      const row = list.children[i]!
-      if (row.getAttribute('data-scroll-message') === anchor.id) {
-        anchor.index = i
-        return (
-          list.scrollTop +
-          row.getBoundingClientRect().top -
-          list.getBoundingClientRect().top -
-          anchor.offset
-        )
-      }
+    // The remembered index is only a hint that avoids scanning unchanged lists.
+    if (!isAnchorInPlace(list, anchor)) {
+      anchor.index = Array.from(list.children).findIndex(
+        (row) => row.getAttribute('data-scroll-message') === anchor.id,
+      )
     }
+    const row = list.children[anchor.index]
     // The previous page may be absent after reconnect. Show the latest available
     // messages until the anchor returns or the user chooses a different position.
-    anchor.index = -1
-    return resolveConversationScrollTop(undefined, list)
+    if (!row) return resolveConversationScrollTop(undefined, list)
+    return (
+      list.scrollTop +
+      row.getBoundingClientRect().top -
+      list.getBoundingClientRect().top -
+      anchor.offset
+    )
   }
   return resolveConversationScrollTop(position, list)
 }
@@ -127,7 +134,9 @@ export function useConversationScroll(
   contentRevision: unknown,
 ): ConversationScrollController {
   const listRef = useRef<HTMLDivElement>(null)
-  const viewportRef = useRef<{ width: number; height: number } | null>(null)
+  const viewportRef = useRef<{ width: number; height: number; scrollHeight: number } | null>(null)
+  // Where layout handling last left the list, to recognize scroll events it caused.
+  const settledTopRef = useRef<number | null>(null)
   const followsLatestRef = useRef(true)
   const restoredKeyRef = useRef<string | null>(null)
   const restoringRef = useRef(false)
@@ -143,10 +152,30 @@ export function useConversationScroll(
     deltaY: number
   } | null>(null)
 
+  const moveTo = useCallback((element: HTMLDivElement, top: number) => {
+    element.scrollTop = top
+    settledTopRef.current = element.scrollTop
+  }, [])
+
   const rememberPosition = useCallback(
     (element: HTMLDivElement) => {
-      if (restoringRef.current || !userScrollIntentRef.current) return
+      if (restoringRef.current) return
+      const intended = userScrollIntentRef.current
       const viewport = viewportRef.current
+      // Keyboard scrolling, or a scrollbar held still for a while, has no recent
+      // gesture. While reading, still move the anchor so that a later resize does
+      // not jump back. Skip scrolls caused by restoring or by shrinking content.
+      if (
+        !intended &&
+        (followsLatestRef.current ||
+          !element.clientHeight ||
+          !element.clientWidth ||
+          element.scrollTop === settledTopRef.current ||
+          (viewport &&
+            element.scrollHeight < viewport.scrollHeight &&
+            isConversationNearBottom(element)))
+      )
+        return
       // A layout-induced scroll can arrive before ResizeObserver, while a recent
       // wheel gesture is still marked active. It must not change reading intent.
       if (
@@ -155,6 +184,7 @@ export function useConversationScroll(
       )
         return
       const atBottom = isConversationNearBottom(element)
+      settledTopRef.current = null
       pendingRestoreTopRef.current = null
       scrollPositions.set(conversationKey, {
         scrollTop: element.scrollTop,
@@ -162,6 +192,7 @@ export function useConversationScroll(
         anchor: atBottom ? undefined : readingAnchor(element),
       })
       followsLatestRef.current = atBottom
+      if (!intended) return
       if (userScrollTimerRef.current !== null) window.clearTimeout(userScrollTimerRef.current)
       userScrollTimerRef.current = window.setTimeout(() => {
         userScrollIntentRef.current = false
@@ -184,7 +215,6 @@ export function useConversationScroll(
 
   const handleWheel = useCallback<WheelEventHandler<HTMLDivElement>>(
     (event) => {
-      beginUserScroll()
       if (event.defaultPrevented) return
       const element = event.currentTarget
       const deltaY = normalizeConversationWheelDelta(
@@ -193,6 +223,7 @@ export function useConversationScroll(
         element.clientHeight,
       )
       if (deltaY === 0) return
+      beginUserScroll()
 
       const pending = pendingWheelFallbackRef.current
       if (pending && pending.element === element && pending.startScrollTop === element.scrollTop) {
@@ -242,32 +273,54 @@ export function useConversationScroll(
     followsLatestRef.current = true
     const element = listRef.current
     if (!element) return
-    element.scrollTop = element.scrollHeight
+    moveTo(element, element.scrollHeight)
     scrollPositions.set(conversationKey, { scrollTop: element.scrollTop, atBottom: true })
-  }, [conversationKey])
+  }, [conversationKey, moveTo])
 
-  const restoreAfterPaging = useCallback(
+  const restoreReading = useCallback(
     (element: HTMLDivElement) => {
       const saved = scrollPositions.get(conversationKey)
-      const anchor = saved?.anchor
-      // Ordinary streaming and appended replies leave the reading row in place.
+      if (!saved?.anchor || !element.clientHeight || isAnswering(element)) return
+      const top = readingTop(element, saved)
+      if (Math.abs(element.scrollTop - top) >= 1) moveTo(element, top)
+    },
+    [conversationKey, moveTo],
+  )
+
+  // The single response to any viewport or content size change.
+  const syncLayout = useCallback(
+    (element: HTMLDivElement) => {
+      viewportRef.current = {
+        width: element.clientWidth,
+        height: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+      }
+      settledTopRef.current = element.scrollTop
       if (
-        !anchor ||
-        element.children[anchor.index]?.getAttribute('data-scroll-message') === anchor.id
+        restoredKeyRef.current !== conversationKey ||
+        restoringRef.current ||
+        element.clientHeight === 0 ||
+        element.clientWidth === 0 ||
+        isAnswering(element)
       )
         return
-      if (!element.clientHeight || isAnswering(element)) return
-      const top = readingTop(element, saved)
-      if (Math.abs(element.scrollTop - top) >= 1) element.scrollTop = top
+      // Only a reader already following the latest message should move with it.
+      if (!followsLatestRef.current) return restoreReading(element)
+      moveTo(element, element.scrollHeight)
+      scrollPositions.set(conversationKey, { scrollTop: element.scrollTop, atBottom: true })
     },
-    [conversationKey],
+    [conversationKey, moveTo, restoreReading],
   )
 
   useLayoutEffect(() => {
     const element = listRef.current
     if (!element) return
 
-    viewportRef.current = { width: element.clientWidth, height: element.clientHeight }
+    viewportRef.current = {
+      width: element.clientWidth,
+      height: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+    }
     userScrollIntentRef.current = false
     if (userScrollTimerRef.current !== null) {
       window.clearTimeout(userScrollTimerRef.current)
@@ -278,14 +331,14 @@ export function useConversationScroll(
     restoringRef.current = true
     pendingRestoreTopRef.current =
       saved && !saved.atBottom && !saved.anchor ? saved.scrollTop : null
-    element.scrollTop = readingTop(element, saved)
+    moveTo(element, readingTop(element, saved))
     followsLatestRef.current = saved?.atBottom ?? true
     restoredKeyRef.current = conversationKey
 
     // Two frames cover deferred workspace hydration without treating our own scroll as user intent.
     restoreFrameRef.current = requestAnimationFrame(() => {
       if (restoredKeyRef.current !== conversationKey) return
-      if (!isAnswering(element)) element.scrollTop = readingTop(element, saved)
+      if (!isAnswering(element)) moveTo(element, readingTop(element, saved))
       restoreFrameRef.current = requestAnimationFrame(() => {
         if (restoredKeyRef.current !== conversationKey) return
         restoringRef.current = false
@@ -293,6 +346,8 @@ export function useConversationScroll(
         const maximum = Math.max(0, element.scrollHeight - element.clientHeight)
         if (pendingTop !== null && maximum >= pendingTop) pendingRestoreTopRef.current = null
         restoreFrameRef.current = null
+        // Size changes reported during restoration were deferred until now.
+        syncLayout(element)
       })
     })
 
@@ -302,7 +357,7 @@ export function useConversationScroll(
         restoreFrameRef.current = null
       }
     }
-  }, [conversationKey])
+  }, [conversationKey, moveTo, syncLayout])
 
   useLayoutEffect(() => {
     if (restoredKeyRef.current !== conversationKey) return
@@ -311,13 +366,16 @@ export function useConversationScroll(
       const element = listRef.current
       if (!element) return
       const maximum = Math.max(0, element.scrollHeight - element.clientHeight)
-      element.scrollTop = Math.min(pendingTop, maximum)
+      moveTo(element, Math.min(pendingTop, maximum))
       if (!restoringRef.current && maximum >= pendingTop) pendingRestoreTopRef.current = null
       return
     }
     if (!followsLatestRef.current) {
       const element = listRef.current
-      if (element) restoreAfterPaging(element)
+      const anchor = scrollPositions.get(conversationKey)?.anchor
+      // Paging moves the anchor to another index. Streaming and appended replies
+      // do not, so they skip layout reads here; the observer handles size changes.
+      if (element && anchor && !isAnchorInPlace(element, anchor)) restoreReading(element)
       return
     }
     if (followFrameRef.current !== null) cancelAnimationFrame(followFrameRef.current)
@@ -325,7 +383,7 @@ export function useConversationScroll(
       if (restoredKeyRef.current !== conversationKey || !followsLatestRef.current) return
       const element = listRef.current
       if (!element || isAnswering(element)) return
-      element.scrollTop = element.scrollHeight
+      moveTo(element, element.scrollHeight)
       scrollPositions.set(conversationKey, { scrollTop: element.scrollTop, atBottom: true })
       followFrameRef.current = null
     })
@@ -336,30 +394,41 @@ export function useConversationScroll(
         followFrameRef.current = null
       }
     }
-  }, [contentRevision, conversationKey, restoreAfterPaging])
+  }, [contentRevision, conversationKey, moveTo, restoreReading])
 
   useLayoutEffect(() => {
     const element = listRef.current
     if (!element) return
-    const observer = new ResizeObserver(() => {
-      viewportRef.current = { width: element.clientWidth, height: element.clientHeight }
-      // Composer growth changes the viewport without changing message content.
-      // Only a reader already following the latest message should move with it.
-      if (
-        restoredKeyRef.current !== conversationKey ||
-        restoringRef.current ||
-        isAnswering(element) ||
-        element.clientHeight === 0 ||
-        element.clientWidth === 0
-      )
-        return
-      if (!followsLatestRef.current) return restoreAfterPaging(element)
-      element.scrollTop = element.scrollHeight
-      scrollPositions.set(conversationKey, { scrollTop: element.scrollTop, atBottom: true })
+    const sizes = new ResizeObserver(() => syncLayout(element))
+    const observeRow = (row: Element) => sizes.observe(row, { box: 'border-box' })
+    sizes.observe(element)
+    // The list's own box does not grow with its content, so watch each row too.
+    // Rows are bound once; afterwards only added and removed rows are touched.
+    Array.from(element.children).forEach(observeRow)
+    const rows = new MutationObserver((records) => {
+      let removed = false
+      for (const record of records) {
+        record.removedNodes.forEach((node) => {
+          if (!(node instanceof Element)) return
+          sizes.unobserve(node)
+          removed = true
+        })
+        record.addedNodes.forEach((node) => {
+          if (node instanceof Element) observeRow(node)
+        })
+      }
+      if (removed) {
+        // A removed row reports no resize. Observing again requests one callback.
+        sizes.unobserve(element)
+        sizes.observe(element)
+      }
     })
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [conversationKey, restoreAfterPaging])
+    rows.observe(element, { childList: true })
+    return () => {
+      rows.disconnect()
+      sizes.disconnect()
+    }
+  }, [conversationKey, syncLayout])
 
   useLayoutEffect(
     () => () => {
