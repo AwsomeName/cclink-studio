@@ -16,6 +16,7 @@ import {
   useDiaryNavigation,
 } from '../../features/workspace-open/personal-diary-navigation'
 import { PlanSidebarSlot } from '../../features/space-host/plan-sidebar'
+import { SidebarHeightSash } from '../sidebar/SidebarHeightSash'
 import { openDiarySync } from '../../features/workspace-open/open-diary-sync'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { openCompanyWorkspace } from '../../features/company-workspace/company-workspace-commands'
@@ -54,7 +55,7 @@ import {
   IconUser,
   IconSend,
 } from '../common/Icons'
-import { isProjectNavPanel } from '../../stores/ui-store'
+import { isProjectNavPanel, isViewingProjectNav } from '../../stores/ui-store'
 import { isStandardProject } from '../../stores/workspace-store'
 import type { ActivityPanel } from '../../types'
 import {
@@ -111,38 +112,50 @@ const WORK_MODE_ICONS: Record<WorkTaskMode, React.ComponentType<{ size?: number 
   'board-check': ActivityProductionIcon,
 }
 
+/** 日历是否占据快捷入口下方；App 与 ActivityBar 共用，避免重复分隔条。 */
+export function useDiarySidebarLayout() {
+  const diary = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type === 'diary')
+  const activeRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const personalPath = useFixedSpacesStore((s) => s.spaces?.personal?.workspacePath)
+  const personal = useDiaryNavigation((s) =>
+    s.personal?.path === personalPath ? s.personal?.layout : undefined,
+  )
+  const shown = useUIStore((s) => isViewingProjectNav(s))
+  const isPersonal = activeRef.kind === 'local' && activeRef.path === personalPath
+  const layout = isPersonal && personal ? personal : defaultSpace
+  const showCalendar = diary && shown && (!isPersonal || layout.calendar)
+  return { personalPath: isPersonal ? personalPath : null, isPersonal, layout, showCalendar }
+}
+
 export function ActivityBar({
   children,
+  hasPlanSidebar = false,
   ...props
-}: React.HTMLAttributes<HTMLDivElement> = {}): React.ReactElement {
+}: React.HTMLAttributes<HTMLDivElement> & { hasPlanSidebar?: boolean } = {}): React.ReactElement {
   return (
     <div
       {...props}
       className={props.className ? 'activity-bar ' + props.className : 'activity-bar'}
     >
-      {children ?? <ProjectActivities />}
+      {children ?? <ProjectActivities hasPlanSidebar={hasPlanSidebar} />}
     </div>
   )
 }
 
-function ProjectActivities(): React.ReactElement {
+function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): React.ReactElement {
   const workspaceType = useWorkspaceStore(
     (state) => state.settingsSnapshot?.settings.type ?? 'general',
   )
   const terminalReason = useTerminalReason()
   const diaryPage = useDiaryNavigation((state) => state.page)
   const activeRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
+  const { personalPath, isPersonal, layout, showCalendar } = useDiarySidebarLayout()
   const customRoot = useWorkspaceStore((s) =>
     s.settingsSnapshot?.customSpace ? s.settingsSnapshot.workspacePath : undefined,
   )
   const customNav = useCustomNavigation((s) => s.current)
   const custom = activeRef.kind === 'local' && customRoot === activeRef.path
-  const isPersonal = activeRef.kind === 'local' && activeRef.path === personalPath
-  const syncIndicator = useDiarySyncIndicator(isPersonal ? personalPath : null)
-  const personal = useDiaryNavigation((state) => state.personal)
-  const layout =
-    isPersonal && personal && personal.path === personalPath ? personal.layout : defaultSpace
+  const syncIndicator = useDiarySyncIndicator(personalPath)
   const customPages =
     isPersonal &&
     layout !== defaultSpace &&
@@ -625,20 +638,29 @@ function ProjectActivities(): React.ReactElement {
           retry={jobs?.error ? () => retry((n) => n + 1) : undefined}
         />
       </div>
-      {showPlans && activeRef.kind === 'local' && <PlanSidebarSlot workspace={activeRef.path} />}
-      {workspaceType === 'diary' && (!isPersonal || layout.calendar) && sidebarVisible && nav && (
-        <details
-          key={showPlans ? 'plans' : 'calendar'}
-          open={!showPlans}
-          className="activity-calendar"
-        >
-          <summary>
-            <IconChevronRight size={12} className="calendar-collapsed" />
-            <IconChevronDown size={12} className="calendar-expanded" />
-            日历
-          </summary>
-          <DiaryCalendar />
-        </details>
+      {(showCalendar || hasPlanSidebar) && (
+        <SidebarHeightSash key={workspaceRefKey(activeRef)} pane="shortcuts" />
+      )}
+      {(showPlans || showCalendar) && (
+        <div className="activity-below">
+          {showPlans && activeRef.kind === 'local' && (
+            <PlanSidebarSlot workspace={activeRef.path} />
+          )}
+          {showCalendar && (
+            <details
+              key={showPlans ? 'plans' : 'calendar'}
+              open={!showPlans}
+              className="activity-calendar"
+            >
+              <summary>
+                <IconChevronRight size={12} className="calendar-collapsed" />
+                <IconChevronDown size={12} className="calendar-expanded" />
+                日历
+              </summary>
+              <DiaryCalendar />
+            </details>
+          )}
+        </div>
       )}
     </>
   )

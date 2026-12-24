@@ -30,7 +30,7 @@ function measure(sash: HTMLElement, pane: Pane) {
       ? adjacent.classList.contains('fill')
         ? adjacent.offsetHeight - MIN_LEFT_SESSIONS_HEIGHT
         : Infinity // A folded list leaves the rest of the sidebar empty.
-      : adjacent.clientHeight - 110
+      : adjacent.clientHeight - (adjacent.classList.contains('activity-below') ? 30 : 110)
   const limit = shortcuts ? target.scrollHeight : (sash.parentElement?.clientHeight ?? 0) * 0.7
   const max = Math.max(min, Math.floor(Math.min(limit, height + free)))
   return { target, height, min, max }

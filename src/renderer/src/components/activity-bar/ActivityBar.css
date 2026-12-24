@@ -179,11 +179,6 @@
   background: var(--status-warning, #d99432);
 }
 
-.activity-bar:has(> .activity-plan-slot:not(:empty)) {
-  flex: 1 1 0;
-  display: flex;
-  flex-direction: column;
-}
 .activity-plan-slot:not(:empty) {
   flex: 1 0 200px;
   min-height: 200px;
@@ -191,7 +186,7 @@
   display: flex;
   flex-direction: column;
 }
-.activity-bar:has(> .activity-plan-slot) > :is(.activity-bar-main, .activity-calendar) {
+.activity-below > .activity-calendar {
   flex: none;
 }
 
@@ -226,9 +221,33 @@
   flex-direction: column;
 }
 .activity-bar-main:has(.standard-project-grid),
-.activity-bar:has(+ .shortcut-sash) .standard-project-grid {
+.activity-bar:has(+ .shortcut-sash) .standard-project-grid,
+.activity-bar-main:has(+ .shortcut-sash) .standard-project-grid {
   min-height: 46px;
 }
+/* Calendar or plans below the shortcuts: the sash sits inside the bar. */
+.activity-bar:has(> .shortcut-sash) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  max-height: none;
+  overflow: hidden;
+}
+.activity-bar-main:has(+ .shortcut-sash) {
+  border-bottom: 1px solid var(--border-color);
+}
+.activity-bar-main:has(+ .shortcut-sash):has(.custom-project-grid) {
+  max-height: var(--pane-preview, var(--shortcut-height, 45vh));
+  overflow: auto;
+}
+.shortcut-sash + .activity-below {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 30px;
+  overflow: auto;
+}
+
 .activity-grid.standard-project-grid {
   grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
   gap: 4px;

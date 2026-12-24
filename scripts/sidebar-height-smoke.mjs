@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { makeHome } from './diary-acceptance-lib.mjs'
+import { firstUse, makeHome } from './diary-acceptance-lib.mjs'
 
 process.env.DIARY_BUILD ??= 'out'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-shortcut-height-')))
@@ -92,17 +92,19 @@ try {
   const height = async (selector) => page.locator(selector).evaluate((el) => el.offsetHeight)
   const grid = '.standard-project-grid'
   const sash = '.shortcut-sash'
-  const drag = async (selector, dy, cancel = false) => {
+  const drag = async (selector, dy, { cancel = false, edge } = {}) => {
     const handle = page.locator(selector)
     await handle.hover()
     const { x, y, width, height } = await handle.boundingBox()
-    await page.mouse.move(x + width / 2, y + height / 2)
+    // Start on the visible pane boundary even if the transparent handle is offset.
+    const startY = edge ? (await page.locator(edge).boundingBox()).y : y + height / 2
+    await page.mouse.move(x + width / 2, startY)
     await page.mouse.down()
     assert.ok(
       await handle.evaluate((el) => el === document.activeElement),
       'Pointer missed ' + selector,
     )
-    await page.mouse.move(x + width / 2, y + height / 2 + dy, { steps: 6 })
+    await page.mouse.move(x + width / 2, startY + dy, { steps: 6 })
     if (cancel) await page.keyboard.press('Escape')
     if (!cancel) {
       const preview = await handle.evaluate((el) => {
@@ -114,13 +116,17 @@ try {
       console.log(selector, 'drag', dy, 'preview', preview)
     }
     await page.mouse.up()
+    if (edge) {
+      const after = await page.locator(edge).boundingBox()
+      assert.equal(after.y, startY + (cancel ? 0 : dy), edge + ' follows pointer')
+    }
   }
   const initial = await height(grid)
   console.log('Initial height', initial)
   assert.ok(initial > 96)
   await drag(sash, 96 - initial)
   assert.equal(await height(grid), 96)
-  await drag(sash, 25, true)
+  await drag(sash, 25, { cancel: true })
   assert.equal(await height(grid), 96)
   await drag(sash, 32)
   assert.equal(await height(grid), 128)
@@ -275,6 +281,32 @@ try {
   await openRemote()
   assert.equal(await height(grid), remoteHeight - 16)
   console.log('Direct resize, panel switch and local/remote height restoration passed')
+
+  // 我的空间：快捷入口/日历、日历/项目会话两条边界。
+  await session.close()
+  session = await makeHome(root, 'diary', { browserAutomationMode: 'legacy-cdp', background: true })
+  page = await session.launch({ HOME: session.home, CODEX_HOME: join(root, 'codex'), TMPDIR: root })
+  await firstUse(session)
+  await page.locator('.activity-calendar[open] .diary-calendar').waitFor()
+  const heading = page.locator('.dock-heading')
+  if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click()
+  await page.locator('.dock-sash').waitFor()
+  assert.equal(await page.locator('.shortcut-sash').count(), 1)
+  const shortcuts = await height(grid)
+  const sessions = await height('#project-sessions')
+  const calendarEdge = { edge: '.activity-calendar' }
+  const sessionsEdge = { edge: '#project-sessions' }
+  await drag(sash, -48, calendarEdge)
+  assert.equal(await height(grid), shortcuts - 48)
+  assert.equal(await height('#project-sessions'), sessions)
+  await drag(sash, 16, calendarEdge)
+  assert.equal(await height(grid), shortcuts - 32)
+  await drag('.dock-sash', -32, sessionsEdge)
+  assert.equal(await height('#project-sessions'), sessions + 32)
+  await drag('.dock-sash', 16, sessionsEdge)
+  assert.equal(await height('#project-sessions'), sessions + 16)
+  assert.equal(await height(grid), shortcuts - 32)
+  console.log('Diary home: both boundaries drag independently')
 } catch (error) {
   if (session?.page && !session.page.isClosed())
     console.log((await session.page.locator('body').innerText()).slice(0, 800))

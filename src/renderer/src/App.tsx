@@ -20,7 +20,7 @@ import {
 import { useThemeStore } from './stores/theme-store'
 import { openWorkspaceSettings } from './features/workspace-open/WorkspaceSettingsForm'
 import { currentSidebarPanel, isProjectNavPanel } from './stores/ui-store'
-import { ActivityBar } from './components/activity-bar/ActivityBar'
+import { ActivityBar, useDiarySidebarLayout } from './components/activity-bar/ActivityBar'
 import { SidebarHeightSash } from './components/sidebar/SidebarHeightSash'
 import { Sidebar } from './components/sidebar/Sidebar'
 import { Workbench } from './components/workbench/Workbench'
@@ -131,13 +131,17 @@ function WorkspaceSidebar({
   const shortcutHeight = useUIStore((s) => s.shortcutHeight)
   // Plan navigation shares the sidebar height from inside the activity bar.
   const hasPlanSidebar = useHasPlanSidebar(workspace.kind === 'local' ? workspace.path : undefined)
-  const shortcutsAboveSessions = workspace.kind !== 'global' && !diary && !hasPlanSidebar
+  const { showCalendar } = useDiarySidebarLayout()
+  // When true, ActivityBar owns the shortcut sash, above the calendar or plans.
+  const hasBelowShortcuts = showCalendar || hasPlanSidebar
+  const shortcutsAboveSessions = workspace.kind !== 'global' && !hasBelowShortcuts
   const settingsActive = inHub ? sourcesPath === path : projectSettingsActive
   return (
     <>
       {visible && (
         <ActivityBar
           id="workspace-shortcuts"
+          hasPlanSidebar={hasPlanSidebar}
           style={
             shortcutHeight === null
               ? undefined
@@ -181,7 +185,7 @@ function WorkspaceSidebar({
           key={JSON.stringify([workspaceRefKey(workspace), hubSource])}
           workspace={workspace}
           hubSource={hubSource}
-          hasPanel={hasPanel || hasPlanSidebar}
+          hasPanel={hasPanel || hasBelowShortcuts}
           defaultExpanded={!diary || hasPanel}
           revealChatLayout={revealChatLayout}
         />
