@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CCLink Studio 右下角版本入口交互原型</title>
+  <style>
+    :root {
+      --bg-page: #141518;
+      --bg-card: #1d1f24;
+      --bg-workbench: #1e1e1e;
+      --border-subtle: #2e3138;
+      --text-primary: #e6e8ec;
+      --text-secondary: #9aa0aa;
+      --status-bg: #007acc;
+      --status-hover: rgba(255, 255, 255, 0.14);
+      --status-active: rgba(255, 255, 255, 0.22);
+      --status-divider: rgba(255, 255, 255, 0.28);
+      --menu-bg: #25272d;
+      --menu-border: #3a3e47;
+      --menu-hover: #2f5c8f;
+      --focus-ring: #ffffff;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg-page);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Helvetica Neue", sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .stage {
+      width: 100%;
+      max-width: 820px;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .header h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 2px;
+    }
+
+    .segmented button,
+    .toggle-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 4px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .segmented button:hover,
+    .toggle-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .segmented button.active {
+      background: #2f343d;
+      color: #ffffff;
+    }
+
+    .toggle-btn {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 5px 10px;
+    }
+
+    .toggle-btn.active {
+      border-color: #3d7cc0;
+      color: #cfe4ff;
+    }
+
+    .panel {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      overflow: visible;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    .panel-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(0, 122, 204, 0.22);
+      color: #8cc4ff;
+      border: 1px solid rgba(0, 122, 204, 0.42);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .badge.old {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-secondary);
+      border-color: var(--border-subtle);
+    }
+
+    .viewport-shell {
+      padding: 16px;
+      background: #17181c;
+      border-radius: 0 0 10px 10px;
+      display: flex;
+      justify-content: flex-end;
+      min-width: 0;
+    }
+
+    .studio-crop {
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      border: 1px solid #2b2e36;
+      border-radius: 6px;
+      background: var(--bg-workbench);
+      transition: width 0.22s ease;
+      position: relative;
+      container-type: inline-size;
+    }
+
+    .studio-crop.mode-normal {
+      width: 100%;
+    }
+
+    .studio-crop.mode-narrow {
+      width: 440px;
+    }
+
+    .studio-crop.mode-ultra {
+      width: 280px;
+    }
+
+    .workbench-edge {
+      height: 52px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-end;
+      color: #6f7682;
+      font-size: 11px;
+      border-bottom: 1px solid #2a2c32;
+      background: linear-gradient(180deg, #1b1c20 0%, #1e1f24 100%);
+      border-radius: 5px 5px 0 0;
+      user-select: none;
+    }
+
+    .status-bar {
+      height: 24px;
+      background: var(--status-bg);
+      color: #ffffff;
+      font-size: 12px;
+      line-height: 1;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 0 6px;
+      gap: 2px;
+      border-radius: 0 0 5px 5px;
+      position: relative;
+      user-select: none;
+      min-width: 0;
+    }
+
+    .status-item {
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 3px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: #ffffff;
+      text-decoration: none;
+      background: transparent;
+      border: none;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      position: relative;
+      transition: background 0.12s ease;
+    }
+
+    .status-item:hover {
+      background: var(--status-hover);
+    }
+
+    .status-item:active {
+      background: var(--status-active);
+    }
+
+    .status-item:focus-visible {
+      outline: 1.5px solid var(--focus-ring);
+      outline-offset: -1px;
+    }
+
+    .status-item.static {
+      cursor: default;
+      opacity: 0.94;
+    }
+
+    .status-item.static:hover {
+      background: transparent;
+    }
+
+    .status-divider {
+      width: 1px;
+      height: 12px;
+      background: var(--status-divider);
+      margin: 0 3px;
+      flex-shrink: 0;
+    }
+
+    .icon {
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+      display: inline-block;
+    }
+
+    /* 新版版本项不裁剪 overflow，确保绝对定位提示可见 */
+    .version-item {
+      max-width: 160px;
+      padding: 0 4px;
+      overflow: visible;
+    }
+
+    /* 仅旧版按应用现状 160px 含左右各 4px 内边距裁剪 */
+    .version-item.old-truncated {
+      max-width: 160px;
+      padding: 0 4px;
+      font-size: 12px;
+      line-height: 20px;
+      display: inline-block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex-shrink: 1;
+      min-width: 0;
+    }
+
+    .version-prefix {
+      display: inline;
+    }
+
+    .version-number {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 预设窄屏与实际容器窄屏同步适配 */
+    .mode-narrow .version-prefix,
+    .mode-narrow .hide-on-narrow {
+      display: none;
+    }
+
+    .mode-ultra .hide-on-narrow,
+    .mode-ultra .hide-on-ultra,
+    .mode-ultra .version-item-direct {
+      display: none;
+    }
+
+    .more-trigger {
+      display: none;
+    }
+
+    .mode-ultra .more-trigger {
+      display: inline-flex;
+    }
+
+    @container (max-width: 470px) {
+      .version-prefix,
+      .hide-on-narrow {
+        display: none;
+      }
+    }
+
+    @container (max-width: 310px) {
+      .hide-on-ultra,
+      .version-item-direct {
+        display: none;
+      }
+
+      .more-trigger {
+        display: inline-flex;
+      }
+    }
+
+    /* 悬停与键盘聚焦提示气泡 */
+    .tooltip {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 8px);
+      background: #1f2228;
+      color: #f0f2f5;
+      border: 1px solid #393d47;
+      border-radius: 6px;
+      padding: 6px 9px;
+      font-size: 11px;
+      line-height: 1.45;
+      white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 0.14s ease, transform 0.14s ease;
+      z-index: 30;
+    }
+
+    .version-item:hover .tooltip,
+    .version-item:focus-visible .tooltip {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .tooltip-sub {
+      color: #9aa2b0;
+      display: block;
+      margin-top: 2px;
+    }
+
+    /* 右键菜单与更多菜单 */
+    .popup-menu {
+      position: fixed;
+      min-width: 196px;
+      background: var(--menu-bg);
+      border: 1px solid var(--menu-border);
+      border-radius: 7px;
+      padding: 4px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+      z-index: 100;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .popup-menu.open {
+      display: flex;
+    }
+
+    .menu-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      width: 100%;
+      padding: 6px 10px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 12px;
+      text-decoration: none;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .menu-item:hover,
+    .menu-item:focus-visible {
+      background: var(--menu-hover);
+      outline: none;
+    }
+
+    .menu-hint {
+      font-size: 11px;
+      color: #aeb6c4;
+    }
+
+    .menu-sep {
+      height: 1px;
+      background: #343842;
+      margin: 3px 4px;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%) translateY(10px);
+      background: #23262e;
+      color: #eef1f6;
+      border: 1px solid #3c414d;
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-size: 12px;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.16s ease;
+      z-index: 120;
+      max-width: calc(100vw - 24px);
+      text-align: center;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .meta-note {
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      padding: 0 2px;
+    }
+
+    .meta-note a {
+      color: #8cc4ff;
+      text-decoration: none;
+      word-break: break-all;
+    }
+
+    .meta-note a:hover {
+      text-decoration: underline;
+    }
+
+    @media (max-width: 520px) {
+      body {
+        padding: 16px 10px;
+      }
+
+      .viewport-shell {
+        padding: 12px 10px;
+      }
+
+      .panel-label {
+        padding: 9px 12px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <header class="header">
+      <h1>右下角版本入口</h1>
+      <div class="controls" aria-label="演示控件">
+        <div class="segmented" role="group" aria-label="宽度预设">
+          <button type="button" class="active" data-width="normal">常规</button>
+          <button type="button" data-width="narrow">窄屏</button>
+          <button type="button" data-width="ultra">极窄</button>
+        </div>
+        <button type="button" class="toggle-btn active" id="toggleUpdateBtn" aria-pressed="true">
+          下载更新 6%
+        </button>
+      </div>
+    </header>
+
+    <section class="panel" aria-label="新版状态栏">
+      <div class="panel-label">
+        <span>新版</span>
+        <span class="badge" id="modeBadge">常规 · 完整显示</span>
+      </div>
+      <div class="viewport-shell">
+        <div class="studio-crop mode-normal" id="newCrop">
+          <div class="workbench-edge">工作台右下角</div>
+          <div class="status-bar" role="contentinfo" aria-label="Studio 状态栏右侧">
+            <span class="status-item static hide-on-narrow" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+                <path d="M2.5 6.2h2.6l3.2-2.7v9L5.1 9.8H2.5z" />
+                <path d="M11 5.4c1.2 1.4 1.2 3.8 0 5.2" stroke-linecap="round" />
+              </svg>
+              朗读
+            </span>
+            <span class="status-item static hide-on-narrow" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+                <circle cx="8" cy="8" r="5.5" />
+                <circle cx="8" cy="8" r="2.2" fill="currentColor" />
+              </svg>
+              录屏
+            </span>
+            <span class="status-item static hide-on-ultra" title="真实应用中点击复制诊断信息" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+                <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
+                <path d="M5 6.5h6M5 9.5h4" stroke-linecap="round" />
+              </svg>
+              框架日志
+            </span>
+
+            <button type="button" class="status-item" id="updateBtn" title="演示更新按钮，与版本入口独立">
+              <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+                <path d="M8 2.8v6.7M5.5 7.2 8 9.7l2.5-2.5" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M3 12.2h10" stroke-linecap="round" />
+              </svg>
+              <span id="updateLabel">下载更新 6%</span>
+            </button>
+
+            <span class="status-divider hide-on-ultra" aria-hidden="true"></span>
+
+            <a
+              id="versionLink"
+              class="status-item version-item version-item-direct"
+              href="https://github.com/AwsomeName/cclink-studio"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="CCLink Studio v0.3.38，点击打开 GitHub 仓库，右键复制版本号"
+            >
+              <span><span class="version-prefix">CCLink Studio </span><span class="version-number">v0.3.38</span></span>
+              <span class="tooltip" role="tooltip">
+                CCLink Studio v0.3.38
+                <span class="tooltip-sub">点击打开 GitHub 仓库 · 右键复制版本号</span>
+              </span>
+            </a>
+
+            <button
+              type="button"
+              class="status-item more-trigger"
+              id="moreBtn"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              aria-label="更多状态栏项"
+              title="更多状态栏项"
+            >
+              ···
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="旧版现状对比">
+      <div class="panel-label">
+        <span>旧版对照</span>
+        <span class="badge old">160px 原样截断</span>
+      </div>
+      <div class="viewport-shell">
+        <div class="studio-crop mode-normal">
+          <div class="status-bar" style="border-radius: 5px;">
+            <span class="status-item static">
+              <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+                <path d="M8 2.8v6.7M5.5 7.2 8 9.7l2.5-2.5" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M3 12.2h10" stroke-linecap="round" />
+              </svg>
+              <span id="oldUpdateLabel">下载更新 6%</span>
+            </span>
+            <span class="status-divider" aria-hidden="true"></span>
+            <span class="status-item static version-item old-truncated" title="CCLink Studio 开源版 v0.3.38">
+              CCLink Studio 开源版 v0.3.38
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="meta-note">
+      <a href="https://github.com/AwsomeName/cclink-studio" target="_blank" rel="noopener noreferrer">
+        https://github.com/AwsomeName/cclink-studio
+      </a>
+      <span>右键复制版本号 · 支持 Tab 与 Enter</span>
+    </div>
+  </main>
+
+  <div class="popup-menu" id="contextMenu" role="menu" aria-label="版本操作菜单">
+    <button type="button" class="menu-item" id="copyVersionAction" role="menuitem">
+      <span>复制版本号</span>
+      <span class="menu-hint">v0.3.38</span>
+    </button>
+    <div class="menu-sep"></div>
+    <a
+      class="menu-item"
+      href="https://github.com/AwsomeName/cclink-studio"
+      target="_blank"
+      rel="noopener noreferrer"
+      role="menuitem"
+      id="ctxOpenRepo"
+    >
+      <span>打开 GitHub 仓库</span>
+      <span class="menu-hint">↗</span>
+    </a>
+  </div>
+
+  <div class="popup-menu" id="moreMenu" role="menu" aria-label="更多状态栏项">
+    <a
+      class="menu-item"
+      href="https://github.com/AwsomeName/cclink-studio"
+      target="_blank"
+      rel="noopener noreferrer"
+      role="menuitem"
+      id="moreOpenRepo"
+    >
+      <span>CCLink Studio v0.3.38</span>
+      <span class="menu-hint">GitHub ↗</span>
+    </a>
+    <button type="button" class="menu-item" id="moreCopyVersion" role="menuitem">
+      <span>复制版本号</span>
+      <span class="menu-hint">v0.3.38</span>
+    </button>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      const VERSION_TEXT = 'v0.3.38';
+      const newCrop = document.getElementById('newCrop');
+      const modeBadge = document.getElementById('modeBadge');
+      const widthButtons = document.querySelectorAll('[data-width]');
+      const toggleUpdateBtn = document.getElementById('toggleUpdateBtn');
+      const updateBtn = document.getElementById('updateBtn');
+      const updateLabel = document.getElementById('updateLabel');
+      const oldUpdateLabel = document.getElementById('oldUpdateLabel');
+      const versionLink = document.getElementById('versionLink');
+      const contextMenu = document.getElementById('contextMenu');
+      const copyVersionAction = document.getElementById('copyVersionAction');
+      const moreBtn = document.getElementById('moreBtn');
+      const moreMenu = document.getElementById('moreMenu');
+      const moreCopyVersion = document.getElementById('moreCopyVersion');
+      const toast = document.getElementById('toast');
+
+      let downloading = true;
+      let progress = 6;
+      let toastTimer = null;
+
+      const badgeText = {
+        normal: '常规 · 完整显示',
+        narrow: '窄屏 · 保留版本号',
+        ultra: '极窄 · 更多菜单'
+      };
+
+      function showToast(msg) {
+        toast.textContent = msg;
+        toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('show'), 2000);
+      }
+
+      function closeMenus() {
+        contextMenu.classList.remove('open');
+        moreMenu.classList.remove('open');
+        moreBtn.setAttribute('aria-expanded', 'false');
+      }
+
+      function copyVersion() {
+        closeMenus();
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(VERSION_TEXT).then(
+            () => showToast('已复制 ' + VERSION_TEXT),
+            () => fallbackCopy(VERSION_TEXT)
+          );
+        } else {
+          fallbackCopy(VERSION_TEXT);
+        }
+      }
+
+      function fallbackCopy(text) {
+        const input = document.createElement('textarea');
+        input.value = text;
+        input.setAttribute('readonly', '');
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        let ok = false;
+        try {
+          ok = document.execCommand('copy');
+        } catch (_) {
+          ok = false;
+        }
+        document.body.removeChild(input);
+        if (ok) {
+          showToast('已复制 ' + text);
+        } else {
+          showToast('复制失败，请手动复制 ' + text);
+        }
+      }
+
+      widthButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          closeMenus();
+          const mode = btn.dataset.width;
+          widthButtons.forEach((b) => b.classList.toggle('active', b === btn));
+          newCrop.classList.remove('mode-normal', 'mode-narrow', 'mode-ultra');
+          newCrop.classList.add('mode-' + mode);
+          modeBadge.textContent = badgeText[mode];
+        });
+      });
+
+      function syncUpdateUI() {
+        const text = downloading ? '下载更新 ' + progress + '%' : '检查更新';
+        updateLabel.textContent = text;
+        oldUpdateLabel.textContent = text;
+        toggleUpdateBtn.textContent = text;
+        toggleUpdateBtn.classList.toggle('active', downloading);
+        toggleUpdateBtn.setAttribute('aria-pressed', String(downloading));
+      }
+
+      toggleUpdateBtn.addEventListener('click', () => {
+        downloading = !downloading;
+        if (downloading) progress = 6;
+        syncUpdateUI();
+      });
+
+      updateBtn.addEventListener('click', () => {
+        closeMenus();
+        if (downloading) {
+          progress = progress >= 96 ? 6 : progress + 15;
+          syncUpdateUI();
+          showToast('演示进度 ' + progress + '%（与版本入口独立）');
+        } else {
+          showToast('演示检查更新（与版本入口独立）');
+        }
+      });
+
+      versionLink.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        closeMenus();
+        const menuW = 204;
+        const menuH = 78;
+        const left = Math.max(8, Math.min(e.clientX, window.innerWidth - menuW - 8));
+        const top = Math.max(8, e.clientY - menuH);
+        contextMenu.style.left = left + 'px';
+        contextMenu.style.top = top + 'px';
+        contextMenu.classList.add('open');
+      });
+
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isOpen = moreMenu.classList.contains('open');
+        closeMenus();
+        if (!isOpen) {
+          const rect = moreBtn.getBoundingClientRect();
+          const menuW = 210;
+          const left = Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8));
+          moreMenu.style.left = left + 'px';
+          moreMenu.style.top = Math.max(8, rect.top - 74) + 'px';
+          moreMenu.classList.add('open');
+          moreBtn.setAttribute('aria-expanded', 'true');
+        }
+      });
+
+      copyVersionAction.addEventListener('click', copyVersion);
+      moreCopyVersion.addEventListener('click', copyVersion);
+
+      document.getElementById('ctxOpenRepo').addEventListener('click', closeMenus);
+      document.getElementById('moreOpenRepo').addEventListener('click', closeMenus);
+
+      document.addEventListener('click', (e) => {
+        if (!contextMenu.contains(e.target) && !moreMenu.contains(e.target) && e.target !== moreBtn) {
+          closeMenus();
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeMenus();
+      });
+    })();
+  </script>
+</body>
+</html>
