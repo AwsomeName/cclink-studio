@@ -1,0 +1,1200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CodexHost · 允许访问本机（交互原型）</title>
+  <style>
+    :root {
+      --bg-page: #1e1e1e;
+      --bg-panel: #2d2d2d;
+      --bg-panel-hover: #2d2d2f;
+      --bg-control: #202021;
+      --bg-control-hover: #2f2f31;
+      --bg-pill: #1c1c1d;
+      --border-subtle: rgba(255, 255, 255, 0.085);
+      --border-control: rgba(255, 255, 255, 0.14);
+      --border-focus: #1e88e5;
+      --text-primary: #e8e8e8;
+      --text-secondary: #9b9b9b;
+      --text-muted: #767676;
+      --accent-blue: #0b7ad9;
+      --accent-blue-hover: #1488eb;
+      --accent-blue-text: #4da3f5;
+      --accent-green: #34c78e;
+      --accent-green-bg: rgba(34, 165, 118, 0.14);
+      --accent-amber: #d99b26;
+      --accent-amber-bg: rgba(217, 155, 38, 0.12);
+      --accent-red: #e05d5d;
+      --accent-red-bg: rgba(224, 93, 93, 0.12);
+      --radius-lg: 8px;
+      --radius-md: 6px;
+      --radius-sm: 4px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 20px 24px 28px;
+      background: var(--bg-page);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .studio-shell {
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+
+    /* 页首：CodexHost 设置页上下文 */
+    .page-header {
+      margin-bottom: 12px;
+    }
+
+    .page-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .page-title-icon {
+      width: 18px;
+      height: 18px;
+      color: var(--text-primary);
+      flex-shrink: 0;
+    }
+
+    .page-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .page-subtitle {
+      margin: 0;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* 双 Tab 上下文 */
+    .tabs-bar {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      border-bottom: 1px solid var(--border-subtle);
+      margin-bottom: 14px;
+    }
+
+    .tab-item {
+      position: relative;
+      padding: 7px 2px 8px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      user-select: none;
+    }
+
+    .tab-item.is-active {
+      color: var(--accent-blue-text);
+      font-weight: 500;
+    }
+
+    .tab-item.is-active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 2px;
+      background: var(--accent-blue);
+      border-radius: 2px 2px 0 0;
+    }
+
+    /* 主面板容器：沿用截图深灰圆角 + 1px 细分割 */
+    .studio-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+
+    /* 主机状态区 */
+    .host-status {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .host-meta {
+      min-width: 0;
+    }
+
+    .host-title-line {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .host-name {
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .host-version {
+      color: var(--text-secondary);
+      font-size: 12.5px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 8px;
+      font-size: 11.5px;
+      color: #d0d0d0;
+      background: var(--bg-pill);
+      border: 1px solid var(--border-subtle);
+      border-radius: 999px;
+    }
+
+    .host-desc {
+      margin: 0;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* 访问面板头部 */
+    .access-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .access-header-left {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .access-icon-badge {
+      width: 32px;
+      height: 32px;
+      border-radius: 7px;
+      background: var(--accent-green-bg);
+      color: var(--accent-green);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .access-title {
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 2px;
+    }
+
+    .access-subtitle {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .access-header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .link-muted {
+      font-size: 12.5px;
+      color: var(--accent-blue-text);
+      opacity: 0.72;
+      cursor: default;
+      user-select: none;
+    }
+
+    /* 通用按钮 */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 29px;
+      padding: 0 11px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      border-radius: var(--radius-md);
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+      white-space: nowrap;
+    }
+
+    .btn:focus-visible,
+    .addr-copy-btn:focus-visible,
+    .scenario-btn:focus-visible {
+      outline: 2px solid var(--border-focus);
+      outline-offset: 1px;
+    }
+
+    .btn-secondary {
+      background: var(--bg-control);
+      border-color: var(--border-control);
+      color: var(--text-primary);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--bg-control-hover);
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+
+    .btn-primary {
+      background: var(--accent-blue);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-blue-hover);
+    }
+
+    .btn-readonly {
+      opacity: 0.68;
+      cursor: default;
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    /* 两行入口列表 */
+    .entry-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .entry-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+      flex-wrap: wrap;
+    }
+
+    .entry-row:last-child {
+      border-bottom: none;
+    }
+
+    .entry-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 196px;
+      flex-shrink: 0;
+    }
+
+    .entry-info {
+      width: 120px;
+      flex-shrink: 0;
+    }
+
+    .entry-name {
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 1px;
+    }
+
+    .entry-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .entry-state {
+      font-size: 12.5px;
+      min-width: 64px;
+      color: var(--text-secondary);
+    }
+
+    .entry-state.is-ready {
+      color: var(--accent-green);
+    }
+
+    .entry-state.is-failed {
+      color: var(--accent-red);
+    }
+
+    .entry-state.is-checking {
+      color: var(--accent-blue-text);
+    }
+
+    .entry-right {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      flex: 1 1 320px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    /* 地址复制块 */
+    .addr-group {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .addr-item-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+      max-width: 100%;
+    }
+
+    .addr-copy-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      max-width: 100%;
+      padding: 4px 9px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      color: #c9c9c9;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+
+    .addr-copy-btn:hover {
+      background: rgba(255, 255, 255, 0.075);
+      border-color: rgba(255, 255, 255, 0.2);
+      color: #ffffff;
+    }
+
+    .addr-copy-btn.is-copied {
+      background: var(--accent-green-bg);
+      border-color: rgba(34, 165, 118, 0.45);
+      color: #6ce0b3;
+    }
+
+    .addr-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .addr-tag {
+      font-family: var(--font-sans);
+      font-size: 11px;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    .addr-copied-pill {
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-weight: 500;
+      color: #6ce0b3;
+      flex-shrink: 0;
+    }
+
+    .entry-hint {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .entry-error-box {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--accent-red);
+    }
+
+    /* 复制失败手动回退区 */
+    .copy-fallback {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px;
+      padding: 6px 8px;
+      background: var(--accent-amber-bg);
+      border: 1px solid rgba(217, 155, 38, 0.35);
+      border-radius: var(--radius-md);
+      max-width: 100%;
+    }
+
+    .copy-fallback-label {
+      font-size: 11.5px;
+      color: #f0c05a;
+    }
+
+    .copy-fallback-input {
+      width: 210px;
+      max-width: 100%;
+      height: 24px;
+      padding: 0 7px;
+      background: var(--bg-page);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+
+    .btn-xs {
+      height: 24px;
+      padding: 0 8px;
+      font-size: 11.5px;
+    }
+
+    /* 面板底部轻提示条（模拟登录链接 / 核实反馈） */
+    .inline-notice {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 16px;
+      font-size: 12px;
+      border-top: 1px solid var(--border-subtle);
+      background: rgba(11, 122, 217, 0.1);
+      color: #9ecdf8;
+    }
+
+    .inline-notice.is-visible {
+      display: flex;
+    }
+
+    .inline-notice.is-success {
+      background: rgba(34, 165, 118, 0.1);
+      color: #8ee0be;
+    }
+
+    .inline-notice.is-warn {
+      background: var(--accent-amber-bg);
+      color: #f0c05a;
+    }
+
+    .notice-close {
+      background: none;
+      border: none;
+      color: inherit;
+      opacity: 0.75;
+      cursor: pointer;
+      font-size: 12px;
+      padding: 2px 4px;
+    }
+
+    .notice-close:hover {
+      opacity: 1;
+    }
+
+    /* 低调分隔的原型场景切换栏 */
+    .proto-bar {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px dashed rgba(255, 255, 255, 0.1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+    }
+
+    .proto-label {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      letter-spacing: 0.02em;
+    }
+
+    .scenario-list {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .scenario-btn {
+      height: 25px;
+      padding: 0 9px;
+      font-family: inherit;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      background: transparent;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    }
+
+    .scenario-btn:hover {
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-primary);
+    }
+
+    .scenario-btn.is-active {
+      background: rgba(11, 122, 217, 0.16);
+      border-color: rgba(11, 122, 217, 0.55);
+      color: #8cc4f8;
+    }
+
+    .icon-sm {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+
+    .icon-md {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 640px) {
+      .host-status,
+      .access-header {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .access-header-actions {
+        justify-content: flex-end;
+      }
+
+      .entry-row {
+        align-items: flex-start;
+      }
+
+      .entry-right {
+        justify-content: flex-start;
+      }
+
+      .addr-group,
+      .addr-item-wrap {
+        align-items: flex-start;
+      }
+
+      .addr-action-row {
+        justify-content: flex-start;
+      }
+    }
+
+    .addr-action-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      gap: 10px;
+      max-width: 100%;
+    }
+  </style>
+</head>
+<body>
+  <main class="studio-shell">
+    <!-- 设置页页首上下文 -->
+    <header class="page-header">
+      <div class="page-title-row">
+        <svg class="page-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+          <path d="M8 21h8M12 17v4"></path>
+        </svg>
+        <h1 class="page-title">CodexHost</h1>
+      </div>
+      <p class="page-subtitle">免登录 · 只读浏览远程文件，使用远程 AI 对话。</p>
+    </header>
+
+    <!-- 双 Tab 静态上下文 -->
+    <nav class="tabs-bar" aria-label="CodexHost 页面导航">
+      <span class="tab-item" aria-disabled="true">我连接的主机</span>
+      <span class="tab-item is-active" aria-current="page">允许访问本机</span>
+    </nav>
+
+    <!-- 主面板 -->
+    <section class="studio-card" aria-label="允许访问本机设置">
+      <!-- 主机状态栏 -->
+      <div class="host-status">
+        <div class="host-meta">
+          <div class="host-title-line">
+            <span class="host-name">MacBook-Pro.local</span>
+            <span class="host-version">CodexHost 0.55.0</span>
+            <span class="status-pill">共享服务运行中</span>
+          </div>
+          <p class="host-desc">未能确认共享启动结果。请先查看 Codex 窗口，再重新检测，避免重复启动。</p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-readonly" title="背景只读控件" aria-disabled="true">重新检测</button>
+      </div>
+
+      <!-- 访问面板头部 -->
+      <div class="access-header">
+        <div class="access-header-left">
+          <span class="access-icon-badge" aria-hidden="true">
+            <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+              <path d="M8 21h8M12 17v4"></path>
+            </svg>
+          </span>
+          <div>
+            <div class="access-title">允许其他电脑连接本机</div>
+            <div class="access-subtitle" id="accessSubtitle"></div>
+          </div>
+        </div>
+        <div class="access-header-actions" id="accessHeaderActions"></div>
+      </div>
+
+      <!-- 两行入口 -->
+      <div class="entry-list" id="entryList"></div>
+
+      <!-- 底部轻提示条 -->
+      <div class="inline-notice" id="inlineNotice" role="status" aria-live="polite">
+        <span id="inlineNoticeText"></span>
+        <button type="button" class="notice-close" id="noticeCloseBtn" aria-label="关闭提示">✕</button>
+      </div>
+    </section>
+
+    <!-- 低调分隔的原型场景切换栏 -->
+    <aside class="proto-bar" aria-label="原型场景切换">
+      <span class="proto-label">原型场景</span>
+      <div class="scenario-list" id="scenarioList"></div>
+    </aside>
+  </main>
+
+  <script>
+    (function () {
+      const SCENARIOS = [
+        { id: "ready", label: "双入口可用" },
+        { id: "unchecked", label: "待核实" },
+        { id: "lan-only", label: "仅局域网" },
+        { id: "multi-nic", label: "多网卡" },
+        { id: "verify-fail", label: "核实失败" },
+        { id: "copy-fail", label: "复制失败" }
+      ];
+
+      const ICON_COPY =
+        '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<rect x="9" y="9" width="13" height="13" rx="2"></rect>' +
+        '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>' +
+        "</svg>";
+
+      const ICON_CHECK =
+        '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<polyline points="20 6 9 17 4 12"></polyline>' +
+        "</svg>";
+
+      const ICON_LOGIN_LINK =
+        '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<rect x="8" y="2" width="8" height="4" rx="1"></rect>' +
+        '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>' +
+        '<path d="M9 12h6M9 16h4"></path>' +
+        "</svg>";
+
+      // 单调递增版本号，防止场景切换与并发复制的异步竞态
+      let runSeq = 0;
+      let copySeq = 0;
+      let activeTimers = [];
+
+      const state = {
+        scenario: "ready",
+        entries: [],
+        copiedAddrKey: null,
+        failedAddrKey: null,
+        checkingAll: false
+      };
+
+      const elSubtitle = document.getElementById("accessSubtitle");
+      const elHeaderActions = document.getElementById("accessHeaderActions");
+      const elEntryList = document.getElementById("entryList");
+      const elScenarioList = document.getElementById("scenarioList");
+      const elNotice = document.getElementById("inlineNotice");
+      const elNoticeText = document.getElementById("inlineNoticeText");
+      const elNoticeClose = document.getElementById("noticeCloseBtn");
+
+      function clearTimers() {
+        activeTimers.forEach(function (id) {
+          clearTimeout(id);
+        });
+        activeTimers = [];
+      }
+
+      function schedule(fn, ms, seq) {
+        const id = setTimeout(function () {
+          if (seq !== runSeq) return;
+          fn();
+        }, ms);
+        activeTimers.push(id);
+      }
+
+      function showNotice(text, tone) {
+        elNotice.className = "inline-notice is-visible" + (tone ? " is-" + tone : "");
+        elNoticeText.textContent = text;
+      }
+
+      function hideNotice() {
+        elNotice.className = "inline-notice";
+        elNoticeText.textContent = "";
+      }
+
+      function buildEntriesForScenario(scenarioId) {
+        if (scenarioId === "unchecked") {
+          return [
+            {
+              id: "lan",
+              name: "可信局域网",
+              sub: "同一网络 · HTTP 明文",
+              status: "unchecked",
+              addresses: [],
+              resolvedAddresses: [{ label: "", url: "http://192.168.1.24:8080" }]
+            },
+            {
+              id: "relay",
+              name: "官方加密中转",
+              sub: "跨网络 · HTTPS",
+              status: "unchecked",
+              addresses: [],
+              resolvedAddresses: [{ label: "", url: "https://demo.example.invalid" }]
+            }
+          ];
+        }
+
+        if (scenarioId === "lan-only") {
+          return [
+            {
+              id: "lan",
+              name: "可信局域网",
+              sub: "同一网络 · HTTP 明文",
+              status: "ready",
+              addresses: [{ label: "", url: "http://192.168.1.24:8080" }]
+            },
+            {
+              id: "relay",
+              name: "官方加密中转",
+              sub: "跨网络 · HTTPS",
+              status: "unavailable",
+              addresses: []
+            }
+          ];
+        }
+
+        if (scenarioId === "multi-nic") {
+          return [
+            {
+              id: "lan",
+              name: "可信局域网",
+              sub: "同一网络 · HTTP 明文",
+              status: "ready",
+              addresses: [
+                { label: "en0", url: "http://192.168.1.24:8080" },
+                { label: "en5", url: "http://10.0.4.18:8080" }
+              ]
+            },
+            {
+              id: "relay",
+              name: "官方加密中转",
+              sub: "跨网络 · HTTPS",
+              status: "ready",
+              addresses: [{ label: "", url: "https://demo.example.invalid" }]
+            }
+          ];
+        }
+
+        if (scenarioId === "verify-fail") {
+          return [
+            {
+              id: "lan",
+              name: "可信局域网",
+              sub: "同一网络 · HTTP 明文",
+              status: "failed",
+              error: "核实超时，未获取到可用地址",
+              addresses: [],
+              resolvedAddresses: [{ label: "", url: "http://192.168.1.24:8080" }]
+            },
+            {
+              id: "relay",
+              name: "官方加密中转",
+              sub: "跨网络 · HTTPS",
+              status: "failed",
+              error: "核实失败，请确认服务状态后重试",
+              addresses: [],
+              resolvedAddresses: [{ label: "", url: "https://demo.example.invalid" }]
+            }
+          ];
+        }
+
+        // ready 与 copy-fail 共用双入口就绪结构
+        return [
+          {
+            id: "lan",
+            name: "可信局域网",
+            sub: "同一网络 · HTTP 明文",
+            status: "ready",
+            addresses: [{ label: "", url: "http://192.168.1.24:8080" }]
+          },
+          {
+            id: "relay",
+            name: "官方加密中转",
+            sub: "跨网络 · HTTPS",
+            status: "ready",
+            addresses: [{ label: "", url: "https://demo.example.invalid" }]
+          }
+        ];
+      }
+
+      function switchScenario(scenarioId) {
+        runSeq += 1;
+        copySeq += 1;
+        clearTimers();
+        state.scenario = scenarioId;
+        state.entries = buildEntriesForScenario(scenarioId);
+        state.copiedAddrKey = null;
+        state.failedAddrKey = null;
+        state.checkingAll = false;
+        hideNotice();
+
+        if (scenarioId === "copy-fail") {
+          showNotice("当前为“复制失败”演示场景：点击任意地址将模拟剪贴板拒绝，展示手动选中与重试。", "warn");
+        }
+        render();
+      }
+
+      async function copyAddress(addrKey, url, forceReal) {
+        const seq = runSeq;
+        const cSeq = ++copySeq;
+        state.copiedAddrKey = null;
+        state.failedAddrKey = null;
+        hideNotice();
+
+        // “复制失败”场景默认模拟剪贴板异常；点击“重试”时尝试真实写入
+        if (state.scenario === "copy-fail" && !forceReal) {
+          state.failedAddrKey = addrKey;
+          render();
+          focusFallbackInput(addrKey);
+          return false;
+        }
+
+        try {
+          if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+            throw new Error("Clipboard API unavailable");
+          }
+          await navigator.clipboard.writeText(url);
+          if (seq !== runSeq || cSeq !== copySeq) return false;
+          state.copiedAddrKey = addrKey;
+          state.failedAddrKey = null;
+          render();
+          schedule(function () {
+            if (cSeq === copySeq && state.copiedAddrKey === addrKey) {
+              state.copiedAddrKey = null;
+              render();
+            }
+          }, 2200, seq);
+          return true;
+        } catch (err) {
+          if (seq !== runSeq || cSeq !== copySeq) return false;
+          state.copiedAddrKey = null;
+          state.failedAddrKey = addrKey;
+          render();
+          focusFallbackInput(addrKey);
+          return false;
+        }
+      }
+
+      function focusFallbackInput(addrKey) {
+        const input = elEntryList.querySelector('input[data-fallback-key="' + addrKey + '"]');
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      }
+
+      function verifySingle(entryId, shouldCopy) {
+        const entry = state.entries.find(function (e) { return e.id === entryId; });
+        if (!entry || entry.status === "checking" || state.checkingAll) return;
+        const seq = runSeq;
+        hideNotice();
+        entry.status = "checking";
+        render();
+
+        schedule(function () {
+          entry.status = "ready";
+          entry.addresses = entry.resolvedAddresses || entry.addresses || [];
+          render();
+          if (shouldCopy && entry.addresses.length === 1) {
+            const first = entry.addresses[0];
+            const addrKey = entry.id + ":0";
+            copyAddress(addrKey, first.url, false).then(function (ok) {
+              if (seq !== runSeq) return;
+              if (ok) {
+                showNotice("已核实「" + entry.name + "」并复制纯地址：" + first.url + "（不含登录凭证）。", "success");
+              }
+            });
+          } else {
+            showNotice("已核实「" + entry.name + "」，未自动复制地址。", "success");
+          }
+        }, 320, seq);
+      }
+
+      function verifyAllEntries() {
+        if (state.checkingAll || state.entries.some(function (e) { return e.status === "checking"; })) return;
+        const seq = runSeq;
+        copySeq += 1;
+        state.copiedAddrKey = null;
+        state.failedAddrKey = null;
+        state.checkingAll = true;
+        hideNotice();
+        state.entries.forEach(function (e) {
+          if (e.status === "unchecked" || e.status === "failed" || e.status === "ready") {
+            if (e.status === "ready" && !e.resolvedAddresses) {
+              e.resolvedAddresses = e.addresses.slice();
+            }
+            e.status = "checking";
+          }
+        });
+        render();
+
+        schedule(function () {
+          state.checkingAll = false;
+          state.entries.forEach(function (e) {
+            if (e.status === "checking") {
+              e.status = "ready";
+              e.addresses = e.resolvedAddresses || e.addresses || [];
+            }
+          });
+          render();
+          showNotice("已完成访问状态核实。点击地址只复制地址。添加主机请用「复制登录链接」，仅分享给可信设备。", "success");
+        }, 360, seq);
+      }
+
+      function simulateCopyLoginLink(entryName, url) {
+        showNotice(
+          "模拟操作（" + entryName + " · " + url + "）：登录链接含整机授权，仅分享给可信设备，本原型不生成也不写入任何凭证。",
+          ""
+        );
+      }
+
+      function renderHeader() {
+        const hasUnchecked = state.entries.some(function (e) { return e.status === "unchecked"; });
+        const hasFailed = state.entries.some(function (e) { return e.status === "failed"; });
+
+        const anyChecking = state.checkingAll || state.entries.some(function (e) { return e.status === "checking"; });
+        if (hasUnchecked) {
+          elSubtitle.textContent = "检测到 Web 服务。可先检查访问状态，或单行点击「核实并复制地址」。";
+          elHeaderActions.innerHTML =
+            '<button type="button" class="btn btn-secondary" id="btnCheckAll"' +
+            (anyChecking ? " disabled" : "") +
+            ">" + (state.checkingAll ? "核实中…" : "检查访问状态") + "</button>";
+          const btnCheckAll = document.getElementById("btnCheckAll");
+          if (btnCheckAll) btnCheckAll.addEventListener("click", verifyAllEntries);
+        } else if (hasFailed) {
+          elSubtitle.textContent = "部分入口核实失败，未展示失效地址。请确认本地服务后重试核实。";
+          elHeaderActions.innerHTML =
+            '<button type="button" class="btn btn-secondary" id="btnRetryAll"' +
+            (anyChecking ? " disabled" : "") +
+            ">" + (state.checkingAll ? "核实中…" : "重新核实") + "</button>";
+          const btnRetryAll = document.getElementById("btnRetryAll");
+          if (btnRetryAll) btnRetryAll.addEventListener("click", verifyAllEntries);
+        } else {
+          elSubtitle.textContent = "两个入口共用整机授权。点击地址只复制地址。添加主机请用「复制登录链接」，仅分享给可信设备。";
+          elHeaderActions.innerHTML =
+            '<span class="link-muted" title="背景只读控件">管理远程访问</span>' +
+            '<button type="button" class="btn btn-secondary" id="btnRefreshAll"' +
+            (anyChecking ? " disabled" : "") +
+            ">" + (state.checkingAll ? "刷新中…" : "刷新状态") + "</button>";
+          const btnRefreshAll = document.getElementById("btnRefreshAll");
+          if (btnRefreshAll) btnRefreshAll.addEventListener("click", verifyAllEntries);
+        }
+      }
+
+      function renderEntries() {
+        elEntryList.innerHTML = "";
+
+        state.entries.forEach(function (entry) {
+          const row = document.createElement("div");
+          row.className = "entry-row";
+
+          const left = document.createElement("div");
+          left.className = "entry-left";
+
+          const stateLabelMap = {
+            ready: { text: "已开启", cls: "is-ready" },
+            unchecked: { text: "待核实", cls: "" },
+            checking: { text: "核实中…", cls: "is-checking" },
+            unavailable: { text: "未开启", cls: "" },
+            failed: { text: "核实失败", cls: "is-failed" }
+          };
+          const st = stateLabelMap[entry.status] || { text: entry.status, cls: "" };
+
+          left.innerHTML =
+            '<div class="entry-info">' +
+              '<div class="entry-name">' + entry.name + "</div>" +
+              '<div class="entry-sub">' + entry.sub + "</div>" +
+            "</div>" +
+            '<div class="entry-state ' + st.cls + '">' + st.text + "</div>";
+
+          const right = document.createElement("div");
+          right.className = "entry-right";
+
+          if (entry.status === "unchecked") {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn btn-secondary";
+            btn.innerHTML = ICON_COPY + "<span>核实并复制地址</span>";
+            btn.title = "仅核实该入口并复制纯地址，不自动开启服务";
+            btn.addEventListener("click", function () {
+              verifySingle(entry.id, true);
+            });
+            right.appendChild(btn);
+          } else if (entry.status === "checking") {
+            const hint = document.createElement("span");
+            hint.className = "entry-hint";
+            hint.textContent = "正在核实该入口地址…";
+            right.appendChild(hint);
+          } else if (entry.status === "unavailable") {
+            const hint = document.createElement("span");
+            hint.className = "entry-hint";
+            hint.textContent = "当前不可用，无可用地址";
+            right.appendChild(hint);
+          } else if (entry.status === "failed") {
+            const errBox = document.createElement("div");
+            errBox.className = "entry-error-box";
+            errBox.innerHTML = "<span>" + (entry.error || "核实失败") + "</span>";
+            const retryBtn = document.createElement("button");
+            retryBtn.type = "button";
+            retryBtn.className = "btn btn-secondary";
+            retryBtn.textContent = "重试核实";
+            retryBtn.addEventListener("click", function () {
+              verifySingle(entry.id, false);
+            });
+            errBox.appendChild(retryBtn);
+            right.appendChild(errBox);
+          } else if (entry.status === "ready") {
+            const addrGroup = document.createElement("div");
+            addrGroup.className = "addr-group";
+
+            entry.addresses.forEach(function (item, idx) {
+              const addrKey = entry.id + ":" + idx;
+              const isCopied = state.copiedAddrKey === addrKey;
+              const isFailed = state.failedAddrKey === addrKey;
+
+              const wrap = document.createElement("div");
+              wrap.className = "addr-item-wrap";
+
+              const actionRow = document.createElement("div");
+              actionRow.className = "addr-action-row";
+
+              const copyBtn = document.createElement("button");
+              copyBtn.type = "button";
+              copyBtn.className = "addr-copy-btn" + (isCopied ? " is-copied" : "");
+              copyBtn.title = "点击仅复制纯地址：" + item.url;
+              copyBtn.setAttribute("aria-label", "复制" + entry.name + "纯地址 " + item.url);
+
+              const tagHtml = item.label ? '<span class="addr-tag">' + item.label + "</span>" : "";
+              const iconHtml = isCopied ? ICON_CHECK : ICON_COPY;
+              const copiedHtml = isCopied ? '<span class="addr-copied-pill">已复制</span>' : "";
+
+              copyBtn.innerHTML =
+                tagHtml +
+                '<span class="addr-text">' + item.url + "</span>" +
+                iconHtml +
+                copiedHtml;
+
+              copyBtn.addEventListener("click", function () {
+                copyAddress(addrKey, item.url, false);
+              });
+              actionRow.appendChild(copyBtn);
+
+              const loginBtn = document.createElement("button");
+              loginBtn.type = "button";
+              loginBtn.className = "btn btn-primary";
+              loginBtn.innerHTML = ICON_LOGIN_LINK + "<span>复制登录链接</span>";
+              loginBtn.title = "模拟操作：复制 " + item.url + " 的登录链接（不写入凭证）";
+              loginBtn.addEventListener("click", function () {
+                simulateCopyLoginLink(entry.name, item.url);
+              });
+              actionRow.appendChild(loginBtn);
+
+              wrap.appendChild(actionRow);
+
+              if (isFailed) {
+                const fb = document.createElement("div");
+                fb.className = "copy-fallback";
+                fb.innerHTML =
+                  '<span class="copy-fallback-label">自动复制失败，请手动复制：</span>' +
+                  '<input type="text" readonly class="copy-fallback-input" data-fallback-key="' + addrKey + '" value="' + item.url + '" aria-label="手动复制地址" />';
+                const retry = document.createElement("button");
+                retry.type = "button";
+                retry.className = "btn btn-secondary btn-xs";
+                retry.textContent = "重试";
+                retry.addEventListener("click", function () {
+                  copyAddress(addrKey, item.url, true);
+                });
+                fb.appendChild(retry);
+                wrap.appendChild(fb);
+              }
+
+              addrGroup.appendChild(wrap);
+            });
+
+            right.appendChild(addrGroup);
+          }
+
+          row.appendChild(left);
+          row.appendChild(right);
+          elEntryList.appendChild(row);
+        });
+      }
+
+      function renderScenarioBar() {
+        elScenarioList.innerHTML = "";
+        SCENARIOS.forEach(function (sc) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "scenario-btn" + (state.scenario === sc.id ? " is-active" : "");
+          btn.textContent = sc.label;
+          btn.setAttribute("aria-pressed", state.scenario === sc.id ? "true" : "false");
+          btn.addEventListener("click", function () {
+            switchScenario(sc.id);
+          });
+          elScenarioList.appendChild(btn);
+        });
+      }
+
+      function render() {
+        renderHeader();
+        renderEntries();
+        renderScenarioBar();
+      }
+
+      elNoticeClose.addEventListener("click", hideNotice);
+      switchScenario("ready");
+    })();
+  </script>
+</body>
+</html>
