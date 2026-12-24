@@ -1,0 +1,1738 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio — CodexHost 远程终端原型</title>
+<style>
+  :root {
+    --bg-topbar: #1c1d20;
+    --bg-sidebar: #16171a;
+    --bg-main: #1b1c1f;
+    --bg-tabbar: #1e1f23;
+    --bg-tab-active: #26282d;
+    --bg-term: #1e1e1e;
+    --bg-chat: #191a1e;
+    --bg-input: #222429;
+    --bg-hover: #282a30;
+    --bg-active-item: #2b2e36;
+    --border: #2a2c32;
+    --border-subtle: #23252a;
+    --text-primary: #e4e6eb;
+    --text-secondary: #9aa0aa;
+    --text-muted: #6c727e;
+    --accent: #3b82f6;
+    --accent-bar: #007acc;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    background: var(--bg-main);
+    color: var(--text-primary);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.42;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* 顶部主栏 */
+  .topbar {
+    height: 38px;
+    min-height: 38px;
+    background: var(--bg-topbar);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 8px;
+    user-select: none;
+  }
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .icon-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    transition: background 0.12s, color 0.12s;
+  }
+  .icon-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+  .project-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 6px;
+  }
+  .project-tab {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    border: 1px solid transparent;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+  .project-tab:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+  .project-tab.active {
+    background: var(--bg-active-item);
+    color: var(--text-primary);
+    border-color: #3a3e48;
+  }
+  .project-tab .close-x {
+    font-size: 13px;
+    color: var(--text-muted);
+    margin-left: 2px;
+    line-height: 1;
+  }
+
+  .topbar-center {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    padding: 0 8px;
+    min-width: 140px;
+  }
+  .search-box {
+    width: 100%;
+    max-width: 250px;
+    height: 26px;
+    background: #141518;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    gap: 6px;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+  .search-box .kbd {
+    margin-left: auto;
+    font-size: 11px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: #22242a;
+    color: var(--text-secondary);
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .top-pill {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .top-pill:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .top-pill.bordered {
+    border: 1px solid var(--border);
+    background: #222429;
+    color: var(--text-primary);
+  }
+  .top-pill.active-chat {
+    background: #22304a;
+    border: 1px solid #355282;
+    color: #93c5fd;
+  }
+
+  /* 独立紧凑原型演示控件条 */
+  .proto-bar {
+    min-height: 30px;
+    background: #14161b;
+    border-bottom: 1px dashed #344157;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 4px 12px;
+    gap: 6px 8px;
+    font-size: 11.5px;
+    user-select: none;
+  }
+  .proto-tag {
+    font-weight: 600;
+    color: #93c5fd;
+    background: #1d2940;
+    border: 1px solid #2e446b;
+    padding: 1px 7px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  .proto-desc {
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .proto-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-left: 2px;
+  }
+  .proto-btn {
+    height: 21px;
+    padding: 0 8px;
+    border-radius: 4px;
+    border: 1px solid #2d313b;
+    background: #1e2128;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    white-space: nowrap;
+    transition: all 0.12s;
+  }
+  .proto-btn:hover {
+    border-color: #4b5563;
+    color: var(--text-primary);
+  }
+  .proto-btn.active {
+    background: #233454;
+    border-color: #3b82f6;
+    color: #dbeafe;
+  }
+  .proto-note {
+    margin-left: auto;
+    color: var(--text-muted);
+    white-space: nowrap;
+    font-size: 11px;
+  }
+
+  /* 三栏主体 */
+  .workspace {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* 左侧边栏 */
+  .sidebar {
+    width: 236px;
+    min-width: 210px;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+  .tool-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 2px;
+    padding: 10px 8px 8px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .tool-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 7px 2px;
+    border-radius: 6px;
+    color: var(--text-secondary);
+    font-size: 11px;
+    transition: background 0.12s, color 0.12s;
+    position: relative;
+  }
+  .tool-item:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+  .tool-item.highlight {
+    color: var(--text-primary);
+    background: #222630;
+  }
+  .tool-item.highlight svg {
+    color: #60a5fa;
+  }
+
+  .sessions-section {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 10px 8px 6px;
+  }
+  .sessions-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px 8px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    font-weight: 500;
+  }
+  .sessions-header-left {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .sessions-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: #121316;
+    border-radius: 6px;
+    padding: 2px;
+    margin-bottom: 10px;
+    font-size: 11.5px;
+  }
+  .sessions-tab {
+    text-align: center;
+    padding: 4px 0;
+    border-radius: 4px;
+    color: var(--text-muted);
+  }
+  .sessions-tab.active {
+    background: #262830;
+    color: var(--text-primary);
+  }
+  .session-group-label {
+    font-size: 11px;
+    color: var(--text-muted);
+    padding: 2px 6px 6px;
+  }
+  .session-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    overflow-y: auto;
+  }
+  .session-item {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+  }
+  .session-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .session-item.active { background: var(--bg-active-item); color: var(--text-primary); }
+  .dot-amber {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--amber);
+  }
+  .dot-green {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--green);
+  }
+
+  .sidebar-footer {
+    height: 36px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+  .sidebar-footer:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+  /* 中间主区 */
+  .center-pane {
+    flex: 1;
+    min-width: 360px;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-main);
+    overflow: hidden;
+  }
+  .tabbar {
+    height: 34px;
+    min-height: 34px;
+    background: var(--bg-tabbar);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: stretch;
+    padding: 0 6px;
+    gap: 2px;
+    user-select: none;
+    position: relative;
+  }
+  .tab-home-btn {
+    width: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+  }
+  .tab-home-btn:hover { color: var(--text-primary); }
+  .tabs-scroll {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    overflow-x: auto;
+    flex: 1;
+    min-width: 0;
+  }
+  .tabs-scroll::-webkit-scrollbar { height: 0; }
+  .main-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 10px 0 11px;
+    min-width: 128px;
+    max-width: 210px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    border-top: 2px solid transparent;
+    border-right: 1px solid var(--border-subtle);
+    white-space: nowrap;
+    position: relative;
+  }
+  .main-tab:hover {
+    background: #23252a;
+    color: var(--text-primary);
+  }
+  .main-tab.active {
+    background: var(--bg-tab-active);
+    color: var(--text-primary);
+    border-top-color: var(--accent);
+  }
+  .main-tab .tab-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tab-state-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .tab-close {
+    margin-left: auto;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  .tab-close:hover {
+    background: #353842;
+    color: var(--text-primary);
+  }
+
+  .tabbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding-left: 4px;
+    position: relative;
+  }
+  .plus-menu {
+    position: absolute;
+    top: 34px;
+    right: 28px;
+    width: 220px;
+    background: #23252b;
+    border: 1px solid #383c47;
+    border-radius: 8px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    padding: 5px;
+    z-index: 40;
+    display: none;
+  }
+  .plus-menu.open { display: block; }
+  .menu-item {
+    width: 100%;
+    text-align: left;
+    padding: 7px 9px;
+    border-radius: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    color: var(--text-primary);
+    font-size: 12.5px;
+  }
+  .menu-item:hover:not(:disabled) { background: #2f333d; }
+  .menu-item-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .menu-item-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+    padding-left: 21px;
+  }
+
+  /* 终端路径条（参考 chat.png 局部样式） */
+  .term-header-bar {
+    min-height: 34px;
+    background: #1a1b1f;
+    border-bottom: 1px solid var(--border);
+    padding: 5px 12px;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .host-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: #232833;
+    border: 1px solid #323a4b;
+    color: #c7d2fe;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .term-path {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .term-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 7px;
+    border-radius: 10px;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .status-writable { background: rgba(34, 197, 94, 0.14); color: #86efac; }
+  .status-reconnecting { background: rgba(245, 158, 11, 0.16); color: #fcd34d; }
+  .status-readonly { background: rgba(59, 130, 246, 0.16); color: #93c5fd; }
+  .status-exited { background: rgba(156, 163, 175, 0.16); color: #d1d5db; }
+  .status-unsupported { background: rgba(239, 68, 68, 0.15); color: #fca5a5; }
+
+  .perm-hint {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  /* 终端内联状态横幅（仅在异常态显示） */
+  .term-banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 12px;
+    font-size: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .term-banner.show { display: flex; }
+  .term-banner.warn { background: #262015; color: #fde68a; }
+  .term-banner.info { background: #172133; color: #bfdbfe; }
+  .term-banner.muted { background: #212227; color: #d1d5db; }
+  .term-banner.error { background: #2a181a; color: #fecaca; }
+  .banner-btn {
+    padding: 3px 9px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #fff;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .banner-btn:hover { background: rgba(255, 255, 255, 0.18); }
+
+  /* 终端画布 */
+  .term-viewport {
+    flex: 1;
+    background: var(--bg-term);
+    padding: 12px 14px;
+    overflow-y: auto;
+    font-family: var(--mono);
+    font-size: 14px;
+    line-height: 1.55;
+    color: #dcdfe6;
+    cursor: text;
+    position: relative;
+  }
+  .term-line {
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .term-line.sys { color: #8c95a6; }
+  .term-line.err { color: #f87171; }
+  .term-input-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+  }
+  .term-prompt {
+    color: #cbd5e1;
+    white-space: pre;
+    flex-shrink: 0;
+  }
+  .term-cmd-input {
+    flex: 1;
+    min-width: 60px;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: #f3f4f6;
+    font-family: var(--mono);
+    font-size: 14px;
+    line-height: 1.55;
+    caret-color: #e5e7eb;
+  }
+  .term-empty {
+    flex: 1;
+    background: var(--bg-term);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    color: var(--text-secondary);
+    padding: 24px;
+    text-align: center;
+  }
+  .primary-btn {
+    padding: 6px 14px;
+    border-radius: 6px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  .primary-btn:hover:not(:disabled) { background: #2563eb; }
+
+  /* 右侧独立对话面板 */
+  .chat-pane {
+    width: 320px;
+    min-width: 270px;
+    background: var(--bg-chat);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+  }
+  .chat-pane.collapsed { display: none; }
+  .chat-header {
+    height: 34px;
+    min-height: 34px;
+    border-bottom: 1px solid var(--border);
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+  }
+  .chat-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 500;
+  }
+  .chat-status {
+    font-size: 11.5px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: #1e283b;
+    color: #93c5fd;
+  }
+  .chat-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .msg-user {
+    align-self: flex-end;
+    max-width: 85%;
+    background: #2b313d;
+    color: var(--text-primary);
+    padding: 7px 11px;
+    border-radius: 8px;
+    font-size: 12.5px;
+  }
+  .msg-ai {
+    align-self: flex-start;
+    max-width: 92%;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .msg-ai-meta {
+    font-size: 11px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .msg-ai-body {
+    color: #d5d9e2;
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+
+  .chat-composer {
+    border-top: 1px solid var(--border);
+    padding: 10px;
+  }
+  .composer-box {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .composer-top-hint {
+    font-size: 11px;
+    color: var(--text-muted);
+    display: flex;
+    justify-content: space-between;
+  }
+  .composer-textarea {
+    width: 100%;
+    min-height: 44px;
+    max-height: 90px;
+    resize: none;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 12.5px;
+  }
+  .composer-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  .send-btn {
+    padding: 3px 10px;
+    border-radius: 5px;
+    background: #333844;
+    color: var(--text-primary);
+    font-size: 12px;
+  }
+  .send-btn:hover { background: #3f4654; }
+
+  /* 底部蓝色状态栏 */
+  .statusbar {
+    height: 24px;
+    min-height: 24px;
+    background: var(--accent-bar);
+    color: #eff6ff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    font-size: 11.5px;
+    user-select: none;
+    gap: 10px;
+    overflow: hidden;
+  }
+  .status-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
+  }
+  .status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .status-pill-bg {
+    background: rgba(255, 255, 255, 0.16);
+    padding: 1px 7px;
+    border-radius: 4px;
+  }
+
+  /* 轻量 Toast */
+  .toast {
+    position: fixed;
+    bottom: 36px;
+    left: 50%;
+    transform: translateX(-50%) translateY(10px);
+    background: #252832;
+    border: 1px solid #3f4656;
+    color: #f3f4f6;
+    padding: 7px 14px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s, transform 0.16s;
+    z-index: 80;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  /* 较窄窗口适配 */
+  @media (max-width: 1060px) {
+    .sidebar { width: 196px; min-width: 184px; }
+    .chat-pane { width: 270px; min-width: 240px; }
+    .search-box { max-width: 160px; }
+    .perm-hint { margin-left: 0; }
+  }
+  @media (max-width: 860px) {
+    .chat-pane { display: none; }
+    .chat-pane.force-open {
+      display: flex;
+      position: fixed;
+      top: 68px;
+      right: 0;
+      bottom: 24px;
+      width: 300px;
+      z-index: 35;
+      box-shadow: -8px 0 24px rgba(0,0,0,0.45);
+    }
+    .topbar-center { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- 顶栏 -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="icon-btn" title="切换侧边栏" id="btnToggleSidebar">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="11" rx="1.8"/><line x1="6" y1="2.5" x2="6" y2="13.5"/></svg>
+      </button>
+      <button class="icon-btn" title="首页">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 7.2L8 2.7l5.5 4.5v5.6a.7.7 0 0 1-.7.7H3.2a.7.7 0 0 1-.7-.7V7.2z"/></svg>
+      </button>
+      <div class="project-tabs" id="projectTabs"></div>
+      <button class="icon-btn" title="添加项目（示例固定 Demo A / Demo B）" onclick="showToast('原型示例包含远程主机 Dev Mac 下的 Demo A 与 Demo B')">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><line x1="8" y1="3" x2="8" y2="13"/><line x1="3" y1="8" x2="13" y2="8"/></svg>
+      </button>
+    </div>
+
+    <div class="topbar-center">
+      <div class="search-box">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><line x1="10.4" y1="10.4" x2="14" y2="14"/></svg>
+        <span>全局搜索</span>
+        <span class="kbd">⌘P</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <button class="top-pill" onclick="showToast('原型模式：未接入 Studio 设置')">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><line x1="2.5" y1="4.5" x2="13.5" y2="4.5"/><circle cx="5.5" cy="4.5" r="1.5" fill="var(--bg-topbar)"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><circle cx="10.5" cy="8" r="1.5" fill="var(--bg-topbar)"/><line x1="2.5" y1="11.5" x2="13.5" y2="11.5"/><circle cx="7" cy="11.5" r="1.5" fill="var(--bg-topbar)"/></svg>
+        <span>设置</span>
+      </button>
+      <button class="top-pill bordered">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5.5" r="2.6"/><path d="M3.2 13.3c.8-2.3 2.5-3.4 4.8-3.4s4 .9 4.8 3.4"/></svg>
+        <span>CCLink 登录 / 注册</span>
+      </button>
+      <button class="top-pill">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="4.5" width="10" height="8" rx="2"/><circle cx="6.2" cy="8.5" r="1"/><circle cx="9.8" cy="8.5" r="1"/><line x1="8" y1="2" x2="8" y2="4.5"/></svg>
+        <span>Bot</span>
+      </button>
+      <button class="top-pill active-chat" id="btnToggleChat" title="展开/收起右侧独立对话">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 3.5h11v7.5h-6l-3 2.5v-2.5h-2z"/></svg>
+        <span>对话</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 独立紧凑原型演示控件 -->
+  <div class="proto-bar" aria-label="原型模拟控件">
+    <span class="proto-tag">原型模拟</span>
+    <span class="proto-desc">切换远端终端状态：</span>
+    <div class="proto-actions" id="protoActions">
+      <button class="proto-btn active" data-mode="online">恢复在线</button>
+      <button class="proto-btn" data-mode="reconnecting">断线重连</button>
+      <button class="proto-btn" data-mode="readonly">被其他窗口占用（只读）</button>
+      <button class="proto-btn" data-mode="exited">原进程已结束</button>
+      <button class="proto-btn" data-mode="unsupported">当前线路不支持</button>
+      <button class="proto-btn" data-mode="unavailable">环境未就绪</button>
+    </div>
+    <span class="proto-note">离线模拟 · 不会执行真实命令</span>
+  </div>
+
+  <!-- 三栏工作台 -->
+  <div class="workspace">
+    <!-- 左侧栏：4列小线性图标工具 + 会话列表 -->
+    <aside class="sidebar" id="sidebar">
+      <div class="tool-grid" id="toolGrid">
+        <button class="tool-item" onclick="showToast('首页概览（原型聚焦远程终端）')">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M2.5 7.2L8 2.7l5.5 4.5v5.6a.7.7 0 0 1-.7.7H3.2a.7.7 0 0 1-.7-.7V7.2z"/></svg>
+          <span>首页</span>
+        </button>
+        <button class="tool-item" onclick="showToast('远端文件树（原型未展开）')">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>
+          <span>文件</span>
+        </button>
+        <button class="tool-item" onclick="showToast('进度视图（原型未展开）')">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.4"/></svg>
+          <span>进度</span>
+        </button>
+        <button class="tool-item" onclick="showToast('已刷新 Dev Mac 连接状态')">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M13 8a5 5 0 1 1-1.3-3.4"/><path d="M13 2.5v2.6h-2.6"/></svg>
+          <span>刷新</span>
+        </button>
+
+        <button class="tool-item" onclick="showToast('同步功能（原型未展开）')">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M3 6.5h9.5l-2-2"/><path d="M13 9.5H3.5l2 2"/></svg>
+          <span>同步</span>
+        </button>
+        <button class="tool-item" onclick="showToast('项目设置（原型未展开）')">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M3.9 3.9l1.1 1.1M11 11l1.1 1.1M12.1 3.9L11 5M5 11l-1.1 1.1"/></svg>
+          <span>设置</span>
+        </button>
+        <button class="tool-item" onclick="showToast('交办任务（原型未展开）')">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><circle cx="4" cy="4.5" r="1.5"/><circle cx="12" cy="4.5" r="1.5"/><circle cx="8" cy="12" r="1.5"/><path d="M5.2 5.5L7.3 10.7M10.8 5.5L8.7 10.7"/></svg>
+          <span>交办</span>
+        </button>
+        <button class="tool-item" onclick="showToast('Bot 视图（原型未展开）')">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="3" y="4.5" width="10" height="8" rx="2"/><circle cx="6.2" cy="8.5" r=".9"/><circle cx="9.8" cy="8.5" r=".9"/></svg>
+          <span>Bot</span>
+        </button>
+
+        <button class="tool-item" onclick="showToast('右侧独立对话已保持开启')">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M2.5 3.5h11v7.5h-6l-3 2.5v-2.5h-2z"/></svg>
+          <span>会话</span>
+        </button>
+        <button class="tool-item highlight" id="btnSidebarTerminal" title="新建远程终端">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M4.8 6.4L7 8.2 4.8 10"/><line x1="8.2" y1="10" x2="11.2" y2="10"/></svg>
+          <span>终端</span>
+        </button>
+        <button class="tool-item" onclick="showToast('内置浏览器（原型未展开）')">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><circle cx="8" cy="8" r="5.5"/><ellipse cx="8" cy="8" rx="2.5" ry="5.5"/><line x1="2.5" y1="8" x2="13.5" y2="8"/></svg>
+          <span>浏览器</span>
+        </button>
+        <button class="tool-item" onclick="showToast('全部工具')">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="2.8" y="2.8" width="4.2" height="4.2" rx="1"/><rect x="9" y="2.8" width="4.2" height="4.2" rx="1"/><rect x="2.8" y="9" width="4.2" height="4.2" rx="1"/><rect x="9" y="9" width="4.2" height="4.2" rx="1"/></svg>
+          <span>全部</span>
+        </button>
+      </div>
+
+      <div class="sessions-section">
+        <div class="sessions-header">
+          <div class="sessions-header-left">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6l4 4 4-4"/></svg>
+            <span id="sessionCountLabel">项目会话 2</span>
+          </div>
+          <div style="display:flex;gap:2px;">
+            <button class="icon-btn" style="width:22px;height:22px;" title="筛选会话">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><line x1="10.4" y1="10.4" x2="14" y2="14"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="sessions-tabs">
+          <button class="sessions-tab active">全部</button>
+          <button class="sessions-tab">待关注 1</button>
+          <button class="sessions-tab">归档 0</button>
+        </div>
+
+        <div class="session-group-label">最近会话</div>
+        <div class="session-list" id="sessionList"></div>
+      </div>
+
+      <button class="sidebar-footer" onclick="showToast('项目设置（原型未展开）')">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6"/></svg>
+        <span>项目设置</span>
+      </button>
+    </aside>
+
+    <!-- 中间主区：Tab 栏 + 终端路径条 + 终端主体 -->
+    <main class="center-pane">
+      <div class="tabbar">
+        <button class="tab-home-btn" title="工作台首页">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 7.2L8 2.7l5.5 4.5v5.6a.7.7 0 0 1-.7.7H3.2a.7.7 0 0 1-.7-.7V7.2z"/></svg>
+        </button>
+
+        <div class="tabs-scroll" id="tabsScroll"></div>
+
+        <div class="tabbar-actions">
+          <button class="icon-btn" id="btnPlusMenu" title="新建标签">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><line x1="8" y1="3" x2="8" y2="13"/><line x1="3" y1="8" x2="13" y2="8"/></svg>
+          </button>
+          <button class="icon-btn" title="分栏布局" onclick="showToast('原型聚焦单终端区交互')">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="1.6"/><line x1="8" y1="3" x2="8" y2="13"/></svg>
+          </button>
+
+          <div class="plus-menu" id="plusMenu">
+            <button class="menu-item" id="btnMenuNewTerminal">
+              <div class="menu-item-row">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M4.8 6.4L7 8.2 4.8 10"/><line x1="8.2" y1="10" x2="11.2" y2="10"/></svg>
+                <span>新建远程终端</span>
+              </div>
+              <div class="menu-item-sub" id="menuNewTermSub">CodexHost · Dev Mac</div>
+            </button>
+            <button class="menu-item" disabled>
+              <div class="menu-item-row">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 2.5h5l3 3v8H4z"/></svg>
+                <span>打开远端文件（原型省略）</span>
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 终端路径条 -->
+      <div class="term-header-bar" id="termHeaderBar">
+        <span class="host-badge">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.2" y="3" width="11.6" height="8" rx="1.5"/><line x1="5.5" y1="13.5" x2="10.5" y2="13.5"/></svg>
+          <span>CodexHost · Dev Mac</span>
+        </span>
+        <span class="term-path" id="termPath">/Users/dev/projects/demo-a</span>
+        <span class="term-status-pill status-writable" id="termStatusPill">可输入</span>
+        <span class="perm-hint">按远端用户权限运行</span>
+      </div>
+
+      <!-- 异常状态提示条 -->
+      <div class="term-banner" id="termBanner">
+        <span id="termBannerText"></span>
+        <button class="banner-btn" id="termBannerAction" style="display:none;"></button>
+      </div>
+
+      <!-- 终端主体 -->
+      <div class="term-viewport" id="termViewport" tabindex="0"></div>
+
+      <!-- 无 Tab 空态 -->
+      <div class="term-empty" id="termEmpty" style="display:none;">
+        <svg width="28" height="28" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" style="color:var(--text-muted);"><rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M4.8 6.4L7 8.2 4.8 10"/><line x1="8.2" y1="10" x2="11.2" y2="10"/></svg>
+        <div id="termEmptyTitle" style="color:var(--text-primary);font-weight:500;">当前项目暂无打开的远程终端</div>
+        <div id="termEmptyDesc" style="font-size:12px;color:var(--text-muted);max-width:340px;">点击左侧“终端”或顶部“+”在 CodexHost · Dev Mac 上新建远程终端。</div>
+        <button class="primary-btn" id="btnEmptyNewTerminal">新建远程终端</button>
+      </div>
+    </main>
+
+    <!-- 右侧对话面板 -->
+    <aside class="chat-pane" id="chatPane">
+      <div class="chat-header">
+        <div class="chat-title-wrap">
+          <span style="width:2px;height:13px;background:var(--accent);border-radius:2px;"></span>
+          <span id="chatTitle">A1</span>
+        </div>
+        <span class="chat-status">就绪</span>
+      </div>
+      <div class="chat-messages" id="chatMessages"></div>
+      <div class="chat-composer">
+        <div class="composer-box">
+          <div class="composer-top-hint">
+            <span id="chatContextHint">上下文 · Demo A</span>
+            <span>Shift+Enter 换行</span>
+          </div>
+          <textarea class="composer-textarea" id="chatInput" placeholder="输入消息，Enter 发送"></textarea>
+          <div class="composer-footer">
+            <span>Codex · 自动</span>
+            <button class="send-btn" id="btnChatSend">发送</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 底部蓝色状态栏 -->
+  <footer class="statusbar">
+    <div class="status-group">
+      <span class="status-chip">后台工作</span>
+      <span class="status-chip">远程 · Dev Mac</span>
+      <span class="status-chip">Git · 暂不支持</span>
+    </div>
+    <div class="status-group">
+      <span class="status-pill-bg" id="statusConnChip">● Dev Mac 直连在线</span>
+      <span>2026/12/24 周四 · 21:11</span>
+    </div>
+    <div class="status-group">
+      <span>本机</span>
+      <span>框架日志</span>
+      <span>检查更新</span>
+    </div>
+  </footer>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let toastTimer = null;
+function showToast(msg) {
+  const elToast = document.getElementById('toast');
+  if (!elToast) return;
+  elToast.textContent = msg;
+  elToast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => elToast.classList.remove('show'), 2400);
+}
+
+(() => {
+  const HOST_NAME = 'dev-mac.local';
+  const UNAVAILABLE_MSG = '远端没有可用的会话环境，请在 CodexHost 检查模型配置后重试';
+  const PROJECTS = {
+    'demo-a': {
+      id: 'demo-a',
+      name: 'Demo A',
+      cwd: '/Users/dev/projects/demo-a',
+      sessions: [
+        { id: 'a1', name: '构建脚本排查', dot: 'green' },
+        { id: 'a2', name: '依赖升级记录', dot: 'amber' }
+      ],
+      chatTitle: '构建脚本排查',
+      chatDraft: '',
+      messages: [
+        { role: 'user', text: '帮我确认一下 Demo A 的构建脚本入口在哪里？' },
+        { role: 'ai', time: '21:08', text: '入口在 package.json 的 scripts.build，默认调用 vite build 并输出到 dist/ 目录。' }
+      ]
+    },
+    'demo-b': {
+      id: 'demo-b',
+      name: 'Demo B',
+      cwd: '/Users/dev/projects/demo-b',
+      sessions: [
+        { id: 'b1', name: '接口回归核对', dot: 'green' }
+      ],
+      chatTitle: '接口回归核对',
+      chatDraft: '',
+      messages: [
+        { role: 'user', text: 'Demo B 的接口回归清单整理好了吗？' },
+        { role: 'ai', time: '21:05', text: '已整理完成，主要覆盖鉴权、健康检查与回调重试三个接口。' }
+      ]
+    }
+  };
+
+  let activeProjectId = 'demo-a';
+  let globalMode = 'online'; // online | reconnecting | unsupported | unavailable
+  let tabSeq = 1;
+  let pidSeq = 41820;
+
+  function makeInitialLines(project, pid) {
+    return [
+      { type: 'sys', text: `CodexHost 远程终端已连接 · Dev Mac (PID ${pid}) · 按远端用户权限运行` },
+      { type: 'sys', text: `可输入模拟命令: pwd, hostname, echo <文本> / echo $$, clear, exit` },
+      { type: 'out', text: `dev@Dev-Mac ${project.name.toLowerCase().replace(' ', '-')} % pwd` },
+      { type: 'out', text: project.cwd }
+    ];
+  }
+
+  // 每个项目独立保留自己的终端 Tab 列表与递增编号
+  const projectTabsState = {
+    'demo-a': {
+      activeTabId: 'term-1',
+      nextIndex: 2,
+      tabs: [
+        {
+          id: 'term-1',
+          projectId: 'demo-a',
+          index: 1,
+          title: 'Terminal · Demo A',
+          cwd: PROJECTS['demo-a'].cwd,
+          pid: 41820,
+          readonly: false,
+          exited: false,
+          draftInput: '',
+          lines: makeInitialLines(PROJECTS['demo-a'], 41820)
+        }
+      ]
+    },
+    'demo-b': {
+      activeTabId: null,
+      nextIndex: 1,
+      tabs: []
+    }
+  };
+
+  // DOM
+  const elProjectTabs = document.getElementById('projectTabs');
+  const elSessionList = document.getElementById('sessionList');
+  const elSessionCount = document.getElementById('sessionCountLabel');
+  const elTabsScroll = document.getElementById('tabsScroll');
+  const elTermHeaderBar = document.getElementById('termHeaderBar');
+  const elTermPath = document.getElementById('termPath');
+  const elTermStatusPill = document.getElementById('termStatusPill');
+  const elTermBanner = document.getElementById('termBanner');
+  const elTermBannerText = document.getElementById('termBannerText');
+  const elTermBannerAction = document.getElementById('termBannerAction');
+  const elTermViewport = document.getElementById('termViewport');
+  const elTermEmpty = document.getElementById('termEmpty');
+  const elTermEmptyTitle = document.getElementById('termEmptyTitle');
+  const elTermEmptyDesc = document.getElementById('termEmptyDesc');
+  const elBtnEmptyNew = document.getElementById('btnEmptyNewTerminal');
+  const elBtnSidebarTerm = document.getElementById('btnSidebarTerminal');
+  const elBtnPlusMenu = document.getElementById('btnPlusMenu');
+  const elPlusMenu = document.getElementById('plusMenu');
+  const elBtnMenuNewTerm = document.getElementById('btnMenuNewTerminal');
+  const elMenuNewTermSub = document.getElementById('menuNewTermSub');
+  const elChatTitle = document.getElementById('chatTitle');
+  const elChatContextHint = document.getElementById('chatContextHint');
+  const elChatMessages = document.getElementById('chatMessages');
+  const elChatInput = document.getElementById('chatInput');
+  const elBtnChatSend = document.getElementById('btnChatSend');
+  const elStatusConnChip = document.getElementById('statusConnChip');
+
+  function getActiveState() {
+    return projectTabsState[activeProjectId];
+  }
+
+  function getActiveTab() {
+    const st = getActiveState();
+    return st.tabs.find(t => t.id === st.activeTabId) || null;
+  }
+
+  function effectiveTabState(tab) {
+    if (globalMode === 'unsupported') return 'unsupported';
+    if (globalMode === 'reconnecting') return 'reconnecting';
+    if (tab && tab.exited) return 'exited';
+    if (tab && tab.readonly) return 'readonly';
+    return 'writable';
+  }
+
+  function createTerminalTab(projectId = activeProjectId) {
+    if (globalMode === 'unsupported') {
+      showToast('当前线路不支持远程终端，无法新建');
+      return;
+    }
+    if (globalMode === 'reconnecting') {
+      showToast('当前处于断线重连状态，请等待恢复在线后再新建终端');
+      return;
+    }
+    if (globalMode === 'unavailable') {
+      showToast(UNAVAILABLE_MSG);
+      return;
+    }
+    const project = PROJECTS[projectId];
+    const st = projectTabsState[projectId];
+    tabSeq += 1;
+    pidSeq += 7;
+    const num = st.nextIndex;
+    st.nextIndex += 1;
+    const title = num === 1 ? `Terminal · ${project.name}` : `Terminal · ${project.name} (${num})`;
+    const newTab = {
+      id: `term-${tabSeq}`,
+      projectId,
+      index: num,
+      title,
+      cwd: project.cwd,
+      pid: pidSeq,
+      readonly: false,
+      exited: false,
+      draftInput: '',
+      lines: [
+        { type: 'sys', text: `CodexHost 远程终端已连接 · Dev Mac (PID ${pidSeq}) · 按远端用户权限运行` },
+        { type: 'sys', text: `工作目录: ${project.cwd} · 支持模拟命令: pwd, hostname, echo / echo $$, clear, exit` }
+      ]
+    };
+    st.tabs.push(newTab);
+    st.activeTabId = newTab.id;
+    closePlusMenu();
+    render();
+    focusTerminalInput();
+  }
+
+  function closeTerminalTab(tabId, e) {
+    if (e) e.stopPropagation();
+    const st = getActiveState();
+    const tab = st.tabs.find(t => t.id === tabId);
+    if (!tab) return;
+
+    if (globalMode === 'reconnecting' || globalMode === 'unsupported') {
+      showToast('当前连接不可用，无法确认远端进程是否已结束，已保留该标签');
+      return;
+    }
+
+    const idx = st.tabs.findIndex(t => t.id === tabId);
+    st.tabs.splice(idx, 1);
+    if (st.activeTabId === tabId) {
+      st.activeTabId = st.tabs[idx]?.id || st.tabs[idx - 1]?.id || null;
+    }
+
+    if (tab.exited) {
+      showToast(`已关闭 ${tab.title}`);
+    } else if (tab.readonly) {
+      showToast(`已关闭只读标签 ${tab.title}，其他窗口中的远端进程保持运行`);
+    } else {
+      showToast(`已结束远端进程 (PID ${tab.pid}) 并关闭 ${tab.title}`);
+    }
+    render();
+    focusTerminalInput();
+  }
+
+  function runSimulatedCommand(tab, rawCmd) {
+    const cmd = rawCmd.trim();
+    const promptPrefix = `dev@Dev-Mac ${PROJECTS[tab.projectId].name.toLowerCase().replace(' ', '-')} % `;
+    tab.lines.push({ type: 'out', text: promptPrefix + rawCmd });
+    tab.draftInput = '';
+
+    if (!cmd) {
+      renderTerminalOnly();
+      focusTerminalInput();
+      return;
+    }
+
+    if (cmd === 'pwd') {
+      tab.lines.push({ type: 'out', text: tab.cwd });
+    } else if (cmd === 'hostname') {
+      tab.lines.push({ type: 'out', text: HOST_NAME });
+    } else if (cmd === 'clear') {
+      tab.lines = [];
+    } else if (cmd === 'echo' || cmd.startsWith('echo ')) {
+      const text = cmd.length > 4 ? cmd.slice(5) : '';
+      const unquoted = text.replace(/^["']|["']$/g, '');
+      tab.lines.push({ type: 'out', text: unquoted.replace(/\$\$/g, String(tab.pid)) });
+    } else if (cmd === 'exit') {
+      tab.lines.push({ type: 'sys', text: `[进程已结束，退出码 0 · PID ${tab.pid}]` });
+      tab.exited = true;
+      tab.readonly = false;
+    } else {
+      tab.lines.push({ type: 'err', text: `zsh: 离线模拟支持 pwd / hostname / echo / clear / exit（未执行真实命令: ${cmd.split(/\s+/)[0]}）` });
+    }
+    render();
+    focusTerminalInput();
+  }
+
+  function applyProtoMode(mode) {
+    const tab = getActiveTab();
+    if (mode === 'online') {
+      const prevGlobal = globalMode;
+      globalMode = 'online';
+      if (tab && !tab.exited && tab.readonly) {
+        tab.readonly = false;
+      }
+      if (prevGlobal === 'reconnecting') {
+        showToast('已恢复在线，原输出已保留');
+      } else if (tab && tab.exited) {
+        showToast('已恢复在线（已结束的进程不可恢复，可另开新终端）');
+      } else {
+        showToast('已恢复在线状态');
+      }
+    } else if (mode === 'reconnecting') {
+      globalMode = 'reconnecting';
+      showToast('已切换为断线重连状态：保留输出，暂停新建与输入');
+    } else if (mode === 'unsupported') {
+      globalMode = 'unsupported';
+      showToast('已切换为当前线路不支持：禁用新建与输入');
+    } else if (mode === 'unavailable') {
+      globalMode = 'unavailable';
+      showToast(UNAVAILABLE_MSG);
+    } else if (mode === 'readonly') {
+      if (!tab) {
+        showToast('当前没有打开的终端标签');
+        return;
+      }
+      if (tab.exited) {
+        showToast('当前终端进程已结束，无法切换为只读');
+        return;
+      }
+      if (globalMode === 'reconnecting' || globalMode === 'unsupported') {
+        globalMode = 'online';
+      }
+      tab.readonly = true;
+      showToast(`${tab.title} 已切换为只读状态`);
+    } else if (mode === 'exited') {
+      if (!tab) {
+        showToast('当前没有打开的终端标签');
+        return;
+      }
+      if (globalMode === 'reconnecting' || globalMode === 'unsupported') {
+        globalMode = 'online';
+      }
+      if (!tab.exited) {
+        tab.exited = true;
+        tab.readonly = false;
+        tab.lines.push({ type: 'sys', text: `[进程已结束，退出码 0 · PID ${tab.pid}]` });
+      }
+      showToast(`${tab.title} 进程已结束，历史输出已保留`);
+    }
+    render();
+    focusTerminalInput();
+  }
+
+  function renderProtoBar() {
+    const tab = getActiveTab();
+    let activeMode = 'online';
+    if (globalMode === 'reconnecting') activeMode = 'reconnecting';
+    else if (globalMode === 'unsupported') activeMode = 'unsupported';
+    else if (globalMode === 'unavailable') activeMode = 'unavailable';
+    else if (tab && tab.exited) activeMode = 'exited';
+    else if (tab && tab.readonly) activeMode = 'readonly';
+
+    document.querySelectorAll('.proto-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.mode === activeMode);
+    });
+  }
+
+  function renderProjectTabs() {
+    elProjectTabs.innerHTML = Object.values(PROJECTS).map(p => {
+      const active = p.id === activeProjectId ? 'active' : '';
+      return `
+        <button class="project-tab ${active}" data-project="${p.id}">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.2" y="3" width="11.6" height="8" rx="1.5"/><line x1="5.5" y1="13.5" x2="10.5" y2="13.5"/></svg>
+          <span>${p.name}</span>
+          <span class="close-x">×</span>
+        </button>
+      `;
+    }).join('');
+
+    elProjectTabs.querySelectorAll('.project-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeProjectId = btn.dataset.project;
+        render();
+        focusTerminalInput();
+      });
+    });
+  }
+
+  function renderSidebar() {
+    const project = PROJECTS[activeProjectId];
+    elSessionCount.textContent = `项目会话 ${project.sessions.length}`;
+    elSessionList.innerHTML = project.sessions.map((s, i) => `
+      <button class="session-item ${i === 0 ? 'active' : ''}" data-session="${s.id}">
+        <span>${s.name}</span>
+        <span class="${s.dot === 'amber' ? 'dot-amber' : 'dot-green'}"></span>
+      </button>
+    `).join('');
+
+    const createDisabled = globalMode === 'unsupported' || globalMode === 'reconnecting' || globalMode === 'unavailable';
+    elBtnSidebarTerm.disabled = createDisabled;
+    elBtnMenuNewTerm.disabled = createDisabled;
+
+    if (globalMode === 'unsupported') {
+      elBtnSidebarTerm.title = '当前线路不支持远程终端';
+      elMenuNewTermSub.textContent = '当前线路不支持远程终端';
+    } else if (globalMode === 'reconnecting') {
+      elBtnSidebarTerm.title = '断线重连中，暂不可新建终端';
+      elMenuNewTermSub.textContent = '断线重连中，请等待恢复在线';
+    } else if (globalMode === 'unavailable') {
+      elBtnSidebarTerm.title = UNAVAILABLE_MSG;
+      elMenuNewTermSub.textContent = UNAVAILABLE_MSG;
+    } else {
+      elBtnSidebarTerm.title = `在 ${project.name} 新建远程终端`;
+      elMenuNewTermSub.textContent = `CodexHost · Dev Mac · ${project.cwd}`;
+    }
+  }
+
+  function renderCenterTabs() {
+    const st = getActiveState();
+    elTabsScroll.innerHTML = st.tabs.map(tab => {
+      const active = tab.id === st.activeTabId ? 'active' : '';
+      const state = effectiveTabState(tab);
+      let dotColor = '#22c55e';
+      if (state === 'reconnecting') dotColor = '#f59e0b';
+      else if (state === 'readonly') dotColor = '#60a5fa';
+      else if (state === 'exited') dotColor = '#9ca3af';
+      else if (state === 'unsupported') dotColor = '#ef4444';
+
+      let closeTitle = '结束进程并关闭';
+      if (globalMode === 'reconnecting' || globalMode === 'unsupported') {
+        closeTitle = '当前连接不可用，无法确认结束远端进程';
+      } else if (tab.exited) {
+        closeTitle = '关闭标签';
+      } else if (tab.readonly) {
+        closeTitle = '关闭当前只读标签';
+      }
+
+      return `
+        <div class="main-tab ${active}" data-tab="${tab.id}" role="tab">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" style="flex-shrink:0;"><rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M4.8 6.4L7 8.2 4.8 10"/><line x1="8.2" y1="10" x2="11.2" y2="10"/></svg>
+          <span class="tab-title">${tab.title}</span>
+          <span class="tab-state-dot" style="background:${dotColor};"></span>
+          <button class="tab-close" data-close="${tab.id}" title="${closeTitle}">×</button>
+        </div>
+      `;
+    }).join('');
+
+    elTabsScroll.querySelectorAll('.main-tab').forEach(el => {
+      el.addEventListener('click', () => {
+        st.activeTabId = el.dataset.tab;
+        render();
+        focusTerminalInput();
+      });
+    });
+    elTabsScroll.querySelectorAll('.tab-close').forEach(btn => {
+      btn.addEventListener('click', (e) => closeTerminalTab(btn.dataset.close, e));
+    });
+  }
+
+  function renderTerminalOnly() {
+    const tab = getActiveTab();
+    const project = PROJECTS[activeProjectId];
+
+    if (!tab) {
+      elTermHeaderBar.style.display = 'none';
+      elTermBanner.className = 'term-banner';
+      elTermViewport.style.display = 'none';
+      elTermEmpty.style.display = 'flex';
+      if (globalMode === 'unsupported') {
+        elTermEmptyTitle.textContent = '当前线路不支持远程终端';
+        elTermEmptyDesc.textContent = '当前连接未提供 CodexHost 远程终端能力，新建入口已禁用。';
+        elBtnEmptyNew.disabled = true;
+      } else if (globalMode === 'reconnecting') {
+        elTermEmptyTitle.textContent = '正在重新连接 Dev Mac';
+        elTermEmptyDesc.textContent = '断线重连期间暂不可新建远程终端，请等待恢复在线。';
+        elBtnEmptyNew.disabled = true;
+      } else if (globalMode === 'unavailable') {
+        elTermEmptyTitle.textContent = '无法新建远程终端';
+        elTermEmptyDesc.textContent = UNAVAILABLE_MSG;
+        elBtnEmptyNew.disabled = true;
+      } else {
+        elTermEmptyTitle.textContent = `${project.name} 暂无打开的远程终端`;
+        elTermEmptyDesc.textContent = `点击左侧“终端”或顶部“+”在 CodexHost · Dev Mac (${project.cwd}) 新建远程终端。`;
+        elBtnEmptyNew.disabled = false;
+      }
+      return;
+    }
+
+    elTermHeaderBar.style.display = 'flex';
+    elTermViewport.style.display = 'block';
+    elTermEmpty.style.display = 'none';
+    elTermPath.textContent = tab.cwd;
+
+    const state = effectiveTabState(tab);
+    elTermBanner.className = 'term-banner';
+    elTermBannerAction.style.display = 'none';
+    elTermBannerAction.onclick = null;
+
+    if (state === 'writable') {
+      elTermStatusPill.className = 'term-status-pill status-writable';
+      elTermStatusPill.textContent = '可输入';
+    } else if (state === 'reconnecting') {
+      elTermStatusPill.className = 'term-status-pill status-reconnecting';
+      elTermStatusPill.textContent = '断线重连中 · 不可输入';
+      elTermBanner.className = 'term-banner show warn';
+      elTermBannerText.textContent = '与 Dev Mac 的终端流已断开，当前输出已保留且不可输入；重连前无法确认结束远端进程。';
+      elTermBannerAction.style.display = 'inline-block';
+      elTermBannerAction.textContent = '恢复在线';
+      elTermBannerAction.onclick = () => applyProtoMode('online');
+    } else if (state === 'readonly') {
+      elTermStatusPill.className = 'term-status-pill status-readonly';
+      elTermStatusPill.textContent = '只读 · 已被其他窗口占用';
+      elTermBanner.className = 'term-banner show info';
+      elTermBannerText.textContent = '该终端写入权正被其他窗口占用，当前仅可查看实时输出，不能输入。';
+    } else if (state === 'exited') {
+      elTermStatusPill.className = 'term-status-pill status-exited';
+      elTermStatusPill.textContent = '原进程已结束';
+      elTermBanner.className = 'term-banner show muted';
+      elTermBannerText.textContent = `远端 shell 进程 (PID ${tab.pid}) 已结束，历史输出已保留，不可继续输入。`;
+      elTermBannerAction.style.display = 'inline-block';
+      elTermBannerAction.textContent = '另开终端';
+      elTermBannerAction.onclick = () => createTerminalTab(tab.projectId);
+    } else if (state === 'unsupported') {
+      elTermStatusPill.className = 'term-status-pill status-unsupported';
+      elTermStatusPill.textContent = '当前线路不支持';
+      elTermBanner.className = 'term-banner show error';
+      elTermBannerText.textContent = '当前线路不支持 CodexHost 远程终端，已禁用新建与输入。';
+    }
+
+    const linesHtml = tab.lines.map(l => {
+      const cls = l.type === 'sys' ? 'sys' : (l.type === 'err' ? 'err' : '');
+      return `<div class="term-line ${cls}">${escapeHtml(l.text)}</div>`;
+    }).join('');
+
+    const promptPrefix = `dev@Dev-Mac ${project.name.toLowerCase().replace(' ', '-')} % `;
+    if (state === 'writable') {
+      elTermViewport.innerHTML = linesHtml + `
+        <div class="term-input-row">
+          <span class="term-prompt">${escapeHtml(promptPrefix)}</span>
+          <input class="term-cmd-input" id="activeTermInput" type="text" autocomplete="off" spellcheck="false" value="${escapeAttr(tab.draftInput)}" />
+        </div>
+      `;
+      const input = document.getElementById('activeTermInput');
+      input.addEventListener('input', (e) => {
+        tab.draftInput = e.target.value;
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          runSimulatedCommand(tab, input.value);
+        }
+      });
+    } else {
+      elTermViewport.innerHTML = linesHtml;
+    }
+
+    elTermViewport.scrollTop = elTermViewport.scrollHeight;
+  }
+
+  function renderChat() {
+    const project = PROJECTS[activeProjectId];
+    elChatTitle.textContent = project.chatTitle;
+    if (elChatContextHint) {
+      elChatContextHint.textContent = `上下文 · ${project.name}`;
+    }
+    elChatInput.value = project.chatDraft || '';
+    elChatMessages.innerHTML = project.messages.map(m => {
+      if (m.role === 'user') {
+        return `<div class="msg-user">${escapeHtml(m.text)}</div>`;
+      }
+      return `
+        <div class="msg-ai">
+          <div class="msg-ai-meta"><span>助手</span><span>${m.time}</span></div>
+          <div class="msg-ai-body">${escapeHtml(m.text)}</div>
+        </div>
+      `;
+    }).join('');
+    elChatMessages.scrollTop = elChatMessages.scrollHeight;
+  }
+
+  function renderStatusbar() {
+    const tab = getActiveTab();
+    if (globalMode === 'reconnecting') {
+      elStatusConnChip.textContent = '◐ Dev Mac 断线重连中';
+    } else if (globalMode === 'unsupported') {
+      elStatusConnChip.textContent = '○ 当前线路不支持远程终端';
+    } else if (globalMode === 'unavailable') {
+      elStatusConnChip.textContent = '● Dev Mac 在线 · 环境未就绪';
+    } else if (tab && tab.exited) {
+      elStatusConnChip.textContent = '● Dev Mac 在线（当前进程已结束）';
+    } else if (tab && tab.readonly) {
+      elStatusConnChip.textContent = '● Dev Mac 在线（当前终端只读）';
+    } else {
+      elStatusConnChip.textContent = '● Dev Mac 直连在线';
+    }
+  }
+
+  function render() {
+    renderProtoBar();
+    renderProjectTabs();
+    renderSidebar();
+    renderCenterTabs();
+    renderTerminalOnly();
+    renderChat();
+    renderStatusbar();
+  }
+
+  function focusTerminalInput() {
+    const input = document.getElementById('activeTermInput');
+    if (input) input.focus();
+  }
+
+  function closePlusMenu() {
+    elPlusMenu.classList.remove('open');
+  }
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, s => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[s]));
+  }
+  function escapeAttr(str) {
+    return escapeHtml(str);
+  }
+
+  // 事件绑定
+  elBtnSidebarTerm.addEventListener('click', () => createTerminalTab(activeProjectId));
+  elBtnMenuNewTerm.addEventListener('click', () => createTerminalTab(activeProjectId));
+  elBtnEmptyNew.addEventListener('click', () => createTerminalTab(activeProjectId));
+
+  elBtnPlusMenu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    elPlusMenu.classList.toggle('open');
+  });
+  document.addEventListener('click', () => closePlusMenu());
+
+  elTermViewport.addEventListener('click', () => focusTerminalInput());
+
+  document.querySelectorAll('.proto-btn').forEach(btn => {
+    btn.addEventListener('click', () => applyProtoMode(btn.dataset.mode));
+  });
+
+  document.getElementById('btnToggleSidebar').addEventListener('click', () => {
+    const sb = document.getElementById('sidebar');
+    sb.style.display = sb.style.display === 'none' ? 'flex' : 'none';
+  });
+
+  document.getElementById('btnToggleChat').addEventListener('click', () => {
+    const cp = document.getElementById('chatPane');
+    const btn = document.getElementById('btnToggleChat');
+    if (window.innerWidth <= 860) {
+      cp.classList.toggle('force-open');
+      btn.classList.toggle('active-chat', cp.classList.contains('force-open'));
+    } else {
+      cp.classList.toggle('collapsed');
+      btn.classList.toggle('active-chat', !cp.classList.contains('collapsed'));
+    }
+  });
+
+  elChatInput.addEventListener('input', () => {
+    PROJECTS[activeProjectId].chatDraft = elChatInput.value;
+  });
+
+  function sendChatMessage() {
+    const text = elChatInput.value.trim();
+    if (!text) return;
+    const project = PROJECTS[activeProjectId];
+    project.messages.push({ role: 'user', text });
+    project.messages.push({
+      role: 'ai',
+      time: '21:11',
+      text: '已收到，正在整理相关文件与上下文信息。'
+    });
+    project.chatDraft = '';
+    elChatInput.value = '';
+    renderChat();
+  }
+
+  elBtnChatSend.addEventListener('click', sendChatMessage);
+  elChatInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendChatMessage();
+    }
+  });
+
+  render();
+  focusTerminalInput();
+})();
+</script>
+</body>
+</html>
