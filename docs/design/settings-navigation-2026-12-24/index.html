@@ -626,6 +626,37 @@ html, body {
   border-color: var(--border-blue);
   font-weight: 500;
 }
+.page-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: #141414;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  margin-bottom: 16px;
+}
+.page-tab {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.page-tab:hover { color: var(--text-primary); background: #222222; }
+.page-tab.active {
+  background: var(--bg-blue-panel);
+  border-color: var(--border-blue);
+  color: var(--blue-text);
+}
+.btn:disabled, .select:disabled, .input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 
 /* ===== 表格与统计 ===== */
 .table-wrap {
@@ -938,15 +969,43 @@ const ICONS = {
   info: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.8"/><line x1="8" y1="7.2" x2="8" y2="11"/><circle cx="8" cy="5" r="0.7" fill="currentColor"/></svg>'
 };
 
+const MERGED_PAGE_TABS = {
+  'agent-models': {
+    defaultTab: 'agents',
+    tabs: [
+      { id: 'agents', label: 'Agent 配置', keywords: ['agent', '与模型', 'codex', 'claude', 'opencode', '默认模型', '推理强度', '专用配置', '预设', '运行时'] },
+      { id: 'providers', label: '服务商账号', keywords: ['服务商', '密钥', '凭证', 'api', 'key', '账号管理', '服务商账号'] }
+    ]
+  },
+  'runtime-quota': {
+    defaultTab: 'quota',
+    tabs: [
+      { id: 'quota', label: '实时额度', keywords: ['运行时额度', '实时额度', '多机账号', '额度', '订阅', '配额'] },
+      { id: 'usage', label: '历史用量', keywords: ['用量', '历史', 'token', '缓存', '明细', '回填', '导出', '账单', '搜索统计', '搜索月度统计'] }
+    ]
+  },
+  'diagnostics': {
+    defaultTab: 'diag',
+    tabs: [
+      { id: 'diag', label: '运行诊断', keywords: ['运行状态', '运行诊断', '诊断', '检查', '脱敏报告', '日志'] },
+      { id: 'updates', label: '更新与关于', keywords: ['更新', '关于', '版本', '通道', '许可', '开源'] }
+    ]
+  }
+};
+
 const NAV_GROUPS = [
   {
     id: 'ai',
     title: 'AI 与模型',
     items: [
-      { id: 'agent-models', label: 'Agent 与模型', icon: 'cpu', keywords: 'codex claude code opencode 默认模型 推理强度 共享账号 专用配置 预设 运行时' },
-      { id: 'providers-keys', label: '服务商与密钥', icon: 'key', keywords: 'api key deepseek anthropic openai opencode go 共享账号 凭证 密钥管理' },
+      {
+        id: 'agent-models',
+        label: '模型与账号',
+        icon: 'cpu',
+        keywords: 'agent 与模型 codex claude code opencode 默认模型 推理强度 共享账号 专用配置 预设 运行时 服务商与密钥 服务商账号 api key deepseek anthropic openai opencode go 凭证 密钥管理'
+      },
       { id: 'web-search', label: '联网搜索', icon: 'globe', keywords: 'tavily exa you.com deepseek 豆包 豆包搜索 搜索权限 并发 月上限 结果数 调用权限' },
-      { id: 'agent-behavior', label: 'Agent 行为与工具', icon: 'sliders', keywords: 'mcp 外部mcp 下一句建议 权限策略 审核 内置模块 工具' },
+      { id: 'agent-behavior', label: 'Agent 行为与工具', icon: 'sliders', keywords: 'mcp 外部mcp 下一句建议 权限策略 审核 内置模块 工具 scrcpy 设备语义' },
       { id: 'bot-defaults', label: 'Bot 全局默认', icon: 'bot', keywords: '参考目录 取证通道 运行时分工 常用来源 bot提醒' },
       { id: 'roles', label: 'Agent 角色', icon: 'user', keywords: '角色 agent 角色库 prompt 提示词 预设角色' }
     ]
@@ -955,9 +1014,13 @@ const NAV_GROUPS = [
     id: 'ops',
     title: '用量与组件',
     items: [
-      { id: 'runtime-quota', label: '运行时额度', icon: 'gauge', keywords: '多机账号 额度 订阅 opencode go codex claude 配额' },
-      { id: 'model-usage', label: '模型与搜索用量', icon: 'chart', keywords: '模型用量 token 缓存 调用明细 回填 导出 搜索月度统计 账单' },
-      { id: 'components', label: '组件管理', icon: 'box', keywords: '安装 更新 修复 opencode claude codexhost 微信 代理 occt scrcpy 内置组件' }
+      {
+        id: 'runtime-quota',
+        label: '额度与用量',
+        icon: 'gauge',
+        keywords: '运行时额度 多机账号 实时额度 额度 订阅 opencode go codex claude 配额 模型与搜索用量 历史用量 模型用量 token 缓存 调用明细 回填 导出 搜索月度统计 账单'
+      },
+      { id: 'components', label: '组件管理', icon: 'box', keywords: '安装 更新 修复 卸载 opencode claude codexhost 微信 代理 occt scrcpy 内置组件' }
     ]
   },
   {
@@ -990,9 +1053,13 @@ const NAV_GROUPS = [
     items: [
       { id: 'browser', label: '浏览器', icon: 'window', keywords: '下载 缩放 地址栏搜索 设备 Agent接管' },
       { id: 'network-proxy', label: '网络与代理', icon: 'shield', keywords: '直连 系统代理 自定义代理 内置代理 订阅节点' },
-      { id: 'hardware-cad', label: '硬件与 CAD', icon: 'wrench', keywords: 'freecad 路径 缓存 3d 建模' },
-      { id: 'diagnostics', label: '运行状态与诊断', icon: 'activity', keywords: '检查 脱敏报告 日志 诊断' },
-      { id: 'updates-about', label: '更新与关于', icon: 'info', keywords: '更新 通道 检查更新 关于 版本 开源许可' }
+      { id: 'hardware-cad', label: '硬件与 CAD', icon: 'wrench', keywords: 'freecad occt 路径 缓存 3d 建模' },
+      {
+        id: 'diagnostics',
+        label: '系统维护',
+        icon: 'activity',
+        keywords: '运行状态与诊断 运行诊断 检查 脱敏报告 日志 诊断 更新与关于 更新 通道 检查更新 关于 版本 开源许可'
+      }
     ]
   }
 ];
@@ -1000,9 +1067,21 @@ const NAV_GROUPS = [
 function createInitialState() {
   return {
     activePage: 'agent-models',
+    activeSubTabs: {
+      'agent-models': 'agents', // 'agents' | 'providers'
+      'runtime-quota': 'quota', // 'quota' | 'usage'
+      'diagnostics': 'diag'     // 'diag' | 'updates'
+    },
     activeAgentTab: 'claude-builtin',
     activeOpenCodeProvider: 'deepseek',
+    selectedProviderForm: 'anthropic',
     navHistory: [],
+    quotaRefreshedAt: '刚刚（模拟）',
+    webSearchMonthlyUsed: 312,
+    claudeDedicatedDraft: null,
+    claudeDedicatedDirty: false,
+    botDraft: null,
+    botDirty: false,
     // 1. 服务商与密钥（唯一共享密钥编辑源）
     keys: [
       { id: 'key-ds-main', provider: 'deepseek', label: 'DeepSeek 主账户', sampleKey: 'sk-sim-ds-••••8a1f', status: 'active', updatedAt: '2026-12-20' },
@@ -1103,8 +1182,8 @@ function createInitialState() {
     ],
     // 7. 组件管理
     components: {
-      opencode: { id: 'opencode', name: '本机 OpenCode CLI', version: '未安装', latest: 'v0.14.2', status: 'not_installed', usedBy: 'Agent 与模型' },
-      claudeRuntime: { id: 'claudeRuntime', name: '内置 Claude Code 运行时', version: 'v1.8.0', latest: 'v1.8.0', status: 'installed', usedBy: 'Agent 与模型' },
+      opencode: { id: 'opencode', name: '本机 OpenCode CLI', version: '未安装', latest: 'v0.14.2', status: 'not_installed', usedBy: '模型与账号' },
+      claudeRuntime: { id: 'claudeRuntime', name: '内置 Claude Code 运行时', version: 'v1.8.0', latest: 'v1.8.0', status: 'installed', usedBy: '模型与账号' },
       codexhost: { id: 'codexhost', name: 'CodexHost 守护服务', version: 'v0.6.1', latest: 'v0.6.3', status: 'update_available', usedBy: 'CodexHost' },
       wechat: { id: 'wechat', name: '个人微信桥接组件', version: 'v0.4.0', latest: 'v0.4.0', status: 'installed', usedBy: '个人微信' },
       proxyCore: { id: 'proxyCore', name: '内置代理核心 (Mihomo)', version: '未安装', latest: 'v1.19.1', status: 'not_installed', usedBy: '网络与代理' },
@@ -1217,9 +1296,57 @@ function createInitialState() {
 }
 
 window.StudioApp.ICONS = ICONS;
+window.StudioApp.MERGED_PAGE_TABS = MERGED_PAGE_TABS;
 window.StudioApp.NAV_GROUPS = NAV_GROUPS;
 window.StudioApp.createInitialState = createInitialState;
 window.StudioApp.state = createInitialState();
+
+window.StudioApp.renderSubTabs = function (pageId) {
+  const cfg = MERGED_PAGE_TABS[pageId];
+  if (!cfg) return '';
+  const current = window.StudioApp.state.activeSubTabs[pageId] || cfg.defaultTab;
+  return `
+    <div class="page-tabs" role="tablist">
+      ${cfg.tabs.map(t => `<button class="page-tab ${current === t.id ? 'active' : ''}" data-subtab-switch="${t.id}" type="button">${t.label}</button>`).join('')}
+    </div>
+  `;
+};
+
+window.StudioApp.resolveSearchSubTab = function (pageId, query) {
+  const cfg = MERGED_PAGE_TABS[pageId];
+  if (!cfg) return null;
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return null;
+  for (let i = cfg.tabs.length - 1; i >= 0; i--) {
+    const t = cfg.tabs[i];
+    if (t.label.toLowerCase().includes(q) || t.keywords.some(kw => q.includes(kw))) {
+      return t.id;
+    }
+  }
+  return cfg.defaultTab;
+};
+
+window.StudioApp.getProxyStatus = function () {
+  const s = window.StudioApp.state;
+  const mode = s.network.mode;
+  const coreInstalled = window.StudioApp.isComponentInstalled('proxyCore');
+  const coreMissing = mode === 'builtin' && !coreInstalled;
+  const labels = { direct: '直连', system: '系统代理', custom: '自定义代理', builtin: '内置代理' };
+  const barLabels = { direct: '直连', system: '系统代理', custom: '自定义', builtin: '内置代理' };
+  return {
+    mode,
+    coreInstalled,
+    ready: !coreMissing,
+    statusBarText: coreMissing ? '内置代理（未就绪）' : (barLabels[mode] || mode),
+    diagStatus: coreMissing ? 'warn' : 'ok',
+    diagDetail: coreMissing
+      ? '已选内置代理，但内置代理核心未安装，当前未就绪、未生效'
+      : `当前模式：${labels[mode] || mode}${mode === 'builtin' ? '（核心已就绪）' : ''}`,
+    builtinDesc: coreInstalled
+      ? '核心就绪，内置代理已生效'
+      : '内置代理核心未安装，当前未就绪、未生效，请先在组件管理安装'
+  };
+};
 
 window.StudioApp.toast = function (msg) {
   const root = document.getElementById('toast-root');
@@ -1239,11 +1366,18 @@ window.StudioApp.getPageLabel = function (pageId) {
   return pageId;
 };
 
+window.StudioApp.isComponentInstalled = function (compId) {
+  const c = window.StudioApp.state.components[compId];
+  return !!c && (c.status === 'installed' || c.status === 'update_available');
+};
+
 window.StudioApp.getKeyUsage = function (keyId) {
   const s = window.StudioApp.state;
   const used = [];
-  if (s.agents.builtinClaude.mode === 'shared' && s.agents.builtinClaude.sharedKeyId === keyId) {
-    used.push('内置 Claude Code');
+  if (s.agents.builtinClaude.sharedKeyId === keyId) {
+    used.push(s.agents.builtinClaude.mode === 'shared'
+      ? '内置 Claude Code'
+      : '内置 Claude Code（已保留、未启用）');
   }
   Object.entries(s.agents.opencode.providerBindings).forEach(([prov, kid]) => {
     if (kid === keyId) used.push(`OpenCode (${prov})`);
@@ -1252,6 +1386,54 @@ window.StudioApp.getKeyUsage = function (keyId) {
     used.push('联网搜索 (DeepSeek)');
   }
   return used;
+};
+
+window.StudioApp.getWebSearchStatus = function () {
+  const s = window.StudioApp.state;
+  const ws = s.webSearch;
+  const mod = s.behavior.modules.find(m => m.id === 'mod-websearch');
+  const moduleEnabled = mod ? !!mod.enabled : true;
+
+  const chLabels = { deepseek: 'DeepSeek', doubao: '豆包搜索', tavily: 'Tavily', exa: 'Exa', you: 'You.com' };
+  const activeChannels = Object.entries(ws.channels).filter(([k, ch]) => {
+    if (!ch.enabled || !ch.verified) return false;
+    if (k === 'deepseek') return !!ch.keyId && s.keys.some(x => x.id === ch.keyId);
+    return !!ch.keySample;
+  }).map(([k]) => chLabels[k] || k);
+
+  const used = s.webSearchMonthlyUsed || 0;
+  const limit = ws.monthlyLimit || 0;
+  const overLimit = limit > 0 && used >= limit;
+
+  const c = ws.callers;
+  const authorizedCallers = [
+    c.codex && 'Codex',
+    c.claudeCode && 'Claude Code',
+    c.opencode && 'OpenCode',
+    c.bot && 'Bot'
+  ].filter(Boolean);
+
+  const reasons = [];
+  if (!moduleEnabled) reasons.push('内置「联网搜索」工具模块已关闭');
+  if (!activeChannels.length) reasons.push('无可用且已验证的搜索渠道');
+  if (overLimit) reasons.push(`已达月度上限（已用 ${used} / 上限 ${limit}）`);
+  if (!authorizedCallers.length) reasons.push('未授权任何调用对象（无调用者）');
+
+  const noCallersOnly = !authorizedCallers.length && moduleEnabled && activeChannels.length > 0 && !overLimit;
+  const summaryLabel = reasons.length === 0 ? '实际可用' : (noCallersOnly ? '无调用者' : '已暂停');
+
+  return {
+    moduleEnabled,
+    activeChannels,
+    used,
+    limit,
+    overLimit,
+    reasons,
+    available: reasons.length === 0,
+    noCallersOnly,
+    summaryLabel,
+    authorizedCallers
+  };
 };
 
 </script>
@@ -1325,592 +1507,700 @@ window.StudioApp.getKeyUsage = function (keyId) {
     ]
   };
 
-  // ==================== 1. Agent 与模型（默认页，还原 models.png） ====================
-  App.pages['agent-models'] = {
-    render() {
-      const s = App.state;
-      const tab = s.activeAgentTab;
-      const ocComp = s.components.opencode;
-      const claudeComp = s.components.claudeRuntime;
-      const bc = s.agents.builtinClaude;
-      const sharedKey = s.keys.find(k => k.id === bc.sharedKeyId);
-      const compatModels = getCompatibleClaudeModels(sharedKey);
-      if (!compatModels.some(m => m.id === bc.model)) {
-        bc.model = compatModels[0].id;
-      }
+  // ==================== 1. 模型与账号（合并 Agent 配置 + 服务商账号） ====================
+  function syncClaudeModelCompat() {
+    const s = App.state;
+    const bc = s.agents.builtinClaude;
+    const sharedKey = s.keys.find(k => k.id === bc.sharedKeyId);
+    const compatModels = getCompatibleClaudeModels(sharedKey);
+    if (!compatModels.some(m => m.id === bc.model)) {
+      bc.model = compatModels[0].id;
+    }
+    return { sharedKey, compatModels };
+  }
 
-      let rightHtml = '';
-      if (tab === 'claude-builtin') {
-        const sourceLabel = { system: '系统 PATH', managed: 'Studio 管理', custom: '自定义路径' }[bc.runtimeSource] || 'Studio 管理';
-        rightHtml = `
-          <div class="card card-compact flex-between">
-            <div>
-              <div class="row-title">
-                <span class="dot ${claudeComp.status === 'installed' ? 'dot-green' : 'dot-yellow'}"></span>
-                <span>内置 Claude Code 运行时</span>
-                <span class="badge">${claudeComp.status === 'installed' ? claudeComp.version : '未安装'}</span>
-              </div>
-              <div class="row-desc">来源：${sourceLabel} · 安装与更新可在组件管理中查看</div>
+  function renderAgentsSubTab() {
+    const s = App.state;
+    const tab = s.activeAgentTab;
+    const ocComp = s.components.opencode;
+    const ocInstalled = App.isComponentInstalled('opencode');
+    const claudeComp = s.components.claudeRuntime;
+    const claudeInstalled = App.isComponentInstalled('claudeRuntime');
+    const bc = s.agents.builtinClaude;
+    const { sharedKey, compatModels } = syncClaudeModelCompat();
+
+    let rightHtml = '';
+    if (tab === 'claude-builtin') {
+      const sourceLabel = { system: '系统 PATH', managed: 'Studio 管理', custom: '自定义路径' }[bc.runtimeSource] || 'Studio 管理';
+      const managedMissing = bc.runtimeSource === 'managed' && !claudeInstalled;
+      if (bc.mode === 'dedicated' && !s.claudeDedicatedDraft) {
+        s.claudeDedicatedDraft = {
+          dedicatedPreset: bc.dedicatedPreset,
+          dedicatedBaseUrl: bc.dedicatedBaseUrl,
+          dedicatedModel: bc.dedicatedModel,
+          dedicatedKeySample: bc.dedicatedKeySample,
+          reasoningEffort: bc.reasoningEffort
+        };
+      }
+      const ded = s.claudeDedicatedDraft || bc;
+
+      rightHtml = `
+        <div class="card card-compact flex-between">
+          <div>
+            <div class="row-title">
+              <span class="dot ${claudeInstalled ? 'dot-green' : 'dot-yellow'}"></span>
+              <span>内置 Claude Code 运行时</span>
+              <span class="badge ${claudeInstalled ? 'badge-green' : 'badge-yellow'}">${claudeInstalled ? claudeComp.version : '未安装'}</span>
+              ${claudeComp.status === 'update_available' ? '<span class="badge badge-blue">有更新 · 仍可用</span>' : ''}
             </div>
-            <button class="link-btn" data-jump="components" data-focus="comp-claudeRuntime">去组件管理 →</button>
+            <div class="row-desc">来源：${sourceLabel}${managedMissing ? ' · 受管运行时缺失，请先到组件管理安装后再使用' : ' · 安装与更新可在组件管理中查看'}</div>
+          </div>
+          <button class="link-btn" data-jump="components" data-focus="comp-claudeRuntime">${claudeInstalled ? '去组件管理 →' : '去组件管理安装 →'}</button>
+        </div>
+
+        <div class="section mt-12">
+          <div class="section-head">
+            <div>
+              <h3 class="section-title">连接方式</h3>
+              <p class="section-sub">可使用已保存的 Anthropic / DeepSeek 账号，或切换为专用配置</p>
+            </div>
+          </div>
+          <div class="pill-tabs">
+            <button class="pill-tab ${bc.mode === 'shared' ? 'active' : ''}" data-action="bc-mode" data-val="shared">使用 Studio 共享账号</button>
+            <button class="pill-tab ${bc.mode === 'dedicated' ? 'active' : ''}" data-action="bc-mode" data-val="dedicated">专用配置（自定义地址 / 预设）</button>
           </div>
 
-          <div class="section mt-12">
-            <div class="section-head">
-              <div>
-                <h3 class="section-title">连接方式</h3>
-                <p class="section-sub">可使用已保存的 Anthropic / DeepSeek 账号，或切换为专用配置</p>
+          ${bc.pendingDedicatedConfirm ? `
+            <div class="inline-confirm">
+              <div class="row-title">确认切换为专用配置？</div>
+              <div class="row-desc mt-8">切换后将使用自定义地址与专用凭证；${sharedKey ? `当前共享账号「${esc(sharedKey.label)}」将标记为「已保留、未启用」，仍计为引用。` : '当前未绑定共享账号。'}</div>
+              <div class="flex-gap mt-8">
+                <button class="btn btn-primary btn-sm" id="btn-bc-confirm-ded">确认切换</button>
+                <button class="btn btn-secondary btn-sm" id="btn-bc-cancel-ded">取消</button>
               </div>
             </div>
-            <div class="pill-tabs">
-              <button class="pill-tab ${bc.mode === 'shared' ? 'active' : ''}" data-action="bc-mode" data-val="shared">使用 Studio 共享账号</button>
-              <button class="pill-tab ${bc.mode === 'dedicated' ? 'active' : ''}" data-action="bc-mode" data-val="dedicated">专用配置（自定义地址 / 预设）</button>
-            </div>
+          ` : ''}
 
-            ${bc.pendingDedicatedConfirm ? `
-              <div class="inline-confirm">
-                <div class="row-title">确认切换为专用配置？</div>
-                <div class="row-desc mt-8">切换后将使用自定义地址与专用凭证；原有共享账号关联会保留，随时可切回。</div>
-                <div class="flex-gap mt-8">
-                  <button class="btn btn-primary btn-sm" id="btn-bc-confirm-ded">确认切换</button>
-                  <button class="btn btn-secondary btn-sm" id="btn-bc-cancel-ded">取消</button>
+          ${bc.mode === 'shared' ? `
+            <div class="card">
+              <div class="flex-between">
+                <div>
+                  <div class="row-title">选择已保存的账号（支持 Anthropic / DeepSeek）</div>
+                  <div class="row-desc">账号与凭证在「服务商账号」页签中唯一维护，此处直接选用</div>
                 </div>
+                <button class="link-btn" data-jump="agent-models" data-subtab="providers" data-provider="${sharedKey ? sharedKey.provider : 'anthropic'}">去维护账号 →</button>
               </div>
-            ` : ''}
-
-            ${bc.mode === 'shared' ? `
-              <div class="card">
-                <div class="row-title">选择已保存的账号（支持 Anthropic / DeepSeek）</div>
-                <div class="row-desc">账号与凭证在「服务商与密钥」中维护，此处直接选用</div>
-                <div class="mt-8">
-                  <select class="select w-full" id="bc-shared-select">
-                    ${keyOptionsHtml(['anthropic', 'deepseek'], bc.sharedKeyId)}
+              <div class="mt-8">
+                <select class="select w-full" id="bc-shared-select">
+                  ${keyOptionsHtml(['anthropic', 'deepseek'], bc.sharedKeyId)}
+                </select>
+              </div>
+              <div class="flex-between mt-12">
+                <button class="btn btn-primary" id="btn-bc-bind">应用账号关联</button>
+                <span class="row-desc">当前生效：${sharedKey ? `<span class="badge badge-blue">${esc(sharedKey.label)}</span>` : '<span class="badge badge-yellow">未绑定</span>'}</span>
+              </div>
+              <div class="field-grid mt-12">
+                <div class="field">
+                  <label>默认模型（按所选账号兼容过滤）</label>
+                  <select class="select" id="bc-model-select">
+                    ${compatModels.map(m => `<option value="${m.id}" ${bc.model === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}
                   </select>
                 </div>
-                <div class="flex-between mt-12">
-                  <button class="btn btn-primary" id="btn-bc-bind">应用账号关联</button>
-                  <span class="row-desc">当前生效：${sharedKey ? `<span class="badge badge-blue">${esc(sharedKey.label)}</span>` : '<span class="badge badge-yellow">未绑定</span>'}</span>
+                <div class="field">
+                  <label>推理强度</label>
+                  <select class="select" id="bc-effort-select">
+                    <option value="low" ${bc.reasoningEffort === 'low' ? 'selected' : ''}>低（快速）</option>
+                    <option value="medium" ${bc.reasoningEffort === 'medium' ? 'selected' : ''}>中（平衡）</option>
+                    <option value="high" ${bc.reasoningEffort === 'high' ? 'selected' : ''}>高（深度）</option>
+                  </select>
                 </div>
-                <div class="field-grid mt-12">
-                  <div class="field">
-                    <label>默认模型（按所选账号兼容过滤）</label>
-                    <select class="select" id="bc-model-select">
-                      ${compatModels.map(m => `<option value="${m.id}" ${bc.model === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label>推理强度</label>
-                    <select class="select" id="bc-effort-select">
-                      <option value="low" ${bc.reasoningEffort === 'low' ? 'selected' : ''}>低（快速）</option>
-                      <option value="medium" ${bc.reasoningEffort === 'medium' ? 'selected' : ''}>中（平衡）</option>
-                      <option value="high" ${bc.reasoningEffort === 'high' ? 'selected' : ''}>高（深度）</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-            ` : `
-              <div class="card card-blue">
-                <div class="field-grid">
-                  <div class="field">
-                    <label>专用预设</label>
-                    <select class="select" id="bc-ded-preset">
-                      <option value="custom" ${bc.dedicatedPreset === 'custom' ? 'selected' : ''}>自定义兼容地址</option>
-                      <option value="openrouter" ${bc.dedicatedPreset === 'openrouter' ? 'selected' : ''}>OpenRouter 预设</option>
-                      <option value="bedrock-proxy" ${bc.dedicatedPreset === 'bedrock-proxy' ? 'selected' : ''}>Bedrock 网关预设</option>
-                      <option value="zhipu-compat" ${bc.dedicatedPreset === 'zhipu-compat' ? 'selected' : ''}>Anthropic 兼容中转</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label>模型标识</label>
-                    <input class="input" id="bc-ded-model" value="${esc(bc.dedicatedModel)}" />
-                  </div>
-                  <div class="field">
-                    <label>Base URL</label>
-                    <input class="input" id="bc-ded-url" value="${esc(bc.dedicatedBaseUrl)}" />
-                  </div>
-                  <div class="field">
-                    <label>模拟凭证样本</label>
-                    <select class="select mono" id="bc-ded-key">
-                      ${sampleOptionsHtml('dedicated', bc.dedicatedKeySample)}
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label>推理强度</label>
-                    <select class="select" id="bc-effort-select">
-                      <option value="low" ${bc.reasoningEffort === 'low' ? 'selected' : ''}>低（快速）</option>
-                      <option value="medium" ${bc.reasoningEffort === 'medium' ? 'selected' : ''}>中（平衡）</option>
-                      <option value="high" ${bc.reasoningEffort === 'high' ? 'selected' : ''}>高（深度）</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="flex-between mt-12">
-                  <span class="text-muted" style="font-size:11.5px;">原有共享账号关联已保留，切回即可恢复</span>
-                  <button class="btn btn-primary btn-sm" id="btn-bc-save-ded">保存专用配置</button>
-                </div>
-              </div>
-            `}
-          </div>
-
-          <div class="row-list mt-12">
-            <div class="setting-row">
-              <div class="row-info">
-                <div class="row-title">运行时来源</div>
-                <div class="row-desc">选择启动时优先加载的二进制来源</div>
-              </div>
-              <div class="row-ctrl">
-                <select class="select" id="bc-runtime-source">
-                  <option value="system" ${bc.runtimeSource === 'system' ? 'selected' : ''}>系统</option>
-                  <option value="managed" ${bc.runtimeSource === 'managed' ? 'selected' : ''}>Studio 管理</option>
-                  <option value="custom" ${bc.runtimeSource === 'custom' ? 'selected' : ''}>自定义路径</option>
-                </select>
               </div>
             </div>
-            ${bc.runtimeSource === 'custom' ? `
-              <div class="setting-row">
-                <div class="row-info"><div class="row-title">自定义二进制路径</div></div>
-                <input class="input mono w-240" id="bc-custom-path" value="${esc(bc.customRuntimePath)}" />
+          ` : `
+            <div class="card card-blue">
+              <div class="flex-between" style="margin-bottom:10px;">
+                <span class="row-title">专用配置</span>
+                <span id="bc-ded-dirty-badge" class="badge ${s.claudeDedicatedDirty ? 'badge-yellow' : 'badge-green'}">${s.claudeDedicatedDirty ? '草稿未保存' : '已保存'}</span>
               </div>
-            ` : ''}
-          </div>
-        `;
-      } else if (tab === 'opencode') {
-        const prov = s.activeOpenCodeProvider;
-        const boundId = s.agents.opencode.providerBindings[prov] || '';
-        const boundKey = s.keys.find(k => k.id === boundId);
-        const provModels = OPENCODE_MODELS[prov] || [];
-        const curModel = s.agents.opencode.providerModels[prov] || (provModels[0] && provModels[0].id) || '';
-        const provMeta = {
-          deepseek: { name: 'DeepSeek', host: 'api.deepseek.com · DeepSeek 账户余额' },
-          openai: { name: 'OpenAI', host: 'api.openai.com · OpenAI API 计费' },
-          'opencode-go': { name: 'OpenCode Go', host: 'go.opencode.local · 订阅额度' }
-        }[prov];
-
-        rightHtml = `
-          <div class="card card-compact flex-between">
-            <div>
-              <div class="row-title">
-                <span class="dot ${ocComp.status === 'installed' ? 'dot-green' : 'dot-yellow'}"></span>
-                <span>本机 OpenCode</span>
-                <span class="badge ${ocComp.status === 'installed' ? 'badge-green' : 'badge-yellow'}">${ocComp.status === 'installed' ? `已安装 ${ocComp.version}` : '未安装 · 可先关联密钥'}</span>
+              <div class="field-grid">
+                <div class="field">
+                  <label>专用预设</label>
+                  <select class="select" id="bc-ded-preset">
+                    <option value="custom" ${ded.dedicatedPreset === 'custom' ? 'selected' : ''}>自定义兼容地址</option>
+                    <option value="openrouter" ${ded.dedicatedPreset === 'openrouter' ? 'selected' : ''}>OpenRouter 预设</option>
+                    <option value="bedrock-proxy" ${ded.dedicatedPreset === 'bedrock-proxy' ? 'selected' : ''}>Bedrock 网关预设</option>
+                    <option value="zhipu-compat" ${ded.dedicatedPreset === 'zhipu-compat' ? 'selected' : ''}>Anthropic 兼容中转</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>模型标识</label>
+                  <input class="input" id="bc-ded-model" value="${esc(ded.dedicatedModel)}" />
+                </div>
+                <div class="field">
+                  <label>Base URL</label>
+                  <input class="input" id="bc-ded-url" value="${esc(ded.dedicatedBaseUrl)}" />
+                </div>
+                <div class="field">
+                  <label>模拟凭证样本</label>
+                  <select class="select mono" id="bc-ded-key">
+                    ${sampleOptionsHtml('dedicated', ded.dedicatedKeySample)}
+                  </select>
+                </div>
+                <div class="field">
+                  <label>推理强度</label>
+                  <select class="select" id="bc-ded-effort">
+                    <option value="low" ${ded.reasoningEffort === 'low' ? 'selected' : ''}>低（快速）</option>
+                    <option value="medium" ${ded.reasoningEffort === 'medium' ? 'selected' : ''}>中（平衡）</option>
+                    <option value="high" ${ded.reasoningEffort === 'high' ? 'selected' : ''}>高（深度）</option>
+                  </select>
+                </div>
               </div>
-              <div class="row-desc">安装、更新与修复可在组件管理中操作</div>
+              <div class="flex-between mt-12">
+                <span class="text-muted" style="font-size:11.5px;">${sharedKey ? `原共享账号「${esc(sharedKey.label)}」已保留、未启用，切回即可恢复` : '原保留的共享账号已移除或未设置，切回共享模式后需重新选择'}</span>
+                <button class="btn btn-primary btn-sm" id="btn-bc-save-ded">保存专用配置</button>
+              </div>
             </div>
-            <button class="link-btn" data-jump="components" data-focus="comp-opencode">${ocComp.status === 'installed' ? '管理组件 →' : '去组件管理安装 →'}</button>
-          </div>
+          `}
+        </div>
 
-          <div class="pill-tabs mt-12">
-            <button class="pill-tab ${prov === 'deepseek' ? 'active' : ''}" data-action="oc-prov" data-val="deepseek">DeepSeek</button>
-            <button class="pill-tab ${prov === 'openai' ? 'active' : ''}" data-action="oc-prov" data-val="openai">OpenAI</button>
-            <button class="pill-tab ${prov === 'opencode-go' ? 'active' : ''}" data-action="oc-prov" data-val="opencode-go">OpenCode Go</button>
-          </div>
-
-          <div class="flex-between" style="margin-bottom:10px;">
-            <div>
-              <div style="font-size:15px;font-weight:600;">${provMeta.name}</div>
-              <div class="row-desc">${provMeta.host}</div>
+        <div class="row-list mt-12">
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">运行时来源</div>
+              <div class="row-desc">选择启动时优先加载的二进制来源</div>
             </div>
-            <button class="link-btn" data-jump="runtime-quota">查看额度 →</button>
-          </div>
-
-          <div class="card">
-            <div class="row-title">使用已保存的密钥</div>
-            <div class="mt-8">
-              <select class="select w-full" id="oc-key-select">
-                ${keyOptionsHtml(prov, boundId)}
+            <div class="row-ctrl">
+              <select class="select" id="bc-runtime-source">
+                <option value="system" ${bc.runtimeSource === 'system' ? 'selected' : ''}>系统</option>
+                <option value="managed" ${bc.runtimeSource === 'managed' ? 'selected' : ''}>Studio 管理</option>
+                <option value="custom" ${bc.runtimeSource === 'custom' ? 'selected' : ''}>自定义路径</option>
               </select>
             </div>
-            <div class="flex-between mt-12">
-              <button class="btn btn-primary" id="btn-oc-bind">关联所选账号</button>
-              <span class="row-desc">${boundKey ? `当前已关联：${esc(boundKey.label)}` : '尚未关联账号'}</span>
-            </div>
-            <div class="field-grid mt-12">
-              <div class="field">
-                <label>${provMeta.name} 默认模型</label>
-                <select class="select" id="oc-model-select">
-                  ${provModels.map(m => `<option value="${m.id}" ${curModel === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}
-                </select>
-              </div>
-              <div class="field">
-                <label>推理强度</label>
-                <select class="select" id="oc-effort-select">
-                  <option value="low" ${s.agents.opencode.reasoningEffort === 'low' ? 'selected' : ''}>低（快速）</option>
-                  <option value="medium" ${s.agents.opencode.reasoningEffort === 'medium' ? 'selected' : ''}>中（平衡）</option>
-                  <option value="high" ${s.agents.opencode.reasoningEffort === 'high' ? 'selected' : ''}>高（深度）</option>
-                </select>
-              </div>
-            </div>
           </div>
-        `;
-      } else {
-        const nc = s.agents.nativeCodex;
-        const ncl = s.agents.nativeClaude;
-        rightHtml = `
-          <div class="row-list">
+          ${bc.runtimeSource === 'custom' ? `
             <div class="setting-row">
-              <div class="row-info">
-                <div class="row-title">本机 Codex <span class="badge badge-green">个人登录</span> <span class="badge badge-blue">Studio 默认</span></div>
-                <div class="row-desc">账号：${esc(nc.account)} · 方案：${nc.plan}</div>
-              </div>
-              <div class="row-ctrl">
-                <select class="select" id="nc-model">
-                  <option value="gpt-5-codex" ${nc.model === 'gpt-5-codex' ? 'selected' : ''}>gpt-5-codex</option>
-                  <option value="o4-mini" ${nc.model === 'o4-mini' ? 'selected' : ''}>o4-mini</option>
-                </select>
-                <select class="select" id="nc-effort">
-                  <option value="low" ${nc.reasoningEffort === 'low' ? 'selected' : ''}>低</option>
-                  <option value="medium" ${nc.reasoningEffort === 'medium' ? 'selected' : ''}>中</option>
-                  <option value="high" ${nc.reasoningEffort === 'high' ? 'selected' : ''}>高</option>
-                </select>
-                <button class="btn btn-secondary btn-sm" id="btn-toggle-codex-login">${nc.loggedIn ? '退出模拟' : '模拟登录'}</button>
-              </div>
+              <div class="row-info"><div class="row-title">自定义二进制路径</div></div>
+              <input class="input mono w-240" id="bc-custom-path" value="${esc(bc.customRuntimePath)}" />
             </div>
-            <div class="setting-row">
-              <div class="row-info">
-                <div class="row-title">本机 Claude <span class="badge badge-green">个人登录</span></div>
-                <div class="row-desc">账号：${esc(ncl.account)} · 方案：${ncl.plan}</div>
-              </div>
-              <div class="row-ctrl">
-                <select class="select" id="ncl-model">
-                  <option value="claude-sonnet-4-5" ${ncl.model === 'claude-sonnet-4-5' ? 'selected' : ''}>claude-sonnet-4-5</option>
-                  <option value="claude-opus-4-1" ${ncl.model === 'claude-opus-4-1' ? 'selected' : ''}>claude-opus-4-1</option>
-                </select>
-                <select class="select" id="ncl-effort">
-                  <option value="low" ${ncl.reasoningEffort === 'low' ? 'selected' : ''}>低</option>
-                  <option value="medium" ${ncl.reasoningEffort === 'medium' ? 'selected' : ''}>中</option>
-                  <option value="high" ${ncl.reasoningEffort === 'high' ? 'selected' : ''}>高</option>
-                </select>
-                <button class="btn btn-secondary btn-sm" id="btn-toggle-claude-login">${ncl.loggedIn ? '退出模拟' : '模拟登录'}</button>
-              </div>
-            </div>
-            <div class="setting-row">
-              <div class="row-info">
-                <div class="row-title">多机账号额度与订阅状态</div>
-                <div class="row-desc">在「运行时额度」查看本机与远端配额</div>
-              </div>
-              <div class="row-ctrl">
-                <button class="link-btn" data-jump="runtime-quota">查看运行时额度 →</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }
-
-      return `
-        <div class="page-header">
-          <div>
-            <h1 class="page-title">Agent 与模型</h1>
-            <p class="page-desc">管理可用连接和新会话偏好。Studio 默认 Agent 仍为 Codex。</p>
-          </div>
-          <div class="page-header-actions">
-            <button class="link-btn" data-jump="providers-keys">管理密钥 →</button>
-          </div>
-        </div>
-
-        <div class="master-detail">
-          <div class="md-left">
-            <div class="md-group-title">使用 Studio 密钥</div>
-            <button class="md-item ${tab === 'claude-builtin' ? 'active' : ''}" data-action="agent-tab" data-val="claude-builtin">
-              <div class="md-item-title">内置 Claude Code</div>
-              <div class="md-item-sub">${bc.mode === 'shared' ? (sharedKey ? esc(sharedKey.label) : '共享 · 未选账号') : '专用配置 · ' + esc(bc.dedicatedPreset)}</div>
-            </button>
-            <button class="md-item ${tab === 'opencode' ? 'active' : ''}" data-action="agent-tab" data-val="opencode">
-              <div class="md-item-title">本机 OpenCode</div>
-              <div class="md-item-sub">${ocComp.status === 'installed' ? '已安装 · ' + ocComp.version : '未安装'}</div>
-            </button>
-
-            <div class="md-group-title">独立登录</div>
-            <button class="md-item ${tab === 'native' ? 'active' : ''}" data-action="agent-tab" data-val="native">
-              <div class="md-item-title">本机 Codex / Claude</div>
-              <div class="md-item-sub">查看个人登录与额度</div>
-            </button>
-          </div>
-
-          <div class="md-right">${rightHtml}</div>
+          ` : ''}
         </div>
       `;
-    },
-    bind(root) {
-      const s = App.state;
-      const bc = s.agents.builtinClaude;
-      root.querySelectorAll('[data-action="agent-tab"]').forEach(btn => {
-        btn.addEventListener('click', () => { s.activeAgentTab = btn.dataset.val; App.render(); });
-      });
-      root.querySelectorAll('[data-action="bc-mode"]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const target = btn.dataset.val;
-          if (target === 'dedicated' && bc.mode !== 'dedicated') {
-            bc.pendingDedicatedConfirm = true;
-            App.render();
-          } else if (target === 'shared') {
-            bc.pendingDedicatedConfirm = false;
-            bc.mode = 'shared';
-            App.render();
-            App.toast('已切回 Studio 共享账号（保留原关联）');
-          }
-        });
-      });
-      root.querySelector('#btn-bc-confirm-ded')?.addEventListener('click', () => {
-        bc.pendingDedicatedConfirm = false;
-        bc.mode = 'dedicated';
-        App.render();
-        App.toast('已切换为专用配置模式');
-      });
-      root.querySelector('#btn-bc-cancel-ded')?.addEventListener('click', () => {
-        bc.pendingDedicatedConfirm = false;
-        App.render();
-      });
-      root.querySelector('#btn-bc-bind')?.addEventListener('click', () => {
-        bc.sharedKeyId = root.querySelector('#bc-shared-select').value;
-        const key = s.keys.find(k => k.id === bc.sharedKeyId);
-        const models = getCompatibleClaudeModels(key);
-        if (!models.some(m => m.id === bc.model)) bc.model = models[0].id;
-        App.render();
-        App.toast('已更新内置 Claude Code 账号关联');
-      });
-      root.querySelector('#bc-model-select')?.addEventListener('change', e => {
-        bc.model = e.target.value;
-        App.toast(`内置 Claude Code 模型已设为 ${e.target.value}`);
-      });
-      root.querySelector('#bc-effort-select')?.addEventListener('change', e => {
-        bc.reasoningEffort = e.target.value;
-        App.toast('已更新内置 Claude Code 推理强度');
-      });
-      root.querySelector('#bc-ded-preset')?.addEventListener('change', e => {
-        const val = e.target.value;
-        bc.dedicatedPreset = val;
-        const urls = {
-          custom: 'https://relay.example.local/v1',
-          openrouter: 'https://openrouter.ai/api/v1',
-          'bedrock-proxy': 'https://bedrock-gateway.internal/v1',
-          'zhipu-compat': 'https://compat.example.local/anthropic'
-        };
-        bc.dedicatedBaseUrl = urls[val];
-        App.render();
-      });
-      root.querySelector('#btn-bc-save-ded')?.addEventListener('click', () => {
-        bc.dedicatedModel = root.querySelector('#bc-ded-model').value.trim();
-        bc.dedicatedBaseUrl = root.querySelector('#bc-ded-url').value.trim();
-        bc.dedicatedKeySample = root.querySelector('#bc-ded-key').value;
-        App.toast('已保存内置 Claude Code 专用配置（模拟）');
-      });
-      root.querySelector('#bc-runtime-source')?.addEventListener('change', e => {
-        bc.runtimeSource = e.target.value;
-        App.render();
-        App.toast('已切换运行时来源');
-      });
-      root.querySelector('#bc-custom-path')?.addEventListener('change', e => {
-        bc.customRuntimePath = e.target.value.trim();
-      });
-      root.querySelectorAll('[data-action="oc-prov"]').forEach(btn => {
-        btn.addEventListener('click', () => { s.activeOpenCodeProvider = btn.dataset.val; App.render(); });
-      });
-      root.querySelector('#btn-oc-bind')?.addEventListener('click', () => {
-        const prov = s.activeOpenCodeProvider;
-        s.agents.opencode.providerBindings[prov] = root.querySelector('#oc-key-select').value;
-        App.render();
-        App.toast(`已更新 OpenCode (${prov}) 账号关联`);
-      });
-      root.querySelector('#oc-model-select')?.addEventListener('change', e => {
-        const prov = s.activeOpenCodeProvider;
-        s.agents.opencode.providerModels[prov] = e.target.value;
-        App.toast(`已更新 ${prov} 默认模型为 ${e.target.value}`);
-      });
-      root.querySelector('#oc-effort-select')?.addEventListener('change', e => {
-        s.agents.opencode.reasoningEffort = e.target.value;
-        App.toast('已更新 OpenCode 推理强度');
-      });
-      root.querySelector('#nc-model')?.addEventListener('change', e => { s.agents.nativeCodex.model = e.target.value; });
-      root.querySelector('#nc-effort')?.addEventListener('change', e => { s.agents.nativeCodex.reasoningEffort = e.target.value; });
-      root.querySelector('#ncl-model')?.addEventListener('change', e => { s.agents.nativeClaude.model = e.target.value; });
-      root.querySelector('#ncl-effort')?.addEventListener('change', e => { s.agents.nativeClaude.reasoningEffort = e.target.value; });
-      root.querySelector('#btn-toggle-codex-login')?.addEventListener('click', () => {
-        s.agents.nativeCodex.loggedIn = !s.agents.nativeCodex.loggedIn;
-        App.render();
-      });
-      root.querySelector('#btn-toggle-claude-login')?.addEventListener('click', () => {
-        s.agents.nativeClaude.loggedIn = !s.agents.nativeClaude.loggedIn;
-        App.render();
-      });
-    }
-  };
+    } else if (tab === 'opencode') {
+      const prov = s.activeOpenCodeProvider;
+      const boundId = s.agents.opencode.providerBindings[prov] || '';
+      const boundKey = s.keys.find(k => k.id === boundId);
+      const provModels = OPENCODE_MODELS[prov] || [];
+      const curModel = s.agents.opencode.providerModels[prov] || (provModels[0] && provModels[0].id) || '';
+      const provMeta = {
+        deepseek: { name: 'DeepSeek', host: 'api.deepseek.com · DeepSeek 账户余额' },
+        openai: { name: 'OpenAI', host: 'api.openai.com · OpenAI API 计费' },
+        'opencode-go': { name: 'OpenCode Go', host: 'go.opencode.local · 订阅额度' }
+      }[prov];
 
-  // ==================== 2. 服务商与密钥 ====================
-  App.pages['providers-keys'] = {
+      rightHtml = `
+        <div class="card card-compact flex-between">
+          <div>
+            <div class="row-title">
+              <span class="dot ${ocInstalled ? 'dot-green' : 'dot-yellow'}"></span>
+              <span>本机 OpenCode</span>
+              <span class="badge ${ocInstalled ? 'badge-green' : 'badge-yellow'}">${ocInstalled ? `已安装 ${ocComp.version}` : '未安装 · 可先关联密钥'}</span>
+            </div>
+            <div class="row-desc">${ocInstalled ? '运行时就绪，安装、更新与修复可在组件管理中操作' : 'OpenCode 组件缺失，运行前需先到组件管理安装'}</div>
+          </div>
+          <button class="link-btn" data-jump="components" data-focus="comp-opencode">${ocInstalled ? '管理组件 →' : '去组件管理安装 →'}</button>
+        </div>
+
+        <div class="pill-tabs mt-12">
+          <button class="pill-tab ${prov === 'deepseek' ? 'active' : ''}" data-action="oc-prov" data-val="deepseek">DeepSeek</button>
+          <button class="pill-tab ${prov === 'openai' ? 'active' : ''}" data-action="oc-prov" data-val="openai">OpenAI</button>
+          <button class="pill-tab ${prov === 'opencode-go' ? 'active' : ''}" data-action="oc-prov" data-val="opencode-go">OpenCode Go</button>
+        </div>
+
+        <div class="flex-between" style="margin-bottom:10px;">
+          <div>
+            <div style="font-size:15px;font-weight:600;">${provMeta.name}</div>
+            <div class="row-desc">${provMeta.host}</div>
+          </div>
+          <div class="flex-gap">
+            <button class="link-btn" data-jump="agent-models" data-subtab="providers" data-provider="${prov}">维护 ${provMeta.name} 账号 →</button>
+            <button class="link-btn" data-jump="runtime-quota" data-subtab="quota">查看额度 →</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row-title">使用已保存的密钥</div>
+          <div class="mt-8">
+            <select class="select w-full" id="oc-key-select">
+              ${keyOptionsHtml(prov, boundId)}
+            </select>
+          </div>
+          <div class="flex-between mt-12">
+            <button class="btn btn-primary" id="btn-oc-bind">关联所选账号</button>
+            <span class="row-desc">${boundKey ? `当前已关联：${esc(boundKey.label)}` : '尚未关联账号'}</span>
+          </div>
+          <div class="field-grid mt-12">
+            <div class="field">
+              <label>${provMeta.name} 默认模型</label>
+              <select class="select" id="oc-model-select">
+                ${provModels.map(m => `<option value="${m.id}" ${curModel === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label>推理强度</label>
+              <select class="select" id="oc-effort-select">
+                <option value="low" ${s.agents.opencode.reasoningEffort === 'low' ? 'selected' : ''}>低（快速）</option>
+                <option value="medium" ${s.agents.opencode.reasoningEffort === 'medium' ? 'selected' : ''}>中（平衡）</option>
+                <option value="high" ${s.agents.opencode.reasoningEffort === 'high' ? 'selected' : ''}>高（深度）</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      `;
+    } else {
+      const nc = s.agents.nativeCodex;
+      const ncl = s.agents.nativeClaude;
+      rightHtml = `
+        <div class="row-list">
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">本机 Codex <span class="badge ${nc.loggedIn ? 'badge-green' : 'badge-yellow'}">${nc.loggedIn ? '个人登录' : '未登录'}</span> <span class="badge badge-blue">Studio 默认</span></div>
+              <div class="row-desc">${nc.loggedIn ? `账号：${esc(nc.account)} · 方案：${nc.plan}` : '已退出模拟登录，当前无在线身份与有效额度'}</div>
+            </div>
+            <div class="row-ctrl">
+              <select class="select" id="nc-model">
+                <option value="gpt-5-codex" ${nc.model === 'gpt-5-codex' ? 'selected' : ''}>gpt-5-codex</option>
+                <option value="o4-mini" ${nc.model === 'o4-mini' ? 'selected' : ''}>o4-mini</option>
+              </select>
+              <select class="select" id="nc-effort">
+                <option value="low" ${nc.reasoningEffort === 'low' ? 'selected' : ''}>低</option>
+                <option value="medium" ${nc.reasoningEffort === 'medium' ? 'selected' : ''}>中</option>
+                <option value="high" ${nc.reasoningEffort === 'high' ? 'selected' : ''}>高</option>
+              </select>
+              <button class="btn btn-secondary btn-sm" id="btn-toggle-codex-login">${nc.loggedIn ? '退出模拟' : '模拟登录'}</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">本机 Claude <span class="badge ${ncl.loggedIn ? 'badge-green' : 'badge-yellow'}">${ncl.loggedIn ? '个人登录' : '未登录'}</span></div>
+              <div class="row-desc">${ncl.loggedIn ? `账号：${esc(ncl.account)} · 方案：${ncl.plan}` : '已退出模拟登录，当前无在线身份与有效额度'}</div>
+            </div>
+            <div class="row-ctrl">
+              <select class="select" id="ncl-model">
+                <option value="claude-sonnet-4-5" ${ncl.model === 'claude-sonnet-4-5' ? 'selected' : ''}>claude-sonnet-4-5</option>
+                <option value="claude-opus-4-1" ${ncl.model === 'claude-opus-4-1' ? 'selected' : ''}>claude-opus-4-1</option>
+              </select>
+              <select class="select" id="ncl-effort">
+                <option value="low" ${ncl.reasoningEffort === 'low' ? 'selected' : ''}>低</option>
+                <option value="medium" ${ncl.reasoningEffort === 'medium' ? 'selected' : ''}>中</option>
+                <option value="high" ${ncl.reasoningEffort === 'high' ? 'selected' : ''}>高</option>
+              </select>
+              <button class="btn btn-secondary btn-sm" id="btn-toggle-claude-login">${ncl.loggedIn ? '退出模拟' : '模拟登录'}</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">多机账号额度与订阅状态</div>
+              <div class="row-desc">在「额度与用量」查看实时配额与历史统计</div>
+            </div>
+            <div class="row-ctrl">
+              <button class="link-btn" data-jump="runtime-quota" data-subtab="quota">查看实时额度 →</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="master-detail">
+        <div class="md-left">
+          <div class="md-group-title">使用 Studio 密钥</div>
+          <button class="md-item ${tab === 'claude-builtin' ? 'active' : ''}" data-action="agent-tab" data-val="claude-builtin">
+            <div class="md-item-title">内置 Claude Code</div>
+            <div class="md-item-sub">${bc.mode === 'shared' ? (sharedKey ? esc(sharedKey.label) : '共享 · 未选账号') : '专用配置 · ' + esc(bc.dedicatedPreset)}</div>
+          </button>
+          <button class="md-item ${tab === 'opencode' ? 'active' : ''}" data-action="agent-tab" data-val="opencode">
+            <div class="md-item-title">本机 OpenCode</div>
+            <div class="md-item-sub">${ocInstalled ? '已安装 · ' + ocComp.version : '未安装'}</div>
+          </button>
+
+          <div class="md-group-title">独立登录</div>
+          <button class="md-item ${tab === 'native' ? 'active' : ''}" data-action="agent-tab" data-val="native">
+            <div class="md-item-title">本机 Codex / Claude</div>
+            <div class="md-item-sub">查看个人登录与额度</div>
+          </button>
+        </div>
+
+        <div class="md-right">${rightHtml}</div>
+      </div>
+    `;
+  }
+
+  function renderProvidersSubTab() {
+    const s = App.state;
+    const rows = s.keys.map(k => {
+      const used = App.getKeyUsage(k.id);
+      return `
+        <tr>
+          <td><span class="badge badge-blue">${esc(k.provider)}</span></td>
+          <td><strong>${esc(k.label)}</strong></td>
+          <td class="mono text-sec">${esc(k.sampleKey)}</td>
+          <td>${used.length ? used.map(u => `<span class="badge ${u.includes('已保留') ? 'badge-yellow' : ''}">${esc(u)}</span>`).join(' ') : '<span class="text-muted">暂未被引用</span>'}</td>
+          <td>
+            <div class="table-actions">
+              <button class="btn btn-secondary btn-sm" data-action="rotate-key" data-id="${k.id}">替换样本</button>
+              <button class="btn btn-danger btn-sm" data-action="del-key" data-id="${k.id}">移除</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    return `
+      <div class="card card-blue section">
+        <div class="section-head">
+          <h3 class="section-title">添加账号（模拟样本）</h3>
+          <span class="text-muted" style="font-size:11.5px;">凭证在此唯一维护，关联仅在各用途页选择</span>
+        </div>
+        <div class="field-grid-3">
+          <div class="field">
+            <label>服务商</label>
+            <select class="select" id="pk-provider">
+              <option value="anthropic" ${s.selectedProviderForm === 'anthropic' ? 'selected' : ''}>Anthropic</option>
+              <option value="deepseek" ${s.selectedProviderForm === 'deepseek' ? 'selected' : ''}>DeepSeek</option>
+              <option value="openai" ${s.selectedProviderForm === 'openai' ? 'selected' : ''}>OpenAI</option>
+              <option value="opencode-go" ${s.selectedProviderForm === 'opencode-go' ? 'selected' : ''}>OpenCode Go</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>账号名称</label>
+            <input class="input" id="pk-label" placeholder="如：Anthropic 备用账号" />
+          </div>
+          <div class="field">
+            <label>模拟凭证样本</label>
+            <select class="select mono" id="pk-sample">
+              ${sampleOptionsHtml(s.selectedProviderForm || 'anthropic', (SAMPLE_KEYS[s.selectedProviderForm || 'anthropic'] || [])[0] || '')}
+            </select>
+          </div>
+        </div>
+        <div class="mt-12">
+          <button class="btn btn-primary btn-sm" id="btn-pk-add">+ 添加账号</button>
+        </div>
+      </div>
+
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>服务商</th><th>账号名称</th><th>模拟样本</th><th>当前引用</th><th style="text-align:right;">操作</th></tr>
+            </thead>
+            <tbody>${rows || '<tr><td colspan="5" class="text-muted" style="text-align:center;padding:18px;">暂无已保存账号</td></tr>'}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <details class="fold-card mt-12">
+        <summary>
+          <span>存储与高级管理</span>
+          <span class="text-muted" style="font-size:11.5px;">展开查看</span>
+        </summary>
+        <div class="row-desc">凭证保存于本地受限权限文件（明文存储，仅当前系统用户可读）。原型环境不读取真实文件，以下操作为纯模拟反馈。</div>
+        <div class="flex-gap mt-12">
+          <button class="btn btn-secondary btn-sm" id="btn-pk-reload">模拟重载配置文件</button>
+          <button class="btn btn-secondary btn-sm" id="btn-pk-open-dir">模拟打开存储目录</button>
+        </div>
+      </details>
+    `;
+  }
+
+  App.pages['agent-models'] = {
     render() {
-      const s = App.state;
-      const rows = s.keys.map(k => {
-        const used = App.getKeyUsage(k.id);
-        return `
-          <tr>
-            <td><span class="badge badge-blue">${esc(k.provider)}</span></td>
-            <td><strong>${esc(k.label)}</strong></td>
-            <td class="mono text-sec">${esc(k.sampleKey)}</td>
-            <td>${used.length ? used.map(u => `<span class="badge">${esc(u)}</span>`).join(' ') : '<span class="text-muted">暂未被引用</span>'}</td>
-            <td>
-              <div class="table-actions">
-                <button class="btn btn-secondary btn-sm" data-action="rotate-key" data-id="${k.id}">替换样本</button>
-                <button class="btn btn-danger btn-sm" data-action="del-key" data-id="${k.id}">移除</button>
-              </div>
-            </td>
-          </tr>
-        `;
-      }).join('');
-
+      const subTab = App.state.activeSubTabs['agent-models'] || 'agents';
       return `
         <div class="page-header">
           <div>
-            <h1 class="page-title">服务商与密钥</h1>
-            <p class="page-desc">集中管理各服务商账号，供模型运行时与联网搜索选用。原型仅使用模拟样本。</p>
+            <h1 class="page-title">模型与账号</h1>
+            <p class="page-desc">管理 Agent 运行时偏好与服务商共享账号。Studio 默认 Agent 仍为 Codex。</p>
           </div>
         </div>
 
-        <div class="card card-blue section">
-          <div class="section-head">
-            <h3 class="section-title">添加账号（模拟样本）</h3>
-            <span class="text-muted" style="font-size:11.5px;">不提供真实密钥输入，直接选择模拟样本</span>
-          </div>
-          <div class="field-grid-3">
-            <div class="field">
-              <label>服务商</label>
-              <select class="select" id="pk-provider">
-                <option value="anthropic">Anthropic</option>
-                <option value="deepseek">DeepSeek</option>
-                <option value="openai">OpenAI</option>
-                <option value="opencode-go">OpenCode Go</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>账号名称</label>
-              <input class="input" id="pk-label" placeholder="如：Anthropic 备用账号" />
-            </div>
-            <div class="field">
-              <label>模拟凭证样本</label>
-              <select class="select mono" id="pk-sample">
-                ${sampleOptionsHtml('anthropic', SAMPLE_KEYS.anthropic[0])}
-              </select>
-            </div>
-          </div>
-          <div class="mt-12">
-            <button class="btn btn-primary btn-sm" id="btn-pk-add">+ 添加账号</button>
-          </div>
-        </div>
+        ${App.renderSubTabs('agent-models')}
 
-        <div class="card" style="padding:0;overflow:hidden;">
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr><th>服务商</th><th>账号名称</th><th>模拟样本</th><th>当前绑定</th><th style="text-align:right;">操作</th></tr>
-              </thead>
-              <tbody>${rows || '<tr><td colspan="5" class="text-muted" style="text-align:center;padding:18px;">暂无已保存账号</td></tr>'}</tbody>
-            </table>
-          </div>
-        </div>
-
-        <details class="fold-card mt-12">
-          <summary>
-            <span>存储与高级管理</span>
-            <span class="text-muted" style="font-size:11.5px;">展开查看</span>
-          </summary>
-          <div class="row-desc">凭证保存于本地受限权限文件（明文存储，仅当前系统用户可读）。原型环境不读取真实文件，以下操作为纯模拟反馈。</div>
-          <div class="flex-gap mt-12">
-            <button class="btn btn-secondary btn-sm" id="btn-pk-reload">模拟重载配置文件</button>
-            <button class="btn btn-secondary btn-sm" id="btn-pk-open-dir">模拟打开存储目录</button>
-          </div>
-        </details>
+        ${subTab === 'agents' ? renderAgentsSubTab() : renderProvidersSubTab()}
       `;
     },
     bind(root) {
       const s = App.state;
-      const provSel = root.querySelector('#pk-provider');
-      const sampleSel = root.querySelector('#pk-sample');
-      provSel?.addEventListener('change', () => {
-        const list = SAMPLE_KEYS[provSel.value] || [];
-        sampleSel.innerHTML = sampleOptionsHtml(provSel.value, list[0] || '');
-      });
-      root.querySelector('#btn-pk-add')?.addEventListener('click', () => {
-        const provider = provSel.value;
-        const label = root.querySelector('#pk-label').value.trim() || `${provider} 新账号`;
-        const sampleKey = sampleSel.value || (SAMPLE_KEYS[provider] && SAMPLE_KEYS[provider][0]) || 'sk-sim-••••0000';
-        s.keys.push({
-          id: 'key-' + Date.now(),
-          provider,
-          label,
-          sampleKey,
-          status: 'active',
-          updatedAt: '2026-12-24'
-        });
-        App.render();
-        App.toast(`已添加账号「${label}」`);
-      });
-      root.querySelectorAll('[data-action="rotate-key"]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const item = s.keys.find(k => k.id === btn.dataset.id);
-          if (!item) return;
-          const used = App.getKeyUsage(item.id);
-          const resetSearch = s.webSearch.channels.deepseek.keyId === item.id;
-          const impact = used.length
-            ? `当前被以下位置使用：${used.join('、')}。替换后将立即作用于这些连接${resetSearch ? '，DeepSeek 联网搜索将重置为未验证并需重新验证' : ''}。`
-            : '当前未被任何功能引用。';
-          App.showConfirm({
-            title: `替换「${item.label}」的模拟样本？`,
-            body: impact,
-            confirmText: '确认替换',
-            onConfirm: () => {
-              const pool = SAMPLE_KEYS[item.provider] || [];
-              const next = pool.find(x => x !== item.sampleKey) || (item.sampleKey.slice(0, -4) + Math.random().toString(16).slice(2, 6));
-              item.sampleKey = next;
-              if (resetSearch) {
-                s.webSearch.channels.deepseek.verified = false;
-                s.webSearch.channels.deepseek.enabled = false;
-              }
+      const subTab = s.activeSubTabs['agent-models'] || 'agents';
+
+      if (subTab === 'agents') {
+        const bc = s.agents.builtinClaude;
+        const updateDedBadge = () => {
+          const badge = root.querySelector('#bc-ded-dirty-badge');
+          if (badge) {
+            badge.className = 'badge badge-yellow';
+            badge.textContent = '草稿未保存';
+          }
+        };
+
+        root.querySelectorAll('[data-action="agent-tab"]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (btn.dataset.val === s.activeAgentTab) return;
+            App.guardUnsavedLeave(() => {
+              s.activeAgentTab = btn.dataset.val;
               App.render();
-              App.toast(resetSearch
-                ? `已替换「${item.label}」模拟样本，DeepSeek 联网搜索需重新验证`
-                : `已替换「${item.label}」模拟样本`);
-            }
+            });
           });
         });
-      });
-      root.querySelectorAll('[data-action="del-key"]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const id = btn.dataset.id;
-          const item = s.keys.find(k => k.id === id);
-          if (!item) return;
-          const used = App.getKeyUsage(id);
-          const impact = used.length
-            ? `移除后将自动解绑：${used.join('、')}，相关功能需重新选择账号。`
-            : '该账号当前未被引用，可安全移除。';
-          App.showConfirm({
-            title: `移除账号「${item.label}」？`,
-            body: impact,
-            confirmText: '确认移除',
-            danger: true,
-            onConfirm: () => {
-              s.keys = s.keys.filter(k => k.id !== id);
-              if (s.agents.builtinClaude.sharedKeyId === id) s.agents.builtinClaude.sharedKeyId = '';
-              Object.keys(s.agents.opencode.providerBindings).forEach(p => {
-                if (s.agents.opencode.providerBindings[p] === id) s.agents.opencode.providerBindings[p] = '';
+        root.querySelectorAll('[data-action="bc-mode"]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const target = btn.dataset.val;
+            if (target === 'dedicated' && bc.mode !== 'dedicated') {
+              bc.pendingDedicatedConfirm = true;
+              App.render();
+            } else if (target === 'shared' && bc.mode !== 'shared') {
+              App.guardUnsavedLeave(() => {
+                bc.pendingDedicatedConfirm = false;
+                bc.mode = 'shared';
+                s.claudeDedicatedDraft = null;
+                s.claudeDedicatedDirty = false;
+                const hasKey = !!bc.sharedKeyId && s.keys.some(k => k.id === bc.sharedKeyId);
+                if (!hasKey) bc.sharedKeyId = '';
+                syncClaudeModelCompat();
+                App.render();
+                App.toast(hasKey
+                  ? '已切回 Studio 共享账号（恢复原保留关联）'
+                  : '已切回共享账号模式，原保留账号已移除，请重新选择账号');
               });
-              const resetSearch = s.webSearch.channels.deepseek.keyId === id;
-              if (resetSearch) {
-                s.webSearch.channels.deepseek.keyId = '';
-                s.webSearch.channels.deepseek.verified = false;
-                s.webSearch.channels.deepseek.enabled = false;
-              }
-              App.render();
-              App.toast(used.length
-                ? `已移除账号并解绑：${used.join('、')}${resetSearch ? '（DeepSeek 联网搜索需重新验证）' : ''}`
-                : '已移除账号');
             }
           });
         });
-      });
-      root.querySelector('#btn-pk-reload')?.addEventListener('click', () => App.toast('已模拟重载本地受限权限凭证文件'));
-      root.querySelector('#btn-pk-open-dir')?.addEventListener('click', () => App.toast('原型模拟：打开本地配置目录 ~/.cclink-studio/'));
+        root.querySelector('#btn-bc-confirm-ded')?.addEventListener('click', () => {
+          bc.pendingDedicatedConfirm = false;
+          bc.mode = 'dedicated';
+          s.claudeDedicatedDraft = {
+            dedicatedPreset: bc.dedicatedPreset,
+            dedicatedBaseUrl: bc.dedicatedBaseUrl,
+            dedicatedModel: bc.dedicatedModel,
+            dedicatedKeySample: bc.dedicatedKeySample,
+            reasoningEffort: bc.reasoningEffort
+          };
+          s.claudeDedicatedDirty = false;
+          App.render();
+          App.toast('已切换为专用配置模式');
+        });
+        root.querySelector('#btn-bc-cancel-ded')?.addEventListener('click', () => {
+          bc.pendingDedicatedConfirm = false;
+          App.render();
+        });
+        root.querySelector('#btn-bc-bind')?.addEventListener('click', () => {
+          bc.sharedKeyId = root.querySelector('#bc-shared-select').value;
+          syncClaudeModelCompat();
+          App.render();
+          App.toast('已更新内置 Claude Code 账号关联');
+        });
+        root.querySelector('#bc-model-select')?.addEventListener('change', e => {
+          bc.model = e.target.value;
+          App.toast(`内置 Claude Code 模型已设为 ${e.target.value}`);
+        });
+        root.querySelector('#bc-effort-select')?.addEventListener('change', e => {
+          bc.reasoningEffort = e.target.value;
+          App.toast('已更新内置 Claude Code 推理强度');
+        });
+        root.querySelector('#bc-ded-preset')?.addEventListener('change', e => {
+          const val = e.target.value;
+          if (!s.claudeDedicatedDraft) return;
+          s.claudeDedicatedDraft.dedicatedPreset = val;
+          const urls = {
+            custom: 'https://relay.example.local/v1',
+            openrouter: 'https://openrouter.ai/api/v1',
+            'bedrock-proxy': 'https://bedrock-gateway.internal/v1',
+            'zhipu-compat': 'https://compat.example.local/anthropic'
+          };
+          s.claudeDedicatedDraft.dedicatedBaseUrl = urls[val];
+          s.claudeDedicatedDirty = true;
+          App.render();
+        });
+        root.querySelector('#bc-ded-model')?.addEventListener('input', e => {
+          if (!s.claudeDedicatedDraft) return;
+          s.claudeDedicatedDraft.dedicatedModel = e.target.value;
+          s.claudeDedicatedDirty = true;
+          updateDedBadge();
+        });
+        root.querySelector('#bc-ded-url')?.addEventListener('input', e => {
+          if (!s.claudeDedicatedDraft) return;
+          s.claudeDedicatedDraft.dedicatedBaseUrl = e.target.value;
+          s.claudeDedicatedDirty = true;
+          updateDedBadge();
+        });
+        root.querySelector('#bc-ded-key')?.addEventListener('change', e => {
+          if (!s.claudeDedicatedDraft) return;
+          s.claudeDedicatedDraft.dedicatedKeySample = e.target.value;
+          s.claudeDedicatedDirty = true;
+          updateDedBadge();
+        });
+        root.querySelector('#bc-ded-effort')?.addEventListener('change', e => {
+          if (!s.claudeDedicatedDraft) return;
+          s.claudeDedicatedDraft.reasoningEffort = e.target.value;
+          s.claudeDedicatedDirty = true;
+          updateDedBadge();
+        });
+        root.querySelector('#btn-bc-save-ded')?.addEventListener('click', () => {
+          const ded = s.claudeDedicatedDraft || bc;
+          bc.dedicatedPreset = ded.dedicatedPreset;
+          bc.dedicatedModel = (ded.dedicatedModel || '').trim();
+          bc.dedicatedBaseUrl = (ded.dedicatedBaseUrl || '').trim();
+          bc.dedicatedKeySample = ded.dedicatedKeySample;
+          bc.reasoningEffort = ded.reasoningEffort;
+          s.claudeDedicatedDraft = null;
+          s.claudeDedicatedDirty = false;
+          App.render();
+          App.toast('已保存内置 Claude Code 专用配置（模拟）');
+        });
+        root.querySelector('#bc-runtime-source')?.addEventListener('change', e => {
+          bc.runtimeSource = e.target.value;
+          App.render();
+          App.toast('已切换运行时来源');
+        });
+        root.querySelector('#bc-custom-path')?.addEventListener('change', e => {
+          bc.customRuntimePath = e.target.value.trim();
+        });
+        root.querySelectorAll('[data-action="oc-prov"]').forEach(btn => {
+          btn.addEventListener('click', () => { s.activeOpenCodeProvider = btn.dataset.val; App.render(); });
+        });
+        root.querySelector('#btn-oc-bind')?.addEventListener('click', () => {
+          const prov = s.activeOpenCodeProvider;
+          s.agents.opencode.providerBindings[prov] = root.querySelector('#oc-key-select').value;
+          App.render();
+          App.toast(`已更新 OpenCode (${prov}) 账号关联`);
+        });
+        root.querySelector('#oc-model-select')?.addEventListener('change', e => {
+          const prov = s.activeOpenCodeProvider;
+          s.agents.opencode.providerModels[prov] = e.target.value;
+          App.toast(`已更新 ${prov} 默认模型为 ${e.target.value}`);
+        });
+        root.querySelector('#oc-effort-select')?.addEventListener('change', e => {
+          s.agents.opencode.reasoningEffort = e.target.value;
+          App.toast('已更新 OpenCode 推理强度');
+        });
+        root.querySelector('#nc-model')?.addEventListener('change', e => { s.agents.nativeCodex.model = e.target.value; });
+        root.querySelector('#nc-effort')?.addEventListener('change', e => { s.agents.nativeCodex.reasoningEffort = e.target.value; });
+        root.querySelector('#ncl-model')?.addEventListener('change', e => { s.agents.nativeClaude.model = e.target.value; });
+        root.querySelector('#ncl-effort')?.addEventListener('change', e => { s.agents.nativeClaude.reasoningEffort = e.target.value; });
+        root.querySelector('#btn-toggle-codex-login')?.addEventListener('click', () => {
+          s.agents.nativeCodex.loggedIn = !s.agents.nativeCodex.loggedIn;
+          App.render();
+        });
+        root.querySelector('#btn-toggle-claude-login')?.addEventListener('click', () => {
+          s.agents.nativeClaude.loggedIn = !s.agents.nativeClaude.loggedIn;
+          App.render();
+        });
+      } else {
+        const provSel = root.querySelector('#pk-provider');
+        const sampleSel = root.querySelector('#pk-sample');
+        provSel?.addEventListener('change', () => {
+          s.selectedProviderForm = provSel.value;
+          const list = SAMPLE_KEYS[provSel.value] || [];
+          sampleSel.innerHTML = sampleOptionsHtml(provSel.value, list[0] || '');
+        });
+        root.querySelector('#btn-pk-add')?.addEventListener('click', () => {
+          const provider = provSel.value;
+          const label = root.querySelector('#pk-label').value.trim() || `${provider} 新账号`;
+          const sampleKey = sampleSel.value || (SAMPLE_KEYS[provider] && SAMPLE_KEYS[provider][0]) || 'sk-sim-••••0000';
+          s.keys.push({
+            id: 'key-' + Date.now(),
+            provider,
+            label,
+            sampleKey,
+            status: 'active',
+            updatedAt: '2026-12-24'
+          });
+          App.render();
+          App.toast(`已添加账号「${label}」`);
+        });
+        root.querySelectorAll('[data-action="rotate-key"]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const item = s.keys.find(k => k.id === btn.dataset.id);
+            if (!item) return;
+            const used = App.getKeyUsage(item.id);
+            const resetSearch = s.webSearch.channels.deepseek.keyId === item.id;
+            const impact = used.length
+              ? `受影响位置：${used.join('、')}。替换后将立即作用于这些关联${resetSearch ? '，且 DeepSeek 联网搜索将重置为未验证并暂停启用' : ''}。`
+              : '当前未被任何功能引用。';
+            App.showConfirm({
+              title: `替换「${item.label}」的模拟样本？`,
+              body: impact,
+              confirmText: '确认替换',
+              onConfirm: () => {
+                const pool = SAMPLE_KEYS[item.provider] || [];
+                const next = pool.find(x => x !== item.sampleKey) || (item.sampleKey.slice(0, -4) + Math.random().toString(16).slice(2, 6));
+                item.sampleKey = next;
+                if (resetSearch) {
+                  s.webSearch.channels.deepseek.verified = false;
+                  s.webSearch.channels.deepseek.enabled = false;
+                  if (s.webSearchDraft && s.webSearchDraft.channels.deepseek.keyId === item.id) {
+                    s.webSearchDraft.channels.deepseek.verified = false;
+                    s.webSearchDraft.channels.deepseek.enabled = false;
+                  }
+                }
+                syncClaudeModelCompat();
+                App.render();
+                App.toast(resetSearch
+                  ? `已替换「${item.label}」模拟样本，DeepSeek 联网搜索需重新验证`
+                  : `已替换「${item.label}」模拟样本`);
+              }
+            });
+          });
+        });
+        root.querySelectorAll('[data-action="del-key"]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const id = btn.dataset.id;
+            const item = s.keys.find(k => k.id === id);
+            if (!item) return;
+            const used = App.getKeyUsage(id);
+            const hasReservedClaude = s.agents.builtinClaude.mode === 'dedicated' && s.agents.builtinClaude.sharedKeyId === id;
+            const impact = used.length
+              ? `移除后将影响：${used.join('、')}。${hasReservedClaude ? '将丢失内置 Claude Code 保留的共享账号关联，后续切回共享模式需重新选择。' : '相关功能将自动解绑，需重新选择账号。'}`
+              : '该账号当前未被引用，可安全移除。';
+            App.showConfirm({
+              title: `移除账号「${item.label}」？`,
+              body: impact,
+              confirmText: '确认移除',
+              danger: true,
+              onConfirm: () => {
+                s.keys = s.keys.filter(k => k.id !== id);
+                if (s.agents.builtinClaude.sharedKeyId === id) {
+                  s.agents.builtinClaude.sharedKeyId = '';
+                }
+                syncClaudeModelCompat();
+                Object.keys(s.agents.opencode.providerBindings).forEach(p => {
+                  if (s.agents.opencode.providerBindings[p] === id) s.agents.opencode.providerBindings[p] = '';
+                });
+                const resetSearch = s.webSearch.channels.deepseek.keyId === id;
+                if (resetSearch) {
+                  s.webSearch.channels.deepseek.keyId = '';
+                  s.webSearch.channels.deepseek.verified = false;
+                  s.webSearch.channels.deepseek.enabled = false;
+                }
+                if (s.webSearchDraft && s.webSearchDraft.channels.deepseek.keyId === id) {
+                  s.webSearchDraft.channels.deepseek.keyId = '';
+                  s.webSearchDraft.channels.deepseek.verified = false;
+                  s.webSearchDraft.channels.deepseek.enabled = false;
+                }
+                App.render();
+                App.toast(used.length
+                  ? `已移除账号并解绑：${used.join('、')}${resetSearch ? '（DeepSeek 联网搜索已失效）' : ''}`
+                  : '已移除账号');
+              }
+            });
+          });
+        });
+        root.querySelector('#btn-pk-reload')?.addEventListener('click', () => App.toast('已模拟重载本地受限权限凭证文件'));
+        root.querySelector('#btn-pk-open-dir')?.addEventListener('click', () => App.toast('原型模拟：打开本地配置目录 ~/.cclink-studio/'));
+      }
     }
   };
 
-  // ==================== 3. 联网搜索（草稿态 + 统一保存） ====================
+  // ==================== 2. 联网搜索（草稿态 + 统一保存） ====================
   App.pages['web-search'] = {
     render() {
       const s = App.state;
@@ -1919,6 +2209,7 @@ window.StudioApp.getKeyUsage = function (keyId) {
       }
       const ws = s.webSearchDraft;
       const callers = ws.callers;
+      const st = App.getWebSearchStatus();
       return `
         <div class="page-header">
           <div>
@@ -1926,15 +2217,35 @@ window.StudioApp.getKeyUsage = function (keyId) {
             <p class="page-desc">配置搜索渠道、调度策略与调用权限。修改后点击「统一保存」生效。</p>
           </div>
           <div class="page-header-actions">
-            ${s.webSearchDirty ? '<span class="badge badge-yellow">草稿未保存</span>' : '<span class="badge badge-green">已保存</span>'}
+            <span id="ws-dirty-badge" class="badge ${s.webSearchDirty ? 'badge-yellow' : 'badge-green'}">${s.webSearchDirty ? '草稿未保存' : '已保存'}</span>
             <button class="btn btn-primary" id="btn-ws-save">统一保存</button>
+          </div>
+        </div>
+
+        <div class="card card-compact section">
+          <div class="flex-between">
+            <div>
+              <div class="row-title">
+                <span class="dot ${st.available ? 'dot-green' : 'dot-yellow'}"></span>
+                <span>当前实际可用状态：${st.available ? '就绪' : st.summaryLabel}</span>
+                <span class="badge ${st.available ? 'badge-green' : 'badge-yellow'}">${st.available ? `可用渠道 ${st.activeChannels.length} 家` : st.summaryLabel}</span>
+              </div>
+              <div class="row-desc">
+                已授权调用者（已保存）：${st.authorizedCallers.length ? st.authorizedCallers.join('、') : '无调用者'}
+                ${!st.available ? ` · 原因：${st.reasons.join('；')}` : ` · 本月已用 ${st.used} / ${st.limit === 0 ? '不限' : st.limit}`}
+              </div>
+            </div>
+            <div class="flex-gap">
+              ${!st.moduleEnabled ? '<button class="link-btn" data-jump="agent-behavior">去开启搜索模块 →</button>' : ''}
+              <button class="link-btn" data-jump="runtime-quota" data-subtab="usage">查看搜索统计 →</button>
+            </div>
           </div>
         </div>
 
         <div class="section">
           <div class="section-head">
             <h3 class="section-title">搜索渠道与验证</h3>
-            <button class="link-btn" data-jump="providers-keys">管理 DeepSeek 账号 →</button>
+            <button class="link-btn" data-jump="agent-models" data-subtab="providers">管理 DeepSeek 账号 →</button>
           </div>
           <div class="row-list">
             <div class="setting-row">
@@ -2084,7 +2395,15 @@ window.StudioApp.getKeyUsage = function (keyId) {
         el.addEventListener('change', () => { ws.callers[el.dataset.wsCaller] = el.checked; markDirty(); });
       });
       root.querySelector('#ws-strategy')?.addEventListener('change', e => { ws.strategy = e.target.value; markDirty(); });
-      root.querySelector('#ws-priority')?.addEventListener('input', e => { ws.priorityOrder = e.target.value; s.webSearchDirty = true; });
+      root.querySelector('#ws-priority')?.addEventListener('input', e => {
+        ws.priorityOrder = e.target.value;
+        s.webSearchDirty = true;
+        const badge = root.querySelector('#ws-dirty-badge');
+        if (badge) {
+          badge.className = 'badge badge-yellow';
+          badge.textContent = '草稿未保存';
+        }
+      });
       root.querySelector('#ws-conc')?.addEventListener('change', e => { ws.concurrency = Math.max(1, Number(e.target.value) || 1); markDirty(); });
       root.querySelector('#ws-limit')?.addEventListener('change', e => {
         const val = Number(e.target.value);
@@ -2102,17 +2421,12 @@ window.StudioApp.getKeyUsage = function (keyId) {
     }
   };
 
-  // ==================== 4. Agent 行为与工具 ====================
+  // ==================== 3. Agent 行为与工具 ====================
   App.pages['agent-behavior'] = {
     render() {
       const b = App.state.behavior;
-      const c = App.state.webSearch.callers; // 只读已保存值
-      const enabledCallers = [
-        c.codex && 'Codex',
-        c.claudeCode && 'Claude Code',
-        c.opencode && 'OpenCode',
-        c.bot && 'Bot'
-      ].filter(Boolean);
+      const st = App.getWebSearchStatus();
+      const scrcpyInstalled = App.isComponentInstalled('scrcpy');
 
       return `
         <div class="page-header">
@@ -2148,8 +2462,14 @@ window.StudioApp.getKeyUsage = function (keyId) {
             </div>
             <div class="setting-row">
               <div class="row-info">
-                <div class="row-title">已生效的联网搜索调用范围</div>
-                <div class="row-desc">当前允许：${enabledCallers.length ? enabledCallers.map(x => `<span class="badge badge-blue">${x}</span>`).join(' ') : '<span class="badge">全部关闭</span>'}</div>
+                <div class="row-title">
+                  联网搜索摘要
+                  <span class="badge ${st.available ? 'badge-green' : 'badge-yellow'}">${st.summaryLabel}</span>
+                </div>
+                <div class="row-desc">
+                  已授权调用者：${st.authorizedCallers.length ? st.authorizedCallers.map(x => `<span class="badge badge-blue">${x}</span>`).join(' ') : '<span class="badge">无调用者</span>'}
+                  ${!st.available ? `<div class="mt-8" style="color:#facc15;">原因：${st.reasons.join('；')}</div>` : ''}
+                </div>
               </div>
               <button class="link-btn" data-jump="web-search" data-focus="ws-callers-section">去联网搜索调整 →</button>
             </div>
@@ -2180,15 +2500,33 @@ window.StudioApp.getKeyUsage = function (keyId) {
         <div class="section">
           <div class="section-head"><h3 class="section-title">内置工具模块</h3></div>
           <div class="row-list">
-            ${b.modules.map(m => `
-              <div class="setting-row">
-                <div class="row-info">
-                  <div class="row-title"><span class="dot ${m.enabled ? 'dot-green' : 'dot-yellow'}"></span>${esc(m.name)} <span class="badge">${m.tools} 个工具</span></div>
-                  <div class="row-desc">${esc(m.desc)} · ${esc(m.status)}</div>
+            ${b.modules.map(m => {
+              let modStatus = m.status;
+              let dotClass = m.enabled ? 'dot-green' : 'dot-yellow';
+              let extraBtn = '';
+              if (m.id === 'mod-websearch') {
+                modStatus = st.available ? `就绪 · 可用渠道 ${st.activeChannels.join('/')}` : `${st.summaryLabel}：${st.reasons.join('；')}`;
+                dotClass = (m.enabled && st.available) ? 'dot-green' : 'dot-yellow';
+              } else if (m.id === 'mod-semantic') {
+                modStatus = `scrcpy 组件：${scrcpyInstalled ? '已安装' : '未安装'} · 设备连接：未连接模拟设备`;
+                dotClass = (m.enabled && scrcpyInstalled) ? 'dot-yellow' : 'dot-gray';
+                if (!scrcpyInstalled) {
+                  extraBtn = '<button class="link-btn" data-jump="components" data-focus="comp-scrcpy">去安装 scrcpy →</button>';
+                }
+              }
+              return `
+                <div class="setting-row">
+                  <div class="row-info">
+                    <div class="row-title"><span class="dot ${dotClass}"></span>${esc(m.name)} <span class="badge">${m.tools} 个工具</span></div>
+                    <div class="row-desc">${esc(m.desc)} · ${esc(modStatus)}</div>
+                  </div>
+                  <div class="row-ctrl">
+                    ${extraBtn}
+                    <label class="switch"><input type="checkbox" data-ab-mod="${m.id}" ${m.enabled ? 'checked' : ''}><span class="slider"></span></label>
+                  </div>
                 </div>
-                <label class="switch"><input type="checkbox" data-ab-mod="${m.id}" ${m.enabled ? 'checked' : ''}><span class="slider"></span></label>
-              </div>
-            `).join('')}
+              `;
+            }).join('')}
           </div>
         </div>
 
@@ -2279,15 +2617,23 @@ window.StudioApp.getKeyUsage = function (keyId) {
     }
   };
 
-  // ==================== 5. Bot 全局默认 ====================
+  // ==================== 4. Bot 全局默认（草稿态 + 离开确认） ====================
   App.pages['bot-defaults'] = {
     render() {
-      const bot = App.state.bot;
+      const s = App.state;
+      if (!s.botDraft) {
+        s.botDraft = JSON.parse(JSON.stringify(s.bot));
+      }
+      const bot = s.botDraft;
       return `
         <div class="page-header">
           <div>
             <h1 class="page-title">Bot 全局默认</h1>
             <p class="page-desc">配置自动化 Bot 的参考目录、取证通道、运行时分工、常用来源与提醒。</p>
+          </div>
+          <div class="page-header-actions">
+            <span id="bot-dirty-badge" class="badge ${s.botDirty ? 'badge-yellow' : 'badge-green'}">${s.botDirty ? '草稿未保存' : '已保存'}</span>
+            <button class="btn btn-primary btn-sm" id="btn-bot-save">保存 Bot 默认配置</button>
           </div>
         </div>
         <div class="card">
@@ -2322,20 +2668,32 @@ window.StudioApp.getKeyUsage = function (keyId) {
             <div class="row-title" style="margin-bottom:6px;">常用来源</div>
             <div class="flex-gap">${bot.commonSources.map(src => `<span class="badge badge-blue">${esc(src)}</span>`).join('')}</div>
           </div>
-          <div class="mt-12">
-            <button class="btn btn-primary btn-sm" id="btn-bot-save">保存 Bot 默认配置</button>
-          </div>
         </div>
       `;
     },
     bind(root) {
-      const bot = App.state.bot;
+      const s = App.state;
+      const bot = s.botDraft;
+      const markBotDirty = () => {
+        s.botDirty = true;
+        const badge = root.querySelector('#bot-dirty-badge');
+        if (badge) {
+          badge.className = 'badge badge-yellow';
+          badge.textContent = '草稿未保存';
+        }
+      };
+      root.querySelector('#bot-dir')?.addEventListener('input', e => { bot.refDir = e.target.value; markBotDirty(); });
+      root.querySelector('#bot-ev')?.addEventListener('change', e => { bot.evidenceChannel = e.target.value; markBotDirty(); });
+      root.querySelector('#bot-split')?.addEventListener('change', e => { bot.runtimeSplit = e.target.value; markBotDirty(); });
+      root.querySelector('#bot-rem')?.addEventListener('change', e => { bot.remindEnabled = e.target.checked; markBotDirty(); });
+      root.querySelector('#bot-time')?.addEventListener('input', e => { bot.remindTime = e.target.value; markBotDirty(); });
       root.querySelector('#btn-bot-save')?.addEventListener('click', () => {
-        bot.refDir = root.querySelector('#bot-dir').value.trim();
-        bot.evidenceChannel = root.querySelector('#bot-ev').value;
-        bot.runtimeSplit = root.querySelector('#bot-split').value;
-        bot.remindEnabled = root.querySelector('#bot-rem').checked;
-        bot.remindTime = root.querySelector('#bot-time').value.trim();
+        s.bot = JSON.parse(JSON.stringify(bot));
+        s.bot.refDir = s.bot.refDir.trim();
+        s.bot.remindTime = s.bot.remindTime.trim();
+        s.botDraft = null;
+        s.botDirty = false;
+        App.render();
         App.toast('已保存 Bot 全局默认配置');
       });
     }
@@ -2403,79 +2761,137 @@ window.StudioApp.getKeyUsage = function (keyId) {
     return String(str ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   }
 
-  // ==================== 7. 运行时额度 ====================
+  // ==================== 6. 额度与用量（合并 实时额度 + 历史用量） ====================
   App.pages['runtime-quota'] = {
     render() {
-      const items = [
-        { name: '本机 Codex (Pro)', host: '本机', used: 62, total: '100% 周额度', reset: '3 天后重置' },
-        { name: '本机 Claude (Max)', host: '本机', used: 38, total: '5h 窗口', reset: '2h 14m 后重置' },
-        { name: 'OpenCode Go 订阅', host: '云端共享', used: 24, total: '240 / 1,000 次', reset: '每月 1 日重置' },
-        { name: '远端 Mac-Studio Codex', host: 'CCLink 托管机', used: 15, total: '100% 周额度', reset: '3 天后重置' }
-      ];
-      return `
-        <div class="page-header">
-          <div>
-            <h1 class="page-title">运行时额度</h1>
-            <p class="page-desc">统一查看本机、远端主机账号额度与 OpenCode Go 订阅状态（模拟数据）。</p>
-          </div>
-          <button class="btn btn-secondary btn-sm" id="btn-quota-refresh">模拟刷新额度</button>
-        </div>
-        <div class="row-list">
-          ${items.map(it => `
-            <div class="setting-row">
-              <div class="row-info">
-                <div class="row-title">${it.name} <span class="badge">${it.host}</span></div>
-                <div class="row-desc">${it.total} · ${it.reset}</div>
-                <div class="progress-bar" style="max-width:340px;"><div class="progress-fill" style="width:${it.used}%"></div></div>
-              </div>
-              <div class="mono" style="font-weight:600;">${it.used}%</div>
-            </div>
-          `).join('')}
-        </div>
-      `;
-    },
-    bind(root) {
-      root.querySelector('#btn-quota-refresh')?.addEventListener('click', () => App.toast('已模拟刷新多机运行时额度'));
-    }
-  };
+      const s = App.state;
+      const subTab = s.activeSubTabs['runtime-quota'] || 'quota';
+      const nc = s.agents.nativeCodex;
+      const ncl = s.agents.nativeClaude;
+      const goKeys = s.keys.filter(k => k.provider === 'opencode-go');
+      const boundGo = s.keys.find(k => k.id === s.agents.opencode.providerBindings['opencode-go']) || null;
+      const cc = s.cclink;
 
-  // ==================== 8. 模型与搜索用量 ====================
-  App.pages['model-usage'] = {
-    render() {
-      const wsLimit = App.state.webSearch.monthlyLimit;
+      const quotaItems = [
+        {
+          name: '本机 Codex',
+          host: '本机',
+          active: nc.loggedIn,
+          identity: nc.loggedIn ? `${nc.account} · ${nc.plan}` : '未登录 · 无在线身份与有效额度',
+          used: 62,
+          total: '100% 周额度',
+          reset: '3 天后重置',
+          jump: { page: 'agent-models', subTab: 'agents', agentTab: 'native', label: '去登录 →' }
+        },
+        {
+          name: '本机 Claude',
+          host: '本机',
+          active: ncl.loggedIn,
+          identity: ncl.loggedIn ? `${ncl.account} · ${ncl.plan}` : '未登录 · 无在线身份与有效额度',
+          used: 38,
+          total: '5h 窗口',
+          reset: '2h 14m 后重置',
+          jump: { page: 'agent-models', subTab: 'agents', agentTab: 'native', label: '去登录 →' }
+        },
+        {
+          name: 'OpenCode Go 订阅',
+          host: '云端共享',
+          active: !!boundGo,
+          identity: boundGo
+            ? `${boundGo.label} (${boundGo.sampleKey})`
+            : (goKeys.length ? 'OpenCode 未绑定 Go 账号 · 无有效额度' : '未配置 Go 账号 · 无有效额度'),
+          used: 24,
+          total: '240 / 1,000 次',
+          reset: '每月 1 日重置',
+          jump: goKeys.length
+            ? { page: 'agent-models', subTab: 'agents', agentTab: 'opencode', openCodeProvider: 'opencode-go', label: '去绑定 Go 账号 →' }
+            : { page: 'agent-models', subTab: 'providers', provider: 'opencode-go', label: '去添加 Go 账号 →' }
+        },
+        {
+          name: '远端 Mac-Studio Codex',
+          host: 'CCLink 托管机',
+          active: cc.loggedIn,
+          identity: cc.loggedIn ? `${cc.account} · ${cc.host}` : 'CCLink 未登录 · 无在线身份与有效额度',
+          used: 15,
+          total: '100% 周额度',
+          reset: '3 天后重置',
+          jump: { page: 'cclink', subTab: null, label: '去 CCLink 登录 →' }
+        }
+      ];
+
+      const wsLimit = s.webSearch.monthlyLimit;
       const limitText = wsLimit === 0 ? '不限' : String(wsLimit);
+
       return `
         <div class="page-header">
           <div>
-            <h1 class="page-title">模型与搜索用量</h1>
-            <p class="page-desc">查看历史 Token、缓存命中、调用明细与联网搜索月度统计。</p>
+            <h1 class="page-title">额度与用量</h1>
+            <p class="page-desc">实时核对本机与远端账号配额，或按时间查看历史 Token 与联网搜索次数。</p>
           </div>
           <div class="page-header-actions">
-            <button class="btn btn-secondary btn-sm" id="btn-usage-backfill">模拟回填</button>
-            <button class="btn btn-primary btn-sm" id="btn-usage-export">导出 CSV (模拟)</button>
+            ${subTab === 'quota'
+              ? `<span class="text-muted" style="font-size:11.5px;">刷新：${esc(s.quotaRefreshedAt)}</span>
+                 <button class="btn btn-secondary btn-sm" id="btn-quota-refresh">模拟刷新额度</button>`
+              : `<button class="btn btn-secondary btn-sm" id="btn-usage-backfill">模拟回填</button>
+                 <button class="btn btn-primary btn-sm" id="btn-usage-export">导出 CSV (模拟)</button>`
+            }
           </div>
         </div>
-        <div class="stat-grid">
-          <div class="stat-box"><div class="stat-label">近 30 天输入 Token</div><div class="stat-val">14.8M</div></div>
-          <div class="stat-box"><div class="stat-label">近 30 天输出 Token</div><div class="stat-val">2.9M</div></div>
-          <div class="stat-box"><div class="stat-label">缓存命中率</div><div class="stat-val">68.4%</div></div>
-          <div class="stat-box"><div class="stat-label">联网搜索月度统计</div><div class="stat-val">312 / ${limitText}</div></div>
-        </div>
-        <div class="card" style="padding:0;overflow:hidden;">
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead><tr><th>时间</th><th>模型</th><th>来源</th><th>输入 / 缓存</th><th>输出</th></tr></thead>
-              <tbody>
-                <tr><td class="mono">14:22</td><td>claude-sonnet-4-5</td><td>内置 Claude Code</td><td class="mono">18.4k / 12.1k</td><td class="mono">2.3k</td></tr>
-                <tr><td class="mono">13:45</td><td>gpt-5-codex</td><td>本机 Codex</td><td class="mono">24.0k / 19.2k</td><td class="mono">4.1k</td></tr>
-                <tr><td class="mono">11:10</td><td>deepseek-reasoner</td><td>OpenCode</td><td class="mono">9.2k / 5.0k</td><td class="mono">1.8k</td></tr>
-              </tbody>
-            </table>
+
+        ${App.renderSubTabs('runtime-quota')}
+
+        ${subTab === 'quota' ? `
+          <div class="row-list">
+            ${quotaItems.map(it => `
+              <div class="setting-row">
+                <div class="row-info">
+                  <div class="row-title">
+                    <span class="dot ${it.active ? 'dot-green' : 'dot-gray'}"></span>
+                    ${it.name}
+                    <span class="badge">${it.host}</span>
+                    ${!it.active ? '<span class="badge badge-yellow">不可用</span>' : ''}
+                  </div>
+                  <div class="row-desc">${esc(it.identity)}${it.active ? ` · ${it.total} · ${it.reset}` : ''}</div>
+                  ${it.active ? `<div class="progress-bar" style="max-width:340px;"><div class="progress-fill" style="width:${it.used}%"></div></div>` : ''}
+                </div>
+                <div class="row-ctrl">
+                  ${it.active
+                    ? `<div class="mono" style="font-weight:600;">${it.used}%</div>`
+                    : `<button class="link-btn" data-jump="${it.jump.page}" ${it.jump.subTab ? `data-subtab="${it.jump.subTab}"` : ''} ${it.jump.agentTab ? `data-agent-tab="${it.jump.agentTab}"` : ''} ${it.jump.openCodeProvider ? `data-oc-provider="${it.jump.openCodeProvider}"` : ''} ${it.jump.provider ? `data-provider="${it.jump.provider}"` : ''}>${it.jump.label}</button>`
+                  }
+                </div>
+              </div>
+            `).join('')}
           </div>
-        </div>
+        ` : `
+          <div class="stat-grid">
+            <div class="stat-box"><div class="stat-label">近 30 天输入 Token</div><div class="stat-val">14.8M</div></div>
+            <div class="stat-box"><div class="stat-label">近 30 天输出 Token</div><div class="stat-val">2.9M</div></div>
+            <div class="stat-box"><div class="stat-label">缓存命中率</div><div class="stat-val">68.4%</div></div>
+            <div class="stat-box"><div class="stat-label">联网搜索次数（本月）</div><div class="stat-val">${s.webSearchMonthlyUsed} / ${limitText}</div></div>
+          </div>
+          <div class="card" style="padding:0;overflow:hidden;">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>时间</th><th>模型</th><th>来源</th><th>输入 / 缓存</th><th>输出</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">14:22</td><td>claude-sonnet-4-5</td><td>内置 Claude Code</td><td class="mono">18.4k / 12.1k</td><td class="mono">2.3k</td></tr>
+                  <tr><td class="mono">13:45</td><td>gpt-5-codex</td><td>本机 Codex</td><td class="mono">24.0k / 19.2k</td><td class="mono">4.1k</td></tr>
+                  <tr><td class="mono">11:10</td><td>deepseek-reasoner</td><td>OpenCode</td><td class="mono">9.2k / 5.0k</td><td class="mono">1.8k</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `}
       `;
     },
     bind(root) {
+      const s = App.state;
+      root.querySelector('#btn-quota-refresh')?.addEventListener('click', () => {
+        s.quotaRefreshedAt = '刚刚（已读取当前账号）';
+        App.render();
+        App.toast('已按当前登录与账号状态刷新实时额度');
+      });
       root.querySelector('#btn-usage-backfill')?.addEventListener('click', () => App.toast('已模拟执行历史账单回填'));
       root.querySelector('#btn-usage-export')?.addEventListener('click', () => App.toast('已生成模拟用量 CSV（未写入磁盘）'));
     }
@@ -2510,7 +2926,8 @@ window.StudioApp.getKeyUsage = function (keyId) {
                   ? `<button class="btn btn-primary btn-sm" data-comp-act="install" data-id="${c.id}">模拟安装</button>`
                   : c.status === 'update_available'
                     ? `<button class="btn btn-primary btn-sm" data-comp-act="update" data-id="${c.id}">模拟更新</button>
-                       <button class="btn btn-secondary btn-sm" data-comp-act="repair" data-id="${c.id}">修复</button>`
+                       <button class="btn btn-secondary btn-sm" data-comp-act="repair" data-id="${c.id}">修复</button>
+                       <button class="btn btn-danger btn-sm" data-comp-act="remove" data-id="${c.id}">卸载</button>`
                     : `<button class="btn btn-secondary btn-sm" data-comp-act="repair" data-id="${c.id}">模拟修复</button>
                        <button class="btn btn-danger btn-sm" data-comp-act="remove" data-id="${c.id}">卸载</button>`
                 }
@@ -2537,6 +2954,12 @@ window.StudioApp.getKeyUsage = function (keyId) {
           } else if (act === 'remove') {
             c.status = 'not_installed';
             c.version = '未安装';
+            if (c.id === 'wechat') {
+              App.state.wechat.connected = false;
+            } else if (c.id === 'codexhost') {
+              App.state.codexhost.allowLocal = false;
+              App.state.codexhost.autoStart = false;
+            }
             App.toast(`已模拟卸载 ${c.name}`);
           }
           App.updateChrome();
@@ -2567,13 +2990,19 @@ window.StudioApp.getKeyUsage = function (keyId) {
             <button class="btn btn-secondary btn-sm" id="btn-cc-login">${cc.loggedIn ? '退出模拟登录' : '模拟登录'}</button>
           </div>
           <div class="setting-row">
-            <div class="row-info"><div class="row-title">配对码与连接主机</div><div class="row-desc mono">配对码：${cc.pairedCode} · 主机：${esc(cc.host)}</div></div>
-            <button class="btn btn-secondary btn-sm" id="btn-cc-pair">刷新配对码</button>
+            <div class="row-info">
+              <div class="row-title">配对码与连接主机</div>
+              <div class="row-desc ${cc.loggedIn ? 'mono' : ''}">${cc.loggedIn ? `配对码：${cc.pairedCode} · 主机：${esc(cc.host)}` : '未登录，登录后可生成配对码并查看在线主机'}</div>
+            </div>
+            <button class="btn btn-secondary btn-sm" id="btn-cc-pair" ${cc.loggedIn ? '' : 'disabled'}>刷新配对码</button>
           </div>
           <div class="setting-row">
-            <div class="row-info"><div class="row-title">允许远端访问本机 / 托管模式</div><div class="row-desc">允许已配对设备通过 CCLink 访问本机工作区</div></div>
+            <div class="row-info">
+              <div class="row-title">允许远端访问本机 / 托管模式</div>
+              <div class="row-desc">${cc.loggedIn ? '允许已配对设备通过 CCLink 访问本机工作区' : '需先登录 CCLink 账号后才可开启访问本机'}</div>
+            </div>
             <div class="row-ctrl">
-              <label class="switch"><input type="checkbox" id="cc-local" ${cc.allowLocalAccess ? 'checked' : ''}><span class="slider"></span></label>
+              <label class="switch"><input type="checkbox" id="cc-local" ${cc.loggedIn && cc.allowLocalAccess ? 'checked' : ''} ${cc.loggedIn ? '' : 'disabled'}><span class="slider"></span></label>
             </div>
           </div>
           <div class="setting-row">
@@ -2588,13 +3017,22 @@ window.StudioApp.getKeyUsage = function (keyId) {
     },
     bind(root) {
       const cc = App.state.cclink;
-      root.querySelector('#btn-cc-login')?.addEventListener('click', () => { cc.loggedIn = !cc.loggedIn; App.updateChrome(); App.render(); });
+      root.querySelector('#btn-cc-login')?.addEventListener('click', () => {
+        cc.loggedIn = !cc.loggedIn;
+        if (!cc.loggedIn) cc.allowLocalAccess = false;
+        App.updateChrome();
+        App.render();
+      });
       root.querySelector('#btn-cc-pair')?.addEventListener('click', () => {
+        if (!cc.loggedIn) return;
         cc.pairedCode = `${Math.floor(100 + Math.random() * 899)}-${Math.floor(100 + Math.random() * 899)}`;
         App.render();
         App.toast('已生成新配对码（模拟）');
       });
-      root.querySelector('#cc-local')?.addEventListener('change', e => { cc.allowLocalAccess = e.target.checked; });
+      root.querySelector('#cc-local')?.addEventListener('change', e => {
+        if (!cc.loggedIn) return;
+        cc.allowLocalAccess = e.target.checked;
+      });
     }
   };
 
@@ -2603,6 +3041,7 @@ window.StudioApp.getKeyUsage = function (keyId) {
     render() {
       const ch = App.state.codexhost;
       const comp = App.state.components.codexhost;
+      const compInstalled = App.isComponentInstalled('codexhost');
       return `
         <div class="page-header">
           <div>
@@ -2613,10 +3052,13 @@ window.StudioApp.getKeyUsage = function (keyId) {
         <div class="row-list">
           <div class="setting-row">
             <div class="row-info">
-              <div class="row-title">CodexHost 守护组件 <span class="badge ${comp.status === 'installed' ? 'badge-green' : 'badge-blue'}">${comp.version}</span></div>
-              <div class="row-desc">安装与更新统一由组件管理维护</div>
+              <div class="row-title">
+                CodexHost 守护组件
+                <span class="badge ${compInstalled ? (comp.status === 'update_available' ? 'badge-blue' : 'badge-green') : 'badge-yellow'}">${compInstalled ? (comp.status === 'update_available' ? `${comp.version} · 有更新` : comp.version) : '未安装'}</span>
+              </div>
+              <div class="row-desc">${compInstalled ? '组件可用，安装与更新统一由组件管理维护' : '守护组件未安装，无法开启「允许访问本机」；连接远端主机不受影响'}</div>
             </div>
-            <button class="link-btn" data-jump="components" data-focus="comp-codexhost">去组件管理 →</button>
+            <button class="link-btn" data-jump="components" data-focus="comp-codexhost">${compInstalled ? '去组件管理 →' : '去组件管理安装 →'}</button>
           </div>
           <div class="setting-row">
             <div class="row-info"><div class="row-title">单独主机地址</div><div class="row-desc">当前状态：${ch.connected ? '已连接' : '已断开'}</div></div>
@@ -2626,22 +3068,29 @@ window.StudioApp.getKeyUsage = function (keyId) {
             </div>
           </div>
           <div class="setting-row">
-            <div class="row-info"><div class="row-title">允许访问本机</div><div class="row-desc">授权 CodexHost 读取本机工作区上下文</div></div>
-            <label class="switch"><input type="checkbox" id="ch-local" ${ch.allowLocal ? 'checked' : ''}><span class="slider"></span></label>
+            <div class="row-info">
+              <div class="row-title">允许访问本机</div>
+              <div class="row-desc">${compInstalled ? '授权 CodexHost 读取本机工作区上下文' : '需先安装 CodexHost 守护组件后才可开启'}</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="ch-local" ${compInstalled && ch.allowLocal ? 'checked' : ''} ${compInstalled ? '' : 'disabled'}><span class="slider"></span></label>
           </div>
           <div class="setting-row">
-            <div class="row-info"><div class="row-title">CodexHost 独立自启</div><div class="row-desc">独立于 Studio 主程序，开机后台启动 CodexHost</div></div>
-            <label class="switch"><input type="checkbox" id="ch-auto" ${ch.autoStart ? 'checked' : ''}><span class="slider"></span></label>
+            <div class="row-info">
+              <div class="row-title">CodexHost 独立自启</div>
+              <div class="row-desc">${compInstalled ? '独立于 Studio 主程序，开机后台启动 CodexHost' : '需先安装 CodexHost 守护组件后才可开启本机独立自启'}</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="ch-auto" ${compInstalled && ch.autoStart ? 'checked' : ''} ${compInstalled ? '' : 'disabled'}><span class="slider"></span></label>
           </div>
         </div>
       `;
     },
     bind(root) {
       const ch = App.state.codexhost;
+      const compInstalled = App.isComponentInstalled('codexhost');
       root.querySelector('#ch-addr')?.addEventListener('change', e => { ch.hostAddr = e.target.value; });
       root.querySelector('#btn-ch-conn')?.addEventListener('click', () => { ch.connected = !ch.connected; App.render(); });
-      root.querySelector('#ch-local')?.addEventListener('change', e => { ch.allowLocal = e.target.checked; });
-      root.querySelector('#ch-auto')?.addEventListener('change', e => { ch.autoStart = e.target.checked; });
+      root.querySelector('#ch-local')?.addEventListener('change', e => { if (!compInstalled) return; ch.allowLocal = e.target.checked; });
+      root.querySelector('#ch-auto')?.addEventListener('change', e => { if (!compInstalled) return; ch.autoStart = e.target.checked; });
     }
   };
 
@@ -2741,6 +3190,8 @@ window.StudioApp.getKeyUsage = function (keyId) {
     render() {
       const wx = App.state.wechat;
       const comp = App.state.components.wechat;
+      const compInstalled = App.isComponentInstalled('wechat');
+      const isConnected = compInstalled && wx.connected;
       return `
         <div class="page-header">
           <div><h1 class="page-title">个人微信</h1><p class="page-desc">限本地当前项目只读访问微信消息，不上传外部服务器。</p></div>
@@ -2748,40 +3199,51 @@ window.StudioApp.getKeyUsage = function (keyId) {
         <div class="row-list">
           <div class="setting-row">
             <div class="row-info">
-              <div class="row-title">个人微信桥接组件 <span class="badge ${comp.status === 'installed' ? 'badge-green' : 'badge-yellow'}">${comp.status === 'installed' ? comp.version : '未安装'}</span></div>
-              <div class="row-desc">组件安装与修复可在组件管理中操作</div>
+              <div class="row-title">个人微信桥接组件 <span class="badge ${compInstalled ? 'badge-green' : 'badge-yellow'}">${compInstalled ? comp.version : '未安装'}</span></div>
+              <div class="row-desc">${compInstalled ? '组件安装与修复可在组件管理中操作' : '组件未安装，请先到组件管理安装后再授权连接'}</div>
             </div>
-            <button class="link-btn" data-jump="components" data-focus="comp-wechat">去组件管理 →</button>
+            <button class="link-btn" data-jump="components" data-focus="comp-wechat">${compInstalled ? '去组件管理 →' : '去组件管理安装 →'}</button>
           </div>
           <div class="setting-row">
             <div class="row-info">
               <div class="row-title">连接状态 <span class="badge badge-blue">限本地当前项目只读</span></div>
-              <div class="row-desc">${wx.connected ? '已连接本机微信会话（模拟）' : '未连接'}</div>
+              <div class="row-desc">${!compInstalled ? '桥接组件未安装，无法连接或授权' : (isConnected ? '已连接本机微信会话（模拟）' : '未连接（重装组件后需手动重新授权）')}</div>
             </div>
             <div class="row-ctrl">
-              <button class="btn btn-secondary btn-sm" id="btn-wx-reload">重载</button>
-              <button class="btn btn-secondary btn-sm" id="btn-wx-reauth">重新授权</button>
-              <button class="btn btn-secondary btn-sm" id="btn-wx-conn">${wx.connected ? '断开' : '模拟连接'}</button>
+              <button class="btn btn-secondary btn-sm" id="btn-wx-reload" ${compInstalled ? '' : 'disabled'}>重载</button>
+              <button class="btn btn-secondary btn-sm" id="btn-wx-reauth" ${compInstalled ? '' : 'disabled'}>重新授权</button>
+              <button class="btn btn-secondary btn-sm" id="btn-wx-conn" ${compInstalled ? '' : 'disabled'}>${isConnected ? '断开' : '模拟连接'}</button>
             </div>
           </div>
           <div class="setting-row">
-            <div class="row-info"><div class="row-title">允许读取群聊消息</div><div class="row-desc">仅限当前本地项目只读检索</div></div>
-            <label class="switch"><input type="checkbox" id="wx-grp" ${wx.readGroups ? 'checked' : ''}><span class="slider"></span></label>
+            <div class="row-info"><div class="row-title">允许读取群聊消息</div><div class="row-desc">${isConnected ? '仅限当前本地项目只读检索' : '需先安装组件并完成授权连接后才可调整'}</div></div>
+            <label class="switch"><input type="checkbox" id="wx-grp" ${wx.readGroups ? 'checked' : ''} ${isConnected ? '' : 'disabled'}><span class="slider"></span></label>
           </div>
           <div class="setting-row">
-            <div class="row-info"><div class="row-title">允许读取私聊消息</div><div class="row-desc">仅限当前本地项目只读检索</div></div>
-            <label class="switch"><input type="checkbox" id="wx-dm" ${wx.readDirect ? 'checked' : ''}><span class="slider"></span></label>
+            <div class="row-info"><div class="row-title">允许读取私聊消息</div><div class="row-desc">${isConnected ? '仅限当前本地项目只读检索' : '需先安装组件并完成授权连接后才可调整'}</div></div>
+            <label class="switch"><input type="checkbox" id="wx-dm" ${wx.readDirect ? 'checked' : ''} ${isConnected ? '' : 'disabled'}><span class="slider"></span></label>
           </div>
         </div>
       `;
     },
     bind(root) {
       const wx = App.state.wechat;
-      root.querySelector('#btn-wx-reload')?.addEventListener('click', () => App.toast('已模拟重载本机微信只读会话'));
-      root.querySelector('#btn-wx-reauth')?.addEventListener('click', () => { wx.connected = true; App.updateChrome(); App.render(); App.toast('已完成模拟重新授权（限本地当前项目只读）'); });
-      root.querySelector('#btn-wx-conn')?.addEventListener('click', () => { wx.connected = !wx.connected; App.updateChrome(); App.render(); });
-      root.querySelector('#wx-grp')?.addEventListener('change', e => { wx.readGroups = e.target.checked; });
-      root.querySelector('#wx-dm')?.addEventListener('change', e => { wx.readDirect = e.target.checked; });
+      const compInstalled = App.isComponentInstalled('wechat');
+      const isConnected = compInstalled && wx.connected;
+      root.querySelector('#btn-wx-reload')?.addEventListener('click', () => {
+        if (!compInstalled) return;
+        App.toast('已模拟重载本机微信只读会话');
+      });
+      root.querySelector('#btn-wx-reauth')?.addEventListener('click', () => {
+        if (!compInstalled) return;
+        wx.connected = true; App.updateChrome(); App.render(); App.toast('已完成模拟重新授权（限本地当前项目只读）');
+      });
+      root.querySelector('#btn-wx-conn')?.addEventListener('click', () => {
+        if (!compInstalled) return;
+        wx.connected = !wx.connected; App.updateChrome(); App.render();
+      });
+      root.querySelector('#wx-grp')?.addEventListener('change', e => { if (!isConnected) return; wx.readGroups = e.target.checked; });
+      root.querySelector('#wx-dm')?.addEventListener('change', e => { if (!isConnected) return; wx.readDirect = e.target.checked; });
     }
   };
 
@@ -3062,7 +3524,10 @@ window.StudioApp.getKeyUsage = function (keyId) {
           <div class="setting-row">
             <div class="row-info"><div class="row-title">输入设备</div><div class="row-desc">${v.testing ? '模拟电平：||||||||░░ 正常' : '未启用真实麦克风'}</div></div>
             <div class="row-ctrl">
-              <select class="select w-180" id="vc-mic"><option>${esc(v.mic)}</option><option>外接 USB 麦克风（模拟）</option></select>
+              <select class="select w-180" id="vc-mic">
+                <option value="MacBook Pro 麦克风（模拟）" ${v.mic === 'MacBook Pro 麦克风（模拟）' ? 'selected' : ''}>MacBook Pro 麦克风（模拟）</option>
+                <option value="外接 USB 麦克风（模拟）" ${v.mic === '外接 USB 麦克风（模拟）' ? 'selected' : ''}>外接 USB 麦克风（模拟）</option>
+              </select>
               <button class="btn btn-secondary btn-sm" id="btn-vc-test">${v.testing ? '停止测试' : '模拟测试'}</button>
             </div>
           </div>
@@ -3080,6 +3545,7 @@ window.StudioApp.getKeyUsage = function (keyId) {
     },
     bind(root) {
       const v = App.state.voice;
+      root.querySelector('#vc-mic')?.addEventListener('change', e => { v.mic = e.target.value; });
       root.querySelector('#btn-vc-test')?.addEventListener('click', () => { v.testing = !v.testing; App.render(); });
       root.querySelector('#vc-timeout')?.addEventListener('change', e => { v.silenceTimeout = e.target.value; });
     }
@@ -3101,7 +3567,7 @@ window.StudioApp.getKeyUsage = function (keyId) {
               <select class="select" id="br-se"><option ${br.searchEngine === 'DuckDuckGo' ? 'selected' : ''}>DuckDuckGo</option><option ${br.searchEngine === 'Google' ? 'selected' : ''}>Google</option><option ${br.searchEngine === 'Bing' ? 'selected' : ''}>Bing</option></select>
             </div>
           </div>
-          <div class="setting-row"><div class="row-info"><div class="row-title">默认设备视口</div></div><select class="select w-180" id="br-dev"><option>Desktop 1440×900</option><option>iPhone 15 Pro (模拟)</option></select></div>
+          <div class="setting-row"><div class="row-info"><div class="row-title">默认设备视口</div></div><select class="select w-180" id="br-dev"><option value="Desktop 1440×900" ${br.devicePreset === 'Desktop 1440×900' ? 'selected' : ''}>Desktop 1440×900</option><option value="iPhone 15 Pro (模拟)" ${br.devicePreset === 'iPhone 15 Pro (模拟)' ? 'selected' : ''}>iPhone 15 Pro (模拟)</option></select></div>
           <div class="setting-row"><div class="row-info"><div class="row-title">地址栏自动隐藏</div><div class="row-desc">浏览网页时自动收起顶部地址栏，悬停时展开</div></div><label class="switch"><input type="checkbox" id="br-autohide" ${br.autoHideAddressBar ? 'checked' : ''}><span class="slider"></span></label></div>
           <div class="setting-row">
             <div class="row-info">
@@ -3121,6 +3587,7 @@ window.StudioApp.getKeyUsage = function (keyId) {
       root.querySelector('#br-dir')?.addEventListener('change', e => { br.downloadDir = e.target.value; });
       root.querySelector('#br-zoom')?.addEventListener('change', e => { br.zoom = Number(e.target.value); });
       root.querySelector('#br-se')?.addEventListener('change', e => { br.searchEngine = e.target.value; });
+      root.querySelector('#br-dev')?.addEventListener('change', e => { br.devicePreset = e.target.value; });
       root.querySelector('#br-autohide')?.addEventListener('change', e => { br.autoHideAddressBar = e.target.checked; });
       root.querySelector('#br-takeover')?.addEventListener('change', e => {
         br.takeoverMode = e.target.value;
@@ -3135,6 +3602,8 @@ window.StudioApp.getKeyUsage = function (keyId) {
     render() {
       const nw = App.state.network;
       const comp = App.state.components.proxyCore;
+      const proxySt = App.getProxyStatus();
+      const compInstalled = proxySt.coreInstalled;
       return `
         <div class="page-header">
           <div><h1 class="page-title">网络与代理</h1><p class="page-desc">直连、系统代理、自定义代理与内置代理订阅节点。内置代理核心由组件管理统一安装。</p></div>
@@ -3150,14 +3619,17 @@ window.StudioApp.getKeyUsage = function (keyId) {
           <div class="row-list">
             <div class="setting-row">
               <div class="row-info">
-                <div class="row-title">内置代理核心 <span class="badge ${comp.status === 'installed' ? 'badge-green' : 'badge-yellow'}">${comp.status === 'installed' ? `已安装 ${comp.version}` : '未安装'}</span></div>
-                <div class="row-desc">需先在组件管理完成安装后才可启用订阅节点</div>
+                <div class="row-title">内置代理核心 <span class="badge ${compInstalled ? 'badge-green' : 'badge-yellow'}">${compInstalled ? `已安装 ${comp.version}` : '未安装'}</span></div>
+                <div class="row-desc">${esc(proxySt.builtinDesc)}</div>
               </div>
-              <button class="link-btn" data-jump="components" data-focus="comp-proxyCore">${comp.status === 'installed' ? '管理组件 →' : '去组件管理安装 →'}</button>
+              <button class="link-btn" data-jump="components" data-focus="comp-proxyCore">${compInstalled ? '管理组件 →' : '去组件管理安装 →'}</button>
             </div>
             <div class="setting-row">
-              <div class="row-info"><div class="row-title">订阅地址与当前节点</div><div class="row-desc mono">${esc(nw.subscriptionUrl)} · ${esc(nw.activeNode)}</div></div>
-              <button class="btn btn-secondary btn-sm" id="btn-nw-node">切换模拟节点</button>
+              <div class="row-info">
+                <div class="row-title">订阅地址与当前节点</div>
+                <div class="row-desc mono">${compInstalled ? `${esc(nw.subscriptionUrl)} · ${esc(nw.activeNode)}` : `${esc(nw.subscriptionUrl)} · 未生效（需先安装代理核心）`}</div>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="btn-nw-node" ${compInstalled ? '' : 'disabled'}>切换模拟节点</button>
             </div>
           </div>
         ` : `<div class="card text-sec">当前模式：${nw.mode === 'direct' ? '直连网络，不经过代理' : '跟随 macOS 系统代理配置'}（纯本地模拟）</div>`}
@@ -3165,11 +3637,13 @@ window.StudioApp.getKeyUsage = function (keyId) {
     },
     bind(root) {
       const nw = App.state.network;
+      const compInstalled = App.isComponentInstalled('proxyCore');
       root.querySelectorAll('[data-nw-mode]').forEach(btn => {
         btn.addEventListener('click', () => { nw.mode = btn.dataset.nwMode; App.updateChrome(); App.render(); });
       });
       root.querySelector('#nw-custom')?.addEventListener('change', e => { nw.customProxy = e.target.value; });
       root.querySelector('#btn-nw-node')?.addEventListener('click', () => {
+        if (!compInstalled) return;
         nw.activeNode = nw.activeNode.includes('HK') ? 'JP-02 · 模拟节点 (58ms)' : 'HK-01 · 模拟节点 (42ms)';
         App.render();
       });
@@ -3180,13 +3654,26 @@ window.StudioApp.getKeyUsage = function (keyId) {
   App.pages['hardware-cad'] = {
     render() {
       const cad = App.state.cad;
+      const occtComp = App.state.components.occt;
+      const occtInstalled = App.isComponentInstalled('occt');
+      const fallbackActive = cad.backend === 'occt' && !occtInstalled;
       return `
         <div class="page-header">
           <div><h1 class="page-title">硬件与 CAD</h1><p class="page-desc">配置 CAD 几何后端、可执行路径与缓存策略。</p></div>
         </div>
         <div class="row-list">
           <div class="setting-row">
-            <div class="row-info"><div class="row-title">CAD 后端</div><div class="row-desc">选择几何建模与解析引擎</div></div>
+            <div class="row-info">
+              <div class="row-title">OCCT 几何内核组件 <span class="badge ${occtInstalled ? 'badge-green' : 'badge-yellow'}">${occtInstalled ? `已安装 ${occtComp.version}` : '未安装'}</span></div>
+              <div class="row-desc">${occtInstalled ? '可用于 OCCT 后端解析' : '未安装受管组件时，若选择 OCCT 后端将回退至随应用提供的内置 OCCT'}</div>
+            </div>
+            <button class="link-btn" data-jump="components" data-focus="comp-occt">${occtInstalled ? '去组件管理 →' : '去组件管理安装 →'}</button>
+          </div>
+          <div class="setting-row">
+            <div class="row-info">
+              <div class="row-title">CAD 后端 ${fallbackActive ? '<span class="badge badge-yellow">已回退内置 OCCT</span>' : ''}</div>
+              <div class="row-desc">${fallbackActive ? '受管 OCCT 组件未安装，当前已回退至随应用提供的内置 OCCT' : '选择几何建模与解析引擎'}</div>
+            </div>
             <select class="select w-180" id="cad-backend">
               <option value="freecad" ${cad.backend === 'freecad' ? 'selected' : ''}>FreeCAD</option>
               <option value="occt" ${cad.backend === 'occt' ? 'selected' : ''}>OCCT 内核</option>
@@ -3209,7 +3696,15 @@ window.StudioApp.getKeyUsage = function (keyId) {
     },
     bind(root) {
       const cad = App.state.cad;
-      root.querySelector('#cad-backend')?.addEventListener('change', e => { cad.backend = e.target.value; App.toast(`CAD 后端已切换为 ${e.target.value.toUpperCase()}`); });
+      root.querySelector('#cad-backend')?.addEventListener('change', e => {
+        cad.backend = e.target.value;
+        App.render();
+        if (cad.backend === 'occt' && !App.isComponentInstalled('occt')) {
+          App.toast('受管 OCCT 未安装，当前将回退至随应用提供的内置 OCCT');
+        } else {
+          App.toast(`CAD 后端已切换为 ${e.target.value.toUpperCase()}`);
+        }
+      });
       root.querySelector('#cad-path')?.addEventListener('change', e => { cad.freecadPath = e.target.value; });
       root.querySelector('#cad-cache-en')?.addEventListener('change', e => { cad.cacheEnabled = e.target.checked; });
       root.querySelector('#cad-limit')?.addEventListener('change', e => { cad.cacheLimitMb = Math.max(64, Number(e.target.value) || 512); });
@@ -3217,74 +3712,118 @@ window.StudioApp.getKeyUsage = function (keyId) {
     }
   };
 
-  // ==================== 25. 运行状态与诊断 ====================
+  // ==================== 25. 系统维护（合并 运行诊断 + 更新与关于） ====================
   App.pages['diagnostics'] = {
     render() {
-      const d = App.state.diagnostics;
+      const s = App.state;
+      const subTab = s.activeSubTabs['diagnostics'] || 'diag';
+      const d = s.diagnostics;
+      const u = s.updates;
+
+      const comps = Object.values(s.components);
+      const missingComps = comps.filter(c => !App.isComponentInstalled(c.id));
+      const wsSt = App.getWebSearchStatus();
+      const proxySt = App.getProxyStatus();
+
+      const liveItems = [
+        {
+          name: '本地凭证存储 (受限权限)',
+          status: s.keys.length > 0 ? 'ok' : 'warn',
+          detail: `当前已保存 ${s.keys.length} 个模拟账号样本（纯本地内存模拟，不读取真实系统凭证）`,
+          jump: { page: 'agent-models', subTab: 'providers', label: '查看账号 →' }
+        },
+        {
+          name: '内置组件状态',
+          status: missingComps.length === 0 ? 'ok' : 'warn',
+          detail: missingComps.length === 0
+            ? `全部 ${comps.length} 项组件均已安装可用`
+            : `${comps.length - missingComps.length}/${comps.length} 可用，未安装：${missingComps.map(c => c.name).join('、')}`,
+          jump: { page: 'components', subTab: null, label: '去组件管理 →' }
+        },
+        {
+          name: '联网搜索可用性',
+          status: wsSt.available ? 'ok' : 'warn',
+          detail: wsSt.available
+            ? `就绪 · 可用渠道：${wsSt.activeChannels.join('、')}`
+            : `${wsSt.summaryLabel} · ${wsSt.reasons.join('；')}`,
+          jump: { page: 'web-search', subTab: null, label: '查看联网搜索 →' }
+        },
+        {
+          name: '网络与代理模式',
+          status: proxySt.diagStatus,
+          detail: proxySt.diagDetail,
+          jump: { page: 'network-proxy', subTab: null, label: '查看网络设置 →' }
+        }
+      ];
+
       return `
         <div class="page-header">
-          <div><h1 class="page-title">运行状态与诊断</h1><p class="page-desc">本地环境检查与脱敏诊断报告生成。上次检查：${esc(d.lastCheck)}</p></div>
-          <div class="page-header-actions">
-            <button class="btn btn-secondary btn-sm" id="btn-diag-run">运行模拟检查</button>
-            <button class="btn btn-primary btn-sm" id="btn-diag-export">导出脱敏报告</button>
+          <div>
+            <h1 class="page-title">系统维护</h1>
+            <p class="page-desc">${subTab === 'diag' ? `实时读取当前设置与组件状态生成诊断摘要。上次检查：${esc(d.lastCheck)}` : '软件更新通道管理、版本信息与开源许可。'}</p>
           </div>
-        </div>
-        <div class="row-list">
-          ${d.items.map(it => `
-            <div class="setting-row">
-              <div class="row-info"><div class="row-title"><span class="dot ${it.status === 'ok' ? 'dot-green' : 'dot-yellow'}"></span>${esc(it.name)}</div><div class="row-desc">${esc(it.detail)}</div></div>
-              <span class="badge ${it.status === 'ok' ? 'badge-green' : 'badge-yellow'}">${it.status === 'ok' ? '正常' : '提示'}</span>
+          ${subTab === 'diag' ? `
+            <div class="page-header-actions">
+              <button class="btn btn-secondary btn-sm" id="btn-diag-run">运行模拟检查</button>
+              <button class="btn btn-primary btn-sm" id="btn-diag-export">导出脱敏报告</button>
             </div>
-          `).join('')}
+          ` : ''}
         </div>
+
+        ${App.renderSubTabs('diagnostics')}
+
+        ${subTab === 'diag' ? `
+          <div class="row-list">
+            ${liveItems.map(it => `
+              <div class="setting-row">
+                <div class="row-info">
+                  <div class="row-title"><span class="dot ${it.status === 'ok' ? 'dot-green' : 'dot-yellow'}"></span>${esc(it.name)}</div>
+                  <div class="row-desc">${esc(it.detail)}</div>
+                </div>
+                <div class="row-ctrl">
+                  <span class="badge ${it.status === 'ok' ? 'badge-green' : 'badge-yellow'}">${it.status === 'ok' ? '正常' : '提示'}</span>
+                  <button class="link-btn" data-jump="${it.jump.page}" ${it.jump.subTab ? `data-subtab="${it.jump.subTab}"` : ''}>${it.jump.label}</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : `
+          <div class="section">
+            <div class="section-head"><h3 class="section-title">更新通道</h3></div>
+            <div class="row-list">
+              <div class="setting-row">
+                <div class="row-info"><div class="row-title">发布通道</div><div class="row-desc">上次检查：${esc(u.lastChecked)}</div></div>
+                <div class="row-ctrl">
+                  <select class="select" id="up-ch">
+                    <option value="stable" ${u.channel === 'stable' ? 'selected' : ''}>Stable（稳定版）</option>
+                    <option value="beta" ${u.channel === 'beta' ? 'selected' : ''}>Beta（预览版）</option>
+                  </select>
+                  <button class="btn btn-secondary btn-sm" id="btn-up-check">检查更新</button>
+                </div>
+              </div>
+              <div class="setting-row"><div class="row-info"><div class="row-title">自动检查更新</div></div><label class="switch"><input type="checkbox" id="up-auto" ${u.autoCheck ? 'checked' : ''}><span class="slider"></span></label></div>
+            </div>
+          </div>
+          <div class="section">
+            <div class="section-head"><h3 class="section-title">关于 CCLink Studio</h3></div>
+            <div class="card">
+              <div class="row-title">CCLink Studio 开源版 <span class="badge badge-blue mono">${u.version}</span></div>
+              <div class="row-desc mt-8">本页面为纯本地 HTML 交互原型，用于验证设置目录与跨页联动体验。不连接系统服务、不读取真实凭证、不发起外联。</div>
+              <div class="row-desc mt-8">开源许可：GPL-3.0-only · 第三方致谢：Electron / Monaco / FreeCAD / OCCT / Mihomo</div>
+            </div>
+          </div>
+        `}
       `;
     },
     bind(root) {
+      const s = App.state;
+      const u = s.updates;
       root.querySelector('#btn-diag-run')?.addEventListener('click', () => {
-        App.state.diagnostics.lastCheck = '刚刚（模拟）';
+        s.diagnostics.lastCheck = '刚刚（模拟）';
         App.render();
         App.toast('已完成本地运行状态模拟检查');
       });
       root.querySelector('#btn-diag-export')?.addEventListener('click', () => App.toast('已生成脱敏诊断包（纯模拟，不含密钥）'));
-    }
-  };
-
-  // ==================== 26. 更新与关于（合并原更新 + 关于） ====================
-  App.pages['updates-about'] = {
-    render() {
-      const u = App.state.updates;
-      return `
-        <div class="page-header">
-          <div><h1 class="page-title">更新与关于</h1><p class="page-desc">软件更新通道管理、版本信息与开源许可。</p></div>
-        </div>
-        <div class="section">
-          <div class="section-head"><h3 class="section-title">更新通道</h3></div>
-          <div class="row-list">
-            <div class="setting-row">
-              <div class="row-info"><div class="row-title">发布通道</div><div class="row-desc">上次检查：${esc(u.lastChecked)}</div></div>
-              <div class="row-ctrl">
-                <select class="select" id="up-ch">
-                  <option value="stable" ${u.channel === 'stable' ? 'selected' : ''}>Stable（稳定版）</option>
-                  <option value="beta" ${u.channel === 'beta' ? 'selected' : ''}>Beta（预览版）</option>
-                </select>
-                <button class="btn btn-secondary btn-sm" id="btn-up-check">检查更新</button>
-              </div>
-            </div>
-            <div class="setting-row"><div class="row-info"><div class="row-title">自动检查更新</div></div><label class="switch"><input type="checkbox" id="up-auto" ${u.autoCheck ? 'checked' : ''}><span class="slider"></span></label></div>
-          </div>
-        </div>
-        <div class="section">
-          <div class="section-head"><h3 class="section-title">关于 CCLink Studio</h3></div>
-          <div class="card">
-            <div class="row-title">CCLink Studio 开源版 <span class="badge badge-blue mono">${u.version}</span></div>
-            <div class="row-desc mt-8">本页面为纯本地 HTML 交互原型，用于验证设置目录与跨页联动体验。不连接系统服务、不读取真实凭证、不发起外联。</div>
-            <div class="row-desc mt-8">开源许可：GPL-3.0-only · 第三方致谢：Electron / Monaco / FreeCAD / OCCT / Mihomo</div>
-          </div>
-        </div>
-      `;
-    },
-    bind(root) {
-      const u = App.state.updates;
       root.querySelector('#up-ch')?.addEventListener('change', e => { u.channel = e.target.value; });
       root.querySelector('#up-auto')?.addEventListener('change', e => { u.autoCheck = e.target.checked; });
       root.querySelector('#btn-up-check')?.addEventListener('click', () => { u.lastChecked = '刚刚（已是最新）'; App.render(); App.toast('当前已是最新模拟版本'); });
@@ -3343,6 +3882,7 @@ window.StudioApp.getKeyUsage = function (keyId) {
       btn.addEventListener('click', () => {
         const id = btn.dataset.navId;
         let focusId = null;
+        let subTab = null;
         if (q) {
           for (const g of App.NAV_GROUPS) {
             const it = g.items.find(x => x.id === id);
@@ -3352,8 +3892,9 @@ window.StudioApp.getKeyUsage = function (keyId) {
               }
             }
           }
+          subTab = App.resolveSearchSubTab(id, q);
         }
-        App.navigate(id, { pushHistory: false, focusId, clearSearch: !!q });
+        App.navigate(id, { subTab, pushHistory: false, focusId, clearSearch: !!q });
       });
     });
 
@@ -3375,21 +3916,25 @@ window.StudioApp.getKeyUsage = function (keyId) {
     const policyMap = { auto: '自动（AI 自评）', full: '完全访问', strict: '严格' };
     document.getElementById('sb-perm-summary').textContent = `权限：${policyMap[s.behavior.permissionPolicy] || '自动（AI 自评）'}`;
 
-    const proxyMap = { direct: '直连', system: '系统代理', custom: '自定义', builtin: '内置代理' };
-    document.getElementById('sb-proxy-summary').textContent = `网络: ${proxyMap[s.network.mode]}`;
+    document.getElementById('sb-proxy-summary').textContent = `网络: ${App.getProxyStatus().statusBarText}`;
 
     const comps = Object.values(s.components);
-    const ready = comps.filter(c => c.status === 'installed').length;
+    const ready = comps.filter(c => App.isComponentInstalled(c.id)).length;
     document.getElementById('sb-comp-summary').textContent = `组件: ${ready}/${comps.length} 就绪`;
 
     const wxDot = document.getElementById('tb-wechat-dot');
-    wxDot.className = `dot ${s.wechat.connected ? 'dot-green' : 'dot-gray'}`;
+    const wxConnected = App.isComponentInstalled('wechat') && s.wechat.connected;
+    wxDot.className = `dot ${wxConnected ? 'dot-green' : 'dot-gray'}`;
     document.getElementById('tb-cclink-text').textContent = s.cclink.loggedIn ? 'CCLink 已登录' : 'CCLink 登录 / 注册';
 
     const backBtn = document.getElementById('btn-nav-back');
     if (s.navHistory.length > 0) {
-      const prevId = s.navHistory[s.navHistory.length - 1];
-      backBtn.textContent = `← 返回「${App.getPageLabel(prevId)}」`;
+      const prev = s.navHistory[s.navHistory.length - 1];
+      const baseLabel = App.getPageLabel(prev.page);
+      const tabCfg = App.MERGED_PAGE_TABS[prev.page];
+      const tabObj = tabCfg && prev.subTab ? tabCfg.tabs.find(t => t.id === prev.subTab) : null;
+      const subLabel = tabObj ? tabObj.label : null;
+      backBtn.textContent = `← 返回「${subLabel ? `${baseLabel} · ${subLabel}` : baseLabel}」`;
       backBtn.classList.remove('hidden');
     } else {
       backBtn.classList.add('hidden');
@@ -3409,10 +3954,27 @@ window.StudioApp.getKeyUsage = function (keyId) {
     root.innerHTML = page.render();
     if (page.bind) page.bind(root);
 
+    // 统一绑定合并页顶部分段页签切换
+    root.querySelectorAll('[data-subtab-switch]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.subtabSwitch;
+        const pageId = App.state.activePage;
+        if (target === (App.state.activeSubTabs[pageId] || null)) return;
+        App.navigate(pageId, { subTab: target, pushHistory: true });
+      });
+    });
+
     // 统一绑定页内跨页精准跳转按钮
     root.querySelectorAll('[data-jump]').forEach(btn => {
       btn.addEventListener('click', () => {
-        App.navigate(btn.dataset.jump, { pushHistory: true, focusId: btn.dataset.focus || null });
+        App.navigate(btn.dataset.jump, {
+          subTab: btn.dataset.subtab || null,
+          agentTab: btn.dataset.agentTab || null,
+          openCodeProvider: btn.dataset.ocProvider || null,
+          provider: btn.dataset.provider || null,
+          pushHistory: true,
+          focusId: btn.dataset.focus || null
+        });
       });
     });
 
@@ -3450,49 +4012,108 @@ window.StudioApp.getKeyUsage = function (keyId) {
     root.querySelector('#modal-ok').addEventListener('click', () => { close(); onConfirm && onConfirm(); });
   };
 
+  const DRAFT_GUARDS = [
+    {
+      page: 'web-search',
+      dirtyKey: 'webSearchDirty',
+      draftKey: 'webSearchDraft',
+      title: '有未保存的联网搜索更改',
+      body: '当前页面的修改尚未保存。离开将丢弃草稿更改，是否继续？'
+    },
+    {
+      page: 'bot-defaults',
+      dirtyKey: 'botDirty',
+      draftKey: 'botDraft',
+      title: '有未保存的 Bot 全局默认更改',
+      body: '当前页面的修改尚未保存。离开将丢弃草稿更改，是否继续？'
+    },
+    {
+      page: 'agent-models',
+      dirtyKey: 'claudeDedicatedDirty',
+      draftKey: 'claudeDedicatedDraft',
+      title: '有未保存的 Claude 专用配置更改',
+      body: '内置 Claude Code 的专用配置尚未保存。离开将丢弃草稿更改，是否继续？'
+    }
+  ];
+
   function guardUnsavedLeave(proceed) {
-    if (App.state.activePage === 'web-search') {
-      if (App.state.webSearchDirty) {
+    const s = App.state;
+    const guard = DRAFT_GUARDS.find(g => g.page === s.activePage);
+    if (guard) {
+      if (s[guard.dirtyKey]) {
         App.showConfirm({
-          title: '有未保存的联网搜索更改',
-          body: '当前页面的修改尚未保存。离开将丢弃草稿更改，是否继续？',
+          title: guard.title,
+          body: guard.body,
           confirmText: '丢弃并离开',
           cancelText: '留在原页',
           danger: true,
           onConfirm: () => {
-            App.state.webSearchDraft = null;
-            App.state.webSearchDirty = false;
+            s[guard.draftKey] = null;
+            s[guard.dirtyKey] = false;
             proceed();
           }
         });
         return;
       }
-      App.state.webSearchDraft = null;
+      s[guard.draftKey] = null;
     }
     proceed();
   }
+  App.guardUnsavedLeave = guardUnsavedLeave;
+
+  const LEGACY_PAGE_MAP = {
+    'providers-keys': { page: 'agent-models', subTab: 'providers' },
+    'model-usage': { page: 'runtime-quota', subTab: 'usage' },
+    'updates-about': { page: 'diagnostics', subTab: 'updates' }
+  };
 
   App.navigate = function (pageId, opts = {}) {
-    if (pageId === App.state.activePage && !opts.focusId) {
+    let targetPage = pageId;
+    let targetSubTab = opts.subTab || null;
+    if (LEGACY_PAGE_MAP[pageId]) {
+      targetPage = LEGACY_PAGE_MAP[pageId].page;
+      targetSubTab = targetSubTab || LEGACY_PAGE_MAP[pageId].subTab;
+    }
+
+    const s = App.state;
+    const currentSubTab = s.activeSubTabs[s.activePage] || null;
+    const samePage = targetPage === s.activePage;
+    const sameSubTab = !targetSubTab || targetSubTab === currentSubTab;
+    const hasInnerTarget = !!(opts.agentTab || opts.openCodeProvider || opts.provider);
+
+    if (samePage && sameSubTab && !opts.focusId && !hasInnerTarget) {
       if (opts.clearSearch) {
         clearSearchState();
         renderSidebar();
       }
       return;
     }
+
     const doNavigate = () => {
       if (opts.clearSearch) clearSearchState();
-      if (opts.pushHistory && App.state.activePage !== pageId) {
-        App.state.navHistory.push(App.state.activePage);
+      if (opts.pushHistory && (!samePage || !sameSubTab || hasInnerTarget)) {
+        s.navHistory.push({
+          page: s.activePage,
+          subTab: s.activeSubTabs[s.activePage] || null,
+          agentTab: s.activeAgentTab,
+          openCodeProvider: s.activeOpenCodeProvider
+        });
       } else if (!opts.pushHistory) {
-        App.state.navHistory = [];
+        s.navHistory = [];
       }
-      App.state.activePage = pageId;
+      s.activePage = targetPage;
+      if (targetSubTab && s.activeSubTabs.hasOwnProperty(targetPage)) {
+        s.activeSubTabs[targetPage] = targetSubTab;
+      }
+      if (opts.agentTab) s.activeAgentTab = opts.agentTab;
+      if (opts.openCodeProvider) s.activeOpenCodeProvider = opts.openCodeProvider;
+      if (opts.provider) s.selectedProviderForm = opts.provider;
       pendingFocusId = opts.focusId || null;
       document.getElementById('content-area').scrollTop = 0;
       App.render();
     };
-    if (pageId === App.state.activePage) {
+
+    if (samePage && sameSubTab && !opts.agentTab) {
       doNavigate();
     } else {
       guardUnsavedLeave(doNavigate);
@@ -3522,7 +4143,12 @@ window.StudioApp.getKeyUsage = function (keyId) {
       guardUnsavedLeave(() => {
         const prev = App.state.navHistory.pop();
         if (prev) {
-          App.state.activePage = prev;
+          App.state.activePage = prev.page;
+          if (prev.subTab && App.state.activeSubTabs.hasOwnProperty(prev.page)) {
+            App.state.activeSubTabs[prev.page] = prev.subTab;
+          }
+          if (prev.agentTab) App.state.activeAgentTab = prev.agentTab;
+          if (prev.openCodeProvider) App.state.activeOpenCodeProvider = prev.openCodeProvider;
           App.render();
         }
       });
