@@ -1,0 +1,74 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
+import { APP_ZOOM_LEVEL_MAX } from '@shared/settings-constants'
+import { stepAppZoomLevel, updateAppZoomLevel, useSettingsStore } from './settings-store'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS }, error: null })
+})
+
+function stubSet(fail?: (level: number) => boolean) {
+  const calls: number[] = []
+  const set = vi.fn(async (partial: { appZoomLevel: number }) => {
+    calls.push(partial.appZoomLevel)
+    // 让出若干微任务模拟 IPC 异步返回，不引入真实延时
+    for (let i = 0; i < 3; i++) await Promise.resolve()
+    if (fail?.(partial.appZoomLevel)) return { success: false, error: '写入失败' }
+    return {
+      success: true,
+      settings: { ...useSettingsStore.getState().settings, appZoomLevel: partial.appZoomLevel },
+    }
+  })
+  vi.stubGlobal('window', { cclinkStudio: { settings: { set } } })
+  return calls
+}
+
+it('连续放大在上一次写入返回前也逐级累加', async () => {
+  const calls = stubSet()
+  useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS, appZoomLevel: 0 } })
+  await Promise.all([stepAppZoomLevel(1), stepAppZoomLevel(1), stepAppZoomLevel(1)])
+  expect(calls).toEqual([0.5, 1, 1.5])
+  expect(useSettingsStore.getState().settings.appZoomLevel).toBe(1.5)
+})
+
+it('步进与恢复 100% 交错时以最后一次操作为准，并夹紧上限', async () => {
+  stubSet()
+  useSettingsStore.setState({
+    settings: { ...DEFAULT_SETTINGS, appZoomLevel: APP_ZOOM_LEVEL_MAX - 0.5 },
+  })
+  await Promise.all([stepAppZoomLevel(1), stepAppZoomLevel(1), updateAppZoomLevel(0)])
+  expect(useSettingsStore.getState().settings.appZoomLevel).toBe(0)
+  await Promise.all([stepAppZoomLevel(-1), stepAppZoomLevel(1)])
+  expect(useSettingsStore.getState().settings.appZoomLevel).toBe(0)
+})
+
+it('写入失败后下一次步进基于已确认的值', async () => {
+  const calls = stubSet((level) => level === 0.5)
+  useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS, appZoomLevel: 0 } })
+  await expect(stepAppZoomLevel(1)).rejects.toThrow('写入失败')
+  stubSet()
+  await stepAppZoomLevel(-1)
+  expect(calls).toEqual([0.5])
+  expect(useSettingsStore.getState().settings.appZoomLevel).toBe(-0.5)
+})
+
+it('放大失败时，已经排队的缩小仍从上一次成功的值开始', async () => {
+  const calls = stubSet((level) => level === 0.5)
+  const results = await Promise.allSettled([stepAppZoomLevel(1), stepAppZoomLevel(-1)])
+  expect(results.map((r) => r.status)).toEqual(['rejected', 'fulfilled'])
+  expect(calls).toEqual([0.5, -0.5])
+  expect(useSettingsStore.getState().settings.appZoomLevel).toBe(-0.5)
+})
+
+it('连续放大到上限后夹紧，不越界', async () => {
+  const calls = stubSet()
+  useSettingsStore.setState({
+    settings: { ...DEFAULT_SETTINGS, appZoomLevel: APP_ZOOM_LEVEL_MAX - 0.5 },
+  })
+  await Promise.all([stepAppZoomLevel(1), stepAppZoomLevel(1), stepAppZoomLevel(1)])
+  expect(calls).toEqual([APP_ZOOM_LEVEL_MAX, APP_ZOOM_LEVEL_MAX, APP_ZOOM_LEVEL_MAX])
+  expect(useSettingsStore.getState().settings.appZoomLevel).toBe(APP_ZOOM_LEVEL_MAX)
+  await updateAppZoomLevel(APP_ZOOM_LEVEL_MAX + 10)
+  expect(useSettingsStore.getState().settings.appZoomLevel).toBe(APP_ZOOM_LEVEL_MAX)
+})

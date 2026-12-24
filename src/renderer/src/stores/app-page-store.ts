@@ -41,10 +41,12 @@ export function registerSettingsLeaveGuard(guard: SettingsLeaveGuard): () => voi
   }
 }
 
+/** 只拦截从设置页离开；其他页面之间的切换保持原样。顶栏捕获也共用这一守卫。 */
+export function leaveBlocked(retry: () => void): boolean {
+  return useAppPageStore.getState().page === 'settings' && (settingsLeaveGuard?.(retry) ?? false)
+}
+
 export const useAppPageStore = create<AppPageState>((set, get) => {
-  // 只拦截从设置页离开；其他页面之间的切换保持原样。
-  const leaveBlocked = (retry: () => void): boolean =>
-    get().page === 'settings' && (settingsLeaveGuard?.(retry) ?? false)
   return {
     page: 'workbench',
     settingsSection: undefined,

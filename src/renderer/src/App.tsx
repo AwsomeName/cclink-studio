@@ -96,7 +96,7 @@ import {
 } from './features/wechat-inbox/wechat-connection'
 import { WechatInbox, WechatEntry } from './features/wechat-inbox/WechatInbox'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
-import { useAppPageStore } from './stores/app-page-store'
+import { leaveBlocked, useAppPageStore } from './stores/app-page-store'
 import { CompanySpaceDialog } from './features/workspace-open/CompanySpaceDialog'
 import { PersonalFirstUseOverlay } from './features/workspace-open/PersonalFirstUseOverlay'
 import { isHubWorkspace, useFixedSpacesStore } from './features/workspace-open/fixed-spaces-store'
@@ -522,6 +522,12 @@ function MainLayout(): React.ReactElement {
             )
           )
             return
+          // 有草稿被拦下时终止原点击，确认后再对仍连接的按钮重放一次。
+          if (leaveBlocked(() => button.isConnected && button.click())) {
+            e.preventDefault()
+            e.stopPropagation()
+            return
+          }
           useAppPageStore.getState().showWorkbench()
           // 切回工作台时原面板已经恢复。只拦截同一入口，换面板仍交给按钮处理。
           if (
