@@ -5,6 +5,8 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { deliverPromptSuggestion } from '../../features/agent-composer/use-prompt-suggestion'
+import { useTabStore } from '../../stores/tab-store'
+import type { Tab } from '../../types'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCclinkStore } from '../../stores/cclink-store'
@@ -60,6 +62,7 @@ beforeEach(() => {
     'ResizeObserver',
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   )
@@ -366,6 +369,54 @@ const firstImage = {
 const secondImage = { ...firstImage, id: 'second', name: 'two.png' }
 const clickSend = () =>
   act(async () => host.querySelector<HTMLButtonElement>('[data-agent-action="send"]')!.click())
+
+it('uses the shared resource button and removable terminal chip in the CodexHost composer', async () => {
+  const access = vi.fn(async ({ action }: { action: string }) =>
+    action === 'mount' ? 'grant' : '',
+  )
+  Object.assign(window.cclinkStudio, { terminal: { access } })
+  const previous = useTabStore.getState().tabs
+  const tab = {
+    id: 'terminal-1',
+    type: 'terminal',
+    title: 'build',
+    terminal: {
+      sessionId: 'pty-1',
+      status: 'running',
+      runtime: { workspaceRef: ref, transport: 'codexhost', location: 'remote' },
+    },
+  } as Tab
+  useTabStore.setState({ tabs: [tab] })
+  try {
+    await show(ref)
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.agent-resource-empty-trigger')!.click(),
+    )
+    const option = document.querySelector<HTMLButtonElement>('.agent-resource-menu-row')!
+    expect(option.textContent).toContain('build')
+    await act(async () => {
+      option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    })
+    expect(host.querySelector('.agent-resource-chip')?.textContent).toContain('只读')
+    expect(createSession).not.toHaveBeenCalled()
+    await act(async () =>
+      useCodexHostSessionStore
+        .getState()
+        .updateDraft('new:' + key, (d) => ({ ...d, text: 'read' })),
+    )
+    await clickSend()
+    expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'read', terminalMounts: ['grant'] }),
+    )
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.agent-resource-chip-close')!.click(),
+    )
+    expect(access).toHaveBeenCalledWith({ action: 'revoke', mount: 'grant' })
+    expect(host.querySelector('.agent-resource-chip')).toBeNull()
+  } finally {
+    await act(async () => useTabStore.setState({ tabs: previous }))
+  }
+})
 
 it.each(['edit', 'refresh rejection', 'send rejection', 'edit then reject'])(
   'settles only submitted CodexHost attachments on %s',

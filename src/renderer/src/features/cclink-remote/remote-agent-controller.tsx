@@ -2,21 +2,9 @@ import { parsePastedText } from '../agent-conversations/pasted-text'
 import { submissionPreview } from '../agent-conversations/conversation-submission'
 import { studioToolPermissions } from '../../components/agent-panel/studio-tool-permissions'
 import { useAgentStore } from '../../stores/agent-store'
-import { useTabStore } from '../../stores/tab-store'
 import { sameWorkspaceIdentity } from '@shared/workspace-ref'
-import {
-  tabResourceCandidate,
-  type AgentResourceCandidate,
-} from '../agent-conversations/view-model'
-import {
-  candidatePickerFromInput,
-  resourceCompletionDraft,
-  RESOURCE_BUTTON_PICKER,
-  type CandidatePicker,
-} from '../agent-conversations/candidate-picker'
-import { mountTerminal } from '../agent-conversations/mount-terminal'
-import { openMountedResource } from '../agent-conversations/open-mounted-resource'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useRemoteTerminalMounts } from '../agent-conversations/remote-terminal-mounts'
+import { useEffect, useMemo, useRef } from 'react'
 import type { CclinkRealtimeStatus } from '@shared/ipc/cclink'
 import type { CclinkRemoteSession } from '@shared/cclink'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -247,80 +235,34 @@ export function RemoteAgentController({
     remoteStatus.capabilities.agent.session &&
     remoteStatus.capabilities.agent.stream &&
     (!sessionId || Boolean(activeSession))
-  const [picker, setPicker] = useState<CandidatePicker | null>(null)
-  const [index, setIndex] = useState(0)
-  const tabs = useTabStore((s) => s.tabs)
   const mounted = useCclinkStore((s) => s.remoteTerminalMounts?.[remoteWorkspaceKey]) ?? []
-  const supported = agentAvailable && remoteStatus?.capabilities.shell?.terminalRead === true
-  const candidates = tabs.flatMap((tab) => {
-    if (
-      tab.type !== 'terminal' ||
-      !tab.terminal?.sessionId ||
-      !sameWorkspaceIdentity(tab.terminal.runtime.workspaceRef, workspaceRef)
-    )
-      return []
-    const item = tabResourceCandidate(tab)
-    return item && item.searchText.includes(picker?.query.toLowerCase() ?? '')
-      ? [
-          {
-            ...item,
-            label: item.label + ' · ' + (remoteStatus?.endpointName || workspaceRef.endpointId),
-          },
-        ]
-      : []
+  const terminals = useRemoteTerminalMounts({
+    workspaceRef,
+    endpointName: remoteStatus?.endpointName || workspaceRef.endpointId,
+    scopeKey: remoteWorkspaceKey,
+    conversationId: activeSessionId,
+    mounted,
+    updateMounts: (change) =>
+      useCclinkStore.setState((state) => ({
+        remoteTerminalMounts: {
+          ...state.remoteTerminalMounts,
+          [remoteWorkspaceKey]: change(state.remoteTerminalMounts[remoteWorkspaceKey] ?? []),
+        },
+      })),
+    draft,
+    getDraft: () => useCclinkStore.getState().remoteAgentDrafts[remoteWorkspaceKey] ?? '',
+    setDraft: (text) => setRemoteAgentDraft(remoteWorkspaceKey, text),
+    unavailable: !agentAvailable
+      ? '设备离线，重连后再挂载'
+      : remoteStatus?.capabilities.shell?.terminalRead === true
+        ? undefined
+        : '设备不支持读取终端，请升级远程 Agent 或手动分享选区',
+    canMount: () => isWorkspaceTargetCurrent(workspaceTarget),
+    canCommit: () => !useCclinkStore.getState().remoteMessageQueues[remoteWorkspaceKey]?.dispatchId,
+    limit: 20,
+    confirmsRevoke: true,
+    inputRef,
   })
-  const [revoking, setRevoking] = useState<Record<string, string>>({})
-  const removeTerminal = (id: string) => {
-    const mount = mounted.find((r) => r.id === id)?.ref.terminalMount
-    if (mount) {
-      setRevoking((previous) => ({ ...previous, [mount]: remoteWorkspaceKey }))
-      void window.cclinkStudio.terminal
-        .access({ action: 'revoke', mount })
-        .catch(() =>
-          showToast(
-            '已停止授权新的读取，远程设备未确认撤销。此前已批准的读取可能完成。',
-            'warning',
-          ),
-        )
-        .finally(() =>
-          setRevoking((previous) => {
-            const next = { ...previous }
-            delete next[mount]
-            return next
-          }),
-        )
-    }
-    useCclinkStore.setState((state) => ({
-      remoteTerminalMounts: {
-        ...state.remoteTerminalMounts,
-        [remoteWorkspaceKey]: mounted.filter((r) => r.id !== id),
-      },
-    }))
-  }
-  const pickTerminal = async (item: AgentResourceCandidate) => {
-    if (!supported || !isWorkspaceTargetCurrent(workspaceTarget)) return
-    setPicker(null)
-    if (mounted.some((m) => m.id === item.id)) removeTerminal(item.id)
-    const entry = await mountTerminal(item, activeSessionId ?? 'pending-remote')
-    if (!entry) return
-    const state = useCclinkStore.getState()
-    if (
-      !isWorkspaceTargetCurrent(workspaceTarget) ||
-      state.remoteMessageQueues[remoteWorkspaceKey]?.dispatchId
-    ) {
-      void window.cclinkStudio.terminal.access({ action: 'revoke', mount: entry.ref.terminalMount })
-      return
-    }
-    useCclinkStore.setState({
-      remoteTerminalMounts: {
-        ...state.remoteTerminalMounts,
-        [remoteWorkspaceKey]: [...(state.remoteTerminalMounts[remoteWorkspaceKey] ?? []), entry],
-      },
-    })
-    if ((state.remoteAgentDrafts[remoteWorkspaceKey] ?? '') === draft)
-      setRemoteAgentDraft(remoteWorkspaceKey, resourceCompletionDraft(draft, picker))
-    inputRef.current?.focus()
-  }
   const imageInputAvailable = agentAvailable && remoteStatus?.capabilities.agent.imageInput === true
   const agentVisualStatus =
     sessionId && !activeSession
@@ -597,7 +539,7 @@ export function RemoteAgentController({
         diagnostics,
         context: { activeWorkspaceRef: workspaceRef },
         notices: [
-          ...(Object.values(revoking).includes(remoteWorkspaceKey)
+          ...(terminals.revoking
             ? [
                 {
                   id: 'terminal-revoking',
@@ -702,26 +644,9 @@ export function RemoteAgentController({
           disabled: Boolean(sessionId && !activeSession),
           onChange: (content) => {
             setRemoteAgentDraft(remoteWorkspaceKey, content)
-            setPicker(supported ? candidatePickerFromInput(content) : null)
-            setIndex(0)
+            terminals.onInput(content)
           },
-          enhancements: pendingQuestion
-            ? undefined
-            : {
-                mountedResources: {
-                  items: mounted,
-                  onRemove: removeTerminal,
-                  onOpen: openMountedResource,
-                },
-                resourceCandidates: {
-                  open: supported && picker?.kind === 'resource',
-                  items: candidates,
-                  selectedIndex: index,
-                  onActiveIndexChange: setIndex,
-                  onPick: pickTerminal,
-                  onRequestClose: () => setPicker(null),
-                },
-              },
+          enhancements: pendingQuestion ? undefined : terminals.enhancements,
           onSubmit: submit,
           onStop: imageUploadId ? cancelImageUpload : stopRemoteRun,
           cancellingUpload: Boolean(imageUploadId),
@@ -760,25 +685,7 @@ export function RemoteAgentController({
             onRemove: (imageId) => removeRemoteAgentImage(remoteWorkspaceKey, imageId),
           },
           toolbar: {
-            onOpenResourceMenu: pendingQuestion
-              ? undefined
-              : () => {
-                  if (!supported) {
-                    showToast(
-                      agentAvailable
-                        ? '设备不支持读取终端，请升级远程 Agent 或手动分享选区'
-                        : '设备离线，重连后再挂载',
-                      'info',
-                    )
-                    return
-                  }
-                  if (!candidates.length && !picker) {
-                    showToast('请先打开当前远程项目的终端', 'info')
-                    return
-                  }
-                  setPicker(RESOURCE_BUTTON_PICKER)
-                  setIndex(0)
-                },
+            onOpenResourceMenu: pendingQuestion ? undefined : terminals.openMenu,
             runtime: { label: 'CCLink Agent', fixedReason: '运行环境由已配对设备管理' },
 
             ...permission,

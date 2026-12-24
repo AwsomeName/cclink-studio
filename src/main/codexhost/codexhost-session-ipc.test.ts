@@ -24,6 +24,23 @@ it('accepts bounded Host plugin IDs on create and rejects routes, unsafe IDs and
   expect(() => list([{ ref, probeHarnesses: { command: 'claude' } }])).toThrow()
   const input = { ref, harness: 'new-ai', text: 'hello' }
   expect(parse([input])).toMatchObject([input])
+  const send = contracts.get(codexHostWorkspaceIpc.sendMessage.channel)!.parseArgs
+  const existing = { sessionId: 'ch1:' + 'a'.repeat(43), text: 'hello' }
+  const grant = crypto.randomUUID()
+  for (const [parser, target] of [
+    [parse, input],
+    [send, existing],
+  ] as const) {
+    const withGrants = { ...target, terminalMounts: [grant] }
+    expect(parser([withGrants])).toEqual([withGrants])
+    for (const terminalMounts of [
+      ['pty'],
+      [grant, grant],
+      [{ grant, output: 'raw' }],
+      Array.from({ length: 9 }, () => crypto.randomUUID()),
+    ])
+      expect(() => parser([{ ...target, terminalMounts }])).toThrow()
+  }
   for (const harness of ['', '../bad', 'a'.repeat(129), 'A', 'a--b', 'codexhost/plugin-v1@61']) {
     expect(() => parse([{ ...input, harness }])).toThrow()
   }

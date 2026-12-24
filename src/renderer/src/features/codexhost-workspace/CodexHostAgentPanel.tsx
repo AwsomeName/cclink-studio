@@ -8,6 +8,8 @@ import {
   messageSummary,
   userCopyText,
 } from '../agent-conversations/pasted-text'
+import { useRemoteTerminalMounts } from '../agent-conversations/remote-terminal-mounts'
+import { useToastStore } from '../../components/common/Toast'
 import { shouldEnqueue } from '../agent-conversations/conversation-queue'
 import {
   ProjectConversation,
@@ -18,6 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   CODEXHOST_HARNESS_LABEL,
   MAX_CODEXHOST_MESSAGE_LENGTH,
+  MAX_CODEXHOST_TERMINAL_MOUNTS,
   CODEXHOST_IMAGE_HARNESSES,
   NATIVE_CODEX_OPTION,
   type CodexHostHarnessOption,
@@ -36,7 +39,7 @@ import {
   type AgentPanelTimelineItem,
   type AgentPanelPermissionModel,
 } from '../../components/agent-panel/agent-panel-view'
-import type { AgentMessage } from '../../types'
+import type { AgentMessage, AgentMountedResource } from '../../types'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useStudioPermission } from '../agent-composer/use-studio-permission'
 import { PERMISSION_MODE_OPTIONS } from '../agent-composer/composer-view-model'
@@ -44,7 +47,9 @@ import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/worksp
 import { useTabStore } from '../../stores/tab-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
+  allowedTerminalMounts,
   cancelHostSwitch,
+  codexHostDraftKey,
   requestHostSwitch,
   reconcileHostSwitch,
   switchBlock,
@@ -65,6 +70,8 @@ import {
  * main process (CodexHostSessionService); they never enter the local agent store, and this
  * panel never starts the CCLink remote controller.
  */
+
+const NO_MOUNTS: AgentMountedResource[] = []
 
 const LINK_TEXT: Record<CodexHostLinkState, string> = {
   idle: '未连接',
@@ -267,7 +274,7 @@ function CodexHostController({
     }
   }, [workspaceRef, sessionId, hasStream, probeRevision])
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const draftKey = sessionId ?? 'new:' + workspaceRefKey(workspaceRef)
+  const draftKey = codexHostDraftKey(workspaceRef, sessionId)
   const sourceDraft = useCodexHostSessionStore((state) => state.drafts[draftKey]) ?? EMPTY_DRAFT
   const { text: draft, images } = sourceDraft
   const updateDraft = useCodexHostSessionStore((state) => state.updateDraft)
@@ -342,6 +349,32 @@ function CodexHostController({
       ? '这个远端 AI 暂不支持发送图片'
       : undefined
   const imageScope = 'codexhost:' + workspaceRefKey(workspaceRef) + ':' + (sessionId ?? 'new')
+
+  const mounted = useCodexHostSessionStore((state) => state.terminalMounts[draftKey]) ?? NO_MOUNTS
+  const terminals = useRemoteTerminalMounts({
+    workspaceRef,
+    endpointName: machineName,
+    scopeKey: draftKey,
+    conversationId: sessionId,
+    mounted,
+    updateMounts: (change) =>
+      useCodexHostSessionStore.getState().updateTerminalMounts(draftKey, change),
+    draft,
+    getDraft: () => useCodexHostSessionStore.getState().drafts[draftKey]?.text ?? '',
+    setDraft,
+    unavailable: connected ? undefined : '设备未连接，重连后再挂载',
+    // While the first message creates the session, a new grant would miss the binding.
+    canMount: () =>
+      isCurrent() &&
+      (sessionId !== null || !useCodexHostSessionStore.getState().pendingActions[draftKey]),
+    limit: MAX_CODEXHOST_TERMINAL_MOUNTS,
+    detail: '只读 · 每次发送时附带该终端的最新输出，可能包含敏感信息',
+    onRevoked: (mount) => {
+      if (queue?.items.some((item) => item.terminalMounts?.includes(mount)))
+        useToastStore.getState().show('排队中的消息将不再附带这个终端的输出', 'info')
+    },
+    inputRef,
+  })
 
   const send = async (chatConfirmed = false): Promise<void> => {
     const store = useCodexHostSessionStore.getState()
@@ -418,13 +451,27 @@ function CodexHostController({
             !latest.views[sessionId]?.session.archivedAt
           )
         }
-        const result = await sendToCodexHostSession(sessionId, message, attached, canConfirm)
+        const result = await sendToCodexHostSession(
+          sessionId,
+          message,
+          attached,
+          canConfirm,
+          undefined,
+          submission.terminalMounts,
+        )
         if (!result.success && result.error.code === 'BUSY') {
           // Another client started a turn meanwhile: send after it, not into it.
           await store.loadSession(sessionId, true)
           if (!isCurrent()) return
           const latest = useCodexHostSessionStore.getState().views[sessionId]
-          enqueueCodexHostMessage(sessionId, message, attached, latest)
+          enqueueCodexHostMessage(
+            sessionId,
+            message,
+            attached,
+            latest,
+            undefined,
+            submission.terminalMounts,
+          )
           submission.cancel()
           return
         }
@@ -441,15 +488,18 @@ function CodexHostController({
         submission.accept(sessionId, result.value.turnId)
         await store.readAfterSend(sessionId)
       } else {
+        const terminalMounts = allowedTerminalMounts(draftKey, submission.terminalMounts)
         const result = await api.createSession({
           ref: workspaceRef,
           harness,
           text: message,
           ...withImages,
+          ...(terminalMounts.length ? { terminalMounts } : {}),
         })
         // Bind the workspace draft independently of the side selection. A late receipt
         // cannot switch a newer selection or take over subsequent unsent input.
         const createdId = result.success ? result.value.id : result.error.createdSessionId
+        if (createdId) store.moveTerminalMounts(draftKey, createdId, terminalMounts)
         const current = useCodexHostSessionStore.getState()
         const bind =
           createdId &&
@@ -989,7 +1039,11 @@ function CodexHostController({
       textareaRef: inputRef,
       maxLength: MAX_CODEXHOST_MESSAGE_LENGTH,
       value: draft,
-      onChange: setDraft,
+      onChange: (text) => {
+        setDraft(text)
+        terminals.onInput(text)
+      },
+      enhancements: terminals.enhancements,
       followUp: target
         ? {
             target,
@@ -1078,6 +1132,7 @@ function CodexHostController({
       },
       toolbar: {
         ...permission,
+        onOpenResourceMenu: terminals.openMenu,
         activePermissionMode:
           active && view?.approval?.owned
             ? PERMISSION_MODE_OPTIONS.find((m) => m.value === view.approval?.mode)?.value

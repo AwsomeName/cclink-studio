@@ -5,7 +5,13 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import type { ContextTarget } from '../context-actions/context-target'
 import { imageImportBlockReason } from '../agent-conversations/image-import-jobs'
-import { stopCodexHost, EMPTY_DRAFT, useCodexHostSessionStore } from './codexhost-session-store'
+import { terminalMountKeys } from '../agent-conversations/conversation-queue'
+import {
+  allowedTerminalMounts,
+  stopCodexHost,
+  EMPTY_DRAFT,
+  useCodexHostSessionStore,
+} from './codexhost-session-store'
 
 type Target = Extract<ContextTarget, { kind: 'codexhost-thread' }>
 
@@ -40,6 +46,9 @@ export function codexHostSteerReason(
   const draft = item
     ? { text: item.content, images: item.pendingImages }
     : (state.drafts[id] ?? EMPTY_DRAFT)
+  const terminals = item
+    ? allowedTerminalMounts(id, item.terminalMounts)
+    : terminalMountKeys(state.terminalMounts[id])
   return (
     imageImportBlockReason('codexhost:' + workspaceKey + ':' + id) ??
     followUpBlock({
@@ -50,6 +59,10 @@ export function codexHostSteerReason(
       stopping: view.turns.at(-1)?.state === 'stopping',
       content: draft.text,
       hasAttachments: false,
+      // Only a new turn carries terminal output. Never drop it silently.
+      unavailable: terminals.length
+        ? '补充当前任务不会附带终端输出，请排队发送或先移除终端挂载'
+        : undefined,
       awaitingReceipt:
         last?.status === 'pending' ||
         (last?.status === 'unknown' && last.turnId === turnId && last.epoch === epoch),

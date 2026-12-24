@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { withPastedText } from '../../shared/pasted-text'
-import { projectSnapshot } from './codexhost-session-projection'
+import { projectSnapshot, userRequest, withTerminalContext } from './codexhost-session-projection'
 
 it('projects times, reasoning summaries and named steps, never raw reasoning', () => {
   const { turns } = projectSnapshot(
@@ -88,4 +88,15 @@ it('keeps the end of a full-length user attachment after reopening a Host thread
   const data = [{ id: 'turn', status: 'completed', items: [user] }]
   const view = projectSnapshot({ turnsPage: { data } }, { reasons: new Map(), stopping: new Set() })
   expect(view.turns[0].items[0]).toMatchObject({ kind: 'user', text })
+})
+
+it('restores image-only and pasted drafts without reusing mounted output on retry', () => {
+  const wrapper = '# Files mentioned by the user:\n\n## image.png\n## My request:\n'
+  const snapshots = [{ output: 'log\n[Studio 终端输出结束]\n## My request:\nlast' }]
+  for (const draft of ['', withPastedText('看图', [{ id: 1, text: 'log\n'.repeat(45) }])]) {
+    const sent = withTerminalContext(draft, snapshots)
+    expect(userRequest(wrapper + sent)).toBe(draft)
+    expect(userRequest(sent)).toBe(draft)
+    expect(userRequest(sent + '\n后续输入')).toBe(sent + '\n后续输入')
+  }
 })

@@ -72,7 +72,7 @@ import type { CodexHostConnections } from './codexhost-remote-provider'
 import { parseCodexHostOrigin } from './codexhost-origin'
 import { SnapshotTurns, knownTurns, restoreTurns } from './codexhost-snapshot-turns'
 import { CodexHostMessageImages } from './codexhost-message-images'
-import { projectSnapshot } from './codexhost-session-projection'
+import { projectSnapshot, withTerminalContext } from './codexhost-session-projection'
 import type { CodexHostSessionStore } from './codexhost-session-store'
 import { RECENT_TURNS, readOlderTurns, readTurnPage } from './codexhost-turn-history'
 import {
@@ -105,6 +105,12 @@ const ELSEWHERE_MS = 30 * 60_000
 const CONFINED_MODES = new Set([':read-only', ':workspace'])
 
 export interface CodexHostSessionServiceOptions {
+  bindTerminalMounts?: (keys: string[], conversationId: string, ref: RemoteWorkspaceRef) => void
+  terminalContext?: (
+    keys: string[],
+    conversationId: string,
+    ref: RemoteWorkspaceRef,
+  ) => readonly { output: string }[]
   routes?: CodexHostRoutes
   promptSuggestion?: RemoteSuggestionSource
   permissionMode?: () => PermissionMode | undefined
@@ -797,12 +803,14 @@ export class CodexHostSessionService {
     harness: CodexHostSessionHarness
     text: string
     images?: TransientImageAttachment[]
+    terminalMounts?: string[]
   }): Promise<CodexHostSessionSummary & CodexHostSendReceipt> {
     const { connection, client } = this.chatClient(input.ref.endpointId)
     const home = input.purpose === 'create-home'
     if (
       home &&
       (input.harness !== 'codex' ||
+        input.terminalMounts?.length ||
         input.images?.length ||
         input.ref.path !== input.ref.workspaceId)
     )
@@ -883,10 +891,16 @@ export class CodexHostSessionService {
     this.options.store.upsert(session)
     if (command) this.runtime(sessionKey(session)).home = { command }
     try {
+      // The renderer moves grants to createdSessionId even if the first turn fails preflight.
+      if (input.terminalMounts?.length)
+        this.options.bindTerminalMounts?.(input.terminalMounts, sessionKey(session), input.ref)
       this.assertSendConnection(connection, attempt)
       if (this.links.get(connection.id)?.resets !== resets)
         throw new CodexHostSessionError('STALE', '主机状态已重置，首句未发送')
-      const turnId = await this.startTurn(connection, client, session, message, images, command)
+      const turnId = await this.startTurn(connection, client, session, message, images, {
+        home: command,
+        terminalMounts: input.terminalMounts,
+      })
       return { ...session, turnId }
     } catch (error) {
       if (!command) {
@@ -1197,6 +1211,7 @@ export class CodexHostSessionService {
     sessionId: string
     text: string
     images?: TransientImageAttachment[]
+    terminalMounts?: string[]
     allowUnattended?: boolean
     afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>
   }): Promise<CodexHostSendReceipt> {
@@ -1235,7 +1250,9 @@ export class CodexHostSessionService {
           throw new CodexHostSessionError('OFFLINE', '会话核验失败，消息未发送。' + error.message)
         throw error
       }
-      turnId = await this.startTurn(connection, client, session, message, images)
+      turnId = await this.startTurn(connection, client, session, message, images, {
+        terminalMounts: input.terminalMounts,
+      })
     } catch (error) {
       if (
         session.harness === 'claude-code' &&
@@ -1931,10 +1948,29 @@ export class CodexHostSessionService {
     client: CodexHostClient,
     session: CodexHostSessionSummary,
     message: string,
-    images: CodexHostImageInput[] = [],
-    home?: string,
+    images: CodexHostImageInput[],
+    { home, terminalMounts }: { home?: string; terminalMounts?: string[] },
   ) {
     this.requireChat(connection.id)
+    const ref = remoteWorkspaceRef(
+      {
+        endpointId: session.machineId,
+        workspaceId: session.workspacePath,
+        path: session.workspacePath,
+      },
+      'codexhost',
+    )
+    // Resolve only the grants selected for this send, after remote preflight. Keep output
+    // out of authorization messages, titles, draft recovery and the queue.
+    let promptText = message
+    if (terminalMounts?.length) {
+      const context = this.options.terminalContext?.(terminalMounts, sessionKey(session), ref)
+      if (context?.length !== terminalMounts.length)
+        throw new CodexHostSessionError('FAILED', '终端服务不可用，请移除挂载后重试')
+      promptText = withTerminalContext(message, context)
+      if (promptText.length > MAX_MESSAGE_CHARS)
+        throw new CodexHostSessionError('FAILED', '附加终端输出后消息过长，请缩短输入或移除挂载')
+    }
     const threadId = session.id
     const runtime = this.runtime(sessionKey(session))
     this.invalidate(runtime)
@@ -1949,19 +1985,10 @@ export class CodexHostSessionService {
     runtime.pendingImages = undefined
     if (link) link.lastSend = 'submitting'
     const prompt = prepareRemotePrompt(
-      message,
+      promptText,
       home || !mode ? undefined : this.options.promptSuggestion,
       sessionKey(session),
-      workspaceRefKey(
-        remoteWorkspaceRef(
-          {
-            endpointId: session.machineId,
-            workspaceId: session.workspacePath,
-            path: session.workspacePath,
-          },
-          'codexhost',
-        ),
-      )!,
+      workspaceRefKey(ref)!,
       (text) => text.length <= MAX_MESSAGE_CHARS,
       // Dedicated read-only home requests must never be asked to write files.
       !home,
@@ -1973,7 +2000,7 @@ export class CodexHostSessionService {
       threadId,
       clientUserMessageId: messageId,
       ...(home ? { permissions: ':read-only', approvalPolicy: 'on-request' } : {}),
-      input: [...(message ? [{ type: 'text', text: prompt.text }] : []), ...images],
+      input: [...(prompt.text ? [{ type: 'text', text: prompt.text }] : []), ...images],
     })
     runtime.starting = starting
     let id: string | undefined

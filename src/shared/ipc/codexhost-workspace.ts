@@ -125,6 +125,7 @@ export interface CodexHostWorkspaceApiContract {
     text: string
     /** Sent as data-URL image input; never persisted by Studio. */
     images?: TransientImageAttachment[]
+    terminalMounts?: string[]
   }): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary & CodexHostSendReceipt>>
   /** User has reviewed the original thread. Does not send or acknowledge anything on the Host. */
   resolveDelivery(input: {
@@ -135,6 +136,7 @@ export interface CodexHostWorkspaceApiContract {
     sessionId: string
     text: string
     images?: TransientImageAttachment[]
+    terminalMounts?: string[]
     /** The user accepted that this session's AI may act without asking. */
     allowUnattended?: boolean
     afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>
@@ -223,15 +225,7 @@ export const codexHostWorkspaceIpc = {
     CodexHostWorkspaceResult<CodexHostSessionSummary[]>
   >('codexhost-workspace:reconcile-handoff'),
   createSession: defineIpcCall<
-    [
-      {
-        purpose?: 'create-home'
-        ref: RemoteWorkspaceRef
-        harness: CodexHostSessionHarness
-        text: string
-        images?: TransientImageAttachment[]
-      },
-    ],
+    Parameters<CodexHostWorkspaceApiContract['createSession']>,
     Awaited<ReturnType<CodexHostWorkspaceApiContract['createSession']>>
   >('codexhost-workspace:create-session'),
   resolveDelivery: defineIpcCall<
@@ -239,15 +233,7 @@ export const codexHostWorkspaceIpc = {
     CodexHostWorkspaceResult<null>
   >('codexhost-workspace:resolve-delivery'),
   sendMessage: defineIpcCall<
-    [
-      {
-        sessionId: string
-        text: string
-        images?: TransientImageAttachment[]
-        allowUnattended?: boolean
-        afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>
-      },
-    ],
+    Parameters<CodexHostWorkspaceApiContract['sendMessage']>,
     Awaited<ReturnType<CodexHostWorkspaceApiContract['sendMessage']>>
   >('codexhost-workspace:send-message'),
   readSession: defineIpcCall<

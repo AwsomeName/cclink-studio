@@ -5,7 +5,8 @@ import {
   type RemoteWorkspaceRef,
 } from '../../shared/workspace-ref'
 import type { TerminalSessionRegistry } from './terminal-session-registry'
-import type { TerminalSessionStore } from './terminal-session-store'
+import type { TerminalSessionRecord, TerminalSessionStore } from './terminal-session-store'
+import { sameTerminalRuntime } from '../../shared/terminal'
 import type { ToolModule, ToolExecutionContext } from '../agent-core/tools/types'
 import { TerminalOutputReader, terminalOutputTool } from './terminal-output-reader'
 
@@ -21,6 +22,21 @@ interface Grant {
   sessionId: string
   conversationId: string
 }
+
+function readMountedOutput(
+  reader: TerminalOutputReader,
+  args: Record<string, unknown>,
+  record: TerminalSessionRecord,
+  view: View,
+) {
+  const source = record.outputBuffer
+  const index = view.after ? source.findIndex((l) => l.id === view.after) : -1
+  const chunks = source
+    .slice(index + 1)
+    .filter((l) => l.kind === 'stdout' || l.kind === 'stderr' || l.kind === 'error')
+  return reader.read(args, chunks, index === -1 && source.length >= 1200)
+}
+
 export class TerminalMounts {
   private views = new Map<string, View>()
   private grants = new Map<string, Grant>()
@@ -48,7 +64,8 @@ export class TerminalMounts {
     if (!view) return
     view.epoch++
     view.after = after
-    if (this.registry.get(id)?.runtime.location === 'remote') {
+    // Only CCLink reads on the peer. Studio-buffered PTYs use the local output boundary.
+    if (this.registry.get(id)?.runtime.transport === 'cclink') {
       const seq = this.remoteTarget?.(id)?.seq
       if (seq === undefined) {
         this.close(id)
@@ -69,7 +86,7 @@ export class TerminalMounts {
   revoke(key: string) {
     const g = this.grants.get(key)
     this.grants.delete(key)
-    if (g && this.registry.get(g.sessionId)?.runtime.location === 'remote')
+    if (g && this.registry.get(g.sessionId)?.runtime.transport === 'cclink')
       return this.remoteRevoke?.(key, g.conversationId)
     return
   }
@@ -80,9 +97,14 @@ export class TerminalMounts {
     if (session) return { ...g, session }
     return
   }
-  remote(key: string, conversationId: string, ref: RemoteWorkspaceRef) {
+  private resolveRemote(
+    key: string,
+    conversationId: string,
+    ref: RemoteWorkspaceRef,
+    bindPending: boolean,
+  ) {
     const pending = this.grants.get(key)
-    if (pending?.conversationId === 'pending-remote') {
+    if (bindPending && pending?.conversationId === 'pending-remote') {
       const session = this.registry.get(pending.sessionId)
       if (!session || !sameWorkspaceIdentity(session.runtime.workspaceRef, ref)) return
       pending.conversationId = conversationId
@@ -91,9 +113,16 @@ export class TerminalMounts {
     if (
       !g ||
       g.session.runtime.location !== 'remote' ||
+      g.session.runtime.transport !== ref.transport ||
       !sameWorkspaceIdentity(g.session.runtime.workspaceRef, ref)
     )
       return
+    return g
+  }
+  remote(key: string, conversationId: string, ref: RemoteWorkspaceRef) {
+    if (ref.transport !== 'cclink') return
+    const g = this.resolveRemote(key, conversationId, ref, true)
+    if (!g) return
     const target = this.remoteTarget?.(g.sessionId)
     if (!target) return
     return {
@@ -101,6 +130,40 @@ export class TerminalMounts {
       terminal_id: target.terminalId,
       after_seq: g.view.afterSeq,
     }
+  }
+
+  bindPending(keys: string[], conversationId: string, ref: RemoteWorkspaceRef) {
+    // Bind every surviving grant even when one of the selected tabs has closed.
+    const bound = keys.map((key) => this.resolveRemote(key, conversationId, ref, true))
+    if (bound.some((item) => !item)) throw Error('终端挂载已失效，请移除或重新挂载')
+  }
+
+  /** CodexHost provides PTY events, but no remote terminal_read_output tool. */
+  snapshots(
+    store: Pick<TerminalSessionStore, 'currentSession'>,
+    keys: string[],
+    conversationId: string,
+    ref: RemoteWorkspaceRef,
+  ) {
+    if (ref.transport !== 'codexhost') throw Error('终端与远程项目不匹配')
+    return keys.map((key, index) => {
+      const g = this.resolveRemote(key, conversationId, ref, false)
+      const record = g && store.currentSession(g.sessionId)
+      if (!g || !record || !sameTerminalRuntime(record.runtime, g.session.runtime))
+        throw Error('终端挂载已失效，请移除或重新挂载')
+      const id = 't' + (index + 1)
+      const page = readMountedOutput(new TerminalOutputReader(), { ref: id }, record, g.view)
+      // Bound the aggregate prompt even when several busy terminals are attached.
+      const tail = page.output.slice(-8192).replace(/^[\uDC00-\uDFFF]/u, '')
+      return {
+        ref: id,
+        label: g.label,
+        status: record.status,
+        output: tail,
+        truncated: page.truncated || tail.length < page.output.length,
+        masked: page.masked,
+      }
+    })
   }
 }
 
@@ -168,18 +231,13 @@ export function terminalReadModule(runtime: {
         epoch !== grant.view.epoch
       )
         throw Error('终端已变化，请重新读取')
-      const source = record.outputBuffer
-      const index = grant.view.after ? source.findIndex((l) => l.id === grant.view.after) : -1
-      const chunks = source
-        .slice(index + 1)
-        .filter((l) => l.kind === 'stdout' || l.kind === 'stderr' || l.kind === 'error')
       let reader = readers.get(signal)
       if (!reader) {
         reader = new TerminalOutputReader()
         readers.set(signal, reader)
       }
       return {
-        ...reader.read(args, chunks, index === -1 && source.length >= 1200),
+        ...readMountedOutput(reader, args, record, grant.view),
         label: grant.label,
         status: record.status,
         terminalExitCode: record.exitCode,

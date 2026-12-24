@@ -95,6 +95,8 @@ describe('CodexHostSessionService', () => {
     respond: ReturnType<typeof vi.fn>
     openEvents: ReturnType<typeof vi.fn>
   }
+  const bindTerminalMounts = vi.fn()
+  const terminalContext = vi.fn()
   const promptSuggestion = vi.fn()
   const authorize = vi.fn()
   const onTurnSettled = vi.fn()
@@ -120,6 +122,8 @@ describe('CodexHostSessionService', () => {
     authorize.mockReset().mockResolvedValue({ behavior: 'allow' })
     promptSuggestion.mockReset()
     service = new CodexHostSessionService({
+      bindTerminalMounts: bindTerminalMounts.mockReset(),
+      terminalContext: terminalContext.mockReset(),
       promptSuggestion,
       random: () => 0.5,
       authorize,
@@ -137,6 +141,93 @@ describe('CodexHostSessionService', () => {
   afterEach(() => {
     service.dispose()
     rmSync(directory, { recursive: true, force: true })
+  })
+
+  it('binds a new session before a failed first preflight, so the same mounts work on retry', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const terminalMounts = [crypto.randomUUID()]
+    const sessionId = sessionKey({ id: 'th1', machineId: MACHINE, workspacePath: ref.path })
+    bindTerminalMounts.mockImplementationOnce(() => {
+      expect(store.get(sessionId)).toBeTruthy()
+      service.setChatEnabled(MACHINE, false)
+    })
+    await expect(
+      service.createSession({ ref, harness: 'codex', text: 'first', terminalMounts }),
+    ).rejects.toMatchObject({ delivery: { createdSessionId: sessionId } })
+    expect(bindTerminalMounts).toHaveBeenCalledWith(terminalMounts, sessionId, ref)
+    expect(terminalContext).not.toHaveBeenCalled()
+    service.setChatEnabled(MACHINE, true)
+    client.snapshot.mockResolvedValue({
+      cursor: { epoch: 'e1', sequence: 4 },
+      turnsPage: { data: [] },
+    })
+    terminalContext.mockReturnValueOnce([{ output: 'after retry' }])
+    await service.sendMessage({ sessionId, text: 'retry', terminalMounts })
+    expect(client.chat.mock.calls.at(-1)![1].input[0].text).toContain('after retry')
+    expect(bindTerminalMounts).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads at dispatch for first and later turns, keeps terminal data out of titles and stops on revoke', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const terminalMounts = [crypto.randomUUID()]
+    terminalContext
+      .mockReturnValueOnce([{ output: 'first output' }])
+      .mockReturnValueOnce([{ output: 'latest output' }])
+    const session = await service.createSession({
+      ref,
+      harness: 'codex',
+      text: 'analyse',
+      terminalMounts,
+    })
+    const sessionId = sessionKey(session)
+    expect(session.title).toBe('analyse')
+    expect(terminalContext).toHaveBeenCalledWith(
+      terminalMounts,
+      sessionId,
+      expect.objectContaining({ endpointId: MACHINE, path: ref.path, transport: 'codexhost' }),
+    )
+    const lastText = () => client.chat.mock.calls.at(-1)![1].input[0].text
+    expect(lastText()).toContain('first output')
+    expect(lastText()).not.toContain(terminalMounts[0])
+    client.snapshot.mockResolvedValue({
+      cursor: { epoch: 'e1', sequence: 4 },
+      turnsPage: { data: [] },
+    })
+    await service.sendMessage({ sessionId, text: 'again', terminalMounts })
+    expect(terminalContext).toHaveBeenLastCalledWith(
+      terminalMounts,
+      sessionId,
+      expect.objectContaining({ path: ref.path }),
+    )
+    expect(lastText()).toContain('latest output')
+    expect(lastText()).not.toContain('first output')
+    client.snapshot.mockResolvedValueOnce({
+      cursor: { epoch: 'e1', sequence: 5 },
+      turnsPage: {
+        data: [
+          {
+            id: 't1',
+            status: 'completed',
+            items: [
+              { type: 'userMessage', id: 'u', content: [{ type: 'text', text: lastText() }] },
+            ],
+          },
+        ],
+      },
+    })
+    const projected = await service.readSession(sessionId)
+    expect(projected.turns[0]?.items[0]).toMatchObject({ kind: 'user', text: 'again' })
+    const before = client.chat.mock.calls.length
+    terminalContext.mockImplementation(() => {
+      throw Error('终端挂载已失效')
+    })
+    await expect(
+      service.sendMessage({ sessionId, text: 'revoked', terminalMounts }),
+    ).rejects.toThrow('终端挂载已失效')
+    expect(client.chat).toHaveBeenCalledTimes(before)
+    await service.sendMessage({ sessionId, text: 'plain' })
+    expect(lastText()).not.toContain('output')
+    expect(terminalContext).toHaveBeenCalledTimes(3)
   })
 
   it.each(['completed', 'failed', 'interrupted', 'unknown', 'supplemented'])(

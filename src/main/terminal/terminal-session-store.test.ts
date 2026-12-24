@@ -13,6 +13,8 @@ vi.mock('electron', () => ({
 }))
 
 import { TerminalSessionStore } from './terminal-session-store'
+import { TerminalSessionRegistry } from './terminal-session-registry'
+import { remoteWorkspaceRef } from '../../shared/workspace-ref'
 
 let tempDir = ''
 
@@ -34,6 +36,68 @@ afterEach(async () => {
 })
 
 describe('TerminalSessionStore', () => {
+  it('binds a CodexHost PTY to one conversation and shares only its current output until revoked', async () => {
+    const store = new TerminalSessionStore()
+    const registry = new TerminalSessionRegistry()
+    const { mounts } = registry
+    mounts.remoteRevoke = vi.fn()
+    mounts.remoteTarget = vi.fn()
+    const ref = remoteWorkspaceRef(
+      { endpointId: 'host', path: '/demo', workspaceId: '/demo' },
+      'codexhost',
+    )
+    const target: TerminalRuntimeRef = {
+      location: 'remote',
+      transport: 'codexhost',
+      backend: 'remote-shell',
+      endpointId: ref.endpointId,
+      cwd: ref.path,
+      workspaceRef: ref,
+    }
+    const sessionId = 'pty'
+    await store.upsertSession({ sessionId, runtime: target, status: 'running' })
+    registry.register({ sessionId, runtime: target })
+    mounts.attach(sessionId, 'tab')
+    const key = mounts.mount(sessionId, 'tab', 'pending-remote', 'shell')
+    const output = (data: string) =>
+      store.appendExecutionEvent({
+        kind: 'output',
+        sessionId,
+        stream: 'stdout',
+        timestamp: Date.now(),
+        data,
+      })
+    const read = () => mounts.snapshots(store, [key], 'chat', ref)[0]
+    await store.appendCommand(sessionId, 'do not send raw input', 'user')
+    await output('old\nTOKEN=private\n')
+    expect(read).toThrow()
+    for (const wrong of [
+      { ...ref, endpointId: 'elsewhere' },
+      { ...ref, path: '/other' },
+      { ...ref, workspaceId: '/other' },
+    ])
+      expect(() => mounts.bindPending([key], 'other', wrong)).toThrow()
+    mounts.bindPending([key], 'chat', ref)
+    expect(read()).toMatchObject({
+      output: 'old\n[已隐藏]',
+      masked: 1,
+      label: 'shell',
+    })
+    expect(() => mounts.bindPending([key], 'other', ref)).toThrow()
+    mounts.clear(sessionId, store.outputBoundary(sessionId))
+    await output('new\n')
+    expect(read()?.output).toBe('new')
+    await output('💡'.repeat(5000) + 'Z')
+    expect(read()).toMatchObject({ truncated: true, output: expect.stringMatching(/^(?:💡)+Z$/u) })
+    mounts.revoke(key)
+    expect(read).toThrow()
+    expect(mounts.remoteTarget).not.toHaveBeenCalled()
+    expect(mounts.remoteRevoke).not.toHaveBeenCalled()
+    const next = mounts.mount(sessionId, 'tab', 'chat')
+    expect(mounts.snapshots(store, [next], 'chat', ref)).toHaveLength(1)
+    mounts.close(sessionId)
+    expect(() => mounts.snapshots(store, [next], 'chat', ref)).toThrow()
+  })
   it('refuses to rebind persisted history through a reused id after restart', async () => {
     const original = new TerminalSessionStore()
     await original.upsertSession({ sessionId: 'collision', runtime })

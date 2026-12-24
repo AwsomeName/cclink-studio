@@ -296,8 +296,13 @@ export class TerminalSessionStore {
     await this.save()
   }
 
+  // A send must not yield between checking a live grant and handing the prompt to the transport.
+  currentSession(id: string) {
+    return this.state.sessions.find((s) => s.sessionId === id) ?? null
+  }
+
   outputBoundary(id: string) {
-    return this.state.sessions.find((s) => s.sessionId === id)?.outputBuffer.at(-1)?.id
+    return this.currentSession(id)?.outputBuffer.at(-1)?.id
   }
 
   async listSessions(): Promise<TerminalSessionRecord[]> {
@@ -307,7 +312,7 @@ export class TerminalSessionStore {
 
   async getSession(sessionId: string): Promise<TerminalSessionRecord | null> {
     await this.ensureLoaded()
-    return this.state.sessions.find((session) => session.sessionId === sessionId) ?? null
+    return this.currentSession(sessionId)
   }
 
   async clearSession(sessionId: string): Promise<void> {

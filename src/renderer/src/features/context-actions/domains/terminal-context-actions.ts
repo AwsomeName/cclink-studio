@@ -1,6 +1,11 @@
 import { macShortcut } from '@shared/keybindings'
 import { remoteAgentComposerKey } from '@shared/cclink-runtime'
-import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
+import { MAX_CODEXHOST_MESSAGE_LENGTH } from '@shared/codexhost-session'
+import {
+  sameWorkspaceIdentity,
+  workspaceRefKey,
+  type RemoteWorkspaceRef,
+} from '@shared/workspace-ref'
 import { isTerminalFinalStatus } from '@shared/terminal'
 import type { Command } from '../../../stores/command-store'
 import { useAgentStore } from '../../../stores/agent-store'
@@ -9,6 +14,11 @@ import { useTabStore } from '../../../stores/tab-store'
 import { useUIStore } from '../../../stores/ui-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useToastStore } from '../../../components/common/Toast'
+import {
+  codexHostDraftKey,
+  codexHostWorkspaceEntry,
+  useCodexHostSessionStore,
+} from '../../codexhost-workspace/codexhost-session-store'
 import { focusAgentComposer } from '../../markdown/markdown-navigation'
 import { editPastedTextBody } from '../../agent-conversations/pasted-text'
 import { recordTerminalLifecycleEvent } from '../../../utils/terminal-lifecycle'
@@ -31,13 +41,47 @@ function targetTerminal(context?: CommandContext) {
     ?.terminal
 }
 
-const CODEXHOST_SELECTION_REASON = 'CodexHost 会话暂不支持直接添加终端选区，请复制后粘贴'
-
 const REMOTE_AGENT_MESSAGE_MAX_BYTES = 8 * 1024
+
+function remoteAgentSizeError(message: string): string | undefined {
+  return new TextEncoder().encode(message).byteLength > REMOTE_AGENT_MESSAGE_MAX_BYTES
+    ? '选区加上当前输入超过远程消息 8 KiB 限制，请缩小 Terminal 选区'
+    : undefined
+}
+
+function codexHostSizeError(message: string): string | undefined {
+  return message.length > MAX_CODEXHOST_MESSAGE_LENGTH
+    ? `选区加上当前输入超过 ${MAX_CODEXHOST_MESSAGE_LENGTH} 个字符，请缩小 Terminal 选区`
+    : undefined
+}
+
+/** Append to the draft the side panel shows for this workspace, a new session included. */
+function appendToRemoteComposer(ref: RemoteWorkspaceRef, selectionText: string): void {
+  if (ref.transport === 'codexhost') {
+    const state = useCodexHostSessionStore.getState()
+    const entry = codexHostWorkspaceEntry(state, ref)
+    if (!entry) throw new Error('远程会话仍在读取，请稍后再添加')
+    const id = entry.selectedSessionId
+    if (id && state.views[id]?.removed) throw new Error('当前远程会话已删除，请先选择其他会话')
+    state.updateDraft(codexHostDraftKey(ref, id), (draft) => ({
+      ...draft,
+      text: appendRemoteTerminalSelectionDraft(draft.text, selectionText, codexHostSizeError),
+    }))
+    return
+  }
+  const state = useCclinkStore.getState()
+  const session = selectRemoteComposerSession(state, ref)
+  const key = remoteAgentComposerKey(ref, session?.id ?? null)
+  state.setRemoteAgentDraft(
+    key,
+    appendRemoteTerminalSelectionDraft(state.remoteAgentDrafts[key] ?? '', selectionText),
+  )
+}
 
 export function appendRemoteTerminalSelectionDraft(
   currentDraft: string,
   selectionText: string,
+  sizeError: (message: string) => string | undefined = remoteAgentSizeError,
 ): string {
   if (!selectionText.trim()) throw new Error('Terminal 选区为空')
   const normalizedSelection = selectionText.replace(/\r\n/gu, '\n').replace(/\n+$/u, '')
@@ -51,9 +95,8 @@ export function appendRemoteTerminalSelectionDraft(
     const normalizedDraft = body.trimEnd()
     return normalizedDraft ? `${normalizedDraft}\n\n${terminalContext}` : terminalContext
   })
-  if (new TextEncoder().encode(nextDraft.trim()).byteLength > REMOTE_AGENT_MESSAGE_MAX_BYTES) {
-    throw new Error('选区加上当前输入超过远程消息 8 KiB 限制，请缩小 Terminal 选区')
-  }
+  const error = sizeError(nextDraft.trim())
+  if (error) throw new Error(error)
   return nextDraft
 }
 
@@ -148,8 +191,6 @@ async function restartTerminal(context?: CommandContext): Promise<void> {
 
 function mountTerminalSelection(context?: CommandContext): void {
   const { target, tab, surface } = resolveTerminal(context)
-  // The remote draft below belongs to the CCLink composer, not the CodexHost panel.
-  if (tab.terminal!.runtime.transport === 'codexhost') throw new Error(CODEXHOST_SELECTION_REASON)
   const selectionText = surface?.getSelectionText() ?? ''
   if (selectionText.length > TERMINAL_SELECTION_LIMIT) {
     throw new Error(`Terminal 选区最多 ${TERMINAL_SELECTION_LIMIT} 个字符，请缩小选区`)
@@ -166,14 +207,7 @@ function mountTerminalSelection(context?: CommandContext): void {
     ) {
       throw new Error('当前远程 Agent 已切换到其他项目')
     }
-    const cclinkStore = useCclinkStore.getState()
-    const session = selectRemoteComposerSession(cclinkStore, activeWorkspaceRef)
-    const key = remoteAgentComposerKey(activeWorkspaceRef, session?.id ?? null)
-    const nextDraft = appendRemoteTerminalSelectionDraft(
-      cclinkStore.remoteAgentDrafts[key] ?? '',
-      selectionText,
-    )
-    cclinkStore.setRemoteAgentDraft(key, nextDraft)
+    appendToRemoteComposer(activeWorkspaceRef, selectionText)
     useUIStore.getState().setAgentPanelMode('right', 'user')
     useToastStore.getState().show('已将 Terminal 选区加入远程 Agent 输入', 'success')
     requestAnimationFrame(focusAgentComposer)
@@ -260,8 +294,6 @@ export function createTerminalContextCommands(): Command[] {
       category: 'Terminal',
       ...macShortcut('terminal', { code: 'KeyL', modifiers: ['primary'] }),
       enabled: (context) => {
-        if (targetTerminal(context)?.runtime.transport === 'codexhost')
-          return { enabled: false, reason: CODEXHOST_SELECTION_REASON }
         return terminalTarget(context)?.selectionText.trim()
           ? true
           : { enabled: false, reason: '先在 Terminal 里选中要添加到会话的内容' }

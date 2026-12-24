@@ -1,4 +1,5 @@
 import type { TransientImageAttachment } from '@shared/image-attachment'
+import type { AgentMountedResource } from '../../types'
 
 // Execution-specific context (local mounts or Host turn/epoch) stays with the caller.
 export interface QueueMessage {
@@ -10,6 +11,15 @@ export interface QueueMessage {
     phase: 'waiting' | 'ready' | 'paused'
     deadlineAt: number
   }
+}
+
+/** A waiting message keeps the grants it was submitted with, never ones mounted later. */
+export interface TerminalQueueMessage extends QueueMessage {
+  terminalMounts?: string[]
+}
+
+export function terminalMountKeys(resources: AgentMountedResource[] | undefined): string[] {
+  return resources?.flatMap((r) => (r.ref.terminalMount ? [r.ref.terminalMount] : [])) ?? []
 }
 
 export const QUEUE_LIMIT = 20

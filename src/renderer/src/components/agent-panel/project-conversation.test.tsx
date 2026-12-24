@@ -121,6 +121,7 @@ describe('mounted project conversation', () => {
       'ResizeObserver',
       class {
         observe() {}
+        unobserve() {}
         disconnect() {}
       },
     )

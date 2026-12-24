@@ -4,6 +4,10 @@ import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { remoteAgentComposerKey } from '@shared/cclink-runtime'
 import type { Tab } from '../../../types'
 import { parsePastedText, withPastedText } from '../../agent-conversations/pasted-text'
+import {
+  codexHostDraftKey,
+  useCodexHostSessionStore,
+} from '../../codexhost-workspace/codexhost-session-store'
 import { useCclinkStore } from '../../../stores/cclink-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
@@ -327,6 +331,80 @@ describe('terminal selection to remote Agent', () => {
       expect(useCclinkStore.getState().remoteAgentDrafts).toEqual({})
     },
   )
+
+  describe('CodexHost', () => {
+    const hostRef = { ...remoteRef, transport: 'codexhost' as const }
+    const selectionText = 'FAIL src/a.test.ts'
+    const image = { id: 'i', name: 'a.png', mediaType: 'image/png' as const, data: 'AA', size: 1 }
+    function add(): void {
+      setTerminalTab('running', { ...remoteRuntime, transport: 'codexhost', workspaceRef: hostRef })
+      unregisterTerminalSurface = registerTerminalContextSurface('terminal-session-old', {
+        getSelectionText: () => selectionText,
+        copy: vi.fn(),
+        paste: vi.fn(),
+        clear: vi.fn(),
+        openFind: vi.fn(),
+        closeFind: vi.fn(),
+      })
+      const command = createTerminalContextCommands().find(
+        (item) => item.id === 'terminal.sendSelectionToAgent',
+      )!
+      const context = {
+        source: 'shortcut' as const,
+        target: target('running', workspaceRefKey(hostRef)!, selectionText),
+      }
+      expect(command.enabled?.(context)).toBe(true)
+      void command.action(context)
+    }
+    function select(selectedSessionId: string | null): void {
+      useCodexHostSessionStore.setState({
+        workspaces: { [workspaceRefKey(hostRef)!]: { selectedSessionId } },
+      })
+    }
+    beforeEach(() => {
+      useCodexHostSessionStore.setState(useCodexHostSessionStore.getInitialState(), true)
+      useWorkspaceStore.setState({ activeWorkspaceRef: hostRef, generation: 1 })
+    })
+
+    it.each([null, 'selected'])('writes to the draft on screen only (%s)', (sessionId) => {
+      select(sessionId)
+      const key = codexHostDraftKey(hostRef, sessionId)
+      const other = { text: '另一份草稿', images: [] }
+      useCodexHostSessionStore.setState({
+        drafts: { [key]: { text: '分析', images: [image] }, other },
+      })
+      add()
+      const { drafts, outboxes } = useCodexHostSessionStore.getState()
+      expect(drafts[key].text).toMatch(/^分析\n\n/)
+      expect(drafts[key].text).toContain(selectionText)
+      expect(drafts[key].images).toEqual([image])
+      expect(drafts.other).toBe(other)
+      expect(outboxes).toEqual({})
+      expect(useCclinkStore.getState().remoteAgentDrafts).toEqual({})
+    })
+
+    it('does not write before the session is known, or from another project', () => {
+      expect(add).toThrow('仍在读取')
+      unregisterTerminalSurface()
+      select('selected')
+      useWorkspaceStore.setState({ activeWorkspaceRef: { ...hostRef, path: '/other' } })
+      expect(add).toThrow('已切换到其他项目')
+      expect(useCodexHostSessionStore.getState().drafts).toEqual({})
+    })
+
+    it('uses the CodexHost message limit and leaves the draft alone beyond it', () => {
+      select('selected')
+      const drafts = { selected: { text: 'x'.repeat(20_000), images: [] } }
+      useCodexHostSessionStore.setState({ drafts })
+      add()
+      expect(useCodexHostSessionStore.getState().drafts.selected.text).toContain(selectionText)
+      unregisterTerminalSurface()
+      const full = { selected: { text: 'x'.repeat(99_990), images: [] } }
+      useCodexHostSessionStore.setState({ drafts: full })
+      expect(add).toThrow('100000 个字符')
+      expect(useCodexHostSessionStore.getState().drafts).toBe(full)
+    })
+  })
 
   it('adds the selection to the question and keeps pasted attachments intact', () => {
     const files = [{ id: 1, text: '日志\r\n'.repeat(40) + '末行  ' }]

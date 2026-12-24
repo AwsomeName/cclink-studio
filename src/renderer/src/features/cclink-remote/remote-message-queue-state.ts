@@ -13,10 +13,11 @@ import {
   changeWaiting,
   queueFull,
   QUEUE_FULL,
+  terminalMountKeys,
+  type TerminalQueueMessage,
 } from '../agent-conversations/conversation-queue'
 import { imageImportBlockReason, moveImageImport } from '../agent-conversations/image-import-jobs'
 import type { StateCreator } from 'zustand'
-import type { TransientImageAttachment } from '@shared/image-attachment'
 import type { CclinkRealtimeEvent, CclinkImageUploadProgress } from '@shared/ipc/cclink'
 import { remoteAgentComposerKey, sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import { sameWorkspaceIdentity, type RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -33,12 +34,7 @@ export function remoteMessageSizeError(content: string): string | undefined {
   return undefined
 }
 
-export interface RemoteQueuedMessage {
-  terminalMounts?: string[]
-  id: string
-  content: string
-  pendingImages: TransientImageAttachment[]
-}
+export type RemoteQueuedMessage = TerminalQueueMessage
 
 export interface RemoteMessageQueue {
   ref: RemoteWorkspaceRef
@@ -223,12 +219,10 @@ export const createRemoteMessageQueueSlice: StateCreator<
       return false
     }
     const { item: submitted } = submitConversationDraft({ text: content, images: pendingImages })
-    const keys = state.remoteTerminalMounts[key]?.flatMap((r) =>
-      r.ref.terminalMount ? [r.ref.terminalMount] : [],
-    )
+    const keys = terminalMountKeys(state.remoteTerminalMounts[key])
     const item = {
       ...submitted,
-      ...(keys?.length ? { terminalMounts: keys } : {}),
+      ...(keys.length ? { terminalMounts: keys } : {}),
     }
     set({
       error: null,

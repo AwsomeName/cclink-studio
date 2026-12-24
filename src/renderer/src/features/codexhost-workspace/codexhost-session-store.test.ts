@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { steerCodexHost } from './codexhost-steer'
+import { codexHostSteerReason, steerCodexHost } from './codexhost-steer'
 import type { CodexHostSessionView } from '@shared/codexhost-session'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import {
   stopCodexHost,
   enqueueCodexHostMessage,
+  sendToCodexHostSession,
   settleHere,
   codexHostActivityBadge,
   useCodexHostSessionStore,
@@ -171,6 +172,91 @@ describe('CodexHost session store', () => {
     await get().loadSession('th1')
     expect(sendMessage).toHaveBeenCalledTimes(1)
     expect(sendMessage).toHaveBeenCalledWith({ sessionId: 'th1', text: 'B' })
+  })
+
+  const terminal = (mount: string) => ({
+    id: 'terminal:' + mount,
+    kind: 'terminal' as const,
+    label: mount,
+    ref: { type: 'terminal' as const, tabId: mount, terminalMount: mount },
+  })
+  const settledView = () => ({
+    success: true,
+    value: { ...view(0), epoch: 'e', turns: [{ id: 't', state: 'completed', items: [] }] },
+  })
+
+  it('sends a queued message with the terminals it was submitted with, minus revoked ones', async () => {
+    const { sendMessage, readSession, current } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    useCodexHostSessionStore.setState({ outboxes: {} })
+    get().updateTerminalMounts('th1', () => [terminal('kept'), terminal('revoked')])
+    get().updateTerminalMounts('other', () => [terminal('foreign')])
+    enqueueCodexHostMessage('th1', 'D', [], current, get().drafts.th1)
+    expect(get().outboxes.th1.items[0].terminalMounts).toEqual(['kept', 'revoked'])
+    get().updateTerminalMounts('th1', (items) => [...items.slice(0, 1), terminal('later')])
+    readSession.mockResolvedValue(settledView())
+    await get().loadSession('th1')
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'th1',
+      text: 'D',
+      terminalMounts: ['kept'],
+    })
+  })
+
+  it('drops a terminal revoked between a refused send and its confirmed retry', async () => {
+    const { sendMessage } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    get().updateTerminalMounts('th1', () => [terminal('a')])
+    Object.assign(window, { confirm: () => true })
+    sendMessage.mockImplementationOnce(async () => {
+      get().updateTerminalMounts('th1', () => [])
+      return { success: false, error: { code: 'UNATTENDED', message: '无人值守' } }
+    })
+    await sendToCodexHostSession('th1', 'hi', [], () => true, undefined, ['a'])
+    expect(sendMessage.mock.calls.map(([input]) => input)).toEqual([
+      { sessionId: 'th1', text: 'hi', terminalMounts: ['a'] },
+      { sessionId: 'th1', text: 'hi', allowUnattended: true },
+    ])
+  })
+
+  it('keeps the terminals of a message that replaces the current turn', async () => {
+    const { target } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    get().updateTerminalMounts('th1', () => [terminal('a')])
+    await stopCodexHost(target, true)
+    expect(get().outboxes.th1.items[0]).toMatchObject({ content: 'D', terminalMounts: ['a'] })
+  })
+
+  it('does not steer a message whose terminal output would be lost', () => {
+    const { current } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    const target = {
+      kind: 'codexhost-thread' as const,
+      workspaceKey: workspaceRefKey(ref)!,
+      sessionId: 'th1',
+      turnId: 't',
+      epoch: 'e',
+    }
+    expect(codexHostSteerReason(target)).toBeNull()
+    get().updateTerminalMounts('th1', () => [terminal('a')])
+    enqueueCodexHostMessage('th1', 'with terminal', [], current)
+    const queued = get().outboxes.th1.items.at(-1)!.id
+    expect(codexHostSteerReason(target)).toContain('终端输出')
+    expect(codexHostSteerReason(target, 'supplement', queued)).toContain('终端输出')
+    get().updateTerminalMounts('th1', () => [])
+    expect(codexHostSteerReason(target, 'supplement', queued)).toBeNull()
+  })
+
+  it('revokes only the terminals of the session it forgets', () => {
+    activeSession()
+    const access = vi.fn().mockResolvedValue('')
+    Object.assign(window.cclinkStudio, { terminal: { access } })
+    const get = useCodexHostSessionStore.getState
+    get().updateTerminalMounts('th1', () => [terminal('a')])
+    get().updateTerminalMounts('other', () => [terminal('b')])
+    get().forgetView('th1')
+    expect(access).toHaveBeenCalledExactlyOnceWith({ action: 'revoke', mount: 'a' })
+    expect(Object.keys(get().terminalMounts)).toEqual(['other'])
   })
 
   it('restores a failed draft before any queued follow-ups', () => {

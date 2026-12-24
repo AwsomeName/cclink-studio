@@ -689,6 +689,17 @@ export async function bootstrapMainProcessServices(
     )
     // ADR 0045: same connection store; the provider is the only reader of tokens for files.
     const codexHostSessions = new CodexHostSessionService({
+      bindTerminalMounts: (keys, conversationId, ref) => {
+        const mounts = runtime.terminalSessionRegistry?.mounts
+        if (!mounts) throw Error('终端服务不可用，请移除挂载后重试')
+        mounts.bindPending(keys, conversationId, ref)
+      },
+      terminalContext: (keys, conversationId, ref) => {
+        const mounts = runtime.terminalSessionRegistry?.mounts
+        const store = runtime.terminalSessionStore
+        if (!mounts || !store) throw Error('终端服务不可用，请移除挂载后重试')
+        return mounts.snapshots(store, keys, conversationId, ref)
+      },
       routes: codexHostConnections.routes,
       promptSuggestion: (id, key) => runtime.agentBridge?.remotePromptSuggestion(id, key),
       permissionMode: () => runtime.permissionManager?.getMode(),

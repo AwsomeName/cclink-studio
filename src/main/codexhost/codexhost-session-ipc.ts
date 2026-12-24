@@ -5,7 +5,11 @@ import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import { z } from 'zod'
 import type { BrowserWindow } from 'electron'
 import type { CodexHostWorkspaceResult } from '../../shared/codexhost-workspace'
-import { HARNESS_ID_PATTERN, MAX_CODEXHOST_MESSAGE_LENGTH } from '../../shared/codexhost-session'
+import {
+  HARNESS_ID_PATTERN,
+  MAX_CODEXHOST_MESSAGE_LENGTH,
+  MAX_CODEXHOST_TERMINAL_MOUNTS,
+} from '../../shared/codexhost-session'
 import { bindIpcParser } from '../../shared/ipc/contract'
 import { agentImageSchema, agentImagesSchema } from '../../shared/ipc/image-attachment-schema'
 import {
@@ -34,6 +38,11 @@ const turnTarget = {
 }
 const textSchema = z.string().max(MAX_CODEXHOST_MESSAGE_LENGTH)
 const imagesSchema = agentImagesSchema.optional()
+const terminalMountsSchema = z
+  .array(z.string().uuid())
+  .max(MAX_CODEXHOST_TERMINAL_MOUNTS)
+  .refine((keys) => new Set(keys).size === keys.length)
+  .optional()
 
 /** Conversations of CodexHost remote workspaces (ADR 0045 §3). Never returns tokens. */
 export function registerCodexHostSessionIpc(
@@ -213,6 +222,7 @@ export function registerCodexHostSessionIpc(
             harness: z.string().regex(HARNESS_ID_PATTERN),
             text: textSchema,
             images: imagesSchema,
+            terminalMounts: terminalMountsSchema,
           })
           .strict(),
       ),
@@ -248,6 +258,7 @@ export function registerCodexHostSessionIpc(
             sessionId: ownedSession,
             text: textSchema,
             images: imagesSchema,
+            terminalMounts: terminalMountsSchema,
             allowUnattended: z.boolean().optional(),
             afterStop: z
               .object({ epoch: sessionIdSchema, turnId: sessionIdSchema })

@@ -31,8 +31,10 @@ import {
   queueAfterStop,
   stopGuard,
   replacementMessage,
-  type QueueMessage,
+  terminalMountKeys,
+  type TerminalQueueMessage,
 } from '../agent-conversations/conversation-queue'
+import type { AgentMountedResource } from '../../types'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import { create } from 'zustand'
 import { clipCodexHostText, hasCodexHostStream } from '@shared/codexhost-session'
@@ -74,7 +76,7 @@ interface SyncNotice {
 
 interface Outbox {
   replacement?: { workspaceKey: string; accepted: boolean }
-  items: QueueMessage[]
+  items: TerminalQueueMessage[]
   turnId?: string
   epoch?: CodexHostSessionView['epoch']
   previousTurn?: string
@@ -103,6 +105,10 @@ interface HeldMessage {
 
 export const EMPTY_DRAFT: Draft = { text: '', images: [] }
 
+/** Unsent input and terminal mounts of one session, or of the workspace's new session. */
+export const codexHostDraftKey = (ref: RemoteWorkspaceRef, sessionId: string | null): string =>
+  sessionId ?? 'new:' + workspaceRefKey(ref)
+
 interface CodexHostSessionState {
   handoffs: Record<string, HostSwitch>
   steering: Record<
@@ -120,6 +126,14 @@ interface CodexHostSessionState {
 
   /** Unsent input per session (or per workspace for a new one). In memory only. */
   drafts: Record<string, Draft>
+  /** Read grants per draft key. Main owns the grant; in memory only, like the drafts. */
+  terminalMounts: Record<string, AgentMountedResource[]>
+  updateTerminalMounts(
+    key: string,
+    change: (items: AgentMountedResource[]) => AgentMountedResource[],
+  ): void
+  /** Main bound the submitted grants to the created session; follow it. */
+  moveTerminalMounts(from: string, to: string, submitted: string[]): void
   draftHarness: Record<
     string,
     { id: CodexHostSessionHarness; path: string; acknowledgedGeneration?: number }
@@ -167,6 +181,7 @@ interface CodexHostSessionState {
     draft: Draft,
     imageScope: string,
   ): {
+    terminalMounts: string[]
     accept(sessionId: string, turnId: string): void
     cancel(): void
     restore(target?: string): void
@@ -307,6 +322,15 @@ const requestKey = (
   requestId: CodexHostRequestId,
 ): string => JSON.stringify([sessionId, epoch, requestId])
 
+const withTerminals = (terminalMounts: string[]) =>
+  terminalMounts.length ? { terminalMounts } : {}
+
+/** Submitted grants the user has not revoked since. The only source of keys for a send. */
+export function allowedTerminalMounts(key: string, submitted: string[] = []): string[] {
+  const current = terminalMountKeys(useCodexHostSessionStore.getState().terminalMounts[key])
+  return submitted.filter((mount) => current.includes(mount))
+}
+
 /** Bind only the first queued item to a turn. A later BUSY reply must not retarget it. */
 export function enqueueCodexHostMessage(
   sessionId: string,
@@ -314,6 +338,7 @@ export function enqueueCodexHostMessage(
   images: TransientImageAttachment[],
   view: CodexHostSessionView | undefined,
   sourceDraft?: Draft,
+  terminalMounts = terminalMountKeys(useCodexHostSessionStore.getState().terminalMounts[sessionId]),
 ): void {
   if (view && view.session.id !== sessionId) throw Error('队列与会话不匹配')
   const state = useCodexHostSessionStore.getState()
@@ -329,7 +354,7 @@ export function enqueueCodexHostMessage(
       ...(!box.items.length
         ? { turnId: view?.activeTurnId ?? view?.turns.at(-1)?.id, epoch: view?.epoch }
         : {}),
-      items: insertWaiting(box.items, item),
+      items: insertWaiting(box.items, { ...item, ...withTerminals(terminalMounts) }),
       ...(state.handoffs[sessionId] ? { pauseReason: HANDOFF_PAUSE } : {}),
     }),
   })
@@ -369,7 +394,12 @@ async function interruptTurn(input: CodexHostStopInput, replace: boolean) {
   const draft = state.drafts[id] ?? EMPTY_DRAFT
   const view = state.views[id]
   if (box?.replacement || box?.dispatchId) throw new Error('正在等待上一条操作确认')
-  const message = replace ? replacementMessage(draft.text.trim(), draft.images, turnId) : undefined
+  const message: TerminalQueueMessage | undefined = replace
+    ? {
+        ...replacementMessage(draft.text.trim(), draft.images, turnId),
+        ...withTerminals(terminalMountKeys(state.terminalMounts[id])),
+      }
+    : undefined
   if (message) {
     if (queueFull(box?.items)) throw new Error(QUEUE_FULL)
     if (!message.content && !message.pendingImages.length) throw new Error('请先输入消息')
@@ -545,6 +575,25 @@ function leaveSession(sessionId: string): void {
 export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get) => ({
   handoffs: {},
   drafts: {},
+  terminalMounts: {},
+  updateTerminalMounts(key, change) {
+    set((state) => {
+      const items = change(state.terminalMounts[key] ?? [])
+      return {
+        terminalMounts: items.length
+          ? { ...state.terminalMounts, [key]: items }
+          : omit(state.terminalMounts, key),
+      }
+    })
+  },
+  moveTerminalMounts(from, to, submitted) {
+    const bound = (get().terminalMounts[from] ?? []).filter((item) =>
+      submitted.includes(item.ref.terminalMount ?? ''),
+    )
+    if (!bound.length) return
+    get().updateTerminalMounts(from, (items) => items.filter((item) => !bound.includes(item)))
+    get().updateTerminalMounts(to, (items) => [...items, ...bound])
+  },
   draftHarness: {},
   restoring: {},
   awaitingRead: {},
@@ -855,6 +904,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
             )
           }),
         replacement ? { turnId: turnId!, epoch: view.epoch! } : undefined,
+        item.terminalMounts,
       )
       if (!result.success) {
         if (result.error.pendingMessageId) {
@@ -981,7 +1031,9 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   },
   submitDraft(key, draft, imageScope) {
     const owner = get().pendingActions[key]
-    const { item, preview } = submitConversationDraft(draft)
+    const { item: message, preview } = submitConversationDraft(draft)
+    const terminalMounts = terminalMountKeys(get().terminalMounts[key])
+    const item: TerminalQueueMessage = { ...message, ...withTerminals(terminalMounts) }
     const entry = { ...preview, text: clipCodexHostText(preview.text) }
     set((state) => ({
       drafts: omit(state.drafts, key),
@@ -993,6 +1045,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       removeLocalSend(key, entry)
     }
     return {
+      terminalMounts,
       cancel,
       accept(sessionId, turnId) {
         if (settled || get().pendingActions[key] !== owner) return
@@ -1029,6 +1082,8 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       if (scope.startsWith('codexhost:') && scope.endsWith(':' + sessionId))
         cancelImageImport(scope)
     for (const entry of get().localSends[sessionId] ?? []) clearTimeout(entry.timer)
+    for (const mount of terminalMountKeys(get().terminalMounts[sessionId]))
+      void window.cclinkStudio.terminal.access({ action: 'revoke', mount }).catch(() => undefined)
     clearTimeout(pending.get(sessionId))
     pending.delete(sessionId)
     const ticket = (readsStarted.get(sessionId) ?? 0) + 1
@@ -1041,6 +1096,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       restoring: omit(state.restoring, sessionId),
       steering: omit(state.steering, sessionId),
       drafts: omit(state.drafts, sessionId),
+      terminalMounts: omit(state.terminalMounts, sessionId),
       handoffs: omit(state.handoffs, sessionId),
       pendingActions: omit(state.pendingActions, sessionId),
       outboxes: omit(state.outboxes, sessionId),
@@ -1196,15 +1252,18 @@ export async function sendToCodexHostSession(
   images: TransientImageAttachment[],
   canConfirm: (() => boolean) | undefined,
   afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>,
+  terminalMounts?: string[],
 ) {
-  const input = {
+  // Rebuilt for the second attempt: a terminal can be removed while the first one is refused.
+  const input = () => ({
     sessionId,
     text,
     ...(afterStop ? { afterStop } : {}),
     ...(images.length ? { images } : {}),
-  }
+    ...withTerminals(allowedTerminalMounts(sessionId, terminalMounts)),
+  })
   const api = window.cclinkStudio.codexHostWorkspace
-  let result = await api.sendMessage(input)
+  let result = await api.sendMessage(input())
   if (
     !result.success &&
     result.error.code === 'UNATTENDED' &&
@@ -1212,7 +1271,7 @@ export async function sendToCodexHostSession(
     window.confirm(result.error.message + '。\n\n仍要在这个会话里继续？') &&
     canConfirm()
   )
-    result = await api.sendMessage({ ...input, allowUnattended: true })
+    result = await api.sendMessage({ ...input(), allowUnattended: true })
   if (!result.success && result.error.code === 'DELIVERY_UNKNOWN' && !result.error.pendingMessageId)
     await useCodexHostSessionStore.getState().loadSession(sessionId, true)
   return result
@@ -1654,6 +1713,8 @@ async function openHandoffTarget(job: HostSwitch, target: CodexHostSessionSummar
   } else if (job.draft?.text) useToastStore.getState().show('目标已有草稿，原稿保留在原段', 'info')
   if (job.draft?.images.length)
     useToastStore.getState().show('图片保留在原段，需要时请重新添加', 'info')
+  if (host.getState().terminalMounts[id]?.length)
+    useToastStore.getState().show('终端挂载保留在原段，需要时请重新挂载', 'info')
   job.open(target.id)
 }
 
