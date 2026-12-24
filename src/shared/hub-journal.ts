@@ -89,7 +89,6 @@ export const journalCommand = z
       z
         .object({
           kind: z.literal('open'),
-          initialize: z.enum(['convert', 'blank']).optional(),
           date: date.optional(),
           seed: nodes.optional(),
           reports: journalDay.shape.reports.max(1000).optional(),
@@ -119,7 +118,6 @@ export interface JournalView {
   previous?: Pick<JournalDay, 'sources' | 'saved' | 'reports' | 'nodes' | 'date'>
   policy: JournalPolicy
   suggestion?: string
-  previewDate?: string
   /** Absolute path of the selected day's document. Absent when no file exists on disk. */
   markdownPath?: string
   /** Its saved text, or a read-only conversion of a past day that only has a JSON record. */

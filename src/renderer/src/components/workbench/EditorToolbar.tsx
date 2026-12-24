@@ -106,6 +106,7 @@ const compactLabels: Record<string, string> = {
 }
 
 const CORE_FORMAT_TITLES = new Set(['粗体', '斜体', '行内代码', '无序列表', '插入或编辑链接'])
+const COMPACT_CORE_TITLES = new Set(['粗体', '斜体'])
 
 export type EditorToolbarFormatTier = 'full' | 'core' | 'collapsed'
 
@@ -304,7 +305,7 @@ export function EditorToolbar({
     const onFocus = (): void => setFocused(true)
     const onBlur = ({ event }: { event: FocusEvent }): void => {
       const next = event.relatedTarget
-      if (next instanceof Element && next.closest('.editor-toolbar')) return
+      if (next instanceof Element && next.closest('.editor-toolbar, .editor-compact-tools')) return
       setFocused(false)
     }
     editor.on('focus', onFocus)
@@ -322,23 +323,36 @@ export function EditorToolbar({
     persistenceStatus?.kind === 'error' || persistenceStatus?.kind === 'conflict'
 
   const barProbeRef = useRef<HTMLSpanElement>(null)
+  const compactRef = useRef<HTMLDivElement>(null)
   const moreButtonRef = useRef<HTMLButtonElement>(null)
   const [toolbarWidth, setToolbarWidth] = useState<number | null>(null)
   const [moreOpen, setMoreOpen] = useState(false)
+  const hasLead = Boolean(lead)
 
   useEffect(() => {
-    if (compact) return
-    const bar = barProbeRef.current?.closest('.page-bar')
+    const bar = compact ? compactRef.current : barProbeRef.current?.closest('.page-bar')
     if (!bar || typeof ResizeObserver === 'undefined') return
+    // The diary, project and calendar leads have different lengths. Measure only fixed
+    // siblings, never the formatting buttons whose visibility depends on this width.
+    const start = compact && hasLead ? bar.firstElementChild : null
+    const end = compact ? bar.querySelector(':scope > .toolbar-trailing') : null
     const measure = (): void => {
-      const next = Math.round(bar.getBoundingClientRect().width)
-      if (next > 0) setToolbarWidth((prev) => (prev === next ? prev : next))
+      const width = bar.getBoundingClientRect().width
+      if (!width) return
+      const next = Math.round(
+        width -
+          (start?.getBoundingClientRect().width ?? 0) -
+          (end?.getBoundingClientRect().width ?? 0),
+      )
+      setToolbarWidth((prev) => (prev === next ? prev : next))
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(bar)
+    if (start) observer.observe(start)
+    if (end) observer.observe(end)
     return () => observer.disconnect()
-  }, [compact])
+  }, [compact, hasLead])
 
   const applyHeadingChange = (value: string): void => {
     if (!editor) return
@@ -470,10 +484,71 @@ export function EditorToolbar({
     </button>
   )
 
+  /** Formatting entries of an overflow menu, shared by the page bar and the compact toolbar. */
+  const menuFormatting = (
+    items: ToolbarButton[],
+    { selects, image }: { selects: boolean; image: boolean },
+  ): React.ReactNode => (
+    <>
+      {selects && (
+        <label className="page-bar-menu-row">
+          <span>标题级别</span>
+          {headingSelect('')}
+        </label>
+      )}
+      {selects && inCodeBlock && (
+        <label className="page-bar-menu-row">
+          <span>代码语言</span>
+          {languageSelect('')}
+        </label>
+      )}
+      {image && imageSelected && (
+        <button
+          type="button"
+          role="menuitem"
+          className="page-bar-menu-item"
+          title="编辑图片"
+          aria-label="编辑图片"
+          onClick={() => {
+            setMoreOpen(false)
+            onEditImage()
+          }}
+        >
+          <span className="page-bar-menu-item-lead">
+            <span className="page-bar-menu-glyph">▧</span>
+            <span>编辑图片</span>
+          </span>
+        </button>
+      )}
+      {items.map((button) => {
+        const shortcut = shortcutForCommand(button.commandId)
+        return (
+          <button
+            type="button"
+            role="menuitem"
+            key={button.title}
+            title={titleWithShortcut(button.title, button.commandId)}
+            aria-label={button.title}
+            disabled={button.disabled}
+            className={`page-bar-menu-item${button.isActive?.() ? ' active' : ''}`}
+            onClick={() => {
+              setMoreOpen(false)
+              button.onClick()
+            }}
+          >
+            <span className="page-bar-menu-item-lead">
+              <span className="page-bar-menu-glyph">{button.label}</span>
+              <span>{button.title}</span>
+            </span>
+            {shortcut && <span className="page-bar-menu-shortcut">{shortcut}</span>}
+          </button>
+        )
+      })}
+    </>
+  )
+
   if (compact) {
-    const shown = buttons
-      .filter((button) => button.title in compactLabels)
-      .map((button) => ({ ...button, label: compactLabels[button.title] }))
+    const compactButtons = buttons.filter((button) => button.title in compactLabels)
 
     const compactSaveBlock = (
       <div
@@ -502,28 +577,46 @@ export function EditorToolbar({
       </div>
     )
 
+    // Reserve padding and the tools trigger even when table commands appear mid-edit.
+    const width = (toolbarWidth ?? 960) - (inCodeBlock ? 100 : 0)
+    const tier: EditorToolbarFormatTier =
+      width >= (imageSelected ? 510 : 455) ? 'full' : width >= 225 ? 'core' : 'collapsed'
+    const inline = compactButtons.filter(
+      (button) => tier === 'full' || (tier === 'core' && COMPACT_CORE_TITLES.has(button.title)),
+    )
+    const folded = compactButtons.filter((button) => !inline.includes(button))
+    const tableInline = tier === 'full' && width >= 740
+    const imageInline = tier === 'full'
+    const hasToolsMenu =
+      Boolean(editor) &&
+      (folded.length > 0 || tier === 'collapsed' || (!tableInline && Boolean(tableControls)))
+    // A menu closed by widening must not reopen by itself on the next narrowing.
+    if (!hasToolsMenu && moreOpen) setMoreOpen(false)
+
     return (
-      <div className="editor-toolbar compact">
+      <div className="editor-toolbar compact" ref={compactRef}>
         {lead}
-        <div className="toolbar-group">
-          {headingSelect('toolbar-select heading')}
-          {shown.map((button) => (
-            <button
-              type="button"
-              key={button.title}
-              title={titleWithShortcut(button.title, button.commandId)}
-              aria-label={button.title}
-              className={button.isActive?.() ? 'is-active' : ''}
-              onClick={button.onClick}
-              disabled={button.disabled}
-            >
-              {button.label}
-            </button>
-          ))}
-          {inCodeBlock && languageSelect('toolbar-select language')}
-        </div>
-        {tableControls}
-        {imageSelected && (
+        {editor && tier !== 'collapsed' && (
+          <div className="toolbar-group">
+            {headingSelect('toolbar-select heading')}
+            {inline.map((button) => (
+              <button
+                type="button"
+                key={button.title}
+                title={titleWithShortcut(button.title, button.commandId)}
+                aria-label={button.title}
+                className={button.isActive?.() ? 'is-active' : ''}
+                onClick={button.onClick}
+                disabled={button.disabled}
+              >
+                {compactLabels[button.title]}
+              </button>
+            ))}
+            {inCodeBlock && languageSelect('toolbar-select language')}
+          </div>
+        )}
+        {tableInline && tableControls}
+        {imageInline && imageSelected && (
           <button
             type="button"
             className="toolbar-context-command"
@@ -533,6 +626,41 @@ export function EditorToolbar({
           >
             编辑图片
           </button>
+        )}
+        {hasToolsMenu && (
+          <>
+            <button
+              type="button"
+              ref={moreButtonRef}
+              title="格式工具"
+              aria-label="工具"
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              工具
+            </button>
+            <FloatingSurface
+              anchorRef={moreButtonRef}
+              open={moreOpen}
+              placement="bottom-start"
+              className="page-bar-overflow-menu editor-compact-tools"
+              role="menu"
+              onRequestClose={() => setMoreOpen(false)}
+            >
+              {!tableInline && tableControls && (
+                <div
+                  className="editor-menu-tools"
+                  onClick={(event) => {
+                    if ((event.target as Element).closest('button:enabled')) setMoreOpen(false)
+                  }}
+                >
+                  {tableControls}
+                </div>
+              )}
+              {menuFormatting(folded, { selects: tier === 'collapsed', image: !imageInline })}
+            </FloatingSurface>
+          </>
         )}
         <div className="toolbar-trailing">
           {diagnosticsButton}
@@ -691,59 +819,9 @@ export function EditorToolbar({
                     {tabId && moveMode && <MarkdownOpenAs tabId={tabId} />}
                   </div>
                 )}
-                {collapseSelectsAndImage && (
-                  <label className="page-bar-menu-row">
-                    <span>标题级别</span>
-                    {headingSelect('')}
-                  </label>
-                )}
-                {collapseSelectsAndImage && inCodeBlock && (
-                  <label className="page-bar-menu-row">
-                    <span>代码语言</span>
-                    {languageSelect('')}
-                  </label>
-                )}
-                {collapseSelectsAndImage && imageSelected && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="page-bar-menu-item"
-                    title="编辑图片"
-                    aria-label="编辑图片"
-                    onClick={() => {
-                      setMoreOpen(false)
-                      onEditImage()
-                    }}
-                  >
-                    <span className="page-bar-menu-item-lead">
-                      <span className="page-bar-menu-glyph">▧</span>
-                      <span>编辑图片</span>
-                    </span>
-                  </button>
-                )}
-                {collapsedButtons.map((button) => {
-                  const shortcut = shortcutForCommand(button.commandId)
-                  return (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      key={button.title}
-                      title={titleWithShortcut(button.title, button.commandId)}
-                      aria-label={button.title}
-                      disabled={button.disabled}
-                      className={`page-bar-menu-item${button.isActive?.() ? ' active' : ''}`}
-                      onClick={() => {
-                        setMoreOpen(false)
-                        button.onClick()
-                      }}
-                    >
-                      <span className="page-bar-menu-item-lead">
-                        <span className="page-bar-menu-glyph">{button.label}</span>
-                        <span>{button.title}</span>
-                      </span>
-                      {shortcut && <span className="page-bar-menu-shortcut">{shortcut}</span>}
-                    </button>
-                  )
+                {menuFormatting(collapsedButtons, {
+                  selects: collapseSelectsAndImage,
+                  image: collapseSelectsAndImage,
                 })}
                 {hasCollapsedFormatting && (find || onSaveAs) && (
                   <div className="page-bar-menu-divider" role="separator" />

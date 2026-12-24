@@ -182,25 +182,14 @@ export class HubJournal {
       const access = await policy()
       let day = dates.includes(date) ? await load(date) : undefined
       if (action.kind === 'open') {
-        // An existing structured journal is a migration choice. Preview it before creating
-        // any day, or updating its old registration reports.
-        const legacy = date === today ? dates.filter((d) => d <= today).at(-1) : undefined
-        const previousFiles = legacy ? (await documents.dates()).filter((d) => d <= today) : []
-        const previewDate = previousFiles.length ? undefined : legacy
-        const preview = previewDate
-          ? renderJournalMarkdown((await load(previewDate)).nodes)
-          : undefined
-        if (previewDate && !action.initialize) {
-          check()
-          return {
-            today,
-            timezone: ctx.timezone,
-            dates,
-            previewDate,
-            markdown: preview,
-            policy: access,
-          }
-        }
+        // Opening order for today: its own file (even empty) > the last saved document >
+        // the latest structured record, rendered once as it was before today's update > seed.
+        // Old records are only read here; `commit` writes today's JSON alone and `create` never
+        // replaces a file, so repeated or concurrent opens cannot import twice or overwrite.
+        const fresh = date === today && (await documents.read(today)) === undefined
+        const last = fresh ? (await documents.dates()).filter((d) => d < today).at(-1) : undefined
+        const legacy = fresh && !last ? dates.filter((d) => d <= today).at(-1) : undefined
+        const legacyText = legacy ? renderJournalMarkdown((await load(legacy)).nodes) : undefined
         if (date === today && action.seed && action.reports) {
           const ids = new Set(board.projects.map((p) => p.id))
           const reports = action.reports.filter((p) => ids.has(p.id))
@@ -243,12 +232,14 @@ export class HubJournal {
             await commit(day)
           }
         }
-        if (date === today && day && (await documents.read(today)) === undefined) {
-          // The last saved document continues as written. JSON is only used before the first one.
-          const last = (await documents.dates()).filter((d) => d < today).at(-1)
+        // Only an open that prepared today's record creates its document.
+        if (fresh && day) {
           const text = last === undefined ? undefined : await documents.carry(last, today)
-          const initial = previewDate && action.initialize === 'blank' ? '' : preview
-          await documents.create(today, text ?? initial ?? renderJournalMarkdown(day.nodes), check)
+          await documents.create(
+            today,
+            text ?? legacyText ?? renderJournalMarkdown(day.nodes),
+            check,
+          )
         }
       } else {
         if (!day || day.date !== today || day.revision !== action.revision)

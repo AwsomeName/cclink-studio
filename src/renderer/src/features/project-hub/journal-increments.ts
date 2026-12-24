@@ -131,7 +131,7 @@ export function journalPlans(markdown: string, day: JournalDay) {
 
 /** The item each new observation belongs to. Anything ambiguous is left for a person. */
 function newEvidence(before: JournalDay, after: JournalDay) {
-  const { byKey, byProject } = indexedItems(after)
+  const uniqueItem = sourceItems(after)
   return after.sources.flatMap((source) => {
     const prior = before.sources.find((s) => s.repo === source.repo)
     if (
@@ -140,14 +140,50 @@ function newEvidence(before: JournalDay, after: JournalDay) {
       !source.lastUpdate.text.trim() ||
       !source.head ||
       !prior?.head ||
-      prior.head === source.head ||
-      source.projects.length !== 1 ||
-      after.sources.filter((s) => s.repo === source.repo).length !== 1
+      prior.head === source.head
     )
       return []
-    const key = byProject.get(source.projects[0])
-    if (!key || !byKey.get(key)) return []
+    const key = uniqueItem(source)
+    if (!key) return []
     return [{ key, brief: journalBrief(source) }]
+  })
+}
+
+/** The one item a source maps to; shared repositories or unclear items map to nothing. */
+function sourceItems(day: JournalDay) {
+  const { byKey, byProject } = indexedItems(day)
+  const counts = new Map<string, number>()
+  for (const { repo } of day.sources) counts.set(repo, (counts.get(repo) ?? 0) + 1)
+  return (source: JournalDay['sources'][number]) => {
+    if (source.projects.length !== 1 || counts.get(source.repo) !== 1) return undefined
+    const key = byProject.get(source.projects[0])
+    return key && byKey.get(key) ? key : undefined
+  }
+}
+
+/**
+ * Sources whose complete AI-labelled summary of this day is written in the 进展记录 cell of their one
+ * matching row. Titles, plans, shared repositories and hand-written text never count.
+ */
+export function journalAiWrites(markdown: string, day: JournalDay) {
+  const summaries = day.sources.filter(
+    ({ lastUpdate }) => lastUpdate?.ai && lastUpdate.date === day.date && lastUpdate.text.trim(),
+  )
+  if (!summaries.length) return []
+  const uniqueItem = sourceItems(day)
+  const candidates = summaries.flatMap((source) => {
+    const key = uniqueItem(source)
+    return key ? [{ source, key, brief: comparable(literal(journalBrief(source))) }] : []
+  })
+  // Most days have no AI summary: skip parsing the document entirely.
+  if (!candidates.length) return []
+  const lines = markdown.split(/\r\n|\r|\n/)
+  const rows = findRows(markdown, lines)
+  return candidates.flatMap(({ source, key, brief }) => {
+    const matches = rows.get(key) ?? []
+    if (matches.length !== 1 || matches[0].progress < 0) return []
+    const cell = splitRow(lines[matches[0].line])[matches[0].progress] ?? ''
+    return comparable(cell).includes(brief) ? [source] : []
   })
 }
 

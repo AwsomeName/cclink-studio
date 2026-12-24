@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { makeHome } from './diary-acceptance-lib.mjs'
 process.env.DIARY_BUILD ??= 'out'
@@ -44,7 +44,12 @@ try {
     ],
   })
   await writeFile(registry, fixture)
-  async function launch(first, later = false, previewFile, unavailable = false) {
+  async function launch({
+    first = false,
+    later = false,
+    unavailable = false,
+    aiSummary = false,
+  } = {}) {
     const page = await session.launch({
       HOME: session.home,
       GH_CONFIG_DIR: join(session.home, 'empty-gh'),
@@ -108,14 +113,12 @@ try {
       await writeFile(registry, fixture)
       await page.locator('.pj-message').getByText('重新读取').click()
     }
-    if (previewFile) {
-      const use = page.getByRole('button', { name: '沿用这份内容' })
-      await use.waitFor()
-      assert.match(await page.locator('.pj-doc').innerText(), /样机试装与待机测量/)
-      await assert.rejects(readFile(previewFile), { code: 'ENOENT' })
-      await use.click()
-    }
-    await page.locator('.tiptap[contenteditable=true] table').first().waitFor()
+    // Opening even a legacy-only day must reach the editable file without a migration step.
+    await page.locator('.pj-doc .tiptap[contenteditable=true] table').first().waitFor()
+    assert.doesNotMatch(
+      await page.locator('.pj-page').innerText(),
+      /转换预览|沿用这份内容|从空白开始/,
+    )
     assert.equal(await tile('projects').getAttribute('aria-pressed'), 'true')
     assert.equal(await tile('home').getAttribute('aria-pressed'), 'false')
     // Verify the actual center tabs, not just the active icon in the sidebar.
@@ -126,7 +129,16 @@ try {
     await homeTab.waitFor()
     assert.equal(await journalTab.getAttribute('aria-selected'), 'true')
     assert.equal(await homeTab.getAttribute('data-home-tab'), 'true')
-    assert.equal(await page.locator('.pj-doc .editor-toolbar:visible').count(), 1)
+    const toolbar = page.locator('.pj-doc .editor-toolbar.compact:visible')
+    assert.equal(await toolbar.count(), 1)
+    const path = await page.locator('.pj-doc').getAttribute('data-document')
+    assert.ok(path)
+    assert.ok((await toolbar.innerText()).startsWith(basename(path)))
+    for (const name of ['大纲', '更多']) {
+      assert.equal(await toolbar.locator('[aria-label="' + name + '"]').count(), 1, name)
+    }
+    // Raw commit titles must not be labelled as AI edits.
+    assert.equal((await toolbar.innerText()).includes('AI 更新'), aiSummary)
     assert.equal(
       await page.locator('.pj-doc [aria-label="切换日期"], .hub-nav [data-route=panorama]').count(),
       0,
@@ -165,7 +177,7 @@ try {
     }
     return page
   }
-  let page = await launch(true)
+  let page = await launch({ first: true })
   const editor = () =>
     page
       .locator('.tiptap[contenteditable=true]')
@@ -190,9 +202,24 @@ try {
   assert.ok(initial.includes('样机试装与待机测量'))
   assert.deepEqual(await calls(), [])
   if (shared) {
+    const toolbar = page.locator('.pj-doc .editor-toolbar.compact:visible')
+    for (const name of ['正文与标题', '粗体', '插入图片', '插入表格']) {
+      await toolbar.locator('[aria-label="' + name + '"]').waitFor()
+    }
+    // Simulate narrowing the editor pane while the cursor is inside a table.
+    await editor().locator('td').first().click()
+    const doc = page.locator('.pj-doc')
+    await doc.evaluate((el) => (el.style.width = '550px'))
+    await toolbar.getByRole('button', { name: '工具', exact: true }).click()
+    const tools = page.getByRole('menu')
+    await tools.locator('[aria-label="插入图片"]').waitFor()
+    await tools.locator('[aria-label="后面插入行"]').waitFor()
+    assert.ok(await toolbar.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    await page.keyboard.press('Escape')
+    await doc.evaluate((el) => el.style.removeProperty('width'))
     await session.close()
     await rm(md)
-    page = await launch(false, false, md)
+    page = await launch()
     assert.equal(await readFile(md, 'utf8'), initial)
   }
   const plan = '周五试戴，再核对实测记录。'
@@ -238,7 +265,7 @@ try {
     await page.screenshot({ path: process.env.PANORAMA_SHOT, scale: 'css' })
   await session.close()
   if (shared) await writeFile(registry, 'invalid')
-  page = await launch(false, false, undefined, shared)
+  page = await launch({ unavailable: shared })
   assert.equal((await files()).length, names.length)
   assert.ok((await editor().innerText()).includes(plan))
   assert.ok((await editor().innerText()).includes('先做实物试装'))
@@ -285,6 +312,23 @@ try {
   )
   const filename = (await readdir(folder)).find((n) => /^\d{4}-\d\d-\d\d\.json$/.test(n))
   const record = JSON.parse(await readFile(join(folder, filename), 'utf8'))
+  if (!shared) {
+    // Replay a saved AI summary and its matching source. No model or real repository is called.
+    const original = await readFile(md, 'utf8')
+    const summary = '补充待机测量结果'
+    const source = record.sources.find((s) => s.repo === 'demo/device')
+    const ai = { ...source, summary, lastUpdate: { date: record.date, text: summary, ai: true } }
+    await writeFile(join(folder, filename), JSON.stringify({ ...record, sources: [ai] }))
+    await writeFile(
+      md,
+      original.replace('样机试装与待机测量', record.date + ' · AI 摘要 · ' + summary),
+    )
+    page = await launch({ aiSummary: true })
+    await click('AI 更新')
+    await page.getByText('AI 摘要 · ' + summary, { exact: true }).waitFor()
+    await session.close()
+    await writeFile(md, original)
+  }
   const previous = new Date(record.date + 'T12:00:00Z')
   previous.setUTCDate(previous.getUTCDate() - 1)
   const day = previous.toISOString().slice(0, 10)
@@ -304,7 +348,7 @@ try {
   record.date = day
   await writeFile(join(folder, day + '.json'), JSON.stringify(record), { flag: 'wx' })
   await rm(join(folder, filename))
-  page = await launch(false, true)
+  page = await launch({ later: true })
   await editor().getByText('暂缓，保留设备。').first().waitFor()
   assert.ok((await editor().innerText()).includes(plan))
   await page.waitForFunction(() => document.body.innerText.includes('待样机试戴后再评估'))
@@ -339,6 +383,10 @@ try {
   if (day.slice(0, 7) !== filename.slice(0, 7)) await click('上个月')
   await page.locator('.diary-calendar-day[aria-label^="' + day + '"]:visible').click()
   await editor().waitFor({ state: 'hidden' })
+  const historyToolbar = page.locator('.pj-doc .editor-toolbar.compact:visible')
+  await historyToolbar.getByText('历史只读', { exact: false }).waitFor()
+  assert.ok((await historyToolbar.innerText()).includes(basename(oldMd)))
+  assert.equal(await historyToolbar.locator('[aria-label="粗体"]').count(), 0)
   await saved(md, '仅今天可见。')
   assert.equal(await readFile(oldMd, 'utf8'), priorText)
   await page.locator('.diary-calendar-title:visible').click()

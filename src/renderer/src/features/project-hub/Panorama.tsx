@@ -9,7 +9,7 @@ import { resolveMarkdownImageSource } from '../markdown/markdown-image-source'
 import { loadMarkdownImageBlob } from '../markdown/markdown-image-clipboard'
 import { useHub } from './hub-context'
 import { JournalSources, JournalChanges } from './JournalChanges'
-import { journalPlans } from './journal-increments'
+import { journalPlans, journalAiWrites } from './journal-increments'
 import {
   revealJournalLine,
   revealJournalText,
@@ -35,18 +35,26 @@ async function imageUrl(path: string) {
   })
 }
 
+/** The file name at the left of both today's and a past day's toolbar. */
+function FileName({ name, note }: { name: string; note?: string }) {
+  return (
+    <span className="diary-day-nav">
+      <b>{name}</b>
+      {note && <span className="toolbar-save-state">{note}</span>}
+    </span>
+  )
+}
+
 /** A past day: the shared Markdown rendering without any write path. */
 function PastDay({
   title,
   path,
   source,
-  state,
   extra,
 }: {
   title: string
   path?: string
   source: string
-  state: string
   extra: React.ReactNode
 }) {
   const { panorama: p } = useHub()
@@ -68,8 +76,8 @@ function PastDay({
         onSource={() => p.setPanel('source')}
         renderToolbar={(tools) => (
           <div className="editor-toolbar compact">
+            <FileName name={title} note="历史只读" />
             <div className="toolbar-trailing">
-              <span className="toolbar-save-state">{state}</span>
               {tools}
               {extra}
             </div>
@@ -309,20 +317,26 @@ function JournalBody() {
     setPanel('sources')
   }
   const name = path?.split(/[\\/]/).at(-1) ?? p.selected + '.md'
-  if (v.previewDate)
-    return (
-      <>
-        <div className="pj pj-message">
-          预览 {v.previewDate} 的全景记录。仅创建今天的 Markdown，原记录保留。
-          <button onClick={() => void p.select(v.today, true, 'convert')}>沿用这份内容</button>
-          <button onClick={() => void p.select(v.today, true, 'blank')}>从空白开始</button>
-        </div>
-        <div className="diary-today-editor pj-doc">
-          <PastDay title={name} source={v.markdown ?? ''} state="转换预览 · 只读" extra={null} />
-        </div>
-      </>
-    )
-  const more = <MoreMenu day={day} editable={editable} />
+  // Show provenance only for today's AI-labelled progress in its matching item.
+  const aiWritten = useMemo(
+    () => (editable && day ? journalAiWrites(text, day)[0] : undefined),
+    [editable, day, text],
+  )
+  const more = (
+    <>
+      {aiWritten && (
+        <button
+          type="button"
+          className="toolbar-context-command"
+          title="查看 AI 更新依据"
+          onClick={() => evidence(aiWritten.projects[0] ?? '')}
+        >
+          AI 更新
+        </button>
+      )}
+      <MoreMenu day={day} editable={editable} />
+    </>
+  )
   const shown = panel === 'doc' || (!day && (panel === 'today' || panel === 'sources'))
   return (
     <>
@@ -333,18 +347,11 @@ function JournalBody() {
             filePath={path}
             tabId={'journal:' + path}
             compact
-            // The calendar already shows the day; an empty lead keeps the file name out as well.
-            toolbarLead={<></>}
+            toolbarLead={<FileName name={name} />}
             toolbarExtra={more}
           />
         ) : !editable && v.markdown !== undefined ? (
-          <PastDay
-            title={name}
-            path={path}
-            source={v.markdown}
-            state={p.selected + ' · 历史只读'}
-            extra={more}
-          />
+          <PastDay title={name} path={path} source={v.markdown} extra={more} />
         ) : (
           <>
             <div className="editor-toolbar compact">

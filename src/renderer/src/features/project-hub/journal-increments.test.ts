@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JournalDay, JournalNode, JournalSource } from '@shared/hub-journal'
-import { appendJournalEvidence, journalPlans } from './journal-increments'
+import { appendJournalEvidence, journalAiWrites, journalPlans } from './journal-increments'
 
 const today = '2026-12-24'
 const brief = `${today} · 提交记录 · 修复登录`
@@ -166,5 +166,38 @@ describe('appendJournalEvidence', () => {
     ['a row with a missing cell', doc.replace(' 计划 A |', '')],
   ])('changes nothing in %s', (_, text) => {
     expect(appendJournalEvidence(text, before, after)).toBe(text)
+  })
+})
+
+describe('journalAiWrites', () => {
+  const ai = (text = '修复 `login` | 登录', extra: Partial<JournalSource> = {}) =>
+    source('b', { lastUpdate: { date: today, text, ai: true }, ...extra })
+  const prior = day([source('a')])
+  const written = (s: JournalSource) => appendJournalEvidence(doc, prior, day([s]))
+  it('finds an AI summary written into the one matching progress cell, despite escapes', () => {
+    const s = ai()
+    const text = written(s)
+    expect(text).not.toBe(doc)
+    expect(journalAiWrites(text, day([s]))).toEqual([s])
+    // Reading the same day again later, without a new head, still recognises it.
+    expect(journalAiWrites(text, day([{ ...s, status: '无新提交' }]))).toHaveLength(1)
+  })
+  it('ignores plain commit records, other days, titles, plans and hand-written text', () => {
+    const s = ai('修复登录')
+    const plain = source('b')
+    expect(journalAiWrites(written(plain), day([plain]))).toEqual([])
+    const old = ai('修复登录', { lastUpdate: { date: '2026-12-23', text: '修复登录', ai: true } })
+    expect(journalAiWrites(written(s), day([old]))).toEqual([])
+    expect(journalAiWrites(doc.replace('计划 A', '修复登录'), day([s]))).toEqual([])
+    expect(journalAiWrites(doc.replace('已有  进展', '修复登录'), day([s]))).toEqual([])
+    const brief = `${today} · AI 摘要 · 修复登录`
+    expect(journalAiWrites(doc.replace('计划 A', brief), day([s]))).toEqual([])
+    expect(journalAiWrites(doc.replace('## 研发', '## ' + brief), day([s]))).toEqual([])
+  })
+  it('ignores a shared repository', () => {
+    const s = ai('修复登录')
+    const text = written(s)
+    expect(journalAiWrites(text, day([{ ...s, projects: ['app', 'site'] }]))).toEqual([])
+    expect(journalAiWrites(text, day([s, { ...s, projects: ['site'] }]))).toEqual([])
   })
 })

@@ -142,21 +142,16 @@ it('converts JSON-only history in memory and starts today from the saved JSON, n
   expect(old.markdown).toContain('改在周六')
   expect(old.markdownPath).toBeUndefined()
   expect(await list(workspace)).toEqual([])
-  const preview = await openDay()
-  expect(preview.previewDate).toBe('2026-12-21')
-  expect(preview.markdown).toContain('改在周六')
-  expect(await list(workspace)).toEqual([])
-  const next = await run({
-    kind: 'open',
-    initialize: 'convert',
-    seed: [section, item],
-    reports: [],
-  })
-  expect(next.markdown).toBe(preview.markdown)
+  const next = await openDay()
+  expect(next).not.toHaveProperty('previewDate')
+  expect(next.markdown).toContain('改在周六')
   expect(next.previousMarkdown).toContain('改在周六')
   expect((await list(workspace)).filter((n) => n.endsWith('.md'))).toEqual([
     expect.stringContaining('2026-12-22.md'),
   ])
+  // Reopening keeps today's file and never imports again.
+  await writeFile(next.markdownPath!, '今天手改')
+  expect((await openDay()).markdown).toBe('今天手改')
 })
 
 it('keeps relative images and links working when a document continues in another month', async () => {
@@ -189,25 +184,31 @@ it('does not present structured data as the record of a removed document', async
   expect((await run({ kind: 'open', date: '2026-12-22' })).markdown).toBeUndefined()
 })
 
-it('previews an old record without writing, and can start blank while keeping the record', async () => {
-  await openDay()
+it('initializes today from the old record once, keeps the record, and keeps an empty today', async () => {
+  const first = await openDay()
+  const dataDay = join(root, 'data', 'project-panorama')
   await rm(join(workspace, journalFolder), { recursive: true })
   day = 22
-  expect((await openDay()).previewDate).toBe('2026-12-21')
-  const blank = await run({
-    kind: 'open',
-    initialize: 'blank',
-    seed: [section, item],
-    reports: [],
-  })
-  expect(blank.previewDate).toBeUndefined()
-  expect(blank.markdown).toBe('')
-  expect(blank.previousMarkdown).toContain('周五复核')
-  expect(blank.dates).toEqual(['2026-12-21', '2026-12-22'])
-  // The empty file is a saved document: reopening neither previews nor refills it.
-  const again = await openDay()
-  expect(again.previewDate).toBeUndefined()
-  expect(again.markdown).toBe('')
+  const [key] = await readdir(dataDay)
+  const oldJson = await readFile(join(dataDay, key, '2026-12-21.json'), 'utf8')
+  const [a, b] = await Promise.all([openDay(), openDay()])
+  expect(a.markdown).toBe(first.markdown)
+  expect(b.markdown).toBe(first.markdown)
+  expect(await readFile(join(dataDay, key, '2026-12-21.json'), 'utf8')).toBe(oldJson)
+  expect(a.dates).toEqual(['2026-12-21', '2026-12-22'])
+  // The empty file is a saved document: reopening never refills it.
+  await writeFile(a.markdownPath!, '')
+  expect((await openDay()).markdown).toBe('')
+})
+
+it('rejects the removed initialize option', () => {
+  expect(() =>
+    journalCommand.parse({
+      source: '/r',
+      readAt: 1,
+      action: { kind: 'open', initialize: 'blank' },
+    }),
+  ).toThrow()
 })
 
 it('records a second product using the same project without choosing the first product for updates', async () => {

@@ -171,11 +171,7 @@ export function usePanorama(
   const seed = useMemo(() => (r ? initialJournal(r) : { seed: [], reports: [] }), [r])
   const select = useCallback(
     // False keeps the workday rollover pending, including when opening the next day failed.
-    async (
-      date?: string,
-      allowCollection = true,
-      initialize?: 'convert' | 'blank',
-    ): Promise<boolean> => {
+    async (date?: string, allowCollection = true): Promise<boolean> => {
       const today = localJournalDate(new Date(), zone.current)
       const target = date ?? today
       const id = seq.current
@@ -196,7 +192,6 @@ export function usePanorama(
       const v = await request(
         {
           kind: 'open',
-          initialize,
           date,
           ...(target === today ? seed : {}),
         },
