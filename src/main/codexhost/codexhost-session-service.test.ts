@@ -149,6 +149,7 @@ describe('CodexHostSessionService', () => {
       expect(promptSuggestion).toHaveBeenCalledWith(sessionKey(session), workspaceRefKey(ref))
       expect(bind).toHaveBeenCalledWith('t1')
       const input = client.chat.mock.calls[1]![1].input
+      expect(input[0].text).toContain('.cache/agent-artifacts/')
       expect(input[0].text).toContain('[[CCLINK_NEXT:')
       const snapshot = (state: string, text: string) => ({
         cursor: { epoch: 'e1', sequence: 4 },
@@ -536,6 +537,7 @@ describe('CodexHostSessionService', () => {
     expect(JSON.stringify(client.chat.mock.calls)).not.toContain(input.text)
     client.snapshot.mockResolvedValueOnce(isolated)
     await service.createSession(input)
+    expect(JSON.stringify(client.chat.mock.calls)).not.toContain('.cache/agent-artifacts/')
     expect(client.chat).toHaveBeenLastCalledWith(
       'turn/start',
       expect.objectContaining({
@@ -782,7 +784,7 @@ describe('CodexHostSessionService', () => {
       'turn/start',
       expect.objectContaining({
         input: [
-          { type: 'text', text: '看图' },
+          { type: 'text', text: expect.stringMatching(/^看图\n[\s\S]*\.cache\/agent-artifacts\//) },
           { type: 'image', url: 'data:image/png;base64,iVBORw0K' },
         ],
       }),
@@ -976,7 +978,15 @@ describe('CodexHostSessionService', () => {
     expect(client.chat).toHaveBeenNthCalledWith(
       2,
       'turn/start',
-      expect.objectContaining({ threadId: 'th1', input: [{ type: 'text', text: '写一个文件' }] }),
+      expect.objectContaining({
+        threadId: 'th1',
+        input: [
+          {
+            type: 'text',
+            text: expect.stringMatching(/^写一个文件\n[\s\S]*\.cache\/agent-artifacts\//),
+          },
+        ],
+      }),
     )
     expect(session).toMatchObject({ id: 'th1', title: '写一个文件', harness: 'codex' })
     expect((await service.listWorkspace(ref)).sessions.map((item) => item.id)).toEqual(['th1'])
@@ -1017,7 +1027,13 @@ describe('CodexHostSessionService', () => {
       threadId: 'th1',
       expectedTurnId: 't1',
       clientUserMessageId: steer.messageId,
-      input: [{ type: 'text', text: steer.content, text_elements: [] }],
+      input: [
+        {
+          type: 'text',
+          text: expect.stringMatching(/^只看登录\n[\s\S]*\.cache\/agent-artifacts\//),
+          text_elements: [],
+        },
+      ],
     })
     expect(client.respond).not.toHaveBeenCalled()
   })

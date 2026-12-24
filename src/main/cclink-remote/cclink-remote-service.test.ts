@@ -664,6 +664,7 @@ describe('CclinkRemoteService runtime protocol', () => {
         expect(source).not.toHaveBeenCalled()
       } else {
         expect(sent).toMatchObject({ content: expect.stringContaining('[[CCLINK_NEXT:') })
+        expect(sent).toMatchObject({ content: expect.stringContaining('.cache/agent-artifacts/') })
         expect(source).toHaveBeenCalledWith('session-1', workspaceRefKey(remoteRef))
         expect(bind).toHaveBeenCalledWith('remote-user-' + sent.request_id)
       }
@@ -806,7 +807,7 @@ describe('CclinkRemoteService runtime protocol', () => {
     expect(transport.sent).toHaveLength(1)
     expect(transport.sent[0]?.message).toMatchObject({
       cc_type: 'user_text',
-      content: '第一条长任务',
+      content: expect.stringMatching(/^第一条长任务\n[\s\S]*\.cache\/agent-artifacts\//),
     })
     service.getRequestRouter().detach()
   })

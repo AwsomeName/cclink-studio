@@ -278,7 +278,15 @@ describe('CodexHost remote Threads', () => {
     expect(host.chat).toHaveBeenCalledTimes(1)
     expect(host.chat).toHaveBeenCalledWith(
       'turn/start',
-      expect.objectContaining({ threadId: 'desk', input: [{ type: 'text', text: 'go on' }] }),
+      expect.objectContaining({
+        threadId: 'desk',
+        input: [
+          {
+            type: 'text',
+            text: expect.stringMatching(/^go on\n[\s\S]*\.cache\/agent-artifacts\//),
+          },
+        ],
+      }),
     )
   })
 

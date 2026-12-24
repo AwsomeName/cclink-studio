@@ -73,6 +73,34 @@ it.each(['cclink', 'codexhost'] as const)(
   },
 )
 
+it.each(['cclink', 'codexhost'] as const)(
+  'opens workspace-relative artifact links from a %s reply',
+  async (transport) => {
+    const owner = remoteWorkspaceRef(project, transport)
+    useWorkspaceStore.getState().commitActiveWorkspace(owner)
+    const dir = '.cache/agent-artifacts/review'
+    const source = [
+      `![截图](${dir}/preview.png)`,
+      `[交互原型](${dir}/index.html)`,
+      `[报告](${dir}/report.pdf)`,
+      `[说明](${dir}/使用%20说明.md)`,
+    ].join('\n\n')
+    await React.act(async () => root.render(<Reply owner={owner} source={source} />))
+    const links = host.querySelectorAll<HTMLElement>(
+      '.message-image-card, .conversation-markdown-file-link',
+    )
+    expect(links).toHaveLength(4)
+    for (const link of links) await React.act(async () => link.click())
+    expect(useTabStore.getState().tabs).toMatchObject(
+      ['preview.png', 'index.html', 'report.pdf', '使用 说明.md'].map((file) => ({
+        type: 'remote-file',
+        workspaceRef: owner,
+        remoteFile: { path: `/repo/${dir}/${file}` },
+      })),
+    )
+  },
+)
+
 it('keeps remote images scoped when offline, outside the root, or after rebinding', async () => {
   const owner = remoteWorkspaceRef(project, 'codexhost')
   useWorkspaceStore.getState().commitActiveWorkspace(owner)

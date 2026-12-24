@@ -1,5 +1,6 @@
 import {
   prepareRemotePrompt,
+  withRemoteArtifactHint,
   publishSuggestion,
   type RemoteSuggestionSource,
   type PromptSuggestionTarget,
@@ -17,6 +18,7 @@ import type {
 import { homeCommand, matchesHomeCommand } from './codexhost-home'
 import { hostOperation, fingerprint } from './codexhost-approval'
 import { TurnSupplements, steerParams } from '../agent-core/turn-supplements'
+import { MAX_SUPPLEMENT_LENGTH } from '../../shared/agent-protocol'
 import type {
   CodexHostHandoffInput,
   CodexHostHistoryInput,
@@ -1730,8 +1732,11 @@ export class CodexHostSessionService {
       if (current.token !== connection.token || current.origin !== connection.origin)
         throw new CodexHostSessionError('STALE', '这台电脑的连接已更换')
       try {
+        const content = runtime.home
+          ? input.content
+          : withRemoteArtifactHint(input.content, (text) => text.length <= MAX_SUPPLEMENT_LENGTH)
         const result = await client.chat('turn/steer', {
-          ...steerParams(session.id, turnId, input),
+          ...steerParams(session.id, turnId, { messageId: input.messageId, content }),
           ...(external ? { codexhostSteerStrictTarget: true } : {}),
         })
         const accepted = text(result['turnId'])
@@ -1957,6 +1962,8 @@ export class CodexHostSessionService {
         ),
       )!,
       (text) => text.length <= MAX_MESSAGE_CHARS,
+      // Dedicated read-only home requests must never be asked to write files.
+      !home,
     )
     const receipt = images.length
       ? this.images.submitted(sessionKey(session), messageId, images)

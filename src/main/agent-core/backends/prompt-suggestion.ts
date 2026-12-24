@@ -51,29 +51,52 @@ export const SUGGESTION_INSTRUCTION =
 
 // Text-only transports have no developer-instruction field. Keep the original
 // draft for permissions, history and retries. Never shorten it to fit metadata.
+// Both suffixes are matched verbatim when restoring history: if the wording ever
+// changes, originalRemotePrompt must keep recognizing the previous version.
 const remoteSuffix = '\n\n[Studio 输入框提示] ' + SUGGESTION_INSTRUCTION
+export const ARTIFACT_INSTRUCTION =
+  '仅当任务需要新生成供用户打开的文件（图片、HTML 原型、PDF、Markdown 等）时，在已有权限内将交付文件及其依赖放入当前工作空间根目录下 .cache/agent-artifacts/ 的独立子目录。' +
+  '工具输出到项目外时，将本次产物复制进来。核实文件存在后，回复相对工作空间根目录的 Markdown 链接，图片用 ![说明](相对路径)。' +
+  '用户明确指定路径时以用户为准。无法放入项目时如实说明，不给项目外链接。本提示不改变源码位置，不授予任何额外权限。'
+const artifactSuffix = '\n\n[Studio 交付文件提示] ' + ARTIFACT_INSTRUCTION
+
 export type RemoteSuggestionSource = (
   conversationId: string,
   workspaceKey: string,
 ) => ((runId: string) => PromptSuggestionTarget) | undefined
 
+export function withRemoteArtifactHint(message: string, fits: (value: string) => boolean): string {
+  const trimmed = message.trim()
+  if (!trimmed || trimmed.startsWith('/')) return message
+  const extended = message + artifactSuffix
+  return fits(extended) ? extended : message
+}
+
+// The artifact hint is decided first and never depends on the suggestion source.
+// Dedicated read-only requests must opt out through includeArtifactHint, because
+// a missing source only means that suggestions are off.
 export function prepareRemotePrompt(
   message: string,
   source: RemoteSuggestionSource | undefined,
   conversationId: string,
   workspaceKey: string,
   fits: (value: string) => boolean,
+  includeArtifactHint = true,
 ) {
-  const extended = message + remoteSuffix
+  const base = includeArtifactHint ? withRemoteArtifactHint(message, fits) : message
+  const extended = base + remoteSuffix
   const target =
     message && !message.startsWith('/') && fits(extended)
       ? source?.(conversationId, workspaceKey)
       : undefined
-  return { text: target ? extended : message, target }
+  return { text: target ? extended : base, target }
 }
 
+// Strip at most one of each suffix, in reverse order of attachment. Messages sent
+// before the artifact hint existed carry only remoteSuffix and still restore.
 export function originalRemotePrompt(value: string): string {
-  return value.endsWith(remoteSuffix) ? value.slice(0, -remoteSuffix.length) : value
+  const base = value.endsWith(remoteSuffix) ? value.slice(0, -remoteSuffix.length) : value
+  return base.endsWith(artifactSuffix) ? base.slice(0, -artifactSuffix.length) : base
 }
 
 export function projectSuggestionText(value: string, complete = true) {
