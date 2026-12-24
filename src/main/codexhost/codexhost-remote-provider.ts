@@ -1,4 +1,5 @@
 import { readHostGit, gitFailure } from './codexhost-git'
+import { FirstClone, type CloneExecutor } from './codexhost-first-clone'
 import type { RemoteGitRequest, RemoteGitResult } from '../../shared/git'
 import { detectImagePreview } from '../fs/image-preview'
 import { renderSharedPreview, unsupportedPreview } from '../fs/preview-results'
@@ -96,6 +97,7 @@ export interface CodexHostConnections {
 }
 
 export interface CodexHostRemoteProviderOptions {
+  firstClone?: CloneExecutor
   connections: CodexHostConnections
   checkAccess?: (machineId: string) => void
   verifyProjects?: (connection: CodexHostConnection) => Promise<void>
@@ -132,6 +134,12 @@ class ProviderFailure extends Error {
 }
 
 export class CodexHostRemoteProvider implements RemoteProvider {
+  readonly firstClone = new FirstClone({
+    executor: () => this.options.firstClone,
+    connection: (id) => this.connection(id),
+    prepare: (id, path) => this.prepareOpen(id, path),
+    status: (ref, signal) => this.readGit({ ref, action: 'status' }, signal),
+  })
   readonly media = new CodexHostMedia()
   readonly transport = 'codexhost' as const
   private readonly browsers = new Map<number, CodexHostFolderBrowser>()
@@ -205,6 +213,11 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       version: manifest.version,
       ...(manifest.homeDir ? { homeDir: manifest.homeDir } : {}),
       ...(connection.studioPeer ? { sharedFolder: true } : {}),
+      ...(this.options.firstClone?.supports(connection) &&
+      !connection.studioPeer &&
+      manifest.workspaceFiles
+        ? { firstClone: true }
+        : {}),
       filesAvailable: manifest.workspaceFiles,
       projects: manifest.projects.map((project) => ({
         name: project.name,
@@ -931,6 +944,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
 
   /** Forgets cached scopes and manifests, e.g. after a connection was removed or changed. */
   reset(machineId?: string): void {
+    this.firstClone.reset(machineId)
     this.media.reset(machineId)
     for (const [owner, browser] of this.browsers)
       if (!machineId || browser.machineId === machineId) this.closeDirectories(owner)

@@ -37,6 +37,8 @@ export interface CodexHostProjectList {
   version: string
   homeDir?: string
   sharedFolder?: boolean
+  /** Present only if the host has a first-clone implementation (ADR 0090). */
+  firstClone?: boolean
   /** `false` when the Host's file service is down: the workspace still opens, without files. */
   filesAvailable: boolean
   projects: CodexHostProjectSummary[]

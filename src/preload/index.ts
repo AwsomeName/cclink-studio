@@ -556,6 +556,9 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   },
   studioPairing: (input: PairAction) => invokeIpcContract(studioPairingIpc.manage, input),
   codexHostWorkspace: {
+    cloneOptions: (input) => invokeIpcContract(codexHostWorkspaceIpc.cloneOptions, input),
+    cloneProject: (input) => invokeIpcContract(codexHostWorkspaceIpc.cloneProject, input),
+    cancelClone: (input) => invokeIpcContract(codexHostWorkspaceIpc.cancelClone, input),
     closeDirectories: () => invokeIpcContract(codexHostWorkspaceIpc.closeDirectories),
     directories: (input) => invokeIpcContract(codexHostWorkspaceIpc.directories, input),
     search: (input) => invokeIpcContract(codexHostWorkspaceIpc.search, input),

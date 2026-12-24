@@ -36,10 +36,12 @@ export async function openPicker(studio, profile, machineId, origin, token) {
   return page
 }
 
-export async function verifyChild(page, machineId, parent, target, sha) {
-  const address = page.getByLabel('搜索项目名或粘贴路径')
-  await address.fill(target)
-  await page.getByRole('button', { name: '检查并打开' }).click()
+export async function verifyChild(page, machineId, parent, target, sha, opening = false) {
+  if (!opening) {
+    const address = page.getByLabel('搜索项目名或粘贴路径')
+    await address.fill(target)
+    await page.getByRole('button', { name: '检查并打开' }).click()
+  }
   await page.locator('.wo-panel').waitFor({ state: 'hidden' })
   await page.locator('.status-remote-git').filter({ hasText: 'pilot' }).waitFor()
   const ref = {

@@ -34,7 +34,14 @@ type Props = Pick<
   | 'onStartOpen'
   | 'onClose'
   | 'onOpenRemoteDevices'
-> & { projects: CodexHostProjectList }
+> & {
+  projects: CodexHostProjectList
+  /** The clone form is shown in place; stay mounted to keep the browsing position. */
+  cloning: boolean
+  /** A new object asks to read this folder again after a clone attempt. */
+  reload: { path: string } | null
+  onStartClone: (parent: string) => void
+}
 type Tab = 'browse' | 'recent' | 'known'
 type Item = { path: string; name: string }
 const tabs = [
@@ -55,6 +62,9 @@ export function CodexHostFolderPicker({
   onStartOpen,
   onClose,
   onOpenRemoteDevices,
+  cloning,
+  reload,
+  onStartClone,
 }: Props): React.ReactElement {
   const [tab, setTab] = useState<Tab>('known')
   const [folder, setFolder] = useState<CodexHostDirectory | null>(null)
@@ -110,6 +120,23 @@ export function CodexHostFolderPicker({
   const inHome = (path: string) => !!home && (path === home || path.startsWith(home + '/'))
   const crumbs = current && home ? current.slice(home.length).split('/').filter(Boolean) : []
   const canEdit = !busy && !reading
+  const cloneParent =
+    available && !projects.sharedFolder
+      ? editing
+        ? direct
+          ? expanded
+          : undefined
+        : current
+          ? (selected?.path ?? current)
+          : undefined
+      : undefined
+  const latestBrowse = useRef(browse)
+  useEffect(() => {
+    latestBrowse.current = browse
+  })
+  useEffect(() => {
+    if (reload) void latestBrowse.current(reload.path)
+  }, [reload])
   useEffect(() => {
     const api = window.cclinkStudio.codexHostWorkspace
     return () => {
@@ -127,7 +154,7 @@ export function CodexHostFolderPicker({
     onSearchChange(next)
   }
   useEscapeDismiss(
-    !busy && !!(editing || selected || openError || failure || filter || reading),
+    !busy && !cloning && !!(editing || selected || openError || failure || filter || reading),
     () => clear(current),
   )
   async function browse(path: string) {
@@ -233,6 +260,7 @@ export function CodexHostFolderPicker({
   return (
     <div
       className="chf"
+      hidden={cloning}
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'l') {
           e.preventDefault()
@@ -500,6 +528,17 @@ export function CodexHostFolderPicker({
         >
           取消
         </button>
+        {projects.firstClone && !projects.sharedFolder && (
+          <button
+            type="button"
+            className="chs-picker-secondary-btn"
+            title={cloneParent ? '克隆到 ' + cloneParent : '请先浏览目录，选择要克隆到的父目录'}
+            disabled={!canEdit || !cloneParent}
+            onClick={() => cloneParent && onStartClone(cloneParent)}
+          >
+            从 Git 克隆
+          </button>
+        )}
         <button
           type="button"
           className="chs-picker-primary-btn chf-open"

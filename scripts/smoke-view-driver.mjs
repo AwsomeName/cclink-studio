@@ -90,6 +90,7 @@ async function prepare(directory, origin, integration, scenario) {
     assert(
       [
         'remote-queue',
+        'codexhost-clone',
         'background',
         'login',
         'project-tools',

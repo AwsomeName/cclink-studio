@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import type { CodexHostMachine } from '@shared/codexhost-workspace'
 import type { LocalWorkspaceRef, RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { IconClose, IconRefresh } from '../../components/common/Icons'
+import { CodexHostCloneForm } from './CodexHostCloneForm'
 import { CodexHostFolderPicker } from './CodexHostFolderPicker'
 import { CodexHostMachineRecoveryCard } from './CodexHostOpeningOverlay'
 import {
@@ -51,6 +52,11 @@ export function CodexHostProjectStep({
   onClose,
 }: CodexHostProjectStepProps): React.ReactElement {
   const [showConnDetails, setShowConnDetails] = useState(false)
+  const [cloneTarget, setCloneTarget] = useState<{ machineId: string; parent: string } | null>(null)
+  const [cloneRunning, setCloneRunning] = useState(false)
+  const [reload, setReload] = useState<{ path: string } | null>(null)
+  const clone = cloneTarget?.machineId === machine.id ? cloneTarget : null
+  const headerBusy = busy || (!!clone && cloneRunning)
 
   const projects = probe.kind === 'online' ? probe.data : null
   const headerPill = describeProbePill(probe)
@@ -61,7 +67,12 @@ export function CodexHostProjectStep({
           <div className="chs-picker-nav-row">
             {isSingleMachine ? (
               onBack && (
-                <button type="button" className="chs-picker-back" onClick={onBack} disabled={busy}>
+                <button
+                  type="button"
+                  className="chs-picker-back"
+                  onClick={onBack}
+                  disabled={headerBusy}
+                >
                   ← 返回
                 </button>
               )
@@ -69,7 +80,7 @@ export function CodexHostProjectStep({
               <button
                 type="button"
                 className="chs-picker-back"
-                disabled={busy}
+                disabled={headerBusy}
                 onClick={onSwitchMachine}
               >
                 ← 换一台电脑
@@ -108,7 +119,7 @@ export function CodexHostProjectStep({
           <button
             type="button"
             className="chs-picker-icon-btn"
-            disabled={probe.kind === 'probing' || busy}
+            disabled={probe.kind === 'probing' || headerBusy}
             onClick={onRefresh}
             title="刷新项目列表"
             aria-label="刷新项目列表"
@@ -118,7 +129,7 @@ export function CodexHostProjectStep({
           <button
             type="button"
             className="chs-picker-secondary-btn compact"
-            disabled={busy}
+            disabled={headerBusy}
             onClick={onOpenRemoteDevices}
           >
             ＋ 添加电脑
@@ -135,19 +146,43 @@ export function CodexHostProjectStep({
         </div>
       </div>
 
-      {probe.kind === 'probing' ? (
-        <div className="chs-picker-body">
-          <div className="cclink-panel-state">正在读取“{cleanMachineName}”上的项目列表…</div>
-        </div>
-      ) : probe.kind === 'error' ? (
-        <CodexHostMachineRecoveryCard
-          errorProbe={probe}
+      {/* Outside the probe states: a dropped connection must not discard a running clone. */}
+      {clone && (
+        <CodexHostCloneForm
+          key={machine.id + ':' + clone.parent}
+          machine={machine}
           cleanMachineName={cleanMachineName}
-          originKind={machine.originKind}
-          nowSec={nowSec}
-          onRetry={onRefresh}
+          parent={clone.parent}
+          opening={busy}
+          openError={openError}
+          onStartOpen={onStartOpen}
+          onBack={(attempted) => {
+            setCloneTarget(null)
+            // Same query, but drops an open error that belonged to the cloned folder.
+            onSearchChange(searchQuery)
+            if (attempted) setReload({ path: clone.parent })
+          }}
+          onRunningChange={setCloneRunning}
           onOpenRemoteDevices={onOpenRemoteDevices}
         />
+      )}
+      {probe.kind === 'probing' ? (
+        !clone && (
+          <div className="chs-picker-body">
+            <div className="cclink-panel-state">正在读取“{cleanMachineName}”上的项目列表…</div>
+          </div>
+        )
+      ) : probe.kind === 'error' ? (
+        !clone && (
+          <CodexHostMachineRecoveryCard
+            errorProbe={probe}
+            cleanMachineName={cleanMachineName}
+            originKind={machine.originKind}
+            nowSec={nowSec}
+            onRetry={onRefresh}
+            onOpenRemoteDevices={onOpenRemoteDevices}
+          />
+        )
       ) : (
         <CodexHostFolderPicker
           key={machine.id}
@@ -162,6 +197,12 @@ export function CodexHostProjectStep({
           onStartOpen={onStartOpen}
           onClose={onClose}
           onOpenRemoteDevices={onOpenRemoteDevices}
+          cloning={!!clone}
+          reload={reload}
+          onStartClone={(parent) => {
+            onSearchChange(searchQuery)
+            setCloneTarget({ machineId: machine.id, parent })
+          }}
         />
       )}
     </div>

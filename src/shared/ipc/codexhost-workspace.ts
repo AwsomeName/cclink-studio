@@ -1,4 +1,5 @@
 import type { AgentSupplementInput } from '../agent-protocol'
+import type { RemoteCloneInput, RemoteCloneOptions } from '../git/remote-clone'
 import { defineIpcCall } from './contract'
 import type {
   CodexHostDirectory,
@@ -71,6 +72,9 @@ export interface CodexHostSessionUpdate {
   archived?: boolean
 }
 export interface CodexHostWorkspaceApiContract {
+  cloneOptions(input: { machineId: string }): Promise<CodexHostWorkspaceResult<RemoteCloneOptions>>
+  cloneProject(input: RemoteCloneInput): Promise<CodexHostWorkspaceResult<{ path: string }>>
+  cancelClone(input: { requestId: string }): Promise<CodexHostWorkspaceResult<null>>
   closeDirectories(): Promise<CodexHostWorkspaceResult<null>>
   directories(input: {
     machineId: string
@@ -158,6 +162,16 @@ export interface CodexHostWorkspaceApiContract {
  * File access goes through the generic `remote:*` calls.
  */
 export const codexHostWorkspaceIpc = {
+  cloneOptions: defineIpcCall<
+    [{ machineId: string }],
+    CodexHostWorkspaceResult<RemoteCloneOptions>
+  >('codexhost-workspace:clone-options'),
+  cloneProject: defineIpcCall<[RemoteCloneInput], CodexHostWorkspaceResult<{ path: string }>>(
+    'codexhost-workspace:clone-project',
+  ),
+  cancelClone: defineIpcCall<[{ requestId: string }], CodexHostWorkspaceResult<null>>(
+    'codexhost-workspace:cancel-clone',
+  ),
   closeDirectories: defineIpcCall<[], CodexHostWorkspaceResult<null>>(
     'codexhost-workspace:close-directories',
   ),

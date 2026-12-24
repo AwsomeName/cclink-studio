@@ -1,6 +1,11 @@
 import { FolderError } from './codexhost-folder-browser'
 import { codexHostWorkspaceRefSchema } from '../../shared/ipc/workspace-ref-schema'
 import { z } from 'zod'
+import {
+  cloneOptionsSchema,
+  cancelCloneSchema,
+  remoteCloneSchema,
+} from '../../shared/git/remote-clone'
 import type { CodexHostWorkspaceResult } from '../../shared/codexhost-workspace'
 import { bindIpcParser } from '../../shared/ipc/contract'
 import { codexHostWorkspaceIpc } from '../../shared/ipc/codexhost-workspace'
@@ -29,6 +34,7 @@ export function registerCodexHostWorkspaceIpc(
       watched.add(sender)
       const close = () => {
         getProvider()?.closeDirectories(owner)
+        getProvider()?.firstClone.close(owner)
       }
       sender.on('did-start-navigation', (details) => {
         if (details.isMainFrame && !details.isSameDocument) close()
@@ -71,6 +77,50 @@ export function registerCodexHostWorkspaceIpc(
       return { success: false, error: { code: 'CODEXHOST_WORKSPACE_FAILED', message } }
     }
   }
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.cloneOptions,
+      (args) => z.tuple([cloneOptionsSchema]).parse(args),
+      invalid,
+    ),
+    guard,
+    (event, input) =>
+      result(async (provider) => {
+        watch(event.sender)
+        return provider.firstClone.options(input.machineId)
+      }, '暂时无法检查远端克隆条件'),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.cloneProject,
+      (args) => z.tuple([remoteCloneSchema]).parse(args),
+      invalid,
+    ),
+    guard,
+    (event, input) => {
+      const provider = getProvider()
+      if (!provider)
+        return {
+          success: false as const,
+          error: { code: 'UNAVAILABLE', message: '远端服务尚未就绪' },
+        }
+      watch(event.sender)
+      return provider.firstClone.start(event.sender.id, input)
+    },
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.cancelClone,
+      (args) => z.tuple([cancelCloneSchema]).parse(args),
+      invalid,
+    ),
+    guard,
+    (event, input) =>
+      result((provider) => {
+        provider.firstClone.close(event.sender.id, input.requestId)
+        return null
+      }),
+  )
   registerTrustedIpcContract(
     bindIpcParser(codexHostWorkspaceIpc.listMachines, (args) => z.tuple([]).parse(args), invalid),
     guard,

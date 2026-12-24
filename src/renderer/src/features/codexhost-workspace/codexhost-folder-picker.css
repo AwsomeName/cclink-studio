@@ -10,6 +10,9 @@
   flex-direction: column;
   min-height: 0;
 }
+.chf[hidden] {
+  display: none;
+}
 .chf .chs-picker-search-wrap input {
   min-width: 0;
   font-family: var(--font-mono, monospace);
@@ -178,7 +181,11 @@
   .chf nav small ~ button {
     display: none;
   }
-  .chs-project-container .chs-picker-header {
+  .chs-project-container .chs-picker-header,
+  .chf footer {
     flex-wrap: wrap;
+  }
+  .chf footer > span {
+    flex-basis: 100%;
   }
 }

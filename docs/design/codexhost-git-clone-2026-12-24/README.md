@@ -4,7 +4,21 @@
 
 [操作原型](index.html) · [Claude Opus 评估报告](claude-opus-review.md) · [目录选择](picker.png) · [仓库与目标](form.png) · [临时 Token](token.png) · [已连接](connected.png) · [打开结果](result.png)
 
-这是待确认的交互方案。agy 参考隔离运行的 Studio 远端目录和 Git 临时认证界面重画了表单，移除了原有的示例仓库快捷按钮。顶部状态切换仅用于演示。原型离线运行，使用示例数据。**请点「填入演示值」，不要输入真实令牌。**
+用户已指定此原型和原生终端方案开工。agy 参考隔离运行的 Studio 远端目录和 Git 临时认证界面重画了表单，移除了原有的示例仓库快捷按钮。顶部状态切换仅用于演示。原型离线运行，使用示例数据。**请点「填入演示值」，不要输入真实令牌。**
+
+## 新入口联测
+
+Claude Opus 5.6 编写了目录入口、克隆表单、临时输入框及交互测试。Codex 接入主进程校验、取消和远端 Git 结果核验，并在隔离 Electron 构建中运行新入口。正式应用仍未提供执行器，未声明此能力的电脑不显示按钮。见 [ADR 0090 提案](../../decisions/0090-codexhost-first-clone.md)。
+
+在 macOS 的仓库根目录可运行下面的定向检查。它依赖项目依赖、原版 CodexHost 0.55.0、Git、Node 22 和 OpenSSL。测试会自动创建与清理临时目录，使用固定的回环测试源，不调用 AI。
+
+```sh
+CCLINK_STUDIO_SMOKE_RENDERER_PORT=38757 node --no-warnings --experimental-transform-types docs/design/codexhost-git-clone-2026-12-24/native-host-proof.mjs --local-host-test --offline --live-view --picker
+```
+
+本轮实际动作是粘贴测试父目录，点「从 Git 克隆」，输入测试地址，检查子目录，点「克隆并打开」。首次填入示例值按 Esc，重新打开后输入框为空。提交随机测试值后，原版 Web 草稿终端启动 Git，Studio 只打开子目录。分支、HEAD 和 16 MiB 文件内容核验通过。项目文件和隔离 Host 日志共检查 63 个文件，未检出测试值及对应 Basic 编码。
+
+为避免外发凭据，[隔离执行器](../../../scripts/smoke-codexhost-clone-fixture.cjs)只接受测试主机、固定示例地址和匹配随机测试摘要的输入。界面的示例 GitHub 地址映射到临时 HTTPS 仓库，触发密码输入还依赖测试源的 401 信号。测试不代表真实 GitHub 认证或跨机加密已通过。已连接免填、公开库跳过、取消和重试打开另有组件或单元测试。本轮只处理 GitHub HTTPS 表单，尚不支持 SSH 和其他托管服务。
 
 ## 试用路径
 

@@ -26,6 +26,7 @@ const AUTH_ID = '33333333-3333-4333-8333-333333333333'
 const LEGACY_ID = '44444444-4444-4444-8444-444444444444'
 
 const studyProjects: CodexHostProjectList = {
+  firstClone: true,
   machineId: STUDY_ID,
   machineName: 'appledeMacBook-Air.local',
   hostname: 'appledeMacBook-Air.local',
@@ -53,6 +54,9 @@ interface MockCodexHostWorkspaceApi {
   prepareOpen: ReturnType<typeof vi.fn<PrepareOpenFn>>
   closeDirectories: ReturnType<typeof vi.fn>
   directories: ReturnType<typeof vi.fn>
+  cloneOptions: ReturnType<typeof vi.fn>
+  cloneProject: ReturnType<typeof vi.fn>
+  cancelClone: ReturnType<typeof vi.fn>
 }
 
 function setInputValue(input: HTMLInputElement, value: string): void {
@@ -107,6 +111,15 @@ describe('CodexHostWorkspacePicker', () => {
         success: true,
         value: { path: '/Users/alice', parent: null, children: [] },
       })),
+      cloneOptions: vi.fn(async () => ({
+        success: true,
+        value: { connected: true, enabled: true },
+      })),
+      cloneProject: vi.fn(async ({ parent, name }) => ({
+        success: true,
+        value: { path: parent + '/' + name },
+      })),
+      cancelClone: vi.fn(async () => ({ success: true, value: null })),
     }
     ;(window as unknown as { cclinkStudio: unknown }).cclinkStudio = {
       codexHostWorkspace: api,
@@ -599,6 +612,79 @@ describe('CodexHostWorkspacePicker', () => {
       path: '/Users/alice/Desktop/demo',
     })
   })
+  function findButton(label: string) {
+    return Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === label,
+    )
+  }
+  it('clones into the selected folder, opens the result and only retries opening', async () => {
+    vi.stubGlobal('crypto', { randomUUID: () => 'request-1' })
+    try {
+      api.directories.mockImplementation(async ({ path }) => ({
+        success: true,
+        value: { path, parent: null, children: ['Projects'] },
+      }))
+      const { onOpened } = await mountPicker()
+      expect(findButton('从 Git 克隆')?.disabled).toBe(true)
+      await clickButton('浏览目录')
+      await clickButton('Projects')
+      await clickButton('从 Git 克隆')
+      const input = container.querySelector<HTMLInputElement>('.chf-clone input')!
+      await act(async () => setInputValue(input, 'https://github.com/acme/web'))
+      api.prepareOpen.mockResolvedValueOnce({
+        success: true,
+        value: { ok: false, code: 'UNREACHABLE', message: '断线' },
+      })
+      await clickButton('克隆并打开')
+      await flushMicrotasks()
+      expect(api.cloneProject).toHaveBeenCalledWith(
+        expect.objectContaining({ machineId: STUDY_ID, parent: '/Users/alice/Projects' }),
+      )
+      expect(openWorkspaceRef).not.toHaveBeenCalled()
+      await clickButton('重试打开')
+      await flushMicrotasks()
+      expect(api.cloneProject).toHaveBeenCalledTimes(1)
+      expect(openWorkspaceRef).toHaveBeenCalledWith(
+        expect.objectContaining({ path: '/Users/alice/Projects/web' }),
+        expect.anything(),
+      )
+      expect(onOpened).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps the folder position on return and hides cloning in a shared folder', async () => {
+    await mountPicker()
+    await clickButton('浏览目录')
+    await clickButton('从 Git 克隆')
+    expect(container.querySelector<HTMLElement>('.chf:not(.chf-clone)')?.hidden).toBe(true)
+    await clickButton('← 返回目录')
+    expect(container.querySelector('.chf-clone')).toBeNull()
+    expect(findButton('从 Git 克隆')?.disabled).toBe(false)
+    expect(api.directories).toHaveBeenCalledTimes(1)
+
+    api.listProjects.mockResolvedValue({
+      success: true,
+      value: { ...studyProjects, sharedFolder: true },
+    })
+    await clickButton('刷新项目列表')
+    await flushMicrotasks()
+    await clickButton('浏览目录')
+    expect(findButton('从 Git 克隆')).toBeUndefined()
+  })
+
+  it('keeps the original picker when the machine has no first-clone capability', async () => {
+    api.listProjects.mockResolvedValue({
+      success: true,
+      value: { ...studyProjects, firstClone: undefined },
+    })
+    await mountPicker()
+    await clickButton('浏览目录')
+    expect(findButton('从 Git 克隆')).toBeUndefined()
+    expect(api.cloneOptions).not.toHaveBeenCalled()
+  })
+
   it('discards a late response when switching to known projects', async () => {
     let resolve!: (value: unknown) => void
     api.directories.mockReturnValueOnce(

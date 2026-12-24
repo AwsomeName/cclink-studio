@@ -1,0 +1,598 @@
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { CodexHostMachine } from '@shared/codexhost-workspace'
+import { parseGitHubHttpsRepository } from '@shared/git/project-sync'
+import { isCloneFolderName } from '@shared/git/remote-clone'
+import { IconClose } from '../../components/common/Icons'
+import { useEscapeDismiss } from '../../components/common/dismissable-layer'
+import type { InlineOpenError } from './codexhost-workspace-picker-model'
+import './codexhost-folder-picker.css'
+import './codexhost-clone-form.css'
+
+type CloneAuth = 'saved' | 'temporary' | 'public'
+
+type OptionsState =
+  | { kind: 'loading' }
+  | { kind: 'error'; message: string }
+  | { kind: 'ready'; connected: boolean; enabled: boolean; reason?: string }
+
+type Phase =
+  | { kind: 'form'; notice?: { tone: 'bad' | 'warn'; message: string } }
+  | { kind: 'running'; cancelling: boolean; cancelFailed?: boolean }
+  | { kind: 'unknown'; message: string }
+  | { kind: 'cloned'; path: string; name: string }
+
+const UNKNOWN_MESSAGE = '与远端的通信中断，无法确认克隆是否完成。'
+
+export interface CodexHostCloneFormProps {
+  machine: CodexHostMachine
+  cleanMachineName: string
+  /** Absolute remote folder the new project folder is created in. */
+  parent: string
+  /** The picker is opening the cloned folder. */
+  opening: boolean
+  openError: InlineOpenError | null
+  onStartOpen: (path: string, explicitName?: string) => void
+  /** `attempted` is true once a clone was sent, so the remote folder may have changed. */
+  onBack: (attempted: boolean) => void
+  onRunningChange: (running: boolean) => void
+  onOpenRemoteDevices: () => void
+}
+
+function describeUrlProblem(value: string): string {
+  if (/^https?:\/\/(?:[^/]*@|.*[?#])/iu.test(value)) {
+    return '仓库地址不能包含账号、Token、查询参数或片段，请移除后重试。'
+  }
+  return '暂不支持这个地址。目前仅支持 GitHub HTTPS 仓库，例如 https://github.com/owner/repo.git，不支持 SSH 和其他 Git 服务。'
+}
+
+export function CodexHostCloneForm({
+  machine,
+  cleanMachineName,
+  parent,
+  opening,
+  openError,
+  onStartOpen,
+  onBack,
+  onRunningChange,
+  onOpenRemoteDevices,
+}: CodexHostCloneFormProps): React.ReactElement {
+  const id = useId()
+  const [options, setOptions] = useState<OptionsState>({ kind: 'loading' })
+  const [optionsAttempt, setOptionsAttempt] = useState(0)
+  const [url, setUrl] = useState('')
+  const [editedName, setEditedName] = useState<string | null>(null)
+  const [askingToken, setAskingToken] = useState(false)
+  const [phase, setPhase] = useState<Phase>({ kind: 'form' })
+  const submitButton = useRef<HTMLButtonElement>(null)
+  /** Only the request stored here may change this view or open a project. */
+  const activeRequest = useRef<string | null>(null)
+  const cancelWanted = useRef(false)
+  const attempted = useRef(false)
+  const startOpen = useRef(onStartOpen)
+
+  const repo = parseGitHubHttpsRepository(url)
+  const urlProblem = url.trim() && !repo ? describeUrlProblem(url.trim()) : ''
+  const name = (editedName ?? repo?.name ?? '').trim()
+  const nameValid = isCloneFolderName(name)
+  const nameProblem =
+    !nameValid && (editedName !== null || repo)
+      ? '请输入有效的子目录名，只能是单个文件夹名，不能包含路径或特殊字符。'
+      : ''
+  const base = parent.replace(/\/+$/u, '')
+  const target = base + '/' + (name || '…')
+  const running = phase.kind === 'running'
+  const canSubmit =
+    phase.kind === 'form' &&
+    !opening &&
+    options.kind === 'ready' &&
+    options.enabled &&
+    !!repo &&
+    nameValid
+
+  useEffect(() => {
+    startOpen.current = onStartOpen
+  }, [onStartOpen])
+
+  useEffect(() => {
+    onRunningChange(running)
+  }, [onRunningChange, running])
+
+  useEffect(() => {
+    let live = true
+    const load = async (): Promise<void> => {
+      let next: OptionsState
+      try {
+        const result = await window.cclinkStudio.codexHostWorkspace.cloneOptions({
+          machineId: machine.id,
+        })
+        next = result.success
+          ? { kind: 'ready', ...result.value }
+          : { kind: 'error', message: result.error.message }
+      } catch {
+        next = { kind: 'error', message: '暂时无法确认克隆条件，请重试。' }
+      }
+      if (live) setOptions(next)
+    }
+    void load()
+    return () => {
+      live = false
+    }
+  }, [machine.id, optionsAttempt])
+
+  // Closing the panel or switching computers stops the clone and drops its late result.
+  useEffect(() => {
+    const api = window.cclinkStudio.codexHostWorkspace
+    return () => {
+      const requestId = activeRequest.current
+      activeRequest.current = null
+      if (requestId) void api.cancelClone({ requestId }).catch(() => {})
+    }
+  }, [])
+
+  useEscapeDismiss(!opening, () => {
+    if (askingToken) closeToken()
+    else if (running) void cancel()
+    else onBack(attempted.current)
+  })
+
+  function reloadOptions(): void {
+    setOptions({ kind: 'loading' })
+    setOptionsAttempt((value) => value + 1)
+  }
+
+  function closeToken(): void {
+    setAskingToken(false)
+    submitButton.current?.focus()
+  }
+
+  function submit(): void {
+    if (!canSubmit || options.kind !== 'ready') return
+    if (options.connected) void clone('saved')
+    else setAskingToken(true)
+  }
+
+  async function clone(auth: CloneAuth, token?: string): Promise<void> {
+    if (!canSubmit || !repo || activeRequest.current) return
+    const requestId = crypto.randomUUID()
+    activeRequest.current = requestId
+    cancelWanted.current = false
+    attempted.current = true
+    setAskingToken(false)
+    setPhase({ kind: 'running', cancelling: false })
+
+    let next: Phase
+    try {
+      const result = await window.cclinkStudio.codexHostWorkspace.cloneProject({
+        machineId: machine.id,
+        requestId,
+        parent,
+        url: repo.url,
+        name,
+        ...(auth === 'temporary' ? { auth, token: token ?? '' } : { auth }),
+      })
+      if (result.success) next = { kind: 'cloned', path: result.value.path, name }
+      else if (result.error.code === 'CLONE_UNKNOWN')
+        next = { kind: 'unknown', message: result.error.message || UNKNOWN_MESSAGE }
+      else
+        next = {
+          kind: 'form',
+          notice: { tone: cancelWanted.current ? 'warn' : 'bad', message: result.error.message },
+        }
+    } catch {
+      // The request may already have reached the remote computer, so this is not a plain failure.
+      next = { kind: 'unknown', message: UNKNOWN_MESSAGE }
+    }
+
+    if (activeRequest.current !== requestId) return
+    activeRequest.current = null
+    setPhase(next)
+    // The saved GitHub sign-in may be what failed; read it again before the next attempt.
+    if (next.kind === 'form') reloadOptions()
+    if (next.kind === 'cloned' && !cancelWanted.current) startOpen.current(next.path, next.name)
+  }
+
+  async function cancel(): Promise<void> {
+    const requestId = activeRequest.current
+    if (!requestId || phase.kind !== 'running' || phase.cancelling) return
+    cancelWanted.current = true
+    setPhase({ kind: 'running', cancelling: true })
+    let accepted: boolean
+    try {
+      const result = await window.cclinkStudio.codexHostWorkspace.cancelClone({ requestId })
+      accepted = result.success
+    } catch {
+      accepted = false
+    }
+    // Once accepted, cloneProject itself reports how the remote task ended.
+    if (!accepted && activeRequest.current === requestId)
+      setPhase({ kind: 'running', cancelling: false, cancelFailed: true })
+  }
+
+  function renderForm(notice: Extract<Phase, { kind: 'form' }>['notice']): React.ReactElement {
+    return (
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          submit()
+        }}
+      >
+        <div className="chf-clone-body">
+          <div className="chf-clone-field">
+            <label htmlFor={id + '-url'}>仓库地址</label>
+            <input
+              id={id + '-url'}
+              value={url}
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="https://github.com/owner/repo.git"
+              aria-invalid={!!urlProblem}
+              aria-describedby={id + '-url-hint'}
+              onChange={(event) => setUrl(event.target.value)}
+            />
+            <small
+              id={id + '-url-hint'}
+              className={urlProblem ? 'bad' : undefined}
+              role={urlProblem ? 'alert' : undefined}
+            >
+              {urlProblem || '目前仅支持 GitHub HTTPS 地址'}
+            </small>
+          </div>
+          <div className="chf-clone-row">
+            <div className="chf-clone-field">
+              <label htmlFor={id + '-parent'}>远端父目录</label>
+              <input id={id + '-parent'} value={parent} title={parent} readOnly />
+            </div>
+            <div className="chf-clone-field">
+              <label htmlFor={id + '-name'}>子目录名</label>
+              <input
+                id={id + '-name'}
+                value={editedName ?? repo?.name ?? ''}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="根据仓库地址自动填写"
+                aria-invalid={!!nameProblem}
+                aria-describedby={nameProblem ? id + '-name-hint' : undefined}
+                onChange={(event) => setEditedName(event.target.value)}
+              />
+            </div>
+          </div>
+          {nameProblem && (
+            <small id={id + '-name-hint'} className="bad" role="alert">
+              {nameProblem}
+            </small>
+          )}
+          <div className="chf-clone-target">
+            <span>完整远端目标</span>
+            <code>{target}</code>
+            <small>在“{cleanMachineName}”上新建这个文件夹并克隆，不会覆盖已有目录。</small>
+          </div>
+          {renderOptions()}
+          {notice && (
+            <div className={'chs-picker-callout ' + notice.tone} role="alert">
+              {notice.message}
+            </div>
+          )}
+        </div>
+        <footer>
+          <span>目标电脑：{cleanMachineName}</span>
+          <button
+            type="button"
+            className="chs-picker-secondary-btn"
+            onClick={() => onBack(attempted.current)}
+          >
+            取消
+          </button>
+          <button
+            ref={submitButton}
+            type="submit"
+            className="chs-picker-primary-btn"
+            disabled={!canSubmit}
+          >
+            克隆并打开
+          </button>
+        </footer>
+      </form>
+    )
+  }
+
+  function renderOptions(): React.ReactElement {
+    if (options.kind === 'loading')
+      return <small aria-live="polite">正在确认克隆条件和 GitHub 连接状态…</small>
+    if (options.kind === 'error')
+      return (
+        <div className="chs-picker-callout warn" role="alert">
+          {options.message}
+          <button type="button" className="chs-picker-link-btn" onClick={reloadOptions}>
+            重新检查
+          </button>
+        </div>
+      )
+    if (!options.enabled)
+      return (
+        <div className="chs-picker-callout warn" role="alert">
+          {options.reason || '当前连接暂不支持从 Git 克隆。'}
+          <button type="button" className="chs-picker-link-btn" onClick={reloadOptions}>
+            重新检查
+          </button>
+        </div>
+      )
+    return (
+      <small>
+        {options.connected
+          ? '使用 Studio 已连接的 GitHub 账号，无需填写 Token。'
+          : 'Studio 尚未连接 GitHub。提交时可填写仅本次使用的 Token，公开仓库可跳过。'}
+      </small>
+    )
+  }
+
+  function renderRunning(state: Extract<Phase, { kind: 'running' }>): React.ReactElement {
+    return (
+      <div className="chf-clone-body">
+        <div className="cclink-panel-state chs-picker-opening-state chf-clone-state" role="status">
+          <div className="chs-picker-spinner" aria-hidden="true" />
+          <strong>{state.cancelling ? '正在取消克隆…' : '正在克隆“' + name + '”…'}</strong>
+          <span>
+            {cleanMachineName} · {target}
+          </span>
+          <small>
+            {state.cancelling
+              ? '正在等待远端确认，完成后会显示结果。'
+              : '由远端电脑直接下载，仓库较大时需要更久。关闭窗口会取消克隆。'}
+          </small>
+          {state.cancelFailed && <small className="bad">取消请求未送达，克隆可能仍在进行。</small>}
+          <button
+            type="button"
+            className="chs-picker-secondary-btn"
+            disabled={state.cancelling}
+            onClick={() => void cancel()}
+          >
+            {state.cancelFailed ? '重试取消' : '取消克隆'}
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  function renderUnknown(message: string): React.ReactElement {
+    return (
+      <>
+        <div className="chf-clone-body">
+          <div className="chs-picker-callout warn" role="alert">
+            <strong>克隆结果待确认</strong>
+            <span>{message}</span>
+            <span>为避免重复克隆，Studio 不会自动重试。请返回目录，检查目标文件夹是否完整。</span>
+          </div>
+          <div className="chf-clone-target">
+            <span>完整远端目标</span>
+            <code>{target}</code>
+          </div>
+        </div>
+        <footer>
+          <span>目标电脑：{cleanMachineName}</span>
+          <button type="button" className="chs-picker-primary-btn" onClick={() => onBack(true)}>
+            返回目录检查
+          </button>
+        </footer>
+      </>
+    )
+  }
+
+  function renderCloned(state: Extract<Phase, { kind: 'cloned' }>): React.ReactElement {
+    const authFailed =
+      openError?.code === 'AUTH_FAILED' || openError?.code === 'LOCAL_TOKEN_REJECTED'
+    return (
+      <>
+        <div className="chf-clone-body">
+          <div
+            className={'chs-picker-callout ' + (openError ? 'bad' : '')}
+            role={openError ? 'alert' : 'status'}
+          >
+            <strong>
+              {opening
+                ? '克隆完成，正在打开项目…'
+                : openError
+                  ? '克隆已完成，但打开失败'
+                  : '克隆已完成，项目尚未打开'}
+            </strong>
+            {openError && (
+              <span>
+                {openError.title}。{openError.body}
+              </span>
+            )}
+            {authFailed && (
+              <button type="button" className="chs-picker-link-btn" onClick={onOpenRemoteDevices}>
+                更新连接
+              </button>
+            )}
+          </div>
+          <div className="chf-clone-target">
+            <span>项目位置</span>
+            <code>{state.path}</code>
+          </div>
+        </div>
+        <footer>
+          <span>目标电脑：{cleanMachineName}</span>
+          <button
+            type="button"
+            className="chs-picker-secondary-btn"
+            disabled={opening}
+            onClick={() => onBack(true)}
+          >
+            返回目录
+          </button>
+          <button
+            type="button"
+            className="chs-picker-primary-btn"
+            disabled={opening}
+            onClick={() => onStartOpen(state.path, state.name)}
+          >
+            {openError ? '重试打开' : '打开项目'}
+          </button>
+        </footer>
+      </>
+    )
+  }
+
+  return (
+    <div className="chf chf-clone">
+      <div className="chf-clone-title">
+        {phase.kind === 'form' && (
+          <button
+            type="button"
+            className="chs-picker-back"
+            onClick={() => onBack(attempted.current)}
+          >
+            ← 返回目录
+          </button>
+        )}
+        <strong>从 Git 克隆到 {cleanMachineName}</strong>
+      </div>
+      {phase.kind === 'form'
+        ? renderForm(phase.notice)
+        : phase.kind === 'running'
+          ? renderRunning(phase)
+          : phase.kind === 'unknown'
+            ? renderUnknown(phase.message)
+            : renderCloned(phase)}
+      {askingToken && repo && (
+        <TemporaryTokenDialog
+          source={'github.com/' + repo.owner + '/' + repo.name}
+          destination={cleanMachineName + ' · ' + target}
+          onClose={closeToken}
+          onSkip={() => void clone('public')}
+          onSubmit={(token) => void clone('temporary', token)}
+        />
+      )}
+    </div>
+  )
+}
+
+/** The token lives only in this uncontrolled input and is wiped on every way out. */
+function TemporaryTokenDialog({
+  source,
+  destination,
+  onClose,
+  onSkip,
+  onSubmit,
+}: {
+  source: string
+  destination: string
+  onClose: () => void
+  onSkip: () => void
+  onSubmit: (token: string) => void
+}): React.ReactElement {
+  const id = useId()
+  const dialog = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [filled, setFilled] = useState(false)
+
+  useLayoutEffect(() => {
+    const element = input.current
+    element?.focus()
+    return () => {
+      if (element) element.value = ''
+    }
+  }, [])
+
+  function takeToken(): string {
+    const element = input.current
+    if (!element) return ''
+    const token = element.value.trim()
+    element.value = ''
+    setFilled(false)
+    return token
+  }
+
+  function leave(action: () => void): void {
+    takeToken()
+    action()
+  }
+
+  function confirm(): void {
+    const token = takeToken()
+    if (token) onSubmit(token)
+  }
+
+  function keepFocusInside(event: React.KeyboardEvent): void {
+    if (event.key !== 'Tab') return
+    const controls = Array.from(
+      dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input') ?? [],
+    )
+    const edge = event.shiftKey ? controls[0] : controls.at(-1)
+    if (document.activeElement !== edge) return
+    event.preventDefault()
+    ;(event.shiftKey ? controls.at(-1) : controls[0])?.focus()
+  }
+
+  return (
+    <div
+      className="chf-token-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) leave(onClose)
+      }}
+    >
+      <div
+        ref={dialog}
+        className="chf-token"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={id + '-title'}
+        onKeyDown={keepFocusInside}
+      >
+        <div className="chf-token-head">
+          <strong id={id + '-title'}>临时 Git Token</strong>
+          <button
+            type="button"
+            className="chs-picker-close"
+            aria-label="关闭 Token 窗口"
+            onClick={() => leave(onClose)}
+          >
+            <IconClose size={14} />
+          </button>
+        </div>
+        <div className="chf-token-body">
+          <dl>
+            <dt>源仓库</dt>
+            <dd>{source}</dd>
+            <dt>克隆到</dt>
+            <dd>{destination}</dd>
+          </dl>
+          <div className="chf-clone-field">
+            <label htmlFor={id + '-token'}>GitHub Token</label>
+            <input
+              ref={input}
+              id={id + '-token'}
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => setFilled(!!event.target.value.trim())}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                event.preventDefault()
+                confirm()
+              }}
+            />
+            <small>仅用于本次克隆，不会保存。建议使用只读且限定仓库的 Token。</small>
+          </div>
+        </div>
+        <div className="chf-token-foot">
+          <button type="button" className="chs-picker-link-btn" onClick={() => leave(onSkip)}>
+            公开仓库，跳过
+          </button>
+          <button type="button" className="chs-picker-secondary-btn" onClick={() => leave(onClose)}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="chs-picker-primary-btn"
+            disabled={!filled}
+            onClick={confirm}
+          >
+            继续
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

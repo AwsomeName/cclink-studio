@@ -161,3 +161,5 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0088 我的空间里的个人记忆](0088-personal-memory.md) accepted。GitHub 与 Cloudflare 独立选择文件夹并分别核验状态，Agent 搜索和单条注入另行控制。首版支持一键部署 Cloudflare 私人只读服务，上传范围另行确认。
 
 - [0089 桌面端增量更新](0089-incremental-desktop-updates.md) rejected。放弃版本差分和分块更新，首次安装与所有版本升级统一使用完整 DMG。
+
+- [0090 CodexHost 远端首次克隆](0090-codexhost-first-clone.md) proposed。目录选择器发起单次克隆，隔离验收原生终端路径，正式版权限不变。
