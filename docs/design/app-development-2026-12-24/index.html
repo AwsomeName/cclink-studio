@@ -1,0 +1,2216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Studio · App 开发工作台 — 栖页</title>
+<style>
+:root {
+  --bg-deep: #111317;
+  --bg-main: #15171c;
+  --bg-panel: #181a1f;
+  --bg-card: #1f2229;
+  --bg-hover: #262a33;
+  --border: #2a2e38;
+  --border-strong: #373d4a;
+  --text: #e6e8ec;
+  --text-dim: #9aa0ad;
+  --text-muted: #687080;
+  --accent: #3b82f6;
+  --accent-bg: rgba(59,130,246,0.14);
+  --accent-border: rgba(59,130,246,0.45);
+  --status-bar: #2563eb;
+  --green: #22c55e;
+  --green-bg: rgba(34,197,94,0.13);
+  --amber: #f59e0b;
+  --amber-bg: rgba(245,158,11,0.14);
+  --red: #ef4444;
+  --red-bg: rgba(239,68,68,0.14);
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; background: var(--bg-deep); color: var(--text); font-family: var(--font-sans); font-size: 13px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+button, input, textarea, select { font: inherit; color: inherit; background: none; border: none; outline: none; }
+button { cursor: pointer; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-thumb { background: #303540; border-radius: 3px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+.app-shell { display: flex; flex-direction: column; height: 100vh; width: 100vw; }
+
+/* Top Chrome */
+.topbar { height: 38px; background: var(--bg-panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 0 10px; gap: 10px; flex-shrink: 0; user-select: none; }
+.topbar-left, .topbar-right { display: flex; align-items: center; gap: 6px; }
+.icon-btn { width: 26px; height: 26px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-dim); transition: background .15s, color .15s; }
+.icon-btn:hover { background: var(--bg-hover); color: var(--text); }
+.icon-btn.faded { opacity: 0.42; cursor: default; }
+.proj-tab { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 5px; background: #1e2430; border: 1px solid var(--accent-border); color: #fff; font-size: 12px; font-weight: 500; }
+.proj-tab .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.global-search { flex: 0 1 280px; min-width: 140px; height: 26px; background: var(--bg-deep); border: 1px solid var(--border); border-radius: 5px; display: flex; align-items: center; padding: 0 8px; gap: 6px; color: var(--text-muted); font-size: 12px; }
+.global-search input { flex: 1; font-size: 12px; color: var(--text); }
+.kbd { font-family: var(--font-mono); font-size: 10px; padding: 1px 4px; border-radius: 3px; background: var(--bg-card); border: 1px solid var(--border); color: var(--text-muted); }
+.shell-link { font-size: 12px; color: var(--text-muted); padding: 3px 6px; border-radius: 4px; opacity: 0.55; cursor: default; }
+.proto-badge { font-size: 11px; color: #93c5fd; background: rgba(59,130,246,0.12); border: 1px solid rgba(59,130,246,0.3); padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+.btn-xs { height: 24px; padding: 0 8px; border-radius: 4px; font-size: 12px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-dim); display: inline-flex; align-items: center; gap: 4px; transition: .15s; white-space: nowrap; }
+.btn-xs:hover { border-color: var(--border-strong); color: var(--text); background: var(--bg-hover); }
+.btn-xs.active { background: var(--accent-bg); border-color: var(--accent-border); color: #93c5fd; }
+
+/* Main 3-column body */
+.workspace-body { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+
+/* Left Sidebar */
+.left-rail { width: 232px; flex-shrink: 0; background: var(--bg-panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; position: relative; }
+.cap-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 8px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.cap-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 6px 2px; border-radius: 6px; color: var(--text-dim); font-size: 11px; border: 1px solid transparent; transition: .15s; }
+.cap-tile:hover:not(.faded) { background: var(--bg-hover); color: var(--text); }
+.cap-tile.faded { opacity: 0.42; cursor: default; }
+.cap-tile.active { background: var(--accent-bg); border-color: var(--accent-border); color: #93c5fd; }
+.all-popover { position: absolute; left: 8px; top: 158px; width: 216px; background: #20242c; border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px; box-shadow: 0 12px 28px rgba(0,0,0,0.45); z-index: 40; display: none; }
+.all-popover.open { display: block; }
+.all-popover-title { font-size: 11px; color: var(--text-muted); margin-bottom: 6px; display: flex; justify-content: space-between; }
+.all-app-item { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-radius: 5px; font-size: 12px; color: var(--text); }
+.all-app-item:hover { background: var(--bg-hover); }
+.all-app-item.active { background: var(--accent-bg); border: 1px solid var(--accent-border); color: #93c5fd; }
+
+.tree-section { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.tree-header { padding: 8px 10px 6px; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.tree-title { font-size: 12px; font-weight: 600; color: var(--text-dim); display: flex; align-items: center; gap: 5px; }
+.tree-filters { display: flex; gap: 4px; padding: 0 10px 8px; }
+.pill-filter { flex: 1; text-align: center; font-size: 11px; padding: 3px 4px; border-radius: 4px; color: var(--text-muted); background: transparent; border: 1px solid transparent; }
+.pill-filter:hover { color: var(--text-dim); background: var(--bg-hover); }
+.pill-filter.active { background: var(--bg-card); color: var(--text); border-color: var(--border); }
+.tree-scroll { flex: 1; overflow-y: auto; padding: 0 8px 10px; }
+.tree-overview-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-radius: 5px; margin-bottom: 6px; font-size: 12px; color: var(--text-dim); border: 1px solid transparent; }
+.tree-overview-btn:hover { background: var(--bg-hover); color: var(--text); }
+.tree-overview-btn.active { background: var(--accent-bg); border-color: var(--accent-border); color: #93c5fd; }
+.feat-group { margin-bottom: 6px; }
+.feat-row { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 5px 6px; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--text); }
+.feat-row:hover { background: var(--bg-hover); }
+.feat-row-l { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.feat-row-l span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.screen-list { padding-left: 14px; margin-top: 2px; display: flex; flex-direction: column; gap: 2px; }
+.screen-item { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 5px 8px; border-radius: 5px; font-size: 12px; color: var(--text-dim); border: 1px solid transparent; text-align: left; }
+.screen-item:hover { background: var(--bg-hover); color: var(--text); }
+.screen-item.active { background: #1e2738; border-color: var(--accent-border); color: #fff; }
+.ref-tag { font-size: 10px; color: var(--text-muted); border: 1px solid var(--border); padding: 0 4px; border-radius: 3px; }
+.status-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+.dot-draft { background: var(--amber); }
+.dot-done { background: var(--green); }
+.dot-fail { background: var(--red); }
+.dot-idle { background: var(--text-muted); }
+.left-footer { padding: 8px 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; opacity: 0.6; flex-shrink: 0; }
+
+/* Center Workspace */
+.center-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-main); }
+.center-tabbar { height: 34px; background: var(--bg-panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 0 10px; flex-shrink: 0; }
+.tab-group { display: flex; align-items: center; gap: 4px; height: 100%; }
+.work-tab { height: 100%; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); border-bottom: 2px solid transparent; }
+.work-tab:hover { color: var(--text); }
+.work-tab.active { color: #fff; border-bottom-color: var(--accent); background: rgba(59,130,246,0.06); }
+.top-nav-pills { display: flex; align-items: center; gap: 4px; }
+
+.center-scroll { flex: 1; overflow-y: auto; padding: 14px 18px 24px; min-height: 0; }
+
+/* Feature Header & 4-Station Stepper */
+.feat-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
+.feat-crumb { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.feat-crumb h1 { font-size: 16px; font-weight: 600; color: #fff; }
+.tag { font-size: 11px; padding: 2px 7px; border-radius: 4px; border: 1px solid var(--border); color: var(--text-dim); background: var(--bg-card); }
+.tag-green { color: #86efac; background: var(--green-bg); border-color: rgba(34,197,94,0.35); }
+.tag-amber { color: #fcd34d; background: var(--amber-bg); border-color: rgba(245,158,11,0.35); }
+.tag-red { color: #fca5a5; background: var(--red-bg); border-color: rgba(239,68,68,0.35); }
+.tag-blue { color: #93c5fd; background: var(--accent-bg); border-color: var(--accent-border); }
+
+.stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+.step-btn { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 6px; background: var(--bg-panel); border: 1px solid var(--border); text-align: left; transition: .15s; }
+.step-btn:hover { border-color: var(--border-strong); background: var(--bg-card); }
+.step-btn.active { border-color: var(--accent); background: rgba(59,130,246,0.1); }
+.step-num { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); margin-right: 6px; }
+.step-name { font-size: 12px; font-weight: 600; color: var(--text); }
+.step-state { font-size: 11px; color: var(--text-muted); }
+.step-btn.active .step-name { color: #fff; }
+
+/* Buttons */
+.btn { height: 30px; padding: 0 12px; border-radius: 5px; font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text); transition: .15s; white-space: nowrap; }
+.btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-strong); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: #2563eb; border-color: #2563eb; }
+.btn-danger { background: var(--red-bg); border-color: rgba(239,68,68,0.45); color: #fca5a5; }
+.btn-success { background: var(--green-bg); border-color: rgba(34,197,94,0.45); color: #86efac; }
+
+/* Design Split Layout */
+.design-grid { display: grid; grid-template-columns: 320px minmax(280px, 1fr); gap: 18px; align-items: start; }
+.design-grid > * { min-width: 0; }
+@media (max-width: 1220px) { .design-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; } }
+.panel-box { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+.panel-title { font-size: 13px; font-weight: 600; color: #fff; display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
+.muted { color: var(--text-dim); font-size: 12px; }
+.mono { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+
+/* Mobile Phone Mockup (Light High-Craft UI) */
+.phone-stage { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.seg-control { display: inline-flex; background: var(--bg-deep); border: 1px solid var(--border); border-radius: 6px; padding: 2px; gap: 2px; width: 100%; }
+.seg-btn { flex: 1; padding: 4px 8px; border-radius: 4px; font-size: 11px; color: var(--text-dim); text-align: center; transition: .15s; }
+.seg-btn.active { background: var(--bg-card); color: #fff; font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,0.3); }
+
+.phone-frame { width: 296px; background: #fbfaf7; color: #1c1917; border-radius: 28px; border: 6px solid #262930; box-shadow: 0 14px 34px rgba(0,0,0,0.45); overflow: hidden; display: flex; flex-direction: column; position: relative; }
+.phone-status { height: 24px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; font-weight: 600; color: #57534e; background: #fbfaf7; }
+.net-pill { font-size: 10px; padding: 1px 6px; border-radius: 99px; font-weight: 500; }
+.net-online { background: #ecfdf5; color: #047857; }
+.net-offline { background: #fef2f2; color: #b91c1c; }
+.net-recover { background: #fffbeb; color: #b45309; }
+.phone-nav { padding: 4px 14px 8px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #ece8df; font-size: 11px; color: #78716c; }
+.phone-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-height: 360px; }
+.art-kicker { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: #9a6b32; font-weight: 600; }
+.art-title { font-size: 17px; font-weight: 700; line-height: 1.3; color: #1c1917; }
+.art-meta { font-size: 11px; color: #78716c; display: flex; gap: 8px; }
+.art-cover { width: 100%; height: 118px; border-radius: 10px; overflow: hidden; border: 1px solid #e7e2d8; }
+.art-text { font-size: 12px; line-height: 1.65; color: #44403c; }
+.phone-bar { padding: 10px 14px; background: #f5f2eb; border-top: 1px solid #e7e2d8; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.phone-save-btn { flex: 1; height: 32px; border-radius: 8px; font-size: 12px; font-weight: 600; background: #1c1917; color: #fafaf9; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: .15s; }
+.phone-save-btn:hover { background: #292524; }
+.phone-save-btn.saved { background: #15803d; color: #fff; }
+.phone-save-btn.queued { background: #b45309; color: #fff; }
+.phone-toast { margin: 0 14px 8px; padding: 7px 10px; border-radius: 7px; font-size: 11px; background: #292524; color: #f5f5f4; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.phone-modal-b { position: absolute; inset: 0; background: rgba(28,25,23,0.45); display: flex; align-items: flex-end; padding: 12px; z-index: 5; }
+.phone-sheet { width: 100%; background: #fff; border-radius: 12px; padding: 12px; color: #1c1917; box-shadow: 0 8px 20px rgba(0,0,0,0.2); }
+
+/* Spec Editor */
+.field-group { margin-bottom: 12px; }
+.field-label { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-dim); margin-bottom: 4px; }
+.field-input, .field-textarea { width: 100%; background: var(--bg-deep); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-size: 12px; color: var(--text); line-height: 1.5; }
+.field-input:focus, .field-textarea:focus { border-color: var(--accent); }
+.field-textarea { min-height: 58px; resize: vertical; }
+.spec-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); margin-top: 8px; }
+.notice-bar { padding: 8px 10px; border-radius: 6px; background: rgba(59,130,246,0.08); border: 1px solid rgba(59,130,246,0.25); font-size: 12px; color: #bfdbfe; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.notice-warn { background: var(--amber-bg); border-color: rgba(245,158,11,0.35); color: #fde68a; }
+.notice-err { background: var(--red-bg); border-color: rgba(239,68,68,0.35); color: #fecaca; }
+.notice-ok { background: var(--green-bg); border-color: rgba(34,197,94,0.35); color: #bbf7d0; }
+
+/* Tables & Lists */
+.data-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.data-table th, .data-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+.data-table th { color: var(--text-muted); font-weight: 500; font-size: 11px; background: rgba(255,255,255,0.02); }
+.matrix-cell { padding: 5px 8px; border-radius: 5px; font-size: 11px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-dim); display: inline-flex; align-items: center; gap: 4px; width: 100%; justify-content: center; }
+.matrix-cell:hover { border-color: var(--accent); color: #fff; }
+.matrix-cell.selected { border-color: var(--accent); background: var(--accent-bg); color: #fff; }
+.matrix-cell.ok { border-color: rgba(34,197,94,0.35); color: #86efac; }
+.matrix-cell.miss { border-style: dashed; color: var(--amber); border-color: rgba(245,158,11,0.45); }
+.matrix-cell.fail { border-color: rgba(239,68,68,0.45); color: #fca5a5; background: var(--red-bg); }
+
+/* Right Agent Panel */
+.right-rail { width: 326px; flex-shrink: 0; background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; transition: width .15s; }
+.right-rail.collapsed { width: 0; border-left: none; overflow: hidden; }
+.agent-head { height: 38px; padding: 0 10px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0; }
+.agent-stream { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.msg { padding: 9px 10px; border-radius: 7px; font-size: 12px; line-height: 1.55; }
+.msg-ai { background: var(--bg-card); border: 1px solid var(--border); color: var(--text); }
+.msg-user { background: #1e2a3f; border: 1px solid rgba(59,130,246,0.35); color: #e0f2fe; align-self: flex-end; max-width: 92%; }
+.msg-meta { font-size: 10px; color: var(--text-muted); margin-bottom: 4px; display: flex; justify-content: space-between; }
+.proposal-card { margin-top: 8px; padding: 9px; border-radius: 6px; background: var(--bg-deep); border: 1px solid var(--border-strong); }
+.proposal-card h4 { font-size: 12px; color: #fff; margin-bottom: 4px; }
+.proposal-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.agent-composer { border-top: 1px solid var(--border); padding: 8px 10px; background: var(--bg-panel); flex-shrink: 0; }
+.composer-ref { font-size: 11px; color: var(--text-muted); padding: 3px 6px; background: var(--bg-deep); border: 1px solid var(--border); border-radius: 4px; margin-bottom: 6px; display: flex; justify-content: space-between; }
+.composer-box { background: var(--bg-deep); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.composer-box textarea { width: 100%; min-height: 46px; max-height: 90px; resize: none; font-size: 12px; color: var(--text); }
+.composer-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; gap: 6px; }
+.quick-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.chip { font-size: 11px; padding: 2px 7px; border-radius: 99px; background: var(--bg-card); border: 1px solid var(--border); color: var(--text-dim); }
+.chip:hover { border-color: var(--accent-border); color: #fff; }
+
+/* Bottom Blue Status Bar */
+.statusbar { height: 26px; background: var(--status-bar); color: #fff; font-size: 11px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; flex-shrink: 0; user-select: none; }
+.statusbar-l, .statusbar-r { display: flex; align-items: center; gap: 12px; }
+.status-link { color: rgba(255,255,255,0.92); font-size: 11px; padding: 1px 6px; border-radius: 3px; }
+.status-link:hover { background: rgba(255,255,255,0.16); }
+
+/* Modal */
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.62); display: none; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
+.modal-backdrop.open { display: flex; }
+.modal-box { width: 100%; max-width: 520px; background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: 10px; padding: 16px; box-shadow: 0 20px 50px rgba(0,0,0,0.6); }
+.modal-title { font-size: 14px; font-weight: 600; color: #fff; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
+
+/* Compare Grid */
+.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+.compare-card { background: var(--bg-deep); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+.check-row { display: flex; align-items: flex-start; gap: 8px; padding: 7px 8px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg-deep); margin-bottom: 6px; cursor: pointer; }
+.check-row input { margin-top: 2px; accent-color: var(--accent); }
+.check-row.disabled { opacity: 0.65; cursor: not-allowed; }
+
+/* Overview Home */
+.ov-hero { display: grid; grid-template-columns: minmax(280px, 1fr) 236px; gap: 16px; align-items: stretch; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+@media (max-width: 1120px) { .ov-hero { grid-template-columns: 1fr; } }
+.ov-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.ov-logo { width: 34px; height: 34px; border-radius: 8px; background: linear-gradient(135deg, #2b3a34, #1c242b); border: 1px solid rgba(147,197,253,0.3); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.ov-goal { font-size: 13px; color: var(--text); line-height: 1.6; margin-bottom: 12px; max-width: 560px; }
+.ov-meta-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.ov-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ov-thumb-card { background: #fbfaf7; color: #1c1917; border-radius: 10px; border: 1px solid #303540; overflow: hidden; display: flex; flex-direction: column; cursor: pointer; transition: transform .15s, border-color .15s; }
+.ov-thumb-card:hover { transform: translateY(-1px); border-color: var(--accent); }
+.ov-thumb-svg { height: 104px; width: 100%; overflow: hidden; }
+.ov-thumb-foot { padding: 8px 10px; background: #f5f2eb; border-top: 1px solid #e7e2d8; display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: #44403c; }
+.ov-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(220px, 0.85fr); gap: 14px; align-items: start; }
+@media (max-width: 1160px) { .ov-grid { grid-template-columns: 1fr; } }
+.mini-steps { display: inline-flex; gap: 4px; align-items: center; }
+.mini-step { font-size: 10px; padding: 1px 5px; border-radius: 3px; border: 1px solid var(--border); color: var(--text-muted); background: var(--bg-deep); }
+.mini-step.done { border-color: rgba(34,197,94,0.35); color: #86efac; background: var(--green-bg); }
+.mini-step.curr { border-color: var(--accent-border); color: #93c5fd; background: var(--accent-bg); }
+.mini-step.warn { border-color: rgba(245,158,11,0.4); color: #fcd34d; background: var(--amber-bg); }
+.todo-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 6px; background: var(--bg-deep); border: 1px solid var(--border); margin-bottom: 8px; }
+.todo-item:last-child { margin-bottom: 0; }
+
+/* Generic Scenario Card */
+.scenario-stage { background: var(--bg-deep); border: 1px solid var(--border); border-radius: 8px; padding: 14px; width: 100%; }
+.scenario-preview { background: #fbfaf7; color: #1c1917; border-radius: 10px; border: 1px solid #e7e2d8; padding: 14px; min-height: 170px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; margin-top: 10px; }
+.scenario-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 2px 8px; border-radius: 99px; background: #ede9df; color: #57534e; font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="icon-btn" title="切换左侧栏" onclick="toggleLeft()">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+      </button>
+      <button class="icon-btn" title="产品总览" onclick="setView('overview')">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+      </button>
+      <div class="proj-tab"><span class="dot"></span><span>栖页</span></div>
+      <button class="icon-btn" title="新建功能草案" onclick="openNewFeatureModal()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+    </div>
+
+    <div class="global-search">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>
+      <input id="globalSearchInput" type="text" placeholder="全局搜索功能、画面或用例..." oninput="onSearch(this.value)">
+      <span class="kbd">⌘P</span>
+    </div>
+
+    <div class="topbar-right">
+      <span class="shell-link">微信</span>
+      <span class="shell-link">设置</span>
+      <span class="proto-badge">交互原型 · 模拟执行</span>
+      <button class="btn-xs" onclick="resetPrototype()" title="重置所有模拟状态">重置</button>
+      <button id="toggleRightBtn" class="btn-xs active" onclick="toggleRight()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        对话
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="workspace-body">
+    <!-- Left Rail -->
+    <aside id="leftRail" class="left-rail">
+      <div class="cap-grid">
+        <button class="cap-tile" onclick="setView('overview')">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+          <span>首页</span>
+        </button>
+        <button class="cap-tile faded"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>文件</span></button>
+        <button class="cap-tile" onclick="setView('progress')">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+          <span>进度</span>
+        </button>
+        <button class="cap-tile" onclick="setView('queue')">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+          <span>队列</span>
+        </button>
+        <button class="cap-tile faded"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>同步</span></button>
+        <button class="cap-tile faded"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span>终端</span></button>
+        <button class="cap-tile active" onclick="openAppDev()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+          <span>App开发</span>
+        </button>
+        <button id="allCapBtn" class="cap-tile" onclick="toggleAllPopover()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span>全部</span>
+        </button>
+      </div>
+
+      <!-- Popover for 全部 -->
+      <div id="allPopover" class="all-popover">
+        <div class="all-popover-title"><span>Studio 能力中心</span><button onclick="toggleAllPopover()" style="color:var(--text-muted)">关闭</button></div>
+        <button class="all-app-item active" onclick="openAppDev();toggleAllPopover()"><span>App 开发工作台</span><span class="tag tag-blue">当前</span></button>
+        <div class="all-app-item" style="opacity:.45"><span>文档写作</span><span class="mono">未启用</span></div>
+        <div class="all-app-item" style="opacity:.45"><span>视频创作</span><span class="mono">未启用</span></div>
+      </div>
+
+      <!-- Feature Tree -->
+      <div class="tree-section">
+        <div class="tree-header">
+          <span class="tree-title">功能树</span>
+          <button class="btn-xs" onclick="openNewFeatureModal()">+ 新功能</button>
+        </div>
+        <div class="tree-filters" id="treeFilters"></div>
+        <div class="tree-scroll" id="featureTree"></div>
+      </div>
+
+      <div class="left-footer">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+        <span>项目设置 · 本地工作区</span>
+      </div>
+    </aside>
+
+    <!-- Center Workspace -->
+    <main class="center-pane">
+      <div class="center-tabbar">
+        <div class="tab-group">
+          <button class="work-tab active" onclick="openAppDev()">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+            <span>App 开发</span>
+          </button>
+        </div>
+        <div class="top-nav-pills" id="topNavPills"></div>
+      </div>
+
+      <div class="center-scroll" id="centerContent"></div>
+    </main>
+
+    <!-- Right Native Agent Panel -->
+    <aside id="rightRail" class="right-rail">
+      <div class="agent-head">
+        <div style="display:flex;align-items:center;gap:6px">
+          <span style="font-weight:600;font-size:12px;color:#fff">协作 Agent</span>
+          <span id="agentStatusBadge" class="tag tag-green">空闲</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:4px">
+          <button id="agentLockBtn" class="btn-xs" onclick="toggleAgentLock()" title="切换跟随当前画面或固定目标"></button>
+          <button class="icon-btn" onclick="toggleRight()" title="收折右栏">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="agent-stream" id="agentStream"></div>
+
+      <div class="agent-composer">
+        <div class="composer-ref">
+          <span id="agentTargetLabel">@ 离线收藏 / 保存文章</span>
+          <span class="mono">仅讨论不自动改稿</span>
+        </div>
+        <div class="quick-chips" id="agentQuickChips"></div>
+        <div class="composer-box">
+          <textarea id="agentInput" placeholder="输入讨论意见，或让 Agent 提议修改说明..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendAgentMessage();}"></textarea>
+          <div class="composer-foot">
+            <span class="mono">本机协作 · 写入需确认</span>
+            <button class="btn-xs active" onclick="sendAgentMessage()">发送 ↑</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Bottom Blue Status Bar -->
+  <footer class="statusbar">
+    <div class="statusbar-l">
+      <span>后台工作</span>
+      <span>本机 · 栖页</span>
+      <span id="statusSummary">产品总览 · 栖页</span>
+    </div>
+    <div class="statusbar-r">
+      <span>交互原型 · 模拟执行</span>
+      <button class="status-link" onclick="resetPrototype()">重置状态</button>
+      <span>Studio App 开发</span>
+    </div>
+  </footer>
+</div>
+
+<!-- Universal Modal -->
+<div id="modalBackdrop" class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+  <div class="modal-box" id="modalBox"></div>
+</div>
+
+<script>
+const STORAGE_KEY = 'studio_app_dev_qiye_v2';
+
+function escHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function mountainSvg(prefix) {
+  return `<svg viewBox="0 0 280 120" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="${prefix}_sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#e8dfd1"/>
+        <stop offset="100%" stop-color="#f7f2e8"/>
+      </linearGradient>
+      <linearGradient id="${prefix}_m1" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#6b7f76"/>
+        <stop offset="100%" stop-color="#485a53"/>
+      </linearGradient>
+    </defs>
+    <rect width="280" height="120" fill="url(#${prefix}_sky)"/>
+    <circle cx="218" cy="34" r="16" fill="#e6b87d" opacity="0.85"/>
+    <path d="M0 92 Q52 44 108 76 T220 62 L280 86 L280 120 L0 120 Z" fill="#9fb0a6" opacity="0.65"/>
+    <path d="M-10 105 Q65 50 142 84 T290 72 L290 120 L-10 120 Z" fill="url(#${prefix}_m1)"/>
+    <path d="M0 102 Q90 92 175 104 T280 96 L280 120 L0 120 Z" fill="#2c3a35"/>
+    <rect x="0" y="74" width="280" height="10" fill="#fbfaf7" opacity="0.28"/>
+  </svg>`;
+}
+
+function createInitialState() {
+  return {
+    view: 'overview', // overview | progress | queue | feature
+    editingOverview: false,
+    activeFeatureId: 'f_offline',
+    activeScreenId: 's_save',
+    activeStation: 'design', // design | dev | cases | verify
+    treeFilter: 'all', // all | draft | active
+    searchQuery: '',
+    rightCollapsed: false,
+    leftCollapsed: false,
+    agentLocked: false,
+    agentLockedFeatureId: 'f_offline',
+    agentLockedScreenId: 's_save',
+    product: {
+      name: '栖页',
+      version: 'v1.0',
+      goal: '完成 v1.0 核心弱网阅读闭环：优先定稿并验证「离线收藏 / 保存文章」，保持「稍后清单」与「阅读排版」稳定不回归。',
+      positioning: '面向深度阅读者的轻量离线收藏与批注工具，强调弱网可靠性与无干扰排版。',
+      scope: '本版（v1.0）聚焦「离线收藏」「稍后清单」与「阅读排版」，不引入云端社交与账号体系。',
+      principles: '1. 断网操作零丢失；2. 恢复联网严格幂等去重；3. 交互克制，反馈清晰可预期。'
+    },
+    features: [
+      {
+        id: 'f_offline',
+        name: '离线收藏',
+        isPrimary: true,
+        status: 'draft',
+        designFinalized: false,
+        devStatus: 'idle', // idle | running | done | stale
+        buildVersion: '',
+        buildSeq: 0,
+        lastAppliedFix: '',
+        casesConfirmed: false,
+        casesPreConfirmed: false,
+        testRunStatus: 'idle', // idle | failed | passed | invalidated
+        fixSelected: 'idempotency',
+        walkthrough: { noLoss: false, onceOnly: false, queueClear: false, noRegression: false },
+        signedOff: false,
+        history: [
+          { time: '14:10', text: '初始化主样本「离线收藏 / 保存文章」，等待设计定稿' }
+        ],
+        screens: [
+          {
+            id: 's_save',
+            name: '保存文章',
+            isRef: false,
+            writeTarget: 'specs/offline-save.spec.json',
+            variant: 'A',
+            netState: 'online',
+            saveState: 'unsaved',
+            savedCount: 0,
+            showSheetB: false,
+            spec: {
+              goal: '用户在任意网络状态下点击保存文章，断网时请求持久化入本地队列不丢失，恢复联网后仅保存一次不重复。',
+              offlineRule: '断网点击后立即写入本地队列并切换按钮为「已入离线队列」，底部轻量条提示等待联网自动同步。',
+              recoverRule: '恢复联网时按文章唯一键（articleId）幂等去重重放队列，服务端仅落库一次，状态平滑更新为「已离线保存」。',
+              variantANote: '方案 A：底部轻量条即时反馈 + 恢复自动静默去重同步（推荐，不打断阅读）。',
+              variantBNote: '方案 B：断网点击弹出半屏确认卡，需用户手动确认入队并在联网后手动触发同步。'
+            }
+          },
+          {
+            id: 's_queue_tip',
+            name: '离线队列提示',
+            isRef: true,
+            refOwnerId: 'f_list',
+            refOwnerScreenId: 's_list_main',
+            refOwner: '稍后清单',
+            writeTarget: 'specs/list-queue-tip.spec.json',
+            variant: 'A',
+            spec: {
+              goal: '复用「稍后清单」顶部队列状态条，展示待同步条目数与最近一次同步时间。',
+              offlineRule: '只读引用，本功能不重复开发此组件。',
+              recoverRule: '由「稍后清单」统一维护。'
+            }
+          }
+        ]
+      },
+      {
+        id: 'f_list',
+        name: '稍后清单',
+        isPrimary: false,
+        status: 'active',
+        designFinalized: true,
+        devStatus: 'done',
+        buildVersion: 'v0.9.4',
+        buildSeq: 1,
+        lastAppliedFix: '',
+        casesConfirmed: true,
+        casesPreConfirmed: false,
+        testRunStatus: 'passed',
+        fixSelected: 'idempotency',
+        walkthrough: { noLoss: true, onceOnly: true, queueClear: true, noRegression: true },
+        signedOff: false,
+        history: [{ time: '昨天', text: '完成设计与开发构建 v0.9.4，待最终走查签收' }],
+        screens: [
+          {
+            id: 's_list_main',
+            name: '文章列表',
+            isRef: false,
+            writeTarget: 'specs/reading-list.spec.json',
+            rehearsalStep: 0,
+            spec: {
+              goal: '按收藏时间倒序展示已保存与待同步文章，支持离线全文打开。',
+              trigger: '打开稍后清单并点击待同步或已缓存条目',
+              expected: '已缓存文章直接本地打开，待同步条目显示队列标记，同步完成后不重排滚动位置。'
+            }
+          }
+        ]
+      },
+      {
+        id: 'f_typo',
+        name: '阅读排版',
+        isPrimary: false,
+        status: 'verified',
+        designFinalized: true,
+        devStatus: 'done',
+        buildVersion: 'v0.9.2',
+        buildSeq: 1,
+        lastAppliedFix: '',
+        casesConfirmed: true,
+        casesPreConfirmed: false,
+        testRunStatus: 'passed',
+        fixSelected: 'idempotency',
+        walkthrough: { noLoss: true, onceOnly: true, queueClear: true, noRegression: true },
+        signedOff: true,
+        history: [{ time: '12-20', text: '已通过全部验收并签收，保持现有实现稳定' }],
+        screens: [
+          {
+            id: 's_typo_theme',
+            name: '字体与主题',
+            isRef: false,
+            writeTarget: 'specs/typo-theme.spec.json',
+            rehearsalStep: 0,
+            spec: {
+              goal: '提供纸白、米黄、深灰三套阅读主题与字号档位，即时生效并本地持久化。',
+              trigger: '在阅读页底部呼出排版面板并切换米黄主题与大字号',
+              expected: '正文配色与字号即时切换无闪烁，重启应用后保持上次偏好设置。'
+            }
+          }
+        ]
+      }
+    ],
+    cases: [
+      { id: 'c1', cat: '正常', title: '在线点击保存文章', pre: '网络在线，文章未收藏', action: '点击底部「保存文章」按钮', expected: '接口返回成功，按钮变为「已离线保存」，列表新增 1 条记录', source: '核心验收目标', status: 'ok' },
+      { id: 'c2', cat: '分支', title: '已保存文章再次点击取消', pre: '文章处于已保存状态', action: '再次点击「已离线保存」', expected: '移除本地缓存与收藏状态，按钮恢复未保存', source: '核心验收目标', status: 'ok' },
+      { id: 'c3', cat: '输错拒绝', title: '空文章 ID 拒绝入队', pre: '异常无正文或空 ID 页面', action: '触发保存操作', expected: '拦截请求并提示「文章尚未加载完成」，不写入离线队列', source: '断网时行为规则', status: 'ok' },
+      { id: 'c4', cat: '中断', title: '断网状态下点击保存不丢失', pre: '设备处于断网状态，文章未保存', action: '点击「保存文章」并退出当前页', expected: '请求持久化至本地队列，按钮显示「已入离线队列」，重启后队列仍在', source: '断网时行为规则', status: 'ok' },
+      { id: 'c5', cat: '恢复', title: '恢复联网后同步且仅保存一次', pre: '本地队列含 1 条待保存文章，设备断网', action: '切换网络为恢复联网，完成同步', expected: '队列仅重放 1 次，服务端与本地列表均只出现 1 条记录，无重复', source: '恢复联网去重规则', status: 'ok' },
+      { id: 'c6', cat: '冲突', title: '待同步期间连续点击保存防重', pre: '断网状态已入队', action: '连续快速点击保存按钮 3 次后再恢复联网', expected: '按文章唯一键合并为 1 条待同步任务，恢复后仅保存 1 次', source: '恢复联网去重规则', status: 'miss' }
+    ],
+    selectedCaseId: 'c5',
+    queue: [
+      { id: 'q0', time: '12-20 16:40', featureId: 'f_typo', feature: '阅读排版', title: '批量派工与独立审查（v0.9.2）', status: 'done', detail: '已签收，保留现有实现' },
+      { id: 'q1', time: '昨天 19:12', featureId: 'f_list', feature: '稍后清单', title: '批量派工与独立审查（v0.9.4）', status: 'done', detail: '全部用例通过，待人工走查' }
+    ],
+    messages: [
+      {
+        id: 'm1',
+        role: 'ai',
+        time: '14:12',
+        targetLabel: '产品总览 · 栖页',
+        text: '欢迎来到 Studio App 开发工作台。首页已汇总本版目标与功能四站进度，点击「继续设计 · 保存文章」可进入主样本体验完整闭环，或点击「+ 新功能」预览任意通用功能草案。',
+        proposal: null
+      }
+    ]
+  };
+}
+
+let state = loadState();
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return createInitialState();
+}
+function saveState() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+}
+function resetPrototype() {
+  localStorage.removeItem(STORAGE_KEY);
+  state = createInitialState();
+  renderAll();
+}
+
+function getFeatureById(fid) {
+  return state.features.find(f => f.id === fid) || state.features[0];
+}
+function getScreenById(f, sid) {
+  return f.screens.find(s => s.id === sid) || f.screens[0];
+}
+function getFeature() {
+  return getFeatureById(state.activeFeatureId);
+}
+function getScreen(f = getFeature()) {
+  return getScreenById(f, state.activeScreenId);
+}
+function getAgentTarget() {
+  if (state.agentLocked) {
+    const f = getFeatureById(state.agentLockedFeatureId);
+    const s = getScreenById(f, state.agentLockedScreenId);
+    return { f, s, label: `${f.name} / ${s.name}` };
+  }
+  if (state.view !== 'feature') {
+    return { f: null, s: null, label: state.view === 'overview' ? `产品总览 · ${state.product.name}` : (state.view === 'progress' ? '全局进度' : '执行队列'), isGlobal: true };
+  }
+  const f = getFeature();
+  const s = getScreen(f);
+  return { f, s, label: `${f.name} / ${s.name}` };
+}
+
+function buildGenericCases(name, criteria, trigger, allCovered, safeKey) {
+  const goal = (criteria || `完成「${name}」核心流程并给出清晰可预期的状态反馈`).trim();
+  const act = (trigger || `在「${name}」主场景触发核心操作`).trim();
+  const key = (safeKey ? String(safeKey).replace(/[^a-zA-Z0-9_]/g, '') : 'gc') || 'gc';
+  const p = key + '_c';
+  return [
+    { id: p + '1', cat: '正常', title: `${name}主流程正常完成`, pre: `进入「${name}」默认初始状态`, action: act, expected: goal, source: '核心验收目标', status: 'ok' },
+    { id: p + '2', cat: '分支', title: `${name}取消或二次切换分支`, pre: `「${name}」处于操作确认或已完成态`, action: `取消当前操作或切换至备用选项`, expected: '状态安全回退或切换，不产生脏数据', source: '触发操作', status: 'ok' },
+    { id: p + '3', cat: '输错拒绝', title: `${name}必填项缺失或非法输入拦截`, pre: `输入为空或格式不满足前置条件`, action: `尝试执行「${act}」`, expected: '拦截提交并给出清晰错误提示，不写入无效状态', source: '核心验收目标', status: 'ok' },
+    { id: p + '4', cat: '中断', title: `${name}执行中途退出或断连保护`, pre: `正在执行「${name}」操作`, action: `中途返回上一页或模拟网络中断`, expected: '保留当前草稿或明确提示中断状态，不丢失用户输入', source: '预期结果与反馈', status: 'ok' },
+    { id: p + '5', cat: '恢复', title: `${name}恢复后状态一致与重试`, pre: `从中断或异常状态恢复`, action: `重新进入「${name}」并继续操作`, expected: '自动恢复上次状态或允许安全重试，结果与预期一致', source: '预期结果与反馈', status: 'ok' },
+    { id: p + '6', cat: '冲突', title: `${name}连续重复触发防重保护`, pre: `「${name}」主场景就绪`, action: `短时间内连续多次点击「${act}」`, expected: '防重合并或禁用重复提交，最终仅生效一次', source: '触发操作', status: allCovered ? 'ok' : 'miss' }
+  ];
+}
+
+function getFeatureCases(f) {
+  if (f.isPrimary) return state.cases;
+  const s = f.screens[0];
+  const specKey = `${s.spec.goal || ''}\n||\n${s.spec.trigger || ''}`;
+  const hadCases = Array.isArray(f.cases) && f.cases.length > 0;
+  if (!hadCases || (f.casesSpecKey && f.casesSpecKey !== specKey)) {
+    const allCovered = !hadCases && Boolean(f.casesConfirmed) && !f.casesSpecKey;
+    f.cases = buildGenericCases(f.name, s.spec.goal, s.spec.trigger, allCovered, f.id);
+    f.casesSpecKey = specKey;
+    f.selectedCaseId = f.cases[0].id;
+    if (!allCovered) {
+      f.casesConfirmed = false;
+      f.casesPreConfirmed = false;
+    }
+  } else if (!f.casesSpecKey) {
+    f.casesSpecKey = specKey;
+  }
+  return f.cases;
+}
+function nowTime() {
+  const d = new Date();
+  return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+}
+
+function toggleLeft() {
+  state.leftCollapsed = !state.leftCollapsed;
+  document.getElementById('leftRail').style.display = state.leftCollapsed ? 'none' : 'flex';
+  saveState();
+}
+function toggleRight() {
+  state.rightCollapsed = !state.rightCollapsed;
+  document.getElementById('rightRail').classList.toggle('collapsed', state.rightCollapsed);
+  document.getElementById('toggleRightBtn').classList.toggle('active', !state.rightCollapsed);
+  saveState();
+}
+function toggleAllPopover() {
+  document.getElementById('allPopover').classList.toggle('open');
+}
+function openAppDev() {
+  if (state.view !== 'feature') state.view = 'overview';
+  saveState();
+  renderAll();
+}
+function setView(v) {
+  state.view = v;
+  saveState();
+  renderAll();
+}
+function onSearch(q) {
+  state.searchQuery = q.trim().toLowerCase();
+  renderTree();
+}
+function selectFeatureScreen(fid, sid, station) {
+  state.view = 'feature';
+  state.activeFeatureId = fid;
+  state.activeScreenId = sid;
+  if (station) state.activeStation = station;
+  saveState();
+  renderAll();
+}
+function setStation(st) {
+  state.activeStation = st;
+  saveState();
+  renderAll();
+}
+function toggleOverviewEdit() {
+  state.editingOverview = !state.editingOverview;
+  saveState();
+  renderCenter();
+}
+
+/* Renderers */
+function renderAll() {
+  document.getElementById('leftRail').style.display = state.leftCollapsed ? 'none' : 'flex';
+  document.getElementById('rightRail').classList.toggle('collapsed', state.rightCollapsed);
+  document.getElementById('toggleRightBtn').classList.toggle('active', !state.rightCollapsed);
+  renderTree();
+  renderTopNav();
+  renderCenter();
+  renderAgent();
+  renderStatusBar();
+}
+
+function renderTopNav() {
+  const items = [
+    { id: 'overview', label: '产品总览' },
+    { id: 'progress', label: '进度' },
+    { id: 'queue', label: `队列 (${state.queue.length})` }
+  ];
+  document.getElementById('topNavPills').innerHTML = items.map(it =>
+    `<button class="btn-xs ${state.view===it.id?'active':''}" onclick="setView('${it.id}')">${it.label}</button>`
+  ).join('');
+}
+
+function renderTree() {
+  const filters = [
+    { id: 'all', label: '全部' },
+    { id: 'draft', label: '待定稿' },
+    { id: 'active', label: '进行中' }
+  ];
+  document.getElementById('treeFilters').innerHTML = filters.map(fl =>
+    `<button class="pill-filter ${state.treeFilter===fl.id?'active':''}" onclick="state.treeFilter='${fl.id}';saveState();renderTree()">${fl.label}</button>`
+  ).join('');
+
+  let html = `<button class="tree-overview-btn ${state.view==='overview'?'active':''}" onclick="setView('overview')">
+    <span>产品总览 · ${escHtml(state.product.name)}</span><span class="mono">${escHtml(state.product.version)}</span>
+  </button>`;
+
+  state.features.forEach(f => {
+    if (state.treeFilter === 'draft' && f.designFinalized) return;
+    if (state.treeFilter === 'active' && f.signedOff) return;
+    const matchF = !state.searchQuery || f.name.toLowerCase().includes(state.searchQuery) || f.screens.some(s => s.name.toLowerCase().includes(state.searchQuery));
+    if (!matchF) return;
+
+    const dotCls = f.signedOff ? 'dot-done' : (f.testRunStatus === 'failed' ? 'dot-fail' : (f.designFinalized ? 'dot-idle' : 'dot-draft'));
+    const badge = f.signedOff ? '已验收' : (f.designFinalized ? '已定稿' : '待定稿');
+    html += `<div class="feat-group">
+      <button class="feat-row" onclick="selectFeatureScreen('${f.id}','${f.screens[0].id}')">
+        <span class="feat-row-l"><span class="status-dot ${dotCls}"></span><span>${escHtml(f.name)}</span></span>
+        <span class="mono">${badge}</span>
+      </button>
+      <div class="screen-list">
+        ${f.screens.map(s => {
+          const isAct = state.view === 'feature' && state.activeFeatureId === f.id && state.activeScreenId === s.id;
+          return `<button class="screen-item ${isAct?'active':''}" onclick="selectFeatureScreen('${f.id}','${s.id}')">
+            <span>${escHtml(s.name)}</span>
+            ${s.isRef ? '<span class="ref-tag">引用</span>' : ''}
+          </button>`;
+        }).join('')}
+      </div>
+    </div>`;
+  });
+  document.getElementById('featureTree').innerHTML = html;
+}
+
+function renderStatusBar() {
+  const f = getFeature();
+  const s = getScreen(f);
+  const stMap = { design: '定产品', dev: '开发', cases: '写用例', verify: '迭代与验收' };
+  const txt = state.view === 'feature'
+    ? `${f.name} / ${s.name} · ${stMap[state.activeStation]}${f.buildVersion ? ' · ' + f.buildVersion : ''}`
+    : (state.view === 'overview' ? `产品总览 · ${state.product.name}` : state.view === 'progress' ? '全局四站进度' : '执行队列与历史');
+  document.getElementById('statusSummary').textContent = txt;
+}
+
+function renderCenter() {
+  const el = document.getElementById('centerContent');
+  if (state.view === 'overview') { el.innerHTML = renderOverview(); return; }
+  if (state.view === 'progress') { el.innerHTML = renderProgress(); return; }
+  if (state.view === 'queue') { el.innerHTML = renderQueue(); return; }
+
+  const f = getFeature();
+  const s = getScreen(f);
+  const stations = [
+    { id: 'design', num: '01', name: '定产品', state: f.designFinalized ? '已定稿' : '设计中' },
+    { id: 'dev', num: '02', name: '开发', state: f.devStatus==='done' ? (f.buildVersion||'已完成') : (f.devStatus==='running'?'派工中':f.devStatus==='stale'?'需重跑':'待派工') },
+    { id: 'cases', num: '03', name: '写用例', state: f.casesConfirmed ? (f.casesPreConfirmed && f.devStatus!=='done' ? '已预确认' : '已确认') : '待确认' },
+    { id: 'verify', num: '04', name: '迭代与验收', state: f.signedOff ? '已签收' : (f.testRunStatus==='failed'?'发现失败':f.testRunStatus==='passed'?'待走查':f.testRunStatus==='invalidated'?'旧包失效':'未开始') }
+  ];
+
+  let body = '';
+  if (state.activeStation === 'design') body = renderDesignStation(f, s);
+  else if (state.activeStation === 'dev') body = renderDevStation(f);
+  else if (state.activeStation === 'cases') body = renderCasesStation(f);
+  else body = renderVerifyStation(f);
+
+  const canModifyHeader = !s.isRef && f.devStatus !== 'running';
+
+  el.innerHTML = `
+    <div class="feat-header">
+      <div class="feat-crumb">
+        <h1>${escHtml(f.name)} · ${escHtml(s.name)}</h1>
+        ${s.isRef ? `<span class="tag tag-amber">只读引用 · 来自「${escHtml(s.refOwner)}」</span>` : ''}
+        ${!s.isRef ? (f.signedOff ? '<span class="tag tag-green">最终验收已签收</span>' : (f.designFinalized ? '<span class="tag tag-blue">设计已定稿</span>' : '<span class="tag tag-amber">设计草案</span>')) : ''}
+        ${f.devStatus === 'running' ? '<span class="tag tag-blue">开发中 · 设计已锁定</span>' : ''}
+      </div>
+      <div style="display:flex;gap:6px">
+        <button class="btn" onclick="setView('overview')">返回总览</button>
+        ${!s.isRef ? (!f.designFinalized
+          ? `<button class="btn btn-primary" ${canModifyHeader?'':'disabled'} onclick="finalizeDesign()">确认设计定稿</button>`
+          : `<button class="btn" ${canModifyHeader?'':'disabled'} onclick="openImpactEditModal()">变更已定稿行为</button>`) : ''}
+      </div>
+    </div>
+    <div class="stepper">
+      ${stations.map(st => `
+        <button class="step-btn ${state.activeStation===st.id?'active':''}" onclick="setStation('${st.id}')">
+          <div><span class="step-num">${st.num}</span><span class="step-name">${st.name}</span></div>
+          <span class="step-state">${st.state}</span>
+        </button>
+      `).join('')}
+    </div>
+    ${body}
+  `;
+}
+
+/* Overview Home */
+function renderOverview() {
+  const primary = getFeatureById('f_offline');
+  const primaryNextSt = !primary.designFinalized ? 'design' : primary.devStatus!=='done' ? 'dev' : !primary.casesConfirmed ? 'cases' : 'verify';
+  const primaryCta = !primary.designFinalized ? '继续设计 · 保存文章' : (primary.devStatus!=='done' ? '继续开发 · 保存文章' : (!primary.casesConfirmed ? '继续写用例 · 保存文章' : (primary.signedOff ? '查看验收 · 保存文章' : '继续验收 · 保存文章')));
+
+  const todos = [];
+  state.features.forEach(f => {
+    if (f.signedOff) return;
+    const s0 = f.screens[0];
+    if (!f.designFinalized) {
+      todos.push({ title: `「${f.name}」待设计定稿`, sub: f.isPrimary ? '对比方案 A/B 并确认设计' : `完善「${s0.name}」验收说明并定稿`, btn: '去定稿', fn: `selectFeatureScreen('${f.id}','${s0.id}','design')` });
+    } else if (f.devStatus !== 'done') {
+      todos.push({ title: `「${f.name}」待派工开发`, sub: f.devStatus==='running' ? '正在执行批量派工' : (f.devStatus==='stale' ? '设计已变更，需重新派工' : '设计已定稿，可启动派工'), btn: '去开发', fn: `selectFeatureScreen('${f.id}','${s0.id}','dev')` });
+    } else if (!f.casesConfirmed) {
+      const miss = getFeatureCases(f).filter(c => c.status === 'miss').length;
+      todos.push({ title: `「${f.name}」用例待确认`, sub: miss > 0 ? `仍有 ${miss} 项边界待补缺` : '6 类覆盖完整，可确认', btn: '去写用例', fn: `selectFeatureScreen('${f.id}','${s0.id}','cases')` });
+    } else {
+      todos.push({ title: `「${f.name}」待验收签收`, sub: f.testRunStatus==='failed' ? '存在失败项待修复换包' : '完成模拟执行与本人走查', btn: '去验收', fn: `selectFeatureScreen('${f.id}','${s0.id}','verify')` });
+    }
+  });
+  todos.push({ title: '规划新功能草案', sub: '输入任意通用功能名与验收要求', btn: '+ 新功能', fn: `openNewFeatureModal()` });
+
+  const shortTxt = (t, n) => t && t.length > n ? t.slice(0, n) + '…' : (t || '未填写');
+
+  return `
+    <div class="ov-hero">
+      <div style="display:flex;flex-direction:column;justify-content:space-between">
+        <div>
+          <div class="ov-brand">
+            <div class="ov-logo">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="1.7"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            </div>
+            <div>
+              <div style="display:flex;align-items:center;gap:8px">
+                <h1 style="font-size:17px;font-weight:600;color:#fff">${escHtml(state.product.name)} · 产品迭代工作台</h1>
+                <span class="tag tag-blue">${escHtml(state.product.version)}</span>
+              </div>
+              <div class="muted" style="font-size:11px">通用 App 迭代协作 · 定产品 → 开发 → 写用例 → 验收</div>
+            </div>
+          </div>
+          <div class="ov-goal">${escHtml(state.product.goal)}</div>
+          <div class="ov-meta-pills">
+            <span class="tag" title="${escHtml(state.product.positioning)}">定位：${escHtml(shortTxt(state.product.positioning, 22))}</span>
+            <span class="tag" title="${escHtml(state.product.scope)}">范围：${escHtml(shortTxt(state.product.scope, 24))}</span>
+            <span class="tag" title="${escHtml(state.product.principles)}">原则：${escHtml(shortTxt(state.product.principles, 24))}</span>
+          </div>
+        </div>
+        <div class="ov-actions">
+          <button class="btn btn-primary" onclick="selectFeatureScreen('f_offline','s_save','${primaryNextSt}')">${primaryCta}</button>
+          <button class="btn" onclick="openNewFeatureModal()">+ 新功能</button>
+          <button class="btn" onclick="toggleOverviewEdit()">${state.editingOverview ? '收起产品定义' : '编辑产品定义'}</button>
+        </div>
+      </div>
+
+      <div class="ov-thumb-card" onclick="selectFeatureScreen('f_offline','s_save','design')" title="点击进入主样本设计画布">
+        <div class="ov-thumb-svg">${mountainSvg('ov')}</div>
+        <div class="ov-thumb-foot">
+          <div>
+            <div style="font-weight:600;color:#1c1917">离线收藏 · 保存文章</div>
+            <div style="font-size:10px;color:#78716c">${primary.designFinalized ? '已定稿 · 可查看画布' : '主样本 · 待设计定稿'}</div>
+          </div>
+          <span style="font-weight:600;color:#2563eb">进入 →</span>
+        </div>
+      </div>
+    </div>
+
+    ${state.editingOverview ? `
+      <div class="panel-box" style="margin-bottom:14px">
+        <div class="panel-title"><span>编辑产品定位、范围与原则</span><button class="btn-xs" onclick="toggleOverviewEdit()">完成</button></div>
+        <div class="field-group"><label class="field-label"><span>本版目标</span></label><textarea class="field-textarea" onchange="state.product.goal=this.value;saveState();renderCenter()">${escHtml(state.product.goal)}</textarea></div>
+        <div class="field-group"><label class="field-label"><span>产品定位</span></label><textarea class="field-textarea" onchange="state.product.positioning=this.value;saveState();renderCenter()">${escHtml(state.product.positioning)}</textarea></div>
+        <div class="field-group"><label class="field-label"><span>本版范围</span></label><textarea class="field-textarea" onchange="state.product.scope=this.value;saveState();renderCenter()">${escHtml(state.product.scope)}</textarea></div>
+        <div class="field-group" style="margin-bottom:0"><label class="field-label"><span>设计原则</span></label><textarea class="field-textarea" onchange="state.product.principles=this.value;saveState();renderCenter()">${escHtml(state.product.principles)}</textarea></div>
+      </div>
+    ` : ''}
+
+    <div class="ov-grid">
+      <div class="panel-box">
+        <div class="panel-title">
+          <span>功能地图与四站状态</span>
+          <span class="mono">${state.features.length} 个功能</span>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>功能</th><th>四站状态</th><th style="text-align:right">下一步</th></tr></thead>
+          <tbody>
+            ${state.features.map(f => {
+              const s1 = f.designFinalized ? 'done' : 'curr';
+              const s2 = f.devStatus==='done' ? 'done' : (f.devStatus==='running' ? 'curr' : (f.devStatus==='stale' ? 'warn' : ''));
+              const s3 = f.casesConfirmed ? 'done' : '';
+              const s4 = f.signedOff ? 'done' : (f.testRunStatus==='failed' ? 'warn' : '');
+              const nextSt = !f.designFinalized ? 'design' : (f.devStatus!=='done' ? 'dev' : !f.casesConfirmed ? 'cases' : 'verify');
+              const nextLbl = !f.designFinalized ? '去定稿' : (f.devStatus!=='done' ? '去开发' : !f.casesConfirmed ? '写用例' : (f.signedOff ? '已签收' : '去验收'));
+              return `<tr>
+                <td>
+                  <div style="font-weight:600;color:#fff">${escHtml(f.name)}</div>
+                  <div class="muted" style="font-size:11px">${f.screens.map(s=>escHtml(s.name)+(s.isRef?'(引用)':'')).join(' · ')}</div>
+                </td>
+                <td>
+                  <div class="mini-steps">
+                    <span class="mini-step ${s1}">定产品</span>
+                    <span class="mini-step ${s2}">开发</span>
+                    <span class="mini-step ${s3}">用例</span>
+                    <span class="mini-step ${s4}">验收</span>
+                  </div>
+                </td>
+                <td style="text-align:right"><button class="btn-xs ${!f.signedOff ? 'active' : ''}" onclick="selectFeatureScreen('${f.id}','${f.screens[0].id}','${nextSt}')">${nextLbl}</button></td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel-box">
+        <div class="panel-title">
+          <span>近期待办与决策</span>
+          <button class="btn-xs" onclick="setView('progress')">四站总表</button>
+        </div>
+        ${todos.map(t => `
+          <div class="todo-item">
+            <div style="min-width:0">
+              <div style="font-size:12px;font-weight:500;color:#fff">${escHtml(t.title)}</div>
+              <div class="muted" style="font-size:11px">${escHtml(t.sub)}</div>
+            </div>
+            <button class="btn-xs" onclick="${t.fn}">${escHtml(t.btn)}</button>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+/* Station 1: Design */
+function renderDesignStation(f, s) {
+  if (s.isRef) {
+    return `
+      <div class="notice-bar notice-warn">
+        <span>此画面为只读引用，归属「${escHtml(s.refOwner)}」。引用项不可在此定稿或修改，请前往所属功能维护。</span>
+        <button class="btn-xs active" onclick="selectFeatureScreen('${s.refOwnerId}','${s.refOwnerScreenId}','design')">前往「${escHtml(s.refOwner)}」</button>
+      </div>
+      <div class="panel-box">
+        <div class="panel-title"><span>引用画面说明（只读）</span><span class="tag">来源：${escHtml(s.refOwner)}</span></div>
+        <div class="field-group"><label class="field-label"><span>复用说明</span></label><textarea class="field-textarea" readonly disabled>${escHtml(s.spec.goal)}</textarea></div>
+        <div class="field-group"><label class="field-label"><span>边界说明</span></label><textarea class="field-textarea" readonly disabled>${escHtml(s.spec.offlineRule)}</textarea></div>
+      </div>
+    `;
+  }
+
+  if (!f.isPrimary) {
+    const step = s.rehearsalStep || 0;
+    const steps = [
+      { label: '1. 初始状态', desc: `进入「${f.name} / ${s.name}」默认视图，等待用户操作。` },
+      { label: '2. 触发核心操作', desc: s.spec.trigger || `执行「${f.name}」核心交互动作。` },
+      { label: '3. 预期反馈', desc: s.spec.expected || s.spec.goal }
+    ];
+    const locked = f.devStatus === 'running';
+    return `
+      ${f.designFinalized ? `<div class="notice-bar notice-ok"><span>「${escHtml(f.name)}」设计已定稿。如需调整行为，请点击「变更已定稿行为」。</span></div>` : ''}
+      <div class="design-grid">
+        <div class="panel-box phone-stage">
+          <div class="panel-title" style="width:100%;margin-bottom:4px">
+            <span>独立场景卡 · 三步预演</span>
+            <span class="mono">${escHtml(s.name)}</span>
+          </div>
+          <div class="seg-control">
+            ${steps.map((st, idx) => `<button class="seg-btn ${step===idx?'active':''}" onclick="setRehearsalStep(${idx})">${st.label}</button>`).join('')}
+          </div>
+          <div class="scenario-stage">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="font-weight:600;color:#fff">${escHtml(f.name)} · ${escHtml(s.name)}</span>
+              <span class="tag ${f.designFinalized?'tag-blue':'tag-amber'}">${f.designFinalized?'已定稿':'草案'}</span>
+            </div>
+            <div class="scenario-preview">
+              <div>
+                <span class="scenario-badge">${steps[step].label}</span>
+                <div style="font-size:14px;font-weight:600;margin-top:10px;color:#1c1917">${escHtml(s.name)}</div>
+                <div style="font-size:12px;color:#44403c;margin-top:6px;line-height:1.6">${escHtml(steps[step].desc)}</div>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;border-top:1px solid #e7e2d8;font-size:11px;color:#78716c">
+                <span>通用场景预演（独立数据）</span>
+                <button class="btn-xs" style="background:#1c1917;color:#fff;border-color:#1c1917" onclick="setRehearsalStep(${(step+1)%3})">下一步预演 →</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-box">
+          <div class="panel-title"><span>行为与验收说明（可编辑）</span><span class="mono">${f.designFinalized?'改稿需预览影响':'草稿自动保存'}</span></div>
+          <div class="field-group">
+            <label class="field-label"><span>核心验收目标</span></label>
+            <textarea class="field-textarea" ${locked?'disabled':''} onchange="updateSpecField('goal', this.value)">${escHtml(s.spec.goal)}</textarea>
+          </div>
+          <div class="field-group">
+            <label class="field-label"><span>触发操作</span></label>
+            <textarea class="field-textarea" ${locked?'disabled':''} onchange="updateSpecField('trigger', this.value)">${escHtml(s.spec.trigger || '')}</textarea>
+          </div>
+          <div class="field-group">
+            <label class="field-label"><span>预期结果与反馈</span></label>
+            <textarea class="field-textarea" ${locked?'disabled':''} onchange="updateSpecField('expected', this.value)">${escHtml(s.spec.expected || '')}</textarea>
+          </div>
+          <div class="spec-footer">
+            <span class="muted">确认设计不自动写代码，定稿后可前往「开发」派工或提前「写用例」。</span>
+            <button class="btn btn-primary" ${locked?'disabled':''} onclick="finalizeDesign()">${f.designFinalized ? '变更已定稿行为' : '确认设计定稿'}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  /* Primary Sample: 离线收藏 / 保存文章 */
+  const netLabel = s.netState === 'online' ? '在线' : (s.netState === 'offline' ? '断网' : '恢复联网');
+  const netCls = s.netState === 'online' ? 'net-online' : (s.netState === 'offline' ? 'net-offline' : 'net-recover');
+  const btnLabel = s.saveState === 'saved' ? `已离线保存（${s.savedCount || 1}次）` : (s.saveState === 'queued' ? '已入离线队列 · 待同步' : '保存文章');
+  const btnCls = s.saveState === 'saved' ? 'saved' : (s.saveState === 'queued' ? 'queued' : '');
+  const designLocked = f.devStatus === 'running';
+  const variantLocked = f.signedOff || designLocked;
+
+  let toastHtml = '';
+  if (s.netState === 'offline' && s.saveState === 'queued') {
+    toastHtml = `<div class="phone-toast"><span>${s.variant==='B' ? '方案 B：已确认入队，恢复联网后需手动同步' : '断网已本地持久化，联网后自动保存一次'}</span><span style="color:#fcd34d">队列 1</span></div>`;
+  } else if (s.netState === 'recover' && s.saveState === 'saved') {
+    toastHtml = `<div class="phone-toast"><span>已恢复联网 · 幂等去重完成，仅保存 1 次</span><span style="color:#86efac">OK</span></div>`;
+  } else if (s.variant === 'B' && s.netState === 'recover' && s.saveState === 'queued') {
+    toastHtml = `<div class="phone-toast"><span>方案 B：检测到联网，请手动点击同步</span><button style="color:#93c5fd;font-weight:600" onclick="triggerPhoneSave()">同步</button></div>`;
+  }
+
+  return `
+    ${designLocked ? `<div class="notice-bar notice-warn"><span>当前功能正在开发派工中，设计已锁定不可修改。</span><button class="btn-xs" onclick="setStation('dev')">查看开发进度</button></div>` : ''}
+    ${f.designFinalized && !designLocked ? `<div class="notice-bar notice-ok"><span>设计已定稿（方案 ${s.variant}）。确认设计不会自动写代码，可前往「开发」派工或提前「写用例」。</span><div style="display:flex;gap:6px"><button class="btn-xs" onclick="setStation('dev')">去开发</button><button class="btn-xs" onclick="setStation('cases')">提前写用例</button></div></div>` : ''}
+    <div class="design-grid">
+      <!-- Phone UI Preview -->
+      <div class="panel-box phone-stage">
+        <div class="panel-title" style="width:100%;margin-bottom:4px">
+          <span>可交互原型画布</span>
+          <span class="mono">浅色真机预览</span>
+        </div>
+        <div class="seg-control">
+          <button class="seg-btn ${s.variant==='A'?'active':''}" ${variantLocked?'disabled':''} onclick="switchVariant('A')">方案 A · 轻量条</button>
+          <button class="seg-btn ${s.variant==='B'?'active':''}" ${variantLocked?'disabled':''} onclick="switchVariant('B')">方案 B · 弹窗确认</button>
+        </div>
+        <div class="seg-control">
+          <button class="seg-btn ${s.netState==='online'?'active':''}" onclick="setPhoneNet('online')">在线</button>
+          <button class="seg-btn ${s.netState==='offline'?'active':''}" onclick="setPhoneNet('offline')">断网</button>
+          <button class="seg-btn ${s.netState==='recover'?'active':''}" onclick="setPhoneNet('recover')">恢复联网</button>
+        </div>
+
+        <div class="phone-frame">
+          <div class="phone-status">
+            <span>09:41</span>
+            <span class="net-pill ${netCls}">${netLabel}</span>
+          </div>
+          <div class="phone-nav">
+            <span>← 栖页 · 专栏</span>
+            <span>方案 ${s.variant}</span>
+          </div>
+          <div class="phone-body">
+            <div class="art-kicker">山脊纪事 · 深度长文</div>
+            <div class="art-title">秋雾与松林：在无信号的山谷里重拾慢阅读</div>
+            <div class="art-meta"><span>林屿 · 8 分钟阅读</span><span>·</span><span>离线友好</span></div>
+            <div class="art-cover">${mountainSvg('ph')}</div>
+            <div class="art-text">当列车驶入隧道，信号格归零的那一刻，真正考验阅读工具的并非云端同步速度，而是此刻点击「保存」是否依然笃定不丢。</div>
+          </div>
+          ${toastHtml}
+          <div class="phone-bar">
+            <button class="phone-save-btn ${btnCls}" onclick="triggerPhoneSave()">${btnLabel}</button>
+          </div>
+          ${s.showSheetB ? `
+            <div class="phone-modal-b">
+              <div class="phone-sheet">
+                <div style="font-weight:600;font-size:13px;margin-bottom:4px">当前处于断网状态（方案 B）</div>
+                <div style="font-size:11px;color:#57534e;margin-bottom:10px">是否将本文加入离线队列？恢复联网后需手动确认同步。</div>
+                <div style="display:flex;gap:6px;justify-content:flex-end">
+                  <button class="btn-xs" style="color:#57534e;background:#f5f5f4;border-color:#d6d3d1" onclick="cancelSheetB()">取消</button>
+                  <button class="btn-xs" style="background:#1c1917;color:#fff;border-color:#1c1917" onclick="confirmSheetB()">确认入队</button>
+                </div>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+        <div class="muted" style="font-size:11px;text-align:center">点击「断网 → 保存文章 → 恢复联网」体验主链路交互</div>
+      </div>
+
+      <!-- Editable Spec Panel -->
+      <div class="panel-box">
+        <div class="panel-title">
+          <span>行为与体验说明（可编辑）</span>
+          <span class="mono">${f.signedOff ? '已签收 · 改稿需走变更' : (designLocked ? '开发中锁定' : '设计定稿后生效')}</span>
+        </div>
+        <div class="notice-bar" style="margin-bottom:10px">
+          <span>当前选中：<strong>方案 ${s.variant}</strong> — ${escHtml(s.variant==='A' ? s.spec.variantANote : s.spec.variantBNote)}</span>
+        </div>
+        <div class="field-group">
+          <label class="field-label"><span>核心验收目标</span></label>
+          <textarea class="field-textarea" ${designLocked?'disabled':''} onchange="updateSpecField('goal', this.value)">${escHtml(s.spec.goal)}</textarea>
+        </div>
+        <div class="field-group">
+          <label class="field-label"><span>断网时行为规则</span></label>
+          <textarea class="field-textarea" ${designLocked?'disabled':''} onchange="updateSpecField('offlineRule', this.value)">${escHtml(s.spec.offlineRule)}</textarea>
+        </div>
+        <div class="field-group">
+          <label class="field-label"><span>恢复联网去重规则</span></label>
+          <textarea class="field-textarea" ${designLocked?'disabled':''} onchange="updateSpecField('recoverRule', this.value)">${escHtml(s.spec.recoverRule)}</textarea>
+        </div>
+        <div class="spec-footer">
+          <span class="muted">确认设计不自动写代码；签收后修改需走变更预览。</span>
+          <div style="display:flex;gap:8px">
+            <button class="btn" onclick="sendQuickPrompt('请审查当前行为说明是否覆盖断网与恢复边界')">请 Agent 审查</button>
+            <button class="btn btn-primary" ${designLocked?'disabled':''} onclick="finalizeDesign()">${f.designFinalized ? '变更已定稿行为' : '确认设计定稿'}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/* Station 2: Dev */
+function renderDevStation(f) {
+  const s = f.screens[0];
+  const canStart = f.designFinalized && (f.devStatus === 'idle' || f.devStatus === 'stale');
+  const scopeRows = f.isPrimary
+    ? `
+      <tr><td><strong>${escHtml(f.name)} / ${escHtml(s.name)}</strong></td><td><span class="tag tag-blue">本次开发</span></td><td>按最新定稿（方案 ${s.variant}）生成离线队列与恢复重放逻辑</td></tr>
+      <tr><td>离线收藏 / 离线队列提示</td><td><span class="tag">跳过引用</span></td><td>归属「稍后清单」的只读引用画面，避免重复生成组件</td></tr>
+      <tr><td>阅读排版 / 字体与主题</td><td><span class="tag tag-green">保留现有实现</span></td><td>v0.9.2 已签收且本批无变更，保持原样不触碰</td></tr>
+    `
+    : `
+      <tr><td><strong>${escHtml(f.name)} / ${escHtml(s.name)}</strong></td><td><span class="tag tag-blue">本次开发</span></td><td>按「${escHtml(f.name)}」最新定稿生成实现代码与预期状态反馈</td></tr>
+      <tr><td>其他已签收功能</td><td><span class="tag tag-green">保留现有实现</span></td><td>本批仅触碰「${escHtml(f.name)}」，不改动其他已稳定模块</td></tr>
+    `;
+
+  return `
+    ${!f.designFinalized ? `<div class="notice-bar notice-warn"><span>入口条件未满足：请先在「定产品」确认设计定稿，再启动批量派工。</span><button class="btn-xs" onclick="setStation('design')">返回定产品</button></div>` : ''}
+    ${f.devStatus === 'stale' ? `<div class="notice-bar notice-warn"><span>设计定稿已变更，现有构建包已过时，请重新派工开发。</span></div>` : ''}
+    <div class="panel-box" style="margin-bottom:14px">
+      <div class="panel-title">
+        <span>本批开发范围预览 · ${escHtml(f.name)}</span>
+        <span class="mono">批量派工 · 独立审查</span>
+      </div>
+      <table class="data-table">
+        <thead><tr><th>目标模块 / 画面</th><th>处置策略</th><th>原因与范围说明</th></tr></thead>
+        <tbody>${scopeRows}</tbody>
+      </table>
+      <div class="spec-footer">
+        <span class="muted">模拟流程：生成实现代码 → 独立代码审查 → 产出可测构建包（已完成状态不可重复派工）。</span>
+        <div style="display:flex;gap:8px">
+          <button class="btn" onclick="setView('queue')">查看执行队列</button>
+          ${f.devStatus === 'running'
+            ? `<button class="btn btn-danger" onclick="cancelDevJob('${f.id}')">取消本次派工</button><button class="btn btn-primary" onclick="completeDevJob('${f.id}')">推进完成（产出构建包）</button>`
+            : (f.devStatus === 'done'
+              ? `<button class="btn" disabled title="当前构建已就绪，如需重新开发请先变更设计">当前构建已就绪</button>`
+              : `<button class="btn btn-primary" ${canStart?'':'disabled'} onclick="startDevJob()">开始批量派工</button>`)}
+        </div>
+      </div>
+    </div>
+    ${f.devStatus === 'done' ? `
+      <div class="panel-box">
+        <div class="panel-title"><span>最近一次开发与独立审查结果</span><span class="tag tag-green">构建包 ${escHtml(f.buildVersion)} 就绪</span></div>
+        <p class="muted">已完成「${escHtml(f.name)}」实现代码写入与独立审查${f.isPrimary ? '，跳过 1 个引用画面，保留「阅读排版」现有实现' : '，未触碰其他已稳定模块'}。下一步可确认用例并进入「迭代与验收」。</p>
+        <div style="margin-top:10px;display:flex;gap:8px">
+          <button class="btn" onclick="setStation('cases')">前往写用例</button>
+          <button class="btn btn-primary" onclick="setStation('verify')">前往迭代与验收</button>
+        </div>
+      </div>
+    ` : ''}
+  `;
+}
+
+/* Station 3: Cases */
+function getVariantCases(s) {
+  const isB = s.variant === 'B';
+  return state.cases.map(c => {
+    if (c.id === 'c4' && isB) {
+      return { ...c, action: '断网点击「保存文章」并在弹窗中点击「确认入队」', expected: '弹窗确认后持久化至本地队列，按钮显示「已入离线队列」，取消弹窗则不入队' };
+    }
+    if (c.id === 'c5' && isB) {
+      return { ...c, action: '切换网络为恢复联网，点击提示条中的「同步」按钮', expected: '手动触发后按唯一键重放 1 次，服务端与本地列表仅保存 1 条，无重复' };
+    }
+    return c;
+  });
+}
+
+function selectCaseItem(cid) {
+  const f = getFeature();
+  if (f.isPrimary) state.selectedCaseId = cid;
+  else f.selectedCaseId = cid;
+  saveState();
+  renderCenter();
+}
+
+function renderCasesStation(f) {
+  const s = f.screens[0];
+  const cats = ['正常','分支','输错拒绝','中断','恢复','冲突'];
+  const rawCases = getFeatureCases(f);
+  const vCases = f.isPrimary ? getVariantCases(s) : rawCases;
+  const selId = f.isPrimary ? state.selectedCaseId : (f.selectedCaseId || vCases[0].id);
+  const sel = vCases.find(c => c.id === selId) || vCases[0];
+  const missCount = rawCases.filter(c => c.status === 'miss').length;
+  const canConfirm = f.designFinalized && missCount === 0 && !f.casesConfirmed;
+
+  return `
+    ${!f.designFinalized ? `<div class="notice-bar notice-warn"><span>设计定稿后即可提前写用例并预确认（预确认不能越过开发直接验收）。</span></div>` : ''}
+    ${missCount > 0 ? `<div class="notice-bar notice-warn"><span>当前存在 ${missCount} 项边界缺格，请先点击「补缺生成」补齐后再确认用例。</span></div>` : ''}
+    ${f.casesConfirmed && f.devStatus !== 'done' ? `<div class="notice-bar"><span>当前用例已预确认${f.isPrimary ? `（对应方案 ${s.variant}）` : ''}。开发完成后将自动转为已确认。</span><button class="btn-xs" onclick="setStation('dev')">去开发</button></div>` : ''}
+    <div class="panel-box" style="margin-bottom:14px">
+      <div class="panel-title">
+        <span>覆盖表（${escHtml(s.name)}${f.isPrimary ? ` · 方案 ${s.variant}` : ''} × 六类边界）</span>
+        <div style="display:flex;gap:6px">
+          ${missCount > 0 ? `<button class="btn-xs active" onclick="fillMissingCases()">补缺生成（${missCount} 项）</button>` : ''}
+          <button class="btn-xs ${canConfirm?'active':''}" ${canConfirm?'':'disabled'} onclick="confirmCases()">${f.casesConfirmed ? (f.casesPreConfirmed && f.devStatus!=='done' ? '已预确认本批用例' : '已确认本批用例') : (f.devStatus==='done' ? '确认本批用例' : '预确认本批用例')}</button>
+        </div>
+      </div>
+      <table class="data-table">
+        <thead><tr><th style="width:120px">画面</th>${cats.map(c=>`<th style="text-align:center">${c}</th>`).join('')}</tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>${escHtml(s.name)}</strong></td>
+            ${cats.map(cat => {
+              const item = vCases.find(x => x.cat === cat);
+              const cls = item.status === 'miss' ? 'miss' : 'ok';
+              const isSel = sel && sel.id === item.id;
+              return `<td><button class="matrix-cell ${cls} ${isSel?'selected':''}" onclick="selectCaseItem('${item.id}')">${item.status==='miss'?'待补缺':'已覆盖'}</button></td>`;
+            }).join('')}
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    ${sel ? `
+      <div class="panel-box">
+        <div class="panel-title">
+          <span>用例详情 · [${sel.cat}] ${escHtml(sel.title)}</span>
+          <span class="mono">依据: ${escHtml(sel.source)}${f.isPrimary ? ` · 方案 ${s.variant}` : ''}</span>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:10px">
+          <div class="compare-card"><div class="mono" style="margin-bottom:4px">前提条件</div><div>${escHtml(sel.pre)}</div></div>
+          <div class="compare-card"><div class="mono" style="margin-bottom:4px">执行动作</div><div>${escHtml(sel.action)}</div></div>
+          <div class="compare-card"><div class="mono" style="margin-bottom:4px">预期结果</div><div>${escHtml(sel.expected)}</div></div>
+        </div>
+        <div class="muted">提示：点击单行用例仅用于审阅与补缺，不能单点一行自动整体验收。</div>
+      </div>
+    ` : ''}
+  `;
+}
+
+/* Station 4: Verify & Iterate */
+function renderVerifyStation(f) {
+  const s = f.screens[0];
+  const ready = f.designFinalized && f.devStatus === 'done' && f.casesConfirmed;
+  const allChecked = Object.values(f.walkthrough).every(Boolean);
+  const versions = f.versions || [];
+
+  const historyBlock = `
+    ${versions.length ? `
+      <div class="panel-box" style="margin-bottom:14px">
+        <div class="panel-title"><span>已签收版本快照（原版要求与验收结论）</span><span class="mono">${versions.length} 个版本</span></div>
+        ${versions.slice().reverse().map(v => `
+          <div class="compare-card" style="margin-bottom:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+              <strong style="color:#fff">${escHtml(v.version)} · ${escHtml(v.conclusion)}</strong>
+              <span class="mono">${escHtml(v.time)}</span>
+            </div>
+            <div class="muted" style="font-size:11px;margin-bottom:3px"><strong>原版要求：</strong>${escHtml(v.goal)}</div>
+            <div class="muted" style="font-size:11px"><strong>验收结论：</strong>${escHtml(v.observation)}</div>
+          </div>
+        `).join('')}
+      </div>
+    ` : ''}
+    <div class="panel-box">
+      <div class="panel-title"><span>验收与迭代历史</span><span class="mono">${f.history.length} 条记录</span></div>
+      ${f.history.slice().reverse().map(h => `<div style="display:flex;gap:10px;padding:4px 0;border-bottom:1px solid var(--border);font-size:12px"><span class="mono">${escHtml(h.time)}</span><span>${escHtml(h.text)}</span></div>`).join('')}
+    </div>
+  `;
+
+  if (!ready) {
+    return `
+      <div class="panel-box" style="margin-bottom:14px">
+        <div class="panel-title"><span>迭代与验收 · 入口条件检查</span><span class="tag tag-amber">未就绪</span></div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin:10px 0">
+          <div class="check-row" style="cursor:default"><span>${f.designFinalized?'[已满足]':'[未满足]'}</span><span>1. 定产品：设计已定稿</span></div>
+          <div class="check-row" style="cursor:default"><span>${f.devStatus==='done'?'[已满足]':'[未满足]'}</span><span>2. 开发：构建包已产出（预确认用例不能越过开发）</span></div>
+          <div class="check-row" style="cursor:default"><span>${f.casesConfirmed?'[已满足]':'[未满足]'}</span><span>3. 写用例：本批用例已补缺并确认</span></div>
+        </div>
+        <div style="display:flex;gap:8px">
+          ${!f.designFinalized ? `<button class="btn btn-primary" onclick="setStation('design')">去定产品</button>` : ''}
+          ${f.devStatus!=='done' ? `<button class="btn btn-primary" onclick="setStation('dev')">去开发派工</button>` : ''}
+          ${!f.casesConfirmed ? `<button class="btn btn-primary" onclick="setStation('cases')">去确认用例</button>` : ''}
+        </div>
+      </div>
+      ${historyBlock}
+    `;
+  }
+
+  const failedThrottle = f.lastAppliedFix === 'throttle';
+  const walkItems = f.isPrimary
+    ? [
+        { key: 'noLoss', text: s.variant==='B' ? '断网点击保存并弹窗确认入队，退出重进后待同步请求不丢失' : '断网点击保存后退出重进，待同步请求不丢失' },
+        { key: 'onceOnly', text: s.variant==='B' ? '恢复联网后手动点击同步，列表仅保存一次，无重复条目' : '恢复联网后自动同步且列表仅保存一次，无重复条目' },
+        { key: 'queueClear', text: s.variant==='B' ? '弹窗确认卡、按钮状态与手动同步反馈与方案 B 定稿一致' : '按钮状态与底部轻量条反馈与方案 A 定稿一致' },
+        { key: 'noRegression', text: '未影响「阅读排版」等其他已稳定功能' }
+      ]
+    : [
+        { key: 'noLoss', text: `触发「${f.name}」核心操作后流程完整执行，无异常中断` },
+        { key: 'onceOnly', text: `实际表现与定稿预期一致（${(s.spec.expected || s.spec.goal).slice(0, 38)}）` },
+        { key: 'queueClear', text: `「${s.name}」界面状态反馈与边界提示清晰明确` },
+        { key: 'noRegression', text: '未影响其他已签收功能，保持现有实现稳定' }
+      ];
+
+  const obsRes = f.observeResult || 'match';
+
+  return `
+    <div class="panel-box" style="margin-bottom:14px">
+      <div class="panel-title">
+        <span>模拟设备测试 · ${escHtml(f.name)} · 当前构建包 ${escHtml(f.buildVersion)}${f.isPrimary ? `（方案 ${s.variant}）` : ''}</span>
+        <div style="display:flex;gap:8px">
+          ${f.isPrimary
+            ? (f.testRunStatus === 'idle' || f.testRunStatus === 'invalidated'
+                ? `<button class="btn btn-primary" onclick="runDeviceTest()">运行模拟设备测试（只测）</button>`
+                : `<button class="btn" ${f.signedOff?'disabled':''} onclick="runDeviceTest()">重新运行测试</button>`)
+            : (f.testRunStatus === 'passed' && !f.signedOff
+                ? `<button class="btn" onclick="resetNonPrimaryTest()">重新录入观察</button>`
+                : '')}
+        </div>
+      </div>
+
+      ${f.testRunStatus === 'invalidated' ? `<div class="notice-bar notice-warn"><span>已换包至 ${escHtml(f.buildVersion)}，旧构建包测试结果已自动失效，请重测。</span></div>` : ''}
+
+      ${f.isPrimary ? (
+        f.testRunStatus === 'idle'
+          ? `<p class="muted">点击「运行模拟设备测试（只测）」在模拟设备上按 6 类用例执行验证，不会自动修改代码。</p>`
+          : (f.testRunStatus === 'failed' ? `
+            <div class="notice-bar notice-err"><span>${failedThrottle ? '重测仍失败（方案 2 仅前端节流未拦截后台重连并发重放），列表仍出现重复文章。请切回方案 1 修复并换包。' : '发现 1 项失败：[恢复] 断网恢复联网后保存请求重放 2 次，列表出现重复文章。'}</span></div>
+            <div class="compare-grid">
+              <div class="compare-card">
+                <div class="panel-title" style="font-size:12px"><span>定稿设计（方案 ${s.variant} 预期）</span><span class="tag tag-green">仅保存 1 次</span></div>
+                <p class="muted">恢复联网后按文章唯一键幂等重放，队列清空，列表仅新增 1 条「秋雾与松林」。</p>
+              </div>
+              <div class="compare-card" style="border-color:rgba(239,68,68,0.45)">
+                <div class="panel-title" style="font-size:12px"><span>模拟设备实测（${escHtml(f.buildVersion)}）</span><span class="tag tag-red">重复保存 2 次</span></div>
+                <p class="muted">${failedThrottle ? '前端 3 秒节流无法阻断后台网络回调与轮询并发，仍落库 2 条相同文章。' : '重连回调与定时轮询同时触发重放，缺少幂等键导致落库 2 条相同文章。'}</p>
+              </div>
+            </div>
+            <div style="margin-top:10px">
+              <div class="field-label"><span>共同原因定位与修复方案选择</span></div>
+              <label class="check-row"><input type="radio" name="fixOpt" ${f.fixSelected==='idempotency'?'checked':''} onchange="selectFixOption('idempotency')"><div><strong>方案 1：引入文章唯一键幂等去重与队列互斥锁（推荐）</strong><div class="muted">根治重连与轮询并发重放，保证仅保存一次。</div></div></label>
+              <label class="check-row"><input type="radio" name="fixOpt" ${f.fixSelected==='throttle'?'checked':''} onchange="selectFixOption('throttle')"><div><strong>方案 2：仅前端增加 3 秒节流锁</strong><div class="muted">无法覆盖后台重连回调并发，换包重测仍会失败。</div></div></label>
+              <div style="display:flex;justify-content:flex-end;margin-top:8px">
+                <button class="btn btn-primary" onclick="applyFixAndSwapBuild()">应用所选修复并换包（旧结果失效）</button>
+              </div>
+            </div>
+          ` : '')
+      ) : (
+        (f.testRunStatus === 'idle' || f.testRunStatus === 'invalidated') ? `
+          <div class="field-group">
+            <label class="field-label"><span>录入模拟执行实际观察（${escHtml(f.name)} · ${escHtml(f.buildVersion)}）</span></label>
+            <textarea class="field-textarea" placeholder="记录执行「${escHtml(s.spec.trigger || f.name)}」后的实际表现..." onchange="updateActualObservation(this.value)">${escHtml(f.actualObservation || '')}</textarea>
+          </div>
+          <div style="display:flex;gap:8px;margin-bottom:10px">
+            <label class="check-row" style="flex:1;margin-bottom:0"><input type="radio" name="obsRes" ${obsRes==='match'?'checked':''} onchange="setObserveResult('match')"><span>与预期一致（通过）</span></label>
+            <label class="check-row" style="flex:1;margin-bottom:0"><input type="radio" name="obsRes" ${obsRes==='mismatch'?'checked':''} onchange="setObserveResult('mismatch')"><span>与预期不一致（记录失败并修复换包）</span></label>
+          </div>
+          <div style="display:flex;justify-content:flex-end">
+            <button class="btn btn-primary" onclick="runDeviceTest()">提交模拟执行结果</button>
+          </div>
+        ` : (f.testRunStatus === 'failed' ? `
+          <div class="notice-bar notice-err"><span>实测与预期不一致：已标记「${escHtml(f.name)}」构建包 ${escHtml(f.buildVersion)} 存在差异，请模拟修复并换包再测。</span></div>
+          <div class="compare-grid">
+            <div class="compare-card">
+              <div class="panel-title" style="font-size:12px"><span>定稿设计（${escHtml(f.name)} 预期）</span><span class="tag tag-green">预期结果</span></div>
+              <p class="muted">${escHtml(s.spec.expected || s.spec.goal)}</p>
+            </div>
+            <div class="compare-card" style="border-color:rgba(239,68,68,0.45)">
+              <div class="panel-title" style="font-size:12px"><span>模拟设备实测（${escHtml(f.buildVersion)}）</span><span class="tag tag-red">与预期不一致</span></div>
+              <p class="muted">${escHtml(f.actualObservation || '实测行为与定稿预期存在偏差。')}</p>
+            </div>
+          </div>
+          <div class="field-group" style="margin-top:10px">
+            <label class="field-label"><span>模拟修复方案说明</span></label>
+            <input class="field-input" placeholder="例如：修正状态反馈与边界校验逻辑" value="${escHtml(f.fixNote || '')}" onchange="updateFixNote(this.value)">
+          </div>
+          <div style="display:flex;justify-content:flex-end">
+            <button class="btn btn-primary" onclick="applyFixAndSwapBuild()">应用修复并换包（旧结果失效）</button>
+          </div>
+        ` : '')
+      )}
+
+      ${f.testRunStatus === 'passed' ? `
+        <div class="notice-bar notice-ok"><span>构建包 ${escHtml(f.buildVersion)} 全部 6 类用例通过。请逐项完成本人走查后再单独签收。</span></div>
+        <div style="margin-top:10px">
+          <div class="field-label"><span>本人走查清单（${f.signedOff ? '已签收锁定' : '需逐项手动确认'}）</span></div>
+          ${walkItems.map(it => `
+            <label class="check-row ${f.signedOff?'disabled':''}">
+              <input type="checkbox" ${f.walkthrough[it.key]?'checked':''} ${f.signedOff?'disabled':''} onchange="toggleWalk('${it.key}',this.checked)">
+              <span>${escHtml(it.text)}</span>
+            </label>
+          `).join('')}
+          <div class="spec-footer">
+            <span class="muted">${f.signedOff ? '已完成最终验收签收，走查项已锁定；如需改动请走「变更已定稿行为」。' : '全部走查勾选后解锁最终签收按钮。'}</span>
+            <button class="btn btn-primary" ${(allChecked && !f.signedOff)?'':'disabled'} onclick="signOffFeature()">${f.signedOff ? '已最终验收签收' : '最终验收签收'}</button>
+          </div>
+        </div>
+      ` : ''}
+    </div>
+
+    ${historyBlock}
+  `;
+}
+
+function renderProgress() {
+  return `
+    <div class="feat-header"><div class="feat-crumb"><h1>全局进度 · 按功能四站视图</h1></div><button class="btn" onclick="setView('overview')">返回产品总览</button></div>
+    <div class="panel-box">
+      <table class="data-table">
+        <thead><tr><th>功能</th><th>01 定产品</th><th>02 开发</th><th>03 写用例</th><th>04 迭代与验收</th><th>待办直达</th></tr></thead>
+        <tbody>
+          ${state.features.map(f => {
+            const nextSt = !f.designFinalized ? 'design' : (f.devStatus!=='done' ? 'dev' : !f.casesConfirmed ? 'cases' : 'verify');
+            const nextLbl = !f.designFinalized ? '去定稿' : (f.devStatus!=='done' ? '去派工' : !f.casesConfirmed ? '去写用例' : (f.signedOff ? '查看记录' : '去验收'));
+            return `<tr>
+              <td><strong>${escHtml(f.name)}</strong></td>
+              <td>${f.designFinalized?'已定稿':'设计中'}</td>
+              <td>${f.devStatus==='done'?escHtml(f.buildVersion):(f.devStatus==='running'?'派工中':f.devStatus==='stale'?'需重跑':'待派工')}</td>
+              <td>${f.casesConfirmed?(f.casesPreConfirmed && f.devStatus!=='done'?'已预确认':'已确认'):'待确认'}</td>
+              <td>${f.signedOff?'已签收':(f.testRunStatus==='failed'?'有失败':(f.testRunStatus==='passed'?'待走查':'未开始'))}</td>
+              <td><button class="btn-xs active" onclick="selectFeatureScreen('${f.id}','${f.screens[0].id}','${nextSt}')">${nextLbl}</button></td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderQueue() {
+  return `
+    <div class="feat-header"><div class="feat-crumb"><h1>执行队列与历史</h1></div><button class="btn" onclick="setView('overview')">返回产品总览</button></div>
+    <div class="panel-box">
+      <table class="data-table">
+        <thead><tr><th>时间</th><th>功能</th><th>任务</th><th>状态</th><th>说明</th><th style="text-align:right">操作</th></tr></thead>
+        <tbody>
+          ${state.queue.slice().reverse().map(q => {
+            const stTag = q.status==='done' ? 'tag-green' : (q.status==='running' ? 'tag-blue' : 'tag-amber');
+            const stTxt = q.status==='done' ? '已完成' : (q.status==='running' ? '执行中' : '已取消');
+            return `<tr>
+              <td class="mono">${escHtml(q.time)}</td>
+              <td>${escHtml(q.feature)}</td>
+              <td><strong>${escHtml(q.title)}</strong></td>
+              <td><span class="tag ${stTag}">${stTxt}</span></td>
+              <td class="muted">${escHtml(q.detail)}</td>
+              <td style="text-align:right">
+                ${q.status==='running' ? `
+                  <div style="display:inline-flex;gap:4px">
+                    <button class="btn-xs" onclick="selectFeatureScreen('${q.featureId}','${getFeatureById(q.featureId).screens[0].id}','dev')">跳回工作</button>
+                    <button class="btn-xs active" onclick="completeDevJob('${q.featureId}')">推进完成</button>
+                    <button class="btn-xs" onclick="cancelDevJob('${q.featureId}')">取消</button>
+                  </div>
+                ` : `<button class="btn-xs" onclick="selectFeatureScreen('${q.featureId}','${getFeatureById(q.featureId).screens[0].id}','design')">查看</button>`}
+              </td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+/* Interactive Actions */
+function setRehearsalStep(idx) {
+  const s = getScreen();
+  s.rehearsalStep = idx;
+  saveState();
+  renderCenter();
+}
+function switchVariant(v) {
+  const f = getFeature();
+  const s = getScreen(f);
+  if (f.signedOff || f.devStatus === 'running' || s.variant === v) return;
+  if (f.designFinalized) {
+    openImpactEditModal({ fieldKey: 'variant', newVal: v });
+    return;
+  }
+  s.variant = v;
+  s.showSheetB = false;
+  saveState();
+  renderCenter();
+}
+function setPhoneNet(net) {
+  const s = getScreen();
+  s.netState = net;
+  s.showSheetB = false;
+  if (net === 'recover' && s.saveState === 'queued' && s.variant === 'A') {
+    s.saveState = 'saved';
+    s.savedCount = 1;
+  }
+  saveState();
+  renderCenter();
+}
+function triggerPhoneSave() {
+  const s = getScreen();
+  if (s.netState === 'online') {
+    s.saveState = s.saveState === 'saved' ? 'unsaved' : 'saved';
+    s.savedCount = s.saveState === 'saved' ? 1 : 0;
+  } else if (s.netState === 'offline') {
+    if (s.variant === 'B' && s.saveState === 'unsaved') {
+      s.showSheetB = true;
+    } else {
+      s.saveState = 'queued';
+    }
+  } else if (s.netState === 'recover') {
+    s.saveState = 'saved';
+    s.savedCount = 1;
+  }
+  saveState();
+  renderCenter();
+}
+function cancelSheetB() { getScreen().showSheetB = false; saveState(); renderCenter(); }
+function confirmSheetB() { const s = getScreen(); s.showSheetB = false; s.saveState = 'queued'; saveState(); renderCenter(); }
+
+function updateSpecField(key, val) {
+  const f = getFeature();
+  const s = getScreen(f);
+  if (s.isRef || f.devStatus === 'running') { renderCenter(); return; }
+  if (val === s.spec[key]) return;
+  if (f.designFinalized) {
+    openImpactEditModal({ featureId: f.id, screenId: s.id, fieldKey: key, newVal: val });
+    return;
+  }
+  if (!f.isPrimary && key === 'goal' && (!s.spec.expected || s.spec.expected === s.spec.goal)) {
+    s.spec.expected = val;
+  }
+  s.spec[key] = val;
+  saveState();
+}
+
+function finalizeDesign() {
+  const f = getFeature();
+  const s = getScreen(f);
+  if (s.isRef || f.devStatus === 'running') return;
+  if (f.designFinalized) {
+    openImpactEditModal({ featureId: f.id, screenId: s.id });
+    return;
+  }
+  f.designFinalized = true;
+  if (!f.isPrimary) {
+    const specKey = `${s.spec.goal || ''}\n||\n${s.spec.trigger || ''}`;
+    if (!f.cases || !f.cases.length || f.casesSpecKey !== specKey) {
+      f.cases = buildGenericCases(f.name, s.spec.goal, s.spec.trigger, false, f.id);
+      f.casesSpecKey = specKey;
+      f.selectedCaseId = f.cases[0].id;
+      f.casesConfirmed = false;
+      f.casesPreConfirmed = false;
+    }
+  }
+  f.history.push({ time: nowTime(), text: f.isPrimary ? `确认设计定稿（方案 ${s.variant}），未自动写代码` : `确认「${f.name}」设计定稿` });
+  saveState();
+  renderAll();
+}
+
+function startDevJob() {
+  const f = getFeature();
+  if (!f.designFinalized || (f.devStatus !== 'idle' && f.devStatus !== 'stale')) return;
+  f.devStatus = 'running';
+  const detail = f.isPrimary
+    ? '正在生成离线队列逻辑并跳过引用画面...'
+    : `正在按定稿生成「${f.name}」实现代码并执行独立审查...`;
+  state.queue.push({ id: 'q_' + Date.now(), time: nowTime(), featureId: f.id, feature: f.name, title: '批量派工与独立审查', status: 'running', detail });
+  f.history.push({ time: nowTime(), text: f.isPrimary ? '启动批量派工开发（跳过引用画面，保留其他已签收功能）' : `启动「${f.name}」批量派工开发（保留其他已签收功能）` });
+  saveState();
+  renderAll();
+}
+
+function completeDevJob(fid) {
+  const f = fid ? getFeatureById(fid) : getFeature();
+  if (f.devStatus !== 'running') return;
+  f.devStatus = 'done';
+  f.buildSeq = (f.buildSeq || 0) + 1;
+  f.buildVersion = `v1.0.${f.buildSeq}-rc1`;
+  f.lastAppliedFix = '';
+  const qItem = state.queue.slice().reverse().find(q => q.featureId === f.id && q.status === 'running');
+  if (qItem) {
+    qItem.status = 'done';
+    qItem.detail = '独立审查通过，产出构建包 ' + f.buildVersion;
+  }
+  if (f.casesPreConfirmed && f.casesConfirmed) {
+    f.casesPreConfirmed = false;
+    f.history.push({ time: nowTime(), text: `开发完成产出 ${f.buildVersion}，预确认用例已自动转为已确认` });
+  } else {
+    f.history.push({ time: nowTime(), text: '开发与独立审查完成，产出构建包 ' + f.buildVersion });
+  }
+  saveState();
+  renderAll();
+}
+
+function cancelDevJob(fid) {
+  const f = fid ? getFeatureById(fid) : getFeature();
+  if (f.devStatus !== 'running') return;
+  f.devStatus = f.buildVersion ? 'stale' : 'idle';
+  const qItem = state.queue.slice().reverse().find(q => q.featureId === f.id && q.status === 'running');
+  if (qItem) {
+    qItem.status = 'cancelled';
+    qItem.detail = '用户手动取消了本次派工任务';
+  }
+  f.history.push({ time: nowTime(), text: '已取消进行中的开发派工任务，设计解锁' });
+  saveState();
+  renderAll();
+}
+
+function fillMissingCases() {
+  const f = getFeature();
+  getFeatureCases(f).forEach(c => { if (c.status === 'miss') c.status = 'ok'; });
+  f.history.push({ time: nowTime(), text: `补缺生成「${f.name}」冲突类边界用例，6 类覆盖完整` });
+  saveState();
+  renderAll();
+}
+
+function confirmCases() {
+  const f = getFeature();
+  const missCount = getFeatureCases(f).filter(c => c.status === 'miss').length;
+  if (!f.designFinalized || missCount > 0) return;
+  f.casesConfirmed = true;
+  f.casesPreConfirmed = f.devStatus !== 'done';
+  f.history.push({ time: nowTime(), text: f.casesPreConfirmed ? '预确认本批用例（待开发构建包就绪后自动转为已确认）' : '确认本批 6 类覆盖用例' });
+  saveState();
+  renderAll();
+}
+
+function selectFixOption(opt) {
+  const f = getFeature();
+  f.fixSelected = opt;
+  saveState();
+}
+
+function updateActualObservation(val) {
+  const f = getFeature();
+  f.actualObservation = val;
+  saveState();
+}
+
+function setObserveResult(res) {
+  const f = getFeature();
+  f.observeResult = res;
+  saveState();
+}
+
+function updateFixNote(val) {
+  const f = getFeature();
+  f.fixNote = val;
+  saveState();
+}
+
+function resetNonPrimaryTest() {
+  const f = getFeature();
+  if (f.signedOff) return;
+  f.testRunStatus = 'idle';
+  saveState();
+  renderAll();
+}
+
+function runDeviceTest() {
+  const f = getFeature();
+  if (f.signedOff) return;
+  if (f.isPrimary) {
+    if (f.lastAppliedFix === 'idempotency') {
+      f.testRunStatus = 'passed';
+      f.history.push({ time: nowTime(), text: `模拟设备测试（${f.buildVersion}）：全部 6 类用例通过` });
+    } else if (f.lastAppliedFix === 'throttle') {
+      f.testRunStatus = 'failed';
+      f.history.push({ time: nowTime(), text: `模拟设备测试（${f.buildVersion}）：方案 2 节流锁未解决后台重连并发，重测仍失败` });
+    } else {
+      f.testRunStatus = 'failed';
+      f.history.push({ time: nowTime(), text: `模拟设备测试（${f.buildVersion}）：发现 1 项失败（恢复联网重复保存 2 次）` });
+    }
+  } else {
+    const res = f.observeResult || 'match';
+    const obs = (f.actualObservation || '').trim() || (res === 'match' ? '实测表现与定稿预期一致' : '实测表现与定稿预期不一致');
+    f.actualObservation = obs;
+    if (res === 'mismatch') {
+      f.testRunStatus = 'failed';
+      f.history.push({ time: nowTime(), text: `模拟执行（${f.buildVersion}）：与预期不一致 — ${obs}` });
+    } else {
+      f.testRunStatus = 'passed';
+      f.history.push({ time: nowTime(), text: `模拟执行（${f.buildVersion}）：与预期一致 — ${obs}` });
+    }
+  }
+  saveState();
+  renderAll();
+}
+
+function applyFixAndSwapBuild() {
+  const f = getFeature();
+  const oldVer = f.buildVersion;
+  f.buildSeq = (f.buildSeq || 1) + 1;
+  f.buildVersion = `v1.0.${f.buildSeq}-rc${f.buildSeq}`;
+  f.testRunStatus = 'invalidated';
+  if (f.isPrimary) {
+    f.lastAppliedFix = f.fixSelected;
+    const fixLabel = f.fixSelected === 'idempotency' ? '方案 1（唯一键幂等+互斥锁）' : '方案 2（前端 3 秒节流锁）';
+    state.queue.push({ id: 'q_' + Date.now(), time: nowTime(), featureId: f.id, feature: f.name, title: `应用${fixLabel}并换包 ${f.buildVersion}`, status: 'done', detail: `旧构建包 ${oldVer} 测试结果已失效` });
+    f.history.push({ time: nowTime(), text: `应用${fixLabel}并换包至 ${f.buildVersion}，旧测试结果已失效` });
+  } else {
+    const note = (f.fixNote || '').trim() || '修正状态反馈与边界处理';
+    f.lastAppliedFix = note;
+    state.queue.push({ id: 'q_' + Date.now(), time: nowTime(), featureId: f.id, feature: f.name, title: `应用修复（${note}）并换包 ${f.buildVersion}`, status: 'done', detail: `旧构建包 ${oldVer} 测试结果已失效` });
+    f.history.push({ time: nowTime(), text: `应用修复（${note}）并换包至 ${f.buildVersion}，旧测试结果已失效` });
+  }
+  saveState();
+  renderAll();
+}
+
+function toggleWalk(k, checked) {
+  const f = getFeature();
+  if (f.signedOff) return;
+  f.walkthrough[k] = checked;
+  saveState();
+  renderCenter();
+}
+
+function signOffFeature() {
+  const f = getFeature();
+  if (!Object.values(f.walkthrough).every(Boolean) || f.signedOff) return;
+  f.signedOff = true;
+  f.status = 'verified';
+  if (!f.versions) f.versions = [];
+  const s0 = f.screens[0];
+  f.versions.push({
+    version: f.buildVersion || 'v1.0',
+    time: nowTime(),
+    goal: s0.spec.goal,
+    trigger: s0.spec.trigger || '',
+    expected: s0.spec.expected || '',
+    observation: f.isPrimary ? `方案 ${s0.variant} 全部 6 类用例通过，本人走查签收` : (f.actualObservation || '模拟执行与预期一致，本人走查签收'),
+    conclusion: `已签收（${f.buildVersion || 'v1.0'}）`
+  });
+  f.history.push({ time: nowTime(), text: `本人走查全部通过，正式签收 ${f.name}（${f.buildVersion}）` });
+  saveState();
+  renderAll();
+}
+
+/* Modals: Generic New Feature (Input -> Preview Draft -> Select or Cancel) */
+function openNewFeatureModal(draft) {
+  const box = document.getElementById('modalBox');
+  const d = draft || { name: '', criteria: '', trigger: '' };
+  box.innerHTML = `
+    <div class="modal-title"><span>新建通用功能草案</span><button onclick="closeModal()" style="color:var(--text-muted)">关闭</button></div>
+    <div class="field-group">
+      <label class="field-label"><span>功能名称</span></label>
+      <input id="newFeatName" class="field-input" placeholder="例如：团队审批流、订单导出、快捷搜索" value="${escHtml(d.name)}">
+    </div>
+    <div class="field-group">
+      <label class="field-label"><span>触发动作</span></label>
+      <input id="newFeatTrigger" class="field-input" placeholder="例如：点击「导出本月订单」按钮并选择 CSV 格式" value="${escHtml(d.trigger || '')}">
+    </div>
+    <div class="field-group">
+      <label class="field-label"><span>核心验收要求</span></label>
+      <textarea id="newFeatCriteria" class="field-textarea" placeholder="描述用户操作与预期结果，不绑定特定业务...">${escHtml(d.criteria)}</textarea>
+    </div>
+    <div id="newFeatErr" class="muted" style="color:#fca5a5;margin-bottom:6px;display:none"></div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" id="previewDraftBtn">预览草案</button>
+    </div>
+  `;
+  document.getElementById('previewDraftBtn').addEventListener('click', () => {
+    const name = document.getElementById('newFeatName').value.trim();
+    const trigger = document.getElementById('newFeatTrigger').value.trim();
+    const criteria = document.getElementById('newFeatCriteria').value.trim();
+    if (!name) {
+      const err = document.getElementById('newFeatErr');
+      err.textContent = '请先输入功能名称。';
+      err.style.display = 'block';
+      return;
+    }
+    showNewFeaturePreview({
+      name,
+      trigger: trigger || `用户在「${name}」主场景触发核心操作`,
+      criteria: criteria || `完成「${name}」核心流程并给出清晰可预期的状态反馈。`
+    });
+  });
+  document.getElementById('modalBackdrop').classList.add('open');
+}
+
+function showNewFeaturePreview(draft) {
+  const box = document.getElementById('modalBox');
+  box.innerHTML = `
+    <div class="modal-title"><span>预览新功能草案</span><button onclick="closeModal()" style="color:var(--text-muted)">关闭</button></div>
+    <div class="notice-bar"><span>以下为通用场景卡草案，尚未写入功能树。确认后将按四站闭环接入工作台。</span></div>
+    <div class="compare-card" style="margin-bottom:10px">
+      <div style="font-weight:600;color:#fff;margin-bottom:6px">${escHtml(draft.name)} · 主场景</div>
+      <div class="muted" style="margin-bottom:4px"><strong>触发动作：</strong>${escHtml(draft.trigger)}</div>
+      <div class="muted" style="margin-bottom:6px"><strong>验收要求：</strong>${escHtml(draft.criteria)}</div>
+      <div class="muted" style="font-size:11px">将自动生成 6 类边界示例用例（含 1 项待补缺），支持完整定稿、派工、测试与本人签收。</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="backDraftBtn">返回修改</button>
+      <button class="btn" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" id="confirmDraftBtn">选入功能树</button>
+    </div>
+  `;
+  document.getElementById('backDraftBtn').addEventListener('click', () => openNewFeatureModal(draft));
+  document.getElementById('confirmDraftBtn').addEventListener('click', () => {
+    const fid = 'f_' + Date.now();
+    const sid = 's_' + Date.now();
+    const initCases = buildGenericCases(draft.name, draft.criteria, draft.trigger, false, fid);
+    state.features.push({
+      id: fid, name: draft.name, isPrimary: false, status: 'draft', designFinalized: false,
+      devStatus: 'idle', buildVersion: '', buildSeq: 0, lastAppliedFix: '',
+      casesConfirmed: false, casesPreConfirmed: false, testRunStatus: 'idle', fixSelected: 'idempotency',
+      actualObservation: '', observeResult: 'match', fixNote: '',
+      cases: initCases, casesSpecKey: `${draft.criteria || ''}\n||\n${draft.trigger || ''}`, selectedCaseId: initCases[0].id, versions: [],
+      walkthrough: { noLoss: false, onceOnly: false, queueClear: false, noRegression: false },
+      signedOff: false,
+      history: [{ time: nowTime(), text: `新建「${draft.name}」草案并选入功能树` }],
+      screens: [{
+        id: sid, name: draft.name + '主场景', isRef: false, writeTarget: `specs/${fid}.spec.json`,
+        rehearsalStep: 0,
+        spec: {
+          goal: draft.criteria,
+          trigger: draft.trigger,
+          expected: draft.criteria
+        }
+      }]
+    });
+    closeModal();
+    selectFeatureScreen(fid, sid, 'design');
+  });
+}
+
+/* Modal: Impact Preview (DOM event binding, no JSON.stringify in onclick, requires actual change) */
+function openImpactEditModal(opts = {}) {
+  const f = opts.featureId ? getFeatureById(opts.featureId) : getFeature();
+  const s = opts.screenId ? getScreenById(f, opts.screenId) : getScreen(f);
+  if (s.isRef || f.devStatus === 'running') return;
+
+  const hasPreset = Boolean(opts.fieldKey);
+  const box = document.getElementById('modalBox');
+
+  let changeInputHtml = '';
+  if (hasPreset) {
+    const labelMap = { goal: '核心验收目标', offlineRule: '断网时行为规则', recoverRule: '恢复联网去重规则', trigger: '触发操作', expected: '预期结果与反馈', variant: '交互方案' };
+    const dispVal = opts.fieldKey === 'variant' ? `切换为方案 ${opts.newVal}` : opts.newVal;
+    changeInputHtml = `
+      <div class="compare-card" style="margin-bottom:10px">
+        <div class="mono" style="margin-bottom:4px">拟变更项：${escHtml(labelMap[opts.fieldKey] || opts.fieldKey)}</div>
+        <div style="font-size:12px;color:#fff">${escHtml(dispVal)}</div>
+      </div>
+    `;
+  } else {
+    changeInputHtml = `
+      <div class="field-group">
+        <label class="field-label"><span>输入新的核心行为说明（必填或切换方案）</span></label>
+        <textarea id="impactNewGoal" class="field-textarea">${escHtml(s.spec.goal)}</textarea>
+      </div>
+      ${f.isPrimary ? `
+        <div class="field-group">
+          <label class="field-label"><span>或切换交互方案</span></label>
+          <div class="seg-control">
+            <button type="button" class="seg-btn ${s.variant==='A'?'active':''}" id="impactVarA">方案 A · 轻量条</button>
+            <button type="button" class="seg-btn ${s.variant==='B'?'active':''}" id="impactVarB">方案 B · 弹窗确认</button>
+          </div>
+        </div>
+      ` : ''}
+    `;
+  }
+
+  box.innerHTML = `
+    <div class="modal-title"><span>变更已定稿行为 · 影响预览</span><button id="closeImpactX" style="color:var(--text-muted)">关闭</button></div>
+    <div class="notice-bar notice-warn"><span>确认变更后，将清空「${escHtml(f.name)}」的用例确认、旧构建包与签收状态（保留历史）；其他功能不受影响。</span></div>
+    ${changeInputHtml}
+    <div id="impactErr" class="muted" style="color:#fca5a5;margin-bottom:8px;display:none"></div>
+    <div class="modal-foot">
+      <button class="btn" id="cancelImpactBtn">取消（保留原定稿）</button>
+      <button class="btn btn-danger" id="confirmImpactBtn">确认变更并回退下游</button>
+    </div>
+  `;
+
+  let chosenVariant = s.variant;
+  if (!hasPreset && f.isPrimary) {
+    const btnA = document.getElementById('impactVarA');
+    const btnB = document.getElementById('impactVarB');
+    btnA.addEventListener('click', () => { chosenVariant = 'A'; btnA.classList.add('active'); btnB.classList.remove('active'); });
+    btnB.addEventListener('click', () => { chosenVariant = 'B'; btnB.classList.add('active'); btnA.classList.remove('active'); });
+  }
+
+  const onCancel = () => { closeModal(); renderAll(); };
+  document.getElementById('closeImpactX').addEventListener('click', onCancel);
+  document.getElementById('cancelImpactBtn').addEventListener('click', onCancel);
+
+  document.getElementById('confirmImpactBtn').addEventListener('click', () => {
+    if (hasPreset) {
+      applyDesignChange(f, s, opts.fieldKey, opts.newVal, opts.proposalMsgId);
+      return;
+    }
+    const newGoal = document.getElementById('impactNewGoal').value.trim();
+    const goalChanged = newGoal && newGoal !== s.spec.goal;
+    const varChanged = f.isPrimary && chosenVariant !== s.variant;
+    if (!goalChanged && !varChanged) {
+      const err = document.getElementById('impactErr');
+      err.textContent = '未检测到任何变化：请修改行为说明或切换 A/B 方案后再确认，不可无变化回退。';
+      err.style.display = 'block';
+      return;
+    }
+    if (goalChanged) {
+      if (!f.isPrimary && (!s.spec.expected || s.spec.expected === s.spec.goal)) {
+        s.spec.expected = newGoal;
+      }
+      s.spec.goal = newGoal;
+    }
+    if (varChanged) { s.variant = chosenVariant; s.showSheetB = false; }
+    applyDesignChange(f, s, null, null, null);
+  });
+
+  document.getElementById('modalBackdrop').classList.add('open');
+}
+
+function applyDesignChange(f, s, fieldKey, newVal, proposalMsgId) {
+  if (fieldKey === 'variant' && newVal) {
+    s.variant = newVal;
+    s.showSheetB = false;
+  } else if (fieldKey && newVal != null) {
+    if (!f.isPrimary && fieldKey === 'goal' && (!s.spec.expected || s.spec.expected === s.spec.goal)) {
+      s.spec.expected = newVal;
+    }
+    s.spec[fieldKey] = newVal;
+  }
+  f.designFinalized = false;
+  f.casesConfirmed = false;
+  f.casesPreConfirmed = false;
+  if (f.isPrimary) {
+    const c6 = state.cases.find(c => c.id === 'c6');
+    if (c6) c6.status = 'miss';
+  } else {
+    f.cases = null;
+    f.casesSpecKey = '';
+  }
+  if (f.devStatus === 'done') f.devStatus = 'stale';
+  f.buildVersion = '';
+  f.lastAppliedFix = '';
+  f.actualObservation = '';
+  f.observeResult = 'match';
+  f.fixNote = '';
+  f.testRunStatus = 'invalidated';
+  f.signedOff = false;
+  f.walkthrough = { noLoss: false, onceOnly: false, queueClear: false, noRegression: false };
+  f.history.push({ time: nowTime(), text: `变更「${f.name} / ${s.name}」已定稿行为，已清空本功能用例确认、旧包与签收状态（其他功能保留）` });
+
+  if (proposalMsgId) {
+    const msg = state.messages.find(m => m.id === proposalMsgId);
+    if (msg && msg.proposal) msg.proposal.applied = true;
+  }
+  closeModal();
+  saveState();
+  renderAll();
+}
+
+function closeModal() {
+  document.getElementById('modalBackdrop').classList.remove('open');
+}
+
+/* Right Native Agent Panel */
+function toggleAgentLock() {
+  if (!state.agentLocked && state.view !== 'feature') {
+    state.messages.push({ id: 'a_' + Date.now(), role: 'ai', time: nowTime(), targetLabel: `产品总览 · ${state.product.name}`, text: '当前处于总览视图，请先从左侧功能树选择一个具体功能画面后再固定写入目标。', proposal: null });
+    saveState();
+    renderAgent();
+    return;
+  }
+  const f = getFeature();
+  const s = getScreen(f);
+  state.agentLocked = !state.agentLocked;
+  if (state.agentLocked) {
+    state.agentLockedFeatureId = f.id;
+    state.agentLockedScreenId = s.id;
+  }
+  saveState();
+  renderAgent();
+}
+
+function renderAgent() {
+  const tgt = getAgentTarget();
+  document.getElementById('agentLockBtn').textContent = state.agentLocked ? '固定目标' : '跟随当前';
+  document.getElementById('agentLockBtn').classList.toggle('active', state.agentLocked);
+  document.getElementById('agentTargetLabel').textContent = '@ ' + tgt.label;
+
+  const chipsEl = document.getElementById('agentQuickChips');
+  const chips = tgt.isGlobal
+    ? [
+        { label: '总结本版进度', prompt: '请总结当前版本各功能的四站进度与待办' },
+        { label: '规划新功能', prompt: '如何新建一个通用功能并走完四站验收？' }
+      ]
+    : (tgt.f.isPrimary && !tgt.s.isRef
+        ? [
+            { label: '对比 A/B', prompt: '对比方案 A 与方案 B 的交互差异' },
+            { label: '提议改稿', prompt: '提议补充恢复联网幂等去重规则' },
+            { label: '归因分析', prompt: '分析模拟测试失败的共同原因' }
+          ]
+        : [
+            { label: '审查验收项', prompt: `请审查「${tgt.f.name}」的验收说明是否清晰` },
+            { label: '提议优化', prompt: `请为「${tgt.f.name}」提议一条更明确的预期反馈` }
+          ]);
+  chipsEl.innerHTML = '';
+  chips.forEach(c => {
+    const b = document.createElement('button');
+    b.className = 'chip';
+    b.textContent = c.label;
+    b.addEventListener('click', () => sendQuickPrompt(c.prompt));
+    chipsEl.appendChild(b);
+  });
+
+  const stream = document.getElementById('agentStream');
+  stream.innerHTML = state.messages.map(m => `
+    <div class="msg ${m.role==='user'?'msg-user':'msg-ai'}">
+      <div class="msg-meta"><span>${m.role==='user'?'你':'Studio Agent'}${m.targetLabel ? ' · ' + escHtml(m.targetLabel) : ''}</span><span>${escHtml(m.time)}</span></div>
+      <div>${escHtml(m.text)}</div>
+      ${m.proposal ? `
+        <div class="proposal-card">
+          <h4>修改提议 · ${escHtml(m.proposal.title)}</h4>
+          <div class="muted" style="margin-bottom:4px">绑定目标：<strong>${escHtml(m.proposal.targetLabel)}</strong></div>
+          <div style="font-size:11px;color:#cbd5e1;margin-bottom:4px">${escHtml(m.proposal.diff)}</div>
+          <div style="font-size:11px;color:#9aa0ad;background:var(--bg-panel);padding:5px 7px;border-radius:4px">预览内容：${escHtml(m.proposal.newValue)}</div>
+          <div class="proposal-actions">
+            ${m.proposal.applied
+              ? `<span class="tag tag-green">已应用到目标</span>`
+              : `<button class="btn-xs active" onclick="applyProposal('${m.id}')">预览并应用</button><button class="btn-xs" onclick="dismissProposal('${m.id}')">暂不应用</button>`}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `).join('');
+  stream.scrollTop = stream.scrollHeight;
+}
+
+function sendQuickPrompt(text) {
+  document.getElementById('agentInput').value = text;
+  sendAgentMessage();
+}
+
+function sendAgentMessage() {
+  const input = document.getElementById('agentInput');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  const tgt = getAgentTarget();
+  state.messages.push({ id: 'u_' + Date.now(), role: 'user', time: nowTime(), targetLabel: tgt.label, text });
+
+  let reply = '';
+  let proposal = null;
+
+  if (tgt.isGlobal) {
+    const doneCnt = state.features.filter(x => x.signedOff).length;
+    if (text.includes('进度') || text.includes('总结')) {
+      reply = `当前「${state.product.name} ${state.product.version}」共有 ${state.features.length} 个功能，已签收 ${doneCnt} 个。当前处于总览视图（无默认写入目标），如需针对某功能提议改稿，请先从左侧功能树进入对应功能。`;
+    } else if (text.includes('新功能') || text.includes('规划')) {
+      reply = '点击「+ 新功能」输入任意功能名称、触发动作与验收要求，即可生成独立场景卡与 6 类边界用例，并沿「定产品 → 开发 → 写用例 → 迭代与验收」走完本人签收。';
+    } else {
+      reply = `已在总览上下文记录你的意见（“${text}”）。当前未绑定具体功能的写入目标，如需修改某个功能的行为说明，请先进入该功能画面。`;
+    }
+  } else if (tgt.s.isRef) {
+    reply = `当前目标「${tgt.label}」是来自「${tgt.s.refOwner}」的只读引用，不能在此直接改稿。如需调整，请先切换到所属功能「${tgt.s.refOwner}」。`;
+  } else if (tgt.f.isPrimary) {
+    if (text.includes('A/B') || text.includes('方案')) {
+      reply = '方案 A（底部轻量条 + 恢复自动去重）不打断阅读；方案 B（断网弹窗确认 + 恢复手动同步）适合强确认场景。选定后用例与走查清单会同步对应。';
+    } else if (text.includes('提议') || text.includes('改稿') || text.includes('审查')) {
+      reply = '建议在「恢复联网去重规则」中明确唯一键幂等与并发互斥，以下提议已绑定至「离线收藏 / 保存文章」，未自动写入：';
+      proposal = {
+        title: '补充恢复联网幂等去重说明',
+        targetFeatureId: tgt.f.id,
+        targetScreenId: tgt.s.id,
+        targetLabel: `${tgt.f.name} / ${tgt.s.name}`,
+        field: 'recoverRule',
+        newValue: '恢复联网时按文章唯一键幂等去重重放队列（并发互斥），确保服务端与本地列表均只保存一次。',
+        diff: '+ 明确唯一键幂等与并发互斥要求，防止重连重复保存。',
+        applied: false
+      };
+    } else if (text.includes('归因') || text.includes('失败')) {
+      reply = '同因定位：网络恢复监听与定时轮询同时读取了离线队列，且缺少幂等键。方案 2 仅做前端节流无法拦住后台并发，建议选择方案 1（唯一键幂等 + 互斥锁）并换包重测。';
+    } else {
+      reply = `已记录你对「${tgt.label}」的讨论意见（“${text}”）。当前仅讨论不改稿，如需生成修改提议请说明希望调整的规则。`;
+    }
+  } else {
+    if (text.includes('提议') || text.includes('优化') || text.includes('改稿')) {
+      reply = `已针对「${tgt.f.name} / ${tgt.s.name}」生成一条预期反馈优化提议，确认应用前不会写入：`;
+      proposal = {
+        title: `细化「${tgt.f.name}」预期反馈`,
+        targetFeatureId: tgt.f.id,
+        targetScreenId: tgt.s.id,
+        targetLabel: `${tgt.f.name} / ${tgt.s.name}`,
+        field: 'expected',
+        newValue: `${tgt.s.spec.expected || tgt.s.spec.goal} 操作完成后界面即时反馈状态，异常时保留原状态并给出明确提示。`,
+        diff: '+ 补充即时状态反馈与异常保护预期。',
+        applied: false
+      };
+    } else {
+      reply = `已针对当前功能「${tgt.f.name}」记录你的意见（“${text}”）。你可以在左侧场景卡中预演三步交互，或让我为你生成一条修改提议。`;
+    }
+  }
+
+  state.messages.push({ id: 'a_' + Date.now(), role: 'ai', time: nowTime(), targetLabel: tgt.label, text: reply, proposal });
+  saveState();
+  renderAgent();
+}
+
+function applyProposal(msgId) {
+  const msg = state.messages.find(m => m.id === msgId);
+  if (!msg || !msg.proposal || msg.proposal.applied) return;
+  const f = getFeatureById(msg.proposal.targetFeatureId);
+  const s = getScreenById(f, msg.proposal.targetScreenId);
+  if (s.isRef || f.devStatus === 'running') {
+    state.messages.push({ id: 'a_' + Date.now(), role: 'ai', time: nowTime(), targetLabel: msg.proposal.targetLabel, text: `目标「${msg.proposal.targetLabel}」当前处于锁定或只读状态，无法应用修改。` });
+    saveState();
+    renderAgent();
+    return;
+  }
+  if (f.designFinalized) {
+    openImpactEditModal({ featureId: f.id, screenId: s.id, fieldKey: msg.proposal.field, newVal: msg.proposal.newValue, proposalMsgId: msgId });
+    return;
+  }
+  s.spec[msg.proposal.field] = msg.proposal.newValue;
+  msg.proposal.applied = true;
+  f.history.push({ time: nowTime(), text: `已应用 Agent 提议至「${f.name} / ${s.name}」` });
+  saveState();
+  renderAll();
+}
+
+function dismissProposal(msgId) {
+  const msg = state.messages.find(m => m.id === msgId);
+  if (msg) msg.proposal = null;
+  saveState();
+  renderAgent();
+}
+
+renderAll();
+</script>
+</body>
+</html>
