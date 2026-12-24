@@ -264,6 +264,34 @@ test('release workflow verifies the P12 password and Developer ID identity befor
   assert.match(workflow, /grep -F -- "\$CSC_NAME"/)
 })
 
+test('the App and DMG share one verified temporary keychain, including on macOS 26', () => {
+  const steps = parse(workflow).jobs.package.steps
+  const step = (name) => steps.find((entry) => entry.name === name)
+  const validate = step('Validate release credentials')
+  const app = step('Package signed and notarized application')
+  const dmg = step('Notarize and staple disk image')
+  const cleanup = step('Remove temporary signing materials')
+  assert.equal(workflow.match(/security import /g)?.length, 1)
+  assert.match(validate.run, /security create-keychain -p "\$keychain_password"/)
+  assert.match(
+    validate.run,
+    /security set-key-partition-list -S apple-tool:,apple: -s -k "\$keychain_password"/,
+  )
+  assert.match(validate.run, /CSC_KEYCHAIN=\$keychain_path/)
+  for (const { env } of [app, dmg]) {
+    assert.equal(env.CSC_LINK, undefined)
+    assert.equal(env.CSC_KEY_PASSWORD, undefined)
+  }
+  assert.match(app.run, /security list-keychains -d user -s "\$CSC_KEYCHAIN"/)
+  assert.match(app.run, /unset CSC_NAME CSC_LINK CSC_KEY_PASSWORD/)
+  assert.doesNotMatch(notarizeDmgScript, /security import|CSC_LINK|CSC_KEY_PASSWORD/)
+  assert.match(notarizeDmgScript, /security find-identity -v -p codesigning "\$CSC_KEYCHAIN"/)
+  assert.equal(cleanup.if, 'always()')
+  assert.ok(steps.indexOf(cleanup) > steps.indexOf(dmg))
+  assert.match(cleanup.run, /security delete-keychain "\$keychain_path"/)
+  assert.match(cleanup.run, /rm -f .*developer-id\.p12.*\.p8/)
+})
+
 test('release workflow passes electron-builder an identity without the certificate prefix', () => {
   assert.match(workflow, /builder_identity="\$\{CSC_NAME#Developer ID Application: \}"/)
   assert.match(workflow, /unset CSC_NAME/)
@@ -298,11 +326,7 @@ test('release workflow signs and Gatekeeper-assesses each DMG before upload', ()
   assert.match(workflow, /--type open/)
   assert.match(workflow, /context:primary-signature/)
 
-  assert.match(notarizeDmgScript, /security import "\$certificate_path"/)
-  assert.match(notarizeDmgScript, /-A[\s\S]*-t cert[\s\S]*-f pkcs12/)
-  assert.match(notarizeDmgScript, /security set-key-partition-list[\s\S]*apple-tool:,apple:/)
-  assert.match(notarizeDmgScript, /security list-keychains -d user -s "\$keychain_path"/)
-  assert.match(notarizeDmgScript, /security find-identity[\s\S]*identity_hash/)
+  assert.match(notarizeDmgScript, /expected="\$CSC_NAME" '\$2 == expected/)
   assert.match(notarizeDmgScript, /--sign "\$identity_hash"/)
   assert.doesNotMatch(notarizeDmgScript, /codesign[\s\S]*--keychain/)
   assert.match(notarizeDmgScript, /xcrun notarytool submit "\$dmg"/)

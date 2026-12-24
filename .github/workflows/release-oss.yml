@@ -132,6 +132,7 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
+          umask 077
           key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
           printf '%s' "$APPLE_API_KEY_BASE64" | base64 -D > "$key_path"
           chmod 600 "$key_path"
@@ -149,16 +150,14 @@ jobs:
             --tag "$RELEASE_TAG" \
             --mode release
 
+          umask 077
           certificate_path="$RUNNER_TEMP/developer-id.p12"
-          keychain_path="$RUNNER_TEMP/release-preflight.keychain-db"
+          keychain_path="$RUNNER_TEMP/studio-signing.keychain-db"
           keychain_password="$(uuidgen)"
-          cleanup_keychain() {
-            security delete-keychain "$keychain_path" >/dev/null 2>&1 || true
-          }
-          trap cleanup_keychain EXIT
-
+          trap 'rm -f "$certificate_path"' EXIT
           printf '%s' "$CSC_LINK" | base64 -D > "$certificate_path"
           security create-keychain -p "$keychain_password" "$keychain_path"
+          security set-keychain-settings -lut 3600 "$keychain_path"
           security unlock-keychain -p "$keychain_password" "$keychain_path"
           security import "$certificate_path" \
             -k "$keychain_path" \
@@ -169,6 +168,9 @@ jobs:
               echo "::error::The P12 does not contain the configured Developer ID identity."
               exit 1
             }
+          # The P12 password is only for import. The partition list needs the keychain password.
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain_path" >/dev/null
+          echo "CSC_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
       - name: Build application
         working-directory: source
         run: |
@@ -181,16 +183,16 @@ jobs:
       - name: Package signed and notarized application
         working-directory: source
         env:
-          CSC_LINK: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
-          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           CSC_NAME: ${{ secrets.MACOS_DEVELOPER_IDENTITY }}
         run: |
+          test -f "$CSC_KEYCHAIN"
+          security list-keychains -d user -s "$CSC_KEYCHAIN"
           builder_identity="${CSC_NAME#Developer ID Application: }"
           if [ "$builder_identity" = "$CSC_NAME" ]; then
             echo "::error::MACOS_DEVELOPER_IDENTITY must start with 'Developer ID Application: '."
             exit 1
           fi
-          unset CSC_NAME
+          unset CSC_NAME CSC_LINK CSC_KEY_PASSWORD
           pnpm exec electron-builder \
             --mac --arm64 \
             --config.mac.target=dmg \
@@ -201,10 +203,18 @@ jobs:
       - name: Notarize and staple disk image
         working-directory: source
         env:
-          CSC_LINK: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
-          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           CSC_NAME: ${{ secrets.MACOS_DEVELOPER_IDENTITY }}
         run: bash ../release-tools/scripts/notarize-dmg.sh dist/*.dmg
+      - name: Remove temporary signing materials
+        if: always()
+        env:
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+        run: |
+          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/AuthKey_${KEY_ID}.p8"
+          keychain_path="$RUNNER_TEMP/studio-signing.keychain-db"
+          if [ -f "$keychain_path" ]; then
+            security delete-keychain "$keychain_path"
+          fi
       - name: Verify signed artifacts
         working-directory: source
         env:

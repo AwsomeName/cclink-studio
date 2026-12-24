@@ -54,6 +54,10 @@ Environment Secrets。不要把它们、生产 feed URL 或长期 GitHub Token �
 `NO_SYSTEM_KEYCHAIN` 禁止的是 Studio 运行时访问用户钥匙串，不禁止隔离的 CI runner 使用
 临时钥匙串完成签名。临时钥匙串和凭证必须在任务结束时销毁。
 
+受保护的打包任务只导入一次 P12。证书密码只用于导入，临时钥匙串用独立生成的随机密码解锁和设置签名权限。
+electron-builder 通过 `CSC_KEYCHAIN` 使用预检过的身份，DMG 也从同一钥匙串精确匹配配置的 Developer ID。
+公证完成或任一步失败后都执行清理，删除临时钥匙串、P12 和公证密钥。
+
 ## 拷问
 
 签名问题看起来只是打包配置，但本质是发布权限边界。源码可审计的 workflow

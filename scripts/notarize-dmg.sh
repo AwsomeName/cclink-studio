@@ -10,8 +10,7 @@ fi
 : "${APPLE_API_KEY:?APPLE_API_KEY is required}"
 : "${APPLE_API_KEY_ID:?APPLE_API_KEY_ID is required}"
 : "${APPLE_API_ISSUER:?APPLE_API_ISSUER is required}"
-: "${CSC_LINK:?CSC_LINK is required}"
-: "${CSC_KEY_PASSWORD:?CSC_KEY_PASSWORD is required}"
+: "${CSC_KEYCHAIN:?CSC_KEYCHAIN is required}"
 : "${CSC_NAME:?CSC_NAME is required}"
 
 # Verify the embedded Agent helper before submitting the disk image.
@@ -26,38 +25,12 @@ codesign --verify --strict --verbose=2 \
   -R "=anchor apple generic and certificate leaf[subject.OU] = \"$expected_team_id\"" \
   "$agent_file_helper"
 
-certificate_path="$RUNNER_TEMP/developer-id-dmg.p12"
-keychain_path="$RUNNER_TEMP/dmg-signing.keychain-db"
-keychain_password="$(uuidgen)"
-
-cleanup_keychain() {
-  security delete-keychain "$keychain_path" >/dev/null 2>&1 || true
-  rm -f "$certificate_path"
-}
-trap cleanup_keychain EXIT
-
-printf '%s' "$CSC_LINK" | base64 -D > "$certificate_path"
-security create-keychain -p "$keychain_password" "$keychain_path"
-security set-keychain-settings -lut 21600 "$keychain_path"
-security unlock-keychain -p "$keychain_password" "$keychain_path"
-security import "$certificate_path" \
-  -P "$CSC_KEY_PASSWORD" \
-  -A \
-  -t cert \
-  -f pkcs12 \
-  -k "$keychain_path"
-security set-key-partition-list \
-  -S apple-tool:,apple: \
-  -k "$keychain_password" \
-  "$keychain_path"
-security list-keychains -d user -s "$keychain_path"
-
 identity_hash="$(
-  security find-identity -v -p codesigning "$keychain_path" |
-    awk '/"Developer ID Application: / { print $2; exit }'
+  security find-identity -v -p codesigning "$CSC_KEYCHAIN" |
+    awk -F '"' -v expected="$CSC_NAME" '$2 == expected { split($1, fields, " "); print fields[2] }'
 )"
-if [ -z "$identity_hash" ]; then
-  echo "::error::The P12 does not contain a Developer ID Application identity." >&2
+if [[ ! "$identity_hash" =~ ^[0-9a-fA-F]{40}$ ]]; then
+  echo "::error::Expected exactly one matching Developer ID Application identity." >&2
   exit 1
 fi
 
