@@ -115,6 +115,8 @@ export interface AgentSendOptions {
    * true 时页面操作与核验走宿主可视浏览器；内置工具仅保留只读 WebFetch。
    */
   forceVisibleBrowser?: boolean
+  /** Page pinned by a resource in an all-scope full turn. */
+  browserAttachment?: true
   /** 宿主采样的结构化资源事实包，供后端 prompt 和诊断使用。 */
   resourceContext?: import('../../../shared/agent-resource-context').AgentResourceContextSnapshot
   /** UI 保存的最近对话与任务状态，用于长会话压缩或进程恢复后的连续性兜底。 */

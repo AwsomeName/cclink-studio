@@ -22,6 +22,7 @@ export function canInheritNativeMcp(
     !options.allowedTools &&
     !options.disableBuiltinTools &&
     !options.forceVisibleBrowser &&
+    !options.browserAttachment &&
     !options.scheduledTaskPolicy &&
     !options.workTaskPolicy &&
     !options.articlePublishingPolicy &&

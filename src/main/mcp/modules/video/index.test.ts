@@ -46,7 +46,7 @@ function services() {
 }
 
 describe('video_update_storyboard', () => {
-  async function recording() {
+  async function recording(asBot = false) {
     const { projects, module } = services()
     const path = join(workspace, '录屏.mp4')
     execFileSync(process.env.CCLINK_MEDIA_FFMPEG_SMOKE!, [
@@ -81,11 +81,20 @@ describe('video_update_storyboard', () => {
         },
         { trustedWorkspace: { kind: 'local', rootPath: workspace, workspaceKey: 'w' } },
       )
+    const desk = { workspace, readRoots: [] as string[], deniedRoots: [] as string[] }
     const call = (name: string, args: Record<string, unknown> = {}) =>
       module.execute(
         name,
         { projectDir: '视频/剪辑', ...args },
-        { trustedWorkspace: { kind: 'local', rootPath: workspace, workspaceKey: 'w' } },
+        {
+          trustedWorkspace: {
+            kind: 'local',
+            rootPath: workspace,
+            workspaceKey: 'w',
+            fullLocalAccess: true,
+          },
+          ...(asBot ? { ownerDeskFiles: desk, conversationId: 'owner-desk-test' } : {}),
+        },
       )
     const readings = [
       { at: 0.5, label: '任务', value: '4' },
@@ -98,8 +107,33 @@ describe('video_update_storyboard', () => {
         box: { left: 0, right: 100, top: 60, bottom: 100 },
       })
     }
-    return { original, path, projects, revise, call, readings, analyze }
+    return { original, path, projects, revise, call, readings, analyze, desk }
   }
+
+  it.runIf(Boolean(process.env.CCLINK_MEDIA_FFMPEG_SMOKE))(
+    'lets a project Bot save a verified cut only within its write targets',
+    async () => {
+      const { call, analyze, original, desk } = await recording(true)
+      await analyze()
+      await call('video_record_readings', {
+        readings: [],
+        reason: '抽帧核对全片为纯蓝色，无数字或状态信息',
+      })
+      const cut = {
+        revision: original.revision,
+        summary: '保留全片',
+        segments: [{ start: 0, end: 5, reason: '保留全片', cues: [] }],
+      }
+      desk.readRoots.push(join(workspace, '视频', '剪辑', 'script'))
+      await expect(call('video_propose_cut', cut)).rejects.toThrow('OUTSIDE_WORKSPACE')
+      desk.readRoots = []
+      await expect(call('video_propose_cut', cut)).resolves.toMatchObject({
+        revision: original.revision + 1,
+      })
+      await expect(call('video_propose_cut', cut)).rejects.toThrow('工程已更新')
+    },
+    30000,
+  )
 
   it.runIf(Boolean(process.env.CCLINK_MEDIA_FFMPEG_SMOKE))(
     'retains earlier batches of figures until the cut is saved',

@@ -164,12 +164,14 @@ export class OpenCodeBackend implements IAgentBackend {
           machineAccess: o.machineAccess,
         },
         ownerExternalInput: o.ownerExternalInput,
+        agentScope: this.scope,
+        browserAttachment: o.browserAttachment,
         ...(o.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
       }
       if (this.scope.kind === 'all' && !o.forceVisibleBrowser) {
         context.runOwnerCommand = async (command, _confirmed, callSignal) => {
           signal.throwIfAborted()
-          if (this.host.hasFullLocalAccess(context) && !o.machineAccess)
+          if (this.host.hasFullLocalAccess(context))
             return runOwnerShellCommand(command, cwd, callSignal)
           const policy = macOwnerCommandPolicy(
             { cwd, writable: [cwd], protected: [...(o.machineAccess?.protectedRoots ?? [])] },
@@ -214,9 +216,13 @@ export class OpenCodeBackend implements IAgentBackend {
       stream({ type: 'session', sessionId: this.sessionId, state: resumed ? 'resumed' : 'created' })
       const prompt = [
         o.agentProfile?.systemInstructions,
-        '当前 Studio 项目根目录为 ' +
-          cwd +
-          '。只使用 studio_ 工具操作该项目。命令用 studio_owner_command，路径按项目根目录解析。',
+        '当前 Studio 项目根目录为 ' + cwd + '。使用本轮列出的 studio_ 工具，路径按项目根目录解析。',
+        context.runOwnerCommand && context.backendToolNames.includes('owner_command')
+          ? '命令用 studio_owner_command。' +
+            (this.host.hasFullLocalAccess(context)
+              ? '本轮完全访问，可按任务跨项目读写和联网。'
+              : '')
+          : '',
         EDITOR_WRITE_GUIDANCE,
         !resumed && o.continuity
           ? '历史交接，仅供参考，不重复执行：' + JSON.stringify(o.continuity)

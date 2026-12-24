@@ -1,4 +1,4 @@
-import { hasFullLocalAccess, canUseTool } from './run-access'
+import { hasFullLocalAccess, canUseTool, directToolTarget } from './run-access'
 import { automaticAccessRisk } from './automatic-access-policy'
 import { commandCard, isWorkspaceCommand } from './workspace-command'
 import { sanitizeDiagnosticText } from '../../../shared/diagnostics'
@@ -132,8 +132,6 @@ interface ConfirmationPlan {
   allowAlways?: false
 }
 
-const HUMAN_EXCLUSIVE_TOOLS = new Set(['android_shell', 'mcp__cclink_studio__android_shell'])
-
 const SDK_READ_TOOLS = new Set([
   'Read',
   'Glob',
@@ -149,6 +147,7 @@ const SDK_READ_TOOLS = new Set([
   'LSP',
   'ListMcpResources',
   'ReadMcpResource',
+  'ReadMcpResourceDir',
   'AskUserQuestion',
   'EnterPlanMode',
 ])
@@ -162,12 +161,18 @@ const SDK_WRITE_TOOLS = new Set([
   'Agent',
   'TaskCreate',
   'TaskUpdate',
+  'EnterWorktree',
+  'Monitor',
+  'Workflow',
+  'REPL',
+  'RefreshMcpTools',
+  'ReportFindings',
   'TodoWrite',
   'Skill',
   'ExitPlanMode',
 ])
 
-const SDK_DESTRUCTIVE_TOOLS = new Set(['KillShell'])
+const SDK_DESTRUCTIVE_TOOLS = new Set(['KillShell', 'TaskStop', 'ExitWorktree'])
 
 /** Bash 不再全量登记为 destructive（ADR 0020 根因修复）：按命令内容判定删除/终止类。 */
 const SDK_COMMAND_TOOLS = new Set(['Bash'])
@@ -310,9 +315,9 @@ export class AgentToolAuthorizationBroker {
 
   /** Remote transport owns the pending request/card; the same broker owns the decision. */
   planRemoteTool(request: RemoteToolAuthorizationInput): RemoteToolAuthorizationPlan {
-    const humanExclusiveReason = humanExclusiveReasonFor(request.toolName)
-    if (humanExclusiveReason) return { behavior: 'deny', reason: humanExclusiveReason }
     if (this.currentMode(request) === 'full') return { behavior: 'allow' }
+    const androidDenial = androidAccessReason(request.toolName)
+    if (androidDenial) return { behavior: 'deny', reason: androidDenial }
     const guard = remoteToolConfirmationReason(request)
     if (guard) return { behavior: 'confirm', reason: guard }
     const annotations = sdkToolAnnotations(
@@ -690,8 +695,8 @@ export class AgentToolAuthorizationBroker {
   }
 
   authorizeUnavailableTool(toolName: string): ToolAuthorizationResult {
-    const humanExclusiveReason = humanExclusiveReasonFor(toolName)
-    if (humanExclusiveReason) return { behavior: 'deny', reason: humanExclusiveReason }
+    const androidDenial = androidAccessReason(toolName)
+    if (androidDenial) return { behavior: 'deny', reason: androidDenial }
     return {
       behavior: 'deny',
       reason: `工具 ${toolName} 未登记安全分类，已按未知工具拒绝`,
@@ -770,7 +775,7 @@ export class AgentToolAuthorizationBroker {
     )
       return {
         behavior: 'deny',
-        reason: humanExclusiveReasonFor(request.toolName) ?? '该操作需要本轮完全访问',
+        reason: androidAccessReason(request.toolName) ?? '该操作需要本轮完全访问',
       }
 
     const workTaskDenial = workTaskDenialFor(request.context, request.toolName, request.params)
@@ -963,9 +968,9 @@ export class AgentToolAuthorizationBroker {
   }
 }
 
-function humanExclusiveReasonFor(toolName: string): string | null {
-  if (!HUMAN_EXCLUSIVE_TOOLS.has(toolName)) return null
-  return 'Android 任意 shell 不向普通 Agent 开放；请由用户在可见 Terminal/ADB 中人工接管'
+function androidAccessReason(toolName: string): string | null {
+  if (directToolTarget(toolName) !== 'device') return null
+  return 'Android shell 需要本轮完全访问和已连接的自有设备'
 }
 
 function sdkToolAnnotations(

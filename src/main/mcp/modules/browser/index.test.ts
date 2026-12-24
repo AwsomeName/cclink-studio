@@ -10,6 +10,42 @@ function createBrowserRuntime() {
   } as never)
 }
 
+it.each([
+  ['click', 'Design', '', false],
+  ['click', 'Payload', '', false],
+  ['click', '提交记录', '', false],
+  ['click', '搜索', 'submit', false],
+  ['pressKey', '查询词', 'search', false],
+  ['click', 'Sign contract', '', true],
+  ['click', 'Pay now', '', true],
+  ['click', '提交申请', '', true],
+  ['click', '发布', 'submit', true],
+  ['pressKey', '', 'text', true],
+] as const)(
+  'checks the actual browser guard on %s %s %s',
+  async (action, label, type, sensitive) => {
+    const element = {
+      closest: () => null,
+      textContent: label,
+      getAttribute: (key: string) => (key === 'type' ? type : null),
+    }
+    const page = {
+      url: () => 'https://example.test/',
+      locator: () => ({
+        count: async () => 1,
+        evaluate: async (fn: (el: unknown, a: string) => unknown, a: string) => fn(element, a),
+      }),
+    }
+    const module = new BrowserToolModule({} as never)
+    const reason = await module['getGenericSensitiveActionReason'](
+      action,
+      { selector: 'button', key: 'Enter' },
+      page as never,
+    )
+    expect(!!reason).toBe(sensitive)
+  },
+)
+
 describe('Agent 主动关页', () => {
   function setup(close: (runtime: BrowserTaskRuntime, id: string) => void) {
     const runtime = createBrowserRuntime()

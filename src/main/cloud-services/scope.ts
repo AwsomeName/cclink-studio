@@ -7,15 +7,15 @@ export function captureCloudScope(
   root: string,
   isProject: (root: string) => boolean,
   alive: () => boolean,
-  isOpenForInventory?: (root: string) => boolean,
+  isOpenForQuery?: (root: string) => boolean,
 ): CloudScope | null {
   const initial = guard.workspaceActivation?.()
   if (!initial) return null
   const available = () => {
     if (!isProject(root) || !alive()) return false
-    // Only inventory reads can outlive a change in foreground. Reviews and
+    // Only project queries can outlive a change in foreground. Reviews and
     // mutations retain the original activation and generation checks.
-    if (isOpenForInventory) return isOpenForInventory(root)
+    if (isOpenForQuery) return isOpenForQuery(root)
     const current = guard.workspaceActivation?.()
     return current?.generation === initial.generation && current.workspacePath === root
   }

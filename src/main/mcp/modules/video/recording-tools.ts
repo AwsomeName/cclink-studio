@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { stat, realpath } from 'node:fs/promises'
-import { relative, resolve, join, isAbsolute, sep } from 'node:path'
+import { dirname, relative, resolve, join, isAbsolute, sep } from 'node:path'
 import { z } from 'zod'
 import type { ToolDefinition, ToolExecutionContext } from '../../../agent-core/tools/types'
 import type { FileService } from '../../../fs/file-service'
@@ -23,6 +23,31 @@ import type {
   MediaProject,
   MediaProjectScene,
 } from '../../../../shared/media-production/media-project-types'
+
+/** Both video writers persist a descriptor, assets and narration through the same service. */
+export async function assertVideoWriteTargets(
+  files: FileService,
+  projects: MediaProjectService,
+  root: string,
+  projectId: string,
+  descriptor: string,
+) {
+  const directory = dirname(descriptor)
+  const location = await projects.locate(root, projectId)
+  if (!location || resolve(location.file) !== descriptor) throw Error('工程 ID 和授权目录不匹配')
+  const manifest = join(location.assetsDirectory, 'manifest.json')
+  const narration = join(directory, 'script', 'narration.md')
+  for (const target of [
+    descriptor + '.' + process.pid + '.tmp',
+    location.assetsDirectory,
+    manifest,
+    manifest + '.' + process.pid + '.tmp',
+    narration,
+    narration + '.tmp',
+  ]) {
+    await files.assertWritableTarget(target)
+  }
+}
 
 const common = {
   projectDir: { type: 'string', description: '本地项目内含 video-project.json 的视频工程目录' },
@@ -405,8 +430,9 @@ export class RecordingTools {
       }
     }
     if (tool === 'video_propose_cut') {
-      if (context.ownerDeskFiles) throw Error('请在视频工程的项目对话中提交剪辑')
       await this.files.assertWritableTarget(descriptor)
+      if (context.ownerDeskFiles)
+        await assertVideoWriteTargets(this.files, this.projects, root, id, descriptor)
       if (!evidence.readings && !p.video.readings)
         throw Error('请先调用 video_record_readings 登记关键数字')
       const next = applyCut(p, args, seen, evidence.readings)

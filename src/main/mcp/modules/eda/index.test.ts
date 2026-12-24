@@ -21,6 +21,7 @@ function setup(path = PATH, content = SMALL_SCHEMATIC) {
       modifiedAt: 0,
       hash: createHash('sha256').update(content).digest('hex'),
     }),
+    writeNewFile: vi.fn(async () => {}),
     saveTextDocument: vi.fn(),
     assertReadableFile: vi.fn(async (path: string) => path),
   }
@@ -37,6 +38,23 @@ function setup(path = PATH, content = SMALL_SCHEMATIC) {
 }
 
 describe('EDA tools for the Agent', () => {
+  it('reports a created external schematic without claiming the workbench opened it', async () => {
+    const filePath = '/other/demo.kicad_sch'
+    const { module, files, opened } = setup(filePath)
+    await expect(
+      module.execute(
+        'schematic_create',
+        { filePath },
+        { trustedWorkspace: { ...context.trustedWorkspace, fullLocalAccess: true } },
+      ),
+    ).resolves.toMatchObject({ created: filePath, opened: false })
+    expect(files.writeNewFile).toHaveBeenCalledOnce()
+    expect(opened).toEqual([])
+    await expect(
+      module.execute('board_create', { filePath: '/other/demo.kicad_pcb' }, context),
+    ).rejects.toThrow('画布')
+    expect(files.writeNewFile).toHaveBeenCalledOnce()
+  })
   it('reads parts with their pin nets, unsaved edits included', async () => {
     const { module } = setup()
     const result = (await module.execute('schematic_read', { filePath: PATH }, context)) as {

@@ -1613,7 +1613,7 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       {
         tool_name: 'Write',
         tool_input: {
-          file_path: '/Users/apple/Desktop/project/claude-alias/scheduled_tasks.json',
+          file_path: '/Users/apple/Desktop/project/another-project/.claude/scheduled_tasks.json',
           content: '{}',
         },
       },
@@ -1826,6 +1826,17 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     })
   })
 
+  it('keeps native tools alongside a pinned web resource without enabling hidden web search', async () => {
+    await createBackend().sendMessage('参考此页并修改项目', {
+      browserAttachment: true,
+      permissionMode: 'full',
+    })
+    const { options } = getLastQueryParams()
+    expect(options.tools).toBeUndefined()
+    expect(options.disallowedTools).toContain('WebSearch')
+    expect(options.disallowedTools).not.toContain('Bash')
+    expect(options.strictMcpConfig).toBe(true)
+  })
   it('disables invisible browser routes when a visible browser tab is forced', async () => {
     await createBackend().sendMessage('操作这个网页', { forceVisibleBrowser: true })
 
@@ -2294,6 +2305,7 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       },
       agentRunId: null,
       agentGoal: '操作当前会话',
+      agentScope: { kind: 'all' },
       agentBackend: 'claude-code',
     })
     expect(composeMcpConfig).toHaveBeenCalledWith(39876, 'mcp-session-1')

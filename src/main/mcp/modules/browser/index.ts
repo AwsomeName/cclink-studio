@@ -844,7 +844,8 @@ export class BrowserToolModule implements ToolModule {
         (actionType === 'navigate' && (!visibleTabId || blankDraftId) && destination) ||
         (actionType === 'newTab' && !previous))
     if (openingSite && workspace && context) {
-      if (context.forceVisibleBrowser && !previous) throw new Error('挂载的网页已失效，请重新挂载')
+      if ((context.forceVisibleBrowser || context.browserAttachment) && !previous)
+        throw new Error('挂载的网页已失效，请重新挂载')
       const manager = this.browserManager
       if (!manager || manager.getHostWorkspaceKey() === undefined)
         throw browserWorkspaceError('unavailable')
@@ -1606,13 +1607,24 @@ export class BrowserToolModule implements ToolModule {
         const lower = label.toLowerCase()
         if (/草稿|暂存|save\s+draft|draft/.test(lower)) return { sensitive: false, label }
         const type = (target.getAttribute('type') || '').toLowerCase()
+        const search =
+          type === 'search' ||
+          target.getAttribute('role') === 'searchbox' ||
+          /^(?:search|filter|搜索|查找|筛选|查询)$/i.test(label) ||
+          !!target.closest('form[role="search"], search')
+        // Labels of search inputs may contain arbitrary query text. A button inside a
+        // search form can still perform a final action, so inspect its own label.
+        const navigation = /^(?:提交记录|发布时间|发布记录|支付记录|授权记录)$/.test(label)
+        const finalAction =
+          /提交|发布|确认|支付|付款|删除|注销|签署|授权|同意|\b(?:submit|publish|confirm|pay|payment|delete|sign|authorize|approve)\b/i.test(
+            lower,
+          )
+        const inputSearch =
+          search && (type === 'search' || target.getAttribute('role') === 'searchbox')
         return {
           sensitive:
-            type === 'submit' ||
-            /提交|发布|确认|支付|付款|删除|注销|签署|授权|同意|submit|publish|confirm|pay|delete|sign|authorize|approve/.test(
-              lower,
-            ) ||
-            action === 'pressKey',
+            (!navigation && !inputSearch && finalAction) ||
+            (!search && (type === 'submit' || action === 'pressKey')),
           label,
         }
       }, actionType)

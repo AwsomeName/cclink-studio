@@ -84,9 +84,13 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const auth = new Headers(init.headers).get('Authorization')
     if (init.redirect !== 'error') throw Error('redirect')
+    if (url.endsWith('/client/v4/graphql') && auth === 'Bearer demoToken')
+      return Response.json({ data: { viewer: { accounts: [{ rows: [] }] } } })
     if (url.startsWith('https://api.cloudflare.com/client/v4/accounts/' + account + '/')) {
       if (auth !== 'Bearer demoToken') return new Response('invalidToken', { status: 403 })
       const cf = (result: unknown) => Response.json({ success: true, result })
+      if (url.endsWith('/workers/observability/telemetry/query'))
+        return cf({ events: { events: [] } })
       if (url.endsWith('/workers/scripts')) return cf([{ id: 'demo-api' }])
       if (url.includes('/pages/projects?'))
         return cf([
@@ -528,7 +532,11 @@ it.each(['codex', 'claude-code', 'opencode'] as const)(
       expect((await call(token, 'cloud_manage', { action: 'accounts' })).content[0].text).toContain(
         account,
       )
-      const resumed = host.createToolSession({ ...context, agentRunId: 'resumed' })
+      const resumed = host.createToolSession({
+        ...context,
+        browserAttachment: true,
+        agentRunId: 'resumed',
+      })
       expect(names(resumed)).toEqual(names(token))
       const discovery = await call(resumed, 'cloud_manage', { action: 'discover', account })
       expect(discovery.isError).toBeFalsy()
@@ -619,6 +627,11 @@ it.each(['deploy', 'rollback'] as const)(
     expect(await mod.execute('cloud_service', { action: 'list' }, ctx)).toMatchObject([
       { id: readOnly.id },
     ])
+    const query = (action: string) => mod.execute('cloud_service', { action, id: readOnly.id }, ctx)
+    expect(await query('logs')).toMatchObject({ logs: [] })
+    expect(await query('usage')).toMatchObject({ series: [] })
+    expect(await query('versions')).toEqual(expect.any(Array))
+    expect(await query('status')).toMatchObject({ environment: 'staging' })
     await expect(call({ action: 'unbind', id: readOnly.id })).rejects.toThrow('切回')
     active = root
     expect(await call({ action: 'unbind', id: readOnly.id })).toEqual({ unbound: readOnly.id })
@@ -632,6 +645,7 @@ it.each(['deploy', 'rollback'] as const)(
     expect(JSON.stringify(result)).not.toMatch(/ticket|demoToken|gitToken/)
     await expect(call(params)).rejects.toThrow()
     expect(posts).toBe(1)
+    active = other.root
     version = action === 'rollback' ? historic : fresh
     expect(await mod.execute('cloud_service', { action: 'status', id }, ctx)).toMatchObject({
       history: [{ phase: 'verified', version }],

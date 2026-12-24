@@ -30,7 +30,7 @@ const STUDIO_FILE_MUTATION_TOOLS = [
   'editor_save',
 ] as const
 const FILE_TARGET_KEYS = new Set(['file_path', 'filePath', 'notebook_path', 'notebookPath', 'path'])
-const SHELL_TOOLS = new Set(['Bash', 'Shell'])
+const SHELL_TOOLS = new Set(['Bash', 'Shell', 'Monitor'])
 const SHELL_WRAPPERS = new Set(['bash', 'zsh', 'sh', 'pwsh', 'powershell', 'powershell.exe'])
 const SYSTEM_SCHEDULER_EXECUTABLES = new Set([
   'at',
@@ -124,13 +124,31 @@ export async function inspectNativeSchedulingSymlinkToolUse(
     const candidate = isAbsolute(target) ? resolve(target) : resolve(root, target)
     try {
       const projectedTarget = await resolveProjectedSymlinkTarget(candidate)
-      if (isExternalSchedulingFile(projectedTarget)) {
+      // The workspace's .claude directory can itself be a link. Compare the real
+      // destination before treating a same-named fixture as ordinary project data.
+      const workspaceState =
+        /(?:^|[\\/])scheduled_tasks\.json$/i.test(projectedTarget) &&
+        projectedTarget ===
+          (await resolveProjectedSymlinkTarget(resolve(root, '.claude', 'scheduled_tasks.json')))
+      if (
+        workspaceState ||
+        isExternalSchedulingFile(candidate) ||
+        isExternalSchedulingFile(projectedTarget)
+      ) {
         return denial(
           'NATIVE_SCHEDULING_FILE_BLOCKED',
           '已阻止通过符号链接写入 Claude 或系统调度配置；Studio 定时任务不能通过文件别名绕过。',
         )
       }
-    } catch {
+    } catch (error) {
+      // Long literal arguments are not files. Keep real write targets and failed alias
+      // resolution fail-closed, including redirects to otherwise valid filenames.
+      if (
+        SHELL_TOOLS.has(toolName) &&
+        (error as NodeJS.ErrnoException).code === 'ENAMETOOLONG' &&
+        candidate.split(/[\\/]/).some((part) => Buffer.byteLength(part) > 255)
+      )
+        continue
       return denial(
         'NATIVE_SCHEDULING_FILE_BLOCKED',
         '无法安全验证文件别名的最终写入目标，Studio 已按调度边界拒绝本次写入。',
@@ -181,8 +199,10 @@ function collectFileTargets(input: unknown, toolName: string): string[] {
 function isExternalSchedulingFile(rawPath: string): boolean {
   const path = normalizePolicyPath(rawPath)
   if (!path) return false
+  if (/^(?:usr\/)?s?bin\//.test(path) && SYSTEM_SCHEDULER_EXECUTABLES.has(executableName(path)))
+    return true
   return (
-    /(?:^|\/)scheduled_tasks\.json$/.test(path) ||
+    /(?:^|\/)\.claude\/scheduled_tasks\.json$/.test(path) ||
     /(?:^|\/)library\/launchagents\/[^/]+\.plist$/.test(path) ||
     /(?:^|\/)\.config\/systemd\/user\/[^/]+\.timer$/.test(path) ||
     /(?:^|\/)etc\/systemd\/(?:system|user)\/[^/]+\.timer$/.test(path) ||
@@ -193,7 +213,11 @@ function isExternalSchedulingFile(rawPath: string): boolean {
 
 function isExternalSchedulerCommand(command: string): boolean {
   const normalized = command.replaceAll('\\\n', ' ')
-  if (containsExternalSchedulingPath(normalized)) return true
+  if (
+    containsExternalSchedulingPath(normalized) ||
+    collectShellPathCandidates(normalized, '/').some(isExternalSchedulingFile)
+  )
+    return true
 
   return splitShellSegments(normalized).some((segment) => {
     const tokens = tokenizeShellSegment(segment)
@@ -205,7 +229,9 @@ function isExternalSchedulerCommand(command: string): boolean {
       .join(' ')
       .toLowerCase()
 
-    if (SYSTEM_SCHEDULER_EXECUTABLES.has(executable)) return true
+    // A relative executable is checked against its actual path in the alias pass.
+    if (SYSTEM_SCHEDULER_EXECUTABLES.has(executable))
+      return !stripQuotes(tokens[executableIndex]).startsWith('./')
     if (executable === 'systemctl') return /(?:list-timers|\.timer\b)/i.test(args)
     if (executable === 'systemd-run')
       return /--on-(?:active|boot|calendar|startup|unit-active)/i.test(args)
@@ -229,7 +255,7 @@ function isExternalSchedulerCommand(command: string): boolean {
 function containsExternalSchedulingPath(command: string): boolean {
   const normalized = command.replaceAll('\\', '/').toLowerCase()
   return (
-    /(?:^|[^a-z0-9_.-])scheduled_tasks\.json(?:$|[^a-z0-9_.-])/u.test(normalized) ||
+    /(?:^|[^a-z0-9_.-])\.claude\/scheduled_tasks\.json(?:$|[^a-z0-9_.-])/u.test(normalized) ||
     /(?:^|[^a-z0-9_.-])(?:~\/|\/[^\s'"<>|;]*\/)?library\/launchagents\/[^\s'"<>|;]+\.plist\b/u.test(
       normalized,
     ) ||
@@ -248,7 +274,9 @@ function collectShellPathCandidates(command: string, workspaceRoot: string): str
     const tokens = tokenizeShellSegment(segment)
     const executableIndex = findExecutableIndex(tokens)
     if (executableIndex === -1) continue
-    if (executableName(tokens[executableIndex]) === 'cd') {
+    const program = stripQuotes(tokens[executableIndex])
+    if (program.startsWith('./')) candidates.push(resolve(shellCwd, program))
+    if (executableName(program) === 'cd') {
       const directory = normalizeShellPathToken(tokens[executableIndex + 1] ?? '')
       if (directory)
         shellCwd = isAbsolute(directory) ? resolve(directory) : resolve(shellCwd, directory)
@@ -294,7 +322,27 @@ function normalizePolicyPath(rawPath: string): string {
 }
 
 function splitShellSegments(command: string): string[] {
-  return command.split(/\r?\n|&&|\|\||[;|]/u).map((segment) => segment.trim())
+  // A newline or separator in a quoted message is data, not another command.
+  const segments: string[] = []
+  let start = 0
+  let quote = ''
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i]
+    if (char === '\\' && quote !== "'") {
+      i++
+      continue
+    }
+    if (quote) {
+      if (char === quote) quote = ''
+    } else if (char === '"' || char === "'") {
+      quote = char
+    } else if (char === '\n' || char === ';' || char === '|' || char === '&') {
+      segments.push(command.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  segments.push(command.slice(start).trim())
+  return segments
 }
 
 function tokenizeShellSegment(segment: string): string[] {

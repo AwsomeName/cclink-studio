@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ReminderToolModule } from '../../mcp/modules/reminders'
+import { DataSourceToolModule } from '../../mcp/modules/data-source'
 import { AndroidToolModule } from '../../mcp/modules/android'
 import { ScheduledTaskToolModule } from '../../mcp/modules/scheduled-task'
 import { cloudModule } from '../../mcp/modules/cloud-services'
@@ -161,6 +162,56 @@ describe('McpToolHost tool session context', () => {
     },
   )
 
+  it.each(['codex', 'claude-code'] as const)(
+    'executes only resource-bound direct tools without a project on %s',
+    async (agentBackend) => {
+      const shell = vi.fn(async () => ({ stdout: 'ok' }))
+      const saveQuery = vi.fn(async () => ({ id: 'saved' }))
+      const requestConfirmation = vi.fn(async () => false)
+      host = new McpToolHost({ needsConfirmation: () => true, requestConfirmation })
+      host.registerModule(new AndroidToolModule({ isConnected: () => true, shell } as never))
+      host.registerModule(new DataSourceToolModule({ saveQuery } as never))
+      host.registerModule(new ScheduledTaskToolModule({} as never))
+      const port = await host.start()
+      const global = {
+        conversationId: 'agent-default',
+        trustedWorkspace: { kind: 'global' as const, workspaceKey: null },
+        agentBackend,
+      }
+      const call = async (token: string, name: string, args: Record<string, unknown>) =>
+        (await callMcp(port, token, 'tools/call', { name, arguments: args })).result
+      const token = host.createToolSession({ ...global, permissionMode: 'full', agentRunId: 'r1' })
+      const names = host.getToolSessionTools(token).map((t) => t.name)
+      expect(names).toContain('android_shell')
+      expect(names).toContain('data_source_save_query')
+      expect(names).not.toContain('scheduled_task_manage')
+      const scoped = host.createToolSession({
+        ...global,
+        permissionMode: 'full',
+        agentRunId: 'browser',
+        agentScope: { kind: 'browser', instanceId: 'page' },
+      })
+      expect(host.getToolSessionTools(scoped).map((t) => t.name)).not.toContain('android_shell')
+      expect((await call(scoped, 'android_shell', { command: 'echo ok' })).isError).toBe(true)
+      expect((await call(token, 'android_shell', { command: 'echo ok' })).isError).toBeFalsy()
+      const query = { sourceId: 'test', collection: 'test', name: 'test', query: {} }
+      expect((await call(token, 'data_source_save_query', query)).isError).toBeFalsy()
+      for (const permissionMode of ['auto', 'strict'] as const) {
+        const next = host.createToolSession({
+          ...global,
+          permissionMode,
+          agentRunId: permissionMode,
+        })
+        expect((await call(next, 'android_shell', { command: 'echo ok' })).isError).toBe(true)
+        expect((await call(next, 'data_source_save_query', query)).isError).toBe(true)
+      }
+      host.setModuleEnabled('android', false)
+      expect((await call(token, 'android_shell', { command: 'echo ok' })).isError).toBe(true)
+      expect(shell).toHaveBeenCalledOnce()
+      expect(saveQuery).toHaveBeenCalledOnce()
+      expect(requestConfirmation).not.toHaveBeenCalled()
+    },
+  )
   it('checks the PCB allowlist again on direct calls even with full access', async () => {
     const execute = vi.fn(async () => ({ ok: true }))
     const tools = [
@@ -586,7 +637,7 @@ describe('McpToolHost tool session context', () => {
     })
 
     expect(response.result.isError).toBe(true)
-    expect(response.result.content[0]?.text).toContain('人工接管')
+    expect(response.result.content[0]?.text).toContain('完全访问')
     expect(requestConfirmation).not.toHaveBeenCalled()
   })
 

@@ -599,13 +599,17 @@ export class AgentBridge {
       )
       const ownerSession = desk?.session ?? context?.ownerSession
       if (desk) ownerNotes = await this.ownerIdentity!.notes(desk.session, message, conversationId)
-      const sendPlan = this.resolveSendPlan(conversationId, context)
+      const sendPlan = this.resolveSendPlan(
+        conversationId,
+        context,
+        workTask ? undefined : startedRun.permissionMode,
+      )
       const noTools =
         context?.disableBuiltinTools &&
         (context.allowedTools?.length === 0 || ownerSession?.affairId)
-      if (sendPlan.options.forceVisibleBrowser && noTools)
+      if (sendPlan.browserTabId && noTools)
         throw new Error('纯文本回合不能绑定浏览器操作目标，请先移除该目标。')
-      if (sendPlan.options.forceVisibleBrowser) {
+      if (sendPlan.browserTabId) {
         await this.syncVisibleBrowserPage(sendPlan.browserTabId, sendPlan.workspaceKey)
       }
       const settings = this.deps.getSettingsSnapshot?.() ?? DEFAULT_SETTINGS
@@ -616,7 +620,10 @@ export class AgentBridge {
         context,
         browserManager: noTools ? undefined : this.deps.browserManager,
         playwrightBridge: noTools ? undefined : this.deps.playwrightBridge,
-        settings,
+        settings: {
+          ...settings,
+          permissionMode: startedRun.permissionMode ?? settings.permissionMode,
+        },
       })
       // Desk identity has already resolved the bound project. Keep its physical path in
       // the tool context while preserving the workspace key used for browser/session routing.
@@ -716,7 +723,7 @@ export class AgentBridge {
                 !boardDesign &&
                 !workTask &&
                 !ownerSession &&
-                !browserTask &&
+                (!browserTask || sendPlan.options.browserAttachment) &&
                 !sendPlan.options.forceVisibleBrowser &&
                 this.runtime.getScope(conversationId).kind === 'all' &&
                 (effectiveRuntime.kind !== 'acp' || isOpenCode(effectiveRuntime))
@@ -1124,6 +1131,7 @@ export class AgentBridge {
   private resolveSendPlan(
     conversationId: string,
     context?: AgentSendMessageContext,
+    mode?: AgentSendOptions['permissionMode'],
   ): {
     options: AgentSendOptions
     browserTabId: string | null
@@ -1135,11 +1143,25 @@ export class AgentBridge {
     const scopedBrowserTabId = scope.kind === 'browser' ? scope.instanceId : null
     this.assertBrowserWorkspace(scopedBrowserTabId, workspaceKey)
     const browserTabId = explicitBrowserTabId ?? scopedBrowserTabId
-    const forceVisibleBrowser = Boolean(browserTabId)
+    // A page pins browser actions. Only an unrestricted full turn can also run non-web tools.
+    const attachment =
+      explicitBrowserTabId &&
+      scope.kind === 'all' &&
+      mode === 'full' &&
+      context?.interactiveLocalMessage &&
+      !context.automaticRuntime &&
+      context.workspaceRef?.kind === 'local' &&
+      !context.allowedTools &&
+      !context.disableBuiltinTools &&
+      !context.articlePublishingPolicy &&
+      !context.imageResearchPolicy &&
+      !context.ownerExecutionId &&
+      !context.ownerSession?.affairId
 
     return {
       options: {
-        forceVisibleBrowser,
+        forceVisibleBrowser: !!browserTabId && !attachment,
+        ...(attachment ? { browserAttachment: true as const } : {}),
         allowedTools: context?.allowedTools,
         disableBuiltinTools: context?.disableBuiltinTools,
       },

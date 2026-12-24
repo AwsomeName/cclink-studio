@@ -235,6 +235,7 @@ it('uses one store for direct saves and proposals without granting search or syn
   const c = {
     permissionMode: 'full' as const,
     agentBackend: 'opencode' as const,
+    browserAttachment: true as const,
     conversationId: 'c',
     agentRunId: 'r',
     confirmationGranted: true,
@@ -246,6 +247,9 @@ it('uses one store for direct saves and proposals without granting search or syn
       fullLocalAccess: true as const,
     },
   }
+  expect(agent.isVisible({ ...c, browserAttachment: undefined, forceVisibleBrowser: true })).toBe(
+    false,
+  )
   const save = (text: string) => agent.execute('personal_memory_save', { text }, c)
   await expect(
     agent.execute('personal_memory_save', { text: '先写结论' }, { ...c, permissionMode: 'auto' }),

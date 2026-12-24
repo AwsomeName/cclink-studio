@@ -311,6 +311,8 @@ export class LocalCodexBackend implements IAgentBackend {
       ...(options.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
       agentBackend: 'codex',
       ...(canInheritNativeMcp(options, this.scope, operation) ? { nativeMcp: true } : {}),
+      agentScope: this.scope,
+      browserAttachment: options.browserAttachment,
       ...(options.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
     }
     const fullLocal = this.toolHost.hasFullLocalAccess?.(this.context) ?? false
@@ -321,7 +323,7 @@ export class LocalCodexBackend implements IAgentBackend {
       !options.forceVisibleBrowser &&
       !options.disableBuiltinTools &&
       unattendedReads
-    const unrestrictedNative = fullLocal && this.nativeToolsAllowed && !machine
+    const unrestrictedNative = fullLocal && this.nativeToolsAllowed
     const fullMachine = this.nativeToolsAllowed && (!!machine || unrestrictedNative)
     let commands: CodexWorkspaceCommands | undefined
     const threadTools = new CodexThreadTools()

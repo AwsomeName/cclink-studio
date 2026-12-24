@@ -477,6 +477,8 @@ export class EdaToolModule implements ToolModule {
               ? choices[0]
               : undefined
         if (!page) throw new Error('请用 schematic_read 查询并指定子图实例')
+        if (!parseOpenFileRequest({ workspaceKey, path: snapshot.path, conversationId }))
+          throw Error('原理图编辑需要在来源项目中打开文件供审阅')
         const ops = translateEdits(snapshot.text, params.edits, {
           project: basename(page.root, '.kicad_sch'),
           path: page.instance,
@@ -724,6 +726,8 @@ export class EdaToolModule implements ToolModule {
       case 'board_create': {
         if (!filePath.toLowerCase().endsWith('.kicad_pcb'))
           throw new Error('board_create 只新建 .kicad_pcb')
+        if (!parseOpenFileRequest({ workspaceKey, path: filePath, conversationId }))
+          throw Error('新建电路板需要在来源项目中打开画布')
         if (target) {
           if (target.path) throw Error('本轮已有目标板，不能另建电路板')
           target.path = filePath
@@ -740,7 +744,14 @@ export class EdaToolModule implements ToolModule {
         if (!filePath.toLowerCase().endsWith('.kicad_sch'))
           throw new Error('schematic_create 只新建 .kicad_sch')
         const snapshot = await this.documents.create(filePath, access)
-        requestOpen(snapshot.path)
+        const request = parseOpenFileRequest({ workspaceKey, path: snapshot.path, conversationId })
+        if (!request)
+          return {
+            created: snapshot.path,
+            opened: false,
+            note: '原理图已创建，项目外文件未在当前工作台打开。',
+          }
+        this.requestOpen(request)
         return { created: snapshot.path }
       }
       default:

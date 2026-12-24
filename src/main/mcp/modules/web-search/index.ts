@@ -117,7 +117,7 @@ export class WebSearchToolModule implements ToolModule {
    * from sessions whose agent is switched off in Settings, and when the service is not ready.
    */
   isVisible(context?: ToolExecutionContext): boolean {
-    if (!context || context.forceVisibleBrowser) return false
+    if (!context || context.forceVisibleBrowser || context.browserAttachment) return false
     if (context.scheduledTaskPolicy && !context.scheduledTaskPolicy.webSearch?.isGranted())
       return false
     const source = sourceOf(context)

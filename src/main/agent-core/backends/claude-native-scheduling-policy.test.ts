@@ -27,6 +27,7 @@ describe('Claude native scheduling policy', () => {
     ['RemoteTrigger', { action: 'list' }],
     ['Skill', { skill: '/loop every 5m' }],
     ['Bash', { command: 'crontab -l' }],
+    ['Monitor', { command: 'crontab -e' }],
     ['Bash', { command: 'cd /tmp && sudo launchctl load agent.plist' }],
     ['Bash', { command: 'bash -c "schtasks /create /tn report"' }],
     ['Bash', { command: 'systemd-run --on-calendar daily echo report' }],
@@ -41,7 +42,7 @@ describe('Claude native scheduling policy', () => {
     ],
     ['Write', { file_path: '.claude/./scheduled_tasks.json', content: '{}' }],
     ['Write', { file_path: '.claude/sub/../scheduled_tasks.json', content: '{}' }],
-    ['Write', { file_path: 'workspace-alias/scheduled_tasks.json', content: '{}' }],
+    ['Bash', { command: 'echo "some text" && crontab -e' }],
     ['Bash', { command: 'cd .claude && mv scheduled_tasks.json.disabled scheduled_tasks.json' }],
     ['mcp__cclink_studio__editor_write', { filePath: ' ', content: '{}' }],
     ['mcp__cclink_studio__editor_insert', { content: '{}', position: 'end' }],
@@ -53,6 +54,10 @@ describe('Claude native scheduling policy', () => {
 
   it.each([
     ['Bash', { command: 'pnpm test' }],
+    ['Bash', { command: './batch' }],
+    ['Bash', { command: 'cat fixtures/scheduled_tasks.json' }],
+    ['Bash', { command: 'echo "hello\nat noon today"' }],
+    ['Write', { file_path: 'fixtures/scheduled_tasks.json', content: '{}' }],
     ['Bash', { command: 'echo crontab is documented' }],
     ['Bash', { command: 'systemctl status docker.service' }],
     ['Write', { file_path: 'docs/scheduler-notes.md', content: 'crontab examples' }],
@@ -62,12 +67,51 @@ describe('Claude native scheduling policy', () => {
     expect(inspectNativeSchedulingToolUse(toolName, input)).toBeNull()
   })
 
+  it('does not treat long non-path arguments as alias verification failures', async () => {
+    for (const command of ['echo ' + 'x'.repeat(300), 'git commit -m "' + '文'.repeat(300) + '"'])
+      expect(
+        await inspectNativeSchedulingSymlinkToolUse('Bash', { command }, process.cwd()),
+      ).toBeNull()
+  })
+
+  it('distinguishes a regular fixture from the actual linked Claude configuration directory', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cclink-scheduling-state-'))
+    try {
+      await mkdir(join(root, 'state'))
+      await symlink('state', join(root, '.claude'))
+      const inspect = (dir: string) =>
+        inspectNativeSchedulingSymlinkToolUse(
+          'Write',
+          { file_path: join(dir, 'scheduled_tasks.json') },
+          root,
+        )
+      await expect(inspect('state')).resolves.toMatchObject({
+        code: 'NATIVE_SCHEDULING_FILE_BLOCKED',
+      })
+      await expect(inspect('fixtures')).resolves.toBeNull()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('denies real dangling symlinks that project to native scheduling state', async () => {
     const workspacePath = await mkdtemp(join(tmpdir(), 'cclink-scheduling-symlink-'))
     const claudePath = join(workspacePath, '.claude')
     await mkdir(claudePath)
     await symlink('scheduled_tasks.json', join(claudePath, 'alias.json'))
     try {
+      await symlink('/usr/bin/batch', join(workspacePath, 'batch'))
+      expect(
+        await inspectNativeSchedulingSymlinkToolUse('Bash', { command: './batch' }, workspacePath),
+      ).toMatchObject({ code: 'NATIVE_SCHEDULING_FILE_BLOCKED' })
+      await symlink(claudePath, join(workspacePath, 'workspace-alias'))
+      expect(
+        await inspectNativeSchedulingSymlinkToolUse(
+          'Write',
+          { file_path: 'workspace-alias/scheduled_tasks.json' },
+          workspacePath,
+        ),
+      ).toMatchObject({ code: 'NATIVE_SCHEDULING_FILE_BLOCKED' })
       await expect(
         inspectNativeSchedulingSymlinkToolUse(
           'mcp__cclink_studio__editor_write',

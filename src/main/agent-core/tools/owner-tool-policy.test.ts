@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { OWNER_AFFAIR_TOOLS } from '../../mcp/modules/owner-affair'
 import { AgentToolAuthorizationBroker } from './agent-tool-authorization-broker'
 import { setOwnerAffairWriteHost } from './owner-affair-write-guard'
-import { type OwnerToolAuthority } from './owner-tool-policy'
+import { ownerToolPlan, type OwnerToolAuthority } from './owner-tool-policy'
 import type { PermissionMode } from './types'
 import type { OwnerLevel } from '../../../shared/owner/profile'
 
@@ -60,6 +60,27 @@ beforeEach(async () => {
 afterEach(async () => {
   setOwnerAffairWriteHost(null)
   await rm(root, { recursive: true, force: true })
+})
+it('distinguishes literal reads of assigned material from writes to protected records', async () => {
+  const read = join(auth.cwd, 'desk', 'assigned')
+  auth.deskFiles = { workspace: auth.cwd, readRoots: [read], deniedRoots: [join(auth.cwd, 'desk')] }
+  auth.protected = [...auth.protected, ...auth.deskFiles.deniedRoots]
+  const plan = (command: string) => ownerToolPlan(auth, 'Bash', { command }, false)
+  for (const command of [
+    'head -n 5 desk/assigned/note.md',
+    'grep word desk/assigned/note.md',
+    'rg -n word desk/assigned/note.md',
+    'git status .',
+    'git status --short .',
+  ])
+    expect((await plan(command)).deny).toBeUndefined()
+  for (const command of [
+    'rm desk/assigned/note.md',
+    'grep word desk/private/note.md',
+    'mv . other',
+    'head -n 5 desk/assigned/note.md > desk/assigned/a',
+  ])
+    expect((await plan(command)).deny).toBeTruthy()
 })
 it('overrides Bot approvals and external-read prompts only during the full-access mode', async () => {
   mode = 'full'

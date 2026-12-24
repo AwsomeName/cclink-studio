@@ -298,7 +298,16 @@ describe('Codex lifecycle and authorization', () => {
     fake.policyExtras = { approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } }
     for (const method of ['thread/start', 'thread/resume']) {
       fake.messages = []
-      const run = backend.sendMessage('test')
+      const run = backend.sendMessage(
+        'test',
+        method === 'thread/start'
+          ? {}
+          : {
+              browserAttachment: true,
+              machineAccess: { protectedRoots: [] },
+              permissionMode: 'full',
+            },
+      )
       await started()
       expect(fake.messages.find((m) => m.method === method)?.params).toMatchObject({
         approvalPolicy: 'never',

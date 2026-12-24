@@ -16,10 +16,20 @@ const boardTools = [
 
 export function requestsBoardDesign(message: string, attachedBoard = false): boolean {
   const text = message.normalize('NFKC').trim()
-  // Discussion and work on the viewer itself do not need the board writer.
+  // A read-only question must not lock the conversation into the board writer.
+  const inquiry =
+    /^(?:请|帮我|请帮我)?(?:列出|查看|查一下|检查|说明|介绍|解释|分析|评估|讨论|总结|告诉我|写.{0,18}(?:文章|文档)|撰写|不要改|不用改)/.test(
+      text,
+    ) ||
+    /(?:注意事项|有哪些|有什么|为什么|是什么意思|怎么理解|怎么做|如何|是否合理|有没有问题|只读|不要改板|不用改板)/.test(
+      text,
+    ) ||
+    /^(?:what|why|explain|list|describe|inspect|review)\b/i.test(text)
   if (
-    /^(?:请|帮我|请帮我)?(?:解释|介绍|评估|讨论|分析一下|写.{0,6}(?:文章|文档)|撰写)/.test(text) &&
-    !/[，。；,;\n].*(?:画|生成|布线|铺铜|改板|复刻|还原|重建|导入)/.test(text)
+    inquiry &&
+    !/(?:[，。；,;\n]|然后|并且|再).*(?:画|设计|修改|移动|调整|生成|布线|铺铜|改板|复刻|还原|重建|导入)/.test(
+      text,
+    )
   )
     return false
   if (

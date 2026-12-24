@@ -65,7 +65,7 @@ function runDenial(context: ToolExecutionContext, name: string): string | undefi
   )
     return '当前任务范围未授权使用该工具'
   if (!canUseTool(context, name))
-    return `本轮未授权工具 "${name}"，直接操作需要本地项目的完全访问交互会话`
+    return `本轮未授权工具 "${name}"，直接操作需要完全访问交互会话和对应的资源范围`
 }
 
 /** Agent 工具输入（含 JSON envelope）的硬上限；用于限制 loopback 服务的主进程内存压力。 */

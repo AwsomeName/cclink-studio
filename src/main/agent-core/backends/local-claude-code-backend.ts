@@ -346,7 +346,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     options?: AgentSendOptions,
   ): string {
     const scope = this.scope
-    const forceVisibleBrowser = options?.forceVisibleBrowser === true
+    const forceVisibleBrowser = !!(options?.forceVisibleBrowser || options?.browserAttachment)
     const onDemand = this.playwrightBridge.onDemand
     const page = onDemand ? null : this.playwrightBridge.getPage()
     const connected = page !== null
@@ -735,6 +735,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       ownerExternalInput: options?.ownerExternalInput,
       ...(options?.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
       agentBackend: 'claude-code',
+      agentScope: this.scope,
+      browserAttachment: options?.browserAttachment,
       ...(options?.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
     }
     const fullLocal = this.toolHost.hasFullLocalAccess?.(toolExecutionContext) ?? false
@@ -816,7 +818,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     let toolsClosed = false
     const toolGate = this.createStudioToolGate(
       workspacePath,
-      options?.forceVisibleBrowser === true || options?.disableBuiltinTools === true,
+      !!(
+        options?.forceVisibleBrowser ||
+        options?.browserAttachment ||
+        options?.disableBuiltinTools
+      ),
       toolExecutionContext,
       () => toolsClosed,
     )
@@ -906,8 +912,9 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         : noTools || options.ownerSession?.affairId
           ? []
           : ['WebFetch']
-      sdkOptions.disallowedTools.push(...VISIBLE_BROWSER_DISALLOWED_TOOLS)
     }
+    if (options?.forceVisibleBrowser || options?.browserAttachment || options?.disableBuiltinTools)
+      sdkOptions.disallowedTools.push(...VISIBLE_BROWSER_DISALLOWED_TOOLS)
 
     const sdkInput = createSdkPrompt(userMessage, options?.images, abortController.signal)
     let usage: ModelUsageObserver | undefined
@@ -1082,13 +1089,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       }
       const schedulingDenial =
         inspectNativeSchedulingToolUse(input.tool_name, input.tool_input) ??
-        (workspaceRoot
-          ? await inspectNativeSchedulingSymlinkToolUse(
-              input.tool_name,
-              input.tool_input,
-              workspaceRoot,
-            )
-          : null)
+        (await inspectNativeSchedulingSymlinkToolUse(
+          input.tool_name,
+          input.tool_input,
+          workspaceRoot ?? tmpdir(),
+        ))
       if (schedulingDenial) {
         console.warn(`[ClaudeCodeBackend] ${schedulingDenial.code}`)
         return deny(schedulingDenial.reason)

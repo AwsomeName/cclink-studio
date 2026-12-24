@@ -1,3 +1,4 @@
+import { toolBelongsToScope } from '../runtime/scope'
 import type { CloudWorkspaceInput } from '../../../shared/ipc/cloud-services'
 import type { PermissionMode, ToolExecutionContext } from './types'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
@@ -18,9 +19,7 @@ export function isScopedRun(c: ToolExecutionContext) {
 export function hasFullLocalAccess(c: ToolExecutionContext, fallback?: PermissionMode) {
   return (
     (c.permissionMode ?? fallback) === 'full' &&
-    (c.agentBackend === 'codex' ||
-      c.agentBackend === 'claude-code' ||
-      c.agentBackend === 'opencode') &&
+    !!c.agentBackend &&
     (c.trustedWorkspace?.kind === 'local' || c.trustedWorkspace?.kind === 'global') &&
     !isScopedRun(c)
   )
@@ -41,21 +40,36 @@ export function isInteractiveRun(c?: ToolExecutionContext) {
 
 // These operations previously had only a user-facing entry. Other modes retain
 // their existing tools, including explicit proposal actions.
-const directTools = new Set([
-  'cloud_manage',
-  'data_source_save_query',
-  'scheduled_task_manage',
-  'personal_memory_save',
-  'android_shell',
+const directTools = new Map<string, 'project' | 'device' | 'source' | 'session'>([
+  ['cloud_manage', 'project'],
+  ['data_source_save_query', 'source'],
+  ['scheduled_task_manage', 'project'],
+  ['personal_memory_save', 'project'],
+  ['android_shell', 'device'],
+  // These native SDK actions execute code or change the runtime's working tree.
+  // Restricted turns must not inherit them through a resumed session.
+  ['EnterWorktree', 'session'],
+  ['ExitWorktree', 'session'],
+  ['Monitor', 'session'],
+  ['Workflow', 'session'],
+  ['REPL', 'session'],
 ])
+export function directToolTarget(name: string) {
+  return directTools.get(name.replace(/^mcp__cclink_studio__/, ''))
+}
+
 export function canUseTool(c: ToolExecutionContext, name: string) {
+  if (c.agentScope && !toolBelongsToScope(name, c.agentScope))
+    return c.agentScope.kind === 'browser' && name === 'WebFetch'
   if (c.ownerSession && (name === 'reminder_save' || name === 'reminder_list'))
     return isInteractiveRun(c)
+  const target = directToolTarget(name)
   return (
-    !directTools.has(name) ||
+    !target ||
     (isInteractiveRun(c) &&
       hasFullLocalAccess(c) &&
-      c.trustedWorkspace?.kind === 'local' &&
+      (c.trustedWorkspace?.kind === 'local' ||
+        (c.trustedWorkspace?.kind === 'global' && target !== 'project')) &&
       !!c.agentRunId &&
       !!c.conversationId)
   )
@@ -66,8 +80,8 @@ function validToolGrant(c: ToolExecutionContext | undefined, name: string) {
     !!c &&
     directTools.has(name) &&
     canUseTool(c, name) &&
-    c.trustedWorkspace?.kind === 'local' &&
-    !!c.trustedWorkspace.fullLocalAccess &&
+    c.trustedWorkspace?.kind !== 'remote' &&
+    !!c.trustedWorkspace?.fullLocalAccess &&
     !!c.confirmationGranted &&
     !c.abortSignal?.aborted &&
     !c.sessionEndSignal?.aborted
@@ -77,7 +91,7 @@ export function requireToolGrant(c: ToolExecutionContext | undefined, name: stri
   if (!validToolGrant(c, name)) throw Error('缺少本轮完全访问授权，或本轮已结束')
 }
 
-/** Cloud inventory follows the host-bound project, never the foreground tab or tool arguments. */
+/** Cloud queries follow the host-bound project, never the foreground tab or tool arguments. */
 export function cloudProjectAccess(c?: ToolExecutionContext) {
   if (
     !c?.agentRunId ||
@@ -90,14 +104,19 @@ export function cloudProjectAccess(c?: ToolExecutionContext) {
   return { root: c.trustedWorkspace.rootPath, full: hasFullLocalAccess(c) }
 }
 
+// Query actions can follow a still-open origin. Deployment reviews stay foreground-bound.
+export const cloudQueries = ['list', 'status', 'logs', 'usage', 'versions'] as const
+export function isCloudQuery(action: unknown): action is (typeof cloudQueries)[number] {
+  return cloudQueries.some((query) => query === action)
+}
+
 /** Read/proposal calls and direct operations share the same CloudService. */
 export function authorizeCloudRequest(
   agent: { conversation: string; run: string; grant?: ToolExecutionContext },
   input: CloudWorkspaceInput,
   root: string,
 ) {
-  if (!agent.grant)
-    return ['list', 'status', 'review', 'versions', 'usage', 'logs'].includes(input.action)
+  if (!agent.grant) return input.action === 'review' || isCloudQuery(input.action)
   const c = agent.grant
   return (
     c.conversationId === agent.conversation &&

@@ -299,6 +299,8 @@ export class CloudService {
             warnings.push(reason(e))
           }
         }
+        await scope.checkOrigin()
+        assertCurrent(scope)
         await this.persist(rows)
         return view({ warnings })
       }

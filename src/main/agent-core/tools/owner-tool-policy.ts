@@ -77,21 +77,33 @@ async function commandPlan(
   const words = literals.map((word) => (/^['"]/.test(word) ? word.slice(1, -1) : word))
   const program = words.shift() ?? ''
   const interpreter = ['python', 'python3', 'node', 'bash', 'sh'].includes(program)
-  const readProgram = ['pwd', 'ls', 'cat', 'head', 'tail', 'wc'].includes(program)
+  const gitStatus = full && program === 'git' && words[0] === 'status'
+  const readProgram =
+    gitStatus ||
+    ['pwd', 'ls', 'cat', 'head', 'tail', 'wc'].includes(program) ||
+    (full && (program === 'grep' || program === 'rg'))
   const literalPath =
     process.platform === 'win32' ? /^[\p{L}\p{N} ._/@+:\\-]+$/u : /^[\p{L}\p{N} ._/@+-]+$/u
   const simple =
     literals.join(' ') === command.trim() &&
     !/[\r\n]/u.test(command) &&
     words.every(
-      (word) =>
+      (word, index) =>
         literalPath.test(word) &&
-        (!word.startsWith('-') || (!interpreter && /^-(?:[rfpahl]+|[0-9]+)$/.test(word))),
+        (!word.startsWith('-') ||
+          (!interpreter && /^-(?:[rfpahl]+|[0-9]+)$/.test(word)) ||
+          (gitStatus && ['--short', '--branch', '--porcelain', '-s', '-sb'].includes(word)) ||
+          (full &&
+            word === '-n' &&
+            (program === 'grep' ||
+              program === 'rg' ||
+              ((program === 'head' || program === 'tail') &&
+                /^\d+$/.test(words[index + 1] ?? ''))))),
     )
   const cwd = typeof params.cwd === 'string' ? resolve(auth.cwd, params.cwd) : auth.cwd
   const paths = words.filter((word) => !word.startsWith('-') && literalPath.test(word))
   const reading = simple && readProgram
-  const listing = reading && (program === 'ls' || program === 'pwd')
+  const listing = reading && (program === 'ls' || program === 'pwd' || gitStatus)
   let outside = words.some((word) => word.split('/').includes('..'))
   // Inspect every target before asking. An ordinary out-of-scope operand in a batch
   // cannot turn a later protected target into a one-shot grant.

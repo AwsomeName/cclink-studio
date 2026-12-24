@@ -195,6 +195,51 @@ describe('AgentToolAuthorizationBroker', () => {
     expect(requestConfirmation).toHaveBeenCalledOnce()
   })
 
+  it.each(['android_shell', 'mcp__cclink_studio__android_shell'])(
+    'uses the remote turn snapshot for %s',
+    (toolName) => {
+      const { broker } = createBroker({ mode: 'strict' })
+      const request = { toolName, params: { command: 'echo demo' }, workspacePath: '/project' }
+      expect(broker.planRemoteTool({ ...request, permissionMode: 'full' }).behavior).toBe('allow')
+      for (const permissionMode of ['strict', 'auto'] as const)
+        expect(broker.planRemoteTool({ ...request, permissionMode }).behavior).toBe('deny')
+    },
+  )
+
+  it('classifies current Claude SDK tools without accepting unknown tools', async () => {
+    const { broker, requestConfirmation } = createBroker({ mode: 'full', needsConfirmation: true })
+    const invoke = (toolName: string) =>
+      broker.authorizeSdkTool({
+        toolName,
+        params: {},
+        context: { ...context, agentBackend: 'claude-code' },
+      })
+    for (const name of [
+      'TaskStop',
+      'EnterWorktree',
+      'ExitWorktree',
+      'Monitor',
+      'Workflow',
+      'REPL',
+      'RefreshMcpTools',
+      'ReadMcpResourceDir',
+      'ReportFindings',
+    ])
+      expect((await invoke(name)).behavior).toBe('allow')
+    for (const permissionMode of ['strict', 'auto'] as const)
+      for (const toolName of ['EnterWorktree', 'ExitWorktree', 'Monitor', 'Workflow', 'REPL'])
+        expect(
+          (
+            await broker.authorizeSdkTool({
+              toolName,
+              params: {},
+              context: { ...context, permissionMode, agentBackend: 'claude-code' },
+            })
+          ).behavior,
+        ).toBe('deny')
+    expect((await invoke('UnknownTool')).behavior).toBe('deny')
+    expect(requestConfirmation).not.toHaveBeenCalled()
+  })
   it('rejects Android shell without offering a confirmation path', async () => {
     const { broker, requestConfirmation } = createBroker()
 
@@ -206,7 +251,7 @@ describe('AgentToolAuthorizationBroker', () => {
       }),
     ).resolves.toEqual({
       behavior: 'deny',
-      reason: 'Android 任意 shell 不向普通 Agent 开放；请由用户在可见 Terminal/ADB 中人工接管',
+      reason: 'Android shell 需要本轮完全访问和已连接的自有设备',
     })
     expect(requestConfirmation).not.toHaveBeenCalled()
   })

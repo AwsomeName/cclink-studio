@@ -59,6 +59,19 @@ describe('AgentBridge browser send plan', () => {
         resources: [page('browser-a'), page('browser-b')],
       }).browserTabId
 
+    const context = {
+      interactiveLocalMessage: true,
+      workspaceRef: { kind: 'local' as const, path: '/workspace/a' },
+      resources: [page('browser-a'), page('browser-b')],
+    }
+    expect(bridge.resolveSendPlan('agent-default', context, 'full')).toMatchObject({
+      options: { browserAttachment: true, forceVisibleBrowser: false },
+      browserTabId: 'browser-b',
+    })
+    for (const mode of ['strict', 'auto'] as const)
+      expect(
+        bridge.resolveSendPlan('agent-default', context, mode).options.forceVisibleBrowser,
+      ).toBe(true)
     expect(operated()).toBe('browser-b')
     open.delete('browser-b')
     expect(operated()).toBe('browser-b')
@@ -551,7 +564,12 @@ function createBridge(
 ): {
   resolveSendPlan: (
     conversationId: string,
-    context?: { workspaceRef?: { kind: 'local'; path: string }; resources?: AgentSendResource[] },
+    context?: {
+      interactiveLocalMessage?: boolean
+      workspaceRef?: { kind: 'local'; path: string }
+      resources?: AgentSendResource[]
+    },
+    mode?: 'full' | 'auto' | 'strict',
   ) => {
     options: { forceVisibleBrowser: boolean }
     browserTabId: string | null

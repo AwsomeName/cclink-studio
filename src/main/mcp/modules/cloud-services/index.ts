@@ -1,4 +1,9 @@
-import { cloudProjectAccess, requireToolGrant } from '../../../agent-core/tools/run-access'
+import {
+  cloudProjectAccess,
+  cloudQueries,
+  isCloudQuery,
+  requireToolGrant,
+} from '../../../agent-core/tools/run-access'
 import { z } from 'zod'
 import {
   cloudWorkspaceInput,
@@ -29,15 +34,7 @@ const manage = z.discriminatedUnion('action', [
     version: z.string().uuid(),
   }),
 ])
-const actions = [
-  'list',
-  'status',
-  'logs',
-  'usage',
-  'versions',
-  'propose_deploy',
-  'propose_rollback',
-] as const
+const actions = [...cloudQueries, 'propose_deploy', 'propose_rollback'] as const
 const input = z.strictObject({
   action: z.enum(actions),
   id: z.string().uuid().optional(),
@@ -134,16 +131,16 @@ export function cloudModule(
         !ctx.agentRunId
       )
         throw Error('仅限本地项目交互会话')
-      const inventory =
+      const projectQuery =
         name === 'cloud_manage'
           ? params.action === 'accounts' || params.action === 'discover'
-          : params.action === 'list'
+          : isCloudQuery(params.action)
       const scope = captureCloudScope(
         guard,
         root,
         isProject,
         () => !ctx.abortSignal?.aborted && !ctx.sessionEndSignal?.aborted,
-        full && inventory ? isOpen : undefined,
+        full && projectQuery ? isOpen : undefined,
       )
       if (!scope) throw Error('请切回会话所属项目并核对项目目录后重试')
       await scope.checkOrigin()

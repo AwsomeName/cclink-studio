@@ -1,4 +1,9 @@
-import { assertCutCaptions, RecordingTools, recordingTools } from './recording-tools'
+import {
+  assertVideoWriteTargets,
+  assertCutCaptions,
+  RecordingTools,
+  recordingTools,
+} from './recording-tools'
 import { trimClip } from '../../../../shared/media-production/video-creation'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -219,23 +224,7 @@ export class VideoToolModule implements ToolModule {
     } catch {
       throw new Error(`「${requested}」不是视频工程文件夹（没有可读的 ${VIDEO_PROJECT_FILE}）`)
     }
-    if (desk) {
-      const location = await this.projects.locate(root, projectId)
-      if (!location || resolve(location.file) !== descriptor)
-        throw Error('工程 ID 和授权目录不匹配')
-      const manifest = join(location.assetsDirectory, 'manifest.json')
-      const narration = join(directory, 'script', 'narration.md')
-      for (const target of [
-        descriptor + '.' + process.pid + '.tmp',
-        location.assetsDirectory,
-        manifest,
-        manifest + '.' + process.pid + '.tmp',
-        narration,
-        narration + '.tmp',
-      ]) {
-        await this.files.assertWritableTarget(target)
-      }
-    }
+    if (desk) await assertVideoWriteTargets(this.files, this.projects, root, projectId, descriptor)
     const current = await this.projects.get(root, projectId)
     if (!current.success) throw new Error(current.error.message)
     const project = current.project

@@ -20,6 +20,17 @@ describe('PCB design intent and atomic geometry', () => {
   ])('recognizes %s', (message) => {
     expect(requestsBoardDesign(message)).toBe(true)
   })
+  it.each([
+    'PCB 布线有什么注意事项？',
+    'PCB 布线怎么做？',
+    '请列出 R1 连接的网络',
+    '帮我写一篇关于 PCB 布线的文章',
+    '帮我检查元件布局有没有问题',
+    '不用改板，列出 PCB 的元件',
+    'What is PCB layout?',
+  ])('keeps %s in ordinary chat', (question) => {
+    expect(requestsBoardDesign(question, true)).toBe(false)
+  })
   it('uses mounted boards without affecting other project work', () => {
     expect(requestsBoardDesign('把 R1 移动一点', true)).toBe(true)
     expect(requestsBoardDesign('调整元件布局', true)).toBe(true)
