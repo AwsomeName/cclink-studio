@@ -240,6 +240,21 @@ export function registerTerminalIpc(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const failedSession = terminalSessionRegistry.get(input.terminalSessionId)
+      // 首次启动期间视图可能已卸载，收不到返回值；用事件送达终态，避免 Tab 停在启动中。
+      if (
+        input.runtime.transport === 'codexhost' &&
+        failedSession?.status === 'starting' &&
+        failedSession.runtime === startingSession?.runtime &&
+        !persisted?.attachable
+      ) {
+        await publishExecutionEvent({
+          kind: 'error',
+          sessionId: input.terminalSessionId,
+          message,
+          timestamp: Date.now(),
+        })
+        return { success: false, error: message }
+      }
       if (failedSession && canTransitionTerminalStatus(failedSession.status, 'error')) {
         terminalSessionRegistry.transition(input.terminalSessionId, 'error', {
           errorMessage: message,
@@ -292,12 +307,25 @@ export function registerTerminalIpc(
     }
   })
 
-  handle(terminalIpc.terminatePty, async (_event, terminalSessionId) => {
+  handle(terminalIpc.terminatePty, async (_event, input) => {
+    const terminalSessionId = typeof input === 'string' ? input : input.terminalSessionId
+    const detach = typeof input !== 'string'
     if (!terminalExecutionAdapter) return { success: false, error: 'Terminal PTY 执行后端未就绪' }
     try {
       if (!matchesForeground(_event, terminalSessionId))
         return { success: false, error: '当前工作空间无法关闭该 Terminal' }
-      await terminalExecutionAdapter.terminate(terminalSessionId)
+      await terminalExecutionAdapter.terminate(terminalSessionId, detach ? 'detach' : 'terminate')
+      if (detach) {
+        terminalSessionRegistry?.remove(terminalSessionId)
+        // This Studio session is final. No remote exit or termination was observed.
+        await terminalSessionStore?.patchSession({
+          sessionId: terminalSessionId,
+          status: 'exited',
+          detached: true,
+          attachable: false,
+        })
+        return { success: true }
+      }
       const session = terminalSessionRegistry?.get(terminalSessionId)
       if (session && canTransitionTerminalStatus(session.status, 'exited')) {
         terminalSessionRegistry?.transition(terminalSessionId, 'exited', {
@@ -340,15 +368,17 @@ export function registerTerminalIpc(
     return { success: true }
   })
 
-  const unsubscribe = terminalExecutionAdapter?.onEvent((event) => {
-    void syncTerminalExecutionEvent(
+  function publishExecutionEvent(event: TerminalExecutionEvent) {
+    const synced = syncTerminalExecutionEvent(
       event,
       terminalSessionRegistry,
       terminalAuditStore,
       terminalSessionStore,
     )
-    webContents?.send(terminalIpcEvents.executionEvent, event)
-  })
+    if (!webContents?.isDestroyed?.()) webContents?.send(terminalIpcEvents.executionEvent, event)
+    return synced
+  }
+  const unsubscribe = terminalExecutionAdapter?.onEvent(publishExecutionEvent)
   return createIdempotentDisposer(unsubscribe)
 }
 
@@ -586,7 +616,7 @@ async function syncTerminalSessionRegistry(
     if (input.kind === 'terminated') {
       // A successful terminatePty has already removed the session. Only the audit remains.
       if (!bound) return { success: true }
-      await terminalExecutionAdapter?.terminate(input.terminalSessionId)
+      await terminalExecutionAdapter?.terminate(input.terminalSessionId, 'terminate')
       const session = terminalSessionRegistry.get(input.terminalSessionId)
       if (session && canTransitionTerminalStatus(session.status, 'exited')) {
         terminalSessionRegistry.transition(input.terminalSessionId, 'exited', {
@@ -724,6 +754,7 @@ function toTerminalSessionSnapshot(session: TerminalSessionSnapshot): TerminalSe
     exitCode: session.exitCode,
     signal: session.signal,
     exitedAt: session.exitedAt,
+    detached: session.detached,
     errorMessage: session.errorMessage,
     lastCommand: session.lastCommand,
     workspaceKey: session.workspaceKey,

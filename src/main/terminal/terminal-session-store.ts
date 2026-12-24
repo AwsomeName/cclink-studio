@@ -54,6 +54,7 @@ export interface PatchTerminalSessionInput {
   exitCode?: number
   signal?: string
   exitedAt?: number
+  detached?: boolean
   errorMessage?: string
   lastCommand?: string
   attachable?: boolean
@@ -210,6 +211,7 @@ export class TerminalSessionStore {
       exitCode: input.exitCode ?? existing.exitCode,
       signal: input.signal ?? existing.signal,
       exitedAt: input.exitedAt ?? existing.exitedAt,
+      detached: input.detached ?? existing.detached,
       errorMessage: input.errorMessage ?? existing.errorMessage,
       lastCommand: input.lastCommand ?? existing.lastCommand,
       attachable: input.attachable ?? existing.attachable,

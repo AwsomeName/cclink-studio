@@ -894,7 +894,8 @@ function TerminalSidebarView({ workspaceRef }: { workspaceRef: WorkspaceRef }): 
               <IconTerminal size={14} />
               <span className="project-panel-row-main">
                 <span className="project-panel-row-title">
-                  {TERMINAL_STATUS_LABEL[session.status]} · 查看记录
+                  {session.detached ? '已关闭只读视图' : TERMINAL_STATUS_LABEL[session.status]} ·
+                  查看记录
                 </span>
                 <span className="project-panel-row-meta">
                   {session.lastCommand ??

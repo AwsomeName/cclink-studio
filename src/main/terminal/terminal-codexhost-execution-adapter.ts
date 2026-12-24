@@ -28,6 +28,7 @@ import {
   type CodexHostTerminalCommand,
 } from './terminal-codexhost-stream'
 import type {
+  TerminalCloseIntent,
   TerminalExecutionAdapter,
   TerminalExecutionEventListener,
   TerminalSize,
@@ -37,6 +38,7 @@ import type {
 } from './terminal-execution-adapter'
 
 const CONNECT_TIMEOUT_MS = 20_000
+const DRAFT_CLEANUP_TIMEOUT_MS = 5_000
 const RETRY_BASE_MS = 500
 const RETRY_MAX_MS = 30_000
 const STABLE_CONNECTION_MS = 30_000
@@ -143,9 +145,17 @@ export class CodexHostTerminalExecutionAdapter implements TerminalExecutionAdapt
     await this.flushSize(binding)
   }
 
-  async terminate(sessionId: string): Promise<void> {
+  async terminate(sessionId: string, intent?: TerminalCloseIntent): Promise<void> {
     const binding = this.bindings.get(sessionId)
     if (!binding) return
+    // The Host may reassign input after the renderer checks the confirmation.
+    // A view-only request must never reach closeRemote, even during startup or cleanup.
+    if (intent === 'detach') {
+      if (binding.control !== 'readonly' || isFinished(binding))
+        throw new CodexHostTerminalError('TERMINAL_CONTROL_CHANGED', '终端输入权已变化，请重新关闭')
+      return this.unbind(binding)
+    }
+    if (intent === 'terminate' && binding.control === 'readonly') throw readonlyError()
     if (binding.phase === 'starting') {
       binding.abort.abort()
       await binding.starting?.catch(() => undefined)
@@ -231,7 +241,7 @@ export class CodexHostTerminalExecutionAdapter implements TerminalExecutionAdapt
         binding.phase = 'orphaned'
         await this.reclaim(binding).catch(() => this.scheduleReclaim(binding))
       } else {
-        if (binding.link && binding.draftId) await this.cleanDraft(binding, binding.link)
+        if (binding.draftId) await this.discardUnusedDraft(binding)
         this.unbind(binding)
       }
       throw error
@@ -256,13 +266,17 @@ export class CodexHostTerminalExecutionAdapter implements TerminalExecutionAdapt
   private async connect(binding: Binding): Promise<Link> {
     binding.abort.abort()
     const abort = (binding.abort = new AbortController())
+    return this.resolveLink(binding, abort.signal)
+  }
+
+  private async resolveLink(binding: Binding, signal: AbortSignal): Promise<Link> {
     const connection = normalizeConnection(
-      await raceAbort(this.resolveConnection({ ...binding.ref }), abort.signal),
+      await raceAbort(this.resolveConnection({ ...binding.ref }), signal),
     )
     connection.check()
     if (binding.nodeId && binding.nodeId !== connection.nodeId) throw mismatchError()
     binding.nodeId = connection.nodeId
-    return { connection, signal: abort.signal }
+    return { connection, signal }
   }
 
   /** 收到并核对首帧快照后完成。 */
@@ -452,6 +466,20 @@ export class CodexHostTerminalExecutionAdapter implements TerminalExecutionAdapt
       if (!isHostRefusal(error) || !(await this.isMissing(binding, link))) throw error
     }
     await this.cleanDraft(binding, link)
+  }
+
+  /** 启动可能因取消而失败，原连接已中止。重新取得连接并核对主机后再回收。 */
+  private async discardUnusedDraft(binding: Binding): Promise<void> {
+    const signal = AbortSignal.timeout(DRAFT_CLEANUP_TIMEOUT_MS)
+    try {
+      const link =
+        binding.link && !binding.link.signal.aborted
+          ? binding.link
+          : await this.resolveLink(binding, signal)
+      await this.cleanDraft(binding, link)
+    } catch {
+      console.warn('[Terminal] 未能重新连接 CodexHost，已保留草稿')
+    }
   }
 
   private async cleanDraft(binding: Binding, link: Link) {

@@ -555,7 +555,7 @@ function TerminalRecordView({ tab }: { tab: Tab }): React.ReactElement {
         <div className="terminal-placeholder-grid">
           <TerminalMeta label="工作空间" value={workspaceRefLabel(record.runtime.workspaceRef)} />
           <TerminalMeta label="来源" value={workspaceRefSourceLabel(record.runtime.workspaceRef)} />
-          <TerminalMeta label="状态" value={record.status} />
+          <TerminalMeta label="状态" value={record.detached ? '已关闭只读视图' : record.status} />
           {record.errorMessage && <TerminalMeta label="失败原因" value={record.errorMessage} />}
           <TerminalMeta label="cwd" value={record.runtime.cwd ?? '未设置'} />
           <TerminalMeta label="进程" value={record.processId ? String(record.processId) : '无'} />

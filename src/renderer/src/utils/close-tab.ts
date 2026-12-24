@@ -274,11 +274,17 @@ async function terminateRemoteTerminal(
     if (isTerminalAccessEnded(access)) return { success: true }
     if (access === 'reconnecting')
       return { success: false, error: '与 CodexHost 的连接尚未恢复。标签已保留，重连后可重试。' }
-    if (access !== confirmedAccess)
+    // 确认时仍在连接、随后变为可写，与用户确认的“终止并关闭”一致。
+    const connected = confirmedAccess === undefined && access === 'writable'
+    if (access !== confirmedAccess && !connected)
       return { success: false, error: '终端的输入权刚刚发生变化。标签已保留，请重新关闭。' }
   }
   try {
-    return await window.cclinkStudio.terminal.terminatePty(terminal.sessionId!)
+    return await window.cclinkStudio.terminal.terminatePty(
+      confirmedAccess === 'readonly'
+        ? { terminalSessionId: terminal.sessionId!, viewOnly: true }
+        : terminal.sessionId!,
+    )
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : String(error) }
   }

@@ -76,7 +76,7 @@ it('terminates a writable terminal after confirmation', async () => {
 it('releases a read-only view without claiming the process was terminated', async () => {
   control('readonly')
   expect(await closeTabWithDraftPolicy('terminal-tab')).toBe(true)
-  expect(terminatePty).toHaveBeenCalledWith(sessionId)
+  expect(terminatePty).toHaveBeenCalledWith({ terminalSessionId: sessionId, viewOnly: true })
   expect(showMessageBox.mock.calls[0][0].buttons).toEqual(['关闭视图', '取消'])
   expect(recordLifecycleEvent.mock.calls[0][0].message).not.toContain('终止')
 })
@@ -101,6 +101,22 @@ it('keeps the tab while disconnected or when termination is not confirmed', asyn
   expect(await closeTabWithDraftPolicy('terminal-tab')).toBe(false)
   expect(closeTab).not.toHaveBeenCalled()
 })
+
+it.each([
+  ['writable', true],
+  ['readonly', false],
+] as const)(
+  'handles a terminal that becomes %s while its close is being confirmed',
+  async (next, closes) => {
+    showMessageBox.mockImplementationOnce(async () => {
+      control(next)
+      return { response: 0 }
+    })
+    expect(await closeTabWithDraftPolicy('terminal-tab')).toBe(closes)
+    expect(terminatePty).toHaveBeenCalledTimes(closes ? 1 : 0)
+    expect(closeTab).toHaveBeenCalledTimes(closes ? 1 : 0)
+  },
+)
 
 it('does not kill a process when control arrives during a view-only confirmation', async () => {
   control('readonly')

@@ -70,5 +70,7 @@ describe('CompositeTerminalExecutionAdapter', () => {
     expect(local.start).not.toHaveBeenCalled()
     await composite.write({ sessionId: 'terminal-remote', data: 'pwd\r', actor: 'user' })
     expect(remote.write).toHaveBeenCalledOnce()
+    await expect(composite.terminate('terminal-remote', 'detach')).rejects.toThrow('只读视图')
+    expect(remote.terminate).not.toHaveBeenCalled()
   })
 })

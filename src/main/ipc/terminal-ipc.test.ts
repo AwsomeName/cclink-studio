@@ -19,6 +19,7 @@ vi.mock('electron', () => ({
   ipcMain: mockIpcMain,
 }))
 
+import { remoteWorkspaceRef } from '../../shared/workspace-ref'
 import { registerTerminalIpc as registerProductionTerminalIpc } from './terminal-ipc'
 
 const trustedRendererGuard = {
@@ -661,6 +662,56 @@ describe('registerTerminalIpc', () => {
       attachable: false,
       errorMessage: 'remote open failed',
     })
+  })
+
+  it('publishes a CodexHost start failure once for views that were unmounted', async () => {
+    const workspaceRef = remoteWorkspaceRef(
+      { endpointId: 'host-1', workspaceId: '/srv/demo', path: '/srv/demo' },
+      'codexhost',
+    )
+    const activation = vi
+      .spyOn(trustedRendererGuard, 'workspaceActivation')
+      .mockReturnValue({ workspacePath: null, ref: workspaceRef, generation: 7 } as any)
+    const runtime = {
+      location: 'remote',
+      transport: 'codexhost',
+      backend: 'remote-shell',
+      endpointId: 'host-1',
+      workspaceRef,
+      cwd: '/srv/demo',
+    }
+    let session: any = { sessionId: 'terminal-1', runtime, status: 'idle' }
+    const registry = {
+      get: () => session,
+      transition: (_id: string, status: string) => (session = { ...session, status }),
+    }
+    const execution = {
+      onEvent: vi.fn(),
+      start: vi.fn(async () => {
+        throw new Error('remote open failed')
+      }),
+    }
+    const webContents = { send: vi.fn() }
+    registerTerminalIpc(null, undefined, registry, undefined, execution, webContents)
+
+    try {
+      const start = mockIpcMain.handlers.get('terminal:startPty')!
+      const input = { terminalSessionId: 'terminal-1', runtime }
+      const results = await Promise.all([start({}, input), start({}, input)])
+      expect(results.map((result) => result.success)).toEqual([false, false])
+      expect(execution.start).toHaveBeenCalled()
+      expect(webContents.send).toHaveBeenCalledOnce()
+      expect(webContents.send).toHaveBeenCalledWith(
+        'terminal:executionEvent',
+        expect.objectContaining({
+          kind: 'error',
+          sessionId: 'terminal-1',
+          message: 'remote open failed',
+        }),
+      )
+    } finally {
+      activation.mockRestore()
+    }
   })
 
   it('rejects terminal command submission when orchestrator is unavailable', async () => {

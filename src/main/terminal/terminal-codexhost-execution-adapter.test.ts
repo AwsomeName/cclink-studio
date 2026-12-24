@@ -313,6 +313,23 @@ describe('CodexHostTerminalExecutionAdapter', () => {
     expect(kinds('exit')).toEqual([])
   })
 
+  it('在主进程拒绝因输入权变化而错用的关闭请求', async () => {
+    await start()
+    await expect(adapter.terminate('local-1', 'detach')).rejects.toMatchObject({
+      executionError: { code: 'TERMINAL_CONTROL_CHANGED' },
+    })
+    await write('x')
+    host.pushState('running', false)
+    await eventually(() => expect(controls().at(-1)).toBe('readonly'))
+    await expect(adapter.terminate('local-1', 'terminate')).rejects.toMatchObject({
+      executionError: { code: 'TERMINAL_READ_ONLY' },
+    })
+    await adapter.terminate('local-1', 'detach')
+    expect(host.count('terminal/close')).toBe(0)
+    expect(host.terminals.size).toBe(1)
+    expect(kinds('exit')).toEqual([])
+  })
+
   it('恢复可写后只应用最新尺寸', async () => {
     await start()
     host.pushState('running', false)
@@ -455,6 +472,19 @@ describe('CodexHostTerminalExecutionAdapter', () => {
     await adapter.terminate('local-1')
     await starting
     expect(host.count('terminal/create')).toBe(0)
+  })
+
+  it.each(['node-a', 'node-b'])('草稿创建后取消启动，仅在原主机 %s 回收', async (nodeId) => {
+    host.hung.add('terminal/environment')
+    const starting = expect(start()).rejects.toMatchObject({
+      executionError: { code: 'TERMINAL_CANCELLED' },
+    })
+    await eventually(() => expect(host.count('terminal/environment')).toBe(1))
+    connect.mockResolvedValueOnce({ origin: host.origin, nodeId, token: TOKEN, check })
+    await adapter.terminate('local-1')
+    await starting
+    expect(host.count('terminal/create')).toBe(0)
+    expect(host.count('session/delete')).toBe(nodeId === 'node-a' ? 1 : 0)
   })
 
   it('dispose 仅解绑，之后拒绝启动', async () => {

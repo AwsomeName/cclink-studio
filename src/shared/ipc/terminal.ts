@@ -21,6 +21,9 @@ export interface TerminalAuditListFilter {
   limit?: number
 }
 
+// The original string requests termination. A read-only view can only be detached.
+export type TerminalPtyCloseInput = string | { terminalSessionId: string; viewOnly: true }
+
 export interface TerminalOperationResult {
   success: boolean
   error?: string
@@ -53,6 +56,7 @@ export interface TerminalSessionSnapshot {
   exitCode?: number
   signal?: string
   exitedAt?: number
+  detached?: boolean
   errorMessage?: string
   lastCommand?: string
   workspaceKey?: string | null
@@ -252,7 +256,7 @@ export interface TerminalApiContract {
   startPty(input: TerminalPtyStartInput): Promise<TerminalPtyStartResult>
   writePty(input: TerminalPtyWriteInput): Promise<TerminalOperationResult>
   resizePty(input: TerminalPtyResizeInput): Promise<TerminalOperationResult>
-  terminatePty(terminalSessionId: string): Promise<TerminalOperationResult>
+  terminatePty(input: TerminalPtyCloseInput): Promise<TerminalOperationResult>
   inspectActivity(terminalSessionId: string): Promise<TerminalActivity>
   listSessions(): Promise<TerminalSessionSnapshot[]>
   listAuditEvents(filter?: TerminalAuditListFilter): Promise<TerminalAuditEvent[]>
@@ -285,7 +289,7 @@ export const terminalIpc = {
   resizePty: defineIpcCall<[input: TerminalPtyResizeInput], TerminalOperationResult>(
     'terminal:resizePty',
   ),
-  terminatePty: defineIpcCall<[terminalSessionId: string], TerminalOperationResult>(
+  terminatePty: defineIpcCall<[input: TerminalPtyCloseInput], TerminalOperationResult>(
     'terminal:terminatePty',
   ),
   inspectActivity: defineIpcCall<[terminalSessionId: string], TerminalActivity>(

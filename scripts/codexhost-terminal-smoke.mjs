@@ -259,6 +259,36 @@ supports_websockets=false
     7,
   )
   console.log('PASS close, exit, retained tab and terminal draft cleanup')
+  async function pendingTab() {
+    await app.fixture('scenario:hold-environment')
+    await button.click()
+    await app.fixture('scenario:environment-pending')
+    assert.equal((await drafts()).length, 1)
+    return page.evaluate(async () => {
+      const { useTabStore } = await import('/src/stores/tab-store.ts')
+      return useTabStore.getState().getActiveTab().id
+    })
+  }
+  await closeTab(await pendingTab(), '终止并关闭')
+  assert.equal((await drafts()).length, 0)
+  console.log('PASS closing during startup cleans up the original draft')
+  const failedTab = await pendingTab()
+  const activate = (tabId) =>
+    page.evaluate(async (id) => {
+      const { useTabStore } = await import('/src/stores/tab-store.ts')
+      useTabStore.getState().activateTab(id)
+    }, tabId)
+  await activate(first.tabId)
+  await page.locator('.codexhost-terminal-access[data-access=exited]').waitFor()
+  await app.fixture('scenario:fail-environment')
+  await waitForState(async (id) => {
+    const { useTabStore } = await import('/src/stores/tab-store.ts')
+    return useTabStore.getState().tabs.find((tab) => tab.id === id)?.terminal?.status === 'error'
+  }, failedTab)
+  await activate(failedTab)
+  await page.locator('.codexhost-terminal-access[data-access=error]').waitFor()
+  assert.equal((await drafts()).length, 0)
+  console.log('PASS background startup failure reaches the original tab and stays final')
   await button.click()
   const third = await ready()
   const [{ sessionId }] = await drafts()
@@ -287,6 +317,22 @@ supports_websockets=false
   )
   await closeTab(third.tabId, '关闭视图')
   assert.equal((await rpc('terminal/list', { sessionId }))[0]?.state, 'running')
+  const history = await page.evaluate(async (id) => {
+    const sessions = await window.cclinkStudio.terminal.listSessions()
+    const record = sessions.find((session) => session.sessionId === id)
+    return (
+      record && {
+        attachable: record.attachable,
+        detached: record.detached,
+        exitedAt: record.exitedAt,
+        detail: record.errorMessage,
+      }
+    )
+  }, third.id)
+  assert.equal(history?.attachable, false)
+  assert.equal(history.detached, true)
+  assert.equal(history.exitedAt, undefined)
+  assert.doesNotMatch(history.detail ?? '', /已请求终止|进程已结束/)
   await rpc('terminal/close', { agentId: sessionId, id: terminalId })
   console.log('PASS second viewer owns input, closing readonly view preserves shell')
 } catch (error) {

@@ -40,6 +40,10 @@ const terminalIdSchema = z
   .min(1)
   .max(256)
   .regex(/^[^\0\r\n]+$/u)
+const terminalCloseSchema = z.union([
+  terminalIdSchema,
+  z.object({ terminalSessionId: terminalIdSchema, viewOnly: z.literal(true) }).strict(),
+])
 const terminalSizeSchema = z
   .object({
     columns: z.number().int().min(2).max(500),
@@ -256,7 +260,7 @@ export const terminalIpcContracts = {
     terminalIpc.terminatePty,
     (args) => {
       requireArgs(args, 1, terminalIpc.terminatePty.channel)
-      return ipcArgs(terminalIdSchema.parse(args[0]))
+      return ipcArgs(terminalCloseSchema.parse(args[0]))
     },
     async (): Promise<TerminalOperationResult> => ({
       success: false,

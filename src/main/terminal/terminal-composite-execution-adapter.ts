@@ -1,5 +1,6 @@
 import { terminalRuntimeMatchesWorkspace, type TerminalBackend } from '../../shared/terminal'
 import type {
+  TerminalCloseIntent,
   TerminalExecutionAdapter,
   TerminalExecutionEventListener,
   TerminalSize,
@@ -60,8 +61,11 @@ export class CompositeTerminalExecutionAdapter implements TerminalExecutionAdapt
     await this.resolveSessionAdapter(sessionId).resize(sessionId, size)
   }
 
-  async terminate(sessionId: string): Promise<void> {
-    await this.resolveSessionAdapter(sessionId).terminate(sessionId)
+  async terminate(sessionId: string, intent?: TerminalCloseIntent): Promise<void> {
+    const adapter = this.resolveSessionAdapter(sessionId)
+    if (intent === 'detach' && adapter !== this.options.codexhost)
+      throw new Error('此终端不支持关闭只读视图')
+    await adapter.terminate(sessionId, intent)
     this.sessionAdapters.delete(sessionId)
   }
 

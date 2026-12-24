@@ -35,12 +35,14 @@ export interface TerminalStartResult {
 
 export type TerminalExecutionEventListener = (event: TerminalExecutionEvent) => void
 
+export type TerminalCloseIntent = 'terminate' | 'detach'
+
 export interface TerminalExecutionAdapter {
   readonly backend: TerminalBackend
   start(input: TerminalStartInput): Promise<TerminalStartResult>
   write(input: TerminalWriteInput): Promise<void>
   resize(sessionId: string, size: TerminalSize): Promise<void>
-  terminate(sessionId: string): Promise<void>
+  terminate(sessionId: string, intent?: TerminalCloseIntent): Promise<void>
   onEvent(listener: TerminalExecutionEventListener): () => void
   dispose?(): void
 }
