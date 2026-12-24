@@ -151,10 +151,31 @@ try {
     const draft = '草稿-' + transport
     await button.waitFor()
     await input.fill(draft)
+    const log = ['开头 ' + transport, ...Array(38).fill('  <日志>'), '末行  '].join('\r\n')
+    await input.evaluate((element, text) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', text)
+      element.dispatchEvent(
+        new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }),
+      )
+    }, log)
+    await side.locator('.agent-input-card .pasted-text-open').waitFor()
+    assert.equal(await input.inputValue(), draft)
     await button.click()
     await page.waitForSelector('.workbench-content .agent-panel-center textarea:focus')
     assert.equal(await button.getAttribute('data-tab-open'), 'true')
     assert.equal(await composer.inputValue(), draft)
+    await center.locator('.agent-input-card .pasted-text-open').click()
+    const preview = page.locator('.pasted-text-dialog')
+    assert.equal(await preview.locator('pre').textContent(), log)
+    await page.keyboard.press('Escape')
+    await preview.waitFor({ state: 'detached' })
+    await side.locator('.agent-input-card .pasted-text-open').click()
+    await preview.getByRole('button', { name: '还原为正文' }).click()
+    assert.equal(await composer.inputValue(), draft + '\n' + log.replaceAll('\r\n', '\n'))
+    assert.equal(await center.locator('.agent-input-card .pasted-text-open').count(), 0)
+    await composer.fill(draft)
+    console.log('PASS', transport, 'shared long paste, exact preview, restore')
     assert.equal(await center.locator('[data-agent-action="open-tab"]').count(), 0)
     if (transport === 'local') {
       for (const panel of [side, center]) {

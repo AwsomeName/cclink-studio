@@ -1,3 +1,4 @@
+import { messageSummary } from './pasted-text'
 import { clearSessionPin, useSessionPins } from './session-pins'
 import { localSessionSortTime, sortedSessionRows } from './session-order'
 import {
@@ -641,7 +642,7 @@ function getConversationPreview(conversation: AgentConversationState): string {
 
   if (!message) return '空会话'
 
-  return message.rawText.replace(/\s+/g, ' ').trim().slice(0, 72)
+  return messageSummary(message.rawText).replace(/\s+/g, ' ').trim().slice(0, 72)
 }
 
 function getConversationStatus(

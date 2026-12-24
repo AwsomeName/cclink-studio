@@ -33,6 +33,8 @@ import {
 } from '../../features/context-actions/context-menu-trigger'
 import { ConversationMarkdown, markdownPreviewText } from './ConversationMarkdown'
 import { MessageImagePreview } from '../../features/agent-conversations/message-image-preview'
+import { parsePastedText, userCopyText } from '../../features/agent-conversations/pasted-text'
+import { UserMessageText } from '../../features/agent-conversations/pasted-text-cards'
 import { useAgentStore } from '../../stores/agent-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import {
@@ -147,7 +149,13 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
 
   const speechText = message.isStreaming
     ? ''
-    : message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n\n')
+    : message.content
+        .flatMap((block) =>
+          block.type !== 'text'
+            ? []
+            : [message.role === 'user' ? parsePastedText(block.text).body : block.text],
+        )
+        .join('\n\n')
   const hasAuthor = message.role === 'assistant'
   const actions =
     copyText || speechText.trim() ? (
@@ -246,6 +254,9 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
                 unit={unit}
                 isStreaming={message.isStreaming === true}
                 renderMarkdown={message.role === 'assistant'}
+                userText={
+                  message.role !== 'user' ? undefined : message.supplement ? 'full' : 'fold'
+                }
                 onOpenFilePath={onOpenFilePath}
                 partLinkEnv={activePartLinkEnv}
                 partLinkBudget={messagePartLinkBudget}
@@ -346,13 +357,14 @@ function CopyMessageButton({ text }: { text: string }): React.ReactElement {
 }
 
 export function getMessageCopyText(message: AgentMessage): string {
-  if (message.rawText.trim()) return message.rawText
+  const plain = (text: string): string => (message.role === 'user' ? userCopyText(text) : text)
+  if (message.rawText.trim()) return plain(message.rawText)
 
   return message.content
     .map((block) => {
       switch (block.type) {
         case 'text':
-          return block.text
+          return plain(block.text)
         case 'thinking':
           return ''
         case 'tool_use':
@@ -410,6 +422,8 @@ type ContentRenderUnitProps = {
   isStreaming: boolean
   workspaceKey?: string | null
   renderMarkdown: boolean
+  /** Set for user messages only: pasted attachments become cards; `fold` also collapses long text. */
+  userText?: 'full' | 'fold'
   onOpenFilePath?: (path: string) => void
   commandContext?: ConversationCodeCommandContext
   partLinkEnv?: ConversationAltiumPartEnv
@@ -451,6 +465,7 @@ function sameContentRenderUnitProps(
     sameContentRenderUnit(previous.unit, next.unit) &&
     previous.isStreaming === next.isStreaming &&
     previous.renderMarkdown === next.renderMarkdown &&
+    previous.userText === next.userText &&
     previous.workspaceKey === next.workspaceKey &&
     previous.onOpenFilePath === next.onOpenFilePath &&
     sameCommandContext(previous.commandContext, next.commandContext)
@@ -461,6 +476,7 @@ const ContentRenderUnitRenderer = memo(function ContentRenderUnitRenderer({
   unit,
   isStreaming,
   renderMarkdown,
+  userText,
   workspaceKey,
   onOpenFilePath,
   commandContext,
@@ -472,6 +488,9 @@ const ContentRenderUnitRenderer = memo(function ContentRenderUnitRenderer({
   }
   if (unit.type === 'thinking_group') {
     return <ThinkingGroup blocks={unit.blocks} />
+  }
+  if (userText && unit.block.type === 'text') {
+    return <UserMessageText text={unit.block.text} foldLong={userText === 'fold'} />
   }
 
   return (

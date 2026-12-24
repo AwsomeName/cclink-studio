@@ -34,6 +34,7 @@ import {
 } from '../features/agent-conversations/image-retry-draft'
 import { MAX_AGENT_IMAGES } from '@shared/agent-image-limits'
 import { create } from 'zustand'
+import { messageSummary } from '../features/agent-conversations/pasted-text'
 import { RENDERER_WORK_CONVERSATION_SNAPSHOT } from '@shared/runtime-lag'
 import { recordRendererWork } from '../features/diagnostics/renderer-work-stats'
 import type {
@@ -456,13 +457,14 @@ function consumeComposer(
 }
 
 function appendUserMessage(conversation: AgentConversationState, message: AgentMessage) {
+  const titleText = messageSummary(message.rawText)
   return {
     ...conversation,
     title:
       conversation.branch?.initialTitle === conversation.title && message.rawText.trim()
-        ? '⑂ ' + message.rawText.trim().slice(0, 24)
+        ? '⑂ ' + titleText.trim().slice(0, 24)
         : conversation.title === '新会话'
-          ? message.rawText.slice(0, 24) || conversation.title
+          ? titleText.slice(0, 24) || conversation.title
           : conversation.title,
     messages: [...conversation.messages, message],
     updatedAt: Date.now(),
@@ -2520,7 +2522,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
               messages: conversation.messages.filter((m) => m !== preview),
               title:
                 unsent.previousTitle === '新会话' &&
-                conversation.title === preview.rawText.slice(0, 24)
+                conversation.title === messageSummary(preview.rawText).slice(0, 24)
                   ? unsent.previousTitle
                   : conversation.title,
             }

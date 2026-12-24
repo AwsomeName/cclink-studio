@@ -1,5 +1,5 @@
 import { queueFull, type QueueMessage } from './conversation-queue'
-import { MAX_SUPPLEMENT_LENGTH } from '@shared/agent-protocol'
+import { MAX_SUPPLEMENT_LENGTH, MAX_AGENT_MESSAGE_LENGTH } from '@shared/agent-protocol'
 import type { ContextTarget } from '../context-actions/context-target'
 import { useCommandStore } from '../../stores/command-store'
 import { isTransientMount, resolveAgentMessageText } from './payload'
@@ -49,6 +49,7 @@ export function followUpBlock(input: {
   stopping: boolean
   images: boolean
   content: string
+  maxLength?: number
   hasAttachments: boolean
   awaitingReceipt: boolean
   unavailable?: string
@@ -61,7 +62,10 @@ export function followUpBlock(input: {
   if ((input.action === 'replace' || input.viaRestart) && queueFull(input.items))
     return '待发送队列已满'
   if (input.awaitingReceipt) return '上一条补充仍未确认，请核对任务状态'
-  if (input.action === 'replace') return null
+  if (input.action === 'replace')
+    return text.length > (input.maxLength ?? MAX_AGENT_MESSAGE_LENGTH)
+      ? '消息过长，请精简后再停止并发送'
+      : null
   if (text.length > MAX_SUPPLEMENT_LENGTH)
     return `补充内容最多 ${MAX_SUPPLEMENT_LENGTH} 个字符，请精简后发送`
   if (input.unavailable) return input.unavailable

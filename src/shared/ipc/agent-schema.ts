@@ -1,4 +1,7 @@
-import { MAX_SUPPLEMENT_LENGTH } from '../agent-protocol'
+import {
+  MAX_SUPPLEMENT_LENGTH,
+  MAX_AGENT_MESSAGE_LENGTH as MAX_MESSAGE_LENGTH,
+} from '../agent-protocol'
 import { z } from 'zod'
 import { MAX_STORED_AGENT_IMAGE_BYTES as MAX_IMAGE_BYTES } from '../agent-image-limits'
 import { agentImagesSchema } from './image-attachment-schema'
@@ -17,7 +20,6 @@ export const supplementFields = {
   content: z.string().trim().min(1).max(MAX_SUPPLEMENT_LENGTH),
 }
 
-const MAX_MESSAGE_LENGTH = 1024 * 1024
 const MAX_RESOURCE_PAYLOAD_BYTES = 5 * 1024 * 1024
 
 export const agentConversationIdSchema = boundedIdentifierSchema()

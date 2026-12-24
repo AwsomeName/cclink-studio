@@ -1,4 +1,5 @@
 import { followUpBlock, type FollowUpAction } from '../agent-conversations/follow-up-actions'
+import { MAX_CODEXHOST_MESSAGE_LENGTH } from '@shared/codexhost-session'
 import type { CodexHostSteerResult } from '@shared/ipc/codexhost-workspace'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -43,6 +44,7 @@ export function codexHostSteerReason(
     imageImportBlockReason('codexhost:' + workspaceKey + ':' + id) ??
     followUpBlock({
       action,
+      maxLength: MAX_CODEXHOST_MESSAGE_LENGTH,
       items: state.outboxes[id]?.items,
       images: draft.images.length > 0,
       stopping: view.turns.at(-1)?.state === 'stopping',

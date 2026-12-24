@@ -5,7 +5,7 @@ import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import { z } from 'zod'
 import type { BrowserWindow } from 'electron'
 import type { CodexHostWorkspaceResult } from '../../shared/codexhost-workspace'
-import { HARNESS_ID_PATTERN } from '../../shared/codexhost-session'
+import { HARNESS_ID_PATTERN, MAX_CODEXHOST_MESSAGE_LENGTH } from '../../shared/codexhost-session'
 import { bindIpcParser } from '../../shared/ipc/contract'
 import { agentImageSchema, agentImagesSchema } from '../../shared/ipc/image-attachment-schema'
 import {
@@ -32,7 +32,7 @@ const turnTarget = {
   epoch: sessionIdSchema,
   turnId: sessionIdSchema,
 }
-const textSchema = z.string().max(100_000)
+const textSchema = z.string().max(MAX_CODEXHOST_MESSAGE_LENGTH)
 const imagesSchema = agentImagesSchema.optional()
 
 /** Conversations of CodexHost remote workspaces (ADR 0045 §3). Never returns tokens. */

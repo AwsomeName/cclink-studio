@@ -6,6 +6,7 @@ import {
   type ConversationDraft as Draft,
   type SubmissionPreview,
 } from '../agent-conversations/conversation-submission'
+import { messageSummary } from '../agent-conversations/pasted-text'
 import { cancelImageImport, useImageImportJobs } from '../agent-conversations/image-import-jobs'
 import type { CodexHostHandoffInput } from '@shared/ipc/codexhost-workspace'
 import {
@@ -451,7 +452,10 @@ function activityOf(
     // A new turn can be active before it appears in the history snapshot.
     state: view.activeTurnId && view.activeTurnId !== last?.id ? 'running' : last?.state,
     waiting: view.interactions.length > 0,
-    preview: message?.text.replace(/\s+/g, ' ').trim().slice(0, 72) ?? '',
+    preview: messageSummary(message?.text ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 72),
     // A recent read can miss the user's turn. Never move the row back because of that.
     lastUserAt: view.turns.reduce(
       (latest, turn) =>

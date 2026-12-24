@@ -30,6 +30,8 @@ import {
   useUIStore,
   useWorkspaceStore,
 } from '../../stores'
+import { MAX_AGENT_MESSAGE_LENGTH } from '@shared/agent-protocol'
+import { parsePastedText } from '../../features/agent-conversations/pasted-text'
 import { useEditorFileStatus } from '../../features/agent-conversations/use-editor-file-status'
 import { isOwnerConversationId } from '../../../../shared/owner/profile'
 import { useAppPageStore } from '../../stores/app-page-store'
@@ -1022,7 +1024,7 @@ export function LocalAgentPanelController({
   )
 
   const handleSubmit = useCallback(async () => {
-    const parsed = parseLeadingSlashCommand(input)
+    const parsed = parsePastedText(input).files.length ? null : parseLeadingSlashCommand(input)
     const studio = parsed ? resolveStudioCommand(parsed.name) : null
     if (parsed && studio) {
       setPicker(null)
@@ -1292,6 +1294,7 @@ export function LocalAgentPanelController({
           ),
           textareaRef: inputRef,
           value: input,
+          maxLength: MAX_AGENT_MESSAGE_LENGTH,
           onChange: handleInputChange,
           onSubmit: reading ? handleSend : handleSubmit,
           onStop: handleAbort,

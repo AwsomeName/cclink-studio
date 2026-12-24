@@ -27,6 +27,12 @@ import {
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
 
+export function remoteMessageSizeError(content: string): string | undefined {
+  if (new TextEncoder().encode(content.trim()).length > 8 * 1024)
+    return '单条远程消息不能超过 8 KiB，请拆分后发送'
+  return undefined
+}
+
 export interface RemoteQueuedMessage {
   terminalMounts?: string[]
   id: string
@@ -211,8 +217,9 @@ export const createRemoteMessageQueueSlice: StateCreator<
       set({ error: QUEUE_FULL })
       return false
     }
-    if (new TextEncoder().encode(content).length > 8 * 1024) {
-      set({ error: '单条远程消息不能超过 8 KiB，请拆分后发送' })
+    const error = remoteMessageSizeError(content)
+    if (error) {
+      set({ error })
       return false
     }
     const { item: submitted } = submitConversationDraft({ text: content, images: pendingImages })

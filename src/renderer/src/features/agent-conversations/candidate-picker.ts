@@ -1,3 +1,4 @@
+import { parsePastedText } from './pasted-text'
 import { stripTrailingMentionToken } from './payload'
 export type CandidatePicker =
   | { kind: 'resource'; source: 'button' | 'input'; query: string }
@@ -5,13 +6,14 @@ export type CandidatePicker =
 
 export const RESOURCE_BUTTON_PICKER = { kind: 'resource', source: 'button', query: '' } as const
 
-export function candidatePickerFromInput(text: string): CandidatePicker | null {
+export function candidatePickerFromInput(value: string): CandidatePicker | null {
+  const { body: text, files } = parsePastedText(value)
   const match = /(?:^|\s)([@/])([^\s@/]*)$/.exec(text)
   if (!match) return null
   const query = match[2] ?? ''
   return match[1] === '@'
     ? { kind: 'resource', source: 'input', query }
-    : { kind: 'skill', query, includeCommands: /^\s*\/[^\s@/]*$/.test(text) }
+    : { kind: 'skill', query, includeCommands: !files.length && /^\s*\/[^\s@/]*$/.test(text) }
 }
 
 /** Only a typed @ completion consumes part of the draft. */

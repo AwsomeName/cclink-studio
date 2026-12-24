@@ -1,3 +1,4 @@
+import { messageSummary } from './pasted-text'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import type { WorkspaceRef } from '../../../../shared/workspace-ref'
 import type { DataSourceConfig, SavedDataQuery } from '@shared/ipc/data-source'
@@ -808,7 +809,9 @@ export function createConversationRuntimeForWorkspace(activeWorkspaceRef: Worksp
 }
 
 function getPreviewText(text?: string): string {
-  const normalized = (text ?? '').replace(/\s+/g, ' ').trim()
+  const normalized = messageSummary(text ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
   if (!normalized) return ''
   return normalized.length > 72 ? `${normalized.slice(0, 72)}...` : normalized
 }

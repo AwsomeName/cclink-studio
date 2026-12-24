@@ -3,6 +3,7 @@ import { openRemoteConversationInWorkbench } from '../agent-conversations/conver
 import type { CodexHostHandoffInput } from '@shared/ipc/codexhost-workspace'
 import { ChatConsentDialog } from './ChatConsentDialog'
 import { refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
+import { editPastedTextBody, messageSummary } from '../agent-conversations/pasted-text'
 import { shouldEnqueue } from '../agent-conversations/conversation-queue'
 import {
   ProjectConversation,
@@ -12,6 +13,7 @@ import { codexHostSteerReason, steerCodexHost } from './codexhost-steer'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
+  MAX_CODEXHOST_MESSAGE_LENGTH,
   CODEXHOST_IMAGE_HARNESSES,
   NATIVE_CODEX_OPTION,
   type CodexHostHarnessOption,
@@ -653,7 +655,7 @@ function CodexHostController({
           ? '送达待核对，后续发送已暂停'
           : '创建会话未确认，首句未发送。请先核对会话列表。',
       detail: [
-        held.submitted?.text.slice(0, 300),
+        messageSummary(held.submitted?.text ?? '').slice(0, 300),
         held.submitted?.images.length ? held.submitted.images.length + ' 张图片' : '',
       ]
         .filter(Boolean)
@@ -975,7 +977,7 @@ function CodexHostController({
             }
           : undefined,
       textareaRef: inputRef,
-      maxLength: 100000,
+      maxLength: MAX_CODEXHOST_MESSAGE_LENGTH,
       value: draft,
       onChange: setDraft,
       followUp: target
@@ -1330,14 +1332,15 @@ export function projectTurns(
           content: [
             {
               type: 'text',
-              text:
-                (synced?.includes(id) ? '同步追加 · ' : '') +
-                item.text +
-                (unavailable > 0
-                  ? (item.text ? '\n\n' : '') +
-                    unavailable +
-                    ' 张图片不可用，远端未返回可预览的图片'
-                  : ''),
+              text: editPastedTextBody(
+                item.text,
+                (body) =>
+                  (synced?.includes(id) ? '同步追加 · ' : '') +
+                  body +
+                  (unavailable > 0
+                    ? (body ? '\n\n' : '') + unavailable + ' 张图片不可用，远端未返回可预览的图片'
+                    : ''),
+              ),
             },
           ],
           // What the user typed: copying and the ↑ history must not pick up our own marks.

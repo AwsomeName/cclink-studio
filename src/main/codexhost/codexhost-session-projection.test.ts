@@ -63,3 +63,11 @@ it('only permits replay after a typed Host hard limit on a complete, untouched u
     'review',
   ])
 })
+
+it('keeps the end of a full-length user attachment after reopening a Host thread', () => {
+  const text = 'a'.repeat(99_998) + '末行'
+  const user = { type: 'userMessage', id: 'u', content: [{ type: 'text', text }] }
+  const data = [{ id: 'turn', status: 'completed', items: [user] }]
+  const view = projectSnapshot({ turnsPage: { data } }, { reasons: new Map(), stopping: new Set() })
+  expect(view.turns[0].items[0]).toMatchObject({ kind: 'user', text })
+})

@@ -30,6 +30,7 @@ import type {
 import { randomUUID } from 'node:crypto'
 import {
   CODEXHOST_HARNESS_LABEL,
+  MAX_CODEXHOST_MESSAGE_LENGTH as MAX_MESSAGE_CHARS,
   CODEXHOST_IMAGE_HARNESSES,
   HARNESS_ID_PATTERN,
   NATIVE_CODEX_OPTION,
@@ -91,7 +92,6 @@ const STREAM_IDLE_MS = 90_000
 /** Reconnecting this long without success shows the machine as offline. */
 const OFFLINE_AFTER_MS = 15_000
 const STABLE_MS = 60_000
-const MAX_MESSAGE_CHARS = 100_000
 /** Older turns have ended and their cursor moves with new ones, so they are rarely read again. */
 const HISTORY_TTL_MS = 5 * 60_000
 /** A session Studio just created may take this long to show up in the Host's list. */

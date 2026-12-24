@@ -3,6 +3,7 @@ import {
   canBranchHere,
   createBranch,
 } from '../../agent-conversations/conversation-branch'
+import { userCopyText, editPastedTextBody } from '../../agent-conversations/pasted-text'
 import { resolvePanelMessage } from '../message-panel-target'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import type { AgentMessage } from '../../../types'
@@ -37,10 +38,12 @@ function resolveMessage(context?: CommandContext): {
 }
 
 function messageText(message: AgentMessage): string {
-  if (message.rawText.trim()) return message.rawText.trim()
+  if (message.rawText.trim())
+    return message.role === 'user' ? userCopyText(message.rawText.trim()) : message.rawText.trim()
   return message.content
     .flatMap((block) => {
-      if (block.type === 'text') return [block.text]
+      if (block.type === 'text')
+        return [message.role === 'user' ? userCopyText(block.text) : block.text]
       if (block.type === 'thinking') return [block.thinking]
       if (block.type === 'tool_result') return [block.content]
       return []
@@ -133,7 +136,7 @@ export function createMessageContextCommands(): Command[] {
         }
         const current = store.conversations[resolved.conversationId]?.input ?? ''
         store.setInput(
-          `${current}${current.trim() ? '\n\n' : ''}${quote}\n\n`,
+          editPastedTextBody(current, (body) => `${body}${body.trim() ? '\n\n' : ''}${quote}\n\n`),
           resolved.conversationId,
         )
         store.switchConversation(resolved.conversationId)

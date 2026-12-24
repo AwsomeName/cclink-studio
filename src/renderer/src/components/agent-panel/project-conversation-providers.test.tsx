@@ -10,6 +10,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import * as attachments from '../../features/agent-conversations/image-attachments'
 import { cancelImageImport } from '../../features/agent-conversations/image-import-jobs'
+import { withPastedText } from '../../features/agent-conversations/pasted-text'
 import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import { composerCommandTarget } from '../../features/shortcuts/use-shortcut-router'
 import { remoteAgentComposerKey } from '../../features/cclink-remote/remote-message-queue-state'
@@ -288,6 +289,35 @@ it.each(['cclink', 'codexhost'] as const)(
     ])
   },
 )
+it('reopens a Host turn with a long text file and missing image without exposing the log', async () => {
+  const log = '开头\r\n' + 'x'.repeat(66000) + '末行  '
+  const text = withPastedText('核对末行', [{ id: 1, text: log }])
+  Object.assign(window.cclinkStudio.codexHostWorkspace, {
+    readSession: async () =>
+      ok({
+        session: summary('s'),
+        link: 'online',
+        interactions: [],
+        epoch: 'test',
+        turns: [
+          {
+            id: 't',
+            state: 'completed',
+            items: [{ kind: 'user', id: 'file', text, images: 1 }],
+          },
+        ],
+      }),
+  })
+  await show(ref)
+  await act(async () => useCodexHostSessionStore.getState().select(ref, 's'))
+  const row = host.querySelector('.agent-message.user')!
+  expect(row.textContent).toContain('核对末行')
+  expect(row.textContent).toContain('1 张图片不可用')
+  expect(row.textContent).not.toContain('开头')
+  await act(async () => row.querySelector<HTMLButtonElement>('.pasted-text-open')!.click())
+  expect(document.querySelector('.pasted-text-dialog pre')?.textContent).toBe(log)
+})
+
 it('opens the shared image preview for a synchronized CodexHost image-only message', async () => {
   const dataUrl = 'data:image/png;base64,AQID'
   const readMessageImage = vi.fn(async () => ({ success: true, dataUrl }))
@@ -1278,4 +1308,69 @@ it('opens a completed CodexHost file change in its read-only provider and offers
   } finally {
     await act(async () => useTabStore.setState(initial, true))
   }
+})
+
+async function pasteText(text: string) {
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', {
+    value: { files: [], getData: (type: string) => (type === 'text/plain' ? text : '') },
+  })
+  await act(async () => {
+    host.querySelector('textarea')!.dispatchEvent(event)
+  })
+  return event.defaultPrevented
+}
+
+it.each(['cclink', 'codexhost'] as const)(
+  'keeps complete pasted files in the %s draft and blocks oversized sends',
+  async (transport) => {
+    const workspace = { ...ref, transport }
+    await show(workspace)
+    const read = () =>
+      transport === 'cclink'
+        ? useCclinkStore.getState().remoteAgentDrafts[remoteAgentComposerKey(workspace, null)]
+        : useCodexHostSessionStore.getState().drafts['new:' + key]?.text
+    expect(await pasteText('🙂'.repeat(1999))).toBe(false)
+    const log = '首\n' + '日志\r\n'.repeat(40) + '尾  '
+    expect(await pasteText(log)).toBe(true)
+    expect(await pasteText('汉'.repeat(transport === 'cclink' ? 3000 : 100000))).toBe(true)
+    expect(host.querySelector('textarea')!.value).toBe('')
+    expect(host.querySelectorAll('.agent-input-card .pasted-text-open')).toHaveLength(2)
+    expect(host.querySelector('.agent-composer-queue-hint')?.textContent).toContain(
+      transport === 'cclink' ? '8 KiB' : '100,000',
+    )
+    const before = read()
+    await clickSend()
+    expect(read()).toBe(before)
+    await act(async () =>
+      host.querySelectorAll<HTMLButtonElement>('.pasted-text-remove')[1].click(),
+    )
+    expect(read()).toContain(log)
+    expect(read()).not.toContain('汉')
+    expect(host.querySelector('.agent-composer-queue-hint')).toBeNull()
+  },
+)
+
+it('sends a full CodexHost text attachment alongside an image and recovers it on rejection', async () => {
+  const sendMessage = vi.fn(async () => ({ success: false, error: { message: 'send rejected' } }))
+  Object.assign(window.cclinkStudio.codexHostWorkspace, { sendMessage })
+  await show(ref)
+  const store = useCodexHostSessionStore.getState
+  await act(async () => {
+    store().select(ref, 's')
+    store().updateDraft('s', () => ({ text: '请核对', images: [firstImage] }))
+  })
+  const text = '首行\n' + 'a'.repeat(66000) + '末行  '
+  await pasteText(text)
+  const pending = store().drafts.s
+  expect(host.querySelector('textarea')!.value).toBe('请核对')
+  await clickSend()
+  expect(sendMessage).toHaveBeenCalledWith({
+    sessionId: 's',
+    text: pending.text,
+    images: [firstImage],
+  })
+  expect(pending.text).toContain(text)
+  expect(store().drafts.s).toEqual(pending)
+  expect(host.querySelector('.agent-input-card .pasted-text-open')).toBeTruthy()
 })

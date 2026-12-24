@@ -1,3 +1,4 @@
+import { parsePastedText } from '../agent-conversations/pasted-text'
 import { submissionPreview } from '../agent-conversations/conversation-submission'
 import { studioToolPermissions } from '../../components/agent-panel/studio-tool-permissions'
 import { useAgentStore } from '../../stores/agent-store'
@@ -42,7 +43,11 @@ import { toUnifiedRemoteMessage } from './remote-message-projection'
 export { toUnifiedRemoteMessage } from './remote-message-projection'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import { approvalKey, needsApproval } from './remote-control-state'
-import { pendingRemotePause, remoteAgentComposerKey } from './remote-message-queue-state'
+import {
+  pendingRemotePause,
+  remoteAgentComposerKey,
+  remoteMessageSizeError,
+} from './remote-message-queue-state'
 import {
   findReplyableRemoteQuestion,
   remoteQuestionKey,
@@ -679,6 +684,7 @@ export function RemoteAgentController({
                       !replying &&
                       item?.content.trim() &&
                       item.content.trim().length <= 4096 &&
+                      !parsePastedText(item.content).files.length &&
                       !item.pendingImages.length &&
                       queue?.dispatchId !== id,
                     )
@@ -699,6 +705,11 @@ export function RemoteAgentController({
           },
           value: draft,
           maxLength: pendingQuestion ? 4096 : 8192,
+          messageError: pendingQuestion
+            ? parsePastedText(draft).files.length
+              ? '当前问题只接收正文，请先还原或移除文本附件。'
+              : undefined
+            : remoteMessageSizeError(draft),
           disabled: Boolean(sessionId && !activeSession),
           onChange: (content) => {
             setRemoteAgentDraft(remoteWorkspaceKey, content)

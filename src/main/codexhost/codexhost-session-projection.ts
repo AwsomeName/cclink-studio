@@ -11,7 +11,10 @@ import type {
   CodexHostTurnState,
   CodexHostTurnView,
 } from '../../shared/codexhost-session'
-import { clipCodexHostText as clip } from '../../shared/codexhost-session'
+import {
+  clipCodexHostText as clip,
+  MAX_CODEXHOST_MESSAGE_LENGTH,
+} from '../../shared/codexhost-session'
 import { codexHostRequestIdSchema, record, text } from './codexhost-client'
 
 /**
@@ -277,7 +280,10 @@ function projectItem(
         kind: 'user',
         ...(assets?.some(Boolean) ? { imageAssetIds: assets } : {}),
         id,
-        text: clip(images ? userRequest(value) : originalRemotePrompt(value)),
+        text: clip(
+          images ? userRequest(value) : originalRemotePrompt(value),
+          MAX_CODEXHOST_MESSAGE_LENGTH,
+        ),
         ...(images ? { images } : {}),
       }
     }

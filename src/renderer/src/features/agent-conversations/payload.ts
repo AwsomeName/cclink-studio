@@ -5,6 +5,7 @@ import type {
   AgentSendResource,
   AgentSendSkill,
 } from '@shared/ipc/agent'
+import { editPastedTextBody } from './pasted-text'
 import { historyExcerpt } from './handoff-history'
 import { ordinaryAgentChat } from '@shared/agent-handoff'
 import type { AgentConversationState } from '../../stores/agent-store'
@@ -346,5 +347,5 @@ function findLatestTasks(messages: AgentMessage[]): AgentConversationContinuity[
 }
 
 export function stripTrailingMentionToken(text: string): string {
-  return text.replace(/(^|\s)([@/])([^\s@/]*)$/, '$1').trimEnd()
+  return editPastedTextBody(text, (body) => body.replace(/(^|\s)([@/])([^\s@/]*)$/, '$1').trimEnd())
 }

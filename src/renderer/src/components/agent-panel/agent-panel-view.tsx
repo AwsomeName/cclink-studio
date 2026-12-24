@@ -69,6 +69,7 @@ import {
   finishVoiceInput,
 } from '../../features/voice-input/voice-input-controller'
 import type { ImagePreparation } from '../../features/agent-conversations/use-image-import'
+import { PastedTextCards } from '../../features/agent-conversations/pasted-text-cards'
 import { ImageAttachmentStrip } from '../../features/agent-conversations/image-attachment-strip'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import {
@@ -242,6 +243,7 @@ export interface AgentPanelComposerEnhancements {
 export interface AgentPanelComposerModel {
   suggestionSource?: SuggestionSource
   suggestionBlocked?: boolean
+  pastedText?: React.ComponentProps<typeof PastedTextCards> & { key: string }
   commandTarget?: {
     host?: string
     epoch?: string
@@ -1205,6 +1207,7 @@ export function ComposerFrame({
     model.suggestionSource,
     Boolean(
       model.suggestionBlocked ||
+      model.pastedText ||
       model.value ||
       model.disabled ||
       voice.active ||
@@ -1435,6 +1438,14 @@ export function ComposerFrame({
                 </div>
               ))}
             </div>
+          )}
+          {model.pastedText && (
+            <PastedTextCards
+              key={model.pastedText.key}
+              files={model.pastedText.files}
+              onRemove={model.pastedText.onRemove}
+              onRestore={model.pastedText.onRestore}
+            />
           )}
           {enhancements?.images ? (
             <ImageAttachmentStrip

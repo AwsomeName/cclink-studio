@@ -29,6 +29,11 @@ import {
   type ImageDraft,
   type ImagePreparation,
 } from '../../features/agent-conversations/use-image-import'
+import {
+  isLongPaste,
+  parsePastedText,
+  withPastedText,
+} from '../../features/agent-conversations/pasted-text'
 import { isTransientMount } from '../../features/agent-conversations/payload'
 import { useComposerHistory } from '../../features/agent-composer/use-composer-history'
 import {
@@ -75,6 +80,7 @@ type InputFacts = Pick<
   >
   textareaRef: RefObject<HTMLTextAreaElement | null>
   available: boolean
+  messageError?: string
   hasContent?: boolean
   running: boolean
   stopping?: boolean
@@ -142,6 +148,7 @@ export function composerPresentation(
   const full = enqueue && queueFull(queue?.items)
   const images = input.images
   const preparing = Boolean(preparation?.busy && preparation.scope && !preparation.error)
+  const tooLong = input.maxLength !== undefined && input.value.trim().length > input.maxLength
   const content = input.hasContent ?? Boolean(input.value.trim() || images?.items.length)
   const canSubmit = Boolean(
     input.available &&
@@ -149,7 +156,8 @@ export function composerPresentation(
     (!preparation?.blocked || preparing) &&
     (!(images?.items.length || preparing) || !imageRestriction(input)) &&
     (!reading || !submitting) &&
-    (!input.maxLength || input.value.length <= input.maxLength) &&
+    !input.messageError &&
+    !tooLong &&
     !full &&
     !input.disabled &&
     !input.stopping &&
@@ -206,7 +214,11 @@ export function composerPresentation(
     canSubmit,
     submitLabel,
     placeholder,
-    hint,
+    hint:
+      input.messageError ||
+      (tooLong && input.maxLength
+        ? `消息过长，正文与附件合计最多 ${input.maxLength.toLocaleString('zh-CN')} 个字符。请精简后发送，草稿已保留。`
+        : hint),
     stopLabel: input.cancellingUpload ? '取消图片上传' : input.stopping ? '正在停止' : '停止',
   }
 }
@@ -363,6 +375,22 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     () => timeline.flatMap((item) => (item.kind === 'message' ? [item.message] : [])),
     [timeline],
   )
+  // The providers keep a single, lossless draft. Only the visible body is edited
+  // by the textarea; history, queue and submission always receive the full value.
+  const { body, files: textFiles } = useMemo(() => parsePastedText(input.value), [input.value])
+  const removeText = (id: number, restore = false) => {
+    if (input.disabled) return
+    const file = textFiles.find((file) => file.id === id)
+    if (!file) return
+    const next = restore ? (body ? body + '\n' : '') + file.text : body
+    input.onChange(
+      withPastedText(
+        next,
+        textFiles.filter((file) => file.id !== id),
+      ),
+    )
+    textareaRef.current?.focus()
+  }
   const history = useComposerHistory({
     conversationId: timelineKey,
     messages,
@@ -507,8 +535,16 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       imageDisabledReason,
     },
     textareaRef,
-    value: input.value,
-    onChange: input.onChange,
+    value: body,
+    onChange: (value) => input.onChange(withPastedText(value, textFiles)),
+    pastedText: textFiles.length
+      ? {
+          key: timelineKey,
+          files: textFiles,
+          onRemove: input.disabled ? undefined : (id) => removeText(id),
+          onRestore: input.disabled ? undefined : (id) => removeText(id, true),
+        }
+      : undefined,
     canSubmit: presentation.canSubmit && !preparation.send && !addingFiles,
     submitLabel: preparation.send ? '等待处理' : presentation.submitLabel,
     onSubmit: submit,
@@ -531,7 +567,14 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       if (files.length) {
         event.preventDefault()
         void addFiles(files)
+        return
       }
+      if (input.disabled || input.reply || input.reading) return
+      const text = event.clipboardData.getData('text/plain')
+      if (!isLongPaste(text)) return
+      event.preventDefault()
+      const id = (textFiles.at(-1)?.id ?? 0) + 1
+      input.onChange(withPastedText(body, [...textFiles, { id, text }]))
     },
     onDragOver: (event) => {
       if (

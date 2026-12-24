@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentConversationState } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
+import { withPastedText } from './pasted-text'
 import { createConversationRunController } from './conversation-run-controller'
 import { conversationQueueContextKey, type QueuedAgentMessage } from './conversation-state'
 import { cancelImageImport, startImageImport } from './image-import-jobs'
@@ -130,6 +131,24 @@ function createHarness(conversation = createConversation()) {
 }
 
 describe('conversation-run-controller', () => {
+  it('submits a local pasted file as complete text and restores the same draft on failure', async () => {
+    const input = withPastedText('找原因', [
+      { id: 1, text: '第一行\n' + '内容\r\n'.repeat(40) + '  ' },
+    ])
+    const { controller, store, agentApi } = createHarness(createConversation({ input }))
+    agentApi.sendMessage.mockResolvedValueOnce({ success: false, error: 'rejected' })
+    await expect(controller.send(input)).resolves.toMatchObject({ status: 'failed' })
+    expect(agentApi.sendMessage).toHaveBeenCalledWith(
+      'agent-1',
+      expect.objectContaining({ message: input }),
+    )
+    expect(store.restoreFailedMessage).toHaveBeenCalledWith(
+      input,
+      expect.objectContaining({ originalInput: input }),
+      'agent-1',
+    )
+  })
+
   it('consumes affair references once and drops only the stale ones from a rejected draft', async () => {
     const mounts = ['first', 'second'].map((id) => ({
       id: 'owner-affair:' + id,
