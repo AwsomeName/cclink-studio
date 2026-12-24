@@ -91,6 +91,22 @@ describe('MacUpdateInstaller local transaction boundaries', () => {
     expect(commands.spawn).not.toHaveBeenCalled()
   })
 
+  it('removes a partially copied application when staging fails', async () => {
+    const { root, stage, installer, input, cacheRoot } = await fixture()
+    stage.mockImplementationOnce(async (_input, candidate: string) => {
+      const resources = join(candidate, 'Contents', 'Resources')
+      await fs.mkdir(resources, { recursive: true })
+      await fs.writeFile(join(resources, 'app.asar'), 'partial')
+      throw new Error('copy interrupted')
+    })
+    await expect(installer.stage(input)).rejects.toThrow('copy interrupted')
+    expect((await fs.readdir(root)).filter((name) => name.startsWith('.cclink-update-'))).toEqual(
+      [],
+    )
+    expect(await fs.readdir(join(cacheRoot, 'installations'))).toEqual([])
+    expect((await fs.stat(join(root, 'Studio.app'))).isDirectory()).toBe(true)
+  })
+
   it('only commits after a matching native-helper readiness receipt', async () => {
     const { installer, input, cacheRoot } = await fixture()
     const child = Object.assign(new EventEmitter(), {

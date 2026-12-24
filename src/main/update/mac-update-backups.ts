@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
-import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { installationFs as fs } from './installation-fs'
 import { compareStableVersions } from './version'
 
 const run = promisify(execFile)

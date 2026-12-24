@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import afterPack from './after-pack.cjs'
 import afterSign from './after-sign.cjs'
 import { extname, join, resolve } from 'node:path'
 import test from 'node:test'
+import { createRequire } from 'node:module'
+import { parse } from 'yaml'
 import { fileURLToPath } from 'node:url'
 
 const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -18,29 +28,7 @@ const releaseWorkflow = readFileSync(
   'utf8',
 )
 
-const rendererBuildOnlyDependencies = [
-  '@tiptap/core',
-  '@tiptap/extension-code-block-lowlight',
-  '@tiptap/extension-image',
-  '@tiptap/extension-link',
-  '@tiptap/extension-placeholder',
-  '@tiptap/extension-table',
-  '@tiptap/extension-table-cell',
-  '@tiptap/extension-table-header',
-  '@tiptap/extension-table-row',
-  '@tiptap/extension-task-item',
-  '@tiptap/extension-task-list',
-  '@tiptap/markdown',
-  '@tiptap/pm',
-  '@tiptap/react',
-  '@tiptap/starter-kit',
-  '@xterm/addon-fit',
-  '@xterm/xterm',
-  'lowlight',
-  'mermaid',
-  'three',
-  'zustand',
-]
+const { rendererBuildOnlyDependencies } = afterPack
 
 function collectSourceFiles(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -75,9 +63,63 @@ test('packaged application uses an allowlist instead of copying the repository',
   assert.ok(filesBlock, 'electron-builder files block must exist')
   assert.match(filesBlock, /^  - out\/\*\*$/m)
   assert.match(filesBlock, /^  - package\.json$/m)
-  assert.doesNotMatch(filesBlock, /\*\*\/\*/)
+  assert.deepEqual(
+    parse(builderConfig).files.filter((pattern) => !pattern.startsWith('!')),
+    ['out/**', 'package.json'],
+  )
   assert.doesNotMatch(filesBlock, /^  - !/m)
 })
+
+test('packaging checks actual ASAR paths including unpacked modules before signing', () => {
+  const frame = '/out/renderer/pptx-preview.html'
+  assert.throws(() => afterPack.verifyArchive([]), /Missing offline PPTX/)
+  afterPack.verifyArchive([frame, '/node_modules/highlight.js/lib/index.js', '/out/main/index.js'])
+  for (const file of [
+    '/out/tsconfig.node.tsbuildinfo',
+    '/node_modules/replicad/dist/replicad.js.map',
+    '/node_modules/test/types.d.mts',
+    '\\node_modules\\echarts\\dist\\index.js',
+    '/node_modules/nested/node_modules/zrender/index.js',
+    '/node_modules/nested/node_modules/@codemirror/view/dist/index.js',
+    '/node_modules/@aiden0z/pptx-renderer/package.json',
+  ])
+    assert.throws(() => afterPack.verifyArchive([frame, file]), /Unexpected build-only file/)
+})
+
+test(
+  'Electron removes a complete update bundle without walking into app.asar',
+  {
+    skip: process.platform !== 'darwin',
+  },
+  async () => {
+    const require = createRequire(import.meta.url)
+    const asar = require('@electron/asar')
+    const ts = require('typescript')
+    const root = mkdtempSync(join(tmpdir(), 'studio-asar-cleanup-'))
+    try {
+      const candidate = join(root, 'candidate.app')
+      const resources = join(candidate, 'Contents/Resources')
+      const input = join(root, 'input')
+      mkdirSync(resources, { recursive: true })
+      mkdirSync(input)
+      writeFileSync(join(input, 'index.js'), 'module.exports = 1')
+      await asar.createPackage(input, join(resources, 'app.asar'))
+      const script = join(root, 'cleanup.mjs')
+      const body = ts.transpileModule(source('src/main/update/installation-fs.ts'), {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+      }).outputText
+      writeFileSync(script, body + '\nawait installationFs.rm(process.argv[2], {recursive:true})')
+      execFileSync(require('electron'), [script, candidate], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        timeout: 15000,
+      })
+      assert.equal(existsSync(candidate), false)
+      assert.equal(existsSync(input), true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  },
+)
 
 test('macOS packaging produces DMG only and forbids ZIP targets', () => {
   const macBlock = builderConfig.match(/^mac:\n([\s\S]*?)^  category:/m)?.[1]

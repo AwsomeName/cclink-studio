@@ -195,7 +195,6 @@ export default defineConfig({
           '@yume-chan/adb',
           '@yume-chan/adb-scrcpy',
           '@yume-chan/scrcpy',
-          '@yume-chan/scrcpy-decoder-webcodecs',
           '@yume-chan/stream-extra',
           '@yume-chan/event',
           '@yume-chan/async',

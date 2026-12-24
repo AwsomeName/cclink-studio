@@ -8,6 +8,9 @@ files:
   # 根据 package.json 自动收集，避免把本机缓存、工作空间状态、凭证或设计资料带入 ASAR。
   - out/**
   - package.json
+  # 调试映射、声明和增量编译缓存仅用于开发。依赖的解包目录也沿用此过滤器。
+  - '!out/**/*.{map,tsbuildinfo,d.ts,d.mts,d.cts}'
+  - '!node_modules/**/*.{map,tsbuildinfo,d.ts,d.mts,d.cts}'
   # 建模内核只使用单线程 wasm，多线程版本不进安装包
   - '!node_modules/replicad-opencascadejs/dist/replicad_multi.*'
 asar: true

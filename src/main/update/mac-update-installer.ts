@@ -1,8 +1,9 @@
 import { spawn, execFile } from 'node:child_process'
-import { constants, promises as fs } from 'node:fs'
+import { constants } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { installationFs as fs } from './installation-fs'
 import {
   MacDmgVerifier,
   UpdateAssetVerificationError,

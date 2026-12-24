@@ -14,33 +14,12 @@ importers:
       '@agentclientprotocol/sdk':
         specifier: 1.3.0
         version: 1.3.0(zod@4.4.3)
-      '@aiden0z/pptx-renderer':
-        specifier: 1.4.0
-        version: 1.4.0(pdfjs-dist@5.7.284)
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.211
         version: 0.3.211(@anthropic-ai/sdk@0.111.0(zod@4.4.3))(@modelcontextprotocol/sdk@1.29.0(zod@4.4.3))(zod@4.4.3)
       '@anthropic-ai/sdk':
         specifier: ^0.111.0
         version: 0.111.0(zod@4.4.3)
-      '@codemirror/commands':
-        specifier: ^6.11.2
-        version: 6.11.2
-      '@codemirror/lang-markdown':
-        specifier: ^6.5.3
-        version: 6.5.3
-      '@codemirror/language':
-        specifier: ^6.13.1
-        version: 6.13.1
-      '@codemirror/search':
-        specifier: ^6.7.3
-        version: 6.7.3
-      '@codemirror/state':
-        specifier: ^6.7.6
-        version: 6.7.6
-      '@codemirror/view':
-        specifier: ^6.44.2
-        version: 6.44.2
       '@electron-toolkit/preload':
         specifier: ^3.0.2
         version: 3.0.2(electron@43.1.1)
@@ -50,9 +29,6 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.29.0(zod@4.4.3)
-      '@novnc/novnc':
-        specifier: 1.7.0
-        version: 1.7.0(patch_hash=a2c6217798bd06a21b1902c39ab3e7939b168558ac6056c486f40691a1d1b8af)
       '@peculiar/utils':
         specifier: 2.0.3
         version: 2.0.3
@@ -71,9 +47,6 @@ importers:
       '@yume-chan/scrcpy':
         specifier: ^2.3.0
         version: 2.3.0
-      '@yume-chan/scrcpy-decoder-webcodecs':
-        specifier: ^2.5.3
-        version: 2.5.3
       '@yume-chan/stream-extra':
         specifier: ^2.5.3
         version: 2.5.3
@@ -104,15 +77,9 @@ importers:
       juice:
         specifier: ^12.1.0
         version: 12.1.0
-      katex:
-        specifier: ~0.16.47
-        version: 0.16.47
       markdown-it:
         specifier: ^14.2.0
         version: 14.2.0
-      marked:
-        specifier: ^17.0.6
-        version: 17.0.6
       node-pty:
         specifier: ^1.1.0
         version: 1.1.0
@@ -165,6 +132,33 @@ importers:
         specifier: ^4.4.3
         version: 4.4.3
     devDependencies:
+      '@aiden0z/pptx-renderer':
+        specifier: 1.4.0
+        version: 1.4.0(pdfjs-dist@5.7.284)
+      '@codemirror/commands':
+        specifier: ^6.11.2
+        version: 6.11.2
+      '@codemirror/lang-markdown':
+        specifier: ^6.5.3
+        version: 6.5.3
+      '@codemirror/language':
+        specifier: ^6.13.1
+        version: 6.13.1
+      '@codemirror/search':
+        specifier: ^6.7.3
+        version: 6.7.3
+      '@codemirror/state':
+        specifier: ^6.7.6
+        version: 6.7.6
+      '@codemirror/view':
+        specifier: ^6.44.2
+        version: 6.44.2
+      '@electron/asar':
+        specifier: 3.4.1
+        version: 3.4.1
+      '@novnc/novnc':
+        specifier: 1.7.0
+        version: 1.7.0(patch_hash=a2c6217798bd06a21b1902c39ab3e7939b168558ac6056c486f40691a1d1b8af)
       '@tiptap/core':
         specifier: ^3.25.0
         version: 3.25.0(@tiptap/pm@3.25.0)
@@ -249,6 +243,9 @@ importers:
       '@xterm/xterm':
         specifier: ^6.0.0
         version: 6.0.0
+      '@yume-chan/scrcpy-decoder-webcodecs':
+        specifier: ^2.5.3
+        version: 2.5.3
       electron:
         specifier: ^43.1.1
         version: 43.1.1
@@ -267,9 +264,15 @@ importers:
       jsdom:
         specifier: ^26.1.0
         version: 26.1.0
+      katex:
+        specifier: ~0.16.47
+        version: 0.16.47
       lowlight:
         specifier: ^3.3.0
         version: 3.3.0
+      marked:
+        specifier: ^17.0.6
+        version: 17.0.6
       mermaid:
         specifier: ^11.17.2
         version: 11.17.2

@@ -159,3 +159,5 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0086 CodexHost 远程项目内切换算力位](0086-codexhost-harness-handoff.md) accepted。同机同项目按已完成轮次交接，保留各段原始会话，由 Host 持有交接关系。
 
 - [0088 我的空间里的个人记忆](0088-personal-memory.md) accepted。GitHub 与 Cloudflare 独立选择文件夹并分别核验状态，Agent 搜索和单条注入另行控制。首版支持一键部署 Cloudflare 私人只读服务，上传范围另行确认。
+
+- [0089 桌面端增量更新](0089-incremental-desktop-updates.md) proposed。从已安装的官方应用重建新版，复用现有验签、安装与回滚流程，保留完整 DMG。
