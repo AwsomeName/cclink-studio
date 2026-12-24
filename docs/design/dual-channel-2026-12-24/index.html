@@ -1,0 +1,2392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>光迹实验室 · Studio 宣发与真机工作台（交互原型）</title>
+<style>
+  :root {
+    --bg-shell: #141619;
+    --bg-bar: #181a1d;
+    --bg-sidebar: #1c1e22;
+    --bg-main: #1e2024;
+    --bg-card: #25272c;
+    --bg-card-2: #2a2d33;
+    --bg-input: #191b1f;
+    --border: #2f333a;
+    --border-strong: #3e434d;
+    --text: #e6e8ec;
+    --text-dim: #9aa2b1;
+    --text-muted: #6f7785;
+    --blue: #3b82f6;
+    --blue-bg: rgba(59, 130, 246, 0.16);
+    --blue-bar: #007acc;
+    --green: #22c55e;
+    --green-bg: rgba(34, 197, 94, 0.14);
+    --amber: #f59e0b;
+    --amber-bg: rgba(245, 158, 11, 0.15);
+    --red: #ef4444;
+    --red-bg: rgba(239, 68, 68, 0.15);
+    --purple: #a78bfa;
+    --purple-bg: rgba(167, 139, 250, 0.14);
+    --radius: 8px;
+    --radius-sm: 6px;
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-shell);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Scrollbars */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #363a42; border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: #4a505c; }
+
+  /* App Shell */
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+  }
+
+  /* Top Titlebar */
+  .topbar {
+    height: 40px;
+    flex-shrink: 0;
+    background: var(--bg-bar);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    gap: 12px;
+  }
+  .topbar-left, .topbar-center, .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ws-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #25282e;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 3px 9px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .proto-banner {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    color: #fbbf24;
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .proto-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #fbbf24;
+  }
+  .search-fake {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #141619;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 10px;
+    color: var(--text-muted);
+    font-size: 12px;
+    min-width: 170px;
+  }
+  .kbd {
+    margin-left: auto;
+    font-size: 10px;
+    background: #23262c;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 0 4px;
+    color: var(--text-dim);
+  }
+
+  /* Buttons */
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    border: 1px solid var(--border-strong);
+    background: #262930;
+    color: var(--text);
+    border-radius: var(--radius-sm);
+    padding: 5px 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+    white-space: nowrap;
+  }
+  button:hover:not(:disabled) { background: #30343d; border-color: #505766; }
+  button:disabled { opacity: 0.42; cursor: not-allowed; }
+  button.primary {
+    background: #2563eb;
+    border-color: #3b82f6;
+    color: #fff;
+    font-weight: 600;
+  }
+  button.primary:hover:not(:disabled) { background: #1d4ed8; }
+  button.success {
+    background: rgba(34, 197, 94, 0.18);
+    border-color: rgba(34, 197, 94, 0.5);
+    color: #86efac;
+  }
+  button.success:hover:not(:disabled) { background: rgba(34, 197, 94, 0.28); }
+  button.warn {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.45);
+    color: #fcd34d;
+  }
+  button.warn:hover:not(:disabled) { background: rgba(245, 158, 11, 0.25); }
+  button.danger {
+    background: rgba(239, 68, 68, 0.15);
+    border-color: rgba(239, 68, 68, 0.45);
+    color: #fca5a5;
+  }
+  button.danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.25); }
+  button.ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-dim);
+  }
+  button.ghost:hover:not(:disabled) { background: #262930; color: var(--text); }
+  button.sm { padding: 3px 8px; font-size: 11px; }
+
+  /* Body 3-column Workspace */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr) 316px;
+    overflow: hidden;
+  }
+  @media (max-width: 1240px) {
+    .workspace { grid-template-columns: 210px minmax(0, 1fr) 288px; }
+  }
+
+  /* Left Sidebar */
+  .sidebar {
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .module-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    padding: 10px 10px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .module-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 8px 4px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 11px;
+    cursor: pointer;
+    position: relative;
+  }
+  .module-tile:hover { background: #24272d; color: var(--text); }
+  .module-tile.active {
+    background: var(--blue-bg);
+    border-color: rgba(59, 130, 246, 0.55);
+    color: #93c5fd;
+    font-weight: 600;
+  }
+  .tile-dot {
+    position: absolute;
+    top: 5px;
+    right: 6px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+  }
+
+  .sidebar-section {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .sidebar-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    letter-spacing: 0.03em;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 2px;
+  }
+  .nav-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: #22252a;
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .nav-item:hover { background: #272b32; border-color: var(--border-strong); }
+  .nav-item.active {
+    background: #1f2b3d;
+    border-color: rgba(59, 130, 246, 0.65);
+  }
+  .nav-item-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-weight: 600;
+    font-size: 12px;
+  }
+  .nav-item-sub {
+    font-size: 11px;
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .sidebar-footer {
+    padding: 8px 10px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+
+  /* Badges */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .badge.blue { background: var(--blue-bg); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35); }
+  .badge.green { background: var(--green-bg); color: #86efac; border: 1px solid rgba(34,197,94,0.35); }
+  .badge.amber { background: var(--amber-bg); color: #fcd34d; border: 1px solid rgba(245,158,11,0.35); }
+  .badge.red { background: var(--red-bg); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35); }
+  .badge.purple { background: var(--purple-bg); color: #c4b5fd; border: 1px solid rgba(167,139,250,0.35); }
+  .badge.gray { background: #2c3038; color: var(--text-dim); border: 1px solid var(--border-strong); }
+
+  /* Center Pane */
+  .center-pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--bg-main);
+    overflow: hidden;
+  }
+  .tabbar {
+    height: 36px;
+    flex-shrink: 0;
+    background: var(--bg-bar);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: stretch;
+    padding: 0 8px;
+    gap: 2px;
+  }
+  .tab-btn {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-dim);
+    padding: 0 14px;
+    font-size: 12px;
+    font-weight: 500;
+    border-top: 2px solid transparent;
+    border-right: 1px solid rgba(255,255,255,0.04);
+    gap: 6px;
+  }
+  .tab-btn:hover { background: #22252a; color: var(--text); }
+  .tab-btn.active {
+    background: var(--bg-main);
+    color: var(--text);
+    font-weight: 600;
+    border-top-color: var(--blue);
+  }
+  .tabbar-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 4px;
+  }
+
+  .main-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Cards & Forms */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .card-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .meta-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    padding: 7px 10px;
+    background: #1d1f24;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 12px;
+  }
+  .meta-kv {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-dim);
+  }
+  .meta-kv strong { color: var(--text); font-weight: 600; }
+  .meta-sep { color: #434954; }
+
+  .field-group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .field-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-dim);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  input[type="text"], textarea, select {
+    width: 100%;
+    background: var(--bg-input);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 13px;
+    padding: 7px 9px;
+    outline: none;
+    transition: border-color 0.12s;
+  }
+  input[type="text"]:focus, textarea:focus, select:focus {
+    border-color: var(--blue);
+  }
+  textarea {
+    resize: vertical;
+    min-height: 110px;
+    line-height: 1.55;
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  @media (max-width: 1120px) {
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+
+  .alert-box {
+    padding: 9px 11px;
+    border-radius: 6px;
+    font-size: 12px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    border: 1px solid var(--border);
+    background: #1d2026;
+  }
+  .alert-box.warn { background: rgba(245,158,11,0.1); border-color: rgba(245,158,11,0.38); color: #fde68a; }
+  .alert-box.red { background: rgba(239,68,68,0.1); border-color: rgba(239,68,68,0.38); color: #fecaca; }
+  .alert-box.green { background: rgba(34,197,94,0.1); border-color: rgba(34,197,94,0.38); color: #bbf7d0; }
+  .alert-box.blue { background: rgba(59,130,246,0.1); border-color: rgba(59,130,246,0.38); color: #bfdbfe; }
+
+  .diff-box {
+    background: #17191d;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px;
+    font-size: 12px;
+    color: var(--text-dim);
+    white-space: pre-wrap;
+    max-height: 180px;
+    overflow-y: auto;
+  }
+
+  /* Sample Images */
+  .img-card {
+    background: #1b1d22;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .img-card svg {
+    width: 100%;
+    height: 92px;
+    border-radius: 4px;
+    display: block;
+    background: #111318;
+  }
+  .img-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+
+  /* Android Mirroring Stage */
+  .android-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background: #1c1e22;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .android-stage {
+    background: #131518;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    min-height: 310px;
+    flex-wrap: wrap;
+  }
+  .phone-frame {
+    width: 210px;
+    background: #0d0f12;
+    border: 3px solid #353942;
+    border-radius: 22px;
+    padding: 8px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    flex-shrink: 0;
+  }
+
+  /* Right Inspector */
+  .inspector {
+    background: var(--bg-bar);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .inspector-head {
+    height: 36px;
+    flex-shrink: 0;
+    border-bottom: 1px solid var(--border);
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .inspector-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .insp-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .insp-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .plan-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 11.5px;
+    padding: 5px 6px;
+    border-radius: 5px;
+    background: #1e2025;
+    border: 1px solid #2b2e35;
+  }
+  .step-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-top: 4px;
+    flex-shrink: 0;
+  }
+  .step-dot.done { background: var(--green); }
+  .step-dot.active { background: var(--blue); }
+  .step-dot.warn { background: var(--amber); }
+  .step-dot.blocked { background: var(--red); }
+  .step-dot.todo { background: #4d5360; }
+
+  .log-item {
+    font-size: 11px;
+    color: var(--text-dim);
+    padding: 5px 7px;
+    background: #1a1c20;
+    border-left: 2px solid var(--blue);
+    border-radius: 3px;
+    word-break: break-all;
+  }
+  .log-item.warn { border-left-color: var(--amber); }
+  .log-item.green { border-left-color: var(--green); }
+  .log-item.red { border-left-color: var(--red); }
+
+  /* Bottom Status Bar */
+  .statusbar {
+    height: 24px;
+    flex-shrink: 0;
+    background: var(--blue-bar);
+    color: #fff;
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    gap: 10px;
+    user-select: none;
+  }
+  .status-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
+  }
+
+  /* Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.65);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: 100%;
+    max-width: 500px;
+    background: #23262c;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .modal-head {
+    padding: 12px 16px;
+    background: #1c1e22;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 700;
+    font-size: 13.5px;
+  }
+  .modal-body {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 70vh;
+    overflow-y: auto;
+  }
+  .modal-foot {
+    padding: 10px 16px;
+    background: #1c1e22;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .kv-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12px;
+    padding: 5px 0;
+    border-bottom: 1px dashed #32363f;
+  }
+  .kv-row:last-child { border-bottom: none; }
+  .kv-row span:first-child { color: var(--text-dim); flex-shrink: 0; }
+  .kv-row strong { color: var(--text); text-align: right; }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    bottom: 34px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #1f2937;
+    border: 1px solid #3b82f6;
+    color: #fff;
+    padding: 7px 14px;
+    border-radius: 6px;
+    font-size: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    z-index: 200;
+    display: none;
+  }
+  .toast.show { display: block; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="ws-pill">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2" y="2" width="5" height="5" rx="1" stroke="#93c5fd" stroke-width="1.4"/><rect x="9" y="2" width="5" height="5" rx="1" stroke="#9aa2b1" stroke-width="1.4"/><rect x="2" y="9" width="5" height="5" rx="1" stroke="#9aa2b1" stroke-width="1.4"/><rect x="9" y="9" width="5" height="5" rx="1" stroke="#9aa2b1" stroke-width="1.4"/></svg>
+        <span>我的公司 · 光迹实验室</span>
+      </div>
+      <div class="proto-banner" title="所有提交、查询、投屏与重连均为本地模拟">
+        <span class="proto-dot"></span>
+        <span>交互原型 · 不会真实发送</span>
+      </div>
+    </div>
+    <div class="topbar-center">
+      <div class="search-fake">
+        <span>定稿 V1 · 鼻托防滑实测</span>
+        <span class="kbd">⌘P</span>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <button class="sm" id="btnPresetStory" title="返回投稿台起点（保留当前进度）">验收起点</button>
+      <button class="sm warn" id="btnResetAll" title="清空本地缓存并恢复初始演示数据">重置演示</button>
+    </div>
+  </header>
+
+  <!-- Main 3-Column Workspace -->
+  <div class="workspace">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="module-grid">
+        <div class="module-tile" data-tab="submit" id="tileSubmit">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 2.5h7l3 3V13.5H3V2.5z" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 8h5M5.5 10.5h3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          <span>投稿台</span>
+        </div>
+        <div class="module-tile" data-tab="promote" id="tilePromote">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2.5v11M4.5 6L8 2.5 11.5 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>宣发台</span>
+          <span class="tile-dot" id="dotPromote" style="background: var(--red); display:none;"></span>
+        </div>
+        <div class="module-tile" data-tab="devices" id="tileDevices">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="4.5" y="1.8" width="7" height="12.4" rx="1.4" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="11.8" r="0.7" fill="currentColor"/></svg>
+          <span>手机设备</span>
+          <span class="tile-dot" id="dotDevices" style="background: var(--amber);"></span>
+        </div>
+      </div>
+
+      <div class="sidebar-section" id="sidebarList"></div>
+
+      <div class="sidebar-footer">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span>原稿版本</span>
+          <strong style="color:var(--text);">定稿 V1</strong>
+        </div>
+        <div style="font-size:10.5px;color:var(--text-muted);">《换了三版鼻托，眼镜还会往下滑吗？》</div>
+      </div>
+    </aside>
+
+    <!-- Center Pane -->
+    <main class="center-pane">
+      <div class="tabbar">
+        <button class="tab-btn" data-tab="submit" id="tabSubmit">投稿台</button>
+        <button class="tab-btn" data-tab="promote" id="tabPromote">宣发台</button>
+        <button class="tab-btn" data-tab="devices" id="tabDevices">手机设备</button>
+        <div class="tabbar-right" id="tabbarContext"></div>
+      </div>
+      <div class="main-scroll" id="mainContent"></div>
+    </main>
+
+    <!-- Right Inspector -->
+    <aside class="inspector">
+      <div class="inspector-head">
+        <span id="inspectorTitle">执行计划与证据</span>
+        <span class="badge blue" id="inspectorBadge">就绪</span>
+      </div>
+      <div class="inspector-scroll" id="inspectorContent"></div>
+    </aside>
+  </div>
+
+  <!-- Bottom Blue Status Bar -->
+  <footer class="statusbar">
+    <div class="status-group">
+      <span>后台工作</span>
+      <span>本机 · 光迹实验室</span>
+      <span>交互原型 · 不会真实发送</span>
+    </div>
+    <div class="status-group">
+      <span>2026/12/24 周四 · 21:06</span>
+    </div>
+    <div class="status-group">
+      <span id="statusDevicesText">USB 01 在线 · 远程 02 离线</span>
+      <span>Studio Prototype v1.0</span>
+    </div>
+  </footer>
+</div>
+
+<!-- Modal Container -->
+<div class="modal-backdrop" id="modalBackdrop">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <span id="modalTitle">确认</span>
+      <button class="ghost sm" id="modalCloseBtn">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const STORAGE_KEY = "guangji_studio_proto_v1";
+
+  function escapeHtml(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  /* Inline SVG Artwork for 3 Glasses Nose-Pad Samples */
+  const SAMPLE_SVGS = {
+    pad1: `<svg viewBox="0 0 220 110" xmlns="http://www.w3.org/2000/svg">
+      <rect width="220" height="110" fill="#13161c"/>
+      <circle cx="110" cy="55" r="46" fill="#1c2433" opacity="0.6"/>
+      <path d="M32 48 C32 32, 82 32, 88 48 C92 58, 80 74, 58 74 C38 74, 32 62, 32 48Z" fill="none" stroke="#94a3b8" stroke-width="3"/>
+      <path d="M188 48 C188 32, 138 32, 132 48 C128 58, 140 74, 162 74 C182 74, 188 62, 188 48Z" fill="none" stroke="#94a3b8" stroke-width="3"/>
+      <path d="M88 46 Q110 38 132 46" fill="none" stroke="#cbd5e1" stroke-width="3"/>
+      <ellipse cx="96" cy="58" rx="6" ry="11" fill="#60a5fa" opacity="0.85"/>
+      <ellipse cx="124" cy="58" rx="6" ry="11" fill="#60a5fa" opacity="0.85"/>
+      <text x="10" y="18" fill="#93c5fd" font-size="10" font-family="sans-serif">图1 · V1 一体硅胶鼻托（出汗易滑）</text>
+      <text x="10" y="100" fill="#64748b" font-size="9" font-family="monospace">静摩擦系数 0.42 | 15°低头下滑 4.2mm</text>
+    </svg>`,
+    pad2: `<svg viewBox="0 0 220 110" xmlns="http://www.w3.org/2000/svg">
+      <rect width="220" height="110" fill="#13161c"/>
+      <circle cx="110" cy="55" r="46" fill="#231f2e" opacity="0.6"/>
+      <path d="M32 48 C32 32, 82 32, 88 48 C92 58, 80 74, 58 74 C38 74, 32 62, 32 48Z" fill="none" stroke="#a78bfa" stroke-width="3"/>
+      <path d="M188 48 C188 32, 138 32, 132 48 C128 58, 140 74, 162 74 C182 74, 188 62, 188 48Z" fill="none" stroke="#a78bfa" stroke-width="3"/>
+      <path d="M88 46 Q110 38 132 46" fill="none" stroke="#ddd6fe" stroke-width="3"/>
+      <rect x="90" y="49" width="12" height="18" rx="6" fill="#f59e0b" opacity="0.85"/>
+      <rect x="118" y="49" width="12" height="18" rx="6" fill="#f59e0b" opacity="0.85"/>
+      <line x1="93" y1="54" x2="99" y2="54" stroke="#13161c" stroke-width="1.5"/>
+      <line x1="121" y1="54" x2="127" y2="54" stroke="#13161c" stroke-width="1.5"/>
+      <text x="10" y="18" fill="#fcd34d" font-size="10" font-family="sans-serif">图2 · V2 中空气囊托（压痕轻/偏软）</text>
+      <text x="10" y="100" fill="#64748b" font-size="9" font-family="monospace">静摩擦系数 0.61 | 15°低头下滑 1.8mm</text>
+    </svg>`,
+    pad3: `<svg viewBox="0 0 220 110" xmlns="http://www.w3.org/2000/svg">
+      <rect width="220" height="110" fill="#13161c"/>
+      <circle cx="110" cy="55" r="46" fill="#162925" opacity="0.65"/>
+      <path d="M32 48 C32 32, 82 32, 88 48 C92 58, 80 74, 58 74 C38 74, 32 62, 32 48Z" fill="none" stroke="#34d399" stroke-width="3"/>
+      <path d="M188 48 C188 32, 138 32, 132 48 C128 58, 140 74, 162 74 C182 74, 188 62, 188 48Z" fill="none" stroke="#34d399" stroke-width="3"/>
+      <path d="M88 46 Q110 38 132 46" fill="none" stroke="#a7f3d0" stroke-width="3"/>
+      <path d="M90 50 Q97 46 102 58 Q96 68 90 64 Z" fill="#22c55e"/>
+      <path d="M130 50 Q123 46 118 58 Q124 68 130 64 Z" fill="#22c55e"/>
+      <text x="10" y="18" fill="#86efac" font-size="10" font-family="sans-serif">图3 · V3 钛合金双翼防滑托（定稿方案）</text>
+      <text x="10" y="100" fill="#64748b" font-size="9" font-family="monospace">静摩擦系数 0.79 | 15°低头下滑 0.2mm</text>
+    </svg>`
+  };
+
+  function createDefaultPromoteChannels(source) {
+    const srcLabel = source ? `${source.accountName}` : "已核验原文";
+    return [
+      {
+        id: "weibo",
+        platform: "微博",
+        contentType: "图文短动态",
+        accountName: "@光迹实验室",
+        channelSurface: "网页浏览器",
+        execMode: "浏览器单次提交（不可重发）",
+        deviceId: null,
+        appKey: null,
+        status: "ready",
+        title: "换了三版鼻托，眼镜还会往下滑吗？",
+        body: `戴镜党集合！我们给 14g 钛架连续换了三版鼻托做 15° 低头防滑实测，最终 V3 双翼微纹托把下滑压到了 0.2mm。完整实测已发布（${srcLabel}），欢迎查看原文链接。`,
+        submittedUrl: null,
+        owner: "林舟",
+        logs: []
+      },
+      {
+        id: "xhs",
+        platform: "小红书",
+        contentType: "三图笔记",
+        accountName: "光迹实验室（小红书）",
+        channelSurface: "本地真机 USB 01",
+        execMode: "仅真机人工接管（禁自动发布）",
+        deviceId: "usb-01",
+        appKey: "xhs",
+        status: "ready",
+        title: "眼镜老往下滑？实测三版鼻托终于不滑了！",
+        body: "鼻梁出油星人实测！从一体硅胶、中空气囊到钛合金双翼防滑托，三张实拍对比图直接看结果～ #眼镜防滑 #轻量化眼镜 #光迹实验室",
+        imageOrder: ["pad1", "pad2", "pad3"],
+        orderChecked: false,
+        assetsPushed: false,
+        manualProof: "",
+        owner: "苏晴（社媒运营）",
+        logs: []
+      },
+      {
+        id: "wechat",
+        platform: "微信社群",
+        contentType: "社群图文通知",
+        accountName: "光迹小助手（微信）",
+        channelSurface: "本地真机 USB 01",
+        execMode: "仅真机人工接管（禁自动群发）",
+        deviceId: "usb-01",
+        appKey: "wechat",
+        groups: ["光迹实验室·首批内测群(186人)", "轻量化眼镜研发交流群(94人)"],
+        status: "ready",
+        title: "【V1 鼻托实测发布】欢迎内测群同学围观反馈",
+        body: "各位内测群伙伴晚上好！大家最关心的三版鼻托防滑实测文章已上线，附上三版鼻托对比图与原文链接，欢迎在群里直接提改进建议。",
+        assetsPushed: false,
+        manualProof: "",
+        owner: "苏晴（社群运营）",
+        logs: []
+      },
+      {
+        id: "douyin",
+        platform: "抖音",
+        contentType: "短视频宣发",
+        accountName: "光迹实验室（抖音号）",
+        channelSurface: "远程自有手机 02",
+        execMode: "仅真机人工接管（需远程设备在线）",
+        deviceId: "remote-02",
+        appKey: "douyin",
+        status: "ready",
+        title: "15°低头实测！三版眼镜鼻托谁最防滑？",
+        body: "把三版鼻托放上倾角测试台，V1 一体硅胶直接滑走，V3 钛合金双翼纹丝不动！完整实测图文见已核验原文链接。#眼镜 #工业设计 #光迹实验室",
+        videoAsset: "V1_鼻托防滑对比_1080p_38s.mp4（模拟素材包）",
+        assetsPushed: false,
+        manualProof: "",
+        owner: "周野（视频运营）",
+        logs: []
+      }
+    ];
+  }
+
+  function buildPlatformResult(t, isRecover) {
+    if (t.platform === "掘金") {
+      return {
+        receiptId: isRecover ? "REC-JJ-7319（只读找回）" : "REC-JJ-7312",
+        publicUrl: `https://juejin.cn/post/guangji-v1-${t.id}`
+      };
+    }
+    if (t.id === "zhihu-engineer") {
+      return {
+        receiptId: isRecover ? "REC-ZH-9156（只读找回）" : "REC-ZH-8934",
+        publicUrl: `https://zhuanlan.zhihu.com/p/guangji-v1-${t.id}`
+      };
+    }
+    return {
+      receiptId: isRecover ? "REC-ZH-9042（只读找回）" : "REC-ZH-8821",
+      publicUrl: `https://zhuanlan.zhihu.com/p/guangji-v1-${t.id}`
+    };
+  }
+
+  function createInitialState() {
+    return {
+      activeTab: "submit",
+      returnContext: null, // { tab: 'promote', channelId: 'douyin' }
+      masterArticle: {
+        id: "art-v1",
+        version: "V1",
+        title: "换了三版鼻托，眼镜还会往下滑吗？",
+        body: "过去两个月，光迹实验室针对 14g 轻量化钛架眼镜连续迭代了三版鼻托：\n1）V1 一体硅胶托：静态贴合好，但出汗后低头 15° 会下滑 4.2mm；\n2）V2 中空气囊托：压痕明显减轻，但在跑步晃动测试中偏软；\n3）V3 钛合金双翼微纹防滑托：增加 0.3mm 导汗微槽，连续佩戴 6 小时下滑量控制在 0.2mm 内。\n\n本文附完整三版鼻托实测数据与对比图，欢迎戴镜党留言反馈你的鼻梁痛点。"
+      },
+      /* Tab 1: Submit accounts */
+      selectedSubmitId: "zhihu-official",
+      showMasterDiff: false,
+      submitTasks: [
+        {
+          id: "zhihu-official",
+          platform: "知乎",
+          contentType: "长图文实测",
+          accountName: "光迹实验室官方号",
+          version: "V1",
+          channelSurface: "网页浏览器",
+          execMode: "Studio 托管填表 · 需公开确认",
+          title: "换了三版鼻托，眼镜还会往下滑吗？（光迹实验室 V1 实测）",
+          summary: "三版鼻托对比实测：从一体硅胶到钛合金双翼微纹，低头 15° 下滑量从 4.2mm 降至 0.2mm。",
+          tags: "眼镜, 工业设计, 光学硬件, 光迹实验室",
+          body: "过去两个月，光迹实验室针对 14g 轻量化钛架眼镜连续迭代了三版鼻托：\n1）V1 一体硅胶托：静态贴合好，但出汗后低头 15° 会下滑 4.2mm；\n2）V2 中空气囊托：压痕明显减轻，但在跑步晃动测试中偏软；\n3）V3 钛合金双翼微纹防滑托：增加 0.3mm 导汗微槽，连续佩戴 6 小时下滑量控制在 0.2mm 内。\n\n完整三版鼻托实测图已附在文末，欢迎讨论。",
+          images: ["pad1", "pad2", "pad3"],
+          draftSaved: false,
+          draftVerified: false,
+          status: "editing", // editing | draft_verified | receipt_lost | submitted_unverified | verified
+          receiptId: null,
+          recoverUsed: false,
+          publicUrl: null,
+          handedOff: false,
+          owner: "林舟（内容负责人）",
+          logs: [
+            { level: "blue", text: "已载入定稿 V1《换了三版鼻托，眼镜还会往下滑吗？》，将通过「知乎网页端」发布。" }
+          ]
+        },
+        {
+          id: "zhihu-engineer",
+          platform: "知乎",
+          contentType: "工程师专栏",
+          accountName: "光学工程师林舟",
+          version: "V1",
+          channelSurface: "网页浏览器",
+          execMode: "Studio 托管填表 · 需公开确认",
+          title: "为什么轻量化眼镜依然会滑？拆解三版鼻托的摩擦系数",
+          summary: "从结构工程师视角复盘三版鼻托材料与微纹导汗设计。",
+          tags: "结构设计, 材料力学, 眼镜研发",
+          body: "很多用户以为眼镜下滑只是因为重，其实 14g 镜架在鼻梁出油出汗后依然会滑。我们把三版鼻托放在 15° 倾角测试台上跑了 200 次循环，最终 V3 双翼微纹托把下滑量压到了 0.2mm。",
+          images: ["pad1", "pad3"],
+          draftSaved: true,
+          draftVerified: true,
+          status: "draft_verified",
+          receiptId: null,
+          recoverUsed: false,
+          publicUrl: null,
+          handedOff: false,
+          owner: "林舟（结构工程师）",
+          logs: [
+            { level: "green", text: "草稿已保存并核验（0 次公开提交）。" }
+          ]
+        },
+        {
+          id: "juejin-note",
+          platform: "掘金",
+          contentType: "硬件研发笔记",
+          accountName: "光迹硬件笔记",
+          version: "V1",
+          channelSurface: "网页浏览器",
+          execMode: "Studio 托管填表 · 需公开确认",
+          title: "硬件迭代日志：三版眼镜鼻托的防滑结构与测试工装",
+          summary: "面向硬件爱好者的测试工装与三版鼻托对比数据。",
+          tags: "硬件研发, 工业设计, 实测数据",
+          body: "分享光迹实验室内部使用的鼻托防滑倾角测试记录：V1 静摩擦 0.42、V2 0.61、V3 0.79。三版样品对比图见下文。",
+          images: ["pad1", "pad2", "pad3"],
+          draftSaved: false,
+          draftVerified: false,
+          status: "editing",
+          receiptId: null,
+          recoverUsed: false,
+          publicUrl: null,
+          handedOff: false,
+          owner: "陈墨（硬件测试）",
+          logs: [
+            { level: "blue", text: "已初始化掘金渠道草稿，尚未保存。" }
+          ]
+        }
+      ],
+
+      /* Tab 2: Promote */
+      verifiedSource: null,
+      verifiedSources: [],
+      promoteBySource: {},
+      selectedPromoteId: "weibo",
+      promoteChannels: createDefaultPromoteChannels(null),
+
+      /* Tab 3: Devices */
+      selectedDeviceId: "usb-01",
+      devices: [
+        {
+          id: "usb-01",
+          name: "本地 USB 01",
+          model: "Pixel 8 Pro · Android 15",
+          connectionType: "本机 USB ADB",
+          online: true,
+          battery: 92,
+          screenApp: "小红书 / 微信待命",
+          accounts: {
+            xhs: { expected: "光迹实验室（小红书）", actual: "光迹实验室（小红书）", mismatch: false },
+            wechat: { expected: "光迹小助手（微信）", actual: "光迹小助手（微信）", mismatch: false }
+          },
+          pushedAssets: []
+        },
+        {
+          id: "remote-02",
+          name: "异地自有 02",
+          model: "Xiaomi 14 · Android 14",
+          connectionType: "远程自有隧道（上海机房）",
+          online: false,
+          battery: 78,
+          screenApp: "抖音创作者中心",
+          accounts: {
+            douyin: { expected: "光迹实验室（抖音号）", actual: "光迹实验室（抖音号）", mismatch: false }
+          },
+          pushedAssets: []
+        }
+      ]
+    };
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.submitTasks && parsed.promoteChannels && parsed.devices) {
+          return parsed;
+        }
+      }
+    } catch (e) {}
+    return createInitialState();
+  }
+
+  let state = loadState();
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (e) {}
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove("show"), 2400);
+  }
+
+  /* Helpers */
+  function getDevice(id) {
+    return state.devices.find(d => d.id === id) || null;
+  }
+
+  function getActivePromoteChannels() {
+    if (state.verifiedSource && state.verifiedSource.publicUrl) {
+      const url = state.verifiedSource.publicUrl;
+      if (!state.promoteBySource) state.promoteBySource = {};
+      if (!state.promoteBySource[url]) {
+        state.promoteBySource[url] = createDefaultPromoteChannels(state.verifiedSource);
+      }
+      state.promoteChannels = state.promoteBySource[url];
+    }
+    return state.promoteChannels;
+  }
+
+  function registerVerifiedSource(src) {
+    if (!state.verifiedSources) state.verifiedSources = [];
+    if (!state.promoteBySource) state.promoteBySource = {};
+    const exists = state.verifiedSources.find(s => s.publicUrl === src.publicUrl);
+    if (!exists) {
+      state.verifiedSources.unshift(src);
+    }
+    state.verifiedSource = exists || src;
+    if (!state.promoteBySource[src.publicUrl]) {
+      state.promoteBySource[src.publicUrl] = createDefaultPromoteChannels(src);
+    }
+    state.promoteChannels = state.promoteBySource[src.publicUrl];
+  }
+
+  function getChannelBlockReason(ch) {
+    if (ch.status === "proof_recorded" || ch.status === "submitted") return null;
+    if (!ch.deviceId) return null;
+    const dev = getDevice(ch.deviceId);
+    if (!dev) return { type: "offline", text: "关联手机设备不存在" };
+    if (!dev.online) {
+      return { type: "offline", text: `设备「${dev.name}」当前离线，仅阻塞本任务，严禁自动切通道。`, deviceId: dev.id };
+    }
+    if (ch.appKey) {
+      const acc = dev.accounts && dev.accounts[ch.appKey];
+      if (!acc) {
+        return {
+          type: "mismatch",
+          text: `设备「${dev.name}」尚未绑定对应 App 账号（要求「${ch.accountName}」），已阻塞执行。`,
+          deviceId: dev.id
+        };
+      }
+      if (acc.mismatch || acc.actual !== ch.accountName) {
+        return {
+          type: "mismatch",
+          text: `设备「${dev.name}」当前登录账号为「${acc.actual}」，与任务要求「${ch.accountName}」不符，已阻塞执行。`,
+          deviceId: dev.id
+        };
+      }
+    }
+    return null;
+  }
+
+  function syncHashFromTab() {
+    const map = { submit: "#submit", promote: "#promote", devices: "#devices" };
+    if (location.hash !== map[state.activeTab]) {
+      history.replaceState(null, "", map[state.activeTab]);
+    }
+  }
+
+  function readTabFromHash() {
+    const h = location.hash.replace("#", "");
+    if (h === "submit" || h === "promote" || h === "devices") {
+      state.activeTab = h;
+    }
+  }
+
+  /* Modal */
+  function openModal(title, bodyHtml, footHtml) {
+    document.getElementById("modalTitle").textContent = title;
+    document.getElementById("modalBody").innerHTML = bodyHtml;
+    document.getElementById("modalFoot").innerHTML = footHtml;
+    document.getElementById("modalBackdrop").classList.add("open");
+  }
+  function closeModal() {
+    document.getElementById("modalBackdrop").classList.remove("open");
+  }
+  document.getElementById("modalCloseBtn").addEventListener("click", closeModal);
+  document.getElementById("modalBackdrop").addEventListener("click", (e) => {
+    if (e.target.id === "modalBackdrop") closeModal();
+  });
+
+  /* Switch Tab */
+  function switchTab(tab) {
+    state.activeTab = tab;
+    syncHashFromTab();
+    saveState();
+    render();
+  }
+
+  /* ================= RENDERERS ================= */
+  function render() {
+    // Update top/left tab highlights
+    ["submit", "promote", "devices"].forEach(t => {
+      document.getElementById("tab" + t[0].toUpperCase() + t.slice(1)).classList.toggle("active", state.activeTab === t);
+      document.getElementById("tile" + t[0].toUpperCase() + t.slice(1)).classList.toggle("active", state.activeTab === t);
+    });
+
+    // Status dots & bottom bar
+    const anyOffline = state.devices.some(d => !d.online);
+    const anyMismatch = state.devices.some(d => Object.values(d.accounts).some(a => a.mismatch));
+    const activeChannels = getActivePromoteChannels();
+    const promoteBlocked = activeChannels.some(c => getChannelBlockReason(c) !== null);
+    document.getElementById("dotPromote").style.display = promoteBlocked ? "block" : "none";
+    document.getElementById("dotDevices").style.display = (anyOffline || anyMismatch) ? "block" : "none";
+
+    const d1 = getDevice("usb-01");
+    const d2 = getDevice("remote-02");
+    const devSummary = `${d1 ? d1.name + (d1.online ? " 在线" : " 离线") : ""} · ${d2 ? d2.name + (d2.online ? " 在线" : " 离线") : ""}`;
+    document.getElementById("statusDevicesText").textContent = devSummary;
+
+    if (state.activeTab === "submit") {
+      renderSubmitSidebar();
+      renderSubmitMain();
+      renderSubmitInspector();
+    } else if (state.activeTab === "promote") {
+      renderPromoteSidebar();
+      renderPromoteMain();
+      renderPromoteInspector();
+    } else {
+      renderDevicesSidebar();
+      renderDevicesMain();
+      renderDevicesInspector();
+    }
+  }
+
+  /* ---------- TAB 1: SUBMIT ---------- */
+  function getSubmitStatusBadge(t) {
+    if (t.status === "verified") return `<span class="badge green">已核验</span>`;
+    if (t.status === "submitted_unverified") return `<span class="badge blue">待核验公开页</span>`;
+    if (t.status === "receipt_lost") return `<span class="badge red">回执丢失</span>`;
+    if (t.status === "draft_verified") return `<span class="badge purple">草稿已核验</span>`;
+    return `<span class="badge gray">编辑中</span>`;
+  }
+
+  function renderSubmitSidebar() {
+    const el = document.getElementById("sidebarList");
+    let html = `<div class="sidebar-label"><span>投稿账号（按平台自动匹配）</span><span>${state.submitTasks.length}</span></div>`;
+    state.submitTasks.forEach(t => {
+      const active = t.id === state.selectedSubmitId ? "active" : "";
+      html += `
+        <div class="nav-item ${active}" data-submit-id="${escapeHtml(t.id)}">
+          <div class="nav-item-top">
+            <span>${escapeHtml(t.platform)} · ${escapeHtml(t.accountName)}</span>
+          </div>
+          <div class="nav-item-sub">
+            <span>${escapeHtml(t.contentType)} · ${escapeHtml(t.version)}</span>
+            ${getSubmitStatusBadge(t)}
+          </div>
+        </div>
+      `;
+    });
+    el.innerHTML = html;
+    el.querySelectorAll("[data-submit-id]").forEach(node => {
+      node.addEventListener("click", () => {
+        state.selectedSubmitId = node.getAttribute("data-submit-id");
+        saveState();
+        render();
+      });
+    });
+  }
+
+  function renderSubmitMain() {
+    const t = state.submitTasks.find(x => x.id === state.selectedSubmitId) || state.submitTasks[0];
+    document.getElementById("tabbarContext").innerHTML = `
+      <span class="badge gray">${escapeHtml(t.platform)} · ${escapeHtml(t.channelSurface)}</span>
+    `;
+
+    const isLocked = t.status === "receipt_lost" || t.status === "submitted_unverified" || t.status === "verified";
+    const canPublish = !isLocked && t.draftVerified;
+    let statusAlert = "";
+    if (t.status === "receipt_lost") {
+      statusAlert = `
+        <div class="alert-box red">
+          <div>
+            <strong>回执丢失 · 已禁止再次提交</strong>
+            <div style="margin-top:3px;opacity:0.9;">平台未返回明确结果，为防重复发文已锁定提交按钮。请先执行「只读查询」找回公开结果（仅限 1 次）。</div>
+          </div>
+          <button class="warn sm" id="btnRecoverReceipt" ${t.recoverUsed ? "disabled" : ""}>只读查询找回（剩 ${t.recoverUsed ? 0 : 1} 次）</button>
+        </div>
+      `;
+    } else if (t.status === "submitted_unverified") {
+      statusAlert = `
+        <div class="alert-box blue">
+          <div>
+            <strong>已收到回执（${escapeHtml(t.receiptId)}），待核验公开页</strong>
+            <div style="margin-top:3px;">公开链接：<code>${escapeHtml(t.publicUrl)}</code>。核验公开页可读后才可交给宣发台。</div>
+          </div>
+          <button class="primary sm" id="btnVerifyPublic">核验公开页</button>
+        </div>
+      `;
+    } else if (t.status === "verified") {
+      statusAlert = `
+        <div class="alert-box green">
+          <div>
+            <strong>公开页已核验 · 可交付宣发台</strong>
+            <div style="margin-top:3px;">已确认公开地址 <code>${escapeHtml(t.publicUrl)}</code> 可正常访问（${escapeHtml(t.accountName)} · ${escapeHtml(t.version)}）。</div>
+          </div>
+          <button class="success sm" id="btnHandoffPromote">${t.handedOff ? "前往宣发台 →" : "将链接交给宣发台 →"}</button>
+        </div>
+      `;
+    }
+
+    const imgHtml = t.images.map(k => `
+      <div class="img-card">
+        ${SAMPLE_SVGS[k]}
+      </div>
+    `).join("");
+
+    const main = document.getElementById("mainContent");
+    main.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">
+            <span>1. 发布目标与原稿信息</span>
+            ${getSubmitStatusBadge(t)}
+          </div>
+          <button class="sm" id="btnToggleDiff">${state.showMasterDiff ? "隐藏原稿对照" : "对照定稿 V1 原稿"}</button>
+        </div>
+        <div class="meta-strip">
+          <span class="meta-kv">平台：<strong>${escapeHtml(t.platform)}</strong></span>
+          <span class="meta-sep">|</span>
+          <span class="meta-kv">账号：<strong>${escapeHtml(t.accountName)}</strong></span>
+          <span class="meta-sep">|</span>
+          <span class="meta-kv">版本：<strong>${escapeHtml(t.version)}</strong></span>
+          <span class="meta-sep">|</span>
+          <span class="meta-kv">发布端：<strong>${escapeHtml(t.channelSurface)}</strong></span>
+          <span class="meta-sep">|</span>
+          <span class="meta-kv">方式：<strong>${escapeHtml(t.execMode)}</strong></span>
+        </div>
+        ${state.showMasterDiff ? `
+          <div class="diff-box"><strong>定稿 V1 原稿 ·《${escapeHtml(state.masterArticle.title)}》</strong>\n\n${escapeHtml(state.masterArticle.body)}</div>
+        ` : ""}
+      </div>
+
+      ${statusAlert}
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">2. 渠道稿独立编辑（${escapeHtml(t.accountName)}）</div>
+          <span style="font-size:11px;color:var(--text-muted);">修改仅作用于当前账号，不影响定稿 V1 或其他账号</span>
+        </div>
+        <div class="field-group">
+          <label class="field-label"><span>文章标题</span><span id="submitTitleCount">${t.title.length} 字</span></label>
+          <input type="text" id="inpSubTitle" value="${escapeHtml(t.title)}" ${isLocked ? "disabled" : ""} />
+        </div>
+        <div class="grid-2">
+          <div class="field-group">
+            <label class="field-label"><span>摘要 / 导语</span></label>
+            <input type="text" id="inpSubSummary" value="${escapeHtml(t.summary)}" ${isLocked ? "disabled" : ""} />
+          </div>
+          <div class="field-group">
+            <label class="field-label"><span>话题标签</span></label>
+            <input type="text" id="inpSubTags" value="${escapeHtml(t.tags)}" ${isLocked ? "disabled" : ""} />
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label"><span>正文内容</span><span>含 ${t.images.length} 张自绘眼镜鼻托样品图</span></label>
+          <textarea id="inpSubBody" ${isLocked ? "disabled" : ""}>${escapeHtml(t.body)}</textarea>
+        </div>
+        <div class="grid-3">${imgHtml}</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px;border-top:1px solid var(--border);flex-wrap:wrap;">
+          <span id="submitDraftHint" style="font-size:12px;color:${!canPublish && !isLocked ? "#fcd34d" : "var(--text-dim)"};">
+            ${isLocked ? "当前稿件已进入提交流程，正文已锁定。" : (t.draftVerified ? "草稿已核验（0 提交），可进行公开确认并提交。" : "未核验草稿禁止公开：请先点击「保存并核验草稿（0提交）」。")}
+          </span>
+          <div style="display:flex;gap:8px;">
+            <button id="btnSaveDraft" ${isLocked ? "disabled" : ""}>保存并核验草稿（0提交）</button>
+            <button class="primary" id="btnOpenPublishModal" ${!canPublish ? "disabled" : ""}>公开确认并提交</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Bind events
+    document.getElementById("btnToggleDiff").addEventListener("click", () => {
+      state.showMasterDiff = !state.showMasterDiff;
+      saveState();
+      render();
+    });
+    if (!isLocked) {
+      ["inpSubTitle", "inpSubSummary", "inpSubTags", "inpSubBody"].forEach(id => {
+        document.getElementById(id).addEventListener("input", () => {
+          t.title = document.getElementById("inpSubTitle").value;
+          t.summary = document.getElementById("inpSubSummary").value;
+          t.tags = document.getElementById("inpSubTags").value;
+          t.body = document.getElementById("inpSubBody").value;
+          const cnt = document.getElementById("submitTitleCount");
+          if (cnt) cnt.textContent = `${t.title.length} 字`;
+          if (t.status === "draft_verified" || t.draftVerified) {
+            t.status = "editing";
+            t.draftVerified = false;
+            const pubBtn = document.getElementById("btnOpenPublishModal");
+            if (pubBtn) pubBtn.disabled = true;
+            const hint = document.getElementById("submitDraftHint");
+            if (hint) {
+              hint.style.color = "#fcd34d";
+              hint.textContent = "内容已修改，未核验草稿禁止公开：请先重新保存并核验草稿。";
+            }
+          }
+          saveState();
+          renderSubmitSidebar();
+          renderSubmitInspector();
+        });
+      });
+      document.getElementById("btnSaveDraft").addEventListener("click", () => {
+        if (!t.title.trim() || !t.body.trim()) {
+          showToast("标题与正文不能为空");
+          return;
+        }
+        t.draftSaved = true;
+        t.draftVerified = true;
+        t.status = "draft_verified";
+        t.logs.unshift({ level: "green", text: "已保存并核验草稿（0 次公开提交），字段与配图校验通过。" });
+        saveState();
+        showToast("草稿已保存并核验（0提交）");
+        render();
+      });
+      document.getElementById("btnOpenPublishModal").addEventListener("click", () => openPublishConfirmModal(t));
+    }
+    const btnRecover = document.getElementById("btnRecoverReceipt");
+    if (btnRecover) {
+      btnRecover.addEventListener("click", () => {
+        if (t.recoverUsed) return;
+        const res = buildPlatformResult(t, true);
+        t.recoverUsed = true;
+        t.receiptId = res.receiptId;
+        t.publicUrl = res.publicUrl;
+        t.status = "submitted_unverified";
+        t.logs.unshift({ level: "blue", text: `只读查询成功：已找回 ${t.platform} 单次公开回执（${res.receiptId}），未触发重复提交。` });
+        saveState();
+        showToast("已通过只读查询找回公开链接");
+        render();
+      });
+    }
+    const btnVerify = document.getElementById("btnVerifyPublic");
+    if (btnVerify) {
+      btnVerify.addEventListener("click", () => {
+        t.status = "verified";
+        t.logs.unshift({ level: "green", text: `公开页核验通过：${t.publicUrl}` });
+        saveState();
+        showToast("公开页核验通过，可交给宣发台");
+        render();
+      });
+    }
+    const btnHandoff = document.getElementById("btnHandoffPromote");
+    if (btnHandoff) {
+      btnHandoff.addEventListener("click", () => {
+        t.handedOff = true;
+        registerVerifiedSource({
+          title: t.title,
+          version: t.version,
+          accountName: `${t.platform} · ${t.accountName}`,
+          publicUrl: t.publicUrl,
+          verifiedAt: "2026/12/24 21:08"
+        });
+        t.logs.unshift({ level: "green", text: "已将已核验公开链接交付至宣发台（独立保留该来源宣发记录）。" });
+        saveState();
+        showToast("已将已核验链接交给宣发台");
+        switchTab("promote");
+      });
+    }
+  }
+
+  function openPublishConfirmModal(t) {
+    if (!t.draftVerified) {
+      showToast("请先保存并核验草稿后再公开提交");
+      return;
+    }
+    const body = `
+      <div class="alert-box warn">
+        <div><strong>一次公开提交确认</strong>：本地原型不会真实发送，但会严格按发布规则锁定重复提交。</div>
+      </div>
+      <div>
+        <div class="kv-row"><span>目标平台与发布端</span><strong>${escapeHtml(t.platform)} · ${escapeHtml(t.channelSurface)}</strong></div>
+        <div class="kv-row"><span>发布账号</span><strong>${escapeHtml(t.accountName)}</strong></div>
+        <div class="kv-row"><span>渠道稿版本</span><strong>定稿 ${escapeHtml(t.version)} · ${escapeHtml(t.platform)}渠道稿</strong></div>
+        <div class="kv-row"><span>文章标题</span><strong>${escapeHtml(t.title)}</strong></div>
+        <div class="kv-row"><span>摘要 / 导语</span><strong>${escapeHtml(t.summary || "（无）")}</strong></div>
+        <div class="kv-row"><span>话题标签</span><strong>${escapeHtml(t.tags || "（无）")}</strong></div>
+        <div class="kv-row"><span>配图数量</span><strong>${t.images.length} 张鼻托对比图</strong></div>
+      </div>
+      <div class="field-group">
+        <div class="field-label"><span>完整正文预览</span></div>
+        <div class="diff-box">${escapeHtml(t.body)}</div>
+      </div>
+      <div style="font-size:12px;color:var(--text-dim);">请选择本次本地模拟的平台返回结果：</div>
+    `;
+    const foot = `
+      <button id="mCancel">取消</button>
+      <button class="warn" id="mSimLost">模拟回执丢失</button>
+      <button class="primary" id="mSimOk">模拟正常回执</button>
+    `;
+    openModal("确认公开提交（交互模拟）", body, foot);
+    document.getElementById("mCancel").addEventListener("click", closeModal);
+    document.getElementById("mSimOk").addEventListener("click", () => {
+      const res = buildPlatformResult(t, false);
+      t.draftSaved = true;
+      t.draftVerified = true;
+      t.receiptId = res.receiptId;
+      t.publicUrl = res.publicUrl;
+      t.status = "submitted_unverified";
+      t.logs.unshift({ level: "blue", text: `已提交至${t.platform}并收到正常回执 ${res.receiptId}，待核验公开页。` });
+      closeModal();
+      saveState();
+      showToast("已收到模拟回执，请核验公开页");
+      render();
+    });
+    document.getElementById("mSimLost").addEventListener("click", () => {
+      t.draftSaved = true;
+      t.draftVerified = true;
+      t.status = "receipt_lost";
+      t.recoverUsed = false;
+      t.logs.unshift({ level: "red", text: "提交后回执丢失：已锁定再次提交，仅允许只读查询找回 1 次。" });
+      closeModal();
+      saveState();
+      showToast("已模拟回执丢失，请使用只读查询找回");
+      render();
+    });
+  }
+
+  function renderSubmitInspector() {
+    const t = state.submitTasks.find(x => x.id === state.selectedSubmitId) || state.submitTasks[0];
+    document.getElementById("inspectorTitle").textContent = "投稿执行计划与证据";
+    const badge = document.getElementById("inspectorBadge");
+    badge.className = "badge " + (t.status === "verified" ? "green" : t.status === "receipt_lost" ? "red" : "blue");
+    badge.textContent = t.status === "verified" ? "已核验" : t.status === "receipt_lost" ? "待找回" : "进行中";
+
+    const steps = [
+      { name: "1. 准备定稿 V1", state: "done", owner: "林舟", note: "原稿与三图已就绪" },
+      { name: "2. 确认账号与发布端", state: "done", owner: "系统规则", note: `${t.platform} · ${t.accountName}` },
+      { name: "3. 正文与图片校验", state: t.title.trim() && t.body.trim() ? "done" : "warn", owner: t.owner, note: `${t.images.length} 张样品图` },
+      { name: "4. 摘要与标签字段", state: t.tags.trim() ? "done" : "warn", owner: t.owner, note: t.tags || "待补充" },
+      { name: "5. 保存并核验草稿", state: t.draftVerified ? "done" : "active", owner: t.owner, note: t.draftVerified ? "草稿已核验（0提交）" : "待保存" },
+      {
+        name: "6. 公开提交与核验",
+        state: t.status === "verified" ? "done" : t.status === "receipt_lost" ? "blocked" : t.status === "submitted_unverified" ? "active" : "todo",
+        owner: t.owner,
+        note: t.status === "verified" ? "公开页已核验" : t.status === "receipt_lost" ? "回执丢失，仅可只读找回" : t.status === "submitted_unverified" ? "待核验公开页" : "未提交"
+      }
+    ];
+
+    let nextHint = "先点击「保存并核验草稿（0提交）」，再进行公开确认。";
+    if (t.status === "draft_verified") nextHint = "草稿已核验，可点击「公开确认并提交」并选择模拟正常回执或回执丢失。";
+    if (t.status === "receipt_lost") nextHint = "回执丢失时严禁重发，请点击「只读查询找回（剩 1 次）」。";
+    if (t.status === "submitted_unverified") nextHint = "请点击「核验公开页」，确认可读后即可交付宣发台。";
+    if (t.status === "verified") nextHint = "已核验完成！点击「将链接交给宣发台」进入多渠道宣发。";
+
+    document.getElementById("inspectorContent").innerHTML = `
+      <div class="insp-card">
+        <div class="insp-title"><span>执行计划（模拟进度）</span><span style="color:var(--text-muted);font-weight:400;">6 步</span></div>
+        ${steps.map(s => `
+          <div class="plan-step">
+            <span class="step-dot ${s.state}"></span>
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;justify-content:space-between;gap:4px;">
+                <strong style="color:var(--text);">${escapeHtml(s.name)}</strong>
+                <span style="color:var(--text-muted);font-size:10.5px;">${escapeHtml(s.owner)}</span>
+              </div>
+              <div style="color:var(--text-dim);font-size:11px;">${escapeHtml(s.note)}</div>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+      <div class="insp-card">
+        <div class="insp-title"><span>下一步建议</span></div>
+        <div style="font-size:11.5px;color:var(--text-dim);">${escapeHtml(nextHint)}</div>
+      </div>
+      <div class="insp-card">
+        <div class="insp-title"><span>证据与操作日志</span></div>
+        ${t.logs.map(l => `<div class="log-item ${l.level}">${escapeHtml(l.text)}</div>`).join("")}
+      </div>
+    `;
+  }
+
+  /* ---------- TAB 2: PROMOTE ---------- */
+  function getPromoteStatusBadge(ch) {
+    const block = getChannelBlockReason(ch);
+    if (block) return `<span class="badge red">已阻塞</span>`;
+    if (ch.status === "submitted") return `<span class="badge green">已单次提交</span>`;
+    if (ch.status === "proof_recorded") return `<span class="badge amber">已登记人工凭据</span>`;
+    if (ch.status === "manual_taken") return `<span class="badge purple">人工接管中</span>`;
+    if (ch.status === "assets_pushed") return `<span class="badge blue">素材已推送</span>`;
+    return `<span class="badge gray">待执行</span>`;
+  }
+
+  function renderPromoteSidebar() {
+    const channels = getActivePromoteChannels();
+    const el = document.getElementById("sidebarList");
+    let html = `<div class="sidebar-label"><span>宣发渠道（独立状态）</span><span>${channels.length}</span></div>`;
+    channels.forEach(ch => {
+      const active = ch.id === state.selectedPromoteId ? "active" : "";
+      html += `
+        <div class="nav-item ${active}" data-promote-id="${escapeHtml(ch.id)}">
+          <div class="nav-item-top">
+            <span>${escapeHtml(ch.platform)} · ${escapeHtml(ch.contentType)}</span>
+          </div>
+          <div class="nav-item-sub">
+            <span>${escapeHtml(ch.channelSurface)}</span>
+            ${getPromoteStatusBadge(ch)}
+          </div>
+        </div>
+      `;
+    });
+    el.innerHTML = html;
+    el.querySelectorAll("[data-promote-id]").forEach(node => {
+      node.addEventListener("click", () => {
+        state.selectedPromoteId = node.getAttribute("data-promote-id");
+        saveState();
+        render();
+      });
+    });
+  }
+
+  function renderPromoteMain() {
+    const channels = getActivePromoteChannels();
+    const ch = channels.find(x => x.id === state.selectedPromoteId) || channels[0];
+    const block = getChannelBlockReason(ch);
+    document.getElementById("tabbarContext").innerHTML = `
+      <span class="badge gray">${escapeHtml(ch.platform)} · ${escapeHtml(ch.channelSurface)}</span>
+    `;
+
+    let sourceBanner = "";
+    if (state.verifiedSource) {
+      const switcher = (state.verifiedSources && state.verifiedSources.length > 1)
+        ? `<select id="selVerifiedSource" style="width:auto;min-width:190px;padding:3px 6px;font-size:12px;">
+            ${state.verifiedSources.map(s => `<option value="${escapeHtml(s.publicUrl)}" ${s.publicUrl === state.verifiedSource.publicUrl ? "selected" : ""}>${escapeHtml(s.accountName)} · ${escapeHtml(s.version)}</option>`).join("")}
+          </select>`
+        : `<span class="badge green">已核验来源</span>`;
+      sourceBanner = `
+        <div class="alert-box green">
+          <div>
+            <strong>来源已核验：${escapeHtml(state.verifiedSource.title)}</strong>
+            <div style="margin-top:2px;font-size:12px;">${escapeHtml(state.verifiedSource.accountName)} · ${escapeHtml(state.verifiedSource.version)} · <code>${escapeHtml(state.verifiedSource.publicUrl)}</code></div>
+          </div>
+          ${switcher}
+        </div>
+      `;
+    } else {
+      sourceBanner = `
+        <div class="alert-box warn">
+          <div>
+            <strong>尚未从投稿台交付已核验文章</strong>
+            <div style="margin-top:2px;font-size:12px;">你可以先去投稿台核验文章并交付，或点击右侧按钮载入预置已核验链接以独立体验宣发台。</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="sm" id="btnGoSubmit">去投稿台</button>
+            <button class="sm primary" id="btnUseDemoVerified">载入预置已核验链接</button>
+          </div>
+        </div>
+      `;
+    }
+
+    let blockBanner = "";
+    if (block) {
+      blockBanner = `
+        <div class="alert-box red">
+          <div>
+            <strong>${block.type === "offline" ? "真机离线 · 仅阻塞当前任务" : "真机账号不符 · 已阻塞当前任务"}</strong>
+            <div style="margin-top:2px;">${escapeHtml(block.text)}</div>
+          </div>
+          <button class="warn sm" id="btnJumpDevice">前往手机设备处理 →</button>
+        </div>
+      `;
+    }
+
+    const isContentLocked = ch.status === "submitted" || ch.assetsPushed;
+    // Channel specific extra UI
+    let extraHtml = "";
+    if (ch.id === "xhs") {
+      extraHtml = `
+        <div class="field-group">
+          <div class="field-label">
+            <span>三图笔记图序核对（${isContentLocked ? "素材已推送，图序已锁定" : "点击「顺移图序」可调整顺序"}）</span>
+            <div style="display:flex;gap:6px;">
+              <button class="sm" id="btnRotateOrder" ${isContentLocked ? "disabled" : ""}>顺移图序</button>
+              <button class="sm ${ch.orderChecked ? "success" : ""}" id="btnCheckOrder" ${isContentLocked ? "disabled" : ""}>${ch.orderChecked ? "✓ 图序已核对" : "确认图序无误"}</button>
+            </div>
+          </div>
+          <div class="grid-3">
+            ${ch.imageOrder.map((k, idx) => `
+              <div class="img-card">
+                ${SAMPLE_SVGS[k]}
+                <div class="img-card-foot"><span>第 ${idx + 1} 张</span><span>${k.toUpperCase()}</span></div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `;
+    } else if (ch.id === "wechat") {
+      extraHtml = `
+        <div class="field-group">
+          <div class="field-label"><span>目标微信社群（仅人工在真机发送）</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${ch.groups.map(g => `<span class="badge blue">${escapeHtml(g)}</span>`).join("")}
+          </div>
+        </div>
+      `;
+    } else if (ch.id === "douyin") {
+      extraHtml = `
+        <div class="field-group">
+          <div class="field-label"><span>短视频素材包</span></div>
+          <div class="meta-strip">
+            <span class="meta-kv">视频文件：<strong>${escapeHtml(ch.videoAsset)}</strong></span>
+            <span class="meta-sep">|</span>
+            <span class="meta-kv">封面：<strong>三版鼻托防滑对比封面</strong></span>
+          </div>
+        </div>
+      `;
+    }
+
+    // Action bar
+    let actionsHtml = "";
+    const disabledBySource = !state.verifiedSource;
+    if (ch.id === "weibo") {
+      actionsHtml = `
+        <span style="font-size:11.5px;color:var(--text-dim);">微博走网页浏览器单次提交，提交后锁定以防重复发送。</span>
+        <button class="primary" id="btnWeiboSubmit" ${disabledBySource || ch.status === "submitted" ? "disabled" : ""}>
+          ${ch.status === "submitted" ? "已完成单次提交" : "模拟浏览器单次提交"}
+        </button>
+      `;
+    } else {
+      const blocked = !!block || disabledBySource;
+      const needOrder = ch.id === "xhs" && !ch.orderChecked;
+      actionsHtml = `
+        <span style="font-size:11.5px;color:var(--text-dim);">真机人工通道：推送素材 → 人工接管 → 登记凭据（仅人工记录，不算平台已核验）。</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btnPushAssets" ${blocked || needOrder || ch.assetsPushed ? "disabled" : ""}>${ch.assetsPushed ? "✓ 素材已推送" : "推送素材到手机"}</button>
+          <button class="primary" id="btnManualTakeover" ${blocked || !ch.assetsPushed || ch.status === "manual_taken" || ch.status === "proof_recorded" ? "disabled" : ""}>${ch.status === "manual_taken" || ch.status === "proof_recorded" ? "✓ 已人工接管" : "人工接管发送"}</button>
+          <button class="warn" id="btnRecordProof" ${blocked || (ch.status !== "manual_taken" && ch.status !== "proof_recorded") ? "disabled" : ""}>登记人工凭据</button>
+        </div>
+      `;
+    }
+
+    const main = document.getElementById("mainContent");
+    main.innerHTML = `
+      ${sourceBanner}
+      ${blockBanner}
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">
+            <span>${escapeHtml(ch.platform)} · ${escapeHtml(ch.contentType)}</span>
+            ${getPromoteStatusBadge(ch)}
+          </div>
+          <span class="badge gray">${escapeHtml(ch.execMode)}</span>
+        </div>
+        <div class="meta-strip">
+          <span class="meta-kv">账号：<strong>${escapeHtml(ch.accountName)}</strong></span>
+          <span class="meta-sep">|</span>
+          <span class="meta-kv">使用设备：<strong>${escapeHtml(ch.channelSurface)}</strong></span>
+          <span class="meta-sep">|</span>
+          <span class="meta-kv">责任人：<strong>${escapeHtml(ch.owner)}</strong></span>
+        </div>
+        <div class="field-group">
+          <label class="field-label"><span>宣发标题</span></label>
+          <input type="text" id="inpProTitle" value="${escapeHtml(ch.title)}" ${isContentLocked ? "disabled" : ""} />
+        </div>
+        <div class="field-group">
+          <label class="field-label"><span>宣发正文（${isContentLocked ? "已推送/已提交，文案已锁定" : "独立编辑"}）</span></label>
+          <textarea id="inpProBody" ${isContentLocked ? "disabled" : ""}>${escapeHtml(ch.body)}</textarea>
+        </div>
+        ${extraHtml}
+        ${ch.manualProof ? `
+          <div class="alert-box warn">
+            <div>
+              <strong>已登记人工凭据（仅人工记录 · 不算平台已核验）</strong>
+              <div style="margin-top:2px;">凭据备注：${escapeHtml(ch.manualProof)}</div>
+            </div>
+          </div>
+        ` : ""}
+        ${ch.submittedUrl ? `
+          <div class="alert-box green">
+            <div><strong>微博单次提交回执</strong>：<code>${escapeHtml(ch.submittedUrl)}</code></div>
+          </div>
+        ` : ""}
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:6px;border-top:1px solid var(--border);flex-wrap:wrap;">
+          ${actionsHtml}
+        </div>
+      </div>
+    `;
+
+    // Bind events
+    const selSrc = document.getElementById("selVerifiedSource");
+    if (selSrc) {
+      selSrc.addEventListener("change", e => {
+        const found = state.verifiedSources.find(s => s.publicUrl === e.target.value);
+        if (found) {
+          state.verifiedSource = found;
+          state.promoteChannels = state.promoteBySource[found.publicUrl] || createDefaultPromoteChannels(found);
+          saveState();
+          render();
+        }
+      });
+    }
+    const btnGoSub = document.getElementById("btnGoSubmit");
+    if (btnGoSub) btnGoSub.addEventListener("click", () => switchTab("submit"));
+    const btnDemoV = document.getElementById("btnUseDemoVerified");
+    if (btnDemoV) {
+      btnDemoV.addEventListener("click", () => {
+        registerVerifiedSource({
+          title: "换了三版鼻托，眼镜还会往下滑吗？（光迹实验室 V1 实测）",
+          version: "V1",
+          accountName: "知乎 · 光迹实验室官方号",
+          publicUrl: "https://zhuanlan.zhihu.com/p/guangji-v1-zhihu-official",
+          verifiedAt: "2026/12/24 21:06"
+        });
+        saveState();
+        showToast("已载入预置已核验文章链接");
+        render();
+      });
+    }
+    const btnJump = document.getElementById("btnJumpDevice");
+    if (btnJump && block) {
+      btnJump.addEventListener("click", () => {
+        state.returnContext = { tab: "promote", channelId: ch.id, label: `返回「${ch.platform} · ${ch.contentType}」` };
+        state.selectedDeviceId = block.deviceId;
+        switchTab("devices");
+      });
+    }
+    if (!isContentLocked) {
+      document.getElementById("inpProTitle").addEventListener("input", e => { ch.title = e.target.value; saveState(); });
+      document.getElementById("inpProBody").addEventListener("input", e => { ch.body = e.target.value; saveState(); });
+    }
+    const btnRot = document.getElementById("btnRotateOrder");
+    if (btnRot && !isContentLocked) {
+      btnRot.addEventListener("click", () => {
+        ch.imageOrder.push(ch.imageOrder.shift());
+        ch.orderChecked = false;
+        saveState();
+        render();
+      });
+    }
+    const btnChk = document.getElementById("btnCheckOrder");
+    if (btnChk && !isContentLocked) {
+      btnChk.addEventListener("click", () => {
+        ch.orderChecked = true;
+        ch.logs.unshift({ level: "green", text: `已核对三图顺序：${ch.imageOrder.join(" → ")}` });
+        saveState();
+        showToast("三图顺序已核对");
+        render();
+      });
+    }
+    const btnWb = document.getElementById("btnWeiboSubmit");
+    if (btnWb) {
+      btnWb.addEventListener("click", () => {
+        if (!ch.title.trim() || !ch.body.trim()) {
+          showToast("宣发标题和正文不能为空");
+          return;
+        }
+        const body = `
+          <div class="alert-box warn">
+            <div><strong>微博单次提交确认</strong>：本地原型不会真实发送，确认后将锁定本条微博防止重发。</div>
+          </div>
+          <div>
+            <div class="kv-row"><span>微博账号</span><strong>${escapeHtml(ch.accountName)}</strong></div>
+            <div class="kv-row"><span>对应来源链接</span><strong><code>${escapeHtml(state.verifiedSource ? state.verifiedSource.publicUrl : "")}</code></strong></div>
+          </div>
+          <div class="field-group">
+            <div class="field-label"><span>将提交的完整正文</span></div>
+            <div class="diff-box">${escapeHtml(ch.body)}</div>
+          </div>
+        `;
+        const foot = `<button id="mWbCancel">取消</button><button class="primary" id="mWbConfirm">确认单次提交</button>`;
+        openModal("确认提交微博（交互模拟）", body, foot);
+        document.getElementById("mWbCancel").addEventListener("click", closeModal);
+        document.getElementById("mWbConfirm").addEventListener("click", () => {
+          ch.status = "submitted";
+          ch.submittedUrl = `https://weibo.com/guangjilab/P1v9x${String(Date.now()).slice(-4)}`;
+          ch.logs.unshift({ level: "green", text: `微博已完成浏览器单次提交（${ch.submittedUrl}），已锁定防重发。` });
+          closeModal();
+          saveState();
+          showToast("微博已模拟单次提交");
+          render();
+        });
+      });
+    }
+    const btnPush = document.getElementById("btnPushAssets");
+    if (btnPush) {
+      btnPush.addEventListener("click", () => {
+        if (!ch.title.trim() || !ch.body.trim()) {
+          showToast("宣发标题和正文不能为空");
+          return;
+        }
+        const dev = getDevice(ch.deviceId);
+        ch.assetsPushed = true;
+        ch.status = "assets_pushed";
+        if (dev) {
+          const detail = ch.id === "xhs"
+            ? `${ch.platform}：${ch.title}（图序 ${ch.imageOrder.join("→")}）`
+            : ch.id === "douyin"
+              ? `${ch.platform}：${ch.title}（${ch.videoAsset}）`
+              : `${ch.platform}：${ch.title}｜${ch.body.slice(0, 28)}…`;
+          dev.pushedAssets.unshift(detail);
+          dev.screenApp = `${ch.platform}（已收到素材）`;
+        }
+        ch.logs.unshift({ level: "blue", text: `已将文案与素材推送至「${ch.channelSurface}」，文案与图序已锁定。` });
+        saveState();
+        showToast(`素材已推送至 ${ch.channelSurface}`);
+        render();
+      });
+    }
+    const btnTake = document.getElementById("btnManualTakeover");
+    if (btnTake) {
+      btnTake.addEventListener("click", () => {
+        ch.status = "manual_taken";
+        ch.logs.unshift({ level: "blue", text: "操作员已在真机人工接管发布流程。" });
+        saveState();
+        showToast("已切换为人工接管状态");
+        render();
+      });
+    }
+    const btnProof = document.getElementById("btnRecordProof");
+    if (btnProof) {
+      btnProof.addEventListener("click", () => {
+        const body = `
+          <div class="alert-box warn">
+            <div>登记人工凭据仅用于团队留痕，<strong>不算平台已核验</strong>。</div>
+          </div>
+          <div class="field-group">
+            <label class="field-label"><span>人工发送凭据 / 截图编号 / 链接</span></label>
+            <input type="text" id="inpProofVal" value="${escapeHtml(ch.manualProof || (ch.platform + "真机实拍凭据 #20261224-01"))}" />
+          </div>
+        `;
+        const foot = `<button id="mPCancel">取消</button><button class="warn" id="mPSave">保存人工凭据</button>`;
+        openModal("登记人工凭据", body, foot);
+        document.getElementById("mPCancel").addEventListener("click", closeModal);
+        document.getElementById("mPSave").addEventListener("click", () => {
+          const val = document.getElementById("inpProofVal").value.trim();
+          if (!val) { showToast("请输入凭据内容"); return; }
+          ch.manualProof = val;
+          ch.status = "proof_recorded";
+          ch.logs.unshift({ level: "warn", text: `已登记人工凭据（不算平台已核验）：${val}` });
+          closeModal();
+          saveState();
+          showToast("已登记人工凭据");
+          render();
+        });
+      });
+    }
+  }
+
+  function renderPromoteInspector() {
+    const channels = getActivePromoteChannels();
+    const ch = channels.find(x => x.id === state.selectedPromoteId) || channels[0];
+    const block = getChannelBlockReason(ch);
+    document.getElementById("inspectorTitle").textContent = "宣发计划与状态";
+    const badge = document.getElementById("inspectorBadge");
+    badge.className = "badge " + (block ? "red" : ch.status === "submitted" ? "green" : ch.status === "proof_recorded" ? "amber" : "blue");
+    badge.textContent = block ? "设备阻塞" : ch.status === "submitted" ? "已提交" : ch.status === "proof_recorded" ? "已登记凭据" : "待执行";
+
+    const steps = [
+      { name: "1. 已核验文章来源", state: state.verifiedSource ? "done" : "warn", owner: "投稿台", note: state.verifiedSource ? `已绑定 ${state.verifiedSource.accountName}` : "待交付或载入" },
+      { name: "2. 渠道与设备就绪", state: block ? "blocked" : "done", owner: ch.channelSurface, note: block ? block.text : "设备在线且账号一致" },
+      { name: "3. 渠道稿编辑与预览", state: "done", owner: ch.owner, note: ch.id === "xhs" ? (ch.orderChecked ? "三图顺序已核对" : "待核对三图顺序") : "文案已就绪" },
+      {
+        name: ch.id === "weibo" ? "4. 浏览器单次提交" : "4. 推送素材与人工接管",
+        state: ch.status === "submitted" || ch.status === "proof_recorded" ? "done" : ch.status === "manual_taken" || ch.assetsPushed ? "active" : "todo",
+        owner: ch.owner,
+        note: ch.status === "proof_recorded" ? "已登记人工凭据（非平台核验）" : ch.status === "submitted" ? "已完成单次提交" : "待操作"
+      }
+    ];
+
+    document.getElementById("inspectorContent").innerHTML = `
+      <div class="insp-card">
+        <div class="insp-title"><span>当前渠道执行计划</span></div>
+        ${steps.map(s => `
+          <div class="plan-step">
+            <span class="step-dot ${s.state}"></span>
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;justify-content:space-between;gap:4px;">
+                <strong>${escapeHtml(s.name)}</strong>
+                <span style="color:var(--text-muted);font-size:10.5px;">${escapeHtml(s.owner)}</span>
+              </div>
+              <div style="color:var(--text-dim);font-size:11px;">${escapeHtml(s.note)}</div>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+      <div class="insp-card">
+        <div class="insp-title"><span>渠道操作日志</span></div>
+        ${ch.logs.length ? ch.logs.map(l => `<div class="log-item ${l.level}">${escapeHtml(l.text)}</div>`).join("") : `<div style="font-size:11px;color:var(--text-muted);">暂无操作记录</div>`}
+      </div>
+    `;
+  }
+
+  /* ---------- TAB 3: DEVICES ---------- */
+  function renderDevicesSidebar() {
+    const el = document.getElementById("sidebarList");
+    let html = `
+      <div class="sidebar-label">
+        <span>已纳管真机设备</span>
+        <button class="sm" id="btnAddDevice">+ 添加</button>
+      </div>
+    `;
+    state.devices.forEach(d => {
+      const active = d.id === state.selectedDeviceId ? "active" : "";
+      const hasMismatch = Object.values(d.accounts).some(a => a.mismatch);
+      const badge = !d.online
+        ? `<span class="badge red">离线</span>`
+        : hasMismatch
+          ? `<span class="badge amber">账号不符</span>`
+          : `<span class="badge green">在线</span>`;
+      html += `
+        <div class="nav-item ${active}" data-dev-id="${escapeHtml(d.id)}">
+          <div class="nav-item-top"><span>${escapeHtml(d.name)}</span>${badge}</div>
+          <div class="nav-item-sub"><span>${escapeHtml(d.model)}</span><span>${d.battery}%</span></div>
+        </div>
+      `;
+    });
+    el.innerHTML = html;
+    el.querySelectorAll("[data-dev-id]").forEach(node => {
+      node.addEventListener("click", () => {
+        state.selectedDeviceId = node.getAttribute("data-dev-id");
+        saveState();
+        render();
+      });
+    });
+    document.getElementById("btnAddDevice").addEventListener("click", openAddDeviceModal);
+  }
+
+  function renderPhoneSvg(d) {
+    const hasMismatch = Object.values(d.accounts).some(a => a.mismatch);
+    if (!d.online) {
+      return `<svg viewBox="0 0 190 320" xmlns="http://www.w3.org/2000/svg" style="width:100%;display:block;border-radius:14px;">
+        <rect width="190" height="320" fill="#101216"/>
+        <circle cx="95" cy="130" r="24" fill="#2a1c1e" stroke="#ef4444" stroke-width="2"/>
+        <path d="M86 121 L104 139 M104 121 L86 139" stroke="#ef4444" stroke-width="2.5" stroke-linecap="round"/>
+        <text x="95" y="176" text-anchor="middle" fill="#fca5a5" font-size="12" font-family="sans-serif" font-weight="bold">设备离线</text>
+        <text x="95" y="196" text-anchor="middle" fill="#6f7785" font-size="10" font-family="sans-serif">请点击上方「重连设备」</text>
+      </svg>`;
+    }
+    const latestText = d.pushedAssets[0] || "暂无推送素材";
+    const wrapLines = (str, maxChars, maxLines) => {
+      const chars = Array.from(String(str));
+      const lines = [];
+      for (let i = 0; i < chars.length && lines.length < maxLines; i += maxChars) {
+        let chunk = chars.slice(i, i + maxChars).join("");
+        if (lines.length === maxLines - 1 && i + maxChars < chars.length) {
+          chunk = chunk.slice(0, Math.max(1, maxChars - 1)) + "…";
+        }
+        lines.push(chunk);
+      }
+      return lines;
+    };
+    const svgLines = wrapLines(latestText, 14, 3);
+    return `<svg viewBox="0 0 190 320" xmlns="http://www.w3.org/2000/svg" style="width:100%;display:block;border-radius:14px;">
+      <rect width="190" height="320" fill="#141821"/>
+      <rect x="0" y="0" width="190" height="24" fill="#0f131a"/>
+      <text x="12" y="15" fill="#9aa2b1" font-size="9" font-family="monospace">21:06</text>
+      <text x="178" y="15" text-anchor="end" fill="#86efac" font-size="9" font-family="monospace">${d.battery}%</text>
+      <rect x="12" y="34" width="166" height="44" rx="8" fill="${hasMismatch ? "#3b1d20" : "#1d293b"}" stroke="${hasMismatch ? "#ef4444" : "#3b82f6"}" stroke-width="1"/>
+      <text x="20" y="52" fill="#e6e8ec" font-size="10" font-family="sans-serif" font-weight="bold">${escapeHtml(d.screenApp)}</text>
+      <text x="20" y="68" fill="${hasMismatch ? "#fca5a5" : "#93c5fd"}" font-size="9" font-family="sans-serif">${hasMismatch ? "警告：登录账号与任务不符" : "投屏已就绪 · 仅人工操作"}</text>
+      <rect x="12" y="90" width="166" height="118" rx="8" fill="#1b202b" stroke="#2f3542"/>
+      <text x="20" y="108" fill="#9aa2b1" font-size="9" font-family="sans-serif">本次已送达文案 / 素材</text>
+      <text x="20" y="128" fill="#e6e8ec" font-size="9" font-family="sans-serif">${escapeHtml(svgLines[0] || "")}</text>
+      <text x="20" y="144" fill="#93c5fd" font-size="9" font-family="sans-serif">${escapeHtml(svgLines[1] || "")}</text>
+      <text x="20" y="160" fill="#93c5fd" font-size="9" font-family="sans-serif">${escapeHtml(svgLines[2] || "")}</text>
+      <text x="20" y="196" fill="#6f7785" font-size="8.5" font-family="sans-serif">完整内容见右侧「本机已收素材」</text>
+      <rect x="12" y="222" width="166" height="34" rx="6" fill="#22c55e" opacity="0.16" stroke="#22c55e"/>
+      <text x="95" y="243" text-anchor="middle" fill="#86efac" font-size="10" font-family="sans-serif">Studio 本地投屏预览</text>
+      <rect x="65" y="306" width="60" height="4" rx="2" fill="#475569"/>
+    </svg>`;
+  }
+
+  function renderDevicesMain() {
+    const d = getDevice(state.selectedDeviceId) || state.devices[0];
+    const relatedTasks = state.promoteChannels.filter(c => c.deviceId === d.id);
+    const hasMismatch = Object.values(d.accounts).some(a => a.mismatch);
+
+    document.getElementById("tabbarContext").innerHTML = state.returnContext
+      ? `<button class="sm primary" id="btnReturnOrigin">${escapeHtml(state.returnContext.label)} →</button>`
+      : `<span class="badge gray">${escapeHtml(d.name)} · ${d.online ? "在线" : "离线"}</span>`;
+
+    const main = document.getElementById("mainContent");
+    main.innerHTML = `
+      <div class="android-toolbar">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span style="color:var(--text-dim);">← &nbsp; ⌂ &nbsp; □</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;font-weight:600;">
+            <span style="width:8px;height:8px;border-radius:50%;background:${d.online ? "var(--green)" : "var(--red)"};"></span>
+            ${escapeHtml(d.name)} · ${d.online ? "已连接" : "离线"}
+          </span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="sm ${d.online ? "danger" : "success"}" id="btnToggleOnline">${d.online ? "模拟断开连接" : "重连设备"}</button>
+          <button class="sm ${hasMismatch ? "success" : "warn"}" id="btnToggleMismatch" ${!d.online ? "disabled" : ""}>${hasMismatch ? "重新核对账号（恢复一致）" : "模拟账号不符阻塞"}</button>
+        </div>
+      </div>
+
+      ${!d.online ? `
+        <div class="alert-box red">
+          <div><strong>${escapeHtml(d.name)} 当前离线</strong>：关联宣发任务已暂停，不会自动切换到其他手机或网页通道。点击「重连设备」后可返回原任务继续。</div>
+        </div>
+      ` : ""}
+
+      ${hasMismatch ? `
+        <div class="alert-box warn">
+          <div><strong>检测到 App 登录账号不符</strong>：已阻塞关联宣发任务，请核对真机当前登录账号后点击「重新核对账号」。</div>
+        </div>
+      ` : ""}
+
+      <div class="android-stage">
+        <div class="phone-frame">${renderPhoneSvg(d)}</div>
+        <div style="flex:1;min-width:240px;display:flex;flex-direction:column;gap:10px;">
+          <div class="card" style="margin:0;">
+            <div class="card-header">
+              <div class="card-title">设备信息与绑定 App 账号</div>
+              <button class="sm" id="btnBindAppAccount" ${!d.online ? "disabled" : ""}>+ 绑定 App 账号</button>
+            </div>
+            <div class="kv-row"><span>设备型号</span><strong>${escapeHtml(d.model)}</strong></div>
+            <div class="kv-row"><span>连接方式</span><strong>${escapeHtml(d.connectionType)}</strong></div>
+            ${Object.keys(d.accounts).length ? Object.entries(d.accounts).map(([k, acc]) => `
+              <div class="kv-row">
+                <span>${k === "xhs" ? "小红书" : k === "wechat" ? "微信" : "抖音"}账号</span>
+                <strong style="color:${acc.mismatch ? "#fca5a5" : "#86efac"};">${escapeHtml(acc.actual)}${acc.mismatch ? "（不符）" : "（已核对）"}</strong>
+              </div>
+            `).join("") : `<div class="kv-row"><span>绑定状态</span><strong style="color:var(--text-muted);">未绑定任何 App 账号</strong></div>`}
+          </div>
+
+          <div class="card" style="margin:0;">
+            <div class="card-title">关联宣发任务（${relatedTasks.length}）</div>
+            ${relatedTasks.length ? relatedTasks.map(ch => `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;background:#1b1d22;border-radius:6px;border:1px solid var(--border);">
+                <div>
+                  <div style="font-weight:600;font-size:12px;">${escapeHtml(ch.platform)} · ${escapeHtml(ch.contentType)}</div>
+                  <div style="font-size:11px;color:var(--text-dim);">${escapeHtml(ch.accountName)}</div>
+                </div>
+                <button class="sm" data-goto-ch="${escapeHtml(ch.id)}">查看任务 →</button>
+              </div>
+            `).join("") : `<div style="font-size:12px;color:var(--text-muted);">未关联任务</div>`}
+          </div>
+        </div>
+      </div>
+    `;
+
+    const btnRet = document.getElementById("btnReturnOrigin");
+    if (btnRet && state.returnContext) {
+      btnRet.addEventListener("click", () => {
+        state.selectedPromoteId = state.returnContext.channelId;
+        state.returnContext = null;
+        switchTab("promote");
+      });
+    }
+    document.getElementById("btnToggleOnline").addEventListener("click", () => {
+      d.online = !d.online;
+      saveState();
+      showToast(d.online ? `${d.name} 已重连在线` : `${d.name} 已断开连接`);
+      render();
+    });
+    const btnBind = document.getElementById("btnBindAppAccount");
+    if (btnBind) {
+      btnBind.addEventListener("click", () => {
+        if (!d.online) { showToast("设备离线，禁止绑定 App 账号"); return; }
+        const allApps = [
+          { key: "xhs", label: "小红书" },
+          { key: "wechat", label: "微信" },
+          { key: "douyin", label: "抖音" }
+        ];
+        const unboundApps = allApps.filter(a => !d.accounts[a.key]);
+        if (!unboundApps.length) {
+          showToast("所有可模拟 App 均已绑定，已有绑定不可覆盖");
+          return;
+        }
+        const body = `
+          <div class="alert-box blue">
+            <div>仅允许为未绑定的 App 添加模拟绑定；已有绑定不可覆盖。</div>
+          </div>
+          <div class="field-group">
+            <label class="field-label"><span>选择未绑定的 App</span></label>
+            <select id="selBindApp">
+              ${unboundApps.map(a => `<option value="${a.key}">${a.label}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label"><span>登录账号名称</span></label>
+            <input type="text" id="inpBindAcc" placeholder="例如：光迹实验室（备用号）" />
+          </div>
+        `;
+        const foot = `<button id="mBCancel">取消</button><button class="primary" id="mBSave">确认绑定</button>`;
+        openModal(`为「${d.name}」绑定 App 账号`, body, foot);
+        document.getElementById("mBCancel").addEventListener("click", closeModal);
+        document.getElementById("mBSave").addEventListener("click", () => {
+          const appKey = document.getElementById("selBindApp").value;
+          if (d.accounts[appKey]) { showToast("该 App 已有绑定，不可覆盖"); return; }
+          const accName = document.getElementById("inpBindAcc").value.trim();
+          if (!accName) { showToast("请输入账号名称"); return; }
+          d.accounts[appKey] = { expected: accName, actual: accName, mismatch: false };
+          closeModal();
+          saveState();
+          showToast(`已绑定账号：${accName}`);
+          render();
+        });
+      });
+    }
+    document.getElementById("btnToggleMismatch").addEventListener("click", () => {
+      const keys = Object.keys(d.accounts);
+      if (!keys.length) { showToast("当前设备未绑定 App 账号"); return; }
+      const first = d.accounts[keys[0]];
+      if (first.mismatch) {
+        first.mismatch = false;
+        first.actual = first.expected;
+        showToast("账号已重新核对一致，任务阻塞解除");
+      } else {
+        first.mismatch = true;
+        first.actual = "个人测试小号（未授权）";
+        showToast("已模拟账号不符，关联任务已阻塞");
+      }
+      saveState();
+      render();
+    });
+    main.querySelectorAll("[data-goto-ch]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.selectedPromoteId = btn.getAttribute("data-goto-ch");
+        state.returnContext = null;
+        switchTab("promote");
+      });
+    });
+  }
+
+  function renderDevicesInspector() {
+    const d = getDevice(state.selectedDeviceId) || state.devices[0];
+    document.getElementById("inspectorTitle").textContent = "真机状态与安全规则";
+    const badge = document.getElementById("inspectorBadge");
+    badge.className = "badge " + (d.online ? "green" : "red");
+    badge.textContent = d.online ? "在线" : "离线";
+
+    document.getElementById("inspectorContent").innerHTML = `
+      <div class="insp-card">
+        <div class="insp-title"><span>真机联动规则</span></div>
+        <div style="font-size:11.5px;color:var(--text-dim);display:flex;flex-direction:column;gap:6px;">
+          <div>• 设备离线或账号不符时，仅阻塞绑定该设备的宣发任务，不影响其他渠道。</div>
+          <div>• 严禁自动切换手机或降级为网页通道。</div>
+          <div>• 重连或核对账号后，可一键返回原宣发任务继续推送素材与人工接管。</div>
+        </div>
+      </div>
+      <div class="insp-card">
+        <div class="insp-title"><span>本机已收素材（${d.pushedAssets.length}）</span></div>
+        ${d.pushedAssets.length
+          ? d.pushedAssets.map(a => `<div class="log-item green">${escapeHtml(a)}</div>`).join("")
+          : `<div style="font-size:11px;color:var(--text-muted);">尚未推送素材</div>`}
+      </div>
+    `;
+  }
+
+  function openAddDeviceModal() {
+    const body = `
+      <div class="field-group">
+        <label class="field-label"><span>设备名称</span></label>
+        <input type="text" id="inpNewDevName" placeholder="例如：备用真机 03" />
+      </div>
+      <div class="field-group">
+        <label class="field-label"><span>设备型号</span></label>
+        <input type="text" id="inpNewDevModel" placeholder="例如：OnePlus 13 · Android 15" />
+      </div>
+      <div class="field-group">
+        <label class="field-label"><span>连接方式</span></label>
+        <select id="inpNewDevConn">
+          <option value="本机 USB ADB">本机 USB ADB</option>
+          <option value="远程自有隧道">远程自有隧道</option>
+        </select>
+      </div>
+    `;
+    const foot = `<button id="mDCancel">取消</button><button class="primary" id="mDAdd">添加设备</button>`;
+    openModal("添加真机设备（本地模拟）", body, foot);
+    document.getElementById("mDCancel").addEventListener("click", closeModal);
+    document.getElementById("mDAdd").addEventListener("click", () => {
+      const name = document.getElementById("inpNewDevName").value.trim() || `备用真机 0${state.devices.length + 1}`;
+      const model = document.getElementById("inpNewDevModel").value.trim() || "Android 真机 · 模拟型号";
+      const conn = document.getElementById("inpNewDevConn").value;
+      const id = "dev-" + Date.now();
+      state.devices.push({
+        id,
+        name,
+        model,
+        connectionType: conn,
+        online: true,
+        battery: 88,
+        screenApp: "待命桌面",
+        accounts: {},
+        pushedAssets: []
+      });
+      state.selectedDeviceId = id;
+      closeModal();
+      saveState();
+      showToast(`已添加设备：${name}`);
+      render();
+    });
+  }
+
+  /* Global Bindings */
+  document.querySelectorAll("[data-tab]").forEach(el => {
+    el.addEventListener("click", () => switchTab(el.getAttribute("data-tab")));
+  });
+  document.getElementById("btnResetAll").addEventListener("click", () => {
+    state = createInitialState();
+    saveState();
+    syncHashFromTab();
+    showToast("已重置全部本地模拟数据");
+    render();
+  });
+  document.getElementById("btnPresetStory").addEventListener("click", () => {
+    state.activeTab = "submit";
+    state.selectedSubmitId = "zhihu-official";
+    saveState();
+    syncHashFromTab();
+    showToast("已返回投稿台起点（当前进度已保留）");
+    render();
+  });
+  window.addEventListener("hashchange", () => {
+    readTabFromHash();
+    render();
+  });
+
+  // Init
+  readTabFromHash();
+  syncHashFromTab();
+  render();
+})();
+</script>
+</body>
+</html>
