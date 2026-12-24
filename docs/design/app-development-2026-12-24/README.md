@@ -6,6 +6,8 @@
 
 用「栖页」离线收藏还可以体验多画面分批、规则写回、失败分组、换包复测与第二轮变更。入口和布局以新版为准。
 
+**Claude Opus 研发提案**　[实施方案](v2/implementation.md) · [开发计划与首个工作包](v2/development-plan.md)
+
 ## 上一稿 · 自定义需求演示
 
 [agy 的内置能力方案](agy-proposal.md) · [详细设计草案](product.md) · [试用原型](index.html)
