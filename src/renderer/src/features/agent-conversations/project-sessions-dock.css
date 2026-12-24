@@ -17,6 +17,10 @@
   --dock-selected: color-mix(in srgb, var(--text-primary) 10%, var(--bg-sidebar));
   background: color-mix(in srgb, var(--bg-workbench) 76%, #10101a);
 }
+/* Shrink the displayed height when the calendar reaches its minimum. */
+.activity-bar:has(> .shortcut-sash) ~ .project-sessions-dock {
+  flex-shrink: 1;
+}
 [data-theme='light'] .project-sessions-dock {
   --dock-wait: #8a5700;
   --dock-running: #0061ad;

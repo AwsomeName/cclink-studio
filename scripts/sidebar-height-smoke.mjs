@@ -307,6 +307,149 @@ try {
   assert.equal(await height('#project-sessions'), sessions + 16)
   assert.equal(await height(grid), shortcuts - 32)
   console.log('Diary home: both boundaries drag independently')
+
+  const settle = () =>
+    page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    )
+  const resizeWindow = async (h) => {
+    await session.app.evaluate(
+      ({ BrowserWindow }, h) => BrowserWindow.getAllWindows()[0].setContentSize(1280, h),
+      h,
+    )
+    await page.waitForFunction((h) => window.innerHeight === h, h)
+    await settle()
+  }
+  const setZoom = (level) =>
+    session.app.evaluate(({ BrowserWindow }, level) => {
+      const { webContents } = BrowserWindow.getAllWindows()[0]
+      const previous = webContents.getZoomLevel()
+      webContents.setZoomLevel(level)
+      return previous
+    }, level)
+  const dockExpanded = async (value) =>
+    assert.equal(await heading.getAttribute('aria-expanded'), String(value))
+  const below = '.activity-below'
+  const dockPane = '#project-sessions'
+
+  // 1. 日历首页在短窗沿用持久化开合；其他面板仍自动收起。
+  await resizeWindow(759)
+  await dockExpanded(true)
+  await heading.click()
+  await dockExpanded(false)
+  await resizeWindow(820)
+  await dockExpanded(false)
+  await resizeWindow(759)
+  await dockExpanded(false)
+  await heading.click()
+  await resizeWindow(820)
+  await dockExpanded(true)
+  await resizeWindow(759)
+  await page.locator(grid).getByRole('button', { name: '文件', exact: true }).click()
+  await page.locator('.activity-panel').waitFor()
+  await dockExpanded(false)
+  await page.locator('.activity-panel-close').click()
+  await page.locator('.activity-calendar[open]').waitFor()
+  await dockExpanded(true)
+  console.log('Short diary home keeps the persisted sessions state')
+
+  // 2. 下边线拖到最上时只压缩日历；键盘和双击同样互不影响。
+  await page.locator('.dock-sash').dblclick()
+  await page.locator(sash).dblclick()
+  // The responsive grid removes its sticky directory row on the next resize notification.
+  await settle()
+  const shortcutsHeight = await height(grid)
+  assert.equal(shortcutsHeight, shortcuts)
+  const dragDockToTop = async () => {
+    const top = (await page.locator(grid).boundingBox()).y
+    await drag('.dock-sash', top - (await page.locator(dockPane).boundingBox()).y)
+    assert.equal(await height(grid), shortcutsHeight)
+    assert.ok((await height(below)) >= 30)
+  }
+  const defaultDock = await height(dockPane)
+  await dragDockToTop()
+  const tallDock = await height(dockPane)
+  assert.ok(tallDock > defaultDock)
+  await page.locator('.dock-sash').press('ArrowUp')
+  assert.equal(await height(dockPane), tallDock)
+  assert.equal(await height(grid), shortcutsHeight)
+  await page.locator('.dock-sash').press('ArrowDown')
+  assert.equal(await height(dockPane), tallDock - 16)
+  assert.equal(await height(grid), shortcutsHeight)
+  await page.locator('.dock-sash').press('ArrowUp')
+  await page.locator(sash).press('ArrowUp')
+  assert.equal(await height(grid), shortcutsHeight - 16)
+  assert.equal(await height(dockPane), tallDock)
+  // 会话区占掉让出的空间后，恢复快捷入口默认高度也不能推动下边线。
+  await page.locator('.dock-sash').press('ArrowUp')
+  const fullDock = await height(dockPane)
+  await page.locator(sash).dblclick()
+  assert.equal(await height(dockPane), fullDock)
+  assert.ok((await height(below)) >= 30)
+  await page.locator('.dock-sash').dblclick()
+  assert.equal(await height(dockPane), defaultDock)
+  await page.locator(sash).press('Home')
+  await settle()
+  assert.equal(await height(grid), shortcutsHeight)
+  await dragDockToTop()
+  assert.equal(await height(dockPane), tallDock)
+  console.log('Sessions boundary stops at the calendar minimum')
+
+  // 3. 大高度偏好遇到矮窗或高缩放时，各区仍在侧栏内且可命中，恢复后偏好不变。
+  const assertReachable = async (label) => {
+    const areas = await page.evaluate(() => {
+      const shell = document.querySelector('#workspace-sidebar').getBoundingClientRect()
+      const check = (name, el, bounds = shell) => {
+        const { top, bottom, left, width, height } = el.getBoundingClientRect()
+        const hit = document.elementFromPoint(left + width / 2, top + height / 2)
+        // Allow for fractional layout at high zoom.
+        const inside = top >= bounds.top - 1 && bottom <= bounds.bottom + 1
+        return { name, top, bottom, ok: height > 0 && inside && el.contains(hit) }
+      }
+      const area = document.querySelector('.standard-project-grid')
+      const tiles = [...area.querySelectorAll('.activity-bar-icon')].map((el) =>
+        check('shortcut row', el, area.getBoundingClientRect()),
+      )
+      return [
+        tiles.find((tile) => tile.ok) ?? tiles[0],
+        ...['.shortcut-sash', '.activity-calendar summary', '.dock-sash', '.dock-heading'].map(
+          (selector) => check(selector, document.querySelector(selector)),
+        ),
+      ]
+    })
+    for (const area of areas) assert.ok(area.ok, label + ' ' + JSON.stringify(area))
+    assert.ok((await height(grid)) >= 46, label + ' keeps one shortcut row')
+    assert.ok((await height(below)) >= 30, label + ' keeps the calendar viewport')
+  }
+  const assertRestored = async () => {
+    await resizeWindow(759)
+    assert.equal(await height(grid), shortcutsHeight)
+    assert.equal(await height(dockPane), tallDock)
+  }
+  for (const h of [650, 400, 300]) {
+    await resizeWindow(h)
+    await assertReachable(h + 'px')
+    const summary = page.locator('.activity-calendar summary')
+    await summary.click()
+    await page.locator('.activity-calendar:not([open])').waitFor()
+    await summary.click()
+    await page.locator('.activity-calendar[open]').waitFor()
+    // A plain click on a squeezed boundary must not overwrite the preference.
+    await page.locator('.dock-sash').click()
+    await assertRestored()
+  }
+  await resizeWindow(820)
+  const originalZoom = await setZoom(5)
+  try {
+    await page.waitForFunction(() => window.innerHeight < 400)
+    await settle()
+    await assertReachable('Zoom level 5')
+  } finally {
+    await setZoom(originalZoom)
+  }
+  await page.waitForFunction(() => window.innerHeight === 820)
+  await assertRestored()
+  console.log('Short and zoomed windows keep every area reachable and restore preferences')
 } catch (error) {
   if (session?.page && !session.page.isClosed())
     console.log((await session.page.locator('body').innerText()).slice(0, 800))

@@ -23,16 +23,28 @@ function measure(sash: HTMLElement, pane: Pane) {
     ? (above.querySelector<HTMLElement>('.standard-project-grid') ?? above)
     : below
   const height = target.offsetHeight
-  const min = shortcuts ? (target === above ? 61 : MIN_SHORTCUT_HEIGHT) : MIN_LEFT_SESSIONS_HEIGHT
-  const adjacent = shortcuts ? below : above
+  // A tiny window may already hold the dock below its minimum; a click must not save that.
+  const min = shortcuts
+    ? target === above
+      ? 61
+      : MIN_SHORTCUT_HEIGHT
+    : Math.min(MIN_LEFT_SESSIONS_HEIGHT, height)
+  // Only the calendar or plans inside the activity bar may yield to the dock, not the shortcuts.
+  const adjacent = shortcuts
+    ? below
+    : (above.querySelector<HTMLElement>(':scope > .activity-below') ?? above)
   const free =
     adjacent.id === 'project-sessions'
       ? adjacent.classList.contains('fill')
         ? adjacent.offsetHeight - MIN_LEFT_SESSIONS_HEIGHT
         : Infinity // A folded list leaves the rest of the sidebar empty.
-      : adjacent.clientHeight - (adjacent.classList.contains('activity-below') ? 30 : 110)
+      : adjacent.clientHeight -
+        (adjacent.classList.contains('activity-below')
+          ? parseFloat(getComputedStyle(adjacent).minHeight)
+          : 110)
   const limit = shortcuts ? target.scrollHeight : (sash.parentElement?.clientHeight ?? 0) * 0.7
-  const max = Math.max(min, Math.floor(Math.min(limit, height + free)))
+  // offsetHeight rounds the 70% CSS cap. A stationary click must keep that rounded height.
+  const max = Math.max(height, min, Math.floor(Math.min(limit, height + free)))
   return { target, height, min, max }
 }
 
@@ -69,6 +81,9 @@ export function SidebarHeightSash({ pane }: { pane: Pane }) {
     const observer = new ResizeObserver(sync)
     if (sash.previousElementSibling) observer.observe(sash.previousElementSibling)
     if (sash.nextElementSibling) observer.observe(sash.nextElementSibling)
+    // The other sash resizes this area without changing the activity bar itself.
+    const middle = sash.previousElementSibling?.querySelector(':scope > .activity-below')
+    if (middle) observer.observe(middle)
     window.addEventListener('blur', cancel)
     return () => {
       cancel()

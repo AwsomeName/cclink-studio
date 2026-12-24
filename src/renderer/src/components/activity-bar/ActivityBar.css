@@ -225,11 +225,14 @@
 .activity-bar-main:has(+ .shortcut-sash) .standard-project-grid {
   min-height: 46px;
 }
-/* Calendar or plans below the shortcuts: the sash sits inside the bar. */
+/* Reserve one shortcut row (including padding and the border) and a scrollable
+   calendar. Only the space left by the dock is available to the shortcuts. */
 .activity-bar:has(> .shortcut-sash) {
+  --activity-below-min: 30px;
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
+  min-height: calc(61px + var(--activity-below-min));
   max-height: none;
   overflow: hidden;
 }
@@ -244,7 +247,7 @@
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
-  min-height: 30px;
+  min-height: var(--activity-below-min);
   overflow: auto;
 }
 

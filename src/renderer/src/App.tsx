@@ -186,6 +186,8 @@ function WorkspaceSidebar({
           workspace={workspace}
           hubSource={hubSource}
           hasPanel={hasPanel || hasBelowShortcuts}
+          // The calendar home is resizable but keeps the persisted open state in short windows.
+          autoCollapse={hasPanel || hasPlanSidebar}
           defaultExpanded={!diary || hasPanel}
           revealChatLayout={revealChatLayout}
         />

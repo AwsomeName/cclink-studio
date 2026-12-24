@@ -502,6 +502,36 @@ describe('ActivityBar', () => {
       }
     },
   )
+  it('persists short-window calendar toggles independently of temporary panel expansion', () => {
+    vi.stubGlobal('innerHeight', 759)
+    const render = (autoCollapse: boolean) =>
+      act(() =>
+        root.render(
+          <ProjectSessionsDock
+            workspace={workspace}
+            defaultExpanded={false}
+            hasPanel
+            autoCollapse={autoCollapse}
+            revealChatLayout={() => {}}
+          />,
+        ),
+      )
+    const toggle = () => click(container.querySelector<HTMLButtonElement>('.dock-heading')!)
+    render(false)
+    expect(container.querySelector('.dock-sash')).not.toBeNull()
+    toggle()
+    expect(useUIStore.getState().leftSessionsExpanded).toBe(false)
+    render(true)
+    toggle()
+    expect(container.querySelector('.dock-sash')).not.toBeNull()
+    expect(useUIStore.getState().leftSessionsExpanded).toBe(false)
+    render(false)
+    expect(container.querySelector('.dock-sash')).toBeNull()
+    toggle()
+    expect(useUIStore.getState().leftSessionsExpanded).toBe(true)
+    render(true)
+    expect(container.querySelector('.dock-sash')).toBeNull()
+  })
   it('temporarily folds sessions below 760px and respects manual expansion for this opening', () => {
     vi.stubGlobal('innerHeight', 650)
     const render = (hasPanel: boolean) =>

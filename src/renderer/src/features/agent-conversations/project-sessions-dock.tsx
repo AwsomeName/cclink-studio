@@ -358,12 +358,16 @@ function CompactSessionRow({
 export function ProjectSessionsDock({
   workspace,
   hasPanel = false,
+  autoCollapse = hasPanel,
   hubSource,
   defaultExpanded,
   revealChatLayout,
 }: {
   workspace: WorkspaceRef
+  /** Content above the dock makes its height adjustable. */
   hasPanel?: boolean
+  /** Fold in short windows, without touching the persisted open state. */
+  autoCollapse?: boolean
   hubSource?: string
   defaultExpanded: boolean
   revealChatLayout: () => void
@@ -379,9 +383,9 @@ export function ProjectSessionsDock({
     return () => window.removeEventListener('resize', resize)
   }, [])
   useEffect(() => {
-    if (!hasPanel) setManual(null)
-  }, [hasPanel])
-  const compact = short && hasPanel
+    if (!autoCollapse) setManual(null)
+  }, [autoCollapse])
+  const compact = short && autoCollapse
   const expanded = compact ? (manual ?? false) : preferred
   const height = useUIStore((s) => s.leftSessionsHeight)
   const newConversation = () => runNewConversationCommand(workspace)
