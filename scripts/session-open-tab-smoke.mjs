@@ -176,6 +176,39 @@ try {
       await side.locator('.agent-chat-note').click()
       await side.getByLabel('会话标题').press('Escape')
       assert.equal(await composer.inputValue(), draft)
+      // Hold the real settings write until both copies have observed the pending change.
+      await page.evaluate(async () => {
+        const { useSettingsStore } = await import('/src/stores/settings-store.ts')
+        const { updateSettings } = useSettingsStore.getState()
+        const ready = new Promise((resolve) => {
+          window.finishPermissionWrite = () => {
+            useSettingsStore.setState({ updateSettings })
+            delete window.finishPermissionWrite
+            resolve()
+          }
+        })
+        useSettingsStore.setState({
+          updateSettings: async (patch) => {
+            if (patch.permissionMode) await ready
+            return updateSettings(patch)
+          },
+        })
+      })
+      const permission = (panel) => panel.locator('[data-agent-action="permissionMode"]')
+      try {
+        await permission(center).click()
+        await page.locator('.agent-permission-options').getByText('严格', { exact: true }).click()
+        assert.equal(await permission(center).isDisabled(), true)
+        assert.equal(await permission(side).isDisabled(), true, 'shared permission write pending')
+      } finally {
+        await page.evaluate(() => window.finishPermissionWrite())
+      }
+      for (const panel of [side, center]) {
+        await panel
+          .locator('[data-agent-action="permissionMode"]:enabled')
+          .filter({ hasText: '严格' })
+          .waitFor()
+      }
     }
     if (process.env.CCLINK_AGENT_PAGE_EVIDENCE) {
       const evidence = process.env.CCLINK_AGENT_PAGE_EVIDENCE

@@ -27,15 +27,17 @@ function subscribe() {
   const offDownload = api.onDownloadChanged(({ download }) => downloads.upsertDownload(download))
   let lastIds: string | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
+  let generation = 0
   const syncDownloads = ({ tasks }: ReturnType<typeof useBrowserTaskStore.getState>) => {
     const ids = [...new Set(Object.values(tasks).flatMap((task) => task.downloadIds))].sort()
     const key = JSON.stringify(ids)
     if (key === lastIds) return
     lastIds = key
     clearTimeout(retry)
+    const requestGeneration = ++generation
     const refresh = () => {
       void downloads.refresh(ids).catch(() => {
-        if (key === lastIds) retry = setTimeout(refresh, 5000)
+        if (requestGeneration === generation) retry = setTimeout(refresh, 5000)
       })
     }
     refresh()
@@ -46,7 +48,7 @@ function subscribe() {
   syncDownloads(tasks)
   void tasks.refresh().catch((error) => console.warn('刷新会话浏览器任务失败', error))
   return () => {
-    lastIds = undefined
+    generation++
     clearTimeout(retry)
     offStore()
     offTask()

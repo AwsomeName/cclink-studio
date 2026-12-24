@@ -15,6 +15,8 @@ interface SettingsState {
   settings: AppSettings
   /** 是否正在加载 */
   loading: boolean
+  /** 权限模式写入正在进行（跨挂载点共享，防止并发重复提交） */
+  permissionSaving: boolean
   /** 最近一次操作错误 */
   error: string | null
 
@@ -28,11 +30,14 @@ interface SettingsState {
   resetSetting: (key: AppSettingKey) => Promise<boolean>
   /** 清除错误 */
   clearError: () => void
+  /** 内部：设置权限保存中状态 */
+  setPermissionSaving: (saving: boolean) => void
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
   settings: { ...DEFAULT_SETTINGS },
   loading: true,
+  permissionSaving: false,
   error: null,
 
   loadSettings: async () => {
@@ -92,4 +97,5 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   },
 
   clearError: () => set({ error: null }),
+  setPermissionSaving: (saving) => set({ permissionSaving: saving }),
 }))

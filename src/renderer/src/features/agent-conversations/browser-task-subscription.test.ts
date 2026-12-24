@@ -45,3 +45,55 @@ it.each([true, false])(
     }
   },
 )
+
+it.each(['current', 'replaced', 'released'] as const)(
+  'retries a failed download refresh only for the current subscription (%s)',
+  async (request) => {
+    vi.useFakeTimers()
+    let fail!: (error: Error) => void
+    const listDownloads = vi
+      .fn()
+      .mockResolvedValue([])
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            fail = reject
+          }),
+      )
+    const subscribe = () => () => {}
+    vi.stubGlobal('window', {
+      cclinkStudio: {
+        browser: {
+          listDownloads,
+          listTasks: async () => [],
+          onActionLogChanged: subscribe,
+          onTaskChanged: subscribe,
+          onDownloadChanged: subscribe,
+        },
+      },
+    })
+    const release = observeConversationBrowserTasks()
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      if (request === 'replaced') {
+        // The original request and the latest request have identical IDs.
+        const task = { id: 'fixture', downloadIds: ['d1'] } as BrowserTaskRun
+        useBrowserTaskStore.getState().upsertTask(task)
+        useBrowserTaskStore.getState().upsertTask({ ...task, downloadIds: [] })
+      }
+      if (request === 'released') release()
+      fail(new Error('download refresh failed'))
+      await vi.advanceTimersByTimeAsync(0)
+      const expected = request === 'replaced' ? 3 : 1
+      expect(listDownloads).toHaveBeenCalledTimes(expected)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(listDownloads).toHaveBeenCalledTimes(request === 'current' ? 2 : expected)
+    } finally {
+      release()
+      useBrowserTaskStore.setState(useBrowserTaskStore.getInitialState(), true)
+      useBrowserDownloadStore.setState(useBrowserDownloadStore.getInitialState(), true)
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  },
+)

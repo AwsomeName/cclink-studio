@@ -848,7 +848,12 @@ describe('mounted project conversation', () => {
           maxAnswerLength: 80,
           onSubmit: vi.fn(),
           questions: [
-            { id: 'field', question: '选项', multiSelect: true, options: [{ label: '保留' }] },
+            {
+              id: 'field',
+              question: '选项',
+              multiSelect: true,
+              options: [{ label: '保留' }, { label: '复查' }],
+            },
           ],
         },
       },
@@ -867,16 +872,21 @@ describe('mounted project conversation', () => {
       Array.from(host.querySelectorAll<HTMLInputElement>('.agent-question-options input'))
     const values = () => boxes().map((box) => box.checked)
     await render(true, true)
-    await React.act(async () => boxes()[0].click())
-    expect(values()).toEqual([true, true])
+    // Alternate views within the same event turn. Both choices must survive.
+    await React.act(async () => {
+      const controls = boxes()
+      controls[0].click()
+      controls[3].click()
+    })
+    expect(values()).toEqual([true, true, true, true])
     side.timelineKey = 'another'
     await render(true, true)
-    expect(values()).toEqual([false, true])
+    expect(values()).toEqual([false, false, true, true])
     await render(false, true)
-    expect(values()).toEqual([true])
+    expect(values()).toEqual([true, true])
     await render(false, false)
     await render(false, true)
-    expect(values()).toEqual([false])
+    expect(values()).toEqual([false, false])
   })
   it('focuses exactly one matching composer when the same session also has a tab', async () => {
     const side = session()

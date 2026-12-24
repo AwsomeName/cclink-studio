@@ -72,6 +72,7 @@ export function AgentPermissionModeMenu({
             <button
               key={option.value}
               className={option.value === mode ? 'selected' : ''}
+              disabled={disabled}
               onClick={() => {
                 setOpen(false)
                 onChange(option.value)

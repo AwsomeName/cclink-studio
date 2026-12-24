@@ -99,6 +99,9 @@ describe('unified Agent Panel production boundary', () => {
     )
     expect(viewSource).toContain('export function MessageTimeline')
     expect(viewSource).not.toContain('onSubmitChoices')
+    // Question drafts must live in the external store so side and center share state.
+    expect(viewSource).toContain('useQuestionDrafts')
+    expect(viewSource).not.toMatch(/useState.*QuestionDraft|QuestionDraft.*useState/u)
     expect(viewSource).toContain('export function NoticePermissionArea')
     expect(viewSource).not.toMatch(/<ContextBar|<EmptyState/u)
     expect(viewSource).toContain('export function ComposerFrame')
