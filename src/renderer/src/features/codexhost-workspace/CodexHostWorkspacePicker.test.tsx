@@ -11,6 +11,10 @@ import type {
 import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import {
+  beginWorkspaceRuntimeTransition,
+  isWorkspaceRuntimeTransitionCurrent,
+} from '../../utils/workspace-transition'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { useCodexHostSessionStore } from './codexhost-session-store'
 import { CodexHostWorkspacePicker } from './CodexHostWorkspacePicker'
@@ -654,6 +658,37 @@ describe('CodexHostWorkspacePicker', () => {
     }
   })
 
+  it('lets the user open the cloned folder after another workspace supersedes preparation', async () => {
+    vi.stubGlobal('crypto', { randomUUID: () => 'request-1' })
+    try {
+      const { onOpened } = await mountPicker()
+      await clickButton('浏览目录')
+      await clickButton('从 Git 克隆')
+      const input = container.querySelector<HTMLInputElement>('.chf-clone input')!
+      await act(async () => setInputValue(input, 'https://github.com/acme/web'))
+      let newer = 0
+      api.prepareOpen.mockImplementationOnce(async ({ path }) => {
+        newer = beginWorkspaceRuntimeTransition()
+        return {
+          success: true,
+          value: { ok: true, path, filesAvailable: true, machineName: 'Test' },
+        }
+      })
+      await clickButton('克隆并打开')
+      await flushMicrotasks()
+      expect(isWorkspaceRuntimeTransitionCurrent(newer)).toBe(true)
+      expect(openWorkspaceRef).not.toHaveBeenCalled()
+      expect(onOpened).not.toHaveBeenCalled()
+      await clickButton('打开项目')
+      await flushMicrotasks()
+      expect(openWorkspaceRef).toHaveBeenCalledTimes(1)
+      expect(api.cloneProject).toHaveBeenCalledTimes(1)
+      expect(onOpened).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps the folder position on return and hides cloning in a shared folder', async () => {
     await mountPicker()
     await clickButton('浏览目录')
@@ -672,6 +707,54 @@ describe('CodexHostWorkspacePicker', () => {
     await flushMicrotasks()
     await clickButton('浏览目录')
     expect(findButton('从 Git 克隆')).toBeUndefined()
+  })
+
+  it('normalizes a typed parent and rereads it only once after a failed clone', async () => {
+    vi.stubGlobal('crypto', { randomUUID: () => 'request-1' })
+    try {
+      api.directories.mockImplementation(async ({ path }) => ({
+        success: true,
+        value: { path, parent: null, children: [] },
+      }))
+      api.cloneProject.mockResolvedValue({
+        success: false,
+        error: { code: 'OCCUPIED', message: '目标目录已存在' },
+      })
+      await mountPicker()
+      const address = container.querySelector('input')!
+      await act(async () => setInputValue(address, '/Users/alice/Projects/'))
+      await clickButton('从 Git 克隆')
+      const url = container.querySelector<HTMLInputElement>('.chf-clone input')!
+      await act(async () => setInputValue(url, 'https://github.com/acme/web'))
+      await clickButton('克隆并打开')
+      await flushMicrotasks()
+      expect(api.cloneProject).toHaveBeenCalledWith(
+        expect.objectContaining({ parent: '/Users/alice/Projects' }),
+      )
+      expect(container.textContent).toContain('目标目录已存在')
+
+      await clickButton('← 返回目录')
+      await flushMicrotasks()
+      expect(api.directories.mock.calls).toEqual([
+        [{ machineId: STUDY_ID, path: '/Users/alice/Projects' }],
+      ])
+
+      // Losing and regaining the connection remounts the folder picker.
+      await clickButton('已知项目')
+      api.listProjects.mockResolvedValueOnce({
+        success: false,
+        error: { code: 'unreachable', message: '连接失败' },
+      })
+      await clickButton('刷新项目列表')
+      await flushMicrotasks()
+      expect(container.querySelector('.chf')).toBeNull()
+      await clickButton('刷新项目列表')
+      await flushMicrotasks()
+      expect(container.textContent).toContain('这台电脑上的项目')
+      expect(api.directories).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('keeps the original picker when the machine has no first-clone capability', async () => {

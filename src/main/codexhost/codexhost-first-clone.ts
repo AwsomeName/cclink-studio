@@ -36,12 +36,19 @@ const fail = (code: string, message: string) => ({
 const unknown = () => fail('CLONE_UNKNOWN', '无法确认克隆结果，请先检查目标目录，不要重复克隆。')
 const unavailable = () => fail('UNAVAILABLE', '当前连接尚不支持安全克隆。')
 const cancelled = () => fail('CANCELLED', '已取消克隆。')
+const revoked = () => fail('CONNECTION_CHANGED', '主机连接已变化，克隆已中止，请重试。')
+
+interface ActiveClone {
+  requestId: string
+  machineId: string
+  target: string
+  controller: AbortController
+  /** Stopped because the Host restarted or its connection changed, not by the user. */
+  revoked?: boolean
+}
 
 export class FirstClone {
-  private readonly active = new Map<
-    number,
-    { requestId: string; machineId: string; target: string; controller: AbortController }
-  >()
+  private readonly active = new Map<number, ActiveClone>()
   constructor(private readonly deps: Dependencies) {}
 
   options(machineId: string): RemoteCloneOptions {
@@ -54,7 +61,10 @@ export class FirstClone {
 
   reset(machineId?: string) {
     for (const item of this.active.values())
-      if (!machineId || machineId === item.machineId) item.controller.abort()
+      if (!machineId || machineId === item.machineId) {
+        if (!item.controller.signal.aborted) item.revoked = true
+        item.controller.abort()
+      }
   }
   close(owner: number, requestId?: string) {
     const item = this.active.get(owner)
@@ -83,7 +93,12 @@ export class FirstClone {
       return fail('BUSY', '已有克隆正在进行。')
     const controller = new AbortController()
     const { signal } = controller
-    this.active.set(owner, { requestId, machineId, target, controller })
+    const item: ActiveClone = { requestId, machineId, target, controller }
+    this.active.set(owner, item)
+    const stopped = () => (item.revoked ? revoked() : cancelled())
+    const aborted = new Promise<null>((resolve) =>
+      signal.addEventListener('abort', () => resolve(null), { once: true }),
+    )
     let started = false
     try {
       const connection = this.deps.connection(machineId)
@@ -100,15 +115,17 @@ export class FirstClone {
           executor.supports(now)
         )
       }
-      const root = await this.deps.prepare(machineId, parent)
-      if (signal.aborted) return cancelled()
-      if (!current() || !root.ok || !root.filesAvailable || root.path !== parent)
+      // Nothing was cloned yet, so a cancel need not wait for a slow or unreachable Host.
+      const root = await Promise.race([this.deps.prepare(machineId, parent), aborted])
+      if (!root || signal.aborted) return stopped()
+      if (!current()) return revoked()
+      if (!root.ok || !root.filesAvailable || root.path !== parent)
         return fail('INVALID_PATH', '无法确认远端父目录，请重新选择。')
       if (input.auth === 'saved' && !executor.connected())
         return fail('AUTH_FAILED', 'GitHub 连接已变化，请重新确认。')
       started = true
       const result = await executor.run(connection, input, signal)
-      if (result.kind === 'cancelled') return cancelled()
+      if (result.kind === 'cancelled') return stopped()
       if (!current()) return unknown()
       if (result.kind === 'occupied') return fail('OCCUPIED', '目标目录已存在，请更换子目录名。')
       if (result.kind === 'authentication')
@@ -118,8 +135,10 @@ export class FirstClone {
         { endpointId: machineId, workspaceId: target, path: target },
         'codexhost',
       )
-      const status = await this.deps.status(ref, signal)
+      // Git has exited. Stopping readback leaves the outcome unverified, never safe to replay.
+      const status = await Promise.race([this.deps.status(ref, signal), aborted])
       if (
+        !status ||
         !current() ||
         status.kind !== 'status' ||
         status.snapshot.repositoryRoot !== target ||
@@ -130,7 +149,8 @@ export class FirstClone {
       return { success: true, value: { path: target } }
     } catch {
       // Never propagate provider errors, terminal output, paths or authentication details.
-      return started ? unknown() : unavailable()
+      if (started) return unknown()
+      return signal.aborted ? stopped() : unavailable()
     } finally {
       this.active.delete(owner)
     }

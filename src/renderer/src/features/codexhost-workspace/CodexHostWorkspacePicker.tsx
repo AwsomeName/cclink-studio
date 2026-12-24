@@ -196,11 +196,9 @@ export function CodexHostWorkspacePicker({
           machineId: selectedMachine.id,
           path: candidatePath,
         })
-        if (
-          !mountedRef.current ||
-          openAttemptIdRef.current !== attemptId ||
-          !isWorkspaceRuntimeTransitionCurrent(generation)
-        ) {
+        if (!mountedRef.current || openAttemptIdRef.current !== attemptId) return
+        if (!isWorkspaceRuntimeTransitionCurrent(generation)) {
+          cancelPendingOpen()
           return
         }
 
@@ -252,7 +250,14 @@ export function CodexHostWorkspacePicker({
         })
       }
     },
-    [clearOpenTimers, onOpened, projects?.homeDir, projects?.machineName, selectedMachine],
+    [
+      cancelPendingOpen,
+      clearOpenTimers,
+      onOpened,
+      projects?.homeDir,
+      projects?.machineName,
+      selectedMachine,
+    ],
   )
 
   const openKeys = useMemo(

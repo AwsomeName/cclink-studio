@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useCallback, useState } from 'react'
 import type { CodexHostMachine } from '@shared/codexhost-workspace'
 import type { LocalWorkspaceRef, RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { IconClose, IconRefresh } from '../../components/common/Icons'
@@ -55,6 +55,7 @@ export function CodexHostProjectStep({
   const [cloneTarget, setCloneTarget] = useState<{ machineId: string; parent: string } | null>(null)
   const [cloneRunning, setCloneRunning] = useState(false)
   const [reload, setReload] = useState<{ path: string } | null>(null)
+  const clearReload = useCallback(() => setReload(null), [])
   const clone = cloneTarget?.machineId === machine.id ? cloneTarget : null
   const headerBusy = busy || (!!clone && cloneRunning)
 
@@ -199,6 +200,7 @@ export function CodexHostProjectStep({
           onOpenRemoteDevices={onOpenRemoteDevices}
           cloning={!!clone}
           reload={reload}
+          onReloadHandled={clearReload}
           onStartClone={(parent) => {
             onSearchChange(searchQuery)
             setCloneTarget({ machineId: machine.id, parent })

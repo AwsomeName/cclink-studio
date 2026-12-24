@@ -40,6 +40,8 @@ type Props = Pick<
   cloning: boolean
   /** A new object asks to read this folder again after a clone attempt. */
   reload: { path: string } | null
+  /** Drops the request, so that remounting after a refresh does not repeat it. */
+  onReloadHandled: () => void
   onStartClone: (parent: string) => void
 }
 type Tab = 'browse' | 'recent' | 'known'
@@ -64,6 +66,7 @@ export function CodexHostFolderPicker({
   onOpenRemoteDevices,
   cloning,
   reload,
+  onReloadHandled,
   onStartClone,
 }: Props): React.ReactElement {
   const [tab, setTab] = useState<Tab>('known')
@@ -135,8 +138,10 @@ export function CodexHostFolderPicker({
     latestBrowse.current = browse
   })
   useEffect(() => {
-    if (reload) void latestBrowse.current(reload.path)
-  }, [reload])
+    if (!reload) return
+    onReloadHandled()
+    void latestBrowse.current(reload.path)
+  }, [reload, onReloadHandled])
   useEffect(() => {
     const api = window.cclinkStudio.codexHostWorkspace
     return () => {

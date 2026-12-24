@@ -28,6 +28,7 @@ function client(origin, token) {
   return web
 }
 async function run({ root, origin, token, sessionId, src, mode, marker, challenged, signal }) {
+  signal?.throwIfAborted()
   assert(/^https:\/\/127\.0\.0\.1:\d+\/fixture\.git$/.test(src))
   assert(/^[a-f0-9]{64}$/.test(marker))
   const cwd = join(root, 'parent')
@@ -39,17 +40,19 @@ async function run({ root, origin, token, sessionId, src, mode, marker, challeng
   })
   let socket
   try {
+    // Cancellation during terminal/create still needs terminal/close, but no socket.
+    signal?.throwIfAborted()
     assert(info.cwd === cwd && info.id === id && info.state === 'running')
     const streamId = randomUUID()
     socket = new WebSocket(origin.replace('http:', 'ws:') + '/api/remote.mux', {
       headers: { Authorization: 'Bearer ' + token },
       handshakeTimeout: 6000,
     })
-    signal?.throwIfAborted()
     const abort = () => socket.terminate()
     signal?.addEventListener('abort', abort, { once: true })
     socket.once('close', () => signal?.removeEventListener('abort', abort))
     await once(socket, 'open')
+    signal?.throwIfAborted()
     let sequence = 0,
       screen = '',
       sent = false,
@@ -79,6 +82,7 @@ async function run({ root, origin, token, sessionId, src, mode, marker, challeng
       socket.on('error', reject)
       socket.on('close', () => reject(Error('stream closed')))
       socket.on('message', (data) => {
+        if (signal?.aborted) return
         const frame = JSON.parse(String(data))
         const item = frame.value
         if (frame.type === 'error') return reject(Error(frame.error.code))
@@ -139,6 +143,7 @@ module.exports = (runtime) => {
     supports,
     connected: () => false,
     async run(c, input, signal) {
+      signal.throwIfAborted()
       assert(supports(c) && input.parent === parent && input.name === 'picker')
       assert(input.url === 'https://github.com/fixture/picker.git' && input.auth === 'temporary')
       assert(createHash('sha256').update(input.token).digest('hex') === config.hash)

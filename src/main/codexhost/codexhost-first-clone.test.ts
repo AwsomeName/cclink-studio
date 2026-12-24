@@ -103,11 +103,60 @@ describe('remote first clone', () => {
     const { service, host, run } = setup()
     const pending = service.start(1, input)
     host.origin = 'https://other.invalid'
-    expect((await pending).success).toBe(false)
+    expect(await pending).toMatchObject({ error: { code: 'CONNECTION_CHANGED' } })
     const second = service.start(2, input)
     service.close(2)
     expect((await second).success).toBe(false)
     expect(run).not.toHaveBeenCalled()
+  })
+  it('cancels at once while the parent check hangs, and frees the window for a new clone', async () => {
+    const { service, prepare, run } = setup()
+    prepare.mockImplementationOnce(() => new Promise(() => {}))
+    const pending = service.start(1, input)
+    service.close(1, input.requestId)
+    expect(await pending).toMatchObject({ success: false, error: { code: 'CANCELLED' } })
+    expect(run).not.toHaveBeenCalled()
+    expect(await service.start(1, { ...input, requestId: randomUUID() })).toEqual({
+      success: true,
+      value: { path },
+    })
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+  it('leaves the outcome unknown when cancelled during a stalled Git status check', async () => {
+    const { service, status, run } = setup()
+    status.mockImplementationOnce(() => {
+      service.close(1, input.requestId)
+      return new Promise(() => {})
+    })
+    expect(await service.start(1, input)).toMatchObject({
+      success: false,
+      error: { code: 'CLONE_UNKNOWN' },
+    })
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+  it('does not report a Host restart as a user cancellation', async () => {
+    const { service, prepare, run } = setup()
+    // The parent check itself may discover the restart and reset the machine.
+    prepare.mockImplementationOnce(async () => {
+      service.reset(input.machineId)
+      return { ok: true, path: input.parent, filesAvailable: true, machineName: 'Test' }
+    })
+    const changed = { success: false, error: { code: 'CONNECTION_CHANGED' } }
+    expect(await service.start(1, input)).toMatchObject(changed)
+    expect(run).not.toHaveBeenCalled()
+
+    run.mockImplementationOnce(async () => {
+      service.reset(input.machineId)
+      return { kind: 'cancelled' }
+    })
+    expect(await service.start(1, input)).toMatchObject(changed)
+
+    run.mockImplementationOnce(async () => {
+      service.close(1, input.requestId)
+      service.reset(input.machineId)
+      return { kind: 'cancelled' }
+    })
+    expect(await service.start(1, input)).toMatchObject({ error: { code: 'CANCELLED' } })
   })
   it('blocks duplicate work and drops results after revocation without leaking errors', async () => {
     const { service, run, status } = setup()
