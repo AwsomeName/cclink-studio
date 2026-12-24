@@ -70,6 +70,36 @@ export function composerFocusMatches(event: Event, conversationId?: string): boo
   return !(event instanceof CustomEvent) || event.detail === conversationId
 }
 
+/** Style-based so it also covers panels kept mounted under a `display: none` ancestor. */
+export function isElementShown(element: Element): boolean {
+  if (element.closest('[hidden],[inert]')) return false
+  if (getComputedStyle(element).visibility === 'hidden') return false
+  for (let node: Element | null = element; node; node = node.parentElement)
+    if (getComputedStyle(node).display === 'none') return false
+  return true
+}
+
+/**
+ * The composer a focus request lands on: usable, shown, side panel before tabs.
+ * The same session can be open in both, so resolve once by layout, never by mount order.
+ */
+export function findAgentComposer(
+  matches: (conversationId?: string) => boolean = () => true,
+): HTMLTextAreaElement | null {
+  const candidates = Array.from(
+    document.querySelectorAll<HTMLTextAreaElement>('.agent-panel textarea.agent-input'),
+  ).filter(
+    (input) =>
+      !input.disabled &&
+      matches(
+        input.closest<HTMLElement>('[data-agent-landmark="composer"]')?.dataset
+          .agentCommandConversation,
+      ) &&
+      isElementShown(input),
+  )
+  return candidates.find((input) => input.closest('.agent-panel-side')) ?? candidates[0] ?? null
+}
+
 /** Only navigate to a range that still names the original source. Never clamp stale lines. */
 export function resolveMarkdownRevealRange(
   markdown: string,

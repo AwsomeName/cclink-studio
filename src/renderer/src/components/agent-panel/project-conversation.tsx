@@ -50,6 +50,7 @@ import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-sh
 import {
   AGENT_FOCUS_COMPOSER_EVENT,
   composerFocusMatches,
+  findAgentComposer,
 } from '../../features/markdown/markdown-navigation'
 import { useToastStore } from '../common/Toast'
 import {
@@ -405,17 +406,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     const focus = (event: Event) => {
       const node = textareaRef.current
       if (!node || event.defaultPrevented) return
-      // The same session can also be open in a tab. Resolve once by layout, never mount order.
-      const candidates = Array.from(
-        document.querySelectorAll<HTMLTextAreaElement>('.agent-panel textarea.agent-input'),
-      ).filter((input) => {
-        if (input.closest('[hidden],[inert]')) return false
-        const wrap = input.closest<HTMLElement>('[data-agent-landmark="composer"]')
-        return composerFocusMatches(event, wrap?.dataset.agentCommandConversation)
-      })
-      const selected =
-        candidates.find((input) => input.closest('.agent-panel-side')) ?? candidates[0]
-      if (selected === node) node.focus()
+      if (findAgentComposer((id) => composerFocusMatches(event, id)) === node) node.focus()
     }
     window.addEventListener(AGENT_FOCUS_COMPOSER_EVENT, focus)
     return () => window.removeEventListener(AGENT_FOCUS_COMPOSER_EVENT, focus)

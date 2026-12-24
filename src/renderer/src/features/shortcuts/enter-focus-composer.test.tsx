@@ -1,0 +1,271 @@
+// @vitest-environment jsdom
+import * as React from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isValidKeyChord } from '@shared/keybindings'
+import { createAgentCommands } from '../../bootstrap/commands/agent-commands'
+import {
+  ProjectConversation,
+  type ProjectSession,
+} from '../../components/agent-panel/project-conversation'
+import { registerFloatingSurface } from '../../components/common/floating-surface-registry'
+import { useCommandStore } from '../../stores/command-store'
+import { startShortcutCapture, stopShortcutCapture } from './shortcut-capture'
+import { useShortcutRouter } from './use-shortcut-router'
+
+// Xterm measures a canvas on import. Terminals are outside these tests.
+vi.mock('@xterm/xterm', () => ({ Terminal: class {} }))
+
+function session(variant: 'side' | 'center' = 'side'): ProjectSession {
+  return {
+    title: '会话',
+    context: { activeWorkspaceRef: { kind: 'global' } },
+    runtime: 'remote',
+    variant,
+    timelineKey: 'device/project/' + variant,
+    status: { tone: 'ready', label: '就绪', detail: '' },
+    diagnostics: { state: 'enabled', label: '诊断', onInvoke: vi.fn() },
+    permissions: [],
+    notices: [],
+    timeline: [],
+    input: {
+      textareaRef: React.createRef(),
+      available: true,
+      running: false,
+      value: '未发送的草稿',
+      onChange: vi.fn(),
+      onSubmit: vi.fn(),
+      onStop: vi.fn(),
+      stopCapability: { state: 'enabled' },
+      toolbar: { runtime: { label: 'Codex' } },
+    },
+  }
+}
+
+function Harness({ children }: { children?: React.ReactNode }) {
+  useShortcutRouter()
+  return <>{children}</>
+}
+
+let host: HTMLDivElement
+let root: Root
+
+const render = (children?: React.ReactNode) =>
+  React.act(async () => root.render(<Harness>{children}</Harness>))
+
+async function press(
+  init: KeyboardEventInit = {},
+  target: Element = document.activeElement ?? document.body,
+): Promise<KeyboardEvent> {
+  const event = new KeyboardEvent('keydown', {
+    key: 'Enter',
+    code: 'Enter',
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  })
+  await React.act(async () => {
+    target.dispatchEvent(event)
+  })
+  return event
+}
+
+function append(tag: string, attributes: Record<string, string>): HTMLElement {
+  const node = document.createElement(tag)
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value)
+  return document.body.appendChild(node)
+}
+
+beforeEach(() => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
+  vi.stubGlobal('requestAnimationFrame', () => 0)
+  Object.defineProperty(window, 'cclinkStudio', {
+    configurable: true,
+    value: { window: { focusRenderer: async () => {} }, browser: {} },
+  })
+  useCommandStore.setState({ commands: [], paletteOpen: false })
+  useCommandStore.getState().registerCommands(createAgentCommands())
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  stopShortcutCapture()
+  await React.act(async () => root.unmount())
+  document.body.replaceChildren()
+  useCommandStore.setState({ commands: [], paletteOpen: false })
+  Reflect.deleteProperty(window, 'cclinkStudio')
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('plain Enter on a blank workbench', () => {
+  it.each(['Enter', 'NumpadEnter'])('focuses the composer without sending on %s', async (code) => {
+    const data = session()
+    await render(<ProjectConversation session={data} />)
+    expect(document.activeElement).toBe(document.body)
+
+    const first = await press({ code })
+    expect(first.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(data.input.textareaRef.current)
+    expect(data.input.onSubmit).not.toHaveBeenCalled()
+    expect(data.input.onChange).not.toHaveBeenCalled()
+  })
+
+  it('also accepts the document element as the blank target', async () => {
+    const data = session()
+    await render(<ProjectConversation session={data} />)
+    await press({}, document.documentElement)
+    expect(document.activeElement).toBe(data.input.textareaRef.current)
+  })
+
+  it('swallows the rest of a long press, then lets a new Enter send as before', async () => {
+    const data = session()
+    await render(<ProjectConversation session={data} />)
+    await press()
+    const reachedInput = vi.fn()
+    data.input.textareaRef.current!.addEventListener('keydown', reachedInput)
+
+    for (let i = 0; i < 3; i++) expect((await press({ repeat: true })).defaultPrevented).toBe(true)
+    // Adding a modifier mid-press must not turn the repeats into new lines.
+    await press({ key: 'Shift', code: 'ShiftLeft', shiftKey: true })
+    reachedInput.mockClear()
+    expect((await press({ repeat: true, shiftKey: true })).defaultPrevented).toBe(true)
+    expect(reachedInput).not.toHaveBeenCalled()
+    expect(data.input.onSubmit).not.toHaveBeenCalled()
+
+    await press()
+    expect(reachedInput).toHaveBeenCalledOnce()
+    expect(data.input.onSubmit).toHaveBeenCalledOnce()
+  })
+
+  it('ignores a repeat whose press started elsewhere', async () => {
+    await render(<ProjectConversation session={session()} />)
+    expect((await press({ repeat: true })).defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('leaves Shift+Enter in a focused composer alone', async () => {
+    const data = session()
+    await render(<ProjectConversation session={data} />)
+    data.input.textareaRef.current!.focus()
+    expect((await press({ shiftKey: true })).defaultPrevented).toBe(false)
+    expect(data.input.onSubmit).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['Shift', { shiftKey: true }],
+    ['Control', { ctrlKey: true }],
+    ['Alt', { altKey: true }],
+    ['Meta', { metaKey: true }],
+    ['composition', { isComposing: true }],
+    ['IME key code', { keyCode: 229 }],
+  ])('does not act on Enter with %s', async (_name, init) => {
+    await render(<ProjectConversation session={session()} />)
+    expect((await press(init)).defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it.each([
+    ['input', {}],
+    ['textarea', {}],
+    ['button', {}],
+    ['div', { contenteditable: 'true', tabindex: '0' }],
+    ['div', { tabindex: '-1' }],
+  ] as const)('does not take Enter from a focused %s %o', async (tag, attributes) => {
+    await render(<ProjectConversation session={session()} />)
+    const control = append(tag, attributes)
+    control.focus()
+    expect(document.activeElement).toBe(control)
+    expect((await press()).defaultPrevented).toBe(false)
+    // The target and the active element must both be blank.
+    expect((await press({}, document.body)).defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(control)
+  })
+
+  it.each([
+    ['dialog', { open: '' }],
+    ['div', { role: 'dialog' }],
+    ['div', { role: 'alertdialog' }],
+    ['div', { role: 'menu' }],
+  ] as const)('does not act behind an open %s %o', async (tag, attributes) => {
+    await render(<ProjectConversation session={session()} />)
+    append(tag, attributes)
+    expect((await press()).defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('does not act behind a floating surface or the command palette', async () => {
+    await render(<ProjectConversation session={session()} />)
+    const release = registerFloatingSurface()
+    expect((await press()).defaultPrevented).toBe(false)
+    release()
+    useCommandStore.setState({ paletteOpen: true })
+    expect((await press()).defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('leaves Enter to shortcut recording and keeps it unbindable', async () => {
+    await render(<ProjectConversation session={session()} />)
+    startShortcutCapture('recording', vi.fn())
+    await press()
+    expect(document.activeElement).toBe(document.body)
+    expect(isValidKeyChord({ code: 'Enter', modifiers: [] })).toBe(false)
+    expect(
+      createAgentCommands().find((command) => command.id === 'agent.focusComposer')?.shortcutPolicy,
+    ).toBeUndefined()
+  })
+
+  it('does not consume Enter without a usable, visible composer', async () => {
+    await render()
+    expect((await press()).defaultPrevented).toBe(false)
+
+    const disabled = session()
+    disabled.input.disabled = true
+    await render(<ProjectConversation session={disabled} />)
+    expect((await press()).defaultPrevented).toBe(false)
+
+    for (const props of [
+      { hidden: true },
+      { style: { display: 'none' } },
+      { style: { visibility: 'hidden' as const } },
+    ]) {
+      await render(
+        <div {...props}>
+          <ProjectConversation session={session()} />
+        </div>,
+      )
+      expect((await press()).defaultPrevented).toBe(false)
+      expect(document.activeElement).toBe(document.body)
+    }
+  })
+
+  it('prefers the side panel and falls back to the tab when the side is hidden', async () => {
+    const side = session()
+    const tab = session('center')
+    const view = (display?: string) => (
+      <>
+        <ProjectConversation session={tab} />
+        <div style={{ display }}>
+          <ProjectConversation session={side} />
+        </div>
+      </>
+    )
+    await render(view())
+    await press()
+    expect(document.activeElement).toBe(side.input.textareaRef.current)
+
+    side.input.textareaRef.current!.blur()
+    await render(view('none'))
+    await press()
+    expect(document.activeElement).toBe(tab.input.textareaRef.current)
+  })
+})

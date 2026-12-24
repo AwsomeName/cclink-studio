@@ -13,6 +13,7 @@ import { useCodexHostSessionStore } from '../../features/codexhost-workspace/cod
 import {
   captureActiveWorkspaceTarget,
   isWorkspaceTargetCurrent,
+  useWorkspaceStore,
 } from '../../stores/workspace-store'
 import {
   activeProjectSource,
@@ -20,7 +21,7 @@ import {
   startProjectConversation,
   selectedProjectConversation,
 } from '../../features/agent-conversations/project-conversations'
-import { focusAgentComposer } from '../../features/markdown/markdown-navigation'
+import { findAgentComposer, focusAgentComposer } from '../../features/markdown/markdown-navigation'
 import { workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
 import {
   AGENT_FOLLOW_UP,
@@ -133,6 +134,18 @@ export function createAgentCommands(): Command[] {
       label: '打开项目会话列表',
       category: 'Agent',
       action: () => useUIStore.getState().showAgentSessions(),
+    },
+    {
+      // Plain Enter on a blank workbench is routed here by the shortcut router. It is a fixed
+      // interaction, not a configurable binding, so no shortcutPolicy is declared.
+      id: 'agent.focusComposer',
+      label: '聚焦对话输入框',
+      category: 'Agent',
+      enabled: () => ({
+        enabled: !useWorkspaceStore.getState().committing && findAgentComposer() !== null,
+        reason: '当前没有可用的对话输入框',
+      }),
+      action: () => focusAgentComposer(),
     },
     {
       id: 'agent.newConversation',

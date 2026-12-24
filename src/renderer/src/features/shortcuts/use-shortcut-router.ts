@@ -19,6 +19,7 @@ import {
 } from '../context-actions/editor-context-surface'
 import { terminalContextTarget } from '../context-actions/terminal-context-surface'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
+import { isElementShown } from '../markdown/markdown-navigation'
 import { isAnyFloatingSurfaceOpen } from '../../components/common/floating-surface-registry'
 import { resolveEffectiveKeybindings } from './keybinding-resolver'
 import type { EffectiveKeybinding } from './keybinding-resolver'
@@ -122,10 +123,13 @@ export function selectShortcutBinding(
 
 /** 快捷键路由用的可用性判断；Agent 作用域依赖输入框目标，不在这里预判。 */
 export function isShortcutBindingAvailable(binding: EffectiveKeybinding): boolean {
-  if (binding.scope === 'agent') return true
+  return binding.scope === 'agent' || isShortcutCommandAvailable(binding.commandId)
+}
+
+function isShortcutCommandAvailable(commandId: string): boolean {
   const command = useCommandStore
     .getState()
-    .commands.find((candidate) => candidate.id === binding.commandId)
+    .commands.find((candidate) => candidate.id === commandId)
   if (!command) return false
   try {
     const context = { source: 'shortcut' as const }
@@ -146,6 +150,39 @@ export function shouldSuppressShortcutForUi(input: {
 }): boolean {
   if (input.paletteOpen && input.commandId !== 'workbench.showCommands') return true
   return input.contextMenuOpen || input.floatingSurfaceOpen || input.dialogOpen
+}
+
+const FOCUS_COMPOSER_COMMAND = 'agent.focusComposer'
+
+function isBlankDocument(target: EventTarget | null): boolean {
+  return target === document.body || target === document.documentElement
+}
+
+/** Plain Enter with no focused control, no open layer and a composer ready to take focus. */
+function shouldEnterFocusComposer(event: KeyboardEvent): boolean {
+  return (
+    event.key === 'Enter' &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    isBlankDocument(event.target) &&
+    (!document.activeElement || isBlankDocument(document.activeElement)) &&
+    !shouldSuppressShortcutForUi({
+      commandId: FOCUS_COMPOSER_COMMAND,
+      paletteOpen: useCommandStore.getState().paletteOpen,
+      contextMenuOpen: useContextMenuStore.getState().open,
+      floatingSurfaceOpen: isAnyFloatingSurfaceOpen(),
+      dialogOpen: Boolean(
+        document.querySelector('[role="dialog"], [aria-modal="true"], dialog[open]'),
+      ),
+    }) &&
+    // Some menus and inline confirmations do not register as floating surfaces.
+    !Array.from(document.querySelectorAll('[role="menu"], [role="alertdialog"]')).some(
+      isElementShown,
+    ) &&
+    isShortcutCommandAvailable(FOCUS_COMPOSER_COMMAND)
+  )
 }
 
 export function composerCommandTarget(target: EventTarget | null): ContextTarget | undefined {
@@ -244,6 +281,7 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
     const mac = isMacPlatform(navigator.platform)
     let pendingHelp: ShortcutHelpContext | null = null
     let inputRevision = 0
+    let enterFocusedComposer = false
     const hold = createCommandHoldHint({
       canShow: () =>
         Boolean(pendingHelp) &&
@@ -341,8 +379,24 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
         void executeCommand('editor.selectAll', { source: 'shortcut' })
         return
       }
+      if (event.key === 'Enter') {
+        if (!event.repeat) enterFocusedComposer = false
+        else if (enterFocusedComposer) {
+          // Still the press that moved focus: it must not send, pick a candidate or add a line.
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          return
+        }
+      }
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat)
         return
+      if (shouldEnterFocusComposer(event)) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        enterFocusedComposer = true
+        void executeCommand(FOCUS_COMPOSER_COMMAND, { source: 'shortcut' })
+        return
+      }
       const chord = keyChordFromKeyboardEvent(event, isMacPlatform(navigator.platform))
       if (!chord) return
       const chordId = keyChordId(chord)
