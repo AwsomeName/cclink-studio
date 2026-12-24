@@ -1,0 +1,1462 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Studio 长文本粘贴转 .txt 附件 — 高保真交互原型</title>
+  <style>
+    :root {
+      --bg-stage: #0c0e13;
+      --bg-panel: #14161b;
+      --bg-surface: #1a1e26;
+      --bg-card: #151922;
+      --bg-card-hover: #1b2230;
+      --bg-bubble: #1d2432;
+      --border-subtle: #232732;
+      --border-default: #2c3240;
+      --border-bubble: #2f3b52;
+      --border-focus: #4d88e8;
+      --text-primary: #e9edf5;
+      --text-secondary: #98a2b3;
+      --text-muted: #707989;
+      --accent-blue: #5898ff;
+      --accent-blue-bg: rgba(88, 152, 255, 0.14);
+      --danger-text: #f5a3a3;
+      --danger-dot: #ef4d4d;
+      --danger-bg: #291e22;
+      --danger-border: #462f37;
+      --warn-bg: rgba(239, 166, 68, 0.12);
+      --warn-border: rgba(239, 166, 68, 0.35);
+      --warn-text: #f6c478;
+      --radius-panel: 12px;
+      --radius-card: 8px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: radial-gradient(circle at 50% 0%, #151a24 0%, var(--bg-stage) 65%);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px 12px 24px;
+      gap: 12px;
+    }
+
+    /* 独立演示控制条 */
+    .demo-bar {
+      width: min(560px, 100%);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 7px 11px;
+      background: rgba(24, 27, 35, 0.92);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      font-size: 12px;
+    }
+
+    .demo-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .demo-tag-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent-blue);
+      box-shadow: 0 0 6px rgba(88, 152, 255, 0.7);
+    }
+
+    .demo-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .demo-btn {
+      appearance: none;
+      border: 1px solid var(--border-default);
+      background: #1d212b;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 11.5px;
+      line-height: 1;
+      padding: 6px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .demo-btn:hover {
+      background: #252b38;
+      border-color: #3d465a;
+    }
+
+    .demo-btn.active {
+      background: var(--accent-blue-bg);
+      border-color: rgba(88, 152, 255, 0.55);
+      color: #a8cbff;
+    }
+
+    /* Studio 右侧深色会话面板 */
+    .studio-panel {
+      width: 540px;
+      max-width: 100%;
+      height: min(760px, calc(100vh - 116px));
+      min-height: 540px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-panel);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.48);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: width 0.22s ease;
+    }
+
+    .studio-panel.narrow {
+      width: 350px;
+    }
+
+    /* 远程标题栏（参考 remote-header.png） */
+    .panel-header {
+      height: 46px;
+      flex-shrink: 0;
+      padding: 0 12px 0 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #15171d;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .header-indicator {
+      width: 3px;
+      height: 15px;
+      border-radius: 2px;
+      background: var(--accent-blue);
+      box-shadow: 0 0 8px rgba(88, 152, 255, 0.65);
+      flex-shrink: 0;
+    }
+
+    .header-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .header-pencil {
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+      opacity: 0.85;
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: #1e222b;
+      border: 1px solid #2e3442;
+      color: #c2cad8;
+      font-size: 11.5px;
+      line-height: 1.3;
+      user-select: none;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #8496ad;
+    }
+
+    .header-icon-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      border: 1px solid var(--border-subtle);
+      background: #1b1e25;
+      color: #9ba4b4;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: default;
+      user-select: none;
+    }
+
+    /* 消息滚动区 */
+    .messages-area {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      scroll-behavior: smooth;
+    }
+
+    .messages-area::-webkit-scrollbar {
+      width: 6px;
+    }
+    .messages-area::-webkit-scrollbar-thumb {
+      background: #272c38;
+      border-radius: 3px;
+    }
+
+    .session-hint {
+      align-self: center;
+      font-size: 11px;
+      color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.04);
+      padding: 3px 10px;
+      border-radius: 999px;
+    }
+
+    /* 右对齐用户气泡 */
+    .msg-row {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+    }
+
+    .user-bubble {
+      max-width: 88%;
+      background: var(--bg-bubble);
+      border: 1px solid var(--border-bubble);
+      border-radius: 12px 12px 4px 12px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+    }
+
+    .studio-panel.narrow .user-bubble {
+      max-width: 94%;
+    }
+
+    .bubble-attachments {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .bubble-text {
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--text-primary);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .msg-time {
+      font-size: 10.5px;
+      color: var(--text-muted);
+      padding-right: 2px;
+    }
+
+    /* 紧凑 .txt 文件卡（气泡内 & 草稿区共用） */
+    .file-card {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 9px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-card);
+      cursor: pointer;
+      min-width: 0;
+      max-width: 100%;
+      transition: border-color 0.15s ease, background 0.15s ease;
+      text-align: left;
+    }
+
+    .file-card:hover {
+      background: var(--bg-card-hover);
+      border-color: rgba(88, 152, 255, 0.55);
+    }
+
+    .file-card:focus-visible {
+      outline: 2px solid var(--border-focus);
+      outline-offset: 1px;
+    }
+
+    .file-icon {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      background: rgba(88, 152, 255, 0.12);
+      border: 1px solid rgba(88, 152, 255, 0.25);
+      color: #7ab0ff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .file-info {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      flex: 1;
+      gap: 1px;
+    }
+
+    .file-name {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .file-meta {
+      font-size: 10.5px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .file-remove {
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      padding: 0;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+
+    .file-remove:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-primary);
+    }
+
+    /* 底部输入区（参考 studio.png） */
+    .composer-wrap {
+      flex-shrink: 0;
+      padding: 8px 12px 12px;
+      border-top: 1px solid var(--border-subtle);
+      background: var(--bg-panel);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .inline-notice {
+      display: none;
+      align-items: flex-start;
+      gap: 7px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+
+    .inline-notice.show {
+      display: flex;
+    }
+
+    .inline-notice.info {
+      background: rgba(88, 152, 255, 0.1);
+      border: 1px solid rgba(88, 152, 255, 0.3);
+      color: #b7d3ff;
+    }
+
+    .inline-notice.error {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    .notice-text {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .notice-close {
+      border: none;
+      background: transparent;
+      color: inherit;
+      opacity: 0.75;
+      cursor: pointer;
+      padding: 0 2px;
+      font-size: 13px;
+      line-height: 1;
+    }
+
+    .notice-close:hover {
+      opacity: 1;
+    }
+
+    .composer-box {
+      background: var(--bg-surface);
+      border: 1.5px solid #2d3546;
+      border-radius: 12px;
+      padding: 8px 10px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .composer-box:focus-within {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 1px rgba(77, 136, 232, 0.25);
+    }
+
+    .composer-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      user-select: none;
+    }
+
+    .composer-top-left {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .composer-top-right {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      flex-shrink: 0;
+      opacity: 0.85;
+    }
+
+    .studio-panel.narrow .composer-top-right {
+      display: none;
+    }
+
+    /* 草稿附件条 */
+    .draft-attachments {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .draft-attachments:empty {
+      display: none;
+    }
+
+    .draft-attachments .file-card {
+      flex: 0 1 220px;
+      padding: 5px 8px;
+    }
+
+    .studio-panel.narrow .draft-attachments .file-card {
+      flex: 1 1 100%;
+    }
+
+    .composer-textarea {
+      width: 100%;
+      min-height: 44px;
+      max-height: 132px;
+      resize: none;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.5;
+      padding: 2px 0;
+    }
+
+    .composer-textarea::placeholder {
+      color: #677080;
+    }
+
+    .composer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-top: 2px;
+    }
+
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    .toolbar-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 11.5px;
+      color: #8b94a5;
+      padding: 3px 5px;
+      border-radius: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      user-select: none;
+    }
+
+    .studio-panel.narrow .toolbar-chip-perm {
+      max-width: 108px;
+    }
+
+    .studio-panel.narrow .toolbar-chip-model {
+      max-width: 72px;
+    }
+
+    .toolbar-icon {
+      color: #848d9e;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .send-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      border: none;
+      background: #333947;
+      color: #8791a3;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: not-allowed;
+      transition: background 0.15s ease, color 0.15s ease, transform 0.1s ease;
+    }
+
+    .send-btn.ready {
+      background: #4d88e8;
+      color: #ffffff;
+      cursor: pointer;
+    }
+
+    .send-btn.ready:hover {
+      background: #5b95f2;
+    }
+
+    .send-btn.ready:active {
+      transform: scale(0.96);
+    }
+
+    /* 纯文本预览弹窗 */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(6, 8, 12, 0.74);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 100;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-dialog {
+      width: min(680px, 100%);
+      max-height: calc(100vh - 40px);
+      background: #171a22;
+      border: 1px solid #2d3444;
+      border-radius: 12px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .modal-header {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: #1a1e28;
+    }
+
+    .modal-title-group {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .modal-title-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .modal-filename {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .modal-meta {
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .modal-close-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      border: 1px solid var(--border-subtle);
+      background: #202531;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .modal-close-btn:hover {
+      background: #293040;
+      color: var(--text-primary);
+    }
+
+    .modal-body {
+      flex: 1;
+      overflow: auto;
+      padding: 12px 14px;
+      background: #111319;
+    }
+
+    .modal-pre {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      color: #d8dfec;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .modal-footer {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border-subtle);
+      background: #181c24;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .modal-footer-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .modal-btn {
+      appearance: none;
+      border: 1px solid var(--border-default);
+      background: #222734;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12px;
+      padding: 6px 11px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .modal-btn:hover {
+      background: #2b3243;
+      border-color: #3f4a61;
+    }
+
+    .modal-btn.primary {
+      background: #4d88e8;
+      border-color: #4d88e8;
+      color: #ffffff;
+    }
+
+    .modal-btn.primary:hover {
+      background: #5b95f2;
+    }
+
+    .modal-btn.restore {
+      background: rgba(88, 152, 255, 0.12);
+      border-color: rgba(88, 152, 255, 0.35);
+      color: #a9ccff;
+    }
+
+    .modal-btn.restore:hover {
+      background: rgba(88, 152, 255, 0.2);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <!-- 小型独立演示控制条 -->
+  <div class="demo-bar" role="region" aria-label="原型演示控制条">
+    <div class="demo-tag">
+      <span class="demo-tag-dot" aria-hidden="true"></span>
+      <span>原型演示 · 仅在本页模拟（不联网 / 不持久化）</span>
+    </div>
+    <div class="demo-actions">
+      <button type="button" class="demo-btn active" id="btnWide">宽栏</button>
+      <button type="button" class="demo-btn" id="btnNarrow">350px 窄栏</button>
+      <button type="button" class="demo-btn" id="btnSimPaste">模拟粘贴日志</button>
+      <button type="button" class="demo-btn" id="btnReset">重置</button>
+    </div>
+  </div>
+
+  <!-- Studio 右侧深色会话面板 -->
+  <main class="studio-panel" id="studioPanel" aria-label="Studio 远程会话面板">
+    <!-- 远程标题栏 -->
+    <header class="panel-header">
+      <div class="header-left">
+        <span class="header-indicator" aria-hidden="true"></span>
+        <span class="header-title">远程会话</span>
+        <span class="header-pencil" title="会话名称（外观参考）" aria-hidden="true">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+            <path d="M11.6 2.4a1.4 1.4 0 0 1 2 2L5.5 12.5 2.5 13.5l1-3 8.1-8.1Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+      </div>
+      <div class="header-right">
+        <span class="status-pill" title="远程连接状态（外观参考）">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>空闲</span>
+        </span>
+        <span class="header-icon-btn" title="会话面板（外观参考）" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <rect x="2.2" y="2.8" width="11.6" height="10.4" rx="2" stroke="currentColor" stroke-width="1.3"/>
+            <path d="M8.5 8H4.8m0 0 1.6-1.6M4.8 8l1.6 1.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span class="header-icon-btn" title="会话摘要（外观参考）" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <rect x="3.5" y="2.8" width="9" height="11" rx="1.6" stroke="currentColor" stroke-width="1.3"/>
+            <path d="M6 2.8v-.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v.5M5.8 6.5h4.4M5.8 9h4.4M5.8 11.3h2.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+          </svg>
+        </span>
+      </div>
+    </header>
+
+    <!-- 消息区 -->
+    <section class="messages-area" id="messagesArea" aria-label="会话消息列表"></section>
+
+    <!-- 底部输入区 -->
+    <footer class="composer-wrap">
+      <div class="inline-notice" id="inlineNotice" role="status" aria-live="polite">
+        <span class="notice-text" id="noticeText"></span>
+        <button type="button" class="notice-close" id="noticeClose" aria-label="关闭提示">×</button>
+      </div>
+
+      <div class="composer-box">
+        <div class="draft-attachments" id="draftAttachments" aria-label="待发送的粘贴文本附件"></div>
+
+        <textarea
+          id="composerInput"
+          class="composer-textarea"
+          rows="2"
+          placeholder="输入问题，或直接粘贴长日志（≥2000 字符或 ≥40 行自动转为 .txt 附件）…"
+          aria-label="消息输入框"
+        ></textarea>
+
+        <div class="composer-toolbar">
+          <div class="toolbar-left">
+            <span class="toolbar-icon" title="添加附件（外观参考）" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path d="M11.8 7.2 7 12a2.6 2.6 0 0 1-3.7-3.7l5.6-5.6a1.7 1.7 0 0 1 2.4 2.4L6.1 10.3a.85.85 0 0 1-1.2-1.2l4.4-4.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <span class="toolbar-chip toolbar-chip-model" title="模型与运行端（外观参考）">
+              <span>CodexHost</span>
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="m3 4.5 3 3 3-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <span class="toolbar-chip toolbar-chip-perm" title="执行权限（外观参考）">
+              <span>权限: 自动</span>
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="m3 4.5 3 3 3-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </div>
+
+          <div class="toolbar-right">
+            <span class="toolbar-icon" title="快捷指令（外观参考）" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path d="M3 4.2A1.7 1.7 0 0 1 4.7 2.5h6.6A1.7 1.7 0 0 1 13 4.2v4.6a1.7 1.7 0 0 1-1.7 1.7H7.2L4.3 13v-2.5H4.7A1.7 1.7 0 0 1 3 8.8V4.2Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span class="toolbar-icon" title="语音输入（外观参考）" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <rect x="6" y="2.2" width="4" height="6.8" rx="2" stroke="currentColor" stroke-width="1.25"/>
+                <path d="M3.8 7.5a4.2 4.2 0 0 0 8.4 0M8 11.7v2.1" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <button type="button" class="send-btn" id="sendBtn" title="发送（Enter）" aria-label="发送消息">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path d="M8 12.5V3.5m0 0L4.3 7.2M8 3.5l3.7 3.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <!-- 纯文本预览弹窗 -->
+  <div class="modal-backdrop" id="previewModal" role="dialog" aria-modal="true" aria-labelledby="modalFilename">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <span class="file-icon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path d="M4 2.2h5.2L12.5 5.5v8.3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>
+              <path d="M9 2.4v3.3h3.3M5.4 8.2h5.2M5.4 10.6h3.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <div class="modal-title-text">
+            <span class="modal-filename" id="modalFilename">粘贴文本.txt</span>
+            <span class="modal-meta" id="modalMeta"></span>
+          </div>
+        </div>
+        <button type="button" class="modal-close-btn" id="modalCloseX" aria-label="关闭预览">×</button>
+      </div>
+      <div class="modal-body">
+        <pre class="modal-pre" id="modalContent"></pre>
+      </div>
+      <div class="modal-footer">
+        <div class="modal-footer-group">
+          <button type="button" class="modal-btn restore hidden" id="btnRestoreDraft">还原为正文</button>
+        </div>
+        <div class="modal-footer-group">
+          <button type="button" class="modal-btn" id="btnCopyText">复制</button>
+          <button type="button" class="modal-btn" id="btnDownloadTxt">下载 .txt</button>
+          <button type="button" class="modal-btn primary" id="btnCloseModal">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const PASTE_CHAR_THRESHOLD = 2000;
+      const PASTE_LINE_THRESHOLD = 40;
+      const CODEXHOST_UTF16_LIMIT = 100000;
+
+      // 生成虚构应用日志
+      function buildSampleLog(variant) {
+        const lines = [];
+        if (variant === 'sent') {
+          lines.push('=== nebula-edge-gateway / trace-id: 9f41c8a2-77b0 ===');
+          lines.push('service=nebula-edge-gateway env=staging-cn-east2 node=gw-04');
+          for (let i = 1; i <= 46; i++) {
+            const sec = String(10 + Math.floor(i / 2)).padStart(2, '0');
+            const ms = String((i * 137) % 1000).padStart(3, '0');
+            const lvl = i >= 18 && i <= 34 ? 'WARN ' : (i > 34 ? 'ERROR' : 'INFO ');
+            const upstream = i % 3 === 0 ? 'inventory-rpc-02' : 'order-sync-01';
+            const detail = i < 18
+              ? `upstream=${upstream} pool_active=${12 + i} latency_ms=${38 + i * 3} status=200`
+              : i <= 34
+                ? `upstream=${upstream} retry_attempt=${(i % 4) + 1} wait_queue=${40 + i * 2} err="dial tcp 10.24.8.19:8443: i/o timeout"`
+                : `upstream=${upstream} circuit=OPEN dropped_req=${i * 3} err="context deadline exceeded (3000ms)"`;
+            lines.push(`2026-12-24T18:04:${sec}.${ms}Z [${lvl}] req_id=rq-${10400 + i} ${detail}`);
+          }
+          lines.push('=== end of capture (48 lines) ===');
+          return lines.join('\n');
+        }
+
+        if (variant === 'draft') {
+          lines.push('=== cache-mesh-replay / batch-id: replay-20261224-1810 ===');
+          lines.push('cluster=mesh-ap-02 shard=03..07 worker=sync-pool-b');
+          for (let i = 1; i <= 52; i++) {
+            const sec = String(Math.min(59, i)).padStart(2, '0');
+            const ms = String((i * 193) % 1000).padStart(3, '0');
+            const lvl = i % 7 === 0 ? 'ERROR' : (i % 3 === 0 ? 'WARN ' : 'INFO ');
+            const msg = lvl === 'ERROR'
+              ? `pool="pg-primary-ro" acquired=64/64 wait_ms=${1800 + i * 25} err="connection pool exhausted"`
+              : lvl === 'WARN '
+                ? `pool="pg-primary-ro" slow_query_ms=${640 + i * 11} table="dispatch_ledger" shard=${(i % 5) + 3}`
+                : `replay_offset=${98200 + i * 17} batch_size=128 ack_ms=${24 + (i % 19)} ok=true`;
+            lines.push(`2026-12-24T18:10:${sec}.${ms}Z [${lvl}] worker=w-${(i % 6) + 1} ${msg}`);
+          }
+          lines.push('=== end of replay log (54 lines) ===');
+          return lines.join('\n');
+        }
+
+        // 模拟粘贴日志按钮使用（每次内容略有差异）
+        const seq = variant || 1;
+        lines.push(`=== worker-diagnostics #${seq} / node=app-cn-0${(seq % 5) + 1} ===`);
+        lines.push(`pipeline=billing-reconcile build=v2.14.${seq} runtime=go1.23`);
+        for (let i = 1; i <= 44; i++) {
+          const ms = String((i * 211 + seq * 37) % 1000).padStart(3, '0');
+          const sec = String(12 + (i % 45)).padStart(2, '0');
+          const tag = i > 28 ? 'ERROR' : (i > 15 ? 'WARN ' : 'INFO ');
+          const body = i > 28
+            ? `step=flush_ledger retry=${(i % 3) + 1} err="rpc error: code = ResourceExhausted desc = write queue full"`
+            : i > 15
+              ? `step=verify_chunk chunk_id=ck-${seq}-${i} lag_ms=${420 + i * 14} mem_mb=${710 + i * 4}`
+              : `step=fetch_batch cursor=cur_${seq}_${1000 + i} rows=250 elapsed_ms=${31 + (i % 22)}`;
+          lines.push(`2026-12-24T18:12:${sec}.${ms}Z [${tag}] job=rec-${seq}0${i} ${body}`);
+        }
+        lines.push('=== diagnostics snapshot complete ===');
+        return lines.join('\n');
+      }
+
+      // 统计 Unicode 码点、行数、UTF-16 码元
+      function getTextStats(text) {
+        const codePoints = Array.from(text).length;
+        const lines = text.length === 0 ? 0 : text.split(/\r\n|\r|\n/).length;
+        const utf16Units = text.length;
+        return { codePoints, lines, utf16Units };
+      }
+
+      function formatNumber(n) {
+        return n.toLocaleString('zh-CN');
+      }
+
+      function formatTimeNow() {
+        const d = new Date();
+        return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      }
+
+      // 状态管理（仅内存，不持久化）
+      let idCounter = 1;
+      let simPasteCounter = 1;
+      let state = {
+        messages: [],
+        draftAttachments: [],
+        draftPasteSeq: 0,
+        previewTarget: null // { scope: 'sent'|'draft', attachmentId, messageId? }
+      };
+
+      // DOM 引用
+      const studioPanel = document.getElementById('studioPanel');
+      const messagesArea = document.getElementById('messagesArea');
+      const draftAttachmentsEl = document.getElementById('draftAttachments');
+      const composerInput = document.getElementById('composerInput');
+      const sendBtn = document.getElementById('sendBtn');
+      const inlineNotice = document.getElementById('inlineNotice');
+      const noticeText = document.getElementById('noticeText');
+      const noticeClose = document.getElementById('noticeClose');
+
+      const btnWide = document.getElementById('btnWide');
+      const btnNarrow = document.getElementById('btnNarrow');
+      const btnSimPaste = document.getElementById('btnSimPaste');
+      const btnReset = document.getElementById('btnReset');
+
+      const previewModal = document.getElementById('previewModal');
+      const modalFilename = document.getElementById('modalFilename');
+      const modalMeta = document.getElementById('modalMeta');
+      const modalContent = document.getElementById('modalContent');
+      const modalCloseX = document.getElementById('modalCloseX');
+      const btnCloseModal = document.getElementById('btnCloseModal');
+      const btnCopyText = document.getElementById('btnCopyText');
+      const btnDownloadTxt = document.getElementById('btnDownloadTxt');
+      const btnRestoreDraft = document.getElementById('btnRestoreDraft');
+
+      function createAttachment(content, customName) {
+        const stats = getTextStats(content);
+        let name = customName;
+        if (!name) {
+          state.draftPasteSeq += 1;
+          name = state.draftPasteSeq === 1
+            ? '粘贴文本.txt'
+            : `粘贴文本-${state.draftPasteSeq}.txt`;
+        }
+        return {
+          id: `att-${idCounter++}`,
+          name,
+          content,
+          codePoints: stats.codePoints,
+          lines: stats.lines,
+          utf16Units: stats.utf16Units
+        };
+      }
+
+      function showNotice(type, text) {
+        inlineNotice.className = `inline-notice show ${type}`;
+        noticeText.textContent = text;
+      }
+
+      function hideNotice() {
+        inlineNotice.className = 'inline-notice';
+        noticeText.textContent = '';
+      }
+
+      function createFileIconSvg() {
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNS, 'svg');
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '14');
+        svg.setAttribute('viewBox', '0 0 16 16');
+        svg.setAttribute('fill', 'none');
+
+        const p1 = document.createElementNS(svgNS, 'path');
+        p1.setAttribute('d', 'M4 2.2h5.2L12.5 5.5v8.3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z');
+        p1.setAttribute('stroke', 'currentColor');
+        p1.setAttribute('stroke-width', '1.25');
+        p1.setAttribute('stroke-linejoin', 'round');
+
+        const p2 = document.createElementNS(svgNS, 'path');
+        p2.setAttribute('d', 'M9 2.4v3.3h3.3M5.4 8.2h5.2M5.4 10.6h3.8');
+        p2.setAttribute('stroke', 'currentColor');
+        p2.setAttribute('stroke-width', '1.2');
+        p2.setAttribute('stroke-linecap', 'round');
+
+        svg.appendChild(p1);
+        svg.appendChild(p2);
+        return svg;
+      }
+
+      function buildFileCardElement(att, options) {
+        const card = document.createElement('div');
+        card.className = 'file-card';
+        card.setAttribute('role', 'button');
+        card.setAttribute('tabindex', '0');
+        card.setAttribute('title', `点击预览 ${att.name}`);
+
+        const iconWrap = document.createElement('span');
+        iconWrap.className = 'file-icon';
+        iconWrap.setAttribute('aria-hidden', 'true');
+        iconWrap.appendChild(createFileIconSvg());
+
+        const info = document.createElement('div');
+        info.className = 'file-info';
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'file-name';
+        nameEl.textContent = att.name;
+
+        const metaEl = document.createElement('span');
+        metaEl.className = 'file-meta';
+        metaEl.textContent = `${formatNumber(att.codePoints)} 字符 · ${formatNumber(att.lines)} 行`;
+
+        info.appendChild(nameEl);
+        info.appendChild(metaEl);
+
+        card.appendChild(iconWrap);
+        card.appendChild(info);
+
+        if (options.removable) {
+          const removeBtn = document.createElement('button');
+          removeBtn.type = 'button';
+          removeBtn.className = 'file-remove';
+          removeBtn.setAttribute('aria-label', `移除 ${att.name}`);
+          removeBtn.setAttribute('title', '移除附件');
+          removeBtn.textContent = '×';
+          removeBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            state.draftAttachments = state.draftAttachments.filter((a) => a.id !== att.id);
+            if (state.draftAttachments.length === 0) {
+              state.draftPasteSeq = 0;
+            }
+            renderDraftAttachments();
+            updateSendButton();
+          });
+          card.appendChild(removeBtn);
+        }
+
+        const openHandler = () => {
+          openPreview(options.scope, att.id, options.messageId || null);
+        };
+        card.addEventListener('click', openHandler);
+        card.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openHandler();
+          }
+        });
+
+        return card;
+      }
+
+      function renderMessages() {
+        messagesArea.textContent = '';
+
+        state.messages.forEach((msg) => {
+          const row = document.createElement('div');
+          row.className = 'msg-row';
+
+          const bubble = document.createElement('div');
+          bubble.className = 'user-bubble';
+
+          if (msg.attachments.length > 0) {
+            const attList = document.createElement('div');
+            attList.className = 'bubble-attachments';
+            msg.attachments.forEach((att) => {
+              attList.appendChild(buildFileCardElement(att, {
+                scope: 'sent',
+                messageId: msg.id,
+                removable: false
+              }));
+            });
+            bubble.appendChild(attList);
+          }
+
+          if (msg.text) {
+            const textEl = document.createElement('div');
+            textEl.className = 'bubble-text';
+            textEl.textContent = msg.text;
+            bubble.appendChild(textEl);
+          }
+
+          const timeEl = document.createElement('span');
+          timeEl.className = 'msg-time';
+          timeEl.textContent = msg.time;
+
+          row.appendChild(bubble);
+          row.appendChild(timeEl);
+          messagesArea.appendChild(row);
+        });
+
+        messagesArea.scrollTop = messagesArea.scrollHeight;
+      }
+
+      function renderDraftAttachments() {
+        draftAttachmentsEl.textContent = '';
+        state.draftAttachments.forEach((att) => {
+          draftAttachmentsEl.appendChild(buildFileCardElement(att, {
+            scope: 'draft',
+            removable: true
+          }));
+        });
+      }
+
+      function updateSendButton() {
+        const hasText = composerInput.value.trim().length > 0;
+        const hasAtt = state.draftAttachments.length > 0;
+        const ready = hasText || hasAtt;
+        sendBtn.classList.toggle('ready', ready);
+        sendBtn.disabled = !ready;
+      }
+
+      function autoResizeTextarea() {
+        composerInput.style.height = 'auto';
+        composerInput.style.height = `${Math.min(132, Math.max(44, composerInput.scrollHeight))}px`;
+      }
+
+      function handleLongTextPaste(rawText) {
+        const stats = getTextStats(rawText);
+        if (stats.codePoints >= PASTE_CHAR_THRESHOLD || stats.lines >= PASTE_LINE_THRESHOLD) {
+          const att = createAttachment(rawText);
+          state.draftAttachments.push(att);
+          renderDraftAttachments();
+          updateSendButton();
+          showNotice(
+            'info',
+            `检测到长文本（${formatNumber(stats.codePoints)} 字符 / ${formatNumber(stats.lines)} 行），已自动转为本条消息附件 ${att.name}。`
+          );
+          return true;
+        }
+        return false;
+      }
+
+      function calculateDraftUtf16Total() {
+        let total = composerInput.value.length;
+        for (const att of state.draftAttachments) {
+          total += att.utf16Units;
+        }
+        return total;
+      }
+
+      function handleSend() {
+        const text = composerInput.value.trim();
+        const hasText = text.length > 0;
+        const hasAtt = state.draftAttachments.length > 0;
+        if (!hasText && !hasAtt) return;
+
+        // 模拟 CodexHost 总负载超过 100,000 UTF-16 码元拦截
+        const totalUtf16 = calculateDraftUtf16Total();
+        if (totalUtf16 > CODEXHOST_UTF16_LIMIT) {
+          showNotice(
+            'error',
+            `消息过长：当前消息与附件合计 ${formatNumber(totalUtf16)} UTF-16 码元，超过 ${formatNumber(CODEXHOST_UTF16_LIMIT)} 上限。草稿与附件已保留，请精简或移除部分附件后重试。`
+          );
+          return;
+        }
+
+        const newMsg = {
+          id: `msg-${idCounter++}`,
+          text,
+          attachments: state.draftAttachments.map((a) => ({ ...a })),
+          time: formatTimeNow()
+        };
+
+        state.messages.push(newMsg);
+        state.draftAttachments = [];
+        state.draftPasteSeq = 0;
+        composerInput.value = '';
+        autoResizeTextarea();
+        hideNotice();
+
+        renderMessages();
+        renderDraftAttachments();
+        updateSendButton();
+      }
+
+      function findPreviewAttachment(target) {
+        if (!target) return null;
+        if (target.scope === 'draft') {
+          return state.draftAttachments.find((a) => a.id === target.attachmentId) || null;
+        }
+        const msg = state.messages.find((m) => m.id === target.messageId);
+        if (!msg) return null;
+        return msg.attachments.find((a) => a.id === target.attachmentId) || null;
+      }
+
+      function openPreview(scope, attachmentId, messageId) {
+        state.previewTarget = { scope, attachmentId, messageId };
+        const att = findPreviewAttachment(state.previewTarget);
+        if (!att) return;
+
+        modalFilename.textContent = att.name;
+        modalMeta.textContent = `${formatNumber(att.codePoints)} 字符 · ${formatNumber(att.lines)} 行 · ${formatNumber(att.utf16Units)} UTF-16 码元${scope === 'draft' ? ' · 草稿附件' : ' · 已发送附件'}`;
+        modalContent.textContent = att.content;
+
+        btnRestoreDraft.classList.toggle('hidden', scope !== 'draft');
+        btnCopyText.textContent = '复制';
+        previewModal.classList.add('open');
+        btnCloseModal.focus();
+      }
+
+      function closePreview() {
+        previewModal.classList.remove('open');
+        state.previewTarget = null;
+      }
+
+      // 事件绑定
+      composerInput.addEventListener('paste', (e) => {
+        const pasted = (e.clipboardData || window.clipboardData)?.getData('text/plain');
+        if (typeof pasted !== 'string' || pasted.length === 0) return;
+
+        const converted = handleLongTextPaste(pasted);
+        if (converted) {
+          e.preventDefault();
+        }
+      });
+
+      composerInput.addEventListener('input', () => {
+        autoResizeTextarea();
+        updateSendButton();
+      });
+
+      composerInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          handleSend();
+        }
+      });
+
+      sendBtn.addEventListener('click', handleSend);
+      noticeClose.addEventListener('click', hideNotice);
+
+      // 演示条按钮
+      btnWide.addEventListener('click', () => {
+        studioPanel.classList.remove('narrow');
+        btnWide.classList.add('active');
+        btnNarrow.classList.remove('active');
+      });
+
+      btnNarrow.addEventListener('click', () => {
+        studioPanel.classList.add('narrow');
+        btnNarrow.classList.add('active');
+        btnWide.classList.remove('active');
+      });
+
+      btnSimPaste.addEventListener('click', () => {
+        const logText = buildSampleLog(simPasteCounter++);
+        handleLongTextPaste(logText);
+        composerInput.focus();
+      });
+
+      btnReset.addEventListener('click', initDefaultState);
+
+      // 弹窗按钮
+      modalCloseX.addEventListener('click', closePreview);
+      btnCloseModal.addEventListener('click', closePreview);
+      previewModal.addEventListener('click', (e) => {
+        if (e.target === previewModal) closePreview();
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && previewModal.classList.contains('open')) {
+          closePreview();
+        }
+      });
+
+      btnCopyText.addEventListener('click', async () => {
+        const att = findPreviewAttachment(state.previewTarget);
+        if (!att) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(att.content);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = att.content;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+          }
+          btnCopyText.textContent = '已复制';
+          setTimeout(() => {
+            if (previewModal.classList.contains('open')) {
+              btnCopyText.textContent = '复制';
+            }
+          }, 1500);
+        } catch {
+          btnCopyText.textContent = '复制失败';
+        }
+      });
+
+      btnDownloadTxt.addEventListener('click', () => {
+        const att = findPreviewAttachment(state.previewTarget);
+        if (!att) return;
+        const blob = new Blob([att.content], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = att.name.endsWith('.txt') ? att.name : `${att.name}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      });
+
+      btnRestoreDraft.addEventListener('click', () => {
+        if (!state.previewTarget || state.previewTarget.scope !== 'draft') return;
+        const att = findPreviewAttachment(state.previewTarget);
+        if (!att) return;
+
+        state.draftAttachments = state.draftAttachments.filter((a) => a.id !== att.id);
+        if (state.draftAttachments.length === 0) {
+          state.draftPasteSeq = 0;
+        }
+        const existing = composerInput.value;
+        composerInput.value = existing ? `${existing}\n${att.content}` : att.content;
+
+        closePreview();
+        renderDraftAttachments();
+        autoResizeTextarea();
+        updateSendButton();
+        composerInput.focus();
+        showNotice('info', `已将 ${att.name} 还原为输入框正文。`);
+      });
+
+      // 初始化默认画面
+      function initDefaultState() {
+        idCounter = 1;
+        simPasteCounter = 1;
+        state.draftPasteSeq = 0;
+
+        const sentAtt = createAttachment(buildSampleLog('sent'), '粘贴文本.txt');
+        state.messages = [
+          {
+            id: `msg-${idCounter++}`,
+            text: '请帮我定位这里面的超时和重试风暴是从哪个节点开始的。',
+            attachments: [sentAtt],
+            time: '18:10'
+          }
+        ];
+
+        // 预置草稿区的另一份长日志卡片与问题
+        state.draftPasteSeq = 0;
+        const draftAtt = createAttachment(buildSampleLog('draft'));
+        state.draftAttachments = [draftAtt];
+        composerInput.value = '再看下这份回放日志，确认是不是同一批连接池耗尽。';
+
+        hideNotice();
+        closePreview();
+        renderMessages();
+        renderDraftAttachments();
+        autoResizeTextarea();
+        updateSendButton();
+      }
+
+      initDefaultState();
+    })();
+  </script>
+</body>
+</html>
