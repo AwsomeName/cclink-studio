@@ -92,7 +92,12 @@ function useHubState(active: boolean) {
   const research = useMemo(() => (data ? buildResearch(data) : null), [data])
   const localRefresh = useRef(false)
   // Only the project document opens a day. The overview never creates one.
-  const panorama = usePanorama(research, active && path.at(-1) === 'journal', busy, localRefresh)
+  const panorama = usePanorama(
+    research,
+    active && activePath?.at(-1) === 'journal' && sourcesPath !== activePath,
+    busy,
+    localRefresh,
+  )
   useLayoutEffect(() => {
     if (!research || category.kind !== 'product') return
     if (research.groups.some((g) => !category.id || g.id === category.id)) return
@@ -192,6 +197,7 @@ function useHubState(active: boolean) {
       if (change) dest = 'change:' + change.id
     }
     if (dest === 'journal') {
+      panorama.setPanel('doc')
       navigate(['home', dest])
       return
     }

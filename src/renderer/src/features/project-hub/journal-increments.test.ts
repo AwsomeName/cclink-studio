@@ -60,6 +60,17 @@ const doc = `# 项目进度与计划\n\n## 研发\n\n我的判断\n\n${table}\n\
 const updated = doc.replace('已有  进展', `${brief}<br>已有  进展`)
 
 describe('appendJournalEvidence', () => {
+  it('keeps the plan visible but does not bind it when a second row of the same name has no plan', () => {
+    const repeated = doc.replace('示例网站', '示例应用').replace('计划 B', '')
+    const plans = journalPlans(repeated, after)
+    expect(plans.map((p) => p.plan)).toEqual(['计划 A'])
+    expect(plans[0].node).toBeUndefined()
+    expect(appendJournalEvidence(repeated, before, after)).toBe(repeated)
+  })
+  it('does not associate advice with a duplicated section', () => {
+    const repeated = doc + '\n## 研发\n'
+    expect(journalPlans(repeated, after).every((p) => !p.node)).toBe(true)
+  })
   it('reads hand-edited plans and new non-engineering items from the document', () => {
     const plans = journalPlans(doc.replace('计划 A', '试装').replace('示例网站', '采购'), after)
     expect(plans.map((p) => [p.name, p.plan, p.node?.plan])).toEqual([

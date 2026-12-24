@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { link, lstat, mkdir, open, readdir, realpath, rename, rm } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { lstat, mkdir, open, readdir, realpath, rename, rm } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, posix, relative, sep } from 'node:path'
 import { z } from 'zod'
 import type { JournalNode } from '../../shared/hub-journal'
+import {
+  isExternalMarkdownDestination,
+  rewriteMarkdownDestinations,
+  splitMarkdownDestinationSuffix,
+} from '../../shared/markdown-document'
+import { publishNewFile } from '../fs/markdown-document-service'
 
 export class JournalError extends Error {}
 export const journalFolder = '项目进度与计划'
@@ -27,12 +33,12 @@ export async function readRegular(file: string) {
   }
 }
 
-/** Publish a complete file: `rename` replaces the target, `link` fails when it already exists. */
+/** Publish a complete file: `rename` replaces the target, `publishNewFile` keeps an existing one. */
 export async function writeAtomic(
   file: string,
   text: string,
   check: () => void | Promise<void>,
-  publish: (from: string, to: string) => Promise<void> = rename,
+  publish: (from: string, to: string) => Promise<unknown> = rename,
 ) {
   if (Buffer.byteLength(text) > limit) throw new JournalError('当日内容超过存储上限，尚未保存')
   const tmp = join(dirname(file), '.' + basename(file) + '.' + randomUUID())
@@ -149,9 +155,25 @@ export class JournalDocuments {
         await this.folder(dirname(path))
         check()
       },
-      link,
-    ).catch((err) => {
-      if (err.code !== 'EEXIST') throw err
+      publishNewFile,
+    )
+  }
+
+  /**
+   * The saved text of one day, for use as another day's document. Months have their own folders, so
+   * relative images and links must follow; within a month the text is identical.
+   */
+  async carry(from: string, to: string) {
+    const text = await this.read(from)
+    const base = relative(dirname(this.path(to)), dirname(this.path(from)))
+      .split(sep)
+      .join('/')
+    if (!text || !base) return text
+    return rewriteMarkdownDestinations(text, (destination) => {
+      const { path, suffix } = splitMarkdownDestinationSuffix(destination)
+      if (!path || path.startsWith('/') || isExternalMarkdownDestination(destination))
+        return destination
+      return posix.join(base, path) + suffix
     })
   }
 }

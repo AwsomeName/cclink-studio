@@ -44,7 +44,7 @@ try {
     ],
   })
   await writeFile(registry, fixture)
-  async function launch(first, later = false, previewFile) {
+  async function launch(first, later = false, previewFile, unavailable = false) {
     const page = await session.launch({
       HOME: session.home,
       GH_CONFIG_DIR: join(session.home, 'empty-gh'),
@@ -69,6 +69,12 @@ try {
           : globalThis.panoramaCalls.length === 1
             ? [commit('a')]
             : [commit('b'), commit('a')]
+        if (globalThis.holdJournalRead) {
+          await new Promise((resolve) => {
+            globalThis.releaseJournalRead = resolve
+          })
+          nodes.unshift(commit('d'))
+        }
         return Response.json({
           data: {
             repository: { defaultBranchRef: { name: 'main', target: { history: { nodes } } } },
@@ -96,6 +102,13 @@ try {
       assert.equal(await page.locator('.hub-nav .diary-calendar:visible').count(), 0)
     }
     await tile('projects').click()
+    if (unavailable) {
+      await page.locator('.pj-message').filter({ hasText: '已绑定的汇总来源' }).waitFor()
+      assert.equal(await page.locator('.pj-doc .tiptap').count(), 0)
+      await writeFile(registry, fixture)
+      await page.locator('.pj-message').getByText('重新读取').click()
+      await tile('projects').click()
+    }
     if (previewFile) {
       const use = page.getByRole('button', { name: '沿用这份内容' })
       await use.waitFor()
@@ -180,14 +193,21 @@ try {
   if (process.env.PANORAMA_SHOT)
     await page.screenshot({ path: process.env.PANORAMA_SHOT, scale: 'css' })
   await session.close()
-  page = await launch(false)
+  if (shared) await writeFile(registry, 'invalid')
+  page = await launch(false, false, undefined, shared)
+  assert.equal((await files()).length, names.length)
   assert.ok((await editor().innerText()).includes(plan))
   assert.ok((await editor().innerText()).includes('先做实物试装'))
   const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
   await page.locator('.pj-doc button[aria-label="更多"]').click()
   await page.getByRole('menuitem', { name: '今日工作' }).click()
   await page.locator('.pj-queue').filter({ hasText: plan }).first().waitFor()
-  await click('‹ 返回正文')
+  if (shared) {
+    await home().click()
+    await page.locator('.hub-card').first().waitFor()
+    await projects().click()
+    await editor().waitFor({ state: 'visible', timeout: 3000 })
+  } else await click('‹ 返回正文')
   await page.locator('.pj-doc button[aria-label="更多"]').click()
   await page.getByRole('menuitem', { name: '更新依据' }).click()
   await page.locator('.pj-access summary').click()
@@ -195,11 +215,23 @@ try {
   await click('保存读取范围')
   await page.locator('.pj-commit').filter({ hasText: '实测记录 a' }).waitFor()
   assert.equal((await calls()).length, 1)
+  const amendment = '手动补充验证范围。'
+  if (!shared) {
+    await click('‹ 返回正文')
+    await enterCell(amendment)
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s')
+    await saved(md, amendment)
+    await page.locator('.pj-doc button[aria-label="更多"]').click()
+    await page.getByRole('menuitem', { name: '更新依据' }).click()
+  }
   await click('重新读取提交')
   await page.locator('.pj-commit').filter({ hasText: '实测记录 b' }).waitFor()
   assert.equal((await calls()).length, 2)
   if (shared) assert.ok(!(await readFile(md, 'utf8')).includes('实测记录 b'))
-  else await saved(md, '实测记录 b')
+  else {
+    await saved(md, '实测记录 b')
+    assert.ok((await readFile(md, 'utf8')).includes(amendment))
+  }
   assert.ok((await readFile(md, 'utf8')).includes(plan))
   await session.close()
   const store = join(session.profile, 'project-panorama')
@@ -237,8 +269,28 @@ try {
     await saved(md, '实测记录 c')
     assert.equal((await readFile(md, 'utf8')).split('实测记录 b').length, 2)
     await editor().getByText('实测记录 c', { exact: false }).first().waitFor()
+    await session.app.evaluate(() => {
+      globalThis.holdJournalRead = true
+    })
+    await page.locator('.pj-doc button[aria-label="更多"]').click()
+    await page.getByRole('menuitem', { name: '重新读取提交' }).click()
+    for (let i = 0; i < 40 && (await calls()).length < 2; i++) await page.waitForTimeout(50)
+    await home().click()
+    await page.locator('.hub-card').first().waitFor()
+    await session.app.evaluate(() => globalThis.releaseJournalRead())
+    await projects().click()
+    await click('查看更新依据')
+    await page.locator('.pj-commit').filter({ hasText: '实测记录 d' }).waitFor()
+    assert.ok(!(await readFile(md, 'utf8')).includes('实测记录 d'))
+    await click('‹ 返回正文')
   }
   await enterCell('仅今天可见。')
+  await page.evaluate(() => {
+    document.querySelector('.pj-doc button[aria-label="上一日"]').click()
+    document.querySelector('.diary-calendar-title').click()
+  })
+  await saved(md, '仅今天可见。')
+  await editor().getByText('仅今天可见。', { exact: false }).first().waitFor()
   if (day.slice(0, 7) !== filename.slice(0, 7)) await click('上个月')
   await page.locator('.diary-calendar-day[aria-label^="' + day + '"]:visible').click()
   await editor().waitFor({ state: 'hidden' })
@@ -248,13 +300,60 @@ try {
   await editor().getByText('仅今天可见。', { exact: false }).first().waitFor()
   assert.equal(await readFile(registry, 'utf8'), fixture)
   assert.equal((await files()).length, shared ? 2 : 3)
+  let conflictFile = md
+  if (shared) {
+    // Only advance clocks in this disposable Electron instance. Make tomorrow's file
+    // unreadable on the first attempt, then verify the next tick recovers automatically.
+    const today = filename.slice(0, 10)
+    const midnight = Date.parse(today + 'T16:00:00Z')
+    const tomorrow = new Date(midnight + 86400000).toISOString().slice(0, 10)
+    const nextFile = join(
+      md,
+      '../../..',
+      tomorrow.slice(0, 4),
+      tomorrow.slice(5, 7),
+      tomorrow + '.md',
+    )
+    const lastSaved = await readFile(md, 'utf8')
+    await home().click()
+    await page.locator('.hub-card').first().waitFor()
+    await page.clock.install({ time: new Date(midnight - 10000) })
+    await projects().click()
+    await editor().getByText('仅今天可见。', { exact: false }).first().waitFor()
+    await mkdir(join(nextFile, '..'), { recursive: true })
+    await writeFile(nextFile, Buffer.from([255]), { flag: 'wx' })
+    await session.app.evaluate((_, time) => {
+      const Clock = Date
+      globalThis.Date = class extends Clock {
+        constructor(...args) {
+          super(...(args.length ? args : [time]))
+        }
+        static now() {
+          return time
+        }
+      }
+    }, midnight + 60000)
+    await page.clock.fastForward(16000)
+    await page.locator('.pj-message[role="alert"]').waitFor({ timeout: 5000 })
+    await editor().waitFor({ state: 'hidden', timeout: 5000 })
+    assert.equal(await readFile(md, 'utf8'), lastSaved)
+    await rm(nextFile)
+    await page.clock.fastForward(16000)
+    await page
+      .locator('.pj-doc .diary-day-nav b')
+      .filter({ hasText: tomorrow + '.md' })
+      .waitFor({ timeout: 5000 })
+    await editor().getByText('仅今天可见。', { exact: false }).first().waitFor()
+    assert.equal(await readFile(nextFile, 'utf8'), lastSaved)
+    conflictFile = nextFile
+  }
   await enterCell('保留编辑中的修改')
   const external = priorText + '\n\n外部修改\n'
-  await writeFile(md, external)
+  await writeFile(conflictFile, external)
   await page.locator('.pj-doc button[aria-label="上一日"]').click()
   await page.locator('.pj-doc').getByText('磁盘文件已在外部修改').first().waitFor()
   assert.match(await editor().innerText(), /保留编辑中的修改/)
-  assert.equal(await readFile(md, 'utf8'), external)
+  assert.equal(await readFile(conflictFile, 'utf8'), external)
   assert.equal(await readFile(oldMd, 'utf8'), priorText)
   console.log(
     'PASS: original home, separate project, Markdown file save and restart, read-only evidence, single shared read, cross-day carry and immediate date switch',

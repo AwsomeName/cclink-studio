@@ -7,7 +7,7 @@ import {
   type JournalNode,
 } from '@shared/hub-journal'
 import type { Research } from './research-model'
-import { saveJournalDocument, applyJournalEvidence } from './journal-document'
+import { saveJournalDocument, applyJournalEvidence, journalReadBase } from './journal-document'
 
 export type JournalPanel = 'doc' | 'today' | 'changes' | 'sources' | 'source'
 function emptyNode(
@@ -83,34 +83,48 @@ export function usePanorama(
   const [record, setRecord] = useState<{ source: string; view: JournalView }>()
   const view = source && record?.source === source ? record.view : undefined
   const openPath = useRef<string | undefined>(undefined)
-  openPath.current = view?.markdownPath
+  openPath.current = view?.day?.date === view?.today ? view?.markdownPath : undefined
   // Whether the page follows the current date, or stays on a day the user picked.
   const following = useRef(true)
   const zone = useRef<string | undefined>(undefined)
   const [message, setMessage] = useState('')
+  const [deferred, setDeferred] = useState<{ source: string; date: string; revision: number }>()
   const [collecting, setCollecting] = useState(false)
   const [month, setMonth] = useState('')
   const [selected, setSelected] = useState('')
+  const displayed = useRef('')
   const [saving, setSaving] = useState(false)
   const seq = useRef(0)
+  const navigation = useRef(0)
   const selection = useRef('')
   const request = useCallback(
-    async (action: JournalCommand['action']) => {
+    async (action: JournalCommand['action'], move?: number) => {
       const id = seq.current
+      const current = () =>
+        seq.current === id && (move === undefined || move === navigation.current)
       try {
         const result = await window.cclinkStudio.workspaceState.hubJournal({
           source,
           readAt: r?.data.readAt ?? 1,
           action,
         })
-        if (seq.current !== id) return
+        if (
+          action.kind === 'collect' &&
+          result.ok &&
+          result.view.day &&
+          (!current() || selection.current !== action.date) &&
+          result.view.day.sources.some((s) => s.status === '有更新' || s.status === '部分记录')
+        ) {
+          setDeferred({ source, date: action.date, revision: result.view.day.revision })
+        }
+        if (!current()) return
         if (!result.ok) {
           setMessage(result.message)
           return
         }
         return result.view
       } catch {
-        if (id === seq.current) setMessage('项目文档请求失败，请检查当前来源后重试')
+        if (current()) setMessage('项目文档请求失败，请检查当前来源后重试')
       }
     },
     [r, source],
@@ -133,6 +147,7 @@ export function usePanorama(
     async (v: JournalView, manual: boolean) => {
       if (!v.day || !v.policy.repos.length || (!manual && v.day.collected)) return
       const id = seq.current
+      const snapshot = journalReadBase(v, manual)
       setCollecting(true)
       setMessage('')
       const next = await request({
@@ -144,7 +159,7 @@ export function usePanorama(
       if (id !== seq.current) return
       if (next) {
         const current = () => id === seq.current && selection.current === v.today
-        const result = await applyJournalEvidence(v, next, current)
+        const result = await applyJournalEvidence(v, next, current, snapshot)
         if (id !== seq.current) return
         if (current() && result.message) setMessage(result.message)
         publish(result.view, v.today)
@@ -155,7 +170,7 @@ export function usePanorama(
   )
   const seed = useMemo(() => (r ? initialJournal(r) : { seed: [], reports: [] }), [r])
   const select = useCallback(
-    // Resolves to false only when unsaved text kept the page on its current day.
+    // False keeps the workday rollover pending, including when opening the next day failed.
     async (
       date?: string,
       allowCollection = true,
@@ -164,34 +179,46 @@ export function usePanorama(
       const today = localJournalDate(new Date(), zone.current)
       const target = date ?? today
       const id = seq.current
-      if (selection.current && target !== selection.current) {
-        if (!(await saveJournalDocument(openPath.current))) {
+      const move = ++navigation.current
+      const current = () => move === navigation.current && id === seq.current
+      const previous = displayed.current
+      if (previous && target !== previous) {
+        const saved = await saveJournalDocument(openPath.current)
+        if (!current()) return true
+        if (!saved) {
           setMessage('当前日期还有未保存的内容，已停止切换。请先在正文处理保存提示，再切换日期。')
           return false
         }
-        if (id !== seq.current) return true
       }
-      const previous = selection.current
       selection.current = target
       following.current = target === today
       setMessage('')
-      const v = await request({
-        kind: 'open',
-        initialize,
-        date,
-        ...(target === today ? seed : {}),
-      })
-      if (selection.current !== target) return true
+      const v = await request(
+        {
+          kind: 'open',
+          initialize,
+          date,
+          ...(target === today ? seed : {}),
+        },
+        move,
+      )
+      if (!current()) return true
       if (!v) {
-        // A failed read leaves the previous day on screen, so keep it selected as well.
-        if (id === seq.current && previous) {
-          selection.current = previous
-          following.current = previous === today
+        selection.current = previous
+        following.current = !date || previous === today
+        if (!date && previous && previous !== today) {
+          // The previous editor was saved above. Never leave yesterday editable after midnight.
+          setRecord((prev) => {
+            if (!prev || prev.source !== source || prev.view.today !== previous) return prev
+            const markdown = journalReadBase(prev.view, true)?.content ?? prev.view.markdown
+            return { ...prev, view: { ...prev.view, today, markdown } }
+          })
         }
-        return true
+        return false
       }
       zone.current = v.timezone
       const opened = date ?? v.today
+      displayed.current = opened
       selection.current = opened
       following.current = opened === v.today
       setSelected(opened)
@@ -200,7 +227,7 @@ export function usePanorama(
       if (opened === v.today && allowCollection) void collect(v, false)
       return true
     },
-    [seed, request, publish, collect],
+    [seed, request, publish, collect, source],
   )
   const previousSource = useRef(source)
   useEffect(() => {
@@ -209,6 +236,7 @@ export function usePanorama(
     setSaving(false)
     if (previousSource.current !== source) {
       previousSource.current = source
+      displayed.current = ''
       selection.current = ''
       following.current = true
       setRecord(undefined)
@@ -230,7 +258,11 @@ export function usePanorama(
     let moving = false
     const timer = setInterval(() => {
       const now = localJournalDate(new Date(), zone.current)
-      if (now === opened || moving) return
+      if (
+        moving ||
+        (now === opened && (!following.current || !displayed.current || displayed.current === now))
+      )
+        return
       moving = true
       void select(kept()).then((left) => {
         moving = false
@@ -242,6 +274,18 @@ export function usePanorama(
       clearInterval(timer)
     }
   }, [active, busy, select, source, localRefresh])
+  const pendingEvidence =
+    deferred?.source === source && deferred.date === selected ? deferred : undefined
+  useEffect(() => {
+    if (
+      active &&
+      !busy &&
+      pendingEvidence &&
+      view?.day &&
+      view.day.revision < pendingEvidence.revision
+    )
+      void select(selected, false)
+  }, [active, busy, pendingEvidence, view?.day?.revision, select, selected])
   // The Markdown file owns the text. The page never writes the legacy nodes back.
   async function change(action: Extract<JournalCommand['action'], { kind: 'policy' | 'suggest' }>) {
     setSaving(true)
@@ -267,6 +311,9 @@ export function usePanorama(
     month,
     setMonth,
     message,
+    pendingEvidence,
+    dismissEvidence: () => setDeferred(undefined),
+    retry: () => select(following.current ? undefined : selected || undefined, false),
     setMessage,
     change,
     saving,

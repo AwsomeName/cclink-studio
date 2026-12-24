@@ -6,11 +6,27 @@ import { normalizeMarkdownSource, scanMarkdownBlocks } from '../markdown/markdow
 import { revealReadingLine } from '../markdown/markdown-reading-position'
 import { appendJournalEvidence } from './journal-increments'
 
+/** A manual refresh can start long after the initial open, including after one or more saves. */
+export function journalReadBase(view: JournalView, manual: boolean) {
+  const file =
+    view.markdownPath && manual ? useEditorStore.getState().files[view.markdownPath] : undefined
+  if (
+    file &&
+    (file.dirty || file.loading || file.saving || file.error || file.externalContent !== undefined)
+  )
+    return undefined
+  return {
+    content: file?.savedContent ?? stripCclinkMarkdownMetadata(view.markdown ?? ''),
+    version: file?.versionHash,
+  }
+}
+
 /** A background read is allowed to enrich only the exact untouched document it started with. */
 export async function applyJournalEvidence(
   before: JournalView,
   view: JournalView,
   current: () => boolean,
+  snapshot: ReturnType<typeof journalReadBase>,
 ): Promise<{ view: JournalView; message?: string }> {
   const path = before.markdownPath
   if (
@@ -20,12 +36,11 @@ export async function applyJournalEvidence(
     !before.day ||
     !view.day ||
     before.day.date !== view.today ||
-    view.day.date !== view.today ||
-    !before.markdown
+    view.day.date !== view.today
   )
     return { view }
   try {
-    const base = stripCclinkMarkdownMetadata(before.markdown)
+    const base = snapshot?.content ?? stripCclinkMarkdownMetadata(view.markdown ?? '')
     const updated = appendJournalEvidence(base, before.day, view.day)
     if (base === updated) return { view }
     // The first read can finish before the shared editor has mounted.
@@ -38,7 +53,9 @@ export async function applyJournalEvidence(
     const store = useEditorStore.getState()
     const file = store.files[path]
     if (
-      before.markdown !== view.markdown ||
+      !snapshot ||
+      base !== stripCclinkMarkdownMetadata(view.markdown ?? '') ||
+      (snapshot.version !== undefined && file?.versionHash !== snapshot.version) ||
       !file?.versionHash ||
       file.loading ||
       file.error ||

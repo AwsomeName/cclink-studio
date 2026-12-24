@@ -159,6 +159,93 @@ it('converts JSON-only history in memory and starts today from the saved JSON, n
   ])
 })
 
+it('keeps relative images and links working when a document continues in another month', async () => {
+  const first = await openDay()
+  const text = (image: string, link: string) =>
+    `![图](${image}2026-12-21.assets/a%20b.png)\r\n<img src="${image}2026-12-21.assets/c.png" alt="c" width="160">\r\n` +
+    `[说明](${link}#节) [网页](https://a.test/x) [锚点](#节) [绝对](/tmp/a.md) \`![码](x.png)\`\r\n`
+  await writeFile(first.markdownPath!, text('', 'note.md'))
+  day = 32 // 2027-01-01
+  const january = await openDay()
+  expect(january.markdownPath).toMatch(/\/2027\/01\/2027-01-01\.md$/)
+  expect(january.markdown).toBe(text('../../2026/12/', '../../2026/12/note.md'))
+  expect(await readFile(first.markdownPath!, 'utf8')).toBe(text('', 'note.md'))
+  day = 63 // 2027-02-01: an already moved reference must not grow
+  expect((await openDay()).markdown).toBe(text('../../2026/12/', '../../2026/12/note.md'))
+})
+
+it('does not present structured data as the record of a removed document', async () => {
+  const first = await openDay()
+  await writeFile(first.markdownPath!, '周一')
+  day = 22
+  const second = await openDay()
+  await writeFile(second.markdownPath!, '周二')
+  await rm(second.markdownPath!)
+  day = 23
+  const third = await openDay()
+  expect(third.markdown).toBe('周一')
+  expect(third.previousMarkdown).toBe('周一')
+  expect(third.dates).toEqual(['2026-12-21', '2026-12-23'])
+  expect((await run({ kind: 'open', date: '2026-12-22' })).markdown).toBeUndefined()
+})
+
+it('previews an old record without writing, and can start blank while keeping the record', async () => {
+  await openDay()
+  await rm(join(workspace, journalFolder), { recursive: true })
+  day = 22
+  expect((await openDay()).previewDate).toBe('2026-12-21')
+  const blank = await run({
+    kind: 'open',
+    initialize: 'blank',
+    seed: [section, item],
+    reports: [],
+  })
+  expect(blank.previewDate).toBeUndefined()
+  expect(blank.markdown).toBe('')
+  expect(blank.previousMarkdown).toContain('周五复核')
+  expect(blank.dates).toEqual(['2026-12-21', '2026-12-22'])
+  // The empty file is a saved document: reopening neither previews nor refills it.
+  const again = await openDay()
+  expect(again.previewDate).toBeUndefined()
+  expect(again.markdown).toBe('')
+})
+
+it('records a second product using the same project without choosing the first product for updates', async () => {
+  const first = await openDay()
+  const shared = { ...item, id: 'other:a', parent: 'other' }
+  const next = await openDay(undefined, [
+    section,
+    item,
+    { ...section, id: 'other', title: '第二产品' },
+    shared,
+  ])
+  expect(next.day!.nodes.filter((n) => n.links.includes('a')).map((n) => n.parent)).toEqual([
+    'product',
+    'other',
+  ])
+  expect(next.markdown).toBe(first.markdown)
+})
+
+it('indexes projects registered later for matching, without touching the document or old items', async () => {
+  const first = await openDay()
+  await writeFile(first.markdownPath!, '手改')
+  const fresh: JournalNode[] = [
+    { ...section, title: '改名不覆盖' },
+    { ...item, title: '改名不覆盖' },
+    { ...section, id: 'other', title: '新产品' },
+    { ...item, id: 'other:b', parent: 'other', links: ['b'], title: '电路' },
+  ]
+  const same = await openDay(undefined, fresh)
+  expect(same.day!.nodes).toEqual([section, item, fresh[2], fresh[3]])
+  expect(same.markdown).toBe('手改')
+  expect((await openDay(undefined, fresh)).day!.revision).toBe(same.day!.revision)
+  day = 22
+  const more = { ...item, id: 'other:c', parent: 'other', links: ['c'], title: '天线' }
+  const next = await openDay(undefined, [...fresh, more])
+  expect(next.day!.nodes).toEqual([section, item, fresh[2], fresh[3], more])
+  expect(next.markdown).toBe('手改')
+})
+
 it('refuses linked files, linked folders, linked workspaces and the hub directory', async () => {
   const { markdownPath } = await openDay()
   const outside = join(root, 'outside')

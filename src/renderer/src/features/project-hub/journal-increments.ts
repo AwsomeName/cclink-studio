@@ -66,7 +66,8 @@ function findRows(markdown: string, lines: string[], plans?: JournalPlan[]) {
     tables.push({ group, start, end: block.endLine + offset })
   }
   for (const table of tables) {
-    if (!plans && groups.get(keyOf(table.group, '')) !== 1) continue
+    const uniqueGroup = groups.get(keyOf(table.group, '')) === 1
+    if (!plans && !uniqueGroup) continue
     const header = rowCells(lines[table.start]).cells.map((cell) => keyOf('', cell))
     const columns = [NAME_COLUMN, PROGRESS_COLUMN].map((name) => header.indexOf(keyOf('', name)))
     if (columns.some((column) => column < 0 || header.lastIndexOf(header[column]) !== column))
@@ -85,7 +86,10 @@ function findRows(markdown: string, lines: string[], plans?: JournalPlan[]) {
           line: line + 1,
           key,
         })
-      const row = { line, progress: cells.length === header.length ? first + progress : -1 }
+      const row = {
+        line,
+        progress: uniqueGroup && cells.length === header.length ? first + progress : -1,
+      }
       rows.set(key, [...(rows.get(key) ?? []), row])
     }
   }
@@ -99,30 +103,35 @@ interface JournalPlan {
   line: number
   key: string
 }
+function indexedItems(day: JournalDay) {
+  const groups = new Map(day.nodes.filter((n) => !n.parent).map((n) => [n.id, n.title]))
+  const byKey = new Map<string, JournalDay['nodes'][number] | null>()
+  const byProject = new Map<string, string | null>()
+  for (const node of day.nodes) {
+    if (!node.parent) continue
+    const group = groups.get(node.parent)
+    if (!group) continue
+    const key = keyOf(group, node.title)
+    byKey.set(key, byKey.has(key) ? null : node)
+    for (const id of node.links) byProject.set(id, byProject.has(id) ? null : key)
+  }
+  return { byKey, byProject }
+}
+
 export function journalPlans(markdown: string, day: JournalDay) {
   const plans: JournalPlan[] = []
-  findRows(markdown, markdown.split(/\r\n|\r|\n/), plans)
-  const groups = new Map(day.nodes.map((n) => [n.id, n.title]))
+  const rows = findRows(markdown, markdown.split(/\r\n|\r|\n/), plans)
+  const { byKey } = indexedItems(day)
   return plans.map((item) => {
-    const linked = day.nodes.filter(
-      (n) => n.parent && keyOf(groups.get(n.parent) ?? '', n.title) === item.key,
-    )
-    const node =
-      linked.length === 1 && plans.filter((p) => p.key === item.key).length === 1
-        ? linked[0]
-        : undefined
+    const matches = rows.get(item.key)
+    const node = matches?.length === 1 && matches[0].progress >= 0 ? byKey.get(item.key) : undefined
     return { ...item, node: node ? { ...node, plan: item.plan } : undefined }
   })
 }
 
 /** The item each new observation belongs to. Anything ambiguous is left for a person. */
 function newEvidence(before: JournalDay, after: JournalDay) {
-  const items = after.nodes.flatMap((node) => {
-    const section = after.nodes.find((n) => n.id === node.parent)
-    return section && !section.parent
-      ? [{ links: node.links, key: keyOf(section.title, node.title) }]
-      : []
-  })
+  const { byKey, byProject } = indexedItems(after)
   return after.sources.flatMap((source) => {
     const prior = before.sources.find((s) => s.repo === source.repo)
     if (
@@ -136,10 +145,9 @@ function newEvidence(before: JournalDay, after: JournalDay) {
       after.sources.filter((s) => s.repo === source.repo).length !== 1
     )
       return []
-    const linked = items.filter((item) => item.links.includes(source.projects[0]))
-    if (linked.length !== 1 || items.filter((item) => item.key === linked[0].key).length !== 1)
-      return []
-    return [{ key: linked[0].key, brief: journalBrief(source) }]
+    const key = byProject.get(source.projects[0])
+    if (!key || !byKey.get(key)) return []
+    return [{ key, brief: journalBrief(source) }]
   })
 }
 

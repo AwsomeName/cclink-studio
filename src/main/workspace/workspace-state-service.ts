@@ -1264,6 +1264,15 @@ export class WorkspaceStateService {
     generate?: (prompt: string, signal: AbortSignal) => Promise<string>,
   ): Promise<JournalResult> {
     const selectedBoard = this.journalBoard
+    // A failed first read must not silently redirect a bound workspace to unrelated local notes.
+    if (!selectedBoard && input.source === standaloneJournal) {
+      const { hubDirectory, hubRepository } = this.getFixedSpaces()
+      if (hubDirectory || hubRepository || (await readHubBinding(dirname(this.stateFilePath))))
+        return {
+          ok: false,
+          message: '已绑定的汇总来源暂时无法读取。请检查数据来源后重试，未切换到其他项目文档。',
+        }
+    }
     const board =
       selectedBoard ??
       (input.source === standaloneJournal && input.action.kind === 'open'

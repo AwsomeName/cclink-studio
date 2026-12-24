@@ -253,13 +253,30 @@ function TodayWork({
 }
 
 export function ProjectJournal() {
-  const { panorama: p } = useHub()
+  const { panorama: p, research, load, busy, setShow } = useHub()
   return (
     <div className="pj-page" aria-label="项目文档">
       {p.message && (
         <div className="pj pj-message" role="alert">
           {p.message}
-          <button onClick={() => void p.select(p.selected || undefined, false)}>重新读取</button>
+          <button disabled={busy} onClick={() => void (!research ? load('read') : p.retry())}>
+            重新读取
+          </button>
+          {!research && <button onClick={() => setShow(true)}>数据来源</button>}
+        </div>
+      )}
+      {p.pendingEvidence && !p.message && (
+        <div className="pj pj-message" role="status">
+          离开正文期间收到了提交记录，未自动修改正文。
+          <button
+            onClick={() => {
+              p.setPanel('sources')
+              p.dismissEvidence()
+            }}
+          >
+            查看更新依据
+          </button>
+          <button onClick={p.dismissEvidence}>关闭提示</button>
         </div>
       )}
       {p.view ? (

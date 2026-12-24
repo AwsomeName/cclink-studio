@@ -62,6 +62,29 @@ function addProgress(nodes: JournalNode[], projects: string[], text: string) {
   }
 }
 
+// Evidence and plan advice find a document row through these nodes. Projects registered after the
+// first day need one too; existing nodes and the document itself are never changed by this.
+function newlyRegistered(nodes: JournalNode[], seed: JournalNode[]) {
+  const ids = new Set(nodes.map((n) => n.id))
+  // The same project can acquire a second product. Keep both links so the renderer
+  // knows that a commit alone cannot identify one product's integration row.
+  const items = seed.filter(
+    (n) =>
+      n.parent &&
+      n.links.length > 0 &&
+      !ids.has(n.id) &&
+      !nodes.some(
+        (x) =>
+          x.parent === n.parent &&
+          (x.title === n.title || n.links.some((id) => x.links.includes(id))),
+      ),
+  )
+  const sections = seed.filter(
+    (n) => !n.parent && !ids.has(n.id) && items.some((item) => item.parent === n.id),
+  )
+  return structuredClone([...sections, ...items])
+}
+
 function updateReports(day: JournalDay, before: JournalDay['reports']) {
   for (const report of day.reports) {
     if (before.find((r) => r.id === report.id)?.summary !== report.summary)
@@ -138,7 +161,7 @@ export class HubJournal {
     // Always read again: the shared editor and other programs change these files directly.
     const texts = async (date: string, dates: string[]) => {
       const converted = async (d: string) =>
-        d < today && (await recorded()).includes(d)
+        d < today && dates.includes(d) && (await recorded()).includes(d)
           ? renderJournalMarkdown((await load(d)).nodes)
           : undefined
       const own = await documents.read(date)
@@ -181,6 +204,7 @@ export class HubJournal {
         if (date === today && action.seed && action.reports) {
           const ids = new Set(board.projects.map((p) => p.id))
           const reports = action.reports.filter((p) => ids.has(p.id))
+          const added = day ? newlyRegistered(day.nodes, action.seed) : []
           if (!day) {
             const previous = dates.filter((d) => d < today).at(-1)
             const last = previous ? await load(previous) : undefined
@@ -190,7 +214,9 @@ export class HubJournal {
               version: 1,
               saved: 0,
               revision: 0,
-              nodes: last?.nodes ?? structuredClone(action.seed),
+              nodes: last
+                ? [...last.nodes, ...newlyRegistered(last.nodes, action.seed)]
+                : structuredClone(action.seed),
               history: [],
               reports,
               sources: pendingSources(board.projects, last?.sources ?? []),
@@ -201,9 +227,11 @@ export class HubJournal {
             dates.push(date)
             dates.sort()
           } else if (
+            added.length ||
             day.revisionId !== board.revision ||
             JSON.stringify(day.reports) !== JSON.stringify(reports)
           ) {
+            day.nodes.push(...added)
             const previousReports = day.reports
             day.reports = reports
             updateReports(day, previousReports)
@@ -216,9 +244,9 @@ export class HubJournal {
           }
         }
         if (date === today && day && (await documents.read(today)) === undefined) {
-          // The last saved document continues word for word. JSON is only used before the first one.
+          // The last saved document continues as written. JSON is only used before the first one.
           const last = (await documents.dates()).filter((d) => d < today).at(-1)
-          const text = last && (await documents.read(last))
+          const text = last === undefined ? undefined : await documents.carry(last, today)
           const initial = previewDate && action.initialize === 'blank' ? '' : preview
           await documents.create(today, text ?? initial ?? renderJournalMarkdown(day.nodes), check)
         }
@@ -249,7 +277,11 @@ export class HubJournal {
       }
       check()
       const previous = day?.previous ? await load(day.previous) : undefined
-      const all = [...new Set([...dates, ...(await documents.dates())])].sort()
+      // Since the first document, only documents are records. A removed file must not come back as
+      // a conversion of structured data that the user never saw on that day.
+      const written = await documents.dates()
+      const legacyDates = dates.filter((d) => !written.length || d < written[0])
+      const all = [...new Set([...legacyDates, ...written])].sort()
       return {
         today,
         timezone: ctx.timezone,
