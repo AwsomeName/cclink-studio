@@ -1,0 +1,136 @@
+import { stripCclinkMarkdownMetadata } from '@shared/markdown-document'
+import type { JournalView } from '@shared/hub-journal'
+import { useEditorStore } from '../../stores/editor-store'
+import { useToastStore } from '../../components/common/Toast'
+import { normalizeMarkdownSource, scanMarkdownBlocks } from '../markdown/markdown-codec'
+import { revealReadingLine } from '../markdown/markdown-reading-position'
+import { appendJournalEvidence } from './journal-increments'
+
+/** A background read is allowed to enrich only the exact untouched document it started with. */
+export async function applyJournalEvidence(
+  before: JournalView,
+  view: JournalView,
+  current: () => boolean,
+): Promise<{ view: JournalView; message?: string }> {
+  const path = before.markdownPath
+  if (
+    !current() ||
+    !path ||
+    path !== view.markdownPath ||
+    !before.day ||
+    !view.day ||
+    before.day.date !== view.today ||
+    view.day.date !== view.today ||
+    !before.markdown
+  )
+    return { view }
+  try {
+    const base = stripCclinkMarkdownMetadata(before.markdown)
+    const updated = appendJournalEvidence(base, before.day, view.day)
+    if (base === updated) return { view }
+    // The first read can finish before the shared editor has mounted.
+    for (let frame = 0; current() && frame < 60; frame++) {
+      const file = useEditorStore.getState().files[path]
+      if (file && !file.loading) break
+      await new Promise(requestAnimationFrame)
+    }
+    if (!current()) return { view }
+    const store = useEditorStore.getState()
+    const file = store.files[path]
+    if (
+      before.markdown !== view.markdown ||
+      !file?.versionHash ||
+      file.loading ||
+      file.error ||
+      file.dirty ||
+      file.saving ||
+      file.externalContent !== undefined ||
+      file.currentContent !== base ||
+      document.activeElement?.closest('.pj-doc .tiptap, .pj-doc textarea')
+    ) {
+      return { view, message: '正文正在编辑或已变化，新增提交只保留在「更新依据」中。' }
+    }
+    store.updateContent(path, updated)
+    if (await saveJournalDocument(path))
+      return {
+        view: { ...view, markdown: useEditorStore.getState().files[path]?.savedContent ?? updated },
+      }
+    // Never leave an unseen generated edit in the editor on a failed save.
+    const latest = useEditorStore.getState().files[path]
+    if (latest?.sessionId === file.sessionId && latest?.currentContent === updated && latest.dirty)
+      store.updateContent(path, base)
+  } catch {
+    // Evidence remains available even if this file cannot be updated.
+  }
+  return { view, message: '未能自动补入进展，请在「更新依据」中核对。' }
+}
+
+/** Write the open day before leaving it. The draft and its error stay in EditorStore on failure. */
+export async function saveJournalDocument(path?: string): Promise<boolean> {
+  if (!path) return true
+  // Typing during a write leaves the file dirty again; include it, but never loop forever.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (!useEditorStore.getState().files[path]?.dirty) return true
+    try {
+      if ((await useEditorStore.getState().saveFile(path)) !== 'saved') return false
+    } catch {
+      return false
+    }
+  }
+  return !useEditorStore.getState().files[path]?.dirty
+}
+
+/** The live editor text for today, or the file text of a past day. */
+export function useJournalText(view: JournalView | undefined, selected: string): string {
+  const path = view && selected === view.today ? view.markdownPath : undefined
+  const file = useEditorStore((s) => (path ? s.files[path] : undefined))
+  if (file && !file.loading && file.sessionId !== undefined && (file.versionHash || file.dirty))
+    return file.currentContent
+  return stripCclinkMarkdownMetadata(view?.markdown ?? '')
+}
+
+export interface JournalHeading {
+  title: string
+  level: number
+  line: number
+}
+export function journalOutline(source: string): JournalHeading[] {
+  return scanMarkdownBlocks(normalizeMarkdownSource(source)).flatMap((block) => {
+    const match = block.kind === 'heading' && /^ {0,3}(#{1,6})\s+(.*)$/.exec(block.raw)
+    if (!match) return []
+    const title = match[2]
+      .replace(/\s+#+\s*$/, '')
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\*\*|__|~~|`/g, '')
+      .trim()
+    return [{ title: title || '无标题', level: match[1].length, line: block.startLine }]
+  })
+}
+
+/** The document may still be mounting when its tab or panel has just been opened. */
+function whenReady(
+  reveal: (container: HTMLElement, content: HTMLElement) => void,
+  attempts = 60,
+): void {
+  requestAnimationFrame(() => {
+    const container = document.querySelector<HTMLElement>('.pj-doc:not([hidden]) .tiptap-editor')
+    const content = container?.querySelector<HTMLElement>('.tiptap')
+    if (container && content?.textContent?.trim()) reveal(container, content)
+    else if (attempts > 0) whenReady(reveal, attempts - 1)
+  })
+}
+export function revealJournalLine(source: string, line: number): void {
+  whenReady((container, content) => revealReadingLine(container, content, source, line))
+}
+export function revealJournalText(title: string): void {
+  whenReady((_container, content) => {
+    const blocks = Array.from(
+      content.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6, td, th, li, p'),
+    )
+    const target =
+      blocks.find((el) => el.textContent?.trim() === title) ??
+      blocks.find((el) => el.textContent?.includes(title))
+    if (target) target.scrollIntoView({ block: 'center' })
+    else useToastStore.getState().show('正文中没有找到「' + title + '」', 'info')
+  })
+}

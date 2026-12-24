@@ -264,7 +264,7 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
   return (
     <>
       <div className="hub-flex hub-board-head">
-        <h1>{home ? '工程总览' : '研发项目'}</h1>
+        <h1>{home ? '研发总览' : '研发项目'}</h1>
         {home && <small>{r.data.catalog?.title ?? r.data.repository}</small>}
         <span className="hub-grow" />
         <label className="hub-search">

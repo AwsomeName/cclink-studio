@@ -91,7 +91,8 @@ function useHubState(active: boolean) {
   }, [active, source])
   const research = useMemo(() => (data ? buildResearch(data) : null), [data])
   const localRefresh = useRef(false)
-  const panorama = usePanorama(research, active, busy, localRefresh)
+  // Only the project document opens a day. The overview never creates one.
+  const panorama = usePanorama(research, active && path.at(-1) === 'journal', busy, localRefresh)
   useLayoutEffect(() => {
     if (!research || category.kind !== 'product') return
     if (research.groups.some((g) => !category.id || g.id === category.id)) return
@@ -113,7 +114,7 @@ function useHubState(active: boolean) {
     const route = next.at(-1)!
     useTabStore.getState().openTab({
       type: route === 'home' ? 'workspace-home' : 'project-hub',
-      title: research ? pageName(research, route) : '研发总览',
+      title: research ? pageName(research, route) : route === 'journal' ? '项目' : '研发总览',
       icon: '⌂',
       hubPath: next,
     })
@@ -189,6 +190,10 @@ function useHubState(active: boolean) {
     if (dest.startsWith('file:changes/')) {
       const change = data?.changes.find((c) => 'file:' + changePath(c.id) === dest)
       if (change) dest = 'change:' + change.id
+    }
+    if (dest === 'journal') {
+      navigate(['home', dest])
+      return
     }
     if (dest.startsWith('project:')) setFocus(initial)
     if (/^(product|project):/.test(dest)) setFileScope('current')

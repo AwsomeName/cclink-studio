@@ -1,7 +1,7 @@
 import { returnFromResearchBoard } from './navigation'
 import { HubExplorer } from './HubExplorer'
-import { MonthCalendar } from '../workspace-open/DiaryCalendar'
-import { Panorama } from './Panorama'
+import { JournalSidebar } from './JournalSidebar'
+import { ProjectJournal } from './Panorama'
 import { ActivityFilesIcon } from '../../components/activity-bar/activity-bar-icons'
 import { CapabilityGrid, type Capability } from '../../components/activity-bar/capability-grid'
 import { useCallback, useState } from 'react'
@@ -50,7 +50,7 @@ function Sources({ data, load, busy }: { data: HubOverview | null; load: Load; b
     <div className="hub-panel hub-sources">
       <h2>汇总仓库</h2>
       <p>
-        同步只读取汇总仓库。全景笔记在本机保存，在「更新依据」中单独授权后才查询所选项目的提交。可使用本机
+        同步只读取汇总仓库。项目文档在本机保存，在「更新依据」中单独授权后才查询所选项目的提交。可使用本机
         GitHub CLI（gh）登录。若 Studio 已配置 GitHub Token，将优先使用该连接。
       </p>
       <form
@@ -132,7 +132,7 @@ function Tree({
   )
 }
 export function HubTools() {
-  const { mode, setMode, go, research, setShow, busy, syncing, load } = useHub()
+  const { mode, setMode, go, route, research, setShow, busy, syncing, load } = useHub()
   const syncHint = research?.data.repository
     ? '从 GitHub 同步汇总仓库 · 只读'
     : research
@@ -143,6 +143,7 @@ export function HubTools() {
       id: 'hub:home',
       label: '首页',
       Icon: IconHome,
+      active: mode === 'workspace-home' && route !== 'journal',
       open: () => {
         go('home')
         setMode('workspace-home')
@@ -152,8 +153,11 @@ export function HubTools() {
       id: 'hub:projects',
       label: '项目',
       Icon: IconProjects,
-      active: mode === 'workspace-home',
-      open: () => setMode('workspace-home'),
+      active: mode === 'workspace-home' && route === 'journal',
+      open: () => {
+        go('journal')
+        setMode('workspace-home')
+      },
     },
   ]
   for (const [id, label, Icon] of [
@@ -212,18 +216,7 @@ export function HubTools() {
   )
 }
 function HubNavigation() {
-  const {
-    research: r,
-    route,
-    go,
-    hidden,
-    mode,
-    projects,
-    busy,
-    refreshHint,
-    load,
-    panorama,
-  } = useHub()
+  const { research: r, route, go, hidden, mode, projects, busy, refreshHint, load } = useHub()
   const [expanded, setExpanded] = useState(['产品矩阵', '研发管理'])
   function group(title: string) {
     return {
@@ -288,44 +281,7 @@ function HubNavigation() {
       {r && (
         <>
           <div className="hub-tree-body">
-            {(
-              [
-                ['panorama', '研发全景', IconList],
-                ['today', '今日工作', IconHistory],
-                ['engineering', '工程总览', IconBranch],
-              ] as const
-            ).map(([dest, label, Icon]) => (
-              <button
-                type="button"
-                key={dest}
-                data-route={dest}
-                onClick={() => {
-                  panorama.switchDashboard(dest)
-                  go('home')
-                }}
-                aria-current={route === 'home' && panorama.dashboard === dest ? 'page' : undefined}
-              >
-                <Icon />
-                <span>{label}</span>
-              </button>
-            ))}
-            {panorama.view && panorama.dashboard !== 'engineering' && panorama.month && (
-              <MonthCalendar
-                month={panorama.month}
-                setMonth={panorama.setMonth}
-                selected={panorama.selected}
-                today={panorama.view.today}
-                days={Object.fromEntries(panorama.view.dates.map((date) => [date, true]))}
-                label="项目"
-                entry="记录"
-                unit="天有记录"
-                open={(date) => {
-                  panorama.switchDashboard('panorama')
-                  go('home')
-                  void panorama.select(date)
-                }}
-              />
-            )}
+            {row('home', '研发总览', <IconHome />)}
             {r.groups.length ? (
               <Tree {...group('产品矩阵')} count={r.groups.length}>
                 {r.groups.map((g) => row('product:' + g.id, g.name, <IconCube />))}
@@ -361,10 +317,10 @@ function HubNavigation() {
 }
 
 export function HubSidebarContent() {
-  const { source, research } = useHub()
+  const { source, research, route } = useHub()
   return (
     <>
-      <HubNavigation key={source} />
+      {route === 'journal' ? <JournalSidebar /> : <HubNavigation key={source} />}
       {research && <HubExplorer key={'tree:' + source} r={research} />}
     </>
   )
@@ -380,7 +336,6 @@ export function ProjectHub({ path }: { path: string[] }) {
 
 function HubContent() {
   const {
-    panorama,
     source,
     research: r,
     busy,
@@ -418,18 +373,20 @@ function HubContent() {
         : '本机目录 · 含未提交内容'
   return (
     <section className="project-hub" aria-label="项目管理">
-      {!r || sourcesPath === path ? (
+      {route === 'journal' && sourcesPath !== path ? (
+        <ProjectJournal key={source} />
+      ) : !r || sourcesPath === path ? (
         <div className="hub-view">
           <header className="hub-flex hub-toolbar">
             <button
               onClick={() => {
                 setError('')
-                if (data) setShow(false)
+                if (data || route === 'journal') setShow(false)
                 else exit()
               }}
             >
               <IconArrowLeft />
-              {data ? '返回' : '返回工作台'}
+              {data || route === 'journal' ? '返回' : '返回工作台'}
             </button>
           </header>
           {!data && busy ? (
@@ -463,11 +420,7 @@ function HubContent() {
             </button>
           </header>
           <div className="hub-view" key={route} ref={restoreScroll}>
-            {route === 'home' && panorama.dashboard !== 'engineering' ? (
-              <Panorama key={source} />
-            ) : (
-              <ResearchPage r={r} />
-            )}
+            <ResearchPage r={r} />
           </div>
           <footer className="hub-flex">
             <IconBranch />

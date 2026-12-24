@@ -1,0 +1,220 @@
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { HubJournal, journalMessage } from './hub-journal'
+import { JournalDocuments, journalFolder, renderJournalMarkdown } from './hub-journal-markdown'
+import { journalCommand, type JournalCommand, type JournalNode } from '../../shared/hub-journal'
+
+const section: JournalNode = {
+  id: 'product',
+  parent: null,
+  links: [],
+  title: '新品',
+  progress: '只做试装。\n暂缓开模。',
+  plan: '',
+  rank: 1,
+  status: '推进中',
+  pinned: false,
+}
+const item: JournalNode = {
+  ...section,
+  parent: 'product',
+  id: 'shell',
+  links: ['a'],
+  title: '外壳',
+  progress: '**未实测**',
+  plan: '周五复核',
+}
+let root: string, workspace: string, day: number, service: HubJournal
+const clock = () => new Date(2026, 11, day, 7, 30)
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), 'journal-md-test-')))
+  workspace = join(root, 'workspace')
+  await mkdir(workspace)
+  day = 21
+  service = new HubJournal(join(root, 'data'), clock)
+})
+afterEach(() => rm(root, { recursive: true, force: true }))
+
+const run = (action: JournalCommand['action'], source = '/registry') =>
+  service.run(journalCommand.parse({ action, source, readAt: 5 }), {
+    workspace,
+    signal: new AbortController().signal,
+    check: () => {},
+    board: {
+      directory: source,
+      readAt: 5,
+      projects: [{ id: 'a', repo: null, scope: '结构', state: 'unlinked' }],
+    },
+    confirm: async () => true,
+    connect: async () => {
+      throw Error('unused')
+    },
+    generate: async () => '建议',
+  })
+const openDay = (source?: string, nodes = [section, item]) =>
+  run({ kind: 'open', seed: nodes, reports: [] }, source)
+const list = (path: string) => readdir(path, { recursive: true })
+
+it('creates the first document from the seed at the dated path of its source', async () => {
+  const view = await openDay()
+  expect(view.markdownPath).toMatch(/\/[a-f0-9]{16}\/2026\/12\/2026-12-21\.md$/)
+  expect(view.markdownPath!.startsWith(join(workspace, journalFolder) + '/')).toBe(true)
+  expect(view.markdown).toBe(
+    '# 项目进度与计划\n\n## 新品\n\n只做试装。\n\n暂缓开模。\n\n' +
+      '| 事项 | 进展记录 | 计划 |\n| --- | --- | --- |\n| 外壳 | **未实测** | 周五复核 |\n',
+  )
+  expect(await readFile(view.markdownPath!, 'utf8')).toBe(view.markdown)
+  expect(view.previousMarkdown).toBeUndefined()
+  expect(await readdir(dirname(view.markdownPath!))).toEqual(['2026-12-21.md'])
+  const other = await openDay('/other', [])
+  expect(other.markdownPath).not.toBe(view.markdownPath)
+  expect(other.markdown).toBe('# 项目进度与计划\n')
+})
+
+it('never overwrites edits on reopening, new reports or structured actions, and reads them back', async () => {
+  const { markdownPath } = await openDay()
+  await writeFile(markdownPath!, '手改\r\n')
+  const again = await run({
+    kind: 'open',
+    seed: [section, item],
+    reports: [{ id: 'a', name: 'a', repo: null, summary: '新报告', path: '' }],
+  })
+  expect(again.day!.nodes[1].progress).toContain('新报告')
+  expect(again.markdown).toBe('手改\r\n')
+  const edited = await run({
+    kind: 'edit',
+    node: { ...item, plan: '结构化' },
+    date: again.day!.date,
+    revision: again.day!.revision,
+  })
+  expect(edited.markdown).toBe('手改\r\n')
+  await writeFile(markdownPath!, '外部改动')
+  const at = { date: edited.day!.date, revision: edited.day!.revision }
+  expect((await run({ kind: 'collect', manual: true, ...at })).markdown).toBe('外部改动')
+  expect((await run({ kind: 'suggest', id: 'shell', instruction: '延后', ...at })).markdown).toBe(
+    '外部改动',
+  )
+  expect(await readFile(markdownPath!, 'utf8')).toBe('外部改动')
+})
+
+it.each(['', '\uFEFF# 自由格式\r\n\r\n尾部空格  '])(
+  'inherits the last saved text exactly across a gap: %j',
+  async (text) => {
+    const first = await openDay()
+    await writeFile(first.markdownPath!, text)
+    day = 24
+    const next = await openDay()
+    expect(next.markdown).toBe(text)
+    expect(next.previousMarkdown).toBe(text)
+    expect(await readFile(next.markdownPath!)).toEqual(Buffer.from(text))
+    await writeFile(next.markdownPath!, '今天')
+    const old = await run({ kind: 'open', date: '2026-12-21' })
+    expect(old).toMatchObject({ markdown: text, markdownPath: first.markdownPath })
+    const gap = await run({ kind: 'open', date: '2026-12-22' })
+    expect(gap.markdown).toBeUndefined()
+    expect(gap.markdownPath).toBeUndefined()
+    expect(await readdir(dirname(next.markdownPath!))).toHaveLength(2)
+  },
+)
+
+it('converts JSON-only history in memory and starts today from the saved JSON, not the seed', async () => {
+  const first = await openDay()
+  await run({
+    kind: 'edit',
+    node: { ...item, plan: '改在周六' },
+    date: first.day!.date,
+    revision: first.day!.revision,
+  })
+  await rm(join(workspace, journalFolder), { recursive: true })
+  day = 22
+  const old = await run({ kind: 'open', date: '2026-12-21' })
+  expect(old.markdown).toContain('改在周六')
+  expect(old.markdownPath).toBeUndefined()
+  expect(await list(workspace)).toEqual([])
+  const preview = await openDay()
+  expect(preview.previewDate).toBe('2026-12-21')
+  expect(preview.markdown).toContain('改在周六')
+  expect(await list(workspace)).toEqual([])
+  const next = await run({
+    kind: 'open',
+    initialize: 'convert',
+    seed: [section, item],
+    reports: [],
+  })
+  expect(next.markdown).toBe(preview.markdown)
+  expect(next.previousMarkdown).toContain('改在周六')
+  expect((await list(workspace)).filter((n) => n.endsWith('.md'))).toEqual([
+    expect.stringContaining('2026-12-22.md'),
+  ])
+})
+
+it('refuses linked files, linked folders, linked workspaces and the hub directory', async () => {
+  const { markdownPath } = await openDay()
+  const outside = join(root, 'outside')
+  await mkdir(outside)
+  await writeFile(join(outside, 'private.md'), '不可读取')
+  await rm(markdownPath!)
+  await symlink(join(outside, 'private.md'), markdownPath!)
+  await expect(openDay()).rejects.toThrow('符号链接')
+  await rm(join(workspace, journalFolder), { recursive: true })
+  await symlink(outside, join(workspace, journalFolder))
+  await expect(openDay()).rejects.toThrow('符号链接')
+  expect(await readdir(outside)).toEqual(['private.md'])
+  await rm(join(workspace, journalFolder))
+  await expect(openDay(workspace)).rejects.toThrow('汇总目录')
+  const real = workspace
+  workspace = join(root, 'alias')
+  await symlink(real, workspace)
+  await expect(openDay()).rejects.toThrow('符号链接')
+  expect(await list(real)).toEqual([])
+})
+
+it('refuses a nested repository', async () => {
+  await mkdir(join(workspace, journalFolder, '.git'), { recursive: true })
+  const error = await openDay().catch((e) => e)
+  expect(journalMessage(error)).toContain('其他仓库')
+})
+
+it('keeps a file created concurrently and leaves no temporary file', async () => {
+  const documents = await JournalDocuments.at(workspace, 'a'.repeat(64))
+  await documents.create('2026-12-21', '先到', () => {})
+  await documents.create('2026-12-21', '后到', () => {})
+  expect(await documents.read('2026-12-21')).toBe('先到')
+  await expect(
+    documents.create('2026-12-22', '取消', () => {
+      throw Error('来源已切换')
+    }),
+  ).rejects.toThrow('来源已切换')
+  expect(await documents.dates()).toEqual(['2026-12-21'])
+  expect(await readdir(dirname(documents.path('2026-12-21')))).toEqual(['2026-12-21.md'])
+})
+
+it('escapes table cells while keeping bold, links and existing escapes', () => {
+  const text = renderJournalMarkdown([
+    { ...section, progress: '结论\n- 甲\n- 乙\n# 不是标题', status: '暂缓' },
+    {
+      ...item,
+      title: 'A|B',
+      progress: '**重点** [链接](https://a.test/?q=1|2)\r\n已转义 \\| <script>',
+      plan: '`a|b`\n\n下一步',
+      status: '阻塞',
+    },
+    { ...item, id: 'top', title: '置顶项', progress: '', plan: '', pinned: true },
+  ])
+  expect(text).toContain('状态：暂缓\n\n结论\n\n- 甲\n- 乙\n\n\\# 不是标题\n\n| 事项')
+  expect(text).toContain(
+    '| A\\|B | 状态：阻塞<br>**重点** [链接](https://a.test/?q=1\\|2)<br>已转义 \\| \\<script> | `a\\|b`<br><br>下一步 |',
+  )
+  expect(text.indexOf('置顶项')).toBeLessThan(text.indexOf('A\\|B'))
+})

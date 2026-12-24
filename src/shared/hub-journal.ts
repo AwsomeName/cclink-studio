@@ -1,5 +1,8 @@
 import { z } from 'zod'
+import { diaryDateParts } from './personal-diary-source'
 import { hubRepo } from './project-hub'
+
+export const standaloneJournal = 'studio:local-journal'
 
 const key = z.string().regex(/^[a-z0-9][-a-z0-9:.]{0,219}$/)
 export const journalStates = ['推进中', '等我', '阻塞', 'Agent 在做', '暂缓', '已完成'] as const
@@ -86,6 +89,7 @@ export const journalCommand = z
       z
         .object({
           kind: z.literal('open'),
+          initialize: z.enum(['convert', 'blank']).optional(),
           date: date.optional(),
           seed: nodes.optional(),
           reports: journalDay.shape.reports.max(1000).optional(),
@@ -99,6 +103,7 @@ export const journalCommand = z
         .extend({
           kind: z.literal('suggest'),
           id: key,
+          plan: text.optional(),
           instruction: z.string().trim().min(1).max(1500),
         })
         .strict(),
@@ -107,16 +112,28 @@ export const journalCommand = z
   .strict()
 export type JournalCommand = z.infer<typeof journalCommand>
 export interface JournalView {
+  timezone?: string
   today: string
   dates: string[]
   day?: JournalDay
   previous?: Pick<JournalDay, 'sources' | 'saved' | 'reports' | 'nodes' | 'date'>
   policy: JournalPolicy
   suggestion?: string
+  previewDate?: string
+  /** Absolute path of the selected day's document. Absent when no file exists on disk. */
+  markdownPath?: string
+  /** Its saved text, or a read-only conversion of a past day that only has a JSON record. */
+  markdown?: string
+  /** The same for the closest earlier recorded day. An empty string is a saved empty document. */
+  previousMarkdown?: string
 }
 export type JournalResult = { ok: true; view: JournalView } | { ok: false; message: string }
 
-export function localJournalDate(now = new Date()) {
+export function localJournalDate(now = new Date(), timezone?: string) {
+  if (timezone) {
+    const { year, month, day } = diaryDateParts(timezone, now)
+    return [year, month, day].join('-')
+  }
   return [
     now.getFullYear(),
     String(now.getMonth() + 1).padStart(2, '0'),

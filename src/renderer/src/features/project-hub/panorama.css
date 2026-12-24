@@ -18,8 +18,91 @@
   background: var(--text-accent);
   color: var(--bg-sidebar);
 }
-.hub-view:has(> .pj) {
-  padding: 0 16px 60px;
+.pj-outline {
+  padding: 6px 0;
+}
+.pj-outline small {
+  display: block;
+  padding: 4px 14px;
+  color: var(--text-secondary);
+}
+/* The page never scrolls itself: the editor or the open panel does. */
+.pj-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-workbench);
+}
+.pj-message {
+  padding: 6px 28px;
+  border-bottom: 1px solid var(--border-color);
+}
+.pj-empty {
+  padding: 24px 28px;
+}
+.pj-doc[hidden] {
+  display: none;
+}
+.pj-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 28px 60px;
+  user-select: text;
+}
+.pj-panel pre {
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+/* The shared editor inside the Hub: undo the Hub's generic element rules, use the full width. */
+.pj-doc .tiptap-editor {
+  padding: 24px 36px 60px;
+  user-select: text;
+}
+.pj-doc .tiptap-editor .tiptap,
+.pj-doc .tiptap-editor .tiptap .tableWrapper,
+.pj-doc .tiptap-editor .tiptap table {
+  max-width: none;
+}
+.pj-doc .tiptap-editor .tiptap :is(h1, h2, h3) {
+  display: block;
+  min-height: 0;
+}
+.pj-doc .tiptap-editor .tiptap p {
+  white-space: inherit;
+}
+.pj-doc .tiptap-editor .tiptap svg[id] {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+}
+.pj-doc nav.markdown-outline {
+  display: grid;
+  margin: 0;
+}
+/* Fixed layout: a narrow item column, then progress and plan share the rest equally. */
+.pj-doc .tiptap-editor .tiptap table {
+  table-layout: fixed;
+  width: 100%;
+}
+.pj-doc .tiptap-editor .tiptap table tr > :is(th, td) {
+  padding: 10px 18px 10px 0;
+  overflow-wrap: anywhere;
+}
+.pj-doc .tiptap-editor .tiptap table tr > :is(th, td):first-child:nth-last-child(3) {
+  width: 11%;
+}
+@container (max-width: 650px) {
+  .pj-doc .tiptap-editor {
+    padding-inline: 20px;
+  }
+  .pj-doc .tiptap-editor .tiptap table tr > :is(th, td):first-child:nth-last-child(3) {
+    width: 20%;
+  }
+}
+.pj-diff > :is(ins, del, span) {
+  display: block;
 }
 .pj {
   font-size: 13px;

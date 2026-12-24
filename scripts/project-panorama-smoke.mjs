@@ -7,6 +7,7 @@ process.env.DIARY_BUILD ??= 'out'
 const root = await mkdtemp(join(tmpdir(), 'studio-panorama-'))
 console.log('Isolated sample', root)
 let session
+const shared = process.env.JOURNAL_SINGLE !== '1'
 try {
   session = await makeHome(root, 'sample', {
     browserAutomationMode: 'legacy-cdp',
@@ -34,11 +35,16 @@ try {
     projects: [
       { id: 'device', repo: 'demo/device', scope: '样机试装与待机测量', state: 'active' },
       { id: 'store', repo: null, scope: '商店资料与渠道', state: 'unlinked' },
-      { id: 'cloud', repo: 'demo/device', scope: '统一登录与联调', state: 'active' },
+      {
+        id: 'cloud',
+        repo: shared ? 'demo/device' : null,
+        scope: '统一登录与联调',
+        state: shared ? 'active' : 'unlinked',
+      },
     ],
   })
   await writeFile(registry, fixture)
-  async function launch(first, later = false) {
+  async function launch(first, later = false, previewFile) {
     const page = await session.launch({
       HOME: session.home,
       GH_CONFIG_DIR: join(session.home, 'empty-gh'),
@@ -73,119 +79,185 @@ try {
     const dismiss = page.getByRole('button', { name: '关闭首次使用' })
     if (await dismiss.isVisible()) await dismiss.click()
     await page.locator('.project-strip-spaces button').nth(2).click()
+    if (first && !shared) {
+      await page.locator('.project-hub').getByText('选择汇总目录').waitFor()
+      await page.locator('[data-capability="hub:projects"]').click()
+      await page.locator('.pj-doc .tiptap[contenteditable=true]').first().waitFor()
+      await page.locator('[data-capability="hub:home"]').click()
+    }
     if (first) {
       await session.pickDirectory(source)
       await page.locator('.project-hub').getByText('选择汇总目录').click()
     }
-    await page.locator('.pj-table').waitFor()
+    const tile = (id) => page.locator('[data-capability="hub:' + id + '"]')
+    if (first) {
+      await page.locator('.hub-card').first().waitFor()
+      assert.equal(await tile('home').getAttribute('aria-pressed'), 'true')
+      assert.equal(await page.locator('.hub-nav .diary-calendar:visible').count(), 0)
+    }
+    await tile('projects').click()
+    if (previewFile) {
+      const use = page.getByRole('button', { name: '沿用这份内容' })
+      await use.waitFor()
+      assert.match(await page.locator('.pj-doc').innerText(), /样机试装与待机测量/)
+      await assert.rejects(readFile(previewFile), { code: 'ENOENT' })
+      await use.click()
+    }
+    await page.locator('.tiptap[contenteditable=true] table').first().waitFor()
+    assert.equal(await tile('projects').getAttribute('aria-pressed'), 'true')
+    assert.equal(await tile('home').getAttribute('aria-pressed'), 'false')
     return page
   }
   let page = await launch(true)
-  const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
-  const plan = '周五先试戴，再核对实测记录。'
-  async function edit(loc, text) {
-    await loc.click()
-    await page.locator('.pj textarea').first().fill(text)
-    await page.keyboard.press('Enter')
-    await page.locator('.pj textarea').first().waitFor({ state: 'hidden' })
-  }
-  await edit(page.locator('.pj section>.pj-cell').first(), '先验证第一批样机。')
-  await edit(page.locator('.pj-row:not(.pj-heading) > div:last-child .pj-cell').first(), plan)
-  await click('＋ 新增事项')
-  await page.locator('.pj-sheet input').first().fill('采购包装')
-  await page.locator('.pj-sheet select').last().selectOption('等我')
-  await page.getByLabel('下一步计划').fill('核对纸样')
-  await click('保存')
-  await page.locator('.pj-sheet').waitFor({ state: 'hidden' })
-  await click('今日工作')
-  await page.getByText('核对纸样').first().waitFor()
-  await page.getByText(plan).first().click()
-  await page.locator('.pj-table').waitFor()
-  await page.locator('.pj-bar button').filter({ hasText: '查看变化' }).click()
-  assert.equal(await page.locator('.pj-log article').count(), 3)
-  await click('更新依据')
-  assert.equal(await page.locator('.pj-evidence aside button').count(), 2)
+  const editor = () =>
+    page
+      .locator('.tiptap[contenteditable=true]')
+      .filter({ has: page.locator('table') })
+      .first()
+
+  const projects = () => page.locator('[data-capability="hub:projects"]')
+  const home = () => page.locator('[data-capability="hub:home"]')
   const calls = () => session.app.evaluate(() => globalThis.panoramaCalls)
+  const workspace = await page.evaluate(
+    async () => (await window.cclinkStudio.workspaceState.getFixedSpaces()).hub.workspacePath,
+  )
+  const files = async () =>
+    (await readdir(workspace, { recursive: true })).filter((f) => /\d{4}-\d\d-\d\d\.md$/.test(f))
+  const names = await files()
+  assert.equal(names.length, shared ? 1 : 2)
+  const md = await page.locator('.pj-doc .diary-day-nav b').getAttribute('title')
+  assert.ok(names.some((n) => join(workspace, n) === md))
+  const initial = await readFile(md, 'utf8')
+  assert.match(initial, /项目进度与计划/)
+  assert.match(initial, /事项.*进展记录.*计划/)
+  assert.ok(initial.includes('样机试装与待机测量'))
   assert.deepEqual(await calls(), [])
+  if (shared) {
+    await session.close()
+    await rm(md)
+    page = await launch(false, false, md)
+    assert.equal(await readFile(md, 'utf8'), initial)
+  }
+  const plan = '周五试戴，再核对实测记录。'
+  const enterCell = async (text) => {
+    const cell = editor().locator('tbody tr').filter({ hasText: 'device' }).locator('td').last()
+    await cell.click()
+    await page.keyboard.press('End')
+    await page.keyboard.insertText(text)
+  }
+  await enterCell(plan)
+  await home().click()
+  await page.locator('.hub-card').first().waitFor()
+  await page.locator('.hub-board-head h1').waitFor()
+  await projects().click()
+  await editor().getByText(plan, { exact: false }).first().waitFor()
+  assert.equal(await page.locator('.hub-tree:visible').count(), 0)
+  await editor()
+    .locator('h1')
+    .first()
+    .evaluate((el) => {
+      const sel = window.getSelection()
+      const r = document.createRange()
+      r.selectNodeContents(el)
+      r.collapse(false)
+      sel.removeAllRanges()
+      sel.addRange(r)
+      el.closest('[contenteditable]').focus()
+    })
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('先做实物试装，再决定是否开模。')
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s')
+  const saved = async (file, text) => {
+    for (let i = 0; i < 80; i++) {
+      if ((await readFile(file, 'utf8')).includes(text)) return
+      await page.waitForTimeout(100)
+    }
+    assert.fail('Markdown not saved: ' + text)
+  }
+  await saved(md, plan)
+  await saved(md, '先做实物试装')
+  if (process.env.PANORAMA_SHOT)
+    await page.screenshot({ path: process.env.PANORAMA_SHOT, scale: 'css' })
+  await session.close()
+  page = await launch(false)
+  assert.ok((await editor().innerText()).includes(plan))
+  assert.ok((await editor().innerText()).includes('先做实物试装'))
+  const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
+  await page.locator('.pj-doc button[aria-label="更多"]').click()
+  await page.getByRole('menuitem', { name: '今日工作' }).click()
+  await page.locator('.pj-queue').filter({ hasText: plan }).first().waitFor()
+  await click('‹ 返回正文')
+  await page.locator('.pj-doc button[aria-label="更多"]').click()
+  await page.getByRole('menuitem', { name: '更新依据' }).click()
   await page.locator('.pj-access summary').click()
   await page.locator('.pj-access input').first().check()
   await click('保存读取范围')
   await page.locator('.pj-commit').filter({ hasText: '实测记录 a' }).waitFor()
   assert.equal((await calls()).length, 1)
-  assert.match((await calls())[0], /owner:"demo",name:"device"/)
   await click('重新读取提交')
   await page.locator('.pj-commit').filter({ hasText: '实测记录 b' }).waitFor()
-  assert.equal(await page.locator('.pj-commit').count(), 1)
-  await click('刷新')
-  await page.locator('.hub-toolbar button[aria-label=刷新]:enabled').waitFor()
   assert.equal((await calls()).length, 2)
-  await page.locator('.pj-evidence aside button').last().click()
-  await page.locator('.pj-evidence article button').last().click()
-  await page.locator('.pj-table').waitFor()
-  await page.locator('.hub-nav .diary-calendar-day:not(.has)').first().click()
-  await page.getByText(/这一天没有记录/).waitFor()
-  await click('回到今天')
-  await page.getByText(plan).first().waitFor()
-  await click('工程总览')
-  await page.locator('.hub-card').first().waitFor()
-  await click('研发全景')
-  await page.getByText(plan).first().waitFor()
-  const progress = () => page.locator('.pj-row:not(.pj-heading) > div:nth-child(2) .pj-cell')
-  await progress().filter({ hasText: '实测记录 b' }).nth(1).waitFor()
-  if (process.env.PANORAMA_SHOT)
-    await page.screenshot({ path: process.env.PANORAMA_SHOT, scale: 'css' })
-  await session.close()
-  page = await launch(false)
-  await page.getByText(plan).first().waitFor()
-  await page.getByText('采购包装').first().waitFor()
-  await progress().filter({ hasText: '实测记录 b' }).nth(1).waitFor()
-  assert.deepEqual(await calls(), [])
-  await page.locator('.pj-bar button').filter({ hasText: '查看变化' }).click()
-  await click('撤销此项修改')
-  await click('确认撤销')
-  await page.locator('.pj-log article').nth(3).waitFor()
-  await click('返回正文')
-  assert.equal(await page.getByText('采购包装').count(), 0)
-  const correction = '我已试装，明天核对重量。'
-  await edit(progress().first(), correction)
-  assert.equal(await progress().first().innerText(), correction)
-  await click('更新依据')
-  await page.locator('.pj-commit').filter({ hasText: '实测记录 b' }).waitFor()
-  await click('返回正文')
-  // Backdate only this disposable profile's saved day. The next launch must
-  // perform the normal daily collection without a click or a second report.
+  if (shared) assert.ok(!(await readFile(md, 'utf8')).includes('实测记录 b'))
+  else await saved(md, '实测记录 b')
+  assert.ok((await readFile(md, 'utf8')).includes(plan))
   await session.close()
   const store = join(session.profile, 'project-panorama')
-  const folder = join(store, (await readdir(store))[0])
-  const filename = (await readdir(folder)).find((name) => /^\d{4}-\d\d-\d\d\.json$/.test(name))
+  const folder = join(
+    store,
+    (await readdir(store)).find((dir) => md.includes(dir.slice(0, 16))),
+  )
+  const filename = (await readdir(folder)).find((n) => /^\d{4}-\d\d-\d\d\.json$/.test(n))
   const record = JSON.parse(await readFile(join(folder, filename), 'utf8'))
   const previous = new Date(record.date + 'T12:00:00Z')
   previous.setUTCDate(previous.getUTCDate() - 1)
-  record.date = previous.toISOString().slice(0, 10)
-  const oldFile = join(folder, record.date + '.json')
-  const oldText = JSON.stringify(record)
-  await writeFile(oldFile, oldText, { flag: 'wx' })
+  const day = previous.toISOString().slice(0, 10)
+  const oldMd = md
+    .replace(record.date, day)
+    .replace(
+      '/' + record.date.slice(0, 4) + '/' + record.date.slice(5, 7) + '/',
+      '/' + day.slice(0, 4) + '/' + day.slice(5, 7) + '/',
+    )
+  assert.notEqual(oldMd, md)
+  await mkdir(join(oldMd, '..'), { recursive: true })
+  const priorText =
+    (await readFile(md, 'utf8')) +
+    '\n\n## 基础研究\n\n暂缓，保留设备。\n\n1. 待样机试戴后再评估。\n'
+  await writeFile(oldMd, priorText, { flag: 'wx' })
+  await rm(md)
+  record.date = day
+  await writeFile(join(folder, day + '.json'), JSON.stringify(record), { flag: 'wx' })
   await rm(join(folder, filename))
   page = await launch(false, true)
-  await progress().filter({ hasText: '实测记录 c' }).nth(1).waitFor()
-  assert.ok((await progress().first().innerText()).includes(correction))
+  await editor().getByText('暂缓，保留设备。').first().waitFor()
+  assert.ok((await editor().innerText()).includes(plan))
+  await page.waitForFunction(() => document.body.innerText.includes('待样机试戴后再评估'))
   assert.equal((await calls()).length, 1)
-  await page.getByText(plan).first().waitFor()
-  await page.getByText('先验证第一批样机。').first().waitFor()
-  await edit(page.locator('.pj-row:not(.pj-heading) > div:last-child .pj-cell').first(), '新计划')
-  await page.locator('.pj-bar button').first().click()
-  await page.getByText('历史只读').waitFor()
-  assert.equal(await progress().first().innerText(), correction)
-  await page.getByText(plan).first().waitFor()
-  assert.equal(await page.getByText(/实测记录 c/).count(), 0)
-  assert.equal(await page.locator('.pj-cell[role=button]').count(), 0)
-  await click('回到今天')
-  await page.getByText('新计划').waitFor()
-  assert.equal(await readFile(oldFile, 'utf8'), oldText)
-  console.log('PASS: automatic next day, one shared read, previous day immutable')
+  if (!shared) {
+    await saved(md, '实测记录 c')
+    assert.equal((await readFile(md, 'utf8')).split('实测记录 b').length, 2)
+    await editor().getByText('实测记录 c', { exact: false }).first().waitFor()
+  }
+  await enterCell('仅今天可见。')
+  if (day.slice(0, 7) !== filename.slice(0, 7)) await click('上个月')
+  await page.locator('.diary-calendar-day[aria-label^="' + day + '"]:visible').click()
+  await editor().waitFor({ state: 'hidden' })
+  await saved(md, '仅今天可见。')
+  assert.equal(await readFile(oldMd, 'utf8'), priorText)
+  await page.locator('.diary-calendar-title:visible').click()
+  await editor().getByText('仅今天可见。', { exact: false }).first().waitFor()
   assert.equal(await readFile(registry, 'utf8'), fixture)
+  assert.equal((await files()).length, shared ? 2 : 3)
+  await enterCell('保留编辑中的修改')
+  const external = priorText + '\n\n外部修改\n'
+  await writeFile(md, external)
+  await page.locator('.pj-doc button[aria-label="上一日"]').click()
+  await page.locator('.pj-doc').getByText('磁盘文件已在外部修改').first().waitFor()
+  assert.match(await editor().innerText(), /保留编辑中的修改/)
+  assert.equal(await readFile(md, 'utf8'), external)
+  assert.equal(await readFile(oldMd, 'utf8'), priorText)
   console.log(
-    'PASS: edit, add, today, evidence, calendar, engineering, restart, undo, read-only registry',
+    'PASS: original home, separate project, Markdown file save and restart, read-only evidence, single shared read, cross-day carry and immediate date switch',
   )
 } catch (e) {
   if (session?.page && !session.page.isClosed()) {

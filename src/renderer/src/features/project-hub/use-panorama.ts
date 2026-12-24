@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   localJournalDate,
+  standaloneJournal,
   type JournalCommand,
   type JournalView,
   type JournalNode,
 } from '@shared/hub-journal'
 import type { Research } from './research-model'
+import { saveJournalDocument, applyJournalEvidence } from './journal-document'
 
-export type Dashboard = 'panorama' | 'today' | 'engineering'
-export function emptyNode(
+export type JournalPanel = 'doc' | 'today' | 'changes' | 'sources' | 'source'
+function emptyNode(
   title: string,
   parent: string | null,
   rank: number,
@@ -76,12 +78,15 @@ export function usePanorama(
   busy: boolean,
   localRefresh: React.RefObject<boolean>,
 ) {
-  const [dashboard, setDashboard] = useState<Dashboard>(() =>
-    localStorage.getItem('studio.hub.dashboard') === 'engineering' ? 'engineering' : 'panorama',
-  )
-  const source = r?.data.repository ?? r?.data.directory
+  const [panel, setPanel] = useState<JournalPanel>('doc')
+  const source = r?.data.repository ?? r?.data.directory ?? standaloneJournal
   const [record, setRecord] = useState<{ source: string; view: JournalView }>()
   const view = source && record?.source === source ? record.view : undefined
+  const openPath = useRef<string | undefined>(undefined)
+  openPath.current = view?.markdownPath
+  // Whether the page follows the current date, or stays on a day the user picked.
+  const following = useRef(true)
+  const zone = useRef<string | undefined>(undefined)
   const [message, setMessage] = useState('')
   const [collecting, setCollecting] = useState(false)
   const [month, setMonth] = useState('')
@@ -91,12 +96,11 @@ export function usePanorama(
   const selection = useRef('')
   const request = useCallback(
     async (action: JournalCommand['action']) => {
-      if (!r || !source) return
       const id = seq.current
       try {
         const result = await window.cclinkStudio.workspaceState.hubJournal({
           source,
-          readAt: r.data.readAt,
+          readAt: r?.data.readAt ?? 1,
           action,
         })
         if (seq.current !== id) return
@@ -106,7 +110,7 @@ export function usePanorama(
         }
         return result.view
       } catch {
-        if (id === seq.current) setMessage('全景请求失败，请检查当前来源后重试')
+        if (id === seq.current) setMessage('项目文档请求失败，请检查当前来源后重试')
       }
     },
     [r, source],
@@ -138,27 +142,63 @@ export function usePanorama(
         manual,
       })
       if (id !== seq.current) return
-      if (next) publish(next, v.today)
+      if (next) {
+        const current = () => id === seq.current && selection.current === v.today
+        const result = await applyJournalEvidence(v, next, current)
+        if (id !== seq.current) return
+        if (current() && result.message) setMessage(result.message)
+        publish(result.view, v.today)
+      }
       setCollecting(false)
     },
     [request, publish],
   )
-  const seed = useMemo(() => (r ? initialJournal(r) : undefined), [r])
+  const seed = useMemo(() => (r ? initialJournal(r) : { seed: [], reports: [] }), [r])
   const select = useCallback(
-    async (date?: string, allowCollection = true) => {
-      const target = date ?? localJournalDate()
+    // Resolves to false only when unsaved text kept the page on its current day.
+    async (
+      date?: string,
+      allowCollection = true,
+      initialize?: 'convert' | 'blank',
+    ): Promise<boolean> => {
+      const today = localJournalDate(new Date(), zone.current)
+      const target = date ?? today
+      const id = seq.current
+      if (selection.current && target !== selection.current) {
+        if (!(await saveJournalDocument(openPath.current))) {
+          setMessage('当前日期还有未保存的内容，已停止切换。请先在正文处理保存提示，再切换日期。')
+          return false
+        }
+        if (id !== seq.current) return true
+      }
+      const previous = selection.current
       selection.current = target
+      following.current = target === today
       setMessage('')
       const v = await request({
         kind: 'open',
+        initialize,
         date,
-        ...(target === localJournalDate() ? seed : {}),
+        ...(target === today ? seed : {}),
       })
-      if (!v || selection.current !== target) return
-      setSelected(target)
-      setMonth(target.slice(0, 7))
-      publish(v, target)
-      if (target === v.today && allowCollection) void collect(v, false)
+      if (selection.current !== target) return true
+      if (!v) {
+        // A failed read leaves the previous day on screen, so keep it selected as well.
+        if (id === seq.current && previous) {
+          selection.current = previous
+          following.current = previous === today
+        }
+        return true
+      }
+      zone.current = v.timezone
+      const opened = date ?? v.today
+      selection.current = opened
+      following.current = opened === v.today
+      setSelected(opened)
+      setMonth(opened.slice(0, 7))
+      publish(v, opened)
+      if (opened === v.today && allowCollection) void collect(v, false)
+      return true
     },
     [seed, request, publish, collect],
   )
@@ -170,28 +210,40 @@ export function usePanorama(
     if (previousSource.current !== source) {
       previousSource.current = source
       selection.current = ''
+      following.current = true
       setRecord(undefined)
       setSelected('')
       setMonth('')
       setMessage('')
+      setPanel('doc')
     }
-    if (!active || busy || !source) return
-    const last = selection.current
-    const refresh = localRefresh.current
-    void select(refresh && last ? last : undefined, !refresh)
-    let opened = localJournalDate()
+    if (!active) {
+      // A refresh made on another page must not suppress the first daily read here.
+      localRefresh.current = false
+      return
+    }
+    if (busy || !source) return
+    // Returning to the document keeps the chosen day.
+    const kept = () => (following.current ? undefined : selection.current || undefined)
+    void select(kept(), !localRefresh.current)
+    let opened = localJournalDate(new Date(), zone.current)
+    let moving = false
     const timer = setInterval(() => {
-      const now = localJournalDate()
-      if (now === opened) return
-      opened = now
-      void select()
+      const now = localJournalDate(new Date(), zone.current)
+      if (now === opened || moving) return
+      moving = true
+      void select(kept()).then((left) => {
+        moving = false
+        if (left) opened = now
+      })
     }, 15000)
     return () => {
       seq.current++
       clearInterval(timer)
     }
   }, [active, busy, select, source, localRefresh])
-  async function change(action: Exclude<JournalCommand['action'], { kind: 'open' | 'collect' }>) {
+  // The Markdown file owns the text. The page never writes the legacy nodes back.
+  async function change(action: Extract<JournalCommand['action'], { kind: 'policy' | 'suggest' }>) {
     setSaving(true)
     setMessage('')
     const next = await request(action)
@@ -206,14 +258,9 @@ export function usePanorama(
       void collect(next, true)
     return next
   }
-  function switchDashboard(dest: Dashboard) {
-    setDashboard(dest)
-    localStorage.setItem('studio.hub.dashboard', dest === 'engineering' ? dest : 'panorama')
-    if (dest === 'today') void select()
-  }
   return {
-    dashboard,
-    switchDashboard,
+    panel,
+    setPanel,
     view,
     selected,
     select,

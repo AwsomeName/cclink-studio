@@ -1,7 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises'
-import { constants } from 'node:fs'
+import { mkdir, readdir, stat } from 'node:fs/promises'
 import { z } from 'zod'
 import {
   journalDay,
@@ -17,10 +16,18 @@ import {
 } from '../../shared/hub-journal'
 import type { HubOverview } from '../../shared/project-hub'
 import { collectEvidence, pendingSources, registeredRepos } from './hub-journal-evidence'
+import {
+  JournalDocuments,
+  JournalError,
+  readRegular,
+  renderJournalMarkdown,
+  writeAtomic,
+} from './hub-journal-markdown'
 import { type HubTransport } from './project-hub-github'
 import { filterAgentEvidence } from './workspace-brief-ai'
 
 type Context = {
+  timezone?: string
   board: Pick<HubOverview, 'readAt' | 'projects' | 'revision' | 'repository' | 'directory'>
   workspace: string
   check: () => void
@@ -29,36 +36,11 @@ type Context = {
   confirm: (detail: string) => Promise<boolean>
   signal: AbortSignal
 }
-class JournalError extends Error {}
-const limit = 24 * 1024 * 1024
 async function read<T>(file: string, schema: z.ZodType<T>) {
-  const fd = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-  try {
-    const info = await fd.stat()
-    if (!info.isFile() || info.size > limit)
-      throw new JournalError('本机记录异常，请先检查存储文件')
-    return schema.parse(JSON.parse(await fd.readFile('utf8')))
-  } finally {
-    await fd.close()
-  }
+  return schema.parse(JSON.parse(await readRegular(file)))
 }
 async function save(file: string, value: unknown, check: () => void) {
-  const text = JSON.stringify(value)
-  if (Buffer.byteLength(text) > limit) throw new JournalError('当日内容超过存储上限，尚未保存')
-  const tmp = file + '.' + randomUUID()
-  const fd = await open(tmp, 'wx', 0o600)
-  try {
-    try {
-      await fd.writeFile(text)
-      await fd.sync()
-    } finally {
-      await fd.close()
-    }
-    check()
-    await rename(tmp, file)
-  } finally {
-    await rm(tmp, { force: true }).catch(() => {})
-  }
+  await writeAtomic(file, JSON.stringify(value), check)
 }
 function validateNodes(nodes: JournalNode[]) {
   const ids = new Set(nodes.map((n) => n.id))
@@ -106,7 +88,7 @@ export class HubJournal {
   async run(cmd: JournalCommand, ctx: Context): Promise<JournalView> {
     const { action, source, readAt } = cmd
     const { board } = ctx
-    const today = localJournalDate(this.clock())
+    const today = localJournalDate(this.clock(), ctx.timezone)
     const key = createHash('sha256')
       .update(JSON.stringify([ctx.workspace, source]))
       .digest('hex')
@@ -120,8 +102,8 @@ export class HubJournal {
         source !== (board.repository ?? board.directory) ||
         board.readAt !== readAt
       )
-        throw new JournalError('来源已切换，请重新打开全景')
-      if (localJournalDate(this.clock()) !== today)
+        throw new JournalError('来源已切换，请重新打开项目文档')
+      if (localJournalDate(this.clock(), ctx.timezone) !== today)
         throw new JournalError('日期已变化，请返回今天后重试')
     }
     const policy = async (): Promise<JournalPolicy> => {
@@ -146,17 +128,56 @@ export class HubJournal {
       day.saved = this.clock().getTime()
       await save(file(today), journalDay.parse(day), check)
     }
-    const view = await this.serial(async (): Promise<JournalView> => {
-      check()
-      await mkdir(dir, { recursive: true, mode: 0o700 })
-      const dates = (await readdir(dir))
+    check()
+    const documents = await JournalDocuments.at(ctx.workspace, key, board.directory)
+    const recorded = async () =>
+      (await readdir(dir))
         .filter((n) => /^\d{4}-\d{2}-\d{2}\.json$/.test(n))
         .map((n) => n.slice(0, 10))
         .sort()
+    // Always read again: the shared editor and other programs change these files directly.
+    const texts = async (date: string, dates: string[]) => {
+      const converted = async (d: string) =>
+        d < today && (await recorded()).includes(d)
+          ? renderJournalMarkdown((await load(d)).nodes)
+          : undefined
+      const own = await documents.read(date)
+      const markdown = own ?? (await converted(date))
+      const previous = markdown === undefined ? undefined : dates.filter((d) => d < date).at(-1)
+      return {
+        markdownPath: own === undefined ? undefined : documents.path(date),
+        markdown,
+        previousMarkdown:
+          previous && ((await documents.read(previous)) ?? (await converted(previous))),
+      }
+    }
+    const view = await this.serial(async (): Promise<JournalView> => {
+      check()
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      const dates = await recorded()
       const date = action.kind === 'open' ? (action.date ?? today) : action.date
       const access = await policy()
       let day = dates.includes(date) ? await load(date) : undefined
       if (action.kind === 'open') {
+        // An existing structured journal is a migration choice. Preview it before creating
+        // any day, or updating its old registration reports.
+        const legacy = date === today ? dates.filter((d) => d <= today).at(-1) : undefined
+        const previousFiles = legacy ? (await documents.dates()).filter((d) => d <= today) : []
+        const previewDate = previousFiles.length ? undefined : legacy
+        const preview = previewDate
+          ? renderJournalMarkdown((await load(previewDate)).nodes)
+          : undefined
+        if (previewDate && !action.initialize) {
+          check()
+          return {
+            today,
+            timezone: ctx.timezone,
+            dates,
+            previewDate,
+            markdown: preview,
+            policy: access,
+          }
+        }
         if (date === today && action.seed && action.reports) {
           const ids = new Set(board.projects.map((p) => p.id))
           const reports = action.reports.filter((p) => ids.has(p.id))
@@ -194,6 +215,13 @@ export class HubJournal {
             await commit(day)
           }
         }
+        if (date === today && day && (await documents.read(today)) === undefined) {
+          // The last saved document continues word for word. JSON is only used before the first one.
+          const last = (await documents.dates()).filter((d) => d < today).at(-1)
+          const text = last && (await documents.read(last))
+          const initial = previewDate && action.initialize === 'blank' ? '' : preview
+          await documents.create(today, text ?? initial ?? renderJournalMarkdown(day.nodes), check)
+        }
       } else {
         if (!day || day.date !== today || day.revision !== action.revision)
           throw new JournalError('内容已变化，未覆盖其他修改。请重新读取后核对。')
@@ -221,10 +249,13 @@ export class HubJournal {
       }
       check()
       const previous = day?.previous ? await load(day.previous) : undefined
+      const all = [...new Set([...dates, ...(await documents.dates())])].sort()
       return {
         today,
-        dates,
+        timezone: ctx.timezone,
+        dates: all,
         day,
+        ...(await texts(date, all)),
         policy: access,
         previous: previous && {
           sources: previous.sources,
@@ -237,6 +268,7 @@ export class HubJournal {
     })
     if (action.kind === 'open' || action.kind === 'edit' || action.kind === 'undo') return view
     const day = view.day!
+    const latestTexts = () => texts(today, view.dates)
     if (action.kind === 'policy') {
       const allowed = registeredRepos(board.projects)
       if (action.policy.repos.some((r) => !allowed.has(r))) throw new JournalError('仓库登记已改变')
@@ -253,24 +285,28 @@ export class HubJournal {
             action.policy.repos.join('\n'),
         ))
       )
-        return view
+        return { ...view, ...(await latestTexts()) }
       return this.serial(async () => {
         check()
         await save(settings, action.policy, check)
-        return { ...view, day: await load(today), policy: action.policy }
+        return {
+          ...view,
+          ...(await latestTexts()),
+          day: await load(today),
+          policy: action.policy,
+        }
       })
     }
     if (action.kind === 'suggest') {
       const n = day.nodes.find((n) => n.id === action.id)
       if (!n || !n.parent) throw new JournalError('事项不存在')
-      const prompt = filterAgentEvidence(
-        JSON.stringify({ 事项: n.title, 计划: n.plan, 要求: action.instruction }),
-      )
-      if (
-        !prompt ||
-        prompt !== JSON.stringify({ 事项: n.title, 计划: n.plan, 要求: action.instruction })
-      )
-        throw new JournalError('存在敏感内容，未发送')
+      const input = JSON.stringify({
+        事项: n.title,
+        计划: action.plan ?? n.plan,
+        要求: action.instruction,
+      })
+      const prompt = filterAgentEvidence(input)
+      if (!prompt || prompt !== input) throw new JournalError('存在敏感内容，未发送')
       let suggestion: string
       try {
         suggestion = filterAgentEvidence(
@@ -286,7 +322,7 @@ export class HubJournal {
       check()
       if (!suggestion || suggestion.length > 32000)
         throw new JournalError('建议内容无效，已保留原计划')
-      return { ...view, suggestion }
+      return { ...view, ...(await latestTexts()), suggestion }
     }
     if (!view.policy.repos.length || (!action.manual && day.collected)) return view
     if (this.jobs.has(key)) throw new JournalError('正在读取项目更新')
@@ -333,7 +369,7 @@ export class HubJournal {
         })
         latest.collected = this.clock().getTime()
         await commit(latest)
-        return { ...view, day: latest }
+        return { ...view, ...(await latestTexts()), day: latest }
       })
     } finally {
       this.jobs.delete(key)
@@ -343,7 +379,7 @@ export class HubJournal {
 export function journalMessage(error: unknown) {
   return error instanceof JournalError
     ? error.message
-    : '无法安全读取或保存全景，请检查本机存储、工作空间及数据来源后重试。'
+    : '无法安全读取或保存项目文档，请检查本机存储、工作空间及数据来源后重试。'
 }
 function undo(day: JournalDay, index: number) {
   try {

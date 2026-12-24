@@ -87,7 +87,6 @@ try {
   await s.pickDirectory(source)
   const panel = page.locator('.project-hub')
   await panel.getByText('选择汇总目录').click()
-  await page.locator('.hub-nav [data-route=engineering]').click()
   const link = page.locator('.hub-card').getByRole('button', { name: 'GitHub', exact: true })
   await link.waitFor()
   await panel.getByRole('searchbox').fill('reports')

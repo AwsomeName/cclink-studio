@@ -530,6 +530,7 @@ export function simpleName(path: string) {
 
 const labels: Record<string, string> = {
   home: '研发总览',
+  journal: '项目',
   projects: '研发项目',
   products: '产品矩阵',
   daily: '研发日报',

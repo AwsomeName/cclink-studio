@@ -211,7 +211,6 @@ try {
   const board = p.locator('.project-hub')
   await s.pickDirectory(hub)
   await board.getByText('选择汇总目录').click()
-  await p.locator('.hub-nav [data-route=engineering]').click()
   await board.getByLabel('搜索项目', { exact: true }).fill('cclink-studio')
   const card = board
     .locator('.hub-card')

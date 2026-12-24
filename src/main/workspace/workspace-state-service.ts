@@ -18,7 +18,11 @@ import { imageInventory, readHubImage } from './project-hub-image'
 import { readHubOverview, readHubBinding } from './project-hub'
 import { hubCliTransport, readGithubCliBoard } from './project-hub-cli'
 import { HubJournal, journalMessage } from './hub-journal'
-import type { JournalCommand, JournalResult } from '../../shared/hub-journal'
+import {
+  standaloneJournal,
+  type JournalCommand,
+  type JournalResult,
+} from '../../shared/hub-journal'
 import { githubTransport, HubReadError, readGithubBoard } from './project-hub-github'
 import { readHubCache, writeHubCache } from './project-hub-cache'
 import {
@@ -1259,7 +1263,18 @@ export class WorkspaceStateService {
     confirm: (detail: string) => Promise<boolean>,
     generate?: (prompt: string, signal: AbortSignal) => Promise<string>,
   ): Promise<JournalResult> {
-    const board = this.journalBoard
+    const selectedBoard = this.journalBoard
+    const board =
+      selectedBoard ??
+      (input.source === standaloneJournal && input.action.kind === 'open'
+        ? {
+            directory: standaloneJournal,
+            projects: [],
+            readAt: 1,
+            repository: undefined,
+            cliLogin: undefined,
+          }
+        : undefined)
     const workspace = this.getFixedSpaces().hub?.workspacePath
     const activation = this.getActivation()
     if (
@@ -1268,7 +1283,7 @@ export class WorkspaceStateService {
       activation.ref.path !== workspace ||
       !board
     )
-      return { ok: false, message: '请在当前项目管理工作空间打开全景' }
+      return { ok: false, message: '请在当前项目管理工作空间打开项目文档' }
     const controller = new AbortController()
     const unsubscribe = this.onActiveWorkspaceChanged(() => controller.abort())
     const signal = AbortSignal.any([
@@ -1279,12 +1294,23 @@ export class WorkspaceStateService {
     const check = () => {
       signal.throwIfAborted()
       this.assertActivation(activation)
-      if (this.journalBoard !== board || workspace !== this.getFixedSpaces().hub?.workspacePath)
+      if (
+        this.journalBoard !== selectedBoard ||
+        workspace !== this.getFixedSpaces().hub?.workspacePath
+      )
         throw Error('来源已变化')
     }
     try {
       this.journal ??= new HubJournal(dirname(this.stateFilePath))
+      // Share the workday boundary with My Space, without opening a diary document.
+      const personal = this.getFixedSpaces().personal
+      const timezone = personal
+        ? ((await readWorkspaceSettings(personal.workspacePath, 'diary')).settings.diary
+            ?.timezone ?? defaultDiaryTimezone)
+        : defaultDiaryTimezone
+      check()
       const view = await this.journal.run(input, {
+        timezone,
         workspace,
         board,
         check,

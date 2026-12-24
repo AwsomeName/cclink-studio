@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import { diffLines } from '@shared/diary-change-report'
+import { stripCclinkMarkdownMetadata } from '@shared/markdown-document'
 import {
   journalFields,
   type JournalDay,
@@ -79,52 +81,72 @@ function ChangedNode({
     </>
   )
 }
-type Props = {
-  day: JournalDay
-  view: JournalView
-  jump: (id: string) => void
-  evidence: (id: string) => void
+function DocumentChanges({ before, after }: { before?: string; after: string }) {
+  const changes = useMemo(
+    () =>
+      before === undefined ? undefined : diffLines(stripCclinkMarkdownMetadata(before), after),
+    [before, after],
+  )
+  if (!changes) return <p>没有更早一天的正文可比较。</p>
+  if (!changes.diff.length) return <p>正文与上一份记录相同。</p>
+  return (
+    <>
+      <p>
+        与上一份正文相比 · 新增 {changes.added} 行，移除 {changes.removed} 行
+      </p>
+      <div className="pj-diff">
+        {changes.diff.map((line, i) =>
+          line.startsWith('+ ') ? (
+            <ins key={i}>{line}</ins>
+          ) : line.startsWith('- ') ? (
+            <del key={i}>{line}</del>
+          ) : (
+            <span key={i}>{line}</span>
+          ),
+        )}
+      </div>
+    </>
+  )
 }
-export function JournalChanges({ day, view, jump, evidence }: Props) {
-  const { panorama: p } = useHub()
-  const [mode, setMode] = useState('我的修改')
-  const [confirm, setConfirm] = useState<number>()
+export function JournalChanges({
+  day,
+  view,
+  text,
+  evidence,
+}: {
+  day?: JournalDay
+  view: JournalView
+  text: string
+  evidence: (id: string) => void
+}) {
+  const [mode, setMode] = useState('正文变化')
   const previous = view.previous
-  const editable = day.date === view.today
-  const auto = day.sources.filter((s) => s.status === '有更新' || s.status === '部分记录')
-  const reports = previous
-    ? day.reports.filter((s) => previous.reports.find((r) => r.id === s.id)?.summary !== s.summary)
-    : []
-  const allIds = new Set([...day.nodes, ...(previous?.nodes ?? [])].map((n) => n.id))
-  const full = previous
-    ? Array.from(allIds)
-        .map((id) => ({
-          before: previous.nodes.find((n) => n.id === id),
-          after: day.nodes.find((n) => n.id === id),
-        }))
-        .filter(({ before, after }) => !before || !after || journalFields(before, after).length)
-    : []
+  const auto = day?.sources.filter((s) => s.status === '有更新' || s.status === '部分记录') ?? []
+  const reports =
+    day && previous
+      ? day.reports.filter(
+          (s) => previous.reports.find((r) => r.id === s.id)?.summary !== s.summary,
+        )
+      : []
   return (
     <div className="pj-log">
       <div className="pj-tools">
-        {['我的修改', 'AI 与资料更新', '全天变化'].map((m) => (
-          <button
-            key={m}
-            aria-pressed={mode === m}
-            onClick={() => {
-              setMode(m)
-              setConfirm(undefined)
-            }}
-          >
+        {[
+          '正文变化',
+          ...(day ? ['AI 与资料更新'] : []),
+          ...(day?.history.length ? ['早期修改记录'] : []),
+        ].map((m) => (
+          <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>
             {m}
           </button>
         ))}
       </div>
-      {mode !== '我的修改' && (
+      {mode === '正文变化' && <DocumentChanges before={view.previousMarkdown} after={text} />}
+      {mode === 'AI 与资料更新' && day && (
         <>
           <p>
             {previous
-              ? previous.date + ' ' + stamp(previous.saved) + ' 最后保存 → '
+              ? previous.date + ' ' + stamp(previous.saved) + ' 资料快照 → '
               : '首次记录 · '}
             {day.date} {stamp(day.saved)}
           </p>
@@ -157,61 +179,19 @@ export function JournalChanges({ day, view, jump, evidence }: Props) {
           )}
         </>
       )}
-      {mode === '全天变化' &&
-        previous &&
-        full.map(({ before, after }) => (
-          <article key={(before ?? after)!.id}>
-            <header>
-              <b>{(after ?? before)!.title}</b>
-              {after && <button onClick={() => jump(after.id)}>跳回正文 ›</button>}
-            </header>
-            <ChangedNode before={before} after={after} />
-          </article>
-        ))}
-      {(mode === '我的修改' || (mode === '全天变化' && !previous)) && (
+      {mode === '早期修改记录' && day && (
         <>
-          {!day.history.length && <p>当日还没有手动修改。</p>}
+          <p>旧版结构化编辑留下的记录，仅供查阅。正文的撤销请使用编辑器。</p>
           {day.history
-            .map(({ before, after, time, undo }, index) => {
-              const n = (after ?? before)!
-              return (
-                <article key={index}>
-                  <header>
-                    <b>{n.title}</b>
-                    {stamp(time)} · {undo ? '撤销' : '手动修改'}
-                    {editable && (
-                      <button disabled={p.saving} onClick={() => setConfirm(index)}>
-                        撤销此项修改
-                      </button>
-                    )}
-                    {day.nodes.some((x) => x.id === n.id) && (
-                      <button onClick={() => jump(n.id)}>跳回正文 ›</button>
-                    )}
-                  </header>
-                  {confirm === index && (
-                    <div className="pj-tools">
-                      {before ? '仅还原本次修改的字段。' : '将移除这次新增的事项或分组。'}
-                      <button onClick={() => setConfirm(undefined)}>取消</button>
-                      <button
-                        disabled={p.saving}
-                        onClick={async () => {
-                          await p.change({
-                            kind: 'undo',
-                            date: day.date,
-                            revision: day.revision,
-                            index,
-                          })
-                          setConfirm(undefined)
-                        }}
-                      >
-                        确认撤销
-                      </button>
-                    </div>
-                  )}
-                  <ChangedNode before={before} after={after} />
-                </article>
-              )
-            })
+            .map(({ before, after, time, undo }, index) => (
+              <article key={index}>
+                <header>
+                  <b>{(after ?? before)!.title}</b>
+                  {stamp(time)} · {undo ? '撤销' : '手动修改'}
+                </header>
+                <ChangedNode before={before} after={after} />
+              </article>
+            ))
             .reverse()}
         </>
       )}
@@ -224,7 +204,12 @@ export function JournalSources({
   view,
   jump,
   focus,
-}: Omit<Props, 'evidence'> & { focus: string }) {
+}: {
+  day: JournalDay
+  view: JournalView
+  jump: (title: string) => void
+  focus: string
+}) {
   const { panorama: p, go, research } = useHub()
   const [policy, configure] = useState<JournalPolicy>(view.policy)
   const [id, choose] = useState(focus)
@@ -240,10 +225,11 @@ export function JournalSources({
         <details className="pj-access">
           <summary>
             每日读取范围 · 已授权 {view.policy.repos.length} 个仓库 ·{' '}
-            {view.policy.ai ? 'AI 摘要已开启' : '仅本机展示'}
+            {view.policy.ai ? 'AI 摘要已开启' : '使用提交标题'}
           </summary>
           <p>
-            进入项目管理时读取所选仓库默认分支的提交标题、时间与编号，每天一次。新增地址需要重新选择。不会读取代码正文或写回仓库。
+            打开项目文档时读取所选仓库默认分支的提交标题、时间与编号，每天一次。新增地址需要重新选择。不会读取代码正文或写回仓库。
+            只有明确对应一个事项的新增提交才会补到进展开头。共享仓库或编辑中的内容留在这里核对。
           </p>
           <div className="pj-tools">
             <button
@@ -359,13 +345,13 @@ export function JournalSources({
                 )}
               </div>
             ))}
-          <h3>关联事项</h3>
+          <h3>关联事项 · 汇总资料</h3>
           {linked.map((n) => (
-            <button key={n.id} onClick={() => jump(n.id)}>
+            <button key={n.id} title="在正文中定位" onClick={() => jump(n.title)}>
               {day.nodes.find((x) => x.id === n.parent)?.title} · {n.title} ›
             </button>
           ))}
-          {!linked.length && <p>暂无关联事项。可在正文点击事项名称关联项目。</p>}
+          {!linked.length && <p>暂无关联事项。</p>}
         </article>
       </div>
     </>

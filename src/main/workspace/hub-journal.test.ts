@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HubJournal } from './hub-journal'
@@ -54,7 +54,7 @@ const api = vi.fn(async (_path: string, _query?: string) => response('a'))
 const generate = vi.fn(async (_prompt: string) => '[{"index":0,"summary":"调整零件，仍需试装。"}]')
 const confirm = vi.fn(async (_detail: string) => true)
 const context = {
-  workspace: '/fixed/hub',
+  workspace: '',
   signal: new AbortController().signal,
   check: () => {},
   board: {
@@ -73,7 +73,9 @@ const context = {
 }
 let root: string, day: number, service: HubJournal
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'journal-test-'))
+  root = await realpath(await mkdtemp(join(tmpdir(), 'journal-test-')))
+  context.workspace = join(root, 'workspace')
+  await mkdir(context.workspace)
   day = 21
   service = new HubJournal(root, clock)
   vi.clearAllMocks()
@@ -87,6 +89,13 @@ const edit = (v: JournalView, node: JournalNode) => run({ kind: 'edit', node, ..
 const allow = (v: JournalView, repo = 'team/device') =>
   run({ kind: 'policy', policy: { repos: [repo], ai: true }, ...at(v) })
 const collect = (v: JournalView, manual = false) => run({ kind: 'collect', manual, ...at(v) })
+it('uses the diary timezone at the Seoul / Shanghai midnight boundary', async () => {
+  const journal = new HubJournal(root, () => new Date('2026-12-22T15:15:00Z'))
+  const cmd = journalCommand.parse({ action: seed, source: '/registry', readAt: 5 })
+  const v = await journal.run(cmd, { ...context, timezone: 'Asia/Shanghai' })
+  expect(v.markdownPath).toMatch(/2026-12-22\.md$/)
+  expect((await journal.run(cmd, { ...context, timezone: 'Asia/Seoul' })).today).toBe('2026-12-23')
+})
 it('inherits the last saved text across a gap, keeps the previous date immutable and sources isolated', async () => {
   const a = await open()
   const b = await edit(a, { ...item, plan: '改在周六' })

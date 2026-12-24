@@ -193,7 +193,6 @@ async function connect(session, first, index) {
   const hub = page.locator('.project-hub')
   await hub.getByLabel('GitHub 汇总仓库').fill(repo)
   await hub.getByRole('button', { name: '连接 GitHub' }).click()
-  await page.locator('.hub-nav [data-route=engineering]').click()
 }
 
 async function inspect(session, revision, updated) {
@@ -283,7 +282,7 @@ async function inspect(session, revision, updated) {
   await sidebar.getByPlaceholder('搜索文件名和正文').fill(updated ? '测试组已撤回' : '测试组已发布')
   await sidebar.locator('.search-panel-results button').filter({ hasText: report }).click()
   await hub.locator('.hub-preview mark').waitFor()
-  await sideClick('项目')
+  await sideClick('搜索')
   await click('项目看板')
   assert.ok(
     JSON.parse(await context.locator('pre').innerText()).记录.some((x) => x.文件 === report),
@@ -324,12 +323,12 @@ async function inspect(session, revision, updated) {
   await click('项目看板')
   await click('所属产品 · ' + product)
   assert.deepEqual(await cards.allTextContents(), [updated ? 'new' : 'desk', '同步服务'])
-  await session.page.locator('.hub-sidebar').getByText('工程总览', { exact: true }).click()
+  await session.page.locator('.hub-sidebar').getByText('研发总览', { exact: true }).click()
   await sidebar.getByText('研发计划', { exact: true }).click()
   assert.deepEqual(await hub.locator('.hub-record b').allTextContents(), ['P0 · 跨端同步'])
   assert.equal(await hub.locator('.hub-change').count(), 0)
   assert.doesNotMatch(await view.innerText(), /本地保存|需要补交的材料/)
-  await sidebar.getByText('工程总览', { exact: true }).click()
+  await sidebar.getByText('研发总览', { exact: true }).click()
   const cache = JSON.parse(
     await readFile(join(session.profile, 'project-board-cache.json'), 'utf8'),
   )
@@ -402,7 +401,7 @@ try {
       await ready.waitFor()
       assert.ok((await client.app.evaluate(() => globalThis.requests.length)) > before)
       assert.equal(await button('文件').getAttribute('aria-pressed'), 'true')
-      await button('项目').click()
+      await button('首页').click()
       results.push(await inspect(client, current.revision, current === second))
     }
     assert.deepEqual(results[0], results[1])
