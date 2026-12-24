@@ -297,39 +297,116 @@
 .cap-error::after {
   content: '!';
 }
-.activity-grid.cap-long {
-  grid-auto-rows: 46px;
-  scroll-padding-bottom: 34px;
-}
-.activity-grid.cap-long.custom-project-grid {
-  grid-auto-rows: 43px;
-}
-.activity-grid:is(.cap-long, .cap-compact) .activity-all {
+/* Fixed navigation row: the fold toggle fills the left, the directory stays on the right. */
+.activity-nav {
+  --nav-accent: #7cc4ff;
   position: sticky;
-  z-index: 2;
-  background: var(--bg-sidebar);
-  box-shadow:
-    0 0 0 2px var(--bg-sidebar),
-    inset 0 0 0 1px var(--border-color);
-}
-.activity-grid.cap-long .activity-all {
-  grid-column: 1/-1;
-  align-self: end;
-  bottom: 0;
-  height: 30px;
-  flex-direction: row;
-  gap: 6px;
-}
-.activity-grid.cap-compact .activity-all {
-  grid-column: -2/-1;
-  grid-row: 1/-1;
-  align-self: start;
   top: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  margin: 0 calc(-1 * var(--nav-inset, 0px)) 6px;
+  padding: 0 6px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-color);
 }
-.activity-grid:is(.cap-long, .cap-compact)
-  .activity-all:is(:hover, .active, [aria-expanded='true']) {
-  background: var(--tile-selected, var(--bg-hover));
-  color: var(--tile-selected-icon, var(--text-accent));
+[data-theme='light'] .activity-nav {
+  --nav-accent: #005ba1;
+}
+.activity-nav[data-collapsed] {
+  margin-bottom: 0;
+}
+.activity-grid[hidden] {
+  display: none;
+}
+.activity-nav-toggle {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--nav-accent);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.activity-nav-toggle:hover {
+  background: var(--bg-hover);
+}
+.activity-nav-toggle:focus-visible {
+  outline: 1px solid var(--focus-border, var(--text-accent));
+  outline-offset: -2px;
+}
+.activity-nav-toggle > svg {
+  flex: none;
+}
+.activity-nav-current {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+.activity-nav-action {
+  flex: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.activity-nav-current + .activity-nav-action {
+  margin-left: auto;
+}
+.activity-nav .activity-all {
+  flex: none;
+  width: auto;
+  height: 28px;
+  gap: 4px;
+  border-radius: 6px;
+}
+.activity-nav .activity-all .activity-bar-label {
+  color: inherit;
+  font-size: 12px;
+}
+.activity-nav .activity-all:is(.active, [aria-expanded='true']) {
+  color: var(--nav-accent);
+  background: color-mix(in srgb, var(--nav-accent) 14%, transparent);
+}
+.activity-nav .activity-all.active::before {
+  content: none;
+}
+/* In a narrow sidebar the current name wins; the action stays in the accessible name. */
+@container (max-width: 230px) {
+  .activity-nav {
+    padding-inline: 3px;
+    gap: 2px;
+  }
+  .activity-nav-toggle,
+  .activity-nav .activity-all {
+    padding-inline: 3px;
+    gap: 3px;
+  }
+  .activity-nav-current + .activity-nav-action {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@container (max-width: 180px) {
+  .activity-nav[data-collapsed] .activity-all > svg,
+  .activity-nav[data-collapsed] .activity-nav-toggle > svg:nth-child(2) {
+    display: none;
+  }
 }
 
 .cap-directory > :not(.cap-list) {

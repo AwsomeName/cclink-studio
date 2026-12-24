@@ -79,7 +79,7 @@ try {
     const button = grid.locator('button').filter({ hasText: '结构设计' }).first()
     await grid.getByRole('button', { name: '写作', exact: true }).waitFor()
     if (!(await button.count())) {
-      await grid.locator('.activity-all').click()
+      await page.locator('.activity-bar .activity-all').click()
       await page.getByRole('button', { name: '固定到常用：结构设计' }).click()
       await page.keyboard.press('Escape')
     }
@@ -162,7 +162,7 @@ try {
   assert.equal(await height(grid), 112)
   await drag(sash, -86)
   assert.equal(await height(grid), 46)
-  await page.locator(grid + ' .activity-all').click()
+  await page.locator('.activity-bar .activity-all').click()
   await page.getByLabel('查找能力').waitFor()
   await page.keyboard.press('Escape')
   assert.ok(await page.locator(grid).evaluate((el) => el.scrollHeight > el.clientHeight))
@@ -201,12 +201,12 @@ try {
   console.log('Width reflow preserved the preferred height at the keyboard limit')
 
   const data = page.locator(grid).getByRole('button', { name: '数据源', exact: true })
-  await page.locator(grid + ' .activity-all').click()
+  await page.locator('.activity-bar .activity-all').click()
   await page.getByLabel('查找能力').fill('数据源')
   await page.keyboard.press('Enter')
   await page.locator('.activity-panel[data-panel="data-sources"]').waitFor()
   assert.equal(await data.count(), 0)
-  await page.locator(grid + ' .activity-all').click()
+  await page.locator('.activity-bar .activity-all').click()
   await page.getByRole('button', { name: '固定到常用：数据源' }).click()
   await page.getByRole('button', { name: '调整数据源顺序' }).press('ArrowUp')
   await page.keyboard.press('Escape')
@@ -216,7 +216,7 @@ try {
       .locator(grid + ' button')
       .evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute('aria-label')))
   const savedOrder = await order()
-  assert.equal(savedOrder.at(-3), '数据源')
+  assert.equal(savedOrder.at(-2), '数据源')
   const other = join(session.home, 'second-project')
   await mkdir(other)
   await drag(sash, 96 - initial)
@@ -356,7 +356,6 @@ try {
   // 2. 下边线拖到最上时只压缩日历；键盘和双击同样互不影响。
   await page.locator('.dock-sash').dblclick()
   await page.locator(sash).dblclick()
-  // The responsive grid removes its sticky directory row on the next resize notification.
   await settle()
   const shortcutsHeight = await height(grid)
   assert.equal(shortcutsHeight, shortcuts)

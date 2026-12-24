@@ -14,7 +14,7 @@ await mkdir(shots)
 console.log('截图目录', shots)
 const project = join(s.home, 'sidebar-test')
 await mkdir(project)
-for (let i = 1; i <= 18; i++) await writeFile(join(project, `note-${i}.md`), '# 示例\n')
+for (let i = 1; i <= 48; i++) await writeFile(join(project, `note-${i}.md`), '# 示例\n')
 try {
   const page = await s.launch()
   await s.app.evaluate(({ BrowserWindow }) =>
@@ -30,7 +30,7 @@ try {
     await close.waitFor()
     const header = panel
       .locator(
-        '.sidebar > .sidebar-header,.work-task-sidebar > .sidebar-header,.file-tree-toolbar,.remote-tree-toolbar,.project-panel-header',
+        '.video-switcher,.sidebar > .sidebar-header,.work-task-sidebar > .sidebar-header,.file-tree-toolbar,.remote-tree-toolbar,.project-panel-header',
       )
       .first()
     await header.waitFor()
@@ -98,10 +98,13 @@ try {
     '终端',
     '浏览器',
     '写作',
-    '全部',
+    '视频创作',
   ])
   const bounds = await bar.boundingBox()
-  assert.equal(bounds.height, 211)
+  const nav = bar.locator('.activity-nav')
+  assert.equal((await nav.boundingBox()).height, 36)
+  const barHeight = (columns) => Math.min(247, Math.ceil(13 / columns) * 50 + 47)
+  assert.equal(bounds.height, barHeight(Math.floor((bounds.width - 8) / 56)))
   const dock = page.locator('.dock-heading')
   if ((await dock.getAttribute('aria-expanded')) === 'false') await dock.click()
   await entry('项目首页').click()
@@ -165,24 +168,47 @@ try {
   await shot('02-文件和会话')
   await checkOriginalTab('打开文件侧栏')
   const grid = bar.locator('.activity-grid[aria-label="项目功能"]')
+  const toggle = nav.locator('.activity-nav-toggle')
+  const files = panel.locator('.sidebar-content')
+  const bottom = await files.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+    return el.scrollTop
+  })
+  const dockTop = (await dock.boundingBox()).y
+  const panelHeight = (await panel.boundingBox()).height
+  await toggle.click()
+  assert.equal(await grid.isVisible(), false)
+  assert.equal(await bar.evaluate((el) => el.offsetHeight), 36)
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  assert.match(await toggle.innerText(), /文件/)
+  assert.equal((await dock.boundingBox()).y, dockTop)
+  assert.equal((await panel.boundingBox()).height, panelHeight + bounds.height - 36)
+  assert((await files.evaluate((el) => el.scrollTop)) < bottom)
+  await toggle.press('Enter')
+  assert.equal(await files.evaluate((el) => el.scrollTop), bottom)
+  await toggle.press('Space')
+  await files.evaluate((el) => (el.scrollTop = 25))
+  await toggle.click()
+  assert.equal(await files.evaluate((el) => el.scrollTop), 25)
+  await checkOriginalTab('收起再展开导航')
   for (const width of [
     500, 456, 455, 400, 399, 344, 343, 320, 288, 287, 268, 250, 232, 231, 200, 176, 175, 160,
   ]) {
     await resizeSidebar(width)
     await checkOriginalTab('拖动至 ' + width + 'px')
     const columns = Math.floor((width - 8) / 56)
-    const rows = await sidebarGridRows(grid.locator('button:not(.activity-all)'))
-    const all = await grid.locator('.activity-all').boundingBox()
-    const viewport = await grid.boundingBox()
+    const rows = await sidebarGridRows(grid.locator('button'))
+    const all = await nav.locator('.activity-all').boundingBox()
+    const viewport = await nav.boundingBox()
     assert(
       all.y >= viewport.y - 1 && all.y + all.height <= viewport.y + viewport.height + 1,
       '全部应始终可见',
     )
-    const expected = Array.from({ length: Math.ceil(12 / columns) }, (_, i) =>
-      Math.min(columns, 12 - i * columns),
+    const expected = Array.from({ length: Math.ceil(13 / columns) }, (_, i) =>
+      Math.min(columns, 13 - i * columns),
     )
     assert.deepEqual(rows, expected, width + 'px')
-    assert.equal((await bar.boundingBox()).height, Math.min(211, Math.ceil(13 / columns) * 50 + 11))
+    assert.equal((await bar.boundingBox()).height, barHeight(columns))
     assert.deepEqual(
       await grid
         .locator('.activity-bar-label')
@@ -213,6 +239,24 @@ try {
   await checkPanelControls()
   await close.click()
   assert.equal(await tab(), original)
+  await entry('视频创作').click()
+  await panel.locator('.promotional-video-sidebar').waitFor()
+  const videoTab = await tab()
+  const sidebar = page.locator('#workspace-sidebar')
+  await sidebar.screenshot({ path: join(shots, 'video-expanded.png') })
+  await toggle.click()
+  assert.match(await toggle.innerText(), /视频创作/)
+  assert.equal(await tab(), videoTab)
+  assert(await panel.locator('.promotional-video-sidebar').isVisible())
+  await sidebar.screenshot({ path: join(shots, 'video-folded.png') })
+  await entry('全部').click()
+  await page.locator('.cap-directory').getByRole('button', { name: '文件', exact: true }).click()
+  await panel.locator('.file-tree').waitFor()
+  assert.match(await toggle.innerText(), /文件/)
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  await toggle.click()
+  await close.click()
+  console.log('Sidebar fold, scroll restoration and video panel switch passed')
   const divider = page.getByRole('separator', { name: '侧栏宽度', exact: true })
   await divider.dblclick()
   await page.waitForFunction(() => document.querySelector('#workspace-sidebar').clientWidth === 400)
@@ -290,6 +334,10 @@ try {
   }
   await firstUse(s)
   const checkSpaceModes = async (space) => {
+    await toggle.click()
+    assert.equal(await grid.isVisible(), false, space)
+    assert.equal(await entry('全部').isVisible(), true)
+    await toggle.click()
     const tiles = grid.locator('button')
     for (const label of ['交办', 'Bot', '写作', '全部']) assert(await entry(label).isVisible())
     assert.equal(await bar.locator('.activity-tools-row').count(), 0)
@@ -397,6 +445,10 @@ try {
   for (const name of ['新建能力', '后台', '结构设计', '定时调度'])
     assert(await popup.getByRole('button', { name, exact: true }).isDisabled())
   await page.keyboard.press('Escape')
+  await toggle.click()
+  assert.match(await toggle.innerText(), /文件/)
+  assert(await panel.isVisible())
+  await toggle.click()
   await shot('06-远程项目')
   console.log('sidebar-nav smoke passed')
 } catch (error) {

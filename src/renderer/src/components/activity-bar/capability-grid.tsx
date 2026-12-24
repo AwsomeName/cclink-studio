@@ -1,6 +1,15 @@
-import React, { useRef, useEffect, useState } from 'react'
+import React, { useRef, useEffect, useId, useLayoutEffect, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { FloatingSurface } from '../common/FloatingSurface'
-import { IconSearch, IconPlus, IconClose, IconLock, IconPin } from '../common/Icons'
+import {
+  IconSearch,
+  IconPlus,
+  IconClose,
+  IconLock,
+  IconPin,
+  IconChevronDown,
+  IconChevronRight,
+} from '../common/Icons'
 import { ActivityProjectsIcon } from './activity-bar-icons'
 import { ActivityButton } from './activity-entry'
 import { useUIStore } from '../../stores/ui-store'
@@ -14,16 +23,56 @@ import {
 import { CreateCapability } from './create-capability'
 import './capability-grid.css'
 
+// A taller panel can clamp scrollTop, even to zero. Restore just that lost
+// distance on expansion, never a previous panel or a later user scroll.
+function useShortcutFold(grid: React.RefObject<HTMLDivElement | null>) {
+  const [folded, setFolded] = useState(false)
+  const saved = useRef<{ node: WeakRef<HTMLElement>; top: number; clamped: number }[]>([])
+  useLayoutEffect(() => {
+    if (folded) {
+      saved.current = saved.current.filter((entry) => {
+        entry.clamped = entry.node.deref()?.scrollTop ?? entry.top
+        return entry.clamped < entry.top
+      })
+    } else {
+      for (const { node, top, clamped } of saved.current) {
+        const el = node.deref()
+        if (el?.isConnected && el.scrollTop === clamped) el.scrollTop = top
+      }
+      saved.current = []
+    }
+  }, [folded])
+  function toggle() {
+    if (!folded) {
+      const shell = grid.current?.closest('.workspace-sidebar-shell')
+      const regions = shell?.querySelectorAll<HTMLElement>('.activity-panel, .activity-below')
+      regions?.forEach((region) => {
+        for (const el of [region, ...region.querySelectorAll<HTMLElement>('*')]) {
+          if (el.scrollTop > 0)
+            saved.current.push({ node: new WeakRef(el), top: el.scrollTop, clamped: 0 })
+        }
+      })
+    }
+    setFolded(!folded)
+  }
+  return { folded, toggle }
+}
+
 function ActivityGrid({
   children,
-  className = 'activity-grid',
-  label = '项目功能',
+  className,
+  label,
+  id,
+  hidden,
+  gridRef: ref,
 }: {
   children: React.ReactNode
-  className?: string
-  label?: string
+  className: string
+  label: string
+  id: string
+  hidden: boolean
+  gridRef: React.RefObject<HTMLDivElement | null>
 }) {
-  const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const grid = ref.current
     if (!grid?.classList.contains('project-grid')) return
@@ -33,43 +82,20 @@ function ActivityGrid({
       ? grid.closest<HTMLElement>('.activity-bar')
       : grid
     if (!viewport) return
-    // Keep the sole directory reachable even when a user shrinks the grid to one row.
-    // Measure the normal grid, not the number of rows occupied by the sticky button.
-    const fit = () => {
-      if (!viewport.clientHeight || !grid.clientWidth) return
-      const style = getComputedStyle(grid)
-      const columns = style.gridTemplateColumns.split(' ').length
-      const gap = parseFloat(style.rowGap) || 0
-      const height = grid.querySelector<HTMLElement>(
-        '.activity-bar-icon:not(.activity-all)',
-      )?.offsetHeight
-      if (!height) return
-      const n = grid.children.length
-      const overflow = Math.ceil(n / columns) * (height + gap) - gap > viewport.clientHeight
-      const compact = overflow && viewport.clientHeight < height + 34 && columns > 1
-      grid.classList.toggle('cap-long', overflow && !compact)
-      grid.classList.toggle('cap-compact', compact)
-      if (compact)
-        grid.style.gridTemplateRows = `repeat(${Math.ceil((n - 1) / (columns - 1))}, ${height}px)`
-      else grid.style.removeProperty('grid-template-rows')
-    }
+    // The sticky navigation header covers the top of a viewport that scrolls as a whole.
+    const header = viewport === grid ? null : (grid.previousElementSibling as HTMLElement | null)
     // Follow the selected tile on reflow without scrolling the whole sidebar or
     // fighting manual scrolling. An open menu keeps its trigger in view.
     const reveal = () => {
-      fit()
+      if (grid.hidden) return
       if (viewport.scrollHeight <= viewport.clientHeight || !viewport.clientHeight) return
       const tile = grid.querySelector('[aria-expanded="true"]') ?? grid.querySelector('.active')
       if (!tile) return
       const box = viewport.getBoundingClientRect()
-      if (
-        tile.classList.contains('activity-all') &&
-        (grid.classList.contains('cap-long') || grid.classList.contains('cap-compact'))
-      )
-        return
-      const bottom = box.bottom - (grid.classList.contains('cap-long') ? 34 : 0)
+      const top = box.top + (header?.offsetHeight ?? 0)
       const item = tile.getBoundingClientRect()
-      if (item.top < box.top) viewport.scrollTop += item.top - box.top
-      else if (item.bottom > bottom) viewport.scrollTop += item.bottom - bottom
+      if (item.top < top) viewport.scrollTop += item.top - top
+      else if (item.bottom > box.bottom) viewport.scrollTop += item.bottom - box.bottom
     }
     const resize = new ResizeObserver(reveal)
     resize.observe(grid)
@@ -93,9 +119,9 @@ function ActivityGrid({
       resize.disconnect()
       changes.disconnect()
     }
-  }, [className])
+  }, [className, ref])
   return (
-    <div ref={ref} className={className} role="group" aria-label={label}>
+    <div ref={ref} id={id} className={className} role="group" aria-label={label} hidden={hidden}>
       {children}
     </div>
   )
@@ -144,7 +170,7 @@ export function CapabilityGrid(props: Props) {
 function Directory({
   entries,
   className,
-  label,
+  label = '项目功能',
   root,
   generation,
   note,
@@ -153,6 +179,9 @@ function Directory({
   const layout = useUIStore((s) => s.capabilities)
   const { pinned, others, movable } = layoutEntries(entries, layout)
   const [open, setOpen] = useState(false)
+  const gridId = useId()
+  const grid = useRef<HTMLDivElement>(null)
+  const { folded, toggle } = useShortcutFold(grid)
   const [query, search] = useState('')
   const [create, setCreate] = useState<string | null>(null)
   const [dragging, drag] = useState<string | null>(null)
@@ -162,7 +191,11 @@ function Directory({
   const menu = useRef<HTMLDivElement>(null)
   const ids = movable.map((e) => e.id)
   const current = others.find((e) => e.active)
-  const waiting = others.filter((e) => e.waiting)
+  // A panel fills the sidebar below, so it names the folded row before an active tab does.
+  const shown = entries.find((e) => e.active && e.panel) ?? entries.find((e) => e.active)
+  const ShownIcon = shown?.Icon ?? ActivityProjectsIcon
+  // Folding also hides the badges of pinned entries; count them on the directory button.
+  const waiting = (folded ? entries : others).filter((e) => e.waiting)
   const count = waiting.reduce((sum, e) => sum + (e.waiting ?? 0), 0)
   function close() {
     setOpen(false)
@@ -300,9 +333,14 @@ function Directory({
                   disabled={!!item.reason}
                   title={item.reason || item.hint || label}
                   onClick={() => {
-                    const grid = anchor.current?.parentElement
+                    if (generation !== useWorkspaceStore.getState().generation) return
                     close()
-                    const direct = grid?.querySelector<HTMLButtonElement>(
+                    if (folded) {
+                      if (!item.direct) return item.open(true)
+                      // Its own popup needs a visible tile to anchor to.
+                      flushSync(toggle)
+                    }
+                    const direct = grid.current?.querySelector<HTMLButtonElement>(
                       `[data-capability="${id}"]`,
                     )
                     if (!direct) return
@@ -370,8 +408,24 @@ function Directory({
   }
   return (
     <>
-      <ActivityGrid className={className} label={label}>
-        {pinned.map((e) => tile(e))}
+      <div className="activity-nav" data-collapsed={folded || undefined}>
+        <button
+          type="button"
+          className="activity-nav-toggle"
+          aria-expanded={!folded}
+          aria-controls={gridId}
+          title={folded ? '展开导航 · ' + (shown?.label ?? label) : '收起导航'}
+          onClick={toggle}
+        >
+          {folded ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}
+          {folded && (
+            <>
+              <ShownIcon size={16} />
+              <span className="activity-nav-current">{shown?.label ?? label}</span>
+            </>
+          )}
+          <span className="activity-nav-action">{folded ? '展开导航' : '收起导航'}</span>
+        </button>
         <button
           type="button"
           aria-label="全部"
@@ -389,7 +443,7 @@ function Directory({
             }
           }}
         >
-          <ActivityProjectsIcon size={18} />
+          <ActivityProjectsIcon size={16} />
           <span className="activity-bar-label">全部</span>
           {waitBadge(count, '隐藏的能力')}
           {retry && (
@@ -401,6 +455,9 @@ function Directory({
             />
           )}
         </button>
+      </div>
+      <ActivityGrid className={className} label={label} id={gridId} hidden={folded} gridRef={grid}>
+        {pinned.map((e) => tile(e))}
       </ActivityGrid>
       <FloatingSurface
         anchorRef={anchor}

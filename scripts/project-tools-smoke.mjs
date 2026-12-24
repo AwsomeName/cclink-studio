@@ -46,7 +46,8 @@ try {
       })
     })
     assert.equal(labels.length, count)
-    assert.deepEqual(labels.slice(11), count === 14 ? ['写作', '视频创作', '全部'] : ['全部'])
+    await page.locator('.activity-bar .activity-all').waitFor()
+    assert.deepEqual(labels.slice(11), count === 13 ? ['写作', '视频创作'] : [])
     assert.deepEqual(labels.slice(0, 11), [
       '首页',
       '文件',
@@ -66,7 +67,7 @@ try {
   const startup = page.getByRole('button', { name: '关闭首次使用', exact: true }).first()
   if (await startup.isVisible()) await startup.click()
   await tile('同步').waitFor()
-  await checkGrid(14)
+  await checkGrid(13)
   await tile('同步').click()
   await dialog.getByRole('button', { name: '初始化本地 Git' }).waitFor()
   await page.keyboard.press('Escape')
@@ -142,7 +143,7 @@ try {
     }),
     [null, null],
   )
-  await checkGrid(12)
+  await checkGrid(11)
   assert(await tile('终端').isDisabled())
   await tile('文件').click()
   await page.getByText('remote-1.md', { exact: true }).first().waitFor()

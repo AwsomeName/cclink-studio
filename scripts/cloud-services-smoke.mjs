@@ -149,7 +149,7 @@ try {
       .locator('.project-strip-item[aria-current="page"]')
       .and(page.locator('[data-project-path="' + project + '"]'))
       .waitFor()
-    await page.locator('.activity-grid .activity-all').click()
+    await page.locator('.activity-bar .activity-all').click()
     await page
       .locator('.activity-popup')
       .getByRole('button', { name: '云服务', exact: true })

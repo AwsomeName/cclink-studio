@@ -57,9 +57,9 @@ const checkSections = async (remote = false) => {
   assert.equal(await page.locator('.activity-grid [aria-label="写作"]').count(), remote ? 0 : 1)
   assert.equal(await page.locator('.activity-tools-row').count(), 0)
   assert.equal(await button('工作模式').count(), 0)
-  assert.equal(await page.locator('.activity-grid .activity-all').count(), 1)
+  assert.equal(await page.locator('.activity-bar .activity-all').count(), 1)
 }
-const openDirectory = () => page.locator('.activity-grid .activity-all').click()
+const openDirectory = () => page.locator('.activity-bar .activity-all').click()
 const checkDirectory = async (limited = false) => {
   await openDirectory()
   const directory = page.locator('.activity-popup')
@@ -103,10 +103,11 @@ const checkGrid = async (company = false) => {
     '终端',
     '浏览器',
     '写作',
-    ...(company ? ['文章发布', '项目', '推广', '客户', '账目'] : []),
-    '全部',
+    ...(company ? ['文章发布'] : []),
+    '视频创作',
+    ...(company ? ['项目', '推广', '客户', '账目'] : []),
   ])
-  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 4, 1, 1] : [4, 4, 4, 1])
+  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 4, 2] : [4, 4, 4, 1])
   assert(
     await button('浏览器').evaluate((n) => {
       const label = n.querySelector('span'),

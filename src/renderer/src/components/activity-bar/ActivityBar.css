@@ -3,7 +3,11 @@
   min-height: 0;
   overflow: auto;
   flex: 0 1 auto;
-  padding: 4px;
+  /* The navigation row sits flush with the top and side edges. */
+  --nav-inset: 4px;
+  /* Navigation row, one row of tiles, padding and border. */
+  --shortcuts-min: 97px;
+  padding: 0 var(--nav-inset) 4px;
   background: var(--bg-sidebar);
 }
 .activity-grid {
@@ -104,6 +108,11 @@
 .activity-panel[data-panel='files'] .activity-panel-close {
   right: 10px;
 }
+.activity-panel[data-panel='video-creation'] .activity-panel-close {
+  /* Center on the 32px project selector below the panel's 10px inset. */
+  top: 15px;
+  right: 8px;
+}
 .activity-panel-close {
   position: absolute;
   inset: 8px 4px auto auto;
@@ -197,7 +206,8 @@
 /* 6px edges + n × 52px + (n − 1) × 4px. The seventh column fits at 400px.
    Keep scrollbar width out of this calculation when rows start overflowing. */
 .activity-bar:has(.standard-project-grid) {
-  padding: 6px 6px 8px;
+  --nav-inset: 6px;
+  padding-bottom: 8px;
 }
 /* Space navigation shares the responsive grid, but the calendar, plan slot and
    company shortcuts below it must remain scrollable on short windows. */
@@ -206,12 +216,12 @@
   overflow: hidden;
   max-height: none;
   flex: 0 1 auto;
-  min-height: 61px;
+  min-height: var(--shortcuts-min);
 }
 /* Let the viewport shrink in a short window while retaining the preferred height. */
 .workspace-sidebar-shell > .activity-bar:has(+ .shortcut-sash) {
   flex: 0 1 auto;
-  min-height: 61px;
+  min-height: var(--shortcuts-min);
   border-bottom: 1px solid var(--border-color);
 }
 .activity-bar:has(.standard-project-grid:not(.space-grid)),
@@ -220,7 +230,9 @@
   display: flex;
   flex-direction: column;
 }
-.activity-bar-main:has(.standard-project-grid),
+.activity-bar-main:has(.standard-project-grid) {
+  min-height: 88px;
+}
 .activity-bar:has(+ .shortcut-sash) .standard-project-grid,
 .activity-bar-main:has(+ .shortcut-sash) .standard-project-grid {
   min-height: 46px;
@@ -232,7 +244,7 @@
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
-  min-height: calc(61px + var(--activity-below-min));
+  min-height: calc(var(--shortcuts-min) + var(--activity-below-min));
   max-height: none;
   overflow: hidden;
 }
@@ -240,8 +252,29 @@
   border-bottom: 1px solid var(--border-color);
 }
 .activity-bar-main:has(+ .shortcut-sash):has(.custom-project-grid) {
+  /* This viewport has no padding for the navigation row to extend into. */
+  --nav-inset: 0px;
+  min-height: 85px;
   max-height: var(--pane-preview, var(--shortcut-height, 45vh));
   overflow: auto;
+}
+/* Folded: only the navigation row remains, and its own border closes the area. */
+.activity-bar:has(.activity-nav[data-collapsed]) {
+  --shortcuts-min: 36px;
+  border-bottom: 0;
+}
+.activity-bar:not(:has(> .shortcut-sash)):has(.activity-nav[data-collapsed]) {
+  padding-bottom: 0;
+}
+.activity-bar .activity-bar-main:has(.activity-nav[data-collapsed]) {
+  flex: none;
+  min-height: 36px;
+  border-bottom: 0;
+}
+/* There is no tile height to adjust; keep the saved height for the next expansion. */
+.activity-bar:has(.activity-nav[data-collapsed]) + .shortcut-sash,
+.activity-bar-main:has(.activity-nav[data-collapsed]) + .shortcut-sash {
+  display: none;
 }
 .shortcut-sash + .activity-below {
   display: flex;

@@ -71,6 +71,40 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 describe('ActivityBar', () => {
+  it('folds only the shortcut grid and follows panel changes from the same directory', async () => {
+    useUIStore.setState({ activePanel: 'video-creation' })
+    await act(async () => root.render(<ActivityBar />))
+    const toggle = container.querySelector<HTMLButtonElement>('.activity-nav-toggle')!
+    const directory = button('全部')
+    const grid = container.querySelector('.activity-grid')!
+    expect(container.querySelectorAll('.activity-all')).toHaveLength(1)
+    expect(grid.contains(directory)).toBe(false)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    toggle.focus()
+    click(toggle)
+    expect(document.activeElement).toBe(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.textContent).toContain('视频创作')
+    expect(grid.hasAttribute('hidden')).toBe(true)
+    expect(directory.querySelector('[role=status]')?.getAttribute('aria-label')).toContain(
+      '2 件等你确认',
+    )
+    expect(useUIStore.getState()).toMatchObject({
+      sidebarVisible: true,
+      activePanel: 'video-creation',
+    })
+    click(directory)
+    click(popupButton('写作'))
+    expect(useUIStore.getState().activePanel).toBe('writing')
+    expect(toggle.textContent).toContain('写作')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(button('全部')).toBe(directory)
+    expect(grid.hasAttribute('hidden')).toBe(false)
+    expect(button('写作').getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('opens one local cloud services tab from the capability directory', async () => {
     const previous = useTabStore.getState()
     try {
@@ -116,7 +150,7 @@ describe('ActivityBar', () => {
       const grid = container.querySelector('.space-grid')!
       expect(container.querySelector('.activity-tools-row')).toBeNull()
       expect(button('工作模式')).toBeNull()
-      for (const name of ['写作', '文章发布', '视频创作', '结构设计', '全部'])
+      for (const name of ['写作', '文章发布', '视频创作', '结构设计'])
         expect(button(name).parentElement).toBe(grid)
       expect(
         container.querySelector(
@@ -233,7 +267,6 @@ describe('ActivityBar', () => {
         '文章发布',
         '视频创作',
         '结构设计',
-        '全部',
       ])
       expect(container.querySelector('.activity-tools-row')).toBeNull()
       click(button('写作'))
@@ -333,7 +366,6 @@ describe('ActivityBar', () => {
       '文章发布',
       '视频创作',
       '结构设计',
-      '全部',
     ])
     expect(button('交办').querySelector('[role=status]')).toBeNull()
     expect(button('文章发布').querySelector('[role=status]')?.getAttribute('aria-label')).toContain(
@@ -378,7 +410,7 @@ describe('ActivityBar', () => {
     expect(document.querySelector('.activity-popup')).toBeNull()
     click(button('全部'))
     click(document.querySelector<HTMLButtonElement>('.cap-directory footer button')!)
-    expect(container.querySelectorAll('.project-grid button')).toHaveLength(14)
+    expect(container.querySelectorAll('.project-grid button')).toHaveLength(13)
     expect(container.querySelector('[data-capability="video-creation"]')).toBeTruthy()
     expect(button('全部').getAttribute('aria-pressed')).toBe('true')
     expect(pin('交办')).toBeNull()
@@ -426,9 +458,7 @@ describe('ActivityBar', () => {
       try {
         await act(async () => root.render(<ActivityBar />))
         const selected = () =>
-          [...container.querySelectorAll('.standard-project-grid button.active')].map(
-            (e) => e.textContent,
-          )
+          [...container.querySelectorAll('.activity-bar button.active')].map((e) => e.textContent)
         expect(selected()).toEqual([label])
         click(button('结构设计'))
         expect(selected()).toEqual(['结构设计'])

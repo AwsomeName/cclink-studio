@@ -382,7 +382,8 @@ try {
               .filter((b) => b.scrollWidth <= b.clientWidth && b.offsetHeight > 0)
               .map((b) => b.querySelector('.activity-bar-label').innerText),
           )
-        assert.deepEqual(labels, ['首页', '项目', '文件', '搜索', '同步', '数据来源', '全部'])
+        assert.deepEqual(labels, ['首页', '项目', '文件', '搜索', '同步', '数据来源'])
+        await sidebar.locator('.activity-all').waitFor()
         await narrow.evaluate((style) => style.remove())
       }
       const before = await client.app.evaluate(() => globalThis.requests.length)

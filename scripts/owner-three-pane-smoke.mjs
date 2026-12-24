@@ -94,7 +94,7 @@ try {
   }
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
   const shortcuts = page.locator('.activity-bar .activity-grid')
-  await shortcuts.getByRole('button', { name: '全部', exact: true }).waitFor()
+  await page.locator('.activity-bar .activity-all').waitFor()
   const labels = await shortcuts
     .locator('button')
     .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('aria-label')))
