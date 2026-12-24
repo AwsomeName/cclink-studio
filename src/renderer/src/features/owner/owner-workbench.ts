@@ -19,6 +19,7 @@ import {
 import { useToastStore } from '../../components/common/Toast'
 import type { Affair } from './affair'
 import { focusConversationComposer } from '../markdown/markdown-navigation'
+import { editPastedTextBody } from '../agent-conversations/pasted-text'
 import { projectConversationGroups } from '../agent-conversations/local-session-sidebar'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
 import { rememberWorkspaceActiveConversation } from '../agent-conversations/conversation-workspace-state'
@@ -182,7 +183,12 @@ export async function discussAffair(affairId: string, prefix = ''): Promise<void
   const agent = useAgentStore.getState()
   if (agent.activeConversationId !== id || affair()?.ownerId !== ownerId) return
   if (prefix)
-    agent.setInput([agent.conversations[id]?.input, prefix].filter(Boolean).join('\n'), id)
+    agent.setInput(
+      editPastedTextBody(agent.conversations[id]?.input ?? '', (body) =>
+        [body, prefix].filter(Boolean).join('\n'),
+      ),
+      id,
+    )
   mountAffairReferences([affairId], id)
 }
 

@@ -256,7 +256,8 @@ export function userRequest(value: string): string {
   value = originalRemotePrompt(value)
   if (!value.startsWith('# Files mentioned by the user:')) return value
   const marker = '\n## My request:\n'
-  const at = value.lastIndexOf(marker)
+  // The wrapper comes first; a pasted log can contain the same heading further down.
+  const at = value.indexOf(marker)
   return at < 0 ? value : value.slice(at + marker.length)
 }
 

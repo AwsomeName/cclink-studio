@@ -1,3 +1,4 @@
+import { withPastedText } from '../agent-conversations/pasted-text'
 import { createDeskDrafts } from './use-desk-draft'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
@@ -343,19 +344,23 @@ describe('opening a Bot shows it in the Agent panel', () => {
       useUIStore.getState().setAgentPanelMode('center', 'user')
       await discussAffair(a)
       expect(useUIStore.getState().agentPanelMode).toBe('right')
-      useAgentStore.getState().setInput('甲的草稿', desk)
+      const files = [{ id: 1, text: '甲的日志\r\n'.repeat(40) + '末行  ' }]
+      useAgentStore.getState().setInput(withPastedText('甲的草稿', files), desk)
+      await discussAffair(a, '补查甲')
+      const draftA = withPastedText('甲的草稿\n补查甲', files)
+      expect(chat().input).toBe(draftA)
       await discussAffair(b, '补查乙')
       expect(chat().input).toBe('补查乙')
       expect(chat().mountedResources.map((r) => r.ref.affairId)).toEqual([b])
       const { tabs, activeTabId } = useTabStore.getState()
       expect(tabs.find((t) => t.id === activeTabId)?.ownerAffair?.affairId).toBe(b)
       await discussAffair(a)
-      expect(chat().input).toBe('甲的草稿')
+      expect(chat().input).toBe(draftA)
       expect(chat().mountedResources.map((r) => r.ref.affairId)).toEqual([a])
       const late = discussAffair(b, '过期追问')
       openOwnerHome('new')
       await late
-      expect(chat().input).toBe('甲的草稿')
+      expect(chat().input).toBe(draftA)
     } finally {
       useOwnerProfiles.setState(before, true)
     }

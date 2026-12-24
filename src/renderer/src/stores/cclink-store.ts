@@ -100,6 +100,27 @@ function sessionMutationScope(state: CclinkState, sessionId: string, ref?: Remot
   return { original, matches, sameAccount }
 }
 
+// External actions that reveal the side panel must target exactly the draft it displays.
+export function selectRemoteComposerSession(
+  state: Pick<CclinkState, 'sessions' | 'selectedSessionId' | 'remoteMessageQueues'>,
+  ref: RemoteWorkspaceRef,
+  pinnedId?: string | null,
+): CclinkRemoteSession | null {
+  const selected = pinnedId === undefined ? state.selectedSessionId : pinnedId
+  let first: CclinkRemoteSession | null = null
+  for (const session of state.sessions) {
+    if (session.status === 'archived' || !sessionMatchesRemoteWorkspace(session, ref)) continue
+    if (session.id === selected) return session
+    first ??= session
+  }
+  if (
+    pinnedId !== undefined ||
+    state.remoteMessageQueues[remoteAgentComposerKey(ref, null)]?.dispatchId
+  )
+    return null
+  return first
+}
+
 // Session creation pushes a list before returning the final ID. Keep the temporary
 // composer selected until its draft, queued messages and image jobs move together.
 function projectSessionList(
@@ -108,14 +129,7 @@ function projectSessionList(
   sessions: CclinkRemoteSession[],
 ) {
   sessions = sessions.filter((item) => sessionMatchesRemoteWorkspace(item, ref))
-  const creating = state.remoteMessageQueues[remoteAgentComposerKey(ref, null)]?.dispatchId
-  const selectedSessionId = sessions.some(
-    (item) => item.id === state.selectedSessionId && item.status !== 'archived',
-  )
-    ? state.selectedSessionId
-    : creating
-      ? null
-      : (sessions.find((item) => item.status !== 'archived')?.id ?? null)
+  const selectedSessionId = selectRemoteComposerSession({ ...state, sessions }, ref)?.id ?? null
   let queues = state.remoteMessageQueues
   if (state.realtime.state === 'online') {
     for (const session of sessions) {

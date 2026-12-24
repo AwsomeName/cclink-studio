@@ -9,6 +9,7 @@ import {
   type CodexHostSessionOrigin,
   type CodexHostSessionSummary,
 } from '../../shared/codexhost-session'
+import { threadPreviewSummary } from '../../shared/pasted-text'
 import { CodexHostError, record, text, type CodexHostClient } from './codexhost-client'
 import { userRequest } from './codexhost-session-projection'
 import { writePrivateJson } from './private-json-file'
@@ -610,7 +611,7 @@ export class CodexHostThreadDirectory {
           sessionKey({ id, machineId: entry.machineId, workspacePath: entry.path }),
         ) ?? 'external')
       : 'codex'
-    const preview = firstLine(userRequest(text(thread['preview']) ?? ''))
+    const preview = firstLine(threadPreviewSummary(userRequest(text(thread['preview']) ?? '')))
     return {
       id,
       machineId: entry.machineId,

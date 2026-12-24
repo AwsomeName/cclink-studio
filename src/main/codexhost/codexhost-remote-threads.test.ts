@@ -6,6 +6,7 @@ import {
   parseCodexHostSessionChangedEvent,
   type CodexHostSessionChangedEvent,
 } from '../../shared/codexhost-session'
+import { withPastedText } from '../../shared/pasted-text'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import { CodexHostError, CodexHostClient } from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
@@ -184,6 +185,20 @@ describe('CodexHost remote Threads', () => {
     ])
     expect(list).toMatchObject({ hasMore: false, cached: false })
     expect(host.snapshot).not.toHaveBeenCalled()
+  })
+
+  it('uses the file name for attachment-only thread previews, even when truncated', async () => {
+    const preview = withPastedText('', [{ id: 2, text: '日志\n'.repeat(40) }])
+    host.threads = [
+      thread('full', 3, { preview }),
+      thread('short', 2, { preview: preview.slice(0, 40) }),
+      thread('named', 1, { preview, name: '我的标题' }),
+    ]
+    expect((await service.listWorkspace(ref)).sessions).toMatchObject([
+      { id: 'full', title: '粘贴文本-2.txt' },
+      { id: 'short', title: '粘贴文本-2.txt' },
+      { id: 'named', title: '我的标题' },
+    ])
   })
 
   it('leaves out scope Threads, sub-agents and Studio’s own background work', async () => {

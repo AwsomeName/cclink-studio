@@ -30,6 +30,7 @@ import type {
   CodexHostReviewInput,
 } from '../../shared/ipc/codexhost-workspace'
 import { randomUUID } from 'node:crypto'
+import { messageSummary } from '../../shared/pasted-text'
 import {
   CODEXHOST_HARNESS_LABEL,
   MAX_CODEXHOST_MESSAGE_LENGTH as MAX_MESSAGE_CHARS,
@@ -2900,7 +2901,7 @@ function messageText(value: string, hasImages = false): string {
 }
 
 function titleOf(message: string, harnessName: string): string {
-  const firstLine = message.split('\n')[0]!.trim()
+  const firstLine = messageSummary(message).split('\n')[0]!.trim()
   const title = firstLine.length > 40 ? `${firstLine.slice(0, 40)}…` : firstLine
   return title || `${harnessName} 会话`
 }

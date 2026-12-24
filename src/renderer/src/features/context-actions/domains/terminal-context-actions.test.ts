@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalStatus, TerminalTabRef } from '@shared/terminal'
 import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
+import { remoteAgentComposerKey } from '@shared/cclink-runtime'
 import type { Tab } from '../../../types'
+import { parsePastedText, withPastedText } from '../../agent-conversations/pasted-text'
 import { useCclinkStore } from '../../../stores/cclink-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
@@ -234,66 +236,115 @@ describe('terminal selection to remote Agent', () => {
     cwd: remoteRef.path,
   }
 
-  it('adds the selected remote Terminal output to the current remote Agent draft', () => {
-    const selectionText = 'Active: active (running)\nMain PID: 774295'
-    const workspaceKey = workspaceRefKey(remoteRef)!
-    setTerminalTab('running', remoteRuntime)
-    useWorkspaceStore.setState({ activeWorkspaceRef: remoteRef, generation: 1 })
-    unregisterTerminalSurface = registerTerminalContextSurface('terminal-session-old', {
-      getSelectionText: () => selectionText,
-      copy: vi.fn(),
-      paste: vi.fn(),
-      clear: vi.fn(),
-      openFind: vi.fn(),
-      closeFind: vi.fn(),
-    })
+  it.each([null, 'selected'])(
+    'adds output to the visible remote draft (%s) without disturbing its attachments or other sessions',
+    (sessionId) => {
+      const selectionText = 'Active: active (running)\nMain PID: 774295'
+      const workspaceKey = workspaceRefKey(remoteRef)!
+      const key = remoteAgentComposerKey(remoteRef, sessionId)
+      const other = remoteAgentComposerKey(remoteRef, 'other')
+      const files = [{ id: 1, text: '第一行\r\n'.repeat(40) + '末行  ' }]
+      useCclinkStore.setState({
+        selectedSessionId: sessionId,
+        sessions: sessionId
+          ? ['other', sessionId].map((id) => ({
+              id,
+              name: id,
+              serverId: remoteRef.endpointId,
+              workspaceId: remoteRef.workspaceId,
+              workspacePath: remoteRef.path,
+              status: 'idle' as const,
+              createdAt: 1,
+              updatedAt: 1,
+              contextUsage: 0,
+              messageCount: 0,
+            }))
+          : [],
+        remoteAgentDrafts: { [key]: withPastedText('分析', files), [other]: '另一份草稿' },
+      })
+      setTerminalTab('running', remoteRuntime)
+      useWorkspaceStore.setState({ activeWorkspaceRef: remoteRef, generation: 1 })
+      unregisterTerminalSurface = registerTerminalContextSurface('terminal-session-old', {
+        getSelectionText: () => selectionText,
+        copy: vi.fn(),
+        paste: vi.fn(),
+        clear: vi.fn(),
+        openFind: vi.fn(),
+        closeFind: vi.fn(),
+      })
 
-    const command = createTerminalContextCommands().find(
-      (item) => item.id === 'terminal.sendSelectionToAgent',
-    )!
-    command.action({
-      source: 'context-menu',
-      target: target('running', workspaceKey, selectionText),
-    })
-
-    expect(useCclinkStore.getState().remoteAgentDrafts[workspaceKey]).toContain(selectionText)
-    expect(window.dispatchEvent).toHaveBeenCalledOnce()
-  })
-
-  it('fails closed when the visible remote Agent belongs to another workspace', () => {
-    const selectionText = 'do not cross workspaces'
-    const workspaceKey = workspaceRefKey(remoteRef)!
-    setTerminalTab('running', remoteRuntime)
-    useWorkspaceStore.setState({
-      activeWorkspaceRef: remoteWorkspaceRef({
-        endpointId: 'agent-1',
-        workspaceId: 'workspace-2',
-        path: '/other',
-      }),
-      generation: 2,
-    })
-    unregisterTerminalSurface = registerTerminalContextSurface('terminal-session-old', {
-      getSelectionText: () => selectionText,
-      copy: vi.fn(),
-      paste: vi.fn(),
-      clear: vi.fn(),
-      openFind: vi.fn(),
-      closeFind: vi.fn(),
-    })
-    const command = createTerminalContextCommands().find(
-      (item) => item.id === 'terminal.sendSelectionToAgent',
-    )!
-
-    expect(() =>
+      const command = createTerminalContextCommands().find(
+        (item) => item.id === 'terminal.sendSelectionToAgent',
+      )!
       command.action({
         source: 'context-menu',
         target: target('running', workspaceKey, selectionText),
-      }),
-    ).toThrow('当前远程 Agent 已切换到其他项目')
-    expect(useCclinkStore.getState().remoteAgentDrafts).toEqual({})
+      })
+
+      const drafts = useCclinkStore.getState().remoteAgentDrafts
+      expect(parsePastedText(drafts[key])).toEqual({
+        body: expect.stringContaining(selectionText),
+        files,
+      })
+      expect(drafts[other]).toBe('另一份草稿')
+      expect(drafts[workspaceKey]).toBeUndefined()
+      expect(window.dispatchEvent).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each(['workspace-2', remoteRef.workspaceId])(
+    'rejects a different path even if the workspace ID is reused (%s)',
+    (workspaceId) => {
+      const selectionText = 'do not cross workspaces'
+      const workspaceKey = workspaceRefKey(remoteRef)!
+      setTerminalTab('running', remoteRuntime)
+      useWorkspaceStore.setState({
+        activeWorkspaceRef: remoteWorkspaceRef({
+          endpointId: 'agent-1',
+          workspaceId,
+          path: '/other',
+        }),
+        generation: 2,
+      })
+      unregisterTerminalSurface = registerTerminalContextSurface('terminal-session-old', {
+        getSelectionText: () => selectionText,
+        copy: vi.fn(),
+        paste: vi.fn(),
+        clear: vi.fn(),
+        openFind: vi.fn(),
+        closeFind: vi.fn(),
+      })
+      const command = createTerminalContextCommands().find(
+        (item) => item.id === 'terminal.sendSelectionToAgent',
+      )!
+
+      expect(() =>
+        command.action({
+          source: 'context-menu',
+          target: target('running', workspaceKey, selectionText),
+        }),
+      ).toThrow('当前远程 Agent 已切换到其他项目')
+      expect(useCclinkStore.getState().remoteAgentDrafts).toEqual({})
+    },
+  )
+
+  it('adds the selection to the question and keeps pasted attachments intact', () => {
+    const files = [{ id: 1, text: '日志\r\n'.repeat(40) + '末行  ' }]
+    for (const body of ['', '检查']) {
+      const draft = parsePastedText(
+        appendRemoteTerminalSelectionDraft(withPastedText(body, files), 'npm test\n'),
+      )
+      expect(draft.files).toEqual(files)
+      expect(draft.body.startsWith(body)).toBe(true)
+      expect(draft.body).toContain('<terminal_output>\nnpm test\n</terminal_output>')
+    }
   })
 
   it('rejects a selection that would exceed the remote message byte limit', () => {
+    const draft = withPastedText('', [{ id: 1, text: '汉'.repeat(2650) }])
+    expect(() => appendRemoteTerminalSelectionDraft(draft, '错'.repeat(100))).toThrow(
+      '超过远程消息 8 KiB 限制',
+    )
     expect(() => appendRemoteTerminalSelectionDraft('', '错'.repeat(3_000))).toThrow(
       '超过远程消息 8 KiB 限制',
     )

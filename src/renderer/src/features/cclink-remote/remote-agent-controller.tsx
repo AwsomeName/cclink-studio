@@ -16,14 +16,17 @@ import {
 } from '../agent-conversations/candidate-picker'
 import { mountTerminal } from '../agent-conversations/mount-terminal'
 import { openMountedResource } from '../agent-conversations/open-mounted-resource'
-import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CclinkRealtimeStatus } from '@shared/ipc/cclink'
 import type { CclinkRemoteSession } from '@shared/cclink'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { RemoteDiagnosticReport } from '@shared/remote-protocol'
 import type { CclinkRemoteMessage } from '@shared/cclink'
-import { remoteHostPresence, useCclinkStore } from '../../stores/cclink-store'
+import {
+  remoteHostPresence,
+  selectRemoteComposerSession,
+  useCclinkStore,
+} from '../../stores/cclink-store'
 import { useToastStore } from '../../components/common/Toast'
 import { APP_VERSION } from '../../app-metadata'
 import { buildRemoteAgentDiagnosticMarkdown } from '../diagnostics/remote-agent-diagnostic-report'
@@ -145,7 +148,6 @@ export function RemoteAgentController({
   /** Workbench Tab 可锁定一个远程会话，不改写右侧 Agent 面板的全局选中态。 */
   sessionId?: string | null
 }): React.ReactElement {
-  const sessions = useCclinkStore((state) => state.sessions)
   const messages = useCclinkStore((state) => state.messages)
   const selectedSessionId = useCclinkStore((state) => state.selectedSessionId)
   const loading = useCclinkStore((state) => state.loading)
@@ -179,23 +181,10 @@ export function RemoteAgentController({
     () => ({ ref: workspaceRef, generation: workspaceGeneration }),
     [workspaceGeneration, workspaceRef],
   )
-  const workspaceSessions = useMemo(
-    () =>
-      sessions.filter(
-        (session) =>
-          session.status !== 'archived' && sessionMatchesRemoteWorkspace(session, workspaceRef),
-      ),
-    [sessions, workspaceRef],
-  )
-  const creating = useCclinkStore((state) =>
-    Boolean(state.remoteMessageQueues[remoteAgentComposerKey(workspaceRef, null)]?.dispatchId),
-  )
   const pinned = sessionId !== undefined
-  const activeSession = pinned
-    ? (workspaceSessions.find((session) => session.id === sessionId) ?? null)
-    : (workspaceSessions.find((session) => session.id === selectedSessionId) ??
-      (creating ? null : workspaceSessions[0]) ??
-      null)
+  const activeSession = useCclinkStore((state) =>
+    selectRemoteComposerSession(state, workspaceRef, sessionId),
+  )
   const activeMessages = activeSession
     ? (messages[remoteAgentComposerKey(workspaceRef, activeSession.id)] ?? [])
     : []

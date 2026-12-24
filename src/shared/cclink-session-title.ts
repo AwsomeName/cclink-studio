@@ -1,3 +1,5 @@
+import { messageSummary } from './pasted-text'
+
 const REMOTE_SESSION_TITLE_LIMIT = 30
 
 export function isGenericRemoteSessionTitle(title: string): boolean {
@@ -11,7 +13,7 @@ export function isGenericRemoteSessionTitle(title: string): boolean {
 }
 
 export function deriveRemoteSessionTitle(content: string): string | null {
-  const normalized = content.replace(/\s+/gu, ' ').trim()
+  const normalized = messageSummary(content).replace(/\s+/gu, ' ').trim()
   if (!normalized) return null
   const characters = Array.from(normalized)
   if (characters.length <= REMOTE_SESSION_TITLE_LIMIT) return normalized

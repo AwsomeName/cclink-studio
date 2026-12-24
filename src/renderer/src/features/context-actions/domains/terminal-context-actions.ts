@@ -1,14 +1,16 @@
 import { macShortcut } from '@shared/keybindings'
-import { workspaceRefKey } from '@shared/workspace-ref'
+import { remoteAgentComposerKey } from '@shared/cclink-runtime'
+import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { isTerminalFinalStatus } from '@shared/terminal'
 import type { Command } from '../../../stores/command-store'
 import { useAgentStore } from '../../../stores/agent-store'
-import { useCclinkStore } from '../../../stores/cclink-store'
+import { selectRemoteComposerSession, useCclinkStore } from '../../../stores/cclink-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useUIStore } from '../../../stores/ui-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useToastStore } from '../../../components/common/Toast'
 import { focusAgentComposer } from '../../markdown/markdown-navigation'
+import { editPastedTextBody } from '../../agent-conversations/pasted-text'
 import { recordTerminalLifecycleEvent } from '../../../utils/terminal-lifecycle'
 import { createTerminalId } from '../../../utils/terminal-tab'
 import type { CommandContext } from '../context-target'
@@ -33,8 +35,10 @@ export function appendRemoteTerminalSelectionDraft(
     normalizedSelection,
     '</terminal_output>',
   ].join('\n')
-  const normalizedDraft = currentDraft.trimEnd()
-  const nextDraft = normalizedDraft ? `${normalizedDraft}\n\n${terminalContext}` : terminalContext
+  const nextDraft = editPastedTextBody(currentDraft, (body) => {
+    const normalizedDraft = body.trimEnd()
+    return normalizedDraft ? `${normalizedDraft}\n\n${terminalContext}` : terminalContext
+  })
   if (new TextEncoder().encode(nextDraft.trim()).byteLength > REMOTE_AGENT_MESSAGE_MAX_BYTES) {
     throw new Error('选区加上当前输入超过远程消息 8 KiB 限制，请缩小 Terminal 选区')
   }
@@ -128,16 +132,18 @@ function mountTerminalSelection(context?: CommandContext): void {
     if (
       !target.workspaceKey ||
       activeWorkspaceRef.kind !== 'remote' ||
-      workspaceRefKey(activeWorkspaceRef) !== target.workspaceKey
+      !sameWorkspaceIdentity(activeWorkspaceRef, tab.terminal!.runtime.workspaceRef)
     ) {
       throw new Error('当前远程 Agent 已切换到其他项目')
     }
     const cclinkStore = useCclinkStore.getState()
+    const session = selectRemoteComposerSession(cclinkStore, activeWorkspaceRef)
+    const key = remoteAgentComposerKey(activeWorkspaceRef, session?.id ?? null)
     const nextDraft = appendRemoteTerminalSelectionDraft(
-      cclinkStore.remoteAgentDrafts[target.workspaceKey] ?? '',
+      cclinkStore.remoteAgentDrafts[key] ?? '',
       selectionText,
     )
-    cclinkStore.setRemoteAgentDraft(target.workspaceKey, nextDraft)
+    cclinkStore.setRemoteAgentDraft(key, nextDraft)
     useUIStore.getState().setAgentPanelMode('right', 'user')
     useToastStore.getState().show('已将 Terminal 选区加入远程 Agent 输入', 'success')
     requestAnimationFrame(focusAgentComposer)

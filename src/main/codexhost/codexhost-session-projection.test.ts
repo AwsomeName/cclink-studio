@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { withPastedText } from '../../shared/pasted-text'
 import { projectSnapshot } from './codexhost-session-projection'
 
 it('projects times, reasoning summaries and named steps, never raw reasoning', () => {
@@ -62,6 +63,23 @@ it('only permits replay after a typed Host hard limit on a complete, untouched u
     undefined,
     'review',
   ])
+})
+
+it('keeps the question and the whole log when a pasted log repeats the image wrapper heading', () => {
+  const log = '首行\n## My request:\n' + '日志\n'.repeat(40) + '末行'
+  const text = withPastedText('请核对', [{ id: 1, text: log }])
+  const wrapped =
+    '# Files mentioned by the user:\n\n## a.png: /h/a.png\nImage attachment: true\n\n## My request:\n' +
+    text
+  const content = [
+    { type: 'text', text: wrapped },
+    { type: 'localImage', path: '/h/a.png' },
+  ]
+  const data = [
+    { id: 't', status: 'completed', items: [{ type: 'userMessage', id: 'u', content }] },
+  ]
+  const view = projectSnapshot({ turnsPage: { data } }, { reasons: new Map(), stopping: new Set() })
+  expect(view.turns[0].items[0]).toMatchObject({ kind: 'user', text, images: 1 })
 })
 
 it('keeps the end of a full-length user attachment after reopening a Host thread', () => {

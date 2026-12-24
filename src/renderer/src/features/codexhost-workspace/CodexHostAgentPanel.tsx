@@ -3,7 +3,11 @@ import { openRemoteConversationInWorkbench } from '../agent-conversations/conver
 import type { CodexHostHandoffInput } from '@shared/ipc/codexhost-workspace'
 import { ChatConsentDialog } from './ChatConsentDialog'
 import { refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
-import { editPastedTextBody, messageSummary } from '../agent-conversations/pasted-text'
+import {
+  editPastedTextBody,
+  messageSummary,
+  userCopyText,
+} from '../agent-conversations/pasted-text'
 import { shouldEnqueue } from '../agent-conversations/conversation-queue'
 import {
   ProjectConversation,
@@ -623,7 +627,13 @@ function CodexHostController({
             ? '已停止原任务，正在按新指令执行'
             : '补充当前任务 · 已接收'),
       ...(steering.status === 'pending' || (steering.error && draft.trim() !== steering.content)
-        ? { detail: steering.content }
+        ? {
+            // After a failure this notice can be the only copy of the text, so keep all of it.
+            detail:
+              steering.status === 'pending'
+                ? messageSummary(steering.content)
+                : userCopyText(steering.content),
+          }
         : {}),
     })
   if (held) {

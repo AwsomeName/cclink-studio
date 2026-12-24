@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CodexHostSessionChangedEvent } from '../../shared/codexhost-session'
+import { withPastedText } from '../../shared/pasted-text'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import {
   CodexHostIdentityError,
@@ -992,6 +993,17 @@ describe('CodexHostSessionService', () => {
     expect((await service.listWorkspace(ref)).sessions.map((item) => item.id)).toEqual(['th1'])
     expect(service.studioScopeThread(ref)).toBe('th1')
     expect(statSync(join(directory, 'codexhost', 'sessions.json')).mode & 0o777).toBe(0o600)
+  })
+
+  it('titles an attachment-only session by file name and still sends the full text', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const text = withPastedText('', [{ id: 1, text: '日志\n'.repeat(40) }])
+    const session = await service.createSession({ ref, harness: 'codex', text })
+    expect(session.title).toBe('粘贴文本.txt')
+    expect(client.chat).toHaveBeenCalledWith(
+      'turn/start',
+      expect.objectContaining({ input: [{ type: 'text', text: expect.stringContaining(text) }] }),
+    )
   })
 
   const steer = {

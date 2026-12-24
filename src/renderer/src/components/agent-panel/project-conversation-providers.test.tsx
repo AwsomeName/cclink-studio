@@ -1351,6 +1351,32 @@ it.each(['cclink', 'codexhost'] as const)(
   },
 )
 
+it('shows a CodexHost correction with a pasted file without its markers, in full once it failed', async () => {
+  const log = '首行\n' + '日志\n'.repeat(40) + '末行'
+  const correction = {
+    turnId: 't',
+    epoch: 'test',
+    messageId: 'm',
+    content: withPastedText('只看登录', [{ id: 1, text: log }]),
+  }
+  await show(ref)
+  await act(async () => {
+    useCodexHostSessionStore.getState().select(ref, 's')
+    useCodexHostSessionStore.setState({ steering: { s: { ...correction, status: 'pending' } } })
+  })
+  expect(host.textContent).toContain('改变方向 · 等待远端接收')
+  expect(host.textContent).toContain('只看登录')
+  expect(host.textContent).not.toContain('首行')
+  await act(async () =>
+    useCodexHostSessionStore.setState({
+      steering: { s: { ...correction, status: 'unknown', error: '接收未确认' } },
+    }),
+  )
+  expect(host.textContent).toContain('接收未确认')
+  expect(host.textContent).toContain(log)
+  expect(host.textContent).not.toContain('文本附件结束')
+})
+
 it('sends a full CodexHost text attachment alongside an image and recovers it on rejection', async () => {
   const sendMessage = vi.fn(async () => ({ success: false, error: { message: 'send rejected' } }))
   Object.assign(window.cclinkStudio.codexHostWorkspace, { sendMessage })
