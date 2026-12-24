@@ -316,7 +316,7 @@ pnpm release -- --version 0.1.13
 2. 写入目标版本；只有显式要求本地产物时才生成同版本 ad-hoc arm64 DMG。
 3. 创建版本提交和 annotated Tag。
 4. 原子推送 `main` 与 Tag。
-5. 触发 `release-oss.yml`，在 `macos-15` 重新构建 arm64 正式候选包。
+5. 触发 `release-oss.yml`，在托管 Apple Silicon 运行机构建 arm64 正式候选包。默认使用 `macos-15`，运行机排队失败后可按[发布手册](../ops/oss-release-runbook.md)改用 `macos-26` 重试原 Tag。
 6. 签名、公证、staple，并执行 `codesign`、`spctl` 和 Manifest 校验。
 7. 全部门禁通过后直接创建公开稳定 Release。
 8. 在真实用户安装与应用内更新中继续发布后测试；问题通过更高版本修复，不覆盖已有资产。

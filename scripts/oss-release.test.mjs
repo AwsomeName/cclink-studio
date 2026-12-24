@@ -7,6 +7,7 @@ import test from 'node:test'
 
 import {
   assertReleaseCommitLease,
+  assertReleaseRun,
   assertReleaseSourceLease,
   compareStableVersions,
   createWorkflowDispatchPayload,
@@ -152,6 +153,7 @@ test('parses a patch release with confirmation and wait controls', () => {
     version: '',
     patch: true,
     dispatchOnly: '',
+    useMacos26: false,
     localArtifacts: false,
     yes: true,
     wait: false,
@@ -184,6 +186,27 @@ test('accepts dispatch-only recovery without a version mutation', () => {
   )
 })
 
+test('only retry mode can switch to the alternate hosted Apple Silicon image', () => {
+  const options = parseArgs(['--dispatch-only', 'v0.1.2', '--macos-26', '--yes'])
+  const payload = createWorkflowDispatchPayload(options.dispatchOnly, options.useMacos26)
+  assert.equal(payload.inputs.use_macos_26, true)
+  assert.equal(payload.inputs.tag, 'v0.1.2')
+  assert.equal(payload.ref, 'main')
+  assert.throws(() => parseArgs(['--patch', '--macos-26']), /仅用于/)
+})
+
+test('retry follows the dispatched run on main even when tooling has advanced past the tag', () => {
+  const workflowSha = 'a'.repeat(40)
+  const tagSha = 'b'.repeat(40)
+  const run = { id: 42, head_sha: workflowSha, head_branch: 'main', event: 'workflow_dispatch' }
+  assert.doesNotThrow(() => assertReleaseRun(run, 42, workflowSha))
+  assert.throws(() => assertReleaseRun(run, 43, workflowSha), /与预期不符/)
+  assert.throws(() => assertReleaseRun(run, 42, tagSha), /与预期不符/)
+  for (const changes of [{ head_branch: 'other' }, { event: 'push' }]) {
+    assert.throws(() => assertReleaseRun({ ...run, ...changes }, 42, workflowSha), /与预期不符/)
+  }
+})
+
 test('increments and compares stable versions', () => {
   assert.equal(incrementPatch('0.1.9'), '0.1.10')
   assert.equal(compareStableVersions('0.2.0', '0.1.99'), 1)
@@ -195,8 +218,10 @@ test('increments and compares stable versions', () => {
 test('always dispatches the default-branch workflow as a public stable release', () => {
   assert.deepEqual(createWorkflowDispatchPayload('v0.1.3'), {
     ref: 'main',
+    return_run_details: true,
     inputs: {
       tag: 'v0.1.3',
+      use_macos_26: false,
       publish_release: true,
       failure_injection: 'none',
     },

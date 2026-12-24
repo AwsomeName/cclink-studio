@@ -14,7 +14,15 @@ const ciWorkflow = readFileSync(resolve('.github/workflows/ci.yml'), 'utf8')
 const notarizeDmgScript = readFileSync(resolve('scripts/notarize-dmg.sh'), 'utf8')
 
 test('release workflow packages only Apple Silicon on the native runner', () => {
-  assert.match(workflow, /package:[\s\S]*runs-on: macos-15/)
+  const config = parse(workflow)
+  const alternate = config.on.workflow_dispatch.inputs.use_macos_26
+  assert.equal(alternate.type, 'boolean')
+  assert.equal(alternate.default, false)
+  assert.equal(
+    config.jobs.package['runs-on'],
+    "${{ inputs.use_macos_26 && 'macos-26' || 'macos-15' }}",
+  )
+  assert.equal(workflow.match(/inputs\.use_macos_26/g)?.length, 1)
   assert.doesNotMatch(workflow, /stage-claude-runtime\.mjs/)
   assert.match(workflow, /test ! -e "\$app_path\/Contents\/Resources\/agent-runtime"/)
   assert.match(workflow, /--mac --arm64/)
@@ -65,7 +73,7 @@ test('only the protected release job requests a hosted Mac', () => {
     assert.equal(job['runs-on'], 'ubuntu-latest')
   assert.deepEqual(
     Object.entries(parse(workflow).jobs)
-      .filter(([, j]) => j['runs-on'].startsWith('macos'))
+      .filter(([, j]) => j['runs-on'] !== 'ubuntu-latest')
       .map(([name]) => name),
     ['package'],
   )

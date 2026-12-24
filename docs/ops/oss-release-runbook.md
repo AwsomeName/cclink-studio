@@ -58,7 +58,7 @@ pnpm deliver -- -m "修复剪贴板读取" -- src/main/fs/file-clipboard.ts src/
 ## Mac 运行机调度
 
 普通推送和 PR 只申请 Ubuntu。正式发布中仅 `package` 使用一台受 `studio-release` 保护的
-`macos-15` 运行机，执行正式构建、签名、公证、安装包自检。校验和公开由 Ubuntu 完成。
+Apple Silicon 运行机，默认 `macos-15`，重试可选 `macos-26`。两者共用正式构建、签名、公证和安装包自检。校验和公开由 Ubuntu 完成。
 重新调度失败的打包任务会再次申请运行机。
 
 ### 本机完整检查
@@ -175,7 +175,7 @@ Release workflow 会再次证明版本提交只修改了
 GitHub Actions 必须全部通过：
 
 - `validate`：验证不可变 Tag、纯版本提交及其父提交的 Linux CI 和 Mac 完整检查，不重复跑完整测试
-- `package`，固定 `macos-15` 和 arm64
+- `package`，固定 arm64，默认 `macos-15`，重试可选 `macos-26`
 - `publish`
 
 公开 Release 必须且只能包含一组 arm64：
@@ -272,6 +272,8 @@ pnpm release -- --dispatch-only vX.Y.Z
 
 工作流失败时：
 
+- 若打包任务因未分配到运行机失败，确认没有活动运行、没有已公开版本且 Tag 未变后，用 `pnpm release -- --dispatch-only vX.Y.Z --macos-26 --yes` 换用另一款托管镜像。两种镜像都可能排队。
+- 脚本按调度返回的运行 ID 跟踪。修复工作流后重试，核对构建记录的 `sourceSha` 为原 Tag 的版本提交，`releaseWorkflowSha` 为调度时远端 main 的工具提交。
 - 凭证、Runner 或临时网络问题：修复外部状态后用 `--dispatch-only` 重试。
 - 源码、打包配置或产物问题：修复代码后发布更高版本。
 - 公开资产不合格：不要手工覆盖或移动 Tag，修复后发布更高版本。

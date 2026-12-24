@@ -122,7 +122,7 @@ Draft 的签名与安装证据属于发布验收，不会重新引入 x64 路径
 
 - [x] Manifest 升级为 schema v2，且只允许 `assets.arm64`。
 - [x] 正式运行时只在 `darwin + arm64` 启用 GitHub Provider。
-- [x] `release-oss.yml` 只使用 `macos-15` 构建 arm64。
+- [x] `release-oss.yml` 只在托管 Apple Silicon 运行机构建 arm64。默认使用 `macos-15`，重试可选 `macos-26`。
 - [x] Draft 只消费一个 arm64 artifact。
 - [x] 本地 package/release 命令删除 x64 和 universal 入口。
 - [x] Runbook、产品规范和开发计划改为 arm64 当前事实。

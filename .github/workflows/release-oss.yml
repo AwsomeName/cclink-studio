@@ -12,6 +12,10 @@ on:
         required: true
         default: false
         type: boolean
+      use_macos_26:
+        description: Use the alternate hosted Apple Silicon image for a packaging retry
+        default: false
+        type: boolean
       failure_injection:
         description: U0 acceptance only; fail manifest aggregation before release upload
         required: true
@@ -91,7 +95,7 @@ jobs:
     if: ${{ inputs.publish_release }}
     needs: validate
     environment: studio-release
-    runs-on: macos-15
+    runs-on: ${{ inputs.use_macos_26 && 'macos-26' || 'macos-15' }}
     timeout-minutes: 60
     env:
       RELEASE_TAG: ${{ inputs.tag }}

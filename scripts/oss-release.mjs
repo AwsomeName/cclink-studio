@@ -30,6 +30,7 @@ export function parseArgs(argv) {
     version: '',
     patch: false,
     dispatchOnly: '',
+    useMacos26: false,
     localArtifacts: false,
     yes: false,
     wait: true,
@@ -47,6 +48,8 @@ export function parseArgs(argv) {
     } else if (arg === '--dispatch-only' && value) {
       options.dispatchOnly = value
       index += 1
+    } else if (arg === '--macos-26') {
+      options.useMacos26 = true
     } else if (arg === '--local-artifacts') {
       options.localArtifacts = true
     } else if (arg === '--yes') {
@@ -70,6 +73,7 @@ export function parseArgs(argv) {
     }
     return options
   }
+  if (options.useMacos26) throw new Error('--macos-26 仅用于 --dispatch-only 重试')
   if (Boolean(options.version) === options.patch) {
     throw new Error('必须且只能提供 --patch 或 --version X.Y.Z')
   }
@@ -96,12 +100,14 @@ export function compareStableVersions(left, right) {
   return 0
 }
 
-export function createWorkflowDispatchPayload(tag) {
+export function createWorkflowDispatchPayload(tag, useMacos26 = false) {
   if (!stableTagPattern.test(tag)) throw new Error(`发布 Tag 格式错误: ${tag}`)
   return {
     ref: 'main',
+    return_run_details: true,
     inputs: {
       tag,
+      use_macos_26: useMacos26,
       publish_release: true,
       failure_injection: 'none',
     },
@@ -139,6 +145,7 @@ function usage() {
   --patch                  当前版本的 patch +1
   --version X.Y.Z          指定更高的稳定版本
   --dispatch-only vX.Y.Z   仅重新触发已推送 Tag 的发布工作流
+  --macos-26               重试时改用托管 macOS 26 Apple Silicon 运行机
   --local-artifacts        推送前额外生成本地 ad-hoc DMG（默认不生成）
   --yes                    跳过交互确认
   --no-wait                触发 GitHub Actions 后立即返回
@@ -372,15 +379,20 @@ async function githubRequest(path, token, options = {}) {
   throw new Error('GitHub API 请求失败')
 }
 
-async function dispatchWorkflow(tag, token) {
-  await githubRequest(
+async function dispatchWorkflow(tag, token, useMacos26 = false) {
+  const result = await githubRequest(
     `/repos/${repository.owner}/${repository.name}/actions/workflows/${repository.workflow}/dispatches`,
     token,
     {
       method: 'POST',
-      body: createWorkflowDispatchPayload(tag),
+      body: createWorkflowDispatchPayload(tag, useMacos26),
     },
   )
+  if (!Number.isSafeInteger(result?.workflow_run_id) || result.workflow_run_id <= 0) {
+    throw new Error('调度未返回运行 ID，请先核对远端运行记录，避免重复发布')
+  }
+  console.log(`\nGitHub Actions: ${result.html_url}`)
+  return result.workflow_run_id
 }
 
 async function waitForSuccessfulSourceCi(sourceSha, token) {
@@ -436,30 +448,26 @@ function delay(milliseconds) {
   return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds))
 }
 
-async function waitForWorkflow({ sourceSha, token, startedAt }) {
-  let run
-  for (let attempt = 0; attempt < 30 && !run; attempt += 1) {
-    const response = await githubRequest(
-      `/repos/${repository.owner}/${repository.name}/actions/workflows/${repository.workflow}/runs?event=workflow_dispatch&branch=main&per_page=20`,
-      token,
-    )
-    run = response.workflow_runs?.find(
-      (candidate) =>
-        candidate.head_sha === sourceSha &&
-        new Date(candidate.created_at).getTime() >= startedAt - 10_000,
-    )
-    if (!run) await delay(5_000)
+export function assertReleaseRun(run, runId, workflowSha) {
+  if (
+    run.id !== runId ||
+    run.event !== 'workflow_dispatch' ||
+    run.head_branch !== 'main' ||
+    run.head_sha !== workflowSha
+  ) {
+    throw new Error(`发布运行与预期不符: run=${runId} main=${workflowSha} actual=${run.head_sha}`)
   }
-  if (!run) throw new Error('工作流已触发，但 150 秒内未找到对应运行记录')
+}
 
-  console.log(`\nGitHub Actions: ${run.html_url}`)
+async function waitForWorkflow({ workflowSha, token, runId }) {
   let previousState = ''
   const deadline = Date.now() + 90 * 60 * 1_000
   while (Date.now() < deadline) {
     const current = await githubRequest(
-      `/repos/${repository.owner}/${repository.name}/actions/runs/${run.id}`,
+      `/repos/${repository.owner}/${repository.name}/actions/runs/${runId}`,
       token,
     )
+    assertReleaseRun(current, runId, workflowSha)
     const state = `${current.status}/${current.conclusion ?? '-'}`
     if (state !== previousState) {
       console.log(`[${new Date().toLocaleTimeString()}] ${state}`)
@@ -473,7 +481,7 @@ async function waitForWorkflow({ sourceSha, token, startedAt }) {
     }
     await delay(15_000)
   }
-  throw new Error(`等待发布工作流超时: ${run.html_url}`)
+  throw new Error(`等待发布工作流超时: run=${runId}`)
 }
 
 async function printReleaseSummary(tag, token) {
@@ -596,14 +604,13 @@ async function release(options) {
       assertReleaseCommitLease(sourceSha, releaseParent, getRemoteMainSha())
       git(['push', '--atomic', 'origin', `${releaseSha}:refs/heads/main`, `refs/tags/${tag}`])
 
-      const startedAt = Date.now()
-      await dispatchWorkflow(tag, token)
+      const runId = await dispatchWorkflow(tag, token)
       console.log(`\n已触发 ${tag} 的 release-oss 工作流。`)
-      return { releaseSha, startedAt }
+      return { releaseSha, runId }
     },
-    monitor: async ({ releaseSha, startedAt }) => {
+    monitor: async ({ releaseSha, runId }) => {
       if (!options.wait) return
-      await waitForWorkflow({ sourceSha: releaseSha, token, startedAt })
+      await waitForWorkflow({ workflowSha: releaseSha, token, runId })
       await printReleaseSummary(tag, token)
     },
   })
@@ -616,11 +623,12 @@ async function dispatchOnly(options) {
   const parent = git(['rev-parse', sourceSha + '^'], { capture: true, quiet: true }).stdout
   assertSourceChecks(repository.owner + '/' + repository.name, parent)
   const token = getGitHubToken()
-  const startedAt = Date.now()
-  await dispatchWorkflow(tag, token)
+  // A retry may use newer tooling on main while the immutable tag still supplies the source.
+  const workflowSha = getRemoteMainSha()
+  const runId = await dispatchWorkflow(tag, token, options.useMacos26)
   console.log(`\n已重新触发 ${tag} 的 release-oss 工作流。`)
   if (!options.wait) return
-  await waitForWorkflow({ sourceSha, token, startedAt })
+  await waitForWorkflow({ workflowSha, token, runId })
   await printReleaseSummary(tag, token)
 }
 
