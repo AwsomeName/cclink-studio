@@ -42,6 +42,20 @@ function getPointerDropTabId(clientX: number, clientY: number): string | null {
   return tab?.dataset.homeTab ? null : (tab?.dataset.workbenchTabId ?? null)
 }
 
+/** 项目管理的两个入口页：固定后也要显示文字，否则首页和项目只剩图标。 */
+function hubEntryLabel(tab: Tab): string | null {
+  const route = tab.hubPath?.at(-1)
+  if (tab.type === 'workspace-home' && route === 'home') return '首页'
+  if (tab.type === 'project-hub' && route === 'journal') return '项目'
+  return null
+}
+
+/** 固定标签中需要显示文字的宽度；null 表示只显示图标。 */
+function pinnedLabelWidth(tab: Tab): number | null {
+  if (tab.type === 'work-task') return 120
+  return hubEntryLabel(tab) ? 72 : null
+}
+
 interface TabBarProps {
   tabBarRef: RefObject<HTMLDivElement | null>
   detachedTabs?: Tab[]
@@ -166,7 +180,7 @@ export function TabBar({
   )
   const mountedIn = useMemo(() => new Map<string, string[]>(JSON.parse(mountKey)), [mountKey])
   const tabTitle = useCallback(
-    (tab: Tab): string => displayLabels[tab.id] ?? tab.title,
+    (tab: Tab): string => hubEntryLabel(tab) ?? displayLabels[tab.id] ?? tab.title,
     [displayLabels],
   )
 
@@ -234,8 +248,8 @@ export function TabBar({
   )
   // On a pins-only strip both overflow controls share the pin budget.
   const visiblePinSlots = slots - (ordinary.length ? 1 : 2)
-  // Work tabs need a visible name to distinguish two designs with the same icon.
-  const pinCost = (tab: Tab) => (tab.type === 'work-task' ? 3 : 1)
+  // Work tabs and the project hub entries keep a visible name; each slot is 40px.
+  const pinCost = (tab: Tab) => Math.ceil((pinnedLabelWidth(tab) ?? 40) / 40)
   let budget =
     pinned.reduce((n, t) => n + pinCost(t), 0) > slots ? Math.max(1, visiblePinSlots) : slots
   const visiblePins: Tab[] = []
@@ -484,6 +498,8 @@ export function TabBar({
 
   function renderTab(tab: Tab): React.ReactElement {
     const title = tabTitle(tab)
+    const homeTitle = tab.type === 'workspace-home' ? (hubEntryLabel(tab) ?? tab.title) : null
+    const pinnedWidth = tab.pinned ? pinnedLabelWidth(tab) : null
     const task = tab.type === 'browser' ? taskByTab.get(tab.id) : undefined
     const conversations = mountedIn.get(tab.id)
     const label = `${title}${tab.pinned ? '（已固定）' : ''}${tab.dirty ? '（未保存）' : ''}${conversations ? `（已挂到会话：${conversations.join('、')}）` : ''}`
@@ -511,20 +527,20 @@ export function TabBar({
         data-home-tab={tab.type === 'workspace-home' || undefined}
         className={`tab ${tab.pinned ? 'pinned' : ''} ${tab.dirty ? 'dirty' : ''} ${isLiveDesktop(tab) ? 'remote-desktop-live' : ''} ${activeTabId === tab.id ? 'active' : ''} ${draggingId === tab.id ? 'dragging' : ''} ${dragOverId === tab.id ? 'drop-target' : ''}`}
         style={
-          tab.pinned && tab.type === 'work-task'
+          pinnedWidth !== null
             ? {
-                flex: '0 0 120px',
-                width: 120,
-                minWidth: 120,
-                maxWidth: 120,
+                flex: `0 0 ${pinnedWidth}px`,
+                width: pinnedWidth,
+                minWidth: pinnedWidth,
+                maxWidth: pinnedWidth,
                 gap: 5,
                 padding: '0 8px',
               }
             : lockedStyle
         }
         role="tab"
-        title={tab.type === 'workspace-home' ? tab.title : label}
-        aria-label={tab.type === 'workspace-home' ? tab.title : label}
+        title={homeTitle ?? label}
+        aria-label={homeTitle ?? label}
         tabIndex={activeTabId === tab.id ? 0 : -1}
         aria-selected={activeTabId === tab.id}
         onMouseDown={(event) => {
@@ -615,7 +631,7 @@ export function TabBar({
         <span className={`tab-icon${conversations ? ' in-conversation' : ''}`}>
           <WorkbenchTabIcon tab={tab} live={isLiveDesktop(tab)} accountLabels={accountLabels} />
         </span>
-        {(!tab.pinned || tab.type === 'work-task') && <span className="tab-title">{title}</span>}
+        {(!tab.pinned || pinnedWidth !== null) && <span className="tab-title">{title}</span>}
         {(tab.localExternal || tab.type === 'folder-browser') && workspaceRef.kind !== 'global' && (
           <small className="local-tab-badge">
             {workspaceRef.kind === 'remote' ? '本机' : '外部'}

@@ -107,7 +107,6 @@ try {
       assert.equal(await page.locator('.pj-doc .tiptap').count(), 0)
       await writeFile(registry, fixture)
       await page.locator('.pj-message').getByText('重新读取').click()
-      await tile('projects').click()
     }
     if (previewFile) {
       const use = page.getByRole('button', { name: '沿用这份内容' })
@@ -119,6 +118,51 @@ try {
     await page.locator('.tiptap[contenteditable=true] table').first().waitFor()
     assert.equal(await tile('projects').getAttribute('aria-pressed'), 'true')
     assert.equal(await tile('home').getAttribute('aria-pressed'), 'false')
+    // Verify the actual center tabs, not just the active icon in the sidebar.
+    const strip = page.locator('[data-workbench-tab-id]:visible')
+    const homeTab = strip.filter({ hasText: /^首页$/ })
+    const journalTab = strip.filter({ hasText: /^项目$/ })
+    await journalTab.waitFor()
+    await homeTab.waitFor()
+    assert.equal(await journalTab.getAttribute('aria-selected'), 'true')
+    assert.equal(await homeTab.getAttribute('data-home-tab'), 'true')
+    assert.equal(await page.locator('.pj-doc .editor-toolbar:visible').count(), 1)
+    assert.equal(
+      await page.locator('.pj-doc [aria-label="切换日期"], .hub-nav [data-route=panorama]').count(),
+      0,
+    )
+    if (first) {
+      await tile('projects').click()
+      assert.equal(await journalTab.count(), 1)
+      await homeTab.click()
+      await page.locator('.hub-card').first().waitFor()
+      assert.equal(await page.locator('.hub-board-head h1').innerText(), '研发总览')
+      assert.equal(await tile('home').getAttribute('aria-pressed'), 'true')
+      assert.equal(await tile('projects').getAttribute('aria-pressed'), 'false')
+      assert.equal(
+        await page.locator('.pj-page:visible,.hub-nav .diary-calendar:visible').count(),
+        0,
+      )
+      if (process.env.HUB_HOME_SHOT)
+        await page.screenshot({ path: process.env.HUB_HOME_SHOT, scale: 'css' })
+      await journalTab.click()
+      await page.locator('.pj-doc .tiptap[contenteditable=true] table').first().waitFor()
+      assert.equal(await tile('projects').getAttribute('aria-pressed'), 'true')
+      await tile('home').click()
+      await page.locator('.hub-card').first().waitFor()
+      assert.equal(await homeTab.getAttribute('aria-selected'), 'true')
+      await tile('projects').click()
+      await page.locator('.pj-doc .tiptap[contenteditable=true] table').first().waitFor()
+      assert.equal(await homeTab.count(), 1)
+      assert.equal(await journalTab.count(), 1)
+      await journalTab.locator('.tab-close').click()
+      await page.locator('.hub-card').first().waitFor()
+      assert.equal(await homeTab.getAttribute('aria-selected'), 'true')
+      assert.equal(await journalTab.count(), 0)
+      await tile('projects').click()
+      await page.locator('.pj-doc .tiptap[contenteditable=true] table').first().waitFor()
+      assert.equal(await journalTab.getAttribute('aria-selected'), 'true')
+    }
     return page
   }
   let page = await launch(true)
@@ -138,7 +182,7 @@ try {
     (await readdir(workspace, { recursive: true })).filter((f) => /\d{4}-\d\d-\d\d\.md$/.test(f))
   const names = await files()
   assert.equal(names.length, shared ? 1 : 2)
-  const md = await page.locator('.pj-doc .diary-day-nav b').getAttribute('title')
+  const md = await page.locator('.pj-doc').getAttribute('data-document')
   assert.ok(names.some((n) => join(workspace, n) === md))
   const initial = await readFile(md, 'utf8')
   assert.match(initial, /项目进度与计划/)
@@ -285,10 +329,11 @@ try {
     await click('‹ 返回正文')
   }
   await enterCell('仅今天可见。')
-  await page.evaluate(() => {
-    document.querySelector('.pj-doc button[aria-label="上一日"]').click()
+  if (day.slice(0, 7) !== filename.slice(0, 7)) await click('上个月')
+  await page.evaluate((day) => {
+    document.querySelector('.hub-nav .diary-calendar-day[aria-label^="' + day + '"]').click()
     document.querySelector('.diary-calendar-title').click()
-  })
+  }, day)
   await saved(md, '仅今天可见。')
   await editor().getByText('仅今天可见。', { exact: false }).first().waitFor()
   if (day.slice(0, 7) !== filename.slice(0, 7)) await click('上个月')
@@ -340,8 +385,7 @@ try {
     await rm(nextFile)
     await page.clock.fastForward(16000)
     await page
-      .locator('.pj-doc .diary-day-nav b')
-      .filter({ hasText: tomorrow + '.md' })
+      .locator('.hub-nav .diary-calendar-day[aria-selected="true"][aria-label^="' + tomorrow + '"]')
       .waitFor({ timeout: 5000 })
     await editor().getByText('仅今天可见。', { exact: false }).first().waitFor()
     assert.equal(await readFile(nextFile, 'utf8'), lastSaved)
@@ -350,7 +394,11 @@ try {
   await enterCell('保留编辑中的修改')
   const external = priorText + '\n\n外部修改\n'
   await writeFile(conflictFile, external)
-  await page.locator('.pj-doc button[aria-label="上一日"]').click()
+  const priorDate = shared ? filename.slice(0, 10) : day
+  if (conflictFile.split('/').at(-1).slice(0, 7) !== priorDate.slice(0, 7)) await click('上个月')
+  await page
+    .locator('.hub-nav .diary-calendar-day[aria-label^="' + priorDate + '"]:visible')
+    .click()
   await page.locator('.pj-doc').getByText('磁盘文件已在外部修改').first().waitFor()
   assert.match(await editor().innerText(), /保留编辑中的修改/)
   assert.equal(await readFile(conflictFile, 'utf8'), external)

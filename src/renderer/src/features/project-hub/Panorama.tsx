@@ -40,13 +40,13 @@ function PastDay({
   title,
   path,
   source,
-  lead,
+  state,
   extra,
 }: {
   title: string
   path?: string
   source: string
-  lead: React.ReactNode
+  state: string
   extra: React.ReactNode
 }) {
   const { panorama: p } = useHub()
@@ -68,9 +68,8 @@ function PastDay({
         onSource={() => p.setPanel('source')}
         renderToolbar={(tools) => (
           <div className="editor-toolbar compact">
-            {lead}
             <div className="toolbar-trailing">
-              <span className="toolbar-save-state">历史只读</span>
+              <span className="toolbar-save-state">{state}</span>
               {tools}
               {extra}
             </div>
@@ -309,8 +308,6 @@ function JournalBody() {
     choose(id)
     setPanel('sources')
   }
-  const previous = v.dates.filter((d) => d < p.selected).at(-1)
-  const next = v.dates.find((d) => d > p.selected) ?? (p.selected < v.today ? v.today : undefined)
   const name = path?.split(/[\\/]/).at(-1) ?? p.selected + '.md'
   if (v.previewDate)
     return (
@@ -321,57 +318,42 @@ function JournalBody() {
           <button onClick={() => void p.select(v.today, true, 'blank')}>从空白开始</button>
         </div>
         <div className="diary-today-editor pj-doc">
-          <PastDay title={name} source={v.markdown ?? ''} lead={<b>转换预览</b>} extra={null} />
+          <PastDay title={name} source={v.markdown ?? ''} state="转换预览 · 只读" extra={null} />
         </div>
       </>
     )
-  const lead = (
-    <span className="diary-day-nav" aria-label="切换日期">
-      <button
-        type="button"
-        disabled={!previous}
-        aria-label="上一日"
-        title={previous}
-        onClick={() => void p.select(previous)}
-      >
-        ‹ {previous?.slice(5)}
-      </button>
-      <b title={path}>{name}</b>
-      <button
-        type="button"
-        disabled={!next}
-        aria-label="下一日"
-        title={next}
-        onClick={() => void p.select(next)}
-      >
-        {next?.slice(5)} ›
-      </button>
-    </span>
-  )
   const more = <MoreMenu day={day} editable={editable} />
   const shown = panel === 'doc' || (!day && (panel === 'today' || panel === 'sources'))
   return (
     <>
-      <div className="diary-today-editor pj-doc" hidden={!shown}>
+      <div className="diary-today-editor pj-doc" data-document={path} hidden={!shown}>
         {editable && path ? (
           <MarkdownEditor
             key={path}
             filePath={path}
             tabId={'journal:' + path}
             compact
-            toolbarLead={lead}
+            // The calendar already shows the day; an empty lead keeps the file name out as well.
+            toolbarLead={<></>}
             toolbarExtra={more}
           />
         ) : !editable && v.markdown !== undefined ? (
-          <PastDay title={name} path={path} source={v.markdown} lead={lead} extra={more} />
+          <PastDay
+            title={name}
+            path={path}
+            source={v.markdown}
+            state={p.selected + ' · 历史只读'}
+            extra={more}
+          />
         ) : (
           <>
             <div className="editor-toolbar compact">
-              {lead}
               <div className="toolbar-trailing">{more}</div>
             </div>
             <p className="pj-empty">
-              {editable ? '当天的文档尚未就绪。' : '这一天没有记录，请从左侧日历选择有标记的日期。'}
+              {editable
+                ? '当天的文档尚未就绪。'
+                : p.selected + ' 没有记录，请从左侧日历选择有标记的日期。'}
               {editable && (
                 <button className="hub-btn" onClick={() => void p.select(p.selected, false)}>
                   重新读取

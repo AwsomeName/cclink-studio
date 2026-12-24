@@ -80,10 +80,26 @@ function useHubState(active: boolean) {
   const source = data?.repository ?? data?.directory
   const workspace = useWorkspaceStore((s) => workspaceRefKey(s.activeWorkspaceRef))
   // Switch the shared Workbench synchronously, before the next openTab in the same event.
+  const tabScope = 'hub:' + JSON.stringify([workspace, source])
+  const currentScope = useRef(tabScope)
   useLayoutEffect(() => {
-    const key = 'hub:' + JSON.stringify([workspace, source])
-    useTabStore.getState().selectScope(active ? key : undefined)
-  }, [active, workspace, source])
+    currentScope.current = tabScope
+    const before = useTabStore.getState()
+    const opened = before.getActiveTab()
+    before.selectScope(active ? tabScope : undefined)
+    // The first read can finish after the user has opened the project document. Its scope
+    // changes then, so take the document along instead of falling back to the overview.
+    const unread = 'hub:' + JSON.stringify([workspace, undefined])
+    if (!active || !source || before.tabScope !== unread) return
+    if (opened?.hubPath?.at(-1) !== 'journal') return
+    before.openTab({
+      type: 'project-hub',
+      title: opened.title,
+      icon: opened.icon,
+      hubPath: opened.hubPath,
+    })
+    before.closeTab(opened.id)
+  }, [active, workspace, source, tabScope])
   useLayoutEffect(() => {
     if (!active || !source) return
     useAppPageStore.setState({ hubSource: source })
@@ -117,6 +133,8 @@ function useHubState(active: boolean) {
   const hidden = (p: Member) => p.archived || personal[p.id] === true
   function navigate(next: string[]) {
     const route = next.at(-1)!
+    // Restoring workspace tabs clears the scope, and Hub pages cannot open without one.
+    if (active) useTabStore.getState().selectScope(currentScope.current)
     useTabStore.getState().openTab({
       type: route === 'home' ? 'workspace-home' : 'project-hub',
       title: research ? pageName(research, route) : route === 'journal' ? '项目' : '研发总览',
