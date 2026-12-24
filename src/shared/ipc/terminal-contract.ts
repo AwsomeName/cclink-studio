@@ -1,3 +1,4 @@
+import { TERMINAL_TRANSPORTS } from '../terminal'
 import { z } from 'zod'
 import {
   bindIpcParser,
@@ -48,7 +49,7 @@ const terminalSizeSchema = z
 const terminalRuntimeSchema = z
   .object({
     location: z.enum(['local', 'remote']),
-    transport: z.enum(['local', 'cclink']),
+    transport: z.enum(TERMINAL_TRANSPORTS),
     backend: z.enum(['local-shell', 'remote-shell', 'codex', 'custom']),
     workspaceRef: workspaceRefSchema,
     cwd: z.string().min(1).max(32_768).optional(),

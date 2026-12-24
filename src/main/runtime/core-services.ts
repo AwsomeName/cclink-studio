@@ -665,6 +665,7 @@ export async function bootstrapMainProcessServices(
       app.getPath('userData'),
       (id) => {
         runtime.codexHostRemoteProvider?.reset(id)
+        runtime.terminalExecutionAdapter?.invalidateCodexHost(id)
         runtime.codexHostSessionService?.credentialsChanged(id)
       },
       (id) => runtime.codexHostSessionService?.connectionBusy(id) ?? false,
@@ -698,7 +699,10 @@ export async function bootstrapMainProcessServices(
         powerMonitor.on('resume', wake)
         return () => powerMonitor.removeListener('resume', wake)
       },
-      invalidateFileAccess: (id) => runtime.codexHostRemoteProvider?.reset(id),
+      invalidateFileAccess: (id) => {
+        runtime.codexHostRemoteProvider?.reset(id)
+        runtime.terminalExecutionAdapter?.invalidateCodexHost(id)
+      },
       onTurnSettled: (id) => runtime.computeSlotService?.noteAgentRunSettled(`codexhost:${id}`),
       ...workspaceConnections,
       store: new CodexHostSessionStore(app.getPath('userData')),
@@ -2005,6 +2009,14 @@ export async function shutdownMainProcessServices(
   await runShutdownStep('UpdateService', () => runtime.updateService?.stop())
   runtime.cclinkIpcUnsubscribe?.()
   runtime.cclinkIpcUnsubscribe = null
+  // Terminate owned PTYs while their host connections are still available.
+  await runShutdownStep('TerminalExecutionAdapter', async () => {
+    const sessions = runtime.terminalSessionRegistry?.list() ?? []
+    await Promise.allSettled(
+      sessions.map((session) => runtime.terminalExecutionAdapter?.terminate(session.sessionId)),
+    )
+    runtime.terminalExecutionAdapter?.dispose()
+  })
   await runShutdownStep('CclinkRemoteService', () => runtime.cclinkRemoteService?.destroy())
   // Closes the CodexHost change streams only; remote turns keep running (ADR 0045 §7).
   await runShutdownStep('StudioPairing', () => runtime.studioPairing?.dispose())
@@ -2013,12 +2025,6 @@ export async function shutdownMainProcessServices(
   await runShutdownStep('TerminalConfirmationService', () =>
     runtime.terminalConfirmationService?.destroy(),
   )
-  await runShutdownStep('TerminalExecutionAdapter', async () => {
-    const sessions = runtime.terminalSessionRegistry?.list() ?? []
-    await Promise.all(
-      sessions.map((session) => runtime.terminalExecutionAdapter?.terminate(session.sessionId)),
-    )
-  })
   await runShutdownStep('TerminalExecutionEventSubscription', () => {
     runtime.terminalExecutionEventUnsubscribe?.()
     runtime.terminalExecutionEventUnsubscribe = null

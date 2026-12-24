@@ -1,15 +1,17 @@
-import type {
-  TerminalAuditEvent,
-  TerminalAuditEventKind,
-  TerminalCommandActor,
-  TerminalCommandConfirmationRequest,
-  TerminalExecutionEvent,
-  TerminalClosePolicy,
-  TerminalPermissionPolicy,
-  TerminalPermissionRisk,
-  TerminalRuntimeRef,
-  TerminalStatus,
-  TerminalCodeBlockSource,
+import {
+  TERMINAL_TRANSPORTS,
+  terminalRuntimeMatchesWorkspace,
+  type TerminalAuditEvent,
+  type TerminalAuditEventKind,
+  type TerminalCommandActor,
+  type TerminalCommandConfirmationRequest,
+  type TerminalExecutionEvent,
+  type TerminalClosePolicy,
+  type TerminalPermissionPolicy,
+  type TerminalPermissionRisk,
+  type TerminalRuntimeRef,
+  type TerminalStatus,
+  type TerminalCodeBlockSource,
 } from '../terminal'
 import { defineIpcCall } from './contract'
 
@@ -99,7 +101,7 @@ function isTerminalRuntimePayload(value: unknown): value is TerminalRuntimeRef {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const runtime = value as Partial<TerminalRuntimeRef>
   if (runtime.location !== 'local' && runtime.location !== 'remote') return false
-  if (runtime.transport !== 'local' && runtime.transport !== 'cclink') return false
+  if (!runtime.transport || !TERMINAL_TRANSPORTS.includes(runtime.transport)) return false
   if (!['local-shell', 'remote-shell', 'codex', 'custom'].includes(runtime.backend ?? '')) {
     return false
   }
@@ -107,7 +109,10 @@ function isTerminalRuntimePayload(value: unknown): value is TerminalRuntimeRef {
   if (runtime.cwd !== undefined && !isBoundedString(runtime.cwd, 32_768)) return false
   if (runtime.shell !== undefined && !isBoundedString(runtime.shell, 4_096)) return false
   if (runtime.endpointId !== undefined && !isBoundedString(runtime.endpointId, 256)) return false
-  return true
+  return (
+    runtime.transport !== 'codexhost' ||
+    terminalRuntimeMatchesWorkspace(runtime as TerminalRuntimeRef)
+  )
 }
 
 export function parseTerminalConfirmationRequest(
@@ -153,7 +158,12 @@ export function parseTerminalExecutionEvent(value: unknown): TerminalExecutionEv
         : null
     case 'output':
       return isBoundedString(event.data, 1_000_000, true) &&
-        (event.stream === 'stdout' || event.stream === 'stderr')
+        (event.stream === 'stdout' || event.stream === 'stderr') &&
+        (event.reset === undefined || typeof event.reset === 'boolean')
+        ? (value as TerminalExecutionEvent)
+        : null
+    case 'control':
+      return ['writable', 'readonly', 'reconnecting'].includes(event.control ?? '')
         ? (value as TerminalExecutionEvent)
         : null
     case 'blocked':

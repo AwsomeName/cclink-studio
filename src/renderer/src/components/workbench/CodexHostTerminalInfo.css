@@ -1,0 +1,73 @@
+.codexhost-terminal-info {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.codexhost-terminal-host {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 72px;
+  max-width: 220px;
+  padding: 2px 7px;
+  border: 1px solid rgba(96, 142, 230, 0.4);
+  border-radius: 4px;
+  background: rgba(59, 110, 210, 0.16);
+  color: #c6d8ff;
+}
+
+.codexhost-terminal-host svg {
+  flex: 0 0 auto;
+}
+
+.codexhost-terminal-host > span,
+.codexhost-terminal-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codexhost-terminal-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-family: Menlo, Monaco, Consolas, monospace;
+}
+
+.codexhost-terminal-access {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  color: #b6c0ce;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.codexhost-terminal-access[data-access='writable'] {
+  background: rgba(34, 197, 94, 0.18);
+  color: #6ee7a0;
+}
+
+.codexhost-terminal-access[data-access='reconnecting'],
+.codexhost-terminal-access[data-access='unverified'] {
+  background: rgba(234, 179, 8, 0.18);
+  color: #f5cf5b;
+}
+
+.codexhost-terminal-access[data-access='error'] {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+}
+
+.codexhost-terminal-permission {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}

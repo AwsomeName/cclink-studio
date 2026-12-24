@@ -1,3 +1,4 @@
+import { buildTerminalTabDraft } from '../utils/terminal-tab'
 import { useWorkspaceStore } from './workspace-store'
 import { setWorkspaceStatePath } from '../utils/workspace-state'
 import { describe, it, expect, beforeEach } from 'vitest'
@@ -34,6 +35,27 @@ beforeEach(() => {
 })
 
 describe('useTabStore', () => {
+  it.each(['codexhost', 'cclink'] as const)(
+    '接收 %s 终端进度并拒绝同路径其他机器的状态',
+    (transport) => {
+      const workspaceRef = {
+        kind: 'remote' as const,
+        transport,
+        endpointId: 'a',
+        path: '/work',
+        workspaceId: '/work',
+      }
+      const tab = { ...buildTerminalTabDraft(workspaceRef), workspaceRef, id: 'one' }
+      useTabStore.setState({ tabs: [tab], activeTabId: tab.id })
+      const { updateTabTerminal, getActiveTab } = useTabStore.getState()
+      updateTabTerminal(tab.id, { ...tab.terminal, status: 'running' })
+      expect(getActiveTab()?.terminal?.status).toBe('running')
+      const foreign = buildTerminalTabDraft({ ...workspaceRef, endpointId: 'b' })
+      updateTabTerminal(tab.id, { ...foreign.terminal, status: 'error' })
+      expect(getActiveTab()?.terminal?.status).toBe('running')
+    },
+  )
+
   it('远程文件或目录重命名后同步已打开 Tab，删除后关闭关联 Tab', () => {
     useTabStore.setState({
       tabs: [

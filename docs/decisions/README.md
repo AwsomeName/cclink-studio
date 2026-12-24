@@ -163,3 +163,5 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0089 桌面端增量更新](0089-incremental-desktop-updates.md) rejected。放弃版本差分和分块更新，首次安装与所有版本升级统一使用完整 DMG。
 
 - [0090 CodexHost 远端首次克隆](0090-codexhost-first-clone.md) proposed。目录选择器发起单次克隆，隔离验收原生终端路径，正式版权限不变。
+
+- [0091 CodexHost 项目的交互终端](0091-codexhost-terminal.md) accepted。按已确认的原型接入原生远程终端，复用现有 Terminal 生命周期，保留只读文件和对话边界。

@@ -1318,7 +1318,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     set((state) => ({
       tabs: state.tabs.map((tab) =>
         tab.id === id &&
-        (!tab.workspaceRef || tabMatchesWorkspace({ terminal }, workspaceRefKey(tab.workspaceRef)))
+        (!tab.workspaceRef || tabMatchesWorkspace({ ...tab, terminal }, tab.workspaceRef))
           ? {
               ...tab,
               terminal,
@@ -1336,7 +1336,7 @@ export const useTabStore = create<TabState>((set, get) => ({
           tab.type !== 'terminal' ||
           tab.terminal?.sessionId !== session.sessionId ||
           (tab.workspaceRef &&
-            !tabMatchesWorkspace({ terminalRecord: session }, workspaceRefKey(tab.workspaceRef)))
+            !tabMatchesWorkspace({ ...tab, terminalRecord: session }, tab.workspaceRef))
         )
           return tab
         return {

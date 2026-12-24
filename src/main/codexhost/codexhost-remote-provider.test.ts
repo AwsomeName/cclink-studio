@@ -370,6 +370,44 @@ describe('CodexHostRemoteProvider', () => {
     expect(client.startScopeThread).not.toHaveBeenCalled()
   })
 
+  it('probes the terminal without opening a draft and isolates an unavailable harness', async () => {
+    const client = fakeClient({ files: {} })
+    const manifest = await client.manifestDetails()
+    client.manifestDetails.mockResolvedValue(Object.assign(manifest, { nodeId: 'node-a' }))
+    const terminalRequest = vi.fn(async (method: string) => ({
+      ok: true,
+      value: method === 'terminal/list' ? [] : { groups: [{ id: 'codex', models: [{}] }] },
+    }))
+    const files = provider(Object.assign(client, { terminalRequest }))
+    const status = await files.getStatus(ref)
+    expect(status.capabilities.shell.pty).toBe(true)
+    expect(JSON.stringify(status)).not.toContain(connection.token)
+    expect(terminalRequest.mock.calls.map(([method]) => method)).toEqual([
+      'terminal/list',
+      'session/modelCatalog',
+    ])
+    terminalRequest
+      .mockResolvedValueOnce({ ok: true, value: [] })
+      .mockResolvedValueOnce({ ok: true, value: { groups: [] } })
+    expect(await files.getStatus(ref)).toMatchObject({
+      state: 'online',
+      capabilities: {
+        shell: { pty: false, unavailableReason: expect.stringContaining('会话环境') },
+        file: { read: true },
+      },
+    })
+    terminalRequest.mockRejectedValueOnce(new Error('connection lost'))
+    expect(await files.getStatus(ref)).toMatchObject({
+      state: 'online',
+      capabilities: { shell: { pty: false } },
+    })
+    terminalRequest.mockClear()
+    const wrong = { ...ref, workspaceId: '/other' }
+    expect((await files.getStatus(wrong)).capabilities.shell.pty).toBe(false)
+    await expect(files.terminalConnection(wrong)).rejects.toThrow('重新打开')
+    expect(terminalRequest).not.toHaveBeenCalled()
+  })
+
   it('reports read-only capabilities and never exposes the token', async () => {
     const client = fakeClient({ files: {} })
     const status = await provider(client).getStatus(ref)

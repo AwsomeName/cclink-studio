@@ -374,6 +374,30 @@ export class CodexHostClient {
     }
   }
 
+  /** Web terminal endpoints are internal to the main process, outside the chat channel. */
+  async terminalRequest(
+    method:
+      | 'terminal/list'
+      | 'terminal/create'
+      | 'terminal/environment'
+      | 'terminal/close'
+      | 'session/create'
+      | 'session/list'
+      | 'session/delete'
+      | 'session/modelCatalog',
+    args: Record<string, unknown>,
+    signal: AbortSignal,
+  ) {
+    const body = await this.request(
+      'POST',
+      '/api/' + method,
+      { type: 'client-request', rpcId: crypto.randomUUID(), method, payload: { args } },
+      { signal },
+      1024 * 1024,
+    )
+    return record(record(body).result)
+  }
+
   /** Only the three read-only Web Git methods. Repository and thread are bound by the provider. */
   async readGit(
     sessionId: string,

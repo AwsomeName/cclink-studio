@@ -57,6 +57,15 @@ export function registerTerminalIpc(
     handler: (event: IpcMainInvokeEvent, ...args: Args) => Result | Promise<Result>,
   ): void => registerTrustedIpcContract(contract, trustedRendererGuard, handler)
 
+  const matchesForeground = (event: IpcMainInvokeEvent, sessionId: string) => {
+    const session = terminalSessionRegistry?.get(sessionId)
+    return (
+      !!session &&
+      terminalRuntimeMatchesWorkspace(session.runtime) &&
+      captureForegroundWorkspace(trustedRendererGuard, event)(session.runtime.workspaceRef)
+    )
+  }
+
   handle(terminalIpc.access, async (event, input) => {
     if (!terminalSessionRegistry) throw Error('终端服务不可用')
     const { mounts } = terminalSessionRegistry
@@ -94,8 +103,13 @@ export function registerTerminalIpc(
     if (!normalized) {
       return { success: false, error: 'Terminal 生命周期审计事件无效' }
     }
-    if (input.kind === 'closed' || input.kind === 'terminated')
-      terminalSessionRegistry?.mounts.close(input.terminalSessionId)
+    if (
+      input.kind === 'terminated' &&
+      terminalSessionRegistry?.get(input.terminalSessionId) &&
+      terminalExecutionAdapter &&
+      !matchesForeground(_event, input.terminalSessionId)
+    )
+      return { success: false, error: '当前工作空间无法关闭该 Terminal' }
     const registryResult = await syncTerminalSessionRegistry(
       input,
       terminalSessionRegistry,
@@ -103,6 +117,8 @@ export function registerTerminalIpc(
       terminalSessionStore,
     )
     if (!registryResult.success) return registryResult
+    if (input.kind === 'closed' || input.kind === 'terminated')
+      terminalSessionRegistry?.mounts.close(input.terminalSessionId)
     await terminalAuditStore.recordEvent(normalized)
     return { success: true }
   })
@@ -245,12 +261,7 @@ export function registerTerminalIpc(
   handle(terminalIpc.writePty, async (_event, input) => {
     if (!terminalExecutionAdapter) return { success: false, error: 'Terminal PTY 执行后端未就绪' }
     try {
-      const session = terminalSessionRegistry?.get(input.terminalSessionId)
-      if (
-        !session ||
-        !terminalRuntimeMatchesWorkspace(session.runtime) ||
-        !captureForegroundWorkspace(trustedRendererGuard, _event)(session.runtime.workspaceRef)
-      )
+      if (!matchesForeground(_event, input.terminalSessionId))
         return { success: false, error: '当前工作空间无法向该 Terminal 输入' }
       await terminalExecutionAdapter.write({
         sessionId: input.terminalSessionId,
@@ -269,6 +280,8 @@ export function registerTerminalIpc(
   handle(terminalIpc.resizePty, async (_event, input) => {
     if (!terminalExecutionAdapter) return { success: false, error: 'Terminal PTY 执行后端未就绪' }
     try {
+      if (!matchesForeground(_event, input.terminalSessionId))
+        return { success: false, error: '当前工作空间无法调整该 Terminal 的尺寸' }
       await terminalExecutionAdapter.resize(input.terminalSessionId, input.size)
       return { success: true }
     } catch (error) {
@@ -282,6 +295,8 @@ export function registerTerminalIpc(
   handle(terminalIpc.terminatePty, async (_event, terminalSessionId) => {
     if (!terminalExecutionAdapter) return { success: false, error: 'Terminal PTY 执行后端未就绪' }
     try {
+      if (!matchesForeground(_event, terminalSessionId))
+        return { success: false, error: '当前工作空间无法关闭该 Terminal' }
       await terminalExecutionAdapter.terminate(terminalSessionId)
       const session = terminalSessionRegistry?.get(terminalSessionId)
       if (session && canTransitionTerminalStatus(session.status, 'exited')) {
@@ -569,7 +584,9 @@ async function syncTerminalSessionRegistry(
     }
 
     if (input.kind === 'terminated') {
-      await terminalExecutionAdapter?.terminate(input.terminalSessionId).catch(() => undefined)
+      // A successful terminatePty has already removed the session. Only the audit remains.
+      if (!bound) return { success: true }
+      await terminalExecutionAdapter?.terminate(input.terminalSessionId)
       const session = terminalSessionRegistry.get(input.terminalSessionId)
       if (session && canTransitionTerminalStatus(session.status, 'exited')) {
         terminalSessionRegistry.transition(input.terminalSessionId, 'exited', {

@@ -13,6 +13,8 @@ import { focusAgentComposer } from '../../markdown/markdown-navigation'
 import { editPastedTextBody } from '../../agent-conversations/pasted-text'
 import { recordTerminalLifecycleEvent } from '../../../utils/terminal-lifecycle'
 import { createTerminalId } from '../../../utils/terminal-tab'
+import { terminalInputBlockReason } from '../../../utils/terminal-access'
+import { newTerminal } from '../../../bootstrap/commands/terminal-navigation'
 import type { CommandContext } from '../context-target'
 import { getTerminalContextSurface, TERMINAL_SELECTION_LIMIT } from '../terminal-context-surface'
 import type { MenuContribution } from '../menu-contribution-registry'
@@ -20,6 +22,16 @@ import type { MenuContribution } from '../menu-contribution-registry'
 function terminalTarget(context?: CommandContext) {
   return context?.target?.kind === 'terminal' ? context.target : null
 }
+
+function targetTerminal(context?: CommandContext) {
+  const target = terminalTarget(context)
+  return useTabStore
+    .getState()
+    .tabs.find((tab) => tab.id === target?.tabId && tab.terminal?.sessionId === target.sessionId)
+    ?.terminal
+}
+
+const CODEXHOST_SELECTION_REASON = 'CodexHost 会话暂不支持直接添加终端选区，请复制后粘贴'
 
 const REMOTE_AGENT_MESSAGE_MAX_BYTES = 8 * 1024
 
@@ -79,6 +91,9 @@ async function terminateTerminal(context?: CommandContext): Promise<void> {
   const initial = resolveTerminal(context)
   if (!(await confirmTerminalAction('终止 Terminal', '确认终止当前 Terminal 进程？'))) return
   const { tab } = resolveTerminal(context)
+  // Without input control the Host only detaches this view; never report that as terminated.
+  const blocked = terminalInputBlockReason(tab.terminal)
+  if (blocked) throw new Error(blocked)
   const result = await window.cclinkStudio.terminal.terminatePty(initial.target.sessionId)
   if (!result.success) throw new Error(result.error ?? 'Terminal 终止失败')
   await recordTerminalLifecycleEvent(tab.terminal, 'terminated', '由上下文菜单终止')
@@ -99,9 +114,23 @@ async function restartTerminal(context?: CommandContext): Promise<void> {
   }
   const { tab } = resolveTerminal(context)
   const shouldTerminate = !isTerminalFinalStatus(tab.terminal!.status)
+  const source = context?.source === 'toolbar' ? '工具栏' : '上下文菜单'
   if (shouldTerminate) {
+    const blocked = terminalInputBlockReason(tab.terminal)
+    if (blocked) throw new Error(blocked)
     const result = await window.cclinkStudio.terminal.terminatePty(initial.target.sessionId)
     if (!result.success) throw new Error(result.error ?? 'Terminal 重启前终止失败')
+  }
+  if (tab.terminal!.runtime.transport === 'codexhost') {
+    // The ended tab stays as history; the replacement goes through the normal target check.
+    if (shouldTerminate) {
+      useTabStore
+        .getState()
+        .updateTabTerminal(tab.id, { ...tab.terminal!, status: 'exited', processId: undefined })
+      await recordTerminalLifecycleEvent(tab.terminal, 'terminated', `由${source}重启`)
+    }
+    await newTerminal(tab.terminal!.runtime)
+    return
   }
   const nextTerminal = {
     ...tab.terminal!,
@@ -111,7 +140,6 @@ async function restartTerminal(context?: CommandContext): Promise<void> {
     processId: undefined,
   }
   useTabStore.getState().updateTabTerminal(tab.id, nextTerminal)
-  const source = context?.source === 'toolbar' ? '工具栏' : '上下文菜单'
   if (shouldTerminate) {
     await recordTerminalLifecycleEvent(tab.terminal, 'terminated', `由${source}重启`)
   }
@@ -120,6 +148,8 @@ async function restartTerminal(context?: CommandContext): Promise<void> {
 
 function mountTerminalSelection(context?: CommandContext): void {
   const { target, tab, surface } = resolveTerminal(context)
+  // The remote draft below belongs to the CCLink composer, not the CodexHost panel.
+  if (tab.terminal!.runtime.transport === 'codexhost') throw new Error(CODEXHOST_SELECTION_REASON)
   const selectionText = surface?.getSelectionText() ?? ''
   if (selectionText.length > TERMINAL_SELECTION_LIMIT) {
     throw new Error(`Terminal 选区最多 ${TERMINAL_SELECTION_LIMIT} 个字符，请缩小选区`)
@@ -201,6 +231,8 @@ export function createTerminalContextCommands(): Command[] {
       risk: 'local-write',
       enabled: (context) => {
         const target = terminalTarget(context)
+        const blocked = terminalInputBlockReason(targetTerminal(context))
+        if (blocked) return { enabled: false, reason: blocked }
         return Boolean(target && getTerminalContextSurface(target.sessionId))
       },
       action: (context) => {
@@ -227,10 +259,13 @@ export function createTerminalContextCommands(): Command[] {
       contextOnly: true,
       category: 'Terminal',
       ...macShortcut('terminal', { code: 'KeyL', modifiers: ['primary'] }),
-      enabled: (context) =>
-        terminalTarget(context)?.selectionText.trim()
+      enabled: (context) => {
+        if (targetTerminal(context)?.runtime.transport === 'codexhost')
+          return { enabled: false, reason: CODEXHOST_SELECTION_REASON }
+        return terminalTarget(context)?.selectionText.trim()
           ? true
-          : { enabled: false, reason: '先在 Terminal 里选中要添加到会话的内容' },
+          : { enabled: false, reason: '先在 Terminal 里选中要添加到会话的内容' }
+      },
       action: mountTerminalSelection,
     },
     {
@@ -241,6 +276,10 @@ export function createTerminalContextCommands(): Command[] {
       risk: 'destructive',
       enabled: (context) => {
         const status = terminalTarget(context)?.status
+        const terminal = targetTerminal(context)
+        const blocked =
+          terminal && !isTerminalFinalStatus(terminal.status) && terminalInputBlockReason(terminal)
+        if (blocked) return { enabled: false, reason: blocked }
         return {
           enabled: Boolean(status && !['idle', 'starting'].includes(status)),
           reason: 'Terminal 正在启动',
@@ -256,6 +295,8 @@ export function createTerminalContextCommands(): Command[] {
       risk: 'destructive',
       enabled: (context) => {
         const status = terminalTarget(context)?.status
+        const blocked = terminalInputBlockReason(targetTerminal(context))
+        if (blocked) return { enabled: false, reason: blocked }
         return {
           enabled: Boolean(status && ['starting', 'running', 'blocked'].includes(status)),
           reason: 'Terminal 当前没有运行中的进程',

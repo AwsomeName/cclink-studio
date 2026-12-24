@@ -553,7 +553,7 @@ export class CodexHostRoutes {
           live.notes.set(row.id, { status: 'checking', detail: '正在检查…' })
           this.onChange?.(id)
           try {
-            let fetchImpl: typeof fetch | undefined
+            let checkPeer: CodexHostConnection['checkPeer']
             let verifiedBinding: string | undefined
             if (isPlainLan(row.origin)) {
               const binding = await this.peer(row.origin, signal)
@@ -571,12 +571,10 @@ export class CodexHostRoutes {
                 this.save(id, book)
               }
               verifiedBinding = binding
-              fetchImpl = async (url, options) => {
-                const guard = options?.signal ?? AbortSignal.timeout(2000)
+              checkPeer = async (guard) => {
                 if ((await this.peer(row.origin, guard, false)) !== binding)
                   throw new TrustRequired('局域网设备发生变化')
                 guard.throwIfAborted()
-                return fetch(url, options)
               }
             }
             const token = row.token ?? base.token
@@ -590,7 +588,13 @@ export class CodexHostRoutes {
               origin: row.origin,
               token,
               relayTransport: transport,
-              fetchImpl,
+              checkPeer,
+              fetchImpl: checkPeer
+                ? async (url, options) => {
+                    await checkPeer(options?.signal ?? AbortSignal.timeout(2000))
+                    return fetch(url, options)
+                  }
+                : undefined,
             }
             const watch = this.watches.get(id)
             if (!base.remoteNodeId) {

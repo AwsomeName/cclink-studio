@@ -10,7 +10,11 @@ export interface TerminalExecutionErrorInfo {
 
 export type TerminalRuntimeLocation = 'local' | 'remote'
 
-export type TerminalTransport = 'local' | 'cclink'
+export const TERMINAL_TRANSPORTS = ['local', 'cclink', 'codexhost'] as const
+export type TerminalTransport = (typeof TERMINAL_TRANSPORTS)[number]
+
+/** Host-owned input state. Transient: never a session status and never persisted. */
+export type TerminalControl = 'writable' | 'readonly' | 'reconnecting'
 
 export type TerminalBackend = 'local-shell' | 'remote-shell' | 'codex' | 'custom'
 
@@ -84,12 +88,12 @@ export function terminalRuntimeMatchesWorkspace(runtime: TerminalRuntimeRef): bo
   const ref = runtime.workspaceRef
   if (ref.kind === 'remote')
     return (
-      ref.transport === 'cclink' &&
+      (ref.transport === 'cclink' || ref.transport === 'codexhost') &&
       runtime.location === 'remote' &&
-      runtime.transport === 'cclink' &&
+      runtime.transport === ref.transport &&
       runtime.backend === 'remote-shell' &&
       runtime.endpointId === ref.endpointId &&
-      (runtime.cwd === undefined || runtime.cwd === ref.path)
+      (runtime.cwd === ref.path || (ref.transport === 'cclink' && runtime.cwd === undefined))
     )
   return (
     runtime.location === 'local' &&
@@ -155,6 +159,14 @@ export type TerminalExecutionEvent =
       sessionId: string
       data: string
       stream: 'stdout' | 'stderr'
+      /** data is a full screen snapshot that replaces everything shown so far. */
+      reset?: boolean
+      timestamp: number
+    }
+  | {
+      kind: 'control'
+      sessionId: string
+      control: TerminalControl
       timestamp: number
     }
   | {

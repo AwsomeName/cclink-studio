@@ -224,7 +224,13 @@ export class TerminalSessionStore {
 
   async appendExecutionEvent(event: TerminalExecutionEvent): Promise<void> {
     const line = terminalExecutionLine(event)
-    if (line) await this.appendOutputLine(event.sessionId, line, terminalExecutionPatch(event))
+    if (line)
+      await this.appendOutputLine(
+        event.sessionId,
+        line,
+        terminalExecutionPatch(event),
+        event.kind === 'output' && event.reset,
+      )
   }
 
   async appendCommand(
@@ -261,6 +267,7 @@ export class TerminalSessionStore {
     sessionId: string,
     line: Omit<TerminalSessionOutputLine, 'id'>,
     patch?: ReturnType<typeof terminalExecutionPatch>,
+    reset = false,
   ): Promise<void> {
     await this.ensureLoaded()
     const record = this.state.sessions.find((session) => session.sessionId === sessionId)
@@ -270,7 +277,7 @@ export class TerminalSessionStore {
       ...patch,
       updatedAt: line.timestamp,
       outputBuffer: [
-        ...record.outputBuffer,
+        ...(reset ? [] : record.outputBuffer),
         {
           id: createId('terminal-output'),
           kind: line.kind,

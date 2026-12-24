@@ -9,6 +9,10 @@ import { useTabStore } from '../stores/tab-store'
 import { resolveConversationTab } from './conversation-tab'
 import { saveEditorAs } from './save-editor-as'
 import { recordTerminalLifecycleEvent } from './terminal-lifecycle'
+import { terminalAccess } from './terminal-access'
+import { isTerminalAccessEnded, type TerminalAccess } from '../stores/terminal-store'
+import type { TerminalOperationResult } from '@shared/ipc/terminal'
+import type { TerminalTabRef } from '@shared/terminal'
 import { hasPendingEditorChanges, pendingEditorChanges } from '../features/editor-save-guard'
 import { clearRemoteFileDraft, getRemoteFileDraft } from './remote-file-draft-registry'
 import { confirmAgentRoleDraftExit } from '../features/agent-roles/agent-role-draft-policy'
@@ -251,7 +255,33 @@ async function closeRemoteFile(tab: ClosingTab): Promise<boolean> {
 }
 
 function terminalHasActiveProcess(tab: Tab): boolean {
-  return ['starting', 'running', 'blocked'].includes(tab.terminal?.status ?? 'idle')
+  return (
+    ['starting', 'running', 'blocked'].includes(tab.terminal?.status ?? 'idle') &&
+    !isTerminalAccessEnded(terminalAccess(tab.terminal))
+  )
+}
+
+/**
+ * CodexHost 的 terminatePty 在可写时结束进程，只读时只解绑。确认框打开期间
+ * 输入权可能变化，此时不能按原来的说明继续。
+ */
+async function terminateRemoteTerminal(
+  terminal: TerminalTabRef,
+  confirmedAccess: TerminalAccess | undefined,
+): Promise<TerminalOperationResult> {
+  if (terminal.runtime.transport === 'codexhost') {
+    const access = terminalAccess(terminal)
+    if (isTerminalAccessEnded(access)) return { success: true }
+    if (access === 'reconnecting')
+      return { success: false, error: '与 CodexHost 的连接尚未恢复。标签已保留，重连后可重试。' }
+    if (access !== confirmedAccess)
+      return { success: false, error: '终端的输入权刚刚发生变化。标签已保留，请重新关闭。' }
+  }
+  try {
+    return await window.cclinkStudio.terminal.terminatePty(terminal.sessionId!)
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) }
+  }
 }
 
 /** An idle shell ends with its tab; a running command is the user's call. */
@@ -282,23 +312,37 @@ async function closeTerminalView(tab: ClosingTab): Promise<boolean> {
     terminal.sessionId &&
     terminalHasActiveProcess(tab)
   ) {
+    const codexHost = terminal.runtime.transport === 'codexhost'
+    const access = terminalAccess(terminal)
+    const readonly = access === 'readonly'
+    const cancelId = readonly ? 1 : 2
     const { response } = await window.cclinkStudio.dialog.showMessageBox({
       type: 'question',
       title: '关闭远程 Terminal',
-      message: '这个远程 Terminal 中仍有正在运行的 Shell。',
-      detail: '可以终止远程 PTY，或只关闭视图并让它在租约内继续运行。',
-      buttons: ['终止并关闭', '保留进程', '取消'],
-      defaultId: 1,
-      cancelId: 2,
+      message: readonly
+        ? '这个终端由其他窗口控制，当前窗口只读。'
+        : access === 'reconnecting'
+          ? '连接已中断，无法确认远端 Shell 是否仍在运行。'
+          : '这个远程 Terminal 中仍有正在运行的 Shell。',
+      detail: readonly
+        ? '只会移除当前窗口的视图，远端进程不受影响。'
+        : access === 'reconnecting'
+          ? '重连后才能终止远端进程。只关闭视图不会结束它。'
+          : codexHost
+            ? '可以终止远端进程，或只关闭视图并保留进程。'
+            : '可以终止远程 PTY，或只关闭视图并让它在租约内继续运行。',
+      buttons: readonly ? ['关闭视图', '取消'] : ['终止并关闭', '保留进程', '取消'],
+      defaultId: readonly ? 0 : 1,
+      cancelId,
     })
-    if (!tab.current() || response === 2) return false
+    if (!tab.current() || response === cancelId) return false
     if (response === 0) {
-      const result = await window.cclinkStudio.terminal.terminatePty(terminal.sessionId)
+      const result = await terminateRemoteTerminal(terminal, access)
       if (!result.success) {
         await window.cclinkStudio.dialog.showMessageBox({
           type: 'error',
           title: '远程 Terminal 关闭失败',
-          message: '无法确认远程 PTY 已经终止',
+          message: readonly ? '未能释放当前窗口的终端视图' : '无法确认远程 PTY 已经终止',
           detail: result.error || '远程 Terminal 后端未返回成功结果',
           buttons: ['知道了'],
           defaultId: 0,
@@ -306,7 +350,21 @@ async function closeTerminalView(tab: ClosingTab): Promise<boolean> {
         })
         return false
       }
-      await recordTerminalLifecycleEvent(terminal, 'closed', '远程 Terminal 已终止并关闭')
+      await recordTerminalLifecycleEvent(
+        terminal,
+        'closed',
+        codexHost && access !== 'writable'
+          ? '远程 Terminal 视图已关闭'
+          : '远程 Terminal 已终止并关闭',
+      )
+      return tab.finish()
+    }
+    if (codexHost) {
+      await recordTerminalLifecycleEvent(
+        terminal,
+        'closed',
+        '远程 Terminal 视图已关闭，未请求终止远端进程',
+      )
       return tab.finish()
     }
   }

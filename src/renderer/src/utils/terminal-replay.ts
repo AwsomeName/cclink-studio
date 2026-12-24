@@ -8,6 +8,24 @@ export interface TerminalReplayPort {
 }
 
 /**
+ * Replaces the screen with a live snapshot. The reset travels in-band (RIS), because
+ * xterm.reset() would run before output that is still queued and leave it duplicated.
+ * While replaying() is true, onData may carry replies to old device queries: drop them.
+ */
+export function createTerminalSnapshotReplay(terminal: Pick<TerminalReplayPort, 'write'>) {
+  let pending = 0
+  return {
+    replaying: (): boolean => pending > 0,
+    replace: (data: string): void => {
+      pending += 1
+      terminal.write(`\x1bc${data}`, () => {
+        pending -= 1
+      })
+    },
+  }
+}
+
+/**
  * Historical terminal output can contain device queries. Parse it before wiring
  * onData so xterm's generated replies are not sent back to the live PTY.
  */

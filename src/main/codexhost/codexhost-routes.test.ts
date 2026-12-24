@@ -357,7 +357,10 @@ describe('paired host routes', () => {
     await wait()
     expect(store.get(id)?.origin).toBe(http)
     requests.length = 0
+    const route = store.get(id)!
+    await route.checkPeer!(AbortSignal.timeout(2000))
     vi.mocked(localPeer).mockResolvedValue('en1/not-trusted')
+    await expect(route.checkPeer!(AbortSignal.timeout(2000))).rejects.toThrow('设备发生变化')
     await edit()
     await wait()
     expect(store.addresses(id)?.[0].status).toBe('trust')

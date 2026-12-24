@@ -18,6 +18,7 @@ import { CompositeTerminalExecutionAdapter } from '../terminal/terminal-composit
 import { TerminalConfirmationService } from '../terminal/terminal-confirmation-service'
 import { PtyExecutionAdapter } from '../terminal/terminal-pty-execution-adapter'
 import { CclinkTerminalExecutionAdapter } from '../terminal/terminal-cclink-execution-adapter'
+import { CodexHostTerminalExecutionAdapter } from '../terminal/terminal-codexhost-execution-adapter'
 import { TerminalSessionRegistry } from '../terminal/terminal-session-registry'
 import { TerminalSessionStore } from '../terminal/terminal-session-store'
 import type { AgentCapabilityName } from '../../shared/agent-protocol'
@@ -210,6 +211,11 @@ async function bootstrapTerminalServices(runtime: CclinkStudioRuntimeState): Pro
   runtime.terminalExecutionAdapter = new CompositeTerminalExecutionAdapter({
     local: localTerminalExecutionAdapter,
     remote: remoteTerminalExecutionAdapter,
+    codexhost: new CodexHostTerminalExecutionAdapter(async (ref) => {
+      const provider = runtime.codexHostRemoteProvider
+      if (!provider) throw new Error('CodexHost 未就绪')
+      return provider.terminalConnection(ref)
+    }),
   })
   runtime.terminalCommandOrchestrator = new TerminalCommandOrchestrator({
     assertWorkspaceOrigin: (root) => runtime.workspaceStateService!.assertWorkspaceOrigin(root),
@@ -253,6 +259,7 @@ function resetCapability(
       runtime.terminalSessionStore = null
       runtime.terminalConfirmationService = null
       runtime.terminalSessionRegistry = null
+      runtime.terminalExecutionAdapter?.dispose()
       runtime.terminalExecutionAdapter = null
       runtime.terminalCommandOrchestrator = null
       break

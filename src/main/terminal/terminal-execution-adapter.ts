@@ -42,4 +42,5 @@ export interface TerminalExecutionAdapter {
   resize(sessionId: string, size: TerminalSize): Promise<void>
   terminate(sessionId: string): Promise<void>
   onEvent(listener: TerminalExecutionEventListener): () => void
+  dispose?(): void
 }

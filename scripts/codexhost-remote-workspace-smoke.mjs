@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
-import { createFromTabMenu } from './tab-create-menu.mjs'
+import { openTabCreateMenu } from './tab-create-menu.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const origin = process.env.CH_ORIGIN ?? 'http://127.0.0.1:4410'
@@ -185,11 +185,12 @@ try {
   await viewer.getByText('export const a = 1').first().waitFor()
   pass('a nested folder expands and its file opens')
 
-  await createFromTabMenu(page, '终端')
-  await page.getByText('CodexHost 不提供终端').first().waitFor()
+  const menu = await openTabCreateMenu(page)
+  await menu.getByRole('menuitem', { name: '终端', exact: true }).waitFor()
   assert.equal(await page.locator('.terminal-view, .xterm').count(), 0)
   await page.screenshot({ path: join(evidence, '4-terminal.png') })
-  pass('新建 Terminal explains that CodexHost has no terminal and opens none')
+  await page.keyboard.press('Escape')
+  pass('Terminal entry is present without starting a shell during file browsing')
 
   const ref = {
     kind: 'remote',

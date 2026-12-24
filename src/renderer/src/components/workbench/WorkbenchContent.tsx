@@ -34,7 +34,7 @@ import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'rea
 import { Terminal as XtermTerminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
-import type { TerminalSubmitCommandResult } from '@shared/ipc/terminal'
+import type { TerminalPtyStartResult, TerminalSubmitCommandResult } from '@shared/ipc/terminal'
 import { isTerminalFinalStatus, type TerminalExecutionEvent } from '@shared/terminal'
 import type { Tab } from '../../types'
 import {
@@ -46,11 +46,16 @@ import { useTabStore } from '../../stores/tab-store'
 import { useCommandStore } from '../../stores/command-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
-import { useTerminalStore } from '../../stores/terminal-store'
+import { isTerminalAccessEnded, useTerminalStore } from '../../stores/terminal-store'
 import { resolveConversationTab } from '../../utils/conversation-tab'
 import { submitTerminalCommand } from '../../utils/terminal-command'
 import { resolveTerminalAltArrowSequence } from '../../utils/terminal-keyboard'
-import { subscribeTerminalInputAfterReplay } from '../../utils/terminal-replay'
+import {
+  createTerminalSnapshotReplay,
+  subscribeTerminalInputAfterReplay,
+} from '../../utils/terminal-replay'
+import { terminalAccess, terminalInputBlockReason } from '../../utils/terminal-access'
+import { CodexHostTerminalInfo, CodexHostTerminalPermission } from './CodexHostTerminalInfo'
 import { newTerminal } from '../../bootstrap/commands/terminal-navigation'
 import { isInteractiveTerminalRuntime } from '../../utils/terminal-tab'
 import { ErrorBoundary } from '../common/ErrorBoundary'
@@ -756,25 +761,60 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
       ? (tab.terminalRecord?.outputBuffer?.filter((line) => line.kind !== 'input') ??
         EMPTY_TERMINAL_OUTPUT_LINES)
       : EMPTY_TERMINAL_OUTPUT_LINES
-  const terminalFinal = terminal ? isTerminalFinalStatus(terminal.status) : false
+  const codexHost = terminal?.runtime.transport === 'codexhost'
+  const access = useTerminalStore((state) => terminalAccess(terminal, state))
+  // CodexHost：startPty 核对完原终端之前不放行输入；失败不代表远端进程已结束。
+  const [attach, setAttach] = useState<'pending' | 'ready' | { error: string }>('pending')
+  const [attachAttempt, setAttachAttempt] = useState(0)
+  const verifyError = typeof attach === 'object' ? attach.error : undefined
+  const terminalFinal = terminal
+    ? isTerminalFinalStatus(terminal.status) || isTerminalAccessEnded(access)
+    : false
+  const inputEnabled =
+    !terminalFinal && (!codexHost || (access === 'writable' && attach === 'ready'))
   const terminalEndedRef = useRef(terminalFinal)
   terminalEndedRef.current = terminalFinal
 
   useEffect(() => {
-    if (!terminalFinal || !xtermRef.current) return
-    xtermRef.current.options.disableStdin = true
-    xtermRef.current.options.cursorBlink = false
-  }, [terminalFinal])
+    // 终端在其他项目打开期间结束时，Tab 没收到状态更新；回来后补上。
+    if (terminal && isTerminalAccessEnded(access) && terminal.status !== access)
+      useTabStore.getState().updateTabTerminal(tab.id, { ...terminal, status: access })
+  }, [access, tab.id, terminal])
+
+  useEffect(() => {
+    const xterm = xtermRef.current
+    if (!xterm || (!codexHost && !terminalFinal)) return
+    xterm.options.disableStdin = !inputEnabled
+    xterm.options.cursorBlink = inputEnabled
+    // 只读或断线期间的尺寸变化没有发给 Host，恢复可写后补一次当前尺寸。
+    if (codexHost && inputEnabled && terminal?.sessionId)
+      void window.cclinkStudio.terminal.resizePty({
+        terminalSessionId: terminal.sessionId,
+        size: { columns: xterm.cols, rows: xterm.rows },
+      })
+  }, [codexHost, inputEnabled, terminalFinal, terminal?.sessionId])
 
   useEffect(() => {
     if (!terminal?.sessionId || !terminal.runtime || !containerRef.current) return
     let disposed = false
     let started = false
+    let attachFailed = false
     let queuedInput = ''
+    setAttach('pending')
+    // 已有会话重新核对失败时不能当成启动失败，否则关闭 Tab 会漏掉仍在运行的远端进程。
+    const established =
+      codexHost &&
+      (terminal.status !== 'idle' ||
+        terminal.processId !== undefined ||
+        terminalAccess(terminal) !== undefined)
+    // 直接读 store，控制状态变化后不必等 React 重新渲染。
+    const canSend = (): boolean =>
+      !terminalEndedRef.current &&
+      (!codexHost || (started && terminalAccess(terminal) === 'writable'))
 
     const xterm = new XtermTerminal({
-      cursorBlink: !terminalEndedRef.current,
-      disableStdin: terminalEndedRef.current,
+      cursorBlink: !codexHost && !terminalEndedRef.current,
+      disableStdin: codexHost || terminalEndedRef.current,
       // PTY 已负责换行转换；保留 \r 语义才能正确渲染 scp 等原地刷新的进度行。
       convertEol: false,
       fontFamily: 'Menlo, Monaco, "SF Mono", "Cascadia Mono", "Roboto Mono", Consolas, monospace',
@@ -829,8 +869,9 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
           }
         })
     }
+    const snapshots = createTerminalSnapshotReplay(xterm)
     const dataDisposable = subscribeTerminalInputAfterReplay(xterm, replayOutput, (data) => {
-      if (terminalEndedRef.current) return
+      if (!canSend() || snapshots.replaying()) return
       if (!started) {
         queuedInput = `${queuedInput}${data}`.slice(-8_192)
         return
@@ -841,7 +882,11 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
     const unregisterContextSurface = registerTerminalContextSurface(terminal.sessionId, {
       getSelectionText: () => xterm.getSelection(),
       copy: () => copyTextToClipboard(xterm.getSelection()),
-      paste: () => pasteClipboardToTerminal(terminal.sessionId!),
+      paste: async () => {
+        if (codexHost && !canSend())
+          throw new Error(terminalInputBlockReason(terminal) ?? '正在核对远端终端，暂时不能输入')
+        return pasteClipboardToTerminal(terminal.sessionId!)
+      },
       clear: () => {
         xterm.clear()
         useTerminalStore.getState().clearOutput(terminal.sessionId!)
@@ -867,7 +912,7 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
     const resizeToContainer = (): void => {
       try {
         fitAddon.fit()
-        if (!terminalEndedRef.current) {
+        if (canSend()) {
           void window.cclinkStudio.terminal.resizePty({
             terminalSessionId: terminal.sessionId!,
             size: { columns: xterm.cols, rows: xterm.rows },
@@ -883,7 +928,7 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
       if (!sequence) return true
       event.preventDefault()
       event.stopPropagation()
-      if (event.type === 'keydown' && !terminalEndedRef.current) {
+      if (event.type === 'keydown' && canSend()) {
         void window.cclinkStudio.terminal.writePty({
           terminalSessionId: terminal.sessionId!,
           data: sequence,
@@ -893,7 +938,7 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
     })
 
     const resizeDisposable = xterm.onResize((size) => {
-      if (terminalEndedRef.current) return
+      if (!canSend()) return
       void window.cclinkStudio.terminal.resizePty({
         terminalSessionId: terminal.sessionId!,
         size: { columns: size.cols, rows: size.rows },
@@ -904,7 +949,15 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
       (event: TerminalExecutionEvent) => {
         if (event.sessionId !== terminal.sessionId) return
         if (event.kind === 'output') {
-          xterm.write(event.data)
+          if (event.reset) snapshots.replace(event.data)
+          else xterm.write(event.data)
+        } else if (event.kind === 'control') {
+          // Host 重新给出控制回执，说明原终端已接回。
+          if (attachFailed && event.control !== 'reconnecting') {
+            attachFailed = false
+            started = true
+            setAttach('ready')
+          }
         } else if (event.kind === 'error') {
           terminalEndedRef.current = true
           started = false
@@ -931,7 +984,8 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
       if (disposed) return
       resizeToContainer()
       if (terminalEndedRef.current) return
-      useTabStore.getState().updateTabTerminal(tab.id, { ...terminal, status: 'starting' })
+      if (!established)
+        useTabStore.getState().updateTabTerminal(tab.id, { ...terminal, status: 'starting' })
       void window.cclinkStudio.terminal
         .startPty({
           tabId: tab.id,
@@ -939,10 +993,23 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
           runtime: terminal.runtime,
           size: { columns: xterm.cols, rows: xterm.rows },
         })
+        .catch(
+          (error): TerminalPtyStartResult => ({
+            success: false,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        )
         .then((result) => {
           if (disposed) return
+          // 退出事件可能先于启动回执到达，不能再改回运行中。
+          if (codexHost && terminalEndedRef.current) return
           if (!result.success) {
             queuedInput = ''
+            if (established) {
+              attachFailed = true
+              setAttach({ error: result.error || '执行后端不可用' })
+              return
+            }
             useTabStore.getState().updateTabTerminal(tab.id, { ...terminal, status: 'error' })
             xterm.write(`\r\n[Terminal 启动失败：${result.error || '执行后端不可用'}]\r\n`)
             return
@@ -953,6 +1020,7 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
             processId: result.processId ?? terminal.processId,
           })
           started = true
+          setAttach('ready')
           if (queuedInput) {
             const pendingInput = queuedInput
             queuedInput = ''
@@ -973,7 +1041,7 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
       xtermRef.current = null
       fitAddonRef.current = null
     }
-  }, [terminal?.sessionId, terminal?.runtime])
+  }, [terminal?.sessionId, terminal?.runtime, attachAttempt])
 
   const runTerminalFind = (rawQuery: string, mode: 'current' | 'next' | 'prev'): void => {
     const xterm = xtermRef.current
@@ -1044,6 +1112,16 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
   const cwdLabel =
     terminal?.runtime.cwd ??
     (terminal?.runtime.location === 'remote' ? '远程 Terminal' : '本地 Terminal')
+  const codexHostRef =
+    codexHost && terminal?.runtime.workspaceRef.kind === 'remote'
+      ? terminal.runtime.workspaceRef
+      : undefined
+  // CodexHost 结束后另开新 Tab，原 Tab 保留输出。
+  const restartLabel = codexHost
+    ? '另开终端'
+    : terminal?.status === 'error'
+      ? '重试启动终端'
+      : '重新启动终端'
 
   return (
     <div
@@ -1067,6 +1145,17 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
         title={findOpen ? undefined : cwdLabel}
         right={
           <>
+            {codexHostRef && <CodexHostTerminalPermission />}
+            {codexHost && verifyError && !terminalFinal && (
+              <button
+                type="button"
+                className="page-bar-button bordered terminal-restart-button"
+                onClick={() => setAttachAttempt((attempt) => attempt + 1)}
+                title={`未能核对远端终端：${verifyError}`}
+              >
+                重新核对
+              </button>
+            )}
             <button
               type="button"
               className={`page-bar-button${findOpen ? ' active' : ''}`}
@@ -1082,25 +1171,29 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
             </button>
             {terminalFinal && (
               <>
-                <span
-                  className={`page-bar-status${terminal?.status === 'error' ? ' error' : ''}`}
-                  title="旧会话不会再次启动"
-                >
-                  {terminal?.status === 'error' ? '启动失败' : '已结束'}
-                </span>
+                {!codexHost && (
+                  <span
+                    className={`page-bar-status${terminal?.status === 'error' ? ' error' : ''}`}
+                    title="旧会话不会再次启动"
+                  >
+                    {terminal?.status === 'error' ? '启动失败' : '已结束'}
+                  </span>
+                )}
                 <button
                   type="button"
                   className="page-bar-button bordered terminal-restart-button"
                   disabled={restartPending}
                   onClick={() => void restartTerminal()}
-                  title={terminal?.status === 'error' ? '重试启动终端' : '重新启动终端'}
-                  aria-label={terminal?.status === 'error' ? '重试启动终端' : '重新启动终端'}
+                  title={restartLabel}
+                  aria-label={restartLabel}
                 >
                   {restartPending
                     ? '启动中…'
-                    : terminal?.status === 'error'
-                      ? '重试启动'
-                      : '重新启动'}
+                    : codexHost
+                      ? '另开终端'
+                      : terminal?.status === 'error'
+                        ? '重试启动'
+                        : '重新启动'}
                 </button>
               </>
             )}
@@ -1164,6 +1257,13 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
               <IconClose size={12} />
             </button>
           </div>
+        ) : codexHostRef ? (
+          <CodexHostTerminalInfo
+            workspaceRef={codexHostRef}
+            path={cwdLabel}
+            access={access}
+            verifyError={terminalFinal ? undefined : verifyError}
+          />
         ) : (
           <span className="page-bar-text">{cwdLabel}</span>
         )}

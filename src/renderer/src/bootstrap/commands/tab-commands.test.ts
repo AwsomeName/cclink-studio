@@ -143,23 +143,48 @@ describe('createTabCommands', () => {
     expect(state.addressFocusRequestTabId).toBe(state.tabs[0].id)
   })
 
-  it('disables terminal.newTab with explanation under CodexHost remote workspace', () => {
+  it('enables terminal.newTab under CodexHost by capability and explains refusals', () => {
+    const setShell = (shell: { pty: boolean; unavailableReason?: string }) =>
+      useWorkspaceStore.setState({
+        remoteStatus: {
+          state: 'online',
+          compatibility: 'compatible',
+          capabilities: {
+            file: {
+              tree: true,
+              read: true,
+              write: false,
+              create: false,
+              rename: false,
+              delete: false,
+            },
+            shell,
+            agent: { session: true, stream: true },
+          },
+        },
+      })
+    const enabled = () =>
+      useCommandStore
+        .getState()
+        .commands.find((candidate) => candidate.id === 'terminal.newTab')
+        ?.enabled?.({ source: 'toolbar' })
     useWorkspaceStore.setState({
       activeWorkspaceRef: remoteWorkspaceRef(
-        {
-          endpointId: 'host-1',
-          workspaceId: 'ws-1',
-          path: '/remote/repo',
-        },
+        { endpointId: 'host-1', workspaceId: 'ws-1', path: '/remote/repo' },
         'codexhost',
       ),
+      remoteStatus: undefined,
     })
-    const command = useCommandStore
-      .getState()
-      .commands.find((candidate) => candidate.id === 'terminal.newTab')
-    expect(command?.enabled?.({ source: 'toolbar' })).toEqual({
-      enabled: false,
-      reason: 'CodexHost 不提供终端，请在会话里让 AI 执行命令',
-    })
+    try {
+      expect(enabled()).toEqual({ enabled: false, reason: '正在检查设备能力' })
+      setShell({ pty: true })
+      expect(enabled()).toBe(true)
+      setShell({ pty: false, unavailableReason: '当前中转线路不支持终端' })
+      expect(enabled()).toEqual({ enabled: false, reason: '当前中转线路不支持终端' })
+      setShell({ pty: false })
+      expect(enabled()).toEqual({ enabled: false, reason: '当前连接未提供远程终端（PTY）' })
+    } finally {
+      useWorkspaceStore.setState({ remoteStatus: undefined })
+    }
   })
 })

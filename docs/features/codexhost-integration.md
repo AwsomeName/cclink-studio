@@ -50,7 +50,9 @@
 > **接续的限制：** Codex 的每个会话同一时间只允许一端写入。会话正在另一端的独立 Codex Desktop 里打开时，
 > Studio 只能查看，发送会提示先到那一端切走；Studio 发送后约 10 分钟内，那一端的独立 Desktop 也只能查看。
 >
-> **还不能做：** 在 Studio 里直接修改远程文件、打开远程 Terminal、让 Bot 使用 CodexHost 算力位（ADR 0043 §4）。
+> **远程终端（开发版）**　在支持终端且已配置 Codex 会话环境的直连主机上，点侧栏「终端」或标签栏「＋ → 终端」。先核对主机、路径和「可输入」，再执行命令。命令以远端用户权限运行，项目目录只是启动位置。短时断流自动接回原进程，未确认的输入不会重发。被其他窗口接管时只能查看。关闭可写 Tab 时选择「终止并关闭」才会请求结束进程。Host Web 可能暂时显示专属空草稿。详见[终端验收与限制](../design/codexhost-terminal-2026-12-24/README.md)与 [ADR 0091](../decisions/0091-codexhost-terminal.md)。
+>
+> **限制**　Relay v2 和 Studio 共享文件夹不提供终端。文件树和预览继续只读，Bot 仍不能使用 CodexHost 算力位（ADR 0043 §4）。
 >
 > **验收：** 在单机回环的 Electron 和 CodexHost 0.55.0 上，Claude Code 与 agy 均通过了手动审批和完全访问下的命令执行验证。使用 `node scripts/codexhost-full-access-smoke.mjs --harness=claude-code` 或 `--harness=antigravity` 复测，追加 `--manual` 验证手动审批。跨两台电脑的连接与断网恢复、外部 AI 对话、提问卡片的真实触发
 > 尚未验收，见

@@ -14,6 +14,38 @@ function adapter(backend: 'local-shell' | 'remote-shell'): TerminalExecutionAdap
 }
 
 describe('CompositeTerminalExecutionAdapter', () => {
+  it('CodexHost 只分派到已绑定的主机，不回退到 CCLink 或本机', async () => {
+    const local = adapter('local-shell')
+    const remote = adapter('remote-shell')
+    const codexhost = { ...adapter('remote-shell'), invalidate: vi.fn() }
+    const runtime = {
+      location: 'remote',
+      transport: 'codexhost',
+      backend: 'remote-shell',
+      endpointId: 'machine',
+      cwd: '/work',
+      workspaceRef: {
+        kind: 'remote',
+        transport: 'codexhost',
+        endpointId: 'machine',
+        workspaceId: '/work',
+        path: '/work',
+      },
+    } as const
+    const input = { sessionId: 's', runtime }
+    await expect(
+      new CompositeTerminalExecutionAdapter({ local, remote }).start(input),
+    ).rejects.toThrow('未就绪')
+    const composite = new CompositeTerminalExecutionAdapter({ local, remote, codexhost })
+    await expect(
+      composite.start({ ...input, runtime: { ...runtime, transport: 'cclink' } }),
+    ).rejects.toThrow('目标不匹配')
+    await composite.start(input)
+    await composite.write({ sessionId: 's', actor: 'user', data: 'pwd\r' })
+    expect(codexhost.write).toHaveBeenCalledOnce()
+    expect(local.start).not.toHaveBeenCalled()
+    expect(remote.start).not.toHaveBeenCalled()
+  })
   it('按 runtime location 把远程工作区交给 CCLink adapter', async () => {
     const local = adapter('local-shell')
     const remote = adapter('remote-shell')

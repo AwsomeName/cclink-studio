@@ -23,7 +23,8 @@ export function useTerminalEvents(): void {
       (event: TerminalExecutionEvent) => {
         useTerminalStore.getState().appendExecutionEvent(event)
         updateTerminalTabFromExecutionEvent(event)
-        if (event.kind === 'output') observeAttention(event.sessionId, event.data)
+        // A snapshot repeats old output; it is not new activity.
+        if (event.kind === 'output' && !event.reset) observeAttention(event.sessionId, event.data)
       },
     )
 

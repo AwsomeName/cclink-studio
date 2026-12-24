@@ -46,12 +46,12 @@ export function terminalReason({
   remoteStatus: status,
 }: ReturnType<typeof useWorkspaceStore.getState>) {
   if (ref.kind !== 'remote') return undefined
-  if (ref.transport === 'codexhost') return 'CodexHost 不提供终端，请在会话里让 AI 执行命令'
   if (status === undefined) return '正在检查设备能力'
   if (!status) return '无法确认当前设备能力，刷新项目后重试'
   if (status.state !== 'online') return '远程设备未在线，刷新项目后重试'
   if (status.compatibility === 'upgrade-required') return '设备版本不兼容，请升级后重试'
-  if (!status.capabilities.shell?.pty) return '当前连接未提供远程终端（PTY）'
+  if (!status.capabilities.shell?.pty)
+    return status.capabilities.shell?.unavailableReason || '当前连接未提供远程终端（PTY）'
   return undefined
 }
 
@@ -63,7 +63,7 @@ export async function ensureTerminalAvailable() {
   const { activeWorkspaceRef: ref, generation, refreshRemoteStatus } = useWorkspaceStore.getState()
   if (ref.kind !== 'remote') return ref
   const id = useTabStore.getState().activeTabId
-  if (ref.transport === 'cclink') await refreshRemoteStatus()
+  await refreshRemoteStatus()
   const current = useWorkspaceStore.getState()
   if (
     current.generation !== generation ||

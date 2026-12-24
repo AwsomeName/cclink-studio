@@ -50,6 +50,7 @@ export type CodexHostConnection = z.infer<typeof connectionSchema> & {
   /** In-memory adapter only. Studio peers never enter this store. */
   routePending?: boolean
   fetchImpl?: typeof fetch
+  checkPeer?: (signal: AbortSignal) => Promise<void>
   studioPeer?: true
   relayTransport?: RelayV2Transport
 }

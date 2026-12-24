@@ -79,6 +79,48 @@ describe('useTerminalStore', () => {
     store.mergeSessions([])
     expect(useTerminalStore.getState().sessions).toEqual([])
   })
+  it('projects control per session without changing session status or output', () => {
+    const store = useTerminalStore.getState()
+    const event = { sessionId: 'remote-1', timestamp: 1 }
+    const access = () => useTerminalStore.getState().accessBySessionId
+    const { sessions, outputBySessionId } = store
+    store.appendExecutionEvent({ ...event, kind: 'control', control: 'writable' })
+    store.appendExecutionEvent({
+      ...event,
+      sessionId: 'remote-2',
+      kind: 'control',
+      control: 'readonly',
+    })
+    expect(access()).toMatchObject({ 'remote-1': 'writable', 'remote-2': 'readonly' })
+    expect(useTerminalStore.getState().sessions).toBe(sessions)
+    expect(useTerminalStore.getState().outputBySessionId).toBe(outputBySessionId)
+
+    store.appendExecutionEvent({ ...event, kind: 'exit', exitCode: 0 })
+    store.appendExecutionEvent({ ...event, kind: 'control', control: 'writable' })
+    expect(access()['remote-1']).toBe('exited')
+    store.appendExecutionEvent({ ...event, kind: 'started' })
+    expect(access()['remote-1']).toBeUndefined()
+  })
+
+  it('replaces earlier output with a snapshot and appends what follows', () => {
+    const store = useTerminalStore.getState()
+    const output = (data: string, reset?: boolean) =>
+      store.appendExecutionEvent({
+        kind: 'output',
+        sessionId: 'terminal-1',
+        data,
+        stream: 'stdout',
+        reset,
+        timestamp: 1,
+      })
+    output('one\n')
+    output('one\ntwo\n', true)
+    output('three\n')
+    expect(
+      useTerminalStore.getState().outputBySessionId['terminal-1'].map((line) => line.text),
+    ).toEqual(['one\ntwo\n', 'three\n'])
+  })
+
   it('adds and removes terminal confirmation requests', () => {
     const store = useTerminalStore.getState()
 

@@ -760,6 +760,99 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     return { kind: 'error', code: 'failed' }
   }
 
+  private terminalRouteReason(
+    connection: CodexHostConnection,
+    ref: RemoteWorkspaceRef,
+  ): string | undefined {
+    if (connection.studioPeer) return '共享文件夹未提供远程终端'
+    if (
+      connection.routePending ||
+      connection.relayTransport ||
+      parseCodexHostOrigin(connection.origin).kind === 'relay-v2'
+    )
+      return '当前线路不支持远程终端，请切换到直连地址'
+    if (
+      ref.transport !== 'codexhost' ||
+      ref.workspaceId !== ref.path ||
+      normalizeRoot(ref.path) !== ref.path
+    )
+      return '请重新打开远程项目后再新建终端'
+    return undefined
+  }
+
+  private async terminalCapability(
+    connection: CodexHostConnection,
+    ref: RemoteWorkspaceRef,
+    manifest: CodexHostManifestDetails,
+  ): Promise<RemoteCapabilitySet['shell']> {
+    const disabled = (unavailableReason: string) => ({ pty: false, unavailableReason })
+    const reason = this.terminalRouteReason(connection, ref)
+    if (reason) return disabled(reason)
+    if (
+      !manifest.nodeId ||
+      (connection.remoteNodeId && connection.remoteNodeId !== manifest.nodeId)
+    )
+      return disabled('无法核对终端主机身份，请检查 CodexHost 版本和配对')
+    try {
+      const client = this.createClient(connection)
+      const signal = AbortSignal.timeout(4000)
+      // A fresh, nonexistent id exercises only the list method. Never open a draft while probing.
+      const list = await client.terminalRequest(
+        'terminal/list',
+        { sessionId: 'draft-' + randomUUID() },
+        signal,
+      )
+      if (list.ok !== true || !Array.isArray(list.value) || list.value.length !== 0)
+        return disabled('当前连接未提供兼容的 CodexHost 终端接口')
+      const catalog = await client.terminalRequest(
+        'session/modelCatalog',
+        { request: { refresh: false } },
+        signal,
+      )
+      const groups = record(catalog.value).groups
+      if (
+        catalog.ok !== true ||
+        !Array.isArray(groups) ||
+        !groups.some((group) => {
+          const { id, models } = record(group)
+          return id === 'codex' && Array.isArray(models) && models.length > 0
+        })
+      )
+        return disabled('远端没有可用的会话环境，请在 CodexHost 检查模型配置后重试')
+      return { pty: true }
+    } catch {
+      return disabled('无法确认远程终端能力，请刷新项目后重试')
+    }
+  }
+
+  /** Resolve the active, identity-checked route again for every open and reattach. */
+  async terminalConnection(ref: RemoteWorkspaceRef) {
+    const connection = this.connection(ref.endpointId)
+    const reason = this.terminalRouteReason(connection, ref)
+    if (reason) throw new Error(reason)
+    const manifest = await this.onlineManifest(connection, true)
+    const nodeId = manifest.nodeId
+    if (!nodeId) throw new Error('无法核对终端主机身份')
+    const check = () => {
+      const current = this.checkCurrent(connection)
+      if (
+        current.routePending ||
+        current.studioPeer ||
+        (current.remoteNodeId && current.remoteNodeId !== nodeId)
+      )
+        throw new Error('终端主机已变化，请重新检查连接')
+    }
+    check()
+    return {
+      origin: connection.origin,
+      token: connection.token,
+      nodeId,
+      check,
+      checkPeer: connection.checkPeer,
+      fetchImpl: connection.fetchImpl,
+    }
+  }
+
   async getStatus(ref: RemoteWorkspaceRef): Promise<RemoteStatus> {
     const base = {
       ref,
@@ -770,6 +863,8 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     try {
       const connection = this.connection(ref.endpointId)
       const manifest = await this.onlineManifest(connection, false)
+      const shell = await this.terminalCapability(connection, ref, manifest)
+      this.checkCurrent(connection)
       return {
         ...base,
         state: 'online',
@@ -779,6 +874,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         compatibility: 'compatible',
         capabilities: {
           ...CODEXHOST_REMOTE_CAPABILITIES,
+          shell,
           ...(!manifest.workspaceFiles ? { file: NO_CAPABILITIES.file } : {}),
           ...(manifest.chat === false ? { agent: NO_CAPABILITIES.agent } : {}),
           ...(manifest.workspaceFiles && !connection.studioPeer ? { git: { read: true } } : {}),
@@ -968,10 +1064,11 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     return connection
   }
 
-  private checkCurrent(connection: CodexHostConnection): void {
+  private checkCurrent(connection: CodexHostConnection): CodexHostConnection {
     const current = this.connection(connection.id)
     if (current.origin !== connection.origin || current.token !== connection.token)
       throw new CodexHostError('cancelled', '主机连接已更新，请重新检查')
+    return current
   }
 
   private async manifest(

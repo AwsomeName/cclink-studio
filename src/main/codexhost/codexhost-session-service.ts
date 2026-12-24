@@ -2402,6 +2402,7 @@ export class CodexHostSessionService {
         limitedUntil: () => (link.rateLimited ? link.retryAt : undefined),
         changed: () => {
           if (this.links.get(machineId) !== link || link.selecting) return
+          this.options.invalidateFileAccess?.(machineId)
           // Preserve session runtimes, approvals, delivery receipts and the replay cursor.
           this.stopLink(machineId, link, true)
           this.startLink(machineId, link)

@@ -91,6 +91,7 @@ async function prepare(directory, origin, integration, scenario) {
       [
         'remote-queue',
         'codexhost-clone',
+        'codexhost-terminal',
         'background',
         'login',
         'project-tools',

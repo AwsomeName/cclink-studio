@@ -53,7 +53,7 @@ import type { TerminalConfirmationService } from '../terminal/terminal-confirmat
 import type { TerminalSessionRegistry } from '../terminal/terminal-session-registry'
 import type { TerminalSessionStore } from '../terminal/terminal-session-store'
 import type { TerminalCommandOrchestrator } from '../terminal/terminal-command-orchestrator'
-import type { TerminalExecutionAdapter } from '../terminal/terminal-execution-adapter'
+import type { CompositeTerminalExecutionAdapter } from '../terminal/terminal-composite-execution-adapter'
 import type { OfficialIntegration } from '../official/official-integration'
 import type { GitBackupService } from '../git-backup/git-backup-service'
 import type { GitWorkspaceService } from '../git/git-workspace-service'
@@ -159,7 +159,7 @@ export interface CclinkStudioRuntimeState {
   terminalSessionRegistry: TerminalSessionRegistry | null
   terminalSessionStore: TerminalSessionStore | null
   terminalCommandOrchestrator: TerminalCommandOrchestrator | null
-  terminalExecutionAdapter: TerminalExecutionAdapter | null
+  terminalExecutionAdapter: CompositeTerminalExecutionAdapter | null
   terminalExecutionEventUnsubscribe: (() => void) | null
   officialIntegration: OfficialIntegration | null
   gitWorkspaceService: GitWorkspaceService | null
