@@ -62,10 +62,31 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     const fs = withAccess({ getCurrentAccessRoot: () => root, readDir }) as unknown as FileService
     registerFsIpc(fs, {} as SettingsService, trustedRendererGuard as never)
     const scan = getHandler('fs:scanProduct')
-    await expect(scan({ sender }, '/other')).rejects.toThrow()
+    const id = crypto.randomUUID()
+    await expect(scan({ sender }, '/other', id)).rejects.toThrow()
     expect(readDir).not.toHaveBeenCalled()
-    await expect(scan({ sender }, root)).resolves.toMatchObject({ status: 'empty' })
-    const pending = scan({ sender }, root)
+    await expect(scan({ sender }, root, id)).resolves.toMatchObject({
+      status: 'empty',
+      productRoot: 'product',
+      workspacePath: root,
+      scanSequence: 1,
+      activationGeneration: trustedRendererGuard.workspaceActivation().generation,
+    })
+    let finishRead!: (result: never[]) => void
+    readDir.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRead = resolve
+        }),
+    )
+    const cancelled = scan({ sender }, root, id)
+    const cancel = getHandler('fs:cancelProductScan')
+    expect(await cancel({ sender: createSender() }, id)).toBe(false)
+    expect(await cancel({ sender }, crypto.randomUUID())).toBe(false)
+    expect(await cancel({ sender }, id)).toBe(true)
+    finishRead([])
+    await expect(cancelled).rejects.toThrow()
+    const pending = scan({ sender }, root, crypto.randomUUID())
     root = '/other'
     await expect(pending).rejects.toThrow()
     expect(sender.listenerCount('destroyed')).toBe(0)

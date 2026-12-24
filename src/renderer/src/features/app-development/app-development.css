@@ -74,6 +74,50 @@
   color: var(--text-primary);
 }
 
+.appdev-tree-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.appdev-tree .appdev-collapse-button {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 6px 0 2px;
+  border-radius: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.appdev-tree .appdev-collapse-button:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.appdev-tree-group {
+  padding: 6px 6px 3px;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appdev-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.appdev-tag.is-error {
+  color: var(--error-color);
+}
+
 .appdev-search {
   flex: none;
   padding: 0 8px 6px;
@@ -96,6 +140,8 @@
 }
 
 .appdev-tree-notice {
+  max-height: 108px;
+  overflow: auto;
   flex: none;
   padding: 0 12px 6px;
   color: var(--text-secondary);
@@ -137,7 +183,7 @@
 }
 
 .appdev-row.is-active {
-  background: var(--bg-active);
+  background: color-mix(in srgb, var(--text-accent) 18%, transparent);
 }
 
 .appdev-row.is-active > .appdev-icon {
@@ -190,12 +236,44 @@
   padding: 20px 28px 32px;
 }
 
+.appdev-objectbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+
 .appdev-breadcrumb {
   display: flex;
   flex-wrap: wrap;
-  margin-bottom: 10px;
+  min-width: 0;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--text-accent) 40%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-accent) 12%, transparent);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.appdev-round {
+  display: inline-flex;
+  gap: 5px;
+  min-width: 0;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--bg-secondary);
   color: var(--text-secondary);
   font-size: 12px;
+}
+
+.appdev-round strong {
+  min-width: 0;
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .appdev-breadcrumb > span {

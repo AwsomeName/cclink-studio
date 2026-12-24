@@ -1235,6 +1235,10 @@ export async function reloadSavedConversations(
             ...next,
             input: live.input,
             productContext: live.productContext,
+            productAttachments: live.productAttachments,
+            ...(live.productContext || live.productAttachments
+              ? { pendingImages: live.pendingImages, mountedResources: live.mountedResources }
+              : {}),
             productDrafts: live.productDrafts,
             productBaseInput: live.productBaseInput,
           }
@@ -2138,6 +2142,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           conversationQueueContextKey(snapshot),
           snapshot.browserTargetLost,
           snapshot.originalInput,
+          snapshot.productContext ?? null,
         ),
         updatedAt: Date.now(),
       })),
@@ -2175,6 +2180,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             item.pendingImages,
             original.mountedResources,
             conversationQueueContextKey(original),
+            false,
+            original.input || content,
+            original.productContext ?? null,
           )
         }),
       )
@@ -2282,6 +2290,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
                 runId,
                 messageId: conversation.messages.at(-1)!.id,
                 text: imageDraftText,
+                productOrigin: conversation.productContext ?? null,
                 contextKey: conversationQueueContextKey(conversation),
                 mountedResources: imageDraftResources ?? conversation.mountedResources,
                 queueOrigin: queued && {

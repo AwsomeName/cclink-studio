@@ -1,3 +1,4 @@
+import { switchProductComposer, type ProductContext } from './product-composer'
 import { recoverConversationDraft } from './conversation-submission'
 import { pauseReplacements } from './conversation-queue'
 import { isMessageFile, isTransientMount } from './payload'
@@ -14,7 +15,23 @@ export function restoreFailedDraft(
   contextKey: string,
   browserTargetLost = false,
   originalInput = content,
+  origin?: ProductContext | null,
 ): AgentConversationState {
+  // A late rejection must go through the sending object's composer, even
+  // after the user has switched to a blank page or a normal conversation.
+  if (origin !== undefined && origin?.key !== conversation.productContext?.key) {
+    const scoped = switchProductComposer(conversation, origin ?? undefined)
+    const restored = restoreFailedDraft(
+      scoped,
+      content,
+      images,
+      mountedResources,
+      contextKey,
+      browserTargetLost,
+      originalInput,
+    )
+    return switchProductComposer(restored, conversation.productContext)
+  }
   const cleared = { ...conversation, activeImageDraft: undefined }
   const containsDraft = (text: string, attachments: AgentImageAttachment[]): boolean =>
     text.trim() === content.trim() &&
@@ -112,6 +129,8 @@ export function recoverFailedImageDraft(
     retry.mountedResources,
     retry.contextKey,
     retry.browserTargetLost,
+    content,
+    retry.productOrigin,
   )
 }
 

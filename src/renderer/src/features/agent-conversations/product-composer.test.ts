@@ -41,3 +41,44 @@ it('isolates ordinary, object and round drafts across a conversation save and re
     switchProductComposer(restored, { ...a, path: 'product/改名/screens/阅读页.yaml' }).input,
   ).toBe('阅读草稿')
 })
+
+it('parks one-shot files and images with the correct draft without serializing hidden attachments', () => {
+  const workspaceRef = { kind: 'local' as const, path: '/workspace' }
+  const chat = createAgentConversationState('chat', { workspaceRef })
+  const file = {
+    id: 'base',
+    kind: 'file' as const,
+    label: 'shared',
+    ref: { type: 'file' as const, path: '/workspace/shared' },
+  }
+  const image = {
+    id: 'i',
+    name: 'temp.png',
+    data: 'AQID',
+    mediaType: 'image/png' as const,
+    size: 3,
+  }
+  const a = { key: 'a', target: 'a', name: '阅读页', path: 'product/a', round: null }
+  const b = { ...a, key: 'b', target: 'b' }
+  chat.mountedResources = [file]
+  chat.pendingImages = [image]
+  const reading = switchProductComposer(chat, a)
+  expect(reading.pendingImages).toEqual([])
+  const attachment = { ...file, id: 'once', label: 'once', messageOnly: true as const }
+  reading.mountedResources = [file, attachment]
+  reading.pendingImages = [{ ...image, id: 'reading' }]
+  const list = switchProductComposer(reading, b)
+  expect(list.mountedResources).toEqual([file])
+  expect(list.pendingImages).toEqual([])
+  const resumed = switchProductComposer(list, a)
+  expect(resumed.mountedResources).toEqual([file, attachment])
+  expect(resumed.pendingImages?.[0]?.id).toBe('reading')
+  expect(switchProductComposer(resumed).pendingImages).toEqual([image])
+  const saved = JSON.stringify(
+    buildAgentConversationWorkspaceSnapshot(
+      { activeConversationId: 'chat', conversationOrder: ['chat'], conversations: { chat: list } },
+      workspaceRef.path,
+    ),
+  )
+  expect(saved).not.toMatch(/AQID|productAttachments|once"/)
+})

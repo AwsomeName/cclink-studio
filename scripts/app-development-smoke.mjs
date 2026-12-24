@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, writeFile, readFile, readdir, rename, cp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 // A real isolated Studio window. No model calls or changes to the developer's workspace.
@@ -19,7 +19,7 @@ const hash = async () => {
     e.isFile(),
   )) {
     result.push([
-      f.name,
+      relative(root, join(f.parentPath, f.name)),
       createHash('sha256')
         .update(await readFile(join(f.parentPath, f.name)))
         .digest('hex'),
@@ -37,27 +37,38 @@ try {
   await writeFile(join(a, 'screens/阅读页.yaml'), 'id: read\ndescription: 断网时收藏文章')
   await writeFile(join(a, 'screens/列表.yaml'), 'id: list')
   const initial = await hash()
+  const expectedAt = (folder) =>
+    initial.map(([path, digest]) => [path.replace(/^离线收藏\//, folder + '/'), digest]).sort()
+  const other = join(studio.home, 'other')
+  await cp(root, join(other, 'product'), { recursive: true })
   const userData = join(directory, 'user-data')
   await mkdir(userData)
   await writeFile(
     join(userData, 'settings.json'),
-    JSON.stringify({ componentSetupPageSeenVersion: 99, lastWorkspacePath: workspace }),
+    JSON.stringify({
+      componentSetupPageSeenVersion: 99,
+      lastWorkspacePath: workspace,
+      recentWorkspacePaths: [workspace, other],
+    }),
   )
   await writeFile(
     join(userData, 'workspace-state.json'),
     JSON.stringify({
       version: 2,
       workspaces: {},
-      localWorkspaces: {
-        [workspace]: {
-          workspaceKey: workspace,
-          workspacePath: workspace,
-          ownerKey: null,
-          updatedAt: Date.now(),
-          storage: 'fallback',
-          projectId: null,
-        },
-      },
+      localWorkspaces: Object.fromEntries(
+        [workspace, other].map((path) => [
+          path,
+          {
+            workspaceKey: path,
+            workspacePath: path,
+            ownerKey: null,
+            updatedAt: Date.now(),
+            storage: 'fallback',
+            projectId: null,
+          },
+        ]),
+      ),
     }),
   )
   let launch = await studio.launch()
@@ -69,12 +80,14 @@ try {
   if (await close.isVisible()) await close.click()
   const back = page.getByRole('button', { name: '返回工作台', exact: true })
   if (await back.isVisible()) await back.click()
-  await page.evaluate(async (path) => {
-    await window.cclinkStudio.workspaceState.listLocalWorkspaces(null)
-    const { openWorkspaceRef } =
-      await import('/src/features/workspace-open/workspace-open-controller.ts')
-    await openWorkspaceRef({ kind: 'local', path })
-  }, workspace)
+  const openProject = (target) =>
+    page.evaluate(async (path) => {
+      await window.cclinkStudio.workspaceState.listLocalWorkspaces(null)
+      const { openWorkspaceRef } =
+        await import('/src/features/workspace-open/workspace-open-controller.ts')
+      await openWorkspaceRef({ kind: 'local', path })
+    }, target)
+  await openProject(workspace)
   const entry = page.locator('[data-capability="app-development"]').first()
   assert.deepEqual((await page.locator('.activity-grid button').allInnerTexts()).slice(0, 4), [
     '首页',
@@ -85,7 +98,7 @@ try {
   await entry.click()
   const select = async (name) => {
     await page.locator('.appdev-row-name').filter({ hasText: name }).first().click()
-    await page.locator('.appdev-context strong').filter({ hasText: name }).waitFor()
+    await page.locator('.appdev-context:enabled strong').filter({ hasText: name }).waitFor()
   }
   const input = page.locator('[data-agent-panel-runtime="local"] textarea:visible').first()
   await select('阅读页')
@@ -102,9 +115,32 @@ try {
     .click()
   await page.locator('.appdev-context').click()
   await page.locator('.appdev-row.is-active').filter({ hasText: '阅读页' }).waitFor()
+  const search = page.getByLabel('搜索功能目录')
+  await search.fill('列表')
+  await page.locator('.appdev-row.is-active').waitFor({ state: 'detached' })
+  await page.getByTitle('收起功能目录').click()
+  await page.locator('.appdev-tree-scroll').waitFor({ state: 'detached' })
+  await page.locator('.appdev-context').click()
+  await page.locator('.appdev-row.is-active').filter({ hasText: '阅读页' }).waitFor()
+  assert.equal(await search.inputValue(), '')
+  assert.equal(await input.inputValue(), '核对离线体验')
   console.log('PASS: tree, tab, Agent, reverse reveal and draft switch')
+  await page.evaluate(async () => {
+    const { useAgentStore } = await import('/src/stores/agent-store.ts')
+    const state = () => useAgentStore.getState()
+    const chat = () => state().conversations[state().activeConversationId]
+    window.dispatchEvent(new Event('focus'))
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    if (!chat().productContext?.checking || chat().input !== '核对离线体验')
+      throw Error('聚焦核对时草稿脱离对象')
+    state().setInput('核对离线体验，继续输入')
+  })
+  await page.locator('.appdev-context:enabled strong').filter({ hasText: '阅读页' }).waitFor()
+  assert.equal(await input.inputValue(), '核对离线体验，继续输入')
+  await input.fill('核对离线体验')
+  console.log('PASS: input stays on the original draft throughout focus refresh')
   // A checkout can replace the node identity while preserving path and child content.
-  const header = page.locator('.appdev-context strong')
+  const header = page.locator('.appdev-context:enabled strong')
   await writeFile(join(a, 'node.yaml'), 'id: other\nkind: feature')
   await page.locator('.appdev-tree-notice').filter({ hasText: '失联' }).waitFor()
   assert.notEqual(await input.inputValue(), '核对离线体验')
@@ -132,6 +168,48 @@ try {
   await header.filter({ hasText: '阅读页' }).waitFor()
   assert.equal(await input.inputValue(), '核对离线体验')
   console.log('PASS: identity swap, rounds, incomplete scan and recovery')
+  await rename(root, join(workspace, 'detached'))
+  await page.locator('.appdev-row').first().waitFor({ state: 'detached' })
+  assert.notEqual(await input.inputValue(), '核对离线体验')
+  await rename(join(workspace, 'detached'), root)
+  await header.filter({ hasText: '阅读页' }).waitFor()
+  assert.equal(await input.inputValue(), '核对离线体验')
+  const account = join(root, '账号')
+  await mkdir(join(account, 'screens'), { recursive: true })
+  await writeFile(join(account, 'node.yaml'), 'id: account\nkind: feature')
+  await writeFile(join(account, 'screens/登录页.yaml'), 'id: login')
+  await writeFile(join(a, 'node.yaml'), 'id: fav\nkind: feature\nreferences: [ {target: login} ]')
+  const link = page.locator('.appdev-row[title^="只读引用"]').filter({ hasText: '登录页' })
+  await link.waitFor()
+  await link.click()
+  await header.filter({ hasText: '登录页' }).waitFor()
+  await page.locator('.appdev-row.is-active[title^="画面"]').filter({ hasText: '登录页' }).waitFor()
+  assert.equal(await input.inputValue(), '')
+  await rename(account, join(workspace, 'account'))
+  await page.locator('.appdev-row').filter({ hasText: '引用缺失' }).waitFor()
+  await page.locator('.appdev-row').filter({ hasText: '引用缺失' }).click()
+  await header.filter({ hasText: '仅查看' }).waitFor()
+  await writeFile(join(a, 'node.yaml'), 'id: fav\nkind: feature')
+  await page.locator('.appdev-row').filter({ hasText: '引用缺失' }).waitFor({ state: 'detached' })
+  await select('阅读页')
+  assert.equal(await input.inputValue(), '核对离线体验')
+  assert.deepEqual(await hash(), initial)
+  console.log('PASS: root recovery, reference source and missing reference')
+  await openProject(other)
+  await entry.click()
+  await select('阅读页')
+  assert.equal(await input.inputValue(), '')
+  await input.fill('另一个项目')
+  await openProject(workspace)
+  await entry.click()
+  await header.filter({ hasText: '阅读页' }).waitFor()
+  assert.equal(await input.inputValue(), '核对离线体验')
+  console.log('PASS: separate workspaces with identical product, feature and screen IDs')
+  await page
+    .locator('.appdev-row')
+    .filter({ hasText: '离线收藏' })
+    .locator('.appdev-chevron')
+    .click()
   await rename(a, moved)
   await page
     .locator('.appdev-detail')
@@ -139,11 +217,16 @@ try {
     .first()
     .waitFor()
   assert.equal(await input.inputValue(), '核对离线体验')
+  await page.locator('.appdev-context').click()
+  await page.locator('.appdev-row.is-active').filter({ hasText: '阅读页' }).waitFor()
   await cp(moved, a, { recursive: true })
   await page.locator('.appdev-row-issue').first().waitFor()
+  const conflict = page.locator('.appdev-tree-notice').filter({ hasText: '阅读页' })
+  await conflict.waitFor()
+  assert.match(await conflict.innerText(), /离线收藏.*阅读体验|阅读体验.*离线收藏/)
   assert.notEqual(await input.inputValue(), '核对离线体验')
   await rename(a, join(workspace, '副本'))
-  await page.locator('.appdev-context strong').filter({ hasText: '阅读页' }).waitFor()
+  await page.locator('.appdev-context:enabled strong').filter({ hasText: '阅读页' }).waitFor()
   assert.equal(await input.inputValue(), '核对离线体验')
   await page.getByRole('button', { name: '定位文件', exact: true }).click()
   await page.waitForFunction(async () => {
@@ -152,7 +235,7 @@ try {
   })
   await entry.click()
   await page.locator('.appdev-row.is-active').waitFor()
-  assert.deepEqual(await hash(), initial)
+  assert.deepEqual(await hash(), expectedAt('阅读体验/收藏'))
   console.log('PASS: move, duplicate, recovery, file location, unchanged product files')
   await page.evaluate(async () => {
     const { useTabStore } = await import('/src/stores/tab-store.ts')
@@ -173,14 +256,14 @@ try {
   if (await home.isVisible()) await home.click()
   await page.locator('[data-capability="app-development"]').first().click({ timeout: 10000 })
   await page
-    .locator('.appdev-context strong')
+    .locator('.appdev-context:enabled strong')
     .filter({ hasText: '阅读页' })
     .waitFor({ timeout: 12000 })
   assert.equal(
     await page.locator('[data-agent-panel-runtime="local"] textarea:visible').first().inputValue(),
     '核对离线体验',
   )
-  assert.deepEqual(await hash(), initial)
+  assert.deepEqual(await hash(), expectedAt('阅读体验/重命名'))
   console.log('PASS: restart after offline rename, restored selection and draft')
 } catch (error) {
   if (page)

@@ -44,7 +44,14 @@ function bindPathPair<Result>(definition: IpcInvokeDefinition<[string, string], 
 
 export const fsIpcContracts = {
   getHomePath: bindNoArgsIpc(fsIpc.getHomePath),
-  scanProduct: bindPath(fsIpc.scanProduct),
+  scanProduct: bindIpcParser(fsIpc.scanProduct, (args) => {
+    requireArgs(args, 2, fsIpc.scanProduct.channel)
+    return ipcArgs(fsPathSchema.parse(args[0]), fsWatchIdSchema.parse(args[1]))
+  }),
+  cancelProductScan: bindIpcParser(fsIpc.cancelProductScan, (args) => {
+    requireArgs(args, 1, fsIpc.cancelProductScan.channel)
+    return ipcArgs(fsWatchIdSchema.parse(args[0]))
+  }),
   readDir: bindPath(fsIpc.readDir),
   browseDirectory: bindIpcParser(fsIpc.browseDirectory, (args) => {
     requireArgs(args, 1, fsIpc.browseDirectory.channel)

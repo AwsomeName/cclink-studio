@@ -1,5 +1,5 @@
 import { scanProduct } from './product-scan'
-import { productSnapshotSchema } from '../../shared/app-development'
+import { productScanSchema } from '../../shared/app-development'
 import { externalOpenQueue } from './external-open-queue'
 import { BrowserWindow, dialog, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { fileCopyRevision, readFileClipboard } from './file-clipboard'
@@ -57,8 +57,15 @@ export function registerFsIpc(
     return true
   }
 
-  const scans = new WeakMap<WebContents, AbortController>()
-  handle(fsIpc.scanProduct, async ({ sender }, root) => {
+  let scanSequence = 0
+  const scans = new WeakMap<WebContents, { controller: AbortController; scanId: string }>()
+  handle(fsIpc.cancelProductScan, ({ sender }, scanId) => {
+    const active = scans.get(sender)
+    if (!active || active.scanId !== scanId) return false
+    active.controller.abort()
+    return true
+  })
+  handle(fsIpc.scanProduct, async ({ sender }, root, scanId) => {
     const activation = trustedRendererGuard.workspaceActivation?.()
     const current = () =>
       root === fs.getCurrentAccessRoot() &&
@@ -67,9 +74,10 @@ export function registerFsIpc(
           (!activation.ref || activation.ref.kind === 'local') &&
           activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
     if (!current()) throw Error('请在当前本地工作空间打开 App 开发')
-    scans.get(sender)?.abort()
+    scans.get(sender)?.controller.abort()
     const controller = new AbortController()
-    scans.set(sender, controller)
+    scans.set(sender, { controller, scanId })
+    const sequence = ++scanSequence
     const stop = () => controller.abort()
     const off = trustedRendererGuard.onWorkspaceChanged?.(stop)
     sender.once('destroyed', stop)
@@ -77,9 +85,15 @@ export function registerFsIpc(
       const snapshot = await scanProduct(fs, root, controller.signal)
       controller.signal.throwIfAborted()
       if (!current()) throw Error('工作空间已切换')
-      return productSnapshotSchema.parse(snapshot)
+      return productScanSchema.parse({
+        ...snapshot,
+        workspacePath: root,
+        activationGeneration: activation?.generation ?? 0,
+        productRoot: 'product',
+        scanSequence: sequence,
+      })
     } finally {
-      if (scans.get(sender) === controller) scans.delete(sender)
+      if (scans.get(sender)?.controller === controller) scans.delete(sender)
       sender.removeListener('destroyed', stop)
       off?.()
     }

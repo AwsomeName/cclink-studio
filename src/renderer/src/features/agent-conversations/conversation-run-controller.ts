@@ -201,6 +201,8 @@ export function createConversationRunController({
           }
         : current
     if (!conversation) return { status: 'ignored', reason: 'missing' }
+    if (!queued && !resume && conversation.productContext?.checking)
+      return { status: 'failed', error: '正在核对产品目录，草稿已保留，请稍后发送' }
     if (conversation.remoteReview)
       return { status: 'failed', error: '正在等待远端回复。可在算力位菜单查询或停止取回。' }
     if (conversation.handoff?.switching) return { status: 'ignored', reason: 'busy' }
@@ -671,10 +673,12 @@ export function createConversationRunController({
     if (!current?.activeRunId || !current.loading)
       return { status: 'ignored', reason: 'no-active-run' }
     const latest = getStore().conversations[conversationId]
+    if (!queued && latest.productContext?.checking)
+      return { status: 'failed', error: '正在核对产品目录，草稿已保留，请稍后发送' }
     const reason = followUpUnavailableReason(latest, 'supplement', queued)
     if (reason || latest.activeRunId !== current.activeRunId)
       return { status: 'failed', error: reason ?? '原任务已结束或切换' }
-    const text = content.trim()
+    const text = queued ? content.trim() : productMessage(content.trim(), latest.productContext)
     if (!latest.supplementSupported || !text || !agentApi.supplement)
       return { status: 'failed', error: '补充消息为空或当前 Runtime 不支持' }
     const runId = current.activeRunId
@@ -731,6 +735,8 @@ export function createConversationRunController({
       const store = getStore()
       const current = store.conversations[conversationId]
       if (current?.hubSource) return { status: 'ignored', reason: 'busy' }
+      if (current?.productContext?.checking)
+        return { status: 'failed', error: '正在核对产品目录，草稿已保留，请稍后发送' }
       const imageBlock = imageImportBlockReason(`local:${conversationId}`)
       if (imageBlock) return { status: 'failed', error: imageBlock }
       const text = resolveAgentMessageText(
@@ -745,7 +751,10 @@ export function createConversationRunController({
       if (pendingSends.has(conversationId) && current.runStatus !== 'running')
         return { status: 'ignored', reason: 'busy' }
       const runId = current.activeRunId
-      const messageId = store.enqueueReplacement(text, conversationId)
+      const messageId = store.enqueueReplacement(
+        productMessage(text, current.productContext),
+        conversationId,
+      )
       if (!messageId)
         return {
           status: 'failed',

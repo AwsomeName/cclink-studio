@@ -374,7 +374,8 @@ export interface FsApiContract {
   fileCopyRevision: () => Promise<number>
   pasteFiles: (input: ClipboardTarget) => Promise<ClipboardCopies | null>
   getHomePath: () => Promise<string>
-  scanProduct: (root: string) => Promise<import('../app-development').ProductSnapshot>
+  scanProduct: (root: string, scanId: string) => Promise<import('../app-development').ProductScan>
+  cancelProductScan: (scanId: string) => Promise<boolean>
   readDir: (dirPath: string) => Promise<FsDirEntry[]>
   browseDirectory: (input: FsBrowseDirectoryInput) => Promise<FsBrowseDirectoryResult>
   resolveLocalFile: (path: string, mode?: LocalFileCheckMode) => Promise<LocalFileInfo>
@@ -422,7 +423,8 @@ export interface FsApiContract {
 
 export const fsIpc = {
   getHomePath: defineIpcCall<[], string>('fs:getHomePath'),
-  scanProduct: defineIpcCall<[string], import('../app-development').ProductSnapshot>(
+  cancelProductScan: defineIpcCall<[string], boolean>('fs:cancelProductScan'),
+  scanProduct: defineIpcCall<[string, string], import('../app-development').ProductScan>(
     'fs:scanProduct',
   ),
   readDir: defineIpcCall<[string], FsDirEntry[]>('fs:readDir'),

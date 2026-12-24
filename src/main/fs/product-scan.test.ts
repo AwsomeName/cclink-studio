@@ -226,7 +226,8 @@ describe('scanProduct', () => {
       kind: 'group',
       bindable: false,
     })
-    expect(nodeAt(snapshot, 'product/旧分组/功能').bindable).toBe(false)
+    expect(nodeAt(snapshot, 'product/旧分组/功能').bindable).toBe(true)
+    expect(snapshot).toMatchObject({ status: 'partial', complete: true })
     expect(snapshot.nodes.some((node) => node.name === '素材')).toBe(false)
   })
 
@@ -322,6 +323,102 @@ describe('scanProduct', () => {
     expect(await scan(deep)).toMatchObject({ status: 'partial', complete: false })
   })
 
+  it('受限目标沿引用逐级限制使用方，循环引用可终止', async () => {
+    const reference = (target: string): string => `references:\n  - target: ${target}\n`
+    const tree = {
+      ...baseTree(),
+      'product/甲/node.yaml': identity('a', 'feature', reference('s1')),
+      'product/乙/node.yaml': identity('b', 'feature', `${reference('a')}  - target: c\n`),
+      'product/丙/node.yaml': identity('c', 'feature', reference('b')),
+      'product/无关/node.yaml': identity('d', 'feature'),
+    }
+    expect((await scan(tree)).status).toBe('ready')
+
+    // s1 自身唯一，但所属功能重复。
+    const snapshot = await scan({ ...tree, 'product/副本/node.yaml': identity('f1', 'feature') })
+    for (const name of ['甲', '乙', '丙']) {
+      const node = nodeAt(snapshot, `product/${name}`)
+      expect(node.bindable).toBe(false)
+      expect(node.issues.join()).toContain('引用目标')
+    }
+    expect(nodeAt(snapshot, 'product/无关').bindable).toBe(true)
+  })
+
+  it('父功能轮次异常不影响子功能', async () => {
+    const child = `${FEATURE}/子功能`
+    const snapshot = await scan({
+      ...baseTree(),
+      [`${FEATURE}/rounds/r2.yaml`]: round('r2', 'missing'),
+      [`${child}/node.yaml`]: identity('f2', 'feature'),
+      [`${child}/rounds/r1.yaml`]: round('r1', undefined, 'f2'),
+    })
+    expect(nodeAt(snapshot, FEATURE).bindable).toBe(false)
+    expect(nodeAt(snapshot, SCREEN).bindable).toBe(false)
+    expect(nodeAt(snapshot, child)).toMatchObject({ roundId: 'r1', bindable: true })
+  })
+
+  it('有未读取的 .yml 轮次时不猜测末轮', async () => {
+    const snapshot = await scan({
+      ...baseTree(),
+      [`${FEATURE}/rounds/r1.yaml`]: round('r1'),
+      [`${FEATURE}/rounds/r2.yml`]: round('r2', 'r1'),
+    })
+    expect(nodeAt(snapshot, FEATURE)).toMatchObject({ roundId: null, bindable: false })
+    expect(nodeAt(snapshot, FEATURE).issues.join()).toContain('轮次待核对')
+  })
+
+  it('功能内未登记目录的画面不冒充该功能的画面', async () => {
+    const path = `${FEATURE}/素材/screens/草图.yaml`
+    const snapshot = await scan({ ...baseTree(), [path]: identity('s2', 'screen') })
+    expect(nodeAt(snapshot, path).bindable).toBe(false)
+    expect(nodeAt(snapshot, SCREEN).bindable).toBe(true)
+  })
+
+  it.each([
+    ['损坏', 'id: ['],
+    ['版本过高', 'schemaVersion: 2\nid: p1\n'],
+    ['标识无效', 'id: 42\n'],
+    ['标识矛盾', 'id: p1\nproductId: p2\n'],
+  ])('产品文件%s时不显示为空项目', async (_name, content) => {
+    expect(await scan({ 'product/product.yaml': content })).toMatchObject({
+      productId: null,
+      status: 'partial',
+      complete: false,
+    })
+  })
+
+  it('普通提示再多也保留失败路径', async () => {
+    const tree = baseTree()
+    tree['product/私密/node.yaml'] = identity('f2', 'feature')
+    for (let index = 0; index < 150; index += 1) tree[`product/.隐藏${index}/说明.txt`] = ''
+    const snapshot = await scan(tree, { denied: ['product/私密'] })
+    expect(snapshot.issues).toContain('product/私密 无法读取')
+    expect(snapshot.issues).toContain('其余提示已省略')
+  })
+
+  it.each([
+    [16, true],
+    [17, false],
+  ])('功能位于第 %i 层时完整性为 %s', async (depth, complete) => {
+    const path = `product/${Array.from({ length: depth }, () => 'd').join('/')}`
+    const snapshot = await scan({ ...baseTree(), [`${path}/node.yaml`]: identity('f2', 'feature') })
+    expect(snapshot.complete).toBe(complete)
+    expect(snapshot.nodes.some((node) => node.id === 'f2')).toBe(complete)
+    expect(nodeAt(snapshot, FEATURE).bindable).toBe(complete)
+  })
+
+  it('只调用读取接口', async () => {
+    const used = new Set<PropertyKey>()
+    const files = new Proxy(memoryFiles(baseTree()), {
+      get: (target, key, receiver): unknown => {
+        used.add(key)
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    await scanProduct(files, WORKSPACE)
+    expect([...used].sort()).toEqual(['readDir', 'readFile', 'stat'])
+  })
+
   it('取消时拒绝，不返回部分快照', async () => {
     const controller = new AbortController()
     const files = memoryFiles(baseTree(), {
@@ -331,4 +428,35 @@ describe('scanProduct', () => {
     })
     await expect(scanProduct(files, WORKSPACE, controller.signal)).rejects.toThrow('已取消')
   })
+})
+
+it('局部正文类型损坏时只限制该对象和直接或间接使用方', async () => {
+  const tree = {
+    ...baseTree(),
+    [SCREEN]: 'id: s1\ndescription: [broken]',
+    'product/引用方/node.yaml': identity('f2', 'feature', 'references: [s1]\n'),
+  }
+  const snapshot = await scan(tree)
+  expect(snapshot.complete).toBe(true)
+  expect(nodeAt(snapshot, SCREEN).bindable).toBe(false)
+  expect(nodeAt(snapshot, 'product/引用方').bindable).toBe(false)
+  expect(nodeAt(snapshot, FEATURE).bindable).toBe(true)
+})
+
+it('only scopes legacy screen IDs by feature, never guesses ambiguous references or v1 duplicates', async () => {
+  const tree = {
+    ...baseTree(),
+    'product/另一个/node.yaml': identity('f2', 'feature'),
+    'product/另一个/screens/首页.yaml': identity('s1', 'screen'),
+    'product/使用方/node.yaml': identity('consumer', 'feature', 'references: [s1]\n'),
+  }
+  const modern = await scan(tree)
+  expect(nodeAt(modern, SCREEN).bindable).toBe(false)
+  const old = await scan({ ...tree, 'product/product.yaml': 'productId: old' })
+  expect(nodeAt(old, SCREEN)).toMatchObject({ featureId: 'f1', bindable: true })
+  expect(nodeAt(old, 'product/另一个/screens/首页.yaml')).toMatchObject({
+    featureId: 'f2',
+    bindable: true,
+  })
+  expect(nodeAt(old, 'product/使用方').bindable).toBe(false)
 })

@@ -51,6 +51,7 @@ function startSession(root: string, tabId: string, generation: number) {
   const tab = () => useTabStore.getState().tabs.find((t) => t.id === tabId)
   let wanted = tab()?.productSelection
   let confirming = false
+  let deferred: { key: string; reveal: boolean } | undefined
   const remember = (node: ProductNode | null) => {
     const title = node ? 'App 开发 · ' + node.name : 'App 开发'
     if (tab()?.title === title && tab()?.productSelection === wanted) return
@@ -60,8 +61,18 @@ function startSession(root: string, tabId: string, generation: number) {
   }
   const onSelect = (node: ProductNode) => {
     const { snapshot, checking } = useProduct.getState()
-    if (!current() || !snapshot?.nodes.includes(node) || checking) return
+    if (!current() || !snapshot?.nodes.includes(node)) return
+    if (checking) {
+      if (node.bindable) {
+        deferred = { key: objectKey(snapshot, node), reveal: false }
+        useProduct.setState({ notice: '正在核对目录，确认后切换到「' + node.name + '」' })
+      }
+      return
+    }
+    // Inspecting a different, unverified node must not make a later focus
+    // refresh navigate back to a previously selected unrelated feature.
     if (node.bindable) wanted = objectKey(snapshot, node)
+    else if (objectKey(snapshot, node) !== wanted) wanted = undefined
     remember(node)
     useProduct.setState((s) => ({
       selected: node,
@@ -76,13 +87,55 @@ function startSession(root: string, tabId: string, generation: number) {
     root,
     (snapshot, notice) => {
       if (!current()) return
-      const prior = useProduct.getState().selected
-      const selected =
-        snapshot?.nodes.find((n) => n.bindable && objectKey(snapshot, n) === wanted) ?? null
-      if (!selected && wanted && snapshot && !notice)
-        notice = snapshot.complete
-          ? '原对象已失联或有冲突，请核对功能目录'
-          : '目录尚未读全，原对象等待核对'
+      const { selected: prior, snapshot: previous } = useProduct.getState()
+      if ((!snapshot || snapshot.status === 'error') && previous?.nodes.length) {
+        const nodes = previous.nodes.map((node) => ({ ...node, bindable: false }))
+        notice = '读取失败，以下为上次结果，已过期。请重新扫描。'
+        snapshot = {
+          ...previous,
+          nodes,
+          complete: false,
+          status: 'error',
+          issues: snapshot?.issues ?? [notice],
+        }
+        const selected = nodes.find((n) => n.key === prior?.key) ?? null
+        deferred = undefined
+        confirming = false
+        useProduct.setState({ snapshot, notice, selected, checking: false })
+        return
+      }
+      const verified = snapshot?.nodes.find((n) => n.bindable && objectKey(snapshot, n) === wanted)
+      const preview =
+        prior &&
+        !prior.bindable &&
+        snapshot?.productId === useProduct.getState().snapshot?.productId
+          ? snapshot?.nodes.find(
+              (n) =>
+                !n.bindable &&
+                n.key === prior.key &&
+                objectKey(snapshot, n) === objectKey(snapshot, prior),
+            )
+          : undefined
+      const selected = verified ?? preview ?? null
+      if (!selected && wanted && snapshot && !notice) {
+        const matches = snapshot.nodes.filter((n) => objectKey(snapshot, n) === wanted)
+        const name = prior?.name ?? matches[0]?.name
+        const subject = name ? '「' + name + '」' : '原对象'
+        notice = !snapshot.complete
+          ? '目录尚未读全，' + subject + '等待核对'
+          : matches.length > 1
+            ? subject +
+              '标识冲突，共 ' +
+              matches.length +
+              ' 处。' +
+              matches
+                .slice(0, 2)
+                .map((n) => n.path)
+                .join('、')
+            : matches.length === 1
+              ? subject + '暂不能绑定，请检查对象诊断'
+              : subject + '已失联，请核对功能目录'
+      }
       if (!confirming && prior?.bindable && !selected && snapshot?.complete) {
         // Confirm suspicious transitions once, including a silent external move.
         confirming = true
@@ -90,8 +143,17 @@ function startSession(root: string, tabId: string, generation: number) {
         return
       }
       confirming = false
+      const request = deferred
+      deferred = undefined
+      const target =
+        request && snapshot?.nodes.find((n) => n.bindable && objectKey(snapshot, n) === request.key)
+      if (request && !target) notice = '请求的对象待核对，已取消定位。' + notice
       remember(selected)
       useProduct.setState({ snapshot, notice, selected, checking: false })
+      if (target) {
+        onSelect(target)
+        if (request?.reveal) useProduct.getState().onReveal(target)
+      }
     },
     () => {
       if (current()) useProduct.setState({ checking: true, notice: '正在核对产品目录…' })
@@ -103,14 +165,33 @@ function startSession(root: string, tabId: string, generation: number) {
     onSelect,
     onRefresh: observer.refresh,
     onReveal: async (node) => {
-      if (!current() || !useProduct.getState().snapshot?.nodes.includes(node)) return
+      const relevant = () => {
+        const state = useProduct.getState()
+        return (
+          current() &&
+          !state.checking &&
+          state.selected === node &&
+          useUIStore.getState().activePanel === 'files'
+        )
+      }
+      const { snapshot, checking } = useProduct.getState()
+      if (!current() || !snapshot?.nodes.includes(node)) return
+      if (checking) {
+        if (node.bindable) deferred = { key: objectKey(snapshot, node), reveal: true }
+        useProduct.setState({ notice: '正在核对目录，确认位置后再打开文件面板' })
+        return
+      }
+      if (snapshot.status === 'error') {
+        useProduct.setState({ notice: '上次结果已过期，请重新扫描后再定位' })
+        return
+      }
       useUIStore.getState().showPanel('files')
       let path = root
       for (const part of node.path.split('/')) {
-        if (!current() || !(await useFsStore.getState().refreshDir(path))) return
+        if (!relevant() || !(await useFsStore.getState().refreshDir(path))) return
         path += '/' + part
       }
-      await revealInFileTree(path, current)
+      if (relevant()) await revealInFileTree(path, relevant)
     },
   })
   window.addEventListener('focus', observer.refresh)
@@ -147,7 +228,6 @@ export function useProductSession(tabId: string | null) {
     if (
       !tabId ||
       !root ||
-      checking ||
       !eligible ||
       chatId !== conversationId ||
       !snapshot ||
@@ -161,9 +241,17 @@ export function useProductSession(tabId: string | null) {
       name: selected.name,
       path: selected.path,
       round: selected.roundId,
+      checking: useProduct.getState().checking,
     })
     return () => useAgentStore.getState().setProductContext(chatId)
-  }, [root, tabId, chatId, conversationId, eligible, checking, selected, snapshot])
+  }, [root, tabId, chatId, conversationId, eligible, selected, snapshot])
+  // Keep editing the same draft during a rescan. Only sending is paused.
+  useLayoutEffect(() => {
+    const store = useAgentStore.getState()
+    const context = store.conversations[chatId]?.productContext
+    if (context && chatId === conversationId && context.checking !== checking)
+      store.setProductContext(chatId, { ...context, checking })
+  }, [checking, chatId, conversationId])
 }
 
 export function ProductSidebar() {
@@ -173,28 +261,39 @@ export function ProductDetail() {
   return <AppDevelopmentDetail {...useProduct()} />
 }
 export function ProductHeader() {
-  const { selected, onSelect, checking } = useProduct()
+  const { selected, onSelect, checking, snapshot, notice } = useProduct()
   const context = useAgentStore((s) => s.conversations[s.activeConversationId]?.productContext)
+  const feature = snapshot?.nodes.find(
+    (n) => n.kind === 'feature' && n.id === selected?.featureId && n.bindable,
+  )
+  const name =
+    selected && feature && feature !== selected
+      ? feature.name + ' / ' + selected.name
+      : selected?.name
   const label = checking
     ? '正在核对目录'
     : !selected
-      ? '在左侧选择功能或画面'
+      ? notice || '在左侧选择功能或画面'
+      : name + ' · ' + (selected.bindable ? (selected.roundId ?? '未分轮') : '仅查看')
+  const action =
+    !selected || checking
+      ? null
       : !selected.bindable
-        ? '仅查看 · 未绑定对象'
+        ? '未绑定 · 定位'
         : context
-          ? selected.name + ' · ' + (selected.roundId ?? '未分轮')
+          ? '定位 ↖'
           : '关联当前会话'
   return (
     <button
       type="button"
       className="appdev-context"
       disabled={!selected || checking}
-      title={selected?.path}
+      title={selected ? label + ' · ' + selected.path : label}
       onClick={() => selected && onSelect(selected)}
     >
-      <span>App 开发</span>
+      <span>{selected ? '当前对象' : 'App 开发'}</span>
       <strong>{label}</strong>
-      {selected && !checking && <span>定位 ↖</span>}
+      {action && <span>{action}</span>}
     </button>
   )
 }

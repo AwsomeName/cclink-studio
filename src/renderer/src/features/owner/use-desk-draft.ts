@@ -2,7 +2,7 @@ import { useLayoutEffect } from 'react'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { waitForSendAcceptance } from '../agent-conversations/conversation-run-controller'
-import { isTransientMount } from '../agent-conversations/payload'
+import { draftMaterial, restoreMaterial } from '../agent-conversations/composer-material'
 import type { AgentMountedResource } from '../../types'
 
 export function affairReference(affairId: string): AgentMountedResource {
@@ -26,13 +26,12 @@ export function createDeskDrafts() {
     const chat = state.conversations[desk]
     const ref = chat?.runtime.workspaceRef
     if (!chat || ref?.kind !== 'local' || ref.path !== path) return false
-    const mountedResources = chat.mountedResources.filter(isTransientMount)
-    const draft = { input: chat.input, pendingImages: chat.pendingImages, mountedResources }
+    const draft = { input: chat.input, ...draftMaterial(chat) }
     if (from && chat.deskBaseDraft) {
       if (
         chat.input ||
         chat.pendingImages?.length ||
-        mountedResources.some((r) => r.ref.affairId !== from)
+        draft.mountedResources.some((r) => r.ref.affairId !== from)
       )
         drafts.set(key(from), draft)
       else drafts.delete(key(from))
@@ -47,8 +46,7 @@ export function createDeskDrafts() {
       ...chat,
       deskBaseDraft: to ? (chat.deskBaseDraft ?? draft) : undefined,
       input,
-      pendingImages: next?.pendingImages ?? [],
-      mountedResources: [...chat.mountedResources.filter((r) => !isTransientMount(r)), ...mounts],
+      ...restoreMaterial(chat, { pendingImages: next?.pendingImages, mountedResources: mounts }),
       updatedAt: Date.now(),
     }
     useAgentStore.setState({

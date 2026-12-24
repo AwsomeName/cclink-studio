@@ -107,6 +107,8 @@ export interface AgentConversationState {
   messages: AgentMessage[]
   input: string
   productContext?: import('./product-composer').ProductContext
+  /** Window only. The empty key is the ordinary composer. */
+  productAttachments?: Record<string, import('./composer-material').ComposerMaterial>
   productBaseInput?: string
   productDrafts?: Record<string, string>
   /** Window-only stash while the Bot composer is showing an affair draft. */
@@ -147,6 +149,7 @@ export interface AgentConversationState {
   activeImageDraft?: PendingMessageResources & {
     runId: string
     messageId: string
+    productOrigin?: import('./product-composer').ProductContext | null
     text?: string
     contextKey: string
     queueOrigin?: Pick<QueuedAgentMessage, 'id' | 'createdAt' | 'content' | 'afterCancellation'>

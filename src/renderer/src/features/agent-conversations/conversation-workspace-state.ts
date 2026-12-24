@@ -191,6 +191,7 @@ export function normalizeConversationSnapshot(
       ...conversation,
       deskBaseDraft: undefined,
       productContext: undefined,
+      productAttachments: undefined,
       productBaseInput: undefined,
       productDrafts:
         ref?.kind === 'local'
@@ -490,12 +491,20 @@ export function mergeWorkspaceConversationSnapshot(
           : conversation
     } else if (
       !hasLegacyComposer(conversation.id) &&
-      (conversation.input || conversation.pendingImages?.length)
+      (conversation.input ||
+        conversation.pendingImages?.length ||
+        conversation.productContext ||
+        conversation.productAttachments ||
+        conversation.productDrafts)
     ) {
       // A newer externally recovered transcript must not replace a live composer.
       mergedTargetConversations[conversation.id] = {
         ...restored,
         input: conversation.input,
+        productContext: conversation.productContext,
+        productBaseInput: conversation.productBaseInput,
+        productAttachments: conversation.productAttachments,
+        productDrafts: { ...restored.productDrafts, ...conversation.productDrafts },
         pendingImages: conversation.pendingImages,
         mountedResources: conversation.mountedResources,
         mountedSkills: conversation.mountedSkills,
@@ -591,6 +600,7 @@ export function buildAgentConversationWorkspaceSnapshot(
     conversations[id] = {
       ...conversation,
       deskBaseDraft: undefined,
+      productAttachments: undefined,
       handoff: conversation.handoff?.remote
         ? { remote: conversation.handoff.remote, auto: conversation.handoff.auto === true }
         : undefined,

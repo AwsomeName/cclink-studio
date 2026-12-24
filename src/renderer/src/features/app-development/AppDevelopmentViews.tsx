@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
 import type { ProductNode, ProductSnapshot } from '@shared/app-development'
 import './app-development.css'
@@ -20,10 +20,15 @@ type ProductIndex = {
 }
 
 type TreeRow = {
+  key: string
+  /** 点击后选中的对象。引用行指向来源，来源不明时指向使用方以查看诊断。 */
   node: ProductNode
+  parentKey: string | null
   level: number
   hasChildren: boolean
   expanded: boolean
+  heading?: string
+  reference?: { name: string; tag: string; broken: boolean; title: string }
 }
 
 const KIND_LABEL: Record<ProductNode['kind'], string> = {
@@ -71,6 +76,19 @@ function findLive(selected: ProductNode | null, index: ProductIndex): ProductNod
   return node && node.id === selected.id && node.kind === selected.kind ? node : null
 }
 
+function nodeMatches(node: ProductNode, query: string): boolean {
+  return `${node.name}\n${node.path}\n${node.id ?? ''}`.toLowerCase().includes(query)
+}
+
+function visibleReferences(node: ProductNode, index: ProductIndex, query: string): string[] {
+  return [...new Set(node.references)].filter(
+    (id) =>
+      !query ||
+      id.toLowerCase().includes(query) ||
+      (index.byId.get(id) ?? []).some((target) => nodeMatches(target, query)),
+  )
+}
+
 function matchingKeys(
   nodes: ProductNode[],
   index: ProductIndex,
@@ -79,7 +97,7 @@ function matchingKeys(
   if (!query) return null
   const keys = new Set<string>()
   for (const node of nodes) {
-    if (!`${node.name}\n${node.path}\n${node.id ?? ''}`.toLowerCase().includes(query)) continue
+    if (!nodeMatches(node, query) && visibleReferences(node, index, query).length === 0) continue
     keys.add(node.key)
     for (const parent of ancestorsOf(node, index)) keys.add(parent.key)
   }
@@ -132,6 +150,8 @@ export function AppDevelopmentTree({
 }: AppDevelopmentViewProps): ReactElement {
   const nodes = snapshot?.nodes ?? NO_NODES
   const index = useMemo(() => buildIndex(nodes), [nodes])
+  const complete = snapshot?.complete ?? false
+  const [panelCollapsed, setPanelCollapsed] = useState(false)
   const [search, setSearch] = useState('')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set<string>())
   const [focusKey, setFocusKey] = useState<string | null>(null)
@@ -145,20 +165,73 @@ export function AppDevelopmentTree({
 
   const rows = useMemo(() => {
     const result: TreeRow[] = []
-    const visit = (parent: string | null, level: number): void => {
-      for (const node of index.children.get(parent) ?? []) {
-        if (matches && !matches.has(node.key)) continue
-        const hasChildren = (index.children.get(node.key) ?? []).some(
-          (child) => !matches || matches.has(child.key),
-        )
+    const addNodes = (
+      items: ProductNode[],
+      parentKey: string | null,
+      level: number,
+      heading?: string,
+    ): void => {
+      const visible = items.filter((node) => !matches || matches.has(node.key))
+      visible.forEach((node, position) => {
+        const hasChildren =
+          (index.children.get(node.key) ?? []).some(
+            (child) => !matches || matches.has(child.key),
+          ) || visibleReferences(node, index, query).length > 0
         const expanded = hasChildren && (matches !== null || !collapsed.has(node.key))
-        result.push({ node, level, hasChildren, expanded })
-        if (expanded) visit(node.key, level + 1)
-      }
+        result.push({
+          key: node.key,
+          node,
+          parentKey,
+          level,
+          hasChildren,
+          expanded,
+          heading: position === 0 ? heading : undefined,
+        })
+        if (expanded) addChildren(node, level + 1)
+      })
     }
-    visit(null, 1)
+    const addReferences = (owner: ProductNode, level: number): void => {
+      visibleReferences(owner, index, query).forEach((id, position) => {
+        const targets = index.byId.get(id) ?? []
+        const source = targets.length === 1 ? targets[0] : undefined
+        const problem = targets.length > 1 ? '引用冲突' : complete ? '引用缺失' : '引用待核对'
+        result.push({
+          key: `ref:${owner.key}:${id}`,
+          node: source ?? owner,
+          parentKey: owner.key,
+          level,
+          hasChildren: false,
+          expanded: false,
+          heading: position === 0 ? '引用内容（只读）' : undefined,
+          reference: {
+            name: source?.name ?? id,
+            tag: source ? (source.bindable ? '引用' : '引用待核对') : problem,
+            broken: !source?.bindable,
+            title: source
+              ? `只读引用 · 点击定位来源 ${source.path}`
+              : `${problem} · ${id} · 点击查看使用方的诊断`,
+          },
+        })
+      })
+    }
+    const addChildren = (parent: ProductNode, level: number): void => {
+      const items = index.children.get(parent.key) ?? []
+      if (parent.kind !== 'feature') {
+        addNodes(items, parent.key, level)
+        addReferences(parent, level)
+        return
+      }
+      const screens = items.filter((item) => item.kind === 'screen')
+      const scenes = items.filter((item) => item.kind === 'scene')
+      const nested = items.filter((item) => item.kind === 'feature' || item.kind === 'group')
+      addNodes(screens, parent.key, level, `自有画面（${screens.length}）`)
+      addNodes(scenes, parent.key, level, `自有场景（${scenes.length}）`)
+      addReferences(parent, level)
+      addNodes(nested, parent.key, level, '下级功能')
+    }
+    addNodes(index.children.get(null) ?? [], null, 1)
     return result
-  }, [index, matches, collapsed])
+  }, [index, matches, collapsed, query, complete])
 
   useEffect(() => {
     if (!selected) {
@@ -170,6 +243,7 @@ export function AppDevelopmentTree({
     if (!live || handledReveal.current === token) return
     handledReveal.current = token
     const parents = ancestorsOf(live, index)
+    setPanelCollapsed(false)
     setCollapsed((current) => {
       const next = new Set(current)
       for (const parent of parents) next.delete(parent.key)
@@ -185,7 +259,7 @@ export function AppDevelopmentTree({
       rowElements.current.get(scrollTarget.key)?.scrollIntoView({ block: 'nearest' })
   }, [scrollTarget])
 
-  const tabKey = rows.some((row) => row.node.key === focusKey) ? focusKey : rows[0]?.node.key
+  const tabKey = rows.some((row) => row.key === focusKey) ? focusKey : rows[0]?.key
 
   const setExpanded = (key: string, expanded: boolean): void => {
     setCollapsed((current) => {
@@ -207,24 +281,24 @@ export function AppDevelopmentTree({
   ): void => {
     switch (event.key) {
       case 'ArrowDown':
-        focusRow(rows[position + 1]?.node.key)
+        focusRow(rows[position + 1]?.key)
         break
       case 'ArrowUp':
-        focusRow(rows[position - 1]?.node.key)
+        focusRow(rows[position - 1]?.key)
         break
       case 'Home':
-        focusRow(rows[0]?.node.key)
+        focusRow(rows[0]?.key)
         break
       case 'End':
-        focusRow(rows[rows.length - 1]?.node.key)
+        focusRow(rows[rows.length - 1]?.key)
         break
       case 'ArrowRight':
-        if (row.expanded) focusRow(rows[position + 1]?.node.key)
-        else if (row.hasChildren) setExpanded(row.node.key, true)
+        if (row.expanded) focusRow(rows[position + 1]?.key)
+        else if (row.hasChildren) setExpanded(row.key, true)
         break
       case 'ArrowLeft':
-        if (row.expanded && !matches) setExpanded(row.node.key, false)
-        else focusRow(row.node.parentKey)
+        if (row.expanded && !matches) setExpanded(row.key, false)
+        else focusRow(row.parentKey)
         break
       case 'Enter':
       case ' ':
@@ -246,31 +320,52 @@ export function AppDevelopmentTree({
     <section className="appdev-tree" aria-label="功能目录">
       <header className="appdev-tree-head">
         <span>功能目录</span>
-        <button
-          type="button"
-          className="appdev-icon-button"
-          title="重新扫描"
-          aria-label="重新扫描"
-          onClick={onRefresh}
-        >
-          <RefreshIcon />
-        </button>
+        <div className="appdev-tree-tools">
+          <button
+            type="button"
+            className="appdev-icon-button"
+            title="重新扫描"
+            aria-label="重新扫描"
+            onClick={onRefresh}
+          >
+            <RefreshIcon />
+          </button>
+          <button
+            type="button"
+            className="appdev-collapse-button"
+            title={panelCollapsed ? '展开功能目录' : '收起功能目录'}
+            aria-expanded={!panelCollapsed}
+            onClick={() => setPanelCollapsed(!panelCollapsed)}
+          >
+            <span
+              className={`appdev-chevron${panelCollapsed ? '' : ' is-open'}`}
+              aria-hidden="true"
+            >
+              <svg viewBox="0 0 16 16">
+                <path d="m6 4 4 4-4 4" />
+              </svg>
+            </span>
+            {panelCollapsed ? '展开' : '收起'}
+          </button>
+        </div>
       </header>
-      <div className="appdev-search">
-        <input
-          type="search"
-          value={search}
-          placeholder="搜索功能、画面、路径"
-          aria-label="搜索功能目录"
-          onChange={(event) => setSearch(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && search) {
-              event.stopPropagation()
-              setSearch('')
-            }
-          }}
-        />
-      </div>
+      {!panelCollapsed && (
+        <div className="appdev-search">
+          <input
+            type="search"
+            value={search}
+            placeholder="搜索功能、画面、路径"
+            aria-label="搜索功能目录"
+            onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && search) {
+                event.stopPropagation()
+                setSearch('')
+              }
+            }}
+          />
+        </div>
+      )}
       {notice && (
         <div className="appdev-tree-notice" role="status">
           {notice}
@@ -279,63 +374,81 @@ export function AppDevelopmentTree({
       {snapshot && !snapshot.complete && nodes.length > 0 && (
         <div className="appdev-tree-notice">扫描不完整，可能有内容未显示</div>
       )}
-      <div className="appdev-tree-scroll">
-        {emptyText ? (
-          <div className="appdev-tree-empty" role="status">
-            {emptyText}
-          </div>
-        ) : (
-          <div role="tree" aria-label="产品功能树">
-            {rows.map((row, position) => {
-              const { node } = row
-              const active = live?.key === node.key
-              return (
-                <div
-                  key={node.key}
-                  ref={(element) => {
-                    if (element) rowElements.current.set(node.key, element)
-                    else rowElements.current.delete(node.key)
-                  }}
-                  role="treeitem"
-                  aria-level={row.level}
-                  aria-selected={active}
-                  aria-expanded={row.hasChildren ? row.expanded : undefined}
-                  tabIndex={node.key === tabKey ? 0 : -1}
-                  className={`appdev-row${active ? ' is-active' : ''}`}
-                  style={{ paddingLeft: 6 + (row.level - 1) * 14 }}
-                  title={`${KIND_LABEL[node.kind]} · ${node.path}`}
-                  onFocus={() => setFocusKey(node.key)}
-                  onClick={() => onSelect(node)}
-                  onKeyDown={(event) => handleKeyDown(event, row, position)}
-                >
-                  <span
-                    className={`appdev-chevron${row.expanded ? ' is-open' : ''}`}
-                    aria-hidden="true"
-                    onClick={(event) => {
-                      if (!row.hasChildren || matches) return
-                      event.stopPropagation()
-                      setExpanded(node.key, !row.expanded)
-                    }}
-                  >
-                    {row.hasChildren && (
-                      <svg viewBox="0 0 16 16">
-                        <path d="m6 4 4 4-4 4" />
-                      </svg>
+      {!panelCollapsed && (
+        <div className="appdev-tree-scroll">
+          {emptyText ? (
+            <div className="appdev-tree-empty" role="status">
+              {emptyText}
+            </div>
+          ) : (
+            <div role="tree" aria-label="产品功能树">
+              {rows.map((row, position) => {
+                const { node, reference } = row
+                const active = !reference && live?.key === node.key
+                const indent = 6 + (row.level - 1) * 14
+                return (
+                  <Fragment key={row.key}>
+                    {row.heading && (
+                      <div
+                        className="appdev-tree-group"
+                        aria-hidden="true"
+                        style={{ paddingLeft: indent + 4 }}
+                      >
+                        {row.heading}
+                      </div>
                     )}
-                  </span>
-                  <KindIcon kind={node.kind} />
-                  <span className="appdev-row-name">{node.name}</span>
-                  {node.issues.length > 0 && (
-                    <span className="appdev-row-issue" title={node.issues.join('\n')}>
-                      待核对
-                    </span>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </div>
+                    <div
+                      ref={(element) => {
+                        if (element) rowElements.current.set(row.key, element)
+                        else rowElements.current.delete(row.key)
+                      }}
+                      role="treeitem"
+                      aria-level={row.level}
+                      aria-selected={active}
+                      aria-expanded={row.hasChildren ? row.expanded : undefined}
+                      tabIndex={row.key === tabKey ? 0 : -1}
+                      className={`appdev-row${active ? ' is-active' : ''}`}
+                      style={{ paddingLeft: indent }}
+                      title={reference?.title ?? `${KIND_LABEL[node.kind]} · ${node.path}`}
+                      onFocus={() => setFocusKey(row.key)}
+                      onClick={() => onSelect(node)}
+                      onKeyDown={(event) => handleKeyDown(event, row, position)}
+                    >
+                      <span
+                        className={`appdev-chevron${row.expanded ? ' is-open' : ''}`}
+                        aria-hidden="true"
+                        onClick={(event) => {
+                          if (!row.hasChildren || matches) return
+                          event.stopPropagation()
+                          setExpanded(row.key, !row.expanded)
+                        }}
+                      >
+                        {row.hasChildren && (
+                          <svg viewBox="0 0 16 16">
+                            <path d="m6 4 4 4-4 4" />
+                          </svg>
+                        )}
+                      </span>
+                      <KindIcon kind={reference?.broken ? 'screen' : node.kind} />
+                      <span className="appdev-row-name">{reference?.name ?? node.name}</span>
+                      {reference && (
+                        <span className={`appdev-tag${reference.broken ? ' is-error' : ''}`}>
+                          {reference.tag}
+                        </span>
+                      )}
+                      {!reference && node.issues.length > 0 && (
+                        <span className="appdev-row-issue" title={node.issues.join('\n')}>
+                          待核对
+                        </span>
+                      )}
+                    </div>
+                  </Fragment>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   )
 }
@@ -486,7 +599,8 @@ function NodeDetail({
   const children = isLive ? (index.children.get(node.key) ?? []) : []
   const feature = [...parents].reverse().find((parent) => parent.kind === 'feature')
   const sameId = node.id ? (index.byId.get(node.id) ?? []) : []
-  const otherPlaces = sameId.filter((item) => !isLive || item.key !== node.key)
+  const otherPlaces =
+    isLive && node.bindable ? [] : sameId.filter((item) => !isLive || item.key !== node.key)
   const references = isLive ? [...new Set(node.references)] : []
   const usedBy =
     isLive && node.id && sameId.length === 1
@@ -513,17 +627,25 @@ function NodeDetail({
 
   return (
     <>
-      <nav className="appdev-breadcrumb" aria-label="对象位置">
-        {parents.map((parent) => (
-          <span key={parent.key}>
-            <button type="button" onClick={() => onSelect(parent)}>
-              {parent.name}
-            </button>
-            <i aria-hidden="true">/</i>
+      <div className="appdev-objectbar">
+        <nav className="appdev-breadcrumb" aria-label="对象位置">
+          {parents.map((parent) => (
+            <span key={parent.key}>
+              <button type="button" onClick={() => onSelect(parent)}>
+                {parent.name}
+              </button>
+              <i aria-hidden="true">/</i>
+            </span>
+          ))}
+          <span aria-current="page">{node.name}</span>
+        </nav>
+        {node.kind !== 'group' && (
+          <span className="appdev-round">
+            <span>轮次</span>
+            <strong>{node.roundId ?? '未分轮'}</strong>
           </span>
-        ))}
-        <span aria-current="page">{node.name}</span>
-      </nav>
+        )}
+      </div>
       <header className="appdev-detail-head">
         <div className="appdev-heading">
           <h1>
@@ -584,12 +706,10 @@ function NodeDetail({
               </dd>
             </div>
           )}
-          {node.kind !== 'group' && (
+          {usedBy.length > 0 && (
             <div>
-              <dt>轮次</dt>
-              <dd className={node.roundId ? 'appdev-mono' : undefined}>
-                {node.roundId ?? '未分轮'}
-              </dd>
+              <dt>来源</dt>
+              <dd>在此处维护，使用方只读引用</dd>
             </div>
           )}
         </dl>

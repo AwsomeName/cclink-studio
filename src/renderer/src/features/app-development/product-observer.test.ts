@@ -1,6 +1,6 @@
 import { it, expect, vi, afterEach } from 'vitest'
 import type { FsWatchDirEvent } from '@shared/ipc/fs'
-import type { ProductSnapshot } from '@shared/app-development'
+import type { ProductScan as ProductSnapshot } from '@shared/app-development'
 import { observeProduct } from './product-observer'
 
 afterEach(() => {
@@ -15,6 +15,10 @@ it('ignores build churn outside product, rejects a dirty scan and resubscribes o
     return stop
   })
   const snapshot: ProductSnapshot = {
+    workspacePath: '/x',
+    productRoot: 'product',
+    activationGeneration: 1,
+    scanSequence: 1,
     complete: true,
     productId: 'p',
     nodes: [],
@@ -31,7 +35,12 @@ it('ignores build churn outside product, rejects a dirty scan and resubscribes o
         }),
     )
   const publish = vi.fn()
-  const session = observeProduct({ watchDir, scanProduct }, '/x', publish, vi.fn())
+  const session = observeProduct(
+    { watchDir, scanProduct, cancelProductScan: vi.fn() },
+    '/x',
+    publish,
+    vi.fn(),
+  )
   await vi.advanceTimersByTimeAsync(10)
   const changed = (filePath: string) => emit({ event: 'add', watchId: 'test', filePath })
   changed('/x/node_modules/out')
@@ -54,4 +63,38 @@ it('ignores build churn outside product, rejects a dirty scan and resubscribes o
   await vi.advanceTimersByTimeAsync(400)
   expect(stop).toHaveBeenCalledTimes(2)
   expect(publish).toHaveBeenCalledTimes(2)
+})
+
+it('cancels just the active request and never publishes a late result after closing', async () => {
+  vi.useFakeTimers()
+  const stop = vi.fn()
+  const cancelProductScan = vi.fn(async () => true)
+  const scanProduct = vi.fn(async (_root: string, _id: string): Promise<ProductSnapshot> => {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    return {
+      workspacePath: '/a',
+      productRoot: 'product',
+      activationGeneration: 1,
+      scanSequence: 1,
+      complete: true,
+      productId: 'p',
+      status: 'empty',
+      nodes: [],
+      issues: [],
+    }
+  })
+  const publish = vi.fn()
+  const session = observeProduct(
+    { watchDir: async () => stop, scanProduct, cancelProductScan },
+    '/a',
+    publish,
+    vi.fn(),
+  )
+  await vi.advanceTimersByTimeAsync(5)
+  session.stop()
+  session.stop()
+  expect(stop).toHaveBeenCalledOnce()
+  expect(cancelProductScan).toHaveBeenCalledWith(scanProduct.mock.calls[0]![1])
+  await vi.advanceTimersByTimeAsync(250)
+  expect(publish).not.toHaveBeenCalled()
 })

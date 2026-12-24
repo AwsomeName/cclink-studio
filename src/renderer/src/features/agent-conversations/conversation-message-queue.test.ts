@@ -1567,3 +1567,42 @@ describe('conversation message queue', () => {
     expect(restored.conversations[id].queuedMessages?.at(-1)?.content).toBe('queued-19')
   })
 })
+
+it('restores a rejected product send to the originating screen after switching to an empty screen', async () => {
+  const { api, controller } = harness()
+  const a = { key: 'read', name: '阅读页', path: 'product/a', target: 'screen-a', round: 'r1' }
+  const b = { ...a, key: 'list', name: '列表', target: 'screen-b' }
+  const store = useAgentStore.getState()
+  store.setProductContext(id, a)
+  store.setInput('核对收藏', id)
+  api.sendMessage.mockImplementationOnce(async () => {
+    store.setProductContext(id, b)
+    return { success: false, error: 'busy' }
+  })
+  await expect(controller.send('核对收藏')).resolves.toMatchObject({ status: 'failed' })
+  expect(api.sendMessage).toHaveBeenCalledOnce()
+  expect(JSON.stringify(api.sendMessage.mock.calls[0])).toContain('screen-a')
+  expect(conversation().productContext).toEqual(b)
+  expect(conversation().input).toEqual('')
+  store.setProductContext(id, a)
+  expect(conversation().input).toEqual('核对收藏')
+})
+
+it('keeps typing on the same object during a rescan, pausing new sends until verified', async () => {
+  const { api, controller } = harness()
+  const context = { key: 'a', target: 'feature', name: '离线收藏', path: 'product/a', round: 'r1' }
+  const store = useAgentStore.getState()
+  store.setProductContext(id, context)
+  store.setInput('核对', id)
+  store.setProductContext(id, { ...context, checking: true })
+  store.setInput(conversation().input + '离线体验', id)
+  await expect(controller.send(conversation().input)).resolves.toMatchObject({
+    status: 'failed',
+    error: expect.stringContaining('核对产品目录'),
+  })
+  expect(api.sendMessage).not.toHaveBeenCalled()
+  store.setProductContext(id, context)
+  expect(conversation().input).toBe('核对离线体验')
+  await expect(controller.send(conversation().input)).resolves.toMatchObject({ status: 'accepted' })
+  expect(api.sendMessage).toHaveBeenCalledOnce()
+})

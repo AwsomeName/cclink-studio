@@ -17,9 +17,11 @@ interface Draft {
   order: string[]
   /** 最近的所属功能，功能节点指向自身。 */
   feature: Draft | null
-  /** 身份或轮次不可靠，影响自身和全部后代。 */
+  /** 身份不可靠，影响自身和全部后代。 */
   identityBlocked: boolean
-  /** 仅影响自身，例如断引用。 */
+  /** 轮次不可靠，影响本功能及其画面、场景，不影响有独立轮次的子功能。 */
+  roundBlocked: boolean
+  /** 影响自身和引用方，例如断引用，不影响后代。 */
   selfBlocked: boolean
 }
 
@@ -62,10 +64,13 @@ export async function scanProduct(
 }
 
 class ProductScanner {
-  private readonly issues: string[] = []
+  /** 使扫描不完整的原因，逐条保留，不受普通提示的数量上限影响。 */
+  private readonly failures: string[] = []
+  private readonly notices: string[] = []
   private readonly roots: Draft[] = []
   private rootOrder: string[] = []
   private productId: string | null = null
+  private legacyLocalIds = false
   private complete = true
   private stopped = false
   private entryCount = 0
@@ -108,23 +113,24 @@ class ProductScanner {
     }
     const result = await this.readYaml(`${ROOT}/${PRODUCT_FILE}`, entry)
     if (!result.ok) {
-      this.report(`product/product.yaml ${result.reason}`)
+      this.incomplete(`product/product.yaml ${result.reason}`)
       return
     }
     const primary = readId(result.data.id)
     const legacy = readId(result.data.productId)
     if (primary.state === 'invalid' || legacy.state === 'invalid') {
-      this.report('product/product.yaml 产品标识无效')
+      this.incomplete('product/product.yaml 产品标识无效')
     } else if (
       primary.state === 'valid' &&
       legacy.state === 'valid' &&
       primary.value !== legacy.value
     ) {
-      this.report('product/product.yaml 的 id 与 productId 不一致')
+      this.incomplete('product/product.yaml 的 id 与 productId 不一致')
     } else if (primary.state === 'valid') {
       this.productId = primary.value
     } else if (legacy.state === 'valid') {
       this.productId = legacy.value
+      this.legacyLocalIds = result.data.schemaVersion === undefined
     } else {
       this.report('product/product.yaml 缺少产品标识')
     }
@@ -150,7 +156,8 @@ class ProductScanner {
       const reserved = RESERVED.has(entry.name)
 
       if (entry.symbolicLink) {
-        if (entry.name === NODE_FILE || entry.name === PRODUCT_FILE) continue // 已单独诊断
+        // node.yaml 和产品根的 product.yaml 已单独诊断。
+        if (entry.name === NODE_FILE || (!owner && entry.name === PRODUCT_FILE)) continue
         const message = `${childPath} 是符号链接，未扫描`
         // 保留目录可能藏有对象或轮次身份，普通链接按约定不属于产品树。
         if (reserved) this.blockOwner(owner, message)
@@ -200,7 +207,8 @@ class ProductScanner {
     if (nodeEntry) {
       this.attach(draft, parent)
     } else if (draft.children.length > 0 || draft.node.issues.length > 0) {
-      blockIdentity(draft, '缺少 node.yaml，按下层内容推断为分组')
+      // 下层节点有自己的标识，不因分组未登记而失去绑定。
+      blockSelf(draft, '缺少 node.yaml，按下层内容推断为分组')
       this.attach(draft, parent)
     }
   }
@@ -218,16 +226,19 @@ class ProductScanner {
     if (!structured) return
 
     const records: Entry[] = []
+    let skippedYaml = false
     for (const entry of entries) {
       if (entry.name.startsWith('.') || entry.name === NODE_FILE) continue
+      const yamlLike = /\.ya?ml$/i.test(entry.name)
       if (entry.name.endsWith(YAML_EXT)) records.push(entry)
-      else if (entry.symbolicLink || entry.type === 'directory' || entry.name.endsWith('.yml')) {
+      else if (entry.symbolicLink || entry.type === 'directory' || yamlLike) {
         this.report(`${path}/${entry.name} 不是受支持的 .yaml 文件，未读取`)
+        if (yamlLike) skippedYaml = true
       }
     }
 
     if (name === 'rounds') {
-      await this.scanRounds(path, records, owner)
+      await this.scanRounds(path, records, owner, skippedYaml)
       return
     }
     for (const entry of records) {
@@ -248,7 +259,7 @@ class ProductScanner {
     if (data && data.kind !== undefined && data.kind !== kind) {
       blockIdentity(draft, '节点类型与所在目录不一致')
     }
-    if (!draft.feature) blockIdentity(draft, '不在任何功能内')
+    if (owner?.node.kind !== 'feature') blockIdentity(draft, '不直接属于任何功能')
     this.attach(draft, owner)
   }
 
@@ -269,6 +280,9 @@ class ProductScanner {
       blockIdentity(draft, id.state === 'missing' ? '缺少标识' : '标识无效')
     }
 
+    if ([data.description, data.summary].some((v) => v != null && typeof v !== 'string')) {
+      blockSelf(draft, '说明正文格式无效')
+    }
     draft.node.description = readDescription(data)
     const order = readOrder(data.order)
     if (order) draft.order = order
@@ -280,7 +294,13 @@ class ProductScanner {
     return data
   }
 
-  private async scanRounds(path: string, entries: Entry[], owner: Draft | null): Promise<void> {
+  /** skippedYaml 表示有未读取的疑似记录，此时末轮不可证明。 */
+  private async scanRounds(
+    path: string,
+    entries: Entry[],
+    owner: Draft | null,
+    skippedYaml: boolean,
+  ): Promise<void> {
     if (!owner || owner.node.kind !== 'feature') {
       const message = `${path} 不在功能内，轮次未采用`
       if (owner) owner.node.issues.push(message)
@@ -288,9 +308,18 @@ class ProductScanner {
       return
     }
 
+    if (owner.node.id === null) {
+      owner.node.issues.push('功能标识不可靠，轮次未采用')
+      return
+    }
+
     const rounds: Round[] = []
-    let valid = true
+    let valid = !skippedYaml
     for (const entry of entries) {
+      if (this.stopped) {
+        valid = false
+        break
+      }
       const result = await this.readYaml(`${path}/${entry.name}`, entry)
       if (!result.ok) {
         valid = false
@@ -314,8 +343,12 @@ class ProductScanner {
     }
 
     const current = valid ? resolveCurrentRound(rounds) : { id: null, issue: '记录不完整' }
-    if (current.issue) blockIdentity(owner, `轮次待核对：${current.issue}`)
-    else owner.node.roundId = current.id
+    if (current.issue) {
+      owner.roundBlocked = true
+      owner.node.issues.push(`轮次待核对：${current.issue}`)
+    } else {
+      owner.node.roundId = current.id
+    }
   }
 
   private finish(): ProductSnapshot {
@@ -331,6 +364,19 @@ class ProductScanner {
 
     for (const [id, matches] of byId) {
       if (matches.length < 2) continue
+      // Only the legacy productId-only format has feature-local screen and scene IDs.
+      // A bare reference to two sources remains ambiguous in either format.
+      if (
+        this.legacyLocalIds &&
+        matches.every(
+          (m) =>
+            (m.node.kind === 'screen' || m.node.kind === 'scene') &&
+            m.feature?.node.id &&
+            byId.get(m.feature.node.id)?.length === 1,
+        ) &&
+        new Set(matches.map((m) => m.feature?.node.id)).size === matches.length
+      )
+        continue
       const paths = matches.slice(0, MAX_LISTED_PATHS).map((draft) => draft.node.path)
       const suffix = matches.length > paths.length ? `等 ${matches.length} 处` : ''
       const message = `标识 ${id} 重复：${paths.join('、')}${suffix}`
@@ -348,13 +394,14 @@ class ProductScanner {
       }
     }
 
+    const blocked = new Set<Draft>()
+    collectBlocked(this.roots, false, blocked)
+    blockDependents(drafts, blocked)
+
     const nodes: ProductNode[] = []
-    this.emit(this.roots, this.rootOrder, false, nodes)
+    this.emit(this.roots, this.rootOrder, blocked, nodes)
     if (nodes.length === 0 && this.complete) return this.snapshot('empty', nodes)
-    const ready =
-      this.complete &&
-      this.productId !== null &&
-      drafts.every((draft) => !draft.identityBlocked && !draft.selfBlocked)
+    const ready = this.complete && this.productId !== null && blocked.size === 0
     return this.snapshot(ready ? 'ready' : 'partial', nodes)
   }
 
@@ -362,20 +409,15 @@ class ProductScanner {
   private emit(
     siblings: Draft[],
     order: string[],
-    ancestorBlocked: boolean,
+    blocked: Set<Draft>,
     output: ProductNode[],
   ): void {
     for (const draft of sortSiblings(siblings, order)) {
       const { node, feature } = draft
-      const blocked = ancestorBlocked || draft.identityBlocked
       node.featureId = feature?.node.id ?? null
       node.roundId = feature?.node.roundId ?? null
       node.bindable =
-        this.complete &&
-        this.productId !== null &&
-        node.id !== null &&
-        !blocked &&
-        !draft.selfBlocked
+        this.complete && this.productId !== null && node.id !== null && !blocked.has(draft)
       output.push(node)
       this.emit(draft.children, draft.order, blocked, output)
     }
@@ -391,7 +433,7 @@ class ProductScanner {
     if (countEntries) {
       this.entryCount += entries.length
       if (this.entryCount > MAX_ENTRIES) {
-        this.stop('目录条目数量达到扫描上限')
+        this.stop(`${path} 未扫描，目录条目数量达到扫描上限`)
         return null
       }
     }
@@ -403,7 +445,7 @@ class ProductScanner {
     if (entry.type !== 'file') return { ok: false, reason: '不是文件' }
     if (this.stopped) return { ok: false, reason: '因扫描上限未读取' }
     if (this.yamlCount >= MAX_YAML_FILES) {
-      this.stop('资料文件数量达到扫描上限')
+      this.stop(`${path} 未读取，资料文件数量达到扫描上限`)
       return { ok: false, reason: '因扫描上限未读取' }
     }
     this.yamlCount += 1
@@ -413,7 +455,7 @@ class ProductScanner {
     if (!info || info.type !== 'file') return { ok: false, reason: '无法读取' }
     if (info.size > MAX_YAML_BYTES) return { ok: false, reason: '超过文件体积上限' }
     if (this.byteCount + info.size > MAX_TOTAL_BYTES) {
-      this.stop('资料总体积达到扫描上限')
+      this.stop(`${path} 未读取，资料总体积达到扫描上限`)
       return { ok: false, reason: '因扫描上限未读取' }
     }
 
@@ -422,6 +464,10 @@ class ProductScanner {
     // stat 之后文件可能变大，解析前按实际内容再核对。
     const bytes = Buffer.byteLength(file.content, 'utf8')
     this.byteCount += bytes
+    if (this.byteCount > MAX_TOTAL_BYTES) {
+      this.stop(path + ' 读取时超过资料总体积上限')
+      return { ok: false, reason: '超过资料总体积上限' }
+    }
     if (bytes > MAX_YAML_BYTES) return { ok: false, reason: '超过文件体积上限' }
     return parseYaml(file.content)
   }
@@ -464,12 +510,12 @@ class ProductScanner {
 
   private incomplete(message: string): void {
     this.complete = false
-    this.report(message)
+    this.failures.push(message)
   }
 
   private report(message: string): void {
-    if (this.issues.length < MAX_GLOBAL_ISSUES) this.issues.push(message)
-    else if (this.issues.length === MAX_GLOBAL_ISSUES) this.issues.push('其余提示已省略')
+    if (this.notices.length < MAX_GLOBAL_ISSUES) this.notices.push(message)
+    else if (this.notices.length === MAX_GLOBAL_ISSUES) this.notices.push('其余提示已省略')
   }
 
   private failure(message: string): ProductSnapshot {
@@ -483,7 +529,7 @@ class ProductScanner {
       status,
       complete: this.complete,
       nodes,
-      issues: this.issues,
+      issues: [...this.failures, ...this.notices],
     }
   }
 }
@@ -513,6 +559,7 @@ function createDraft(
     order: [],
     feature: parent?.feature ?? null,
     identityBlocked: false,
+    roundBlocked: false,
     selfBlocked: false,
   }
 }
@@ -525,6 +572,36 @@ function blockIdentity(draft: Draft, message: string): void {
 function blockSelf(draft: Draft, message: string): void {
   draft.selfBlocked = true
   draft.node.issues.push(message)
+}
+
+/** 收集因自身、上级身份或所属功能轮次而受限的节点。 */
+function collectBlocked(drafts: Draft[], ancestorBlocked: boolean, blocked: Set<Draft>): void {
+  for (const draft of drafts) {
+    const inherited = ancestorBlocked || draft.identityBlocked
+    if (inherited || draft.selfBlocked || draft.feature?.roundBlocked) blocked.add(draft)
+    collectBlocked(draft.children, inherited, blocked)
+  }
+}
+
+/** 沿引用逐级限制使用方。每个节点最多入队一次，循环引用也会终止。 */
+function blockDependents(drafts: Draft[], blocked: Set<Draft>): void {
+  const usersByTarget = new Map<string, Draft[]>()
+  for (const draft of drafts) {
+    for (const target of draft.node.references) {
+      const users = usersByTarget.get(target)
+      if (users) users.push(draft)
+      else usersByTarget.set(target, [draft])
+    }
+  }
+  // Set 迭代会继续访问循环中新加入的节点。
+  for (const { node } of blocked) {
+    if (node.id === null) continue
+    for (const user of usersByTarget.get(node.id) ?? []) {
+      if (blocked.has(user)) continue
+      blockSelf(user, `引用目标 ${node.id} 待核对`)
+      blocked.add(user)
+    }
+  }
 }
 
 function flatten(drafts: Draft[]): Draft[] {
