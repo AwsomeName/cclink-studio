@@ -21,18 +21,20 @@ export function CloseButton({ onClose }: { onClose: () => void }): React.ReactEl
 /** One remote host: nothing from this machine or any other host is shown here. */
 export function RemoteHostPanel({
   host,
+  allowRefreshOnOpen = true,
   now,
   onClose,
   onRoutes,
 }: {
   host: RemoteHostView
+  allowRefreshOnOpen?: boolean
   now: number
   onRoutes?: (id: string) => void
   onClose: () => void
 }): React.ReactElement {
   // Only the state at open time decides: a reconnect finishing later must not start a probe.
   const [refreshOnOpen] = useState(
-    !host.manage && (host.status === 'online' || host.status === 'checked'),
+    allowRefreshOnOpen && !host.manage && (host.status === 'online' || host.status === 'checked'),
   )
   useEffect(() => {
     // Never probes unchecked hosts and never reconnects by itself.

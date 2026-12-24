@@ -120,8 +120,14 @@ export function QuotaStatusItem(): React.ReactElement {
   const local = board?.nodes.find((node) => node.source === 'local')
   const localRefreshError = localError ?? (local?.errorCode === 'TIMEOUT' ? local.detail : null)
   const refreshError = remote ? null : localRefreshError
-  const hostState = remote ? (remoteHost ? hostQuotaState(remoteHost) : missingText) : ''
+  const hasReading = summary.primary !== null && summary.primary.used !== null
+  const hostState = remote
+    ? remoteHost
+      ? hostQuotaState(remoteHost, hasReading)
+      : missingText
+    : ''
   const showSegments = !hostState && summary.mode === 'segments'
+  const partialFailure = showSegments && !!remoteHost?.quotaFailed
   const failed = remote ? hostState === '刷新失败' : !!refreshError && !showSegments
   const firstProbe = refreshing && summary.mode === 'unchecked'
   const machine = remoteHost?.name ?? remote?.name ?? '本机'
@@ -138,8 +144,10 @@ export function QuotaStatusItem(): React.ReactElement {
     .filter(Boolean)
     .join('\n')
   const refreshLocal = () => {
+    // An earlier cancel may still be watching a full refresh; it must not cancel a new request.
+    cancelSubscription.current?.()
+    cancelSubscription.current = null
     if (localRefreshing) {
-      cancelSubscription.current?.()
       cancelSubscription.current = cancelThisMachine()
     } else {
       void useRuntimeQuotaStore.getState().refreshThisMachine()
@@ -159,7 +167,13 @@ export function QuotaStatusItem(): React.ReactElement {
     ? `${refreshing ? '取消刷新' : '刷新'}${machine}运行时额度`
     : `${machine} 暂不可刷新额度`
 
-  const selected = panel?.kind === 'host' ? hosts.find((host) => host.id === panel.id) : undefined
+  // Keep the panel open if the board arrives after the user has already opened it.
+  const selected =
+    panel?.kind === 'host'
+      ? hosts.find((host) => host.id === panel.id)
+      : panel?.kind === 'missing'
+        ? remoteHost
+        : undefined
   const right = !!panel?.right
   const projectPanel: Panel = !remote
     ? { kind: 'local', right: true }
@@ -169,7 +183,7 @@ export function QuotaStatusItem(): React.ReactElement {
   const gone =
     (panel?.kind === 'host' && !selected) ||
     (panel?.kind === 'overview' && hosts.length === 0) ||
-    (panel?.kind === 'missing' && (!remote || !!remoteHost))
+    (panel?.kind === 'missing' && !remote)
   const open = panel !== null && !gone
   useEffect(() => {
     if (gone) setPanel(null)
@@ -232,7 +246,7 @@ export function QuotaStatusItem(): React.ReactElement {
           ref={triggerRef}
           data-status-item="runtime-quota"
           title={`运行时额度（已用比例 · 点击${right ? '收起' : '展开'}详情）\n${statusTitle}`}
-          aria-label={`${machine} · ${statusLabel}${refreshError ? ` · 刷新失败：${refreshError}` : ''}`}
+          aria-label={`${machine} · ${statusLabel}${refreshError ? ` · 刷新失败：${refreshError}` : partialFailure ? ' · 部分额度刷新失败' : ''}`}
           aria-expanded={right}
           aria-haspopup="dialog"
           aria-busy={refreshing}
@@ -260,16 +274,16 @@ export function QuotaStatusItem(): React.ReactElement {
               {summary.mode === 'unknown'
                 ? '额度未知'
                 : summary.mode === 'no-subscription'
-                  ? remote
-                    ? '暂无额度'
-                    : '订阅额度 · 未接入'
+                  ? summary.label
                   : refreshing
                     ? '检查中…'
                     : '未检查'}
             </span>
           )}
-          {showSegments && <span className="rq-used">已用</span>}
-          {refreshError && !failed && (
+          {showSegments && hasReading && (
+            <span className="rq-used">{refreshError ? '上次' : '已用'}</span>
+          )}
+          {(refreshError || partialFailure) && !failed && (
             <span className="rq-warn-mark" aria-hidden="true">
               !
             </span>
@@ -346,7 +360,7 @@ export function QuotaStatusItem(): React.ReactElement {
               )}
             </nav>
           )}
-          {panelKind === 'missing' && remote && (
+          {panelKind === 'missing' && remote && !selected && (
             <>
               <header className="rq-head">
                 <strong className="rq-ellipsis">{remote.name}</strong>
@@ -389,6 +403,7 @@ export function QuotaStatusItem(): React.ReactElement {
               }}
               key={selected.id}
               host={selected}
+              allowRefreshOnOpen={panelKind !== 'missing'}
               now={now}
               onClose={close}
             />

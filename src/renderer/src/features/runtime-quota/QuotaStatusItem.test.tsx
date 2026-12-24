@@ -381,6 +381,7 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     expect(document.querySelector('.rq-popover-body')).toBeNull()
     expect(quotaText()).toContain('书房·2')
     expect(quotaText()).toContain('暂无额度')
+    expect(document.querySelector(quotaTrigger)?.getAttribute('aria-label')).toContain('暂无额度')
     expect(quotaText()).not.toContain('%')
     expect(document.querySelector<HTMLButtonElement>('.rq-refresh-btn')?.disabled).toBe(true)
     remote.hosts = [{ ...host, stale: true }]
@@ -392,6 +393,101 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     expect(quotaText()).toContain('刷新失败')
     expect(quotaText()).not.toContain('%')
     expect(host.run).not.toHaveBeenCalled()
+  })
+
+  it('在读取中打开详情，快照到达后原位显示该机且不自动探测', () => {
+    activate({
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'a',
+      workspaceId: 'p',
+      path: '/p',
+    })
+    renderItem()
+    click(quotaTrigger)
+    expect(document.querySelector('.rq-popover-body')?.textContent).toContain('读取中')
+    const runtimes = [makeRuntime('codex', 'Codex', [makeWindow(47)])]
+    remote.hosts = [makeHost('codexhost:a', { runtimes })]
+    act(() =>
+      useRuntimeQuotaStore.setState({ board: makeBoard([makeNode('codexhost:a', runtimes)]) }),
+    )
+    expect(document.querySelector('.rq-remote-host')?.textContent).toContain('已用 47%')
+    expect(useRuntimeQuotaStore.getState().refreshIfStale).not.toHaveBeenCalled()
+    click(quotaTrigger)
+    click(quotaTrigger)
+    expect(useRuntimeQuotaStore.getState().refreshIfStale).toHaveBeenCalledExactlyOnceWith({
+      nodeId: 'codexhost:a',
+    })
+  })
+
+  it('部分运行时失败时保留其余有效读数，旧读数只在详情标注上次；全部失败才显示刷新失败', () => {
+    const failed = makeRuntime('claude-code', 'Claude Code', [makeWindow(88, { retained: true })], {
+      status: 'probe-failed',
+    })
+    const view = (runtimes: ComputeSlotRuntime[]) =>
+      hostViews.quotaHost(makeNode('codexhost:a', runtimes), undefined, NOW, 0, false)
+    remote.hosts = [view([makeRuntime('codex', 'Codex', [makeWindow(43)]), failed])]
+    activate({
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'a',
+      workspaceId: 'p',
+      path: '/p',
+    })
+    renderItem()
+    const trigger = () => document.querySelector(quotaTrigger)!
+    expect(quotaText()).toContain('43%')
+    expect(quotaText()).not.toContain('88%')
+    expect(trigger().querySelector('.rq-warn-mark')).not.toBeNull()
+    expect(trigger().getAttribute('aria-label')).toContain('部分额度刷新失败')
+    click(quotaTrigger)
+    const detail = document.querySelector('.rq-popover-body')?.textContent
+    expect(detail).toContain('已用 43%')
+    expect(detail).toContain('上次 88%')
+
+    remote.hosts = [view([failed])]
+    renderItem()
+    expect(quotaText()).toContain('刷新失败')
+    expect(quotaText()).not.toContain('%')
+    remote.hosts = [
+      makeHost('codexhost:a', {
+        quotaFailed: true,
+        runtimes: [makeRuntime('codex', 'Codex', [], { status: 'probe-failed' })],
+      }),
+    ]
+    renderItem()
+    expect(quotaText()).toContain('刷新失败')
+  })
+
+  it('取消全量刷新中的本机探测后重新刷新，不会被上一次取消中断', () => {
+    const cancel = vi.fn()
+    const nodes = (
+      local: ComputeSlotNode['status'],
+      loop: ComputeSlotNode['status'],
+    ): ComputeSlotBoard =>
+      makeBoard([
+        makeNode('local', [], { status: local }),
+        makeNode('codexhost:loop', [], { thisMachine: true, status: loop }),
+      ])
+    useRuntimeQuotaStore.setState({
+      board: nodes('probing', 'online'),
+      busy: new Set(['*']),
+      cancel,
+    })
+    activate({ kind: 'local', path: '/p' })
+    renderItem()
+    click('.rq-refresh-btn')
+    expect(cancel).toHaveBeenCalledExactlyOnceWith('local')
+    act(() => useRuntimeQuotaStore.setState({ board: nodes('online', 'online') }))
+    click('.rq-refresh-btn')
+    expect(useRuntimeQuotaStore.getState().refreshThisMachine).toHaveBeenCalledTimes(1)
+    act(() =>
+      useRuntimeQuotaStore.setState({
+        board: nodes('online', 'probing'),
+        busy: new Set(['*', 'this-machine']),
+      }),
+    )
+    expect(cancel).toHaveBeenCalledTimes(1)
   })
 
   it('跟随真实状态仓库并隔离同名来源、回环、入站共享和退出账号', async () => {

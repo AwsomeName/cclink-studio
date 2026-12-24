@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ComputeSlotNode } from '../../shared/compute-slots'
+import { quotaStatus } from '../../shared/compute-slots'
+import type { CodexHostSlotAdapter } from '../codexhost/codexhost-slot-adapter'
 import { ComputeSlotService } from './compute-slot-service'
 import type { ComputeSlotNodeDescriptor, ComputeSlotSourceAdapter } from './source-adapter'
 
@@ -126,6 +128,55 @@ describe('ComputeSlotService', () => {
       errorCode: 'UNREACHABLE',
     })
     expect(board.nodes[0].runtimes[0].status).toBe('node-offline')
+  })
+
+  it('地址恢复仅说明主机可达，探测失败时保留的额度直到重新读到才算当前值', async () => {
+    const snapshot = node()
+    snapshot.runtimes[0].accounts = [
+      {
+        accountId: 'a',
+        authState: 'authenticated',
+        displayLabel: 'A',
+        plan: null,
+        balance: null,
+        observedAt: 100,
+        windows: [
+          {
+            windowId: 'week',
+            label: '周',
+            scope: null,
+            periodType: 'weekly',
+            usedPercent: 100,
+            resetsAt: null,
+            observedAt: 100,
+          },
+        ],
+      },
+    ]
+    const probe = vi
+      .fn()
+      .mockResolvedValueOnce(snapshot)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(snapshot)
+    let verifiedAt = 0
+    const host = {
+      addresses: () => [{ status: 'selected' }],
+      routes: { verifiedAt: () => verifiedAt },
+    } as unknown as CodexHostSlotAdapter
+    const service = new ComputeSlotService([fakeAdapter(probe)], host, () => 200)
+    const windows = (board: Awaited<ReturnType<typeof service.getBoard>>) =>
+      board.nodes[0].runtimes[0].accounts[0].windows
+    const initial = await service.refresh()
+    expect(quotaStatus(windows(initial))).toBe('exhausted')
+    await service.refresh()
+    verifiedAt = 300
+    const restored = await service.getBoard()
+    expect(restored.nodes[0]).toMatchObject({ online: true, observedAt: 100 })
+    expect(windows(restored)[0]).toMatchObject({ usedPercent: 100, observedAt: 100 })
+    expect(quotaStatus(windows(restored))).toBe('quota-unknown')
+    expect(quotaStatus(windows(initial))).toBe('exhausted')
+    expect(quotaStatus(windows(await service.refresh()))).toBe('exhausted')
+    await service.dispose()
   })
 
   it('取消会中止在途探测并保留原结果', async () => {

@@ -181,7 +181,9 @@ export function quotaHost(
             ? '连接中断，远端任务结果待核对。'
             : '上次检查未能连接到主机，请重新检查。'
           : quotaFailed
-            ? '额度查询失败，旧读数仅供参考。'
+            ? !stale && windows.length
+              ? '部分额度查询失败，标注“上次”的读数仅供参考。'
+              : '额度查询失败，旧读数仅供参考。'
             : reachable && stale && windows.length
               ? '上次读数已失效，请刷新额度。'
               : outdated && status === 'unchecked'

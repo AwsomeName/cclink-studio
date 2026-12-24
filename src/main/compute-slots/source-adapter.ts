@@ -1,4 +1,5 @@
 import type {
+  ComputeSlotAccount,
   ComputeSlotErrorCode,
   ComputeSlotNode,
   ComputeSlotNodeCapabilities,
@@ -42,6 +43,14 @@ export interface ComputeSlotSourceAdapter {
   probeNode(nodeId: string, options: ComputeSlotProbeOptions): Promise<ComputeSlotNode | null>
   observedRuntimes?(nodeId: string): ComputeSlotRuntime[]
   dispose(): Promise<void>
+}
+
+/** A route may become reachable again before the next successful account probe. */
+export function retainQuotaWindows(accounts: readonly ComputeSlotAccount[]): ComputeSlotAccount[] {
+  return accounts.map((account) => ({
+    ...account,
+    windows: account.windows.map((window) => ({ ...window, retained: true })),
+  }))
 }
 
 /** Board status for a node that failed before any content was observed. */

@@ -22,6 +22,7 @@ import {
 } from '../codexhost/codexhost-local-discovery'
 import {
   failedNode,
+  retainQuotaWindows,
   unprobedNode,
   type ComputeSlotNodeDescriptor,
   type ComputeSlotSourceAdapter,
@@ -418,7 +419,11 @@ export class ComputeSlotService {
       observedAt: previous.observedAt,
       platform: node.platform ?? previous.platform,
       sourceVersion: node.sourceVersion ?? previous.sourceVersion,
-      runtimes: previous.runtimes.map((runtime) => ({ ...runtime, status: 'node-offline' })),
+      runtimes: previous.runtimes.map((runtime) => ({
+        ...runtime,
+        status: 'node-offline',
+        accounts: retainQuotaWindows(runtime.accounts),
+      })),
     }
   }
 

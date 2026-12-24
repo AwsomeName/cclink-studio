@@ -17,6 +17,7 @@ import type {
 import { isAgyForeignModelPool, quotaStatus } from '../../shared/compute-slots'
 import {
   failedNode,
+  retainQuotaWindows,
   type ComputeSlotNodeDescriptor,
   type ComputeSlotProbeOptions,
   type ComputeSlotSourceAdapter,
@@ -470,10 +471,7 @@ export function mapCodexHostSnapshot(
       if (current?.accounts.length) continue
       const retained: ComputeSlotRuntime = {
         ...(current ?? prior),
-        accounts: prior.accounts.map((account) => ({
-          ...account,
-          windows: account.windows.map((window) => ({ ...window, retained: true })),
-        })),
+        accounts: retainQuotaWindows(prior.accounts),
         observedAt: prior.observedAt,
         status: 'probe-failed',
         errorCode: failure.errorCode,

@@ -817,6 +817,7 @@ describe('底栏错误提示', () => {
       expect(html).toContain('aria-busy="true"')
       if (cached) {
         expect(html).toContain('42%')
+        expect(html).toContain('上次')
         expect(html).toContain('rq-warn-mark')
       } else {
         expect(html).toContain('rq-mode-failed')

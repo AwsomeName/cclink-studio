@@ -27,11 +27,15 @@ export function hostTone(host: RemoteHostView): string {
   return host.status
 }
 
-/** Why this host's readings are not current; empty when they are. */
-export function hostQuotaState(host: RemoteHostView): string {
+/**
+ * Why this host has no current reading to show; empty when it has. A partial failure
+ * (`hasReading`: some runtime still reports a valid value) must not hide the valid ones.
+ */
+export function hostQuotaState(host: RemoteHostView, hasReading: boolean): string {
   if (host.busy) return '检查中'
   const reachable = host.status === 'online' || host.status === 'checked'
-  if (host.quotaFailed && (reachable || host.status === 'unchecked')) return '刷新失败'
+  const failed = host.quotaFailed && (host.stale || !hasReading)
+  if (failed && (reachable || host.status === 'unchecked')) return '刷新失败'
   if (!reachable) return host.label
   if (host.stale) return host.runtimes.length ? '已过期' : '未检查'
   return ''

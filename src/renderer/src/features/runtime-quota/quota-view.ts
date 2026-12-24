@@ -543,6 +543,7 @@ export function quotaStatusSummary(
   return summarizeSegments(
     entries.map(({ runtime, fromHostOnly }) => buildSegment(runtime, hosts, now, fromHostOnly)),
     now,
+    '订阅额度 · 未接入',
     '本机暂无已接入的订阅额度（点击查看详情或接入 CodexHost）',
   )
 }
@@ -555,6 +556,7 @@ export function remoteQuotaSummary(
   return summarizeSegments(
     [...runtimes].sort(runtimeOrder).map((runtime) => buildSegment(runtime, [], now)),
     now,
+    '暂无额度',
     '该主机没有可显示的订阅额度',
   )
 }
@@ -562,6 +564,7 @@ export function remoteQuotaSummary(
 function summarizeSegments(
   built: BuiltSegment[],
   now: number,
+  emptyLabel: string,
   emptyTitle: string,
 ): QuotaStatusSummary {
   const all = built.map((item) => item.segment)
@@ -571,7 +574,7 @@ function summarizeSegments(
       segments: [],
       overflow: 0,
       primary: null,
-      label: '订阅额度 · 未接入',
+      label: emptyLabel,
       title: emptyTitle,
     }
   }
