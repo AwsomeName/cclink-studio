@@ -29,9 +29,9 @@ export function RemoteSessionsSidebar({
   const [showArchived, setShowArchived] = useState(false)
   const pins = useSessionPins(workspaceRef)
   const matching = rows.filter((row) => row.archived === showArchived && row.matches(query))
-  const visible = showArchived
-    ? matching
-    : sortedSessionRows(matching.map((row) => ({ ...row, pinOrder: pins.order(row) })))
+  const visible = sortedSessionRows(
+    matching.map((row) => ({ ...row, pinOrder: showArchived ? 0 : pins.order(row) })),
+  )
   return (
     <div className="sidebar-section remote-sessions-sidebar">
       <label className="session-sidebar-search">

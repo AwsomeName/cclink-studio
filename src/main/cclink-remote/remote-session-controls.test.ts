@@ -139,6 +139,80 @@ describe('remote session controls', () => {
     expect(state.sessions.get('session')?.status).toBe('active')
   })
 
+  describe('session creation time across syncs', () => {
+    async function syncFixture() {
+      const { service, state, request, sync } = await fixture()
+      const apply = async (item: Record<string, unknown>) => {
+        request.mockResolvedValueOnce(sync([item]))
+        await (
+          service as unknown as { syncSessions(serverId: string): Promise<unknown> }
+        ).syncSessions('agent')
+        return state.sessions.get(item['session_id'] as string)
+      }
+      return { apply }
+    }
+
+    it.each([undefined, null, 0, Number.NaN])(
+      'keeps the restored creation time when the remote sends created_at=%s',
+      async (created_at) => {
+        const { apply } = await syncFixture()
+        expect(await apply({ ...remote, created_at, updated_at: 500 })).toMatchObject({
+          createdAt: 1,
+          updatedAt: 500,
+        })
+        expect(
+          await apply({
+            ...remote,
+            created_at,
+            last_active_at: 900,
+            updated_at: 800,
+            active_turn: { request_id: 'turn' },
+          }),
+        ).toMatchObject({ createdAt: 1, updatedAt: 900, status: 'active' })
+      },
+    )
+
+    it('falls back once for an unknown session, then stays stable until corrected', async () => {
+      const { apply } = await syncFixture()
+      const fresh = { ...remote, session_id: 'fresh' }
+      expect(await apply({ ...fresh, updated_at: 500 })).toMatchObject({
+        createdAt: 500,
+        updatedAt: 500,
+      })
+      expect(
+        await apply({ ...fresh, updated_at: 700, active_turn: { request_id: 'turn' } }),
+      ).toMatchObject({ createdAt: 500, updatedAt: 700, status: 'active' })
+      expect(await apply({ ...fresh, created_at: 300, updated_at: 800 })).toMatchObject({
+        createdAt: 300,
+        updatedAt: 800,
+      })
+      expect(await apply({ ...fresh, updated_at: 900 })).toMatchObject({
+        createdAt: 300,
+        updatedAt: 900,
+      })
+    })
+
+    it('uses the clock only for the first sync when the remote sends no timestamps', async () => {
+      const { apply } = await syncFixture()
+      const fresh = { ...remote, session_id: 'fresh' }
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+      try {
+        expect(await apply(fresh)).toMatchObject({ createdAt: 1_000, updatedAt: 1_000 })
+        clock.mockReturnValue(2_000_000)
+        expect(await apply(fresh)).toMatchObject({ createdAt: 1_000, updatedAt: 2_000 })
+      } finally {
+        clock.mockRestore()
+      }
+    })
+
+    it('does not touch a known session when the snapshot belongs to another workspace', async () => {
+      const { apply } = await syncFixture()
+      expect(
+        await apply({ ...remote, workspace_id: 'other', created_at: 300, updated_at: 500 }),
+      ).toMatchObject({ workspaceId: 'workspace', createdAt: 1, updatedAt: 1 })
+    })
+  })
+
   it('does not treat a rejected cancellation as a terminal event', async () => {
     const { service, state } = await fixture()
     state.sessions.set('session', { ...session, status: 'active' })

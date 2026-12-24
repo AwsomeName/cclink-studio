@@ -16,6 +16,7 @@ import { useContextMenuStore } from '../context-actions/context-menu-store'
 import { remoteAgentComposerKey } from '../cclink-remote/remote-message-queue-state'
 import { useAgentStore } from '../../stores/agent-store'
 import { CodexHostSessionsList } from '../codexhost-workspace/codexhost-session-list'
+import { RemoteSessionsSidebar } from '../cclink-remote/RemoteSessionsSidebar'
 import { LocalSessionsList } from './local-session-sidebar'
 import { ProjectSessionsDock } from './project-sessions-dock'
 import { sessionPinKey } from './session-pins'
@@ -252,6 +253,53 @@ it('shows the sort time on idle rows in both sidebars, and the result time while
   )
   showLists({ runStatus: 'completed', lastRunEventAt: times.updatedAt })
   expect(shown()).toEqual(['刚刚', '刚刚'])
+})
+
+it('orders archives by last update in the right-hand lists, as the dock does', async () => {
+  const workspace = remoteWorkspaceRef(ref)
+  // Creation order is the opposite of update order.
+  const early = { createdAt: daysAgo(3), updatedAt: daysAgo(0) }
+  const late = { createdAt: daysAgo(2), updatedAt: daysAgo(1) }
+  const ids = () =>
+    Array.from(
+      host.querySelectorAll<HTMLElement>('[data-conversation-id]'),
+      (item) => item.dataset.conversationId,
+    )
+  useCclinkStore.setState({
+    sessions: [
+      { ...remote, ...late, id: 'late', status: 'archived' },
+      { ...remote, ...early, id: 'early', status: 'archived' },
+    ],
+  })
+  mount(workspace)
+  await click('.dock-filters [aria-label="已归档 2"]')
+  expect(ids()).toEqual(['early', 'late'])
+  act(() => root.render(<RemoteSessionsSidebar workspaceRef={workspace} />))
+  await click('.remote-sessions-filter')
+  expect(ids()).toEqual(['early', 'late'])
+
+  const agent = useAgentStore.getState()
+  const base = agent.conversations[agent.activeConversationId]
+  act(() =>
+    root.render(
+      <LocalSessionsList
+        {...agent}
+        workspaceRef={workspace}
+        archivedOnly
+        sessionGroups={{
+          current: [],
+          closed: [
+            { ...base, ...late, id: 'late', archivedAt: late.updatedAt },
+            { ...base, ...early, id: 'early', archivedAt: early.updatedAt },
+          ],
+        }}
+        tabs={[]}
+        closeTab={vi.fn()}
+        revealConversation={reveal}
+      />,
+    ),
+  )
+  expect(ids()).toEqual(['early', 'late'])
 })
 
 it('keeps the CodexHost result unread until the matching turn is viewed', async () => {

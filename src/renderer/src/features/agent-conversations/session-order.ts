@@ -26,9 +26,8 @@ export function lastUserMessageAt(
 }
 
 /**
- * Only creating a session or sending a message moves it. Run state and `updatedAt` never do;
- * without loaded history the creation time is the stable fallback. Archives keep their last update.
- * `lastUserAt` is already in ms.
+ * The last user message decides; creation time is only the fallback without one. Archives keep
+ * their last update. `lastUserAt` is already in ms.
  */
 export function sessionSortTime(
   session: { createdAt: number; updatedAt: number },
@@ -37,7 +36,7 @@ export function sessionSortTime(
 ): number {
   return archived
     ? sessionTimeMs(session.updatedAt)
-    : Math.max(sessionTimeMs(session.createdAt), lastUserAt)
+    : lastUserAt || sessionTimeMs(session.createdAt)
 }
 
 /** `sessionSortTime` of a local conversation, whose full history is always loaded. */
@@ -47,10 +46,11 @@ export function localSessionSortTime(conversation: {
   archivedAt?: number | null
   messages: Parameters<typeof lastUserMessageAt>[0]
 }): number {
+  const archived = !!conversation.archivedAt
   return sessionSortTime(
     conversation,
-    !!conversation.archivedAt,
-    lastUserMessageAt(conversation.messages),
+    archived,
+    archived ? 0 : lastUserMessageAt(conversation.messages),
   )
 }
 

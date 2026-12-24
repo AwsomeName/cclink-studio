@@ -140,6 +140,9 @@ describe('project session dock', () => {
       ),
     ).toBe(1_750_000_000_000)
     expect(sessionSortTime(times, true, 1_750_000_000_000)).toBe(1_800_000_000_000)
+    // Without `created_at`, CCLink reports the moving `updated_at` as the creation time.
+    const drifted = { createdAt: times.updatedAt, updatedAt: times.updatedAt }
+    expect(sessionSortTime(drifted, false, 1_750_000_000_000)).toBe(1_750_000_000_000)
     const tied = [
       { id: 'b', sortedAt: 1 },
       { id: 'a', sortedAt: 1 },

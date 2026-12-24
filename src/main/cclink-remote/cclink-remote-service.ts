@@ -3101,8 +3101,9 @@ export class CclinkRemoteService implements RemoteProvider {
         )
         continue
       }
-      const createdAt = normalizeTimestamp(item.created_at ?? item.updated_at)
-      const updatedAt = normalizeTimestamp(item.last_active_at ?? item.updated_at ?? createdAt)
+      const updatedAt = normalizeTimestamp(
+        item.last_active_at ?? item.updated_at ?? item.created_at,
+      )
       const current = this.sessions.get(item.session_id)
       if (
         current &&
@@ -3113,6 +3114,13 @@ export class CclinkRemoteService implements RemoteProvider {
             current.workspacePath !== item.workspace_path))
       )
         continue
+      // Without an authoritative creation time, keep the known one: re-deriving it from
+      // activity on every sync would reorder and re-date the session.
+      const createdAt = isValidTimestamp(item.created_at)
+        ? normalizeTimestamp(item.created_at)
+        : isValidTimestamp(current?.createdAt)
+          ? current.createdAt
+          : normalizeTimestamp(item.updated_at)
       const trackedRequest = this.activeAgentRequests.get(item.session_id)
       // A turn started/ended while this snapshot was in flight. Preserve the newer fact.
       const activeTurn =
@@ -3888,6 +3896,10 @@ function timestamp(value: unknown): number {
 
 function nowSeconds(): number {
   return Math.floor(Date.now() / 1_000)
+}
+
+function isValidTimestamp(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
 }
 
 function normalizeTimestamp(value: number | undefined): number {

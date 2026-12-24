@@ -137,6 +137,20 @@ export async function openProjectConversation(
   revealConversation()
 }
 
+function sortConversations(
+  conversations: readonly AgentConversationState[],
+  pinOrder?: (conversation: AgentConversationState) => number,
+): AgentConversationState[] {
+  return sortedSessionRows(
+    conversations.map((conversation) => ({
+      id: conversation.id,
+      pinOrder: pinOrder?.(conversation),
+      sortedAt: localSessionSortTime(conversation),
+      conversation,
+    })),
+  ).map((row) => row.conversation)
+}
+
 export function LocalSessionsList({
   workspaceRef,
   sessionGroups,
@@ -172,14 +186,8 @@ export function LocalSessionsList({
     ? sessionGroups
     : filterConversationGroups(sessionGroups, query)
   const pins = useSessionPins(workspaceRef)
-  const current = sortedSessionRows(
-    filteredSessionGroups.current.map((conversation) => ({
-      id: conversation.id,
-      pinOrder: pins.order(conversation),
-      sortedAt: localSessionSortTime(conversation),
-      conversation,
-    })),
-  ).map((row) => row.conversation)
+  const current = sortConversations(filteredSessionGroups.current, pins.order)
+  const closed = archivedOnly || showClosed ? sortConversations(filteredSessionGroups.closed) : []
   const visibleCount = filteredSessionGroups.current.length + filteredSessionGroups.closed.length
 
   return (
@@ -216,7 +224,7 @@ export function LocalSessionsList({
           {filteredSessionGroups.closed.length > 0 && (
             <ConversationGroup
               title="已归档"
-              conversations={archivedOnly || showClosed ? filteredSessionGroups.closed : []}
+              conversations={closed}
               activeConversationId={activeConversationId}
               onOpen={(conversation) => openProjectConversation(conversation, revealConversation)}
               onRename={renameConversation}
