@@ -39,7 +39,9 @@ const literal = (text: string) =>
     .replace(/\s*(?:\r\n|\r|\n)\s*/g, '<br>')
     .replace(/\p{Cc}/gu, ' ')
 
-const comparable = (text: string) => text.replace(/<br\s*\/?>/gi, '').replace(/[\\\s]/g, '')
+/** Keep entry boundaries when normalizing Markdown escapes and whitespace in a table cell. */
+const entries = (text: string) =>
+  '\n' + text.replace(/[\\\s]/g, '').replace(/<br\/?>/gi, '\n') + '\n'
 
 /** Rows of real item tables placed directly under a `##` title that occurs once. */
 function findRows(markdown: string, lines: string[], plans?: JournalPlan[]) {
@@ -173,7 +175,7 @@ export function journalAiWrites(markdown: string, day: JournalDay) {
   const uniqueItem = sourceItems(day)
   const candidates = summaries.flatMap((source) => {
     const key = uniqueItem(source)
-    return key ? [{ source, key, brief: comparable(literal(journalBrief(source))) }] : []
+    return key ? [{ source, key, brief: entries(literal(journalBrief(source))) }] : []
   })
   // Most days have no AI summary: skip parsing the document entirely.
   if (!candidates.length) return []
@@ -183,7 +185,8 @@ export function journalAiWrites(markdown: string, day: JournalDay) {
     const matches = rows.get(key) ?? []
     if (matches.length !== 1 || matches[0].progress < 0) return []
     const cell = splitRow(lines[matches[0].line])[matches[0].progress] ?? ''
-    return comparable(cell).includes(brief) ? [source] : []
+    // Whole entries only: an earlier summary that merely starts with this text does not count.
+    return entries(cell).includes(brief) ? [source] : []
   })
 }
 
@@ -209,13 +212,15 @@ export function appendJournalEvidence(
     if (matches.length !== 1 || matches[0].progress < 0) continue
     const { line, progress } = matches[0]
     const row = pieces[line * 2]
-    if (comparable(row).includes(comparable(brief))) continue
     const parts = splitRow(row)
     const cell = parts[progress]
+    // Same whole-entry test as journalAiWrites, in the progress cell only.
+    const summary = literal(brief)
+    if (entries(cell).includes(entries(summary))) continue
     const text = cell.trimStart()
     parts[progress] = text
-      ? cell.slice(0, cell.length - text.length) + literal(brief) + '<br>' + text
-      : ` ${literal(brief)} `
+      ? cell.slice(0, cell.length - text.length) + summary + '<br>' + text
+      : ` ${summary} `
     pieces[line * 2] = parts.join('|')
   }
   return pieces.join('')

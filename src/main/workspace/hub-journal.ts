@@ -189,6 +189,7 @@ export class HubJournal {
         const fresh = date === today && (await documents.read(today)) === undefined
         const last = fresh ? (await documents.dates()).filter((d) => d < today).at(-1) : undefined
         const legacy = fresh && !last ? dates.filter((d) => d <= today).at(-1) : undefined
+        let pending = false
         const legacyText = legacy ? renderJournalMarkdown((await load(legacy)).nodes) : undefined
         if (date === today && action.seed && action.reports) {
           const ids = new Set(board.projects.map((p) => p.id))
@@ -212,7 +213,7 @@ export class HubJournal {
               revisionId: board.revision,
             }
             updateReports(day, last?.reports ?? [])
-            await commit(day)
+            pending = true
             dates.push(date)
             dates.sort()
           } else if (
@@ -229,11 +230,13 @@ export class HubJournal {
               const prior = day!.sources.find((x) => x.repo === s.repo)
               return prior ? { ...prior, projects: s.projects } : s
             })
-            await commit(day)
+            pending = true
           }
         }
-        // Only an open that prepared today's record creates its document.
+        // Validate before creating the document, then persist the new reports. A failed
+        // creation must leave the original structured record available for an identical retry.
         if (fresh && day) {
+          if (pending) validateNodes(journalDay.parse(day).nodes)
           const text = last === undefined ? undefined : await documents.carry(last, today)
           await documents.create(
             today,
@@ -241,6 +244,7 @@ export class HubJournal {
             check,
           )
         }
+        if (pending && day) await commit(day)
       } else {
         if (!day || day.date !== today || day.revision !== action.revision)
           throw new JournalError('内容已变化，未覆盖其他修改。请重新读取后核对。')

@@ -89,6 +89,19 @@ describe('appendJournalEvidence', () => {
 
   it('does not write the same brief twice', () => {
     expect(appendJournalEvidence(updated, before, after)).toBe(updated)
+    const spaced = doc.replace('已有  进展', `${brief.replace(/ /g, '  ')} <br />已有  进展`)
+    expect(appendJournalEvidence(spaced, before, after)).toBe(spaced)
+  })
+
+  it('still writes a new brief that only prefixes an entry, or appears in the plan column', () => {
+    const longer = doc.replace('已有  进展', `${brief}页<br>已有  进展`)
+    expect(appendJournalEvidence(longer, before, after)).toBe(
+      longer.replace(`${brief}页`, `${brief}<br>${brief}页`),
+    )
+    const inPlan = doc.replace('计划 A', brief)
+    expect(appendJournalEvidence(inPlan, before, after)).toBe(
+      inPlan.replace('已有  进展', `${brief}<br>已有  进展`),
+    )
   })
 
   it('fills an empty cell and updates several rows', () => {
@@ -193,6 +206,14 @@ describe('journalAiWrites', () => {
     const brief = `${today} · AI 摘要 · 修复登录`
     expect(journalAiWrites(doc.replace('计划 A', brief), day([s]))).toEqual([])
     expect(journalAiWrites(doc.replace('## 研发', '## ' + brief), day([s]))).toEqual([])
+  })
+  it('does not count an earlier summary that only starts with the current one', () => {
+    const earlier = ai('修复登录页')
+    const text = written(earlier)
+    expect(journalAiWrites(text, day([earlier]))).toHaveLength(1)
+    expect(journalAiWrites(text, day([ai('修复登录')]))).toEqual([])
+    const multi = ai('第一行\n第二行')
+    expect(journalAiWrites(written(multi), day([multi]))).toHaveLength(1)
   })
   it('ignores a shared repository', () => {
     const s = ai('修复登录')

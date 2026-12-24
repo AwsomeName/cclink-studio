@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   mkdir,
   mkdtemp,
@@ -199,6 +199,48 @@ it('initializes today from the old record once, keeps the record, and keeps an e
   // The empty file is a saved document: reopening never refills it.
   await writeFile(a.markdownPath!, '')
   expect((await openDay()).markdown).toBe('')
+})
+
+it('retries a failed first document from the same records, saving today only afterwards', async () => {
+  const first = await openDay()
+  await rm(join(workspace, journalFolder), { recursive: true })
+  day = 22
+  const dataDir = join(root, 'data', 'project-panorama')
+  const [key] = await readdir(dataDir)
+  const report = { id: 'a', name: 'a', repo: null, summary: '今日报告', path: '' }
+  const open = () => run({ kind: 'open', seed: [section, item], reports: [report] })
+  const spy = vi
+    .spyOn(JournalDocuments.prototype, 'create')
+    .mockRejectedValueOnce(new Error('disk full'))
+  try {
+    await expect(open()).rejects.toThrow('disk full')
+  } finally {
+    spy.mockRestore()
+  }
+  expect(await readdir(join(dataDir, key))).not.toContain('2026-12-22.json')
+  const retry = await open()
+  expect(retry.markdown).toBe(first.markdown)
+  expect(retry.day!.nodes[1].progress).toContain('今日报告')
+  expect(await readdir(join(dataDir, key))).toContain('2026-12-22.json')
+})
+
+it('imports an existing today record with reports and no history, not yesterday', async () => {
+  await openDay()
+  await rm(join(workspace, journalFolder), { recursive: true })
+  day = 22
+  const report = { id: 'a', name: 'a', repo: null, summary: '今日报告', path: '' }
+  const open = () => run({ kind: 'open', seed: [section, item], reports: [report] })
+  const today = await open()
+  expect(today.day!.history).toEqual([])
+  await rm(join(workspace, journalFolder), { recursive: true })
+  expect((await open()).markdown).toContain('今日报告')
+})
+
+it('never stores an invalid seed for a new day', async () => {
+  await expect(openDay(undefined, [section, section, item])).rejects.toThrow()
+  const dataDir = join(root, 'data', 'project-panorama')
+  const [key] = await readdir(dataDir)
+  expect((await readdir(join(dataDir, key))).filter((n) => n.endsWith('.json'))).toEqual([])
 })
 
 it('rejects the removed initialize option', () => {

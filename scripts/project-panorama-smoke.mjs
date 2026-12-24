@@ -216,7 +216,21 @@ try {
     await tools.locator('[aria-label="后面插入行"]').waitFor()
     assert.ok(await toolbar.evaluate((el) => el.scrollWidth <= el.clientWidth))
     await page.keyboard.press('Escape')
+    // At split-pane widths, even a one-row toolbar can clip the rightmost action.
+    await doc.evaluate((el) => (el.style.width = '320px'))
+    await toolbar.locator('[aria-label="粗体"]').waitFor({ state: 'detached' })
+    const more = toolbar.getByRole('button', { name: '更多', exact: true })
+    assert.ok(
+      await more.evaluate((button) => {
+        const bar = button.closest('.editor-toolbar')
+        return button.getBoundingClientRect().right <= bar.getBoundingClientRect().right
+      }),
+    )
+    await more.click()
+    await page.getByRole('menuitem', { name: '查看变化' }).waitFor()
+    await page.keyboard.press('Escape')
     await doc.evaluate((el) => el.style.removeProperty('width'))
+    await toolbar.locator('[aria-label="插入表格"]').waitFor()
     await session.close()
     await rm(md)
     page = await launch()
@@ -324,6 +338,13 @@ try {
       original.replace('样机试装与待机测量', record.date + ' · AI 摘要 · ' + summary),
     )
     page = await launch({ aiSummary: true })
+    await page.locator('.pj-doc').evaluate((el) => (el.style.width = '320px'))
+    await page.locator('.pj-doc [aria-label="粗体"]').waitFor({ state: 'detached' })
+    assert.ok(
+      await page
+        .locator('.pj-doc .editor-toolbar')
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    )
     await click('AI 更新')
     await page.getByText('AI 摘要 · ' + summary, { exact: true }).waitFor()
     await session.close()

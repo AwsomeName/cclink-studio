@@ -44,6 +44,31 @@
 .pj-doc[hidden] {
   display: none;
 }
+/* The editor pane can be narrower than the workbench when the Agent panel is open. */
+.pj-doc {
+  container-type: inline-size;
+}
+.pj-doc.diary-today-editor .editor-toolbar.compact {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+@container (max-width: 430px) {
+  .pj-doc.diary-today-editor .editor-toolbar.compact {
+    padding-inline: 4px;
+  }
+  .pj-doc .editor-toolbar.compact .toolbar-save-control {
+    width: auto;
+  }
+  .pj-doc.diary-today-editor .editor-toolbar.compact > .diary-day-nav {
+    flex-shrink: 1;
+    min-width: 3em;
+  }
+  .pj-doc .diary-day-nav > b {
+    min-width: 3em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 .pj-panel {
   flex: 1;
   min-height: 0;
