@@ -160,4 +160,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 
 - [0088 我的空间里的个人记忆](0088-personal-memory.md) accepted。GitHub 与 Cloudflare 独立选择文件夹并分别核验状态，Agent 搜索和单条注入另行控制。首版支持一键部署 Cloudflare 私人只读服务，上传范围另行确认。
 
-- [0089 桌面端增量更新](0089-incremental-desktop-updates.md) proposed。从已安装的官方应用重建新版，复用现有验签、安装与回滚流程，保留完整 DMG。
+- [0089 桌面端增量更新](0089-incremental-desktop-updates.md) rejected。放弃版本差分和分块更新，首次安装与所有版本升级统一使用完整 DMG。

@@ -94,8 +94,8 @@ GitHub Releases。
 main、preload、IPC 或主 renderer。暂停的扩展不改变本阶段“差分更新不做”和“完整
 App 更新只有一个状态所有者”的范围。
 
-[ADR 0089](../decisions/0089-incremental-desktop-updates.md) 提议在完整 DMG 之外增加可选增量下载。
-当前仍按 ADR 0021 执行，尚未生成、下载或安装增量包。
+[ADR 0089](../decisions/0089-incremental-desktop-updates.md) 已否决增量更新方案。
+首次安装、相邻升级和跨版升级均按 ADR 0021 使用完整 DMG，不发布版本差分包或分块更新资产。
 
 ## 架构原则
 
