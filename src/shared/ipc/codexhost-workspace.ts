@@ -126,6 +126,7 @@ export interface CodexHostWorkspaceApiContract {
     /** Sent as data-URL image input; never persisted by Studio. */
     images?: TransientImageAttachment[]
     terminalMounts?: string[]
+    terminalSelections?: string[]
   }): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary & CodexHostSendReceipt>>
   /** User has reviewed the original thread. Does not send or acknowledge anything on the Host. */
   resolveDelivery(input: {
@@ -137,6 +138,7 @@ export interface CodexHostWorkspaceApiContract {
     text: string
     images?: TransientImageAttachment[]
     terminalMounts?: string[]
+    terminalSelections?: string[]
     /** The user accepted that this session's AI may act without asking. */
     allowUnattended?: boolean
     afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>

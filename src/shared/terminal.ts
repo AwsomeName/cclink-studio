@@ -1,5 +1,7 @@
 import { sameWorkspaceIdentity, type WorkspaceRef } from './workspace-ref'
 
+export const TERMINAL_SELECTION_LIMIT = 8_000
+
 export interface TerminalExecutionErrorInfo {
   layer: 'execution-backend' | 'permission' | 'workspace' | 'unknown'
   code: string

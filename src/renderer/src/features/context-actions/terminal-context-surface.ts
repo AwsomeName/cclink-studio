@@ -1,8 +1,7 @@
+import { TERMINAL_SELECTION_LIMIT } from '@shared/terminal'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import type { Tab } from '../../types'
 import type { ContextTarget } from './context-target'
-
-export const TERMINAL_SELECTION_LIMIT = 8_000
 
 export interface TerminalContextSurface {
   getSelectionText: () => string

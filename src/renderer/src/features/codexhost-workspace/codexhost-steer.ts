@@ -5,9 +5,9 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import type { ContextTarget } from '../context-actions/context-target'
 import { imageImportBlockReason } from '../agent-conversations/image-import-jobs'
-import { terminalMountKeys } from '../agent-conversations/conversation-queue'
 import {
   allowedTerminalMounts,
+  hostDraftText,
   stopCodexHost,
   EMPTY_DRAFT,
   useCodexHostSessionStore,
@@ -48,7 +48,7 @@ export function codexHostSteerReason(
     : (state.drafts[id] ?? EMPTY_DRAFT)
   const terminals = item
     ? allowedTerminalMounts(id, item.terminalMounts)
-    : terminalMountKeys(state.terminalMounts[id])
+    : (state.terminalMounts[id] ?? [])
   return (
     imageImportBlockReason('codexhost:' + workspaceKey + ':' + id) ??
     followUpBlock({
@@ -57,7 +57,7 @@ export function codexHostSteerReason(
       items: state.outboxes[id]?.items,
       images: draft.images.length > 0,
       stopping: view.turns.at(-1)?.state === 'stopping',
-      content: draft.text,
+      content: hostDraftText(draft, terminals),
       hasAttachments: false,
       // Only a new turn carries terminal output. Never drop it silently.
       unavailable: terminals.length

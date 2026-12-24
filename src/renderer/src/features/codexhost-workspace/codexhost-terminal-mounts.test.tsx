@@ -4,7 +4,14 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentPanelViewModel } from '../../components/agent-panel/agent-panel-view'
-import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { createTerminalContextCommands } from '../context-actions/domains/terminal-context-actions'
+import {
+  registerTerminalContextSurface,
+  terminalContextTarget,
+} from '../context-actions/terminal-context-surface'
+import { createTabConversationCommands } from '../context-actions/domains/tab-conversation-actions'
+import { hostTabMounts } from './codexhost-terminal-target'
+import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { Tab } from '../../types'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -204,4 +211,126 @@ it('revokes a grant that arrives after the user moved to another session', async
   await act(async () => grant('late'))
   expect(access).toHaveBeenLastCalledWith({ action: 'revoke', mount: 'late' })
   expect(store().terminalMounts).toEqual({})
+})
+
+it('preserves the grant on failure and replaces it in place on a successful remount', async () => {
+  await mount('build')
+  await mount('tests')
+  access.mockRejectedValueOnce(new Error('终端未就绪'))
+  await mount('build')
+  expect(mountsOf(newKey)).toEqual(['mount-1', 'mount-2'])
+  expect(access).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'revoke' }))
+  await mount('build')
+  expect(mountsOf(newKey)).toEqual(['mount-3', 'mount-2'])
+  expect(access).toHaveBeenLastCalledWith({ action: 'revoke', mount: 'mount-1' })
+})
+
+it('does not undo removal when a replacement grant arrives late', async () => {
+  await mount('build')
+  let grant!: (key: string) => void
+  access.mockImplementationOnce(() => new Promise((resolve) => (grant = resolve)))
+  await act(async () => model.composer.toolbar.onOpenResourceMenu!())
+  await act(async () => void resources().onPick(resources().items[0]!))
+  await act(async () => mounts().onRemove(mounts().items[0]!.id))
+  await act(async () => grant('late'))
+  expect(mounts().items).toEqual([])
+  expect(access).toHaveBeenLastCalledWith({ action: 'revoke', mount: 'late' })
+})
+
+it('submits a selection by itself and keeps it separate from the same terminal’s grant', async () => {
+  const tab = useTabStore.getState().tabs[0]
+  await act(async () => useTabStore.setState({ activeTabId: tab.id }))
+  const unregister = registerTerminalContextSurface('pty-build', {
+    getSelectionText: () => '  first\nsecond',
+    copy: vi.fn(),
+    paste: vi.fn(),
+    clear: vi.fn(),
+    openFind: vi.fn(),
+    closeFind: vi.fn(),
+  })
+  try {
+    const command = createTerminalContextCommands().find(
+      (c) => c.id === 'terminal.sendSelectionToAgent',
+    )!
+    const context = { source: 'shortcut' as const, target: terminalContextTarget(tab) }
+    expect(command.enabled?.(context)).toBe(true)
+    await act(async () => {
+      await command.action(context)
+    })
+  } finally {
+    unregister()
+  }
+  const selection = mounts().items[0]
+  expect(selection.label).toBe('Terminal 选区')
+  expect(api.createSession).not.toHaveBeenCalled()
+  expect(model.composer.canSubmit).toBe(true)
+  expect(model.composer.value).toBe('')
+  api.createSession.mockImplementationOnce(async () => {
+    sessions = ['s']
+    return ok({ ...summary('s'), turnId: 't' })
+  })
+  await act(async () => void (await model.composer.onSubmit()))
+  expect(api.createSession).toHaveBeenCalledWith({
+    ref,
+    harness: 'codex',
+    text: '请结合当前对话查看我选中的文本。',
+    terminalSelections: ['  first\nsecond'],
+  })
+  expect(access).not.toHaveBeenCalled()
+  await mount('build')
+  expect(mounts().items).toHaveLength(2)
+  await send('both')
+  expect(api.sendMessage).toHaveBeenLastCalledWith({
+    sessionId: 's',
+    text: 'both',
+    terminalSelections: ['  first\nsecond'],
+    terminalMounts: ['mount-1'],
+  })
+  await act(async () => mounts().onRemove(selection.id))
+  expect(access).toHaveBeenCalledTimes(1)
+  await send('live')
+  expect(api.sendMessage).toHaveBeenLastCalledWith({
+    sessionId: 's',
+    text: 'live',
+    terminalMounts: ['mount-1'],
+  })
+})
+
+it('shares grants, badges and removal between the Tab menu and the composer', async () => {
+  const commands = createTabConversationCommands()
+  const run = async (id: string, inputValue?: string) => {
+    const command = commands.find((c) => c.id === id)!
+    const context = {
+      source: 'context-menu' as const,
+      target: {
+        kind: 'tab' as const,
+        workspaceKey: workspaceRefKey(ref),
+        tabId: 'build',
+        tabType: 'terminal',
+      },
+      inputValue,
+    }
+    expect(command.visible?.(context)).toBe(true)
+    await act(async () => {
+      await command.action(context)
+    })
+  }
+  const badges = () => hostTabMounts(store(), useTabStore.getState().tabs[0], ref)
+  await run('workbench.sendTabToConversation')
+  expect(mountsOf(newKey)).toEqual(['mount-1'])
+  expect(mounts().items[0].ref.terminalMount).toBe('mount-1')
+  expect(badges().map((b) => b.conversationId)).toEqual([newKey])
+  sessions = ['s']
+  await act(async () => {
+    await store().loadWorkspace(ref)
+  })
+  await run('workbench.sendTabToOtherConversation', 's')
+  expect(mountsOf('s')).toEqual(['mount-2'])
+  expect(badges().map((b) => b.conversationId)).toEqual([newKey, 's'])
+  await run('workbench.removeTabFromConversation', newKey)
+  expect(access).toHaveBeenLastCalledWith({ action: 'revoke', mount: 'mount-1' })
+  expect(mounts().items[0].ref.terminalMount).toBe('mount-2')
+  await act(async () => mounts().onRemove(mounts().items[0].id))
+  expect(badges()).toEqual([])
+  expect(access).toHaveBeenLastCalledWith({ action: 'revoke', mount: 'mount-2' })
 })

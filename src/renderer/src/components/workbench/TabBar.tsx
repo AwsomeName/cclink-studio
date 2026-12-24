@@ -30,6 +30,8 @@ import { TabCreateMenu, type TabCreateHandlers } from './TabCreateMenu'
 import { buildTabDisplayLabels } from './tab-labels'
 import { useAgentStore } from '../../stores/agent-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
+import { hostTabMounts } from '../../features/codexhost-workspace/codexhost-terminal-target'
 import { tabMounts } from '../../features/agent-conversations/tab-mounts'
 
 function getPointerDropTabId(clientX: number, clientY: number): string | null {
@@ -170,14 +172,22 @@ export function TabBar({
   )
   const workspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   // A string keeps the strip from re-rendering while a conversation streams.
-  const mountKey = useAgentStore((state) =>
+  const hostRef =
+    workspaceRef.kind === 'remote' && workspaceRef.transport === 'codexhost' ? workspaceRef : null
+  const mountTitles = (getMounts: (tab: Tab) => { title: string }[]) =>
     JSON.stringify(
       tabs.flatMap((tab) => {
-        const titles = tabMounts(tab, state.conversations, workspaceRef).map((item) => item.title)
+        const titles = getMounts(tab).map((item) => item.title)
         return titles.length ? [[tab.id, titles]] : []
       }),
-    ),
+    )
+  const localMountKey = useAgentStore((state) =>
+    hostRef ? null : mountTitles((tab) => tabMounts(tab, state.conversations, workspaceRef)),
   )
+  const hostMountKey = useCodexHostSessionStore((state) =>
+    hostRef ? mountTitles((tab) => hostTabMounts(state, tab, hostRef)) : null,
+  )
+  const mountKey = localMountKey ?? hostMountKey ?? '[]'
   const mountedIn = useMemo(() => new Map<string, string[]>(JSON.parse(mountKey)), [mountKey])
   const tabTitle = useCallback(
     (tab: Tab): string => hubEntryLabel(tab) ?? displayLabels[tab.id] ?? tab.title,

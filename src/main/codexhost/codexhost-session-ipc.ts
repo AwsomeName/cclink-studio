@@ -3,6 +3,7 @@ import { projectSession, scopedSessionId } from './codexhost-session-key'
 import { supplementFields } from '../../shared/ipc/agent-schema'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import { z } from 'zod'
+import { TERMINAL_SELECTION_LIMIT } from '../../shared/terminal'
 import type { BrowserWindow } from 'electron'
 import type { CodexHostWorkspaceResult } from '../../shared/codexhost-workspace'
 import {
@@ -38,6 +39,15 @@ const turnTarget = {
 }
 const textSchema = z.string().max(MAX_CODEXHOST_MESSAGE_LENGTH)
 const imagesSchema = agentImagesSchema.optional()
+const terminalSelectionsSchema = z
+  .array(
+    z
+      .string()
+      .max(TERMINAL_SELECTION_LIMIT)
+      .refine((text) => !!text.trim()),
+  )
+  .max(MAX_CODEXHOST_TERMINAL_MOUNTS)
+  .optional()
 const terminalMountsSchema = z
   .array(z.string().uuid())
   .max(MAX_CODEXHOST_TERMINAL_MOUNTS)
@@ -223,6 +233,7 @@ export function registerCodexHostSessionIpc(
             text: textSchema,
             images: imagesSchema,
             terminalMounts: terminalMountsSchema,
+            terminalSelections: terminalSelectionsSchema,
           })
           .strict(),
       ),
@@ -259,6 +270,7 @@ export function registerCodexHostSessionIpc(
             text: textSchema,
             images: imagesSchema,
             terminalMounts: terminalMountsSchema,
+            terminalSelections: terminalSelectionsSchema,
             allowUnattended: z.boolean().optional(),
             afterStop: z
               .object({ epoch: sessionIdSchema, turnId: sessionIdSchema })

@@ -28,6 +28,7 @@ import { markConversationDelta } from '../features/agent-conversations/conversat
 import { deskRuntimeBinding } from '@shared/owner/overrides'
 import { isMessageFile, isTransientMount } from '../features/agent-conversations/payload'
 import {
+  upsertMountedResource,
   pruneBrowserSnapshot,
   withoutClosedBrowserMounts,
 } from '../features/agent-conversations/tab-mounts'
@@ -2797,21 +2798,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           ?.terminalMount
         if (previous && previous !== resource.ref.terminalMount)
           void window.cclinkStudio.terminal.access({ action: 'revoke', mount: previous })
-        const existing = conversation.mountedResources.some((item) => item.id === resource.id)
         return {
           ...conversation,
-          // The Agent operates the browser page sent last, so sending one again moves it to the end.
-          mountedResources:
-            resource.kind === 'browser'
-              ? [
-                  ...conversation.mountedResources.filter((item) => item.id !== resource.id),
-                  resource,
-                ]
-              : existing
-                ? conversation.mountedResources.map((item) =>
-                    item.id === resource.id ? resource : item,
-                  )
-                : [...conversation.mountedResources, resource],
+          mountedResources: upsertMountedResource(conversation.mountedResources, resource),
           updatedAt: Date.now(),
         }
       }),

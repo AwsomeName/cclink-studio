@@ -203,6 +203,27 @@ describe('CodexHost session store', () => {
     })
   })
 
+  it('only includes selections kept from enqueue through dispatch, without turning them into grants', async () => {
+    const { sendMessage, readSession, current } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    useCodexHostSessionStore.setState({ outboxes: {} })
+    const selection = (id: string) => ({
+      ...terminal(id),
+      ref: { type: 'terminal' as const, tabId: 'build', selectedText: 'output-' + id },
+    })
+    get().updateTerminalMounts('th1', () => [selection('a'), selection('b')])
+    enqueueCodexHostMessage('th1', 'D', [], current, get().drafts.th1)
+    expect(JSON.stringify(get().outboxes.th1)).not.toContain('output-')
+    get().updateTerminalMounts('th1', (items) => [items[0], selection('c')])
+    readSession.mockResolvedValue(settledView())
+    await get().loadSession('th1')
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'th1',
+      text: 'D',
+      terminalSelections: ['output-a'],
+    })
+  })
+
   it('drops a terminal revoked between a refused send and its confirmed retry', async () => {
     const { sendMessage } = activeSession()
     const get = useCodexHostSessionStore.getState

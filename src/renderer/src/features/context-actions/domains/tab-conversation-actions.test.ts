@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Tab } from '../../../types'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
@@ -58,6 +59,32 @@ beforeEach(() => {
 })
 
 describe('sending a Tab to a conversation', () => {
+  it('acquires and revokes a terminal grant through the local Tab menu', async () => {
+    const id = conversation()
+    const access = vi.fn().mockResolvedValue('local-grant')
+    vi.stubGlobal('window', { cclinkStudio: { terminal: { access } } })
+    try {
+      const tab = {
+        type: 'terminal',
+        title: 'build',
+        id: 'build',
+        terminal: { sessionId: 'pty', runtime: { workspaceRef: workspace } },
+      } as unknown as Tab
+      useTabStore.setState({ tabs: [tab] })
+      await run('workbench.sendTabToConversation', tab.id)
+      expect(access).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'mount', conversationId: id, sessionId: 'pty' }),
+      )
+      expect(useAgentStore.getState().conversations[id].mountedResources[0].ref.terminalMount).toBe(
+        'local-grant',
+      )
+      await run('workbench.removeTabFromConversation', tab.id)
+      expect(access).toHaveBeenLastCalledWith({ action: 'revoke', mount: 'local-grant' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('excludes local external documents, HTML and folders from Agent menus, targets and drafts', async () => {
     const id = conversation()
     const store = useTabStore.getState()

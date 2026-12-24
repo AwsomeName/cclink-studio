@@ -336,7 +336,7 @@ describe('terminal selection to remote Agent', () => {
     const hostRef = { ...remoteRef, transport: 'codexhost' as const }
     const selectionText = 'FAIL src/a.test.ts'
     const image = { id: 'i', name: 'a.png', mediaType: 'image/png' as const, data: 'AA', size: 1 }
-    function add(): void {
+    function add(source: 'shortcut' | 'context-menu' = 'shortcut'): void {
       setTerminalTab('running', { ...remoteRuntime, transport: 'codexhost', workspaceRef: hostRef })
       unregisterTerminalSurface = registerTerminalContextSurface('terminal-session-old', {
         getSelectionText: () => selectionText,
@@ -350,7 +350,7 @@ describe('terminal selection to remote Agent', () => {
         (item) => item.id === 'terminal.sendSelectionToAgent',
       )!
       const context = {
-        source: 'shortcut' as const,
+        source,
         target: target('running', workspaceRefKey(hostRef)!, selectionText),
       }
       expect(command.enabled?.(context)).toBe(true)
@@ -358,7 +358,27 @@ describe('terminal selection to remote Agent', () => {
     }
     function select(selectedSessionId: string | null): void {
       useCodexHostSessionStore.setState({
-        workspaces: { [workspaceRefKey(hostRef)!]: { selectedSessionId } },
+        workspaces: {
+          [workspaceRefKey(hostRef)!]: {
+            selectedSessionId,
+            data: {
+              machineName: 'Host',
+              chatEnabled: true,
+              link: 'online',
+              sessions: [
+                {
+                  id: 'selected',
+                  machineId: hostRef.endpointId,
+                  workspacePath: hostRef.path,
+                  harness: 'codex',
+                  title: 'test',
+                  createdAt: 1,
+                  updatedAt: 1,
+                },
+              ],
+            },
+          },
+        },
       })
     }
     beforeEach(() => {
@@ -366,22 +386,33 @@ describe('terminal selection to remote Agent', () => {
       useWorkspaceStore.setState({ activeWorkspaceRef: hostRef, generation: 1 })
     })
 
-    it.each([null, 'selected'])('writes to the draft on screen only (%s)', (sessionId) => {
-      select(sessionId)
-      const key = codexHostDraftKey(hostRef, sessionId)
-      const other = { text: '另一份草稿', images: [] }
-      useCodexHostSessionStore.setState({
-        drafts: { [key]: { text: '分析', images: [image] }, other },
-      })
-      add()
-      const { drafts, outboxes } = useCodexHostSessionStore.getState()
-      expect(drafts[key].text).toMatch(/^分析\n\n/)
-      expect(drafts[key].text).toContain(selectionText)
-      expect(drafts[key].images).toEqual([image])
-      expect(drafts.other).toBe(other)
-      expect(outboxes).toEqual({})
-      expect(useCclinkStore.getState().remoteAgentDrafts).toEqual({})
-    })
+    it.each([null, 'selected'])(
+      'mounts the selection on the current composer without editing the draft (%s)',
+      (sessionId) => {
+        select(sessionId)
+        const key = codexHostDraftKey(hostRef, sessionId)
+        const other = { text: '另一份草稿', images: [] }
+        useCodexHostSessionStore.setState({
+          drafts: { [key]: { text: '分析', images: [image] }, other },
+        })
+        add(sessionId ? 'context-menu' : 'shortcut')
+        const { drafts, outboxes, terminalMounts } = useCodexHostSessionStore.getState()
+        expect(Object.keys(terminalMounts)).toEqual([key])
+        expect(terminalMounts[key]).toMatchObject([
+          {
+            kind: 'terminal',
+            label: 'Terminal 选区',
+            ref: { tabId: 'terminal-tab', selectedText: selectionText },
+          },
+        ])
+        expect(terminalMounts[key][0].ref.terminalMount).toBeUndefined()
+        expect(drafts[key].text).toBe('分析')
+        expect(drafts[key].images).toEqual([image])
+        expect(drafts.other).toBe(other)
+        expect(outboxes).toEqual({})
+        expect(useCclinkStore.getState().remoteAgentDrafts).toEqual({})
+      },
+    )
 
     it('does not write before the session is known, or from another project', () => {
       expect(add).toThrow('仍在读取')
@@ -392,12 +423,20 @@ describe('terminal selection to remote Agent', () => {
       expect(useCodexHostSessionStore.getState().drafts).toEqual({})
     })
 
+    it('rejects vanished sessions and does not attach to a different draft', () => {
+      select('stale')
+      expect(add).toThrow('会话已失效')
+      expect(useCodexHostSessionStore.getState().terminalMounts).toEqual({})
+    })
+
     it('uses the CodexHost message limit and leaves the draft alone beyond it', () => {
       select('selected')
       const drafts = { selected: { text: 'x'.repeat(20_000), images: [] } }
       useCodexHostSessionStore.setState({ drafts })
       add()
-      expect(useCodexHostSessionStore.getState().drafts.selected.text).toContain(selectionText)
+      expect(useCodexHostSessionStore.getState().terminalMounts.selected[0].ref.selectedText).toBe(
+        selectionText,
+      )
       unregisterTerminalSurface()
       const full = { selected: { text: 'x'.repeat(99_990), images: [] } }
       useCodexHostSessionStore.setState({ drafts: full })

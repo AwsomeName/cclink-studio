@@ -3,6 +3,18 @@ import type { AgentMountedResource, Tab } from '../../types'
 import type { AgentConversationState, PendingMessageResources } from './conversation-state'
 import { tabResourceCandidate } from './view-model'
 
+/** Replacing a grant keeps its chip in place. The last browser is the active page. */
+export function upsertMountedResource(
+  items: AgentMountedResource[],
+  resource: AgentMountedResource,
+) {
+  if (resource.kind === 'browser')
+    return [...items.filter((item) => item.id !== resource.id), resource]
+  return items.some((item) => item.id === resource.id)
+    ? items.map((item) => (item.id === resource.id ? resource : item))
+    : [...items, resource]
+}
+
 export interface TabMount {
   conversationId: string
   title: string

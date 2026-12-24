@@ -167,6 +167,36 @@ describe('CodexHostSessionService', () => {
     expect(bindTerminalMounts).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps explicit terminal selections separate from the request and never reads the PTY for them', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const selection = 'only selected\nline 2'
+    const session = await service.createSession({
+      ref,
+      harness: 'codex',
+      text: 'analyse',
+      terminalSelections: [selection],
+    })
+    const sent = () => client.chat.mock.calls.at(-1)![1].input[0].text
+    expect(sent()).toContain(JSON.stringify(selection))
+    expect(session.title).toBe('analyse')
+    expect(terminalContext).not.toHaveBeenCalled()
+    expect(bindTerminalMounts).not.toHaveBeenCalled()
+    client.snapshot.mockResolvedValue({
+      cursor: { epoch: 'e1', sequence: 4 },
+      turnsPage: { data: [] },
+    })
+    terminalContext.mockReturnValueOnce([{ output: 'live output' }])
+    await service.sendMessage({
+      sessionId: sessionKey(session),
+      text: 'again',
+      terminalSelections: [selection],
+      terminalMounts: [crypto.randomUUID()],
+    })
+    expect(sent()).toContain(JSON.stringify(selection))
+    expect(sent()).toContain('live output')
+    expect(terminalContext).toHaveBeenCalledOnce()
+  })
+
   it('reads at dispatch for first and later turns, keeps terminal data out of titles and stops on revoke', async () => {
     service.setChatEnabled(MACHINE, true)
     const terminalMounts = [crypto.randomUUID()]

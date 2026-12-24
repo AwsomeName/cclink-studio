@@ -6,6 +6,7 @@ import {
   type ConversationDraft as Draft,
   type SubmissionPreview,
 } from '../agent-conversations/conversation-submission'
+import { resolveAgentMessageText } from '../agent-conversations/payload'
 import { messageSummary } from '../agent-conversations/pasted-text'
 import { cancelImageImport, useImageImportJobs } from '../agent-conversations/image-import-jobs'
 import type { CodexHostHandoffInput } from '@shared/ipc/codexhost-workspace'
@@ -126,7 +127,7 @@ interface CodexHostSessionState {
 
   /** Unsent input per session (or per workspace for a new one). In memory only. */
   drafts: Record<string, Draft>
-  /** Read grants per draft key. Main owns the grant; in memory only, like the drafts. */
+  /** Read grants and fixed selections share one in-memory resource list per composer. */
   terminalMounts: Record<string, AgentMountedResource[]>
   updateTerminalMounts(
     key: string,
@@ -325,10 +326,33 @@ const requestKey = (
 const withTerminals = (terminalMounts: string[]) =>
   terminalMounts.length ? { terminalMounts } : {}
 
-/** Submitted grants the user has not revoked since. The only source of keys for a send. */
-export function allowedTerminalMounts(key: string, submitted: string[] = []): string[] {
-  const current = terminalMountKeys(useCodexHostSessionStore.getState().terminalMounts[key])
-  return submitted.filter((mount) => current.includes(mount))
+// Queues retain only identifiers. A fixed selection never acts as a PTY grant.
+const referenceKey = (item: AgentMountedResource) =>
+  item.ref.selectedText !== undefined ? item.id : item.ref.terminalMount
+
+export function terminalReferenceKeys(items: AgentMountedResource[] = []) {
+  return items.flatMap((item) => referenceKey(item) ?? [])
+}
+
+export function allowedTerminalMounts(key: string, submitted: string[] = []) {
+  const current = useCodexHostSessionStore.getState().terminalMounts[key] ?? []
+  return current.filter((item) => submitted.includes(referenceKey(item) ?? ''))
+}
+
+export function terminalInput(items: AgentMountedResource[]) {
+  const terminalSelections = items.flatMap((item) =>
+    item.ref.selectedText ? [item.ref.selectedText] : [],
+  )
+  return {
+    ...withTerminals(terminalMountKeys(items)),
+    ...(terminalSelections.length ? { terminalSelections } : {}),
+  }
+}
+
+export function hostDraftText(draft: Draft, mounted: AgentMountedResource[] = []) {
+  return mounted.some((item) => item.ref.selectedText)
+    ? resolveAgentMessageText(draft.text, mounted, draft.images)
+    : draft.text.trim()
 }
 
 /** Bind only the first queued item to a turn. A later BUSY reply must not retarget it. */
@@ -338,11 +362,13 @@ export function enqueueCodexHostMessage(
   images: TransientImageAttachment[],
   view: CodexHostSessionView | undefined,
   sourceDraft?: Draft,
-  terminalMounts = terminalMountKeys(useCodexHostSessionStore.getState().terminalMounts[sessionId]),
+  terminalMounts = terminalReferenceKeys(
+    useCodexHostSessionStore.getState().terminalMounts[sessionId],
+  ),
 ): void {
   if (view && view.session.id !== sessionId) throw Error('队列与会话不匹配')
   const state = useCodexHostSessionStore.getState()
-  if (sourceDraft && state.drafts[sessionId] !== sourceDraft) return
+  if (sourceDraft && (state.drafts[sessionId] ?? EMPTY_DRAFT) !== sourceDraft) return
   const box = state.outboxes[sessionId] ?? { items: [] }
   if (queueFull(box.items)) throw new Error(QUEUE_FULL)
   const { item } = submitConversationDraft({ text: content, images })
@@ -396,8 +422,8 @@ async function interruptTurn(input: CodexHostStopInput, replace: boolean) {
   if (box?.replacement || box?.dispatchId) throw new Error('正在等待上一条操作确认')
   const message: TerminalQueueMessage | undefined = replace
     ? {
-        ...replacementMessage(draft.text.trim(), draft.images, turnId),
-        ...withTerminals(terminalMountKeys(state.terminalMounts[id])),
+        ...replacementMessage(hostDraftText(draft, state.terminalMounts[id]), draft.images, turnId),
+        ...withTerminals(terminalReferenceKeys(state.terminalMounts[id])),
       }
     : undefined
   if (message) {
@@ -588,7 +614,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   },
   moveTerminalMounts(from, to, submitted) {
     const bound = (get().terminalMounts[from] ?? []).filter((item) =>
-      submitted.includes(item.ref.terminalMount ?? ''),
+      submitted.includes(referenceKey(item) ?? ''),
     )
     if (!bound.length) return
     get().updateTerminalMounts(from, (items) => items.filter((item) => !bound.includes(item)))
@@ -1031,8 +1057,12 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   },
   submitDraft(key, draft, imageScope) {
     const owner = get().pendingActions[key]
-    const { item: message, preview } = submitConversationDraft(draft)
-    const terminalMounts = terminalMountKeys(get().terminalMounts[key])
+    const mounted = get().terminalMounts[key]
+    const { item: message, preview } = submitConversationDraft({
+      ...draft,
+      text: hostDraftText(draft, mounted),
+    })
+    const terminalMounts = terminalReferenceKeys(mounted)
     const item: TerminalQueueMessage = { ...message, ...withTerminals(terminalMounts) }
     const entry = { ...preview, text: clipCodexHostText(preview.text) }
     set((state) => ({
@@ -1260,7 +1290,7 @@ export async function sendToCodexHostSession(
     text,
     ...(afterStop ? { afterStop } : {}),
     ...(images.length ? { images } : {}),
-    ...withTerminals(allowedTerminalMounts(sessionId, terminalMounts)),
+    ...terminalInput(allowedTerminalMounts(sessionId, terminalMounts)),
   })
   const api = window.cclinkStudio.codexHostWorkspace
   let result = await api.sendMessage(input())

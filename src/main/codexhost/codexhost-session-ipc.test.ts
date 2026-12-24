@@ -31,7 +31,14 @@ it('accepts bounded Host plugin IDs on create and rejects routes, unsafe IDs and
     [parse, input],
     [send, existing],
   ] as const) {
-    const withGrants = { ...target, terminalMounts: [grant] }
+    const withGrants = { ...target, terminalMounts: [grant], terminalSelections: ['selected'] }
+    for (const terminalSelections of [
+      ['  '],
+      ['x'.repeat(8001)],
+      Array(9).fill('x'),
+      [{ output: 'x' }],
+    ])
+      expect(() => parser([{ ...target, terminalSelections }])).toThrow()
     expect(parser([withGrants])).toEqual([withGrants])
     for (const terminalMounts of [
       ['pty'],

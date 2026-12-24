@@ -1,14 +1,15 @@
-import { useState, type RefObject } from 'react'
+import { useEffect, useState, type RefObject } from 'react'
 import { sameWorkspaceIdentity, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useToastStore } from '../../components/common/Toast'
 import { useTabStore } from '../../stores/tab-store'
-import type { AgentMountedResource } from '../../types'
+import type { AgentMountedResource, Tab } from '../../types'
 import {
   candidatePickerFromInput,
   resourceCompletionDraft,
   RESOURCE_BUTTON_PICKER,
   type CandidatePicker,
 } from './candidate-picker'
+import { upsertMountedResource } from './tab-mounts'
 import { mountTerminal } from './mount-terminal'
 import { openMountedResource } from './open-mounted-resource'
 import { tabResourceCandidate, type AgentResourceCandidate } from './view-model'
@@ -16,35 +17,13 @@ import { tabResourceCandidate, type AgentResourceCandidate } from './view-model'
 /** Main binds these grants to the real session on the first send. */
 const PENDING_REMOTE_CONVERSATION = 'pending-remote'
 
-/** Terminal mounting for every remote composer. Providers only own where the mounts are kept. */
-export function useRemoteTerminalMounts({
-  workspaceRef,
-  endpointName,
-  scopeKey,
-  conversationId,
-  mounted,
-  updateMounts,
-  draft,
-  getDraft,
-  setDraft,
-  unavailable,
-  canMount,
-  canCommit,
-  limit,
-  detail,
-  confirmsRevoke,
-  onRevoked,
-  inputRef,
-}: {
+interface RemoteTerminalTarget {
   workspaceRef: RemoteWorkspaceRef
   endpointName: string
   scopeKey: string
   conversationId: string | null
   mounted: AgentMountedResource[]
   updateMounts: (change: (items: AgentMountedResource[]) => AgentMountedResource[]) => void
-  draft: string
-  getDraft: () => string
-  setDraft: (text: string) => void
   /** Why terminals cannot be mounted right now. */
   unavailable: string | undefined
   /** Checked before and after main grants access: the composer may have moved on meanwhile. */
@@ -56,33 +35,41 @@ export function useRemoteTerminalMounts({
   /** The remote device must also acknowledge a revocation (CCLink). */
   confirmsRevoke?: boolean
   onRevoked?: (mount: string) => void
-  inputRef: RefObject<HTMLTextAreaElement | null>
-}) {
-  const showToast = useToastStore((state) => state.show)
-  const tabs = useTabStore((state) => state.tabs)
-  const [picker, setPicker] = useState<CandidatePicker | null>(null)
-  const [index, setIndex] = useState(0)
-  const [revoking, setRevoking] = useState<Record<string, string>>({})
-  const query = picker?.query.toLowerCase() ?? ''
-  const candidates = tabs.flatMap((tab) => {
+}
+
+export function remoteTerminalActions(
+  {
+    workspaceRef,
+    endpointName,
+    scopeKey,
+    conversationId,
+    mounted,
+    updateMounts,
+    unavailable,
+    canMount,
+    canCommit,
+    limit,
+    detail,
+    confirmsRevoke,
+    onRevoked,
+  }: RemoteTerminalTarget,
+  setRevoking?: React.Dispatch<React.SetStateAction<Record<string, string>>>,
+) {
+  const showToast = useToastStore.getState().show
+  const candidate = (tab: Tab) => {
     if (
       tab.type !== 'terminal' ||
       !tab.terminal?.sessionId ||
       !sameWorkspaceIdentity(tab.terminal.runtime.workspaceRef, workspaceRef)
     )
-      return []
+      return
     const item = tabResourceCandidate(tab)
-    return item?.searchText.includes(query)
-      ? [{ ...item, label: item.label + ' · ' + endpointName, ...(detail ? { detail } : {}) }]
-      : []
-  })
-
-  const remove = (id: string): void => {
-    const mount = mounted.find((item) => item.id === id)?.ref.terminalMount
-    updateMounts((items) => items.filter((item) => item.id !== id))
-    if (!mount) return
+    if (item)
+      return { ...item, label: item.label + ' · ' + endpointName, ...(detail ? { detail } : {}) }
+  }
+  const revoke = (mount: string): void => {
     onRevoked?.(mount)
-    if (confirmsRevoke) setRevoking((previous) => ({ ...previous, [mount]: scopeKey }))
+    if (confirmsRevoke) setRevoking?.((previous) => ({ ...previous, [mount]: scopeKey }))
     void window.cclinkStudio.terminal
       .access({ action: 'revoke', mount })
       .catch(() =>
@@ -94,7 +81,7 @@ export function useRemoteTerminalMounts({
         ),
       )
       .finally(() =>
-        setRevoking((previous) => {
+        setRevoking?.((previous) => {
           if (!(mount in previous)) return previous
           const next = { ...previous }
           delete next[mount]
@@ -103,30 +90,76 @@ export function useRemoteTerminalMounts({
       )
   }
 
-  const pick = async (item: AgentResourceCandidate): Promise<void> => {
-    if (unavailable || !canMount()) return
-    setPicker(null)
-    const existing = mounted.some((entry) => entry.id === item.id)
-    if (!existing && mounted.length >= limit) {
+  const remove = (id: string): void => {
+    const item = mounted.find((entry) => entry.id === id)
+    if (!item) return
+    updateMounts((items) => items.filter((entry) => entry !== item))
+    if (item.ref.terminalMount) revoke(item.ref.terminalMount)
+    else onRevoked?.(id)
+  }
+
+  const full = (items: AgentMountedResource[]) =>
+    items.filter((entry) => entry.ref.terminalMount).length >= limit
+
+  const pick = async (item: AgentResourceCandidate): Promise<boolean> => {
+    if (unavailable || !canMount()) return false
+    const existing = mounted.find((entry) => entry.id === item.id)
+    if (!existing && full(mounted)) {
       showToast(`最多挂载 ${limit} 个终端，请先移除不需要的终端`, 'info')
-      return
+      return false
     }
-    if (existing) remove(item.id)
     const entry = await mountTerminal(item, conversationId ?? PENDING_REMOTE_CONVERSATION)
-    if (!entry) return
+    if (!entry) return false
     let added = false
     if (canMount() && canCommit?.() !== false)
       updateMounts((items) => {
-        // Two quick picks of the same terminal must not leave a hidden second grant.
-        added = items.length < limit && !items.some((other) => other.id === entry.id)
-        return added ? [...items, entry] : items
+        // A removal or another pick while waiting for the grant wins.
+        if (items.find((other) => other.id === item.id) !== existing || (!existing && full(items)))
+          return items
+        added = true
+        return upsertMountedResource(items, entry)
       })
     if (!added) {
       void window.cclinkStudio.terminal
         .access({ action: 'revoke', mount: entry.ref.terminalMount })
         .catch(() => undefined)
-      return
+      return false
     }
+    const previous = existing?.ref.terminalMount
+    if (previous && previous !== entry.ref.terminalMount) revoke(previous)
+    return true
+  }
+  return { candidate, remove, pick }
+}
+
+/** Both the Tab menu and the composer use the same grant and replacement path. */
+export function useRemoteTerminalMounts(
+  target: RemoteTerminalTarget & {
+    draft: string
+    getDraft: () => string
+    setDraft: (text: string) => void
+    inputRef: RefObject<HTMLTextAreaElement | null>
+  },
+) {
+  const { scopeKey, mounted, draft, getDraft, setDraft, unavailable, inputRef } = target
+  const showToast = useToastStore((state) => state.show)
+  const tabs = useTabStore((state) => state.tabs)
+  const [picker, setPicker] = useState<CandidatePicker | null>(null)
+  const [index, setIndex] = useState(0)
+  const [revoking, setRevoking] = useState<Record<string, string>>({})
+  useEffect(() => {
+    setPicker(null)
+    setIndex(0)
+  }, [scopeKey])
+  const actions = remoteTerminalActions(target, setRevoking)
+  const query = picker?.query.toLowerCase() ?? ''
+  const candidates = tabs.flatMap((tab) => {
+    const item = actions.candidate(tab)
+    return item?.searchText.includes(query) ? [item] : []
+  })
+  const pick = async (item: AgentResourceCandidate) => {
+    setPicker(null)
+    if (!(await actions.pick(item))) return
     if (getDraft() === draft) setDraft(resourceCompletionDraft(draft, picker))
     inputRef.current?.focus()
   }
@@ -144,7 +177,7 @@ export function useRemoteTerminalMounts({
     },
     revoking: Object.values(revoking).includes(scopeKey),
     enhancements: {
-      mountedResources: { items: mounted, onRemove: remove, onOpen: openMountedResource },
+      mountedResources: { items: mounted, onRemove: actions.remove, onOpen: openMountedResource },
       resourceCandidates: {
         open: !unavailable && picker?.kind === 'resource',
         items: candidates,

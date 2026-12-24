@@ -8,8 +8,8 @@ import {
   messageSummary,
   userCopyText,
 } from '../agent-conversations/pasted-text'
+import { hostTerminalTarget } from './codexhost-terminal-target'
 import { useRemoteTerminalMounts } from '../agent-conversations/remote-terminal-mounts'
-import { useToastStore } from '../../components/common/Toast'
 import { shouldEnqueue } from '../agent-conversations/conversation-queue'
 import {
   ProjectConversation,
@@ -20,7 +20,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   CODEXHOST_HARNESS_LABEL,
   MAX_CODEXHOST_MESSAGE_LENGTH,
-  MAX_CODEXHOST_TERMINAL_MOUNTS,
   CODEXHOST_IMAGE_HARNESSES,
   NATIVE_CODEX_OPTION,
   type CodexHostHarnessOption,
@@ -48,6 +47,8 @@ import { useTabStore } from '../../stores/tab-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
   allowedTerminalMounts,
+  hostDraftText,
+  terminalInput,
   cancelHostSwitch,
   codexHostDraftKey,
   requestHostSwitch,
@@ -295,6 +296,7 @@ function CodexHostController({
   const questionError = typeof error === 'string' ? null : error
   const [consent, setConsent] = useState<null | {
     draft: typeof sourceDraft
+    mounted: AgentMountedResource[]
     harness: CodexHostSessionHarness
   }>(null)
   useEffect(() => {
@@ -352,27 +354,11 @@ function CodexHostController({
 
   const mounted = useCodexHostSessionStore((state) => state.terminalMounts[draftKey]) ?? NO_MOUNTS
   const terminals = useRemoteTerminalMounts({
-    workspaceRef,
-    endpointName: machineName,
-    scopeKey: draftKey,
-    conversationId: sessionId,
+    ...hostTerminalTarget(workspaceRef, sessionId, isCurrent),
     mounted,
-    updateMounts: (change) =>
-      useCodexHostSessionStore.getState().updateTerminalMounts(draftKey, change),
     draft,
     getDraft: () => useCodexHostSessionStore.getState().drafts[draftKey]?.text ?? '',
     setDraft,
-    unavailable: connected ? undefined : '设备未连接，重连后再挂载',
-    // While the first message creates the session, a new grant would miss the binding.
-    canMount: () =>
-      isCurrent() &&
-      (sessionId !== null || !useCodexHostSessionStore.getState().pendingActions[draftKey]),
-    limit: MAX_CODEXHOST_TERMINAL_MOUNTS,
-    detail: '只读 · 每次发送时附带该终端的最新输出，可能包含敏感信息',
-    onRevoked: (mount) => {
-      if (queue?.items.some((item) => item.terminalMounts?.includes(mount)))
-        useToastStore.getState().show('排队中的消息将不再附带这个终端的输出', 'info')
-    },
     inputRef,
   })
 
@@ -387,15 +373,16 @@ function CodexHostController({
       store.restoring[draftKey] ||
       store.pendingActions[draftKey] ||
       (!sessionId && store.draftHarness[workspaceKey] !== choice) ||
-      store.drafts[draftKey] !== sourceDraft
+      (store.drafts[draftKey] ?? EMPTY_DRAFT) !== sourceDraft ||
+      (store.terminalMounts[draftKey] ?? NO_MOUNTS) !== mounted
     )
       return
-    const message = draft.trim()
+    const message = hostDraftText(sourceDraft, mounted)
     const attached = images
     if ((!message && attached.length === 0) || !canSend) return
     if (imageImportBlockReason(imageScope) || (attached.length && imagesUnavailable)) return
     if (!fullAccess && !chatConfirmed && !entry?.data?.chatEnabled) {
-      setConsent({ draft: sourceDraft, harness })
+      setConsent({ draft: sourceDraft, mounted, harness })
       return
     }
     if (sessionId && enqueue) {
@@ -494,12 +481,12 @@ function CodexHostController({
           harness,
           text: message,
           ...withImages,
-          ...(terminalMounts.length ? { terminalMounts } : {}),
+          ...terminalInput(terminalMounts),
         })
         // Bind the workspace draft independently of the side selection. A late receipt
         // cannot switch a newer selection or take over subsequent unsent input.
         const createdId = result.success ? result.value.id : result.error.createdSessionId
-        if (createdId) store.moveTerminalMounts(draftKey, createdId, terminalMounts)
+        if (createdId) store.moveTerminalMounts(draftKey, createdId, submission.terminalMounts)
         const current = useCodexHostSessionStore.getState()
         const bind =
           createdId &&
@@ -1039,6 +1026,9 @@ function CodexHostController({
       textareaRef: inputRef,
       maxLength: MAX_CODEXHOST_MESSAGE_LENGTH,
       value: draft,
+      hasContent: Boolean(
+        draft.trim() || images.length || mounted.some((item) => item.ref.selectedText),
+      ),
       onChange: (text) => {
         setDraft(text)
         terminals.onInput(text)
@@ -1269,16 +1259,19 @@ function CodexHostController({
           }}
         />
       )}
-      {consent && consent.draft === sourceDraft && consent.harness === harness && (
-        <ChatConsentDialog
-          machineName={machineName}
-          onCancel={() => setConsent(null)}
-          onConfirmed={() => {
-            setConsent(null)
-            return send(true)
-          }}
-        />
-      )}
+      {consent &&
+        consent.draft === sourceDraft &&
+        consent.mounted === mounted &&
+        consent.harness === harness && (
+          <ChatConsentDialog
+            machineName={machineName}
+            onCancel={() => setConsent(null)}
+            onConfirmed={() => {
+              setConsent(null)
+              return send(true)
+            }}
+          />
+        )}
     </div>
   )
 }
