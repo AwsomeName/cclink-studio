@@ -8,7 +8,7 @@
 
 **Claude Opus 研发提案**　[实施方案](v2/implementation.md) · [开发计划与首个工作包](v2/development-plan.md)
 
-**开发前评审**　[Claude Opus 与 agy 交叉评审 · 功能树文件系统与实施风险](v2/cross-review.md)
+**开发前评审**　[修订稿最终开工评审](v2/kickoff-review.md) · [Claude Opus 与 agy 交叉评审 · 功能树文件系统与实施风险](v2/cross-review.md)
 
 ## 上一稿 · 自定义需求演示
 

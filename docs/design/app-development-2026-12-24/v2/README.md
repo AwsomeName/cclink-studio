@@ -6,7 +6,7 @@
 
 **Claude Opus 研发提案**　[实施方案](implementation.md) · [开发计划与首个工作包](development-plan.md)
 
-**开发前评审**　[Claude Opus 与 agy 交叉评审 · 功能树文件系统与实施风险](cross-review.md)
+**开发前评审**　[修订稿最终开工评审](kickoff-review.md) · [Claude Opus 与 agy 交叉评审 · 功能树文件系统与实施风险](cross-review.md)
 
 用桌面浏览器打开本目录的 `index.html`。初始画面是「栖页」的阅读页样稿。无需启动服务。
 
