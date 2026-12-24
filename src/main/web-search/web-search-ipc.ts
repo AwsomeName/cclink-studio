@@ -4,6 +4,7 @@ import {
   registerTrustedIpcContract,
   type TrustedRendererGuard,
 } from '../ipc/trusted-renderer-guard'
+import { queryGlobalSource } from './query-global-source'
 import type { WebSearchService } from './web-search-service'
 
 async function run<T>(operation: () => T | Promise<T>): Promise<WebSearchResult<T>> {
@@ -23,6 +24,9 @@ export function registerWebSearchIpc(
     if (!current) throw new Error('联网搜索当前不可用，其他本地功能可继续使用')
     return current
   }
+  registerTrustedIpcContract(webSearchIpcContracts.query, guard, (_event, input) =>
+    run(() => queryGlobalSource(input, service)),
+  )
   registerTrustedIpcContract(webSearchIpcContracts.provider, guard, (_event, input) =>
     run(() => service().provider(input)),
   )

@@ -198,7 +198,7 @@ export function useLocalResults(enabled: boolean, query: string, all: boolean) {
       )
         continue
       list.push({
-        id: 'file:' + item.path,
+        id: 'file:' + item.path + ':' + (item.line ?? ''),
         title: item.name + (item.line ? ' · ' + item.line : ''),
         description:
           projectName(root) +

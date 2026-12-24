@@ -221,7 +221,12 @@ export function folderTitle(path: string): string {
 }
 
 function normalizePersistedTab(tab: Tab): Tab {
-  const { browserSaveError: _error, folderView: _folderView, ...persisted } = tab
+  const {
+    browserSaveError: _error,
+    fromGlobalSearch: _fromSearch,
+    folderView: _folderView,
+    ...persisted
+  } = tab
   return {
     ...persisted,
     ...(tab.type === 'workspace-home' ? { settingsSection: undefined } : {}),
@@ -390,6 +395,7 @@ interface OpenTabOptions {
   /** 浏览器持久化 Profile，用于隔离平台登录态。 */
   browserProfile?: string | null
   browserSaveError?: string
+  fromGlobalSearch?: boolean
   /** 项目网站账号资源引用。 */
   webResourceRef?: Tab['webResourceRef']
   /** 尚未保存的网站账号草稿引用。 */
@@ -628,6 +634,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     initialUrl,
     browserProfile,
     browserSaveError,
+    fromGlobalSearch,
     webResourceRef,
     webResourceDraftRef,
     restore,
@@ -968,6 +975,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         initialUrl,
         browserProfile,
         browserSaveError,
+        ...(fromGlobalSearch ? { fromGlobalSearch: true } : {}),
         webResourceRef,
         webResourceDraftRef,
         restore,

@@ -1,20 +1,153 @@
 import { create } from 'zustand'
-import type { Source } from './search-model'
+import type { DirectoryPage, OnlineQuery } from '@shared/mcp-directory'
+import type { SearchProviderId } from '@shared/web-search/web-search-types'
+import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import type { OnlineSource, SiteId, Source } from './search-model'
+
+export type DirectoryProvider = OnlineQuery['kind']
+export interface WebHit {
+  title: string
+  url: string
+  snippet: string
+}
+export interface OnlineGroup {
+  /** 每次请求更换。响应只写回仍持有同一编号的分组。 */
+  id: number
+  query: string
+  loading: boolean
+  hits: WebHit[]
+  pages: Partial<Record<DirectoryProvider, DirectoryPage>>
+  error?: string
+  needsSetup?: boolean
+}
+type OnlineGroups = Partial<Record<OnlineSource, OnlineGroup>>
+
+/** 每个项目独立保留一份搜索现场，只存在内存中。 */
+export interface SearchScene {
+  query: string
+  submitted: string
+  selected: Source[]
+  site?: SiteId
+  provider?: SearchProviderId
+  all: boolean
+  /** 选中结果的行标识。为空或已不存在时选中第一行。 */
+  active: string
+  expanded: Source[]
+  online: OnlineGroups
+}
+const initialScene: SearchScene = {
+  query: '',
+  submitted: '',
+  selected: ['local'],
+  all: false,
+  active: '',
+  expanded: [],
+  online: {},
+}
 
 export const useSearchStore = create<{
   open: boolean
-  source: Source
-  query: string
-  all: boolean
-  index: number
-}>(() => ({
-  open: false,
-  source: 'local',
-  query: '',
-  all: false,
-  index: 0,
-}))
-export const updateSearch = useSearchStore.setState
+  scenes: Record<string, SearchScene>
+}>(() => ({ open: false, scenes: {} }))
+
+/** 滚动位置不参与渲染。 */
+export const sceneScroll = new Map<string, number>()
+
+export function sceneKey(ref: WorkspaceRef): string {
+  return JSON.stringify([ref.kind, workspaceRefKey(ref), ref.kind === 'remote' ? ref.path : ''])
+}
+export function currentSceneKey() {
+  return sceneKey(useWorkspaceStore.getState().activeWorkspaceRef)
+}
+export function getScene(key = currentSceneKey()): SearchScene {
+  return useSearchStore.getState().scenes[key] ?? initialScene
+}
+export function useScene(): SearchScene {
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  return useSearchStore((s) => s.scenes[sceneKey(ref)] ?? initialScene)
+}
+export function patchScene(
+  patch: Partial<SearchScene> | ((scene: SearchScene) => Partial<SearchScene>),
+  key = currentSceneKey(),
+) {
+  useSearchStore.setState(({ scenes }) => {
+    const scene = scenes[key] ?? initialScene
+    return {
+      scenes: {
+        ...scenes,
+        [key]: { ...scene, ...(typeof patch === 'function' ? patch(scene) : patch) },
+      },
+    }
+  })
+}
+
+let serial = 0
+export const nextRequestId = () => ++serial
+
+/** 作废进行中的请求。已经取得的目录页继续保留。 */
+function dropPending(groups: OnlineGroups): OnlineGroups {
+  const kept: OnlineGroups = {}
+  for (const [name, group] of Object.entries(groups) as Array<[OnlineSource, OnlineGroup]>) {
+    if (!group.loading) kept[name] = group
+    else if (Object.keys(group.pages).length)
+      kept[name] = { ...group, id: nextRequestId(), loading: false }
+  }
+  return kept
+}
+export function cancelPendingSearches() {
+  useSearchStore.setState(({ scenes }) => ({
+    scenes: Object.fromEntries(
+      Object.entries(scenes).map(([key, scene]) => [
+        key,
+        { ...scene, online: dropPending(scene.online) },
+      ]),
+    ),
+  }))
+}
+
+/** 编辑只更新输入并作废旧请求，不联网。 */
+export function editQuery(query: string) {
+  const key = currentSceneKey()
+  if (getScene(key).query.trim() === query.trim()) {
+    patchScene({ query }, key)
+    return
+  }
+  sceneScroll.delete(key)
+  patchScene(
+    (scene) => ({ query, active: '', expanded: [], online: dropPending(scene.online) }),
+    key,
+  )
+}
+
+export function selectOnly(source: Source) {
+  patchScene(({ online }) => {
+    const kept: OnlineGroups = {}
+    const name = source as OnlineSource
+    if (online[name]) kept[name] = online[name]
+    return { selected: [source], site: undefined, active: '', online: kept }
+  })
+}
+
+/** 供命令和设置页调用。仅 `open` 时恢复当前项目的现场。 */
+export function updateSearch(input: {
+  open?: boolean
+  source?: Source
+  query?: string
+  all?: boolean
+  index?: number
+}) {
+  const { open, source, query, all, index } = input
+  if (source) {
+    // 从设置页返回时保留原有多选。携带新词的入口则聚焦指定来源。
+    if (query !== undefined || !getScene().selected.includes(source)) selectOnly(source)
+    else patchScene({ site: undefined })
+  }
+  if (query !== undefined) editQuery(query)
+  if (all !== undefined) patchScene({ all })
+  if (index !== undefined) patchScene({ active: '' })
+  if (open !== undefined) useSearchStore.setState({ open })
+}
 export function closeSearch() {
-  updateSearch({ open: false })
+  useSearchStore.setState({ open: false })
 }

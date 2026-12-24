@@ -208,7 +208,7 @@ function page(id: SearchProviderId, body: Fields, input: Read) {
   }
 }
 
-async function boundedBody(response: Response) {
+export async function boundedBody(response: Response) {
   const reader = response.body?.getReader()
   if (!reader) throw Error()
   const decoder = new TextDecoder()

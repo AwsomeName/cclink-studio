@@ -15,6 +15,8 @@ import {
   webSearchSettingsInputSchema,
 } from '../../shared/ipc/web-search-contract'
 
+import { queryGlobalSource } from './query-global-source'
+
 const url = 'https://example.org/article'
 const row = { title: 'Article', url }
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
@@ -425,3 +427,23 @@ it.runIf(process.env.CCLINK_TEST_YOU_FREE === '1')(
   },
   125000,
 )
+
+it('counts global searches independently, selects just one service and enforces enabled state and quota', async () => {
+  const query = (provider?: SearchProviderId) =>
+    queryGlobalSource({ source: 'web', query: 'ESP32', provider }, () => service)
+  await expect(query()).rejects.toThrow()
+  await enable('exa')
+  await enable('tavily')
+  await save({ strategy: 'parallel' })
+  mock.mockClear()
+  expect(await query('exa')).toMatchObject([row])
+  expect(mock).toHaveBeenCalledTimes(1)
+  expect(mock.mock.calls[0][0]).toContain('exa.ai')
+  expect(await query()).toMatchObject([row])
+  expect(mock).toHaveBeenCalledTimes(2)
+  expect(service.getStatus().usage.bySource['global-search']?.search).toBe(2)
+  await expect(query('you')).rejects.toThrow()
+  await save({ strategy: 'parallel' }, 1)
+  await expect(query()).rejects.toThrow()
+  expect(mock).toHaveBeenCalledTimes(2)
+})

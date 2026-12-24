@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { BrowserTabState } from '../../stores/browser-store'
 import type { Tab } from '../../types'
+import { useCommandStore } from '../../stores/command-store'
 import { useTabStore } from '../../stores/tab-store'
 import { notifyWebResourcesChanged } from '../../features/web-resources/web-resource-events'
 import { copyTextToClipboard } from '../../utils/clipboard'
@@ -549,6 +550,22 @@ export function BrowserToolbar({
   )
   const navButtons = (
     <>
+      {tab.fromGlobalSearch && (
+        <button
+          type="button"
+          className="page-bar-button browser-search-return"
+          title="返回搜索"
+          aria-label="返回搜索"
+          onClick={() =>
+            void useCommandStore
+              .getState()
+              .executeCommand('workbench.globalSearch', { source: 'toolbar' })
+          }
+        >
+          <IconSearch size={15} />
+          {room > 720 && <span>返回搜索</span>}
+        </button>
+      )}
       <button
         disabled={!back}
         type="button"

@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { parseSource, externalUrl } from './search-model'
+import {
+  parsePrefix,
+  prefixCandidates,
+  resultOrder,
+  siteIds,
+  siteUrl,
+  sourceCategories,
+  sourceIds,
+} from './search-model'
 import {
   searchSettings,
   settingRoute,
@@ -10,17 +18,29 @@ import type { ExternalMcpServer } from '@shared/ipc/agent'
 
 describe('Studio 全局搜索', () => {
   it('等待前缀后的空格，保留关键词，外部查询不解释 URL 参数', () => {
-    expect(parseSource('@github')).toBeUndefined()
-    expect(parseSource('@skill 代码审查')).toEqual({ source: 'skills', query: '代码审查' })
-    expect(parseSource('@s unknown')).toBeUndefined()
-    expect(externalUrl('local', 'test')).toBeUndefined()
-    expect(externalUrl('google', '  ')).toBeUndefined()
-    for (const source of ['google', 'github', 'arxiv'] as const) {
+    expect(parsePrefix('@github')).toBeUndefined()
+    expect(parsePrefix('@skill 代码审查')).toEqual({ source: 'skills', query: '代码审查' })
+    expect(parsePrefix('@chiphub 带隙')).toEqual({ site: 'chiphub', query: '带隙' })
+    expect(parsePrefix('@s unknown')).toBeUndefined()
+    expect(siteUrl('google', '  ')).toBeUndefined()
+    const parameters = { google: 'q', oshw: 'wd', snapeda: 'q', chiphub: 'file' }
+    for (const site of siteIds) {
       const query = 'a &repo=/#? 中文'
-      const url = new URL(externalUrl(source, query)!)
-      expect(url.searchParams.get(source === 'arxiv' ? 'query' : 'q')).toBe(query)
+      const url = new URL(siteUrl(site, query)!)
+      expect(url.searchParams.get(parameters[site])).toBe(query)
       expect(url.searchParams.has('repo')).toBe(false)
+      if (site === 'snapeda') expect(url.searchParams.get('search-type')).toBe('parts')
     }
+  })
+  it('只有未写完的前缀才显示候选', () => {
+    expect(prefixCandidates('@g')).toEqual({ sites: ['google'], sources: ['github'] })
+    for (const value of ['ESP32', '@scope/package', '@google 芯片'])
+      expect(prefixCandidates(value)).toEqual({ sites: [], sources: [] })
+  })
+  it('菜单与结果顺序覆盖全部来源', () => {
+    const all = [...sourceIds].sort()
+    expect([...resultOrder].sort()).toEqual(all)
+    expect(sourceCategories.flatMap((item) => item.items).sort()).toEqual(all)
   })
   it('中文与键名指向同一设置，服务商或分区定位可往返', () => {
     for (const [label, key] of [

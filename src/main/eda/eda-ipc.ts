@@ -17,6 +17,7 @@ const SENT_STATES = 2
 
 export interface EdaIpcFiles {
   withAccess<T>(context: FileAccessContext, operation: () => T): T
+  getCurrentAccessRoot(): string | null
   readDir?: (dir: string) => Promise<{ name: string }[]>
   assertReadableFile(path: string): Promise<string>
 }
@@ -54,9 +55,11 @@ export function registerEdaIpc(
     record(result.snapshot)
     return result
   }
-  /** Library lookups are scoped to the folder of a schematic this window may read. */
-  const projectDir = async (event: Electron.IpcMainInvokeEvent, path: string): Promise<string> =>
-    dirname(await files.withAccess(access(event), () => files.assertReadableFile(path)))
+  // Without a schematic, main supplies the active root. Never accept a directory from the renderer.
+  const projectDir = (event: Electron.IpcMainInvokeEvent, path: string | null) =>
+    files.withAccess(access(event), async () =>
+      path === null ? files.getCurrentAccessRoot() : dirname(await files.assertReadableFile(path)),
+    )
 
   registerTrustedIpcContract(edaIpcContracts.respondBoardView, guard, (_event, ticket, reply) =>
     documents.boardView.respond(ticket, reply),

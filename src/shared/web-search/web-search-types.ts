@@ -52,6 +52,7 @@ export type WebSearchSource =
   | 'decision'
   | 'verify'
   | 'techdaily'
+  | 'global-search'
 
 export const WEB_SEARCH_SOURCE_LABELS: Record<WebSearchSource, string> = {
   codex: 'Codex 会话',
@@ -61,6 +62,7 @@ export const WEB_SEARCH_SOURCE_LABELS: Record<WebSearchSource, string> = {
   decision: '公司 · 帮我想清楚',
   verify: '设置 · 验证',
   techdaily: '科技日报',
+  'global-search': '全局搜索',
 }
 
 /** Which agents may see web_search / web_fetch once the service is enabled. */
@@ -132,6 +134,11 @@ export interface WebSearchSettingsInput {
   resultCount: number
   backends: WebSearchBackendAccess
 }
+
+export type GlobalSearchQuery =
+  | { source: 'web'; query: string; provider?: SearchProviderId }
+  | { source: 'github' | 'arxiv'; query: string }
+export type GlobalSearchHit = Pick<WebSearchResultItem, 'title' | 'url' | 'snippet'>
 
 export interface WebSearchResultItem {
   providers?: SearchProviderId[]

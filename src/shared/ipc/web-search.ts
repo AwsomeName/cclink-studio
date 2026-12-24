@@ -1,5 +1,7 @@
 import { defineIpcCall } from './contract'
 import type {
+  GlobalSearchQuery,
+  GlobalSearchHit,
   ProviderAction,
   WebSearchMonthUsage,
   WebSearchResult,
@@ -9,6 +11,7 @@ import type {
 } from '../web-search/web-search-types'
 
 export const webSearchIpc = {
+  query: defineIpcCall<[GlobalSearchQuery], WebSearchResult<GlobalSearchHit[]>>('web-search:query'),
   provider: defineIpcCall<[ProviderAction], WebSearchResult<WebSearchStatus>>(
     'web-search:provider',
   ),
@@ -23,6 +26,7 @@ export const webSearchIpc = {
 } as const
 
 export interface WebSearchApiContract {
+  query(input: GlobalSearchQuery): Promise<WebSearchResult<GlobalSearchHit[]>>
   provider(input: ProviderAction): Promise<WebSearchResult<WebSearchStatus>>
   getStatus(): Promise<WebSearchResult<WebSearchStatus>>
   saveSettings(input: WebSearchSettingsInput): Promise<WebSearchResult<WebSearchStatus>>

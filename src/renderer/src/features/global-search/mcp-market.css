@@ -1,18 +1,5 @@
-.gs-panel.mm-panel {
-  width: min(820px, 100%);
-}
-.mm-panel .gs-list {
-  max-height: 61vh;
-}
-.mm-panel .gs-list [role='option'] {
-  min-height: 59px;
-}
-.mm-panel .gs-glyph {
-  width: 30px;
-  height: 30px;
-  background: var(--bg-workbench);
-}
 .mm-tools {
+  flex: none;
   padding: 8px 13px;
   border-bottom: 1px solid var(--border-subtle);
   background: color-mix(in srgb, var(--bg-workbench) 45%, transparent);
@@ -122,21 +109,6 @@
     padding-block: 3px;
   }
 }
-.mm-panel .mm-search {
-  background: var(--accent);
-  color: white;
-  padding: 5px 9px;
-  white-space: nowrap;
-}
-.mm-panel .mm-search:hover {
-  background: var(--accent-hover);
-}
-.mm-search kbd {
-  font: 11px system-ui;
-  padding: 0 4px;
-  background: #0002;
-  border-radius: 3px;
-}
 .mm-tools [role='status'] {
   margin-left: auto;
   font-size: 11px;
@@ -146,15 +118,6 @@
   border-color: var(--gs-line);
   background: var(--gs-tint);
 }
-@media (max-width: 550px) {
-  .mm-search kbd {
-    display: none;
-  }
-}
 .mm-panel .gs-detail h2 button {
   font-size: 12px;
-}
-.mm-panel .gs-empty .mm-row button {
-  width: auto;
-  min-height: 28px;
 }

@@ -1,20 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
-import { isMacPlatform } from '@shared/keybindings'
-import { providerNames } from './online-directory'
-import { skillCatalog } from '@shared/skills/catalog'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import type { SymbolLibraryEntry } from '@shared/ipc/eda'
+import type { McpListing, SkillListing } from '@shared/mcp-directory'
 import { isOwnerConversationId } from '@shared/owner/profile'
-import { useMcpServers, refreshMcp, toggleMcp } from '../../stores/external-mcp-store'
+import { skillCatalog } from '@shared/skills/catalog'
+import { SEARCH_NAMES } from '@shared/web-search/web-search-types'
 import {
-  IconSearch,
-  IconSettings,
-  IconGlobe,
-  IconFolder,
-  IconTool,
-  IconFile,
-  IconSparkle,
-  IconConversation,
   IconArrowLeft,
   IconChevronRight,
+  IconClose,
+  IconConversation,
+  IconCube,
+  IconFile,
+  IconFolder,
+  IconGlobe,
+  IconSearch,
+  IconSettings,
+  IconSparkle,
+  IconTool,
 } from '../../components/common/Icons'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../../components/common/floating-surface-registry'
@@ -23,58 +25,94 @@ import {
   settingRoute,
   type SettingHit,
 } from '../../components/settings/settings-search'
-import { useCommandStore } from '../../stores/command-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
-import { useAppPageStore } from '../../stores/app-page-store'
-import { useSettingsStore } from '../../stores/settings-store'
-import { useThemeStore } from '../../stores/theme-store'
 import { useAgentStore } from '../../stores/agent-store'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { useCommandStore } from '../../stores/command-store'
+import { refreshMcp, toggleMcp, useMcpServers } from '../../stores/external-mcp-store'
+import { useSettingsStore } from '../../stores/settings-store'
 import { currentTabWorkspace } from '../../stores/tab-store'
-import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab'
-import { useCommandShortcutLabel } from '../shortcuts/use-command-shortcut-label'
+import { useThemeStore } from '../../stores/theme-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { selectedProjectConversation } from '../agent-conversations/project-conversations'
-import { visitConversation } from '../agent-conversations/visit-conversation'
-import { useAgentSkills, installAgentSkill } from '../agent-skills/use-agent-skills'
-import { closeSearch, updateSearch, useSearchStore } from './search-store'
-import {
-  externalUrl,
-  matches,
-  parseSource,
-  sources,
-  sourceIds,
-  type Source,
-  type SearchRow,
-} from './search-model'
-import type { McpListing } from '@shared/mcp-directory'
+import { useAgentSkills } from '../agent-skills/use-agent-skills'
+import { SymbolSearchPreview, useSymbolSearch } from '../eda/global-symbol-search'
+import { useCommandShortcutLabel } from '../shortcuts/use-command-shortcut-label'
+import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab'
+import { GroupHead, GroupStatusLine, ProviderMenu, type GroupStatus } from './GroupHead'
+import { useLocalResults } from './local-results'
 import {
   CopyValue,
-  MarketDetail,
-  MarketIcon,
   MarketBar,
   marketBadge,
+  MarketDetail,
+  MarketIcon,
   TransportLabels,
   useMarket,
+  type Market,
 } from './mcp-market'
-import { useLocalResults } from './local-results'
+import { providerNames } from './online-directory'
+import {
+  chooseProvider,
+  pendingSources,
+  runSource,
+  submitSearch,
+  toggleSource,
+} from './online-search'
+import {
+  isWebSource,
+  parsePrefix,
+  prefixCandidates,
+  resultOrder,
+  sites,
+  siteUrl,
+  sources,
+  type SearchRow,
+  type SiteId,
+  type Source,
+  type WebSource,
+} from './search-model'
+import {
+  cancelPendingSearches,
+  closeSearch,
+  editQuery,
+  patchScene,
+  sceneKey,
+  selectOnly,
+  useScene,
+  useSearchStore,
+} from './search-store'
+import { CommunitySkillDetail, StudioSkillDetail } from './SkillDetails'
+import { SourceBar } from './SourceBar'
+import { useSceneScroll } from './use-scene-scroll'
 import './global-search.css'
 
+// Leave room in the first viewport for adjacent sources. Single-source views are never truncated.
+const GROUP_LIMIT = 2
 const icons = {
   local: IconFolder,
   settings: IconSettings,
   mcp: IconTool,
   skills: IconSparkle,
-  google: IconGlobe,
+  web: IconGlobe,
   github: IconGlobe,
   arxiv: IconFile,
+  kicad: IconCube,
 }
-const placeholders = {
-  local: '搜索文件、代码、会话和设置，或输入 @ 切换来源',
-  settings: '搜索设置名称或配置键，如字体大小、editorFontSize',
-  mcp: '搜索 MCP 服务、作者或功能，如浏览器、GitHub',
-  skills: '搜索开源 Skills，如论文精读、代码审查、写作',
-  google: '搜索网页',
-  github: '搜索 GitHub 仓库',
-  arxiv: '搜索论文、作者或关键词',
+
+type Detail =
+  | { kind: 'mcp'; item: McpListing }
+  | { kind: 'skill'; item: (typeof skillCatalog)[number] }
+  | { kind: 'community'; item: SkillListing }
+  | { kind: 'symbol'; item: SymbolLibraryEntry }
+
+interface ResultGroup {
+  source: Source
+  rows: SearchRow[]
+  count: number
+  detail?: string
+  status?: GroupStatus
+  menu?: ReactNode
+  foot?: ReactNode
 }
 
 export function SearchEntry() {
@@ -106,26 +144,41 @@ export function GlobalSearch() {
   useEffect(() => {
     if (palette) closeSearch()
   }, [palette])
+  // 关闭浮层不影响已提交的查询，切换项目才作废。
+  useEffect(() => cancelPendingSearches, [generation])
   return open ? <SearchDialog key={generation} /> : null
 }
 
 async function openUrl(initialUrl: string, title: string) {
+  const workspace = currentTabWorkspace()
   useAppPageStore.getState().showWorkbench()
-  const result = await openDefaultBrowserTab(currentTabWorkspace(), { initialUrl, title })
-  if (!result.tabId) throw Error(result.error ?? '无法打开浏览器')
+  const result = await openDefaultBrowserTab(workspace, {
+    initialUrl,
+    title,
+    fromGlobalSearch: true,
+  })
+  if (!result.tabId) throw Error(result.error ?? '未打开网页')
+}
+
+function hostname(url: string) {
+  return URL.canParse(url) ? new URL(url).hostname : url
 }
 
 function SearchDialog() {
-  const { source, query, all, index } = useSearchStore()
+  const scene = useScene()
+  const { query, selected, site, all, active: activeId, expanded } = scene
   const input = useRef<HTMLInputElement>(null)
   const dialog = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const previous = useRef(document.activeElement)
+  const follow = useRef(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [detail, setDetail] = useState('')
-  const servers = useMcpServers()
+  const [detail, setDetail] = useState<Detail>()
+  const [menu, setMenu] = useState<'sources' | Source>()
   const [serverError, setServerError] = useState('')
+
+  const servers = useMcpServers()
   const { skills, error: skillsError } = useAgentSkills()
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const chat = useAgentStore((s) => selectedProjectConversation(s, workspace))
@@ -133,191 +186,63 @@ function SearchDialog() {
     workspace.kind === 'local' && chat && !isOwnerConversationId(chat.id) ? chat : undefined
   const settings = useSettingsStore((s) => s.settings)
   const theme = useThemeStore((s) => s.theme)
+
   const q = query.trim()
-  const local = useLocalResults(source === 'local', q, all)
-  const [selection, setSelection] = useState<McpListing>()
-  const mcp = source === 'mcp' && detail ? selection : undefined
-  const pickingSource =
-    q.startsWith('@') &&
-    !q.includes(' ') &&
-    (!['mcp', 'skills'].includes(source) ||
-      sourceIds.some((id) => id.startsWith(q.slice(1).toLowerCase())))
-  const showMarket = (source === 'mcp' || source === 'skills') && !pickingSource
-  const openSettings = (route: string) =>
-    void perform(() => useAppPageStore.getState().openSettings(route))
-  const skill =
-    source === 'skills' ? skillCatalog.find((item) => item.skillId === detail) : undefined
+  const candidates = prefixCandidates(q)
+  const picking = !site && candidates.sites.length + candidates.sources.length > 0
+  const shows = (source: Source) => !site && !picking && selected.includes(source)
+  const only = selected.length === 1 ? selected[0] : undefined
   const installed = (id: string) =>
     skills.some((item) => item.skillId === id && item.available && item.version === 1)
-  const market = useMarket(source, q, servers, installed)
-  const community =
-    source === 'skills' && detail ? market.online.skills.find((i) => i.id === detail) : undefined
   const mounted = (id: string) =>
-    target?.mountedSkills.some((item) => item.skillId === id && item.version === 1)
-  const url = externalUrl(source, q)
-  const web = ['google', 'arxiv', 'github'].includes(source)
-  const Icon = source === 'local' ? IconSearch : icons[source]
+    !!target?.mountedSkills.some((item) => item.skillId === id && item.version === 1)
+
+  const local = useLocalResults(shows('local'), q, all)
+  const symbols = useSymbolSearch(shows('kicad') && !!q, q)
+  const mcpMarket = useMarket('mcp', shows('mcp'), only === 'mcp', q, servers, installed)
+  const skillMarket = useMarket('skills', shows('skills'), only === 'skills', q, servers, installed)
+  const fullMarket =
+    shows('mcp') && only === 'mcp'
+      ? mcpMarket
+      : shows('skills') && only === 'skills'
+        ? skillMarket
+        : undefined
+
+  const focusInput = () => input.current?.focus()
   const dismiss = () => {
     closeSearch()
     if (previous.current instanceof HTMLElement) previous.current.focus()
   }
   const back = () => {
-    setDetail('')
+    setDetail(undefined)
     setError('')
-    input.current?.focus()
+    focusInput()
   }
-  function searchOnline() {
-    if (!q || market.online.loading || busy) return
-    back()
-    market.search()
+  function escapeLayer() {
+    if (menu) {
+      setMenu(undefined)
+      focusInput()
+    } else if (detail) back()
+    else if (site) patchScene({ site: undefined })
+    else dismiss()
   }
-  useEscapeDismiss(true, detail ? back : dismiss)
+  useEscapeDismiss(true, escapeLayer)
   useEffect(() => {
     input.current?.focus()
     input.current?.select()
   }, [])
+  const usesMcp = selected.includes('mcp')
   useEffect(() => {
-    if (source !== 'mcp') return
-    let active = true
+    if (!usesMcp) return
+    let current = true
     setServerError('')
     void refreshMcp().catch((cause) => {
-      if (active) setServerError(String(cause))
+      if (current) setServerError(String(cause))
     })
     return () => {
-      active = false
+      current = false
     }
-  }, [source, workspace])
-
-  function choose(next: Source, value = query) {
-    updateSearch({ source: next, query: value, index: 0 })
-    back()
-  }
-  function edit(value: string) {
-    const parsed = parseSource(value)
-    choose(parsed?.source ?? source, parsed?.query ?? value)
-  }
-  function settingsRow(item: SettingHit): SearchRow {
-    const key = item.key
-    const current =
-      key === 'theme' ? theme : key && key !== 'externalMcp' ? settings[key] : undefined
-    return {
-      id: settingRoute(item),
-      kind: 'Studio 设置',
-      title: item.label,
-      description: [item.description, key].filter(Boolean).join('  ·  '),
-      badge:
-        typeof current === 'boolean'
-          ? current
-            ? '已开启'
-            : '已关闭'
-          : typeof current === 'string' || typeof current === 'number'
-            ? String(current)
-            : undefined,
-      action: () => useAppPageStore.getState().openSettings(settingRoute(item)),
-    }
-  }
-  function getRows(): SearchRow[] {
-    if (pickingSource)
-      return sourceIds
-        .filter((id) => id.startsWith(q.slice(1).toLowerCase()))
-        .map((id) => ({
-          id,
-          kind: '搜索来源',
-          title: sources[id],
-          description: '@' + id,
-          action: () => choose(id, ''),
-        }))
-    if (source === 'settings') return searchSettings(q).map(settingsRow)
-    if (source === 'mcp')
-      return market.entries.map((item) => ({
-        id: item.id,
-        title: item.label,
-        kind: 'MCP',
-        mcp: item,
-        provider:
-          item.source === 'github' || item.source === 'registry'
-            ? providerNames[item.source]
-            : undefined,
-        description: [
-          item.source === 'curated'
-            ? item.repo
-            : item.source === 'configured'
-              ? ''
-              : item.repo || item.id,
-          item.description,
-        ]
-          .filter(Boolean)
-          .join(' · '),
-        badge: marketBadge(item, servers, market.runners),
-        action: () => {
-          setSelection(item)
-          setDetail(item.id)
-        },
-      }))
-    if (source === 'skills')
-      return [
-        ...market.bundled.map((item) => ({
-          id: item.skillId,
-          title: item.label,
-          kind: item.skillId,
-          description: 'CCLink Studio  ·  ' + item.description,
-          badge: mounted(item.skillId) ? '已挂载' : installed(item.skillId) ? '已安装' : '未安装',
-          action: () => setDetail(item.skillId),
-        })),
-        ...market.community.map((item) => ({
-          id: item.id,
-          title: item.label,
-          kind: item.repo,
-          provider: providerNames.skills,
-          description:
-            item.installs === undefined
-              ? item.id
-              : item.installs.toLocaleString() + ' 次安装 · ' + item.id,
-          badge: '未知许可',
-          action: () => setDetail(item.id),
-        })),
-      ]
-    if (web)
-      return url
-        ? [
-            {
-              id: 'web',
-              title: '在 ' + sources[source] + ' 搜索「' + q + '」',
-              kind: '外部搜索',
-              description: new URL(url).hostname + '  ·  确认后在 Studio 浏览器打开，仅提交关键词',
-              action: () => openUrl(url, sources[source] + ' · ' + q),
-            },
-          ]
-        : []
-    if (!q) return local.rows
-    const extra: SearchRow[] = []
-    for (const id of ['mcp', 'skills'] as const) {
-      if (matches(q, sources[id], id === 'skills' ? '技能' : '工具服务'))
-        extra.push({
-          id,
-          kind: '广场',
-          title: sources[id],
-          description: placeholders[id],
-          action: () => choose(id, ''),
-        })
-    }
-    const hits = searchSettings(q).map(settingsRow)
-    return [
-      ...extra,
-      ...hits.filter((hit) => hit.id.startsWith('search:') && !hit.id.includes('/')).slice(0, 3),
-      ...local.rows,
-      ...hits.filter((hit) => hit.id.includes('/')).slice(0, 6),
-    ]
-  }
-  const rows = getRows()
-  const active = Math.min(index, Math.max(0, rows.length - 1))
-  const current = rows[active]
-  useEffect(() => {
-    list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
-  }, [active, detail, current?.id])
-  useEffect(() => {
-    if (detail) dialog.current?.querySelector<HTMLElement>('.gs-back')?.focus()
-  }, [detail])
+  }, [usesMcp, workspace])
 
   async function perform(action: SearchRow['action'], leave = true) {
     if (busy) return
@@ -332,87 +257,537 @@ function SearchDialog() {
       setBusy(false)
     }
   }
-  function select(at: number) {
-    const row = rows[at]
-    if (!row || busy) return
-    updateSearch({ index: at })
-    const leave =
-      row.kind !== '搜索来源' && row.kind !== '广场' && source !== 'mcp' && source !== 'skills'
-    void perform(row.action, leave)
+  const openSettings = (route: string) =>
+    void perform(() => useAppPageStore.getState().openSettings(route))
+  const searchServiceSettings = () => openSettings('search:search-service/联网搜索')
+
+  function edit(value: string) {
+    const prefix = parsePrefix(value)
+    if (prefix?.source) selectOnly(prefix.source)
+    else if (prefix?.site) patchScene({ site: prefix.site })
+    const next = prefix?.query ?? value
+    if (next.trim() !== q) scroll.reset()
+    editQuery(next)
+    setDetail(undefined)
+    setError('')
   }
-  const hint =
-    error ||
-    (source === 'local'
-      ? local.hint
-      : source === 'skills'
-        ? skillsError
-        : source === 'mcp'
-          ? serverError
-          : '')
-  const context =
-    source === 'skills'
-      ? '目标会话 · ' + (target?.title ?? '未选择本地会话')
-      : source === 'local' && !q
-        ? '最近访问'
-        : web
-          ? '按回车确认搜索'
-          : sources[source]
+  function openSite(id: SiteId, value: string) {
+    const url = siteUrl(id, value)
+    if (!url) return
+    void perform(async () => {
+      await openUrl(url, sites[id] + ' · ' + value.trim())
+      patchScene({ site: undefined })
+    })
+  }
+  function visit(id: SiteId) {
+    setMenu(undefined)
+    if (q && !picking) {
+      openSite(id, q)
+      return
+    }
+    if (picking) edit('')
+    patchScene({ site: site === id ? undefined : id })
+    back()
+  }
+
+  function settingsRow(item: SettingHit): SearchRow {
+    const { key } = item
+    const current =
+      key === 'theme' ? theme : key && key !== 'externalMcp' ? settings[key] : undefined
+    return {
+      id: 'settings:' + settingRoute(item),
+      kind: 'Studio 设置',
+      title: item.label,
+      description: [item.description, key].filter(Boolean).join(' · '),
+      badge:
+        typeof current === 'boolean'
+          ? current
+            ? '已开启'
+            : '已关闭'
+          : typeof current === 'string' || typeof current === 'number'
+            ? String(current)
+            : undefined,
+      action: () => useAppPageStore.getState().openSettings(settingRoute(item)),
+    }
+  }
+  const mcpRow = (item: McpListing): SearchRow => ({
+    id: 'mcp:' + item.id,
+    title: item.label,
+    kind: 'MCP',
+    mcp: item,
+    provider:
+      item.source === 'github' || item.source === 'registry'
+        ? providerNames[item.source]
+        : undefined,
+    description: [
+      item.source === 'curated'
+        ? item.repo
+        : item.source === 'configured'
+          ? ''
+          : item.repo || item.id,
+      item.description,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    badge: marketBadge(item, servers, mcpMarket.runners),
+    stay: true,
+    action: () => setDetail({ kind: 'mcp', item }),
+  })
+  const skillRows = (): SearchRow[] => [
+    ...skillMarket.bundled.map((item) => ({
+      id: 'skill:' + item.skillId,
+      title: item.label,
+      kind: 'Skills',
+      description: 'CCLink Studio · ' + item.description,
+      badge: mounted(item.skillId) ? '已挂载' : installed(item.skillId) ? '已安装' : '未安装',
+      stay: true,
+      action: () => setDetail({ kind: 'skill', item }),
+    })),
+    ...skillMarket.community.map((item) => ({
+      id: 'community:' + item.id,
+      title: item.label,
+      kind: 'Skills',
+      provider: providerNames.skills,
+      description:
+        item.installs === undefined
+          ? item.id
+          : item.installs.toLocaleString() + ' 次安装 · ' + item.id,
+      badge: '未知许可',
+      stay: true,
+      action: () => setDetail({ kind: 'community', item }),
+    })),
+  ]
+
+  function marketStatus(market: Market, rows: number, problem: string): GroupStatus | undefined {
+    const { online } = market
+    const retry = { label: '重试', run: () => market.search() }
+    if (problem) return { text: problem, error: true }
+    // 完整筛选栏已经包含联网状态和重试。
+    if (market !== fullMarket) {
+      if (online.loading) return { text: online.status }
+      if (online.failed) return { text: online.status, error: true, action: retry }
+      if (q && !online.searched) return
+    }
+    if (rows) return
+    if (online.loading || market.loading) return { text: '正在搜索…' }
+    if (market.oss) return { text: '没有匹配的已核实开源项目，可取消「仅开源」' }
+    if (market.view === '已添加')
+      return { text: market.isSkills ? '没有匹配的已安装技能' : '没有匹配的已添加服务' }
+    if (market.view === '精选') return { text: '精选中没有匹配项' }
+    return { text: '没有匹配项，请更换关键词' }
+  }
+  function marketFoot(market: Market) {
+    if (market.view !== '全部' || (!market.hasMore && !market.online.more.length)) return
+    return (
+      <div className="mm-row mm-more">
+        {market.hasMore && (
+          <button className="gs-link" disabled={market.paging} onClick={() => void market.more()}>
+            加载更多本地结果
+          </button>
+        )}
+        {market.online.more.map((kind) => (
+          <button
+            key={kind}
+            className="gs-link"
+            disabled={market.online.loading}
+            onClick={() => market.search(kind)}
+          >
+            更多 {providerNames[kind]} 结果
+          </button>
+        ))}
+      </div>
+    )
+  }
+  function webGroup(source: WebSource): ResultGroup {
+    const saved = scene.online[source]
+    const group = saved?.query === q ? saved : undefined
+    const rows = (group?.hits ?? []).map((hit) => ({
+      id: source + ':' + hit.url,
+      kind: sources[source],
+      title: hit.title || hit.url,
+      description: [hostname(hit.url), hit.snippet].filter(Boolean).join(' · '),
+      action: () => openUrl(hit.url, hit.title || hostname(hit.url)),
+    }))
+    let status: GroupStatus | undefined
+    if (!q) status = { text: '输入关键词，按回车查询' }
+    else if (group?.loading) status = { text: '正在搜索…' }
+    else if (group?.error)
+      status = {
+        text: group.error,
+        error: true,
+        action: { label: '重试', run: () => void runSource(source) },
+        ...(group.needsSetup ? { settings: searchServiceSettings } : {}),
+      }
+    else if (group && !rows.length) status = { text: '没有匹配的结果' }
+    return {
+      source,
+      rows,
+      count: rows.length,
+      status,
+      ...(source === 'web'
+        ? {
+            detail: scene.provider ? SEARCH_NAMES[scene.provider] : '自动选择',
+            menu: (
+              <ProviderMenu
+                value={scene.provider}
+                choose={(provider) => {
+                  setMenu(undefined)
+                  focusInput()
+                  chooseProvider(provider)
+                }}
+                settings={searchServiceSettings}
+              />
+            ),
+          }
+        : {}),
+    }
+  }
+  function buildGroup(source: Source): ResultGroup {
+    if (isWebSource(source)) return webGroup(source)
+    if (source === 'local') {
+      const text =
+        local.hint || (local.rows.length ? '' : q ? '没有匹配的本地结果' : '暂无最近访问')
+      const scope = (value: boolean, label: string) => (
+        <button
+          type="button"
+          aria-pressed={all === value}
+          onClick={() => {
+            patchScene({ all: value, active: '' })
+            setMenu(undefined)
+            focusInput()
+          }}
+        >
+          {label}
+        </button>
+      )
+      return {
+        source,
+        rows: local.rows.map((row) => ({
+          ...row,
+          description: row.kind + ' · ' + row.description,
+        })),
+        count: local.rows.length,
+        detail: all ? '全部本地项目' : q ? undefined : '最近访问',
+        status: text ? { text } : undefined,
+        menu: (
+          <>
+            {scope(false, '当前 · ' + local.project)}
+            {scope(true, '全部本地项目')}
+          </>
+        ),
+      }
+    }
+    if (source === 'settings') {
+      const rows = searchSettings(q).map(settingsRow)
+      return {
+        source,
+        rows,
+        count: rows.length,
+        status: rows.length ? undefined : { text: '没有匹配的设置' },
+      }
+    }
+    if (source === 'kicad') {
+      const rows = q
+        ? symbols.items.map((item) => ({
+            id: 'kicad:' + item.source + ':' + item.libId,
+            kind: 'KiCad 符号',
+            title: item.libId,
+            description: [
+              item.source === 'project' ? '当前工程符号库' : '本机 KiCad 符号库',
+              item.description,
+              '只读预览',
+            ]
+              .filter(Boolean)
+              .join(' · '),
+            stay: true,
+            action: () => setDetail({ kind: 'symbol', item }),
+          }))
+        : []
+      const status: GroupStatus | undefined = !q
+        ? { text: '输入符号名称或用途' }
+        : symbols.error
+          ? { text: symbols.error, error: true, action: { label: '重试', run: symbols.retry } }
+          : symbols.loading
+            ? { text: '正在搜索符号库…' }
+            : rows.length
+              ? undefined
+              : { text: '没有匹配的符号' }
+      return { source, rows, count: rows.length, status }
+    }
+    const market = source === 'mcp' ? mcpMarket : skillMarket
+    const rows = source === 'mcp' ? market.entries.map(mcpRow) : skillRows()
+    return {
+      source,
+      rows,
+      count: market.counts[market.view],
+      status: marketStatus(market, rows.length, source === 'mcp' ? serverError : skillsError || ''),
+      foot: marketFoot(market),
+      menu: (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setMenu(undefined)
+              selectOnly(source)
+              focusInput()
+            }}
+          >
+            只看 {sources[source]} 并筛选
+          </button>
+          {source === 'mcp' && (
+            <button type="button" onClick={() => openSettings('search:externalMcp')}>
+              管理外部 MCP
+            </button>
+          )}
+        </>
+      ),
+    }
+  }
+
+  const pending = site || picking || fullMarket ? [] : pendingSources(scene)
+  const groups =
+    site || picking ? [] : resultOrder.filter((id) => selected.includes(id)).map(buildGroup)
+  const visibleRows = (group: ResultGroup) =>
+    selected.length > 1 && !expanded.includes(group.source)
+      ? group.rows.slice(0, GROUP_LIMIT)
+      : group.rows
+  const plainRows: SearchRow[] = picking
+    ? [
+        ...candidates.sites.map((id) => ({
+          id: 'site:' + id,
+          kind: '网站直达',
+          title: sites[id],
+          description: '@' + id + ' · 在新标签页打开',
+          stay: true,
+          action: () => {
+            edit('')
+            patchScene({ site: id })
+            focusInput()
+          },
+        })),
+        ...candidates.sources.map((id) => ({
+          id: 'source:' + id,
+          kind: '搜索来源',
+          title: sources[id],
+          description: '@' + id + ' · 只搜索此来源',
+          stay: true,
+          action: () => {
+            selectOnly(id)
+            edit('')
+            focusInput()
+          },
+        })),
+      ]
+    : []
+  const rows = picking ? plainRows : groups.flatMap(visibleRows)
+  const active = Math.max(
+    0,
+    rows.findIndex((row) => row.id === activeId),
+  )
+  const current = rows[active]
+  const scroll = useSceneScroll(list, sceneKey(workspace), !detail, rows.length)
+
+  useEffect(() => {
+    if (!follow.current) return
+    follow.current = false
+    list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
+  }, [active, current?.id])
+  useEffect(() => {
+    if (detail) dialog.current?.querySelector<HTMLElement>('.gs-back')?.focus()
+  }, [detail])
+
+  function select(row: SearchRow | undefined) {
+    if (!row || busy) return
+    patchScene({ active: row.id })
+    void perform(row.action, !row.stay)
+  }
+  function submit() {
+    setMenu(undefined)
+    if (site) openSite(site, q)
+    else if (!picking && pendingSources(scene).length) {
+      scroll.reset()
+      submitSearch()
+    } else select(current)
+  }
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key === 'Tab') {
+      const nodes = Array.from(
+        dialog.current?.querySelectorAll<HTMLElement>(
+          'input:not(:disabled),button:not(:disabled):not([tabindex="-1"])',
+        ) ?? [],
+      )
+      if (event.shiftKey && event.target === nodes[0]) {
+        event.preventDefault()
+        nodes.at(-1)?.focus()
+      } else if (!event.shiftKey && event.target === nodes.at(-1)) {
+        event.preventDefault()
+        nodes[0]?.focus()
+      }
+      return
+    }
+    if (detail) return
+    const typing = event.target === input.current
+    const choosing =
+      event.target instanceof HTMLInputElement && !!event.target.closest('.gs-sources')
+    if (event.key === 'Enter' && (typing || choosing)) {
+      event.preventDefault()
+      // 长按回车不能在提交后接着打开结果。
+      if (event.repeat) return
+      focusInput()
+      submit()
+    } else if (!typing) return
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (!rows.length) return
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      scroll.release()
+      follow.current = true
+      patchScene({ active: rows[(active + rows.length + step) % rows.length].id })
+    } else if (event.key === 'Backspace' && !query && site) {
+      event.preventDefault()
+      patchScene({ site: undefined })
+    }
+  }
+
+  function renderRow(row: SearchRow, source?: Source) {
+    const Glyph = row.kind === '会话' ? IconConversation : source ? icons[source] : IconSearch
+    const at = rows.indexOf(row)
+    return (
+      <button
+        type="button"
+        role="option"
+        tabIndex={-1}
+        key={row.id}
+        id={'gs-' + at}
+        aria-selected={at === active}
+        onClick={() => select(row)}
+        onMouseMove={() => {
+          if (at !== active) patchScene({ active: row.id })
+        }}
+      >
+        <span className="gs-glyph">
+          {row.mcp ? <MarketIcon entry={row.mcp} /> : <Glyph size={15} />}
+        </span>
+        <span className="gs-copy">
+          <b>
+            {row.title} {row.mcp && <TransportLabels entry={row.mcp} />}
+          </b>
+          <small>{row.description}</small>
+        </span>
+        {row.badge && (
+          <span className="gs-badge" data-state={row.mcp ? row.badge : undefined}>
+            {row.badge}
+          </span>
+        )}
+        {row.provider && <span className="gs-badge mm-provider">{row.provider}</span>}
+        <IconChevronRight size={13} />
+      </button>
+    )
+  }
+
+  function renderDetail(item: Detail) {
+    if (item.kind === 'symbol')
+      return (
+        <div className="gs-detail">
+          <SymbolSearchPreview entry={item.item} onBack={back} />
+        </div>
+      )
+    const id = item.kind === 'skill' ? item.item.skillId : item.item.id
+    const listing = item.kind === 'mcp' ? item.item : undefined
+    const online =
+      item.kind === 'community' || listing?.source === 'registry' || listing?.source === 'github'
+    return (
+      <div className="gs-detail" key={id}>
+        <button type="button" className="gs-back" onClick={back}>
+          <IconArrowLeft size={14} />
+          返回列表
+        </button>
+        <h2>
+          {item.item.label} <code>{listing?.serverId ? listing.options[0]?.transport : id}</code>
+          {online && <CopyValue value={id} label="复制标识" />}
+        </h2>
+        {listing && (
+          <>
+            <p>{listing.description}</p>
+            <MarketDetail
+              entry={listing}
+              servers={servers}
+              runners={mcpMarket.runners}
+              busy={busy}
+              open={(url) => void perform(() => openUrl(url, listing.label))}
+              settings={openSettings}
+              toggle={(server) => void perform(() => toggleMcp(server), false)}
+            />
+          </>
+        )}
+        {item.kind === 'community' && (
+          <CommunitySkillDetail item={item.item} perform={perform} openUrl={openUrl} />
+        )}
+        {item.kind === 'skill' && (
+          <StudioSkillDetail
+            skill={item.item}
+            target={target}
+            installed={installed(id)}
+            mounted={mounted(id)}
+            busy={busy}
+            perform={perform}
+            openUrl={openUrl}
+          />
+        )}
+      </div>
+    )
+  }
+
+  const placeholder = site
+    ? '输入关键词，按回车在 ' + sites[site] + ' 打开'
+    : only
+      ? '搜索' +
+        (only === 'local' ? '文件、代码和会话' : ' ' + sources[only]) +
+        '，或输入 @ 快捷直达'
+      : '搜索已选来源，或输入 @ 快捷直达'
   return (
     <div
       className="gs-overlay"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) dismiss()
+        if (event.target === event.currentTarget) {
+          if (menu) {
+            setMenu(undefined)
+            focusInput()
+          } else dismiss()
+        }
       }}
     >
       <div
         ref={dialog}
-        className={showMarket ? 'gs-panel mm-panel' : 'gs-panel'}
+        className="gs-panel mm-panel"
         role="dialog"
         aria-modal="true"
         aria-label="全局搜索"
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return
-          if (event.key === 'Tab') {
-            const nodes = Array.from(
-              dialog.current!.querySelectorAll<HTMLElement>(
-                'input,button:not(:disabled):not([tabindex="-1"])',
-              ),
-            )
-            if (event.shiftKey && event.target === nodes[0]) {
-              event.preventDefault()
-              nodes.at(-1)?.focus()
-            } else if (!event.shiftKey && event.target === nodes.at(-1)) {
-              event.preventDefault()
-              nodes[0]?.focus()
-            }
-          }
-          if (showMarket && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+        onKeyDown={onKeyDown}
+        onClickCapture={(event) => {
+          if (!menu || (event.target as Element).closest('[data-gs-menu],.gs-esc')) return
+          setMenu(undefined)
+          if ((event.target as Element).closest('.gs-list,.gs-detail')) {
             event.preventDefault()
             event.stopPropagation()
-            if (!event.repeat) searchOnline()
-            return
-          }
-          if (detail || event.target !== input.current) return
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            select(active)
-          } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault()
-            if (rows.length)
-              updateSearch({
-                index: (active + rows.length + (event.key === 'ArrowDown' ? 1 : -1)) % rows.length,
-              })
-          } else if (event.key === 'Backspace' && !query && source !== 'local') {
-            event.preventDefault()
-            choose('local')
+            focusInput()
           }
         }}
       >
         <div className="gs-input">
-          <Icon size={17} />
-          {source !== 'local' && (
-            <button className="gs-prefix" onClick={() => choose('local')} aria-label="返回本地搜索">
-              @{source} ×
+          <IconSearch size={15} />
+          {site && (
+            <button
+              type="button"
+              className="gs-prefix"
+              aria-label={'取消 ' + sites[site]}
+              onClick={() => {
+                patchScene({ site: undefined })
+                focusInput()
+              }}
+            >
+              {sites[site]} ×
             </button>
           )}
           <input
@@ -423,218 +798,74 @@ function SearchDialog() {
             aria-controls="gs-results"
             aria-activedescendant={!detail && current ? 'gs-' + active : undefined}
             maxLength={256}
-            placeholder={placeholders[source]}
+            placeholder={placeholder}
             value={query}
-            onChange={(e) => edit(e.target.value)}
+            onChange={(event) => edit(event.target.value)}
           />
-          {showMarket && q && (
-            <button className="gs-link" aria-label="清空关键词" onClick={() => choose(source, '')}>
-              ×
-            </button>
-          )}
-          {showMarket && (
+          {query && (
             <button
-              className="mm-search"
-              aria-label="在线搜索"
-              title={'向 ' + market.online.destination + ' 发送搜索词'}
-              disabled={!q || busy || market.online.loading}
-              onClick={searchOnline}
+              type="button"
+              className="gs-clear"
+              aria-label="清空关键词"
+              onClick={() => {
+                edit('')
+                focusInput()
+              }}
             >
-              {market.online.loading ? '搜索中…' : '在线搜索'}
-              <kbd>{isMacPlatform(navigator.platform) ? '⌘↵' : 'Ctrl+↵'}</kbd>
+              <IconClose size={13} />
             </button>
           )}
-          <button className="gs-esc" onClick={dismiss} aria-label="关闭全局搜索">
+          <button type="button" className="gs-esc" onClick={escapeLayer} aria-label="关闭全局搜索">
             ESC
           </button>
         </div>
-        <nav aria-label="搜索来源">
-          {sourceIds.map((id) => {
-            const Glyph = icons[id]
-            return (
-              <button
-                key={id}
-                aria-pressed={source === id}
-                title={'@' + id + ' + 空格'}
-                onClick={() => choose(id)}
-              >
-                <Glyph size={14} />
-                {sources[id]}
-              </button>
-            )
-          })}
-        </nav>
-        {hint && (
-          <div className="gs-notice" role="status">
-            {hint}
+        <SourceBar
+          selected={selected}
+          site={site}
+          open={menu === 'sources'}
+          busy={busy}
+          setOpen={(open) => setMenu(open ? 'sources' : undefined)}
+          toggle={(source) => {
+            setDetail(undefined)
+            toggleSource(source)
+          }}
+          clear={() => {
+            setDetail(undefined)
+            patchScene({ selected: [], online: {}, active: '' })
+          }}
+          visit={visit}
+        />
+        {error && (
+          <div className="gs-notice" role="alert">
+            {error}
           </div>
         )}
-        {mcp || skill || community ? (
-          <div className="gs-detail" key={detail}>
-            <button className="gs-back" onClick={back}>
-              <IconArrowLeft size={14} />
-              返回列表
-            </button>
-            <h2>
-              {mcp?.label ?? skill?.label ?? community?.label}{' '}
-              <code>{mcp?.serverId ? mcp.options[0]?.transport : detail}</code>
-              {(community || mcp?.source === 'registry' || mcp?.source === 'github') && (
-                <CopyValue value={detail} label="复制标识" />
-              )}
-            </h2>
-            {community ? (
-              <>
-                <p>来源　skills.sh · {community.repo}</p>
-                <p>安装量　{community.installs?.toLocaleString() ?? '未提供'}　·　开源许可未核实</p>
-                <p>请在来源页核对作者、许可和使用要求。查看详情不会安装或挂载技能。</p>
-                <button
-                  className="gs-primary"
-                  onClick={() =>
-                    void perform(() =>
-                      openUrl('https://skills.sh/' + community.id, community.label),
-                    )
-                  }
-                >
-                  查看 skills.sh 原页 ↗
-                </button>
-                <button
-                  className="gs-link"
-                  onClick={() =>
-                    void perform(() =>
-                      openUrl('https://github.com/' + community.repo, community.repo),
-                    )
-                  }
-                >
-                  查看 GitHub 仓库 ↗
-                </button>
-              </>
-            ) : (
-              <p>{mcp?.description ?? skill?.description}</p>
-            )}
-            {mcp && (
-              <MarketDetail
-                entry={mcp}
-                servers={servers}
-                runners={market.runners}
-                busy={busy}
-                open={(url) => void perform(() => openUrl(url, mcp.label))}
-                settings={openSettings}
-                toggle={(server) => void perform(() => toggleMcp(server), false)}
-              />
-            )}
-            {skill && (
-              <>
-                <p>
-                  来源　
-                  <button
-                    className="gs-link"
-                    onClick={() =>
-                      void perform(() =>
-                        openUrl(
-                          'https://github.com/AwsomeName/cclink-studio/tree/main/src/shared/skills/' +
-                            detail,
-                          skill.label,
-                        ),
-                      )
-                    }
-                  >
-                    CCLink Studio ↗
-                  </button>
-                  　GPL-3.0-only · v{skill.version}
-                </p>
-                <p>需要　{skill.tools}</p>
-                <pre>{skill.markdown}</pre>
-                <p>
-                  {installed(detail) ? '已安装' : '随 Studio 提供，安装到本机'} ·{' '}
-                  {target ? '当前会话「' + target.title + '」' : '请先打开本地项目的普通会话'}
-                  。挂载后下次发送时生效。
-                </p>
-                {!installed(detail) ? (
-                  <button
-                    className="gs-primary"
-                    disabled={busy}
-                    onClick={() => void perform(() => installAgentSkill(detail), false)}
-                  >
-                    安装到本机
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      className="gs-primary"
-                      disabled={busy || !target || target.loading}
-                      onClick={() =>
-                        void perform(async () => {
-                          const state = useAgentStore.getState()
-                          if (
-                            !target ||
-                            target.id !==
-                              selectedProjectConversation(
-                                state,
-                                useWorkspaceStore.getState().activeWorkspaceRef,
-                              )?.id
-                          )
-                            throw Error('当前会话已切换')
-                          const change = mounted(detail)
-                            ? state.removeMountedSkill
-                            : state.addMountedSkill
-                          if (
-                            !(await change({ skillId: detail, version: skill.version }, target.id))
-                          )
-                            throw Error('未能保存会话配置')
-                        }, false)
-                      }
-                    >
-                      {mounted(detail) ? '从当前会话移除' : '挂载到当前会话'}
-                    </button>
-                    {target && (
-                      <button
-                        className="gs-link"
-                        onClick={() => void perform(() => visitConversation(target.id))}
-                      >
-                        查看当前会话
-                      </button>
-                    )}
-                  </>
-                )}
-              </>
-            )}
-          </div>
+        {detail ? (
+          renderDetail(detail)
         ) : (
           <>
-            {showMarket ? (
+            {pending.length > 0 && (
+              <div className="gs-submit" role="status">
+                <span>按回车查询 {pending.map((id) => sources[id]).join('、')}</span>
+                <button
+                  type="button"
+                  className="gs-link"
+                  onClick={() => {
+                    focusInput()
+                    submit()
+                  }}
+                >
+                  查询
+                </button>
+              </div>
+            )}
+            {fullMarket && (
               <MarketBar
-                market={market}
-                context={context}
-                focus={() => input.current?.focus()}
+                market={fullMarket}
+                context={'目标会话 · ' + (target?.title ?? '未选择本地会话')}
+                focus={focusInput}
                 manage={() => openSettings('search:externalMcp')}
               />
-            ) : (
-              <div className="gs-heading">
-                <span>{context}</span>
-                <span>{rows.length} 项</span>
-                {source === 'local' && (
-                  <div className="gs-scope">
-                    <button
-                      aria-pressed={!all}
-                      onClick={() => {
-                        updateSearch({ all: false, index: 0 })
-                        back()
-                      }}
-                    >
-                      当前 · {local.project}
-                    </button>
-                    <button
-                      aria-pressed={all}
-                      onClick={() => {
-                        updateSearch({ all: true, index: 0 })
-                        back()
-                      }}
-                    >
-                      全部本地项目
-                    </button>
-                  </div>
-                )}
-              </div>
             )}
             <div
               className="gs-list"
@@ -642,137 +873,79 @@ function SearchDialog() {
               id="gs-results"
               role="listbox"
               aria-label="搜索结果"
+              onScroll={scroll.save}
+              onWheel={scroll.release}
+              onPointerDown={scroll.release}
             >
-              {rows.map((row, i) => {
-                const Glyph =
-                  row.kind === 'Studio 设置'
-                    ? IconSettings
-                    : row.kind === '会话'
-                      ? IconConversation
-                      : source === 'local'
-                        ? IconFile
-                        : Icon
-                return (
-                  <button
-                    role="option"
-                    tabIndex={-1}
-                    key={row.id}
-                    aria-selected={i === active}
-                    id={'gs-' + i}
-                    onClick={() => select(i)}
-                    onMouseMove={() => {
-                      if (active !== i) updateSearch({ index: i })
-                    }}
-                  >
-                    <span className="gs-glyph">
-                      {row.mcp ? <MarketIcon entry={row.mcp} /> : <Glyph size={15} />}
-                    </span>
-                    <span className="gs-copy">
-                      <b>
-                        {row.title}{' '}
-                        {row.mcp ? <TransportLabels entry={row.mcp} /> : <code>{row.kind}</code>}
-                      </b>
-                      <small>{row.description}</small>
-                    </span>
-                    {row.badge && (
-                      <span className="gs-badge" data-state={row.mcp ? row.badge : undefined}>
-                        {row.badge}
-                      </span>
-                    )}
-                    {row.provider && <span className="gs-badge mm-provider">{row.provider}</span>}
-                    <IconChevronRight size={13} />
-                  </button>
-                )
-              })}
-              {!rows.length && (
+              {plainRows.map((row) => renderRow(row))}
+              {site && (
                 <div className="gs-empty">
-                  {showMarket
-                    ? market.online.loading || (market.active && market.loading)
-                      ? '正在搜索…'
-                      : market.oss
-                        ? '没有匹配的已核实开源项目，可取消「仅开源」'
-                        : market.view === '已添加'
-                          ? market.isSkills
-                            ? '没有匹配的已安装技能'
-                            : '没有匹配的已添加服务'
-                          : market.view === '精选'
-                            ? '精选中没有匹配项，请切换到「全部」或在线搜索'
-                            : market.online.searched
-                              ? '没有匹配项，请更换关键词或筛选条件'
-                              : '没有匹配项，请更换关键词或在线搜索'
-                    : web && !q
-                      ? '输入关键词，按回车在 ' + sources[source] + ' 搜索'
-                      : !q
-                        ? '输入关键词开始搜索'
-                        : local.hint.startsWith('正在') && source === 'local'
-                          ? '正在搜索…'
-                          : '没有匹配项，请更换关键词或搜索来源'}
-                  {showMarket && q && !market.online.loading && !market.online.searched && (
-                    <div className="mm-row mm-more">
-                      <button className="gs-link" onClick={searchOnline}>
-                        在线搜索「{q.slice(0, 35)}
-                        {q.length > 35 ? '…' : ''}」
-                      </button>
+                  {q ? (
+                    <button
+                      type="button"
+                      className="gs-link"
+                      disabled={busy}
+                      onClick={() => openSite(site, q)}
+                    >
+                      按回车在 {sites[site]} 打开「{q}」
+                    </button>
+                  ) : (
+                    '输入关键词后按回车打开，输入过程不会访问网站'
+                  )}
+                </div>
+              )}
+              {!site && !picking && !groups.length && (
+                <div className="gs-empty">请选择搜索来源，或直接打开右侧网站</div>
+              )}
+              {groups.map((group) => {
+                const visible = visibleRows(group)
+                const hidden = group.rows.length - visible.length
+                return (
+                  <section
+                    key={group.source}
+                    role="group"
+                    aria-labelledby={'gs-group-' + group.source}
+                    data-source={group.source}
+                  >
+                    <GroupHead
+                      id={'gs-group-' + group.source}
+                      label={sources[group.source]}
+                      detail={group.detail}
+                      count={group.count}
+                      menu={fullMarket ? undefined : group.menu}
+                      open={menu === group.source}
+                      setOpen={(open) => setMenu(open ? group.source : undefined)}
+                    />
+                    {group.status && <GroupStatusLine status={group.status} done={focusInput} />}
+                    {visible.map((row) => renderRow(row, group.source))}
+                    {hidden > 0 ? (
                       <button
-                        className="gs-link"
+                        type="button"
+                        className="gs-link gs-expand"
                         onClick={() => {
-                          market.setView('精选')
-                          choose(source, '')
+                          patchScene({ expanded: [...expanded, group.source] })
+                          focusInput()
                         }}
                       >
-                        清空查看精选
+                        展开其余 {hidden} 项
                       </button>
-                    </div>
-                  )}
-                </div>
-              )}
+                    ) : (
+                      group.foot
+                    )}
+                  </section>
+                )
+              })}
             </div>
-            {showMarket &&
-              market.view === '全部' &&
-              (market.hasMore || market.online.more.length > 0) && (
-                <div className="mm-row mm-more">
-                  {market.hasMore && (
-                    <button
-                      className="gs-link"
-                      disabled={market.paging}
-                      onClick={() => void market.more()}
-                    >
-                      加载更多本地结果
-                    </button>
-                  )}
-                  {market.online.more.map((kind) => (
-                    <button
-                      key={kind}
-                      className="gs-link"
-                      disabled={market.online.loading}
-                      onClick={() => void market.online.search(kind)}
-                    >
-                      更多 {providerNames[kind]} 结果
-                    </button>
-                  ))}
-                </div>
-              )}
           </>
         )}
         <footer>
           <span>
             {detail
               ? 'Esc 返回列表'
-              : '↑ ↓ 选择　 ↵ ' +
-                (source === 'mcp' || source === 'skills' ? '查看详情' : '打开') +
-                '　 Esc 关闭'}
+              : '↑↓ 选择　↵ 打开 / 提交　@ 快捷直达　Esc ' +
+                (menu ? '收起菜单' : site ? '取消直达' : '关闭')}
           </span>
-          <span>
-            {busy
-              ? '处理中…'
-              : web
-                ? '确认后联网'
-                : showMarket && market.active
-                  ? workspace.kind === 'local'
-                    ? '当前项目 · ' + workspace.path.split(/[\\/]/).pop()
-                    : '仅普通本地项目可启用'
-                  : '@来源 + 空格切换'}
-          </span>
+          <span>{busy ? '处理中…' : local.project}</span>
         </footer>
       </div>
     </div>

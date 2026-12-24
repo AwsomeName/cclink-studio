@@ -1,13 +1,10 @@
-import { useLayoutEffect, useRef, useState } from 'react'
-import type { DirectoryPage, OnlineQuery, McpListing } from '@shared/mcp-directory'
-import type { Source } from './search-model'
+import type { DirectoryPage, McpListing } from '@shared/mcp-directory'
+import type { DirectorySource } from './search-model'
+import { useScene, type DirectoryProvider } from './search-store'
 
-type Provider = OnlineQuery['kind']
-type Pages = Partial<Record<Provider, DirectoryPage>>
-const emptyPages: Pages = {}
 export const providerNames = { github: 'GitHub MCP', registry: 'MCP Registry', skills: 'skills.sh' }
 const errors = { limited: '请求受限', invalid: '数据格式异常', unavailable: '连接失败' }
-const providers: Partial<Record<Source, Provider[]>> = {
+export const directoryProviders: Record<DirectorySource, DirectoryProvider[]> = {
   mcp: ['github', 'registry'],
   skills: ['skills'],
 }
@@ -37,70 +34,42 @@ export function mergePage(
   }
 }
 
-// A query belongs to one open dialog and one source. Typing only invalidates it.
-export function useOnlineDirectory(source: Source, query: string) {
-  const targets = providers[source] ?? []
-  const [pages, setPages] = useState<Pages>(emptyPages)
-  const [loading, setLoading] = useState(false)
-  const generation = useRef(0)
-  useLayoutEffect(() => {
-    setPages(emptyPages)
-    setLoading(false)
-    return () => {
-      generation.current++
-    }
-  }, [source, query])
-
-  async function search(more?: Provider) {
-    if (!targets.length || !query || loading) return
-    const n = ++generation.current
-    setLoading(true)
-    const results = await Promise.all(
-      (more ? [more] : targets).map(async (kind) => {
-        const cursor = more ? pages[kind]?.cursor : undefined
-        const input: OnlineQuery = kind === 'skills' ? { kind, query } : { kind, query, cursor }
-        let page: DirectoryPage
-        try {
-          page = await window.cclinkStudio.agent.mcpDirectory(input)
-        } catch {
-          page = { items: [], total: 0, failure: 'unavailable' }
-        }
-        return [kind, mergePage(pages[kind], page, !!cursor)] as const
-      }),
-    )
-    if (n !== generation.current) return
-    setPages({ ...pages, ...Object.fromEntries(results) })
-    setLoading(false)
-  }
-
+/** 读取当前词对应的目录结果。请求由 online-search 发起。 */
+export function useOnlineDirectory(source: DirectorySource, query: string) {
+  const targets = directoryProviders[source]
+  const saved = useScene().online[source]
+  const group = saved?.query === query ? saved : undefined
+  const pages = group?.pages ?? {}
+  const loading = !!group?.loading
   const servers = uniqueServers(pages.github?.items ?? [], pages.registry?.items ?? [])
   const skills = pages.skills?.skills ?? []
   const destination = targets.map((p) => providerNames[p]).join('、')
-  const failed = targets.some((p) => pages[p]?.failure)
+  const failed = !loading && (!!group?.error || targets.some((p) => pages[p]?.failure))
   const searched = targets.some((p) => pages[p])
   const status = loading
     ? '正在搜索 ' + destination + '…'
-    : !searched
-      ? '确认后发送关键词至 ' + destination
-      : targets
-          .map((kind) => {
-            const page = pages[kind]
-            const count =
-              kind === 'skills' ? skills.length : servers.filter((i) => i.source === kind).length
-            return (
-              providerNames[kind] + ' ' + (page?.failure ? errors[page.failure] : count + ' 项')
-            )
-          })
-          .join(' · ') + (failed ? ' · 已保留可用结果' : '')
+    : group?.error
+      ? group.error
+      : !searched
+        ? '按回车发送关键词至 ' + destination
+        : targets
+            .map((kind) => {
+              const page = pages[kind]
+              const count =
+                kind === 'skills' ? skills.length : servers.filter((i) => i.source === kind).length
+              return (
+                providerNames[kind] + ' ' + (page?.failure ? errors[page.failure] : count + ' 项')
+              )
+            })
+            .join(' · ') + (failed ? ' · 已保留可用结果' : '')
   return {
+    requestId: group?.id,
     servers,
     skills,
     loading,
     failed,
     searched,
     status,
-    search,
-    destination,
     more: targets.filter((kind) => pages[kind]?.cursor),
   }
 }

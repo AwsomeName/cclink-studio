@@ -912,3 +912,11 @@
     font-size: 10px;
   }
 }
+
+.page-bar-button.browser-search-return {
+  width: auto;
+  padding: 0 6px;
+  gap: 4px;
+  white-space: nowrap;
+  color: var(--accent);
+}

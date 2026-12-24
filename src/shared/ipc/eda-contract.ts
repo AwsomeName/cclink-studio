@@ -97,11 +97,11 @@ export const edaIpcContracts = {
   closeDocument: pathAndFlag(edaIpc.closeDocument),
   searchSymbols: bindIpcParser(edaIpc.searchSymbols, (args) => {
     if (args.length !== 2) throw new Error('IPC eda:searchSymbols 需要 2 个参数')
-    return ipcArgs(fsPathSchema.parse(args[0]), z.string().max(200).parse(args[1]))
+    return ipcArgs(fsPathSchema.nullable().parse(args[0]), z.string().max(200).parse(args[1]))
   }),
   getLibrarySymbol: bindIpcParser(edaIpc.getLibrarySymbol, (args) => {
     if (args.length !== 2) throw new Error('IPC eda:getLibrarySymbol 需要 2 个参数')
-    return ipcArgs(fsPathSchema.parse(args[0]), libIdSchema.parse(args[1]))
+    return ipcArgs(fsPathSchema.nullable().parse(args[0]), libIdSchema.parse(args[1]))
   }),
   createDocument: pathOnly(edaIpc.createDocument),
   drcBoard: pathOnly(edaIpc.drcBoard),

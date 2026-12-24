@@ -205,11 +205,11 @@ export interface EdaApiContract {
   ercSchematic: (path: string, sheet?: SchematicPageContext) => Promise<SchematicErcResult>
   /** The view closed; `discard` drops unsaved edits. */
   closeDocument: (path: string, discard: boolean) => Promise<void>
-  /** Searches the project's libraries and KiCad's bundled ones (for the schematic's folder). */
-  searchSymbols: (schematicPath: string, query: string) => Promise<SymbolLibraryEntry[]>
+  /** A null schematic searches the current workspace root and installed KiCad libraries. */
+  searchSymbols: (schematicPath: string | null, query: string) => Promise<SymbolLibraryEntry[]>
   /** A library symbol's definition, for previewing it before placing. */
   getLibrarySymbol: (
-    schematicPath: string,
+    schematicPath: string | null,
     libId: string,
   ) => Promise<{ entry: SymbolLibraryEntry; text: string }>
   /** Writes a blank schematic or board at `path` (must not exist) and opens it. */
@@ -262,10 +262,11 @@ export const edaIpc = {
     'eda:ercSchematic',
   ),
   closeDocument: defineIpcCall<[string, boolean], void>('eda:closeDocument'),
-  searchSymbols: defineIpcCall<[string, string], SymbolLibraryEntry[]>('eda:searchSymbols'),
-  getLibrarySymbol: defineIpcCall<[string, string], { entry: SymbolLibraryEntry; text: string }>(
-    'eda:getLibrarySymbol',
-  ),
+  searchSymbols: defineIpcCall<[string | null, string], SymbolLibraryEntry[]>('eda:searchSymbols'),
+  getLibrarySymbol: defineIpcCall<
+    [string | null, string],
+    { entry: SymbolLibraryEntry; text: string }
+  >('eda:getLibrarySymbol'),
   createDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:createDocument'),
   drcBoard: defineIpcCall<[string], BoardDrcResult>('eda:drcBoard'),
   upgradeBoardFormat: defineIpcCall<[string], KicadDocumentSnapshot>('eda:upgradeBoardFormat'),

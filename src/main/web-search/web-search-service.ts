@@ -469,7 +469,12 @@ export class WebSearchService {
         : source === 'codex' || source === 'opencode'
           ? source
           : 'owner'
-    if (source !== 'techdaily' && !webSearchBackendEnabled(status.backends, backend))
+    // These two callers are user-facing surfaces, not agents. Both still obey service and usage limits.
+    if (
+      source !== 'global-search' &&
+      source !== 'techdaily' &&
+      !webSearchBackendEnabled(status.backends, backend)
+    )
       throw new WebSearchError('DISABLED', '未授权此调用方使用联网搜索')
     if (status.state === 'limit-reached') throw new WebSearchError('LIMIT_REACHED', status.reason!)
     const plan = planSearch(

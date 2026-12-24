@@ -75,7 +75,20 @@ function one<T>(args: unknown[], schema: z.ZodType<T>): [T] {
   return ipcArgs(schema.parse(args[0]))
 }
 
+const query = z
+  .string()
+  .trim()
+  .min(1)
+  .max(256)
+  .refine((text) => [...text].length <= 128)
+const globalSearchQuery = z.discriminatedUnion('source', [
+  z.object({ source: z.literal('web'), query, provider: id.optional() }).strict(),
+  z.object({ source: z.literal('github'), query }).strict(),
+  z.object({ source: z.literal('arxiv'), query }).strict(),
+])
+
 export const webSearchIpcContracts = {
+  query: bind(webSearchIpc.query, (args) => one(args, globalSearchQuery)),
   provider: bind(webSearchIpc.provider, (args) => one(args, providerActionSchema)),
   getStatus: bind(webSearchIpc.getStatus, (args) => {
     if (args.length !== 0) throw new Error('不接受参数')

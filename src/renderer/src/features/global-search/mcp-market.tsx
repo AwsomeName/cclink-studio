@@ -17,8 +17,9 @@ import {
 } from './mcp-catalog'
 import { skillCatalog } from '@shared/skills/catalog'
 import { uniqueServers, useOnlineDirectory } from './online-directory'
-import { matches, type Source } from './search-model'
-import { updateSearch } from './search-store'
+import { runSource } from './online-search'
+import { matches, type DirectorySource } from './search-model'
+import { updateSearch, type DirectoryProvider } from './search-store'
 import { marketIcons } from './mcp-icons'
 import './mcp-market.css'
 
@@ -61,15 +62,19 @@ export function marketBadge(entry: McpListing, servers?: ExternalMcpServer[], ru
 }
 
 export function useMarket(
-  source: Source,
+  source: DirectorySource,
+  enabled: boolean,
+  /** 仅选中这一来源时显示完整筛选栏。 */
+  full: boolean,
   q: string,
   servers: ExternalMcpServer[] | undefined,
   installed: (id: string) => boolean,
 ) {
-  const active = source === 'mcp'
+  const active = enabled && source === 'mcp'
   const isSkills = source === 'skills'
   const online = useOnlineDirectory(source, q)
-  const [view, setView] = useState<View>('精选')
+  const [picked, setView] = useState<View>()
+  const view: View = picked ?? (online.searched || online.loading ? '全部' : '精选')
   const [oss, setOss] = useState(false)
   const [category, setCategory] = useState<McpCategory>()
   const [page, setPage] = useState(empty)
@@ -79,11 +84,13 @@ export function useMarket(
   const [loading, setLoading] = useState(false)
   const [paging, setPaging] = useState(false)
   const request = useRef(0)
+  // 筛选栏隐藏后不能留下看不见的筛选条件。
   useEffect(() => {
-    setView('精选')
+    setView(undefined)
     setOss(false)
     setCategory(undefined)
-  }, [source])
+  }, [enabled, full])
+  useEffect(() => setView(undefined), [online.requestId])
 
   async function refresh() {
     setUpdating(true)
@@ -140,17 +147,16 @@ export function useMarket(
       if (n === request.current) setPaging(false)
     }
   }
-  function search() {
+  function search(kind?: DirectoryProvider) {
     if (!q || online.loading) return
-    setView('全部')
-    updateSearch({ index: 0 })
-    void online.search()
+    void runSource(source, kind)
   }
-  const bundled = isSkills
-    ? skillCatalog.filter((item) =>
-        matches(q, item.label, item.skillId, item.description, item.tools, 'CCLink Studio'),
-      )
-    : []
+  const bundled =
+    enabled && isSkills
+      ? skillCatalog.filter((item) =>
+          matches(q, item.label, item.skillId, item.description, item.tools, 'CCLink Studio'),
+        )
+      : []
   const installedSkills = bundled.filter((item) => installed(item.skillId))
   const community = oss ? [] : online.skills
   const picks = active ? curated.filter((i) => applies(i, q, category, oss)) : []
@@ -218,7 +224,7 @@ export function useMarket(
   }
 }
 
-type Market = ReturnType<typeof useMarket>
+export type Market = ReturnType<typeof useMarket>
 export function MarketBar({
   market: m,
   focus,

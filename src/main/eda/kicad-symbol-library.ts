@@ -42,7 +42,11 @@ export class KicadSymbolLibraries {
     private readonly findKicadSymbolDirs: () => Promise<string[]> = defaultKicadSymbolDirs,
   ) {}
 
-  async search(projectDir: string, query: string, limit = 80): Promise<SymbolLibraryEntry[]> {
+  async search(
+    projectDir: string | null,
+    query: string,
+    limit = 80,
+  ): Promise<SymbolLibraryEntry[]> {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)
     const results: Array<{ entry: SymbolLibraryEntry; score: number }> = []
     for (const library of await this.libraries(projectDir)) {
@@ -55,7 +59,7 @@ export class KicadSymbolLibraries {
     return results.slice(0, limit).map((result) => result.entry)
   }
 
-  async getSymbol(projectDir: string, libId: string): Promise<LibrarySymbolDefinition> {
+  async getSymbol(projectDir: string | null, libId: string): Promise<LibrarySymbolDefinition> {
     const separator = libId.indexOf(':')
     if (separator <= 0) throw new Error(`符号名应为“库:符号”：${libId}`)
     const nickname = libId.slice(0, separator)
@@ -74,8 +78,8 @@ export class KicadSymbolLibraries {
     return { entry, text: flatten(text, node, symbols, libId) }
   }
 
-  private async libraries(projectDir: string): Promise<LibraryFile[]> {
-    const project = await projectLibraries(projectDir)
+  private async libraries(projectDir: string | null): Promise<LibraryFile[]> {
+    const project = projectDir ? await projectLibraries(projectDir) : []
     const taken = new Set(project.map((library) => library.nickname))
     const kicad: LibraryFile[] = []
     for (const dir of await this.findKicadSymbolDirs()) {

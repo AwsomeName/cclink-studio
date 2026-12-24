@@ -1,4 +1,5 @@
-// DIARY_BUILD=out node scripts/global-search-smoke.mjs
+// DIARY_BUILD=out node scripts/global-search-smoke.mjs [--live] [--you]
+// --live queries the GitHub and arXiv catalogs. --you verifies public keyless search in the disposable profile.
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -18,6 +19,15 @@ try {
   const path = await firstUse(session)
   await writeFile(join(path, 'search-example.ts'), 'export const demo = "needleUnique42"\n')
   const input = page.locator('.gs-input input')
+  const shot = async (name) => {
+    if (!process.env.STUDIO_SEARCH_SHOTS) return
+    await page.mouse.move(5, 5)
+    await page.locator('.gs-panel').screenshot({
+      path: join(process.env.STUDIO_SEARCH_SHOTS, name + '.png'),
+      animations: 'disabled',
+      scale: 'css',
+    })
+  }
   const button = page.locator('.gs-entry')
   const go = async (query) => {
     await input.fill(query)
@@ -26,19 +36,33 @@ try {
   const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
   await page.keyboard.press(mod + '+p')
   await input.waitFor()
-  assert.equal(await page.locator('.gs-panel nav button').count(), 7)
+  const menu = page.locator('.gs-source-button')
+  const choices = page.locator('#gs-sources')
+  const source = (name) => choices.getByRole('checkbox', { name, exact: true })
+  const group = (name) => page.locator('.gs-list [data-source="' + name + '"]')
+  await menu.click()
+  assert.equal(await choices.locator('input').count(), 8)
+  assert.equal(await choices.locator('input:checked').count(), 1)
+  await page.keyboard.press('Escape')
+  await choices.waitFor({ state: 'detached' })
+  assert.equal(await page.locator('.gs-sites button').count(), 4)
   await go('@settings 搜索引擎')
   await page
     .locator('[data-setting-key="browserSearchEngine"].settings-search-hit select:focus')
     .waitFor()
   await button.click()
-  await go('@local 自动保存')
+  await go('@settings 自动保存')
   await page
     .locator('[data-setting-key="markdownAutoSave"].settings-search-hit [role=switch]:focus')
     .waitFor()
   console.log('PASS keyboard, toolbar and exact setting focus')
   await button.click()
-  await go('@mcp github')
+  await input.fill('@mcp github')
+  await page
+    .locator('.gs-list [role=option]')
+    .filter({ hasText: /GitHub/i })
+    .first()
+    .click()
   await page.locator('.gs-primary').click()
   await page.locator('.agent-mcp-form input').first().waitFor()
   assert.equal(await page.locator('.agent-mcp-form input').first().inputValue(), 'github')
@@ -62,7 +86,8 @@ try {
   )
   console.log('PASS local content and editor find')
   await button.click()
-  await go('@skills 论文')
+  await input.fill('@skills 论文')
+  await page.locator('.gs-list [role=option]').filter({ hasText: '论文精读' }).first().click()
   await page.getByRole('button', { name: '安装到本机' }).click()
   const mount = page.getByRole('button', { name: '挂载到当前会话' })
   await mount.waitFor()
@@ -76,15 +101,121 @@ try {
   await chip.waitFor({ state: 'detached' })
   console.log('PASS explicit install, mount and remove')
   await button.click()
-  await input.fill('@github transformer')
-  for (const name of ['Google', 'arXiv', 'GitHub']) {
-    await page.locator('.gs-panel nav button').filter({ hasText: name }).click()
-    assert.equal(await input.inputValue(), 'transformer')
-    assert.match(await page.locator('.gs-list').innerText(), /确认后/)
+  // Public catalog queries use controlled fixtures unless the live flag is explicit.
+  await session.app.evaluate((_, live) => {
+    const original = globalThis.fetch
+    globalThis.globalSearchCalls = []
+    globalThis.fetch = async (input, ...args) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (!['api.github.com', 'export.arxiv.org'].includes(url.hostname))
+        return original(input, ...args)
+      globalThis.globalSearchCalls.push(url.href)
+      if (live) return original(input, ...args)
+      if (url.hostname === 'api.github.com')
+        return Response.json({
+          items: [
+            {
+              full_name: 'esp/ESP32',
+              html_url: 'https://github.com/esp/ESP32',
+              description: 'ESP32 example',
+            },
+          ],
+        })
+      return new Response(
+        '<feed><entry><title>ESP32 Study</title><id>http://arxiv.org/abs/2505.24081v1</id><published>2025-05-28</published></entry></feed>',
+      )
+    }
+  }, process.argv.includes('--live'))
+  const requests = () => session.app.evaluate(() => globalThis.globalSearchCalls)
+  await writeFile(
+    join(path, 'sym-lib-table'),
+    '(sym_lib_table (lib (name "Example")(type "KiCad")(uri "${KIPRJMOD}/example.kicad_sym")))',
+  )
+  await writeFile(
+    join(path, 'example.kicad_sym'),
+    '(kicad_symbol_lib (version 20231120) (generator "test") (symbol "ESP32Test" (property "Reference" "U" (at 0 4 0)) (property "Value" "ESP32Test" (at 0 -4 0)) (symbol "ESP32Test_0_1" (rectangle (start -2 2)(end 2 -2)(stroke(width 0)(type default))(fill(type none))))))',
+  )
+  await writeFile(join(path, 'ESP32-notes.md'), '# 硬件调试记录')
+  await input.fill('@local ESP32')
+  await menu.click()
+  for (const name of ['KiCad 符号库', '联网搜索', 'GitHub']) await source(name).check()
+  assert.equal(await choices.locator('input:checked').count(), 4)
+  await shot('sources')
+  await page.keyboard.press('Escape')
+  await choices.waitFor({ state: 'detached' })
+  assert.deepEqual(await requests(), [])
+  assert.equal(await page.locator('.gs-submit').count(), 1)
+  await input.press('Enter')
+  await group('github').locator('[role=option]').first().waitFor({ timeout: 22000 })
+  await group('web').getByText('去设置').waitFor()
+  await group('kicad').getByText('Example:ESP32Test').first().waitFor()
+  await group('local').getByText('ESP32-notes.md', { exact: true }).first().waitFor()
+  await shot('results')
+  const expand = group('github').locator('.gs-expand')
+  if (await expand.count()) {
+    const before = await group('github').locator('[role=option]').count()
+    await expand.click()
+    assert.equal(before, 2)
+    assert((await group('github').locator('[role=option]').count()) > before)
   }
+  await menu.click()
+  await group('github')
+    .locator('[role=option]')
+    .first()
+    .click({ position: { x: 490, y: 20 } })
+  await choices.waitFor({ state: 'detached' })
+  assert(await input.isVisible(), 'click outside the menu must not navigate')
+  await group('github').locator('[role=option]').first().click()
+  await input.waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: '返回搜索', exact: true }).first().click()
+  await input.waitFor()
+  assert.equal(await input.inputValue(), 'ESP32')
+  assert.equal((await requests()).length, 1)
+  await group('kicad').getByText('Example:ESP32Test').first().click()
+  await page.locator('.sch-library-preview svg, .sch-library-preview > *').first().waitFor()
+  await shot('symbol')
+  await page.keyboard.press('Escape')
+  await menu.click()
+  await source('arXiv').check()
+  await page.keyboard.press('Escape')
+  await group('arxiv').locator('[role=option]').first().waitFor({ timeout: 22000 })
+  assert.equal((await requests()).length, 2)
+  await menu.click()
+  await source('arXiv').uncheck()
+  await page.keyboard.press('Escape')
+  await group('arxiv').waitFor({ state: 'detached' })
+  assert.equal(await group('github').count(), 1)
+  if (process.argv.includes('--you')) {
+    const verified = await page.evaluate(async () => {
+      const result = await window.cclinkStudio.webSearch.provider({
+        action: 'verify',
+        id: 'you',
+        keyless: true,
+      })
+      return result.success ? 'ready' : result.error
+    })
+    assert.equal(verified, 'ready')
+    await group('web').getByRole('button', { name: '联网搜索选项' }).click()
+    await group('web').getByRole('button', { name: 'You.com', exact: true }).click()
+    await group('web')
+      .locator('[role=option],.gs-status[data-error=true]')
+      .first()
+      .waitFor({ timeout: 35000 })
+    const webStatus = await group('web').innerText()
+    assert((await group('web').locator('[role=option]').count()) > 0, webStatus.slice(0, 140))
+    await menu.click()
+    await source('GitHub').uncheck()
+    await page.keyboard.press('Escape')
+    await page.locator('.gs-list').evaluate((list) => (list.scrollTop = 0))
+    await shot('web')
+    console.log('PASS keyless web query, single group recovery and provider selection')
+  }
+  await input.fill('ESP32-S3 最小系统')
+  assert.equal(await group('github').locator('[role=option]').count(), 0)
+  assert.equal((await requests()).length, 2)
   await input.press('Escape')
   await input.waitFor({ state: 'detached' })
-  console.log('PASS source switching and dismissal')
+  console.log('PASS additive search, single source isolation, KiCad preview and no live typing')
   const project = join(session.home, 'other-project')
   await mkdir(project)
   await session.pickDirectory(project)
@@ -95,8 +226,10 @@ try {
     .first()
     .waitFor()
   await button.click()
+  assert.equal(await input.inputValue(), '')
   await input.fill('@local needleUnique42')
-  await page.getByText('没有匹配项，请更换关键词或搜索来源', { exact: true }).waitFor()
+  await page.getByText('没有匹配的本地结果', { exact: true }).waitFor()
+  await group('local').getByRole('button', { name: '本地文件选项' }).click()
   await page.getByRole('button', { name: '全部本地项目' }).click()
   await result.click()
   await find.waitFor()
@@ -107,30 +240,48 @@ try {
     globalThis.searchNavigations = []
     app.on('web-contents-created', (_event, contents) => {
       contents.on('did-start-navigation', (_evt, url) => {
-        if (/^https:\/\/(www\.google\.com|github\.com|arxiv\.org)\/search/.test(url))
+        if (/^https:\/\/(www\.google\.com|oshwhub\.com|www\.snapeda\.com|openic\.tech)\//.test(url))
           globalThis.searchNavigations.push(url)
       })
     })
   })
-  for (const [id, host] of [
-    ['google', 'www.google.com'],
-    ['github', 'github.com'],
-    ['arxiv', 'arxiv.org'],
+  await button.click()
+  assert.equal(await input.inputValue(), 'ESP32-S3 最小系统')
+  assert.equal(
+    await page.locator('.gs-list [data-source]').count(),
+    process.argv.includes('--you') ? 3 : 4,
+  )
+  for (const [id, host, param] of [
+    ['google', 'www.google.com', 'q'],
+    ['oshw', 'oshwhub.com', 'wd'],
+    ['snapeda', 'www.snapeda.com', 'q'],
+    ['chiphub', 'openic.tech', 'file'],
   ]) {
-    await button.click()
-    await input.fill('@' + id + ' transformer & attention')
+    const term = 'ESP32 & 带隙 + #'
+    const site = page.locator('.gs-sites button[title^="@' + id + ' "]')
     const captured = () => session.app.evaluate(() => globalThis.searchNavigations)
     const matches = (url) =>
-      new URL(url).hostname === host &&
-      new URL(url).searchParams.get(id === 'arxiv' ? 'query' : 'q') === 'transformer & attention'
-    assert(!(await captured()).some(matches))
-    await input.press('Enter')
+      new URL(url).hostname === host && new URL(url).searchParams.get(param) === term
+    if (id === 'google') {
+      await input.fill('')
+      await site.click()
+      await input.fill(term)
+      assert(!(await captured()).some(matches))
+      await input.press('Enter')
+    } else if (id === 'oshw') {
+      await input.fill(term)
+      await site.click()
+    } else await go('@' + id + ' ' + term)
     await input.waitFor({ state: 'detached' })
-    for (let n = 0; n < 50 && !(await captured()).some(matches); n++)
+    for (let n = 0; n < 75 && !(await captured()).some(matches); n++)
       await new Promise((resolve) => setTimeout(resolve, 100))
     assert((await captured()).some(matches), 'expected navigation to ' + host)
+    await page.getByRole('button', { name: '返回搜索', exact: true }).first().click()
+    await input.waitFor()
+    assert.equal(await input.inputValue(), term)
   }
-  console.log('PASS three explicit embedded browser navigations')
+  assert.equal((await requests()).length, 2)
+  console.log('PASS four explicit embedded browser navigations and return to search')
   await session.close()
   const again = await session.launch(env)
   await again.locator('.gs-entry').click()

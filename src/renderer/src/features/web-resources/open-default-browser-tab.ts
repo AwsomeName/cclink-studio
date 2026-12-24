@@ -20,6 +20,7 @@ export interface OpenWebAccountDraftTabResult {
 }
 
 export interface OpenDefaultBrowserTabOptions {
+  fromGlobalSearch?: boolean
   initialUrl?: string
   title?: string
   /** 来自 BrowserManager 的可见新页请求，不能由工具参数指定。 */
@@ -186,7 +187,14 @@ async function openBrowserTab(
       useToastStore.getState().show('未能共享登录，继续使用当前标签的登录环境', 'warning')
     return { tabId: blankId, saveable: true }
   }
-  if (!options.newTabId) store.openTab({ ...tab, type: 'browser', icon: '🌐', forceNew: true })
+  if (!options.newTabId)
+    store.openTab({
+      ...tab,
+      type: 'browser',
+      icon: '🌐',
+      forceNew: true,
+      ...(options.fromGlobalSearch ? { fromGlobalSearch: true } : {}),
+    })
   const tabId = options.newTabId ?? useTabStore.getState().activeTabId
   if (!tabId) throw new Error('浏览器 Tab 创建失败')
   return 'browserSaveError' in fields && fields.browserSaveError
