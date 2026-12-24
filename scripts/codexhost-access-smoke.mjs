@@ -561,6 +561,11 @@ try {
     Object.defineProperty(navigator.clipboard, 'writeText', {
       value: async (text) => {
         if (window.rejectAddress) throw new Error('clipboard unavailable')
+        if (!writes.length) {
+          await new Promise((resolve) => {
+            window.finishFirstAddressWrite = resolve
+          })
+        }
         writes.push(text)
       },
     })
@@ -574,6 +579,11 @@ try {
   await checkAndCopy.waitFor()
   assert.equal(reads, beforeCheck)
   await checkAndCopy.click()
+  await a.p.waitForFunction(() => !!window.finishFirstAddressWrite)
+  await lanRow.locator('code').waitFor()
+  assert.ok(await button(lanRow, '复制登录链接').isDisabled())
+  assert.ok(await button(relayRow, '复制登录链接').isDisabled())
+  await a.p.evaluate(() => window.finishFirstAddressWrite())
   await a.p.waitForFunction(() => window.addressWrites.length === 1)
   assert.equal(reads, beforeCheck + 1)
   await a.p.evaluate(() => (window.rejectAddress = true))

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { create } from 'zustand'
 import type { AccessAction, AccessRoute, AccessStatus, RouteState } from '@shared/codexhost-access'
 import { useEscapeDismiss } from '../../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../../common/floating-surface-registry'
@@ -138,6 +139,10 @@ const routeLabels: Record<RouteState, string> = {
 }
 const order: AccessRoute[] = ['lan', 'relay']
 
+// A clipboard write outlives this tab and cannot be cancelled. Only its pending
+// flag survives a remount, never an address or the previous tab's feedback.
+const useAddressWritePending = create<boolean>(() => false)
+
 export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
   const api = window.cclinkStudio.computeSlots.localAccess
   const [status, setStatus] = useState<AccessStatus>()
@@ -146,6 +151,7 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
   const [copying, setCopying] = useState(false)
   const [copyFailure, setCopyFailure] = useState(false)
   const [address, setAddress] = useState<{ origin: string; ok: boolean }>()
+  const writing = useAddressWritePending()
   const [note, setNote] = useState<string>()
   const [dialog, setDialog] = useState<AccessRoute | 'manage'>()
   const epoch = useRef(0)
@@ -183,10 +189,13 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
     clearFeedback()
     const id = addressEpoch.current
     let ok = true
+    useAddressWritePending.setState(true)
     try {
       await copyTextToClipboard(origin)
     } catch {
       ok = false
+    } finally {
+      useAddressWritePending.setState(false)
     }
     if (id === addressEpoch.current) setAddress({ origin, ok })
   }
@@ -268,6 +277,7 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
         const origins = originsFor(status, route)
         const locked =
           copying ||
+          writing ||
           (!!busy && !(busy.action === 'enable' && busy.route === 'relay' && route === 'lan'))
         return (
           <div className="rd-row rd-endpoint" key={route} role="group" aria-label={routes[route]}>
@@ -343,7 +353,7 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
               {status?.state === 'unchecked' && origins.length === 0 && (
                 <button
                   type="button"
-                  disabled={!!busy || copying}
+                  disabled={locked}
                   onClick={() => void run({ action: 'refresh' }, route)}
                 >
                   <IconClipboard size={14} /> 核实并复制地址
