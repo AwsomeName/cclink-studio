@@ -48,6 +48,8 @@ export interface ProjectedSnapshot {
 }
 
 export interface ProjectionHints {
+  /** Rows from snapshot, followed by thread/turns/list pages in descending order. */
+  snapshotTurnCount?: number
   projectImages?: (
     turnId: string,
     clientId: unknown,
@@ -153,13 +155,16 @@ export function projectSnapshot(
     })
   }
 
-  const rawTurns = (
+  const recent = (
     Array.isArray(record(snapshot['turnsPage'])['data'])
       ? (record(snapshot['turnsPage'])['data'] as unknown[])
       : []
   ).map(record)
-  // Oldest first; CodexHost pages are not guaranteed to be ordered for display.
-  rawTurns.sort((a, b) => numberOf(a['startedAt']) - numberOf(b['startedAt']))
+  // History has an explicit order, even for summaries with missing or tied timestamps.
+  // Sorting those together with the snapshot can put old replies below the live turn.
+  const history = recent.splice(hints.snapshotTurnCount ?? recent.length).reverse()
+  recent.sort((a, b) => numberOf(a['startedAt']) - numberOf(b['startedAt']))
+  const rawTurns = history.concat(recent)
   let suggestion: string | undefined
   const turns = rawTurns
     .filter((turn) => text(turn['id']))

@@ -200,6 +200,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
       <div
         data-branch-chat={local ? conversationId : undefined}
         data-branch-message={local ? message.id : undefined}
+        data-scroll-message={message.id}
         className={`agent-message ${message.role} ${message.isStreaming ? 'streaming' : ''}${isUserImageMessage ? ' has-images' : ''}`}
         tabIndex={0}
         onContextMenu={(event) => {

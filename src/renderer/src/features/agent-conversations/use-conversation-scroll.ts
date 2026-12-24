@@ -24,6 +24,51 @@ function isAnswering(element: HTMLDivElement): boolean {
 export interface ConversationScrollPosition {
   scrollTop: number
   atBottom: boolean
+  anchor?: { id: string; offset: number; index: number }
+}
+
+// The same conversation can start with just the recent turns. A pixel position
+// from that window would point to a much older reply once history is prepended.
+function readingAnchor(list: HTMLDivElement) {
+  const top = list.getBoundingClientRect().top
+  const rows = list.children
+  let first = 0
+  let end = rows.length
+  while (first < end) {
+    const middle = (first + end) >>> 1
+    if (rows[middle]!.getBoundingClientRect().bottom <= top) first = middle + 1
+    else end = middle
+  }
+  for (let i = first; i < rows.length; i++) {
+    const row = rows[i]!
+    const offset = row.getBoundingClientRect().top - top
+    if (offset >= list.clientHeight) break
+    const id = row.getAttribute('data-scroll-message')
+    if (id) return { id, offset, index: i }
+  }
+}
+
+function readingTop(list: HTMLDivElement, position?: ConversationScrollPosition) {
+  const anchor = position?.anchor
+  if (anchor) {
+    for (let i = 0; i < list.children.length; i++) {
+      const row = list.children[i]!
+      if (row.getAttribute('data-scroll-message') === anchor.id) {
+        anchor.index = i
+        return (
+          list.scrollTop +
+          row.getBoundingClientRect().top -
+          list.getBoundingClientRect().top -
+          anchor.offset
+        )
+      }
+    }
+    // The previous page may be absent after reconnect. Show the latest available
+    // messages until the anchor returns or the user chooses a different position.
+    anchor.index = -1
+    return resolveConversationScrollTop(undefined, list)
+  }
+  return resolveConversationScrollTop(position, list)
 }
 
 interface ScrollDimensions {
@@ -114,6 +159,7 @@ export function useConversationScroll(
       scrollPositions.set(conversationKey, {
         scrollTop: element.scrollTop,
         atBottom,
+        anchor: atBottom ? undefined : readingAnchor(element),
       })
       followsLatestRef.current = atBottom
       if (userScrollTimerRef.current !== null) window.clearTimeout(userScrollTimerRef.current)
@@ -126,6 +172,9 @@ export function useConversationScroll(
   )
 
   const beginUserScroll = useCallback(() => {
+    if (restoreFrameRef.current !== null) cancelAnimationFrame(restoreFrameRef.current)
+    restoreFrameRef.current = null
+    restoringRef.current = false
     userScrollIntentRef.current = true
     if (userScrollTimerRef.current !== null) window.clearTimeout(userScrollTimerRef.current)
     userScrollTimerRef.current = null
@@ -197,6 +246,23 @@ export function useConversationScroll(
     scrollPositions.set(conversationKey, { scrollTop: element.scrollTop, atBottom: true })
   }, [conversationKey])
 
+  const restoreAfterPaging = useCallback(
+    (element: HTMLDivElement) => {
+      const saved = scrollPositions.get(conversationKey)
+      const anchor = saved?.anchor
+      // Ordinary streaming and appended replies leave the reading row in place.
+      if (
+        !anchor ||
+        element.children[anchor.index]?.getAttribute('data-scroll-message') === anchor.id
+      )
+        return
+      if (!element.clientHeight || isAnswering(element)) return
+      const top = readingTop(element, saved)
+      if (Math.abs(element.scrollTop - top) >= 1) element.scrollTop = top
+    },
+    [conversationKey],
+  )
+
   useLayoutEffect(() => {
     const element = listRef.current
     if (!element) return
@@ -210,15 +276,16 @@ export function useConversationScroll(
     if (restoreFrameRef.current !== null) cancelAnimationFrame(restoreFrameRef.current)
     const saved = scrollPositions.get(conversationKey)
     restoringRef.current = true
-    pendingRestoreTopRef.current = saved && !saved.atBottom ? saved.scrollTop : null
-    element.scrollTop = resolveConversationScrollTop(saved, element)
+    pendingRestoreTopRef.current =
+      saved && !saved.atBottom && !saved.anchor ? saved.scrollTop : null
+    element.scrollTop = readingTop(element, saved)
     followsLatestRef.current = saved?.atBottom ?? true
     restoredKeyRef.current = conversationKey
 
     // Two frames cover deferred workspace hydration without treating our own scroll as user intent.
     restoreFrameRef.current = requestAnimationFrame(() => {
       if (restoredKeyRef.current !== conversationKey) return
-      if (!isAnswering(element)) element.scrollTop = resolveConversationScrollTop(saved, element)
+      if (!isAnswering(element)) element.scrollTop = readingTop(element, saved)
       restoreFrameRef.current = requestAnimationFrame(() => {
         if (restoredKeyRef.current !== conversationKey) return
         restoringRef.current = false
@@ -248,7 +315,11 @@ export function useConversationScroll(
       if (!restoringRef.current && maximum >= pendingTop) pendingRestoreTopRef.current = null
       return
     }
-    if (!followsLatestRef.current) return
+    if (!followsLatestRef.current) {
+      const element = listRef.current
+      if (element) restoreAfterPaging(element)
+      return
+    }
     if (followFrameRef.current !== null) cancelAnimationFrame(followFrameRef.current)
     followFrameRef.current = requestAnimationFrame(() => {
       if (restoredKeyRef.current !== conversationKey || !followsLatestRef.current) return
@@ -265,7 +336,7 @@ export function useConversationScroll(
         followFrameRef.current = null
       }
     }
-  }, [contentRevision, conversationKey])
+  }, [contentRevision, conversationKey, restoreAfterPaging])
 
   useLayoutEffect(() => {
     const element = listRef.current
@@ -277,18 +348,18 @@ export function useConversationScroll(
       if (
         restoredKeyRef.current !== conversationKey ||
         restoringRef.current ||
-        !followsLatestRef.current ||
         isAnswering(element) ||
         element.clientHeight === 0 ||
         element.clientWidth === 0
       )
         return
+      if (!followsLatestRef.current) return restoreAfterPaging(element)
       element.scrollTop = element.scrollHeight
       scrollPositions.set(conversationKey, { scrollTop: element.scrollTop, atBottom: true })
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [conversationKey])
+  }, [conversationKey, restoreAfterPaging])
 
   useLayoutEffect(
     () => () => {

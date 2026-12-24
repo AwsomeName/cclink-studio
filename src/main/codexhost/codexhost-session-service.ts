@@ -92,7 +92,7 @@ const STREAM_IDLE_MS = 90_000
 /** Reconnecting this long without success shows the machine as offline. */
 const OFFLINE_AFTER_MS = 15_000
 const STABLE_MS = 60_000
-/** Older turns have ended and their cursor moves with new ones, so they are rarely read again. */
+/** Older turns can be reused while the snapshot window and its cursor stay the same. */
 const HISTORY_TTL_MS = 5 * 60_000
 /** A session Studio just created may take this long to show up in the Host's list. */
 const LISTING_GRACE_MS = 120_000
@@ -175,6 +175,7 @@ interface SessionRuntime {
   history?: {
     epoch: string
     cursor: string
+    windowIds: string
     until: number
     pages: Promise<Record<string, unknown>[]>
   }
@@ -1344,7 +1345,7 @@ export class CodexHostSessionService {
     session: CodexHostSessionSummary,
     includeHistory: boolean,
     cache?: SnapshotTurns,
-  ): Promise<{ snapshot: Record<string, unknown>; elsewhere?: string }> {
+  ): Promise<{ snapshot: Record<string, unknown>; elsewhere?: string; fromHistory?: boolean }> {
     let thread: Record<string, unknown> = {}
     try {
       thread = record(
@@ -1387,6 +1388,7 @@ export class CodexHostSessionService {
         ? lastId
         : undefined
     return {
+      fromHistory: true,
       snapshot: {
         cursor: { epoch: this.links.get(session.machineId)?.cursor?.epoch },
         turnsPage: page,
@@ -1412,6 +1414,7 @@ export class CodexHostSessionService {
     const runtime = this.runtime(key)
     const generation = runtime.generation
     let snapshot: Record<string, unknown>
+    let snapshotTurnCount: number
     let elsewhere: string | undefined
     let historyIncomplete = false
     const ticket = ++runtime.readsStarted
@@ -1428,8 +1431,12 @@ export class CodexHostSessionService {
           watched.resets !== resets ||
           this.links.get(connection.id) !== watched))
     try {
-      ;({ snapshot, elsewhere } = await this.readContent(client, session, includeHistory, cache))
+      const content = await this.readContent(client, session, includeHistory, cache)
+      snapshot = content.snapshot
+      elsewhere = content.elsewhere
       const page = record(snapshot['turnsPage'])
+      const recent = Array.isArray(page['data']) ? page['data'].map(record) : []
+      snapshotTurnCount = content.fromHistory ? 0 : recent.length
       const cursor = text(page['nextCursor'])
       if (stale()) throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
       // Only a newer reply supersedes this read. Starting another read must not starve updates.
@@ -1439,16 +1446,21 @@ export class CodexHostSessionService {
       historyIncomplete = !!cursor && !includeHistory
       if (includeHistory && cursor) {
         const epoch = text(record(snapshot['cursor'])['epoch']) ?? ''
+        // An offset cursor can stay at "5" as new turns push the previous fifth turn
+        // into history. Reusing the old pages would silently skip those turns.
+        const windowIds = JSON.stringify(recent.map((turn) => text(turn.id)))
         let history = runtime.history
         if (
           !history ||
           history.epoch !== epoch ||
           history.cursor !== cursor ||
+          history.windowIds !== windowIds ||
           history.until < this.now()
         ) {
           history = {
             epoch,
             cursor,
+            windowIds,
             until: this.now() + HISTORY_TTL_MS,
             pages: readOlderTurns(client, session.id, cursor, attempt?.signal),
           }
@@ -1467,7 +1479,6 @@ export class CodexHostSessionService {
           historyIncomplete = true
           return []
         })
-        const recent = Array.isArray(page['data']) ? page['data'].map(record) : []
         const ids = new Set(recent.map((turn) => turn['id']))
         snapshot = {
           ...snapshot,
@@ -1516,7 +1527,11 @@ export class CodexHostSessionService {
         if (watched) watched.lastSend = 'confirmed-by-snapshot'
       }
     }
-    const hints = { ...runtime, projectImages: this.images.project.bind(this.images, key) }
+    const hints = {
+      ...runtime,
+      snapshotTurnCount,
+      projectImages: this.images.project.bind(this.images, key),
+    }
     let projected = projectSnapshot(snapshot, hints)
     // A changed event may beat the acknowledgement of turn/start. Don't surface a
     // transient manual card or assume ownership until we know the actual turn ID.

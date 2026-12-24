@@ -1664,6 +1664,46 @@ describe('CodexHostSessionService', () => {
     expect((await service.readSession('th1')).turns.map((t) => t.id)).toEqual(['older', 't1'])
   })
 
+  it('refreshes history when a new turn shifts the snapshot behind the same offset cursor', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'hi' })
+    const turn = (n: number) => ({ id: 't' + n, startedAt: n, status: 'completed', items: [] })
+    let latest = 7
+    const rows = () => Array.from({ length: latest }, (_, i) => turn(latest - i))
+    client.snapshot.mockImplementation(async () => ({
+      cursor: { epoch: 'e1' },
+      turnsPage: { data: rows().slice(0, 5), nextCursor: '5' },
+    }))
+    const history = vi.fn(() => ({ data: rows().slice(5) }))
+    client.call.mockImplementation(async (method: string) =>
+      method === 'thread/turns/list' ? history() : {},
+    )
+    const read = async () => (await service.readSession('th1')).turns.map((t) => t.id)
+    const original = await read()
+    expect(await read()).toEqual(original)
+    expect(history).toHaveBeenCalledOnce()
+    latest++
+    expect(await read()).toEqual([...original, 't8'])
+    expect(history).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps undated history before the latest reply in the requested page order', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'hi' })
+    const snapshot = approvalSnapshot()
+    client.snapshot.mockResolvedValue({
+      ...snapshot,
+      turnsPage: { ...snapshot.turnsPage, nextCursor: 'history' },
+    })
+    client.call.mockResolvedValue({
+      data: ['previous', 'oldest'].map((id) => ({ id, status: 'completed', items: [] })),
+    })
+    const read = async () => (await service.readSession('th1')).turns.map((t) => t.id)
+    expect(await read()).toEqual(['oldest', 'previous', 't1'])
+    client.call.mockResolvedValueOnce({ thread: { status: { type: 'notLoaded' } } })
+    expect(await read()).toEqual(['oldest', 'previous'])
+  })
+
   it('marks turns that were too large to read in full', async () => {
     service.setChatEnabled(MACHINE, true)
     await service.createSession({ ref, harness: 'codex', text: 'hi' })
