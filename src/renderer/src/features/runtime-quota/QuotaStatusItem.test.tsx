@@ -746,6 +746,62 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     slot.remove()
   })
 
+  it('远端 agy 多账号的同名池各自展示账号、用量及状态', () => {
+    const agy = makeRuntime('antigravity', 'Antigravity', [])
+    agy.accounts = [100, 12].map((used, index) => ({
+      ...agy.accounts[0],
+      accountId: String(index),
+      displayLabel: '账号' + index,
+      windows: [makeWindow(used, { scope: 'Claude and GPT models', windowId: 'shared:5h' })],
+    }))
+    const host = makeNode('codexhost:a', [agy])
+    remote.hosts = [makeHost(host.nodeId, { runtimes: [agy] })]
+    useRuntimeQuotaStore.setState({ board: makeBoard([host]) })
+    activate({
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'a',
+      workspaceId: 'p',
+      path: '/p',
+    })
+    renderItem()
+    click(quotaTrigger)
+    const cards = Array.from(document.querySelectorAll('.rq-remote-host .rq-card'))
+    expect(
+      cards.map((card) => [
+        card.querySelector('.rq-ellipsis')?.textContent,
+        card.querySelector('.rq-pill')?.textContent,
+        card.querySelector('.rq-window-used')?.textContent,
+      ]),
+    ).toEqual([
+      ['账号0', '已耗尽', '已用 100%'],
+      ['账号1', '可用', '已用 12%'],
+    ])
+  })
+
+  it('agy 完整看板与浮窗共用模型池及周期顺序，未返回重置时间时不推断未使用', () => {
+    const agy = makeRuntime('antigravity', 'Antigravity', [
+      makeWindow(0, { scope: 'Claude and GPT models', periodType: 'weekly', resetsAt: null }),
+      makeWindow(30, { scope: 'Gemini Models', periodType: 'weekly' }),
+      makeWindow(1, { scope: 'Claude and GPT models', resetsAt: null }),
+      makeWindow(4, { scope: 'Gemini Models' }),
+    ])
+    useRuntimeQuotaStore.setState({ board: makeBoard([makeNode('local', [agy])]) })
+    root = createRoot(container)
+    act(() => root?.render(<ComputeSlotsSettings />))
+    const rows = Array.from(container.querySelectorAll('.cs-window'))
+    expect(rows.map((row) => row.querySelector('.cs-window-label')?.textContent)).toEqual([
+      'Gemini 模型池 · 5 小时',
+      'Gemini 模型池 · 每周',
+      'Claude / GPT 共用池 · 5 小时',
+      'Claude / GPT 共用池 · 每周',
+    ])
+    for (const row of rows.slice(2)) {
+      expect(row.textContent).toContain('未提供')
+      expect(row.textContent).not.toContain('首次调用')
+    }
+  })
+
   it('agy 双池：Gemini 在前、共用池在后，局部用尽只标该池，说明可点击查看', () => {
     const agy = makeRuntime('antigravity', 'Antigravity（agy）', [
       makeWindow(36, {

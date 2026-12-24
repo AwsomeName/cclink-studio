@@ -1,8 +1,9 @@
-import { isWindowStale, runtimeQuotaStatus } from '@shared/compute-slots'
+import { agyAccountsStatus, agyPoolId, isWindowStale, quotaStatus } from '@shared/compute-slots'
 import type {
   ComputeSlotNode,
   ComputeSlotNodeStatus,
   ComputeSlotPeriodType,
+  ComputeSlotQuotaWindow,
   ComputeSlotRuntime,
   ComputeSlotRuntimeStatus,
   ComputeSlotSource,
@@ -27,11 +28,15 @@ export function effectiveRuntimeStatus(
   runtime: ComputeSlotRuntime,
   now: number,
 ): ComputeSlotRuntimeStatus {
-  const agy = runtime.runtimeId === 'antigravity'
-  if (runtime.status !== 'exhausted' && !(agy && runtime.status === 'ready')) return runtime.status
+  if (
+    runtime.runtimeId === 'antigravity' &&
+    (runtime.status === 'ready' || runtime.status === 'exhausted')
+  ) {
+    return agyAccountsStatus(runtime.accounts, now)
+  }
+  if (runtime.status !== 'exhausted') return runtime.status
   const windows = runtime.accounts.flatMap((account) => account.windows)
-  const live = agy ? windows : windows.filter((window) => !isWindowStale(window, now))
-  return runtimeQuotaStatus(runtime.runtimeId, live, now)
+  return quotaStatus(windows.filter((window) => !isWindowStale(window, now)))
 }
 
 export const NODE_STATUS: Record<ComputeSlotNodeStatus, { label: string; tone: Tone }> = {
@@ -98,23 +103,27 @@ export function formatRelative(timestamp: number | null, now: number): string {
   return `${Math.round(hours / 24)} 天前`
 }
 
+export function missingResetDetails(
+  usedPercent?: number | null,
+  agyWindow?: Pick<ComputeSlotQuotaWindow, 'scope' | 'label'>,
+): { label: string; compact?: string; hint?: string } | null {
+  if (agyWindow && agyPoolId(agyWindow) === 'claude-gpt') {
+    return { label: '重置时间未提供', compact: '未提供', hint: 'agy 未提供这个周期的重置时间。' }
+  }
+  if (usedPercent === 0) return { label: '未使用（首次调用后开始计时）' }
+  if (typeof usedPercent === 'number' && usedPercent > 0) return null
+  return { label: '重置时间未知' }
+}
+
 /** Short countdown plus local time, e.g. `4h54m 后（12/04 16:39）`; null when hidden. */
 export function formatReset(
   resetsAt: string | null,
   now: number,
   usedPercent?: number | null,
+  agyWindow?: Pick<ComputeSlotQuotaWindow, 'scope' | 'label'>,
 ): string | null {
-  if (!resetsAt) {
-    if (usedPercent === 0) return '未使用（首次调用后开始计时）'
-    if (typeof usedPercent === 'number' && usedPercent > 0) return null
-    return '重置时间未知'
-  }
-  const time = Date.parse(resetsAt)
-  if (!Number.isFinite(time)) {
-    if (usedPercent === 0) return '未使用（首次调用后开始计时）'
-    if (typeof usedPercent === 'number' && usedPercent > 0) return null
-    return '重置时间未知'
-  }
+  const time = resetsAt ? Date.parse(resetsAt) : NaN
+  if (!Number.isFinite(time)) return missingResetDetails(usedPercent, agyWindow)?.label ?? null
   const date = new Date(time)
   const pad = (value: number) => String(value).padStart(2, '0')
   const clock = `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`

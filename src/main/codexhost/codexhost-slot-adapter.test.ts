@@ -26,6 +26,28 @@ afterEach(async () => {
 })
 
 describe('mapCodexHostSnapshot', () => {
+  it('agy 两个账号的同名池独立计算，不把一个账号的耗尽算到另一个账号', () => {
+    const node = mapCodexHostSnapshot(DESCRIPTOR, {
+      observedAt: 100,
+      machine: { version: '0.34.0', hostname: 'study', platform: 'darwin' },
+      runtimes: [{ harnessId: 'antigravity', name: 'Antigravity CLI', status: 'ready' }],
+      accounts: [100, 12].map((usedPercent) => ({
+        harnessId: 'antigravity',
+        harnessName: 'Antigravity CLI',
+        windows: [
+          {
+            label: 'Claude and GPT models · 5-hour window',
+            periodType: 'five_hour' as const,
+            usedPercent,
+            resetsAt: null,
+          },
+        ],
+      })),
+      errors: [],
+    })
+    expect(node.runtimes[0].status).toBe('ready')
+  })
+
   it('账号接口失败只保留本机上次的对应窗口，成功返回空列表、换机和鉴权失败都不沿用', () => {
     const base = {
       observedAt: 10,

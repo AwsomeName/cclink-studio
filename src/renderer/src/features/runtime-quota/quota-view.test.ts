@@ -11,6 +11,7 @@ import type {
 } from '@shared/compute-slots'
 import {
   effectiveRuntimeStatus,
+  formatReset,
   isHiddenByDefault,
 } from '../../components/settings/compute-slots/compute-slots-view'
 import {
@@ -656,6 +657,28 @@ describe('formatQuotaBucket & formatResetParts', () => {
       clock: null,
       stale: false,
     })
+  })
+})
+
+describe('formatReset agy 共用池', () => {
+  it('设置页对缺失重置时间的共用池明确展示未提供，含 CodexHost 无 scope 标签', () => {
+    const local = window(1, { scope: 'Claude and GPT models', resetsAt: null })
+    const host = window(36, {
+      scope: null,
+      label: 'Claude and GPT models · 5-hour window',
+      resetsAt: null,
+    })
+    expect(formatReset(null, NOW, 1, local)).toBe('重置时间未提供')
+    expect(formatReset(null, NOW, 0, host)).toBe('重置时间未提供')
+    expect(formatReset(null, NOW, 36, host)).toBe('重置时间未提供')
+  })
+
+  it('Gemini 池与非 agy 行为不变', () => {
+    expect(
+      formatReset(null, NOW, 36, window(36, { scope: 'Gemini Models', resetsAt: null })),
+    ).toBeNull()
+    expect(formatReset(null, NOW, 36)).toBeNull()
+    expect(formatReset(null, NOW, 0)).toBe('未使用（首次调用后开始计时）')
   })
 })
 

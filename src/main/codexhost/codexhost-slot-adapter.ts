@@ -14,7 +14,7 @@ import type {
   ComputeSlotSourceStatus,
   SaveCodexHostConnectionInput,
 } from '../../shared/compute-slots'
-import { agyPoolScopeFromLabel, runtimeQuotaStatus } from '../../shared/compute-slots'
+import { agyAccountsStatus, agyPoolScopeFromLabel, quotaStatus } from '../../shared/compute-slots'
 import {
   failedNode,
   retainQuotaWindows,
@@ -516,9 +516,12 @@ function toRuntime(
   observedAt: number,
 ): ComputeSlotRuntime {
   const mapped = accounts.map((account, index) => toAccount(account, index, observedAt))
-  const windows = mapped.flatMap((account) => account.windows)
   const status =
-    baseStatus === 'ready' ? runtimeQuotaStatus(harnessId, windows, observedAt) : baseStatus
+    baseStatus !== 'ready'
+      ? baseStatus
+      : harnessId === 'antigravity'
+        ? agyAccountsStatus(mapped, observedAt)
+        : quotaStatus(mapped.flatMap((account) => account.windows))
   return {
     runtimeId: harnessId,
     name,

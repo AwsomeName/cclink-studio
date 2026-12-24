@@ -10,6 +10,8 @@ import { RuntimeIcon } from './RuntimeIcon'
 import {
   formatQuotaWindowLabel,
   formatResetParts,
+  sortedAgyWindows,
+  compareWindowPeriods,
   isWindowStale,
   quotaLevel,
   shortRuntimeName,
@@ -38,18 +40,13 @@ export function RefreshGlyph({ spinning }: { spinning: boolean }): React.ReactEl
 
 const AGY_SHARED_POOL_NOTE =
   'Claude 和 GPT 共用 agy 的这份额度，与独立的 Claude Code、Codex 订阅分开计算。'
-const AGY_POOL_ORDER = { gemini: 0, 'claude-gpt': 1 } as const
 
 function sortedCardWindows(runtime: ComputeSlotRuntime): ComputeSlotQuotaWindow[] {
   const windows = runtime.accounts.flatMap((item) => item.windows)
   if (runtime.runtimeId !== 'antigravity') {
     return windows.sort((a, b) => (b.usedPercent ?? -1) - (a.usedPercent ?? -1)).slice(0, 6)
   }
-  const order = (window: ComputeSlotQuotaWindow) => {
-    const pool = agyPoolId(window)
-    return pool ? AGY_POOL_ORDER[pool] : 2
-  }
-  return windows.sort((a, b) => order(a) - order(b))
+  return sortedAgyWindows(windows)
 }
 
 function isLiveExhausted(window: ComputeSlotQuotaWindow, now: number): boolean {
@@ -139,14 +136,6 @@ const ROW_PERIOD_LABEL: Record<string, string> = {
   monthly: '一月',
   unknown: '',
 }
-const ROW_PERIOD_ORDER: Record<string, number> = {
-  five_hour: 0,
-  weekly: 1,
-  seven_day: 2,
-  monthly: 3,
-  unknown: 4,
-}
-
 /**
  * One line per window: label, bar, usage, reset countdown. Windows of the same pool (scope) sit
  * under one title line, so a pool with 5h + weekly limits takes three lines in total.
@@ -194,60 +183,68 @@ function QuotaWindowRows({
               )}
             </div>
           )}
-          {group.items
-            .slice()
-            .sort(
-              (a, b) =>
-                (ROW_PERIOD_ORDER[a.periodType] ?? 9) - (ROW_PERIOD_ORDER[b.periodType] ?? 9),
+          {(agy ? group.items : group.items.slice().sort(compareWindowPeriods)).map((window) => {
+            const used = window.usedPercent
+            const reset = formatResetParts(window.resetsAt, now, used, agy ? window : undefined)
+            const stale = offline || isWindowStale(window, now)
+            const level = stale ? 'unknown' : quotaLevel(used)
+            const label =
+              ROW_PERIOD_LABEL[window.periodType] || formatQuotaWindowLabel(window).label
+            return (
+              <div
+                key={window.windowId}
+                className="rq-window-row"
+                title={reset?.clock ? `${reset.countdown} · ${reset.clock}` : undefined}
+              >
+                <span className="rq-window-label">{label}</span>
+                <span className={`rq-bar${stale ? ' rq-bar-stale' : ''}`} aria-hidden="true">
+                  {used !== null && used > 0 && (
+                    <span
+                      className={`rq-bar-fill rq-level-${level}`}
+                      style={{ width: `${Math.min(100, used)}%` }}
+                    />
+                  )}
+                </span>
+                <span className={`rq-window-used rq-level-${level}${used === 0 ? ' rq-zero' : ''}`}>
+                  {used === null ? '未知' : stale ? `上次 ${used}%` : `已用 ${used}%`}
+                </span>
+                <span className="rq-window-reset rq-muted" title={reset?.hint}>
+                  {reset?.countdown ?? ''}
+                </span>
+              </div>
             )
-            .map((window) => {
-              const used = window.usedPercent
-              const reset = formatResetParts(window.resetsAt, now, used)
-              const stale = offline || isWindowStale(window, now)
-              const level = stale ? 'unknown' : quotaLevel(used)
-              const label =
-                ROW_PERIOD_LABEL[window.periodType] || formatQuotaWindowLabel(window).label
-              const noReset = agy && !window.resetsAt && agyPoolId(window) === 'claude-gpt'
-              return (
-                <div
-                  key={window.windowId}
-                  className="rq-window-row"
-                  title={reset?.clock ? `${reset.countdown} · ${reset.clock}` : undefined}
-                >
-                  <span className="rq-window-label">{label}</span>
-                  <span className={`rq-bar${stale ? ' rq-bar-stale' : ''}`} aria-hidden="true">
-                    {used !== null && used > 0 && (
-                      <span
-                        className={`rq-bar-fill rq-level-${level}`}
-                        style={{ width: `${Math.min(100, used)}%` }}
-                      />
-                    )}
-                  </span>
-                  <span
-                    className={`rq-window-used rq-level-${level}${used === 0 ? ' rq-zero' : ''}`}
-                  >
-                    {used === null ? '未知' : stale ? `上次 ${used}%` : `已用 ${used}%`}
-                  </span>
-                  <span
-                    className="rq-window-reset rq-muted"
-                    title={noReset ? 'agy 未提供这个周期的重置时间。' : undefined}
-                  >
-                    {noReset ? '未提供' : (reset?.countdown ?? '')}
-                  </span>
-                </div>
-              )
-            })}
+          })}
         </div>
       ))}
     </>
   )
 }
 
-export function RuntimeCard(props: {
+interface RuntimeCardProps {
   runtime: ComputeSlotRuntime
   now: number
   offline?: boolean
-}): React.ReactElement {
+}
+
+export function RuntimeCard(props: RuntimeCardProps): React.ReactElement {
+  const { runtime } = props
+  if (runtime.runtimeId === 'antigravity' && runtime.accounts.length > 1) {
+    return (
+      <>
+        {runtime.accounts.map((account) => (
+          <QuotaCard
+            key={account.accountId}
+            {...props}
+            runtime={{ ...runtime, accounts: [account] }}
+          />
+        ))}
+      </>
+    )
+  }
+  return <QuotaCard {...props} />
+}
+
+function QuotaCard(props: RuntimeCardProps): React.ReactElement {
   const { runtime, now } = props
   const effective = effectiveRuntimeStatus(runtime, now)
   const status = RUNTIME_STATUS[effective]

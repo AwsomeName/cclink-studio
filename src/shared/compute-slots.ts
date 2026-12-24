@@ -361,3 +361,17 @@ export function runtimeQuotaStatus(
   if (!pools.size) return 'quota-unknown'
   return [...pools.values()].every(Boolean) ? 'exhausted' : 'ready'
 }
+
+/** An agy pool belongs to a single account, even when another account reports the same scope. */
+export function agyAccountsStatus(
+  accounts: ComputeSlotAccount[],
+  now: number,
+): ComputeSlotRuntimeStatus {
+  let status: ComputeSlotRuntimeStatus = 'quota-unknown'
+  for (const account of accounts) {
+    const current = runtimeQuotaStatus('antigravity', account.windows, now)
+    if (current === 'ready') return 'ready'
+    if (current === 'exhausted') status = current
+  }
+  return status
+}

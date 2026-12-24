@@ -10,6 +10,7 @@ import { agyPoolId } from '@shared/compute-slots'
 import {
   isHiddenByDefault,
   isWindowStale,
+  missingResetDetails,
 } from '../../components/settings/compute-slots/compute-slots-view'
 
 export { isWindowStale }
@@ -41,6 +42,31 @@ export function shortRuntimeName(runtime: ComputeSlotRuntime): string {
   if (runtime.runtimeId === 'antigravity') return 'agy'
   if (runtime.runtimeId === 'claude-code' || runtime.runtimeId === 'claude-local') return 'Claude'
   return runtime.name.replace(/（.*?）|\(.*?\)/g, '').trim()
+}
+
+const ROW_PERIOD_ORDER: Record<string, number> = {
+  five_hour: 0,
+  weekly: 1,
+  seven_day: 2,
+  monthly: 3,
+  unknown: 4,
+}
+
+export function compareWindowPeriods(a: ComputeSlotQuotaWindow, b: ComputeSlotQuotaWindow): number {
+  return (ROW_PERIOD_ORDER[a.periodType] ?? 9) - (ROW_PERIOD_ORDER[b.periodType] ?? 9)
+}
+
+const AGY_POOL_ORDER = { gemini: 0, 'claude-gpt': 1 } as const
+
+/** Keep the same pool and period order in the popover and the full board. */
+export function sortedAgyWindows(
+  windows: readonly ComputeSlotQuotaWindow[],
+): ComputeSlotQuotaWindow[] {
+  const order = (window: ComputeSlotQuotaWindow) => {
+    const pool = agyPoolId(window)
+    return pool ? AGY_POOL_ORDER[pool] : 2
+  }
+  return windows.slice().sort((a, b) => order(a) - order(b) || compareWindowPeriods(a, b))
 }
 
 export interface QuotaBucketDisplay {
@@ -290,34 +316,29 @@ export function shortCountdown(resetsAt: string | null, now: number): string | n
 }
 
 export interface ResetParts {
+  hint?: string
   countdown: string
   clock: string | null
   stale: boolean
 }
 
-/**
- * Countdown and local clock for the popover's reset line.
- * When `resetsAt` is missing: 0% used shows "未使用（首次调用后开始计时）"; >0% used hides the line (`null`).
- */
+/* Compact view of the same reset details used by the full board. */
 export function formatResetParts(
   resetsAt: string | null,
   now: number,
   usedPercent?: number | null,
+  agyWindow?: ComputeSlotQuotaWindow,
 ): ResetParts | null {
-  if (!resetsAt) {
-    if (usedPercent === 0) {
-      return { countdown: '未使用（首次调用后开始计时）', clock: null, stale: false }
-    }
-    if (typeof usedPercent === 'number' && usedPercent > 0) return null
-    return { countdown: '重置时间未知', clock: null, stale: false }
-  }
-  const time = Date.parse(resetsAt)
+  const time = resetsAt ? Date.parse(resetsAt) : NaN
   if (!Number.isFinite(time)) {
-    if (usedPercent === 0) {
-      return { countdown: '未使用（首次调用后开始计时）', clock: null, stale: false }
+    const details = missingResetDetails(usedPercent, agyWindow)
+    if (!details) return null
+    return {
+      countdown: details.compact ?? details.label,
+      hint: details.hint,
+      clock: null,
+      stale: false,
     }
-    if (typeof usedPercent === 'number' && usedPercent > 0) return null
-    return { countdown: '重置时间未知', clock: null, stale: false }
   }
   const date = new Date(time)
   const pad = (value: number) => String(value).padStart(2, '0')

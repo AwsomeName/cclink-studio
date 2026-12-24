@@ -20,6 +20,7 @@ import {
 import { useRuntimeQuotaStore } from '../../../features/runtime-quota/runtime-quota-store'
 import {
   formatQuotaWindowLabel,
+  sortedAgyWindows,
   isPayAsYouGoRuntime,
   isStudioDirectPaygClaude,
 } from '../../../features/runtime-quota/quota-view'
@@ -234,13 +235,26 @@ function RuntimeRow({
         <p className="cs-muted cs-small">{runtime.detail}</p>
       )}
       {runtime.accounts.map((account) => (
-        <AccountRow key={account.accountId} account={account} now={now} />
+        <AccountRow
+          key={account.accountId}
+          account={account}
+          now={now}
+          agy={runtime.runtimeId === 'antigravity'}
+        />
       ))}
     </div>
   )
 }
 
-function AccountRow({ account, now }: { account: ComputeSlotAccount; now: number }) {
+function AccountRow({
+  account,
+  now,
+  agy,
+}: {
+  account: ComputeSlotAccount
+  now: number
+  agy: boolean
+}) {
   return (
     <div className="cs-account">
       <div className="cs-account-head">
@@ -258,12 +272,17 @@ function AccountRow({ account, now }: { account: ComputeSlotAccount; now: number
         )
       ) : (
         <div className="cs-windows">
-          {account.windows.map((window) => {
+          {(agy ? sortedAgyWindows(account.windows) : account.windows).map((window) => {
             const stale = isWindowStale(window, now)
             const tone = usedTone(stale ? null : window.usedPercent)
             const period = PERIOD_LABEL[window.periodType]
             const heading = formatQuotaWindowLabel(window)
-            const reset = formatReset(window.resetsAt, now, window.usedPercent)
+            const reset = formatReset(
+              window.resetsAt,
+              now,
+              window.usedPercent,
+              agy ? window : undefined,
+            )
             return (
               <div key={window.windowId} className="cs-window">
                 <div className="cs-window-label" title={heading.title ?? undefined}>
