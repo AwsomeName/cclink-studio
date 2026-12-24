@@ -1,7 +1,6 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type HTMLAttributes, type RefObject } from 'react'
 import { FloatingSurface } from '../common/FloatingSurface'
 import { IconChevronDown } from '../common/Icons'
-import { APP_EDITION_LABEL } from '../../app-metadata'
 import './status-layout.css'
 
 // The host strip owns the chips within its allocation. The bar only reserves room
@@ -73,7 +72,15 @@ function foldedButtons(bar: HTMLElement): Entry[] {
     .map((button) => ({ button, label: button.dataset.overflow!, disabled: button.disabled }))
 }
 
-export function StatusBarMore({ bar }: { bar: RefObject<HTMLDivElement | null> }) {
+export function StatusBarMore({
+  bar,
+  contextProps,
+  onCopyVersion,
+}: {
+  bar: RefObject<HTMLDivElement | null>
+  contextProps: (itemId: string) => HTMLAttributes<HTMLElement>
+  onCopyVersion: () => void
+}) {
   const anchor = useRef<HTMLButtonElement>(null)
   const first = useRef<HTMLButtonElement>(null)
   const [entries, setEntries] = useState<Entry[] | null>(null)
@@ -128,6 +135,7 @@ export function StatusBarMore({ bar }: { bar: RefObject<HTMLDivElement | null> }
               ref={i === 0 ? first : undefined}
               disabled={disabled}
               title={button.title}
+              {...(button.dataset.statusItem === 'edition' ? contextProps('edition') : {})}
               onClick={() => {
                 dismiss()
                 // Forward to the original, still mounted control, including its guards.
@@ -138,7 +146,17 @@ export function StatusBarMore({ bar }: { bar: RefObject<HTMLDivElement | null> }
               {label}
             </button>
           ))}
-          <small>{APP_EDITION_LABEL}</small>
+          {entries?.some(({ button }) => button.dataset.statusItem === 'edition') && (
+            <button
+              type="button"
+              onClick={() => {
+                dismiss()
+                onCopyVersion()
+              }}
+            >
+              复制版本信息
+            </button>
+          )}
         </div>
       </FloatingSurface>
     </>

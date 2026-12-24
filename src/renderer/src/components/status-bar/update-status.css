@@ -12,7 +12,7 @@
 
 @container statusbar (max-width: 980px) {
   .status-bar-right:has(.update-badge:disabled) > .framework-diagnostics-status .status-bar-text,
-  .status-bar-right:has(.update-badge:disabled) > .status-bar-edition {
+  .status-bar-right:has(.update-badge:disabled) .status-bar-edition-name {
     display: none;
   }
 }

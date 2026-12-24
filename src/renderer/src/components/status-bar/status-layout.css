@@ -67,6 +67,7 @@
   display: none;
 }
 .status-bar .status-remote-git,
+.status-bar .status-bar-edition,
 .status-bar .status-more {
   background: none;
   font: inherit;
@@ -91,16 +92,15 @@
   font-size: 10px;
   opacity: 0.84;
 }
-.status-bar .framework-diagnostics-status {
+.status-bar .framework-diagnostics-status,
+.status-bar .status-bar-edition {
   border-left: 1px solid #ffffff45;
   padding-left: 9px;
-}
-.status-bar .status-bar-edition {
-  max-width: 160px;
 }
 .status-bar .update-badge {
   max-width: 185px;
 }
+.status-bar .status-bar-edition:hover,
 .status-bar .status-more:hover,
 .status-bar .status-remote-git:hover,
 .status-bar .status-more[aria-expanded='true'] {
@@ -115,8 +115,7 @@
   box-shadow: var(--shadow-elevated);
   overflow: auto;
 }
-.status-more-panel button,
-.status-more-panel small {
+.status-more-panel button {
   display: block;
   width: 100%;
   text-align: left;
@@ -134,7 +133,6 @@
 .status-more-panel button:is(:hover, :focus-visible) {
   background: var(--bg-tertiary);
 }
-.status-more-panel small,
 .status-more-panel button:disabled {
   color: var(--text-secondary);
 }
@@ -142,7 +140,7 @@
 /* Preserve workspace identity and time before folding the tools. */
 .status-bar[data-fit~='trim']
   :is(
-    .status-bar-edition,
+    .status-bar-edition-name,
     .status-bar-url,
     .git-status-lines,
     .rq-seg-reset,
@@ -176,6 +174,7 @@
 /* Leave the real triggers mounted at the More anchor, including recording and
    TTS controllers. Their real popovers stay outside these hidden elements. */
 .status-bar[data-fit~='tools'] :is(.framework-diagnostics-status, .update-badge, .update-details),
+.status-bar[data-fit~='media'] .status-bar-edition,
 .status-bar[data-fit~='media']
   :is(.status-remote-git, .tts-status-root, .recording-trigger[data-overflow]),
 .status-bar[data-fit~='tiny'] .status-bar-left button[data-overflow],
@@ -347,7 +346,7 @@
 }
 
 @container statusbar (max-width: 1550px) {
-  .status-bar-left:has(.rq-hosts:not(:empty)) ~ .status-bar-right .status-bar-edition {
+  .status-bar-left:has(.rq-hosts:not(:empty)) ~ .status-bar-right .status-bar-edition-name {
     display: none;
   }
 }

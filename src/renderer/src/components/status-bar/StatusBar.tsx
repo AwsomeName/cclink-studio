@@ -39,7 +39,6 @@ import {
 } from '../common/Icons'
 import { Toast, useToastStore } from '../common/Toast'
 import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
-import { APP_EDITION_LABEL } from '../../app-metadata'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import './update-status.css'
 import { UpdatePanel } from '../update/UpdatePanel'
@@ -52,6 +51,7 @@ import { GitStatusBarItem } from './GitStatusBarItem'
 import { AiStatusBarItem } from './AiStatusBarItem'
 import { RecordingStatusItem } from './RecordingStatusItem'
 import { StatusBarMore, useStatusBarLayout } from './StatusBarMore'
+import { StatusBarVersion } from './StatusBarVersion'
 import { StatusBarClock } from './StatusBarClock'
 import { getGitBranchLabel } from './git-status-view-model'
 import { GitOperationDialog } from './GitOperationDialog'
@@ -171,6 +171,14 @@ export function StatusBar(): React.ReactElement {
       showStatusMenu(itemId, event.currentTarget)
     },
   })
+
+  const copyVersion = async (): Promise<void> => {
+    const result = await executeCommand('status.copyValue', {
+      source: 'toolbar',
+      target: { kind: 'status-item', workspaceKey, itemId: 'edition' },
+    })
+    if (!result.ok) showToast(result.message ?? '复制版本信息失败', 'error')
+  }
 
   useEffect(() => {
     // A return to the same directory is a new activation, even if React
@@ -356,14 +364,12 @@ export function StatusBar(): React.ReactElement {
             </button>
           )}
 
-          <StatusBarMore bar={bar} />
-          <span
-            className="status-bar-item status-bar-edition"
-            title={`${APP_EDITION_LABEL} · 本地开源桌面工作台`}
-            {...statusContextProps('edition')}
-          >
-            <span className="status-bar-text">{APP_EDITION_LABEL}</span>
-          </span>
+          <StatusBarMore
+            bar={bar}
+            contextProps={statusContextProps}
+            onCopyVersion={() => void copyVersion()}
+          />
+          <StatusBarVersion contextProps={statusContextProps('edition')} />
         </div>
       </div>
 

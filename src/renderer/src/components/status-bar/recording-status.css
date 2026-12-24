@@ -151,7 +151,7 @@
   .recording-speed {
     display: none;
   }
-  .status-bar-right:has(.recording-trigger.live) > .status-bar-edition {
+  .status-bar-right:has(.recording-trigger.live) .status-bar-edition-name {
     display: none;
   }
 }
