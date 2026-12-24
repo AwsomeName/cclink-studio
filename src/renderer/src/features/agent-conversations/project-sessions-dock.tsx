@@ -45,34 +45,12 @@ import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
 
-import { comparePinOrder, useSessionPins } from './session-pins'
+import { useSessionPins } from './session-pins'
+import { localSessionSortTime, sortedSessionRows } from './session-order'
 import './project-sessions-dock.css'
 
 type Badge = ReturnType<typeof conversationActivityBadge>
 const statusClass = { 待确认: 'waiting', 运行中: 'running', 新完成: 'completed' }
-const priority = (badge: Badge) => (badge === '待确认' ? 0 : badge === '运行中' ? 1 : 2)
-
-type SessionSortFields = Pick<
-  DockSession,
-  'id' | 'pinOrder' | 'badge' | 'createdAt' | 'lastRunStartedAt' | 'updatedAt'
->
-
-export function sortedSessionRows<T extends SessionSortFields>(rows: T[]): T[] {
-  return [...rows].sort((a, b) => {
-    const pinned = comparePinOrder(a.pinOrder, b.pinOrder)
-    if (pinned) return pinned
-    const group = priority(a.badge) - priority(b.badge)
-    if (group) return group
-    // Streaming updates change updatedAt on every delta. Remote rows may lack a run start.
-    if (a.badge === '运行中' || a.badge === '待确认') {
-      return (
-        (b.lastRunStartedAt ?? b.createdAt) - (a.lastRunStartedAt ?? a.createdAt) ||
-        a.id.localeCompare(b.id)
-      )
-    }
-    return sessionTimeMs(b.updatedAt) - sessionTimeMs(a.updatedAt)
-  })
-}
 
 /** One dock row, whichever store the session lives in. */
 export interface DockSession {
@@ -81,8 +59,8 @@ export interface DockSession {
   title: string
   badge: Badge
   pinOrder?: number
-  createdAt: number
-  lastRunStartedAt?: number
+  /** Position and date heading; see sessionSortTime. */
+  sortedAt: number
   updatedAt: number
   active: boolean
   matches: (query: string) => boolean
@@ -131,27 +109,21 @@ function SessionRows({
     }
   }, [today])
   const calendar = sessionCalendar(today)
-  const counts = { 置顶: 0, 待确认: 0 }
-  const section = ({ pinOrder, badge }: DockSession) =>
-    pinOrder ? '置顶' : badge === '待确认' ? badge : null
-  for (const row of rows) {
-    const name = section(row)
-    if (name) counts[name]++
-  }
+  const pinnedCount = rows.filter((row) => row.pinOrder).length
   let previous: string | null = null
   return groupSegments(rows).map((segments) => {
-    const row = segments.latest
-    const stamp = calendar(row.updatedAt)
-    const name = section(row)
-    const group = name ?? (row.badge === '运行中' ? null : stamp.day)
-    const heading = group !== null && previous !== group
+    // A handoff group sits where its first sorted member does, so date it by that member.
+    const { members } = segments
+    const pinned = members.some((row) => row.pinOrder)
+    const group = pinned ? '置顶' : calendar(Math.max(...members.map((row) => row.sortedAt))).day
+    const heading = previous !== group
     previous = group
     return (
-      <React.Fragment key={row.id}>
+      <React.Fragment key={segments.latest.id}>
         {heading && (
           <div className="dock-group">
             {group}
-            {name && <span>{counts[name]}</span>}
+            {pinned && <span>{pinnedCount}</span>}
           </div>
         )}
         <HostSessionGroup
@@ -161,7 +133,8 @@ function SessionRows({
               session={item}
               displayTitle={title}
               afterOpen={afterOpen}
-              stamp={item === row ? stamp : calendar(item.updatedAt)}
+              stamp={calendar(item.sortedAt)}
+              updated={calendar(item.updatedAt)}
             />
           )}
         />
@@ -172,11 +145,14 @@ function SessionRows({
 
 function CompactSessionRow({
   displayTitle,
-  session: { id, title, pinOrder, badge, updatedAt, active, actions, archived, detail },
+  session: { id, title, pinOrder, badge, sortedAt, active, actions, archived, detail },
   afterOpen,
   stamp,
+  updated,
 }: {
+  /** Same clock as the date heading; `updated` only describes the latest result. */
   stamp: { day: string; time: string }
+  updated: { day: string; time: string }
   session: DockSession
   displayTitle?: string
   afterOpen: (archived: boolean) => void
@@ -259,8 +235,8 @@ function CompactSessionRow({
     }
   }
   const unread = badge === '新完成'
-  const unreadTime = stamp.day === '昨天' ? '昨天 ' + stamp.time : stamp.time
-  const time = unread ? unreadTime : formatRelativeSessionTime(updatedAt)
+  const unreadTime = updated.day === '昨天' ? '昨天 ' + updated.time : updated.time
+  const time = unread ? unreadTime : formatRelativeSessionTime(sortedAt)
   const activity = unread ? '运行已完成，结果未查看' : badge
   const tooltip = [title, pinOrder ? '已置顶' : null, archived ? '已归档' : activity, detail, time]
     .filter(Boolean)
@@ -472,8 +448,7 @@ function LocalDockContent({
       id: conversation.id,
       title: conversation.title,
       badge: conversation.archivedAt ? null : conversationActivityBadge(conversation, pending),
-      createdAt: conversation.createdAt,
-      lastRunStartedAt: conversation.lastRunStartedAt,
+      sortedAt: localSessionSortTime(conversation),
       updatedAt: conversation.updatedAt,
       active: conversation.id === activeId,
       matches: (query) => matchesConversationSearch(conversation, query),
@@ -511,7 +486,6 @@ function CclinkDockContent({ workspace, ...frame }: DockFrame & { workspace: Rem
   const { rows, loading, error } = useRemoteSessionRows(workspace)
   const sessions = rows.map(({ session, ...row }) => ({
     ...row,
-    createdAt: session.createdAt,
     detail: session.messageCount + ' 条',
     actions: sessionRowActions(
       remoteThreadTargetFor(workspace, session.id),
@@ -537,7 +511,6 @@ function CodexHostDockContent({
   const sessions = rows.map((row) => ({
     ...row,
     title: row.session.title,
-    createdAt: row.session.createdAt,
     updatedAt: row.session.updatedAt,
     archived: !!row.session.archivedAt,
   }))

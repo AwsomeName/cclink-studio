@@ -88,6 +88,8 @@ export interface CodexHostSessionActivity {
   state?: CodexHostTurnState
   waiting: boolean
   preview: string
+  /** Start of the newest turn seen with a user message; orders the session lists. */
+  lastUserAt?: number
   removed?: boolean
 }
 
@@ -433,7 +435,10 @@ const activityLanded = new Map<string, number>()
 const activityRunning = new Set<string>()
 const activityPasses = new Map<string, object>()
 
-function activityOf(view: CodexHostSessionView): CodexHostSessionActivity {
+function activityOf(
+  view: CodexHostSessionView,
+  previous?: CodexHostSessionActivity,
+): CodexHostSessionActivity {
   const last = view.turns.at(-1)
   const message = view.turns
     .flatMap((turn) => turn.items)
@@ -447,6 +452,14 @@ function activityOf(view: CodexHostSessionView): CodexHostSessionActivity {
     state: view.activeTurnId && view.activeTurnId !== last?.id ? 'running' : last?.state,
     waiting: view.interactions.length > 0,
     preview: message?.text.replace(/\s+/g, ' ').trim().slice(0, 72) ?? '',
+    // A recent read can miss the user's turn. Never move the row back because of that.
+    lastUserAt: view.turns.reduce(
+      (latest, turn) =>
+        turn.startedAt && turn.items.some((item) => item.kind === 'user')
+          ? Math.max(latest ?? 0, turn.startedAt)
+          : latest,
+      previous?.lastUserAt,
+    ),
     removed: view.removed,
   }
 }
@@ -485,7 +498,7 @@ function landActivity(
   const id = view.session.id
   if ((activityLanded.get(id) ?? 0) > ticket) return {}
   activityLanded.set(id, ticket)
-  const activity = activityOf(view)
+  const activity = activityOf(view, state.activities[id])
   // Ignore pre-existing history, but not our own turn that finished before the first read.
   const seen =
     !state.activities[id] &&

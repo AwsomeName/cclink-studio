@@ -1,5 +1,6 @@
 import { groupSegments, HostSessionGroup } from './HostSessionGroup'
 import { useClearArchivedPins, useSessionPins } from '../agent-conversations/session-pins'
+import { sessionSortTime, sortedSessionRows } from '../agent-conversations/session-order'
 import { useMemo, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
@@ -52,6 +53,7 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
       id: session.id,
       session,
       activity,
+      sortedAt: sessionSortTime(session, !!session.archivedAt, activity?.lastUserAt),
       badge: session.archivedAt
         ? null
         : codexHostActivityBadge(activity, seenTurns[session.id], link),
@@ -163,16 +165,16 @@ export function CodexHostSessionsList({
     useCodexHostSessionRows(workspaceRef)
   const [query, setQuery] = useState('')
   const pins = useSessionPins(workspaceRef)
-  const visible = rows
-    .filter(
-      (row) =>
-        (activityFilter
-          ? row.badge === activityFilter && !row.active
-          : Boolean(row.session.archivedAt) === archivedOnly) && row.matches(query),
-    )
-    .sort(
-      (a, b) => (!archivedOnly && pins.compare(a, b)) || b.session.updatedAt - a.session.updatedAt,
-    )
+  const visible = sortedSessionRows(
+    rows
+      .filter(
+        (row) =>
+          (activityFilter
+            ? row.badge === activityFilter && !row.active
+            : Boolean(row.session.archivedAt) === archivedOnly) && row.matches(query),
+      )
+      .map((row) => ({ ...row, pinOrder: archivedOnly ? 0 : pins.order(row) })),
+  )
   return (
     <div className="sidebar-section">
       <label className="session-sidebar-search" title="搜索项目会话标题、标注或摘要">
@@ -197,7 +199,7 @@ export function CodexHostSessionsList({
         <HostSessionGroup
           key={group.id}
           {...group}
-          render={({ session, activity, badge, active, actions }, segmentTitle) => {
+          render={({ session, activity, badge, active, actions, sortedAt }, segmentTitle) => {
             const status = rowStatus(activity, badge, active, archivedOnly)
             const { updateSession, removeSession } = useCodexHostSessionStore.getState()
             return (
@@ -233,7 +235,9 @@ export function CodexHostSessionsList({
                   statusKind={status.kind}
                   active={active}
                   muted={archivedOnly}
-                  time={formatRelativeSessionTime(session.updatedAt)}
+                  time={formatRelativeSessionTime(
+                    badge === '新完成' ? session.updatedAt : sortedAt,
+                  )}
                   preview={[badge, sourceLabel(session), session.annotation || activity?.preview]
                     .filter(Boolean)
                     .join(' · ')}

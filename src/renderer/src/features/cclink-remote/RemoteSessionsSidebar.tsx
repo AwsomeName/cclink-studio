@@ -1,4 +1,5 @@
 import { useSessionPins } from '../agent-conversations/session-pins'
+import { sortedSessionRows } from '../agent-conversations/session-order'
 import { sessionRowActions } from '../agent-conversations/local-session-sidebar'
 import { useState } from 'react'
 import { type RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -27,8 +28,10 @@ export function RemoteSessionsSidebar({
   const [query, setQuery] = useState('')
   const [showArchived, setShowArchived] = useState(false)
   const pins = useSessionPins(workspaceRef)
-  const visible = rows.filter((row) => row.archived === showArchived && row.matches(query))
-  if (!showArchived) visible.sort(pins.compare)
+  const matching = rows.filter((row) => row.archived === showArchived && row.matches(query))
+  const visible = showArchived
+    ? matching
+    : sortedSessionRows(matching.map((row) => ({ ...row, pinOrder: pins.order(row) })))
   return (
     <div className="sidebar-section remote-sessions-sidebar">
       <label className="session-sidebar-search">

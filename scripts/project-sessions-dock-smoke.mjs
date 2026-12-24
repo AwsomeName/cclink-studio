@@ -198,6 +198,29 @@ try {
   }
   const run = named('项目结构')
   const wait = named('续航')
+  const order = () => rows.evaluateAll((els) => els.map((el) => el.dataset.conversationId))
+  const groups = () => dock.locator('.dock-group').allTextContents()
+  const idOf = (row) => row.getAttribute('data-conversation-id')
+  // Only manual pins outrank the last user send (or creation) time; nothing here sends a message.
+  const baseline = await order()
+  assert.deepEqual(
+    baseline.slice(0, 4),
+    await Promise.all([active, target, wait, run].map(idOf)),
+    'newest created first',
+  )
+  const assertOrder = async (stage, pinnedIds = []) =>
+    assert.deepEqual(
+      await order(),
+      [...pinnedIds, ...baseline.filter((id) => !pinnedIds.includes(id))],
+      'order: ' + stage,
+    )
+  // Keep every session that receives simulated events in the background.
+  await target.click()
+  await dock
+    .locator('.dock-session-open[aria-current=true]')
+    .filter({ hasText: '检查侧栏' })
+    .waitFor()
+  await assertOrder('selecting a session')
   await wait.click({ button: 'right' })
   await opt('归档会话').waitFor()
   const now = Date.now()
@@ -210,15 +233,15 @@ try {
     completedAt: null,
     status: 'running',
   })
-  const first = record(await active.getAttribute('data-conversation-id'), now - 1000)
-  const second = record(await run.getAttribute('data-conversation-id'), now)
-  const waiting = await wait.getAttribute('data-conversation-id')
+  const first = record(await idOf(active), now - 1000)
+  const second = record(await idOf(run), now)
+  const waiting = await idOf(wait)
   const sendStatus = (event) =>
     session.app.evaluate(({ BrowserWindow }, data) => {
       BrowserWindow.getAllWindows()[0].webContents.send('agent:runStatus', data)
     }, event)
-  const complete = async ({ conversationId, runId, ...rest }, text) => {
-    await session.app.evaluate(
+  const stream = ({ conversationId, runId }, text) =>
+    session.app.evaluate(
       ({ BrowserWindow }, data) => {
         const contents = BrowserWindow.getAllWindows()[0].webContents
         const { conversationId, runId, text } = data
@@ -230,18 +253,14 @@ try {
       },
       { conversationId, runId, text },
     )
+  const finish = (running) => {
     const completedAt = Date.now()
-    await sendStatus({
-      ...rest,
-      conversationId,
-      runId,
-      status: 'succeeded',
-      updatedAt: completedAt,
-      completedAt,
-    })
+    return sendStatus({ ...running, status: 'succeeded', updatedAt: completedAt, completedAt })
   }
-  const order = () => rows.evaluateAll((els) => els.map((el) => el.dataset.conversationId))
-  const runningOrder = [second.conversationId, first.conversationId]
+  const complete = async (running, text) => {
+    await stream(running, text)
+    await finish(running)
+  }
   await sendStatus(first)
   await sendStatus(second)
   await run.locator('..').locator('.dock-more .dock-track.running').waitFor({ state: 'attached' })
@@ -249,8 +268,9 @@ try {
     await dock.locator('.dock-stop,.dock-restore,.dock-session-open .dock-track').count(),
     0,
   )
-  assert.deepEqual((await order()).slice(0, 2), runningOrder)
-  assert.equal(await dock.locator('.dock-group').filter({ hasText: '运行中' }).count(), 0)
+  await active.locator('..').locator('.dock-track.running').waitFor({ state: 'attached' })
+  await assertOrder('two sessions running')
+  assert.deepEqual(await groups(), ['今天'])
   await sendStatus({ ...first, updatedAt: Date.now() })
   await session.app.evaluate(({ BrowserWindow }, conversationId) => {
     BrowserWindow.getAllWindows()[0].webContents.send('agent:requestConfirmation', {
@@ -264,7 +284,8 @@ try {
   await menu.waitFor({ state: 'detached' })
   await wait.locator('..').locator('.dock-track.waiting').waitFor({ state: 'attached' })
   assert.equal(await dock.locator('.dock-track').count(), 3)
-  assert.deepEqual((await order()).slice(0, 3), [waiting, ...runningOrder])
+  await assertOrder('run updated and confirmation requested')
+  assert.deepEqual(await groups(), ['今天'])
   const pin = async (button, label) => {
     await button.press('Shift+F10')
     await opt(label).click()
@@ -273,16 +294,13 @@ try {
       .waitFor({ state: label === '置顶会话' ? 'visible' : 'detached' })
   }
   await pin(active, '置顶会话')
-  assert.deepEqual((await order()).slice(0, 3), [
-    first.conversationId,
-    waiting,
-    second.conversationId,
-  ])
+  await assertOrder('one pinned', [first.conversationId])
   await pin(wait, '置顶会话')
+  await assertOrder('two pinned', [waiting, first.conversationId])
   await pin(run, '置顶会话')
   const pinned = [second.conversationId, waiting, first.conversationId]
-  assert.deepEqual((await order()).slice(0, 3), pinned)
-  assert.equal(await dock.locator('.dock-group').first().textContent(), '置顶3')
+  await assertOrder('three pinned', pinned)
+  assert.deepEqual(await groups(), ['置顶3', '今天'])
   await shot('pinned')
   await complete(first, '后台完成的测试结果')
   const unread = active.locator('..').locator('.dock-more .dock-track.completed')
@@ -300,19 +318,30 @@ try {
   await active.hover()
   await unread.waitFor()
   await wait.locator('..').locator('.dock-more .dock-track.waiting').waitFor({ state: 'attached' })
-  assert.deepEqual((await order()).slice(0, 3), pinned)
+  await assertOrder('pinned session completed', pinned)
   await pin(run, '取消置顶')
+  await assertOrder('first unpin', [waiting, first.conversationId])
   await pin(wait, '取消置顶')
+  await assertOrder('second unpin', [first.conversationId])
   await pin(active, '取消置顶')
+  await assertOrder('all unpinned')
   console.log('PASS session pins: menu, selection, archive, undo, running, waiting and completion')
-  assert.deepEqual((await dock.locator('.dock-group').allTextContents()).slice(0, 2), [
-    '待确认1',
-    '今天',
-  ])
+  assert.deepEqual(await groups(), ['今天'])
+  await run.locator('..').locator('.dock-track.running').waitFor({ state: 'attached' })
+  assert(
+    await dock.evaluate((el, id) => {
+      const today = [...el.querySelectorAll('.dock-group')].find((g) => g.textContent === '今天')
+      const row = [...el.querySelectorAll('.dock-session-open')].find(
+        (r) => r.dataset.conversationId === id,
+      )
+      return Boolean(today.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
+    }, second.conversationId),
+    'today heading precedes the running row',
+  )
   await run.locator('..').locator('.dock-more').click()
   assert(await opt('停止运行').isEnabled())
   await page.keyboard.press('Escape')
-  console.log('PASS session dock: concurrent runs keep start order across updates')
+  console.log('PASS session dock: run, confirmation and completion never reorder rows')
   await page.mouse.move(450, 180)
   await run.focus()
   const spinner = run.locator('..').locator('.dock-track.running i')
@@ -327,8 +356,10 @@ try {
   assert((await dock.boundingBox()).height <= 260)
   assert.equal(await dock.locator('.dock-group:visible').count(), 0)
   assert.equal(await dock.locator('.dock-track:visible').count(), 3)
+  await assertOrder('compact pinned', [second.conversationId])
   await shot('compact-160')
   await pin(run, '取消置顶')
+  await assertOrder('compact unpinned')
   await files.click()
   await spinner.waitFor()
   console.log('PASS session dock: focus return, indicators and compact layout')
@@ -352,6 +383,7 @@ try {
   const secondUnread = run.locator('..').locator('.dock-track.completed')
   await secondUnread.waitFor()
   await unread.waitFor()
+  await assertOrder('two unread results')
   await shot('unread-350')
   await active.press('Enter')
   await page.locator('.agent-workspace .agent-messages').getByText('后台完成的测试结果').waitFor()
@@ -359,12 +391,17 @@ try {
   assert.equal(await dock.locator('.dock-track').count(), 2)
   await secondUnread.waitFor()
   assert.equal(await rows.count(), beforeRead)
+  await assertOrder('result read')
   const foreground = { ...record(first.conversationId, Date.now()), runId: 'foreground' }
   await sendStatus(foreground)
   await active.locator('..').locator('.dock-track.running').waitFor({ state: 'attached' })
-  await complete(foreground, '前台完成的测试结果')
+  await assertOrder('foreground running')
+  await stream(foreground, '前台完成的测试结果')
   await page.locator('.agent-workspace .agent-messages').getByText('前台完成的测试结果').waitFor()
+  await assertOrder('foreground streaming')
+  await finish(foreground)
   await active.locator('..').locator('.dock-time').waitFor({ state: 'attached' })
+  await assertOrder('foreground completed')
   await run.click({ button: 'right' })
   await opt('在中间标签页打开').click()
   await page
@@ -373,6 +410,8 @@ try {
     .waitFor()
   await run.locator('..').locator('.dock-time').waitFor({ state: 'attached' })
   assert.equal(await active.getAttribute('aria-current'), 'true')
+  await assertOrder('result viewed in center tab')
+  assert.deepEqual(await groups(), ['今天'])
   await shot('viewed-350')
   await cdp.detach()
   console.log('PASS unread results: pinned, menu, compact, keyboard and foreground completion')

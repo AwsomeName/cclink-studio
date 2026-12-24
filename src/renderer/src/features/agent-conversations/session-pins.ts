@@ -27,7 +27,7 @@ export function useSessionPins(ref: WorkspaceRef, source?: string) {
   const pins = useUIStore((s) => s.sessionPins)
   const order = ({ id, hubSource }: PinRow) =>
     pins[sessionPinKey(ref, id, hubSource ?? source)] ?? 0
-  return { order, compare: (a: PinRow, b: PinRow) => comparePinOrder(order(a), order(b)) }
+  return { order }
 }
 
 export function toggleSessionPin(key: string) {

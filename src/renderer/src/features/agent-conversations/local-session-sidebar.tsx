@@ -1,4 +1,5 @@
 import { clearSessionPin, useSessionPins } from './session-pins'
+import { localSessionSortTime, sortedSessionRows } from './session-order'
 import {
   useProjectSessions,
   selectedProjectConversation,
@@ -171,6 +172,14 @@ export function LocalSessionsList({
     ? sessionGroups
     : filterConversationGroups(sessionGroups, query)
   const pins = useSessionPins(workspaceRef)
+  const current = sortedSessionRows(
+    filteredSessionGroups.current.map((conversation) => ({
+      id: conversation.id,
+      pinOrder: pins.order(conversation),
+      sortedAt: localSessionSortTime(conversation),
+      conversation,
+    })),
+  ).map((row) => row.conversation)
   const visibleCount = filteredSessionGroups.current.length + filteredSessionGroups.closed.length
 
   return (
@@ -189,7 +198,7 @@ export function LocalSessionsList({
         <>
           <ConversationGroup
             title={workspaceRef.kind === 'global' ? '未归档' : '当前项目'}
-            conversations={[...filteredSessionGroups.current].sort(pins.compare)}
+            conversations={current}
             rank={pins.order}
             activeConversationId={activeConversationId}
             onOpen={(conversation) => openProjectConversation(conversation, revealConversation)}
@@ -411,7 +420,9 @@ function ConversationRow({
         statusKind={status.kind}
         active={active}
         muted={muted}
-        time={formatRelativeSessionTime(conversation.updatedAt)}
+        time={formatRelativeSessionTime(
+          badge === '新完成' ? conversation.updatedAt : localSessionSortTime(conversation),
+        )}
         preview={[badge, conversation.annotation || preview].filter(Boolean).join(' · ')}
         activity={`${activity.label} · ${activity.detail}`}
         activityTitle={activity.detail}

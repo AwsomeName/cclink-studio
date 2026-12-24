@@ -16,7 +16,8 @@ import {
   buildAgentConversationWorkspaceSnapshot,
   normalizeConversationSnapshot,
 } from './conversation-workspace-state'
-import { ProjectSessionsDock, sessionCalendar, sortedSessionRows } from './project-sessions-dock'
+import { ProjectSessionsDock, sessionCalendar } from './project-sessions-dock'
+import { lastUserMessageAt, sessionSortTime, sortedSessionRows } from './session-order'
 
 const initial = useAgentStore.getState()
 const base = initial.conversations[initial.activeConversationId]
@@ -72,88 +73,79 @@ describe('project session dock', () => {
     expect(stamp(0)).toEqual({ day: '更早', time: '未知' })
   })
 
-  it('keeps concurrent runs in start order through alternating deltas, then releases finished rows', () => {
-    const store = useAgentStore.getState()
-    const runtime = { ...base.runtime, workspaceRef: workspace }
-    const second = store.createConversation({ runtime })
-    const first = store.createConversation({ runtime })
-    const order = () => {
-      const { conversations, pendingConfirmations } = useAgentStore.getState()
-      return sortedSessionRows(
-        [first, second].map((id) => ({
-          ...conversations[id],
-          badge: conversationActivityBadge(conversations[id], pendingConfirmations),
-        })),
-      ).map((row) => row.id)
-    }
+  it('moves a session only when it is created or the user sends, never on a status change', () => {
     let now = Date.now()
     vi.spyOn(Date, 'now').mockImplementation(() => ++now)
-    for (const id of [first, second]) {
-      store.startStreamingMessage('message-' + id, id, store.beginRun(id))
-    }
-    expect(order()).toEqual([second, first])
-    for (const id of [first, second, first]) {
-      store.appendStreamDelta('text', id)
-      expect(order()).toEqual([second, first])
-    }
-    store.finishStreamingMessage(second)
-    expect(order()).toEqual([first, second])
-  })
-
-  it.each(['待确认', '运行中'] as const)(
-    'keeps %s stable without run times even if input order changes',
-    (badge) => {
-      const rows = [
-        { id: 'a', badge, createdAt: 1, updatedAt: 10 },
-        { id: 'b', badge, createdAt: 2, updatedAt: 20 },
-        { id: 'c', badge, createdAt: 2, updatedAt: 30 },
-      ]
-      const order = sortedSessionRows(rows).map((row) => row.id)
-      expect(order.at(-1)).toBe('a')
-      rows[0].updatedAt = 40
-      expect(sortedSessionRows(rows.reverse()).map((row) => row.id)).toEqual(order)
-    },
-  )
-
-  it('always keeps pinned rows above confirmations and preserves pin order across status changes', () => {
-    const baseRow = { createdAt: 1, updatedAt: 1 }
-    for (const badge of ['待确认', '运行中', '新完成', null] as const) {
-      const rows = sortedSessionRows([
-        { ...baseRow, id: 'waiting', badge: '待确认' as const },
-        { ...baseRow, id: 'old', badge, pinOrder: 1, updatedAt: 99999 },
-        { ...baseRow, id: 'new', badge: null, pinOrder: 2 },
-      ])
-      expect(rows.map((row) => row.id)).toEqual(['new', 'old', 'waiting'])
-    }
-  })
-  it('places confirmation before running, then sorts all other statuses together by activity', () => {
-    const rows = [
-      session('done', 20, { runStatus: 'completed', lastRunEventAt: 20 }),
-      session('waiting', 1, { loading: true }),
-      session('idle', 30),
-      session('running', 2, { loading: true }),
-      session('viewed', 10, { runStatus: 'completed', lastRunEventAt: 10, viewedCompletionAt: 10 }),
-    ]
-    const pending = [
-      {
-        id: 'request',
-        conversationId: 'waiting',
-        toolName: 'edit',
-        summary: [],
-        riskLevel: 'write' as const,
-      },
-    ]
-    expect(
+    const store = useAgentStore.getState()
+    const runtime = { ...base.runtime, workspaceRef: workspace }
+    const old = store.createConversation({ runtime })
+    const recent = store.createConversation({ runtime })
+    const get = (id: string) => useAgentStore.getState().conversations[id]
+    const order = (pins: Record<string, number> = {}) =>
       sortedSessionRows(
-        rows.map((row) => ({ ...row, badge: conversationActivityBadge(row, pending) })),
-      ).map(({ id, badge }) => [id, badge]),
-    ).toEqual([
-      ['waiting', '待确认'],
-      ['running', '运行中'],
-      ['idle', null],
-      ['done', '新完成'],
-      ['viewed', null],
-    ])
+        [old, recent].map((id) => ({
+          id,
+          pinOrder: pins[id],
+          sortedAt: sessionSortTime(get(id), false, lastUserMessageAt(get(id).messages)),
+        })),
+      ).map((row) => row.id)
+    const badge = () =>
+      conversationActivityBadge(get(old), useAgentStore.getState().pendingConfirmations)
+    const unmoved = (expected: ReturnType<typeof badge>) => {
+      expect(badge()).toBe(expected)
+      expect(get(old).updatedAt).toBeGreaterThan(get(recent).updatedAt)
+      expect(order()).toEqual([recent, old])
+    }
+    expect(order()).toEqual([recent, old])
+
+    const run = store.beginRun(old)
+    store.startStreamingMessage('reply', old, run)
+    store.appendStreamDelta('text', old)
+    unmoved('运行中')
+    const request = {
+      id: 'request',
+      conversationId: old,
+      toolName: 'edit',
+      summary: [],
+      riskLevel: 'write' as const,
+    }
+    useAgentStore.setState({ pendingConfirmations: [request] })
+    unmoved('待确认')
+    useAgentStore.setState({ pendingConfirmations: [] })
+    store.finishStreamingMessage(old, run)
+    unmoved('新完成')
+    store.markCompletionViewed(old, get(old).lastRunEventAt!)
+    unmoved(null)
+
+    store.addUserMessage('继续', old)
+    expect(order()).toEqual([old, recent])
+    store.addUserMessage('另一条', recent)
+    expect(order()).toEqual([recent, old])
+    expect(order({ [old]: 1 })).toEqual([old, recent])
+    expect(order({ [old]: 1, [recent]: 2 })).toEqual([recent, old])
+  })
+
+  it('falls back to creation time without history and keeps archives by last update', () => {
+    const times = { createdAt: 1_700_000_000, updatedAt: 1_800_000_000 }
+    expect(sessionSortTime(times, false)).toBe(1_700_000_000_000)
+    expect(sessionSortTime(times, false, lastUserMessageAt(undefined))).toBe(1_700_000_000_000)
+    expect(
+      sessionSortTime(
+        times,
+        false,
+        lastUserMessageAt([
+          { type: 'user', timestamp: 1_750_000_000_000 },
+          { type: 'agentText', timestamp: 1_790_000_000_000 },
+        ]),
+      ),
+    ).toBe(1_750_000_000_000)
+    expect(sessionSortTime(times, true, 1_750_000_000_000)).toBe(1_800_000_000_000)
+    const tied = [
+      { id: 'b', sortedAt: 1 },
+      { id: 'a', sortedAt: 1 },
+    ]
+    expect(sortedSessionRows(tied).map((row) => row.id)).toEqual(['a', 'b'])
+    expect(sortedSessionRows(tied.reverse()).map((row) => row.id)).toEqual(['a', 'b'])
   })
 
   it('scopes both current and archived rows, excluding Bot and affair threads', () => {

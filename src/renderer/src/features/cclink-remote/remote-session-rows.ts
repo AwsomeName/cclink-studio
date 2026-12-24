@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useClearArchivedPins } from '../agent-conversations/session-pins'
+import { lastUserMessageAt, sessionSortTime } from '../agent-conversations/session-order'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import type { CclinkRemoteSession } from '@shared/cclink'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -63,6 +64,11 @@ export function useRemoteSessionRows(ref: RemoteWorkspaceRef) {
       session,
       id: session.id,
       title: session.name,
+      sortedAt: sessionSortTime(
+        session,
+        archived,
+        lastUserMessageAt(messages[remoteAgentComposerKey(ref, session.id)]),
+      ),
       updatedAt: session.updatedAt,
       active: selected === session.id,
       badge,

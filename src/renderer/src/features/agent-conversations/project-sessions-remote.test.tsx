@@ -13,7 +13,12 @@ import { createCodexHostThreadContextCommands } from '../context-actions/domains
 import { ContextMenuHost } from '../context-actions/ContextMenuHost'
 import { useRegisterContextActions } from '../context-actions/use-register-context-actions'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
+import { remoteAgentComposerKey } from '../cclink-remote/remote-message-queue-state'
+import { useAgentStore } from '../../stores/agent-store'
+import { CodexHostSessionsList } from '../codexhost-workspace/codexhost-session-list'
+import { LocalSessionsList } from './local-session-sidebar'
 import { ProjectSessionsDock } from './project-sessions-dock'
+import { sessionPinKey } from './session-pins'
 
 const ref = { endpointId: 'machine', workspaceId: 'project', path: '/project' }
 let root: Root
@@ -109,7 +114,7 @@ it('renders only this CCLink project, disables archive and delete during a run, 
   expect(bySelector('[role=menu]')).toBeNull()
   expect(bySelector('.dock-stop')).toBeNull()
   expect(bySelector('.dock-more .dock-track.running')).toBeTruthy()
-  expect(bySelector('.dock-group')).toBeNull()
+  expect(bySelector('.dock-group').textContent).toBe('更早')
   await click('.dock-more')
   expect(stopAgentRun).not.toHaveBeenCalled()
   expect(menu().at(-1)).toBe('停止运行')
@@ -126,6 +131,129 @@ it('renders only this CCLink project, disables archive and delete during a run, 
   expect(bySelector('.dock-more .dock-time')).toBeTruthy()
   expect(bySelector('.dock-group').textContent).toBe('更早')
 })
+/** Date headings and session ids, in the order the dock shows them. */
+const layout = () =>
+  Array.from(
+    host.querySelectorAll<HTMLElement>('.dock-group, .dock-session-open'),
+    (item) => item.dataset.conversationId ?? item.textContent,
+  )
+const daysAgo = (days: number) => {
+  const date = new Date()
+  date.setDate(date.getDate() - days)
+  return date.setHours(0, 0, 0, 0)
+}
+
+it('keeps CCLink rows under their date heading through a run, and promotes a sent message', () => {
+  const workspace = remoteWorkspaceRef(ref)
+  const today = { ...remote, id: 'today', createdAt: daysAgo(0) }
+  const old = { ...remote, id: 'old', createdAt: daysAgo(1) }
+  const pinned = { ...remote, id: 'pinned' }
+  useUIStore.setState({ sessionPins: { [sessionPinKey(workspace, 'pinned')]: 1 } })
+  useCclinkStore.setState({ sessions: [old, today, pinned] })
+  mount(workspace)
+  const before = ['置顶1', 'pinned', '今天', 'today', '昨天', 'old']
+  expect(layout()).toEqual(before)
+  const update = (status: 'active' | 'idle') =>
+    act(() =>
+      useCclinkStore.setState({
+        sessions: [{ ...old, status, updatedAt: Date.now() }, { ...today, status }, pinned],
+      }),
+    )
+  update('active')
+  expect(host.querySelectorAll('.dock-track.running')).toHaveLength(2)
+  expect(layout()).toEqual(before)
+  update('idle')
+  expect(layout()).toEqual(before)
+  act(() =>
+    useCclinkStore.setState({
+      messages: {
+        [remoteAgentComposerKey(workspace, 'old')]: [
+          { type: 'user', id: 'u', content: '继续', timestamp: daysAgo(0) + 1 },
+        ],
+      },
+    }),
+  )
+  expect(layout()).toEqual(['置顶1', 'pinned', '今天', 'old', 'today'])
+})
+
+it('orders CodexHost rows by the last user turn, even when a later read misses it', async () => {
+  const store = codex.useCodexHostSessionStore
+  const entry = store.getState().workspaces[key]
+  const today = { ...hostThread, id: 'today', createdAt: daysAgo(0) }
+  const old = { ...hostThread, id: 'old', createdAt: daysAgo(1), updatedAt: Date.now() }
+  const read = vi.fn()
+  vi.stubGlobal('cclinkStudio', { codexHostWorkspace: { readSession: read } })
+  store.setState({
+    workspaces: { [key]: { ...entry, data: { ...entry.data!, sessions: [old, today] } } },
+  })
+  mount(hostWorkspace)
+  expect(layout()).toEqual(['今天', 'today', '昨天', 'old'])
+  const land = (turn: object) => {
+    read.mockResolvedValueOnce({
+      success: true,
+      value: { session: old, link: 'online', interactions: [], turns: [turn] },
+    })
+    return act(async () => store.getState().refreshActivity('old'))
+  }
+  const reply = { kind: 'assistant', id: 'a', text: '回复' }
+  await land({ id: 't1', state: 'running', startedAt: daysAgo(0) + 1, items: [reply] })
+  expect(layout()).toEqual(['今天', 'today', '昨天', 'old'])
+  const user = { kind: 'user', id: 'u', text: '继续' }
+  await land({ id: 't2', state: 'running', startedAt: daysAgo(0) + 2, items: [user] })
+  expect(layout()).toEqual(['今天', 'old', 'today'])
+  await land({ id: 't3', state: 'completed', startedAt: daysAgo(0) + 3, items: [reply] })
+  expect(layout()).toEqual(['今天', 'old', 'today'])
+  expect(store.getState().activities.old.lastUserAt).toBe(daysAgo(0) + 2)
+})
+
+it('shows the sort time on idle rows in both sidebars, and the result time while unread', () => {
+  const store = codex.useCodexHostSessionStore
+  const entry = store.getState().workspaces[key]
+  const times = { createdAt: Date.now() - 3 * 3_600_000, updatedAt: Date.now() }
+  store.setState({
+    workspaces: {
+      [key]: { ...entry, data: { ...entry.data!, sessions: [{ ...hostThread, ...times }] } },
+    },
+  })
+  mount(hostWorkspace)
+  const open = bySelector('.dock-session-open')
+  expect(open.title).toContain('3 小时前')
+  expect(open.getAttribute('aria-label')).toContain('3 小时前')
+
+  const agent = useAgentStore.getState()
+  const base = agent.conversations[agent.activeConversationId]
+  const showLists = (changes: Partial<typeof base> = {}) =>
+    act(() =>
+      root.render(
+        <>
+          <LocalSessionsList
+            {...agent}
+            workspaceRef={hostWorkspace}
+            sessionGroups={{
+              current: [{ ...base, messages: [], ...times, ...changes }],
+              closed: [],
+            }}
+            tabs={[]}
+            closeTab={vi.fn()}
+            revealConversation={reveal}
+          />
+          <CodexHostSessionsList workspaceRef={hostWorkspace} />
+        </>,
+      ),
+    )
+  const shown = () =>
+    Array.from(host.querySelectorAll('.session-sidebar-row-time'), (item) => item.textContent)
+  showLists()
+  expect(shown()).toEqual(['3 小时前', '3 小时前'])
+  act(() =>
+    store.setState({
+      activities: { one: { state: 'completed', turnId: 'new', waiting: false, preview: '结果' } },
+    }),
+  )
+  showLists({ runStatus: 'completed', lastRunEventAt: times.updatedAt })
+  expect(shown()).toEqual(['刚刚', '刚刚'])
+})
+
 it('keeps the CodexHost result unread until the matching turn is viewed', async () => {
   const store = codex.useCodexHostSessionStore
   const yesterday = new Date()
