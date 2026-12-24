@@ -423,10 +423,10 @@ export interface FsApiContract {
 
 export const fsIpc = {
   getHomePath: defineIpcCall<[], string>('fs:getHomePath'),
-  cancelProductScan: defineIpcCall<[string], boolean>('fs:cancelProductScan'),
   scanProduct: defineIpcCall<[string, string], import('../app-development').ProductScan>(
     'fs:scanProduct',
   ),
+  cancelProductScan: defineIpcCall<[string], boolean>('fs:cancelProductScan'),
   readDir: defineIpcCall<[string], FsDirEntry[]>('fs:readDir'),
   browseDirectory: defineIpcCall<[FsBrowseDirectoryInput], FsBrowseDirectoryResult>(
     'fs:browseDirectory',
