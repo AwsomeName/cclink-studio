@@ -19,6 +19,11 @@ import {
 } from './stores'
 import { useThemeStore } from './stores/theme-store'
 import { openWorkspaceSettings } from './features/workspace-open/WorkspaceSettingsForm'
+import {
+  ProductSidebar,
+  ProductHeader,
+  useProductSession,
+} from './features/app-development/product-workspace'
 import { currentSidebarPanel, isProjectNavPanel } from './stores/ui-store'
 import { ActivityBar, useDiarySidebarLayout } from './components/activity-bar/ActivityBar'
 import { SidebarHeightSash } from './components/sidebar/SidebarHeightSash'
@@ -127,7 +132,16 @@ function WorkspaceSidebar({
   const { source, sourcesPath, path } = useHub()
   const hubSource = inHub ? source : undefined
   const subPanel = !isProjectNavPanel(panel)
-  const hasPanel = inHub || subPanel
+  const productTab = useTabStore((s) =>
+    s.tabs.find((t) => t.id === s.activeTabId && t.type === 'app-development'),
+  )
+  const productTree =
+    !inHub &&
+    panel === 'workspace-home' &&
+    workspace.kind === 'local' &&
+    productTab?.workspaceRef?.kind === 'local' &&
+    productTab.workspaceRef.path === workspace.path
+  const hasPanel = inHub || subPanel || productTree
   const shortcutHeight = useUIStore((s) => s.shortcutHeight)
   // Plan navigation shares the sidebar height from inside the activity bar.
   const hasPlanSidebar = useHasPlanSidebar(workspace.kind === 'local' ? workspace.path : undefined)
@@ -177,7 +191,7 @@ function WorkspaceSidebar({
               <IconClose size={14} />
             </button>
           )}
-          {inHub ? <HubSidebarContent /> : <Sidebar />}
+          {inHub ? <HubSidebarContent /> : productTree ? <ProductSidebar /> : <Sidebar />}
         </section>
       )}
       {(!inHub || hubSource) && (
@@ -330,6 +344,14 @@ function MainLayout(): React.ReactElement {
     syncCollapsedTabLayout()
   }
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
+  const productActive =
+    !inHub &&
+    !workbenchCovered &&
+    activeTab?.type === 'app-development' &&
+    activeWorkspaceRef.kind === 'local' &&
+    activeTab.workspaceRef?.kind === 'local' &&
+    activeTab.workspaceRef.path === activeWorkspaceRef.path
+  useProductSession(productActive ? activeTab.id : null)
   const reviewOwner = useReviewPanels((s) => s.owner)
   const spacePanel = useSpacePanel((s) => s.panel)
   const projectSettingsActive =
@@ -795,7 +817,9 @@ function MainLayout(): React.ReactElement {
                   <SpaceAgentPanel panel={spacePanel} />
                 ) : (
                   <HubAgent active={inHub}>
-                    {(header) => <AgentWorkspace chatHeader={header} />}
+                    {(header) => (
+                      <AgentWorkspace chatHeader={productActive ? <ProductHeader /> : header} />
+                    )}
                   </HubAgent>
                 )}
               </ErrorBoundary>

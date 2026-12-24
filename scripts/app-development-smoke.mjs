@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, writeFile, readFile, readdir, rename, cp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+
+// A real isolated Studio window. No model calls or changes to the developer's workspace.
+const directory = await mkdtemp(join(tmpdir(), 'studio-app-development-'))
+process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43600 + Math.floor(Math.random() * 800))
+const studio = createDevelopmentSmoke(import.meta.url, { directory })
+const workspace = join(studio.home, 'demo')
+const root = join(workspace, 'product')
+const a = join(root, '离线收藏')
+const moved = join(root, '阅读体验', '收藏')
+const hash = async () => {
+  const result = []
+  for (const f of (await readdir(root, { recursive: true, withFileTypes: true })).filter((e) =>
+    e.isFile(),
+  )) {
+    result.push([
+      f.name,
+      createHash('sha256')
+        .update(await readFile(join(f.parentPath, f.name)))
+        .digest('hex'),
+    ])
+  }
+  return result.sort()
+}
+let page
+try {
+  await mkdir(join(a, 'screens'), { recursive: true })
+  await mkdir(join(root, '阅读体验'))
+  await writeFile(join(root, 'product.yaml'), 'id: reader\nschemaVersion: 1')
+  await writeFile(join(root, '阅读体验/node.yaml'), 'id: group\nkind: group')
+  await writeFile(join(a, 'node.yaml'), 'id: fav\nkind: feature')
+  await writeFile(join(a, 'screens/阅读页.yaml'), 'id: read\ndescription: 断网时收藏文章')
+  await writeFile(join(a, 'screens/列表.yaml'), 'id: list')
+  const initial = await hash()
+  const userData = join(directory, 'user-data')
+  await mkdir(userData)
+  await writeFile(
+    join(userData, 'settings.json'),
+    JSON.stringify({ componentSetupPageSeenVersion: 99, lastWorkspacePath: workspace }),
+  )
+  await writeFile(
+    join(userData, 'workspace-state.json'),
+    JSON.stringify({
+      version: 2,
+      workspaces: {},
+      localWorkspaces: {
+        [workspace]: {
+          workspaceKey: workspace,
+          workspacePath: workspace,
+          ownerKey: null,
+          updatedAt: Date.now(),
+          storage: 'fallback',
+          projectId: null,
+        },
+      },
+    }),
+  )
+  let launch = await studio.launch()
+  page = launch.page
+  page.setDefaultTimeout(12000)
+  await page.waitForSelector('.main-window', { timeout: 45000 })
+  const close = page.getByRole('button', { name: '关闭首次使用', exact: true })
+  await close.waitFor({ timeout: 2500 }).catch(() => {})
+  if (await close.isVisible()) await close.click()
+  const back = page.getByRole('button', { name: '返回工作台', exact: true })
+  if (await back.isVisible()) await back.click()
+  await page.evaluate(async (path) => {
+    await window.cclinkStudio.workspaceState.listLocalWorkspaces(null)
+    const { openWorkspaceRef } =
+      await import('/src/features/workspace-open/workspace-open-controller.ts')
+    await openWorkspaceRef({ kind: 'local', path })
+  }, workspace)
+  const entry = page.locator('[data-capability="app-development"]').first()
+  assert.deepEqual((await page.locator('.activity-grid button').allInnerTexts()).slice(0, 4), [
+    '首页',
+    'App 开发',
+    '文件',
+    '进度',
+  ])
+  await entry.click()
+  const select = async (name) => {
+    await page.locator('.appdev-row-name').filter({ hasText: name }).first().click()
+    await page.locator('.appdev-context strong').filter({ hasText: name }).waitFor()
+  }
+  const input = page.locator('[data-agent-panel-runtime="local"] textarea:visible').first()
+  await select('阅读页')
+  await input.fill('核对离线体验')
+  await select('列表')
+  assert.equal(await input.inputValue(), '')
+  await input.fill('检查列表')
+  await select('阅读页')
+  assert.equal(await input.inputValue(), '核对离线体验')
+  await page
+    .locator('.appdev-row')
+    .filter({ hasText: '离线收藏' })
+    .locator('.appdev-chevron')
+    .click()
+  await page.locator('.appdev-context').click()
+  await page.locator('.appdev-row.is-active').filter({ hasText: '阅读页' }).waitFor()
+  console.log('PASS: tree, tab, Agent, reverse reveal and draft switch')
+  // A checkout can replace the node identity while preserving path and child content.
+  const header = page.locator('.appdev-context strong')
+  await writeFile(join(a, 'node.yaml'), 'id: other\nkind: feature')
+  await page.locator('.appdev-tree-notice').filter({ hasText: '失联' }).waitFor()
+  assert.notEqual(await input.inputValue(), '核对离线体验')
+  await writeFile(join(a, 'node.yaml'), 'id: fav\nkind: feature')
+  await header.filter({ hasText: '阅读页' }).waitFor()
+  assert.equal(await input.inputValue(), '核对离线体验')
+  const rounds = join(a, 'rounds')
+  await mkdir(rounds)
+  await writeFile(join(rounds, 'first.yaml'), 'id: first\nfeatureId: fav')
+  await header.filter({ hasText: 'first' }).waitFor()
+  assert.equal(await input.inputValue(), '')
+  await input.fill('第一轮草稿')
+  await writeFile(join(rounds, 'second.yaml'), 'id: second\nfeatureId: fav\npreviousRoundId: first')
+  await header.filter({ hasText: 'second' }).waitFor()
+  assert.equal(await input.inputValue(), '')
+  await rename(rounds, join(workspace, 'removed-rounds'))
+  await header.filter({ hasText: '未分轮' }).waitFor()
+  assert.equal(await input.inputValue(), '核对离线体验')
+  const bad = join(root, '临时')
+  await mkdir(bad)
+  await writeFile(join(bad, 'node.yaml'), 'id: [')
+  await page.locator('.appdev-tree-notice').filter({ hasText: '扫描不完整' }).waitFor()
+  assert.notEqual(await input.inputValue(), '核对离线体验')
+  await rename(bad, join(workspace, 'broken'))
+  await header.filter({ hasText: '阅读页' }).waitFor()
+  assert.equal(await input.inputValue(), '核对离线体验')
+  console.log('PASS: identity swap, rounds, incomplete scan and recovery')
+  await rename(a, moved)
+  await page
+    .locator('.appdev-detail')
+    .getByText('product/阅读体验/收藏/screens/阅读页.yaml', { exact: false })
+    .first()
+    .waitFor()
+  assert.equal(await input.inputValue(), '核对离线体验')
+  await cp(moved, a, { recursive: true })
+  await page.locator('.appdev-row-issue').first().waitFor()
+  assert.notEqual(await input.inputValue(), '核对离线体验')
+  await rename(a, join(workspace, '副本'))
+  await page.locator('.appdev-context strong').filter({ hasText: '阅读页' }).waitFor()
+  assert.equal(await input.inputValue(), '核对离线体验')
+  await page.getByRole('button', { name: '定位文件', exact: true }).click()
+  await page.waitForFunction(async () => {
+    const { useFsStore } = await import('/src/stores/fs-store.ts')
+    return useFsStore.getState().selectedPath?.endsWith('/收藏/screens/阅读页.yaml')
+  })
+  await entry.click()
+  await page.locator('.appdev-row.is-active').waitFor()
+  assert.deepEqual(await hash(), initial)
+  console.log('PASS: move, duplicate, recovery, file location, unchanged product files')
+  await page.evaluate(async () => {
+    const { useTabStore } = await import('/src/stores/tab-store.ts')
+    if (useTabStore.getState().tabs.filter((t) => t.type === 'app-development').length !== 1)
+      throw Error('duplicate tabs')
+    const { flushAgentConversationWorkspaceState } = await import('/src/stores/agent-store.ts')
+    await flushAgentConversationWorkspaceState()
+  })
+  await launch.close({ restarting: true })
+  await rename(moved, join(root, '阅读体验', '重命名'))
+  launch = await studio.launch()
+  page = launch.page
+  await page.waitForSelector('.main-window', { timeout: 45000 })
+  const welcome = page.getByRole('button', { name: '关闭首次使用', exact: true })
+  await welcome.waitFor({ timeout: 2500 }).catch(() => {})
+  if (await welcome.isVisible()) await welcome.click()
+  const home = page.getByRole('button', { name: '返回工作台', exact: true })
+  if (await home.isVisible()) await home.click()
+  await page.locator('[data-capability="app-development"]').first().click({ timeout: 10000 })
+  await page
+    .locator('.appdev-context strong')
+    .filter({ hasText: '阅读页' })
+    .waitFor({ timeout: 12000 })
+  assert.equal(
+    await page.locator('[data-agent-panel-runtime="local"] textarea:visible').first().inputValue(),
+    '核对离线体验',
+  )
+  assert.deepEqual(await hash(), initial)
+  console.log('PASS: restart after offline rename, restored selection and draft')
+} catch (error) {
+  if (page)
+    console.error(
+      (
+        await page
+          .locator('body')
+          .innerText()
+          .catch(() => '')
+      ).slice(0, 750),
+    )
+  throw error
+} finally {
+  await studio.stop()
+  await rm(directory, { recursive: true, force: true })
+}

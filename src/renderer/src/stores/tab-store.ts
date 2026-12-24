@@ -767,11 +767,13 @@ export const useTabStore = create<TabState>((set, get) => ({
       if (
         !forceNew ||
         type === 'workspace-home' ||
+        type === 'app-development' ||
         type === 'workspace-apps' ||
         type === 'cloud-services' ||
         type === 'workspace-services'
       ) {
         if (
+          type === 'app-development' ||
           type === 'workspace-progress' ||
           type === 'workspace-apps' ||
           type === 'cloud-services' ||

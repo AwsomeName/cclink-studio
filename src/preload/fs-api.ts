@@ -7,6 +7,7 @@ export const fsApi: FsApiContract = {
   fileCopyRevision: () => invokeIpcContract(fsIpc.fileCopyRevision),
   pasteFiles: (input) => invokeIpcContract(fsIpc.pasteFiles, input),
   getHomePath: () => invokeIpcContract(fsIpc.getHomePath),
+  scanProduct: (root) => invokeIpcContract(fsIpc.scanProduct, root),
   readDir: (dirPath) => invokeIpcContract(fsIpc.readDir, dirPath),
   browseDirectory: (input) => invokeIpcContract(fsIpc.browseDirectory, input),
   externalOpenStartup: () => invokeIpcContract(fsIpc.externalOpenStartup),

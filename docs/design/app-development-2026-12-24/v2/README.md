@@ -1,5 +1,7 @@
 # Studio · App 开发定稿原型
 
+[第一阶段开发版试用与示例项目](readonly-demo/README.md)
+
 [打开交互原型](index.html)　[产品基线与目录约定](baseline.md)　[产品方案](plan.md)　[融入 Studio 的方案](integration.md)
 
 原型固定在 `5ec2af02`。离线演示使用样例数据，真实产品的功能树须对应项目里的文件夹。目录同步、冲突与恢复按基线另行验收。

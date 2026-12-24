@@ -1,3 +1,5 @@
+import { scanProduct } from './product-scan'
+import { productSnapshotSchema } from '../../shared/app-development'
 import { externalOpenQueue } from './external-open-queue'
 import { BrowserWindow, dialog, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { fileCopyRevision, readFileClipboard } from './file-clipboard'
@@ -54,6 +56,34 @@ export function registerFsIpc(
     watcher.stop()
     return true
   }
+
+  const scans = new WeakMap<WebContents, AbortController>()
+  handle(fsIpc.scanProduct, async ({ sender }, root) => {
+    const activation = trustedRendererGuard.workspaceActivation?.()
+    const current = () =>
+      root === fs.getCurrentAccessRoot() &&
+      (!activation ||
+        (activation.workspacePath === root &&
+          (!activation.ref || activation.ref.kind === 'local') &&
+          activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
+    if (!current()) throw Error('请在当前本地工作空间打开 App 开发')
+    scans.get(sender)?.abort()
+    const controller = new AbortController()
+    scans.set(sender, controller)
+    const stop = () => controller.abort()
+    const off = trustedRendererGuard.onWorkspaceChanged?.(stop)
+    sender.once('destroyed', stop)
+    try {
+      const snapshot = await scanProduct(fs, root, controller.signal)
+      controller.signal.throwIfAborted()
+      if (!current()) throw Error('工作空间已切换')
+      return productSnapshotSchema.parse(snapshot)
+    } finally {
+      if (scans.get(sender) === controller) scans.delete(sender)
+      sender.removeListener('destroyed', stop)
+      off?.()
+    }
+  })
 
   // 获取用户 Home 目录路径
   handle(fsIpc.getHomePath, () => {
@@ -235,14 +265,32 @@ export function registerFsIpc(
   handle(fsIpc.watchDirStart, async (event, dirPath) => {
     const watchId = randomUUID()
     const sender = event.sender
-    const watcher = await fs.watchDir(dirPath, (changeEvent, filePath) => {
-      if (sender.isDestroyed()) {
-        stopWatcher(watchId)
-        return
-      }
-      const payload: FsWatchDirEvent = { watchId, event: changeEvent, filePath }
-      sender.send(fsIpcEvents.watchDirChanged, payload)
-    })
+    const watcher = await fs.watchDir(
+      dirPath,
+      (changeEvent, filePath) => {
+        if (sender.isDestroyed()) {
+          stopWatcher(watchId)
+          return
+        }
+        const payload: FsWatchDirEvent = { watchId, event: changeEvent, filePath }
+        sender.send(fsIpcEvents.watchDirChanged, payload)
+      },
+      () => {
+        if (!sender.isDestroyed()) {
+          const payload: FsWatchDirEvent = {
+            watchId,
+            event: 'change',
+            filePath: dirPath,
+            invalidated: true,
+          }
+          sender.send(fsIpcEvents.watchDirChanged, payload)
+        }
+      },
+    )
+    if (sender.isDestroyed()) {
+      watcher.stop()
+      return watchId
+    }
     const onSenderDestroyed = (): void => {
       stopWatcher(watchId)
     }

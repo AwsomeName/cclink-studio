@@ -92,6 +92,7 @@ const checkGrid = async (company = false) => {
   const buttons = page.locator('.activity-grid[aria-label="项目功能"] button')
   assert.deepEqual(await buttons.allInnerTexts(), [
     '首页',
+    'App 开发',
     '文件',
     '进度',
     '刷新',
@@ -107,7 +108,7 @@ const checkGrid = async (company = false) => {
     '视频创作',
     ...(company ? ['项目', '推广', '客户', '账目'] : []),
   ])
-  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 4, 2] : [4, 4, 4, 1])
+  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 4, 3] : [4, 4, 4, 2])
   assert(
     await button('浏览器').evaluate((n) => {
       const label = n.querySelector('span'),

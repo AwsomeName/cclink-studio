@@ -251,6 +251,7 @@ describe('ActivityBar', () => {
         Array.from(container.querySelectorAll('.activity-grid button'), (b) => b.textContent)
       expect(labels()).toEqual([
         '首页',
+        'App 开发',
         '文件',
         '进度',
         '刷新',
@@ -350,6 +351,7 @@ describe('ActivityBar', () => {
       ),
     ).toEqual([
       '项目首页',
+      'App 开发',
       '文件',
       '进度',
       '刷新',
@@ -410,7 +412,7 @@ describe('ActivityBar', () => {
     expect(document.querySelector('.activity-popup')).toBeNull()
     click(button('全部'))
     click(document.querySelector<HTMLButtonElement>('.cap-directory footer button')!)
-    expect(container.querySelectorAll('.project-grid button')).toHaveLength(13)
+    expect(container.querySelectorAll('.project-grid button[data-capability]')).toHaveLength(14)
     expect(container.querySelector('[data-capability="video-creation"]')).toBeTruthy()
     expect(button('全部').getAttribute('aria-pressed')).toBe('true')
     expect(pin('交办')).toBeNull()
@@ -506,6 +508,8 @@ describe('ActivityBar', () => {
     press(input, 'ArrowDown')
     expect(document.activeElement).toBe(popupButton('项目首页'))
     press(popupButton('项目首页'), 'ArrowDown')
+    expect(document.activeElement).toBe(popupButton('App 开发'))
+    press(popupButton('App 开发'), 'ArrowDown')
     expect(document.activeElement).toBe(popupButton('文件'))
     press(popupButton('文件'), 'Escape')
     expect(document.activeElement).toBe(trigger)

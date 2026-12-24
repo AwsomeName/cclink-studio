@@ -25,6 +25,7 @@ const allTypes = {
   'cloud-services': 1,
   'workspace-frontend': 1,
   'workspace-progress': 1,
+  'app-development': 1,
   'workspace-home': 1,
   browser: 1,
   editor: 1,

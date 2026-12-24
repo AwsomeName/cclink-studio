@@ -87,6 +87,7 @@ try {
   await entry('写作').waitFor()
   assert.deepEqual(await bar.locator('.activity-grid button').allInnerTexts(), [
     '首页',
+    'App 开发',
     '文件',
     '进度',
     '刷新',
@@ -103,7 +104,7 @@ try {
   const bounds = await bar.boundingBox()
   const nav = bar.locator('.activity-nav')
   assert.equal((await nav.boundingBox()).height, 36)
-  const barHeight = (columns) => Math.min(247, Math.ceil(13 / columns) * 50 + 47)
+  const barHeight = (columns) => Math.min(247, Math.ceil(14 / columns) * 50 + 47)
   assert.equal(bounds.height, barHeight(Math.floor((bounds.width - 8) / 56)))
   const dock = page.locator('.dock-heading')
   if ((await dock.getAttribute('aria-expanded')) === 'false') await dock.click()
@@ -204,8 +205,8 @@ try {
       all.y >= viewport.y - 1 && all.y + all.height <= viewport.y + viewport.height + 1,
       '全部应始终可见',
     )
-    const expected = Array.from({ length: Math.ceil(13 / columns) }, (_, i) =>
-      Math.min(columns, 13 - i * columns),
+    const expected = Array.from({ length: Math.ceil(14 / columns) }, (_, i) =>
+      Math.min(columns, 14 - i * columns),
     )
     assert.deepEqual(rows, expected, width + 'px')
     assert.equal((await bar.boundingBox()).height, barHeight(columns))
@@ -289,7 +290,7 @@ try {
   await entry('全部').click()
   const popup = page.locator('.activity-popup')
   await popup.getByRole('button', { name: '移出常用：结构设计' }).click()
-  assert.equal(await grid.locator('button').count(), 13)
+  assert.equal(await grid.locator('button').count(), 14)
   assert.equal(await entry('全部').getAttribute('aria-pressed'), 'true')
   await popup.getByRole('button', { name: '固定到常用：结构设计' }).click()
   await page.keyboard.press('Escape')

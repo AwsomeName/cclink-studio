@@ -62,6 +62,7 @@ import { ErrorBoundary } from '../common/ErrorBoundary'
 import { PanelErrorFallback } from '../common/ErrorFallback'
 import { DataSourceQueryTab } from '../data-sources/DataSourceQueryTab'
 import { FolderBrowserTab } from '../../features/local-browse/FolderBrowserTab'
+import { ProductDetail } from '../../features/app-development/product-workspace'
 import { WebResourceDetailTab } from '../../features/web-resources/WebResourceDetailTab'
 import { WebAffairTab } from '../../features/web-affairs/WebAffairTab'
 import { WebAffairDraftTab } from '../../features/web-affairs/WebAffairDraftTab'
@@ -308,6 +309,10 @@ export function WorkbenchContent({
                 <WorkspaceSettingsForm />
               </main>
             )}
+            {activeTab.type === 'app-development' &&
+              activeWorkspaceRef.kind === 'local' &&
+              activeTab.workspaceRef?.kind === 'local' &&
+              activeWorkspaceRef.path === activeTab.workspaceRef.path && <ProductDetail />}
             {activeTab.type === 'workspace-progress' &&
               activeTab.workspaceRef?.kind === 'remote' &&
               activeWorkspaceRef.kind === 'remote' &&

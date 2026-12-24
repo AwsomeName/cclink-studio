@@ -1,4 +1,4 @@
-import { IconCloud } from '../common/Icons'
+import { IconCloud, IconMobile } from '../common/Icons'
 import { openVideo } from '../../features/media-production/video-navigation'
 import { ProjectSyncButton } from '../../features/project-sync/ProjectSyncButton'
 import { runProjectCommand, useTerminalReason } from '../../features/workspace-open/project-tools'
@@ -441,6 +441,27 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       active: homeSelected,
       open: () => handleClick('workspace-home'),
     })
+    if (hosting && activeRef.kind === 'local') {
+      entries.push({
+        id: 'app-development',
+        Icon: IconMobile,
+        label: 'App 开发',
+        hint: '查看项目中的产品功能与画面',
+        active: nav && activeTab?.type === 'app-development',
+        open: () => {
+          const ui = useUIStore.getState()
+          ui.showPanel('workspace-home')
+          ui.setAgentPanelMode('right', 'user')
+          ui.showAgentChat()
+          useTabStore.getState().openTab({
+            type: 'app-development',
+            title: 'App 开发',
+            icon: '◫',
+            workspaceRef: activeRef,
+          })
+        },
+      })
+    }
     if (projectTools || (fixedCompany && !legacy)) entries.push(panel(FILE_ENTRY))
     else entries.push(...hostingEntries)
     if (activeRef.kind !== 'global')

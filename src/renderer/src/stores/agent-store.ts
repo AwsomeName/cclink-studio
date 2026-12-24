@@ -1,4 +1,8 @@
 import {
+  switchProductComposer,
+  type ProductContext,
+} from '../features/agent-conversations/product-composer'
+import {
   submissionMessage,
   submitConversationDraft,
 } from '../features/agent-conversations/conversation-submission'
@@ -227,6 +231,7 @@ interface AgentState {
   setRunConfigurationReceipt: (receipt: AgentRunConfigurationReceipt) => boolean
 
   // --- 当前/指定会话 Actions ---
+  setProductContext: (id: string, context?: ProductContext) => void
   setInput: (text: string, conversationId?: string) => void
   setSupplementSupported: (
     supported: boolean,
@@ -1225,7 +1230,15 @@ export async function reloadSavedConversations(
       const next = loaded.conversations[id]
       if (!next) continue
       // The draft being typed is newer than the one on disk.
-      conversations[id] = live ? { ...next, input: live.input } : next
+      conversations[id] = live
+        ? {
+            ...next,
+            input: live.input,
+            productContext: live.productContext,
+            productDrafts: live.productDrafts,
+            productBaseInput: live.productBaseInput,
+          }
+        : next
       if (!live) conversationOrder.push(id)
     }
     const active = conversations[state.activeConversationId]
@@ -1883,6 +1896,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     return true
   },
 
+  setProductContext: (id, context) =>
+    set((state) => updateConversation(state, id, (chat) => switchProductComposer(chat, context))),
   setInput: (text, conversationId) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({

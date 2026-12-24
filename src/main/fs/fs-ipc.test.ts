@@ -55,6 +55,22 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     trustedRendererGuard.isTrusted.mockReturnValue(true)
   })
 
+  it('only scans the active local product, dropping results after a workspace switch', async () => {
+    const sender = createSender()
+    let root = '/project'
+    const readDir = vi.fn(async () => [])
+    const fs = withAccess({ getCurrentAccessRoot: () => root, readDir }) as unknown as FileService
+    registerFsIpc(fs, {} as SettingsService, trustedRendererGuard as never)
+    const scan = getHandler('fs:scanProduct')
+    await expect(scan({ sender }, '/other')).rejects.toThrow()
+    expect(readDir).not.toHaveBeenCalled()
+    await expect(scan({ sender }, root)).resolves.toMatchObject({ status: 'empty' })
+    const pending = scan({ sender }, root)
+    root = '/other'
+    await expect(pending).rejects.toThrow()
+    expect(sender.listenerCount('destroyed')).toBe(0)
+  })
+
   it('uses a main-owned native prompt for linked directory approval', async () => {
     const owner = { isDestroyed: () => false }
     mockIpcMain.fromWebContents.mockReturnValue(owner)

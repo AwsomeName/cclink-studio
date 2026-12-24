@@ -1,0 +1,6 @@
+id: fav
+kind: feature
+description: 断网时先在本机保存文章，联网后再同步到账号。
+order: [reader-page, list-page, offline]
+references:
+  - target: login-page

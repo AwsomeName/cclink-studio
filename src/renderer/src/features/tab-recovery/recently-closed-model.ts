@@ -72,6 +72,7 @@ const NOT_RECORDED_TYPES = new Set<TabType>(['workspace-home', 'remote-file'])
 const TAB_TYPES = new Set<TabType>([
   'workspace-home',
   'workspace-progress',
+  'app-development',
   'workspace-apps',
   'workspace-services',
   'cloud-services',

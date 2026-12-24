@@ -1,3 +1,4 @@
+import { productMessage } from './product-composer'
 import { MAX_CONTEXT_RESOURCES } from '@shared/agent-resource-context'
 import type { ReadingScope } from './reading-context'
 import { QUEUE_FULL, STOP_PAUSE, shouldEnqueue } from './conversation-queue'
@@ -241,7 +242,11 @@ export function createConversationRunController({
     if (imageBlock) return { status: 'failed', error: imageBlock }
     if (isRetiredRuntimeBinding(conversation.runtimeBinding))
       return { status: 'failed', error: RETIRED_ACP_MESSAGE }
-    const text = resolveAgentMessageText(content, conversation.mountedResources, images)
+    const resolved = resolveAgentMessageText(content, conversation.mountedResources, images)
+    const text =
+      !mode && !queued && !resume && !conversation.handoff?.remote?.active
+        ? productMessage(resolved, conversation.productContext)
+        : resolved
     if (!text) return { status: 'ignored', reason: 'empty' }
     if (conversation.archivedAt) return { status: 'ignored', reason: 'archived' }
     const files = conversation.mountedResources.filter(isMessageFile)

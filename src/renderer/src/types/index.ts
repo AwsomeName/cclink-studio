@@ -48,6 +48,7 @@ export type TabType =
   | 'workspace-services'
   | 'cloud-services'
   | 'workspace-frontend'
+  | 'app-development'
   | 'workspace-progress'
   | 'workspace-home'
   | 'browser'
@@ -187,6 +188,7 @@ export interface Tab {
   /** Transient workbench surface. The workspace still owns login and runtime bindings. */
   tabScope?: string
   hubPath?: string[]
+  productSelection?: string
   title: string
   icon: string
   /** 固定标签排在前面，批量关闭时保留；随所属工作空间恢复。 */

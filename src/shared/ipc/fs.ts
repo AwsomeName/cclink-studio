@@ -83,6 +83,7 @@ export interface FsFileStat {
 }
 
 export interface FsWatchDirEvent {
+  invalidated?: true
   watchId: string
   event: 'add' | 'change' | 'unlink'
   filePath: string
@@ -98,6 +99,7 @@ export function parseFsWatchDirEvent(value: unknown): FsWatchDirEvent | null {
     return null
   }
   const event = value as { watchId?: unknown; event?: unknown; filePath?: unknown }
+  if ('invalidated' in event && event.invalidated !== true) return null
   if (!isBoundedIpcEventString(event.watchId, 512)) return null
   if (event.event !== 'add' && event.event !== 'change' && event.event !== 'unlink') return null
   if (!isBoundedIpcEventString(event.filePath, 4096)) return null
@@ -372,6 +374,7 @@ export interface FsApiContract {
   fileCopyRevision: () => Promise<number>
   pasteFiles: (input: ClipboardTarget) => Promise<ClipboardCopies | null>
   getHomePath: () => Promise<string>
+  scanProduct: (root: string) => Promise<import('../app-development').ProductSnapshot>
   readDir: (dirPath: string) => Promise<FsDirEntry[]>
   browseDirectory: (input: FsBrowseDirectoryInput) => Promise<FsBrowseDirectoryResult>
   resolveLocalFile: (path: string, mode?: LocalFileCheckMode) => Promise<LocalFileInfo>
@@ -419,6 +422,9 @@ export interface FsApiContract {
 
 export const fsIpc = {
   getHomePath: defineIpcCall<[], string>('fs:getHomePath'),
+  scanProduct: defineIpcCall<[string], import('../app-development').ProductSnapshot>(
+    'fs:scanProduct',
+  ),
   readDir: defineIpcCall<[string], FsDirEntry[]>('fs:readDir'),
   browseDirectory: defineIpcCall<[FsBrowseDirectoryInput], FsBrowseDirectoryResult>(
     'fs:browseDirectory',

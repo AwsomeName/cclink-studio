@@ -50,6 +50,14 @@ export function layoutEntries<T extends Placement>(items: T[], layout: Capabilit
   const appended = new Map(layout.visible.map((id, i) => [id, i]))
   const position = (id: string) => order.get(id) ?? order.size + (appended.get(id) ?? -1) + 1
   pinned.sort((a, b) => position(a.id) - position(b.id))
+  // Existing explicit orders put every new item last. Only supply the initial
+  // slot until a drag or an explicit visibility choice has recorded this item.
+  const app = 'app-development'
+  const index = pinned.findIndex((item) => item.id === app)
+  if (index >= 0 && !order.has(app) && !visible.has(app)) {
+    const [item] = pinned.splice(index, 1)
+    pinned.splice(1, 0, item!)
+  }
   return { pinned, others, movable: pinned.filter((item) => !item.locked) }
 }
 

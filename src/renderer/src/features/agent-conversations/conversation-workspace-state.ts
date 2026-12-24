@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { switchProductComposer } from './product-composer'
 import { isTransientMount } from './payload'
 import { hubRepo } from '@shared/project-hub'
 import { reviewSchema, remoteGrantSchema } from '@shared/agent-handoff'
@@ -189,6 +190,12 @@ export function normalizeConversationSnapshot(
     conversations[id] = {
       ...conversation,
       deskBaseDraft: undefined,
+      productContext: undefined,
+      productBaseInput: undefined,
+      productDrafts:
+        ref?.kind === 'local'
+          ? z.record(z.string(), z.string()).optional().safeParse(conversation.productDrafts).data
+          : undefined,
       branch: branchSchema.safeParse(conversation.branch).data,
       branchPoints: invalidPersistedSession
         ? undefined
@@ -543,6 +550,8 @@ export function isInitialSeedConversation(
     !conversation.sessionId &&
     conversation.lastCost === null &&
     conversation.input === '' &&
+    !conversation.productBaseInput &&
+    !Object.keys(conversation.productDrafts ?? {}).length &&
     !conversation.pendingImages?.length &&
     !conversation.queuedMessages?.length &&
     conversation.mountedResources.length === 0 &&
@@ -568,8 +577,9 @@ export function buildAgentConversationWorkspaceSnapshot(
 
   for (const id of conversationOrder) {
     if (includeIds && !includeIds.has(id)) continue
-    const conversation = state.conversations[id]
-    if (!conversation) continue
+    const source = state.conversations[id]
+    if (!source) continue
+    const conversation = switchProductComposer(source)
     // Window-local affair drafts never overwrite the Bot's saved general composer.
     const general = conversation.deskBaseDraft
     const resources = general

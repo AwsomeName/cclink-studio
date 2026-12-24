@@ -63,3 +63,27 @@ describe('workspace capabilities', () => {
     expect(layout.order).toEqual(['files', 'future', 'handoffs', 'bots', 'writing'])
   })
 })
+
+it('pins App development second in an existing project without overriding the next drag or hide', () => {
+  const id = 'app-development'
+  const catalog = ['workspace-home', id, 'files', 'progress'].map((id) => ({ id }))
+  const legacy = readCapabilities({ order: ['workspace-home', 'progress', 'files'] })
+  const { pinned } = layoutEntries(catalog, legacy)
+  expect(names(pinned)).toEqual(['workspace-home', id, 'progress', 'files'])
+  const saved = moveCapability(legacy, pinned, id, 'files')
+  expect(names(layoutEntries(catalog, readCapabilities(saved)).pinned)).toEqual([
+    'workspace-home',
+    'progress',
+    'files',
+    id,
+  ])
+  expect(names(layoutEntries(catalog, setCapabilityVisible(saved, id, false)).others)).toEqual([id])
+  expect(
+    names(
+      layoutEntries(
+        catalog.filter((x) => x.id !== id),
+        saved,
+      ).pinned,
+    ),
+  ).toEqual(['workspace-home', 'progress', 'files'])
+})

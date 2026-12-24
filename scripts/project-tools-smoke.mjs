@@ -47,9 +47,11 @@ try {
     })
     assert.equal(labels.length, count)
     await page.locator('.activity-bar .activity-all').waitFor()
-    assert.deepEqual(labels.slice(11), count === 13 ? ['写作', '视频创作'] : [])
-    assert.deepEqual(labels.slice(0, 11), [
+    const local = count === 14
+    assert.deepEqual(labels.slice(local ? 12 : 11), local ? ['写作', '视频创作'] : [])
+    assert.deepEqual(labels.slice(0, local ? 12 : 11), [
       '首页',
+      ...(local ? ['App 开发'] : []),
       '文件',
       '进度',
       '刷新',
@@ -67,7 +69,7 @@ try {
   const startup = page.getByRole('button', { name: '关闭首次使用', exact: true }).first()
   if (await startup.isVisible()) await startup.click()
   await tile('同步').waitFor()
-  await checkGrid(13)
+  await checkGrid(14)
   await tile('同步').click()
   await dialog.getByRole('button', { name: '初始化本地 Git' }).waitFor()
   await page.keyboard.press('Escape')

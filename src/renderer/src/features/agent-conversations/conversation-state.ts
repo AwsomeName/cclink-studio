@@ -106,6 +106,9 @@ export interface AgentConversationState {
   lastRunConfigurationReceipt: AgentRunConfigurationReceipt | null
   messages: AgentMessage[]
   input: string
+  productContext?: import('./product-composer').ProductContext
+  productBaseInput?: string
+  productDrafts?: Record<string, string>
   /** Window-only stash while the Bot composer is showing an affair draft. */
   deskBaseDraft?: {
     input: string

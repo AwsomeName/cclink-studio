@@ -1,0 +1,3 @@
+id: account
+kind: feature
+description: 用户登录后可以同步本地收藏。
