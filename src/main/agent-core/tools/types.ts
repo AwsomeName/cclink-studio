@@ -203,6 +203,8 @@ export interface ToolModule {
   tools: ToolDefinition[]
   /** 按本次 MCP session 决定是否列出并允许该模块的工具；省略表示始终可见。 */
   isVisible?(context?: ToolExecutionContext): boolean
+  /** 解释当前业务前提，不改变宿主签发的工具清单和授权。 */
+  unavailableReason?(context: ToolExecutionContext): string | undefined
   /** 根据目标页面和参数追加运行时确认策略。 */
   getExecutionPolicy?(
     toolName: string,

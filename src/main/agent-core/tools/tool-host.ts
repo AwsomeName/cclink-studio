@@ -55,17 +55,17 @@ interface McpToolSession {
   tools: readonly ToolDefinition[]
 }
 
-function permittedInRun(context: ToolExecutionContext, name: string): boolean {
-  if (
-    !canUseTool(context, name) ||
-    (context.backendToolNames && !context.backendToolNames.includes(name))
-  )
-    return false
-  if (context.scheduledTaskPolicy && !context.scheduledTaskPolicy.allowedTools.includes(name))
-    return false
+function runDenial(context: ToolExecutionContext, name: string): string | undefined {
   if (context.boardDesign && !boardDesignTools(context.pdfMounts).some((tool) => tool === name))
-    return false
-  return !context.ownerAllowedTools || context.ownerAllowedTools.includes(name)
+    return '绘板任务未获准使用该工具'
+  if (
+    (context.backendToolNames && !context.backendToolNames.includes(name)) ||
+    (context.scheduledTaskPolicy && !context.scheduledTaskPolicy.allowedTools.includes(name)) ||
+    (context.ownerAllowedTools && !context.ownerAllowedTools.includes(name))
+  )
+    return '当前任务范围未授权使用该工具'
+  if (!canUseTool(context, name))
+    return `本轮未授权工具 "${name}"，直接操作需要本地项目的完全访问交互会话`
 }
 
 /** Agent 工具输入（含 JSON envelope）的硬上限；用于限制 loopback 服务的主进程内存压力。 */
@@ -628,14 +628,10 @@ export class McpToolHost {
       }
     }
 
-    if (!permittedInRun(context, toolName)) {
+    const denied = runDenial(context, toolName)
+    if (denied) {
       return {
-        content: [
-          {
-            type: 'text',
-            text: context.boardDesign ? '绘板任务未获准使用该工具' : '此交办会话未获准使用该工具',
-          },
-        ],
+        content: [{ type: 'text', text: denied }],
         isError: true,
       }
     }
@@ -652,6 +648,7 @@ export class McpToolHost {
             type: 'text' as const,
             text:
               (toolName === 'owner_command' && context.ownerCommandStatus?.unavailableReason) ||
+              module.unavailableReason?.(context) ||
               `工具 "${toolName}" 在这个任务中不可用`,
           },
         ],
@@ -788,7 +785,7 @@ export class McpToolHost {
     for (const module of this.modules.values()) {
       if (this.disabledModules.has(module.name)) continue
       if (module.isVisible && !module.isVisible(context)) continue
-      visible.push(...module.tools.filter((tool) => permittedInRun(context, tool.name)))
+      visible.push(...module.tools.filter((tool) => !runDenial(context, tool.name)))
     }
     return visible
   }

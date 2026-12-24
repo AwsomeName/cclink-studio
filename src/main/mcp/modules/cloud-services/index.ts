@@ -1,4 +1,4 @@
-import { isInteractiveRun, requireToolGrant } from '../../../agent-core/tools/run-access'
+import { cloudProjectAccess, requireToolGrant } from '../../../agent-core/tools/run-access'
 import { z } from 'zod'
 import {
   cloudWorkspaceInput,
@@ -44,23 +44,31 @@ const input = z.strictObject({
   version: z.string().uuid().optional(),
 })
 
-function local(ctx?: ToolExecutionContext) {
-  if (
-    !ctx?.agentRunId ||
-    !ctx.conversationId ||
-    ctx.trustedWorkspace?.kind !== 'local' ||
-    !isInteractiveRun(ctx) ||
-    ctx.forceVisibleBrowser
-  )
-    return
-  return ctx.trustedWorkspace.rootPath
-}
-
 export function cloudModule(
   guard: TrustedRendererGuard,
   service: () => CloudService | undefined,
   isProject: (root: string) => boolean,
+  isOpen: (root: string) => boolean = (root) =>
+    guard.workspaceActivation?.().workspacePath === root,
 ): ToolModule {
+  function project(ctx?: ToolExecutionContext) {
+    const access = cloudProjectAccess(ctx)
+    if (!access)
+      return {
+        error: ctx?.forceVisibleBrowser
+          ? '本轮已绑定浏览器，请在本地项目的「全部」会话中查询云服务'
+          : '云服务需要本地项目交互会话',
+      }
+    const api = service()
+    if (!api || !guard.workspaceActivation) return { error: 'Studio 云服务尚未就绪' }
+    if (!isProject(access.root)) return { error: '云服务需要普通本地项目，不支持固定空间' }
+    if (access.full) {
+      if (!isOpen(access.root)) return { error: '会话所属项目未打开，请重新打开原项目' }
+    } else if (guard.workspaceActivation().workspacePath !== access.root) {
+      return { error: '会话所属项目不在前台，请切回原项目' }
+    }
+    return { ...access, api }
+  }
   return {
     name: 'cloud-services',
     tools: [
@@ -110,32 +118,34 @@ export function cloudModule(
       },
     ],
     isVisible(ctx) {
-      const root = local(ctx)
-      return (
-        !!root &&
-        !!service() &&
-        root === guard.workspaceActivation?.().workspacePath &&
-        isProject(root)
-      )
+      return !project(ctx).error
+    },
+    unavailableReason(ctx) {
+      return project(ctx).error ?? '本轮开始时未提供云服务工具，请在原项目重新发起一轮'
     },
     async execute(name, params, ctx) {
-      const root = local(ctx)
-      const api = service()
+      const access = project(ctx)
+      if ('error' in access) throw Error(access.error)
+      const { root, api, full } = access
       if (
         (name !== 'cloud_service' && name !== 'cloud_manage') ||
         !root ||
-        !api ||
         !ctx?.conversationId ||
         !ctx.agentRunId
       )
         throw Error('仅限本地项目交互会话')
+      const inventory =
+        name === 'cloud_manage'
+          ? params.action === 'accounts' || params.action === 'discover'
+          : params.action === 'list'
       const scope = captureCloudScope(
         guard,
         root,
         isProject,
         () => !ctx.abortSignal?.aborted && !ctx.sessionEndSignal?.aborted,
+        full && inventory ? isOpen : undefined,
       )
-      if (!scope) throw Error('请先切回原项目')
+      if (!scope) throw Error('请切回会话所属项目并核对项目目录后重试')
       await scope.checkOrigin()
       if (name === 'cloud_manage') {
         requireToolGrant(ctx, name)

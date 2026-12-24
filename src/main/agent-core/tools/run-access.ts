@@ -77,6 +77,19 @@ export function requireToolGrant(c: ToolExecutionContext | undefined, name: stri
   if (!validToolGrant(c, name)) throw Error('缺少本轮完全访问授权，或本轮已结束')
 }
 
+/** Cloud inventory follows the host-bound project, never the foreground tab or tool arguments. */
+export function cloudProjectAccess(c?: ToolExecutionContext) {
+  if (
+    !c?.agentRunId ||
+    !c.conversationId ||
+    c.trustedWorkspace?.kind !== 'local' ||
+    !isInteractiveRun(c) ||
+    c.forceVisibleBrowser
+  )
+    return
+  return { root: c.trustedWorkspace.rootPath, full: hasFullLocalAccess(c) }
+}
+
 /** Read/proposal calls and direct operations share the same CloudService. */
 export function authorizeCloudRequest(
   agent: { conversation: string; run: string; grant?: ToolExecutionContext },

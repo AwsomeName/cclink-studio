@@ -86,6 +86,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
       (root) =>
         !!runtime.workspaceStateService &&
         !isFixedSpacePath(runtime.workspaceStateService.getFixedSpaces(), root),
+      (root) => runtime.workspaceStateService?.isLocalProjectOpen(root) ?? false,
     ),
   )
   const articlePublishingBrowserPolicy =

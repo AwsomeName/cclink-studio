@@ -2,6 +2,7 @@ import { it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtemp, rm, readFile, realpath, writeFile } from 'node:fs/promises'
+import { McpToolHost } from '../agent-core/tools/tool-host'
 import { cloudModule } from '../mcp/modules/cloud-services'
 import { captureCloudScope } from './scope'
 import type { TrustedRendererGuard } from '../ipc/trusted-renderer-guard'
@@ -14,6 +15,8 @@ import {
   type CloudSettingsInput,
 } from '../../shared/ipc/cloud-services'
 
+// Keep loopback MCP on the real HTTP transport while the external APIs are stubbed.
+const loopback = globalThis.fetch
 const paths = vi.hoisted(() => ({ dir: '' }))
 vi.mock('electron', () => ({ app: { getPath: () => paths.dir } }))
 const scope = {
@@ -451,18 +454,133 @@ it('withholds legacy production-only Pages snapshots until the selected environm
   )
 })
 
+it.each(['codex', 'claude-code', 'opencode'] as const)(
+  'keeps %s Cloudflare discovery and list tied to the open project of the full-access turn',
+  async (agentBackend) => {
+    ok(await service.settings(setup))
+    const rootPath = paths.dir
+    let active = rootPath
+    let open = true
+    const workspace = vi.spyOn(service, 'workspace')
+    const assertWorkspaceOrigin = vi.fn(async () => {})
+    const requestConfirmation = vi.fn(async () => false)
+    const host = new McpToolHost({ needsConfirmation: () => true, requestConfirmation })
+    host.registerModule(
+      cloudModule(
+        {
+          workspaceActivation: () => ({ workspacePath: active, generation: 1 }),
+          assertWorkspaceOrigin,
+        } as unknown as TrustedRendererGuard,
+        () => service,
+        () => true,
+        (root) => open && root === rootPath,
+      ),
+    )
+    try {
+      const port = await host.start()
+      const context = {
+        conversationId: 'chat',
+        agentRunId: 'run',
+        agentBackend,
+        permissionMode: 'full' as const,
+        trustedWorkspace: { kind: 'local' as const, rootPath, workspaceKey: rootPath },
+      }
+      const token = host.createToolSession(context)
+      const call = async (t: string, name: string, args: Record<string, unknown>) => {
+        const response = await loopback('http://127.0.0.1:' + port + '/mcp?session=' + t, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          }),
+        })
+        const { result } = (await response.json()) as {
+          result: { content: { text: string }[]; isError?: boolean }
+        }
+        return result
+      }
+      const names = (t: string) => host.getToolSessionTools(t).map((tool) => tool.name)
+      expect(names(token)).toEqual(['cloud_service', 'cloud_manage'])
+      for (const permissionMode of ['auto', 'strict'] as const) {
+        const limited = host.createToolSession({
+          ...context,
+          permissionMode,
+          agentRunId: permissionMode,
+        })
+        expect(names(limited)).toEqual(['cloud_service'])
+        const denied = await call(limited, 'cloud_manage', { action: 'accounts' })
+        expect(denied.isError).toBe(true)
+        expect(denied.content[0].text).toContain('完全访问')
+      }
+      const browser = host.createToolSession({
+        ...context,
+        forceVisibleBrowser: true,
+        agentRunId: 'browser',
+      })
+      expect(names(browser)).toEqual([])
+      expect(
+        (await call(browser, 'cloud_manage', { action: 'accounts' })).content[0].text,
+      ).toContain('绑定浏览器')
+      active = '/another-project'
+      expect((await call(token, 'cloud_manage', { action: 'accounts' })).content[0].text).toContain(
+        account,
+      )
+      const resumed = host.createToolSession({ ...context, agentRunId: 'resumed' })
+      expect(names(resumed)).toEqual(names(token))
+      const discovery = await call(resumed, 'cloud_manage', { action: 'discover', account })
+      expect(discovery.isError).toBeFalsy()
+      const { resources } = JSON.parse(discovery.content[0].text)
+      expect(resources.map((r: { kind: string }) => r.kind).sort()).toEqual([
+        'D1',
+        'Pages',
+        'Worker',
+      ])
+      expect((await call(resumed, 'cloud_service', { action: 'list' })).content[0].text).toBe('[]')
+      expect(workspace).toHaveBeenCalledTimes(3)
+      expect(workspace).toHaveBeenCalledWith(expect.objectContaining({ root: rootPath }), {
+        action: 'discover',
+        account,
+      })
+      expect(assertWorkspaceOrigin).toHaveBeenCalledWith(rootPath)
+      expect(requestConfirmation).not.toHaveBeenCalled()
+      const id = old
+      expect((await call(resumed, 'cloud_manage', { action: 'deploy', id })).isError).toBe(true)
+      expect((await call(resumed, 'cloud_service', { action: 'propose_deploy', id })).isError).toBe(
+        true,
+      )
+      assertWorkspaceOrigin.mockRejectedValueOnce(Error('项目身份已变化'))
+      expect((await call(token, 'cloud_manage', { action: 'accounts' })).content[0].text).toContain(
+        '项目身份已变化',
+      )
+      open = false
+      expect((await call(resumed, 'cloud_service', { action: 'list' })).content[0].text).toContain(
+        '未打开',
+      )
+      expect((await call(token, 'cloud_manage', { action: 'accounts' })).isError).toBe(true)
+      expect(workspace).toHaveBeenCalledTimes(3)
+    } finally {
+      await host.stop()
+    }
+  },
+)
+
 it.each(['deploy', 'rollback'] as const)(
   'full local tools discover, bind, %s and verify with shared services',
   async (action) => {
     ok(await service.settings(setup))
     const root = paths.dir
+    let active = root
     const guard = {
-      workspaceActivation: () => ({ workspacePath: root, generation: 2 }),
+      workspaceActivation: () => ({ workspacePath: active, generation: 2 }),
     } as unknown as TrustedRendererGuard
     const mod = cloudModule(
       guard,
       () => service,
       () => true,
+      (path) => path === root,
     )
     const ctx = {
       permissionMode: 'full' as const,
@@ -478,11 +596,12 @@ it.each(['deploy', 'rollback'] as const)(
       },
     }
     const call = (params: Record<string, unknown>) => mod.execute('cloud_manage', params, ctx)
-    expect(await mod.execute('cloud_service', { action: 'list' }, ctx)).toEqual([])
     await expect(
       mod.execute('cloud_manage', { action: 'accounts' }, { ...ctx, permissionMode: 'strict' }),
     ).rejects.toThrow('完全访问')
     await expect(call({ action: 'accounts', permissionMode: 'full' })).rejects.toThrow()
+    active = other.root
+    expect(await mod.execute('cloud_service', { action: 'list' }, ctx)).toEqual([])
     expect(await call({ action: 'accounts' })).toMatchObject([{ account, alias: 'Demo' }])
     const found = await call({ action: 'discover', account })
     expect(found).toMatchObject({
@@ -493,7 +612,15 @@ it.each(['deploy', 'rollback'] as const)(
       ]),
     })
     expect(JSON.stringify(found)).not.toMatch(/demoToken|gitToken/)
+    await expect(call({ action: 'bind', target })).rejects.toThrow('切回')
+    active = root
     const readOnly = (await call({ action: 'bind', target })) as { id: string }
+    active = other.root
+    expect(await mod.execute('cloud_service', { action: 'list' }, ctx)).toMatchObject([
+      { id: readOnly.id },
+    ])
+    await expect(call({ action: 'unbind', id: readOnly.id })).rejects.toThrow('切回')
+    active = root
     expect(await call({ action: 'unbind', id: readOnly.id })).toEqual({ unbound: readOnly.id })
     const { id } = (await call({ action: 'bind', target, enableDeployment: true })) as {
       id: string
