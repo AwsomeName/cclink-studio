@@ -1,7 +1,7 @@
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import './remote-file.css'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
-import { remoteFileSource } from './remote-file-source'
+import { keepUnchanged, loadRemoteImage, remoteFileSource } from './remote-file-source'
 import { remoteDocumentReference } from '@shared/remote-file-path'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { KicadDocumentPreview } from '../eda/kicad-document-preview'
@@ -25,7 +25,16 @@ import {
 import { FileBarContext, FilePreviewBar } from '../../components/workbench/FilePreviewBar'
 import { FilePreviewSurface, type FilePresentation } from '../../components/workbench/FilePreview'
 import { RemoteHtmlPreview } from './RemoteHtmlPreview'
-import { lazy, Suspense, useRef, useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useRef,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react'
 import type { Tab } from '../../types'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import type { RemoteStatus } from '@shared/remote-protocol'
@@ -119,8 +128,18 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
   const file = tab.remoteFile
   if (!file || ref?.kind !== 'remote' || !tabMatchesWorkspace(tab, ref))
     return <div role="alert">远程项目身份已失效，请从原项目重新打开文件</div>
-  return <RemoteDocumentTab tab={tab} workspace={ref} remoteFile={file} />
+  return (
+    <RemoteDocumentTab
+      key={[tab.id, workspaceRefKey(ref), file.path].join('\n')}
+      tab={tab}
+      workspace={ref}
+      remoteFile={file}
+    />
+  )
 }
+
+const errorSources = ['read', 'save', 'download', 'copy'] as const
+type ErrorSource = (typeof errorSources)[number]
 
 function RemoteDocumentTab({
   tab,
@@ -140,7 +159,12 @@ function RemoteDocumentTab({
   const [complete, setComplete] = useState(false)
   const [status, setStatus] = useState<RemoteStatus | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [errors, setErrors] = useState<Partial<Record<ErrorSource, string | null>>>({})
+  const setError = useCallback(
+    (from: ErrorSource, message: string | null) =>
+      setErrors((current) => ({ ...current, [from]: message })),
+    [],
+  )
   const [revision, setRevision] = useState(0)
   const [pendingMutation, setPendingMutation] = useState<RemoteFilePendingMutation | null>(null)
   const [draftError, setDraftError] = useState(false)
@@ -158,9 +182,33 @@ function RemoteDocumentTab({
   const [recoveryPending, setRecoveryPending] = useState(false)
   const [checking, setChecking] = useState(false)
   const backgroundRead = useRef(false)
+  const fullReadActive = useRef(false)
+  // Clears any waiting recovery in the same commit, so it cannot replace this full read.
+  const readInFull = useCallback(() => {
+    backgroundRead.current = false
+    setRecoveryPending(false)
+    setRevision((v) => v + 1)
+  }, [])
   const outdated = useRef(false)
+  // At most one outdated reply in a row is dropped, so constant recoveries still make progress.
+  const droppedOutdated = useRef(false)
+  const saveCount = useRef(0)
+  const releaseMedia = useRef<(() => void) | undefined>(undefined)
+  const imageListeners = useRef(new Set<() => void>())
+  // Lets a check in flight see local work that must not be replaced by its reply.
+  const hasLocalWork = dirty || conflict || pendingMutation !== null
+  const localWork = useRef(false)
+  useLayoutEffect(() => {
+    localWork.current = hasLocalWork
+  })
+  useEffect(
+    () => () => {
+      releaseMedia.current?.()
+      releaseMedia.current = undefined
+    },
+    [],
+  )
   useRemoteRecovery(ref, () => {
-    if (dirty || conflict || saving.current || pendingMutation) return
     outdated.current = true
     setRecoveryPending(true)
   })
@@ -171,22 +219,35 @@ function RemoteDocumentTab({
     Boolean(sha256) &&
     complete
   const source = useMemo(() => (status ? remoteFileSource(ref, status) : null), [ref, status])
+  // New resources rebuild the editor, so only the read and image permissions may replace them.
+  const connected = Boolean(status?.capabilities.file.read)
+  const canPreviewImages = Boolean(status?.capabilities.file.preview)
   const resources = useMemo(
     () =>
-      source && {
-        resolve: (href: string) => remoteDocumentReference(ref, remoteFile.path, href),
-        image: source.image,
-        open: (path: string) => openRemoteFile(ref, path),
-      },
-    [source, ref, remoteFile.path],
+      connected
+        ? {
+            resolve: (href: string) => remoteDocumentReference(ref, remoteFile.path, href),
+            image: (path: string) => loadRemoteImage(ref, canPreviewImages, path),
+            open: (path: string) => openRemoteFile(ref, path),
+            subscribe: (listener: () => void) => {
+              const listeners = imageListeners.current
+              listeners.add(listener)
+              return () => {
+                listeners.delete(listener)
+              }
+            },
+          }
+        : null,
+    [connected, canPreviewImages, ref, remoteFile.path],
   )
   async function download() {
     if (!source?.download || downloading) return
     setDownloading(true)
+    setError('download', null)
     try {
       await source.download(remoteFile.path)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '下载失败')
+      setError('download', err instanceof Error ? err.message : '下载失败')
     } finally {
       setDownloading(false)
     }
@@ -232,45 +293,87 @@ function RemoteDocumentTab({
     // A background read keeps the mounted document and only applies what comes back.
     const background = backgroundRead.current
     backgroundRead.current = false
+    fullReadActive.current = !background
     setChecking(background)
-    if (!background) {
+    // The stream on screen stays open until something else takes its place.
+    const holdMedia = (release?: () => void) => {
+      releaseMedia.current?.()
+      releaseMedia.current = release
+    }
+    const clearText = () => {
       setContent(null)
       setSavedContent(null)
       setSha256(null)
+    }
+    const clearPresentation = () => {
       setComplete(false)
+      setPreview(undefined)
+      setPrefix(undefined)
+      holdMedia()
+    }
+    if (!background) {
+      clearText()
+      clearPresentation()
       setConflict(false)
       setStatus(null)
       setPendingMutation(null)
       setLoading(true)
-      setError(null)
-      setPreview(undefined)
-      setPrefix(undefined)
+      setError('read', null)
       // A full read already covers any recovery still waiting.
       setRecoveryPending(false)
+      droppedOutdated.current = false
     }
     outdated.current = false
-    // A background reply is dropped if another recovery arrived after it was requested.
-    const expired = () => cancelled || (background && outdated.current)
-    // Keeping the same status object keeps Markdown resources, and so the editor, mounted.
-    const applyStatus = (next: RemoteStatus) =>
-      setStatus((current) =>
-        current &&
-        current.state === next.state &&
-        current.endpointName === next.endpointName &&
-        (['read', 'write', 'preview', 'download'] as const).every(
-          (key) => current.capabilities.file[key] === next.capabilities.file[key],
-        )
-          ? current
-          : next,
-      )
-    let release: (() => void) | undefined
+    const savesBefore = saveCount.current
+    let revoked = false
+    /** Asked once per reply or failure: must it be ignored? */
+    const shouldDrop = () => {
+      if (cancelled) return true
+      if (!background) return false
+      if (localWork.current || saving.current || saveCount.current !== savesBefore) {
+        // Read again after a save. An unsaved draft waits for the next recovery instead.
+        if (saving.current || !localWork.current) setRecoveryPending(true)
+        return true
+      }
+      if (outdated.current && !revoked && !droppedOutdated.current) {
+        droppedOutdated.current = true
+        return true
+      }
+      droppedOutdated.current = false
+      return false
+    }
+    /** Permissions take effect even if the read fails. Returns whether to go on reading. */
+    const checkPermissions = (next: RemoteStatus): boolean => {
+      if (saving.current) {
+        setRecoveryPending(true)
+        return false
+      }
+      const held = localWork.current
+      if (next.state === 'online') {
+        const file = next.capabilities.file
+        // Newly granted editing waits for the text it applies to.
+        setStatus((current) => {
+          const write = file.write && (held || Boolean(current?.capabilities.file.write))
+          return { ...next, capabilities: { ...next.capabilities, file: { ...file, write } } }
+        })
+        if (!file.read) {
+          revoked = true
+          clearPresentation()
+          if (held) {
+            setConflict(true)
+            setError('read', '远程文件的读取权限已撤销。当前仅显示本机草稿，可复制或重试读取。')
+          } else clearText()
+        }
+      }
+      return !held
+    }
     async function load() {
       const draft = await restoreRemoteFileDraft(tab.id, ref, remoteFile.path, () => !cancelled)
       if (cancelled) return
       function showUnverifiedDraft(reason: string) {
         if (!draft || cancelled) return
         setConflict(true)
-        setError(reason + '。当前仅显示本机草稿，可复制或重试读取。')
+        setError('read', reason + '。当前仅显示本机草稿，可复制或重试读取。')
         setContent(draft.content)
         setSavedContent(draft.savedContent)
       }
@@ -278,41 +381,44 @@ function RemoteDocumentTab({
         const nextStatus = await window.cclinkStudio.remote.getStatus(ref)
         if (cancelled) return
         if (!background) setStatus(nextStatus)
+        else if (!checkPermissions(nextStatus)) return
         const result = await remoteFileSource(ref, nextStatus).read(remoteFile.path)
-        if (expired()) {
+        if (shouldDrop()) {
           if (result.kind === 'preview') result.release?.()
           return
         }
         if (background) {
-          applyStatus(nextStatus)
-          setError(null)
+          setStatus(nextStatus)
+          setError('read', null)
         }
+        holdMedia(result.kind === 'preview' ? result.release : undefined)
         if (result.kind === 'preview') {
-          release = result.release
-          if (background) {
-            setContent(null)
-            setSavedContent(null)
-            setSha256(null)
-            setComplete(false)
-            setPrefix(undefined)
-          }
-          setPreview(result.result)
+          clearText()
+          setComplete(false)
+          setPrefix(undefined)
+          setPreview((current) => keepUnchanged(current, result.result))
           return
         }
+        if (background) imageListeners.current.forEach((listener) => listener())
         if (!result.complete && draft) {
           showUnverifiedDraft('远程文件未读完')
           return
         }
-        setPreview(result.complete ? result.rendered : undefined)
+        setPreview((current) =>
+          result.complete ? keepUnchanged(current, result.rendered) : undefined,
+        )
         setComplete(result.complete)
         setPrefix(result.prefix)
         if (draft?.path === remoteFile.path && draft.content !== result.text) {
           if (!nextStatus.capabilities.file.write) {
             setConflict(true)
-            setError('远程文件已变为只读，已保留未保存的草稿，可复制后重新读取。')
+            setError('read', '远程文件已变为只读，已保留未保存的草稿，可复制后重新读取。')
           } else if (!result.sha256 || draft.sha256 !== result.sha256) {
             setConflict(true)
-            setError('远程版本已变化或缺少版本信息，已保留草稿。请复制草稿，再重新读取并合并。')
+            setError(
+              'read',
+              '远程版本已变化或缺少版本信息，已保留草稿。请复制草稿，再重新读取并合并。',
+            )
           }
           setContent(draft.content)
           setSavedContent(draft.savedContent)
@@ -325,27 +431,33 @@ function RemoteDocumentTab({
           setPendingMutation(null)
         }
       } catch (error) {
-        if (!draft) throw error
+        // A failed check keeps the document on screen unless reading was revoked.
+        if (!draft || (background && !revoked)) throw error
+        if (shouldDrop()) return
         showUnverifiedDraft(error instanceof Error ? error.message : '远程文件读取失败')
       }
     }
     void load()
       .catch((readError: unknown) => {
-        if (expired()) return
+        if (shouldDrop()) return
         const message = readError instanceof Error ? readError.message : String(readError)
-        setError(background ? '自动核对失败，当前显示的是此前读取的内容：' + message : message)
+        setError(
+          'read',
+          background && !revoked ? '自动核对失败，当前显示的是此前读取的内容：' + message : message,
+        )
       })
       .finally(() => {
         if (cancelled) return
-        setLoading(false)
+        fullReadActive.current = false
+        // A save started during a background check still owns the loading state.
+        if (saving.current !== lifetime.current) setLoading(false)
         setChecking(false)
       })
     return () => {
       cancelled = true
       lifetime.current = null
-      release?.()
     }
-  }, [ref, remoteFile.path, revision, tab.id])
+  }, [ref, remoteFile.path, revision, tab.id, setError])
 
   const save = useCallback(async (): Promise<boolean> => {
     if (content === null || savedContent === null || content === savedContent) return true
@@ -353,6 +465,7 @@ function RemoteDocumentTab({
     if (!owner || saving.current === owner) return false
     if (!writable || !sha256) {
       setError(
+        'save',
         status?.state !== 'online'
           ? '远程设备当前离线，无法保存'
           : '当前 Agent 未提供远程文件写入能力',
@@ -360,8 +473,9 @@ function RemoteDocumentTab({
       return false
     }
     saving.current = owner
+    saveCount.current += 1
     setLoading(true)
-    setError(null)
+    setError('save', null)
     try {
       markdownSaveCheck.current?.()
       if (pendingMutation) {
@@ -374,7 +488,7 @@ function RemoteDocumentTab({
           setSha256(current.file.sha256)
           setPendingMutation(null)
           clearRemoteFileDraft(tab.id)
-          if (preview) setRevision((v) => v + 1)
+          if (preview) readInFull()
           return true
         }
         if (current.file.sha256 !== sha256) {
@@ -411,15 +525,16 @@ function RemoteDocumentTab({
       })
       if (lifetime.current !== owner) return false
       if (!result.success) throw new Error(result.error || '远程文件保存失败')
+      setError('read', null)
       setSavedContent(content)
       setSha256(result.sha256 ?? null)
-      if (!result.sha256 || preview) setRevision((v) => v + 1)
+      if (!result.sha256 || preview) readInFull()
       setPendingMutation(null)
       clearRemoteFileDraft(tab.id)
       return true
     } catch (saveError) {
       if (lifetime.current !== owner) return false
-      setError(saveError instanceof Error ? saveError.message : String(saveError))
+      setError('save', saveError instanceof Error ? saveError.message : String(saveError))
       return false
     } finally {
       if (saving.current === owner) saving.current = null
@@ -440,6 +555,8 @@ function RemoteDocumentTab({
     tab.id,
     tab.title,
     writable,
+    setError,
+    readInFull,
   ])
 
   useEffect(
@@ -459,16 +576,17 @@ function RemoteDocumentTab({
 
   const recovering = conflict && !complete
   const format = fileFormat(remoteFile.path)
-  // HTML still reloads in full so that its static assets are refreshed too.
-  const canCheckInBackground = content !== null && !preview && !writable && format !== 'html'
+  // HTML still reloads in full so that its static assets are refreshed too. With local work the
+  // check stops after the permissions and never replaces the document.
+  const checkInBackground = hasLocalWork || ((content !== null || !!preview) && format !== 'html')
   useEffect(() => {
-    if (!recoveryPending || loading || checking) return
+    // A full read may have just started in this commit, before loading is visible.
+    if (!recoveryPending || fullReadActive.current || loading || checking) return
     setRecoveryPending(false)
-    if (dirty || conflict || saving.current || pendingMutation) return
-    backgroundRead.current = canCheckInBackground
-    if (canCheckInBackground) setChecking(true)
+    backgroundRead.current = checkInBackground
+    if (checkInBackground) setChecking(true)
     setRevision((v) => v + 1)
-  }, [recoveryPending, loading, checking, dirty, conflict, pendingMutation, canCheckInBackground])
+  }, [recoveryPending, loading, checking, checkInBackground])
   const kicad = /\.kicad_(sch|pcb)$/i.test(remoteFile.path)
   const remoteTextPreview = complete && (kicad || !!preview)
   const presentation = contentPresentation({ ...tab, remoteTextPreview })
@@ -486,6 +604,7 @@ function RemoteDocumentTab({
   const editText = writable
     ? (value: string) => {
         if (loading) return
+        localWork.current = true
         setContent(value)
         setPendingMutation(null)
       }
@@ -534,12 +653,13 @@ function RemoteDocumentTab({
         disabled={loading}
         onClick={() => {
           if (recovering) {
-            setRevision((v) => v + 1)
+            readInFull()
             return
           }
           if (dirty && !window.confirm('重新读取会放弃当前未保存的远程修改，是否继续？')) return
           if (dirty) clearRemoteFileDraft(tab.id)
-          setRevision((v) => v + 1)
+          setErrors({})
+          readInFull()
         }}
       >
         <IconRefresh size={14} />
@@ -578,8 +698,9 @@ function RemoteDocumentTab({
             title="复制草稿"
             aria-label="复制草稿"
             onClick={() =>
-              void copyTextToClipboard(content).catch(() =>
-                setError('复制失败，请在源码中手动复制草稿'),
+              void copyTextToClipboard(content).then(
+                () => setError('copy', null),
+                () => setError('copy', '复制失败，请在源码中手动复制草稿'),
               )
             }
           >
@@ -613,10 +734,13 @@ function RemoteDocumentTab({
         {standaloneBar && renderToolbar()}
         {loading && <div className="remote-file-state">正在读取远程文件…</div>}
         {draftError && <div role="alert">草稿未能写入本机，请先复制草稿或保存到远端。</div>}
-        {error && (
-          <div className="remote-file-state error" role="alert">
-            {error}
-          </div>
+        {errorSources.map(
+          (from) =>
+            errors[from] && (
+              <div key={from} className="remote-file-state error" role="alert">
+                {errors[from]}
+              </div>
+            ),
         )}
         {showPreview && preview && source && (
           <>

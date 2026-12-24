@@ -59,13 +59,17 @@ it('moves an existing read-only file tab to the next chosen hit', () => {
   ).toBeUndefined()
 })
 
+const pdf = vi.hoisted(() => ({ opened: 0 }))
 vi.mock('pdfjs-dist', () => ({
   GlobalWorkerOptions: {},
   RenderingCancelledException: class extends Error {},
-  getDocument: () => ({
-    promise: Promise.resolve({ numPages: 2, getPage: () => new Promise(() => {}) }),
-    destroy: vi.fn(),
-  }),
+  getDocument: () => {
+    pdf.opened += 1
+    return {
+      promise: Promise.resolve({ numPages: 2, getPage: () => new Promise(() => {}) }),
+      destroy: vi.fn(),
+    }
+  },
 }))
 vi.mock('../../components/workbench/GerberLayerPreview', () => ({
   GerberGeometryView: () => <div>gerber-component</div>,
@@ -189,12 +193,18 @@ async function checkTextTab(
     missing?: string[]
     rendered?: unknown
     text?: string
+    read?: boolean
+    download?: boolean
+    value?: unknown
+    writeFile?: ReturnType<typeof vi.fn>
   },
   check: (
     el: HTMLElement,
     api: {
       documentPreview: ReturnType<typeof vi.fn>
       preview: ReturnType<typeof vi.fn>
+      closeMedia: ReturnType<typeof vi.fn>
+      download: ReturnType<typeof vi.fn>
       navigate: (line: number, mode?: Tab['editorPresentation']) => Promise<void>
     },
   ) => void,
@@ -230,16 +240,20 @@ async function checkTextTab(
   )
   const preview = vi.fn(async ({ path }) => ({
     success: true,
-    value: path.endsWith('.png')
-      ? { kind: 'image', mimeType: 'image/png', content: 'YQ==' }
-      : {
-          kind: 'text',
-          text: content,
-          complete: options.complete ?? true,
-          sha256: 'current',
-          rendered: options.rendered,
-        },
+    value:
+      options.value ??
+      (path.endsWith('.png')
+        ? { kind: 'image', mimeType: 'image/png', content: 'YQ==' }
+        : {
+            kind: 'text',
+            text: content,
+            complete: options.complete ?? true,
+            sha256: 'current',
+            rendered: options.rendered,
+          }),
   }))
+  const closeMedia = vi.fn(async () => {})
+  const download = vi.fn(async () => ({ success: true }))
   const local = vi.fn(),
     writeFile = vi.fn()
   vi.stubGlobal('React', React)
@@ -251,9 +265,9 @@ async function checkTextTab(
         state: options.offline ? 'offline' : 'online',
         capabilities: {
           file: {
-            read: true,
+            read: options.read ?? true,
             preview: options.preview,
-            download: options.transport === 'codexhost',
+            download: options.download ?? options.transport === 'codexhost',
             write: options.writable || (!!options.draft && !options.readOnly),
           },
         },
@@ -274,9 +288,11 @@ async function checkTextTab(
             },
       saveDraft: async () => {},
       deleteDraft: async () => {},
-      writeFile,
+      writeFile: options.writeFile ?? writeFile,
       documentPreview,
       preview,
+      closeMedia,
+      download,
     },
   })
   const el = document.createElement('div')
@@ -287,6 +303,8 @@ async function checkTextTab(
     await check(el, {
       documentPreview,
       preview,
+      closeMedia,
+      download,
       navigate: async (line, editorPresentation) => {
         await act(async () =>
           root.render(
@@ -978,6 +996,337 @@ it('checks read-only Markdown in place across repeated stream resets', async () 
   } finally {
     useCodexHostSessionStore.setState(previous, true)
   }
+})
+
+async function withStreamResets(run: (reset: () => Promise<void>) => Promise<void>) {
+  const previous = useCodexHostSessionStore.getState()
+  let revision = 0
+  try {
+    await run(() =>
+      act(async () => {
+        useCodexHostSessionStore.setState({
+          links: { device: 'online' },
+          fileRevisions: { device: ++revision },
+        })
+      }),
+    )
+  } finally {
+    useCodexHostSessionStore.setState(previous, true)
+  }
+}
+const textReply = (text: string) => ({
+  success: true,
+  value: { kind: 'text', text, complete: true, sha256: text },
+})
+const imageReply = (content: string) => ({
+  success: true,
+  value: { kind: 'image', fileName: 'a.png', mimeType: 'image/png', content },
+})
+const alerts = (el: HTMLElement) =>
+  Array.from(el.querySelectorAll('[role="alert"]'), (alert) => alert.textContent).join('\n')
+
+it('makes progress and reports failures when every read is overtaken by a reset', async () => {
+  await withStreamResets(async (reset) => {
+    await checkTextTab(
+      { transport: 'codexhost', preview: true, path: '/repo/a.md', text: '# Old' },
+      async (el, api) => {
+        const reads: Array<{ resolve: (value: unknown) => void; reject: (e: Error) => void }> = []
+        api.preview.mockImplementation(
+          () => new Promise((resolve, reject) => reads.push({ resolve, reject })),
+        )
+        const heading = () => el.querySelector('.tiptap h1')?.textContent
+        const settle = async (result: string | Error) => {
+          await reset()
+          const read = reads.shift()!
+          await act(async () =>
+            result instanceof Error ? read.reject(result) : read.resolve(textReply(result)),
+          )
+        }
+        await reset()
+        await settle('# One')
+        expect(heading()).toBe('Old')
+        await settle('# Two')
+        expect(heading()).toBe('Two')
+        await settle(new Error('链路中断'))
+        expect(alerts(el)).toBe('')
+        await settle(new Error('链路中断'))
+        expect(alerts(el)).toContain('链路中断')
+        expect(heading()).toBe('Two')
+      },
+    )
+  })
+})
+
+it('keeps the text while offline but applies revoked permissions', async () => {
+  const options = {
+    transport: 'codexhost' as const,
+    preview: true,
+    path: '/repo/a.txt',
+    text: 'secret',
+    offline: false,
+    read: true,
+    download: true,
+  }
+  await withStreamResets(async (reset) => {
+    await checkTextTab(options, async (el, api) => {
+      const download = () => el.querySelector('[aria-label="下载到本机"]')
+      options.offline = true
+      await reset()
+      expect(el.textContent).toContain('secret')
+      expect(download()).not.toBeNull()
+      expect(alerts(el)).toContain('自动核对失败')
+
+      options.offline = false
+      options.download = false
+      api.preview.mockRejectedValueOnce(new Error('链路中断'))
+      await reset()
+      expect(el.textContent).toContain('secret')
+      expect(download()).toBeNull()
+
+      options.download = true
+      await reset()
+      expect(download()).not.toBeNull()
+      expect(alerts(el)).toBe('')
+
+      options.read = false
+      await reset()
+      expect(el.textContent).not.toContain('secret')
+      expect(download()).toBeNull()
+      expect(alerts(el)).not.toContain('此前读取的内容')
+    })
+  })
+})
+
+it('protects edits made during a check and keeps the draft when reading is revoked', async () => {
+  const previous = useCclinkStore.getState()
+  const setAgent = (status: string) =>
+    act(async () =>
+      useCclinkStore.setState({
+        realtime: { ...previous.realtime, state: 'online' },
+        servers: [{ id: 'device', status }],
+      } as never),
+    )
+  const options = { path: '/repo/a.txt', text: 'remote', writable: true, read: true }
+  try {
+    await checkTextTab(options, async (el, api) => {
+      let finish!: (value: unknown) => void
+      api.preview.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+      await setAgent('online')
+      const area = el.querySelector('textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+          area,
+          'my draft',
+        )
+        area.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => finish(textReply('newer remote')))
+      expect(el.querySelector('textarea')).toBe(area)
+      expect(area.value).toBe('my draft')
+
+      options.read = false
+      await setAgent('offline')
+      await setAgent('online')
+      expect(api.preview).toHaveBeenCalledTimes(2)
+      expect(el.querySelector('[aria-readonly="true"]')?.textContent).toBe('my draft')
+      expect(el.querySelector('.page-bar-save-action')).toBeNull()
+      expect(el.querySelector('[aria-label="复制草稿"]')).not.toBeNull()
+      const draft = await restoreRemoteFileDraft('text-fixture', workspace, options.path)
+      expect(draft?.content).toBe('my draft')
+    })
+  } finally {
+    useCclinkStore.setState(previous, true)
+  }
+})
+
+it.each([true, false])(
+  'lets the post-save reload supersede a queued recovery (read succeeds=%s)',
+  async (success) => {
+    const previous = useCclinkStore.getState()
+    let finish!: () => void
+    const writeFile = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ success: true }) // Missing sha256 forces a full read.
+        }),
+    )
+    useCclinkStore.setState({ createSession: vi.fn().mockResolvedValue({ id: 'session' }) })
+    try {
+      await checkTextTab(
+        { path: '/repo/a.txt', writable: true, text: 'old', writeFile },
+        async (el, api) => {
+          const area = el.querySelector('textarea')!
+          await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+              area,
+              'saved',
+            )
+            area.dispatchEvent(new Event('input', { bubbles: true }))
+          })
+          await act(async () =>
+            el.querySelector<HTMLButtonElement>('.page-bar-save-action')!.click(),
+          )
+          expect(writeFile).toHaveBeenCalledTimes(1)
+          await act(async () =>
+            useCclinkStore.setState({
+              realtime: { ...previous.realtime, state: 'online' },
+              servers: [{ id: 'device', status: 'online' }],
+            } as never),
+          )
+          if (success) api.preview.mockResolvedValue(textReply('saved'))
+          else api.preview.mockRejectedValue(new Error('重读失败'))
+          await act(async () => finish())
+          expect(el.textContent).not.toContain('正在读取远程文件')
+          expect(el.querySelector<HTMLButtonElement>('[aria-label="重新读取"]')?.disabled).toBe(
+            false,
+          )
+          if (success) expect(el.querySelector('textarea')?.value).toBe('saved')
+          else expect(alerts(el)).toBe('重读失败')
+          expect(api.preview).toHaveBeenCalledTimes(2)
+        },
+      )
+    } finally {
+      useCclinkStore.setState(previous, true)
+    }
+  },
+)
+
+it('refreshes Markdown images in place when the text is unchanged', async () => {
+  const text = '![a](a.png)\n\n![b](b.png)'
+  await withStreamResets(async (reset) => {
+    await checkTextTab(
+      { transport: 'codexhost', preview: true, path: '/repo/a.md', text },
+      async (el, api) => {
+        const editor = el.querySelector('.tiptap')
+        const image = (alt: string) => el.querySelector<HTMLImageElement>(`img[alt="${alt}"]`)
+        const first = image('a')!
+        await act(async () => image('b')!.dispatchEvent(new Event('error')))
+        expect(image('b')).toBeNull()
+
+        let finish!: (value: unknown) => void
+        api.preview.mockImplementation(({ path }: { path: string }) =>
+          path.endsWith('a.png')
+            ? new Promise((resolve) => (finish = resolve))
+            : Promise.resolve(path.endsWith('b.png') ? imageReply('Yg==') : textReply(text)),
+        )
+        await reset()
+        expect(image('b')?.src).toBe('data:image/png;base64,Yg==')
+        expect(image('a')).toBe(first)
+        expect(first.src).toBe('data:image/png;base64,YQ==')
+
+        // Another check must not cancel the slow image, only read it once more afterwards.
+        const requests = () =>
+          api.preview.mock.calls.filter(([input]) => input.path === '/repo/a.png').length
+        const before = requests()
+        await reset()
+        expect(requests()).toBe(before)
+        await act(async () => finish(imageReply('Yw==')))
+        expect(image('a')).toBe(first)
+        expect(first.src).toBe('data:image/png;base64,Yw==')
+        expect(requests()).toBe(before + 1)
+        await act(async () => finish(imageReply('ZA==')))
+        expect(first.src).toBe('data:image/png;base64,ZA==')
+        expect(el.querySelector('.tiptap')).toBe(editor)
+      },
+    )
+  })
+})
+
+it('keeps an unchanged PDF or image mounted and updates it when the bytes change', async () => {
+  const pdfValue = (byte: number) => ({
+    kind: 'pdf',
+    fileName: 'a.pdf',
+    content: new Uint8Array([1, byte]),
+  })
+  await withStreamResets(async (reset) => {
+    const options = {
+      transport: 'codexhost' as const,
+      preview: true,
+      path: '/repo/a.pdf',
+      value: pdfValue(2) as unknown,
+    }
+    await checkTextTab(options, async (el) => {
+      const surface = el.querySelector('.file-preview')
+      expect(surface).not.toBeNull()
+      const opened = pdf.opened
+      options.value = pdfValue(2)
+      await reset()
+      expect(el.querySelector('.file-preview')).toBe(surface)
+      expect(pdf.opened).toBe(opened)
+      options.value = pdfValue(3)
+      await reset()
+      expect(pdf.opened).toBeGreaterThan(opened)
+    })
+  })
+  await withStreamResets(async (reset) => {
+    const options = {
+      transport: 'codexhost' as const,
+      preview: true,
+      path: '/repo/a.png',
+      value: imageReply('YQ==').value,
+    }
+    await checkTextTab(options, async (el) => {
+      const image = el.querySelector('img')!
+      options.value = imageReply('YQ==').value
+      await reset()
+      expect(el.querySelector('img')).toBe(image)
+      options.value = imageReply('Yg==').value
+      await reset()
+      expect(el.querySelector('img')?.src).toBe('data:image/png;base64,Yg==')
+    })
+  })
+})
+
+it('closes a replaced stream once and keeps the current one open after a failed check', async () => {
+  const stream = (id: string) => ({
+    kind: 'stream',
+    mediaKind: 'video',
+    id,
+    url: 'studio-remote-media://preview/' + id,
+  })
+  const options = {
+    transport: 'codexhost' as const,
+    preview: true,
+    path: '/repo/a.mp4',
+    value: stream('one'),
+  }
+  let closed: () => string[] = () => []
+  await withStreamResets(async (reset) => {
+    await checkTextTab(options, async (el, api) => {
+      closed = () => api.closeMedia.mock.calls.map(([input]) => input.id)
+      api.preview.mockRejectedValueOnce(new Error('链路中断'))
+      await reset()
+      expect(closed()).toEqual([])
+      expect(el.querySelector('video')?.getAttribute('src')).toBe(stream('one').url)
+      options.value = stream('two')
+      await reset()
+      expect(closed()).toEqual(['one'])
+      expect(el.querySelector('video')?.getAttribute('src')).toBe(stream('two').url)
+    })
+  })
+  expect(closed()).toEqual(['one', 'two'])
+})
+
+it('does not let a successful check clear a download failure', async () => {
+  await withStreamResets(async (reset) => {
+    await checkTextTab(
+      { transport: 'codexhost', preview: true, path: '/repo/a.txt', text: 'body' },
+      async (el, api) => {
+        const download = () =>
+          act(async () => el.querySelector<HTMLButtonElement>('[aria-label="下载到本机"]')!.click())
+        api.download.mockResolvedValueOnce({ success: false, error: { message: '磁盘已满' } })
+        await download()
+        api.preview.mockRejectedValueOnce(new Error('链路中断'))
+        await reset()
+        expect(alerts(el)).toContain('磁盘已满')
+        expect(alerts(el)).toContain('链路中断')
+        await reset()
+        expect(alerts(el)).toBe('磁盘已满')
+        await download()
+        expect(alerts(el)).toBe('')
+      },
+    )
+  })
 })
 
 it('edits writable remote Markdown in place without saving or resolving a local path', async () => {

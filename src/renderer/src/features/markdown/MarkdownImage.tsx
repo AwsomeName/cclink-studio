@@ -28,6 +28,8 @@ export interface MarkdownImageOptions extends ImageOptions {
     resolve: (href: string) => string | null
     image: (path: string) => Promise<string>
     open: (path: string) => void
+    /** Notifies this document's images that their files may have changed. */
+    subscribe?: (listener: () => void) => () => void
   }
   documentPath?: string
   onViewerContextMenu?: React.MouseEventHandler<HTMLImageElement>
@@ -194,6 +196,25 @@ type ImageLoadState =
   | { phase: 'oversize'; size: number }
   | { phase: 'error'; message: string }
 
+/** Runs once when the element approaches the viewport; the returned function cancels it. */
+function whenNearViewport(element: Element | null, run: () => void): () => void {
+  if (!element || typeof IntersectionObserver === 'undefined') {
+    run()
+    return () => {}
+  }
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect()
+        run()
+      }
+    },
+    { rootMargin: MARKDOWN_IMAGE_VIEWPORT_MARGIN },
+  )
+  observer.observe(element)
+  return () => observer.disconnect()
+}
+
 function MarkdownImageNodeView({
   node,
   selected,
@@ -224,6 +245,9 @@ function MarkdownImageNodeView({
   const [visible, setVisible] = useState(false)
   const [forced, setForced] = useState(false)
   const [local, setLocal] = useState<ImageLoadState>({ phase: 'waiting' })
+  const [refresh, setRefresh] = useState(0)
+  const loadingRef = useRef(false)
+  const refreshAgain = useRef(false)
   const imageRef = useRef<HTMLImageElement | null>(null)
   const width = imageWidthAttribute(node.attrs.width)
   const [dragWidth, setDragWidth] = useState<number | null>(null)
@@ -235,23 +259,27 @@ function MarkdownImageNodeView({
     setForced(false)
     setLocal({ phase: 'waiting' })
     if (directUrl) return
-    const element = frameRef.current
-    if (!element || typeof IntersectionObserver === 'undefined') {
-      setVisible(true)
-      return
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisible(true)
-          observer.disconnect()
-        }
-      },
-      { rootMargin: MARKDOWN_IMAGE_VIEWPORT_MARGIN },
-    )
-    observer.observe(element)
-    return () => observer.disconnect()
+    return whenNearViewport(frameRef.current, () => setVisible(true))
   }, [directUrl, source])
+
+  // A refresh waits for the viewport too, and never cancels a load already in progress:
+  // frequent notifications would otherwise keep a slow image from ever finishing.
+  const subscribe = resources?.subscribe
+  useEffect(() => {
+    if (directUrl || !subscribe) return
+    let stop: (() => void) | undefined
+    const unsubscribe = subscribe(() => {
+      stop?.()
+      stop = whenNearViewport(frameRef.current, () => {
+        if (loadingRef.current) refreshAgain.current = true
+        else setRefresh((value) => value + 1)
+      })
+    })
+    return () => {
+      unsubscribe()
+      stop?.()
+    }
+  }, [directUrl, subscribe])
 
   useEffect(() => {
     if (directUrl || !visible) return
@@ -264,6 +292,7 @@ function MarkdownImageNodeView({
     }
     let cancelled = false
     let cancelQueued: (() => void) | undefined
+    loadingRef.current = true
     void (async () => {
       try {
         if (!resources && !forced) {
@@ -274,7 +303,12 @@ function MarkdownImageNodeView({
             return
           }
         }
-        setLocal({ phase: 'loading' })
+        // A refresh keeps what is shown until the new result arrives.
+        setLocal((current) =>
+          resources && (current.phase === 'loaded' || current.phase === 'error')
+            ? current
+            : { phase: 'loading' },
+        )
         const job = markdownImageLoadQueue.enqueue(async () => {
           if (resources) return resources.image(source)
           const result = await window.cclinkStudio.fs.renderFile(source)
@@ -286,17 +320,27 @@ function MarkdownImageNodeView({
         if (!cancelled) setLocal({ phase: 'loaded', src })
       } catch (reason) {
         if (cancelled) return
-        setLocal({
-          phase: 'error',
-          message: reason instanceof Error ? reason.message : '图片加载失败',
-        })
+        const message = reason instanceof Error ? reason.message : '图片加载失败'
+        setLocal((current) =>
+          resources && current.phase === 'loaded' ? current : { phase: 'error', message },
+        )
+      } finally {
+        if (!cancelled) {
+          loadingRef.current = false
+          if (refreshAgain.current) {
+            refreshAgain.current = false
+            setRefresh((value) => value + 1)
+          }
+        }
       }
     })()
     return () => {
       cancelled = true
+      loadingRef.current = false
+      refreshAgain.current = false
       cancelQueued?.()
     }
-  }, [forced, directUrl, source, visible, resources, overLimit])
+  }, [forced, directUrl, source, visible, resources, overLimit, refresh])
 
   const imageSource = directUrl
     ? local.phase === 'error'
