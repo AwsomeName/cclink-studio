@@ -35,7 +35,15 @@ const MAX_LIBRARY_BYTES = 32 * 1024 * 1024
 const SYMBOL_HEAD = /^\t\(symbol "((?:[^"\\]|\\.)*)"/gm
 
 export class KicadSymbolLibraries {
-  private readonly scanned = new Map<string, { mtimeMs: number; entries: SymbolLibraryEntry[] }>()
+  private readonly scanned = new Map<
+    string,
+    {
+      mtimeMs: number
+      nickname: string
+      source: LibraryFile['source']
+      entries: SymbolLibraryEntry[]
+    }
+  >()
   private readonly parsed = new Map<string, { mtimeMs: number; root: SList; text: string }>()
 
   constructor(
@@ -49,12 +57,29 @@ export class KicadSymbolLibraries {
   ): Promise<SymbolLibraryEntry[]> {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)
     const results: Array<{ entry: SymbolLibraryEntry; score: number }> = []
+    let failedLibrary: string | undefined
     for (const library of await this.libraries(projectDir)) {
-      for (const entry of await this.scan(library)) {
+      let entries: SymbolLibraryEntry[]
+      try {
+        entries = await this.scan(library)
+      } catch (error) {
+        // A stale sym-lib-table entry must not hide matches in other libraries.
+        if (
+          !['ENOENT', 'ENOTDIR', 'EISDIR', 'EACCES', 'EPERM'].includes(
+            (error as NodeJS.ErrnoException).code ?? '',
+          )
+        )
+          throw error
+        failedLibrary ??= library.nickname
+        continue
+      }
+      for (const entry of entries) {
         const score = scoreEntry(entry, words)
         if (score > 0) results.push({ entry, score })
       }
     }
+    if (!results.length && failedLibrary)
+      throw new Error(`无法读取符号库 ${failedLibrary}，请检查库路径与权限`)
     results.sort((a, b) => b.score - a.score || a.entry.libId.localeCompare(b.entry.libId))
     return results.slice(0, limit).map((result) => result.entry)
   }
@@ -104,7 +129,14 @@ export class KicadSymbolLibraries {
   private async scan(library: LibraryFile): Promise<SymbolLibraryEntry[]> {
     const info = await stat(library.path)
     const cached = this.scanned.get(library.path)
-    if (cached && cached.mtimeMs === info.mtimeMs) return cached.entries
+    // Library names come from sym-lib-table and can change independently of the file.
+    if (
+      cached &&
+      cached.mtimeMs === info.mtimeMs &&
+      cached.nickname === library.nickname &&
+      cached.source === library.source
+    )
+      return cached.entries
     if (info.size > MAX_LIBRARY_BYTES) return []
     const text = await readFile(library.path, 'utf8')
     let entries: SymbolLibraryEntry[]
@@ -120,7 +152,12 @@ export class KicadSymbolLibraries {
     } else {
       entries = scanText(text, library)
     }
-    this.scanned.set(library.path, { mtimeMs: info.mtimeMs, entries })
+    this.scanned.set(library.path, {
+      mtimeMs: info.mtimeMs,
+      nickname: library.nickname,
+      source: library.source,
+      entries,
+    })
     // Yield so a first search over 200+ files never blocks the main process for long.
     await new Promise((done) => setImmediate(done))
     return entries
@@ -232,11 +269,12 @@ function unquote(value: string): string {
 function scoreEntry(entry: SymbolLibraryEntry, words: string[]): number {
   if (words.length === 0) return 0
   const name = entry.name.toLowerCase()
-  const haystack = `${name} ${entry.library.toLowerCase()} ${entry.description.toLowerCase()} ${entry.keywords.toLowerCase()}`
+  const libId = entry.libId.toLowerCase()
+  const haystack = `${libId} ${entry.description.toLowerCase()} ${entry.keywords.toLowerCase()}`
   let score = 0
   for (const word of words) {
     if (!haystack.includes(word)) return 0
-    if (name === word) score += 100
+    if (name === word || libId === word) score += 100
     else if (name.startsWith(word)) score += 40
     else if (name.includes(word)) score += 20
     else score += 5

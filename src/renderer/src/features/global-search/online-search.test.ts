@@ -19,6 +19,7 @@ import {
   patchScene,
   updateSearch,
   useSearchStore,
+  visitSite,
 } from './search-store'
 
 const hit = (name: string) => ({ title: name, url: 'https://example.com/' + name, snippet: '' })
@@ -51,6 +52,29 @@ afterEach(() => {
 })
 
 describe('联网搜索触发规则', () => {
+  it('网站打开后只取消发起项目的预选，不清除另一项目的预选', async () => {
+    const tab = deferred<void>()
+    patchScene({ site: 'google', query: 'ESP32' })
+    const opened = visitSite(() => tab.promise)
+    workspace.ref = { kind: 'local', path: '/b' }
+    patchScene({ site: 'google', query: 'ESP32' })
+    tab.resolve()
+    await opened
+    expect(getScene().site).toBe('google')
+    workspace.ref = { kind: 'local', path: '/a' }
+    expect(getScene().site).toBeUndefined()
+  })
+
+  it('旧网站打开回调不改变重新打开后的搜索预选', async () => {
+    updateSearch({ open: true })
+    patchScene({ site: 'oshw', query: 'ESP32' })
+    const opened = visitSite(async () => {})
+    updateSearch({ open: false })
+    updateSearch({ open: true })
+    await opened
+    expect(getScene().site).toBe('oshw')
+  })
+
   it('初始只选本地，输入和首次勾选都不联网', () => {
     expect(getScene().selected).toEqual(['local'])
     editQuery('ESP32')
@@ -183,6 +207,61 @@ describe('联网搜索触发规则', () => {
     expect(mcpDirectory).toHaveBeenCalledTimes(3)
     const pages = getScene().online.mcp?.pages
     expect(pages?.github?.items.map((item) => item.id)).toEqual(['github', 'githubnext'])
+    expect(pages?.registry?.items).toHaveLength(1)
+  })
+
+  it('翻页失败后重试，只从失败目录的原位置继续并保留已加载结果', async () => {
+    let offline = false
+    mcpDirectory.mockImplementation(({ kind, cursor }) =>
+      Promise.resolve(
+        offline
+          ? { items: [], total: 0, failure: 'unavailable' }
+          : {
+              items: [{ id: kind + (cursor ?? '') }],
+              total: 1,
+              cursor: cursor === 'p2' ? 'p3' : 'p2',
+            },
+      ),
+    )
+    editQuery('browser')
+    toggleSource('mcp')
+    submitSearch()
+    await settled('mcp')
+    await runSource('mcp', 'github')
+    offline = true
+    await runSource('mcp', 'github')
+    expect(getScene().online.mcp?.pages.github?.failure).toBe('unavailable')
+    offline = false
+    mcpDirectory.mockClear()
+    await runSource('mcp')
+    expect(mcpDirectory).toHaveBeenCalledExactlyOnceWith({
+      kind: 'github',
+      query: 'browser',
+      cursor: 'p3',
+    })
+    const pages = getScene().online.mcp?.pages
+    expect(pages?.github?.items.map((item) => item.id)).toEqual(['github', 'githubp2', 'githubp3'])
+    expect(pages?.github?.failure).toBeUndefined()
+    expect(pages?.registry?.items).toHaveLength(1)
+  })
+
+  it('首次查询部分失败时，重试不重跑已成功的目录', async () => {
+    mcpDirectory.mockImplementation(({ kind }) =>
+      Promise.resolve(
+        kind === 'github'
+          ? { items: [], total: 0, failure: 'limited' }
+          : { items: [{ id: kind }], total: 1 },
+      ),
+    )
+    editQuery('browser')
+    toggleSource('mcp')
+    submitSearch()
+    await settled('mcp')
+    mcpDirectory.mockClear().mockResolvedValue({ items: [{ id: 'recovered' }], total: 1 })
+    await runSource('mcp')
+    expect(mcpDirectory.mock.calls.map(([input]) => input.kind)).toEqual(['github'])
+    const pages = getScene().online.mcp?.pages
+    expect(pages?.github).toEqual({ items: [{ id: 'recovered' }], total: 1 })
     expect(pages?.registry?.items).toHaveLength(1)
   })
 

@@ -34,6 +34,9 @@ describe('Studio 全局搜索', () => {
   })
   it('只有未写完的前缀才显示候选', () => {
     expect(prefixCandidates('@g')).toEqual({ sites: ['google'], sources: ['github'] })
+    // 别名未加空格就回车时应进入候选，不能当作关键词外发。
+    expect(prefixCandidates('@snapmagic')).toEqual({ sites: ['snapeda'], sources: [] })
+    expect(prefixCandidates('@files')).toEqual({ sites: [], sources: ['local'] })
     for (const value of ['ESP32', '@scope/package', '@google 芯片'])
       expect(prefixCandidates(value)).toEqual({ sites: [], sources: [] })
   })

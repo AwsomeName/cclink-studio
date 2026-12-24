@@ -145,9 +145,13 @@ async function queryDirectory(
   pages: OnlineGroup['pages'],
   more?: DirectoryProvider,
 ): Promise<OnlineGroup['pages']> {
+  // 重试只请求失败的目录。翻页失败时从原位置继续，保留已经加载的各页。
+  const kinds = more
+    ? [more]
+    : directoryProviders[source].filter((kind) => !pages[kind] || pages[kind]?.failure)
   const results = await Promise.all(
-    (more ? [more] : directoryProviders[source]).map(async (kind) => {
-      const cursor = more ? pages[kind]?.cursor : undefined
+    kinds.map(async (kind) => {
+      const cursor = pages[kind]?.cursor
       const input: OnlineQuery = kind === 'skills' ? { kind, query } : { kind, query, cursor }
       let page: DirectoryPage
       try {

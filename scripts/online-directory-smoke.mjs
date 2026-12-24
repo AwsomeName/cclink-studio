@@ -136,6 +136,15 @@ try {
   await rows.filter({ hasText: 'Third' }).waitFor()
   assert.equal(await rows.count(), 3)
   assert.equal(new URL((await requests()).at(-1)).searchParams.get('cursor'), 'A&B')
+  const beforeRetry = (await requests()).length
+  await page.getByRole('button', { name: '重试', exact: true }).click()
+  await page.getByText(/GitHub MCP 请求受限/).waitFor()
+  assert.deepEqual(
+    (await requests()).slice(beforeRetry).map((url) => new URL(url).hostname),
+    ['api.mcp.github.com'],
+  )
+  assert.equal(await rows.count(), 3)
+  console.log('PASS retry only the unavailable provider and preserve all other pages')
   await input.fill('@skills slow')
   await submit()
   for (let i = 0; i < 50 && !(await session.app.evaluate(() => !!globalThis.resolveSlow)); i++)

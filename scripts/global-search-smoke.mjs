@@ -129,13 +129,18 @@ try {
   const requests = () => session.app.evaluate(() => globalThis.globalSearchCalls)
   await writeFile(
     join(path, 'sym-lib-table'),
-    '(sym_lib_table (lib (name "Example")(type "KiCad")(uri "${KIPRJMOD}/example.kicad_sym")))',
+    '(sym_lib_table (lib (name "Missing")(type "KiCad")(uri "${KIPRJMOD}/missing.kicad_sym")) (lib (name "Example")(type "KiCad")(uri "${KIPRJMOD}/example.kicad_sym")))',
   )
   await writeFile(
     join(path, 'example.kicad_sym'),
     '(kicad_symbol_lib (version 20231120) (generator "test") (symbol "ESP32Test" (property "Reference" "U" (at 0 4 0)) (property "Value" "ESP32Test" (at 0 -4 0)) (symbol "ESP32Test_0_1" (rectangle (start -2 2)(end 2 -2)(stroke(width 0)(type default))(fill(type none))))))',
   )
   await writeFile(join(path, 'ESP32-notes.md'), '# 硬件调试记录')
+  await input.fill('@kicad Example:ESP32Test')
+  await group('kicad').getByText('Example:ESP32Test').first().click()
+  await page.locator('.sch-library-preview > *').first().waitFor()
+  await page.keyboard.press('Escape')
+  console.log('PASS exact symbol ID preview alongside an unavailable library')
   await input.fill('@local ESP32')
   await menu.click()
   for (const name of ['KiCad 符号库', '联网搜索', 'GitHub']) await source(name).check()
@@ -185,6 +190,13 @@ try {
   await page.keyboard.press('Escape')
   await group('arxiv').waitFor({ state: 'detached' })
   assert.equal(await group('github').count(), 1)
+  await go('@snapmagic')
+  await page.getByRole('button', { name: '取消 SnapMagic' }).waitFor()
+  assert.equal((await requests()).length, 2)
+  await page.locator('.gs-esc').click()
+  assert(await input.evaluate((node) => node === document.activeElement))
+  await input.fill('ESP32')
+  console.log('PASS site alias stays local and cancel restores input focus')
   if (process.argv.includes('--you')) {
     const verified = await page.evaluate(async () => {
       const result = await window.cclinkStudio.webSearch.provider({

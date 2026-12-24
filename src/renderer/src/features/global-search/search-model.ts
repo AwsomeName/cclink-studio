@@ -89,10 +89,10 @@ export function prefixCandidates(value: string): { sites: SiteId[]; sources: Sou
   const query = value.trim().toLowerCase()
   if (!/^@\w*$/.test(query)) return { sites: [], sources: [] }
   const name = query.slice(1)
-  return {
-    sites: siteIds.filter((id) => id.startsWith(name)),
-    sources: sourceIds.filter((id) => id.startsWith(name)),
-  }
+  const starts = (id: string) =>
+    id.startsWith(name) ||
+    Object.entries(aliases).some(([alias, target]) => target === id && alias.startsWith(name))
+  return { sites: siteIds.filter(starts), sources: sourceIds.filter(starts) }
 }
 
 export interface SearchRow {

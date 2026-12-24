@@ -1,3 +1,4 @@
+import { XMLParser } from 'fast-xml-parser'
 import { boundedBody } from './providers'
 
 export interface FrontierItem {
@@ -11,34 +12,46 @@ export interface FrontierItem {
   raw: string
 }
 
-const decode = (s: string): string =>
-  s
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&')
-    .replace(/\s+/g, ' ')
-    .trim()
-
-const tag = (entry: string, name: string): string =>
-  decode(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`).exec(entry)?.[1] ?? '')
+// Atom entries can contain attributes, alternate namespace prefixes and CDATA.
+const atom = new XMLParser({
+  removeNSPrefix: true,
+  parseTagValue: false,
+  isArray: (_name, path) => path === 'feed.entry',
+})
+const field = (value: unknown) =>
+  typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
 
 export function parseArxivAtom(xml: string, cutoff: string, limit: number): FrontierItem[] {
+  const invalid = new Error('arXiv 返回格式异常，请稍后重试')
+  if (/<!DOCTYPE/i.test(xml)) throw invalid
+  let document: { feed?: { entry?: Record<string, unknown>[]; title?: unknown } | string }
+  try {
+    document = atom.parse(xml, true)
+  } catch {
+    throw invalid
+  }
+  const { feed } = document
+  if (feed === '') return []
+  if (!feed || typeof feed !== 'object') throw invalid
+  if (field(feed.title) === 'Error') throw Error('arXiv 查询失败，请检查关键词')
   const out: FrontierItem[] = []
-  for (const match of xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)) {
-    const entry = match[1]
-    const published = tag(entry, 'published').slice(0, 10)
-    const id = tag(entry, 'id')
-    if (!published || published < cutoff || !/^https?:\/\//.test(id)) continue
+  for (const entry of feed.entry ?? []) {
+    const id = field(entry.id).replace(/^http:/, 'https:')
+    const title = field(entry.title)
+    if (
+      id.startsWith('https://arxiv.org/api/errors') ||
+      (title === 'Error' && !id.startsWith('https://arxiv.org/abs/'))
+    )
+      throw Error('arXiv 查询失败，请检查关键词')
+    const published = field(entry.published).slice(0, 10)
+    if (!published || published < cutoff || !id.startsWith('https://arxiv.org/abs/')) continue
     out.push({
       kind: 'paper',
-      title: tag(entry, 'title'),
-      url: id.replace(/^http:/, 'https:'),
+      title,
+      url: id,
       date: published,
       stars: 0,
-      raw: tag(entry, 'summary').slice(0, 300),
+      raw: field(entry.summary).slice(0, 300),
     })
     if (out.length >= limit) break
   }
@@ -115,9 +128,5 @@ export async function searchArxiv(
   }
   url.searchParams.set('max_results', options.cutoff ? '20' : '10')
   const xml = await request(fetchImpl, url, 'arXiv', options.signal)
-  if (!/<feed[\s>]/.test(xml) || /<title>\s*Error\s*<\/title>/i.test(xml))
-    throw Error('arXiv 查询失败，请检查关键词')
-  return parseArxivAtom(xml, options.cutoff ?? '', options.limit ?? 10).filter((item) =>
-    item.url.startsWith('https://arxiv.org/abs/'),
-  )
+  return parseArxivAtom(xml, options.cutoff ?? '', options.limit ?? 10)
 }

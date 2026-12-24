@@ -80,9 +80,11 @@ import {
   selectOnly,
   useScene,
   useSearchStore,
+  visitSite,
 } from './search-store'
 import { CommunitySkillDetail, StudioSkillDetail } from './SkillDetails'
 import { SourceBar } from './SourceBar'
+import { usePerform } from './use-perform'
 import { useSceneScroll } from './use-scene-scroll'
 import './global-search.css'
 
@@ -172,8 +174,7 @@ function SearchDialog() {
   const list = useRef<HTMLDivElement>(null)
   const previous = useRef(document.activeElement)
   const follow = useRef(false)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const { busy, error, setError, perform } = usePerform()
   const [detail, setDetail] = useState<Detail>()
   const [menu, setMenu] = useState<'sources' | Source>()
   const [serverError, setServerError] = useState('')
@@ -223,8 +224,10 @@ function SearchDialog() {
       setMenu(undefined)
       focusInput()
     } else if (detail) back()
-    else if (site) patchScene({ site: undefined })
-    else dismiss()
+    else if (site) {
+      patchScene({ site: undefined })
+      focusInput()
+    } else dismiss()
   }
   useEscapeDismiss(true, escapeLayer)
   useEffect(() => {
@@ -244,19 +247,6 @@ function SearchDialog() {
     }
   }, [usesMcp, workspace])
 
-  async function perform(action: SearchRow['action'], leave = true) {
-    if (busy) return
-    setBusy(true)
-    setError('')
-    try {
-      await action()
-      if (leave) closeSearch()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setBusy(false)
-    }
-  }
   const openSettings = (route: string) =>
     void perform(() => useAppPageStore.getState().openSettings(route))
   const searchServiceSettings = () => openSettings('search:search-service/联网搜索')
@@ -274,10 +264,9 @@ function SearchDialog() {
   function openSite(id: SiteId, value: string) {
     const url = siteUrl(id, value)
     if (!url) return
-    void perform(async () => {
-      await openUrl(url, sites[id] + ' · ' + value.trim())
-      patchScene({ site: undefined })
-    })
+    // 打开期间按钮会禁用。先移回焦点，失败后可直接改词或重试。
+    focusInput()
+    void perform(() => visitSite(() => openUrl(url, sites[id] + ' · ' + value.trim())))
   }
   function visit(id: SiteId) {
     setMenu(undefined)
@@ -361,13 +350,13 @@ function SearchDialog() {
   function marketStatus(market: Market, rows: number, problem: string): GroupStatus | undefined {
     const { online } = market
     const retry = { label: '重试', run: () => market.search() }
-    if (problem) return { text: problem, error: true }
-    // 完整筛选栏已经包含联网状态和重试。
+    // 完整筛选栏已经包含联网状态和重试。本机配置读取失败不能遮住联网重试。
     if (market !== fullMarket) {
       if (online.loading) return { text: online.status }
       if (online.failed) return { text: online.status, error: true, action: retry }
-      if (q && !online.searched) return
     }
+    if (problem) return { text: problem, error: true }
+    if (market !== fullMarket && q && !online.searched) return
     if (rows) return
     if (online.loading || market.loading) return { text: '正在搜索…' }
     if (market.oss) return { text: '没有匹配的已核实开源项目，可取消「仅开源」' }
@@ -381,7 +370,14 @@ function SearchDialog() {
     return (
       <div className="mm-row mm-more">
         {market.hasMore && (
-          <button className="gs-link" disabled={market.paging} onClick={() => void market.more()}>
+          <button
+            className="gs-link"
+            disabled={market.paging}
+            onClick={() => {
+              focusInput()
+              void market.more()
+            }}
+          >
             加载更多本地结果
           </button>
         )}
@@ -390,7 +386,10 @@ function SearchDialog() {
             key={kind}
             className="gs-link"
             disabled={market.online.loading}
-            onClick={() => market.search(kind)}
+            onClick={() => {
+              focusInput()
+              market.search(kind)
+            }}
           >
             更多 {providerNames[kind]} 结果
           </button>
@@ -528,6 +527,7 @@ function SearchDialog() {
             type="button"
             onClick={() => {
               setMenu(undefined)
+              scroll.reset()
               selectOnly(source)
               focusInput()
             }}
@@ -832,6 +832,7 @@ function SearchDialog() {
           clear={() => {
             setDetail(undefined)
             patchScene({ selected: [], online: {}, active: '' })
+            focusInput()
           }}
           visit={visit}
         />
@@ -863,7 +864,10 @@ function SearchDialog() {
               <MarketBar
                 market={fullMarket}
                 context={'目标会话 · ' + (target?.title ?? '未选择本地会话')}
-                focus={focusInput}
+                focus={() => {
+                  scroll.reset()
+                  focusInput()
+                }}
                 manage={() => openSettings('search:externalMcp')}
               />
             )}

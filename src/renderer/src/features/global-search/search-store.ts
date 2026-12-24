@@ -48,8 +48,9 @@ const initialScene: SearchScene = {
 
 export const useSearchStore = create<{
   open: boolean
+  session: number
   scenes: Record<string, SearchScene>
-}>(() => ({ open: false, scenes: {} }))
+}>(() => ({ open: false, session: 0, scenes: {} }))
 
 /** 滚动位置不参与渲染。 */
 export const sceneScroll = new Map<string, number>()
@@ -146,8 +147,25 @@ export function updateSearch(input: {
   if (query !== undefined) editQuery(query)
   if (all !== undefined) patchScene({ all })
   if (index !== undefined) patchScene({ active: '' })
-  if (open !== undefined) useSearchStore.setState({ open })
+  if (open === false) closeSearch()
+  else if (open) useSearchStore.setState({ open })
 }
-export function closeSearch() {
-  useSearchStore.setState({ open: false })
+
+/** 浮层每关闭一次就更换编号，切换项目时不变。 */
+export const searchSession = () => useSearchStore.getState().session
+/** 传入编号时，只关闭该次打开的浮层，不影响之后重新打开的浮层。 */
+export function closeSearch(expected = searchSession()) {
+  if (expected !== searchSession()) return
+  useSearchStore.setState({ open: false, session: expected + 1 })
+}
+
+/** 网站打开后只消费发起项目的原预选，保留用户随后输入的内容。 */
+export async function visitSite(open: () => Promise<void>) {
+  const key = currentSceneKey()
+  const session = searchSession()
+  const { site, query } = getScene(key)
+  await open()
+  const latest = getScene(key)
+  if (site && session === searchSession() && latest.site === site && latest.query === query)
+    patchScene({ site: undefined }, key)
 }

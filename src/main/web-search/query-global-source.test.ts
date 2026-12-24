@@ -70,4 +70,17 @@ describe('global search boundary', () => {
       queryGlobalSource(input, noWeb, async () => new Response('', { status: 429 })),
     ).rejects.toThrow('受限')
   })
+  it('reads Atom entries with attributes and keeps feed failures distinct from zero hits', async () => {
+    const load = (xml: string) =>
+      queryGlobalSource({ source: 'arxiv', query: 'esp32' }, noWeb, async () => new Response(xml))
+    const article =
+      '<entry xml:lang="en"><id>https://arxiv.org/abs/1901.12345</id><published>2019-01-01</published><title type="text">ESP32</title></entry>'
+    expect(await load('<feed>' + article + '</feed>')).toMatchObject([{ title: 'ESP32' }])
+    await expect(
+      load(
+        '<feed><entry><title type="text">Error</title><id>https://arxiv.org/api/errors#badquery</id></entry></feed>',
+      ),
+    ).rejects.toThrow('arXiv')
+    await expect(load('<feed><entry>')).rejects.toThrow('arXiv')
+  })
 })
