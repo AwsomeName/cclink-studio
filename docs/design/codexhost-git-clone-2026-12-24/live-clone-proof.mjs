@@ -2,12 +2,13 @@
 // real Codex turn. The Git server and mock grant are the same as in clone-proof.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, writeFile, rm, realpath, lstat, readdir } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm, realpath, lstat, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDevelopmentSmoke } from '../../../scripts/smoke-view-driver.mjs'
 import { startSmokeHost, endSmokeProcesses } from '../../../scripts/codexhost-smoke-processes.mjs'
+import { openPicker, verifyChild } from './studio-clone-check.mjs'
 import { proof } from './clone-proof.mjs'
 
 assert(
@@ -62,35 +63,7 @@ try {
       GIT_CONFIG_NOSYSTEM: '1',
     },
   })
-  await mkdir(join(profile, 'codexhost'), { recursive: true })
-  await writeFile(
-    join(profile, 'settings.json'),
-    JSON.stringify({
-      permissionMode: 'strict',
-      componentSetupPageSeenVersion: 99,
-      startupWorkspaceTarget: 'unfiled',
-    }),
-  )
-  await writeFile(
-    join(profile, 'codexhost/connections.json'),
-    JSON.stringify({
-      schemaVersion: 1,
-      connections: [{ id: machineId, name: 'Fixture Mac', origin, token, addedAt: Date.now() }],
-    }),
-    { mode: 0o600 },
-  )
-  page = (await studio.launch()).page
-  page.setDefaultTimeout(20000)
-  const first = page.getByRole('button', { name: '关闭首次使用', exact: true }).first()
-  if (await first.isVisible()) await first.click()
-  assert.equal(await page.evaluate(() => window.cclinkStudio.agent.getPermissionMode()), 'strict')
-  await page.evaluate(async () =>
-    (await import('/src/features/workspace-open/workspace-open-store.ts')).useWorkspaceOpenStore
-      .getState()
-      .show('codexhost'),
-  )
-  const address = page.getByLabel('搜索项目名或粘贴路径')
-  await address.waitFor()
+  page = await openPicker(studio, profile, machineId, origin, token)
   await call('setChatEnabled', { machineId, enabled: true })
   let session,
     cmd,
@@ -213,28 +186,7 @@ try {
         }
       }
       assert(complete)
-      await address.fill(target)
-      await page.getByRole('button', { name: '检查并打开' }).click()
-      await page.locator('.wo-panel').waitFor({ state: 'hidden' })
-      await page.locator('.status-remote-git').filter({ hasText: 'pilot' }).waitFor()
-      const ref = {
-        kind: 'remote',
-        transport: 'codexhost',
-        endpointId: machineId,
-        path: target,
-        workspaceId: target,
-      }
-      const read = await page.evaluate(
-        (ref) => window.cclinkStudio.git.readRemote({ ref, action: 'status' }),
-        ref,
-      )
-      assert.equal(read.snapshot?.headOid, sha)
-      const paths = await page.evaluate(async () =>
-        (await import('/src/stores/open-projects-store.ts')).useOpenProjectsStore
-          .getState()
-          .openRemoteWorkspaceRefs.map((r) => r.path),
-      )
-      assert(!paths.includes(parent) && paths.includes(target))
+      await verifyChild(page, machineId, parent, target, sha)
       let scanned = 0
       for (const base of [join(directory, 'host'), profile]) {
         for (const name of await readdir(base, { recursive: true })) {

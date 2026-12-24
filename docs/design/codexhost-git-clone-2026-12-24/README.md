@@ -1,6 +1,6 @@
 # 在 CodexHost 上从 Git 新建项目
 
-**最新结论见 [Codex 与 Claude Opus 的临时 Token 克隆技术报告](token-clone-feasibility.md)。** 远端暂存凭据、AI 仅传任务号、Git 直接下载的实验已通过。下方早期评估中的本机代理方案已被这次选型取代。正式应用尚未接入。
+**最新结论见 [原版 Host 实测与三方复核](native-host-review.md)。** 原版 CodexHost 0.55.0 在同机直连下能通过 Web 草稿终端完成首次克隆。测试使用随机值，Studio 能打开结果。真实双机、Relay、GitHub 私有库、凭据保护和 AI 任务号触发均未完成联合验收。正式应用没有接入克隆按钮。
 
 [操作原型](index.html) · [Claude Opus 评估报告](claude-opus-review.md) · [目录选择](picker.png) · [仓库与目标](form.png) · [临时 Token](token.png) · [已连接](connected.png) · [打开结果](result.png)
 
@@ -14,7 +14,7 @@
 4. 重置后在顶部切到「已连接」，重复克隆。此时不弹 Token 窗口。SSH 和其他域名不使用 Studio 的 GitHub 凭据。这里的连接状态只指 Studio 中的 GitHub 授权，与 CCLink 云账号无关。
 5. 选择「鉴权失败」验证重试不填回临时值。选择「等待审批」可演示仅本次批准。选择「断线待核验」后只查询原任务。成功页显示新目录、分支、提交和会话路径。后续打开不自动同步。
 
-界面演示假定目标具备所需授权通道。当前正式应用未接入此按钮，也没有验证过通过本机 GitHub 授权在远端克隆私有库。详见 [Opus 对授权路径和执行条件的评估](claude-opus-review.md)。
+界面演示假定目标具备所需授权通道。早期的 [Opus 评估](claude-opus-review.md)和[自建接收器实验](token-clone-feasibility.md)仅供对照。原型中的远端 AI 步骤没有参加最新的原生终端克隆实验。
 
 ## 原型检查
 

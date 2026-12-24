@@ -23,7 +23,7 @@ function isolated(home) {
     GIT_ALLOW_PROTOCOL: 'https',
   }
 }
-function git(cwd, ...args) {
+export function git(cwd, ...args) {
   return execFileSync('git', args, {
     cwd,
     env: isolated(cwd),
@@ -162,7 +162,7 @@ async function receiver() {
   process.send({ ready: true })
 }
 
-async function fixture(root) {
+export async function fixture(root) {
   const repo = join(root, 'origin'),
     env = isolated(root)
   // A separate inherited pipe, never command-line text or a token environment variable.

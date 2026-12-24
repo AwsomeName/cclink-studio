@@ -2,9 +2,9 @@
 
 2026-12-24 · Codex 实测 · Claude Opus 5.6 独立审查实验设计、脚本及脱敏结果
 
-**方案可行。现有 Studio 搭配 CodexHost 0.55.0 不能直接完成这条私有仓库流程。** 实验已让真实 Codex 只用任务号触发克隆，Git 从需要认证的 HTTPS 源直接下载，Studio 打开并核验了子项目。接收临时凭据和执行克隆的部分由实验程序提供，正式版还缺这项 Host 能力。
+**更正：本文只验证了同机自建接收器。** 测试程序预置密钥，通过本机进程通信发送测试帧，再代填会话身份。257 字节是测试帧的长度。实验没有通过真实 CodexHost 跨机投递 Token，也不能证明必须修改 Host。更新的证据见[原版 Host 实测与三方复核](native-host-review.md)。
 
-## 采用的做法
+## 早期假设
 
 保留[原型](index.html)。用户选远程主机、父目录，填 GitHub HTTPS 地址，确认子目录，点「克隆并打开」。Studio 已连接 GitHub 且有可用凭据时免填，未连接时只弹一次临时 Token 窗口，公开仓库可以跳过。CCLink 登录状态与此无关。SSH 和其他域名不接收 GitHub Token。
 
@@ -33,7 +33,7 @@ macOS 同机隔离运行，CodexHost 0.55.0、原生 Codex、Electron Studio、N
 
 Claude Code 返回的模型为 `claude-opus-5-6`。Opus 复核后给出的裁决是「方案可行，有条件通过；现有版本不能直接用」。Codex 同意。以下三点决定正式接入范围。
 
-- **Host 还要补一个专用工具。** 实验用请求文件传递公开编号，由测试程序补入会话身份，再交给独立接收进程。正式工具必须由 Host 认证调用者并锁定目标。实验文件桥接不能进入产品。沿用 [ADR 0085](../../decisions/0085-codexhost-workspace-git.md) 的只读限制，另行评审用户发起的首次克隆写入，禁止借普通对话执行任意命令来代替。
+- **专用工具是这套实验的依赖。** 实验用请求文件传递公开编号，由测试程序补入会话身份，再交给独立接收进程。正式工具必须由 Host 认证调用者并锁定目标。实验文件桥接不能进入产品。沿用 [ADR 0085](../../decisions/0085-codexhost-workspace-git.md) 的只读限制，另行评审用户发起的首次克隆写入，禁止借普通对话执行任意命令来代替。
 - **加密保护传输，可信 Host 仍能接触明文。** 实验复用 [RelayChannel](../../../src/main/codexhost/relay-v2-channel.ts) 编解码，密钥由实验预置并通过本机 IPC 交给接收器。未验证真实 Relay 握手。任务结束不会撤销 GitHub 原令牌，也不会缩小它原有的权限。优先用[限单仓、只读、有期限的令牌](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)。本次检查不覆盖同权限进程、管理员、全部内存副本、交换区或崩溃转储。
 - **上线前的验收动作。** 两台机器通过真实加密连接，用 Studio 已连接和临时输入两种方式分别克隆 GitHub 私有仓库，验证 Git 智能 HTTP、大文件、第二会话抢用、目录替换、断线与进程中断。确认只打开目标项目，来源和提交一致，重连无重复克隆，原任务不能再调用。未支持的 Host 保留原目录打开流程。
 

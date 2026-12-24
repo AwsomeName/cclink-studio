@@ -1,5 +1,7 @@
 # 在 CodexHost 远程新建 Git 项目 · Claude Opus 方案评估
 
+> 历史评估。本文未覆盖 Web 草稿终端，当前判断以[原版 Host 实测与三方复核](native-host-review.md)为准。
+
 2026-12-24 · Claude Opus 5.6（`claude-opus-5-6`）独立评估，Codex 整理措辞并补充文末集成说明。评审依据为需求、架构约束及[既有回环实验记录](README.md#2026-12-24-验证记录)。Opus 未自行执行测试。本文是建议，尚未获准变更 [ADR 0085](../../decisions/0085-codexhost-workspace-git.md)。
 
 ## 一、结论
