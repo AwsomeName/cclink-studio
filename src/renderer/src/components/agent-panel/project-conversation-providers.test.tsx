@@ -1256,7 +1256,7 @@ it.each(['stop', 'tool', 'file'] as const)(
   },
 )
 
-it('opens a completed CodexHost file change in its read-only provider and offers copy only', async () => {
+it('opens a CodexHost file change read-only and offers only copy for commands without PTY', async () => {
   const { useTabStore } = await import('../../stores/tab-store')
   const initial = useTabStore.getState()
   Object.assign(window.cclinkStudio.codexHostWorkspace, {
@@ -1293,8 +1293,8 @@ it('opens a completed CodexHost file change in its read-only provider and offers
     await show(ref)
     await act(async () => useCodexHostSessionStore.getState().select(ref, 'a'))
     expect(host.querySelector('.conversation-markdown-code-copy')).toBeTruthy()
-    expect(host.querySelector('.conversation-command-unavailable')?.textContent).toContain(
-      'CodexHost',
+    expect(host.querySelector('.conversation-command-unavailable')?.textContent).toBe(
+      '当前连接未提供远程终端（PTY）',
     )
     expect(host.querySelector('[data-code-command]')).toBeNull()
     const links = Array.from(
