@@ -225,6 +225,7 @@
 }
 .rd-addresses {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   justify-items: end;
   min-width: min(100%, 210px);
@@ -235,8 +236,48 @@
 }
 .rd-addresses code {
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   min-width: 0;
+}
+.rd-endpoint button,
+.rd-address .rd-success {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.rd-address .rd-success {
+  flex: none;
+  gap: 3px;
+}
+.rd-section .rd-access .rd-address {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+  color: var(--text-secondary);
+  text-align: left;
+}
+.rd-section .rd-access .rd-address:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.rd-section .rd-access .rd-address:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.rd-section .rd-access .rd-address svg {
+  flex: none;
+}
+.rd-endpoint .rd-manual {
+  width: 100%;
+  color: var(--cs-warn);
+  font-size: 12px;
+}
+.rd-endpoint .rd-manual input {
+  flex: 1 1 210px;
+  min-width: 0;
+  user-select: text;
 }
 .rd-endpoint [role='status'] {
   font-size: 12px;

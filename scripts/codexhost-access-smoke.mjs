@@ -11,6 +11,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { networkInterfaces } from 'node:os'
 import { join, resolve } from 'node:path'
 import { once } from 'node:events'
+import { closeFirstUseDialog } from './first-use-dialog.mjs'
 
 const repo = resolve(import.meta.dirname, '..')
 const entry = resolve(repo, process.env.CCLINK_HOST_SMOKE_OUT ?? 'out', 'main/index.js')
@@ -291,9 +292,7 @@ async function launch(name) {
   apps.push(app)
   const p = await app.firstWindow()
   p.setDefaultTimeout(18000)
-  await p.locator('[data-status-item="runtime-quota"]').waitFor()
-  if (await p.locator('.fixed-space-overlay').isVisible())
-    await button(p, '关闭首次使用').first().click()
+  await closeFirstUseDialog(p)
   await button(p, 'Studio 设置').click()
   await p.locator('.settings-nav-item', { hasText: 'CodexHost' }).click()
   if (name === 'host') await button(p, '允许访问本机').click()
@@ -555,6 +554,52 @@ try {
   await verifyCopy(relayRow, official)
   await verifyCopy(lanRow, origin + '/')
   console.log('PASS enable relay alongside LAN and copy each verified link')
+  // The renderer writes plain addresses through the browser clipboard. Keep this
+  // separate from the Electron fixture above and never touch the user's clipboard.
+  await a.p.evaluate(() => {
+    const writes = []
+    Object.defineProperty(navigator.clipboard, 'writeText', {
+      value: async (text) => {
+        if (window.rejectAddress) throw new Error('clipboard unavailable')
+        writes.push(text)
+      },
+    })
+    window.addressWrites = writes
+  })
+  const beforeCheck = reads
+  const previousLanCalls = lanCalls
+  await button(a.p, '我连接的主机').click()
+  await button(a.p, '允许访问本机').click()
+  const checkAndCopy = button(relayRow, '核实并复制地址')
+  await checkAndCopy.waitFor()
+  assert.equal(reads, beforeCheck)
+  await checkAndCopy.click()
+  await a.p.waitForFunction(() => window.addressWrites.length === 1)
+  assert.equal(reads, beforeCheck + 1)
+  await a.p.evaluate(() => (window.rejectAddress = true))
+  await lanRow.locator('code').click()
+  const manual = lanRow.getByRole('textbox', { name: '手动复制地址' })
+  await manual.waitFor()
+  assert.ok(
+    (await manual.evaluate((input) =>
+      input.value.slice(input.selectionStart, input.selectionEnd),
+    )) === origin,
+  )
+  await a.p.evaluate(() => (window.rejectAddress = false))
+  await button(lanRow, '重试').click()
+  await lanRow.getByText('地址已复制').waitFor()
+  const relayOrigin = new URL(official).origin
+  await button(relayRow, '复制地址 ' + relayOrigin).press('Enter')
+  await relayRow.getByText('地址已复制').waitFor()
+  const addresses = await a.p.evaluate(() => window.addressWrites)
+  assert.equal(addresses.length, 3)
+  assert.ok(addresses.every((value, i) => value === [relayOrigin, origin, relayOrigin][i]))
+  assert.ok((await a.app.evaluate(({ clipboard }) => clipboard.readText())) === link)
+  assert.equal(lanCalls, previousLanCalls)
+  assert.equal(relayCalls, 1)
+  console.log(
+    'PASS row check, click and keyboard copy only the selected origin without enabling access',
+  )
   reconnecting = true
   await refresh.click()
   await relayRow.getByText('连接中', { exact: true }).waitFor()
