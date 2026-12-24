@@ -16,6 +16,7 @@ import { matchesConversationSearch } from '../agent-conversations/local-session-
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { visitConversation } from '../agent-conversations/visit-conversation'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { homeErrorReason as errorReason } from '../workspace-open/home-error'
 import { openLocalFile } from '../local-browse/open-local-path'
 import { getEditorContextSurface } from '../context-actions/editor-context-surface'
 import { matches, type SearchRow } from './search-model'
@@ -53,7 +54,8 @@ export function useLocalResults(enabled: boolean, query: string, all: boolean) {
   const generation = useWorkspaceStore((s) => s.generation)
   const path = ref.kind === 'local' ? ref.path : null
   const [scan, setScan] = useState<Scan>()
-  const key = JSON.stringify([path, generation, query, all])
+  const [attempt, setAttempt] = useState(0)
+  const key = JSON.stringify([path, generation, query, all, attempt])
   const shouldScan = enabled && !!query && !!path
   useEffect(() => {
     if (!shouldScan) {
@@ -70,7 +72,7 @@ export function useLocalResults(enabled: boolean, query: string, all: boolean) {
             if (!stale) setScan({ key, result })
           },
           (cause) => {
-            if (!stale) setScan({ key, error: String(cause) })
+            if (!stale) setScan({ key, error: errorReason(cause) })
           },
         )
     }, 180)
@@ -221,5 +223,10 @@ export function useLocalResults(enabled: boolean, query: string, all: boolean) {
           : data?.result?.truncated
             ? '仅显示部分结果 · 正文检索限小型文本文件'
             : ''))
-  return { rows, hint, project: path ? projectName(path) : '当前项目' }
+  // searchFiles 以拒绝表示失败。部分项目不可访问或结果截断仍属于成功返回。
+  const failed = shouldScan && data?.error !== undefined
+  const retry = () => {
+    if (failed) setAttempt((n) => n + 1)
+  }
+  return { rows, hint, failed, retry, project: path ? projectName(path) : '当前项目' }
 }

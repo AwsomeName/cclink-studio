@@ -467,7 +467,11 @@ function SearchDialog() {
         })),
         count: local.rows.length,
         detail: all ? '全部本地项目' : q ? undefined : '最近访问',
-        status: text ? { text } : undefined,
+        status: local.failed
+          ? { text, error: true, action: { label: '重试', run: local.retry } }
+          : text
+            ? { text }
+            : undefined,
         menu: (
           <>
             {scope(false, '当前 · ' + local.project)}

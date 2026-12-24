@@ -101,6 +101,10 @@ try {
   await chip.waitFor({ state: 'detached' })
   console.log('PASS explicit install, mount and remove')
   await button.click()
+  const category = (label) =>
+    page.locator('.mm-tools').getByRole('button', { name: label, exact: true })
+  await input.fill('@mcp github')
+  await category('开发').click()
   // Public catalog queries use controlled fixtures unless the live flag is explicit.
   await session.app.evaluate((_, live) => {
     const original = globalThis.fetch
@@ -141,6 +145,23 @@ try {
   await page.locator('.sch-library-preview > *').first().waitFor()
   await page.keyboard.press('Escape')
   console.log('PASS exact symbol ID preview alongside an unavailable library')
+  // Exercise both pointer and keyboard retry, then reach the real search handler.
+  await session.app.evaluate(({ ipcMain }) => {
+    const channel = 'fs:searchWorkspace'
+    const search = ipcMain._invokeHandlers.get(channel)
+    let failures = 0
+    ipcMain.removeHandler(channel)
+    ipcMain.handle(channel, (event, request) => {
+      if (request.query === 'ESP32' && request.scope === 'current') {
+        if (++failures === 2) {
+          ipcMain.removeHandler(channel)
+          ipcMain.handle(channel, search)
+        }
+        throw Error('目录暂时不可用 ' + failures)
+      }
+      return search(event, request)
+    })
+  })
   await input.fill('@local ESP32')
   await menu.click()
   for (const name of ['KiCad 符号库', '联网搜索', 'GitHub']) await source(name).check()
@@ -154,7 +175,21 @@ try {
   await group('github').locator('[role=option]').first().waitFor({ timeout: 22000 })
   await group('web').getByText('去设置').waitFor()
   await group('kicad').getByText('Example:ESP32Test').first().waitFor()
+  const retry = group('local').getByRole('button', { name: '重试', exact: true })
+  await retry.click({ timeout: 5000 })
+  assert(await input.evaluate((node) => node === document.activeElement))
+  await group('local').getByText('目录暂时不可用 2', { exact: true }).waitFor({ timeout: 5000 })
+  await group('local').getByRole('button', { name: '本地文件选项' }).focus()
+  await page.keyboard.press('Tab')
+  assert(await retry.evaluate((node) => node === document.activeElement))
+  await page.keyboard.press('Enter')
+  assert(await input.evaluate((node) => node === document.activeElement))
   await group('local').getByText('ESP32-notes.md', { exact: true }).first().waitFor()
+  assert.equal(await retry.count(), 0)
+  assert.equal(await input.inputValue(), 'ESP32')
+  assert.equal((await requests()).length, 1)
+  assert(await group('github').locator('[role=option]').first().isVisible())
+  console.log('PASS local retry keeps the query, keyboard focus and existing remote results')
   await shot('results')
   const expand = group('github').locator('.gs-expand')
   if (await expand.count()) {
@@ -239,6 +274,10 @@ try {
     .waitFor()
   await button.click()
   assert.equal(await input.inputValue(), '')
+  await input.fill('@mcp github')
+  assert.equal(await category('全部分类').getAttribute('aria-pressed'), 'true')
+  await category('浏览器').click()
+  await page.locator('.mm-tools input').check()
   await input.fill('@local needleUnique42')
   await page.getByText('没有匹配的本地结果', { exact: true }).waitFor()
   await group('local').getByRole('button', { name: '本地文件选项' }).click()
@@ -294,6 +333,10 @@ try {
   }
   assert.equal((await requests()).length, 2)
   console.log('PASS four explicit embedded browser navigations and return to search')
+  await input.fill('@mcp github')
+  assert.equal(await page.locator('.mm-tools input').isChecked(), false)
+  assert.equal(await category('开发').getAttribute('aria-pressed'), 'true')
+  console.log('PASS MCP filters are isolated between projects')
   await session.close()
   const again = await session.launch(env)
   await again.locator('.gs-entry').click()

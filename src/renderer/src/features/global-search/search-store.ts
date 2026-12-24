@@ -1,9 +1,9 @@
 import { create } from 'zustand'
-import type { DirectoryPage, OnlineQuery } from '@shared/mcp-directory'
+import type { DirectoryPage, McpCategory, OnlineQuery } from '@shared/mcp-directory'
 import type { SearchProviderId } from '@shared/web-search/web-search-types'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import type { OnlineSource, SiteId, Source } from './search-model'
+import type { DirectorySource, OnlineSource, SiteId, Source } from './search-model'
 
 export type DirectoryProvider = OnlineQuery['kind']
 export interface WebHit {
@@ -23,6 +23,16 @@ export interface OnlineGroup {
 }
 type OnlineGroups = Partial<Record<OnlineSource, OnlineGroup>>
 
+export type MarketView = '精选' | '全部' | '已添加'
+export interface MarketFilter {
+  /** 仅记录手动选择。为空时按查询状态自动选择视图。 */
+  view?: MarketView
+  oss?: boolean
+  category?: McpCategory
+  /** 该来源最近一次联网查询的词，用于区分新词与同词重试。 */
+  searched?: string
+}
+
 /** 每个项目独立保留一份搜索现场，只存在内存中。 */
 export interface SearchScene {
   query: string
@@ -35,6 +45,8 @@ export interface SearchScene {
   active: string
   expanded: Source[]
   online: OnlineGroups
+  /** 各目录来源的筛选，仅在单独查看该来源时生效。 */
+  filters: Partial<Record<DirectorySource, MarketFilter>>
 }
 const initialScene: SearchScene = {
   query: '',
@@ -44,6 +56,7 @@ const initialScene: SearchScene = {
   active: '',
   expanded: [],
   online: {},
+  filters: {},
 }
 
 export const useSearchStore = create<{
@@ -81,6 +94,13 @@ export function patchScene(
       },
     }
   })
+}
+
+export function patchFilter(source: DirectorySource, patch: MarketFilter, key = currentSceneKey()) {
+  patchScene(
+    ({ filters }) => ({ filters: { ...filters, [source]: { ...filters[source], ...patch } } }),
+    key,
+  )
 }
 
 let serial = 0

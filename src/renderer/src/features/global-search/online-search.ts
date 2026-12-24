@@ -13,6 +13,7 @@ import {
   currentSceneKey,
   getScene,
   nextRequestId,
+  patchFilter,
   patchScene,
   type DirectoryProvider,
   type OnlineGroup,
@@ -83,6 +84,9 @@ export async function runSource(source: OnlineSource, more?: DirectoryProvider):
   const id = nextRequestId()
   const pages = previous?.pages ?? {}
   const current = () => currentSceneKey() === key && getScene(key).online[source]?.id === id
+  // 查询新词时回到自动视图，确保能看到新结果。同词重试和翻页保留手动选择。
+  if (!isWebSource(source) && scene.filters[source]?.searched !== query)
+    patchFilter(source, { view: undefined, searched: query }, key)
   patchScene(
     ({ online }) => ({
       online: { ...online, [source]: { id, query, loading: true, hits: [], pages } },

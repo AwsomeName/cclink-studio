@@ -63,7 +63,6 @@ export function useOnlineDirectory(source: DirectorySource, query: string) {
             })
             .join(' · ') + (failed ? ' · 已保留可用结果' : '')
   return {
-    requestId: group?.id,
     servers,
     skills,
     loading,

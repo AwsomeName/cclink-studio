@@ -19,13 +19,20 @@ import { skillCatalog } from '@shared/skills/catalog'
 import { uniqueServers, useOnlineDirectory } from './online-directory'
 import { runSource } from './online-search'
 import { matches, type DirectorySource } from './search-model'
-import { updateSearch, type DirectoryProvider } from './search-store'
+import {
+  patchFilter,
+  updateSearch,
+  useScene,
+  type DirectoryProvider,
+  type MarketFilter,
+  type MarketView,
+} from './search-store'
 import { marketIcons } from './mcp-icons'
 import './mcp-market.css'
 
-type View = '精选' | '全部' | '已添加'
-const views: View[] = ['精选', '全部', '已添加']
+const views: MarketView[] = ['精选', '全部', '已添加']
 const empty: DirectoryPage = { total: 0, items: [] }
+const unfiltered: MarketFilter = {}
 function applies(entry: McpListing, query: string, category?: McpCategory, oss?: boolean) {
   return (
     (!category || category === entry.category) &&
@@ -73,10 +80,13 @@ export function useMarket(
   const active = enabled && source === 'mcp'
   const isSkills = source === 'skills'
   const online = useOnlineDirectory(source, q)
-  const [picked, setView] = useState<View>()
-  const view: View = picked ?? (online.searched || online.loading ? '全部' : '精选')
-  const [oss, setOss] = useState(false)
-  const [category, setCategory] = useState<McpCategory>()
+  const saved = useScene().filters[source]
+  // 筛选栏隐藏时不应用筛选，但保留选择，回到单来源后恢复。
+  const { view: picked, oss = false, category } = (enabled && full && saved) || unfiltered
+  const view: MarketView = picked ?? (online.searched || online.loading ? '全部' : '精选')
+  const setView = (value: MarketView) => patchFilter(source, { view: value })
+  const setOss = (value: boolean) => patchFilter(source, { oss: value })
+  const setCategory = (value?: McpCategory) => patchFilter(source, { category: value })
   const [page, setPage] = useState(empty)
   const [revision, setRevision] = useState(0)
   const [updating, setUpdating] = useState(false)
@@ -84,13 +94,6 @@ export function useMarket(
   const [loading, setLoading] = useState(false)
   const [paging, setPaging] = useState(false)
   const request = useRef(0)
-  // 筛选栏隐藏后不能留下看不见的筛选条件。
-  useEffect(() => {
-    setView(undefined)
-    setOss(false)
-    setCategory(undefined)
-  }, [enabled, full])
-  useEffect(() => setView(undefined), [online.requestId])
 
   async function refresh() {
     setUpdating(true)
@@ -160,7 +163,7 @@ export function useMarket(
   const installedSkills = bundled.filter((item) => installed(item.skillId))
   const community = oss ? [] : online.skills
   const picks = active ? curated.filter((i) => applies(i, q, category, oss)) : []
-  const saved = active
+  const added = active
     ? (servers ?? []).map(personalEntry).filter((i) => applies(i, q, category, oss))
     : []
   const onlineRows = online.servers.filter((i) => applies(i, '', category, oss))
@@ -189,7 +192,7 @@ export function useMarket(
     : {
         精选: picks.length,
         全部: all.length + (oss ? 0 : page.total - page.items.length),
-        已添加: saved.length,
+        已添加: added.length,
       }
   return {
     isSkills,
@@ -200,7 +203,7 @@ export function useMarket(
     updating,
     bundled: view === '已添加' ? installedSkills : bundled,
     community: view === '全部' ? community : [],
-    entries: view === '精选' ? picks : view === '已添加' ? saved : all,
+    entries: view === '精选' ? picks : view === '已添加' ? added : all,
     counts,
     view,
     setView,
