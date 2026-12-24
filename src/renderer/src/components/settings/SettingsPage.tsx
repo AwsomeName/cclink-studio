@@ -7,7 +7,6 @@ import { DownloadLocationSettings } from './DownloadLocationSettings'
 import { NetworkProxySettings } from './NetworkProxySettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
-import { LoginStartupRow } from './LoginStartupRow'
 import { RemoteDevicesSection } from './RemoteDevicesSection'
 import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSidebar'
 import { AgentRolesSidebar } from '../../features/agent-roles/AgentRolesSidebar'
@@ -22,6 +21,7 @@ import {
   BROWSER_SEARCH_ENGINES,
   CLOCK_TIME_ZONES,
   MANAGED_CLAUDE_RUNTIME_VERSION,
+  appZoomPercent,
 } from '@shared/settings-constants'
 import { BROWSER_SEARCH_ENGINE_LABELS } from '../../features/browser/browser-address'
 import type {
@@ -32,6 +32,8 @@ import type {
 import type { CadBackendStatus, CadCacheStatus } from '@shared/ipc/cad'
 import type { CredentialMetadata, CredentialServiceStatus } from '@shared/ipc/credentials'
 import { useSettingsStore } from '../../stores'
+import { stepAppZoomLevel, updateAppZoomLevel } from '../../stores/settings-store'
+import { registerSettingsLeaveGuard } from '../../stores/app-page-store'
 import { useThemeStore, type Theme } from '../../stores/theme-store'
 import {
   IconCloud,
@@ -52,8 +54,14 @@ import {
   IconTool,
 } from '../common/Icons'
 import { Toggle } from '../common/Toggle'
-import { PersonalizationSettings } from '../../features/personalization/PersonalizationSettings'
+import {
+  PersonalizationSettings,
+  type PersonalizationDraftHandle,
+} from '../../features/personalization/PersonalizationSettings'
+import { studioClockParts } from '../../utils/studio-clock'
 import { usePersonalizationStore } from '../../features/personalization/personalization-store'
+import { UnsavedChangesDialog } from './UnsavedChangesDialog'
+import './appearance-settings.css'
 import { ReminderPanel } from '../../features/reminders/ReminderPanel'
 import { VoiceInputSettings } from '../../features/voice-input/VoiceInputSettings'
 import { AgentCapabilitiesSettings } from './AgentCapabilitiesSettings'
@@ -265,7 +273,7 @@ function SettingsRow({
     >
       {modified && <span className="settings-modified-dot" />}
       {children}
-      {modified && (
+      {modified && settingKey !== 'appZoomLevel' && (
         <button
           className="settings-reset-setting"
           type="button"
@@ -284,6 +292,81 @@ interface SettingsPageProps {
   /** 外部再次请求定位分区时递增，即使分区与上次相同也重新定位。 */
   sectionRequest?: number
 }
+
+const THEME_CHOICES: ReadonlyArray<{ value: Theme; label: string }> = [
+  { value: 'dark', label: '深色' },
+  { value: 'light', label: '浅色' },
+  { value: 'system', label: '跟随系统' },
+]
+
+function ThemeSegmented({
+  value,
+  onChange,
+}: {
+  value: Theme
+  onChange: (theme: Theme) => void
+}): React.ReactElement {
+  const buttons = useRef<Array<HTMLButtonElement | null>>([])
+  return (
+    <div
+      className="appearance-segmented"
+      role="radiogroup"
+      aria-labelledby="appearance-theme-label"
+    >
+      {THEME_CHOICES.map((choice, index) => {
+        const checked = value === choice.value
+        return (
+          <button
+            key={choice.value}
+            ref={(node) => {
+              buttons.current[index] = node
+            }}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            tabIndex={checked ? 0 : -1}
+            onClick={() => onChange(choice.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+              event.preventDefault()
+              const offset = event.key === 'ArrowRight' ? 1 : -1
+              const next = (index + offset + THEME_CHOICES.length) % THEME_CHOICES.length
+              onChange(THEME_CHOICES[next].value)
+              buttons.current[next]?.focus()
+            }}
+          >
+            <span className={`appearance-swatch ${choice.value}`} aria-hidden="true" />
+            <span>{choice.label}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function timeZoneLabel(zone: string): string {
+  if (zone === 'system') return '跟随系统'
+  if (zone === 'Asia/Shanghai') return '中国大陆（Asia/Shanghai）'
+  return zone
+}
+
+function TimeZoneSample({ zone }: { zone: string }): React.ReactElement {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const { year, month, day, time, second, timeZone } = studioClockParts(now, zone)
+  const text = `当前示例：${year}/${month}/${day} ${time}:${second}（${timeZone}）`
+  return (
+    <span className="appearance-meta appearance-clock" title={text}>
+      {text}
+    </span>
+  )
+}
+
+/** 缩放失败时错误已写入设置 store，并在页首显示。 */
+const ignoreZoomError = (): undefined => undefined
 
 export function SettingsPage({
   initialSection,
@@ -392,17 +475,16 @@ export function SettingsPage({
         ? resolvePreset(initialSection.slice(4))
         : undefined
       const hit = settingTarget(preset ? 'search:externalMcp' : initialSection)
-      if (
-        navigateRef.current(
-          hit?.sectionId ?? normalizeSection(initialSection),
-          hit ? (hit.service ?? 'claude') : connectionServiceFromSection(initialSection),
-          hit?.provider,
-          hit?.focusHost ? 'component' : undefined,
-        )
-      ) {
-        setSearchQuery('')
-        setTarget({ key: hit?.key, preset: preset?.id })
-      }
+      navigateRef.current(
+        hit?.sectionId ?? normalizeSection(initialSection),
+        hit ? (hit.service ?? 'claude') : connectionServiceFromSection(initialSection),
+        hit?.provider,
+        hit?.focusHost ? 'component' : undefined,
+        () => {
+          setSearchQuery('')
+          setTarget({ key: hit?.key, preset: preset?.id })
+        },
+      )
     }
   }, [initialSection, sectionRequest])
 
@@ -648,11 +730,25 @@ export function SettingsPage({
   }, [target])
 
   const connectionsBusy = connectionBusy || credentialBusy || secretBusy || claudeRuntimeBusy
+
+  // 外观页名称与图标草稿的唯一离开守卫：侧栏、搜索、外部定向和返回工作台共用。
+  const draftRef = useRef<PersonalizationDraftHandle | null>(null)
+  const [pendingLeave, setPendingLeave] = useState<{ proceed: () => void } | null>(null)
+  const guardLeave = useCallback((proceed: () => void): boolean => {
+    if (!draftRef.current) return false
+    if (draftRef.current.busy) return true
+    setPendingLeave((pending) => pending ?? { proceed })
+    return true
+  }, [])
+  useEffect(() => registerSettingsLeaveGuard(guardLeave), [guardLeave])
+
   const navigateSettings = (
     section: SettingsSectionId,
     service = connectionService,
     provider?: ModelProvider,
     hostTarget?: SettingsLocation['hostTarget'],
+    /** 真正完成导航后执行；被守卫拦下时延后到用户确认离开。 */
+    onNavigated?: () => void,
   ): boolean => {
     if (section === 'connections' && service === 'opencode') section = 'agent-models'
     if (section === 'connections' && service === 'web-search') section = 'search-service'
@@ -661,8 +757,15 @@ export function SettingsPage({
       hostTarget === location.hostTarget &&
       provider === focusProvider &&
       (!['connections', 'agent-models'].includes(section) || service === connectionService)
-    )
+    ) {
+      onNavigated?.()
       return true
+    }
+    if (
+      section !== activeSection &&
+      guardLeave(() => navigateRef.current(section, service, provider, hostTarget, onNavigated))
+    )
+      return false
     if (
       ['connections', 'agent-models', 'provider-keys', 'search-service'].includes(activeSection)
     ) {
@@ -679,6 +782,7 @@ export function SettingsPage({
     setLocation({ section, service, provider, hostTarget })
     // 外部定位或搜索切换时重置表单，页内选择则沿用表单自身的清理与确认流程。
     setFormKey((key) => key + 1)
+    onNavigated?.()
     return true
   }
   const navigateRef = useRef(navigateSettings)
@@ -706,17 +810,16 @@ export function SettingsPage({
                 className="settings-search-result"
                 disabled={activeSection === 'connections' && connectionsBusy}
                 onClick={() => {
-                  if (
-                    navigateSettings(
-                      result.sectionId,
-                      result.service ?? 'claude',
-                      result.provider,
-                      result.focusHost ? 'component' : undefined,
-                    )
-                  ) {
-                    setSearchQuery('')
-                    setTarget({ key: result.key })
-                  }
+                  navigateSettings(
+                    result.sectionId,
+                    result.service ?? 'claude',
+                    result.provider,
+                    result.focusHost ? 'component' : undefined,
+                    () => {
+                      setSearchQuery('')
+                      setTarget({ key: result.key })
+                    },
+                  )
                 }}
               >
                 <span>{result.label}</span>
@@ -760,6 +863,7 @@ export function SettingsPage({
       <main ref={content} className="settings-content" data-section={activeSection}>
         {missing && <p role="alert">此设置当前不可用，请检查所在分区。</p>}
         {![
+          'appearance',
           'diagnostics',
           'components',
           'model-usage',
@@ -833,76 +937,88 @@ export function SettingsPage({
           />
         )}
         {activeSection === 'diagnostics' && <DiagnosticsSettings navigate={navigateSettings} />}
-        {activeSection === 'appearance' && <PersonalizationSettings />}
-        {activeSection === 'appearance' && <LoginStartupRow target="studio" />}
         {activeSection === 'appearance' && (
-          <section className="settings-section">
-            <h3>界面</h3>
-            <div className="settings-group">
-              <div className="settings-row" data-setting-key="theme">
-                <div className="settings-label">
-                  <span>主题</span>
-                  <span className="settings-description">选择界面主题。</span>
+          <div className="appearance-settings">
+            <div className="appearance-shell">
+              <h2 className="appearance-title">外观</h2>
+              <section className="appearance-section" aria-labelledby="appearance-interface">
+                <div className="appearance-section-head">
+                  <h3 id="appearance-interface">界面</h3>
+                  <span>立即生效</span>
                 </div>
-                <div className="settings-control">
-                  <select
-                    className="settings-select"
-                    value={theme}
-                    onChange={(event) => setTheme(event.target.value as Theme)}
-                  >
-                    <option value="dark">深色</option>
-                    <option value="light">浅色</option>
-                    <option value="system">跟随系统</option>
-                  </select>
+                <div className="settings-row" data-setting-key="theme" tabIndex={-1}>
+                  <div className="settings-label">
+                    <span id="appearance-theme-label">主题</span>
+                    <span className="settings-description">选择界面配色方案。</span>
+                  </div>
+                  <div className="settings-control">
+                    <ThemeSegmented value={theme} onChange={setTheme} />
+                  </div>
                 </div>
-              </div>
 
-              <SettingsRow settingKey="clockTimeZone" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <label htmlFor="clock-time-zone">时区</label>
-                  <span className="settings-description">
-                    状态栏、对话消息和编辑器插入的时间戳都使用此时区。
-                  </span>
-                </div>
-                <div className="settings-control">
-                  <select
-                    id="clock-time-zone"
-                    className="settings-select"
-                    value={settings.clockTimeZone}
-                    onChange={(event) => update({ clockTimeZone: event.target.value })}
-                  >
-                    {CLOCK_TIME_ZONES.map((zone) => (
-                      <option key={zone} value={zone}>
-                        {zone === 'system'
-                          ? '跟随系统'
-                          : zone === 'Asia/Shanghai'
-                            ? '中国大陆（Asia/Shanghai）'
-                            : zone}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </SettingsRow>
+                <SettingsRow settingKey="appZoomLevel" settings={settings} onReset={resetOne}>
+                  <div className="settings-label">
+                    <span>应用缩放</span>
+                    <span className="settings-description">按百分比调整界面比例，默认 100%。</span>
+                  </div>
+                  <div className="settings-control appearance-buttons">
+                    <div className="appearance-stepper">
+                      <button
+                        type="button"
+                        aria-label="缩小界面"
+                        disabled={settings.appZoomLevel <= APP_ZOOM_LEVEL_MIN}
+                        onClick={() => void stepAppZoomLevel(-1).catch(ignoreZoomError)}
+                      >
+                        −
+                      </button>
+                      <output aria-live="polite">{appZoomPercent(settings.appZoomLevel)}%</output>
+                      <button
+                        type="button"
+                        aria-label="放大界面"
+                        disabled={settings.appZoomLevel >= APP_ZOOM_LEVEL_MAX}
+                        onClick={() => void stepAppZoomLevel(1).catch(ignoreZoomError)}
+                      >
+                        +
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className="appearance-btn"
+                      disabled={settings.appZoomLevel === 0}
+                      onClick={() => void updateAppZoomLevel(0).catch(ignoreZoomError)}
+                    >
+                      恢复 100%
+                    </button>
+                  </div>
+                </SettingsRow>
 
-              <SettingsRow settingKey="appZoomLevel" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>应用缩放</span>
-                  <span className="settings-description">Electron zoom level。</span>
-                </div>
-                <div className="settings-control">
-                  <input
-                    className="settings-input"
-                    type="number"
-                    min={APP_ZOOM_LEVEL_MIN}
-                    max={APP_ZOOM_LEVEL_MAX}
-                    step={0.25}
-                    value={settings.appZoomLevel}
-                    onChange={(event) => update({ appZoomLevel: Number(event.target.value) })}
-                  />
-                </div>
-              </SettingsRow>
+                <SettingsRow settingKey="clockTimeZone" settings={settings} onReset={resetOne}>
+                  <div className="settings-label">
+                    <label htmlFor="clock-time-zone">时区</label>
+                    <span className="settings-description">
+                      状态栏、对话消息和编辑器插入的时间戳都使用此时区。
+                    </span>
+                  </div>
+                  <div className="settings-control appearance-stack">
+                    <select
+                      id="clock-time-zone"
+                      className="settings-select appearance-field"
+                      value={settings.clockTimeZone}
+                      onChange={(event) => update({ clockTimeZone: event.target.value })}
+                    >
+                      {CLOCK_TIME_ZONES.map((zone) => (
+                        <option key={zone} value={zone}>
+                          {timeZoneLabel(zone)}
+                        </option>
+                      ))}
+                    </select>
+                    <TimeZoneSample zone={settings.clockTimeZone} />
+                  </div>
+                </SettingsRow>
+              </section>
+              <PersonalizationSettings draftRef={draftRef} />
             </div>
-          </section>
+          </div>
         )}
 
         {activeSection === 'updates' && (
@@ -1758,6 +1874,26 @@ export function SettingsPage({
           </section>
         )}
       </main>
+      {pendingLeave && (
+        <UnsavedChangesDialog
+          onCancel={() => setPendingLeave(null)}
+          onDiscard={() => {
+            draftRef.current?.discard()
+            setPendingLeave(null)
+            draftRef.current = null
+            pendingLeave.proceed()
+          }}
+          onSaveAndLeave={async () => {
+            const draft = draftRef.current
+            const saved = draft ? await draft.save() : true
+            setPendingLeave(null)
+            if (saved) {
+              draftRef.current = null
+              pendingLeave.proceed()
+            }
+          }}
+        />
+      )}
     </div>
   )
 }

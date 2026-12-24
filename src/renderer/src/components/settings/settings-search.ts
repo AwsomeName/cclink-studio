@@ -32,7 +32,7 @@ export type SettingsSectionId =
   | 'voice-input'
   | 'about'
 export interface SettingHit {
-  key?: keyof AppSettings | 'externalMcp' | 'theme'
+  key?: keyof AppSettings | 'externalMcp' | 'theme' | 'desktopAlias'
   focusHost?: boolean
   sectionId: SettingsSectionId
   label: string
@@ -89,21 +89,42 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
     key: 'theme',
     label: '主题',
     description: '通用 › 外观',
-    keywords: ['theme', '外观 深色 浅色 theme'],
+    keywords: ['theme', '外观 深色 浅色 跟随系统 配色 dark light theme'],
   },
   {
     sectionId: 'appearance',
     key: 'clockTimeZone',
     label: '时区',
     description: '通用 › 外观',
-    keywords: ['clockTimeZone', '状态栏时间 timezone'],
+    keywords: ['clockTimeZone', '状态栏时间 时间戳 timezone'],
   },
   {
     sectionId: 'appearance',
     key: 'appZoomLevel',
     label: '应用缩放',
     description: '通用 › 外观',
-    keywords: ['appZoomLevel', '界面大小 zoom'],
+    keywords: ['appZoomLevel', '界面大小 界面缩放 百分比 zoom'],
+  },
+  {
+    sectionId: 'appearance',
+    key: 'workbenchName',
+    label: '工作台名称',
+    description: '通用 › 外观 › 工作台个性化',
+    keywords: ['workbenchName', '名称 工作台个性化 窗口标题 启动页 name'],
+  },
+  {
+    sectionId: 'appearance',
+    key: 'workbenchIconFile',
+    label: '工作台图标',
+    description: '通用 › 外观 › 工作台个性化',
+    keywords: ['workbenchIconFile', '图标 应用图标 Dock icon'],
+  },
+  {
+    sectionId: 'appearance',
+    key: 'desktopAlias',
+    label: '桌面替身',
+    description: '通用 › 外观 › 工作台个性化',
+    keywords: ['desktopAlias', '替身 桌面 快捷方式 alias'],
   },
   {
     sectionId: 'browser',
@@ -283,29 +304,6 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
     label: '模型用量',
     description: '查看输入、输出、缓存、活跃度与调用明细，回填和导出本地统计。',
     keywords: ['usage', 'token', '用量', '统计', '消耗', '活跃', '费用'],
-  },
-  {
-    sectionId: 'appearance',
-    label: '主题、字号与时区',
-    description: '调整主题、界面字号、缩放和状态栏时钟时区。',
-    keywords: ['theme', 'font', 'zoom', 'timezone', '主题', '字号', '缩放', '时间', '时区'],
-  },
-  {
-    sectionId: 'appearance',
-    label: '工作台个性化',
-    description: '自定义工作台名称和图标，创建桌面替身。',
-    keywords: [
-      'name',
-      'icon',
-      'alias',
-      'dock',
-      '名称',
-      '图标',
-      '替身',
-      '桌面',
-      '快捷方式',
-      '启动页',
-    ],
   },
   {
     sectionId: 'updates',
@@ -511,6 +509,13 @@ export function settingRoute(hit: SettingHit): string {
   return 'search:' + (hit.key ?? hit.sectionId + '/' + hit.label)
 }
 
+/** 已拆分的旧搜索条目，外部定向仍可能使用其路由。 */
+const LEGACY_ROUTES: Readonly<Record<string, string>> = {
+  'search:appearance/主题、字号与时区': 'search:theme',
+  'search:appearance/工作台个性化': 'search:workbenchName',
+}
+
 export function settingTarget(route?: string) {
-  return SETTINGS_SEARCH_INDEX.find((item) => settingRoute(item) === route)
+  const resolved = (route && LEGACY_ROUTES[route]) || route
+  return SETTINGS_SEARCH_INDEX.find((item) => settingRoute(item) === resolved)
 }

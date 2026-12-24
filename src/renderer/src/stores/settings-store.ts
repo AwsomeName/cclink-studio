@@ -7,6 +7,7 @@
 import { create } from 'zustand'
 import type { AppSettings } from '@shared/ipc/settings'
 import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
+import { APP_ZOOM_LEVEL_STEP, clampAppZoomLevel } from '@shared/settings-constants'
 
 type AppSettingKey = Extract<keyof AppSettings, string>
 
@@ -99,3 +100,17 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   clearError: () => set({ error: null }),
   setPermissionSaving: (saving) => set({ permissionSaving: saving }),
 }))
+
+/** 应用缩放唯一写入口：视图快捷键与外观设置共用，超出上下限时夹紧。 */
+export async function updateAppZoomLevel(level: number): Promise<void> {
+  const success = await useSettingsStore
+    .getState()
+    .updateSettings({ appZoomLevel: clampAppZoomLevel(level) })
+  if (!success) throw new Error(useSettingsStore.getState().error ?? '应用缩放更新失败')
+}
+
+/** 按固定步长放大（1）或缩小（-1）。 */
+export function stepAppZoomLevel(direction: 1 | -1): Promise<void> {
+  const current = useSettingsStore.getState().settings.appZoomLevel
+  return updateAppZoomLevel(current + direction * APP_ZOOM_LEVEL_STEP)
+}

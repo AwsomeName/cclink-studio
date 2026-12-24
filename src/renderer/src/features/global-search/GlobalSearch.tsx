@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { SymbolLibraryEntry } from '@shared/ipc/eda'
 import type { McpListing, SkillListing } from '@shared/mcp-directory'
 import { isOwnerConversationId } from '@shared/owner/profile'
+import { appZoomPercent } from '@shared/settings-constants'
 import { skillCatalog } from '@shared/skills/catalog'
 import { SEARCH_NAMES } from '@shared/web-search/web-search-types'
 import {
@@ -281,8 +282,23 @@ function SearchDialog() {
 
   function settingsRow(item: SettingHit): SearchRow {
     const { key } = item
-    const current =
-      key === 'theme' ? theme : key && key !== 'externalMcp' ? settings[key] : undefined
+    // 个性化由独立服务保存，通用设置快照中的名称可能过期，图标文件名也不应作为结果展示。
+    const current = (() => {
+      switch (key) {
+        case 'theme':
+          return theme
+        case 'appZoomLevel':
+          return `${appZoomPercent(settings.appZoomLevel)}%`
+        case 'workbenchName':
+        case 'workbenchIconFile':
+        case 'desktopAlias':
+        case 'externalMcp':
+        case undefined:
+          return undefined
+        default:
+          return settings[key]
+      }
+    })()
     return {
       id: 'settings:' + settingRoute(item),
       kind: 'Studio 设置',

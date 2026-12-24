@@ -1,0 +1,352 @@
+/* Studio 设置 › 通用 › 外观。外层保持设置页全宽，内容列上限 940px；仅作用于外观页与离开确认框。 */
+.settings-page .appearance-settings {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+.appearance-settings .appearance-shell {
+  width: 100%;
+  max-width: 940px;
+}
+.appearance-settings .appearance-title {
+  margin: 0 0 18px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.appearance-settings .appearance-section {
+  margin: 0 0 22px;
+}
+.appearance-settings .appearance-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+.appearance-settings .appearance-section-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.appearance-settings .appearance-section-head span,
+.appearance-settings .appearance-meta,
+.appearance-settings .appearance-field-foot {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* 单项恢复按钮始终预留空间，修改选项后保持控件对齐。 */
+.appearance-settings .settings-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(180px, 340px) minmax(240px, 380px) 24px;
+  column-gap: 32px;
+  row-gap: 8px;
+  align-items: center;
+  justify-content: start;
+  padding: 10px 16px;
+}
+.appearance-settings .settings-row.modified {
+  border-left: 0;
+}
+.appearance-settings .settings-row > .settings-label {
+  grid-column: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.appearance-settings .settings-row > .settings-control {
+  grid-column: 2;
+  min-width: 0;
+}
+.appearance-settings .settings-row > .settings-reset-setting {
+  grid-column: 3;
+  justify-self: center;
+}
+.appearance-settings .settings-row > .settings-modified-dot {
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  transform: translateY(-50%);
+}
+.appearance-settings .settings-label label,
+.appearance-settings .settings-label > span:first-child {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.appearance-settings .settings-description {
+  font-size: 12px;
+}
+
+.appearance-settings .appearance-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.appearance-settings .appearance-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.appearance-settings .settings-control .appearance-field {
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+}
+.appearance-settings .appearance-field-foot {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.appearance-settings .appearance-clock {
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 主题三段切换 */
+.appearance-settings .appearance-segmented {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-workbench) 70%, var(--bg-input));
+}
+.appearance-settings .appearance-segmented button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.appearance-settings .appearance-segmented button:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.appearance-settings .appearance-segmented button[aria-checked='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text-primary);
+}
+.appearance-settings .appearance-swatch {
+  flex: none;
+  width: 14px;
+  height: 10px;
+  border: 1px solid color-mix(in srgb, var(--text-secondary) 55%, transparent);
+  border-radius: 2px;
+}
+.appearance-settings .appearance-swatch.dark {
+  background: linear-gradient(90deg, #1b1d21 38%, #2a2d33 38%);
+}
+.appearance-settings .appearance-swatch.light {
+  background: linear-gradient(90deg, #e5e8ee 38%, #ffffff 38%);
+}
+.appearance-settings .appearance-swatch.system {
+  background: linear-gradient(135deg, #1e2024 50%, #f4f6f9 50%);
+}
+
+/* 缩放步进 */
+.appearance-settings .appearance-stepper {
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-workbench) 70%, var(--bg-input));
+}
+.appearance-settings .appearance-stepper button {
+  width: 30px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.appearance-settings .appearance-stepper button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.appearance-settings .appearance-stepper button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+.appearance-settings .appearance-stepper output {
+  min-width: 56px;
+  padding: 0 8px;
+  border-inline: 1px solid var(--border-color);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  line-height: 28px;
+  text-align: center;
+}
+
+/* 按钮 */
+.appearance-settings .appearance-btn,
+.settings-unsaved-dialog button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--bg-workbench) 70%, var(--bg-input));
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.appearance-settings .appearance-btn:hover:not(:disabled),
+.settings-unsaved-dialog button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.appearance-settings .appearance-btn.primary,
+.settings-unsaved-dialog button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+.appearance-settings .appearance-btn.primary:hover:not(:disabled),
+.settings-unsaved-dialog button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.appearance-settings .appearance-btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.appearance-settings .appearance-btn:disabled,
+.settings-unsaved-dialog button:disabled {
+  cursor: default;
+  opacity: 0.42;
+}
+.appearance-settings :is(button, select, input):focus-visible,
+.settings-unsaved-dialog button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 1px;
+}
+
+/* 个性化预览 */
+.appearance-settings .appearance-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 10px 0 12px;
+}
+.appearance-settings .appearance-identity img,
+.appearance-settings .appearance-identity svg {
+  flex: none;
+  width: 48px;
+  height: 48px;
+}
+.appearance-settings .appearance-identity-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.appearance-settings .appearance-identity-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.appearance-settings .appearance-identity-name strong {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.appearance-settings .appearance-badge-warn {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  color: #d48a1c;
+  font-size: 11px;
+  line-height: 19px;
+}
+.appearance-settings .appearance-actions-row {
+  padding-top: 4px;
+}
+.appearance-settings .appearance-subdivider {
+  margin: 2px 0 6px;
+  border: 0;
+  border-top: 1px solid var(--border-color);
+}
+.appearance-settings .appearance-note {
+  margin: 8px 0 0;
+}
+
+/* 窄容器折行：说明与控件上下排列，恢复槽位保持在右侧。 */
+@container settings-content (max-width: 570px) {
+  .appearance-settings .settings-row {
+    grid-template-columns: minmax(0, 1fr) 24px;
+    column-gap: 8px;
+  }
+  .appearance-settings .settings-row > .settings-label,
+  .appearance-settings .settings-row > .settings-control {
+    grid-column: 1;
+  }
+  .appearance-settings .settings-row > .settings-reset-setting {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .appearance-settings .appearance-actions-row > .settings-label {
+    display: none;
+  }
+}
+
+/* 未保存更改确认框，跟随主题变量。 */
+.settings-unsaved-dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+.settings-unsaved-dialog {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: min(400px, 100vw - 32px);
+  margin: auto;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-sidebar, var(--bg-primary));
+  box-shadow: 0 18px 48px color-mix(in srgb, #000 40%, transparent);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.settings-unsaved-dialog h2 {
+  margin: 0 0 6px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.settings-unsaved-dialog p {
+  margin: 0 0 16px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.settings-unsaved-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}

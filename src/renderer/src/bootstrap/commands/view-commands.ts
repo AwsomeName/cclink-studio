@@ -1,29 +1,14 @@
 import { macShortcut } from '@shared/keybindings'
 import type { Command } from '../../stores/command-store'
-import { useSettingsStore } from '../../stores/settings-store'
+import { stepAppZoomLevel, updateAppZoomLevel } from '../../stores/settings-store'
 import { useThemeStore } from '../../stores/theme-store'
 import { useUIStore } from '../../stores/ui-store'
-import {
-  APP_ZOOM_LEVEL_MAX,
-  APP_ZOOM_LEVEL_MIN,
-  APP_ZOOM_LEVEL_STEP,
-} from '@shared/settings-constants'
 
 interface ViewCommandDeps {
   toggleSidebar: () => void
   toggleAgentPanel: () => void
   focusAgentPanel: () => void
   resetAgentLayout: () => void
-}
-
-function clampAppZoomLevel(level: number): number {
-  return Math.min(APP_ZOOM_LEVEL_MAX, Math.max(APP_ZOOM_LEVEL_MIN, level))
-}
-
-async function updateAppZoomLevel(level: number): Promise<void> {
-  const store = useSettingsStore.getState()
-  const success = await store.updateSettings({ appZoomLevel: clampAppZoomLevel(level) })
-  if (!success) throw new Error(useSettingsStore.getState().error ?? '应用缩放更新失败')
 }
 
 export function createViewCommands(deps: ViewCommandDeps): Command[] {
@@ -80,16 +65,14 @@ export function createViewCommands(deps: ViewCommandDeps): Command[] {
       ),
       label: '放大界面',
       category: '视图',
-      action: () =>
-        updateAppZoomLevel(useSettingsStore.getState().settings.appZoomLevel + APP_ZOOM_LEVEL_STEP),
+      action: () => stepAppZoomLevel(1),
     },
     {
       id: 'view.zoomOut',
       ...macShortcut('interface', { code: 'Minus', modifiers: ['primary'] }),
       label: '缩小界面',
       category: '视图',
-      action: () =>
-        updateAppZoomLevel(useSettingsStore.getState().settings.appZoomLevel - APP_ZOOM_LEVEL_STEP),
+      action: () => stepAppZoomLevel(-1),
     },
     {
       id: 'view.zoomReset',

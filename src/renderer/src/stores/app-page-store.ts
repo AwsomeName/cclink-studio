@@ -27,25 +27,51 @@ interface AppPageState {
   showWorkbench: () => void
 }
 
-export const useAppPageStore = create<AppPageState>((set) => ({
-  page: 'workbench',
-  settingsSection: undefined,
-  settingsRequest: 0,
-  openWechat: () => set({ page: 'wechat' }),
-  openProjectHub: (from) => set({ page: 'project-hub', ...(from && { hubReturnTarget: from }) }),
-  openSettings: (section, onCloudVerified) =>
-    set((state) => {
-      // 已在设置中时，普通打开命令不能重放此前的定向请求。
-      if (state.page === 'settings' && !section && !onCloudVerified) return state
-      return {
-        page: 'settings',
-        onCloudVerified,
-        settingsSection: section,
-        settingsRequest: state.settingsRequest + 1,
-      }
-    }),
-  showWorkbench: () =>
-    set((state) =>
-      state.page === 'workbench' ? state : { page: 'workbench', onCloudVerified: undefined },
-    ),
-}))
+/**
+ * 离开 Studio 设置前的未保存草稿守卫。返回 true 表示已拦截，
+ * 用户确认后由守卫调用 proceed 重新发起同一次离开。
+ */
+export type SettingsLeaveGuard = (proceed: () => void) => boolean
+let settingsLeaveGuard: SettingsLeaveGuard | null = null
+
+export function registerSettingsLeaveGuard(guard: SettingsLeaveGuard): () => void {
+  settingsLeaveGuard = guard
+  return () => {
+    if (settingsLeaveGuard === guard) settingsLeaveGuard = null
+  }
+}
+
+export const useAppPageStore = create<AppPageState>((set, get) => {
+  // 只拦截从设置页离开；其他页面之间的切换保持原样。
+  const leaveBlocked = (retry: () => void): boolean =>
+    get().page === 'settings' && (settingsLeaveGuard?.(retry) ?? false)
+  return {
+    page: 'workbench',
+    settingsSection: undefined,
+    settingsRequest: 0,
+    openWechat: () => {
+      if (leaveBlocked(() => get().openWechat())) return
+      set({ page: 'wechat' })
+    },
+    openProjectHub: (from) => {
+      if (leaveBlocked(() => get().openProjectHub(from))) return
+      set({ page: 'project-hub', ...(from && { hubReturnTarget: from }) })
+    },
+    openSettings: (section, onCloudVerified) =>
+      set((state) => {
+        // 已在设置中时，普通打开命令不能重放此前的定向请求。
+        if (state.page === 'settings' && !section && !onCloudVerified) return state
+        return {
+          page: 'settings',
+          onCloudVerified,
+          settingsSection: section,
+          settingsRequest: state.settingsRequest + 1,
+        }
+      }),
+    showWorkbench: () => {
+      if (get().page === 'workbench') return
+      if (leaveBlocked(() => get().showWorkbench())) return
+      set({ page: 'workbench', onCloudVerified: undefined })
+    },
+  }
+})

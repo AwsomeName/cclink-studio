@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useImperativeHandle, useState, type RefObject } from 'react'
 import {
   WORKBENCH_NAME_MAX_LENGTH,
   type DesktopAliasAction,
@@ -43,7 +43,15 @@ function aliasDescription(
   )
 }
 
-export function PersonalizationSettings(): React.ReactElement {
+export interface PersonalizationDraftHandle {
+  busy: boolean
+  save: () => Promise<boolean>
+  discard: () => void
+}
+
+type DraftProps = { draftRef: RefObject<PersonalizationDraftHandle | null> }
+
+export function PersonalizationSettings({ draftRef }: DraftProps): React.ReactElement {
   const revision = usePersonalizationStore((state) => state.appearance?.resetRevision ?? 0)
   const load = usePersonalizationStore((state) => state.load)
   const loadAlias = usePersonalizationStore((state) => state.loadAlias)
@@ -58,10 +66,10 @@ export function PersonalizationSettings(): React.ReactElement {
   }, [load, loadAlias])
 
   // 仅在主进程确认重置后丢弃草稿和旧的重试提示，普通刷新保留编辑状态。
-  return <PersonalizationForm key={revision} />
+  return <PersonalizationForm key={revision} draftRef={draftRef} />
 }
 
-function PersonalizationForm(): React.ReactElement {
+function PersonalizationForm({ draftRef }: DraftProps): React.ReactElement {
   const appearance = usePersonalizationStore((state) => state.appearance)
   const alias = usePersonalizationStore((state) => state.alias)
   const loadAlias = usePersonalizationStore((state) => state.loadAlias)
@@ -87,6 +95,7 @@ function PersonalizationForm(): React.ReactElement {
     iconDraft?.kind === 'draft' ||
     (iconDraft?.kind === 'default' && savedIcon !== null)
   const customized = Boolean(savedName || savedIcon)
+  const draftIsDefault = !normalizeWorkbenchName(name) && icon === null
 
   const existing = alias?.status === 'synced' || alias?.status === 'outdated'
   const action = existing ? 'update' : 'create'
@@ -131,8 +140,18 @@ function PersonalizationForm(): React.ReactElement {
         })
     })
 
-  const commit = (input: PersonalizationSaveInput | null, aliasAction?: DesktopAliasAction): void =>
-    void run(async () => {
+  const discard = (): void => {
+    setNameDraft(null)
+    setIconDraft(null)
+  }
+
+  /** 成功且没有任何警告时返回 true。 */
+  const commit = async (
+    input: PersonalizationSaveInput | null,
+    aliasAction?: DesktopAliasAction,
+  ): Promise<boolean> => {
+    let completed = false
+    await run(async () => {
       const result = input
         ? await save({ ...input, aliasAction, resetRevision: appearance?.resetRevision ?? 0 })
         : await createDesktopAlias(action)
@@ -158,7 +177,16 @@ function PersonalizationForm(): React.ReactElement {
         const verb = aliasAction === 'create' ? '创建' : '更新'
         showToast(`已${verb}替身「${target.fileName}」`, 'success')
       } else showToast('个性化设置已保存', 'success')
+      completed = true
     })
+    return completed
+  }
+
+  const saveDraft = (): Promise<boolean> => commit(draft, existing ? 'update' : undefined)
+  useImperativeHandle<PersonalizationDraftHandle | null, PersonalizationDraftHandle | null>(
+    draftRef,
+    () => (dirty || busy ? { busy, save: saveDraft, discard } : null),
+  )
 
   const reveal = (): void =>
     void run(async () => {
@@ -169,118 +197,161 @@ function PersonalizationForm(): React.ReactElement {
       }
     })
 
+  const status = dirty
+    ? '有未保存更改，保存后生效。'
+    : customized
+      ? '已应用自定义名称或图标。'
+      : '使用默认名称与图标。'
+
   return (
-    <section className="settings-section personalization-settings">
-      <h3>工作台个性化</h3>
-      <div className="settings-group">
-        <div className="settings-row">
-          <div className="personalization-preview" aria-label="预览">
-            {icon ? <img src={icon} alt="" /> : <DefaultStudioLogo size={64} />}
+    <section
+      className="appearance-section personalization-settings"
+      aria-labelledby="appearance-personalization"
+    >
+      <div className="appearance-section-head">
+        <h3 id="appearance-personalization">工作台个性化</h3>
+        <span>需保存生效</span>
+      </div>
+      <div className="appearance-identity" aria-label="预览">
+        {icon ? <img src={icon} alt="" /> : <DefaultStudioLogo size={48} />}
+        <div className="appearance-identity-info">
+          <div className="appearance-identity-name">
             <strong>{previewName}</strong>
-            {dirty && <small>未保存</small>}
+            {dirty && <small className="appearance-badge-warn">未保存</small>}
           </div>
+          <span className="settings-description">{status}</span>
         </div>
-        <div className="settings-row">
-          <div className="settings-label">
-            <label htmlFor="workbench-name">名称</label>
-            <span className="settings-description">
-              用在启动页、工作台顶部和窗口标题。留空使用默认名称。
+      </div>
+
+      <div className="settings-row" data-setting-key="workbenchName" tabIndex={-1}>
+        <div className="settings-label">
+          <label htmlFor="workbench-name">名称</label>
+          <span className="settings-description">用于启动页、顶部和窗口标题，留空使用默认。</span>
+        </div>
+        <div className="settings-control appearance-stack">
+          <input
+            id="workbench-name"
+            className="settings-input appearance-field"
+            type="text"
+            value={name}
+            maxLength={WORKBENCH_NAME_MAX_LENGTH}
+            placeholder={defaultName}
+            autoComplete="off"
+            disabled={busy}
+            onChange={(event) => setNameDraft(event.target.value)}
+          />
+          <div className="appearance-field-foot">
+            <span>最多 {WORKBENCH_NAME_MAX_LENGTH} 个字符</span>
+            <span>
+              {name.length} / {WORKBENCH_NAME_MAX_LENGTH}
             </span>
-          </div>
-          <div className="settings-control">
-            <input
-              id="workbench-name"
-              className="settings-input personalization-name"
-              type="text"
-              value={name}
-              maxLength={WORKBENCH_NAME_MAX_LENGTH}
-              placeholder={defaultName}
-              disabled={busy}
-              onChange={(event) => setNameDraft(event.target.value)}
-            />
-          </div>
-        </div>
-        <div className="settings-row">
-          <div className="settings-label">
-            <span>图标</span>
-            <span className="settings-description">
-              {icon ? '照片会裁成圆角方形，带透明背景的图片保持原样。' : '正在使用应用自带图标。'}
-              图片只保存在本机。
-            </span>
-          </div>
-          <div className="settings-control personalization-actions">
-            <button type="button" disabled={busy} onClick={choose}>
-              选择图片…
-            </button>
-            {icon && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setIconDraft({ kind: 'default' })}
-              >
-                用默认图标
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="settings-row personalization-commit">
-          <div className="personalization-actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={busy || !dirty || !appearance}
-              onClick={() => commit(draft, existing ? 'update' : undefined)}
-            >
-              {existing && dirty ? '保存并更新替身' : '保存'}
-            </button>
-            <button
-              type="button"
-              disabled={busy || (!customized && !dirty)}
-              onClick={() =>
-                commit({ name: '', icon: { kind: 'default' } }, existing ? 'update' : undefined)
-              }
-            >
-              恢复默认
-            </button>
-          </div>
-        </div>
-        <div className="settings-row">
-          <div className="settings-label">
-            <span>桌面替身</span>
-            <span className="settings-description" data-alias-status={alias?.status}>
-              {aliasDescription(
-                alias,
-                dirty,
-                aliasFileName(previewName, defaultName),
-                aliasFileName(savedName, defaultName),
-              )}
-            </span>
-          </div>
-          <div className="settings-control personalization-actions">
-            {alias?.supported && existing && (
-              <button type="button" disabled={busy} onClick={reveal}>
-                在 Finder 中显示
-              </button>
-            )}
-            {alias?.supported && (!existing || (!dirty && alias.status === 'outdated')) && (
-              <button
-                type="button"
-                className="primary"
-                disabled={busy || !appearance}
-                onClick={() => commit(dirty ? draft : null, action)}
-              >
-                {aliasButton}
-              </button>
-            )}
           </div>
         </div>
       </div>
+
+      <div className="settings-row" data-setting-key="workbenchIconFile" tabIndex={-1}>
+        <div className="settings-label">
+          <span>图标</span>
+          <span className="settings-description">
+            {icon ? '照片会裁成圆角方形，带透明背景的图片保持原样。' : '正在使用应用自带图标。'}
+            图片只保存在本机。
+          </span>
+        </div>
+        <div className="settings-control appearance-buttons">
+          <button type="button" className="appearance-btn" disabled={busy} onClick={choose}>
+            选择图片…
+          </button>
+          <button
+            type="button"
+            className="appearance-btn"
+            disabled={busy || !icon}
+            onClick={() => setIconDraft({ kind: 'default' })}
+          >
+            用默认图标
+          </button>
+        </div>
+      </div>
+
+      <div className="settings-row appearance-actions-row">
+        <div className="settings-label" aria-hidden="true" />
+        <div className="settings-control appearance-buttons">
+          <button
+            type="button"
+            className="appearance-btn primary"
+            disabled={busy || !dirty || !appearance}
+            onClick={() => void saveDraft()}
+          >
+            {existing && dirty ? '保存并更新替身' : '保存'}
+          </button>
+          <button
+            type="button"
+            className="appearance-btn"
+            title="只更改草稿，保存后生效"
+            disabled={busy || !appearance || draftIsDefault}
+            onClick={() => {
+              setNameDraft('')
+              setIconDraft({ kind: 'default' })
+            }}
+          >
+            恢复默认名称与图标
+          </button>
+          {dirty && (
+            <button
+              type="button"
+              className="appearance-btn ghost"
+              disabled={busy}
+              onClick={discard}
+            >
+              放弃更改
+            </button>
+          )}
+        </div>
+      </div>
+
+      <hr className="appearance-subdivider" />
+
+      <div className="settings-row" data-setting-key="desktopAlias" tabIndex={-1}>
+        <div className="settings-label">
+          <span>桌面替身</span>
+          <span className="settings-description">创建使用当前名称与图标的桌面快捷入口。</span>
+        </div>
+        <div className="settings-control appearance-stack">
+          {alias?.supported && (
+            <div className="appearance-buttons">
+              {existing && (
+                <button type="button" className="appearance-btn" disabled={busy} onClick={reveal}>
+                  在 Finder 中显示
+                </button>
+              )}
+              {(!existing || (!dirty && alias.status === 'outdated')) && (
+                <button
+                  type="button"
+                  className="appearance-btn"
+                  disabled={busy || !appearance}
+                  onClick={() => void commit(dirty ? draft : null, action)}
+                >
+                  {aliasButton}
+                </button>
+              )}
+            </div>
+          )}
+          <span className="appearance-meta" data-alias-status={alias?.status}>
+            {aliasDescription(
+              alias,
+              dirty,
+              aliasFileName(previewName, defaultName),
+              aliasFileName(savedName, defaultName),
+            )}
+          </span>
+        </div>
+      </div>
+
       {error && (
         <div role="alert" className="settings-error">
           {error}
         </div>
       )}
-      <p className="settings-description">
+      <p className="settings-description appearance-note">
         在 macOS 安装版中，保存的图标也用于 Dock。将 Studio 保留在 Dock
         后，退出时由系统加载插件继续显示。 Dock 悬停名称、左上角菜单里的应用名和「应用程序」里的
         Studio 保持原样。

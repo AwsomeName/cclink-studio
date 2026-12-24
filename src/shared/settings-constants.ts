@@ -260,6 +260,15 @@ export const APP_ZOOM_LEVEL_MAX = 5
 /** 约等于每次放大或缩小 10%。 */
 export const APP_ZOOM_LEVEL_STEP = 0.5
 
+export function clampAppZoomLevel(level: number): number {
+  return Math.min(APP_ZOOM_LEVEL_MAX, Math.max(APP_ZOOM_LEVEL_MIN, level))
+}
+
+/** Electron zoom level 换算成界面百分比（0 = 100%）。 */
+export function appZoomPercent(level: number): number {
+  return Math.round(100 * 1.2 ** level)
+}
+
 /** 所有提供商的预设（唯一权威来源） */
 export const PROVIDER_PRESETS: Record<Provider, ProviderPreset> = {
   anthropic: {

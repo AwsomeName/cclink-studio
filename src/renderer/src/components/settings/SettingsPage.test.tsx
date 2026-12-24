@@ -5,6 +5,7 @@ import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
 import { useSettingsStore } from '../../stores'
 import { useCommandStore } from '../../stores/command-store'
 import { SettingsPage } from './SettingsPage'
+import { searchSettings, settingRoute, settingTarget } from './settings-search'
 
 beforeEach(() => {
   vi.stubGlobal('React', React)
@@ -37,6 +38,38 @@ describe('Studio 设置位置', () => {
   ])('损坏或过期的位置 %s 回退到首次打开页', (raw) => {
     vi.stubGlobal('localStorage', { getItem: () => raw })
     expect(renderToStaticMarkup(<SettingsPage />)).toContain('data-section="provider-keys"')
+  })
+})
+
+describe('外观', () => {
+  it('先显示即时生效的界面选项，再显示单独保存的个性化设置', () => {
+    useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS }, loading: false })
+    const markup = renderToStaticMarkup(<SettingsPage initialSection="appearance" />)
+    const content = markup.slice(markup.indexOf('<main'))
+    const items = ['主题', '应用缩放', '时区', '工作台个性化', '桌面替身']
+    let previous = -1
+    for (const label of items) {
+      const position = content.indexOf(label)
+      expect(position, label).toBeGreaterThan(previous)
+      previous = position
+    }
+    expect(content).toContain('100%')
+    expect(content).not.toMatch(/恢复所有设置|登录系统后自动启动|Electron zoom level/)
+  })
+
+  it('能分别定位外观选项，字号仍归编辑器', () => {
+    const routes = ['主题', '应用缩放', '时区', '工作台名称', '图标', '桌面替身'].map((query) => {
+      const hit = searchSettings(query).find((item) => item.sectionId === 'appearance')
+      expect(hit, query).toBeDefined()
+      const route = settingRoute(hit!)
+      expect(settingTarget(route)).toBe(hit)
+      return route
+    })
+    expect(new Set(routes).size).toBe(routes.length)
+    expect(searchSettings('字号').some((item) => item.sectionId === 'appearance')).toBe(false)
+    expect(searchSettings('字号')[0].sectionId).toBe('editor')
+    expect(settingTarget('search:appearance/主题、字号与时区')?.key).toBe('theme')
+    expect(settingTarget('search:appearance/工作台个性化')?.key).toBe('workbenchName')
   })
 })
 
