@@ -340,6 +340,8 @@ export interface WebAffair {
   waitPlans: WebAffairWaitPlan[]
   flowProposals: WebAffairFlowProposal[]
   templateRef?: WebAffairTemplateRef
+  /** Bound physical device. Account and original files stay in the affair's references. */
+  phoneDelivery?: { serial: string }
   articlePublishing?: ArticlePublishingState
   imageResearch?: ImageResearchState
   events: WebAffairEvent[]
@@ -385,6 +387,7 @@ export interface WebAffairChangedPayload {
 }
 
 export interface CreateWebAffairInput {
+  phoneDelivery?: { serial: string }
   title: string
   objective: string
   principalId: string

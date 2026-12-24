@@ -1,3 +1,4 @@
+import { finalDraftBody, readFinalDraftFields } from '../../shared/article-publishing/final-draft'
 import {
   PublishingPageAccess,
   publishingTaskBinding,
@@ -3046,7 +3047,11 @@ export class ArticlePublishingService {
     const blockers: string[] = []
     const warnings: string[] = []
     const byIdentity = new Map<string, ArticlePublishingAsset>()
-    for (const reference of collectImageReferences(snapshot.content)) {
+    const body = finalDraftBody(snapshot.content)
+    const skipped = snapshot.content.length - body.length
+    for (const reference of collectImageReferences(body)) {
+      reference.start += skipped
+      reference.end += skipped
       if (isExternalMarkdownDestination(reference.destination)) {
         const current = byIdentity.get(`remote:${reference.destination}`)
         const occurrence = { start: reference.start, end: reference.end, alt: reference.alt }
@@ -3119,6 +3124,14 @@ export class ArticlePublishingService {
       },
       title: extractTitle(snapshot.content, markdownPath),
       summary: extractSummary(snapshot.content),
+      ...(skipped
+        ? {
+            platformFields: {
+              csdn: readFinalDraftFields(snapshot.content, 'csdn'),
+              zhihu: readFinalDraftFields(snapshot.content, 'zhihu'),
+            },
+          }
+        : {}),
       assets: [...byIdentity.values()],
       blockers: [...new Set(blockers)],
       warnings: [...new Set(warnings)],

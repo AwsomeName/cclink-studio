@@ -176,7 +176,7 @@
   }
 }
 /* Same selected Tab, presented in-page instead of a duplicate secondary sidebar. */
-.workbench > .company-navigation {
+.editor-group > .company-navigation {
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
@@ -186,17 +186,17 @@
   border-bottom: 1px solid var(--border-color);
   flex-shrink: 0;
 }
-.workbench > .company-navigation button {
+.editor-group > .company-navigation button {
   width: auto;
   border-color: transparent;
   background: transparent;
 }
-.workbench > .company-navigation button[aria-current='page'] {
+.editor-group > .company-navigation button[aria-current='page'] {
   background: var(--bg-hover);
   color: var(--text-primary);
   border-color: var(--border-color);
 }
-.workbench > .company-navigation .company-binding-settings {
+.editor-group > .company-navigation .company-binding-settings {
   margin-left: auto;
   color: var(--text-secondary);
   font-size: 11px;

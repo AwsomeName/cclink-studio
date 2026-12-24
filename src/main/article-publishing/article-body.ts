@@ -1,3 +1,4 @@
+import { finalDraftBody } from '../../shared/article-publishing/final-draft'
 import { readFile, stat } from 'node:fs/promises'
 import MarkdownIt from 'markdown-it'
 import type { ArticlePublishingState } from '../../shared/article-publishing/article-publishing-types'
@@ -23,12 +24,14 @@ export async function prepareArticleMarkdown(state: ArticlePublishingState): Pro
     .sort((a, b) => b.start - a.start)
   for (const occurrence of replacements)
     markdown = markdown.slice(0, occurrence.start) + occurrence.url + markdown.slice(occurrence.end)
-  return markdown
+  return finalDraftBody(markdown)
 }
 
 /** Frozen source rendered before platform image URLs exist. Used only for text comparison. */
 export async function prepareArticleUnresolvedBody(state: ArticlePublishingState): Promise<string> {
-  return new MarkdownIt({ html: false, linkify: false }).render(await readFrozenMarkdown(state))
+  return new MarkdownIt({ html: false, linkify: false }).render(
+    finalDraftBody(await readFrozenMarkdown(state)),
+  )
 }
 
 export async function prepareArticleBody(state: ArticlePublishingState): Promise<string> {

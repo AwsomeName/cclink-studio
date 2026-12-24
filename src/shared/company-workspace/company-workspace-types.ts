@@ -87,6 +87,8 @@ export interface CompanyConversationSource {
 export interface CompanyPublishingSource {
   id: string
   title: string
+  accountId?: string
+  phoneDelivery?: { serial: string; markdownPath: string; stage: string }
   /** Verified public-result status owned by WebAffair. */
   status: string
   /** Execution status owned by WebAffair (for example waiting-human); absent for older sources. */

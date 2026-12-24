@@ -1,3 +1,4 @@
+import { articlePlatformForOrigin } from '../../shared/article-publishing/final-draft'
 import {
   projectWebWork,
   webNeedsCleanup,
@@ -39,7 +40,7 @@ import {
 import type { ArticlePublishingDetailResult } from '../../shared/article-publishing/article-publishing-types'
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { basename, resolve, relative, isAbsolute } from 'node:path'
 import type {
   WebResourceLaunchDescriptor,
   WebResourceOperationResult,
@@ -147,6 +148,42 @@ import {
 } from '../../shared/article-publishing/platform-draft-anchor'
 
 const AFFAIR_LIMIT = 1_000
+
+// Run inside the existing serialized create operation, including when two windows
+// choose different channels concurrently. A retry belongs to its original affair.
+function deliveryConflict(
+  affairs: WebAffair[],
+  workspaceId: string,
+  accountId: string,
+  markdownPath: string,
+  channel: 'phone' | 'web',
+): string | undefined {
+  const path = resolve(markdownPath)
+  for (const affair of affairs) {
+    if (affair.workspaceId !== workspaceId || !affair.accountIds.includes(accountId)) continue
+    if (affair.phoneDelivery && resolve(affair.materials[0].path) === path) {
+      if (
+        ['failed', 'cancelled'].includes(affair.status) &&
+        affair.flow.nodes[0].status !== 'completed'
+      )
+        continue
+      return '此账号的同一定稿已有手机交接，请回到原任务核对，不能重复投递'
+    }
+    const publishing = affair.articlePublishing
+    if (!publishing || resolve(publishing.source.markdownPath) !== path) continue
+    const submitted =
+      publishing.publication.status !== 'not-started' ||
+      publishing.sideEffects.some(
+        (effect) =>
+          effect.kind === 'publish' &&
+          ['reserved', 'dispatched', 'result-unknown'].includes(effect.status),
+      )
+    if (submitted) return '此账号已提交或结果待核验，请回到原发布任务核验，不能重复投递'
+    if (channel === 'phone' && !['failed', 'cancelled'].includes(publishing.execution.status))
+      return '此账号的同一定稿已有 Web 任务，请先处理原任务'
+  }
+  return undefined
+}
 const EVENT_LIMIT = 2_000
 const TERMINAL_ATTEMPT_STATUSES = new Set<WebAffairAttempt['status']>([
   'succeeded',
@@ -2101,6 +2138,35 @@ export class WebAffairService {
     return this.enqueueScoped(input.affairId, workspaceId, () => this.updateNodeNow(input))
   }
 
+  /** Only called by the device service after all push operations returned successfully. */
+  recordPhoneTransfer(
+    affairId: string,
+    workspaceId: string,
+    expectedUpdate: string,
+    count: number,
+  ) {
+    return this.enqueueScoped(affairId, workspaceId, async () => {
+      const affair = this.findAffair(affairId)
+      if (
+        !affair?.phoneDelivery ||
+        affair.updatedAt !== expectedUpdate ||
+        affair.materials.length !== count ||
+        affair.flow.nodes[0].status !== 'ready'
+      )
+        return this.transitionError('手机投递已变化，请刷新原任务')
+      return this.updateNodeNow(
+        {
+          workspaceRef: affair.workspaceRef,
+          affairId,
+          nodeId: affair.flow.nodes[0].id,
+          status: 'completed',
+          resultNote: `已传送 ${count} 个文件到 Download/CCLink/${affairId}`,
+        },
+        true,
+      )
+    })
+  }
+
   reviseFlow(input: ReviseWebAffairFlowInput, workspaceId: string) {
     return this.enqueueScoped(input.affairId, workspaceId, () => this.reviseFlowNow(input))
   }
@@ -2201,10 +2267,41 @@ export class WebAffairService {
       return this.resourceError('所选账号已归档')
     }
 
+    if (input.phoneDelivery) {
+      if (
+        input.workspaceRef.kind !== 'local' ||
+        effectiveAccountIds.length !== 1 ||
+        accounts[0]?.mergedIntoAccountId ||
+        groups.length ||
+        input.templateRef ||
+        input.nodeTitles.length !== 3 ||
+        !/\.(md|markdown)$/iu.test(input.materialPaths[0] ?? '')
+      )
+        return this.invalid('手机投递需要一个有效账号和一份本地定稿')
+      const root = input.workspaceRef.path
+      if (
+        input.materialPaths.some((path) => {
+          const rel = relative(root, path)
+          return !rel || isAbsolute(rel) || /^\.\.(?:[\\/]|$)/u.test(rel)
+        })
+      )
+        return this.invalid('手机投递的文件必须属于当前工作空间')
+      const conflict = deliveryConflict(
+        this.snapshot.affairs,
+        workspaceId,
+        effectiveAccountIds[0],
+        input.materialPaths[0],
+        'phone',
+      )
+      if (conflict) return this.invalid(conflict)
+    }
+
     const now = this.timestamp()
     const materials = await Promise.all(
       input.materialPaths.map((path) => this.createMaterial(path, now)),
     )
+    if (input.phoneDelivery && materials.some((item) => item.state !== 'available'))
+      return this.invalid('手机投递的定稿或配图已不可用')
     const template = input.templateRef
       ? WEB_AFFAIR_CATALOG.templates.find(
           (item) =>
@@ -2218,7 +2315,7 @@ export class WebAffairService {
       return createNode({
         title,
         description: definition?.description,
-        type: definition?.nodeType,
+        type: input.phoneDelivery ? 'human-task' : definition?.nodeType,
         catalogId: definition?.id,
         status: index === 0 ? 'ready' : 'blocked',
         executor: definition?.executor ?? 'user',
@@ -2231,6 +2328,7 @@ export class WebAffairService {
     const affair: WebAffair = {
       id: randomUUID(),
       kind: 'generic',
+      ...(input.phoneDelivery && { phoneDelivery: input.phoneDelivery }),
       workspaceId,
       title: input.title,
       objective: input.objective,
@@ -2350,37 +2448,21 @@ export class WebAffairService {
     if (!this.snapshot) return this.unavailable()
     if (this.snapshot.affairs.length >= AFFAIR_LIMIT) return this.limit('事务数量已达到限制')
     if (input.preview.blockers.length > 0) return this.invalid(input.preview.blockers.join('；'))
+    const conflict = deliveryConflict(
+      this.snapshot.affairs,
+      workspaceId,
+      input.accountId,
+      input.preview.source.markdownPath,
+      'web',
+    )
+    if (conflict) return this.invalid(conflict)
     const resources = this.getWebResources()
     const account = resources?.accounts.find(
       (item) => item.id === input.accountId && !item.archivedAt && !item.mergedIntoAccountId,
     )
     const website = resources?.websites.find((item) => item.id === account?.websiteId)
     if (!account || !website) return this.resourceError('所选 CSDN 账号不存在或已归档')
-    let hostname = ''
-    try {
-      hostname = new URL(website.origin).hostname.toLowerCase()
-    } catch {
-      return this.resourceError('所选网站 Origin 无效')
-    }
-    const adapterId = ['passport.bilibili.com', 't.bilibili.com', 'space.bilibili.com'].includes(
-      hostname,
-    )
-      ? 'bilibili'
-      : hostname === 'web.okjike.com'
-        ? 'jike'
-        : ['toutiao.com', 'www.toutiao.com', 'mp.toutiao.com'].includes(hostname)
-          ? 'toutiao'
-          : hostname === 'weibo.com'
-            ? 'weibo'
-            : hostname === 'xiaohongshu.com' || hostname.endsWith('.xiaohongshu.com')
-              ? 'xiaohongshu'
-              : hostname === 'juejin.cn'
-                ? 'juejin'
-                : hostname === 'zhihu.com' || hostname.endsWith('.zhihu.com')
-                  ? 'zhihu'
-                  : hostname === 'csdn.net' || hostname.endsWith('.csdn.net')
-                    ? 'csdn'
-                    : null
+    const adapterId = articlePlatformForOrigin(website.origin)
     if (!adapterId) return this.resourceError('请选择支持的图文发布平台账号')
     if (String(adapterId) === 'xiaohongshu') {
       return this.invalid('小红书禁止自动化投稿；Studio 已停用新建、续写和提交小红书发布任务')
@@ -3033,6 +3115,7 @@ export class WebAffairService {
 
   private async updateNodeNow(
     rawInput: UpdateWebAffairNodeInput,
+    transferred = false,
   ): Promise<WebAffairOperationResult<WebAffair>> {
     if (!this.snapshot) return this.unavailable()
     const parsed = updateWebAffairNodeInputSchema.safeParse(rawInput)
@@ -3041,6 +3124,12 @@ export class WebAffairService {
     const affair = this.findAffair(input.affairId)
     const currentNode = affair?.flow.nodes.find((node) => node.id === input.nodeId)
     if (!affair || !currentNode) return this.notFound('事务或流程节点不存在')
+    if (
+      affair.phoneDelivery &&
+      !transferred &&
+      (currentNode.id === affair.flow.nodes[0].id || input.status !== 'completed')
+    )
+      return this.transitionError('传送结果由设备回执确认，人工环节请在手机投递中完成')
     if (!ALLOWED_TRANSITIONS[currentNode.status].has(input.status)) {
       return this.transitionError(`节点不能从“${currentNode.status}”变为“${input.status}”`)
     }
@@ -3087,6 +3176,7 @@ export class WebAffairService {
     const input = parsed.data
     const affair = this.findAffair(input.affairId)
     if (!affair) return this.notFound('事务不存在')
+    if (affair.phoneDelivery) return this.invalid('手机投递已绑定定稿和设备，不能更改交接流程')
     if (affair.flow.version !== input.expectedVersion) {
       return {
         success: false,

@@ -1,0 +1,57 @@
+.company-phone,
+.company-phone-delivery {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+.company-phone__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.company-phone__header h3,
+.company-phone__header h4 {
+  margin: 0;
+}
+.company-phone__hint {
+  color: var(--text-secondary, #888);
+  margin: 0;
+}
+.company-phone__error {
+  color: var(--color-error, #e5484d);
+  margin: 0;
+}
+.company-phone__notice {
+  margin: 0;
+}
+.company-phone__devices,
+.company-phone__bindings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.company-phone__devices li,
+.company-phone__bindings li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.company-phone__state.is-device {
+  color: var(--color-success, #30a46c);
+}
+.company-phone__form {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.company-phone-delivery__progress ol {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.company-phone-delivery__progress li.is-completed {
+  color: var(--color-success, #30a46c);
+}

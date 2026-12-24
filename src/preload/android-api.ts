@@ -34,6 +34,7 @@ export const androidApi: AndroidApiContract = {
   getDeviceId: () => invokeIpcContract(androidIpc.getDeviceId),
   dumpUi: () => invokeIpcContract(androidIpc.dumpUi),
   installApk: (path) => invokeIpcContract(androidIpc.installApk, path),
+  pushPhoneDelivery: (input) => invokeIpcContract(androidIpc.pushPhoneDelivery, input),
   connectMirror: (deviceId) => invokeIpcContract(androidIpc.connectMirror, deviceId),
   disconnectMirror: () => invokeIpcContract(androidIpc.disconnectMirror),
   sendTouch: (data) => ipcRenderer.send(androidIpcEvents.touch, data),

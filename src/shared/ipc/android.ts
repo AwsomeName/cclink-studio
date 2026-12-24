@@ -74,6 +74,19 @@ export interface StoreInstallResult {
   message?: string
 }
 
+/** 手机投递：只认本地工作空间 + 已登记手机投递事务 + 绑定 serial，不接受设备路径。 */
+export interface AndroidPhoneDeliveryInput {
+  workspacePath: string
+  affairId: string
+  serial: string
+}
+
+export interface AndroidPhoneDeliveryResult {
+  serial: string
+  files: Array<{ name: string; remotePath: string }>
+  transferredAt: string
+}
+
 export interface ScrcpyTouchPayload {
   action: number
   x: number
@@ -137,6 +150,7 @@ export interface AndroidApiContract {
   getDeviceId(): Promise<string | null>
   dumpUi(): Promise<AndroidDumpUiResult>
   installApk(path: string): Promise<AndroidCommandResult>
+  pushPhoneDelivery(input: AndroidPhoneDeliveryInput): Promise<AndroidPhoneDeliveryResult>
 
   connectMirror(deviceId: string): Promise<void>
   disconnectMirror(): Promise<void>
@@ -170,6 +184,9 @@ export const androidIpc = {
   getDeviceId: defineIpcCall<[], string | null>('android:getDeviceId'),
   dumpUi: defineIpcCall<[], AndroidDumpUiResult>('android:dumpUi'),
   installApk: defineIpcCall<[path: string], AndroidCommandResult>('android:installApk'),
+  pushPhoneDelivery: defineIpcCall<[input: AndroidPhoneDeliveryInput], AndroidPhoneDeliveryResult>(
+    'android:pushPhoneDelivery',
+  ),
   connectMirror: defineIpcCall<[deviceId: string], void>('scrcpy:connect'),
   disconnectMirror: defineIpcCall<[], void>('scrcpy:disconnect'),
 } as const

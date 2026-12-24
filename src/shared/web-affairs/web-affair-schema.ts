@@ -61,8 +61,13 @@ const templateRefSchema = z
   .object({ templateId: trimmedText(120, '模板 ID'), version: positiveVersionSchema })
   .strict()
 
+const phoneDeliverySchema = z
+  .object({ serial: z.string().trim().min(1).max(256).regex(/^\S+$/u) })
+  .strict()
+
 export const createWebAffairInputSchema = z
   .object({
+    phoneDelivery: phoneDeliverySchema.optional(),
     title: trimmedText(160, '事务名称'),
     objective: trimmedText(4_000, '事务目标'),
     principalId: uuidSchema,
@@ -579,6 +584,7 @@ const webAffairSchema = z
     flowProposals: z.array(webAffairFlowProposalSchema).max(500),
     templateRef: templateRefSchema.optional(),
     articlePublishing: articlePublishingStateSchema.optional(),
+    phoneDelivery: phoneDeliverySchema.optional(),
     imageResearch: imageResearchStateSchema.optional(),
     events: z.array(webAffairEventSchema).max(2_000),
     workspaceRef: workspaceRefSchema,
@@ -587,6 +593,19 @@ const webAffairSchema = z
   })
   .strict()
   .superRefine((value, context) => {
+    if (
+      value.phoneDelivery &&
+      (value.kind !== 'generic' ||
+        value.accountIds.length !== 1 ||
+        !value.materials.length ||
+        value.workspaceRef.kind !== 'local')
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['phoneDelivery'],
+        message: '手机投递必须关联一个本地项目、账号和定稿',
+      })
+    }
     if (value.kind === 'article-publishing' && !value.articlePublishing) {
       context.addIssue({
         code: 'custom',

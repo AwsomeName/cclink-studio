@@ -94,6 +94,20 @@ export function createArticlePublishingDraftTab(workspaceRef: WorkspaceRef): {
   }
 }
 
+/** New publishing page with Company 宣发 choices pre-filled; confirmation stays on that page. */
+export function createArticlePublishingPrefillTab(
+  workspaceRef: WorkspaceRef,
+  prefill: NonNullable<NonNullable<Tab['articlePublishing']>['prefill']>,
+): ReturnType<typeof createArticlePublishingDraftTab> {
+  const tab = createArticlePublishingDraftTab(workspaceRef)
+  const name = prefill.markdownPath.replaceAll('\\', '/').split('/').at(-1) ?? ''
+  return {
+    ...tab,
+    title: '发布 · ' + name,
+    articlePublishing: { ...tab.articlePublishing, prefill },
+  }
+}
+
 /** Preview definitions only; an entered anchor does not assert that recovery has succeeded. */
 export function articlePublishingPreviewDefinitions(
   input: Parameters<typeof articlePublishingDetailDefinitions>[0] & {

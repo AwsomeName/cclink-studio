@@ -3,7 +3,12 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ArticlePublishingState } from '../../shared/article-publishing/article-publishing-types'
-import { prepareArticleBody } from './article-body'
+import {
+  prepareArticleBody,
+  prepareArticleMarkdown,
+  prepareArticleUnresolvedBody,
+} from './article-body'
+import { FINAL_DRAFT_HEADER } from '../../shared/article-publishing/final-draft'
 
 const directories: string[] = []
 afterEach(async () => {
@@ -36,6 +41,21 @@ async function fixture() {
   }
 }
 describe('frozen article with observed images', () => {
+  it('omits Studio adaptation metadata without moving image offsets in the frozen Markdown', async () => {
+    const { state, path } = await fixture()
+    const content =
+      FINAL_DRAFT_HEADER + 'title: "private title"\nversion: 1\n---\n\n# 作品\n\n![图片](./一.png)'
+    await writeFile(path, content)
+    const info = await stat(path)
+    state.source = { markdownPath: path, size: info.size, modifiedAt: info.mtimeMs }
+    state.assets = state.assets.slice(0, 1)
+    const start = content.indexOf('./一.png')
+    state.assets[0].occurrences = [{ start, end: start + './一.png'.length, alt: '图片' }]
+    expect(await prepareArticleMarkdown(state)).toBe(
+      '# 作品\n\n![图片](https://img-blog.csdnimg.cn/image-0.png)',
+    )
+    expect(await prepareArticleUnresolvedBody(state)).not.toContain('private title')
+  })
   it('keeps both images at their original paragraph positions and escapes raw HTML', async () => {
     const { state } = await fixture()
     const html = await prepareArticleBody(state)

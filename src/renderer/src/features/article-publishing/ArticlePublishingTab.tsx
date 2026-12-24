@@ -5,7 +5,7 @@ import {
   eligibleBilibiliRetryEffect,
   canCarryUnusedBilibiliRetry,
 } from '../../../../shared/article-publishing/bilibili-retry'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   ArticlePublishingAsset,
   ArticlePublishingSourcePreview,
@@ -31,6 +31,7 @@ import {
   getArticlePublishingRuntimeBinding,
   getArticlePublishingFileDetails,
 } from './article-publishing-tab'
+import { articlePlatformForOrigin } from '@shared/article-publishing/final-draft'
 import './article-publishing.css'
 
 const CHECKPOINT_LABELS: Record<string, string> = {
@@ -68,6 +69,19 @@ const ARTICLE_PUBLISHING_PLATFORM_OPTIONS: ReadonlyArray<{
   { value: 'bilibili', label: 'B站图文动态' },
   { value: 'jike', label: '即刻图文动态' },
 ]
+
+function isArticlePublishingPlatform(value: string): value is ArticlePublishingPlatform {
+  return [
+    'csdn',
+    'zhihu',
+    'juejin',
+    'xiaohongshu',
+    'weibo',
+    'toutiao',
+    'bilibili',
+    'jike',
+  ].includes(value)
+}
 
 const EXECUTION_LABELS: Record<string, string> = {
   draft: '尚未开始',
@@ -175,32 +189,11 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
     const websites = new Map(resources.websites.map((website) => [website.id, website]))
     return resources.accounts.flatMap((account) => {
       const website = websites.get(account.websiteId)
-      let hostname = ''
-      try {
-        hostname = website ? new URL(website.origin).hostname.toLowerCase() : ''
-      } catch {
-        return []
-      }
-      return !account.archivedAt &&
+      return website &&
+        !account.archivedAt &&
         !account.mergedIntoAccountId &&
-        (platform === 'csdn'
-          ? hostname === 'csdn.net' || hostname.endsWith('.csdn.net')
-          : platform === 'toutiao'
-            ? ['toutiao.com', 'www.toutiao.com', 'mp.toutiao.com'].includes(hostname)
-            : ['weibo', 'bilibili', 'jike'].includes(platform)
-              ? platform === 'bilibili'
-                ? ['passport.bilibili.com', 't.bilibili.com', 'space.bilibili.com'].includes(
-                    hostname,
-                  )
-                : platform === 'jike'
-                  ? hostname === 'web.okjike.com'
-                  : hostname === 'weibo.com'
-              : platform === 'xiaohongshu'
-                ? hostname === 'xiaohongshu.com' || hostname.endsWith('.xiaohongshu.com')
-                : platform === 'juejin'
-                  ? hostname === 'juejin.cn'
-                  : hostname === 'zhihu.com' || hostname.endsWith('.zhihu.com'))
-        ? [{ account, website: website! }]
+        articlePlatformForOrigin(website.origin) === platform
+        ? [{ account, website }]
         : []
     })
   }, [resources, platform])
@@ -235,32 +228,57 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
     [workspaceRef],
   )
 
+  const sourceRequest = useRef(0)
+  const readMarkdown = useCallback(
+    async (markdownPath: string, target?: ArticlePublishingPlatform): Promise<void> => {
+      if (!markdownPath.trim() || workspaceRef?.kind !== 'local') return
+      const ticket = ++sourceRequest.current
+      setSourcePathInput(markdownPath)
+      setPreview(null)
+      setBusy(true)
+      setError(null)
+      setNotice(null)
+      try {
+        const result = await window.cclinkStudio.articlePublishing.inspectSource({
+          workspaceRef,
+          markdownPath,
+        })
+        if (ticket !== sourceRequest.current) return
+        if (!result.success) throw new Error(result.error.message)
+        const fields =
+          target === 'csdn' || target === 'zhihu' ? result.data.platformFields?.[target] : undefined
+        setPreview(result.data)
+        setTitle(fields?.title || result.data.title)
+        setSummary(fields?.summary || result.data.summary)
+        if (fields?.tags) setTags(fields.tags.join(', '))
+        setNotice(`已识别 ${result.data.assets.length} 个去重图片资源`)
+      } catch (reason) {
+        if (ticket === sourceRequest.current)
+          setError(reason instanceof Error ? reason.message : String(reason))
+      } finally {
+        if (ticket === sourceRequest.current) setBusy(false)
+      }
+    },
+    [workspaceRef],
+  )
+  const prefill = affairId ? undefined : tab.articlePublishing?.prefill
+  useEffect(() => {
+    if (
+      prefill &&
+      isArticlePublishingPlatform(prefill.platform) &&
+      prefill.platform !== 'xiaohongshu'
+    ) {
+      setPlatform(prefill.platform)
+      setAccountId(prefill.accountId)
+      void readMarkdown(prefill.markdownPath, prefill.platform)
+    }
+    return () => {
+      sourceRequest.current++
+    }
+  }, [prefill, readMarkdown])
+
   if (!workspaceRef || workspaceRef.kind !== 'local') {
     return <div className="article-publishing-state">文章发布只支持当前本地工作空间。</div>
-  }
-
-  const readMarkdown = async (markdownPath: string): Promise<void> => {
-    if (!markdownPath.trim()) return
-    setSourcePathInput(markdownPath)
-    setPreview(null)
-    setBusy(true)
-    setError(null)
-    setNotice(null)
-    try {
-      const result = await window.cclinkStudio.articlePublishing.inspectSource({
-        workspaceRef,
-        markdownPath,
-      })
-      if (!result.success) throw new Error(result.error.message)
-      setPreview(result.data)
-      setTitle(result.data.title)
-      setSummary(result.data.summary)
-      setNotice(`已识别 ${result.data.assets.length} 个去重图片资源`)
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setBusy(false)
-    }
   }
 
   const selectMarkdown = async (): Promise<void> => {

@@ -351,6 +351,7 @@ export interface ArticlePublishingState {
 }
 
 export interface ArticlePublishingSourcePreview {
+  platformFields?: Partial<Record<'csdn' | 'zhihu', import('./final-draft').FinalDraftFields>>
   source: ArticlePublishingState['source']
   title: string
   summary: string

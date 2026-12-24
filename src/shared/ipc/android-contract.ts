@@ -1,3 +1,4 @@
+import { absolutePathSchema } from './input-schema'
 import path from 'node:path'
 import { z } from 'zod'
 import {
@@ -46,6 +47,14 @@ export const androidApkPathSchema = z
   .refine((value) => path.isAbsolute(value), 'APK 路径必须是绝对路径')
   .refine((value) => value.toLowerCase().endsWith('.apk'), '只能安装 APK 文件')
 
+export const androidPhoneDeliverySchema = z
+  .object({
+    workspacePath: absolutePathSchema,
+    affairId: z.uuid(),
+    serial: androidDeviceIdSchema,
+  })
+  .strict()
+
 export const scrcpyTouchSchema = z
   .object({
     action: z.number().int().min(0).max(2),
@@ -91,6 +100,9 @@ export const androidIpcContracts = {
   dumpUi: bindLegacyNoArgs(androidIpc.dumpUi),
   installApk: bindAsyncParser(androidIpc.installApk, (args) =>
     ipcArgs(androidApkPathSchema.parse(args[0])),
+  ),
+  pushPhoneDelivery: bindAsyncParser(androidIpc.pushPhoneDelivery, (args) =>
+    ipcArgs(androidPhoneDeliverySchema.parse(args[0])),
   ),
   connectMirror: bindAsyncParser(androidIpc.connectMirror, (args) =>
     ipcArgs(androidDeviceIdSchema.parse(args[0])),

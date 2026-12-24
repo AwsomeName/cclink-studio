@@ -406,6 +406,61 @@ function bootstrapAndroidWindowCapability(runtime: CclinkStudioRuntimeState): vo
     runtime.physicalDeviceManager,
     trustedRendererGuard,
     runtime.fileService,
+    async (workspacePath, affairId) => {
+      const workspaceId = await runtime.workspaceStateService?.getLocalProjectId(workspacePath)
+      const service = runtime.webAffairService
+      if (!workspaceId || !service) throw Error('工作空间或投递服务不可用')
+      const result = service.getProjectSnapshot(workspaceId)
+      const affair = result.success && result.data.affairs.find((item) => item.id === affairId)
+      if (
+        !affair ||
+        !affair.phoneDelivery ||
+        affair.workspaceRef.kind !== 'local' ||
+        affair.workspaceRef.path !== workspacePath
+      )
+        throw Error('未找到当前工作空间的手机投递')
+      const catalog = runtime.webResourceService?.getSnapshot()
+      if (
+        !catalog?.success ||
+        !catalog.data.accounts.some(
+          (item) =>
+            item.id === affair.accountIds[0] &&
+            item.principalId === affair.principalId &&
+            !item.archivedAt &&
+            !item.mergedIntoAccountId,
+        )
+      )
+        throw Error('投递账号已不可用')
+      const checked = await runtime.articlePublishingService?.inspectSource({
+        workspaceRef: affair.workspaceRef,
+        markdownPath: affair.materials[0].path,
+      })
+      if (!checked?.success || checked.data.blockers.length)
+        throw Error('定稿或配图检查未通过，请重新核对')
+      const expected = [
+        checked.data.source.markdownPath,
+        ...checked.data.assets
+          .filter((asset) => asset.kind === 'local')
+          .map((asset) => asset.sourcePath),
+      ]
+      if (
+        expected.length !== affair.materials.length ||
+        expected.some((path, index) => path !== affair.materials[index].path)
+      )
+        throw Error('定稿配图已更改，请重新核对')
+      return {
+        affair,
+        recordTransfer: async (count) => {
+          const saved = await service.recordPhoneTransfer(
+            affairId,
+            workspaceId,
+            affair.updatedAt,
+            count,
+          )
+          if (!saved.success) throw Error('已传送，但任务记录未更新：' + saved.error.message)
+        },
+      }
+    },
   )
   console.log('[CCLink Studio] Android 模块已注册（真机连接）')
 }

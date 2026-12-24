@@ -24,7 +24,10 @@ import { CompanyCustomers } from './CompanyCustomers'
 import { useCompanyLedger, useCompanyWebAccounts } from './use-company-sources'
 import type { CompanyCaseFilter } from './company-home-model'
 import { resolveAndOpenWebResourceTab } from '../web-resources/web-resource-tab'
-import { createArticlePublishingDraftTab } from '../article-publishing/article-publishing-tab'
+import {
+  createArticlePublishingDraftTab,
+  createArticlePublishingPrefillTab,
+} from '../article-publishing/article-publishing-tab'
 const currentMonth = () => {
   const d = new Date()
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
@@ -85,11 +88,14 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
     const unsubscribe = window.cclinkStudio.companyWorkspace.onChanged((change) => {
       if (change.workspaceId === workspaceId.current) void load()
     })
+    // WebAffair is the sole publishing progress owner; re-read the projection when it changes.
+    const unsubscribeAffairs = window.cclinkStudio.webAffairs.onChanged(() => void load())
     window.addEventListener('focus', load)
     return () => {
       live.current = false
       requestId.current++
       unsubscribe()
+      unsubscribeAffairs()
       window.removeEventListener('focus', load)
     }
   }, [load])
@@ -367,24 +373,26 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
               </h1>
             </div>
             <div className="company-actions">
-              <label>
-                账目月份
-                <input
-                  type="month"
-                  value={month}
-                  disabled={busy}
-                  onChange={(event) => {
-                    if (event.target.value) {
-                      setMonth(event.target.value)
-                      openCompanyWorkspace(
-                        page,
-                        tab.companyWorkspace?.businessId ?? undefined,
-                        event.target.value,
-                      )
-                    }
-                  }}
-                />
-              </label>
+              {page !== 'promote' && (
+                <label>
+                  账目月份
+                  <input
+                    type="month"
+                    value={month}
+                    disabled={busy}
+                    onChange={(event) => {
+                      if (event.target.value) {
+                        setMonth(event.target.value)
+                        openCompanyWorkspace(
+                          page,
+                          tab.companyWorkspace?.businessId ?? undefined,
+                          event.target.value,
+                        )
+                      }
+                    }}
+                  />
+                </label>
+              )}
               <button disabled={busy} onClick={() => void load()}>
                 刷新
               </button>
@@ -449,7 +457,12 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
           )}
           {page === 'promote' && (
             <CompanyPromote
+              key={ref.path}
+              workspaceRef={ref}
               snapshot={snapshot}
+              publishPrefilled={(prefill) =>
+                useTabStore.getState().openTab(createArticlePublishingPrefillTab(ref, prefill))
+              }
               accounts={webAccounts.rows}
               openPublication={openPublication}
               createPublication={() =>
@@ -457,6 +470,7 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
               }
               openAccount={openAccount}
               openAccountSettings={openAccountSettings}
+              refreshAccounts={webAccounts.refresh}
             />
           )}
           {page === 'customers' && (
@@ -685,11 +699,13 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
                         onChange={(event) => setPublicationId(event.target.value)}
                       >
                         <option value="">选择已有发布任务</option>
-                        {snapshot.publications.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.title}
-                          </option>
-                        ))}
+                        {snapshot.publications
+                          .filter((item) => !item.phoneDelivery)
+                          .map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.title}
+                            </option>
+                          ))}
                       </select>
                       <button
                         disabled={busy || !publicationId || business.archived}

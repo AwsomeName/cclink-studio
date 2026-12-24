@@ -8,6 +8,8 @@ import type { PhysicalDeviceManager } from '../android/physical-device-manager'
 import { executeAndroidAction } from '../android/android-actions'
 import { ensureStoreInstalled } from '../android/store-installer'
 import type { FileService } from '../fs/file-service'
+import type { WebAffair } from '../../shared/web-affairs/web-affair-types'
+import { planPhoneDelivery, PHONE_DELIVERY_REMOTE_ROOT } from '../android/phone-delivery'
 import {
   registerTrustedIpcContract,
   registerTrustedIpcListener,
@@ -28,7 +30,67 @@ export function registerAndroidIpc(
   physicalDeviceManager: PhysicalDeviceManager,
   trustedRendererGuard: TrustedRendererGuard,
   fileService?: FileService | null,
+  preparePhoneDelivery?: (
+    workspacePath: string,
+    affairId: string,
+  ) => Promise<{ affair: WebAffair; recordTransfer: (count: number) => Promise<void> }>,
 ): void {
+  const assertWorkspace = (rendererId: number, workspacePath: string): void => {
+    if (!fileService?.canActivateWorkspace(rendererId, workspacePath))
+      throw new Error('当前窗口无权访问该工作空间')
+  }
+  // 同一事务同一时刻只允许一次传送，防重复点击。
+  const deliveriesInFlight = new Set<string>()
+
+  registerTrustedIpcContract(
+    androidIpcContracts.pushPhoneDelivery,
+    trustedRendererGuard,
+    async (event, input) => {
+      assertWorkspace(event.sender.id, input.workspacePath)
+      if (!preparePhoneDelivery) throw new Error('事务服务不可用')
+      if (deliveriesInFlight.has(input.affairId)) throw new Error('该手机投递正在传送')
+      deliveriesInFlight.add(input.affairId)
+      try {
+        const { affair, recordTransfer } = await preparePhoneDelivery(
+          input.workspacePath,
+          input.affairId,
+        )
+        const devices = await physicalDeviceManager.listPhysicalDevices()
+        const device = devices.find((item) => item.serial === input.serial)
+        if (!device || device.isEmulator || device.state !== 'device')
+          throw new Error('绑定的自有真机未在线或未授权')
+        const files = await planPhoneDelivery({
+          affair,
+          serial: input.serial,
+          workspacePath: input.workspacePath,
+        })
+        await adbBridge.execAdbWithSerial(input.serial, [
+          'shell',
+          'mkdir',
+          '-p',
+          PHONE_DELIVERY_REMOTE_ROOT + '/' + input.affairId,
+        ])
+        for (const file of files) {
+          await adbBridge.execAdbWithSerial(
+            input.serial,
+            ['push', file.localPath, file.remotePath],
+            {
+              timeout: 120_000,
+            },
+          )
+        }
+        await recordTransfer(files.length)
+        return {
+          serial: input.serial,
+          files: files.map(({ name, remotePath }) => ({ name, remotePath })),
+          transferredAt: new Date().toISOString(),
+        }
+      } finally {
+        deliveriesInFlight.delete(input.affairId)
+      }
+    },
+  )
+
   // ─── ADB 操控（通过共享 Action Executor） ───
 
   /** 获取 deviceId（scrcpy 连接需要） */

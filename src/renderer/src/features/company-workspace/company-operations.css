@@ -1,0 +1,63 @@
+.company-operations {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.company-operations .ops-work {
+  border: 1px solid var(--border-color, #3333);
+  border-radius: 8px;
+  padding: 12px;
+}
+.company-operations .ops-metrics {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.company-operations .ops-form {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 8px 0;
+}
+.company-operations .ops-form input {
+  width: 90px;
+}
+.company-operations .ops-comment {
+  border-top: 1px solid var(--border-color, #3333);
+  padding: 8px 0;
+}
+.company-operations .ops-comment textarea {
+  width: 100%;
+  min-height: 48px;
+}
+.company-operations .ops-error {
+  color: var(--error-color, #d33);
+}
+
+.company-operations .company-publications li.ops-work {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.company-operations .ops-form input[type='datetime-local'] {
+  width: auto;
+}
+.company-operations .ops-form input[placeholder='评论内容'] {
+  flex: 1;
+  min-width: 140px;
+}
+.company-operations details {
+  overflow: auto;
+}
+.company-operations table {
+  width: 100%;
+  font-size: 12px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.company-operations :is(th, td) {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border-color);
+}

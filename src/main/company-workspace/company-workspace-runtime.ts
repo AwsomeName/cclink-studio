@@ -1,4 +1,5 @@
 import { companyLinkedWorkspaceSchema } from '../../shared/company-workspace/company-workspace-schema'
+import type { CompanyPublishingSource } from '../../shared/company-workspace/company-workspace-types'
 import { lstat, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
@@ -58,18 +59,40 @@ export function createCompanyWorkspaceRuntime(runtime: CclinkStudioRuntimeState)
           publications: (target) => {
             const result = runtime.webAffairService?.getProjectSnapshot(target.workspaceId)
             if (!result?.success) return null
-            return result.data.affairs
-              .filter((affair) => affair.articlePublishing)
-              .map((affair) => ({
-                id: affair.id,
-                title: affair.title,
-                status: affair.articlePublishing!.publication.status,
-                execution: affair.articlePublishing!.execution.status,
-                adapterId: affair.articlePublishing!.adapterId,
-                updatedAt: affair.updatedAt,
-                url: affair.articlePublishing!.publication.url,
-                observedAt: affair.articlePublishing!.publication.observedAt,
-              }))
+            return result.data.affairs.flatMap<CompanyPublishingSource>((affair) => {
+              if (affair.phoneDelivery) {
+                const next = affair.flow.nodes.find((node) => node.status !== 'completed')
+                return [
+                  {
+                    id: affair.id,
+                    title: affair.title,
+                    status: affair.status,
+                    updatedAt: affair.updatedAt,
+                    accountId: affair.accountIds[0],
+                    phoneDelivery: {
+                      serial: affair.phoneDelivery.serial,
+                      markdownPath: affair.materials[0].path,
+                      stage: next?.title ?? '已登记人工凭据 · 未核验',
+                    },
+                  },
+                ]
+              }
+              const article = affair.articlePublishing
+              if (!article) return []
+              return [
+                {
+                  id: affair.id,
+                  title: affair.title,
+                  status: article.publication.status,
+                  accountId: article.accountId,
+                  execution: article.execution.status,
+                  adapterId: article.adapterId,
+                  updatedAt: affair.updatedAt,
+                  url: article.publication.url,
+                  observedAt: article.publication.observedAt,
+                },
+              ]
+            })
           },
           changed: (workspaceId, revision) => {
             if (!runtime.mainWindow?.isDestroyed())

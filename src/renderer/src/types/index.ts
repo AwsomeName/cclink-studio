@@ -328,6 +328,8 @@ export interface Tab {
   articlePublishing?: {
     affairId: string | null
     draftKey?: string
+    /** Company 宣发预填；仅新建页消费一次，仍由用户在原发布页确认后执行。 */
+    prefill?: { markdownPath: string; platform: string; accountId: string }
   }
   /** 内置 Agent 角色定义详情。 */
   agentRole?: {

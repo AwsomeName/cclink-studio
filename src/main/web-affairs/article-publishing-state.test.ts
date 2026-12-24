@@ -40,6 +40,79 @@ describe('article publishing persistent state', () => {
     await rm(directory, { recursive: true, force: true })
   })
 
+  it('serializes phone and Web requests and keeps transfer receipts distinct from publication', async () => {
+    const service = createService(directory)
+    await service.load()
+    const workspaceRef = { kind: 'local' as const, path: directory }
+    const input = {
+      workspaceRef,
+      title: '手机投递 · Article',
+      objective: '交接',
+      principalId: PRINCIPAL_ID,
+      accountIds: [ACCOUNT_ID],
+      materialPaths: [sourcePath, imagePath],
+      nodeTitles: ['传送', '手工投稿', '登记凭据'],
+      phoneDelivery: { serial: 'USB-1' },
+    }
+    const [first, second, web] = await Promise.allSettled([
+      service.createAffair(input, WORKSPACE_ID),
+      service.createAffair(input, WORKSPACE_ID),
+      createDraftTask(directory, sourcePath, imagePath, { service, accountId: ACCOUNT_ID }),
+    ])
+    if (first.status !== 'fulfilled' || !first.value.success)
+      throw Error('missing first phone task')
+    expect(second).toMatchObject({ status: 'fulfilled', value: { success: false } })
+    expect(web).toMatchObject({
+      status: 'rejected',
+      reason: expect.objectContaining({ message: expect.stringContaining('手机交接') }),
+    })
+    const a = first.value.data
+    const complete = (i: number) =>
+      service.updateNode(
+        {
+          workspaceRef,
+          affairId: a.id,
+          nodeId: a.flow.nodes[i].id,
+          status: 'completed',
+          resultNote: '本人登记',
+        },
+        WORKSPACE_ID,
+      )
+    expect((await complete(0)).success).toBe(false)
+    expect((await complete(1)).success).toBe(false)
+    expect((await service.recordPhoneTransfer(a.id, WORKSPACE_ID, a.updatedAt, 1)).success).toBe(
+      false,
+    )
+    expect((await service.recordPhoneTransfer(a.id, WORKSPACE_ID, a.updatedAt, 2)).success).toBe(
+      true,
+    )
+    expect((await service.recordPhoneTransfer(a.id, WORKSPACE_ID, a.updatedAt, 2)).success).toBe(
+      false,
+    )
+    expect((await complete(1)).success).toBe(true)
+    expect((await complete(2)).success).toBe(true)
+    await service.flush()
+    const reloaded = createService(directory)
+    await reloaded.load()
+    const snapshot = reloaded.getProjectSnapshot(WORKSPACE_ID)
+    if (!snapshot.success) throw Error(snapshot.error.message)
+    expect(snapshot.data.affairs[0]).toMatchObject({
+      id: a.id,
+      phoneDelivery: input.phoneDelivery,
+      status: 'completed',
+    })
+    expect(snapshot.data.affairs[0].articlePublishing).toBeUndefined()
+    expect((await reloaded.createAffair(input, WORKSPACE_ID)).success).toBe(false)
+    await createDraftTask(directory, sourcePath, imagePath, {
+      service: reloaded,
+      accountId: SECOND_ACCOUNT_ID,
+    })
+    expect(
+      (await reloaded.createAffair({ ...input, accountIds: [SECOND_ACCOUNT_ID] }, WORKSPACE_ID))
+        .success,
+    ).toBe(false)
+  })
+
   it.each(['draft', 'running', 'result-unknown'] as const)(
     'allows background cleanup only for inactive publication with no unknown submission (%s)',
     async (stage) => {
