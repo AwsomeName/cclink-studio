@@ -13,6 +13,12 @@ export function isCloneFolderName(value: string): boolean {
 
 export const cloneOptionsSchema = z.object({ machineId: z.string().uuid() }).strict()
 export const cancelCloneSchema = z.object({ requestId: z.string().uuid() }).strict()
+/** One-time GitHub token. Shared by the IPC contract and the input dialog. */
+export const cloneTokenSchema = z
+  .string()
+  .min(1)
+  .max(512)
+  .regex(/^[a-zA-Z0-9_-]+$/)
 
 type Repository = {
   kind: 'github-https' | 'https' | 'ssh'
@@ -70,11 +76,9 @@ export const remoteCloneSchema = z.discriminatedUnion('auth', [
       ...common,
       url: repo.refine((value) => parseRemoteCloneRepository(value)?.kind === 'github-https'),
       auth: z.literal('temporary'),
-      token: z
-        .string()
-        .min(1)
-        .max(512)
-        .regex(/^[a-zA-Z0-9_-]+$/),
+      token: cloneTokenSchema,
+      /** `requestId` of the clone that was answered with TOKEN_REQUIRED or ACCESS_UNCERTAIN. */
+      challengeId: z.string().uuid(),
     })
     .strict(),
   z.object({ ...common, auth: z.literal('remote') }).strict(),

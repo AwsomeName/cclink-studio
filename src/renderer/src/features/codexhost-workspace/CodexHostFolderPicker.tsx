@@ -42,7 +42,8 @@ type Props = Pick<
   reload: { path: string } | null
   /** Drops the request, so that remounting after a refresh does not repeat it. */
   onReloadHandled: () => void
-  onStartClone: (parent: string) => void
+  /** `browsable` is false for a typed path outside the home folder. */
+  onStartClone: (parent: string, browsable: boolean) => void
 }
 type Tab = 'browse' | 'recent' | 'known'
 type Item = { path: string; name: string }
@@ -539,7 +540,7 @@ export function CodexHostFolderPicker({
             className="chs-picker-secondary-btn"
             title={cloneParent ? '克隆到 ' + cloneParent : '请先浏览目录，选择要克隆到的父目录'}
             disabled={!canEdit || !cloneParent}
-            onClick={() => cloneParent && onStartClone(cloneParent)}
+            onClick={() => cloneParent && onStartClone(cloneParent, inHome(cloneParent))}
           >
             从 Git 克隆
           </button>

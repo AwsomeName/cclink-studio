@@ -52,7 +52,11 @@ export function CodexHostProjectStep({
   onClose,
 }: CodexHostProjectStepProps): React.ReactElement {
   const [showConnDetails, setShowConnDetails] = useState(false)
-  const [cloneTarget, setCloneTarget] = useState<{ machineId: string; parent: string } | null>(null)
+  const [cloneTarget, setCloneTarget] = useState<{
+    machineId: string
+    parent: string
+    browsable: boolean
+  } | null>(null)
   const [cloneRunning, setCloneRunning] = useState(false)
   const [reload, setReload] = useState<{ path: string } | null>(null)
   const clearReload = useCallback(() => setReload(null), [])
@@ -154,6 +158,7 @@ export function CodexHostProjectStep({
           machine={machine}
           cleanMachineName={cleanMachineName}
           parent={clone.parent}
+          browsable={clone.browsable}
           opening={busy}
           openError={openError}
           onStartOpen={onStartOpen}
@@ -161,7 +166,8 @@ export function CodexHostProjectStep({
             setCloneTarget(null)
             // Same query, but drops an open error that belonged to the cloned folder.
             onSearchChange(searchQuery)
-            if (attempted) setReload({ path: clone.parent })
+            // Folders outside the home cannot be listed; the typed path simply stays in place.
+            if (attempted && clone.browsable) setReload({ path: clone.parent })
           }}
           onRunningChange={setCloneRunning}
           onOpenRemoteDevices={onOpenRemoteDevices}
@@ -201,9 +207,9 @@ export function CodexHostProjectStep({
           cloning={!!clone}
           reload={reload}
           onReloadHandled={clearReload}
-          onStartClone={(parent) => {
+          onStartClone={(parent, browsable) => {
             onSearchChange(searchQuery)
-            setCloneTarget({ machineId: machine.id, parent })
+            setCloneTarget({ machineId: machine.id, parent, browsable })
           }}
         />
       )}

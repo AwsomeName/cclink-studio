@@ -757,6 +757,38 @@ describe('CodexHostWorkspacePicker', () => {
     }
   })
 
+  it('checks an uncertain clone outside the home without listing or opening it', async () => {
+    vi.stubGlobal('crypto', { randomUUID: () => 'request-1' })
+    try {
+      api.cloneProject.mockResolvedValue({
+        success: false,
+        error: { code: 'CLONE_UNKNOWN', message: '连接中断' },
+      })
+      await mountPicker()
+      const address = container.querySelector('input')!
+      await act(async () => setInputValue(address, '/srv/work'))
+      await clickButton('从 Git 克隆')
+      const url = container.querySelector<HTMLInputElement>('.chf-clone input')!
+      await act(async () => setInputValue(url, 'https://github.com/acme/web'))
+      await clickButton('克隆并打开')
+      await flushMicrotasks()
+      await clickButton('核对目标文件夹')
+      await flushMicrotasks()
+      expect(api.prepareOpen.mock.calls).toEqual([[{ machineId: STUDY_ID, path: '/srv/work/web' }]])
+      expect(container.textContent).toContain('不代表克隆已完成')
+
+      await clickButton('返回')
+      await flushMicrotasks()
+      expect(container.querySelector('.chf-clone')).toBeNull()
+      expect(container.querySelector('input')!.value).toBe('/srv/work')
+      expect(api.directories).not.toHaveBeenCalled()
+      expect(openWorkspaceRef).not.toHaveBeenCalled()
+      expect(api.cloneProject).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps the original picker when the machine has no first-clone capability', async () => {
     api.listProjects.mockResolvedValue({
       success: true,

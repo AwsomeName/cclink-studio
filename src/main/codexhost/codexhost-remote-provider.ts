@@ -137,7 +137,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
   readonly firstClone = new FirstClone({
     executor: () => this.options.firstClone,
     connection: (id) => this.connection(id),
-    prepare: (id, path) => this.prepareOpen(id, path),
+    prepare: (id, path) => this.prepareClone(id, path),
     status: (ref, signal) => this.readGit({ ref, action: 'status' }, signal),
   })
   readonly media = new CodexHostMedia()
@@ -344,16 +344,43 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       await this.scoped(ref)
       return { ok: true, path: root, machineName: connection.name, filesAvailable: true }
     } catch (error) {
-      if (error instanceof FolderError) {
-        if (error.code === 'NOT_A_DIRECTORY') return notADirectoryResult(root)
-        return { ok: false, code: error.code, message: error.message }
+      return mapPrepareError(error, root, cleanName)
+    }
+  }
+
+  /**
+   * Checks a clone parent (ADR 0090). Opening a folder accepts aliases; writing below one does not.
+   * A folder without regular files cannot reveal its real path here, so the executor must still
+   * compare the physical path before it creates anything.
+   */
+  async prepareClone(machineId: string, parent: string): Promise<CodexHostPrepareOpenResult> {
+    const prepared = await this.prepareOpen(machineId, parent)
+    if (!prepared.ok) return prepared
+    const root = prepared.path
+    const linked = {
+      ok: false as const,
+      code: 'INVALID_PATH' as const,
+      message: '所选父目录经过链接，请选择它的实际位置后重试。',
+    }
+    try {
+      if (parseCodexHostOrigin(this.connection(machineId).origin).kind === 'loopback') {
+        const physical = await realpath(root).catch(() => null)
+        if (physical !== null && physical !== root) return linked
       }
-      if (
-        error instanceof ProviderFailure &&
-        error.remoteError.code === REMOTE_ERROR_CODE.CAPABILITY_UNAVAILABLE
-      )
-        return { ok: false, code: 'FILES_SERVICE_UNAVAILABLE', message: '远端文件服务不可用。' }
-      return mapPrepareConnectionError(error, cleanName)
+      const { client, scope } = await this.scoped({
+        kind: 'remote',
+        transport: 'codexhost',
+        endpointId: machineId,
+        workspaceId: root,
+        path: root,
+      })
+      // The cached scope of a remote machine only assumes its real root. Learn it from a file.
+      const actual = await this.tryScope(client, root, scope.threadId, scope.source, true)
+      if (!actual)
+        return { ok: false, code: 'UNVERIFIED_PATH', message: '无法核验父目录的实际位置，请重试。' }
+      return actual.realRoot === root ? prepared : linked
+    } catch (error) {
+      return mapPrepareError(error, root, stripLocalSuffix(prepared.machineName))
     }
   }
 
@@ -1384,6 +1411,23 @@ function notADirectoryResult(root: string): Extract<CodexHostPrepareOpenResult, 
     message: '这是一个文件，不是文件夹。请选择该文件所在的上一级文件夹作为工作空间打开。',
     parentDir: posix.dirname(root),
   }
+}
+
+function mapPrepareError(
+  error: unknown,
+  root: string,
+  cleanName: string,
+): Extract<CodexHostPrepareOpenResult, { ok: false }> {
+  if (error instanceof FolderError) {
+    if (error.code === 'NOT_A_DIRECTORY') return notADirectoryResult(root)
+    return { ok: false, code: error.code, message: error.message }
+  }
+  if (
+    error instanceof ProviderFailure &&
+    error.remoteError.code === REMOTE_ERROR_CODE.CAPABILITY_UNAVAILABLE
+  )
+    return { ok: false, code: 'FILES_SERVICE_UNAVAILABLE', message: '远端文件服务不可用。' }
+  return mapPrepareConnectionError(error, cleanName)
 }
 
 function mapPrepareConnectionError(

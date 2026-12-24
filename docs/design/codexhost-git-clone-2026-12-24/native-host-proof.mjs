@@ -3,7 +3,19 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID, createHash } from 'node:crypto'
 
-import { mkdir, mkdtemp, writeFile, readFile, realpath, lstat, rm, readdir } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  realpath,
+  lstat,
+  rm,
+  readdir,
+  rename,
+  symlink,
+  unlink,
+} from 'node:fs/promises'
 import { join } from 'node:path'
 import { openPicker, showPicker, verifyChild } from './studio-clone-check.mjs'
 import native from '../../../scripts/smoke-codexhost-clone-fixture.cjs'
@@ -41,7 +53,9 @@ try {
     const { checkAttachments } = await import('./native-attachment-check.mjs')
     await checkAttachments(root, cwd, origin, token, sessionId)
   }
+  // The first 401 only allows answering the prompt. The attempt's result is recorded separately.
   f.stats.challenge = () => writeFile(join(root, 'challenge'), 'denied')
+  f.stats.record = native.recorder(root)
   const contains = []
   async function test(mode) {
     const marker = randomBytes(32).toString('hex')
@@ -60,18 +74,36 @@ try {
       await mkdir(dest)
       await writeFile(join(dest, 'existing.txt'), 'keep')
     }
-    const { code, sent, screen } = await native.run({
-      root,
-      origin,
-      token,
-      sessionId,
-      src,
-      mode,
-      marker,
-      challenged: () => f.stats.denied === 1,
-    })
+    const moved = join(root, 'parent-real')
+    if (mode === 'symlink') {
+      await rename(cwd, moved)
+      await symlink(moved, cwd)
+    }
+    const before = await readdir(cwd)
+    let result
+    try {
+      result = await native.run({
+        root,
+        origin,
+        token,
+        sessionId,
+        src,
+        mode,
+        marker,
+        challenged: () => f.stats.denied === 1,
+      })
+    } finally {
+      if (mode === 'symlink') {
+        await unlink(cwd)
+        await rename(moved, cwd)
+      }
+    }
+    const { code, sent, screen, outcome } = result
+    const left = (await readdir(cwd)).includes(mode)
+    const kind = code === 0 ? 'cloned' : native.classify({ code, outcome, marker, left })
     console.log(
       mode,
+      kind,
       'exit',
       code,
       'prompt answered',
@@ -92,8 +124,19 @@ try {
       assert.equal(await readFile(join(dest, 'existing.txt'), 'utf8'), 'keep')
     } else if (mode === 'invalid') {
       assert(code === 128 && sent && f.stats.denied >= 2 && !f.stats.accepted)
+      assert.equal(kind, 'authentication')
       await assert.rejects(lstat(dest), { code: 'ENOENT' })
       console.log('No directory left after denied authentication')
+    } else if (mode === 'symlink') {
+      assert(kind === 'invalid-parent' && !sent && !f.stats.denied && !f.stats.accepted)
+      assert.deepEqual(await readdir(cwd), before)
+    } else if (mode === 'unavailable') {
+      // The credentials were accepted after the 401, so this is not an authentication failure.
+      assert(kind === 'network' && sent && f.stats.denied > 0 && f.stats.accepted > 0)
+      assert(left)
+    } else if (mode === 'forbidden' || mode === 'missing') {
+      assert.equal(kind, mode === 'missing' ? 'not-found' : 'forbidden')
+      assert(sent && f.stats.denied > 0 && f.stats.accepted > 0 && !left)
     } else {
       assert(code === 0 && sent && f.stats.accepted > 0 && f.stats.bytes >= f.payload.length)
       assert.equal(git(dest, 'rev-parse', 'HEAD'), f.sha)
@@ -105,7 +148,16 @@ try {
       console.log('Verified HEAD, origin, branch, fsck, payload', f.sha)
     }
   }
-  for (const mode of ['ok', 'invalid', 'occupied']) await test(mode)
+  for (const mode of [
+    'ok',
+    'invalid',
+    'occupied',
+    'unavailable',
+    'forbidden',
+    'missing',
+    'symlink',
+  ])
+    await test(mode)
   assert.equal((await web('terminal/list', { sessionId })).length, 0)
   if (process.argv.includes('--live-view')) {
     assert(process.argv.includes('--offline'))

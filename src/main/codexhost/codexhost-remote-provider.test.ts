@@ -1,5 +1,5 @@
 import { zipSync, strToU8 } from 'fflate'
-import { mkdtemp, readFile, rm, mkdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { serializeAltiumSchDocToBinary } from 'altiumts'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -1104,6 +1104,91 @@ describe('CodexHostRemoteProvider.prepareOpen', () => {
       ok: false,
       code: 'AUTH_FAILED',
     })
+  })
+})
+
+describe('CodexHostRemoteProvider.prepareClone', () => {
+  const listed = (realRoot: string, entries: unknown[] = [{ name: 'in.txt', type: 'file' }]) =>
+    fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': () => ({ ok: true, value: { entries } }),
+          'workspaceFiles/stat': () => ({
+            ok: true,
+            value: { absolutePath: `${realRoot}/in.txt`, bytes: 3 },
+          }),
+        },
+      },
+    })
+
+  it.each(['http://127.0.0.1:4410', 'https://remote.example'])(
+    'refuses a parent known to be an alias on %s, which can still be opened',
+    async (origin) => {
+      const create = (realRoot: string) =>
+        new CodexHostRemoteProvider({
+          connections: { list: () => [], get: () => ({ ...connection, origin }) },
+          createClient: () => listed(realRoot) as unknown as CodexHostClient,
+        })
+      const aliased = create('/private/w/proj')
+      expect(await aliased.prepareOpen(MACHINE, '/w/proj')).toMatchObject({ ok: true })
+      const refused = await aliased.prepareClone(MACHINE, '/w/proj')
+      expect(refused).toMatchObject({ ok: false, code: 'INVALID_PATH' })
+      expect(JSON.stringify(refused)).not.toContain('/private/w/proj')
+      expect(await create('/w/proj').prepareClone(MACHINE, '/w/proj')).toMatchObject({
+        ok: true,
+        path: '/w/proj',
+      })
+    },
+  )
+
+  it('recognises an empty linked folder on this computer', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'studio-clone-parent-')))
+    try {
+      const real = join(dir, 'real')
+      const link = join(dir, 'link')
+      await mkdir(real)
+      await symlink(real, link)
+      expect(await provider(listed(real, [])).prepareOpen(MACHINE, link)).toMatchObject({
+        ok: true,
+      })
+      expect(await provider(listed(real, [])).prepareClone(MACHINE, link)).toMatchObject({
+        ok: false,
+        code: 'INVALID_PATH',
+      })
+      expect(await provider(listed(real, [])).prepareClone(MACHINE, real)).toMatchObject({
+        ok: true,
+        path: real,
+      })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('never reaches the executor with an aliased or unreachable parent', async () => {
+    const run = vi.fn(async () => ({ kind: 'unavailable' as const }))
+    const firstClone = { supports: () => true, connected: () => false, run }
+    const input = {
+      machineId: MACHINE,
+      requestId: '5d0f2f3e-6d0c-4c55-8f0b-0f6f0f1f2a3b',
+      parent: '/w/proj',
+      name: 'web',
+      url: 'https://github.com/org/web.git',
+      auth: 'remote' as const,
+    }
+    expect(
+      await provider(listed('/private/w/proj'), { firstClone }).firstClone.start(1, input),
+    ).toMatchObject({ success: false, error: { code: 'INVALID_PATH' } })
+    const offline = listed('/w/proj')
+    offline.startScopeThread.mockRejectedValueOnce(
+      new CodexHostError('unreachable', 'raw-detail', { networkCode: 'ECONNREFUSED' }),
+    )
+    const failure = await provider(offline, { firstClone }).firstClone.start(1, input)
+    expect(failure).toMatchObject({
+      success: false,
+      error: { code: 'UNREACHABLE', networkCode: 'ECONNREFUSED' },
+    })
+    expect(JSON.stringify(failure)).not.toContain('raw-detail')
+    expect(run).not.toHaveBeenCalled()
   })
 })
 

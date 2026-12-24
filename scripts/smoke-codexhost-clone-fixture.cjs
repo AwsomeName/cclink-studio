@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- isolated Electron smoke only. */
 const { once } = require('node:events')
 const { randomUUID, createHash } = require('node:crypto')
-const { readFileSync, writeFileSync, appendFileSync, existsSync } = require('node:fs')
+const { readFileSync, writeFileSync, appendFileSync, lstatSync } = require('node:fs')
 const { join, dirname } = require('node:path')
 const assert = require('node:assert/strict')
 const WebSocket = require('ws')
@@ -28,6 +28,70 @@ function client(origin, token) {
   return web
 }
 const pickerCases = ['anonymous', 'authorized', 'saved', 'denied', 'picker']
+const hostCases = ['ok', 'invalid', 'occupied', 'unavailable', 'forbidden', 'missing', 'symlink']
+const INVALID_PARENT = 75
+
+/**
+ * Result of one attempt, reduced from what our loopback server answered. The first 401 only
+ * permits a prompt ('challenged'); it never decides the result once credentials were accepted.
+ */
+function nextOutcome(previous, { credential, status, entry }) {
+  if (['network', 'forbidden', 'not-found', 'unknown'].includes(previous)) return previous
+  // The fixture server checks authorization first, so a 5xx is always past authentication.
+  if (status >= 500) return 'network'
+  if (status === 401) {
+    // curl may probe again without credentials after they have been accepted.
+    if (previous === 'accepted') return credential ? 'unknown' : previous
+    return credential || previous === 'rejected' ? 'rejected' : 'challenged'
+  }
+  if (status === 200) return 'accepted'
+  // Dumb HTTP routinely looks for objects that are absent; only info/refs denies the repository.
+  if (status === 404 && !entry) return previous
+  if (entry && previous !== 'accepted') {
+    if (status === 403) return 'forbidden'
+    if (status === 404) return 'not-found'
+  }
+  return 'unknown'
+}
+function recorder(root) {
+  const file = join(root, 'outcome')
+  return (event) => writeFileSync(file, nextOutcome(readFileSync(file, 'utf8'), event))
+}
+/** With a marker, a bare challenge means it was never tried, so nothing was denied yet. */
+function denials(marker) {
+  return ['rejected', 'forbidden', 'not-found', ...(marker ? [] : ['challenged'])]
+}
+/** Failure kind for a non-zero exit. `left` is whether anything remains at the target. */
+function classify({ code, outcome, marker, left }) {
+  if (code === INVALID_PARENT) return 'invalid-parent'
+  if (code === 73) return 'occupied'
+  if (code !== 128) return 'unknown'
+  if (outcome === 'network') return 'network'
+  if (left || !denials(marker).includes(outcome)) return 'unknown'
+  return ['forbidden', 'not-found'].includes(outcome) ? outcome : 'authentication'
+}
+
+function cloneCommand({ root, src, mode, marker }) {
+  assert(/^https:\/\/127\.0\.0\.1:\d+\/fixture\.git$/.test(src))
+  assert(/^\/private\/tmp\/host-native-[a-zA-Z0-9]+$/.test(root))
+  assert([...hostCases, ...pickerCases].includes(mode))
+  // Never inherit a real Git config. The authorized case has its own test-only helper.
+  const config = mode === 'authorized' ? root + '/fixture.gitconfig' : '/dev/null'
+  const options = marker ? '-c credential.username=fixture' : ''
+  return [
+    // The physical directory must be the expected parent. mkdir is relative to that same directory.
+    `[ "$(/bin/pwd -P)" = ${root}/parent ] || exit ${INVALID_PARENT};`,
+    `mkdir ${mode} || exit 73; cd ${mode} || exit 74;`,
+    `/usr/bin/env -i PATH=/usr/bin:/bin HOME=${root} LC_ALL=C GIT_CONFIG_GLOBAL=${config}`,
+    `GIT_CONFIG_NOSYSTEM=1 GIT_SSL_CAINFO=${root}/ca.pem GIT_ALLOW_PROTOCOL=https`,
+    `GIT_TERMINAL_PROMPT=${marker ? 1 : 0} git ${options} -c http.followRedirects=false`,
+    `-c core.hooksPath=/dev/null -c submodule.recurse=false clone -q -- ${src} .;`,
+    // Only rmdir our own, still-identical empty directory on a confirmed final denial.
+    `rc=$?; if [ "$rc" -eq 128 ]; then case "$(/bin/cat ${root}/outcome)" in`,
+    `${denials(marker).join('|')}) [ . -ef ../${mode} ] && rmdir ../${mode} || exit 74;;`,
+    'esac; fi; exit "$rc"',
+  ].join(' ')
+}
 function savedMarker(machineId) {
   return createHash('sha256')
     .update('fixture-only:' + machineId)
@@ -49,7 +113,9 @@ async function run({ root, origin, token, sessionId, src, mode, marker, challeng
   try {
     // Cancellation during terminal/create still needs terminal/close, but no socket.
     signal?.throwIfAborted()
-    assert(info.cwd === cwd && info.id === id && info.state === 'running')
+    assert(info.id === id && info.state === 'running')
+    // The Host may already have resolved a linked parent. Nothing has been written yet.
+    if (info.cwd !== cwd) return { code: INVALID_PARENT, sent: false, screen: '', outcome: '' }
     const streamId = randomUUID()
     socket = new WebSocket(origin.replace('http:', 'ws:') + '/api/remote.mux', {
       headers: { Authorization: 'Bearer ' + token },
@@ -72,23 +138,10 @@ async function run({ root, origin, token, sessionId, src, mode, marker, challeng
           value: { type: 'write', sequence: ++sequence, data: data + '\r' },
         }),
       )
-    assert(/^\/private\/tmp\/host-native-[a-zA-Z0-9]+$/.test(root))
-    assert(['ok', 'invalid', 'occupied', ...pickerCases].includes(mode))
-    // Never inherit a real Git config. The authorized case has its own test-only helper.
-    const challenge = join(root, 'challenge')
-    writeFileSync(challenge, '')
-    const config = mode === 'authorized' ? root + '/fixture.gitconfig' : '/dev/null'
-    const options = marker ? '-c credential.username=fixture' : ''
-    const command = [
-      `mkdir ${mode} || exit 73; cd ${mode} || exit 74;`,
-      `/usr/bin/env -i PATH=/usr/bin:/bin HOME=${root} LC_ALL=C GIT_CONFIG_GLOBAL=${config}`,
-      `GIT_CONFIG_NOSYSTEM=1 GIT_SSL_CAINFO=${root}/ca.pem GIT_ALLOW_PROTOCOL=https`,
-      `GIT_TERMINAL_PROMPT=${marker ? 1 : 0} git ${options} -c http.followRedirects=false`,
-      `-c core.hooksPath=/dev/null -c submodule.recurse=false clone -q -- ${src} .;`,
-      // Only rmdir our own, still-identical empty directory on confirmed fixture denial.
-      'rc=$?; if [ "$rc" -eq 128 ] && [ -s ' + challenge + ' ]; then',
-      `[ . -ef ../${mode} ] && rmdir ../${mode} || exit 74; fi; exit "$rc"`,
-    ].join(' ')
+    const command = cloneCommand({ root, src, mode, marker })
+    // Both belong to this attempt only: the prompt signal and the final server result.
+    writeFileSync(join(root, 'challenge'), '')
+    writeFileSync(join(root, 'outcome'), '')
     const done = new Promise((resolve, reject) => {
       socket.on('error', reject)
       socket.on('close', () => reject(Error('stream closed')))
@@ -137,7 +190,7 @@ async function run({ root, origin, token, sessionId, src, mode, marker, challeng
     })
     const code = await Promise.race([done, expired]).finally(() => clearTimeout(timer))
 
-    return { code, sent, screen }
+    return { code, sent, screen, outcome: readFileSync(join(root, 'outcome'), 'utf8') }
   } finally {
     socket?.terminate()
     await web('terminal/close', { agentId: sessionId, id })
@@ -176,7 +229,7 @@ module.exports = (runtime) => {
         request: { cwd: parent, initialModel: { harnessId: 'codex' } },
       })
       assert(sessionId.startsWith('draft-'))
-      const { code, sent, screen } = await run({
+      const { code, sent, screen, outcome } = await run({
         root,
         origin: c.origin,
         token: c.token,
@@ -188,11 +241,10 @@ module.exports = (runtime) => {
         signal,
       })
       if (marker) assert(!screen.includes(marker))
-      if (code === 73) return { kind: 'occupied' }
-      if (code === 128 && challenged() && !existsSync(join(parent, mode))) {
-        return { kind: 'authentication' }
+      if (code !== 0) {
+        const left = !!lstatSync(join(parent, mode), { throwIfNoEntry: false })
+        return { kind: classify({ code, outcome, marker, left }) }
       }
-      if (code !== 0) return { kind: 'unknown' }
       assert.equal(sent, !!marker)
       const gitDir = join(parent, mode, '.git')
       assert(readFileSync(join(gitDir, 'config'), 'utf8').includes('url = ' + config.src + '\n'))
@@ -205,3 +257,7 @@ module.exports = (runtime) => {
 module.exports.client = client
 module.exports.run = run
 module.exports.savedMarker = savedMarker
+module.exports.nextOutcome = nextOutcome
+module.exports.recorder = recorder
+module.exports.classify = classify
+module.exports.cloneCommand = cloneCommand

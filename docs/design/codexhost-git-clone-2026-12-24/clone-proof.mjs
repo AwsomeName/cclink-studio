@@ -10,7 +10,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { RelayChannel } from '../../../src/main/codexhost/relay-v2-channel.ts'
+
+// Loaded on use, so `fixture` can be shared with plain Node tests without the TypeScript flag.
+const relayChannel = async () =>
+  (await import('../../../src/main/codexhost/relay-v2-channel.ts')).RelayChannel
 
 function isolated(home) {
   return {
@@ -39,6 +42,7 @@ async function receiver() {
   const { port, session, id, tx, rx, packet, ttl } = setup
   assert(Number.isInteger(port) && port > 0 && port < 65536)
   const src = 'https://127.0.0.1:' + port + '/fixture.git'
+  const RelayChannel = await relayChannel()
   const channel = new RelayChannel(rx, tx, false)
   const decoded = channel.decode(packet)
   const value = decoded.body
@@ -223,30 +227,45 @@ export async function fixture(root) {
   })
   const server = createServer(tls, async (req, res) => {
     if (req.headers.authorization) stats.authRequests = (stats.authRequests ?? 0) + 1
+    const url = new URL(req.url, 'https://127.0.0.1')
+    const entry = url.pathname === '/fixture.git/info/refs'
+    // Reported before answering, so the result is known by the time Git exits.
+    const record = (status) =>
+      stats.record?.({ credential: !!req.headers.authorization, status, entry })
+    const refuse = (status) => {
+      record(status)
+      res.writeHead(status).end()
+    }
     if (
       !stats.anonymous &&
       (!req.headers.authorization || req.headers.authorization !== stats.expected)
     ) {
       stats.denied++
+      record(401)
       await stats.challenge?.()
       res.writeHead(401, { 'www-authenticate': 'Basic realm="lab"' }).end()
       return
     }
     stats.accepted++
     if (stats.mode === 'redirect') {
+      record(302)
       res
         .writeHead(302, { location: 'https://127.0.0.1:' + sink.address().port + '/elsewhere' })
         .end()
       return
     }
-    const url = new URL(req.url, 'https://127.0.0.1')
+    if (stats.mode === 'forbidden') return refuse(403)
+    if (stats.mode === 'missing') return refuse(404)
+    // Refs are served, then the download itself fails after authentication.
+    if (stats.mode === 'unavailable' && url.pathname.startsWith('/fixture.git/objects/'))
+      return refuse(503)
     if (
       req.method !== 'GET' ||
       !/^\/fixture\.git\/(HEAD|info\/refs|objects\/(info\/packs|[a-f0-9]{2}\/[a-f0-9]{38}))$/.test(
         url.pathname,
       )
     ) {
-      res.writeHead(404).end()
+      refuse(404)
       return
     }
     try {
@@ -257,9 +276,10 @@ export async function fixture(root) {
         return
       }
       stats.bytes += data.length
+      record(200)
       res.end(data)
     } catch {
-      res.writeHead(404).end()
+      refuse(404)
     }
   })
   for (const s of [sink, server]) {
@@ -300,6 +320,7 @@ async function trial(root, f, mode, ai) {
     expected: mode === 'invalid' ? 'never' : 'Basic ' + basic,
   })
   const session = ai ? await ai.prepare({ id, cwd, contains }) : randomUUID()
+  const RelayChannel = await relayChannel()
   const packet = new RelayChannel(tx, rx, false).encode(
     17,
     1,

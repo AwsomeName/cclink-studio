@@ -21,7 +21,12 @@ describe('CodexHostCloneForm', () => {
   let onStartOpen: ReturnType<typeof vi.fn<CodexHostCloneFormProps['onStartOpen']>>
   let onBack: ReturnType<typeof vi.fn<CodexHostCloneFormProps['onBack']>>
   let requestCount: number
-  const api = { cloneOptions: vi.fn(), cloneProject: vi.fn(), cancelClone: vi.fn() }
+  const api = {
+    cloneOptions: vi.fn(),
+    cloneProject: vi.fn(),
+    cancelClone: vi.fn(),
+    prepareOpen: vi.fn(),
+  }
 
   beforeEach(() => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -34,6 +39,7 @@ describe('CodexHostCloneForm', () => {
       .mockReset()
       .mockResolvedValue({ success: true, value: { path: PARENT + '/studio-web' } })
     api.cancelClone.mockReset().mockResolvedValue({ success: true, value: null })
+    api.prepareOpen.mockReset()
     ;(window as unknown as { cclinkStudio: unknown }).cclinkStudio = { codexHostWorkspace: api }
     onStartOpen = vi.fn()
     onBack = vi.fn()
@@ -41,6 +47,7 @@ describe('CodexHostCloneForm', () => {
       machine: { id: MACHINE_ID, name: 'Studio Mac', originKind: 'lan' },
       cleanMachineName: 'Studio Mac',
       parent: PARENT,
+      browsable: true,
       opening: false,
       openError: null,
       onStartOpen,
@@ -129,7 +136,7 @@ describe('CodexHostCloneForm', () => {
       await render()
       await fill('仓库地址', url)
       expect(field('子目录名').value).toBe('web')
-      for (const code of ['AUTH_FAILED', 'TOKEN_REQUIRED']) {
+      for (const code of ['AUTH_FAILED', 'TOKEN_REQUIRED', 'ACCESS_UNCERTAIN']) {
         api.cloneProject.mockResolvedValueOnce({
           success: false,
           error: { code, message: '请在远端配置' },
@@ -137,6 +144,7 @@ describe('CodexHostCloneForm', () => {
         await click('克隆并打开')
         expect(api.cloneProject.mock.lastCall?.[0]).toMatchObject({ auth: 'remote' })
         expect(container.textContent).toContain('请在远端配置')
+        expect(container.textContent).not.toContain('Token')
         expect(dialog()).toBeNull()
       }
     },
@@ -261,7 +269,12 @@ describe('CodexHostCloneForm', () => {
     await click('继续', dialog()!)
     expect(valueWhenSent).toBe('')
     expect(api.cloneProject).toHaveBeenLastCalledWith(
-      expect.objectContaining({ auth: 'temporary', token: TOKEN, requestId: 'request-2' }),
+      expect.objectContaining({
+        auth: 'temporary',
+        token: TOKEN,
+        requestId: 'request-2',
+        challengeId: 'request-1',
+      }),
     )
     expect(dialog()!.textContent).toContain('临时 Token 无法访问仓库')
     expect(field('GitHub Token').value).toBe('')
@@ -278,11 +291,91 @@ describe('CodexHostCloneForm', () => {
       'temporary',
     ])
     expect(api.cloneProject).toHaveBeenLastCalledWith(
-      expect.objectContaining({ token: 'second-value', requestId: 'request-3' }),
+      expect.objectContaining({
+        token: 'second-value',
+        requestId: 'request-3',
+        challengeId: 'request-2',
+      }),
     )
     expect(dialog()).toBeNull()
     expect(onStartOpen).toHaveBeenCalledTimes(1)
+    expect(api.cancelClone).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['bad token!', '格式不正确'],
+    ['a'.repeat(600), '过长'],
+  ])('clears a malformed token locally and lets the user correct it', async (value, reason) => {
+    await openTokenDialog()
+    await fill('GitHub Token', value)
+    await click('继续', dialog()!)
+    expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain(reason)
+    expect(field('GitHub Token').value).toBe('')
+    expect(document.activeElement).toBe(field('GitHub Token'))
+    expect(container.innerHTML).not.toContain(value)
+    expect(api.cloneProject).toHaveBeenCalledTimes(1)
+    expect(api.cancelClone).not.toHaveBeenCalled()
+
+    await fill('GitHub Token', TOKEN)
+    expect(dialog()!.querySelector('[role="alert"]')).toBeNull()
+    await click('继续', dialog()!)
+    expect(api.cloneProject).toHaveBeenLastCalledWith(
+      expect.objectContaining({ token: TOKEN, challengeId: 'request-1' }),
+    )
+    expect(onStartOpen).toHaveBeenCalledTimes(1)
+  })
+
+  const USE_TOKEN = '地址无误，改用临时 Token'
+  async function failUncertain() {
+    await render()
+    await fill('仓库地址', REPO)
+    api.cloneProject.mockResolvedValueOnce({
+      success: false,
+      error: { code: 'ACCESS_UNCERTAIN', message: '仓库不存在或没有权限' },
+    })
+    await click('克隆并打开')
+  }
+
+  it('offers a token after an unclear refusal only when the user asks for it', async () => {
+    await failUncertain()
+    expect(dialog()).toBeNull()
+    expect(container.textContent).toContain('仓库不存在或没有权限')
+    expect(api.cloneProject).toHaveBeenCalledTimes(1)
+    await click(USE_TOKEN)
+    expect(dialog()!.textContent).toContain('仓库不存在或没有权限')
+    await fill('GitHub Token', TOKEN)
+    await click('继续', dialog()!)
+    expect(api.cloneProject).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        auth: 'temporary',
+        requestId: 'request-2',
+        challengeId: 'request-1',
+      }),
+    )
+    expect(api.cancelClone).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['仓库地址', REPO + '-2'],
+    ['子目录名', 'other'],
+  ])('revokes the token offer when %s changes', async (label, value) => {
+    await failUncertain()
+    await fill(label, value)
+    expect(button(USE_TOKEN)).toBeUndefined()
+    expect(api.cancelClone.mock.calls).toEqual([[{ requestId: 'request-1' }]])
+    await click('克隆并打开')
+    expect(api.cloneProject.mock.lastCall?.[0]).toMatchObject({ auth: 'remote' })
+  })
+
+  it.each(['← 返回目录', '克隆并打开', 'unmount'])(
+    'revokes an unused token offer on %s',
+    async (way) => {
+      await failUncertain()
+      if (way === 'unmount') await act(async () => root.render(null))
+      else await click(way)
+      expect(api.cancelClone.mock.calls).toEqual([[{ requestId: 'request-1' }]])
+    },
+  )
 
   it.each(['取消', '关闭 Token 窗口', 'Escape', 'unmount'])(
     'wipes the token on %s without cloning again',
@@ -297,6 +390,7 @@ describe('CodexHostCloneForm', () => {
         })
       else await click(way, dialog()!)
       expect(input.value).toBe('')
+      expect(api.cancelClone.mock.calls).toEqual([[{ requestId: 'request-1' }]])
       expect(dialog()).toBeNull()
       expect(api.cloneProject).toHaveBeenCalledTimes(1)
       expect(onBack).not.toHaveBeenCalled()
@@ -320,6 +414,57 @@ describe('CodexHostCloneForm', () => {
     expect(onStartOpen).not.toHaveBeenCalled()
     await click('返回目录检查')
     expect(onBack).toHaveBeenCalledWith(true)
+  })
+
+  async function loseCloneOutsideHome() {
+    await render({ parent: '/srv/work', browsable: false })
+    await fill('仓库地址', REPO)
+    api.cloneProject.mockResolvedValueOnce({
+      success: false,
+      error: { code: 'CLONE_UNKNOWN', message: '连接中断' },
+    })
+    await click('克隆并打开')
+    expect(button('返回目录检查')).toBeUndefined()
+    expect(api.prepareOpen).not.toHaveBeenCalled()
+  }
+
+  it.each([
+    [{ success: true, value: { ok: true, path: '/srv/work/studio-web' } }, '不代表克隆已完成'],
+    [
+      { success: true, value: { ok: false, code: 'WORKSPACE_NOT_FOUND', message: '' } },
+      '暂未找到目标文件夹',
+    ],
+    [
+      { success: true, value: { ok: false, code: 'ACCESS_DENIED', message: '无权访问' } },
+      '无法核对：无权访问',
+    ],
+    [{ success: false, error: { code: 'TIMEOUT', message: '超时' } }, '无法核对：超时'],
+  ])('only checks an uncertain target outside the home (%#)', async (result, message) => {
+    await loseCloneOutsideHome()
+    api.prepareOpen.mockResolvedValueOnce(result)
+    await click('核对目标文件夹')
+    expect(api.prepareOpen.mock.calls).toEqual([
+      [{ machineId: MACHINE_ID, path: '/srv/work/studio-web' }],
+    ])
+    expect(container.textContent).toContain(message)
+    expect(container.textContent).toContain('克隆结果待确认')
+    expect(container.textContent).toContain('/srv/work/studio-web')
+    expect(button('核对目标文件夹').disabled).toBe(false)
+    expect(onStartOpen).not.toHaveBeenCalled()
+    expect(api.cloneProject).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores a target check that finishes after going back', async () => {
+    await loseCloneOutsideHome()
+    let resolve!: (value: unknown) => void
+    api.prepareOpen.mockReturnValueOnce(new Promise((done) => (resolve = done)))
+    await click('核对目标文件夹')
+    expect(button('核对目标文件夹').disabled).toBe(true)
+    await click('返回')
+    expect(onBack).toHaveBeenCalledWith(true)
+    await act(async () => resolve({ success: true, value: { ok: true, path: '/srv/work/x' } }))
+    expect(container.textContent).not.toContain('目标文件夹已存在')
+    expect(onStartOpen).not.toHaveBeenCalled()
   })
 
   it('only retries opening after the clone succeeded', async () => {

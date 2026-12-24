@@ -1,6 +1,10 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CodexHostMachine } from '@shared/codexhost-workspace'
-import { isCloneFolderName, parseRemoteCloneRepository } from '@shared/git/remote-clone'
+import {
+  cloneTokenSchema,
+  isCloneFolderName,
+  parseRemoteCloneRepository,
+} from '@shared/git/remote-clone'
 import { IconClose } from '../../components/common/Icons'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import type { InlineOpenError } from './codexhost-workspace-picker-model'
@@ -25,6 +29,8 @@ export interface CodexHostCloneFormProps {
   cleanMachineName: string
   /** Absolute remote folder the new project folder is created in. */
   parent: string
+  /** False outside the remote home folder, where folders can be opened but not listed. */
+  browsable: boolean
   /** The picker is opening the cloned folder. */
   opening: boolean
   openError: InlineOpenError | null
@@ -46,6 +52,7 @@ export function CodexHostCloneForm({
   machine,
   cleanMachineName,
   parent,
+  browsable,
   opening,
   openError,
   onStartOpen,
@@ -58,9 +65,13 @@ export function CodexHostCloneForm({
   const [optionsAttempt, setOptionsAttempt] = useState(0)
   const [url, setUrl] = useState('')
   const [editedName, setEditedName] = useState<string | null>(null)
-  /** Why a temporary token is needed; the token dialog is open while this is set. */
-  const [tokenReason, setTokenReason] = useState<string | null>(null)
+  /** A temporary token may be used for this exact target; `open` shows the token dialog. */
+  const [tokenAsk, setTokenAsk] = useState<{ reason: string; open: boolean } | null>(null)
   const [phase, setPhase] = useState<Phase>({ kind: 'form' })
+  const [check, setCheck] = useState<{ checking: boolean; message: string } | null>(null)
+  /** The failed request that allows one temporary token; main revokes it on cancelClone. */
+  const challenge = useRef<string | null>(null)
+  const checkRequest = useRef(0)
   const submitButton = useRef<HTMLButtonElement>(null)
   /** Only the request stored here may change this view or open a project. */
   const activeRequest = useRef<string | null>(null)
@@ -118,21 +129,49 @@ export function CodexHostCloneForm({
     }
   }, [machine.id, optionsAttempt])
 
-  // Closing the panel or switching computers stops the clone and drops its late result.
+  // Closing the panel or switching computers stops the clone, revokes a pending token request
+  // and drops late results.
   useEffect(() => {
     const api = window.cclinkStudio.codexHostWorkspace
     return () => {
-      const requestId = activeRequest.current
+      const pending = [activeRequest.current, challenge.current]
       activeRequest.current = null
-      if (requestId) void api.cancelClone({ requestId }).catch(() => {})
+      challenge.current = null
+      checkRequest.current++
+      for (const requestId of pending)
+        if (requestId) void api.cancelClone({ requestId }).catch(() => {})
     }
   }, [])
 
   useEscapeDismiss(!opening, () => {
-    if (tokenReason !== null) closeToken()
+    if (tokenAsk?.open) closeToken()
     else if (running) void cancel()
-    else onBack(attempted.current)
+    else goBack()
   })
+
+  function revoke(requestId: string): void {
+    void window.cclinkStudio.codexHostWorkspace.cancelClone({ requestId }).catch(() => {})
+  }
+
+  function dropChallenge(): void {
+    const requestId = challenge.current
+    challenge.current = null
+    setTokenAsk(null)
+    if (requestId) revoke(requestId)
+  }
+
+  /** The permission to use a token belongs to the address and name that were tried. */
+  function targetEdited(): void {
+    if (!challenge.current) return
+    dropChallenge()
+    setPhase({ kind: 'form' })
+  }
+
+  function goBack(): void {
+    dropChallenge()
+    checkRequest.current++
+    onBack(attempted.current)
+  }
 
   function reloadOptions(): void {
     setOptions({ kind: 'loading' })
@@ -140,23 +179,58 @@ export function CodexHostCloneForm({
   }
 
   function closeToken(): void {
-    setTokenReason(null)
+    dropChallenge()
     submitButton.current?.focus()
+  }
+
+  /** Read-only: an existing folder does not prove that the clone completed. */
+  async function checkTarget(): Promise<void> {
+    const seq = ++checkRequest.current
+    setCheck({ checking: true, message: '' })
+    let message: string
+    try {
+      const result = await window.cclinkStudio.codexHostWorkspace.prepareOpen({
+        machineId: machine.id,
+        path: target,
+      })
+      if (!result.success) message = '暂时无法核对：' + result.error.message
+      else if (result.value.ok)
+        message =
+          '目标文件夹已存在，但这不代表克隆已完成。请在远端电脑确认内容完整后，再返回输入完整路径打开。'
+      else if (result.value.code === 'WORKSPACE_NOT_FOUND')
+        message = '暂未找到目标文件夹。远端任务可能仍在进行，请稍后再核对，不要立即重复克隆。'
+      else if (result.value.code === 'NOT_A_DIRECTORY')
+        message = '目标位置是一个文件，不是文件夹。请在远端电脑检查。'
+      else message = '暂时无法核对：' + result.value.message
+    } catch {
+      message = '暂时无法核对目标文件夹，请重试。'
+    }
+    if (seq === checkRequest.current) setCheck({ checking: false, message })
   }
 
   /** Without a token the remote computer's own Git access is used; main handles any fallback. */
   async function clone(token?: string): Promise<void> {
     if (!canSubmit || !repo || activeRequest.current) return
-    if (token !== undefined && !github) return
+    let access: { auth: 'remote' } | { auth: 'temporary'; token: string; challengeId: string } = {
+      auth: 'remote',
+    }
+    if (token === undefined) dropChallenge()
+    else {
+      if (!github || !challenge.current) return
+      access = { auth: 'temporary', token, challengeId: challenge.current }
+      // Used up by this request; another failure brings its own challenge.
+      challenge.current = null
+      setTokenAsk(null)
+    }
     const requestId = crypto.randomUUID()
     activeRequest.current = requestId
     cancelWanted.current = false
     attempted.current = true
-    setTokenReason(null)
     setPhase({ kind: 'running', cancelling: false })
 
     let next: Phase
-    let askToken: string | null = null
+    let ask: typeof tokenAsk = null
+    let unwanted = false
     try {
       const result = await window.cclinkStudio.codexHostWorkspace.cloneProject({
         machineId: machine.id,
@@ -164,18 +238,21 @@ export function CodexHostCloneForm({
         parent,
         url: repo.url,
         name,
-        ...(token === undefined
-          ? { auth: 'remote' as const }
-          : { auth: 'temporary' as const, token }),
+        ...access,
       })
+      const required = !result.success && result.error.code === 'TOKEN_REQUIRED'
+      const uncertain = !result.success && result.error.code === 'ACCESS_UNCERTAIN'
       if (result.success) next = { kind: 'cloned', path: result.value.path, name }
       else if (result.error.code === 'CLONE_UNKNOWN')
         next = { kind: 'unknown', message: result.error.message || UNKNOWN_MESSAGE }
-      else if (result.error.code === 'TOKEN_REQUIRED' && cancelWanted.current)
+      else if ((required || uncertain) && cancelWanted.current) {
         // Nothing was cloned and the user no longer wants it, so do not ask for a token.
+        unwanted = true
         next = { kind: 'form', notice: { tone: 'warn', message: '已取消克隆。' } }
-      else {
-        if (result.error.code === 'TOKEN_REQUIRED' && github) askToken = result.error.message
+      } else {
+        // An unclear refusal may be a wrong address, so only the user can open the dialog.
+        if (github && (required || uncertain))
+          ask = { reason: result.error.message, open: required }
         next = {
           kind: 'form',
           notice: { tone: cancelWanted.current ? 'warn' : 'bad', message: result.error.message },
@@ -188,10 +265,12 @@ export function CodexHostCloneForm({
 
     if (activeRequest.current !== requestId) return
     activeRequest.current = null
+    if (unwanted) revoke(requestId)
+    challenge.current = ask ? requestId : null
     setPhase(next)
-    setTokenReason(askToken)
-    // Conditions may have changed. Not under the token dialog: reloading would block its submit.
-    if (next.kind === 'form' && askToken === null) reloadOptions()
+    setTokenAsk(ask)
+    // Conditions may have changed. Not while a token may be entered: reloading blocks its submit.
+    if (next.kind === 'form' && !ask) reloadOptions()
     if (next.kind === 'cloned' && !cancelWanted.current) startOpen.current(next.path, next.name)
   }
 
@@ -232,7 +311,10 @@ export function CodexHostCloneForm({
               placeholder="https://github.com/owner/repo.git"
               aria-invalid={!!urlProblem}
               aria-describedby={id + '-url-hint'}
-              onChange={(event) => setUrl(event.target.value)}
+              onChange={(event) => {
+                targetEdited()
+                setUrl(event.target.value)
+              }}
             />
             <small
               id={id + '-url-hint'}
@@ -257,7 +339,10 @@ export function CodexHostCloneForm({
                 placeholder="根据仓库地址自动填写"
                 aria-invalid={!!nameProblem}
                 aria-describedby={nameProblem ? id + '-name-hint' : undefined}
-                onChange={(event) => setEditedName(event.target.value)}
+                onChange={(event) => {
+                  targetEdited()
+                  setEditedName(event.target.value)
+                }}
               />
             </div>
           </div>
@@ -275,16 +360,24 @@ export function CodexHostCloneForm({
           {notice && (
             <div className={'chs-picker-callout ' + notice.tone} role="alert">
               {notice.message}
+              {tokenAsk && !tokenAsk.open && (
+                <>
+                  <span>请先确认仓库地址无误。如果是私有仓库，可改用临时 Token。</span>
+                  <button
+                    type="button"
+                    className="chs-picker-link-btn"
+                    onClick={() => setTokenAsk({ ...tokenAsk, open: true })}
+                  >
+                    地址无误，改用临时 Token
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
         <footer>
           <span>目标电脑：{cleanMachineName}</span>
-          <button
-            type="button"
-            className="chs-picker-secondary-btn"
-            onClick={() => onBack(attempted.current)}
-          >
+          <button type="button" className="chs-picker-secondary-btn" onClick={goBack}>
             取消
           </button>
           <button
@@ -367,18 +460,42 @@ export function CodexHostCloneForm({
           <div className="chs-picker-callout warn" role="alert">
             <strong>克隆结果待确认</strong>
             <span>{message}</span>
-            <span>为避免重复克隆，Studio 不会自动重试。请返回目录，检查目标文件夹是否完整。</span>
+            <span>
+              为避免重复克隆，Studio 不会自动重试。
+              {browsable
+                ? '请返回目录，检查目标文件夹是否完整。'
+                : '目标在主目录之外，无法浏览，但可以核对文件夹是否存在。'}
+            </span>
           </div>
           <div className="chf-clone-target">
             <span>完整远端目标</span>
             <code>{target}</code>
+            {check && (
+              <small role="status">{check.checking ? '正在核对目标文件夹…' : check.message}</small>
+            )}
           </div>
         </div>
         <footer>
           <span>目标电脑：{cleanMachineName}</span>
-          <button type="button" className="chs-picker-primary-btn" onClick={() => onBack(true)}>
-            返回目录检查
-          </button>
+          {browsable ? (
+            <button type="button" className="chs-picker-primary-btn" onClick={goBack}>
+              返回目录检查
+            </button>
+          ) : (
+            <>
+              <button type="button" className="chs-picker-secondary-btn" onClick={goBack}>
+                返回
+              </button>
+              <button
+                type="button"
+                className="chs-picker-primary-btn"
+                disabled={check?.checking}
+                onClick={() => void checkTarget()}
+              >
+                核对目标文件夹
+              </button>
+            </>
+          )}
         </footer>
       </>
     )
@@ -423,7 +540,7 @@ export function CodexHostCloneForm({
             type="button"
             className="chs-picker-secondary-btn"
             disabled={opening}
-            onClick={() => onBack(true)}
+            onClick={goBack}
           >
             返回目录
           </button>
@@ -444,11 +561,7 @@ export function CodexHostCloneForm({
     <div className="chf chf-clone">
       <div className="chf-clone-title">
         {phase.kind === 'form' && (
-          <button
-            type="button"
-            className="chs-picker-back"
-            onClick={() => onBack(attempted.current)}
-          >
+          <button type="button" className="chs-picker-back" onClick={goBack}>
             ← 返回目录
           </button>
         )}
@@ -461,9 +574,9 @@ export function CodexHostCloneForm({
           : phase.kind === 'unknown'
             ? renderUnknown(phase.message)
             : renderCloned(phase)}
-      {tokenReason !== null && repo && github && (
+      {tokenAsk?.open && repo && github && (
         <TemporaryTokenDialog
-          reason={tokenReason}
+          reason={tokenAsk.reason}
           source={'github.com/' + repo.owner + '/' + repo.name}
           destination={cleanMachineName + ' · ' + target}
           onClose={closeToken}
@@ -492,6 +605,7 @@ function TemporaryTokenDialog({
   const dialog = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [filled, setFilled] = useState(false)
+  const [problem, setProblem] = useState('')
 
   useLayoutEffect(() => {
     const element = input.current
@@ -517,7 +631,18 @@ function TemporaryTokenDialog({
 
   function confirm(): void {
     const token = takeToken()
-    if (token) onSubmit(token)
+    if (!token) return
+    const parsed = cloneTokenSchema.safeParse(token)
+    if (parsed.success) {
+      onSubmit(token)
+      return
+    }
+    setProblem(
+      parsed.error.issues.some((issue) => issue.code === 'too_big')
+        ? 'Token 过长，请确认只粘贴了 Token 本身，然后重新输入。'
+        : 'Token 格式不正确，只能包含英文字母、数字、下划线和连字符，请重新输入。',
+    )
+    input.current?.focus()
   }
 
   function keepFocusInside(event: React.KeyboardEvent): void {
@@ -576,13 +701,23 @@ function TemporaryTokenDialog({
               type="password"
               autoComplete="off"
               spellCheck={false}
-              onChange={(event) => setFilled(!!event.target.value.trim())}
+              aria-invalid={!!problem}
+              aria-describedby={problem ? id + '-problem' : undefined}
+              onChange={(event) => {
+                setFilled(!!event.target.value.trim())
+                setProblem('')
+              }}
               onKeyDown={(event) => {
                 if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
                 event.preventDefault()
                 confirm()
               }}
             />
+            {problem && (
+              <small id={id + '-problem'} className="bad" role="alert">
+                {problem}
+              </small>
+            )}
             <small>仅用于本次克隆，不会保存。建议使用只读且限定仓库的 Token。</small>
           </div>
         </div>
