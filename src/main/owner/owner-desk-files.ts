@@ -1,3 +1,4 @@
+import { readdir } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { resolveProjectedSymlinkTarget } from '../fs/projected-realpath'
 import type { OwnerDeskFiles } from './owner-identity-context'
@@ -73,6 +74,38 @@ export function deskContainsProtected(files: OwnerDeskFiles, path: string) {
   return [...files.readRoots, ...files.deniedRoots].some(
     (root) => comparisonPath(path) !== comparisonPath(root) && withinDeskRoot(path, root),
   )
+}
+
+/** A new denial inside a readable exception matters even if its parent tree is protected.
+ * Check with full access so newly protected paths outside the project count too. */
+export function deskReadRevoked(previous: OwnerDeskFiles, latest: OwnerDeskFiles): boolean {
+  const retained = new Set(latest.readRoots)
+  if (previous.readRoots.some((path) => !retained.has(path))) return true
+  const existing = new Set(previous.deniedRoots)
+  return latest.deniedRoots.some(
+    (root) => !existing.has(root) && deskPathAccess(previous, root, 'lexical', true) !== 'deny',
+  )
+}
+
+/** Suggest directories below a refused search root that can be searched recursively. */
+export async function searchableDeskRoots(files: OwnerDeskFiles, base: string): Promise<string[]> {
+  const candidates = new Set<string>()
+  if (deskPathAccess(files, base, 'physical', true) === 'deny') return []
+  for (const root of files.readRoots) if (withinDeskRoot(base, root)) candidates.add(root)
+  try {
+    for (const entry of await readdir(base, { withFileTypes: true })) {
+      if (entry.isDirectory() && !entry.name.startsWith('.')) candidates.add(join(base, entry.name))
+    }
+  } catch {
+    // The hint is optional; an unreadable root simply contributes no suggestions.
+  }
+  return [...candidates]
+    .filter(
+      (path) =>
+        deskPathAccess(files, path, 'physical', true) !== 'deny' &&
+        !deskContainsProtected(files, path),
+    )
+    .slice(0, 8)
 }
 
 // Compare conservatively on case-insensitive volumes too. Moving an ancestor changes the

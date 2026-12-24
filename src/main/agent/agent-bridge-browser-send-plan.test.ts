@@ -77,6 +77,68 @@ describe('AgentBridge browser send plan', () => {
     expect(operated()).toBe('browser-b')
   })
 
+  it('treats a page mounted in an unfiled conversation as an attachment', () => {
+    const manager = { getViewWorkspaceKey: () => null }
+    const page: AgentSendResource = {
+      id: 'browser:browser-a',
+      kind: 'browser',
+      label: 'browser-a',
+      ref: { type: 'browser', tabId: 'browser-a' },
+    }
+    const context = {
+      interactiveLocalMessage: true,
+      workspaceRef: { kind: 'global' as const },
+      resources: [page],
+    }
+    const bridge = createBridge({ kind: 'all' }, manager)
+
+    expect(bridge.resolveSendPlan('conversation-a', context, 'full')).toMatchObject({
+      options: { browserAttachment: true, forceVisibleBrowser: false },
+      browserTabId: 'browser-a',
+    })
+
+    const restricted = [
+      bridge.resolveSendPlan('conversation-a', context, 'strict'),
+      bridge.resolveSendPlan('conversation-a', context, 'auto'),
+      bridge.resolveSendPlan(
+        'conversation-a',
+        { ...context, interactiveLocalMessage: false },
+        'full',
+      ),
+      createBridge({ kind: 'browser', instanceId: 'browser-a' }, manager).resolveSendPlan(
+        'conversation-a',
+        context,
+        'full',
+      ),
+    ]
+    for (const plan of restricted) {
+      expect(plan.options.forceVisibleBrowser).toBe(true)
+      expect(plan.options).not.toHaveProperty('browserAttachment')
+    }
+  })
+
+  it('rejects a project page mounted in an unfiled conversation', () => {
+    const bridge = createBridge({ kind: 'all' }, { getViewWorkspaceKey: () => '/workspace/a' })
+    expect(() =>
+      bridge.resolveSendPlan(
+        'conversation-a',
+        {
+          interactiveLocalMessage: true,
+          workspaceRef: { kind: 'global' },
+          resources: [
+            {
+              id: 'browser:browser-a',
+              kind: 'browser',
+              label: 'browser-a',
+              ref: { type: 'browser', tabId: 'browser-a', workspaceKey: '/workspace/a' },
+            },
+          ],
+        },
+        'full',
+      ),
+    ).toThrow('已拒绝跨项目操作')
+  })
+
   it('still binds a browser explicitly selected by scope', () => {
     const bridge = createBridge(
       { kind: 'browser', instanceId: 'browser-a' },
@@ -566,7 +628,7 @@ function createBridge(
     conversationId: string,
     context?: {
       interactiveLocalMessage?: boolean
-      workspaceRef?: { kind: 'local'; path: string }
+      workspaceRef?: { kind: 'local'; path: string } | { kind: 'global' }
       resources?: AgentSendResource[]
     },
     mode?: 'full' | 'auto' | 'strict',

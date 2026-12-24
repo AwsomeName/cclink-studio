@@ -59,6 +59,127 @@ const protectedReason = 'Bot 不能修改负责人的权限、记忆或由 Studi
 const externalReason =
   '命令包含工作区外路径或路径效果不明确，请确认这一次操作（静态检查，不是 OS 级沙箱）'
 
+interface CommandOperand {
+  path: string
+  /** Lists names or statistics only, so an ancestor of a protected entry is acceptable. */
+  listing: boolean
+}
+
+interface ReadOptions {
+  flag: RegExp
+  /** Options whose separate next word is a number. */
+  number?: RegExp
+  /** Search programs only: options whose separate next word is the pattern. */
+  pattern?: RegExp
+}
+
+const lineOptions: ReadOptions = {
+  flag: /^-(?:[qv]+|\d+|[nc][+-]?\d+|-(?:lines|bytes)=[+-]?\d+)$/,
+  number: /^-(?:[nc]|-lines|-bytes)$/,
+}
+// Exact read-only options. Anything that writes, executes a program, follows links or names
+// another input file is deliberately absent.
+const readOptions = new Map<string, ReadOptions>([
+  ['cat', { flag: /^-[AETbenstuv]+$/ }],
+  ['head', lineOptions],
+  ['tail', lineOptions],
+  ['wc', { flag: /^-(?:[Lclmw]+|-(?:lines|words|bytes|chars))$/ }],
+  ['ls', { flag: /^-[1AFSacdfhlprt]+$/ }],
+  [
+    'grep',
+    {
+      flag: /^-(?:[EFGHIPachilnoqrsvwx]+|[EFGHIPachilnoqrsvwx]*[ABCm]\d+|-(?:ignore-case|line-number|recursive|fixed-strings|extended-regexp))$/,
+      // BSD grep takes only an attached number for -C; a separate one would be the pattern.
+      number: /^-[EFGHIPachilnoqrsvwx]*[ABm]$/,
+      pattern: /^-[EFGHIPachilnoqrsvwx]*e$/,
+    },
+  ],
+  [
+    'rg',
+    {
+      flag: /^-(?:[FHINPSUacilnopqsvwx]+|[FHINPSUacilnopqsvwx]*[ABCm]\d+|-(?:ignore-case|line-number|fixed-strings|files-with-matches))$/,
+      number: /^-[FHINPSUacilnopqsvwx]*[ABCm]$/,
+      pattern: /^-[FHINPSUacilnopqsvwx]*e$/,
+    },
+  ],
+  ['git status', { flag: /^(?:--short|--branch|--porcelain|-s|-b|-sb)$/ }],
+  ['git diff', { flag: /^--stat$/ }],
+])
+
+/** Split into pipeline stages of literal words; any other shell syntax is unsupported. */
+function literalPipeline(command: string): string[][] | undefined {
+  const source = command.trim()
+  const token =
+    /[ \t]*(?:(\|)|(?:(--[a-z-]+=)?(?:'([^'\r\n]*)'|"((?:[^"$`\\!\r\n]|\\[^"$`\\!\r\n])*)")|([\p{L}\p{N}._/@+:,%-][\p{L}\p{N}._/@+:,%=-]*))(?=[ \t|]|$))/uy
+  const stages: string[][] = [[]]
+  while (token.lastIndex < source.length) {
+    const match = token.exec(source)
+    if (!match) return undefined
+    if (match[1]) stages.push([])
+    else stages[stages.length - 1].push((match[2] ?? '') + (match[3] ?? match[4] ?? match[5] ?? ''))
+  }
+  return stages
+}
+
+/** The paths read by a provably read-only pipeline, or undefined when that is not provable. */
+function readOnlyOperands(command: string): CommandOperand[] | undefined {
+  const stages = literalPipeline(command)
+  if (!stages) return undefined
+  const operands: CommandOperand[] = []
+  for (const [index, words] of stages.entries()) {
+    const program = words.splice(0, words[0] === 'git' ? 2 : 1).join(' ')
+    // Only a line range followed by print. Other sed scripts may write or run commands.
+    if (program === 'sed' && words[0] === '-n' && /^\d+(?:,\d+)?p$/.test(words[1] ?? '')) {
+      const files = words.slice(2)
+      if (files.some((file) => file.startsWith('-'))) return undefined
+      operands.push(...files.map((path) => ({ path, listing: false })))
+      continue
+    }
+    const options = readOptions.get(program)
+    if (!options) return undefined
+    const flags: string[] = []
+    const paths: string[] = []
+    let needsPattern = options.pattern !== undefined
+    while (words.length) {
+      const word = words.shift() ?? ''
+      if (word === '--') {
+        paths.push(...words.splice(0))
+      } else if (!word.startsWith('-')) {
+        paths.push(word)
+      } else {
+        flags.push(word)
+        if (options.flag.test(word)) continue
+        // Search filters are literal patterns, unlike -f (pattern file) and --pre (program).
+        if (program === 'grep' && /^--(?:include|exclude)=.+$/.test(word)) continue
+        if (program === 'rg' && /^--(?:glob|type)=.+$/.test(word)) continue
+        if (
+          (program === 'rg' && /^(?:-g|--glob|-t|--type)$/.test(word)) ||
+          (program === 'grep' && /^--(?:include|exclude)$/.test(word) && !paths.length)
+        ) {
+          if (!words.shift()) return undefined
+          continue
+        }
+        // Not every platform permutes arguments, so a value option must precede operands.
+        const value = paths.length ? undefined : words.shift()
+        if (value === undefined) return undefined
+        if (options.pattern?.test(word)) needsPattern = false
+        else if (!options.number?.test(word) || !/^[+-]?\d+$/.test(value)) return undefined
+      }
+    }
+    if (program === 'git diff' && !flags.length) return undefined
+    // The search pattern is text, not a path.
+    if (needsPattern && paths.shift() === undefined) return undefined
+    // Without a path these search the working directory recursively.
+    const recursive =
+      program === 'rg'
+        ? index === 0
+        : program === 'grep' && flags.some((flag) => /^-(?:[a-zA-Z]*r|-recursive$)/.test(flag))
+    if (recursive && !paths.length) paths.push('.')
+    const listing = program === 'ls' || program.startsWith('git ')
+    operands.push(...paths.map((path) => ({ path, listing })))
+  }
+  return operands
+}
 async function commandPlan(
   auth: OwnerToolAuthority,
   params: Record<string, unknown>,
@@ -77,38 +198,29 @@ async function commandPlan(
   const words = literals.map((word) => (/^['"]/.test(word) ? word.slice(1, -1) : word))
   const program = words.shift() ?? ''
   const interpreter = ['python', 'python3', 'node', 'bash', 'sh'].includes(program)
-  const gitStatus = full && program === 'git' && words[0] === 'status'
-  const readProgram =
-    gitStatus ||
-    ['pwd', 'ls', 'cat', 'head', 'tail', 'wc'].includes(program) ||
-    (full && (program === 'grep' || program === 'rg'))
+  // Only full access uses the wider read-only grammar; other levels keep the strict one below.
+  const readOperands = full ? readOnlyOperands(command) : undefined
+  const readProgram = ['pwd', 'ls', 'cat', 'head', 'tail', 'wc'].includes(program)
   const literalPath =
     process.platform === 'win32' ? /^[\p{L}\p{N} ._/@+:\\-]+$/u : /^[\p{L}\p{N} ._/@+-]+$/u
   const simple =
     literals.join(' ') === command.trim() &&
     !/[\r\n]/u.test(command) &&
     words.every(
-      (word, index) =>
+      (word) =>
         literalPath.test(word) &&
-        (!word.startsWith('-') ||
-          (!interpreter && /^-(?:[rfpahl]+|[0-9]+)$/.test(word)) ||
-          (gitStatus && ['--short', '--branch', '--porcelain', '-s', '-sb'].includes(word)) ||
-          (full &&
-            word === '-n' &&
-            (program === 'grep' ||
-              program === 'rg' ||
-              ((program === 'head' || program === 'tail') &&
-                /^\d+$/.test(words[index + 1] ?? ''))))),
+        (!word.startsWith('-') || (!interpreter && /^-(?:[rfpahl]+|[0-9]+)$/.test(word))),
     )
   const cwd = typeof params.cwd === 'string' ? resolve(auth.cwd, params.cwd) : auth.cwd
   const paths = words.filter((word) => !word.startsWith('-') && literalPath.test(word))
-  const reading = simple && readProgram
-  const listing = reading && (program === 'ls' || program === 'pwd' || gitStatus)
+  const reading = readOperands !== undefined || (simple && readProgram)
+  const listing = simple && (program === 'ls' || program === 'pwd')
+  const operands = readOperands ?? paths.map((path) => ({ path, listing }))
   let outside = words.some((word) => word.split('/').includes('..'))
   // Inspect every target before asking. An ordinary out-of-scope operand in a batch
   // cannot turn a later protected target into a one-shot grant.
-  for (const [index, operand] of [cwd, ...paths.map((word) => resolve(cwd, word))].entries()) {
-    const path = await resolveProjectedSymlinkTarget(operand)
+  for (const operand of [{ path: cwd, listing: true }, ...operands]) {
+    const path = await resolveProjectedSymlinkTarget(resolve(cwd, operand.path))
     const desk = auth.deskFiles
     let access = desk && deskPathAccess(desk, path)
     // ADR 0055: for full access only the desk's explicit read/deny roots are protected;
@@ -121,8 +233,12 @@ async function commandPlan(
     )
       access = undefined
     if (access === 'deny' || (access === 'read' && !reading)) return { deny: protectedReason }
-    if (access === 'read') continue
-    if (overlapsProtectedOwnerPath(auth.protected, path, index > 0 && !listing))
+    if (access === 'read') {
+      if (!operand.listing && desk?.deniedRoots.some((root) => withinDeskRoot(path, root)))
+        return { deny: protectedReason }
+      continue
+    }
+    if (overlapsProtectedOwnerPath(auth.protected, path, !operand.listing))
       return { deny: protectedReason }
     if (!containsPath(auth.cwd, path) || !auth.writable.some((root) => containsPath(root, path)))
       outside = true

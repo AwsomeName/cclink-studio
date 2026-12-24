@@ -14,24 +14,54 @@ const boardTools = [
   'board_fill_zones',
 ] as const
 
-export function requestsBoardDesign(message: string, attachedBoard = false): boolean {
-  const text = message.normalize('NFKC').trim()
-  // A read-only question must not lock the conversation into the board writer.
-  const inquiry =
-    /^(?:请|帮我|请帮我)?(?:列出|查看|查一下|检查|说明|介绍|解释|分析|评估|讨论|总结|告诉我|写.{0,18}(?:文章|文档)|撰写|不要改|不用改)/.test(
-      text,
-    ) ||
-    /(?:注意事项|有哪些|有什么|为什么|是什么意思|怎么理解|怎么做|如何|是否合理|有没有问题|只读|不要改板|不用改板)/.test(
-      text,
-    ) ||
-    /^(?:what|why|explain|list|describe|inspect|review)\b/i.test(text)
+const noEditClause =
+  /^请?先?(?:不要|不用|不需要|无需|不必|别)(?:(?:修|更)?改|移动|调整|布线|画|设计|生成|铺铜)/
+
+function isInquiry(text: string): boolean {
   if (
-    inquiry &&
-    !/(?:[，。；,;\n]|然后|并且|再).*(?:画|设计|修改|移动|调整|生成|布线|铺铜|改板|复刻|还原|重建|导入)/.test(
+    /^(?:请问)?你?(?:能不能|能否|可否|可以|能)(?:请你)?帮我(?:设计|画|修改|移动|布线|调整|生成)/.test(
       text,
     )
   )
     return false
+  return (
+    noEditClause.test(text) ||
+    /^(?:请帮我|请|帮我)?(?:只|仅|先)?(?:列出|查看|查一下|检查|说明|介绍|解释|分析|评估|讨论|总结|告诉我|什么是|写.{0,18}(?:文章|文档)|撰写)/.test(
+      text,
+    ) ||
+    /(?:注意事项|哪些|什么|多少|几(?:层|个|条|种|毫米)|怎么|如何|是否|有没有|只读|不要改板|不用改板|[吗呢][?？]?$)/.test(
+      text,
+    ) ||
+    /^(?:what|why|how|explain|list|describe|inspect|review)\b/i.test(text)
+  )
+}
+
+// Firmware work may name the board it runs on. Keep such a clause only when the
+// firmware is a reference or the clause also names an actual layout target.
+function isFirmwareTask(clause: string): boolean {
+  return (
+    /固件|firmware|日志|串口驱动|程序|代码|串口打印/i.test(clause) &&
+    !/根据|按照|按固件|参考|依据|基于|(?:固件|程序)(?:烧录|下载)接口/.test(clause) &&
+    !/布[好完]?线|布局|铺铜|覆铜|过孔|走线|板框|焊盘|移动|(?:设计|画|做|生成).{0,12}(?:板|pcb)/i.test(
+      clause,
+    )
+  )
+}
+
+export function requestsBoardDesign(message: string, attachedBoard = false): boolean {
+  const text = message.normalize('NFKC').trim()
+  const clauses = text
+    .split(/[、，。；,;?\n]|然后|并且|并(?![联排行])|再/)
+    .map((clause) => clause.trim())
+  // A question can name the board for a following edit, but cannot supply the action.
+  const tasks = clauses
+    .map((clause) => clause.replace(/(?:和|与|及)\s*(?:BOM\b|物料清单)/gi, ''))
+    .filter(
+      (clause) =>
+        !isFirmwareTask(clause) && !/(?:生成|导出|更新).*(?:\bBOM\b|物料清单)/i.test(clause),
+    )
+  const edits = tasks.filter((clause) => !isInquiry(clause)).join(',')
+  if (!edits) return false
   if (
     /(?:pcb|绘板|电路板).{0,12}(?:录屏功能|查看功能|预览功能|设计说明书|编辑器|查看器)/i.test(text)
   )
@@ -45,19 +75,20 @@ export function requestsBoardDesign(message: string, attachedBoard = false): boo
   )
     return false
   if (
-    /^(?:请|帮我|请帮我)?抄板/.test(text) ||
+    /^(?:请|帮我|请帮我)?抄板/.test(edits) ||
     (/(?:Gerber|光绘|铜层|厂商板|抄板)/i.test(text) &&
-      /复刻|还原|重建|抄板|反向绘制|导入.{0,12}铜层|铜层.{0,12}导入/.test(text))
+      /复刻|还原|重建|抄板|反向绘制|导入.{0,12}铜层|铜层.{0,12}导入/.test(edits))
   )
     return true
   const board =
     /pcb|电路板|线路板|控制板|主控板|双层板|多层板|开发板|[四六]层板|画(?:个|一块|块)?板|(?:做|画|设计)(?:个|一块|块).{0,10}(?<!黑|白|面|模|看)板|板子|整板|印制板|布[好完]?线|铺铜|覆铜|过孔|飞线|走线|板框|焊盘|原理图.{0,20}板|circuit board/i
   const action =
-    /复刻|还原|重建|抄板|设计|布局|布[好完]?线|做|画|绘|生成|调整|移动|摆|放置|旋转|接[好通到线]|连[线接]|布置|铺|覆铜|添加|加[个上]|修改|更改|更新|优化|建[个一板]|重排|导入|创建|完成|走线|补齐|改板|打板|(?:design|build|place|move|draw|create|route|lay ?out|edit|generate|update|finish|modify)\b/i
+    /复刻|还原|重建|抄板|设计|布局|布[好完]?线|做|画|绘|生成|调整|移动|摆|放置|旋转|接[好通到线]|连[线接]|布置|铺|覆铜|添加|加[个上]|修改|修复|更改|更新|优化|建[个一板]|重排|导入|创建|完成|走线|补齐|改板|打板|(?:design|build|place|move|draw|create|route|lay ?out|edit|generate|update|finish|modify)\b/i
+  const target = tasks.join(',')
   const mountedEdit =
     attachedBoard &&
-    /[a-z]+\d+|元件|封装|器件|芯片|布局|铜区|换层|换面|板上|位号|footprint/i.test(text)
-  return (mountedEdit || board.test(text)) && action.test(text)
+    /[a-z]+\d+|元件|封装|器件|芯片|布局|铜区|换层|换面|板上|位号|footprint/i.test(target)
+  return (mountedEdit || board.test(target)) && action.test(edits)
 }
 
 export function waitBeforeBoardEdit(goal = '') {

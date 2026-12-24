@@ -13,7 +13,11 @@ import {
   ownerCommandBoundary,
 } from './owner-command-sandbox'
 import { expand as expandBraces } from 'brace-expansion'
-import { deskPathAccess, deskContainsProtected } from '../../owner/owner-desk-files'
+import {
+  deskPathAccess,
+  deskContainsProtected,
+  searchableDeskRoots,
+} from '../../owner/owner-desk-files'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
 import { workerMcpTool } from '../tools/owner-tool-policy'
 import { backendWorkspacePath } from './workspace-path'
@@ -1120,6 +1124,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           console.warn(`[ClaudeCodeBackend] ${reason}`)
           return deny(reason)
         }
+        if (pathPolicy.searchHint) return deny(pathPolicy.searchHint)
         if (pathPolicy.escapedPath || pathPolicy.error) {
           const reason =
             `${pathPolicy.error ? '无法安全验证文件路径' : `已阻止跨工作区文件访问：${pathPolicy.escapedPath}`}\n` +
@@ -1920,6 +1925,7 @@ function asToolInput(value: unknown): Record<string, unknown> {
 }
 
 interface WorkspaceToolPathPolicyResult {
+  searchHint?: string
   updatedInput?: Record<string, unknown>
   escapedPath?: string
   error?: boolean
@@ -1950,6 +1956,41 @@ function unsafeDeskSearchPattern(pattern: string): boolean {
   )
 }
 
+/** Move a search root into the pattern's literal directory prefix without losing matches. */
+function narrowDeskSearch(
+  toolName: string,
+  pattern: string,
+  base: string,
+): { path: string; pattern: string } | undefined {
+  // Grep accepts several globs split by whitespace or commas; one prefix cannot cover them all.
+  if (
+    toolName === 'Grep' &&
+    (pattern.startsWith('!') || /[\s,]/u.test(pattern.replace(/\{[^{}\s]*\}/gu, '')))
+  )
+    return undefined
+  const segments = pattern.split('/')
+  // An empty segment could turn the remaining pattern into an absolute path.
+  if (segments.includes('')) return undefined
+  const dynamic = segments.findIndex((segment) => /[*?[\]{}()!\\]/u.test(segment))
+  const prefixLength = dynamic < 0 ? segments.length - 1 : dynamic
+  if (prefixLength === 0) return undefined
+  return {
+    path: join(base, ...segments.slice(0, prefixLength)),
+    // ripgrep matches Grep globs from the working directory, not from the search path.
+    pattern: toolName === 'Grep' ? pattern : segments.slice(prefixLength).join('/'),
+  }
+}
+
+async function deskSearchHint(
+  desk: NonNullable<ToolExecutionContext['ownerDeskFiles']>,
+  base: string,
+): Promise<string> {
+  const roots = await searchableDeskRoots(desk, base)
+  return (
+    '搜索范围包含受保护的记录，无法整体搜索。请用 path 指定不含受保护记录的子目录，并分别搜索。' +
+    (roots.length ? `\n可用的搜索根示例（最多 8 个）\n${roots.join('\n')}` : '')
+  )
+}
 async function resolveWorkspaceToolInput(
   toolName: string,
   input: unknown,
@@ -2008,16 +2049,33 @@ async function resolveWorkspaceToolInput(
   if (desk && recursive) {
     const base =
       typeof original.path === 'string' ? resolve(canonicalRoot, original.path) : canonicalRoot
-    const pattern = toolName === 'Glob' ? original.pattern : original.glob
+    const patternKey = toolName === 'Glob' ? 'pattern' : 'glob'
+    const pattern = original[patternKey]
     if (typeof pattern === 'string' && unsafeDeskSearchPattern(pattern)) return { error: true }
     try {
-      if (deskContainsProtected(desk, await resolveProjectedSymlinkTarget(base)))
-        return { error: true }
+      const projectedBase = await resolveProjectedSymlinkTarget(base)
+      if (deskContainsProtected(desk, projectedBase)) {
+        if (!fullLocalAccess) return { error: true }
+        const narrowed =
+          typeof pattern === 'string' && (toolName === 'Glob' || projectedBase === canonicalRoot)
+            ? narrowDeskSearch(toolName, pattern, base)
+            : undefined
+        if (
+          !narrowed ||
+          unsafeDeskSearchPattern(narrowed.pattern) ||
+          deskContainsProtected(desk, await resolveProjectedSymlinkTarget(narrowed.path))
+        )
+          return { error: true, searchHint: await deskSearchHint(desk, projectedBase) }
+        // The loop below checks the narrowed path's lexical and physical access.
+        updatedInput.path = narrowed.path
+        updatedInput[patternKey] = narrowed.pattern
+        changed = true
+      }
     } catch {
       return { error: true }
     }
   }
-  for (const [key, value] of Object.entries(original)) {
+  for (const [key, value] of Object.entries(updatedInput)) {
     if (!FILE_PATH_INPUT_KEYS.has(key)) continue
     const candidates = Array.isArray(value) ? value : [value]
     const resolvedCandidates: unknown[] = []

@@ -48,6 +48,37 @@ describe('Claude native scheduling policy', () => {
     ['mcp__cclink_studio__editor_insert', { content: '{}', position: 'end' }],
     ['mcp__cclink_studio__editor_insert', { filePath: ' ', content: '{}', position: 'end' }],
     ['mcp__cclink_studio__editor_save', {}],
+    ['Write', { file_path: '/bin/batch', content: '' }],
+    ['Write', { file_path: '/usr/bin/batch', content: '' }],
+    ['Bash', { command: 'cp tool /usr/bin/batch' }],
+    ['Bash', { command: '/usr/bin/batch' }],
+    ['Bash', { command: 'cd / && bin/batch' }],
+    ['Bash', { command: "cd /usr && bash -c 'bin/crontab jobs'" }],
+    ['Bash', { command: "f() {\ncat <<'EOF'\ncrontab jobs\nEOF\n}\nf | sh" }],
+    ['Bash', { command: "cat > run.sh <<'EOF'\ncrontab jobs\nEOF\nif ./run.sh; then echo ok; fi" }],
+    ['Bash', { command: "python3 - <<'PY'\ncron = '/usr/bin/crontab'\nPY" }],
+    ['Bash', { command: 'cd -- /usr && cp tool bin/batch' }],
+    ['Bash', { command: "cat <<'EOF'\nat noon\nEOF\ncrontab -l" }],
+    ['Bash', { command: "python3 - <<'PY'\nbatch = [1,2]\nPY\nat noon" }],
+    ['Bash', { command: "cat <<'EOF' && crontab -l\nhello\nEOF" }],
+    ['Bash', { command: "cat <<'EOF'\nhello \\\nEOF\ncrontab -l" }],
+    ['Bash', { command: 'cat <<EOF\nEO\\\nF\ncrontab -l\nEOF' }],
+    ['Bash', { command: "bash <<'EOF'\ncrontab -l\nEOF" }],
+    ['Bash', { command: "sudo -u git bash <<'EOF'\ncrontab -l\nEOF" }],
+    ['Bash', { command: "cat <<'EOF' | sh\ncrontab -l\nEOF" }],
+    ['Bash', { command: "cat <<'EOF' |\ncrontab -l\nEOF\nsh" }],
+    ['Bash', { command: "{\ncat <<'EOF'\ncrontab -l\nEOF\n} | sh" }],
+    ['Bash', { command: "cat > run.sh <<'EOF'\ncrontab -l\nEOF\nbash run.sh" }],
+    ['Bash', { command: "cat > run.sh <<'EOF'\ncrontab -l\nEOF\n./run.sh" }],
+    ['Bash', { command: 'cat <<EOF\n$(crontab -l)\nEOF' }],
+    ['Bash', { command: 'cat <<EOF\n`crontab -l`\nEOF' }],
+    ['Bash', { command: "# <<'EOF'\ncrontab -l\nEOF" }],
+    ['Bash', { command: 'echo $((1 << x ))\ncrontab -l\nx' }],
+    ['Bash', { command: "cat > .claude/scheduled_tasks.json <<'EOF'\n{}\nEOF" }],
+    [
+      'Bash',
+      { command: "python3 - <<'PY'\nopen('.claude/scheduled_tasks.json', 'w').write('{}')\nPY" },
+    ],
   ])('denies %s scheduling bypasses', (toolName, input) => {
     expect(inspectNativeSchedulingToolUse(toolName, input)).not.toBeNull()
   })
@@ -63,7 +94,18 @@ describe('Claude native scheduling policy', () => {
     ['Write', { file_path: 'docs/scheduler-notes.md', content: 'crontab examples' }],
     ['Read', { file_path: '.claude/scheduled_tasks.json' }],
     ['Skill', { skill: 'grill-me' }],
-  ])('allows bounded non-scheduling use through %s', (toolName, input) => {
+    ['Bash', { command: 'git add bin/batch' }],
+    ['Bash', { command: 'bin/batch --help' }],
+    ['Write', { file_path: 'bin/batch', content: '' }],
+    ['Write', { file_path: '/workspace/project/bin/batch', content: '' }],
+    ['Bash', { command: "cat <<'EOF'\nat noon\nEOF" }],
+    ['Bash', { command: 'cat <<EOF\nat noon, $(date)\nEOF' }],
+    ['Bash', { command: "cat <<'EOF'\n$(crontab -l)\nEOF" }],
+    ['Bash', { command: 'cat <<-EOF\n\tat noon\n\tEOF\necho done' }],
+    ['Bash', { command: "cat <<'A' <<'B'\nat noon\nA\nbatch jobs\nB" }],
+    ['Bash', { command: "cat > notes.md 2>&1 <<'EOF'\nat noon\nEOF\nbash scripts/test.sh" }],
+    ['Bash', { command: "python3 - <<'PY'\nbatch = [1,2]\nPY" }],
+  ])('allows bounded non-scheduling use through %s %j', (toolName, input) => {
     expect(inspectNativeSchedulingToolUse(toolName, input)).toBeNull()
   })
 
@@ -74,6 +116,37 @@ describe('Claude native scheduling policy', () => {
       ).toBeNull()
   })
 
+  it('resolves project paths from the workspace and still follows links to system schedulers', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cclink-scheduling-relative-'))
+    const inspect = (toolName: string, input: unknown) =>
+      inspectNativeSchedulingSymlinkToolUse(toolName, input, root)
+    try {
+      await mkdir(join(root, 'bin'))
+      await symlink('/usr/bin', join(root, 'tools'))
+      for (const [toolName, input] of [
+        ['Bash', { command: 'git add bin/batch' }],
+        ['Bash', { command: 'bin/batch' }],
+        ['Write', { file_path: 'bin/batch' }],
+        ['Write', { file_path: join(root, 'bin', 'batch') }],
+        ['Bash', { command: "cat <<'EOF'\nsee tools/batch\nEOF" }],
+      ] as const)
+        expect(await inspect(toolName, input)).toBeNull()
+
+      for (const [toolName, input] of [
+        ['Bash', { command: 'cp tool tools/batch' }],
+        ['Bash', { command: 'tools/batch' }],
+        ['Bash', { command: "sh -c 'tools/batch jobs'" }],
+        ['Write', { file_path: 'tools/batch' }],
+        ['Bash', { command: "cat > tools/batch <<'EOF'\ndata\nEOF" }],
+        ['Bash', { command: "cat <<'EOF'\ndata\nEOF\ntools/batch" }],
+      ] as const)
+        expect(await inspect(toolName, input)).toMatchObject({
+          code: 'NATIVE_SCHEDULING_FILE_BLOCKED',
+        })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
   it('distinguishes a regular fixture from the actual linked Claude configuration directory', async () => {
     const root = await mkdtemp(join(tmpdir(), 'cclink-scheduling-state-'))
     try {

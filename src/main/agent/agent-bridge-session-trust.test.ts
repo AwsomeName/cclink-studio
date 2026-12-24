@@ -205,6 +205,31 @@ describe('AgentBridge main-process Claude session trust', () => {
       }
     },
   )
+  it('keeps board questions and subsequent firmware work in ordinary chat', async () => {
+    const store = new AgentRuntimeStateStore()
+    const bridge = createBridge(store)
+    queryMock.mockImplementation(() => createMockQuery('firmware-session'))
+    const id = 'agent-default'
+    const workspaceRef = { kind: 'local' as const, path: '/workspace' }
+    try {
+      for (const message of ['不要改板，只分析 PCB 布线', '给控制板固件添加串口日志']) {
+        const runId = randomUUID()
+        await bridge.sendMessage(message, id, {
+          runId,
+          workspaceRef,
+          interactiveLocalMessage: true,
+          runtimeBinding: { kind: 'claude-code' },
+        })
+        await vi.waitFor(() => expect(store.getActiveRun(id)).toBeFalsy())
+        expect(queryMock.mock.calls.at(-1)?.[0].options.tools).toBeUndefined()
+        expect(store.hasBoardDesign(id, workspaceRef.path)).toBe(false)
+      }
+      expect(queryMock).toHaveBeenCalledTimes(2)
+    } finally {
+      await bridge.destroy()
+    }
+  })
+
   it('retains the board scope on restart and refuses fallback even after a failed startup', async () => {
     const file = join(claudeConfigDir, randomUUID())
     const store = new AgentRuntimeStateStore(file)

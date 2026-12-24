@@ -1387,6 +1387,96 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     }
   })
 
+  it('narrows full-access desk searches to a safe prefix and never searches protected trees', async () => {
+    const project = await realpath(await mkdtemp(join(tmpdir(), 'desk-full-search-')))
+    try {
+      const root = join(project, '交办')
+      const own = join(root, 'own')
+      const peer = join(root, 'peer')
+      const src = join(project, 'src')
+      for (const path of [src, own, peer]) await mkdir(path, { recursive: true })
+      await symlink(peer, join(project, 'linked'), 'dir')
+      await symlink(root, join(project, 'linked-root'), 'dir')
+      const { backend, hasFullLocalAccess } = createBackendFixture(undefined, project)
+      hasFullLocalAccess.mockReturnValue(true)
+      await backend.sendMessage('查源码', {
+        ownerDeskFiles: { workspace: project, readRoots: [own], deniedRoots: [root, peer] },
+      })
+      const hook = getLastQueryParams().options.hooks.PreToolUse[0].hooks[0]
+      const search = (tool_name: string, tool_input: Record<string, unknown>) =>
+        hook({ hook_event_name: 'PreToolUse', tool_name, tool_input }, 'search', {})
+
+      for (const [name, input, updated] of [
+        ['Glob', { pattern: 'src/**/*.ts' }, { pattern: '**/*.ts', path: src }],
+        ['Glob', { pattern: 'src/**/*.ts', path: '.' }, { pattern: '**/*.ts', path: src }],
+        ['Glob', { pattern: 'src/{a,b}/*.ts' }, { pattern: '{a,b}/*.ts', path: src }],
+        ['Glob', { pattern: '**/*.ts', path: 'src' }, { pattern: '**/*.ts', path: src }],
+        ['Glob', { pattern: '交办/own/**' }, { pattern: '**', path: own }],
+        [
+          'Grep',
+          { pattern: 'x', glob: 'src/**/*.{ts,tsx}' },
+          { pattern: 'x', glob: 'src/**/*.{ts,tsx}', path: src },
+        ],
+        ['Grep', { pattern: 'x', glob: 'src/*.ts' }, { pattern: 'x', glob: 'src/*.ts', path: src }],
+        ['Grep', { pattern: 'x', path: 'src' }, { pattern: 'x', path: src }],
+      ] as Array<[string, Record<string, unknown>, Record<string, unknown>]>) {
+        const result = await search(name, input)
+        expect(result.hookSpecificOutput.permissionDecision).toBe('allow')
+        expect(result.hookSpecificOutput.updatedInput).toEqual(updated)
+      }
+
+      for (const [name, input] of [
+        ['Glob', { pattern: '**/*.ts' }],
+        ['Glob', { pattern: './**/*.ts' }],
+        ['Glob', { pattern: '{src,交办}/**' }],
+        ['Glob', { pattern: '交办/**' }],
+        ['Glob', { pattern: '交办/peer/**' }],
+        ['Glob', { pattern: 'linked/**' }],
+        ['Glob', { pattern: 'linked-root/**' }],
+        ['Glob', { pattern: 'src//etc/**' }],
+        ['Glob', { pattern: `src/{${peer},a}/**` }],
+        ['Glob', { pattern: 'src/../交办/**' }],
+        ['Grep', { pattern: 'x' }],
+        ['Grep', { pattern: 'x', glob: '*.ts' }],
+        ['Grep', { pattern: 'x', glob: '!交办/**' }],
+        ['Grep', { pattern: 'x', glob: 'src/**/*.ts,交办/**' }],
+        ['Grep', { pattern: 'x', glob: 'src/**/*.ts 交办/**' }],
+        ['Grep', { pattern: 'x', glob: '交办/peer/**' }],
+        ['Grep', { pattern: 'x', path: '交办/peer' }],
+      ] as Array<[string, Record<string, unknown>]>) {
+        const result = await search(name, input)
+        expect(result.hookSpecificOutput.permissionDecision).toBe('deny')
+      }
+
+      const refused = await search('Grep', { pattern: 'x' })
+      const reason = refused.hookSpecificOutput.permissionDecisionReason
+      expect(reason).toContain(src)
+      expect(reason).toContain(own)
+      expect(reason).not.toContain(peer)
+
+      for (const permissionMode of ['auto', 'strict'] as const) {
+        hasFullLocalAccess.mockReturnValue(false)
+        await backend.sendMessage('下一轮搜索', {
+          permissionMode,
+          ownerDeskFiles: { workspace: project, readRoots: [own], deniedRoots: [root, peer] },
+        })
+        const next = getLastQueryParams().options.hooks.PreToolUse[0].hooks[0]
+        const limited = await next(
+          {
+            hook_event_name: 'PreToolUse',
+            tool_name: 'Glob',
+            tool_input: { pattern: 'src/**/*.ts' },
+          },
+          'search',
+          {},
+        )
+        expect(limited.hookSpecificOutput.permissionDecision).toBe('deny')
+      }
+    } finally {
+      await rm(project, { recursive: true, force: true })
+    }
+  })
+
   it('blocks relative file and editor paths that escape the conversation workspace', async () => {
     const rootPath = await mkdtemp(join(tmpdir(), 'cclink-workspace-relative-escape-'))
     const workspacePath = join(rootPath, 'workspace')

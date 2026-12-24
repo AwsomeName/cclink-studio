@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -81,6 +81,103 @@ it('distinguishes literal reads of assigned material from writes to protected re
     'head -n 5 desk/assigned/note.md > desk/assigned/a',
   ])
     expect((await plan(command)).deny).toBeTruthy()
+})
+describe('read-only command grammar', () => {
+  const note = 'desk/assigned/note.md'
+  const plan = (command: string) => ownerToolPlan(auth, 'Bash', { command }, false)
+  beforeEach(() => {
+    const denied = [join(auth.cwd, 'desk'), join(auth.cwd, '交办')]
+    auth.deskFiles = {
+      workspace: auth.cwd,
+      readRoots: [join(auth.cwd, 'desk', 'assigned')],
+      deniedRoots: denied,
+    }
+    auth.protected = [...auth.protected, ...denied]
+  })
+
+  it.each([
+    `head -n5 ${note}`,
+    `sed -n 1,5p ${note}`,
+    `rg --line-number timeout ${note}`,
+    `head -5 ${note}`,
+    `head --lines=5 ${note}`,
+    `tail -n 5 ${note}`,
+    `grep -in error ${note}`,
+    `grep -i -n -e error ${note}`,
+    `grep -A 2 error ${note}`,
+    `cat ${note} | head`,
+    `cat ${note}|grep -in error | head -n5`,
+    'rg "交办" src',
+    'rg "交办" src -g \'*.ts\'',
+    'rg "交办" src --type ts',
+    'grep -rn "交办" src --include="*.ts"',
+    `grep -n "error\\|warn" ${note}`,
+    'rg 交办 src -n',
+    "rg '交办|a > b; $(x)' src",
+    'grep -rn 交办 src',
+    'grep -- 交办 src/a.ts',
+    'git diff --stat .',
+    'git diff --stat -- .',
+    'git status --short . | head',
+    'ls . | head',
+  ])('allows %s', async (command) => {
+    const result = await plan(command)
+    expect(result.deny).toBeUndefined()
+    expect(result.confirm).toBeUndefined()
+  })
+
+  it.each([
+    // Writes and moves, including those behind a read.
+    `cat ${note} > desk/assigned/copy.md`,
+    `cat ${note} | head > desk/assigned/copy.md`,
+    `cat ${note} | tee desk/assigned/copy.md`,
+    `cat ${note} && rm ${note}`,
+    `sort -o ${note} ${note}`,
+    `sed -n '1,5w output' ${note}`,
+    `sed -n 1,5p -i ${note}`,
+    `mv ${note} src`,
+    'rm -rf desk',
+    'git diff --stat --output=desk/assigned/a .',
+    // Options or expansions that execute something.
+    `rg --pre cat word ${note}`,
+    `rg "$(rm x)" ${note}`,
+    // Forbidden directories stay unreadable, directly or through a recursive search.
+    'cat desk/private/note.md | head',
+    `cat ${note} | cat desk/private/note.md`,
+    'rg "交办" desk/private',
+    'rg "交办" desk/private -g \'*.ts\'',
+    'grep -rn "交办" desk/private --include="*.ts"',
+    'rg "交办" 交办',
+    'rg -e word desk/private',
+    'grep -f desk/private/patterns src',
+    'grep -C 3 desk/private/note.md src',
+    'rg 交办 .',
+    'rg 交办',
+    'grep -r 交办',
+    'cat src/a.ts | grep -r 交办',
+  ])('denies %s', async (command) => {
+    expect((await plan(command)).deny).toBeTruthy()
+  })
+
+  it('keeps nested denials inside an assigned folder during recursive reads', async () => {
+    auth.deskFiles!.deniedRoots.push(join(auth.cwd, 'desk/assigned/private'))
+    for (const command of ['rg word desk/assigned', 'grep -rn word desk/assigned'])
+      expect((await plan(command)).deny).toBeTruthy()
+    expect((await plan(`grep -in word ${note}`)).deny).toBeUndefined()
+  })
+
+  it('does not widen the grammar below full access', async () => {
+    auth.level = 'ask'
+    expect((await plan(`head -5 ${note}`)).deny).toBeUndefined()
+    for (const command of [
+      `head -n5 ${note}`,
+      `grep -in error ${note}`,
+      `cat ${note} | head`,
+      'rg "交办" src',
+      'git diff --stat .',
+    ])
+      expect((await plan(command)).deny).toBeTruthy()
+  })
 })
 it('overrides Bot approvals and external-read prompts only during the full-access mode', async () => {
   mode = 'full'

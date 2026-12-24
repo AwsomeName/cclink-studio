@@ -1150,7 +1150,7 @@ export class AgentBridge {
       mode === 'full' &&
       context?.interactiveLocalMessage &&
       !context.automaticRuntime &&
-      context.workspaceRef?.kind === 'local' &&
+      (context.workspaceRef?.kind === 'local' || context.workspaceRef?.kind === 'global') &&
       !context.allowedTools &&
       !context.disableBuiltinTools &&
       !context.articlePublishingPolicy &&

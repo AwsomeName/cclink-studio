@@ -1606,15 +1606,47 @@ export class BrowserToolModule implements ToolModule {
         ).trim()
         const lower = label.toLowerCase()
         if (/草稿|暂存|save\s+draft|draft/.test(lower)) return { sensitive: false, label }
-        const type = (target.getAttribute('type') || '').toLowerCase()
+        // The associated form can live elsewhere in the document (the form attribute).
+        const control = target as HTMLInputElement | HTMLButtonElement
+        const form = control.form ?? target.closest('form')
+        const explicitType = (target.getAttribute('type') || '').toLowerCase()
+        const type = (control.type || explicitType).toLowerCase()
+        // A plain button reports type=submit even when it has no associated form.
+        const submitsForm =
+          /^(?:submit|image)$/.test(explicitType) || (!!form && /^(?:submit|image)$/.test(type))
+        const method = target.getAttribute('formmethod') || form?.getAttribute('method') || 'get'
+        // "Search articles" is a query only when clicked in a non-POST form. Compound
+        // labels such as "search and transfer" keep the normal submit check.
+        const querySubmit =
+          action === 'click' &&
+          method.toLowerCase() === 'get' &&
+          /^(?:(?:搜索|查找|筛选|查询)[^并后且及和与,，+&]*|(?:search|filter)(?!.*\band\b)(?:\s+[a-z]+){1,2})$/i.test(
+            label,
+          )
         const search =
           type === 'search' ||
           target.getAttribute('role') === 'searchbox' ||
           /^(?:search|filter|搜索|查找|筛选|查询)$/i.test(label) ||
+          querySubmit ||
           !!target.closest('form[role="search"], search')
         // Labels of search inputs may contain arbitrary query text. A button inside a
         // search form can still perform a final action, so inspect its own label.
-        const navigation = /^(?:提交记录|发布时间|发布记录|支付记录|授权记录)$/.test(label)
+        // A navigation label is not trusted on a submit control or a final-action URL.
+        const destination =
+          target.getAttribute('href') ||
+          ((submitsForm || action === 'pressKey') &&
+            (target.getAttribute('formaction') || form?.getAttribute('action'))) ||
+          ''
+        const finalHref =
+          /(?:^|\/)(?:submit|publish|pay|delete|authorize|confirm)(?:\/\d+)?\/?(?:[?#]|$)/i.test(
+            destination,
+          )
+        const navigation =
+          !submitsForm &&
+          !finalHref &&
+          /^(?:(?:查看|浏览)?(?:提交|发布|支付|付款|授权)|(?:查看|浏览)删除)(?:记录|历史|时间|方式)$/.test(
+            label,
+          )
         const finalAction =
           /提交|发布|确认|支付|付款|删除|注销|签署|授权|同意|\b(?:submit|publish|confirm|pay|payment|delete|sign|authorize|approve)\b/i.test(
             lower,
@@ -1623,8 +1655,9 @@ export class BrowserToolModule implements ToolModule {
           search && (type === 'search' || target.getAttribute('role') === 'searchbox')
         return {
           sensitive:
-            (!navigation && !inputSearch && finalAction) ||
-            (!search && (type === 'submit' || action === 'pressKey')),
+            (!inputSearch && !navigation && finalAction) ||
+            (finalHref && (querySubmit || submitsForm || action === 'pressKey')) ||
+            (!search && (submitsForm || action === 'pressKey')),
           label,
         }
       }, actionType)

@@ -46,6 +46,78 @@ it.each([
   },
 )
 
+it.each([
+  ['click', '查看提交记录', { href: '/submissions' }, false],
+  ['click', '展开更多', {}, false],
+  ['click', '支付方式', {}, false],
+  ['click', '发布历史', { href: '/publish/history' }, false],
+  ['click', '支付方式', { type: 'button', method: 'post' }, false],
+  ['click', '查看删除记录', { href: '/trash' }, false],
+  ['click', '搜索文章', { type: 'submit', method: 'get' }, false],
+  ['click', 'Search articles', { type: 'submit', method: 'get' }, false],
+  ['click', '查看提交记录', { href: '/submit' }, true],
+  ['click', '支付方式', { href: '/pay/42' }, true],
+  ['click', '搜索文章', { href: '/delete' }, true],
+  ['click', '写文章', { href: '/publish' }, false],
+  ['click', '预览', { type: 'button', action: '/publish' }, false],
+  ['click', '标题', { type: 'text', action: '/publish' }, false],
+  ['click', '支付方式', { external: true, method: 'post' }, true],
+  ['click', '支付方式', { type: 'image', method: 'post' }, true],
+  ['click', '搜索文章', { type: 'submit', external: true, method: 'post' }, true],
+  ['click', '提交记录', { method: 'post' }, true],
+  ['click', '支付方式', { type: 'submit', method: 'post' }, true],
+  ['click', '搜索文章', { type: 'submit', method: 'post' }, true],
+  ['click', '搜索并发布', { type: 'submit', method: 'get' }, true],
+  ['click', '查询并转账', { type: 'submit', method: 'get' }, true],
+  ['pressKey', '搜索文章', { type: 'text', method: 'get' }, true],
+  ['click', '删除记录', { type: 'button' }, true],
+  ['click', '确认支付方式', { type: 'button' }, true],
+  ['click', '授权登录', { href: '/oauth' }, true],
+  ['click', '确认发布', { type: 'button' }, true],
+] as [
+  string,
+  string,
+  { href?: string; type?: string; method?: string; action?: string; external?: boolean },
+  boolean,
+][])(
+  'uses navigation and form semantics on %s %s %j',
+  async (action, label, attributes, sensitive) => {
+    const form =
+      attributes.method || attributes.action
+        ? {
+            getAttribute: (key: string) =>
+              key === 'method' ? attributes.method : key === 'action' ? attributes.action : null,
+          }
+        : null
+    const element = {
+      tagName: 'BUTTON',
+      form: attributes.external ? form : undefined,
+      type: attributes.type || 'submit',
+      closest: (selector: string): unknown => {
+        if (selector === 'form' && !attributes.external) return form
+        return null
+      },
+      textContent: label,
+      getAttribute: (key: string) =>
+        key === 'type' ? attributes.type : key === 'href' ? attributes.href : null,
+    }
+    const page = {
+      url: () => 'https://example.test/',
+      locator: () => ({
+        count: async () => 1,
+        evaluate: async (fn: (el: unknown, a: string) => unknown, a: string) => fn(element, a),
+      }),
+    }
+    const module = new BrowserToolModule({} as never)
+    const reason = await module['getGenericSensitiveActionReason'](
+      action,
+      { selector: 'button', key: 'Enter' },
+      page as never,
+    )
+    expect(!!reason).toBe(sensitive)
+  },
+)
+
 describe('Agent 主动关页', () => {
   function setup(close: (runtime: BrowserTaskRuntime, id: string) => void) {
     const runtime = createBrowserRuntime()

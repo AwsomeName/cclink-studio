@@ -1,7 +1,7 @@
 import { editorBatchPaths } from '../tools/editor-batch-paths'
 import { resolveProjectedSymlinkTarget } from '../../fs/projected-realpath'
 export { resolveProjectedSymlinkTarget } from '../../fs/projected-realpath'
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import policyManifest from './claude-native-scheduling-policy.json'
 
 export const CLAUDE_NATIVE_SCHEDULING_TOOLS = Object.freeze([
@@ -43,7 +43,23 @@ const SYSTEM_SCHEDULER_EXECUTABLES = new Set([
   'register-scheduledtask',
   'new-scheduledtask',
 ])
-
+// Heredoc bodies are only treated as data for these consumers; anything else stays inspected.
+const HEREDOC_DATA_PROGRAMS = new Set([
+  'cat',
+  'tee',
+  'git',
+  'gh',
+  'grep',
+  'head',
+  'tail',
+  'sort',
+  'wc',
+  'jq',
+  'cd',
+  'mkdir',
+])
+const HEREDOC_INTERPRETERS = new Set(['python', 'node', 'ruby', 'perl', 'php'])
+const SHELL_RUNNERS = new Set([...SHELL_WRAPPERS, 'dash', 'ksh', 'fish', 'source', 'eval'])
 export type NativeSchedulingDenialCode =
   | 'NATIVE_SCHEDULING_TOOL_BLOCKED'
   | 'NATIVE_SCHEDULING_SKILL_BLOCKED'
@@ -91,8 +107,12 @@ export function inspectNativeSchedulingToolUse(
   }
 
   if (SHELL_TOOLS.has(toolName)) {
-    const command = getStringField(toolInput, 'command')
-    if (command && isExternalSchedulerCommand(command)) {
+    const { shell, code } = separateHeredocData(getStringField(toolInput, 'command') ?? '')
+    if (
+      isExternalSchedulerCommand(shell) ||
+      containsExternalSchedulingPath(code) ||
+      code.split(/[\s'"`,()[\]]+/).some(isExternalSchedulingFile)
+    ) {
       return denial(
         'SYSTEM_SCHEDULER_COMMAND_BLOCKED',
         '已阻止创建或调用系统、Claude 原生调度；请使用 Studio 定时任务界面和 scheduled_task_* 工具。',
@@ -115,7 +135,10 @@ export async function inspectNativeSchedulingSymlinkToolUse(
   const targets = isFileMutationTool(toolName)
     ? collectFileTargets(toolInput, toolName)
     : SHELL_TOOLS.has(toolName)
-      ? collectShellPathCandidates(getStringField(toolInput, 'command') ?? '', workspaceRoot)
+      ? collectShellPathCandidates(
+          separateHeredocData(getStringField(toolInput, 'command') ?? '').shell,
+          workspaceRoot,
+        )
       : []
   if (targets.length === 0) return null
 
@@ -199,7 +222,12 @@ function collectFileTargets(input: unknown, toolName: string): string[] {
 function isExternalSchedulingFile(rawPath: string): boolean {
   const path = normalizePolicyPath(rawPath)
   if (!path) return false
-  if (/^(?:usr\/)?s?bin\//.test(path) && SYSTEM_SCHEDULER_EXECUTABLES.has(executableName(path)))
+  // Only absolute paths name system binaries; relative ones are resolved in the alias pass.
+  if (
+    /^[\\/]/.test(rawPath.trim()) &&
+    /^(?:usr\/)?s?bin\//.test(path) &&
+    SYSTEM_SCHEDULER_EXECUTABLES.has(executableName(path))
+  )
     return true
   return (
     /(?:^|\/)\.claude\/scheduled_tasks\.json$/.test(path) ||
@@ -211,11 +239,17 @@ function isExternalSchedulingFile(rawPath: string): boolean {
   )
 }
 
+function nestedShellScript(tokens: string[], index: number) {
+  if (!SHELL_WRAPPERS.has(executableName(tokens[index]))) return
+  const flag = tokens.findIndex((token, i) => i > index && stripQuotes(token) === '-c')
+  if (flag !== -1 && tokens[flag + 1]) return stripQuotes(tokens[flag + 1])
+}
+
 function isExternalSchedulerCommand(command: string): boolean {
   const normalized = command.replaceAll('\\\n', ' ')
   if (
     containsExternalSchedulingPath(normalized) ||
-    collectShellPathCandidates(normalized, '/').some(isExternalSchedulingFile)
+    collectShellPathCandidates(normalized).some(isExternalSchedulingFile)
   )
     return true
 
@@ -231,27 +265,227 @@ function isExternalSchedulerCommand(command: string): boolean {
 
     // A relative executable is checked against its actual path in the alias pass.
     if (SYSTEM_SCHEDULER_EXECUTABLES.has(executable))
-      return !stripQuotes(tokens[executableIndex]).startsWith('./')
+      return !isRelativeProgramPath(stripQuotes(tokens[executableIndex]))
     if (executable === 'systemctl') return /(?:list-timers|\.timer\b)/i.test(args)
     if (executable === 'systemd-run')
       return /--on-(?:active|boot|calendar|startup|unit-active)/i.test(args)
-    if (SHELL_WRAPPERS.has(executable) && /(?:^|\s)-c(?:\s|$)/.test(args)) {
-      const commandFlagIndex = tokens.findIndex(
-        (token, index) => index > executableIndex && stripQuotes(token).toLowerCase() === '-c',
-      )
-      if (commandFlagIndex !== -1) {
-        return isExternalSchedulerCommand(
-          tokens
-            .slice(commandFlagIndex + 1)
-            .map(stripQuotes)
-            .join(' '),
-        )
-      }
-    }
-    return false
+    const nested = nestedShellScript(tokens, executableIndex)
+    return !!nested && isExternalSchedulerCommand(nested)
   })
 }
 
+interface Heredoc {
+  delimiter: string
+  quoted: boolean
+  stripTabs: boolean
+}
+
+/**
+ * Removes heredoc bodies that are provably data from the shell text. Interpreter input is
+ * returned as `code` so protected paths in it are still checked. Ambiguous syntax is left
+ * in place, and therefore inspected as commands.
+ */
+function separateHeredocData(command: string): { shell: string; code: string } {
+  let shell = ''
+  let code = ''
+  let copied = 0
+  let lineStart = 0
+  let quote = ''
+  let pending: Heredoc[] = []
+  const unchangedRest = () => ({ shell: shell + command.slice(copied), code })
+
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i]
+    if (char === '\\' && quote !== "'") {
+      i++
+      continue
+    }
+    if (quote) {
+      // Substitutions nest their own quotes, so later quote state would be unreliable.
+      if (quote === '"' && (char === '`' || command.startsWith('$(', i))) return unchangedRest()
+      if (char === quote) quote = ''
+      continue
+    }
+    if (char === '"' || char === "'") {
+      if (char === "'" && command[i - 1] === '$') return unchangedRest()
+      quote = char
+      continue
+    }
+    if (char === '#' && (i === 0 || /[\s;|&()]/.test(command[i - 1]))) {
+      const newline = command.indexOf('\n', i)
+      if (newline === -1) return unchangedRest()
+      i = newline - 1
+      continue
+    }
+    if (command.startsWith('<<<', i)) {
+      i += 2
+      continue
+    }
+    if (command.startsWith('<<', i)) {
+      const operator =
+        /<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n\\$`]+)"|(\\?)([\w.-]+))(?=[ \t\n;|&<>]|$)/y
+      operator.lastIndex = i
+      const match = operator.exec(command)
+      if (!match) return unchangedRest()
+      pending.push({
+        delimiter: match[2] ?? match[3] ?? match[5] ?? '',
+        quoted: match[5] === undefined || match[4] === '\\',
+        stripTabs: match[1] === '-',
+      })
+      i += match[0].length - 1
+      continue
+    }
+    if (char !== '\n') continue
+    if (pending.length === 0) {
+      lineStart = i + 1
+      continue
+    }
+
+    let next = i + 1
+    let substitutions = ''
+    let bodies = ''
+    for (const heredoc of pending) {
+      const result = readHeredoc(command, next, heredoc)
+      if (!result) return unchangedRest()
+      if (!heredoc.quoted) substitutions += heredocSubstitutions(result.body)
+      bodies += `${result.body}\n`
+      next = result.next
+    }
+    const usage = classifyHeredoc(command.slice(lineStart, i), command.slice(next))
+    if (usage !== 'shell') {
+      shell += command.slice(copied, i + 1) + substitutions
+      if (usage === 'code') code += bodies
+      copied = next
+    }
+    pending = []
+    lineStart = next
+    i = next - 1
+  }
+  return unchangedRest()
+}
+
+function readHeredoc(
+  command: string,
+  start: number,
+  { delimiter, quoted, stripTabs }: Heredoc,
+): { body: string; next: number } | null {
+  let cursor = start
+  while (cursor < command.length) {
+    const lineStart = cursor
+    let line = ''
+    for (;;) {
+      const newline = command.indexOf('\n', cursor)
+      line += command.slice(cursor, newline === -1 ? command.length : newline)
+      cursor = newline === -1 ? command.length : newline + 1
+      // Unquoted heredocs join continued lines before looking for the delimiter.
+      if (quoted || newline === -1 || !/(?:^|[^\\])(?:\\\\)*\\$/.test(line)) break
+      line = line.slice(0, -1)
+    }
+    if (stripTabs) line = line.replace(/^\t+/, '')
+    if (line === delimiter) return { body: command.slice(start, lineStart), next: cursor }
+    if (line.startsWith(`${delimiter})`)) return null
+  }
+  return null
+}
+
+/** Command substitutions still execute inside an unquoted heredoc. */
+function heredocSubstitutions(body: string): string {
+  let commands = ''
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === '\\') {
+      i++
+      continue
+    }
+    const backtick = body[i] === '`'
+    if (!backtick && !body.startsWith('$(', i)) continue
+    const start = i + (backtick ? 1 : 2)
+    let end = start
+    let depth = 1
+    let quote = ''
+    for (; end < body.length; end++) {
+      const char = body[end]
+      if (char === '\\' && quote !== "'") {
+        end++
+      } else if (backtick) {
+        if (char === '`') break
+      } else if (quote) {
+        if (char === quote) quote = ''
+      } else if (char === '"' || char === "'") {
+        quote = char
+      } else if (char === '(') {
+        depth++
+      } else if (char === ')' && --depth === 0) {
+        break
+      }
+    }
+    // Put nested substitutions on their own lines so each one is inspected.
+    commands += `${body.slice(start, end).replace(/\$\(|[`)]/g, '\n')}\n`
+    i = end
+  }
+  return commands
+}
+
+function classifyHeredoc(intro: string, tail: string): 'shell' | 'code' | 'data' {
+  // Substitutions, continued pipelines and redirected groups may feed the body to a shell.
+  if (
+    /[(`]|\$[{[]|\|\s*$/.test(intro) ||
+    /(?:^|[;\n])[ \t]*(?:[})]|done|fi|esac)(?=[;\s|>&]|$)/.test(tail)
+  )
+    return 'shell'
+
+  const programs = shellPrograms(intro)
+  const introWords = shellWords(intro)
+  if (!programs.every(isHeredocDataConsumer) || introWords.some((word) => SHELL_RUNNERS.has(word)))
+    return 'shell'
+
+  // A body saved to a file is still a script when a later command runs that file.
+  const written = introWords.filter(
+    (word) => !/^(?:-.*|\d*)$/.test(word) && !isHeredocDataConsumer(word),
+  )
+  const tailWords = new Set(shellWords(tail))
+  const reused = written.some((word) => tailWords.has(word))
+  if (
+    reused &&
+    ([...tailWords].some((word) => SHELL_RUNNERS.has(word)) ||
+      /(?:^|[\n;&|])[ \t]*\.[ \t]/.test(tail) ||
+      shellPrograms(tail).some((program) => !isHeredocDataConsumer(program)))
+  )
+    return 'shell'
+
+  return [...programs, ...(reused ? tailWords : [])].some((name) =>
+    HEREDOC_INTERPRETERS.has(withoutVersion(name)),
+  )
+    ? 'code'
+    : 'data'
+}
+
+function shellPrograms(command: string): string[] {
+  return splitShellSegments(command.replaceAll('\\\n', ' ')).flatMap((segment) => {
+    const tokens = tokenizeShellSegment(segment)
+    const index = findExecutableIndex(tokens)
+    return index === -1 ? [] : [executableName(tokens[index])]
+  })
+}
+
+function shellWords(command: string): string[] {
+  return command.split(/[\s;|&<>()'"`]+/).map(executableName)
+}
+
+function withoutVersion(name: string): string {
+  return name.replace(/\d[\d.]*$/, '')
+}
+
+function isHeredocDataConsumer(name: string): boolean {
+  const program = withoutVersion(name)
+  // An empty name is the numeric remainder of a descriptor redirect such as 2>&1.
+  return !program || HEREDOC_DATA_PROGRAMS.has(program) || HEREDOC_INTERPRETERS.has(program)
+}
+
+function isRelativeProgramPath(path: string): boolean {
+  return (
+    path.startsWith('./') || (path.includes('/') && !/^(?:\/|~|[a-z]:)|[\\$`*?"'[{]/i.test(path))
+  )
+}
 function containsExternalSchedulingPath(command: string): boolean {
   const normalized = command.replaceAll('\\', '/').toLowerCase()
   return (
@@ -266,20 +500,29 @@ function containsExternalSchedulingPath(command: string): boolean {
   )
 }
 
-function collectShellPathCandidates(command: string, workspaceRoot: string): string[] {
+/**
+ * Without workspaceRoot (the synchronous check), project paths stay relative. The symlink
+ * check supplies the real root, so synchronous callers need no additional argument.
+ */
+function collectShellPathCandidates(command: string, workspaceRoot?: string): string[] {
   const candidates: string[] = []
-  let shellCwd = resolve(workspaceRoot)
+  let shellCwd = workspaceRoot ?? ''
 
   for (const segment of splitShellSegments(command.replaceAll('\\\n', ' '))) {
     const tokens = tokenizeShellSegment(segment)
     const executableIndex = findExecutableIndex(tokens)
     if (executableIndex === -1) continue
     const program = stripQuotes(tokens[executableIndex])
-    if (program.startsWith('./')) candidates.push(resolve(shellCwd, program))
-    if (executableName(program) === 'cd') {
-      const directory = normalizeShellPathToken(tokens[executableIndex + 1] ?? '')
+    const nested = nestedShellScript(tokens, executableIndex)
+    if (nested) candidates.push(...collectShellPathCandidates(nested, shellCwd))
+    if (isRelativeProgramPath(program)) candidates.push(join(shellCwd, program))
+    if (/^\(*(?:cd|pushd)$/.test(executableName(program))) {
+      const directory = tokens
+        .slice(executableIndex + 1)
+        .map(normalizeShellPathToken)
+        .find(Boolean)
       if (directory)
-        shellCwd = isAbsolute(directory) ? resolve(directory) : resolve(shellCwd, directory)
+        shellCwd = isAbsolute(directory) ? resolve(directory) : join(shellCwd, directory)
       continue
     }
 
@@ -291,7 +534,7 @@ function collectShellPathCandidates(command: string, workspaceRoot: string): str
       const inlineRedirect = stripped.match(/^(?:>>?|<<?)(.+)$/u)?.[1]
       const token = normalizeShellPathToken(inlineRedirect ?? stripped)
       if (!token) continue
-      candidates.push(isAbsolute(token) ? resolve(token) : resolve(shellCwd, token))
+      candidates.push(isAbsolute(token) ? resolve(token) : join(shellCwd, token))
     }
   }
   return candidates
