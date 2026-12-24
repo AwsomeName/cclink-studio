@@ -1,0 +1,1570 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Studio 项目会话侧栏 · 未查看结果提示原型</title>
+<style>
+  :root {
+    --bg-canvas: #101012;
+    --bg-sidebar: #1c1c1e;
+    --bg-main: #151517;
+    --bg-elevated: #242427;
+    --bg-hover: #26262a;
+    --bg-selected: #2f2f34;
+    --bg-segment: #232326;
+    --bg-segment-active: #343439;
+    --border-hairline: #2c2c2f;
+    --border-subtle: rgba(255, 255, 255, 0.08);
+
+    --text-primary: #e5e5ea;
+    --text-unread: #f5f5f7;
+    --text-selected: #ffffff;
+    --text-normal: #c7c7cc;
+    --text-muted: #8e8e93;
+    --text-faint: #6e6e73;
+
+    --accent-blue: #78b3ff;
+    --accent-blue-soft: rgba(120, 179, 255, 0.14);
+    --accent-amber: #f5b942;
+    --accent-green: #4ade80;
+
+    --sidebar-width: 350px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    height: 100%;
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  /* 整体页面布局：上方为独立原型演示栏，下方为产品区 */
+  .page {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* 原型演示控制栏（与产品区明确分离） */
+  .demo-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 14px;
+    background: #0c0c0e;
+    border-bottom: 1px dashed #323238;
+    flex-wrap: wrap;
+  }
+
+  .demo-bar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .demo-tag {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--accent-blue);
+    background: var(--accent-blue-soft);
+    border: 1px solid rgba(96, 165, 250, 0.25);
+    padding: 2px 7px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+
+  .demo-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .demo-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .demo-btn {
+    appearance: none;
+    border: 1px solid #34343a;
+    background: #1b1b1f;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1;
+    padding: 6px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+    white-space: nowrap;
+  }
+
+  .demo-btn:hover:not(:disabled) {
+    background: #26262c;
+    border-color: #484852;
+  }
+
+  .demo-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  .demo-btn.primary {
+    border-color: rgba(96, 165, 250, 0.4);
+    background: rgba(96, 165, 250, 0.12);
+    color: #93c5fd;
+  }
+
+  .demo-btn.primary:hover:not(:disabled) {
+    background: rgba(96, 165, 250, 0.2);
+    border-color: rgba(96, 165, 250, 0.6);
+  }
+
+  /* 产品主工作区 */
+  .studio-shell {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    align-items: stretch;
+    background: var(--bg-main);
+    overflow: hidden;
+  }
+
+  /* 左侧 Studio 项目会话侧栏 */
+  .sidebar {
+    width: var(--sidebar-width);
+    flex: 0 0 var(--sidebar-width);
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-hairline);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    transition: width 0.18s ease, flex-basis 0.18s ease;
+    user-select: none;
+    position: relative;
+  }
+
+  .sidebar.compact {
+    --sidebar-width: 160px;
+  }
+
+  /* 顶栏 46px */
+  .sidebar-header {
+    height: 46px;
+    flex: 0 0 46px;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+  }
+
+  .header-title-btn {
+    appearance: none;
+    background: transparent;
+    border: none;
+    color: var(--text-primary);
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 4px;
+    border-radius: 6px;
+    cursor: pointer;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .header-title-btn:hover {
+    background: var(--bg-hover);
+  }
+
+  .chevron-icon {
+    width: 14px;
+    height: 14px;
+    flex: 0 0 14px;
+    color: var(--text-muted);
+    transition: transform 0.16s ease;
+  }
+
+  .sidebar.collapsed .chevron-icon {
+    transform: rotate(-90deg);
+  }
+
+  .header-title-text {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .header-count {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+    flex: 0 0 auto;
+  }
+
+  .sidebar.compact .header-count {
+    display: none;
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+  }
+
+  .icon-btn {
+    appearance: none;
+    background: transparent;
+    border: none;
+    color: var(--text-normal);
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+
+  .icon-btn:hover {
+    background: var(--bg-hover);
+    color: #fff;
+  }
+
+  .icon-btn.active {
+    background: var(--bg-selected);
+    color: var(--accent-blue);
+  }
+
+  .sidebar.compact .icon-btn {
+    width: 24px;
+    height: 24px;
+  }
+
+  /* 搜索框（点击搜索图标展开） */
+  .search-wrap {
+    padding: 0 8px 6px;
+    display: none;
+  }
+
+  .search-wrap.open {
+    display: block;
+  }
+
+  .search-box {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 8px;
+    background: #252529;
+    border: 1px solid #35353b;
+    border-radius: 7px;
+  }
+
+  .search-box:focus-within {
+    border-color: rgba(96, 165, 250, 0.55);
+  }
+
+  .search-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 12.5px;
+  }
+
+  .search-input::placeholder {
+    color: var(--text-faint);
+  }
+
+  .search-clear {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    padding: 0 2px;
+    display: none;
+  }
+
+  .search-clear.visible {
+    display: inline-flex;
+  }
+
+  /* 筛选区 34px：仅 全部 / 归档 39 */
+  .filter-bar {
+    height: 34px;
+    flex: 0 0 34px;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+  }
+
+  .segmented {
+    width: 100%;
+    height: 30px;
+    background: var(--bg-segment);
+    border-radius: 8px;
+    padding: 2px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+  }
+
+  .seg-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    border-radius: 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: background 0.14s ease, color 0.14s ease;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .seg-btn:hover:not(.active) {
+    color: var(--text-normal);
+  }
+
+  .seg-btn.active {
+    background: var(--bg-segment-active);
+    color: #ffffff;
+  }
+
+  .seg-count {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-weight: 400;
+  }
+
+  .seg-btn.active .seg-count {
+    color: #d1d1d6;
+  }
+
+  .sidebar.compact .seg-count {
+    display: none;
+  }
+
+  /* 会话列表区 */
+  .session-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 6px 8px 12px;
+  }
+
+  .sidebar.collapsed .filter-bar,
+  .sidebar.collapsed .search-wrap,
+  .sidebar.collapsed .session-list {
+    display: none;
+  }
+
+  .session-list::-webkit-scrollbar {
+    width: 5px;
+  }
+  .session-list::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 4px;
+  }
+
+  /* 分组标题 + 分隔线 */
+  .group-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 6px 5px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .group-header:first-child {
+    padding-top: 4px;
+  }
+
+  .group-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+
+  .group-divider {
+    flex: 1 1 auto;
+    height: 1px;
+    background: var(--border-hairline);
+  }
+
+  /* 会话行：行高 36px，标题 14px */
+  .session-row {
+    height: 36px;
+    padding: 0 8px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    position: relative;
+    transition: background 0.12s ease;
+    outline: none;
+    overflow: hidden;
+  }
+
+  .session-row + .session-row {
+    margin-top: 2px;
+  }
+
+  .session-row:hover {
+    background: var(--bg-hover);
+  }
+
+  .session-row:focus-visible {
+    box-shadow: inset 0 0 0 1.5px rgba(96, 165, 250, 0.7);
+  }
+
+  .session-row.selected {
+    background: var(--bg-selected);
+  }
+
+  .pin-icon {
+    width: 14px;
+    height: 14px;
+    flex: 0 0 14px;
+    color: var(--accent-blue);
+  }
+
+  .session-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 400;
+    color: var(--text-normal);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* 未读行：标题略提亮，不加灰底，与选中态清晰区分 */
+  .session-row.unread:not(.selected) .session-title {
+    color: var(--text-unread);
+    font-weight: 500;
+  }
+
+  /* 选中行 */
+  .session-row.selected .session-title {
+    color: var(--text-selected);
+    font-weight: 500;
+  }
+
+  /* 行尾固定状态/时间列（常规与 160px 窄栏共用固定宽度） */
+  .row-tail {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    position: relative;
+  }
+
+  .tail-indicator {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 5px;
+    pointer-events: none;
+  }
+
+  .row-time {
+    font-size: 12px;
+    color: #99999e;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .session-row.selected .row-time {
+    color: #99999e;
+  }
+
+  /* 单一推荐方案：蓝色小实心点 + 「未读」两个蓝字 */
+  .unread-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--accent-blue);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .unread-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-blue);
+    flex: 0 0 6px;
+  }
+
+  /* 运行中：蓝转圈 */
+  .spinner {
+    width: 14px;
+    height: 14px;
+    border: 1.75px solid rgba(120, 179, 255, 0.22);
+    border-top-color: var(--accent-blue);
+    border-radius: 50%;
+    animation: spin 0.85s linear infinite;
+  }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+
+  /* 待确认：黄点 */
+  .waiting-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent-amber);
+  }
+
+  /* 行尾透明覆盖按钮：可 Tab 聚焦，仅行尾悬停/聚焦/菜单打开时显示 ⋯ */
+  .more-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0 4px;
+    cursor: pointer;
+    opacity: 0;
+    outline: none;
+  }
+
+  .more-btn:hover {
+    color: #fff;
+  }
+
+  .more-btn:focus-visible {
+    box-shadow: inset 0 0 0 1.5px rgba(120, 179, 255, 0.75);
+    color: #fff;
+  }
+
+  .row-tail:hover .tail-indicator,
+  .row-tail:focus-within .tail-indicator,
+  .session-row.menu-open .tail-indicator {
+    opacity: 0;
+  }
+
+  .row-tail:hover .more-btn,
+  .row-tail:focus-within .more-btn,
+  .session-row.menu-open .more-btn {
+    opacity: 1;
+  }
+
+  .empty-state {
+    padding: 24px 10px;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--text-faint);
+  }
+
+  /* 悬浮操作菜单 */
+  .context-menu {
+    position: fixed;
+    z-index: 100;
+    min-width: 124px;
+    background: #252529;
+    border: 1px solid #38383f;
+    border-radius: 8px;
+    padding: 4px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+    display: none;
+  }
+
+  .context-menu.open {
+    display: block;
+  }
+
+  .menu-item {
+    appearance: none;
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    padding: 7px 9px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .menu-item:hover:not(:disabled) {
+    background: #33333a;
+  }
+
+  .menu-item:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  /* 右侧克制的示例会话结果查看区 */
+  .result-pane {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-main);
+    overflow: hidden;
+  }
+
+  .result-header {
+    height: 46px;
+    flex: 0 0 46px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .result-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .result-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .status-pill {
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+
+  .status-pill.done {
+    color: var(--text-muted);
+    background: #232327;
+  }
+
+  .status-pill.running {
+    color: var(--accent-blue);
+    background: var(--accent-blue-soft);
+  }
+
+  .status-pill.waiting {
+    color: var(--accent-amber);
+    background: rgba(245, 185, 66, 0.14);
+  }
+
+  .result-meta {
+    font-size: 12px;
+    color: var(--text-faint);
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+
+  .result-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 760px;
+  }
+
+  .result-card {
+    background: #1b1b1e;
+    border: 1px solid var(--border-hairline);
+    border-radius: 10px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .result-card-label {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .result-summary {
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: var(--text-primary);
+  }
+
+  .code-block {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.55;
+    color: #d1d1d6;
+    background: #131315;
+    border: 1px solid #26262a;
+    border-radius: 7px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    white-space: pre-wrap;
+  }
+
+  .inline-action-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 4px;
+  }
+
+  .confirm-btn {
+    appearance: none;
+    border: 1px solid rgba(245, 185, 66, 0.45);
+    background: rgba(245, 185, 66, 0.14);
+    color: var(--accent-amber);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  .confirm-btn:hover {
+    background: rgba(245, 185, 66, 0.22);
+  }
+
+  /* 小视口适配：宽度小于 600px 时改为上下布局，避免结果区被挤没 */
+  @media (max-width: 599px) {
+    .demo-hint {
+      display: none;
+    }
+    .studio-shell {
+      flex-direction: column;
+    }
+    .sidebar:not(.compact) {
+      width: 100%;
+      flex: 0 0 46%;
+      min-height: 180px;
+      border-right: none;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+    .sidebar.compact {
+      flex: 0 0 46%;
+      min-height: 180px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+    .sidebar.collapsed {
+      flex: 0 0 auto;
+      min-height: 0;
+    }
+    .result-pane {
+      flex: 1 1 54%;
+      min-height: 160px;
+    }
+    .result-header {
+      padding: 0 12px;
+    }
+    .result-body {
+      padding: 12px;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <!-- 原型演示控制栏（非产品界面） -->
+  <header class="demo-bar" aria-label="原型演示控制栏">
+    <div class="demo-bar-left">
+      <span class="demo-tag">原型演示控制</span>
+      <span class="demo-hint">打开会话查看结果，未读标记随即消失。</span>
+    </div>
+    <div class="demo-actions">
+      <button id="btnCompleteRunning" class="demo-btn primary" type="button">让运行中会话完成</button>
+      <button id="btnToggleWidth" class="demo-btn" type="button">切换 160px 窄宽</button>
+      <button id="btnReset" class="demo-btn" type="button">重置</button>
+    </div>
+  </header>
+
+  <!-- Studio 产品区 -->
+  <main class="studio-shell">
+    <aside id="sidebar" class="sidebar" aria-label="项目会话侧栏">
+      <!-- 顶栏 46px：下箭头 + 项目会话 14 + 右侧仅搜索与加号 -->
+      <div class="sidebar-header">
+        <button id="btnCollapse" class="header-title-btn" type="button" aria-expanded="true" title="折叠或展开会话列表">
+          <svg class="chevron-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4.5 6.25L8 9.75L11.5 6.25"/>
+          </svg>
+          <span class="header-title-text">项目会话</span>
+          <span id="activeCount" class="header-count">14</span>
+        </button>
+        <div class="header-actions">
+          <button id="btnSearch" class="icon-btn" type="button" title="搜索会话" aria-label="搜索会话">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <circle cx="7.2" cy="7.2" r="4.7"/>
+              <path d="M10.8 10.8L13.8 13.8"/>
+            </svg>
+          </button>
+          <button id="btnNew" class="icon-btn" type="button" title="新建会话" aria-label="新建会话">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+              <path d="M8 3.2V12.8M3.2 8H12.8"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 搜索输入区 -->
+      <div id="searchWrap" class="search-wrap">
+        <div class="search-box">
+          <input id="searchInput" class="search-input" type="text" placeholder="搜索会话标题…" autocomplete="off" />
+          <button id="btnClearSearch" class="search-clear" type="button" aria-label="清空搜索">×</button>
+        </div>
+      </div>
+
+      <!-- 筛选栏 34px：仅 全部 / 归档 39 -->
+      <div class="filter-bar">
+        <div class="segmented" role="tablist" aria-label="会话筛选">
+          <button id="tabAll" class="seg-btn active" type="button" role="tab" aria-selected="true">全部</button>
+          <button id="tabArchived" class="seg-btn" type="button" role="tab" aria-selected="false">
+            <span>归档</span>
+            <span id="archivedCount" class="seg-count">39</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 列表区 -->
+      <div id="sessionList" class="session-list" role="listbox" aria-label="会话列表"></div>
+    </aside>
+
+    <!-- 右侧克制的示例会话结果查看区 -->
+    <section class="result-pane" aria-label="会话结果查看区">
+      <div class="result-header">
+        <div class="result-title-wrap">
+          <h1 id="resultTitle" class="result-title"></h1>
+          <span id="resultStatus" class="status-pill done"></span>
+        </div>
+        <span id="resultMeta" class="result-meta"></span>
+      </div>
+      <div id="resultBody" class="result-body"></div>
+    </section>
+  </main>
+</div>
+
+<!-- 行尾 ⋯ 菜单 -->
+<div id="contextMenu" class="context-menu" role="menu">
+  <button id="menuPin" class="menu-item" type="button" role="menuitem"></button>
+  <button id="menuArchive" class="menu-item" type="button" role="menuitem"></button>
+</div>
+
+<script>
+(() => {
+  function createInitialSessions() {
+    const base = [
+      {
+        id: 's1',
+        title: '重构 WebSocket 重连退避策略',
+        pinned: true,
+        archived: false,
+        status: 'idle', // idle | running | waiting
+        unread: false,
+        time: '11:48',
+        summary: '已完成指数退避与抖动窗口改造，断网恢复后重连峰值请求下降 62%，并补充了心跳超时清理逻辑。',
+        output: 'Modified:\n  src/net/ws-client.ts (+48 -19)\n  src/net/ws-client.test.ts (+64)\n\nTests: 18 passed (18 total)'
+      },
+      {
+        id: 's2',
+        title: '修复侧栏窄宽下标题截断与时间对齐',
+        pinned: false,
+        archived: false,
+        status: 'idle',
+        unread: true,
+        time: '11:43',
+        summary: '已修正 160px 窄宽模式下行尾固定列挤压标题的问题，并统一了未读圆点与时间的基线对齐。',
+        output: 'Modified:\n  src/components/SessionSidebar.css (+22 -9)\n\nVisual check: 160px / 350px 均无文字重叠或换行。'
+      },
+      {
+        id: 's3',
+        title: '排查构建产物 Sourcemap 体积暴涨',
+        pinned: false,
+        archived: false,
+        status: 'running',
+        unread: false,
+        time: '11:41',
+        summary: '正在分析 bundle chunk 依赖图并对比上次发版的 source-map 映射表…',
+        output: 'Running: analyze-sourcemap --compare v2.14.0\n[2/3] 扫描 vendor-editor.js.map (14.8 MB)…',
+        completedSummary: '定位到语法高亮包被重复打入两个异步 chunk，开启 dedupe 后 Sourcemap 体积从 14.8 MB 降至 3.1 MB。',
+        completedOutput: 'Modified:\n  build/vite.config.ts (+6 -1)\n\nResult: vendor-editor.js.map 14.8 MB -> 3.1 MB (-79%)'
+      },
+      {
+        id: 's4',
+        title: '为任务调度器补充并发超时单测',
+        pinned: false,
+        archived: false,
+        status: 'idle',
+        unread: true,
+        time: '11:26',
+        summary: '已新增 6 组并发队列超时与取消传播测试用例，覆盖 AbortSignal 竞态边界条件。',
+        output: 'Added:\n  tests/scheduler-timeout.spec.ts (+112)\n\nTests: 6 passed, 0 failed (420ms)'
+      },
+      {
+        id: 's5',
+        title: '确认生产环境迁移脚本执行权限',
+        pinned: false,
+        archived: false,
+        status: 'waiting',
+        unread: false,
+        time: '11:12',
+        summary: '迁移脚本 20261224_add_session_idx.sql 已通过只读预检，等待确认是否继续在只读副本执行校验。',
+        output: 'Pending approval:\n  ALTER TABLE project_sessions ADD INDEX idx_updated_at (updated_at);'
+      },
+      {
+        id: 's6',
+        title: '优化 Markdown 代码块语法高亮渲染',
+        pinned: false,
+        archived: false,
+        status: 'idle',
+        unread: false,
+        time: '10:52',
+        summary: '改为按视口懒加载高亮器，长文档首次渲染耗时从 180ms 降至 34ms。',
+        output: 'Modified:\n  src/editor/markdown-highlight.ts (+31 -14)'
+      },
+      {
+        id: 's7',
+        title: '梳理 CI 缓存命中率下降原因',
+        pinned: false,
+        archived: false,
+        status: 'idle',
+        unread: false,
+        time: '10:15',
+        summary: '排查发现 lockfile hash 计算包含了临时构建时间戳，已固定缓存 key 生成规则。',
+        output: 'Modified:\n  .ci/cache-key.sh (+4 -3)\n\nCache hit rate: 41% -> 94%'
+      },
+      {
+        id: 's8',
+        title: '接口限流中间件压测报告整理',
+        pinned: false,
+        archived: false,
+        status: 'idle',
+        unread: false,
+        time: '09:40',
+        summary: '已完成 5k QPS 令牌桶压测汇总，P99 延迟稳定在 11.4ms。',
+        output: 'Report: p50=3.2ms, p95=7.8ms, p99=11.4ms, error=0.00%'
+      },
+      {
+        id: 'a1',
+        title: '迁移旧版主题色变量至 Design Token',
+        pinned: false,
+        archived: true,
+        status: 'idle',
+        unread: false,
+        time: '昨天',
+        summary: '已清理 42 处硬编码色值并归档迁移清单。',
+        output: 'Archived · 42 tokens migrated'
+      },
+      {
+        id: 'a2',
+        title: '验证 Electron 窗口缩放最小尺寸限制',
+        pinned: false,
+        archived: true,
+        status: 'idle',
+        unread: false,
+        time: '12-21',
+        summary: '已确认主窗口最小宽度与侧栏 160px 窄态断点一致。',
+        output: 'Archived · verified on macOS'
+      }
+    ];
+
+    // 补充额外示例条目，使初始活跃 14 条、归档 39 条与实际计数一致
+    const extraActiveTitles = [
+      '检查日志轮转磁盘配额告警阈值',
+      '同步多语言文案键名与回退逻辑',
+      '补充键盘导航焦点环无障碍校验',
+      '清理过期特性开关与废弃配置项',
+      '梳理本地缓存索引重建耗时问题',
+      '整理发布前烟雾测试检查清单'
+    ];
+    extraActiveTitles.forEach((title, idx) => {
+      const hour = 9 - Math.floor((idx + 1) / 3);
+      const min = String(50 - ((idx * 17) % 45)).padStart(2, '0');
+      base.push({
+        id: `s${9 + idx}`,
+        title,
+        pinned: false,
+        archived: false,
+        status: 'idle',
+        unread: false,
+        time: `${String(hour).padStart(2, '0')}:${min}`,
+        summary: `已完成「${title}」相关核查与变更记录。`,
+        output: `Status: completed · item #${9 + idx}`
+      });
+    });
+
+    for (let i = 3; i <= 39; i++) {
+      const day = Math.max(1, 20 - Math.floor((i - 3) / 2));
+      base.push({
+        id: `a${i}`,
+        title: `历史归档会话 #${i}`,
+        pinned: false,
+        archived: true,
+        status: 'idle',
+        unread: false,
+        time: `12-${String(day).padStart(2, '0')}`,
+        summary: `历史归档会话 #${i} 的执行记录已归档保存。`,
+        output: `Archived · record #${i}`
+      });
+    }
+
+    return base;
+  }
+
+  let state = {
+    sessions: createInitialSessions(),
+    selectedId: 's1',
+    tab: 'all', // 'all' | 'archived'
+    searchOpen: false,
+    searchQuery: '',
+    collapsed: false,
+    compact: false,
+    menuSessionId: null,
+    newCounter: 1
+  };
+
+  // DOM 引用
+  const sidebarEl = document.getElementById('sidebar');
+  const sessionListEl = document.getElementById('sessionList');
+  const activeCountEl = document.getElementById('activeCount');
+  const archivedCountEl = document.getElementById('archivedCount');
+  const btnCollapse = document.getElementById('btnCollapse');
+  const btnSearch = document.getElementById('btnSearch');
+  const btnNew = document.getElementById('btnNew');
+  const searchWrap = document.getElementById('searchWrap');
+  const searchInput = document.getElementById('searchInput');
+  const btnClearSearch = document.getElementById('btnClearSearch');
+  const tabAll = document.getElementById('tabAll');
+  const tabArchived = document.getElementById('tabArchived');
+  const resultTitle = document.getElementById('resultTitle');
+  const resultStatus = document.getElementById('resultStatus');
+  const resultMeta = document.getElementById('resultMeta');
+  const resultBody = document.getElementById('resultBody');
+  const contextMenu = document.getElementById('contextMenu');
+  const menuPin = document.getElementById('menuPin');
+  const menuArchive = document.getElementById('menuArchive');
+  const btnCompleteRunning = document.getElementById('btnCompleteRunning');
+  const btnToggleWidth = document.getElementById('btnToggleWidth');
+  const btnReset = document.getElementById('btnReset');
+
+  function getNowHHMM() {
+    const now = new Date();
+    const h = String(now.getHours()).padStart(2, '0');
+    const m = String(now.getMinutes()).padStart(2, '0');
+    return `${h}:${m}`;
+  }
+
+  function closeMenu() {
+    state.menuSessionId = null;
+    contextMenu.classList.remove('open');
+    document.querySelectorAll('.session-row.menu-open').forEach(el => el.classList.remove('menu-open'));
+  }
+
+  function selectSession(id) {
+    const item = state.sessions.find(s => s.id === id);
+    if (!item) return;
+    state.selectedId = id;
+    // 仅在点击会话标题/回车并在右侧查看本轮结果时清除该行未读提示
+    if (item.unread) {
+      item.unread = false;
+    }
+    closeMenu();
+    render();
+  }
+
+  function createRowEl(item) {
+    const row = document.createElement('div');
+    row.className = 'session-row';
+    row.tabIndex = 0;
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', String(item.id === state.selectedId));
+    if (item.id === state.selectedId) row.classList.add('selected');
+    if (item.unread) row.classList.add('unread');
+    if (state.menuSessionId === item.id) row.classList.add('menu-open');
+
+    // 置顶蓝图钉
+    if (item.pinned) {
+      const pin = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      pin.setAttribute('class', 'pin-icon');
+      pin.setAttribute('viewBox', '0 0 16 16');
+      pin.setAttribute('fill', 'none');
+      pin.setAttribute('stroke', 'currentColor');
+      pin.setAttribute('stroke-width', '1.4');
+      pin.setAttribute('stroke-linecap', 'round');
+      pin.setAttribute('stroke-linejoin', 'round');
+      pin.innerHTML = '<path d="M9.8 2.7L13.3 6.2L11.7 7.8L10.3 7.2L7.7 9.8L8.3 11.2L7.1 12.4L4.9 10.2L2.4 12.7M4.9 10.2L3.6 8.9L4.8 7.7L6.2 8.3L8.8 5.7L8.2 4.3L9.8 2.7Z"/>';
+      row.appendChild(pin);
+    }
+
+    // 标题
+    const titleEl = document.createElement('span');
+    titleEl.className = 'session-title';
+    titleEl.textContent = item.title;
+    if (item.unread) {
+      titleEl.title = `运行已完成，结果未查看 · ${item.time}`;
+    } else if (item.status === 'running') {
+      titleEl.title = `${item.title} · 运行中`;
+    } else if (item.status === 'waiting') {
+      titleEl.title = `${item.title} · 待确认`;
+    } else {
+      titleEl.title = `${item.title} · ${item.time}`;
+    }
+    row.appendChild(titleEl);
+
+    // 行尾固定列
+    const tail = document.createElement('div');
+    tail.className = 'row-tail';
+
+    const indicator = document.createElement('div');
+    indicator.className = 'tail-indicator';
+
+    if (item.status === 'running') {
+      const sp = document.createElement('span');
+      sp.className = 'spinner';
+      sp.setAttribute('aria-label', '运行中');
+      indicator.appendChild(sp);
+    } else if (item.status === 'waiting') {
+      const dot = document.createElement('span');
+      dot.className = 'waiting-dot';
+      dot.setAttribute('aria-label', '待确认');
+      indicator.appendChild(dot);
+    } else if (item.unread) {
+      const badge = document.createElement('span');
+      badge.className = 'unread-badge';
+      badge.setAttribute('aria-label', `运行已完成，结果未查看，时间 ${item.time}`);
+      badge.innerHTML = '<span class="unread-dot"></span><span class="unread-text">未读</span>';
+      indicator.appendChild(badge);
+    } else {
+      const timeEl = document.createElement('span');
+      timeEl.className = 'row-time';
+      timeEl.textContent = item.time;
+      indicator.appendChild(timeEl);
+    }
+
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'more-btn';
+    moreBtn.title = '更多操作';
+    moreBtn.setAttribute('aria-label', '更多操作');
+    moreBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="12.5" cy="8" r="1.25"/></svg>';
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openContextMenu(item, moreBtn);
+    });
+    moreBtn.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        openContextMenu(item, moreBtn);
+      }
+    });
+
+    tail.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openContextMenu(item, moreBtn);
+    });
+
+    tail.appendChild(indicator);
+    tail.appendChild(moreBtn);
+    row.appendChild(tail);
+
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('.row-tail')) return;
+      selectSession(item.id);
+    });
+    row.addEventListener('keydown', (e) => {
+      if (e.target !== row) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        selectSession(item.id);
+      }
+    });
+
+    return row;
+  }
+
+  function openContextMenu(item, anchorEl) {
+    if (state.menuSessionId === item.id) {
+      closeMenu();
+      return;
+    }
+    state.menuSessionId = item.id;
+    menuPin.textContent = item.pinned ? '取消置顶' : '置顶会话';
+    menuArchive.textContent = item.archived ? '取消归档' : '归档会话';
+    const canArchive = item.archived || (item.status !== 'running' && item.status !== 'waiting');
+    menuArchive.disabled = !canArchive;
+    menuArchive.title = canArchive ? '' : '运行中或待确认会话不可归档';
+
+    const rect = anchorEl.getBoundingClientRect();
+    contextMenu.classList.add('open');
+    const menuW = contextMenu.offsetWidth || 124;
+    const menuH = contextMenu.offsetHeight || 72;
+    const left = Math.min(window.innerWidth - menuW - 8, Math.max(8, rect.right - menuW));
+    const top = Math.min(window.innerHeight - menuH - 8, rect.bottom + 4);
+    contextMenu.style.left = `${left}px`;
+    contextMenu.style.top = `${top}px`;
+
+    renderListOnly();
+  }
+
+  function renderGroupHeader(label, count) {
+    const el = document.createElement('div');
+    el.className = 'group-header';
+    const countHtml = typeof count === 'number' ? `<span>${count}</span>` : '';
+    el.innerHTML = `<span class="group-label"><span>${label}</span>${countHtml}</span><span class="group-divider"></span>`;
+    return el;
+  }
+
+  function renderListOnly() {
+    sessionListEl.innerHTML = '';
+    const q = state.searchQuery.trim().toLowerCase();
+
+    const visible = state.sessions.filter(s => {
+      const tabMatch = state.tab === 'all' ? !s.archived : s.archived;
+      if (!tabMatch) return false;
+      if (!q) return true;
+      return s.title.toLowerCase().includes(q);
+    });
+
+    if (visible.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.textContent = q ? '没有匹配的会话' : '暂无会话';
+      sessionListEl.appendChild(empty);
+      return;
+    }
+
+    if (state.tab === 'all') {
+      const pinned = visible.filter(s => s.pinned);
+      const waiting = visible.filter(s => !s.pinned && s.status === 'waiting');
+      const running = visible.filter(s => !s.pinned && s.status === 'running');
+      const today = visible.filter(s => !s.pinned && s.status === 'idle');
+
+      if (pinned.length > 0) {
+        sessionListEl.appendChild(renderGroupHeader('置顶', pinned.length));
+        pinned.forEach(item => sessionListEl.appendChild(createRowEl(item)));
+      }
+      if (waiting.length > 0) {
+        sessionListEl.appendChild(renderGroupHeader('待确认', waiting.length));
+        waiting.forEach(item => sessionListEl.appendChild(createRowEl(item)));
+      }
+      if (running.length > 0) {
+        running.forEach(item => sessionListEl.appendChild(createRowEl(item)));
+      }
+      if (today.length > 0) {
+        sessionListEl.appendChild(renderGroupHeader('今天'));
+        today.forEach(item => sessionListEl.appendChild(createRowEl(item)));
+      }
+    } else {
+      sessionListEl.appendChild(renderGroupHeader('已归档', visible.length));
+      visible.forEach(item => sessionListEl.appendChild(createRowEl(item)));
+    }
+  }
+
+  function renderResultPane() {
+    const item = state.sessions.find(s => s.id === state.selectedId);
+    if (!item) return;
+
+    resultTitle.textContent = item.title;
+    resultMeta.textContent = item.archived ? `已归档 · ${item.time}` : `最近更新 ${item.time}`;
+
+    resultStatus.className = 'status-pill';
+    if (item.status === 'running') {
+      resultStatus.classList.add('running');
+      resultStatus.textContent = '运行中';
+    } else if (item.status === 'waiting') {
+      resultStatus.classList.add('waiting');
+      resultStatus.textContent = '待确认';
+    } else {
+      resultStatus.classList.add('done');
+      resultStatus.textContent = '已完成';
+    }
+
+    resultBody.innerHTML = '';
+
+    const card = document.createElement('div');
+    card.className = 'result-card';
+
+    const label = document.createElement('div');
+    label.className = 'result-card-label';
+    label.innerHTML = `<span>本轮运行结果</span><span>${item.status === 'running' ? '执行中…' : item.time}</span>`;
+    card.appendChild(label);
+
+    const summary = document.createElement('p');
+    summary.className = 'result-summary';
+    summary.textContent = item.summary;
+    card.appendChild(summary);
+
+    const code = document.createElement('pre');
+    code.className = 'code-block';
+    code.textContent = item.output;
+    card.appendChild(code);
+
+    if (item.status === 'waiting') {
+      const actionRow = document.createElement('div');
+      actionRow.className = 'inline-action-row';
+      const confirmBtn = document.createElement('button');
+      confirmBtn.type = 'button';
+      confirmBtn.className = 'confirm-btn';
+      confirmBtn.textContent = '确认继续执行';
+      confirmBtn.addEventListener('click', () => {
+        item.status = 'idle';
+        item.time = getNowHHMM();
+        item.summary = '已确认并在只读副本完成索引校验，执行耗时 0.8s，未发现锁表风险。';
+        item.output = 'Confirmed & completed:\n  ALTER TABLE project_sessions ADD INDEX idx_updated_at (updated_at);\n  Status: OK (0.8s)';
+        render();
+      });
+      actionRow.appendChild(confirmBtn);
+      card.appendChild(actionRow);
+    }
+
+    resultBody.appendChild(card);
+  }
+
+  function render() {
+    sidebarEl.classList.toggle('compact', state.compact);
+    sidebarEl.classList.toggle('collapsed', state.collapsed);
+    btnCollapse.setAttribute('aria-expanded', String(!state.collapsed));
+
+    btnSearch.classList.toggle('active', state.searchOpen);
+    searchWrap.classList.toggle('open', state.searchOpen);
+    btnClearSearch.classList.toggle('visible', state.searchQuery.length > 0);
+
+    tabAll.classList.toggle('active', state.tab === 'all');
+    tabAll.setAttribute('aria-selected', String(state.tab === 'all'));
+    tabArchived.classList.toggle('active', state.tab === 'archived');
+    tabArchived.setAttribute('aria-selected', String(state.tab === 'archived'));
+
+    // 按实际条目计数
+    activeCountEl.textContent = String(state.sessions.filter(s => !s.archived).length);
+    archivedCountEl.textContent = String(state.sessions.filter(s => s.archived).length);
+
+    const hasRunning = state.sessions.some(s => s.status === 'running' && !s.archived);
+    btnCompleteRunning.disabled = !hasRunning;
+    btnToggleWidth.textContent = state.compact ? '切换 350px 标准宽' : '切换 160px 窄宽';
+
+    renderListOnly();
+    renderResultPane();
+  }
+
+  // 顶栏交互
+  btnCollapse.addEventListener('click', () => {
+    state.collapsed = !state.collapsed;
+    closeMenu();
+    render();
+  });
+
+  btnSearch.addEventListener('click', () => {
+    state.searchOpen = !state.searchOpen;
+    if (state.collapsed && state.searchOpen) state.collapsed = false;
+    render();
+    if (state.searchOpen) searchInput.focus();
+  });
+
+  searchInput.addEventListener('input', (e) => {
+    state.searchQuery = e.target.value;
+    renderListOnly();
+    btnClearSearch.classList.toggle('visible', state.searchQuery.length > 0);
+  });
+
+  btnClearSearch.addEventListener('click', () => {
+    state.searchQuery = '';
+    searchInput.value = '';
+    searchInput.focus();
+    render();
+  });
+
+  btnNew.addEventListener('click', () => {
+    const id = `new-${Date.now()}`;
+    const item = {
+      id,
+      title: `新会话 ${state.newCounter++}`,
+      pinned: false,
+      archived: false,
+      status: 'idle',
+      unread: false,
+      time: getNowHHMM(),
+      summary: '已创建新的项目会话，等待输入本轮任务指令。',
+      output: 'Session initialized · ready'
+    };
+    state.sessions.unshift(item);
+    state.tab = 'all';
+    state.collapsed = false;
+    state.selectedId = id;
+    closeMenu();
+    render();
+  });
+
+  tabAll.addEventListener('click', () => {
+    state.tab = 'all';
+    closeMenu();
+    render();
+  });
+
+  tabArchived.addEventListener('click', () => {
+    state.tab = 'archived';
+    closeMenu();
+    render();
+  });
+
+  // 菜单操作：置顶/取消置顶、归档/取消归档（均不清除未读状态）
+  menuPin.addEventListener('click', () => {
+    const item = state.sessions.find(s => s.id === state.menuSessionId);
+    if (item) {
+      item.pinned = !item.pinned;
+    }
+    closeMenu();
+    render();
+  });
+
+  menuArchive.addEventListener('click', () => {
+    const item = state.sessions.find(s => s.id === state.menuSessionId);
+    if (item) {
+      if (!item.archived && (item.status === 'running' || item.status === 'waiting')) {
+        return;
+      }
+      item.archived = !item.archived;
+      if (item.archived) item.pinned = false;
+    }
+    closeMenu();
+    render();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!contextMenu.contains(e.target)) closeMenu();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMenu();
+  });
+
+  // 原型演示控制
+  btnCompleteRunning.addEventListener('click', () => {
+    const runningItem = state.sessions.find(s => s.status === 'running' && !s.archived);
+    if (!runningItem) return;
+    runningItem.status = 'idle';
+    runningItem.time = getNowHHMM();
+    if (runningItem.completedSummary) runningItem.summary = runningItem.completedSummary;
+    if (runningItem.completedOutput) runningItem.output = runningItem.completedOutput;
+
+    // 运行结束后回到今天组首位
+    const idx = state.sessions.indexOf(runningItem);
+    if (idx > 0) {
+      state.sessions.splice(idx, 1);
+      state.sessions.unshift(runningItem);
+    }
+
+    // 若当前正在前台查看该会话，直接展示结果且不留未读提示；否则标记为未读
+    if (state.selectedId === runningItem.id) {
+      runningItem.unread = false;
+    } else {
+      runningItem.unread = true;
+    }
+    render();
+  });
+
+  btnToggleWidth.addEventListener('click', () => {
+    state.compact = !state.compact;
+    closeMenu();
+    render();
+  });
+
+  btnReset.addEventListener('click', () => {
+    state = {
+      sessions: createInitialSessions(),
+      selectedId: 's1',
+      tab: 'all',
+      searchOpen: false,
+      searchQuery: '',
+      collapsed: false,
+      compact: false,
+      menuSessionId: null,
+      newCounter: 1
+    };
+    searchInput.value = '';
+    closeMenu();
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
