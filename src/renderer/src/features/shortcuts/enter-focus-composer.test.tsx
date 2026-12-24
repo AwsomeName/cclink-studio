@@ -147,10 +147,47 @@ describe('plain Enter on a blank workbench', () => {
     expect(data.input.onSubmit).toHaveBeenCalledOnce()
   })
 
+  it('keeps swallowing a long press when the bindings change mid-press', async () => {
+    const data = session()
+    await render(<ProjectConversation session={data} />)
+    await press()
+    const reachedInput = vi.fn()
+    data.input.textareaRef.current!.addEventListener('keydown', reachedInput)
+    // New command objects rebuild the bindings and re-attach the router listeners.
+    await React.act(async () => useCommandStore.getState().registerCommands(createAgentCommands()))
+
+    for (const shiftKey of [false, true])
+      expect((await press({ repeat: true, shiftKey })).defaultPrevented).toBe(true)
+    expect(reachedInput).not.toHaveBeenCalled()
+    expect(data.input.onSubmit).not.toHaveBeenCalled()
+
+    await press()
+    expect(reachedInput).toHaveBeenCalledOnce()
+    expect(data.input.onSubmit).toHaveBeenCalledOnce()
+  })
+
   it('ignores a repeat whose press started elsewhere', async () => {
     await render(<ProjectConversation session={session()} />)
     expect((await press({ repeat: true })).defaultPrevented).toBe(false)
     expect(document.activeElement).toBe(document.body)
+  })
+
+  it.each(['keyup', 'blur'])('ends the long-press guard on %s', async (end) => {
+    const data = session()
+    await render(<ProjectConversation session={data} />)
+    await press()
+    expect(document.activeElement).toBe(data.input.textareaRef.current)
+    if (end === 'keyup')
+      data.input.textareaRef.current!.dispatchEvent(
+        new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }),
+      )
+    else window.dispatchEvent(new Event('blur'))
+
+    // A repeat from a press that started outside the router belongs to the new control.
+    const search = append('input', { type: 'search' })
+    search.focus()
+    expect((await press({ repeat: true })).defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(search)
   })
 
   it('leaves Shift+Enter in a focused composer alone', async () => {
@@ -201,6 +238,28 @@ describe('plain Enter on a blank workbench', () => {
     append(tag, attributes)
     expect((await press()).defaultPrevented).toBe(false)
     expect(document.activeElement).toBe(document.body)
+  })
+
+  it('does not act behind an open native popover, but ignores a closed one', async () => {
+    const data = session()
+    await render(<ProjectConversation session={data} />)
+    // jsdom has no popover layout, so state the display the browser would apply.
+    const popover = append('div', { popover: 'auto', style: 'display: block' })
+    expect((await press()).defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(document.body)
+
+    popover.style.display = 'none'
+    expect((await press()).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(data.input.textareaRef.current)
+  })
+
+  it('ignores dialogs kept mounted inside a hidden panel', async () => {
+    const data = session()
+    await render(<ProjectConversation session={data} />)
+    const panel = append('div', { hidden: '' })
+    panel.append(append('div', { role: 'dialog', 'aria-modal': 'true' }))
+    await press()
+    expect(document.activeElement).toBe(data.input.textareaRef.current)
   })
 
   it('does not act behind a floating surface or the command palette', async () => {

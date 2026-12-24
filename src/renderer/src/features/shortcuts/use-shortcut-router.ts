@@ -1,7 +1,7 @@
 import { AGENT_FOLLOW_UP } from '../agent-conversations/follow-up-actions'
 import { useToastStore } from '../../components/common/Toast'
 import type { ContextTarget } from '../context-actions/context-target'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import {
   isMacPlatform,
@@ -173,14 +173,13 @@ function shouldEnterFocusComposer(event: KeyboardEvent): boolean {
       paletteOpen: useCommandStore.getState().paletteOpen,
       contextMenuOpen: useContextMenuStore.getState().open,
       floatingSurfaceOpen: isAnyFloatingSurfaceOpen(),
-      dialogOpen: Boolean(
-        document.querySelector('[role="dialog"], [aria-modal="true"], dialog[open]'),
-      ),
+      // Some layers stay mounted while hidden or don't register as floating surfaces.
+      dialogOpen: Array.from(
+        document.querySelectorAll(
+          '[role="dialog"], [aria-modal="true"], dialog[open], [role="menu"], [role="alertdialog"], [popover]',
+        ),
+      ).some(isElementShown),
     }) &&
-    // Some menus and inline confirmations do not register as floating surfaces.
-    !Array.from(document.querySelectorAll('[role="menu"], [role="alertdialog"]')).some(
-      isElementShown,
-    ) &&
     isShortcutCommandAvailable(FOCUS_COMPOSER_COMMAND)
   )
 }
@@ -240,6 +239,8 @@ function shortcutHelpContext(
 
 export function useShortcutRouter(): ShortcutHelpContext | null {
   const [help, setHelp] = useState<ShortcutHelpContext | null>(null)
+  // Outlives the listener effect: bindings can change while Enter is still held.
+  const enterFocusedComposer = useRef(false)
   const commands = useCommandStore((state) => state.commands)
   const executeCommand = useCommandStore((state) => state.executeCommand)
   const overrides = useResolvedOverrides()
@@ -281,7 +282,6 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
     const mac = isMacPlatform(navigator.platform)
     let pendingHelp: ShortcutHelpContext | null = null
     let inputRevision = 0
-    let enterFocusedComposer = false
     const hold = createCommandHoldHint({
       canShow: () =>
         Boolean(pendingHelp) &&
@@ -304,7 +304,12 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       hold.cancel()
     }
     const releaseHold = (event: KeyboardEvent): void => {
+      if (event.key === 'Enter') enterFocusedComposer.current = false
       if (event.key === 'Meta' || !event.metaKey) resetHold()
+    }
+    const releaseAllKeys = (): void => {
+      enterFocusedComposer.current = false
+      resetHold()
     }
     const route = (event: KeyboardEvent): void => {
       if (event.target instanceof Element && event.target.closest('[data-remote-desktop-screen]'))
@@ -380,8 +385,8 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
         return
       }
       if (event.key === 'Enter') {
-        if (!event.repeat) enterFocusedComposer = false
-        else if (enterFocusedComposer) {
+        if (!event.repeat) enterFocusedComposer.current = false
+        else if (enterFocusedComposer.current) {
           // Still the press that moved focus: it must not send, pick a candidate or add a line.
           event.preventDefault()
           event.stopImmediatePropagation()
@@ -393,7 +398,7 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       if (shouldEnterFocusComposer(event)) {
         event.preventDefault()
         event.stopImmediatePropagation()
-        enterFocusedComposer = true
+        enterFocusedComposer.current = true
         void executeCommand(FOCUS_COMPOSER_COMMAND, { source: 'shortcut' })
         return
       }
@@ -498,10 +503,10 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
     })
     window.addEventListener('keydown', route, true)
     window.addEventListener('keyup', releaseHold, true)
-    window.addEventListener('blur', resetHold)
+    window.addEventListener('blur', releaseAllKeys)
     window.addEventListener('pointerdown', cancelHold, true)
     window.addEventListener('focusin', cancelHold)
-    document.addEventListener('visibilitychange', resetHold)
+    document.addEventListener('visibilitychange', releaseAllKeys)
     return () => {
       hold.release()
       inputRevision += 1
@@ -509,10 +514,10 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       removeTabListener()
       window.removeEventListener('keydown', route, true)
       window.removeEventListener('keyup', releaseHold, true)
-      window.removeEventListener('blur', resetHold)
+      window.removeEventListener('blur', releaseAllKeys)
       window.removeEventListener('pointerdown', cancelHold, true)
       window.removeEventListener('focusin', cancelHold)
-      document.removeEventListener('visibilitychange', resetHold)
+      document.removeEventListener('visibilitychange', releaseAllKeys)
     }
   }, [bindings, executeCommand])
   return help
