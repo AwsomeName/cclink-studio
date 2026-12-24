@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path'
 import { toolBelongsToScope } from '../runtime/scope'
 import type { CloudWorkspaceInput } from '../../../shared/ipc/cloud-services'
 import type { PermissionMode, ToolExecutionContext } from './types'
@@ -25,6 +26,22 @@ export function hasFullLocalAccess(c: ToolExecutionContext, fallback?: Permissio
   )
 }
 
+/** Global runs have no base directory: require the host grant and explicit absolute paths. */
+export function localFileWorkspace(c: ToolExecutionContext | undefined, paths: readonly unknown[]) {
+  const workspace = c?.trustedWorkspace
+  if (workspace?.kind === 'local') return workspace
+  if (
+    c &&
+    workspace?.kind === 'global' &&
+    workspace.fullLocalAccess === true &&
+    hasFullLocalAccess(c) &&
+    paths.length > 0 &&
+    paths.every((path) => typeof path === 'string' && isAbsolute(path))
+  )
+    return workspace
+  return undefined
+}
+
 export function isInteractiveRun(c?: ToolExecutionContext) {
   if (!c || isScopedRun(c) || c.ownerExecutionId || c.ownerSession?.affairId || c.ownerAllowedTools)
     return false
@@ -36,6 +53,11 @@ export function isInteractiveRun(c?: ToolExecutionContext) {
       (c.conversationId && isOwnerConversationId(c.conversationId))
     )
   )
+}
+
+/** Interactive tools that only work inside a host-bound local project, in any permission mode. */
+export function isLocalProjectRun(c?: ToolExecutionContext) {
+  return c?.trustedWorkspace?.kind === 'local' && isInteractiveRun(c)
 }
 
 // These operations previously had only a user-facing entry. Other modes retain

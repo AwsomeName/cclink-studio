@@ -35,6 +35,7 @@ import {
 import type { WebResourceService } from '../../../web-resources/web-resource-service'
 import type { ArticlePublishingBrowserPolicy } from '../../../article-publishing/article-publishing-browser-policy'
 import type { FileService } from '../../../fs/file-service'
+import { localFileWorkspace } from '../../../agent-core/tools/run-access'
 import { XIAOHONGSHU_PUBLISH_SELECTOR } from '../../../article-publishing/xiaohongshu-publish-control'
 import { isJuejinSettingsEntry } from '../../../article-publishing/juejin-settings-entry'
 import { isZhihuCreatorEntry } from '../../../article-publishing/zhihu-creator-entry'
@@ -1427,12 +1428,21 @@ export class BrowserToolModule implements ToolModule {
   ): Promise<void> {
     if (actionType !== 'uploadFile' && actionType !== 'saveDownload') return
     if (!this.fileService) throw new Error('本地文件授权服务不可用，已拒绝浏览器文件操作')
-    if (context?.trustedWorkspace?.kind !== 'local') {
-      throw new Error('浏览器文件操作仅允许使用本次 Run 启动时固定的本地工作空间')
+    const paths: readonly unknown[] =
+      actionType === 'saveDownload'
+        ? [params.path]
+        : Array.isArray(params.paths)
+          ? params.paths
+          : []
+    const trustedWorkspace = localFileWorkspace(context, paths)
+    if (!trustedWorkspace) {
+      throw new Error(
+        '浏览器文件操作仅允许使用本次 Run 启动时固定的本地工作空间；完全访问的全局会话须提供本机绝对路径',
+      )
     }
     const access = {
-      trustedWorkspace: context.trustedWorkspace,
-      ownerDeskFiles: context.ownerDeskFiles,
+      trustedWorkspace,
+      ownerDeskFiles: context?.ownerDeskFiles,
     }
     await this.fileService.withAccess(access, async () => {
       if (actionType === 'uploadFile') {

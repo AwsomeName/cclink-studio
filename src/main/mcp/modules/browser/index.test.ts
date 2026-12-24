@@ -2065,4 +2065,79 @@ describe('BrowserToolModule 可视浏览器同步', () => {
     expect(assertReadableFile).toHaveBeenCalledWith('/workspace/b/canary.txt')
     expect(bridge.getPage).not.toHaveBeenCalled()
   })
+
+  describe('global run local files', () => {
+    const fullGlobal = {
+      permissionMode: 'full',
+      agentBackend: 'codex',
+      trustedWorkspace: { kind: 'global', workspaceKey: null, fullLocalAccess: true },
+    } as const
+    const setup = () => {
+      const denied = () => vi.fn().mockRejectedValue(new Error('FILE_SERVICE_CHECK'))
+      const fileService = {
+        withAccess: vi.fn((_context: unknown, operation: () => unknown) => operation()),
+        assertReadableFile: denied(),
+        assertWritableTarget: denied(),
+      }
+      const bridge = { getPage: vi.fn(), getActiveTabId: vi.fn() }
+      const module = new BrowserToolModule(
+        bridge as any,
+        null,
+        null,
+        null,
+        null,
+        fileService as any,
+      )
+      return { bridge, fileService, module }
+    }
+
+    it.each([
+      [
+        'browser_upload_file',
+        { selector: '#file', paths: ['/Users/me/a.txt'] },
+        'assertReadableFile' as const,
+        '/Users/me/a.txt',
+      ],
+      [
+        'browser_save_download',
+        { path: '/Users/me/b.txt' },
+        'assertWritableTarget' as const,
+        '/Users/me/b.txt',
+      ],
+    ])('%s delegates absolute paths to FileService', async (tool, params, check, path) => {
+      const { bridge, fileService, module } = setup()
+      await expect(module.execute(tool, params, fullGlobal)).rejects.toThrow('FILE_SERVICE_CHECK')
+      expect(fileService.withAccess).toHaveBeenCalledWith(
+        expect.objectContaining({ trustedWorkspace: fullGlobal.trustedWorkspace }),
+        expect.any(Function),
+      )
+      expect(fileService[check]).toHaveBeenCalledWith(path)
+      expect(bridge.getPage).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['a relative path among absolute ones', ['/a.txt', 'b.txt'], {}],
+      [
+        'a missing host grant',
+        ['/a.txt'],
+        { trustedWorkspace: { kind: 'global', workspaceKey: null } },
+      ],
+      ['auto mode', ['/a.txt'], { permissionMode: 'auto' }],
+      ['strict mode', ['/a.txt'], { permissionMode: 'strict' }],
+    ] as const)('rejects %s even when arguments claim access', async (_label, paths, override) => {
+      const { bridge, fileService, module } = setup()
+      await expect(
+        module.execute(
+          'browser_upload_file',
+          { selector: '#file', paths, fullLocalAccess: true },
+          {
+            ...fullGlobal,
+            ...override,
+          },
+        ),
+      ).rejects.toThrow('本次 Run 启动时固定的本地工作空间')
+      expect(fileService.withAccess).not.toHaveBeenCalled()
+      expect(bridge.getPage).not.toHaveBeenCalled()
+    })
+  })
 })

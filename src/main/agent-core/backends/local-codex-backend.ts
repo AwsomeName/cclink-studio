@@ -106,6 +106,7 @@ export async function codexPatchAllowed(
   cwd: string,
   desk?: ToolExecutionContext['ownerDeskFiles'],
   machine?: MachineAccessGrant,
+  fullLocalAccess = false,
 ): Promise<boolean> {
   if (!changes.length) return false
   try {
@@ -125,6 +126,7 @@ export async function codexPatchAllowed(
           if (machineWriteProtected(machine, target)) return false
           continue
         }
+        if (fullLocalAccess && !desk) continue
         const rel = relative(root, target)
         if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return false
       }
@@ -1267,6 +1269,7 @@ export class LocalCodexBackend implements IAgentBackend {
       this.cwd,
       this.context.ownerDeskFiles,
       workspace?.kind === 'local' ? workspace.machineAccess : undefined,
+      this.toolHost.hasFullLocalAccess?.(this.context) ?? false,
     )
   }
 

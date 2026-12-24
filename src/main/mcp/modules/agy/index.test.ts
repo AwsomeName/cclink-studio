@@ -40,8 +40,13 @@ describe('AgyToolModule', () => {
     ).toBe(false)
     expect(module.isVisible(undefined)).toBe(false)
     expect(module.isVisible({})).toBe(false)
-    expect(module.isVisible({ agentBackend: 'codex' })).toBe(true)
-    expect(module.isVisible({ agentBackend: 'claude-code' })).toBe(true)
+    const trustedWorkspace = {
+      kind: 'local' as const,
+      rootPath: '/project',
+      workspaceKey: '/project',
+    }
+    expect(module.isVisible({ agentBackend: 'codex', trustedWorkspace })).toBe(true)
+    expect(module.isVisible({ agentBackend: 'claude-code', trustedWorkspace })).toBe(true)
 
     expect(
       module.isVisible({
@@ -115,6 +120,39 @@ describe('AgyToolModule', () => {
     ).toBe(false)
   })
 
+  it('requires a local project, explains its absence, and keeps full-access local Bots', async () => {
+    const { service, delegate } = createMockService()
+    const module = new AgyToolModule(service)
+    const withoutProject: ToolExecutionContext[] = [
+      { agentBackend: 'codex' },
+      {
+        agentBackend: 'codex',
+        permissionMode: 'full',
+        trustedWorkspace: { kind: 'global', workspaceKey: null },
+      },
+      {
+        agentBackend: 'codex',
+        trustedWorkspace: { kind: 'remote', workspaceKey: 'remote://ws-1' },
+      },
+    ]
+    for (const context of withoutProject) {
+      expect(module.isVisible(context)).toBe(false)
+      expect(module.unavailableReason(context)).toContain('AGY_NO_LOCAL_WORKSPACE')
+      await module.execute('agy_delegate', { task: '评估', mode: 'review' }, context)
+      expect(delegate).toHaveBeenLastCalledWith(expect.objectContaining({ projectRoot: null }))
+    }
+
+    const bot: ToolExecutionContext = {
+      agentBackend: 'codex',
+      permissionMode: 'full',
+      conversationId: 'owner-desk-bot',
+      ownerSession: { ownerId: 'bot', affairId: null },
+      trustedWorkspace: { kind: 'local', rootPath: '/project', workspaceKey: '/project' },
+    }
+    expect(module.isVisible(bot)).toBe(true)
+    expect(module.unavailableReason(bot)).toBeUndefined()
+    expect(module.isVisible({ ...bot, permissionMode: 'auto' })).toBe(false)
+  })
   it('derives projectRoot strictly from trustedWorkspace and ignores any path arguments from the model', async () => {
     const { service, delegate } = createMockService()
     const module = new AgyToolModule(service)

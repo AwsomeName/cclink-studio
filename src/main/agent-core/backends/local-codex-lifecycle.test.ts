@@ -320,6 +320,74 @@ describe('Codex lifecycle and authorization', () => {
     await expect(backend.sendMessage('test')).rejects.toThrow(/权限与 Studio 要求不一致/)
   })
 
+  it.each([
+    {
+      name: 'full local project',
+      full: true,
+      global: false,
+      behavior: 'allow',
+      decision: 'accept',
+    },
+    { name: 'full global thread', full: true, global: true, behavior: 'allow', decision: 'accept' },
+    { name: 'full but denied', full: true, global: false, behavior: 'deny', decision: 'decline' },
+    {
+      name: 'non-full project',
+      full: false,
+      global: false,
+      behavior: 'allow',
+      decision: 'decline',
+    },
+  ] as const)(
+    'rechecks host full access in the file change callback: $name',
+    async ({ full, global, behavior, decision }) => {
+      const { backend, host } = fixture()
+      host.hasFullLocalAccess.mockReturnValue(full)
+      host.authorizeClassifiedTool.mockResolvedValue({ behavior })
+      fake.policyExtras = full
+        ? { approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } }
+        : {}
+      const permissionMode = full ? 'full' : 'auto'
+      const resourceContext = global
+        ? await buildAgentResourceContext({
+            message: 'go',
+            scope: { kind: 'all' },
+            browserTabId: null,
+            context: { workspaceRef: { kind: 'global' } },
+            settings: { ...DEFAULT_SETTINGS, lastWorkspacePath: '/current' },
+          })
+        : undefined
+      const run = backend.sendMessage('go', {
+        workspacePath: '/workspace',
+        permissionMode,
+        ...(resourceContext ? { resourceContext } : {}),
+      })
+      await started()
+      fake.incoming?.({
+        method: 'item/started',
+        params: {
+          threadId: 'native-thread',
+          turnId: 'native-turn',
+          item: {
+            id: 'patch',
+            type: 'fileChange',
+            changes: [{ path: '/outside/new.txt', kind: { type: 'add' } }],
+          },
+        },
+      })
+      const replies = fake.replies.length
+      request('item/fileChange/requestApproval', { itemId: 'patch' })
+      await vi.waitFor(() => expect(fake.replies.length).toBe(replies + 1))
+      expect(fake.replies.at(-1)).toEqual({ decision })
+      expect(host.hasFullLocalAccess).toHaveBeenLastCalledWith(
+        expect.objectContaining({ permissionMode, agentBackend: 'codex' }),
+      )
+      if (full) expect(host.authorizeClassifiedTool).toHaveBeenCalledTimes(1)
+      else expect(host.authorizeClassifiedTool).not.toHaveBeenCalled()
+      complete()
+      await run
+    },
+  )
+
   it('keeps an explicit global thread outside the current workspace', async () => {
     const { backend, host } = fixture()
     const resourceContext = await buildAgentResourceContext({

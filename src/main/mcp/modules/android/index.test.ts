@@ -118,6 +118,68 @@ describe('AndroidToolModule 工具定义', () => {
     expect(assertReadableFile).toHaveBeenCalledWith('/workspace/b/canary.apk')
   })
 
+  describe('全局会话的本地文件', () => {
+    const fullGlobal = {
+      permissionMode: 'full',
+      agentBackend: 'codex',
+      trustedWorkspace: { kind: 'global', workspaceKey: null, fullLocalAccess: true },
+    } as const
+    const setup = () => {
+      const fileService = {
+        withAccess: vi.fn((_context: unknown, operation: () => unknown) => operation()),
+        assertReadableFile: vi.fn().mockRejectedValue(new Error('FILE_SERVICE_CHECK')),
+      }
+      const securedModule = new AndroidToolModule(
+        { isConnected: () => true } as any,
+        undefined,
+        fileService as any,
+      )
+      return { fileService, securedModule }
+    }
+
+    it.each([
+      ['android_install_apk', { path: '/Users/me/app.apk' }, '/Users/me/app.apk'],
+      [
+        'android_push_file',
+        { local: '/Users/me/a.txt', remote: '/sdcard/a.txt' },
+        '/Users/me/a.txt',
+      ],
+    ])('%s 在完全访问下交由 FileService 校验绝对路径', async (tool, params, path) => {
+      const { fileService, securedModule } = setup()
+      const ownerDeskFiles = { workspace: '/workspace/a', readRoots: [], deniedRoots: [] }
+      await expect(
+        securedModule.execute(tool, params, { ...fullGlobal, ownerDeskFiles } as any),
+      ).rejects.toThrow('FILE_SERVICE_CHECK')
+      expect(fileService.withAccess).toHaveBeenCalledWith(
+        { trustedWorkspace: fullGlobal.trustedWorkspace, ownerDeskFiles },
+        expect.any(Function),
+      )
+      expect(fileService.assertReadableFile).toHaveBeenCalledWith(path)
+    })
+
+    it.each([
+      ['相对路径', 'app.apk', {}],
+      ['缺少宿主签发', '/a.apk', { trustedWorkspace: { kind: 'global', workspaceKey: null } }],
+      ['自动档', '/a.apk', { permissionMode: 'auto' }],
+      ['严格档', '/a.apk', { permissionMode: 'strict' }],
+      ['受限运行', '/a.apk', { conversationId: 'internal-ai-review-1' }],
+      ['远程工作空间', '/a.apk', { trustedWorkspace: { kind: 'remote', workspaceKey: 'r' } }],
+    ] as const)('拒绝%s，且模型参数不能伪造授权', async (_label, path, override) => {
+      const { fileService, securedModule } = setup()
+      await expect(
+        securedModule.execute(
+          'android_install_apk',
+          { path, fullLocalAccess: true },
+          {
+            ...fullGlobal,
+            ...override,
+          },
+        ),
+      ).rejects.toThrow('本次 Run 启动时固定的本地工作空间')
+      expect(fileService.withAccess).not.toHaveBeenCalled()
+    })
+  })
+
   it('缺少本轮完全访问时拒绝直接调用', async () => {
     const securedModule = new AndroidToolModule({ isConnected: () => true } as any)
 

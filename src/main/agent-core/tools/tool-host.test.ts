@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { ReminderToolModule } from '../../mcp/modules/reminders'
 import { DataSourceToolModule } from '../../mcp/modules/data-source'
 import { AndroidToolModule } from '../../mcp/modules/android'
+import { BrowserToolModule } from '../../mcp/modules/browser'
+import { FileService } from '../../fs/file-service'
 import { ScheduledTaskToolModule } from '../../mcp/modules/scheduled-task'
 import { cloudModule } from '../../mcp/modules/cloud-services'
 import type { TrustedRendererGuard } from '../../ipc/trusted-renderer-guard'
@@ -212,6 +214,66 @@ describe('McpToolHost tool session context', () => {
       expect(requestConfirmation).not.toHaveBeenCalled()
     },
   )
+  it('passes global file grants through MCP to device and browser actions for one turn', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'studio-global-files-'))
+    try {
+      const path = join(dir, 'sample.txt')
+      await writeFile(path, 'sample')
+      const files = new FileService({ getActiveWorkspace: () => null })
+      const pushFile = vi.fn(async () => 'ok')
+      const setInputFiles = vi.fn(async () => {})
+      const page = { url: () => 'https://example.test/', locator: () => ({ setInputFiles }) }
+      const bridge = {
+        getPage: () => page,
+        getActiveTabId: () => 'tab',
+        getPageById: () => page,
+        switchToPage: vi.fn(async () => {}),
+      }
+      let mode: 'full' | 'auto' | 'strict' = 'full'
+      host = new McpToolHost({
+        getMode: () => mode,
+        needsConfirmation: () => false,
+        requestConfirmation: async () => true,
+      })
+      host.registerModule(
+        new AndroidToolModule({ isConnected: () => true, pushFile } as never, undefined, files),
+      )
+      host.registerModule(new BrowserToolModule(bridge as never, null, null, null, null, files))
+      const port = await host.start()
+      const context = {
+        conversationId: 'global',
+        agentBackend: 'codex' as const,
+        trustedWorkspace: { kind: 'global' as const, workspaceKey: null },
+      }
+      const first = host.createToolSession({ ...context, agentRunId: 'first' })
+      const actions = [
+        ['android_push_file', { local: path, remote: '/sdcard/sample.txt' }, 'android'],
+        ['browser_upload_file', { selector: '#file', paths: [path] }, 'browser'],
+      ] as const
+      const call = async (token: string, name: string, args: Record<string, unknown>) =>
+        (await callMcp(port, token, 'tools/call', { name, arguments: args })).result
+      mode = 'auto'
+      for (const [name, args] of actions) {
+        const result = await call(first, name, args)
+        expect(result.isError, JSON.stringify(result.content)).toBeFalsy()
+      }
+      for (const next of ['auto', 'strict'] as const) {
+        mode = next
+        const token = host.createToolSession({ ...context, agentRunId: next })
+        for (const [name, args] of actions)
+          expect((await call(token, name, { ...args, fullLocalAccess: true })).isError).toBe(true)
+      }
+      for (const [name, args, module] of actions) {
+        host.setModuleEnabled(module, false)
+        expect((await call(first, name, args)).isError).toBe(true)
+      }
+      expect(pushFile).toHaveBeenCalledExactlyOnceWith(path, '/sdcard/sample.txt')
+      expect(setInputFiles).toHaveBeenCalledExactlyOnceWith([path])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('checks the PCB allowlist again on direct calls even with full access', async () => {
     const execute = vi.fn(async () => ({ ok: true }))
     const tools = [

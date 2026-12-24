@@ -8,7 +8,7 @@
  * IPC 处理器也使用同一个 executor，避免重复代码。
  */
 
-import { requireToolGrant } from '../../../agent-core/tools/run-access'
+import { localFileWorkspace, requireToolGrant } from '../../../agent-core/tools/run-access'
 import type { ToolModule, ToolDefinition, ToolExecutionContext } from '../../types'
 import type { AdbBridge } from '../../../android/adb-bridge'
 import type { ScrcpyBridge } from '../../../android/scrcpy-bridge'
@@ -238,13 +238,16 @@ export class AndroidToolModule implements ToolModule {
     }
     if (actionType === 'installApk' || actionType === 'pushFile') {
       if (!this.fileService) throw new Error('本地文件授权服务不可用，已拒绝 Android 文件操作')
-      if (context?.trustedWorkspace?.kind !== 'local') {
-        throw new Error('Android 文件操作仅允许使用本次 Run 启动时固定的本地工作空间')
-      }
       const localPath = actionType === 'installApk' ? params.path : params.local
+      const trustedWorkspace = localFileWorkspace(context, [localPath])
+      if (!trustedWorkspace) {
+        throw new Error(
+          'Android 文件操作仅允许使用本次 Run 启动时固定的本地工作空间；完全访问的全局会话须提供本机绝对路径',
+        )
+      }
       if (typeof localPath !== 'string') throw new Error('Android 文件操作缺少本地文件路径')
       await this.fileService.withAccess(
-        { trustedWorkspace: context.trustedWorkspace, ownerDeskFiles: context.ownerDeskFiles },
+        { trustedWorkspace, ownerDeskFiles: context?.ownerDeskFiles },
         () => this.fileService!.assertReadableFile(localPath),
       )
     }

@@ -1,4 +1,4 @@
-import { isInteractiveRun } from '../../../agent-core/tools/run-access'
+import { isInteractiveRun, isLocalProjectRun } from '../../../agent-core/tools/run-access'
 import type {
   AgyDelegationResult,
   AgyDelegationService,
@@ -64,7 +64,13 @@ export class AgyToolModule implements ToolModule {
   constructor(private readonly service: AgyDelegationService) {}
 
   isVisible(context?: ToolExecutionContext): boolean {
-    return !!context?.agentBackend && isInteractiveRun(context)
+    return !!context?.agentBackend && isLocalProjectRun(context)
+  }
+
+  unavailableReason(context?: ToolExecutionContext): string | undefined {
+    if (!context?.agentBackend || !isInteractiveRun(context) || isLocalProjectRun(context))
+      return undefined
+    return 'AGY_NO_LOCAL_WORKSPACE: 当前会话没有绑定本地项目文件夹，无法委派给本机 agy。'
   }
 
   getExecutionPolicy() {
@@ -80,7 +86,8 @@ export class AgyToolModule implements ToolModule {
     params: Record<string, unknown>,
     context?: ToolExecutionContext,
   ): Promise<AgyToolExecuteResult> {
-    if (!this.isVisible(context)) {
+    // A missing project passes through so the service can return AGY_NO_LOCAL_WORKSPACE.
+    if (!context?.agentBackend || !isInteractiveRun(context)) {
       return {
         ok: false,
         code: 'AGY_UNAVAILABLE_CONTEXT',

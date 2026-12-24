@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -48,6 +48,29 @@ it('validates both patch paths and rename destinations through symlinked parents
     expect(
       await codexPatchAllowed([{ path: 'file.txt', kind: { type: 'future-operation' } }], cwd),
     ).toBe(false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('allows patches outside the project only with full access and keeps protected roots', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-codex-full-')))
+  const cwd = join(root, 'workspace')
+  const outside = join(root, 'outside')
+  await mkdir(cwd)
+  await mkdir(outside)
+  const add = [{ path: join(outside, 'new.txt'), kind: { type: 'add' } }]
+  const move = [
+    { path: 'file.txt', kind: { type: 'update', move_path: join(outside, 'moved.txt') } },
+  ]
+  try {
+    for (const changes of [add, move]) {
+      expect(await codexPatchAllowed(changes, cwd)).toBe(false)
+      expect(await codexPatchAllowed(changes, cwd, undefined, undefined, true)).toBe(true)
+      expect(
+        await codexPatchAllowed(changes, cwd, undefined, { protectedRoots: [outside] }, true),
+      ).toBe(false)
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }
