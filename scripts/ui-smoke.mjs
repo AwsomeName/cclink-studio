@@ -570,12 +570,13 @@ async function main() {
       'project progress missing',
     )
     const labels = await bar
-      .locator('button')
+      .locator('.activity-grid button')
       .evaluateAll((buttons) => buttons.map((el) => el.getAttribute('aria-label')))
     assert(
       JSON.stringify(labels) ===
         JSON.stringify([
           '项目首页',
+          'App 开发',
           '文件',
           '进度',
           '刷新',
@@ -588,7 +589,6 @@ async function main() {
           '浏览器',
           '写作',
           '视频创作',
-          '全部',
         ]),
       'navigation grid order: ' + labels,
     )
@@ -618,7 +618,8 @@ async function main() {
     })
     assert(width.actual === width.reserved, `panel width mismatch: ${JSON.stringify(width)}`)
     assert(
-      await bar.locator('button .activity-bar-label').evaluateAll((labels) =>
+      await bar.locator('.activity-grid button .activity-bar-label').evaluateAll((labels) =>
+        labels.length > 0 &&
         labels.every((label) => {
           const text = label.getBoundingClientRect()
           const button = label.parentElement.getBoundingClientRect()
