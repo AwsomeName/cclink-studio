@@ -11,7 +11,7 @@
   2. picker.png：
      - 复用相同顶栏、路径栏、左侧导航与底栏框架；切至「已知项目」或「最近打开」时右侧切换对应列表与空态/项目列表视图，底栏提示与主按钮文案随之联动。
   3. git.png：
-     - 沿用深色 Git 表单视觉：顶部返回箭头与标题、紧凑字段标签、深灰输入框（聚焦态蓝色描边 #1684fc）、说明提示文案及底部主操作按钮；在此基础上改为面板内原位切换，适配远端单次克隆、完整目标路径预览、安全拦截及执行/核验状态机。
+     - 沿用深色 Git 表单与临时认证控件视觉：紧凑字段标签、深灰输入框（聚焦态蓝色描边 #1684fc）、精简说明文案及按需弹出的临时 Git Token 对话框，适配远端单次克隆、完整目标路径预览、安全拦截与状态核验。
 -->
 <head>
   <meta charset="utf-8">
@@ -135,6 +135,13 @@
       background: rgba(22, 132, 252, 0.2);
       border-color: rgba(74, 163, 255, 0.45);
       color: #8cc4ff;
+    }
+
+    .demo-divider {
+      width: 1px;
+      height: 12px;
+      background: #35353c;
+      margin: 0 2px;
     }
 
     .demo-reset {
@@ -733,46 +740,118 @@
       color: var(--text-muted);
     }
 
-    .sample-repos {
+    .auth-note {
+      font-size: 11px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+      padding: 7px 10px;
+      border-radius: 6px;
+      background: #1f1f22;
+      border: 1px solid #323238;
+    }
+
+    .token-modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(10, 10, 12, 0.68);
       display: flex;
-      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 30;
+    }
+
+    .token-modal {
+      width: 100%;
+      max-width: 400px;
+      background: #232326;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.62);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .token-modal-head {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .token-modal-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #fff;
+    }
+
+    .token-modal-body {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .token-target {
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: #1a1a1d;
+      border: 1px solid #323237;
+      display: grid;
+      grid-template-columns: 56px 1fr;
+      gap: 4px 8px;
+      font-size: 11px;
+    }
+
+    .token-target-k {
+      color: var(--text-muted);
+    }
+
+    .token-target-v {
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      word-break: break-all;
+    }
+
+    .token-input-row {
+      display: flex;
+      align-items: center;
       gap: 6px;
     }
 
-    .repo-chip {
-      appearance: none;
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 4px 8px;
-      border-radius: 5px;
-      border: 1px solid var(--border);
-      background: #1f1f21;
-      color: var(--text-secondary);
+    .token-input-row .input {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .token-safety-note {
       font-size: 11px;
-      font-family: var(--font-mono);
-      cursor: pointer;
+      line-height: 1.45;
+      color: var(--text-secondary);
+      background: rgba(22, 132, 252, 0.09);
+      border: 1px solid rgba(74, 163, 255, 0.25);
+      border-radius: 6px;
+      padding: 7px 9px;
     }
 
-    .repo-chip:hover {
-      border-color: #505058;
-      color: var(--text-primary);
-      background: #29292d;
+    .token-modal-foot {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      background: #1f1f22;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
     }
 
-    .repo-chip.active {
-      border-color: rgba(74, 163, 255, 0.55);
-      background: rgba(22, 132, 252, 0.16);
-      color: #9bccff;
-    }
-
-    .repo-badge {
-      font-family: var(--font-sans);
-      font-size: 10px;
-      padding: 0 4px;
-      border-radius: 3px;
-      background: #2e2e33;
-      color: #b4b4bc;
+    .token-modal-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
 
     .target-preview {
@@ -1014,6 +1093,16 @@
         overflow: visible;
         text-overflow: clip;
       }
+      .demo-divider {
+        display: none;
+      }
+      .token-modal-foot {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .token-modal-actions {
+        justify-content: flex-end;
+      }
     }
   </style>
 </head>
@@ -1029,6 +1118,12 @@
         <button type="button" class="demo-pill" data-scenario="approval">等待审批</button>
         <button type="button" class="demo-pill" data-scenario="auth">鉴权失败</button>
         <button type="button" class="demo-pill" data-scenario="disconnect">断线待核验</button>
+      </div>
+      <span class="demo-divider" aria-hidden="true"></span>
+      <span>Studio GitHub：</span>
+      <div class="demo-scenarios" id="githubConnGroup">
+        <button type="button" class="demo-pill active" data-gh="disconnected">未连接</button>
+        <button type="button" class="demo-pill" data-gh="connected">已连接</button>
       </div>
     </div>
     <button type="button" class="demo-reset" id="btnGlobalReset">重置演示</button>
@@ -1073,7 +1168,7 @@
       <div class="conn-drawer" id="connDrawer">
         <span>通道：<strong>LAN 加密隧道（模拟）</strong></span>
         <span>主机标识：<strong>studio-mac.local</strong></span>
-        <span>远端 Git：<strong>已就绪（使用远端已配置授权）</strong></span>
+        <span>远端 Git：<strong>已就绪（按协议走安全授权）</strong></span>
       </div>
     </header>
 
@@ -1149,17 +1244,9 @@
 
       <div class="clone-body">
         <div class="field">
-          <div class="field-label">
-            <span>示例 GitHub 仓库（点击填入）</span>
-            <span class="field-label-sub">支持 HTTPS 或 SSH</span>
-          </div>
-          <div class="sample-repos" id="sampleRepoList"></div>
-        </div>
-
-        <div class="field">
           <label class="field-label" for="repoUrlInput">
             <span>仓库地址</span>
-            <span class="field-label-sub">禁止在地址中内嵌令牌或密码</span>
+            <span class="field-label-sub">支持 HTTPS 或 SSH，禁止内嵌凭据</span>
           </label>
           <input type="text" class="input mono" id="repoUrlInput" placeholder="https://github.com/org/repo.git 或 git@github.com:org/repo.git" autocomplete="off">
         </div>
@@ -1187,9 +1274,11 @@
             <span class="target-path" id="fullTargetPath">~/Projects/</span>
           </div>
           <div class="policy-note">
-            由远端 AI 在目标位置新建目录并执行一次克隆，不覆盖已有目录，也不做持续同步。私有库沿用远端已配置的 Git / SSH 授权。
+            由远端 AI 在目标位置新建独立目录并执行单次克隆，不覆盖已有目录，也不做持续同步。
           </div>
         </div>
+
+        <div class="auth-note" id="authNote"></div>
 
         <div class="alert-box alert-error" id="cloneErrorBox" role="alert">
           <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11h.01"/></svg>
@@ -1232,6 +1321,46 @@
       </div>
     </section>
 
+    <!-- 临时 Git Token 对话框（仅 GitHub HTTPS 且 Studio GitHub 未连接时弹出） -->
+    <div class="token-modal-backdrop hidden" id="tokenModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="tokenModalTitle">
+      <div class="token-modal">
+        <div class="token-modal-head">
+          <span class="token-modal-title" id="tokenModalTitle">临时 Git Token</span>
+          <button type="button" class="btn btn-icon btn-ghost" id="btnTokenClose" title="关闭">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+          </button>
+        </div>
+        <div class="token-modal-body">
+          <div class="token-target">
+            <span class="token-target-k">源仓库</span>
+            <span class="token-target-v" id="tokenModalRepo"></span>
+            <span class="token-target-k">克隆到</span>
+            <span class="token-target-v" id="tokenModalHost"></span>
+          </div>
+          <div class="field">
+            <label class="field-label" for="tokenInput">
+              <span>GitHub Token</span>
+              <span class="field-label-sub">仅本次使用，不保存</span>
+            </label>
+            <div class="token-input-row">
+              <input type="password" class="input mono" id="tokenInput" placeholder="输入示例字符，切勿填真实 Token" autocomplete="off" spellcheck="false">
+              <button type="button" class="btn" id="btnFillDemoToken">填入演示值</button>
+            </div>
+          </div>
+          <div class="token-safety-note">
+            原型模拟：请仅输入示例字符，切勿输入真实凭据。临时值仅用于本次克隆，不保存、不联网、不交给 AI。
+          </div>
+        </div>
+        <div class="token-modal-foot">
+          <button type="button" class="btn btn-ghost" id="btnTokenSkip">公开仓库，跳过</button>
+          <div class="token-modal-actions">
+            <button type="button" class="btn" id="btnTokenCancel">取消</button>
+            <button type="button" class="btn btn-primary" id="btnTokenConfirm" disabled>继续</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </main>
 
@@ -1250,29 +1379,7 @@
         '~/Projects/notes': ['weekly']
       };
 
-      const sampleRepos = [
-        {
-          label: 'acme/studio-web',
-          url: 'https://github.com/acme/studio-web.git',
-          visibility: '公开',
-          branch: 'main',
-          commit: 'a4f92c1'
-        },
-        {
-          label: 'acme/ops-runner (SSH)',
-          url: 'git@github.com:acme/ops-runner.git',
-          visibility: '私有',
-          branch: 'main',
-          commit: '7e21b08'
-        },
-        {
-          label: 'acme/atlas (同名冲突示例)',
-          url: 'https://github.com/acme/atlas.git',
-          visibility: '公开',
-          branch: 'main',
-          commit: 'c190d4a'
-        }
-      ];
+      const defaultDemoRepoUrl = 'https://github.com/acme/studio-web.git';
 
       const recentProjects = [
         { name: 'atlas', path: '~/Projects/atlas', time: '今天 14:20' },
@@ -1291,6 +1398,7 @@
       let selectedItem = null; // 选中的子目录完整路径
       let filterText = '';
       let scenario = 'normal'; // normal | approval | auth | disconnect
+      let githubConnected = false;
       let cloneParentDir = '~/Projects';
       let subDirManuallyEdited = false;
       let activeTimers = [];
@@ -1299,6 +1407,7 @@
       /* DOM 引用 */
       const el = {
         scenarioGroup: document.getElementById('scenarioGroup'),
+        githubConnGroup: document.getElementById('githubConnGroup'),
         btnGlobalReset: document.getElementById('btnGlobalReset'),
         btnTopBack: document.getElementById('btnTopBack'),
         btnRefresh: document.getElementById('btnRefresh'),
@@ -1320,8 +1429,8 @@
         btnOpenClone: document.getElementById('btnOpenClone'),
         btnOpenDir: document.getElementById('btnOpenDir'),
         btnBackToBrowse: document.getElementById('btnBackToBrowse'),
-        sampleRepoList: document.getElementById('sampleRepoList'),
         repoUrlInput: document.getElementById('repoUrlInput'),
+        authNote: document.getElementById('authNote'),
         parentDirDisplay: document.getElementById('parentDirDisplay'),
         subDirInput: document.getElementById('subDirInput'),
         fullTargetPath: document.getElementById('fullTargetPath'),
@@ -1337,6 +1446,15 @@
         execSteps: document.getElementById('execSteps'),
         resultKv: document.getElementById('resultKv'),
         stateActions: document.getElementById('stateActions'),
+        tokenModalBackdrop: document.getElementById('tokenModalBackdrop'),
+        tokenModalRepo: document.getElementById('tokenModalRepo'),
+        tokenModalHost: document.getElementById('tokenModalHost'),
+        tokenInput: document.getElementById('tokenInput'),
+        btnFillDemoToken: document.getElementById('btnFillDemoToken'),
+        btnTokenClose: document.getElementById('btnTokenClose'),
+        btnTokenSkip: document.getElementById('btnTokenSkip'),
+        btnTokenCancel: document.getElementById('btnTokenCancel'),
+        btnTokenConfirm: document.getElementById('btnTokenConfirm'),
         toast: document.getElementById('toast')
       };
 
@@ -1626,31 +1744,40 @@
       }
 
       /* 克隆表单逻辑 */
-      function renderSampleRepos() {
-        el.sampleRepoList.textContent = '';
-        sampleRepos.forEach(function (repo) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'repo-chip' + (el.repoUrlInput.value.trim() === repo.url ? ' active' : '');
+      function classifyRepoUrl(url) {
+        const trimmed = (url || '').trim();
+        const sshMatch = trimmed.match(/^git@([^:\s]+):(.+)$/i);
+        if (sshMatch) {
+          return { kind: 'ssh', host: sshMatch[1], repo: sshMatch[2].replace(/\.git$/i, '') };
+        }
+        const httpsMatch = trimmed.match(/^https:\/\/([^\/\s?#]+)\/(.+)$/i);
+        if (httpsMatch) {
+          const host = httpsMatch[1].toLowerCase();
+          const repo = httpsMatch[2].replace(/\.git$/i, '');
+          return {
+            kind: host === 'github.com' ? 'github-https' : 'other-https',
+            host: host,
+            repo: repo
+          };
+        }
+        return { kind: 'unknown', host: '', repo: '' };
+      }
 
-          const nameSpan = document.createElement('span');
-          nameSpan.textContent = repo.label;
-          btn.appendChild(nameSpan);
-
-          const badge = document.createElement('span');
-          badge.className = 'repo-badge';
-          badge.textContent = repo.visibility;
-          btn.appendChild(badge);
-
-          btn.addEventListener('click', function () {
-            el.repoUrlInput.value = repo.url;
-            subDirManuallyEdited = false;
-            autoFillSubDir();
-            renderSampleRepos();
-            validateCloneForm();
-          });
-          el.sampleRepoList.appendChild(btn);
-        });
+      function updateAuthNote() {
+        const info = classifyRepoUrl(el.repoUrlInput.value);
+        if (info.kind === 'github-https') {
+          if (githubConnected) {
+            el.authNote.textContent = '授权方式：使用 Studio 已连接的 GitHub 账号，独立于 CCLink 账号，无需临时 Token。';
+          } else {
+            el.authNote.textContent = '授权方式：Studio GitHub 未连接，独立于 CCLink 账号。提交时可输入仅本次使用的临时 Token，或跳过直接克隆公开仓库。';
+          }
+        } else if (info.kind === 'ssh') {
+          el.authNote.textContent = '授权方式：使用远端主机的 SSH 配置，不复用 GitHub Token 或本机凭据。';
+        } else if (info.kind === 'other-https') {
+          el.authNote.textContent = '授权方式：使用远端主机的 Git 认证，不复用 GitHub Token 或本机凭据。';
+        } else {
+          el.authNote.textContent = '授权方式：GitHub HTTPS 可用 Studio GitHub 账号或临时 Token，其他地址使用远端认证。';
+        }
       }
 
       function extractRepoName(url) {
@@ -1689,7 +1816,7 @@
         if (!url) {
           err = '请输入或选择一个 Git 仓库地址（HTTPS 或 SSH）。';
         } else if (/^https?:\/\/[^/\s@]+@/i.test(url) || /^ssh:\/\/[^/\s@]+:[^/\s@]+@/i.test(url) || (/^https?:\/\//i.test(url) && /[?#]/.test(url))) {
-          err = '已拦截：仓库地址包含内嵌凭证、查询参数或片段令牌。请移除敏感参数，私有库将沿用远端授权。';
+          err = '已拦截：仓库地址包含内嵌凭据、查询参数或片段令牌。请移除敏感参数，按安全授权流程执行。';
           el.repoUrlInput.classList.add('error');
         } else if (/(?:^|\/|:)\.\.(?:\/|$)/.test(url)) {
           err = '已拦截：仓库地址包含非法的 .. 路径片段。';
@@ -1727,13 +1854,49 @@
         cloneParentDir = getEffectiveTargetDir();
         el.parentDirDisplay.value = cloneParentDir;
         if (!el.repoUrlInput.value.trim()) {
-          el.repoUrlInput.value = sampleRepos[0].url;
+          el.repoUrlInput.value = defaultDemoRepoUrl;
         }
         subDirManuallyEdited = false;
         autoFillSubDir();
-        renderSampleRepos();
+        updateAuthNote();
         validateCloneForm();
         showView('clone');
+      }
+
+      function openTokenModal(info) {
+        const sourceRepo = (info.host && info.repo) ? (info.host + '/' + info.repo) : el.repoUrlInput.value.trim();
+        const targetPath = cloneParentDir + '/' + el.subDirInput.value.trim();
+        el.tokenModalRepo.textContent = sourceRepo;
+        el.tokenModalHost.textContent = 'Studio Mac · ' + targetPath;
+        el.tokenInput.value = '';
+        el.btnTokenConfirm.disabled = true;
+        el.tokenModalBackdrop.classList.remove('hidden');
+        setTimeout(function () { el.tokenInput.focus(); }, 0);
+      }
+
+      function closeTokenModal(restoreFocus) {
+        el.tokenInput.value = '';
+        el.btnTokenConfirm.disabled = true;
+        el.tokenModalBackdrop.classList.add('hidden');
+        if (restoreFocus && !el.viewClone.classList.contains('hidden')) {
+          el.btnSubmitClone.focus();
+        }
+      }
+
+      function handleCloneSubmit() {
+        if (!validateCloneForm()) return;
+        const info = classifyRepoUrl(el.repoUrlInput.value);
+        if (info.kind === 'github-https') {
+          if (githubConnected) {
+            startCloneExecution('studio-github');
+          } else {
+            openTokenModal(info);
+          }
+        } else if (info.kind === 'ssh') {
+          startCloneExecution('remote-ssh');
+        } else {
+          startCloneExecution('remote-other');
+        }
       }
 
       /* 远端执行与状态机 */
@@ -1812,22 +1975,32 @@
         });
       }
 
-      function startCloneExecution() {
+      function getAuthModeLabel(mode) {
+        if (mode === 'studio-github') return 'Studio GitHub 授权';
+        if (mode === 'temp-token') return '临时 Git Token（仅本次，未保存）';
+        if (mode === 'public-skip') return '公开仓库免令牌';
+        if (mode === 'remote-ssh') return '远端 SSH 授权';
+        return '远端 Git 认证';
+      }
+
+      function startCloneExecution(authMode) {
         if (!validateCloneForm()) return;
         clearTimers();
 
         const url = el.repoUrlInput.value.trim();
         const sub = el.subDirInput.value.trim();
         const fullTarget = cloneParentDir + '/' + sub;
-        const matched = sampleRepos.find(function (r) { return r.url === url; });
+        const authLabel = getAuthModeLabel(authMode);
 
         lastExecJob = {
           url: url,
           parent: cloneParentDir,
           sub: sub,
           target: fullTarget,
-          branch: matched ? matched.branch : 'main',
-          commit: matched ? matched.commit : '9b4e10d'
+          branch: 'main',
+          commit: 'a4f92c1',
+          authMode: authMode,
+          authLabel: authLabel
         };
 
         showView('exec');
@@ -1835,7 +2008,7 @@
         el.execBadge.textContent = '单次任务 · 模拟';
         setStateIcon('loading');
         el.stateTitle.textContent = '正在向 Studio Mac 下发克隆任务';
-        el.stateDesc.textContent = '目标路径：' + fullTarget + '（使用远端主机授权，仅执行一次克隆）';
+        el.stateDesc.textContent = '目标路径：' + fullTarget + '（' + authLabel + '，仅执行一次克隆）';
         renderKv([]);
         renderSteps([
           { state: 'active', text: '校验远端目录不存在冲突' },
@@ -1911,27 +2084,32 @@
       }
 
       function showAuthFailedState() {
-        el.execSubTitle.textContent = '远端鉴权失败';
+        el.execSubTitle.textContent = '鉴权失败';
         el.execBadge.textContent = '场景模拟：鉴权失败';
         setStateIcon('err');
         el.stateTitle.textContent = '无法访问该远端仓库（鉴权失败）';
-        el.stateDesc.textContent = 'Studio Mac 当前未获得该仓库的读取权限，且未创建任何残留目录。请在远端主机检查 SSH Key 或 Git 凭据助手后重试。';
+        const isTemp = lastExecJob.authMode === 'temp-token';
+        el.stateDesc.textContent = isTemp
+          ? '临时 Git Token 校验未通过，且已清空未缓存；远端未创建残留目录。已保留仓库地址与目录，可返回修改或重新授权重试。'
+          : '当前授权方式（' + lastExecJob.authLabel + '）无法读取该仓库，且未创建残留目录。已保留仓库地址与目录，可返回修改或重试。';
         renderSteps([
           { state: 'done', text: '远端目录校验通过（无同名目录）' },
-          { state: 'err', text: 'git clone 返回权限错误（128），已中止' }
+          { state: 'err', text: 'git clone 返回权限错误（128），已中止且不缓存临时值' }
         ]);
         renderKv([
           ['仓库地址', lastExecJob.url],
+          ['授权方式', lastExecJob.authLabel],
           ['目标路径', lastExecJob.target + '（未创建）']
         ]);
         renderActions([
-          { label: '返回修改地址', onClick: function () { showView('clone'); } },
+          { label: '返回修改地址与目录', onClick: function () { showView('clone'); } },
           {
-            label: '已修复远端授权，重试',
+            label: '重试',
             primary: true,
             onClick: function () {
               setScenario('normal');
-              startCloneExecution();
+              showView('clone');
+              handleCloneSubmit();
             }
           }
         ]);
@@ -2024,9 +2202,23 @@
         });
       }
 
+      function setGithubConnected(connected) {
+        githubConnected = !!connected;
+        el.githubConnGroup.querySelectorAll('.demo-pill').forEach(function (btn) {
+          const isConn = btn.getAttribute('data-gh') === 'connected';
+          btn.classList.toggle('active', isConn === githubConnected);
+        });
+        if (githubConnected && !el.tokenModalBackdrop.classList.contains('hidden')) {
+          closeTokenModal();
+        }
+        updateAuthNote();
+      }
+
       function resetDemo() {
         clearTimers();
+        closeTokenModal();
         setScenario('normal');
+        setGithubConnected(false);
         fs = cloneFs(initialFs);
         currentNav = 'browse';
         currentPath = '~/Projects';
@@ -2050,6 +2242,14 @@
         if (!btn) return;
         setScenario(btn.getAttribute('data-scenario'));
         showToast('已切换模拟场景：' + btn.textContent);
+      });
+
+      el.githubConnGroup.addEventListener('click', function (ev) {
+        const btn = ev.target.closest('.demo-pill');
+        if (!btn) return;
+        const connected = btn.getAttribute('data-gh') === 'connected';
+        setGithubConnected(connected);
+        showToast('Studio GitHub 已切换为：' + (connected ? '已连接' : '未连接'));
       });
 
       el.btnGlobalReset.addEventListener('click', resetDemo);
@@ -2143,7 +2343,7 @@
 
       el.repoUrlInput.addEventListener('input', function () {
         autoFillSubDir();
-        renderSampleRepos();
+        updateAuthNote();
         validateCloneForm();
       });
 
@@ -2152,7 +2352,68 @@
         validateCloneForm();
       });
 
-      el.btnSubmitClone.addEventListener('click', startCloneExecution);
+      el.btnSubmitClone.addEventListener('click', handleCloneSubmit);
+
+      el.tokenInput.addEventListener('input', function () {
+        el.btnTokenConfirm.disabled = !el.tokenInput.value.trim();
+      });
+
+      el.tokenInput.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' && el.tokenInput.value.trim()) {
+          closeTokenModal();
+          startCloneExecution('temp-token');
+        }
+      });
+
+      el.btnFillDemoToken.addEventListener('click', function () {
+        el.tokenInput.value = 'demo_token_mock_01';
+        el.btnTokenConfirm.disabled = false;
+        el.tokenInput.focus();
+      });
+
+      el.btnTokenClose.addEventListener('click', closeTokenModal);
+      el.btnTokenCancel.addEventListener('click', closeTokenModal);
+      el.tokenModalBackdrop.addEventListener('click', function (ev) {
+        if (ev.target === el.tokenModalBackdrop) closeTokenModal();
+      });
+
+      el.btnTokenSkip.addEventListener('click', function () {
+        closeTokenModal();
+        startCloneExecution('public-skip');
+      });
+
+      el.btnTokenConfirm.addEventListener('click', function () {
+        if (!el.tokenInput.value.trim()) return;
+        closeTokenModal();
+        startCloneExecution('temp-token');
+      });
+
+      document.addEventListener('keydown', function (ev) {
+        if (el.tokenModalBackdrop.classList.contains('hidden')) return;
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          closeTokenModal(true);
+          return;
+        }
+        if (ev.key === 'Tab') {
+          const focusables = Array.prototype.filter.call(
+            el.tokenModalBackdrop.querySelectorAll('button, input'),
+            function (node) { return !node.disabled && node.offsetParent !== null; }
+          );
+          if (!focusables.length) return;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (ev.shiftKey) {
+            if (document.activeElement === first || !el.tokenModalBackdrop.contains(document.activeElement)) {
+              ev.preventDefault();
+              last.focus();
+            }
+          } else if (document.activeElement === last || !el.tokenModalBackdrop.contains(document.activeElement)) {
+            ev.preventDefault();
+            first.focus();
+          }
+        }
+      });
 
       /* 初始化 */
       syncNavHighlight();
