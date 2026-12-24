@@ -1,0 +1,2051 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio — 宣发投稿一体化原型</title>
+<style>
+  :root {
+    --bg-app: #18191b;
+    --bg-sidebar: #1b1c1f;
+    --bg-main: #1d1e21;
+    --bg-card: #232529;
+    --bg-card-hover: #282b30;
+    --bg-input: #1a1b1e;
+    --bg-elevated: #2a2d33;
+    --border: #30333a;
+    --border-light: #3c4049;
+    --text-primary: #e6e8ec;
+    --text-secondary: #9ba1ae;
+    --text-muted: #6e7482;
+    --accent: #2f7cf6;
+    --accent-soft: rgba(47, 124, 246, 0.14);
+    --accent-border: rgba(47, 124, 246, 0.55);
+    --status-bar: #0d74ce;
+    --green: #22c55e;
+    --green-soft: rgba(34, 197, 94, 0.14);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.15);
+    --red: #ef4444;
+    --red-soft: rgba(239, 68, 68, 0.14);
+    --purple: #a78bfa;
+    --purple-soft: rgba(167, 139, 250, 0.14);
+    --radius-sm: 6px;
+    --radius-md: 9px;
+    --radius-lg: 12px;
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-app);
+    color: var(--text-primary);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Scrollbars */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #363940; border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: #4a4f59; }
+
+  /* App Shell */
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* Topbar */
+  .topbar {
+    height: 40px;
+    background: #17181a;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    gap: 10px;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .topbar-left, .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tb-btn {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+  .tb-btn:hover { background: #26282d; color: var(--text-primary); }
+  .tb-btn.active {
+    background: var(--accent-soft);
+    color: #7ab3ff;
+    border-color: var(--accent-border);
+  }
+  .tb-btn.pill {
+    background: #232529;
+    border-color: var(--border);
+    color: var(--text-primary);
+  }
+  .search-box {
+    width: 240px;
+    height: 26px;
+    background: #212327;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+  .kbd {
+    font-family: var(--mono);
+    font-size: 10px;
+    background: #2b2e34;
+    border: 1px solid #3a3e47;
+    padding: 1px 4px;
+    border-radius: 4px;
+    color: var(--text-secondary);
+  }
+
+  /* Workspace Body */
+  .workspace-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* Left Sidebar */
+  .left-sidebar {
+    width: 214px;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .module-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+    padding: 10px 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .mod-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 7px 1px;
+    border-radius: 7px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 10.5px;
+    white-space: nowrap;
+    border: 1px solid transparent;
+    transition: all 0.12s;
+  }
+  .mod-item:hover { background: #26282e; color: var(--text-primary); }
+  .mod-item.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: #82b7ff;
+    font-weight: 500;
+  }
+  .mod-item svg { width: 16px; height: 16px; }
+
+  .session-section {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 10px 8px;
+    min-height: 0;
+  }
+  .session-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--text-secondary);
+    font-size: 12px;
+    padding: 0 4px 8px;
+  }
+  .seg-mini {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: #232529;
+    border-radius: 6px;
+    padding: 2px;
+    margin-bottom: 10px;
+  }
+  .seg-mini span {
+    text-align: center;
+    font-size: 11px;
+    padding: 3px 0;
+    border-radius: 5px;
+    color: var(--text-secondary);
+  }
+  .seg-mini span.active {
+    background: #33363d;
+    color: var(--text-primary);
+  }
+  .session-list {
+    flex: 1;
+    overflow-y: auto;
+  }
+  .session-group-label {
+    font-size: 11px;
+    color: var(--text-muted);
+    padding: 2px 6px 6px;
+  }
+  .session-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 8px;
+    border-radius: 6px;
+    background: #26292f;
+    color: var(--text-primary);
+    font-size: 12px;
+    margin-bottom: 4px;
+  }
+  .session-row .time { color: var(--text-muted); font-size: 11px; }
+  .sidebar-footer {
+    padding: 9px 12px;
+    border-top: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .sidebar-footer:hover { color: var(--text-primary); }
+
+  /* Center Main */
+  .center-pane {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: var(--bg-main);
+  }
+  .tabbar {
+    height: 36px;
+    background: #191a1d;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .tab {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: all 0.12s;
+  }
+  .tab:hover { background: #23252a; color: var(--text-primary); }
+  .tab.active {
+    background: #262930;
+    color: var(--text-primary);
+    border-color: #383c46;
+  }
+  .tab-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent);
+  }
+  .tab-dot.amber { background: var(--amber); }
+
+  .main-scroll {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 18px 20px 28px;
+  }
+
+  /* Right AI Panel */
+  .right-panel {
+    width: 288px;
+    background: #191a1d;
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+  .right-panel.hidden { display: none; }
+  .rp-header {
+    height: 36px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .rp-body {
+    flex: 1;
+    padding: 12px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .rp-card {
+    background: #222428;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 11px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .rp-card > strong { color: var(--text-primary); display: block; margin-bottom: 4px; }
+  .rp-composer {
+    margin: 10px;
+    background: #212328;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 8px 10px;
+  }
+  .rp-composer textarea {
+    width: 100%;
+    background: transparent;
+    border: none;
+    color: var(--text-primary);
+    resize: none;
+    font-family: var(--font);
+    font-size: 12px;
+    outline: none;
+    min-height: 46px;
+  }
+  .rp-composer-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 6px;
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+
+  /* Bottom Status Bar */
+  .statusbar {
+    height: 25px;
+    background: var(--status-bar);
+    color: #eaf4ff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    font-size: 11px;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .sb-group { display: flex; align-items: center; gap: 14px; }
+
+  /* Common UI Elements */
+  .page-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .page-eyebrow {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-bottom: 3px;
+  }
+  .page-title {
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .page-desc {
+    color: var(--text-secondary);
+    font-size: 12px;
+    margin-top: 4px;
+    max-width: 680px;
+  }
+  .btn-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .btn {
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 7px;
+    border: 1px solid var(--border-light);
+    background: #272a30;
+    color: var(--text-primary);
+    font-size: 12px;
+    font-family: var(--font);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.12s;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: #31353d; border-color: #4f5563; }
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .btn-primary {
+    background: var(--accent);
+    border-color: #3f88fa;
+    color: #fff;
+    font-weight: 500;
+  }
+  .btn-primary:hover:not(:disabled) { background: #256ee0; border-color: #5496fc; }
+  .btn-amber {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.5);
+    color: #fbbf24;
+  }
+  .btn-amber:hover:not(:disabled) { background: rgba(245, 158, 11, 0.24); }
+  .btn-green {
+    background: rgba(34, 197, 94, 0.15);
+    border-color: rgba(34, 197, 94, 0.45);
+    color: #4ade80;
+  }
+  .btn-green:hover:not(:disabled) { background: rgba(34, 197, 94, 0.24); }
+  .btn-sm { height: 26px; padding: 0 9px; font-size: 11.5px; }
+
+  .seg-tabs {
+    display: inline-flex;
+    background: #222428;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 2px;
+    margin-bottom: 16px;
+  }
+  .seg-tab {
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    border: none;
+    background: transparent;
+    font-family: var(--font);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .seg-tab:hover { color: var(--text-primary); }
+  .seg-tab.active {
+    background: #31343c;
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+  .count-pill {
+    font-size: 10.5px;
+    padding: 0 5px;
+    border-radius: 10px;
+    background: #25282e;
+    color: var(--text-secondary);
+  }
+  .count-pill.warn { background: var(--amber-soft); color: #fbbf24; }
+
+  /* Card */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 14px 16px;
+    margin-bottom: 14px;
+  }
+  .card-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .card-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  /* Campaign Summary Banner */
+  .campaign-strip {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+  .source-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .meta-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: #1c1e22;
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    font-family: var(--mono);
+  }
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+  .stat-box {
+    background: #1c1e22;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 10px;
+  }
+  .stat-label { font-size: 11px; color: var(--text-muted); }
+  .stat-val { font-size: 18px; font-weight: 600; margin-top: 2px; }
+  .stat-val.green { color: #4ade80; }
+  .stat-val.blue { color: #7ab3ff; }
+  .stat-val.amber { color: #fbbf24; }
+  .stat-val.neutral { color: var(--text-primary); }
+
+  /* Filter Pills */
+  .filter-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .pill-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .filter-pill {
+    padding: 4px 10px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: #202226;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .filter-pill:hover { border-color: var(--border-light); color: var(--text-primary); }
+  .filter-pill.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: #82b7ff;
+  }
+
+  /* Delivery List */
+  .delivery-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    container-type: inline-size;
+  }
+  .delivery-row {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr) minmax(0, 1.15fr) auto;
+    align-items: center;
+    gap: 12px;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .delivery-row:hover { background: var(--bg-card-hover); border-color: #3e434e; }
+  .delivery-row.locked {
+    border-color: rgba(245, 158, 11, 0.55);
+    background: linear-gradient(90deg, rgba(245, 158, 11, 0.06), var(--bg-card) 35%);
+  }
+
+  .plat-col { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+  .plat-icon {
+    width: 32px; height: 32px; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 12px; flex-shrink: 0;
+    background: #2d3139; color: #dbeafe; border: 1px solid #3c424f;
+  }
+  .plat-icon.web { background: rgba(47, 124, 246, 0.16); color: #7ab3ff; border-color: rgba(47, 124, 246, 0.35); }
+  .plat-icon.android { background: rgba(34, 197, 94, 0.15); color: #4ade80; border-color: rgba(34, 197, 94, 0.35); }
+  .plat-icon.manual { background: rgba(167, 139, 250, 0.15); color: #c4b5fd; border-color: rgba(167, 139, 250, 0.35); }
+
+  .plat-name { font-weight: 600; font-size: 13px; color: var(--text-primary); word-break: break-word; }
+  .plat-sub { font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+
+  .carrier-col { min-width: 0; }
+  .carrier-tag {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11.5px; color: var(--text-primary); word-break: break-word;
+  }
+  .version-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 3px;
+  }
+
+  /* Dual-Track Status Badges */
+  .status-col { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .track-line {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 11.5px; min-width: 0;
+  }
+  .track-line span { overflow-wrap: anywhere; word-break: break-word; }
+  .track-key {
+    color: var(--text-muted);
+    width: 52px;
+    flex-shrink: 0;
+    font-size: 11px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .badge-green { background: var(--green-soft); color: #4ade80; border: 1px solid rgba(34,197,94,0.3); }
+  .badge-amber { background: var(--amber-soft); color: #fbbf24; border: 1px solid rgba(245,158,11,0.35); }
+  .badge-blue { background: var(--accent-soft); color: #7ab3ff; border: 1px solid rgba(47,124,246,0.35); }
+  .badge-purple { background: var(--purple-soft); color: #c4b5fd; border: 1px solid rgba(167,139,250,0.35); }
+  .badge-muted { background: #292c33; color: var(--text-secondary); border: 1px solid #383c46; }
+  .badge-red { background: var(--red-soft); color: #f87171; border: 1px solid rgba(239,68,68,0.35); }
+
+  .action-col {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  /* Notice Banner */
+  .rule-banner {
+    background: #1f2228;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .rule-banner strong { color: var(--text-primary); }
+
+  /* Modal & Drawer */
+  .overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.62);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 18px;
+  }
+  .overlay.open { display: flex; }
+  .modal {
+    width: 100%;
+    max-width: 560px;
+    max-height: 88vh;
+    background: #212327;
+    border: 1px solid var(--border-light);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+  }
+  .modal.wide { max-width: 720px; }
+  .modal-head {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .modal-head h3 { font-size: 15px; font-weight: 600; }
+  .modal-body {
+    padding: 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .modal-foot {
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    background: #1c1e22;
+  }
+
+  .field label {
+    display: block;
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-bottom: 5px;
+  }
+  .input, .select, .textarea {
+    width: 100%;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    color: var(--text-primary);
+    padding: 8px 10px;
+    font-family: var(--font);
+    font-size: 12.5px;
+    outline: none;
+  }
+  .input:focus, .select:focus, .textarea:focus { border-color: var(--accent); }
+  .textarea { min-height: 82px; resize: vertical; }
+
+  .auth-box {
+    background: #191b1f;
+    border: 1px solid var(--border-light);
+    border-radius: 8px;
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 12px;
+  }
+  .auth-kv {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .auth-kv span:first-child { color: var(--text-muted); }
+  .auth-kv span:last-child { color: var(--text-primary); font-weight: 500; text-align: right; }
+
+  .check-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    background: rgba(47, 124, 246, 0.08);
+    border: 1px solid rgba(47, 124, 246, 0.3);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .check-row input { margin-top: 3px; accent-color: var(--accent); }
+
+  /* Android Device Mock */
+  .device-split {
+    display: grid;
+    grid-template-columns: 200px 1fr;
+    gap: 14px;
+    align-items: start;
+  }
+  .phone-mock {
+    background: #111317;
+    border: 2px solid #353944;
+    border-radius: 20px;
+    padding: 10px;
+    height: 310px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .phone-screen {
+    flex: 1;
+    background: linear-gradient(160deg, #1b2230, #14171f);
+    border-radius: 12px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 1px solid #282e3b;
+  }
+
+  /* Accounts & Devices Grid */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+  .device-card {
+    background: #1c1e22;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    bottom: 38px;
+    right: 20px;
+    background: #272b33;
+    border: 1px solid var(--border-light);
+    color: var(--text-primary);
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    z-index: 200;
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: all 0.18s;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  @container (max-width: 780px) {
+    .delivery-row {
+      grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+      align-items: start;
+    }
+    .status-col {
+      grid-column: 1 / -1;
+      padding-top: 6px;
+      border-top: 1px dashed var(--border);
+    }
+    .action-col {
+      grid-column: 1 / -1;
+      justify-content: flex-start;
+    }
+  }
+
+  /* Responsive for 1180x760 */
+  @media (max-width: 1260px) {
+    .left-sidebar { width: 204px; }
+    .campaign-strip { grid-template-columns: 1fr; }
+    .delivery-row {
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr) minmax(0, 1.1fr) auto;
+      gap: 8px;
+      padding: 10px 12px;
+    }
+    .grid-2 { grid-template-columns: 1fr; }
+    .search-box { width: 170px; }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="tb-btn pill" title="当前工作空间">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        我的公司
+      </button>
+      <button class="tb-btn" onclick="openQuickModal()">+ 速发</button>
+      <span class="badge badge-muted" title="纯离线静态原型，所有操作均为本地模拟">离线演示 · 不外发/不控机</span>
+    </div>
+
+    <div class="search-box">
+      <span>全局搜索</span>
+      <span class="kbd">⌘P</span>
+    </div>
+
+    <div class="topbar-right">
+      <button class="tb-btn" onclick="resetDemoState()" title="清除本地缓存并恢复初始虚构数据">重置演示</button>
+      <button class="tb-btn" onclick="showToast('微信社群仅支持人工发送，请在「宣发投稿」中复制文案并人工登记')">
+        <span style="width:7px;height:7px;border-radius:50%;background:#22c55e;"></span> 微信
+      </button>
+      <button class="tb-btn" onclick="switchView('infra')">设置</button>
+      <button class="tb-btn pill">光迹实验室</button>
+      <button class="tb-btn" id="toggleAiBtn" onclick="toggleRightPanel()">对话</button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="workspace-body">
+    <!-- Left Sidebar -->
+    <aside class="left-sidebar">
+      <div class="module-grid">
+        <div class="mod-item" onclick="showToast('演示聚焦于「宣发投稿」模块')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          首页
+        </div>
+        <div class="mod-item" onclick="showToast('原稿位于 docs/devlog-2026-12-v24.md')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          文件
+        </div>
+        <div class="mod-item" onclick="showToast('演示聚焦于「宣发投稿」模块')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          交办
+        </div>
+        <div class="mod-item" onclick="showToast('演示聚焦于「宣发投稿」模块')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/></svg>
+          Bot
+        </div>
+        <div class="mod-item" onclick="showToast('演示聚焦于「宣发投稿」模块')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          项目
+        </div>
+        <!-- Merged Module -->
+        <div class="mod-item active" onclick="switchView('campaign')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          宣发投稿
+        </div>
+        <div class="mod-item" onclick="showToast('演示聚焦于「宣发投稿」模块')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+          客户
+        </div>
+        <div class="mod-item" onclick="showToast('演示聚焦于「宣发投稿」模块')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+          账目
+        </div>
+      </div>
+
+      <div class="session-section">
+        <div class="session-header">
+          <span>项目会话 1</span>
+          <span>+</span>
+        </div>
+        <div class="seg-mini">
+          <span class="active">全部</span>
+          <span>归档 0</span>
+        </div>
+        <div class="session-list">
+          <div class="session-group-label">今天</div>
+          <div class="session-row">
+            <span>v2.4 宣发文案适配</span>
+            <span class="time">21:26</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer" onclick="switchView('infra')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        项目设置
+      </div>
+    </aside>
+
+    <!-- Center Workspace -->
+    <main class="center-pane">
+      <div class="tabbar">
+        <div class="tab active" id="tab-campaign" onclick="switchView('campaign')">
+          <span class="tab-dot"></span>
+          宣发投稿 · v2.4 研发日记
+        </div>
+        <div class="tab" id="tab-ledger" onclick="switchView('ledger')">
+          全部投递台账
+        </div>
+        <div class="tab" id="tab-infra" onclick="switchView('infra')">
+          <span class="tab-dot amber"></span>
+          账号与 Android 真机
+        </div>
+      </div>
+
+      <div class="main-scroll" id="mainScroll">
+        <!-- View 1: Campaign Unified Workspace -->
+        <section id="view-campaign">
+          <div class="page-header">
+            <div>
+              <div class="page-eyebrow">工作空间：我的公司 · 光迹实验室 / 统一宣发投稿</div>
+              <div class="page-title">
+                v2.4 研发日记：离线同步引擎重构
+                <span class="badge badge-blue">宣发包 · 一源多发</span>
+              </div>
+              <div class="page-desc">
+                同一份原稿与素材按平台拆分为独立投递任务。自动通道每次提交均需「具体账号 + 内容版本」单次授权；结果未知自动锁死防重发；人工记录与平台核验严格分离。
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn" onclick="openQuickModal()">单篇速发</button>
+              <button class="btn btn-primary" onclick="openAddChannelModal()">+ 添加投递渠道</button>
+            </div>
+          </div>
+
+          <!-- Source & Stats -->
+          <div class="campaign-strip">
+            <div class="card" style="margin-bottom:0;">
+              <div class="card-title-row" style="margin-bottom:6px;">
+                <span class="card-title">源素材包</span>
+                <span class="badge badge-muted">原稿版本 v3 · #a91c</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-secondary);">
+                主文档与配套短视频，各渠道可独立微调标题与正文，修改后仅刷新该渠道版本号并要求重新授权。
+              </div>
+              <div class="source-meta">
+                <span class="meta-chip">📄 docs/devlog-2026-12-v24.md</span>
+                <span class="meta-chip">🖼 cover-v24.png</span>
+                <span class="meta-chip">🎬 demo-45s.mp4</span>
+              </div>
+            </div>
+
+            <div class="card" style="margin-bottom:0;">
+              <div class="card-title-row" style="margin-bottom:8px;">
+                <span class="card-title">双轨状态总览</span>
+                <span style="font-size:11px;color:var(--text-muted);">核验与人工分开统计</span>
+              </div>
+              <div class="stats-grid" id="statsGrid"></div>
+            </div>
+          </div>
+
+          <div class="rule-banner">
+            <div>
+              <strong>安全与合规边界：</strong>小红书已停用自动投稿，微信社群仅支持人工发送；任何自动投递若出现「结果未知」，系统将锁定重发，仅允许先核验或人工补录。
+            </div>
+            <button class="btn btn-sm" onclick="switchView('infra')">查看 2 台在线真机</button>
+          </div>
+
+          <!-- Filters -->
+          <div class="filter-bar">
+            <div class="pill-group" id="channelFilterBar">
+              <button class="filter-pill active" data-filter="all" onclick="setFilter('all')">全部渠道</button>
+              <button class="filter-pill" data-filter="web" onclick="setFilter('web')">网页自动</button>
+              <button class="filter-pill" data-filter="android" onclick="setFilter('android')">Android 真机</button>
+              <button class="filter-pill" data-filter="manual" onclick="setFilter('manual')">人工通道</button>
+              <button class="filter-pill" data-filter="unknown" onclick="setFilter('unknown')">仅看结果未知</button>
+            </div>
+            <div style="font-size:11.5px;color:var(--text-muted);">
+              点击任意行「编辑适配」可修改单渠道文案并观察版本号变更
+            </div>
+          </div>
+
+          <!-- Delivery Rows -->
+          <div class="delivery-list" id="deliveryList"></div>
+        </section>
+
+        <!-- View 2: Flat Ledger -->
+        <section id="view-ledger" style="display:none;">
+          <div class="page-header">
+            <div>
+              <div class="page-eyebrow">全局审计视图（含宣发包与单篇速发）</div>
+              <div class="page-title">全部投递台账</div>
+              <div class="page-desc">跨宣发包汇总所有账号投递记录；单篇速发任务独立归档在此，不会混入「v2.4 研发日记」宣发包统计。</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" onclick="openQuickModal()">+ 单篇速发</button>
+            </div>
+          </div>
+          <div class="filter-bar">
+            <div class="pill-group" id="ledgerFilterBar">
+              <button class="filter-pill active" data-lfilter="all" onclick="setLedgerFilter('all')">全部投递</button>
+              <button class="filter-pill" data-lfilter="campaign" onclick="setLedgerFilter('campaign')">仅宣发包</button>
+              <button class="filter-pill" data-lfilter="standalone" onclick="setLedgerFilter('standalone')">仅单篇速发</button>
+              <button class="filter-pill" data-lfilter="unknown" onclick="setLedgerFilter('unknown')">结果未知</button>
+              <button class="filter-pill" data-lfilter="verified" onclick="setLedgerFilter('verified')">平台已核验</button>
+              <button class="filter-pill" data-lfilter="manual_recorded" onclick="setLedgerFilter('manual_recorded')">人工已记录</button>
+            </div>
+            <div style="font-size:11.5px;color:var(--text-muted);" id="ledgerCountText"></div>
+          </div>
+          <div class="delivery-list" id="ledgerList"></div>
+        </section>
+
+        <!-- View 3: Accounts & Android Devices -->
+        <section id="view-infra" style="display:none;">
+          <div class="page-header">
+            <div>
+              <div class="page-eyebrow">执行载体与身份</div>
+              <div class="page-title">已保存账号与 Android 真机</div>
+              <div class="page-desc">网页浏览器会话与本地/异地 Android 真机统一作为「投递通道载体」，不再割裂为孤立页面。</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn" onclick="showToast('已刷新本地 USB / Wi-Fi ADB 与异地中继隧道状态')">刷新连接状态</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">Android 真机（本地 & 异地）</span>
+              <span class="badge badge-green">2 台在线 · 1 台离线</span>
+            </div>
+            <div class="grid-2">
+              <div class="device-card">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong>Pixel 8 · 深圳办公室（异地手机）</strong>
+                  <span class="badge badge-green">隧道在线 · 42ms</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-secondary);">已登录：抖音（光迹产品日记）、B站 App</div>
+                <div style="font-size:11px;color:var(--text-muted);font-family:var(--mono);">CCLink Relay · ADB over WireGuard · 电量 84%</div>
+              </div>
+              <div class="device-card">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong>Xiaomi 14 · 本机桌面（USB）</strong>
+                  <span class="badge badge-green">USB 已连接 · 4ms</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-secondary);">已登录：微信（仅人工参考）、快手（光迹工具箱）</div>
+                <div style="font-size:11px;color:var(--text-muted);font-family:var(--mono);">USB-C ADB · 电量 96%</div>
+              </div>
+              <div class="device-card">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong>OnePlus 12 · 备用测试机</strong>
+                  <span class="badge badge-muted">未连接</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-secondary);">上次在线：昨天 18:10</div>
+                <div style="font-size:11px;color:var(--text-muted);font-family:var(--mono);">Wi-Fi ADB 离线</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <span class="card-title">网页平台账号与策略</span>
+              <span class="badge badge-muted">仅本机浏览器会话</span>
+            </div>
+            <div class="grid-2">
+              <div class="device-card">
+                <div style="display:flex;justify-content:space-between;"><strong>知乎 · 光迹实验室官方</strong><span class="badge badge-green">会话有效</span></div>
+                <div style="font-size:11.5px;color:var(--text-secondary);">支持网页自动填充与单次授权提交</div>
+              </div>
+              <div class="device-card">
+                <div style="display:flex;justify-content:space-between;"><strong>掘金 · 独立开发老陈</strong><span class="badge badge-green">会话有效</span></div>
+                <div style="font-size:11.5px;color:var(--text-secondary);">支持网页自动填充与单次授权提交</div>
+              </div>
+              <div class="device-card">
+                <div style="display:flex;justify-content:space-between;"><strong>CSDN · 光迹技术专栏</strong><span class="badge badge-green">会话有效</span></div>
+                <div style="font-size:11.5px;color:var(--text-secondary);">支持网页自动填充与单次授权提交</div>
+              </div>
+              <div class="device-card">
+                <div style="display:flex;justify-content:space-between;"><strong>小红书 · 光迹实验室</strong><span class="badge badge-purple">已停用自动投稿</span></div>
+                <div style="font-size:11.5px;color:var(--text-secondary);">仅提供文案/标签一键复制与人工发布登记</div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Right AI Panel -->
+    <aside class="right-panel" id="rightPanel">
+      <div class="rp-header">
+        <strong>新会话</strong>
+        <span class="badge badge-muted">空闲</span>
+      </div>
+      <div class="rp-body">
+        <div class="rp-card">
+          <strong>宣发助手已就绪（离线演示）</strong>
+          <div style="line-height:1.55;">已挂载原稿 <span style="font-family:var(--mono);color:#93c5fd;">devlog-2026-12-v24.md</span>。助手仅协助起草适配文案，不会代替你点击发布或操作真机。</div>
+        </div>
+        <div class="rp-card" id="rpAttention"></div>
+      </div>
+      <div class="rp-composer">
+        <textarea placeholder="继续提问，或用 @ 引用宣发包与渠道..."></textarea>
+        <div class="rp-composer-foot">
+          <span>本机 · 仅起草不自动发布</span>
+          <button class="btn btn-sm" onclick="showToast('已根据原稿刷新适配建议（演示）')">发送</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Bottom Status Bar -->
+  <footer class="statusbar">
+    <div class="sb-group">
+      <span>后台工作</span>
+      <span>本机 · 光迹实验室</span>
+      <span id="sbSummary">已核验 1 · 人工记录 1 · 结果未知 1</span>
+    </div>
+    <div class="sb-group">
+      <span>2026/12/24 周四 · 21:26</span>
+      <span>CCLink Studio Dev v0.3.36</span>
+    </div>
+  </footer>
+</div>
+
+<!-- Modal: Single-Run Authorization (Web / Android) -->
+<div class="overlay" id="authModal">
+  <div class="modal wide">
+    <div class="modal-head">
+      <h3 id="authModalTitle">单次投递授权</h3>
+      <button class="btn btn-sm" onclick="closeModal('authModal')">关闭</button>
+    </div>
+    <div class="modal-body" id="authModalBody"></div>
+    <div class="modal-foot" id="authModalFoot">
+      <button class="btn" onclick="closeModal('authModal')">取消</button>
+      <button class="btn btn-primary" id="authConfirmBtn" disabled onclick="advanceToSimOutcome()">确认单次授权</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Unknown Result Verification -->
+<div class="overlay" id="verifyModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>结果未知 · 核验与解锁</h3>
+      <button class="btn btn-sm" onclick="closeModal('verifyModal')">关闭</button>
+    </div>
+    <div class="modal-body" id="verifyModalBody"></div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('verifyModal')">稍后处理</button>
+      <button class="btn btn-amber" onclick="simulatePlatformCheck(false)">核验：平台未收到（解锁）</button>
+      <button class="btn btn-green" onclick="simulatePlatformCheck(true)">核验：平台已发布</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Manual Publish & Record -->
+<div class="overlay" id="manualModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="manualModalTitle">人工发布与登记</h3>
+      <button class="btn btn-sm" onclick="closeModal('manualModal')">关闭</button>
+    </div>
+    <div class="modal-body" id="manualModalBody"></div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('manualModal')">取消</button>
+      <button class="btn btn-primary" onclick="saveManualRecord()">保存人工记录（不覆盖平台核验）</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Edit Channel Adaptation -->
+<div class="overlay" id="editModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="editModalTitle">编辑单渠道适配文案</h3>
+      <button class="btn btn-sm" onclick="closeModal('editModal')">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>渠道标题</label>
+        <input class="input" id="editTitleInput" />
+      </div>
+      <div class="field">
+        <label>适配正文摘要 / 标签</label>
+        <textarea class="textarea" id="editBodyInput"></textarea>
+      </div>
+      <div style="font-size:11.5px;color:var(--amber);">
+        保存修改将生成新的内容版本哈希，该渠道此前若存在草稿授权将自动失效，提交前需重新单次授权。
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('editModal')">取消</button>
+      <button class="btn btn-primary" onclick="saveEditAdaptation()">保存新版本</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Add Channel to Current Campaign -->
+<div class="overlay" id="addChannelModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>向当前宣发包添加投递渠道</h3>
+      <button class="btn btn-sm" onclick="closeModal('addChannelModal')">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:12px;color:var(--text-secondary);">
+        将继承宣发包 <strong style="color:var(--text-primary);">v2.4 研发日记</strong> 的源素材（<span style="font-family:var(--mono);">docs/devlog-2026-12-v24.md · v3</span>），并创建独立的渠道投递任务。
+      </div>
+      <div class="field">
+        <label>选择渠道与账号</label>
+        <select class="select" id="addChannelSelect">
+          <option value="微博图文|web|光迹实验室官微|本机浏览器 · 已登录">微博图文 · 光迹实验室官微（网页自动）</option>
+          <option value="B站图文动态|web|光迹实验室|本机浏览器 · 已登录">B站图文动态 · 光迹实验室（网页自动）</option>
+          <option value="即刻图文动态|web|独立开发老陈|本机浏览器 · 已登录">即刻图文动态 · 独立开发老陈（网页自动）</option>
+          <option value="快手|android|光迹工具箱|本地真机 · Xiaomi 14 (USB · 4ms)">快手 · 光迹工具箱（本地 Android 真机）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>该渠道适配标题</label>
+        <input class="input" id="addChannelTitle" value="v2.4 研发日记：离线同步引擎重构上线" />
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('addChannelModal')">取消</button>
+      <button class="btn btn-primary" onclick="confirmAddChannel()">添加到当前宣发包</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Quick Standalone Post -->
+<div class="overlay" id="quickModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>单篇速发（无需建宣发包）</h3>
+      <button class="btn btn-sm" onclick="closeModal('quickModal')">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>选择原稿 Markdown</label>
+        <input class="input" id="quickFile" value="docs/quick-tip-adb-tunnel.md" />
+      </div>
+      <div class="field">
+        <label>目标平台</label>
+        <select class="select" id="quickPlatform">
+          <option value="知乎|web|知乎 · 光迹实验室官方|本机浏览器">知乎（网页自动）</option>
+          <option value="CSDN|web|CSDN · 光迹技术专栏|本机浏览器">CSDN（网页自动）</option>
+          <option value="抖音|android|抖音 · 光迹产品日记|异地真机 · Pixel 8 (深圳)">抖音（Android 真机）</option>
+          <option value="小红书|manual|小红书 · 光迹实验室|人工通道（已停用自动投稿）">小红书（仅人工 · 已停用自动投稿）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>标题</label>
+        <input class="input" id="quickTitle" value="独立开发者如何用异地 Android 真机做多端发布测试" />
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeModal('quickModal')">取消</button>
+      <button class="btn btn-primary" onclick="createQuickPost()">加入投递列表</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  const STORAGE_KEY = 'cclink_studio_publish_proto_v2';
+
+  function escapeHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function defaultDeliveries() {
+    return [
+      {
+        id: 'd1',
+        campaignId: 'c1',
+        campaign: 'v2.4 研发日记',
+        platform: '知乎',
+        account: '光迹实验室官方',
+        mode: 'web',
+        carrier: '本机浏览器 · 已登录',
+        version: 'v3 #a91c',
+        title: '我们花两周重写了离线同步引擎：独立产品 v2.4 研发日记',
+        body: '重点讲清本地优先架构、冲突合并策略与冷启动耗时优化，附性能对比图。 #独立开发 #架构设计',
+        execStatus: 'ready',
+        platformVerify: 'none',
+        verifyUrl: '',
+        verifyTime: '',
+        lastVerified: null,
+        manualRecord: null
+      },
+      {
+        id: 'd2',
+        campaignId: 'c1',
+        campaign: 'v2.4 研发日记',
+        platform: '掘金',
+        account: '独立开发老陈',
+        mode: 'web',
+        carrier: '本机浏览器 · 已登录',
+        version: 'v3 #a91c',
+        title: '本地优先应用如何做零丢失离线同步？PrismNote v2.4 实战复盘',
+        body: '面向前端与客户端工程师的完整同步状态机拆解，含边界 Case 处理。 #前端 #离线同步',
+        execStatus: 'unknown',
+        platformVerify: 'unverified_unknown',
+        verifyUrl: '',
+        verifyTime: '21:18 提交后超时，结果未知',
+        lastVerified: null,
+        manualRecord: null
+      },
+      {
+        id: 'd3',
+        campaignId: 'c1',
+        campaign: 'v2.4 研发日记',
+        platform: '抖音',
+        account: '光迹产品日记',
+        mode: 'android',
+        carrier: '异地真机 · Pixel 8 (深圳 · 42ms)',
+        version: 'v3 #a91c',
+        title: '45秒看懂：断网也能丝滑写作的离线同步引擎怎么做？',
+        body: '视频：demo-45s.mp4 | 话题：#独立开发 #效率工具 #程序员日常',
+        execStatus: 'ready',
+        platformVerify: 'none',
+        verifyUrl: '',
+        verifyTime: '',
+        lastVerified: null,
+        manualRecord: null
+      },
+      {
+        id: 'd4',
+        campaignId: 'c1',
+        campaign: 'v2.4 研发日记',
+        platform: 'CSDN',
+        account: '光迹技术专栏',
+        mode: 'web',
+        carrier: '本机浏览器 · 已登录',
+        version: 'v3 #a91c',
+        title: '桌面端离线同步引擎重构实录（PrismNote v2.4）',
+        body: '完整架构图与基准测试数据。',
+        execStatus: 'done',
+        platformVerify: 'verified',
+        verifyUrl: 'blog.csdn.net/guangji/article/142857',
+        verifyTime: '21:12 平台核验已发布（v3 #a91c）',
+        lastVerified: { version: 'v3 #a91c', time: '21:12', url: 'blog.csdn.net/guangji/article/142857', account: '光迹技术专栏' },
+        manualRecord: null
+      },
+      {
+        id: 'd5',
+        campaignId: 'c1',
+        campaign: 'v2.4 研发日记',
+        platform: '小红书',
+        account: '光迹实验室',
+        mode: 'manual',
+        carrier: '人工通道 · 已停用自动投稿',
+        version: 'v3 #a91c',
+        title: '独立开发第 180 天｜终于把断网同步写稳了✨',
+        body: '配图：cover-v24.png（3:4 封面）\n正文：很多朋友反馈高铁上写笔记会丢字，这次 v2.4 我们彻底重写了同步引擎… #独立开发 #效率神器 #产品日记',
+        execStatus: 'manual_only',
+        platformVerify: 'na',
+        verifyUrl: '',
+        verifyTime: '',
+        lastVerified: null,
+        manualRecord: null
+      },
+      {
+        id: 'd6',
+        campaignId: 'c1',
+        campaign: 'v2.4 研发日记',
+        platform: '微信社群',
+        account: '核心内测群 (3个)',
+        mode: 'manual',
+        carrier: '人工通道 · 仅人工',
+        version: 'v3 #a91c',
+        title: '【v2.4 更新通知】离线同步重构版已推送，欢迎大家压测反馈',
+        body: '附更新日志链接与问题反馈表。',
+        execStatus: 'manual_only',
+        platformVerify: 'na',
+        verifyUrl: '',
+        verifyTime: '',
+        lastVerified: null,
+        manualRecord: { time: '21:05', note: '已手动发至内测 1 群、2 群与朋友圈', version: 'v3 #a91c' }
+      }
+    ];
+  }
+
+  const state = {
+    view: 'campaign',
+    filter: 'all',
+    ledgerFilter: 'all',
+    activeId: null,
+    deliveries: defaultDeliveries()
+  };
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.deliveries) && parsed.deliveries.length) {
+        state.deliveries = parsed.deliveries;
+      }
+      if (parsed.view) state.view = parsed.view;
+      if (parsed.filter) state.filter = parsed.filter;
+      if (parsed.ledgerFilter) state.ledgerFilter = parsed.ledgerFilter;
+    } catch (e) {}
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        view: state.view,
+        filter: state.filter,
+        ledgerFilter: state.ledgerFilter,
+        deliveries: state.deliveries
+      }));
+    } catch (e) {}
+  }
+
+  function resetDemoState() {
+    try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+    state.deliveries = defaultDeliveries();
+    state.filter = 'all';
+    state.ledgerFilter = 'all';
+    state.view = 'campaign';
+    saveState();
+    applyViewUI();
+    renderLists();
+    showToast('已重置为初始演示数据');
+  }
+
+  function getItem(id) {
+    return state.deliveries.find(d => d.id === id);
+  }
+
+  function campaignDeliveries() {
+    return state.deliveries.filter(d => d.campaignId === 'c1');
+  }
+
+  function hasCurrentManualRecord(d) {
+    return Boolean(d.manualRecord && d.manualRecord.version === d.version);
+  }
+
+  function renderStats() {
+    const camp = campaignDeliveries();
+    const verified = camp.filter(d => d.platformVerify === 'verified').length;
+    const manual = camp.filter(d => hasCurrentManualRecord(d)).length;
+    const unknown = camp.filter(d => d.execStatus === 'unknown').length;
+    const pending = camp.filter(d => d.execStatus === 'ready' || (d.execStatus === 'manual_only' && !hasCurrentManualRecord(d))).length;
+
+    document.getElementById('statsGrid').innerHTML = `
+      <div class="stat-box"><div class="stat-label">本包已核验</div><div class="stat-val green">${verified}</div></div>
+      <div class="stat-box"><div class="stat-label">本包人工记录</div><div class="stat-val blue">${manual}</div></div>
+      <div class="stat-box"><div class="stat-label">结果未知(锁)</div><div class="stat-val amber">${unknown}</div></div>
+      <div class="stat-box"><div class="stat-label">待授权/待发</div><div class="stat-val neutral">${pending}</div></div>
+    `;
+
+    const allVerified = state.deliveries.filter(d => d.platformVerify === 'verified').length;
+    const allManual = state.deliveries.filter(d => hasCurrentManualRecord(d)).length;
+    const allUnknown = state.deliveries.filter(d => d.execStatus === 'unknown').length;
+    document.getElementById('sbSummary').textContent = `全局：平台核验 ${allVerified} · 人工记录 ${allManual} · 结果未知 ${allUnknown}`;
+  }
+
+  function renderRightPanel() {
+    const unknownList = state.deliveries.filter(d => d.execStatus === 'unknown');
+    const readyList = state.deliveries.filter(d => d.execStatus === 'ready');
+    const manualPending = state.deliveries.filter(d => d.mode === 'manual' && !hasCurrentManualRecord(d));
+    const lines = [];
+
+    if (unknownList.length) {
+      lines.push(`<li><strong>结果未知（已锁重发）</strong>：${unknownList.map(d => escapeHtml(d.platform + ' · ' + d.account)).join('、')}，请先核验。</li>`);
+    }
+    if (readyList.length) {
+      lines.push(`<li><strong>待单次授权</strong>：${readyList.map(d => escapeHtml(d.platform)).join('、')}（共 ${readyList.length} 项）。</li>`);
+    }
+    if (manualPending.length) {
+      lines.push(`<li><strong>待人工发布</strong>：${manualPending.map(d => escapeHtml(d.platform)).join('、')}，请复制后登记。</li>`);
+    }
+    if (!lines.length) {
+      lines.push(`<li>当前所有投递均已完成核验或人工登记。</li>`);
+    }
+
+    document.getElementById('rpAttention').innerHTML = `
+      <strong>当前待关注事项</strong>
+      <ul style="padding-left:16px;margin-top:4px;display:flex;flex-direction:column;gap:5px;line-height:1.5;">
+        ${lines.join('')}
+      </ul>
+    `;
+  }
+
+  function renderPlatformBadge(d) {
+    if (d.platformVerify === 'verified') {
+      return `<span class="badge badge-green">✓ 已核验发布</span> <span style="font-size:11px;color:var(--text-muted);">${escapeHtml(d.verifyTime)}</span>`;
+    }
+    if (d.platformVerify === 'unverified_unknown') {
+      return `<span class="badge badge-amber">⚠ 结果未知 · 锁定重发</span>`;
+    }
+    if (d.platformVerify === 'na') {
+      return `<span class="badge badge-muted">不适用（人工通道）</span>`;
+    }
+    if (d.lastVerified) {
+      return `<span class="badge badge-muted">新版未核验</span> <span style="font-size:11px;color:var(--text-muted);">旧版 ${escapeHtml(d.lastVerified.version)} 已核验</span>`;
+    }
+    return `<span class="badge badge-muted">未核验</span>`;
+  }
+
+  function renderManualBadge(d) {
+    if (d.manualRecord) {
+      const isCurrent = d.manualRecord.version === d.version;
+      if (isCurrent) {
+        return `<span class="badge badge-blue">人工已发 · ${escapeHtml(d.manualRecord.time)}</span>`;
+      }
+      return `<span class="badge badge-muted">旧版 ${escapeHtml(d.manualRecord.version)} 人工已发</span>`;
+    }
+    return `<span style="font-size:11px;color:var(--text-muted);">未登记</span>`;
+  }
+
+  function renderActions(d) {
+    const editBtn = `<button class="btn btn-sm" onclick="openEditModal('${d.id}')">编辑适配</button>`;
+    if (d.execStatus === 'unknown') {
+      return `
+        <button class="btn btn-sm" disabled title="结果未知，严禁重发以防重复发布">🔒 禁止重发</button>
+        <button class="btn btn-sm btn-amber" onclick="openVerifyModal('${d.id}')">去平台核验</button>
+        <button class="btn btn-sm" onclick="openManualModal('${d.id}')">人工补录</button>
+      `;
+    }
+    if (d.mode === 'manual') {
+      return `
+        ${editBtn}
+        <button class="btn btn-sm btn-primary" onclick="openManualModal('${d.id}')">${hasCurrentManualRecord(d) ? '更新人工记录' : '复制并登记'}</button>
+      `;
+    }
+    if (d.platformVerify === 'verified') {
+      return `
+        ${editBtn}
+        <button class="btn btn-sm btn-green" onclick="showReceipt('${d.id}')">查看回执</button>
+      `;
+    }
+    const label = d.mode === 'android' ? '真机授权投稿' : '授权并提交';
+    return `
+      ${editBtn}
+      <button class="btn btn-sm btn-primary" onclick="openAuthModal('${d.id}')">${label}</button>
+    `;
+  }
+
+  function showReceipt(id) {
+    const d = getItem(id);
+    if (!d) return;
+    showToast(`核验回执：${d.platform}（${d.account}）· ${d.version} · ${d.verifyUrl}`);
+  }
+
+  function renderRow(d, showCampaign = false) {
+    const iconText = escapeHtml(d.platform.slice(0, 2));
+    const modeLabel = d.mode === 'web' ? '网页自动' : (d.mode === 'android' ? 'Android 真机' : '人工通道');
+    const campBadge = showCampaign
+      ? `<span class="badge ${d.campaignId ? 'badge-muted' : 'badge-purple'}" style="margin-left:4px;">${escapeHtml(d.campaign)}</span>`
+      : '';
+    return `
+      <div class="delivery-row ${d.execStatus === 'unknown' ? 'locked' : ''}">
+        <div class="plat-col">
+          <div class="plat-icon ${d.mode}">${iconText}</div>
+          <div style="min-width:0;">
+            <div class="plat-name">${escapeHtml(d.platform)} · ${escapeHtml(d.account)} ${campBadge}</div>
+            <div class="plat-sub" title="${escapeHtml(d.title)}">${escapeHtml(d.title)}</div>
+          </div>
+        </div>
+        <div class="carrier-col">
+          <div class="carrier-tag">${modeLabel} · ${escapeHtml(d.carrier)}</div>
+          <div class="version-tag">内容版本：${escapeHtml(d.version)}</div>
+        </div>
+        <div class="status-col">
+          <div class="track-line"><span class="track-key">平台核验</span> ${renderPlatformBadge(d)}</div>
+          <div class="track-line"><span class="track-key">人工记录</span> ${renderManualBadge(d)}</div>
+        </div>
+        <div class="action-col">${renderActions(d)}</div>
+      </div>
+    `;
+  }
+
+  function renderLists() {
+    renderStats();
+    renderRightPanel();
+
+    const campFiltered = campaignDeliveries().filter(d => {
+      if (state.filter === 'all') return true;
+      if (state.filter === 'unknown') return d.execStatus === 'unknown';
+      return d.mode === state.filter;
+    });
+    document.getElementById('deliveryList').innerHTML = campFiltered.length
+      ? campFiltered.map(d => renderRow(d, false)).join('')
+      : `<div class="card" style="text-align:center;color:var(--text-muted);padding:26px;">当前筛选条件下暂无投递任务</div>`;
+
+    const ledgerFiltered = state.deliveries.filter(d => {
+      if (state.ledgerFilter === 'all') return true;
+      if (state.ledgerFilter === 'campaign') return Boolean(d.campaignId);
+      if (state.ledgerFilter === 'standalone') return !d.campaignId;
+      if (state.ledgerFilter === 'unknown') return d.execStatus === 'unknown';
+      if (state.ledgerFilter === 'verified') return d.platformVerify === 'verified';
+      if (state.ledgerFilter === 'manual_recorded') return hasCurrentManualRecord(d);
+      return true;
+    });
+    document.getElementById('ledgerCountText').textContent = `共 ${ledgerFiltered.length} 条记录（总计 ${state.deliveries.length} 条）`;
+    document.getElementById('ledgerList').innerHTML = ledgerFiltered.length
+      ? ledgerFiltered.map(d => renderRow(d, true)).join('')
+      : `<div class="card" style="text-align:center;color:var(--text-muted);padding:26px;">当前台账筛选条件下暂无记录</div>`;
+  }
+
+  function setFilter(f) {
+    state.filter = f;
+    saveState();
+    document.querySelectorAll('#channelFilterBar .filter-pill').forEach(el => {
+      el.classList.toggle('active', el.dataset.filter === f);
+    });
+    renderLists();
+  }
+
+  function setLedgerFilter(f) {
+    state.ledgerFilter = f;
+    saveState();
+    document.querySelectorAll('#ledgerFilterBar .filter-pill').forEach(el => {
+      el.classList.toggle('active', el.dataset.lfilter === f);
+    });
+    renderLists();
+  }
+
+  function applyViewUI() {
+    ['campaign', 'ledger', 'infra'].forEach(name => {
+      document.getElementById('view-' + name).style.display = name === state.view ? 'block' : 'none';
+      document.getElementById('tab-' + name).classList.toggle('active', name === state.view);
+    });
+    document.querySelectorAll('#channelFilterBar .filter-pill').forEach(el => {
+      el.classList.toggle('active', el.dataset.filter === state.filter);
+    });
+    document.querySelectorAll('#ledgerFilterBar .filter-pill').forEach(el => {
+      el.classList.toggle('active', el.dataset.lfilter === state.ledgerFilter);
+    });
+  }
+
+  function switchView(v) {
+    state.view = v;
+    saveState();
+    applyViewUI();
+    renderLists();
+  }
+
+  function toggleRightPanel() {
+    const rp = document.getElementById('rightPanel');
+    rp.classList.toggle('hidden');
+    document.getElementById('toggleAiBtn').classList.toggle('active', !rp.classList.contains('hidden'));
+  }
+
+  function openModal(id) { document.getElementById(id).classList.add('open'); }
+  function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+  // 1. Single-Run Authorization Modal (Explicit Simulated Outcome — No Fake Timer)
+  function openAuthModal(id) {
+    state.activeId = id;
+    const d = getItem(id);
+    if (!d || d.execStatus === 'unknown') return;
+
+    document.getElementById('authModalTitle').textContent = `单次投递授权 · ${d.platform}（${d.account}）`;
+    const isAndroid = d.mode === 'android';
+
+    const deviceHtml = isAndroid ? `
+      <div class="device-split">
+        <div class="phone-mock">
+          <div style="font-size:10px;color:#9ba1ae;display:flex;justify-content:space-between;">
+            <span>${escapeHtml(d.carrier.split('·')[1] || 'Android 真机')}</span><span>模拟画面</span>
+          </div>
+          <div class="phone-screen">
+            <div style="font-size:11px;color:#93c5fd;">${escapeHtml(d.platform)} 发布预览</div>
+            <div style="background:#0f1218;border:1px dashed #364154;border-radius:8px;padding:18px 8px;text-align:center;font-size:11px;color:#9ba1ae;">
+              🎬 demo-45s.mp4<br/><span style="color:#4ade80;">离线演示素材</span>
+            </div>
+            <div style="font-size:10.5px;color:#d1d5db;line-height:1.35;">${escapeHtml(d.title)}</div>
+          </div>
+          <div style="text-align:center;font-size:10px;color:#6e7482;">离线演示，不控制真实设备</div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          ${buildAuthBox(d)}
+        </div>
+      </div>
+    ` : buildAuthBox(d);
+
+    document.getElementById('authModalBody').innerHTML = `
+      ${deviceHtml}
+      <label class="check-row">
+        <input type="checkbox" id="authCheck" onchange="document.getElementById('authConfirmBtn').disabled = !this.checked" />
+        <span>我已核对目标账号 <strong>${escapeHtml(d.account)}</strong> 与内容版本 <strong>${escapeHtml(d.version)}</strong>，仅授权本次单次提交。若中途超时导致结果未知，我知晓系统将自动锁定重发。</span>
+      </label>
+    `;
+    document.getElementById('authModalFoot').innerHTML = `
+      <span style="margin-right:auto;font-size:11px;color:var(--text-muted);">离线演示：不会真实外发或控制设备</span>
+      <button class="btn" onclick="closeModal('authModal')">取消</button>
+      <button class="btn btn-primary" id="authConfirmBtn" disabled onclick="advanceToSimOutcome()">确认单次授权</button>
+    `;
+    openModal('authModal');
+  }
+
+  function buildAuthBox(d) {
+    return `
+      <div class="auth-box">
+        <div class="auth-kv"><span>目标平台与账号</span><span>${escapeHtml(d.platform)} · ${escapeHtml(d.account)}</span></div>
+        <div class="auth-kv"><span>内容版本哈希</span><span style="font-family:var(--mono);color:#93c5fd;">${escapeHtml(d.version)}</span></div>
+        <div class="auth-kv"><span>执行载体</span><span>${escapeHtml(d.carrier)}</span></div>
+        <div class="auth-kv"><span>发布标题</span><span>${escapeHtml(d.title)}</span></div>
+      </div>
+      <div style="font-size:12px;color:var(--text-secondary);background:#1b1d21;border:1px solid var(--border);border-radius:8px;padding:9px 11px;white-space:pre-wrap;word-break:break-word;">
+        <div style="color:var(--text-muted);font-size:11px;margin-bottom:3px;">待提交内容摘要</div>${escapeHtml(d.body)}</div>
+    `;
+  }
+
+  function advanceToSimOutcome() {
+    const d = getItem(state.activeId);
+    if (!d) return;
+    document.getElementById('authModalBody').innerHTML = `
+      <div class="auth-box" style="border-color:var(--accent-border);">
+        <div class="auth-kv"><span>已获单次授权</span><span style="color:#7ab3ff;">${escapeHtml(d.platform)} · ${escapeHtml(d.account)} (${escapeHtml(d.version)})</span></div>
+        <div class="auth-kv"><span>当前模式</span><span>离线演示 · 请显式选择本次模拟执行结果</span></div>
+      </div>
+      <div style="font-size:12px;color:var(--text-secondary);">
+        本原型不连接外部平台，也不会用定时器伪造核验成功。请选择你要体验的真实业务结果分支：
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button class="btn btn-green" style="justify-content:flex-start;height:36px;" onclick="applySimOutcome('verified')">✓ 模拟：平台返回已发布（写入 ${escapeHtml(d.account)} / ${escapeHtml(d.version)} 核验回执）</button>
+        <button class="btn btn-amber" style="justify-content:flex-start;height:36px;" onclick="applySimOutcome('unknown')">⚠ 模拟：点击提交后超时（进入「结果未知 · 锁定重发」）</button>
+        <button class="btn" style="justify-content:flex-start;height:36px;" onclick="applySimOutcome('failed_before_send')">✕ 模拟：提交前网络失败（未发出，保持待授权状态）</button>
+      </div>
+    `;
+    document.getElementById('authModalFoot').innerHTML = `
+      <button class="btn" onclick="closeModal('authModal')">取消模拟</button>
+    `;
+  }
+
+  function applySimOutcome(outcome) {
+    const d = getItem(state.activeId);
+    if (!d) return;
+    closeModal('authModal');
+
+    if (outcome === 'verified') {
+      const url = `example.local/${d.id}/${d.version.split(' ')[0]}`;
+      d.execStatus = 'done';
+      d.platformVerify = 'verified';
+      d.verifyTime = `刚刚 · 已核验（${d.version}）`;
+      d.verifyUrl = url;
+      d.lastVerified = { version: d.version, time: '刚刚', url, account: d.account };
+      showToast(`✓ 已记录核验结果：${d.platform}（${d.account} · ${d.version}）`);
+    } else if (outcome === 'unknown') {
+      d.execStatus = 'unknown';
+      d.platformVerify = 'unverified_unknown';
+      d.verifyTime = `刚刚 · 提交后超时（${d.version}），结果未知`;
+      showToast(`⚠ ${d.platform}（${d.account}）结果未知，已锁定重发`);
+    } else {
+      d.execStatus = 'ready';
+      d.platformVerify = 'none';
+      showToast(`提交前失败：未向 ${d.platform} 发出内容，可重新授权`);
+    }
+    saveState();
+    renderLists();
+  }
+
+  // 2. Verify Unknown Result Modal
+  function openVerifyModal(id) {
+    state.activeId = id;
+    const d = getItem(id);
+    document.getElementById('verifyModalBody').innerHTML = `
+      <div class="auth-box" style="border-color:rgba(245,158,11,0.45);">
+        <div class="auth-kv"><span>异常原因</span><span style="color:#fbbf24;">点击提交后网络超时，未收到平台回执</span></div>
+        <div class="auth-kv"><span>账号与版本</span><span>${escapeHtml(d.platform)} · ${escapeHtml(d.account)} (${escapeHtml(d.version)})</span></div>
+        <div class="auth-kv"><span>防重发保护</span><span>已锁定重发按钮，避免平台出现重复文章</span></div>
+      </div>
+      <div style="font-size:12px;color:var(--text-secondary);">
+        请先检查该账号后台「已发布/审核中」列表，再选择平台核验结果。若无法核验，请返回使用「人工补录」（不会标记为平台已核验）。
+      </div>
+    `;
+    openModal('verifyModal');
+  }
+
+  function simulatePlatformCheck(published) {
+    const d = getItem(state.activeId);
+    closeModal('verifyModal');
+    if (published) {
+      const url = `example.local/verified/${d.id}`;
+      d.execStatus = 'done';
+      d.platformVerify = 'verified';
+      d.verifyTime = `刚刚 · 核验确认已收到（${d.version}）`;
+      d.verifyUrl = url;
+      d.lastVerified = { version: d.version, time: '刚刚', url, account: d.account };
+      showToast(`✓ 已核验：${d.platform}（${d.account}）实际已发布，避免重复发稿`);
+    } else {
+      d.execStatus = 'ready';
+      d.platformVerify = 'none';
+      d.verifyTime = '';
+      showToast(`已核验平台未收到内容，已解锁 ${d.platform} 重新授权`);
+    }
+    saveState();
+    renderLists();
+  }
+
+  // 3. Manual Publish & Record Modal
+  function openManualModal(id) {
+    state.activeId = id;
+    const d = getItem(id);
+    document.getElementById('manualModalTitle').textContent = `人工发布与登记 · ${d.platform}（${d.account}）`;
+    const existingNote = d.manualRecord ? d.manualRecord.note : '已手动发布并检查排版无误';
+    document.getElementById('manualModalBody').innerHTML = `
+      <div style="font-size:12px;color:var(--text-secondary);">
+        ${d.platform === '小红书' ? '小红书已停用自动投稿，请复制下方适配文案在手机/网页手动发布。' : '微信社群仅支持人工发送，或用于记录你线下观察到的发布结果。'}
+        <strong style="color:var(--text-primary);">人工登记绑定当前版本（${escapeHtml(d.version)}），且与平台核验严格分离</strong>。
+      </div>
+      <div class="auth-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:12px;">可复制文案（${escapeHtml(d.version)}）</strong>
+          <button class="btn btn-sm" onclick="copyText('${d.id}')">一键复制</button>
+        </div>
+        <div style="font-size:12px;color:var(--text-primary);margin-top:4px;word-break:break-word;">${escapeHtml(d.title)}</div>
+        <div style="font-size:11.5px;color:var(--text-secondary);white-space:pre-wrap;word-break:break-word;">${escapeHtml(d.body)}</div>
+      </div>
+      <div class="field">
+        <label>人工发布备注（如发布时间、群名、截图归档说明）</label>
+        <input class="input" id="manualNoteInput" />
+      </div>
+    `;
+    document.getElementById('manualNoteInput').value = existingNote;
+    openModal('manualModal');
+  }
+
+  function copyText(id) {
+    const d = getItem(id);
+    if (!d) return;
+    const text = d.title + '\n\n' + d.body;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text)
+        .then(() => showToast('已复制标题与正文到剪贴板'))
+        .catch(() => showToast('复制失败：当前浏览器限制剪贴板写入，请手动选中复制'));
+    } else {
+      showToast('复制失败：当前环境不支持剪贴板 API，请手动选中复制');
+    }
+  }
+
+  function saveManualRecord() {
+    const d = getItem(state.activeId);
+    const note = document.getElementById('manualNoteInput').value.trim() || '已人工处理';
+    d.manualRecord = { time: '21:28', note, version: d.version };
+    closeModal('manualModal');
+    saveState();
+    renderLists();
+    showToast(`已保存 ${d.platform}（${d.version}）人工记录（不覆盖平台核验）`);
+  }
+
+  // 4. Edit Adaptation Modal (Fixed version bump & preserves verified receipt)
+  function openEditModal(id) {
+    state.activeId = id;
+    const d = getItem(id);
+    document.getElementById('editModalTitle').textContent = `编辑适配 · ${d.platform}（${d.account}）`;
+    document.getElementById('editTitleInput').value = d.title;
+    document.getElementById('editBodyInput').value = d.body;
+    openModal('editModal');
+  }
+
+  function saveEditAdaptation() {
+    const d = getItem(state.activeId);
+    d.title = document.getElementById('editTitleInput').value.trim() || d.title;
+    d.body = document.getElementById('editBodyInput').value.trim() || d.body;
+    const m = /^v(\d+)/.exec(d.version);
+    const nextNum = m ? parseInt(m[1], 10) + 1 : 2;
+    const hash = Math.random().toString(16).slice(2, 6);
+    d.version = `v${nextNum} #${hash}`;
+    if (d.platformVerify === 'verified') {
+      // Preserve lastVerified receipt; only mark new draft as unverified & ready
+      d.platformVerify = 'none';
+      d.execStatus = 'ready';
+    }
+    closeModal('editModal');
+    saveState();
+    renderLists();
+    showToast(`已生成新版本 ${d.version}（原核验回执与旧版人工记录已保留区分）`);
+  }
+
+  // 5. Add Channel to Current Campaign (Distinct from Quick Standalone Post)
+  function openAddChannelModal() { openModal('addChannelModal'); }
+
+  function confirmAddChannel() {
+    const [platform, mode, account, carrier] = document.getElementById('addChannelSelect').value.split('|');
+    const title = document.getElementById('addChannelTitle').value.trim() || 'v2.4 研发日记：离线同步引擎重构上线';
+    const id = 'd' + Date.now();
+    state.deliveries.push({
+      id,
+      campaignId: 'c1',
+      campaign: 'v2.4 研发日记',
+      platform,
+      account,
+      mode,
+      carrier,
+      version: 'v3 #a91c',
+      title,
+      body: '继承自宣发包源素材：docs/devlog-2026-12-v24.md',
+      execStatus: mode === 'manual' ? 'manual_only' : 'ready',
+      platformVerify: mode === 'manual' ? 'na' : 'none',
+      verifyUrl: '',
+      verifyTime: '',
+      lastVerified: null,
+      manualRecord: null
+    });
+    closeModal('addChannelModal');
+    saveState();
+    renderLists();
+    showToast(`已向当前宣发包添加「${platform} · ${account}」`);
+  }
+
+  // 6. Quick Standalone Post (Does NOT mix into current campaign)
+  function openQuickModal() { openModal('quickModal'); }
+
+  function createQuickPost() {
+    const [platform, mode, account, carrier] = document.getElementById('quickPlatform').value.split('|');
+    const title = document.getElementById('quickTitle').value.trim() || '未命名速发稿件';
+    const id = 'd' + Date.now();
+    state.deliveries.unshift({
+      id,
+      campaignId: null,
+      campaign: '单篇速发',
+      platform,
+      account: account.replace(platform + ' · ', ''),
+      mode,
+      carrier,
+      version: 'v1 #f02b',
+      title,
+      body: '来源：' + document.getElementById('quickFile').value,
+      execStatus: mode === 'manual' ? 'manual_only' : 'ready',
+      platformVerify: mode === 'manual' ? 'na' : 'none',
+      verifyUrl: '',
+      verifyTime: '',
+      lastVerified: null,
+      manualRecord: null
+    });
+    closeModal('quickModal');
+    state.view = 'ledger';
+    state.ledgerFilter = 'standalone';
+    saveState();
+    applyViewUI();
+    renderLists();
+    showToast(`已创建单篇速发「${platform}」，已独立归入「全部投递台账」`);
+  }
+
+  // Toast
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+  }
+
+  let lastWasWide = window.innerWidth > 1260;
+
+  function initResponsive() {
+    if (window.innerWidth <= 1260) {
+      document.getElementById('rightPanel').classList.add('hidden');
+      document.getElementById('toggleAiBtn').classList.remove('active');
+    } else {
+      document.getElementById('rightPanel').classList.remove('hidden');
+      document.getElementById('toggleAiBtn').classList.add('active');
+    }
+  }
+
+  window.addEventListener('resize', () => {
+    const isWide = window.innerWidth > 1260;
+    if (lastWasWide && !isWide) {
+      document.getElementById('rightPanel').classList.add('hidden');
+      document.getElementById('toggleAiBtn').classList.remove('active');
+    }
+    lastWasWide = isWide;
+  });
+
+  loadState();
+  initResponsive();
+  applyViewUI();
+  renderLists();
+</script>
+</body>
+</html>
