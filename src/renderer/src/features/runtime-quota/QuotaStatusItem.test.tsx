@@ -746,6 +746,67 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     slot.remove()
   })
 
+  it('agy 双池：Gemini 在前、共用池在后，局部用尽只标该池，说明可点击查看', () => {
+    const agy = makeRuntime('antigravity', 'Antigravity（agy）', [
+      makeWindow(36, {
+        scope: 'Claude and GPT models',
+        label: 'Claude and GPT models · 每周',
+        periodType: 'weekly',
+        resetsAt: null,
+      }),
+      makeWindow(100, {
+        scope: 'Claude and GPT models',
+        label: 'Claude and GPT models · 5 小时',
+        periodType: 'five_hour',
+        resetsAt: null,
+      }),
+      makeWindow(20, {
+        scope: 'Gemini Models',
+        label: 'Gemini Models · 每周',
+        periodType: 'weekly',
+      }),
+    ])
+    useRuntimeQuotaStore.setState({
+      board: makeBoard([makeNode('local', [agy])]),
+      candidate: { origin: 'http://127.0.0.1:4400', version: '0.35.1', existingNodeId: null },
+    })
+    root = createRoot(container)
+    act(() => {
+      root?.render(<QuotaStatusItem />)
+    })
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-status-item="runtime-quota"]')?.click()
+    })
+    const popover = document.body.querySelector<HTMLDivElement>('.rq-popover-body')!
+    const groups = Array.from(popover.querySelectorAll('.rq-window-group')).map(
+      (el) => el.textContent,
+    )
+    expect(groups).toEqual(['Gemini 模型池', 'Claude / GPT 共用池已用尽'])
+    const labels = Array.from(popover.querySelectorAll('.rq-window-label')).map(
+      (el) => el.textContent,
+    )
+    expect(labels).toEqual(['一周', '5h', '一周'])
+    expect(popover.querySelector('.rq-card-level-exhausted')).toBeNull()
+    const missing = Array.from(popover.querySelectorAll('.rq-window-reset')).filter(
+      (el) => el.textContent === '未提供',
+    )
+    expect(missing).toHaveLength(2)
+    expect(missing[0].getAttribute('title')).toBe('agy 未提供这个周期的重置时间。')
+
+    const info = popover.querySelector<HTMLButtonElement>('.rq-pool-info')!
+    expect(document.body.textContent).not.toContain('与独立的 Claude Code、Codex 订阅分开计算')
+    act(() => {
+      info.click()
+    })
+    expect(document.body.textContent).toContain(
+      'Claude 和 GPT 共用 agy 的这份额度，与独立的 Claude Code、Codex 订阅分开计算。',
+    )
+    act(() => {
+      info.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(document.body.textContent).not.toContain('与独立的 Claude Code、Codex 订阅分开计算')
+  })
+
   it('agy 一个模型池占一个标题行、每个窗口一行；Claude 订阅只在有数据时显示', () => {
     const openSettings = vi.spyOn(useAppPageStore.getState(), 'openSettings')
     const agy = makeRuntime('antigravity', 'Antigravity（agy）', [

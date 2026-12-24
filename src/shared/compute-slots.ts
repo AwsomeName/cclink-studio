@@ -314,13 +314,50 @@ export function maskComputeSlotEmail(value: string): string {
   return `${local.slice(0, 2)}****${local.slice(-2)}${domain}`
 }
 
+const AGY_POOLS = [
+  { id: 'gemini', scope: 'Gemini Models' },
+  { id: 'claude-gpt', scope: 'Claude and GPT models' },
+] as const
+
+function agyPool(label: string) {
+  const head = label.split('·', 1)[0].trim().toLowerCase()
+  return AGY_POOLS.find((pool) => pool.scope.toLowerCase() === head)
+}
+
+/** CodexHost may only send a product label such as "Gemini Models · Weekly window". */
+export function agyPoolScopeFromLabel(label: string): string | null {
+  return agyPool(label)?.scope ?? null
+}
+
+export function agyPoolId(window: Pick<ComputeSlotQuotaWindow, 'scope' | 'label'>) {
+  return agyPool(window.scope || window.label)?.id ?? null
+}
+
+/** A window whose reset time has passed shows an old cycle; it no longer counts as current. */
+export function isWindowStale(window: ComputeSlotQuotaWindow, now: number): boolean {
+  if (window.retained) return true
+  if (!window.resetsAt) return false
+  const time = Date.parse(window.resetsAt)
+  return Number.isFinite(time) && time <= now
+}
+
 /**
- * agy reports only its own Gemini model pools. Its "Claude and GPT models" pool is a third-party
- * pool inside the agy subscription and is not shown (user decision 2026-12-10).
+ * Runtime quota status. agy counts per pool: a pool is exhausted when any live window of it is at
+ * 100 %, and agy is exhausted only when every pool with a live reading is exhausted. Retained,
+ * unreported and expired windows are ignored. Other runtimes keep `quotaStatus`.
  */
-export function isAgyForeignModelPool(
+export function runtimeQuotaStatus(
   runtimeId: string,
-  scope: string | null | undefined,
-): boolean {
-  return runtimeId === 'antigravity' && Boolean(scope) && /claude|gpt/i.test(scope ?? '')
+  windows: ComputeSlotQuotaWindow[],
+  now = Date.now(),
+): ComputeSlotRuntimeStatus {
+  if (runtimeId !== 'antigravity') return quotaStatus(windows)
+  const pools = new Map<string, boolean>()
+  for (const window of windows) {
+    if (isWindowStale(window, now) || window.usedPercent === null) continue
+    const key = agyPoolId(window) ?? window.scope ?? 'base'
+    pools.set(key, (pools.get(key) ?? false) || window.usedPercent >= 100)
+  }
+  if (!pools.size) return 'quota-unknown'
+  return [...pools.values()].every(Boolean) ? 'exhausted' : 'ready'
 }

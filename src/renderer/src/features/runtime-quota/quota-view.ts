@@ -6,6 +6,7 @@ import type {
   ComputeSlotRuntime,
 } from '@shared/compute-slots'
 
+import { agyPoolId } from '@shared/compute-slots'
 import {
   isHiddenByDefault,
   isWindowStale,
@@ -337,6 +338,7 @@ export interface QuotaSegment {
   /** What the icon-only status bar prints: `text`, shortened for non-numeric states (`待刷`, `!`, `—`). */
   short: string
   period: string
+  poolLabel?: string | null
   used: number | null
   /** The value came from CodexHost on this computer because Studio itself has none. */
   viaLocalHost: boolean
@@ -437,7 +439,10 @@ function buildSegment(
       ? `${localizedHeading.label} · ${periodLabel}`
       : localizedHeading.label
   const countdown = shortCountdown(window.resetsAt, now)
-  const text = `${SHORT_PERIOD[window.periodType]}${used}%`
+  const pool =
+    runtime.runtimeId === 'antigravity' && level === 'exhausted' ? agyPoolId(window) : null
+  const poolLabel = pool === 'gemini' ? 'Gemini' : pool === 'claude-gpt' ? '共用池' : null
+  const text = `${poolLabel ? poolLabel + ' ' : ''}${periodLabel}${used}%`
   return {
     window,
     segment: {
@@ -446,7 +451,8 @@ function buildSegment(
       level,
       text,
       short: text,
-      period: SHORT_PERIOD[window.periodType],
+      period: periodLabel,
+      poolLabel,
       used,
       viaLocalHost: via !== null || fromHostOnly,
       resetShort: level === 'exhausted' ? countdown : null,

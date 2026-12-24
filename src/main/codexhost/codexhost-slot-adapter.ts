@@ -14,7 +14,7 @@ import type {
   ComputeSlotSourceStatus,
   SaveCodexHostConnectionInput,
 } from '../../shared/compute-slots'
-import { isAgyForeignModelPool, quotaStatus } from '../../shared/compute-slots'
+import { agyPoolScopeFromLabel, runtimeQuotaStatus } from '../../shared/compute-slots'
 import {
   failedNode,
   retainQuotaWindows,
@@ -517,7 +517,8 @@ function toRuntime(
 ): ComputeSlotRuntime {
   const mapped = accounts.map((account, index) => toAccount(account, index, observedAt))
   const windows = mapped.flatMap((account) => account.windows)
-  const status = baseStatus === 'ready' ? quotaStatus(windows) : baseStatus
+  const status =
+    baseStatus === 'ready' ? runtimeQuotaStatus(harnessId, windows, observedAt) : baseStatus
   return {
     runtimeId: harnessId,
     name,
@@ -543,17 +544,20 @@ function toAccount(
     displayLabel: accountLabel(account.email, account.label),
     plan: formatPlan(account.harnessId, account.plan),
     // Stable per window: CodexHost returns windows in a fixed order.
-    windows: account.windows
-      .filter((window) => !isAgyForeignModelPool(account.harnessId, window.scope))
-      .map((window, position) => ({
-        windowId: `${account.harnessId}:${window.scope ?? '-'}:${window.periodType}:${position}`,
+    windows: account.windows.map((window, position) => {
+      const scope =
+        window.scope ??
+        (account.harnessId === 'antigravity' ? agyPoolScopeFromLabel(window.label) : null)
+      return {
+        windowId: `${account.harnessId}:${scope ?? '-'}:${window.periodType}:${position}`,
         label: window.label,
-        scope: window.scope ?? null,
+        scope,
         periodType: window.periodType,
         usedPercent: window.usedPercent,
         resetsAt: window.resetsAt,
         observedAt,
-      })),
+      }
+    }),
     balance: account.balance ?? null,
     observedAt,
   }

@@ -1,9 +1,8 @@
-import { quotaStatus } from '@shared/compute-slots'
+import { isWindowStale, runtimeQuotaStatus } from '@shared/compute-slots'
 import type {
   ComputeSlotNode,
   ComputeSlotNodeStatus,
   ComputeSlotPeriodType,
-  ComputeSlotQuotaWindow,
   ComputeSlotRuntime,
   ComputeSlotRuntimeStatus,
   ComputeSlotSource,
@@ -18,13 +17,7 @@ export const SOURCE_LABEL: Record<ComputeSlotSource, string> = {
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'muted' | 'info'
 
-/** A window whose reset time has passed shows an old cycle; it no longer counts as current. */
-export function isWindowStale(window: ComputeSlotQuotaWindow, now: number): boolean {
-  if (window.retained) return true
-  if (!window.resetsAt) return false
-  const time = Date.parse(window.resetsAt)
-  return Number.isFinite(time) && time <= now
-}
+export { isWindowStale }
 
 /**
  * Status as of `now`: an `exhausted` runtime whose 100 % windows have all passed their reset
@@ -34,10 +27,11 @@ export function effectiveRuntimeStatus(
   runtime: ComputeSlotRuntime,
   now: number,
 ): ComputeSlotRuntimeStatus {
-  if (runtime.status !== 'exhausted') return runtime.status
+  const agy = runtime.runtimeId === 'antigravity'
+  if (runtime.status !== 'exhausted' && !(agy && runtime.status === 'ready')) return runtime.status
   const windows = runtime.accounts.flatMap((account) => account.windows)
-  const live = windows.filter((window) => !isWindowStale(window, now))
-  return quotaStatus(live)
+  const live = agy ? windows : windows.filter((window) => !isWindowStale(window, now))
+  return runtimeQuotaStatus(runtime.runtimeId, live, now)
 }
 
 export const NODE_STATUS: Record<ComputeSlotNodeStatus, { label: string; tone: Tone }> = {
@@ -146,7 +140,7 @@ export function boardSummary(
   let tight = 0
   for (const node of nodes) {
     for (const runtime of node.runtimes) {
-      if (runtime.status === 'ready') ready += 1
+      if (effectiveRuntimeStatus(runtime, now) === 'ready') ready += 1
       const windows = runtime.accounts.flatMap((account) => account.windows)
       if (windows.some((window) => !isWindowStale(window, now) && (window.usedPercent ?? 0) >= 90))
         tight += 1

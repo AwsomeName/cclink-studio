@@ -466,6 +466,7 @@ function StatusSegment(props: {
   return (
     <span className={classes}>
       <RuntimeIcon runtimeId={segment.runtimeId} name={segment.shortName} />
+      {segment.poolLabel && <span>{segment.poolLabel}</span>}
       <span className="rq-seg-value">
         {segment.period && <span className="rq-seg-period">{segment.period}</span>}
         {numeric ? `${segment.used}%` : segment.short}

@@ -1,4 +1,7 @@
+import { useId, useRef, useState } from 'react'
+import { agyPoolId } from '@shared/compute-slots'
 import type { ComputeSlotQuotaWindow, ComputeSlotRuntime } from '@shared/compute-slots'
+import { FloatingSurface } from '../../components/common/FloatingSurface'
 import {
   effectiveRuntimeStatus,
   RUNTIME_STATUS,
@@ -33,12 +36,93 @@ export function RefreshGlyph({ spinning }: { spinning: boolean }): React.ReactEl
   )
 }
 
+const AGY_SHARED_POOL_NOTE =
+  'Claude 和 GPT 共用 agy 的这份额度，与独立的 Claude Code、Codex 订阅分开计算。'
+const AGY_POOL_ORDER = { gemini: 0, 'claude-gpt': 1 } as const
+
 function sortedCardWindows(runtime: ComputeSlotRuntime): ComputeSlotQuotaWindow[] {
-  return runtime.accounts
-    .flatMap((item) => item.windows)
-    .slice()
-    .sort((a, b) => (b.usedPercent ?? -1) - (a.usedPercent ?? -1))
-    .slice(0, 6)
+  const windows = runtime.accounts.flatMap((item) => item.windows)
+  if (runtime.runtimeId !== 'antigravity') {
+    return windows.sort((a, b) => (b.usedPercent ?? -1) - (a.usedPercent ?? -1)).slice(0, 6)
+  }
+  const order = (window: ComputeSlotQuotaWindow) => {
+    const pool = agyPoolId(window)
+    return pool ? AGY_POOL_ORDER[pool] : 2
+  }
+  return windows.sort((a, b) => order(a) - order(b))
+}
+
+function isLiveExhausted(window: ComputeSlotQuotaWindow, now: number): boolean {
+  return !isWindowStale(window, now) && (window.usedPercent ?? 0) >= 100
+}
+
+/** agy with one pool exhausted and another usable: the card colour follows the usable pool. */
+function cardWorstPercent(
+  runtime: ComputeSlotRuntime,
+  windows: ComputeSlotQuotaWindow[],
+  now: number,
+  exhausted: boolean,
+): number | null {
+  if (runtime.runtimeId !== 'antigravity' || exhausted) return worstLiveUsedPercent(windows, now)
+  const full = new Set(windows.filter((w) => isLiveExhausted(w, now)).map(agyPoolId))
+  return worstLiveUsedPercent(
+    windows.filter((w) => !full.has(agyPoolId(w))),
+    now,
+  )
+}
+
+function SharedPoolInfo(): React.ReactElement {
+  const anchorRef = useRef<HTMLButtonElement>(null)
+  const [mode, setMode] = useState<'closed' | 'preview' | 'pinned'>('closed')
+  const open = mode !== 'closed'
+  const noteId = useId()
+  const close = () => setMode('closed')
+  const preview = () => setMode((current) => (current === 'pinned' ? current : 'preview'))
+  return (
+    <>
+      <button
+        ref={anchorRef}
+        type="button"
+        className="rq-pool-info"
+        aria-label="共用池说明"
+        aria-expanded={open}
+        aria-describedby={open ? noteId : undefined}
+        onMouseEnter={preview}
+        onMouseLeave={() => {
+          if (mode === 'preview') close()
+        }}
+        onFocus={preview}
+        onBlur={close}
+        onClick={() => setMode(mode === 'pinned' ? 'closed' : 'pinned')}
+      >
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          aria-hidden="true"
+        >
+          <circle cx="8" cy="8" r="6.5" />
+          <path d="M8 7.2v4.3" strokeLinecap="round" />
+          <circle cx="8" cy="4.8" r="0.8" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
+      {open && (
+        <FloatingSurface
+          anchorRef={anchorRef}
+          open
+          placement="top-start"
+          className="rq-pool-note"
+          role="tooltip"
+          onRequestClose={close}
+        >
+          <span id={noteId}>{AGY_SHARED_POOL_NOTE}</span>
+        </FloatingSurface>
+      )}
+    </>
+  )
 }
 
 function worstLiveUsedPercent(windows: ComputeSlotQuotaWindow[], now: number): number | null {
@@ -71,10 +155,12 @@ function QuotaWindowRows({
   windows,
   now,
   offline,
+  agy,
 }: {
   windows: ComputeSlotQuotaWindow[]
   now: number
   offline?: boolean
+  agy?: boolean
 }): React.ReactElement {
   const groups: Array<{
     key: string
@@ -100,8 +186,12 @@ function QuotaWindowRows({
       {groups.map((group) => (
         <div key={group.key} className="rq-window">
           {group.title && (
-            <div className="rq-window-group" title={group.hint ?? undefined}>
-              {group.title}
+            <div className="rq-window-group">
+              <span title={group.hint ?? undefined}>{group.title}</span>
+              {agy && agyPoolId(group.items[0]) === 'claude-gpt' && <SharedPoolInfo />}
+              {agy && !offline && group.items.some((w) => isLiveExhausted(w, now)) && (
+                <span className="rq-pool-exhausted">已用尽</span>
+              )}
             </div>
           )}
           {group.items
@@ -117,6 +207,7 @@ function QuotaWindowRows({
               const level = stale ? 'unknown' : quotaLevel(used)
               const label =
                 ROW_PERIOD_LABEL[window.periodType] || formatQuotaWindowLabel(window).label
+              const noReset = agy && !window.resetsAt && agyPoolId(window) === 'claude-gpt'
               return (
                 <div
                   key={window.windowId}
@@ -137,7 +228,12 @@ function QuotaWindowRows({
                   >
                     {used === null ? '未知' : stale ? `上次 ${used}%` : `已用 ${used}%`}
                   </span>
-                  <span className="rq-window-reset rq-muted">{reset?.countdown ?? ''}</span>
+                  <span
+                    className="rq-window-reset rq-muted"
+                    title={noReset ? 'agy 未提供这个周期的重置时间。' : undefined}
+                  >
+                    {noReset ? '未提供' : (reset?.countdown ?? '')}
+                  </span>
                 </div>
               )
             })}
@@ -153,10 +249,12 @@ export function RuntimeCard(props: {
   offline?: boolean
 }): React.ReactElement {
   const { runtime, now } = props
-  const status = RUNTIME_STATUS[effectiveRuntimeStatus(runtime, now)]
+  const effective = effectiveRuntimeStatus(runtime, now)
+  const status = RUNTIME_STATUS[effective]
   const account = runtime.accounts[0]
   const windows = sortedCardWindows(runtime)
-  const worst = worstLiveUsedPercent(windows, now)
+  const agy = runtime.runtimeId === 'antigravity'
+  const worst = cardWorstPercent(runtime, windows, now, effective === 'exhausted')
   const cardLevel = props.offline || worst === null ? 'unknown' : quotaLevel(worst)
   return (
     <div className={`rq-card rq-card-level-${cardLevel}`}>
@@ -176,7 +274,7 @@ export function RuntimeCard(props: {
           </span>
         )}
       </div>
-      <QuotaWindowRows windows={windows} now={now} offline={props.offline} />
+      <QuotaWindowRows windows={windows} now={now} offline={props.offline} agy={agy} />
       {(windows.length === 0 || runtime.status === 'probe-failed') && runtime.detail && (
         <p className="rq-muted">{runtime.detail}</p>
       )}

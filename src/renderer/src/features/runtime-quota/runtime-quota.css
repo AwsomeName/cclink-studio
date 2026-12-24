@@ -900,6 +900,45 @@
 .rq-window-group {
   font-weight: 600;
   margin-bottom: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.rq-popover .rq-pool-info {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary, currentColor);
+  cursor: help;
+  opacity: 0.75;
+}
+.rq-pool-info:hover,
+.rq-pool-info:focus-visible {
+  opacity: 1;
+}
+.rq-pool-exhausted {
+  color: var(--rq-bad);
+  background: color-mix(in srgb, var(--rq-bad) 15%, transparent);
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.rq-pool-note {
+  width: 260px;
+  color: var(--text-primary);
+  pointer-events: none;
+  padding: 6px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--rq-card-bg);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .rq-window-row {
   display: grid;
@@ -908,6 +947,15 @@
   gap: 8px;
   min-width: 0;
   padding: 2px 0;
+}
+@media (max-width: 400px) {
+  .rq-window-row {
+    grid-template-columns: 28px minmax(0, 1fr) 66px 82px;
+    gap: 5px;
+  }
+}
+.rq-window-row .rq-bar-fill {
+  min-width: 2px;
 }
 .rq-window-row .rq-bar {
   margin-top: 0;

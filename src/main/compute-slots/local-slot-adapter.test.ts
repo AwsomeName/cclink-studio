@@ -8,19 +8,21 @@ import {
   validResetTime,
 } from './local-slot-adapter'
 import { ComputeSlotService, RUN_SETTLED_REFRESH_INTERVAL_MS } from './compute-slot-service'
-import type { ComputeSlotRuntime } from '../../shared/compute-slots'
+import { runtimeQuotaStatus } from '../../shared/compute-slots'
+import type { ComputeSlotQuotaWindow, ComputeSlotRuntime } from '../../shared/compute-slots'
 
 const AGY_OUTPUT = [
   'Gemini Models\tWeekly Limit Remaining\t91%\t2026-12-10T07:24:44Z',
   'Gemini Models\tFive Hour Limit Remaining\t88%\t2026-12-04T16:39:19Z',
   'Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z',
+  'Claude and GPT models\tFive Hour Limit Remaining\t99%\t',
   'noise line',
 ].join('\n')
 
 describe('parseAgyUsage', () => {
-  it('把剩余百分比换算成已用，只保留 agy 自己的 Gemini 模型池', () => {
+  it('把剩余百分比换算成已用，保留 Gemini 与 Claude / GPT 两个池', () => {
     const windows = parseAgyUsage(AGY_OUTPUT, 5)
-    expect(windows).toHaveLength(2)
+    expect(windows).toHaveLength(4)
     expect(windows[0]).toMatchObject({
       scope: 'Gemini Models',
       periodType: 'weekly',
@@ -29,12 +31,82 @@ describe('parseAgyUsage', () => {
       observedAt: 5,
     })
     expect(windows[1]).toMatchObject({ periodType: 'five_hour', usedPercent: 12 })
-    expect(windows.some((window) => /claude|gpt/i.test(window.scope ?? ''))).toBe(false)
-    expect(new Set(windows.map((window) => window.windowId)).size).toBe(2)
+    expect(windows[2]).toMatchObject({
+      scope: 'Claude and GPT models',
+      periodType: 'weekly',
+      usedPercent: 0,
+      resetsAt: null,
+    })
+    expect(windows[3]).toMatchObject({
+      scope: 'Claude and GPT models',
+      periodType: 'five_hour',
+      usedPercent: 1,
+      resetsAt: null,
+    })
+    expect(new Set(windows.map((window) => window.windowId)).size).toBe(4)
   })
 
   it('无法识别的输出返回空数组，不编造窗口', () => {
     expect(parseAgyUsage('Please sign in', 1)).toEqual([])
+  })
+})
+
+describe('runtimeQuotaStatus', () => {
+  const w = (
+    scope: string | null,
+    used: number | null,
+    extra: Partial<ComputeSlotQuotaWindow> = {},
+  ): ComputeSlotQuotaWindow => ({
+    windowId: `${scope}:${used}`,
+    label: `${scope} · 5 小时`,
+    scope,
+    periodType: 'five_hour',
+    usedPercent: used,
+    resetsAt: null,
+    observedAt: 1,
+    ...extra,
+  })
+
+  it('agy 单池耗尽只算该池，另一池可用时整体 ready', () => {
+    expect(
+      runtimeQuotaStatus('antigravity', [w('Gemini Models', 100), w('Claude and GPT models', 30)]),
+    ).toBe('ready')
+    expect(
+      runtimeQuotaStatus('antigravity', [
+        w(null, 100, { label: 'Claude and GPT models · 5-hour window' }),
+        w('Gemini Models', 5),
+      ]),
+    ).toBe('ready')
+  })
+
+  it('agy 所有有读数的池都耗尽才 exhausted，忽略 null、retained 与过期', () => {
+    expect(
+      runtimeQuotaStatus('antigravity', [
+        w('Gemini Models', 100),
+        w('Claude and GPT models', 100),
+        w('Claude and GPT models', null),
+      ]),
+    ).toBe('exhausted')
+    expect(
+      runtimeQuotaStatus('antigravity', [
+        w('Gemini Models', 100),
+        w('Claude and GPT models', 10, { retained: true }),
+      ]),
+    ).toBe('exhausted')
+    expect(
+      runtimeQuotaStatus(
+        'antigravity',
+        [
+          w('Gemini Models', 100, { resetsAt: '2026-01-01T00:00:00Z' }),
+          w('Claude and GPT models', 10),
+        ],
+        Date.parse('2026-06-01T00:00:00Z'),
+      ),
+    ).toBe('ready')
+  })
+
+  it('其他运行时任一窗口耗尽仍为 exhausted', () => {
+    expect(runtimeQuotaStatus('claude-code', [w('a', 100), w('b', 10)])).toBe('exhausted')
   })
 })
 

@@ -660,6 +660,24 @@ describe('formatQuotaBucket & formatResetParts', () => {
 })
 
 describe('effectiveRuntimeStatus', () => {
+  it('agy 的两个池独立重置，底栏指明用尽的池，单池不影响独立订阅', () => {
+    const agy = runtime('antigravity', 'agy', [
+      window(100, { scope: 'Claude and GPT models', resetsAt: afterMinutes(10) }),
+      window(12, { scope: 'Claude and GPT models', periodType: 'weekly' }),
+      window(40, { scope: 'Gemini Models' }),
+    ])
+    const value = board([node('local', [agy, runtime('claude-local', 'Claude', [window(24)])])])
+    expect(effectiveRuntimeStatus(agy, NOW)).toBe('ready')
+    expect(quotaStatusSummary(value, NOW).segments.map((segment) => segment.text)).toEqual([
+      '共用池 5h100%',
+      '5h24%',
+    ])
+    expect(
+      quotaStatusSummary(value, NOW + 600_000).segments.map((segment) => segment.text),
+    ).toEqual(['5h40%', '5h24%'])
+    expect(effectiveRuntimeStatus(agy, NOW + 3 * 3600_000)).toBe('quota-unknown')
+  })
+
   it('满额窗口全部过了重置点就不再算已耗尽', () => {
     const past = '2026-12-06T11:00:00Z'
     const exhausted = (windows: ComputeSlotQuotaWindow[]) =>

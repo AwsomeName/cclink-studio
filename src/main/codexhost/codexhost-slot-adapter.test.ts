@@ -94,6 +94,12 @@ describe('mapCodexHostSnapshot', () => {
               usedPercent: 8,
               resetsAt: null,
             },
+            {
+              label: 'Claude and GPT models · 5-hour window',
+              periodType: 'five_hour',
+              usedPercent: 100,
+              resetsAt: null,
+            },
           ],
         },
         {
@@ -112,6 +118,11 @@ describe('mapCodexHostSnapshot', () => {
     expect(byId['antigravity'].accounts[0].windows[0].windowId).toBe(
       'antigravity:Gemini Models:five_hour:0',
     )
+    // 缺 scope 时从 label 提取池名；仅共用池耗尽，整体仍 ready
+    expect(byId['antigravity'].accounts[0].windows[1]).toMatchObject({
+      scope: 'Claude and GPT models',
+      windowId: 'antigravity:Claude and GPT models:five_hour:1',
+    })
     expect(byId['claude-code'].status).toBe('not-installed')
     expect(byId['codex'].accounts[0]).toMatchObject({
       displayLabel: 'li****cs@gmail.com',
