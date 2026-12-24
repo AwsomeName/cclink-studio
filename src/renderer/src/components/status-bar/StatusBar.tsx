@@ -1,5 +1,4 @@
-import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
-import { remoteHostPresence } from '../../stores/cclink-store'
+import { useRemoteWorkspaceStatus } from '../../features/workspace-open/use-remote-workspace-status'
 import { isAutomaticInstallPhase } from '@shared/update'
 import { useImageDownloadNotifications } from '../../features/browser/image-download-notifications'
 import { useProjectTools } from '../../features/project-sync/use-project-tools'
@@ -28,7 +27,6 @@ import {
   useUpdateStore,
   useWorkspaceStore,
   useGitBackupStore,
-  useCclinkStore,
 } from '../../stores'
 import {
   IconChevronDown,
@@ -92,25 +90,8 @@ export function StatusBar(): React.ReactElement {
     if (result !== previous.current && result?.success) void refresh()
     previous.current = result
   }, [result])
-  const realtime = useCclinkStore((s) =>
-    activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'cclink'
-      ? s.realtime.state
-      : undefined,
-  )
-  const hostPresence = useCclinkStore((s) =>
-    activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'cclink'
-      ? remoteHostPresence(s, activeWorkspaceRef.endpointId)
-      : undefined,
-  )
-  const hostLink = useCodexHostSessionStore((s) =>
-    activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'codexhost'
-      ? s.links[activeWorkspaceRef.endpointId]
-      : undefined,
-  )
   const generation = useWorkspaceStore((s) => s.generation)
-  useEffect(() => {
-    void useWorkspaceStore.getState().refreshRemoteStatus()
-  }, [generation, realtime, hostPresence, hostLink])
+  useRemoteWorkspaceStatus()
   const switchingPath = useFsStore((s) => s.switchingPath)
   const updateSnapshot = useUpdateStore((state) => state.snapshot)
   const openUpdatePanel = useUpdateStore((state) => state.openPanel)

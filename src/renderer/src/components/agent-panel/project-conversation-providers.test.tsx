@@ -14,6 +14,7 @@ import { useCodexHostSessionStore } from '../../features/codexhost-workspace/cod
 import { composerCommandTarget } from '../../features/shortcuts/use-shortcut-router'
 import { remoteAgentComposerKey } from '../../features/cclink-remote/remote-message-queue-state'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
+import { useRemoteWorkspaceStatus } from '../../features/workspace-open/use-remote-workspace-status'
 import { AgentPanel } from './AgentPanel'
 
 // Exercise both real routes, including provider projection, shortcuts' DOM targets and toolbar.
@@ -42,6 +43,10 @@ const summary = (id: string) => ({
   createdAt: 1,
   updatedAt: 1,
 })
+function WorkspaceStatus() {
+  useRemoteWorkspaceStatus()
+  return null
+}
 let host: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 let chatEnabled = true
@@ -66,10 +71,14 @@ beforeEach(() => {
     value: {
       window: { focusRenderer: async () => {} },
       remote: {
-        getStatus: async () => ({
+        getStatus: async (ref: RemoteWorkspaceRef) => ({
+          ref,
           state: 'online',
           compatibility: 'compatible',
-          capabilities: { agent: { session: true, stream: true, imageInput: true } },
+          capabilities: {
+            file: { read: true },
+            agent: { session: true, stream: true, imageInput: true },
+          },
         }),
       },
       codexHostWorkspace: {
@@ -104,7 +113,12 @@ afterEach(async () => {
 async function show(workspace: RemoteWorkspaceRef) {
   await act(async () => {
     useWorkspaceStore.getState().commitActiveWorkspace(workspace)
-    root.render(<AgentPanel variant="center" />)
+    root.render(
+      <>
+        <WorkspaceStatus />
+        <AgentPanel variant="center" />
+      </>,
+    )
   })
 }
 async function pasteImage() {
@@ -249,25 +263,26 @@ it.each(['cclink', 'codexhost'] as const)(
   },
 )
 it.each(['cclink', 'codexhost'] as const)(
-  'uses the local scope row and common action order for %s',
+  'uses the shared input card and action order for %s',
   async (transport) => {
     await show({ ...ref, transport })
     expect(host.querySelectorAll('textarea.agent-input')).toHaveLength(1)
     expect(host.querySelector('textarea.agent-input')?.getAttribute('aria-label')).toBe('对话消息')
+    expect(host.querySelector('.agent-context-bar')).toBeNull()
     expect(
-      Array.from(host.querySelectorAll('.agent-context-chip-main'), (el) => el.textContent),
-    ).toEqual(['全部'])
+      host.querySelector('.agent-input-card .agent-input-top-slot .agent-chat-usage'),
+    ).toBeTruthy()
     expect(
       Array.from(host.querySelectorAll('[data-agent-action]'), (el) =>
         el.getAttribute('data-agent-action'),
       ),
     ).toEqual([
       'diagnostics',
-      'addContext',
-      'role',
-      'permissionMode',
       'contextUsage',
+      'addContext',
       'runtime',
+      'permissionMode',
+      'role',
       'voice-input',
       'send',
     ])
@@ -1045,12 +1060,15 @@ it.each([null, 'existing'])(
     })
     await act(async () =>
       root.render(
-        <RemoteAgentController
-          workspaceRef={workspace}
-          variant="center"
-          workspaceGeneration={useWorkspaceStore.getState().generation}
-          sessionId={id}
-        />,
+        <>
+          <WorkspaceStatus />
+          <RemoteAgentController
+            workspaceRef={workspace}
+            variant="center"
+            workspaceGeneration={useWorkspaceStore.getState().generation}
+            sessionId={id}
+          />
+        </>,
       ),
     )
     expect(connectRealtime).not.toHaveBeenCalled()
@@ -1061,6 +1079,59 @@ it.each([null, 'existing'])(
     expect(connectRealtime).not.toHaveBeenCalled()
   },
 )
+
+it('shares one capability probe and retry across side and pinned chats, and cancels on disconnect', async () => {
+  const workspace = { ...ref, transport: 'cclink' as const }
+  const probe = vi.spyOn(window.cclinkStudio.remote, 'getStatus')
+  const online = await window.cclinkStudio.remote.getStatus(workspace)
+  const retryable = {
+    ...online,
+    state: 'offline' as const,
+    remoteError: {
+      layer: 'transport' as const,
+      code: 'offline',
+      message: '重试中',
+      retryable: true,
+    },
+  }
+  probe.mockClear().mockResolvedValueOnce(retryable).mockResolvedValueOnce(retryable)
+  vi.useFakeTimers()
+  try {
+    useWorkspaceStore.getState().commitActiveWorkspace(workspace)
+    await act(async () =>
+      root.render(
+        <>
+          <WorkspaceStatus />
+          <AgentPanel variant="side" />
+          <RemoteAgentController
+            workspaceRef={workspace}
+            workspaceGeneration={useWorkspaceStore.getState().generation}
+            variant="center"
+            sessionId={null}
+          />
+        </>,
+      ),
+    )
+    const hints = () => Array.from(host.querySelectorAll('textarea'), (node) => node.placeholder)
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(hints()).toEqual(['重试中', '重试中'])
+    await act(async () => vi.advanceTimersByTimeAsync(5000))
+    expect(probe).toHaveBeenCalledTimes(2)
+    await act(async () => useCclinkStore.setState({ realtime: { state: 'offline' } }))
+    await act(async () => vi.advanceTimersByTimeAsync(5000))
+    expect(probe).toHaveBeenCalledTimes(2)
+    expect(hints()).toEqual([
+      '远程连接已中断，恢复后可继续发送',
+      '远程连接已中断，恢复后可继续发送',
+    ])
+    await act(async () => useCclinkStore.setState({ realtime: { state: 'online' } }))
+    expect(probe).toHaveBeenCalledTimes(3)
+    expect(hints()[0]).toEqual(hints()[1])
+    expect(hints()[0]).not.toContain('中断')
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 it.each(['stop', 'tool', 'file'] as const)(
   'locks %s in both CCLink windows and unlocks after failure',
@@ -1121,6 +1192,7 @@ it.each(['stop', 'tool', 'file'] as const)(
       useWorkspaceStore.getState().commitActiveWorkspace(workspace)
       root.render(
         <>
+          <WorkspaceStatus />
           <AgentPanel variant="side" />
           <RemoteAgentController
             workspaceRef={workspace}

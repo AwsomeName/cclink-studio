@@ -14,7 +14,7 @@ describe('unified Agent Panel production boundary', () => {
       if (!path.endsWith('.tsx') || /\.(test|spec)\.tsx$/.test(path)) continue
       const source = readFileSync(new URL(path, root), 'utf8')
       for (const [, name] of source.matchAll(
-        /<(ProjectConversation|AgentPanelView|ComposerFrame|AgentComposerToolbarView|QueuedMessageList|MessageTimeline|QuestionCard|PermissionCard)\b/g,
+        /<(ProjectConversation|AgentPanelView|PanelHeader|MountedResourceBar|AgentContextUsageControl|ComposerFrame|AgentComposerToolbarView|QueuedMessageList|MessageTimeline|QuestionCard|PermissionCard)\b/g,
       )) {
         owners.set(name, [...(owners.get(name) ?? []), path])
       }
@@ -28,6 +28,9 @@ describe('unified Agent Panel production boundary', () => {
     owners.delete('ProjectConversation')
     expect(Object.fromEntries(owners)).toEqual({
       AgentPanelView: ['components/agent-panel/project-conversation.tsx'],
+      PanelHeader: [view],
+      MountedResourceBar: [view],
+      AgentContextUsageControl: [view],
       ComposerFrame: [view],
       AgentComposerToolbarView: [view],
       QueuedMessageList: [view],
@@ -91,11 +94,13 @@ describe('unified Agent Panel production boundary', () => {
     expect(viewSource).toContain('onFocus={focusRenderer}')
     expect(viewSource).toContain('export function PanelHeader')
     expect(viewSource.match(/<ConversationTitleEditor\b/g)).toHaveLength(1)
-    expect(viewSource).toContain('export function ContextBar')
+    expect(viewSource + read('../../features/agent-composer/AgentComposerToolbar.tsx')).not.toMatch(
+      /\bvariant\s*[!=]=|\bcompact\s*[?:=]/u,
+    )
     expect(viewSource).toContain('export function MessageTimeline')
     expect(viewSource).not.toContain('onSubmitChoices')
     expect(viewSource).toContain('export function NoticePermissionArea')
-    expect(viewSource).toContain('export function EmptyState')
+    expect(viewSource).not.toMatch(/<ContextBar|<EmptyState/u)
     expect(viewSource).toContain('export function ComposerFrame')
     expect(viewSource).toContain('export function ActionBar')
     expect(localControllerSource).not.toContain('<textarea')

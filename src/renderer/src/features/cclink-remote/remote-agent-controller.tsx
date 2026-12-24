@@ -20,7 +20,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CclinkRealtimeStatus } from '@shared/ipc/cclink'
 import type { CclinkRemoteSession } from '@shared/cclink'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
-import type { RemoteStatus } from '@shared/remote-protocol'
 import type { RemoteDiagnosticReport } from '@shared/remote-protocol'
 import type { CclinkRemoteMessage } from '@shared/cclink'
 import { remoteHostPresence, useCclinkStore } from '../../stores/cclink-store'
@@ -33,7 +32,12 @@ import {
   type AgentPanelTimelineItem,
   type AgentPanelVariant,
 } from '../../components/agent-panel/agent-panel-view'
-import { isWorkspaceTargetCurrent, type WorkspaceTarget } from '../../stores/workspace-store'
+import {
+  isWorkspaceTargetCurrent,
+  useWorkspaceStore,
+  type WorkspaceRemoteStatus,
+  type WorkspaceTarget,
+} from '../../stores/workspace-store'
 import { toUnifiedRemoteMessage } from './remote-message-projection'
 export { toUnifiedRemoteMessage } from './remote-message-projection'
 import type { TransientImageAttachment } from '@shared/image-attachment'
@@ -64,7 +68,7 @@ export interface RemoteAgentVisualStatus {
 
 export function resolveRemoteAgentVisualStatus(input: {
   statusError: string | null
-  remoteStatus: RemoteStatus | null
+  remoteStatus: WorkspaceRemoteStatus | null | undefined
   realtimeState?: CclinkRealtimeStatus['state']
   sessionStatus?: 'active' | 'idle' | 'archived'
 }): RemoteAgentVisualStatus {
@@ -142,7 +146,8 @@ export function RemoteAgentController({
   const loading = useCclinkStore((state) => state.loading)
   const error = useCclinkStore((state) => state.error)
   const hostPresence = useCclinkStore((state) => remoteHostPresence(state, workspaceRef.endpointId))
-  const realtimeState = useCclinkStore((state) => state.realtime.state)
+  const realtime = useCclinkStore((state) => state.realtime)
+  const realtimeState = realtime.state
   const connectRealtime = useCclinkStore((state) => state.connectRealtime)
   const selectSession = useCclinkStore((state) => state.selectSession)
   const loadMessages = useCclinkStore((state) => state.loadMessages)
@@ -157,8 +162,13 @@ export function RemoteAgentController({
   const { permissionMode } = permission
   const controlStates = useCclinkStore((state) => state.remoteControls)
   const decideToolApproval = useCclinkStore((state) => state.decideToolApproval)
-  const [remoteStatus, setRemoteStatus] = useState<RemoteStatus | null>(null)
-  const [statusError, setStatusError] = useState<string | null>(null)
+  const remoteStatus = useWorkspaceStore((state) =>
+    state.generation === workspaceGeneration &&
+    sameWorkspaceIdentity(state.activeWorkspaceRef, workspaceRef)
+      ? state.remoteStatus
+      : undefined,
+  )
+  const probeError = useWorkspaceStore((state) => state.remoteStatusError)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const workspaceTarget = useMemo<WorkspaceTarget>(
     () => ({ ref: workspaceRef, generation: workspaceGeneration }),
@@ -219,48 +229,22 @@ export function RemoteAgentController({
       ? queue.dispatchId
       : null
 
+  // A pinned tab only observes the existing connection and never initiates one.
   useEffect(() => {
-    let cancelled = false
-    setStatusError(null)
-    setRemoteStatus(null)
-    // A pinned tab observes the project's connection, including recovery. It never starts one.
-    if (pinned && realtimeState !== 'online') return
-    if (realtimeState === 'online' && hostPresence && hostPresence !== 'online') {
-      setStatusError(
-        hostPresence === 'missing'
+    if (!pinned && realtimeState !== 'online' && realtimeState !== 'connecting')
+      void connectRealtime()
+  }, [connectRealtime, pinned, realtimeState])
+
+  const statusError =
+    realtimeState === 'online'
+      ? hostPresence && hostPresence !== 'online'
+        ? hostPresence === 'missing'
           ? '请在 CCLink 设置中核对主机配对。'
-          : '等待原主机上线，恢复后将重新核对会话。',
-      )
-      return
-    }
-    void (async () => {
-      try {
-        if (!pinned && !(await connectRealtime())) {
-          throw new Error(useCclinkStore.getState().error || 'CCLink 远程连接失败')
-        }
-        if (cancelled) return
-        const status = await window.cclinkStudio.remote.getStatus(workspaceRef)
-        if (!cancelled) setRemoteStatus(status)
-      } catch (statusFailure) {
-        if (!cancelled) {
-          setStatusError(
-            statusFailure instanceof Error ? statusFailure.message : String(statusFailure),
-          )
-        }
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [
-    connectRealtime,
-    pinned,
-    hostPresence,
-    workspaceRef.endpointId,
-    workspaceRef.path,
-    workspaceRef.workspaceId,
-    realtimeState,
-  ])
+          : '等待原主机上线，恢复后将重新核对会话。'
+        : remoteStatus === null
+          ? probeError || '无法确认当前项目的远程能力'
+          : null
+      : realtime.error || (realtimeState === 'idle' && !loading ? 'CCLink 远程连接失败' : null)
   const agentAvailable =
     !statusError &&
     realtimeState === 'online' &&
@@ -358,30 +342,6 @@ export function RemoteAgentController({
           sessionStatus: activeSession?.status,
         })
   const stopAvailability = resolveRemoteStopAvailability(activeSession?.status)
-
-  useEffect(() => {
-    if (!remoteStatus?.remoteError?.retryable) return
-    let cancelled = false
-    const timer = window.setTimeout(() => {
-      setStatusError(null)
-      void window.cclinkStudio.remote
-        .getStatus(workspaceRef)
-        .then((status) => {
-          if (!cancelled) setRemoteStatus(status)
-        })
-        .catch((statusFailure: unknown) => {
-          if (!cancelled) {
-            setStatusError(
-              statusFailure instanceof Error ? statusFailure.message : String(statusFailure),
-            )
-          }
-        })
-    }, 5_000)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [remoteStatus, workspaceRef.endpointId, workspaceRef.path, workspaceRef.workspaceId])
 
   useEffect(() => {
     if (!activeSessionId) return
@@ -638,9 +598,10 @@ export function RemoteAgentController({
         timelineKey: `remote:${remoteWorkspaceKey}:${activeSession?.id ?? 'pending'}`,
         title: activeSession?.name ?? 'Agent',
         workbenchSessionId: activeSessionId,
+        pinned,
         status: agentVisualStatus,
         diagnostics,
-        context: { activeWorkspaceRef: workspaceRef, scope: { kind: 'all' } },
+        context: { activeWorkspaceRef: workspaceRef },
         notices: [
           ...(Object.values(revoking).includes(remoteWorkspaceKey)
             ? [
@@ -677,7 +638,6 @@ export function RemoteAgentController({
           : running || sending
             ? '回复完成后可运行'
             : undefined,
-        syncing: loading,
         input: {
           suggestionSource:
             activeSessionId &&

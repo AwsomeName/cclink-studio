@@ -46,11 +46,7 @@
 
 /* Two 24px targets, a 2px gap and a 6px bridge back to the bubble. */
 .agent-message.user:has(> .message-actions) {
-  max-width: min(90%, calc(100% - 56px));
-}
-
-.agent-panel-center .agent-message.user:has(> .message-actions) {
-  max-width: min(760px, 72%, calc(100% - 56px));
+  max-width: min(760px, 90%, calc(100% - 56px));
 }
 
 .agent-message.user.has-images:has(> .message-actions) {

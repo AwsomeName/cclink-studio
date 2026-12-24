@@ -94,7 +94,7 @@ describe('MountedResourceBar & computeVisibleChipCount', () => {
 
   it('renders an accessible @ empty trigger in compact mode with 0 resources and 0 skills', () => {
     const html = renderToStaticMarkup(
-      <MountedResourceBar compact resources={[]} onRemove={vi.fn()} onOpenResourceMenu={vi.fn()} />,
+      <MountedResourceBar resources={[]} onRemove={vi.fn()} onOpenResourceMenu={vi.fn()} />,
     )
     expect(html).toContain('class="agent-resource-empty-trigger"')
     expect(html).toContain('挂载文件、Tab 或任务资源')
@@ -117,7 +117,6 @@ describe('MountedResourceBar & computeVisibleChipCount', () => {
     }
     const html = renderToStaticMarkup(
       <MountedResourceBar
-        compact
         resources={[makeFileResource('r1', 'LCD.PcbDoc'), rangeResource]}
         skills={[{ skillId: 'grill-me', version: 1 }]}
         availableSkills={SAMPLE_SKILLS}
@@ -148,12 +147,12 @@ describe('MountedResourceBar & computeVisibleChipCount', () => {
     expect(html).toMatch(/<button[^>]*class="agent-resource-overflow-btn"[^>]*>\+3<\/button>/u)
   })
 
-  it('keeps non-compact rendering unchanged for center/workbench layouts', () => {
+  it('uses the same resource controls when no skills are attached', () => {
     const html = renderToStaticMarkup(
       <MountedResourceBar resources={[makeFileResource('r1', 'LCD.PcbDoc')]} onRemove={vi.fn()} />,
     )
-    expect(html).toContain('agent-resource-bar-label')
-    expect(html).toContain('>资源<')
-    expect(html).toContain('@ LCD.PcbDoc')
+    expect(html).not.toContain('agent-resource-bar-label')
+    expect(html).toContain('aria-label="移除 LCD.PcbDoc"')
+    expect(html).toContain('aria-label="添加资源"')
   })
 })

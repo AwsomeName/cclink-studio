@@ -1,3 +1,4 @@
+import { observeConversationBrowserTasks } from '../../features/agent-conversations/browser-task-subscription'
 import { studioToolPermissions } from './studio-tool-permissions'
 import { useBoardActivity } from '../../features/eda/board-activity'
 import { belongsToWorkspace } from '../../stores/tab-store'
@@ -8,7 +9,6 @@ import {
 import { commandNotice } from './command-notice'
 import { ProjectConversation } from './project-conversation'
 import { describeManagedRuntime } from '../../features/agent-composer/managed-runtime-options'
-import { getConversationActivity } from '../../features/agent-conversations/activity'
 import { openConversationInWorkbench } from '../../features/agent-conversations/conversation-workbench'
 import { localMessageQueueModel } from '../../features/agent-conversations/local-message-queue-model'
 import { useMachineAccess } from '../../features/agent-composer/use-machine-access'
@@ -236,12 +236,7 @@ export function LocalAgentPanelController({
     : visibleWorkspace
   const browserTasks = useBrowserTaskStore((s) => s.tasks)
   const browserActionLogs = useBrowserTaskStore((s) => s.actionLogs)
-  const upsertBrowserTask = useBrowserTaskStore((s) => s.upsertTask)
-  const upsertBrowserActionLog = useBrowserTaskStore((s) => s.upsertActionLog)
-  const refreshBrowserTasks = useBrowserTaskStore((s) => s.refresh)
   const browserDownloads = useBrowserDownloadStore((s) => s.downloads)
-  const upsertBrowserDownload = useBrowserDownloadStore((s) => s.upsertDownload)
-  const refreshBrowserDownloads = useBrowserDownloadStore((s) => s.refresh)
   const dataSources = useDataSourceStore((s) => s.sources)
   const savedQueriesBySourceId = useDataSourceStore((s) => s.savedQueriesBySourceId)
   const loadDataSources = useDataSourceStore((s) => s.loadSources)
@@ -296,53 +291,8 @@ export function LocalAgentPanelController({
   }, [activeConversationId, setContextUsage])
 
   useEffect(() => {
-    if (pinnedId) return
-    void refreshBrowserTasks()
-    const offTask = window.cclinkStudio.browser.onTaskChanged(({ task }) => {
-      upsertBrowserTask(task)
-    })
-    const offLog = window.cclinkStudio.browser.onActionLogChanged(({ log }) => {
-      upsertBrowserActionLog(log)
-    })
-    const offDownload = window.cclinkStudio.browser.onDownloadChanged(({ download }) => {
-      upsertBrowserDownload(download)
-    })
-    return () => {
-      offTask()
-      offLog()
-      offDownload()
-    }
-  }, [
-    pinnedId,
-    refreshBrowserTasks,
-    upsertBrowserTask,
-    upsertBrowserActionLog,
-    upsertBrowserDownload,
-  ])
-
-  const referencedDownloadIds = useMemo(
-    () =>
-      JSON.stringify(
-        [...new Set(Object.values(browserTasks).flatMap((task) => task.downloadIds))].sort(),
-      ),
-    [browserTasks],
-  )
-  useEffect(() => {
-    if (pinnedId) return
-    let disposed = false
-    let retry: ReturnType<typeof setTimeout>
-    const ids: string[] = JSON.parse(referencedDownloadIds)
-    const refresh = (): void => {
-      void refreshBrowserDownloads(ids).catch(() => {
-        if (!disposed) retry = setTimeout(refresh, 5000)
-      })
-    }
-    refresh()
-    return () => {
-      disposed = true
-      clearTimeout(retry)
-    }
-  }, [pinnedId, refreshBrowserDownloads, referencedDownloadIds])
+    if (!reading) return observeConversationBrowserTasks()
+  }, [reading])
 
   const activeBrowserTab = useMemo(
     () => tabs.find((tab) => tab.id === activeTabId && tab.type === 'browser') ?? null,
@@ -992,22 +942,21 @@ export function LocalAgentPanelController({
     (id: StudioAgentCommandId, args: string): void => {
       switch (id) {
         case 'new': {
-          if (pinnedId && !activeConversation.hubSource) {
-            const nextId = createConversation({
-              activate: false,
-              runtime: { ...activeConversation.runtime },
-              runtimeBinding: activeConversation.runtimeBinding,
-              roleRef: { ...activeConversation.configuration.roleRef },
-            })
-            useAgentStore.getState().setScope({ ...activeConversation.scope }, nextId)
-            if (!openConversationInWorkbench(nextId)) showToast('新会话创建失败', 'error')
-            return
-          }
-          createProjectConversation(
+          const openInTab = Boolean(pinnedId && !activeConversation.hubSource)
+          const nextId = createProjectConversation(
             activeWorkspaceRef,
             activeConversation.hubSource ?? undefined,
             activeConversation.runtimeBinding,
+            undefined,
+            { activate: !openInTab },
           )
+          // A new thread must not broaden the current target (e.g. a specific browser).
+          if (activeConversation.scope.kind !== 'all')
+            useAgentStore.getState().setScope({ ...activeConversation.scope }, nextId)
+          if (openInTab) {
+            if (!openConversationInWorkbench(nextId)) showToast('新会话创建失败', 'error')
+            return
+          }
           requestAnimationFrame(() => inputRef.current?.focus())
           return
         }
@@ -1042,7 +991,6 @@ export function LocalAgentPanelController({
       pinnedId,
       activeWorkspaceRef,
       canCompactConversation,
-      createConversation,
       handleCompactContext,
       handleCopyDiagnostics,
       loading,
@@ -1104,10 +1052,7 @@ export function LocalAgentPanelController({
   const timeline: AgentPanelTimelineItem[] = isStartConversation
     ? []
     : buildAgentConversationTimeline(
-        messages.filter(
-          (message) =>
-            message !== inlineFailure && (variant !== 'side' || message.id !== 'welcome'),
-        ),
+        messages.filter((message) => message !== inlineFailure && message.id !== 'welcome'),
         activeConversation?.configurationEvents ?? [],
       ).map((item) =>
         item.kind === 'message'
@@ -1136,29 +1081,10 @@ export function LocalAgentPanelController({
       )
 
   const permissionModels = studioToolPermissions(pendingConfirmations)
-  const activeTab = tabs.find((tab) => tab.id === activeTabId)
 
   const binding = activeConversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
   const suggestionRun = activeConversation.activeRunId ?? activeConversation.lastRunId
   const activities = [...browserActivities, ...boardActivities]
-  if (pinnedId) {
-    const activity = getConversationActivity(activeConversation)
-    if (activity.kind !== 'idle' || pendingConfirmations.length)
-      activities.push({
-        id: 'activity',
-        title: activity.label,
-        status: activity.detail,
-        tone: activity.kind === 'error' ? 'error' : 'info',
-        rows: [],
-        actions: [],
-        detail: [
-          activity.toolCount && activity.toolCount + ' 次工具',
-          activity.errorCount && activity.errorCount + ' 个错误',
-        ]
-          .filter(Boolean)
-          .join(' · '),
-      })
-  }
   return (
     <ProjectConversation
       session={{
@@ -1194,7 +1120,7 @@ export function LocalAgentPanelController({
                   showToast('恢复会话失败', 'error'),
                 )
             : undefined,
-        context: { activeWorkspaceRef, scope, activeTab, tabs, editorFiles },
+        context: { activeWorkspaceRef },
         notices: [
           ...(!settingsLoading &&
           settings.autoProjectAccess === 'migrated' &&

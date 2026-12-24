@@ -72,17 +72,18 @@ describe('ConversationMessageRenderer', () => {
       ],
     }
     expect(getMessageCopyText(message)).toBe('仅正文')
-    for (const showAuthor of [true, false]) {
+    for (const surface of ['side', 'center'] as const) {
       const render = (isStreaming: boolean, content: ContentBlock[] = message.content) =>
         renderToStaticMarkup(
           createElement(ConversationMessageRenderer, {
             conversationId: 'c',
             workspaceKey: null,
-            showAuthor,
+            surface,
             message: { ...message, isStreaming, content },
           }),
         )
       const html = render(false)
+      expect(html).toContain('class="agent-chat-author"')
       expect(html.match(/class="message-actions"/g)).toHaveLength(1)
       expect(html).toContain('aria-label="朗读此消息"')
       expect(html).toContain('aria-label="复制整条消息"')

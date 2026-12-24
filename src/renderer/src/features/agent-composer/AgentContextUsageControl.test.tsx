@@ -60,7 +60,6 @@ describe('AgentContextUsageControl compact 5-state presentation', () => {
       <AgentContextUsageControl
         open={false}
         onOpenChange={vi.fn()}
-        compact
         contextUsage={makeUsage(60, 156_000)}
         contextCompaction={IDLE_COMPACTION}
         canCompact
@@ -78,7 +77,6 @@ describe('AgentContextUsageControl compact 5-state presentation', () => {
       <AgentContextUsageControl
         open={false}
         onOpenChange={vi.fn()}
-        compact
         contextUsage={makeUsage(78, 201_000)}
         contextCompaction={IDLE_COMPACTION}
         canCompact
@@ -96,7 +94,6 @@ describe('AgentContextUsageControl compact 5-state presentation', () => {
       <AgentContextUsageControl
         open={false}
         onOpenChange={vi.fn()}
-        compact
         contextUsage={makeUsage(94, 243_000)}
         contextCompaction={IDLE_COMPACTION}
         canCompact
@@ -114,7 +111,6 @@ describe('AgentContextUsageControl compact 5-state presentation', () => {
       <AgentContextUsageControl
         open={false}
         onOpenChange={vi.fn()}
-        compact
         contextUsage={makeUsage(94, 243_000)}
         contextCompaction={{ ...IDLE_COMPACTION, status: 'compacting', trigger: 'manual' }}
         canCompact
@@ -131,7 +127,6 @@ describe('AgentContextUsageControl compact 5-state presentation', () => {
       <AgentContextUsageControl
         open={false}
         onOpenChange={vi.fn()}
-        compact
         contextUsage={null}
         contextCompaction={IDLE_COMPACTION}
         canCompact={false}

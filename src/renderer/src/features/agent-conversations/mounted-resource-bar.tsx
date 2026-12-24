@@ -9,7 +9,6 @@ import {
   IconFolder,
   IconGlobe,
   IconMobile,
-  IconRobot,
   IconTerminal,
 } from '../../components/common/Icons'
 import { useTabStore } from '../../stores/tab-store'
@@ -20,7 +19,6 @@ export interface MountedResourceBarProps {
   resources: AgentMountedResource[]
   onRemove: (resourceId: string) => void
   onOpen?: (resource: AgentMountedResource) => void
-  compact?: boolean
   skills?: AgentMountedSkill[]
   availableSkills?: AgentSkillSummary[]
   onRemoveSkill?: (skill: AgentMountedSkill) => void
@@ -85,7 +83,6 @@ export function MountedResourceBar({
   resources: mounted,
   onRemove,
   onOpen,
-  compact = false,
   skills = [],
   availableSkills = [],
   onRemoveSkill,
@@ -106,50 +103,6 @@ export function MountedResourceBar({
   const pageCount = mounted.filter((item) => item.kind === 'browser' && item.ref.tabId).length
   const operatedId =
     pageCount > 1 ? operatedBrowserResourceId(mounted, new Set(tabs.map((tab) => tab.id))) : null
-  if (!compact) {
-    return (
-      <div className="agent-resource-bar" title="当前会话已挂载资源">
-        <div className="agent-resource-bar-label">资源</div>
-        <div className="agent-resource-list">
-          {resources.length === 0 ? (
-            <span className="agent-resource-empty">
-              {unavailableReason ?? '输入 @ 挂载文件、Tab 或任务资源'}
-            </span>
-          ) : (
-            resources.map((resource) => (
-              <span
-                key={resource.id}
-                className={`agent-resource-chip${resource.kind === 'file-range' ? ' transient' : ''}`}
-                data-kind={resource.kind}
-                title={resource.detail}
-                onClick={() => onOpen?.(resource)}
-              >
-                {resourceIcon(resource.kind, false)}
-                <span className="agent-resource-chip-main">@ {resource.label}</span>
-                {resource.kind === 'terminal' && resource.ref.selectedText === undefined ? (
-                  <span className="agent-resource-range-badge">
-                    {formatCompactResourceChip(resource).rangeBadge}
-                  </span>
-                ) : null}
-                {resource.id === operatedId ? <OperatedPageTag /> : null}
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onRemove(resource.id)
-                  }}
-                  title="移除资源"
-                >
-                  <IconClose size={10} />
-                </button>
-              </span>
-            ))
-          )}
-        </div>
-      </div>
-    )
-  }
-
   return (
     <CompactResourceSkillCluster
       resources={resources}
@@ -284,7 +237,7 @@ function CompactResourceSkillCluster({
               title={formatted.title}
               onClick={() => onOpen?.(resource)}
             >
-              {resourceIcon(resource.kind, true)}
+              {resourceIcon(resource.kind)}
               <span className="agent-resource-chip-name">{formatted.name}</span>
               {resource.id === operatedId ? <OperatedPageTag /> : null}
               {formatted.rangeBadge ? (
@@ -309,7 +262,6 @@ function CompactResourceSkillCluster({
       {skills.map((skill, index) => (
         <MountedSkillChip
           key={`${skill.skillId}@${skill.version}`}
-          compact
           folded={!expanded && resources.length + index >= visibleCount}
           skillRef={skill}
           availableSkills={availableSkills}
@@ -399,7 +351,7 @@ function formatCompactResourceChip(resource: AgentMountedResource): {
   }
 }
 
-function resourceIcon(kind: AgentMountedResourceKind, compact: boolean): ReactElement {
+function resourceIcon(kind: AgentMountedResourceKind): ReactElement {
   switch (kind) {
     case 'file':
     case 'file-range':
@@ -414,7 +366,7 @@ function resourceIcon(kind: AgentMountedResourceKind, compact: boolean): ReactEl
     case 'android':
       return <IconMobile size={12} />
     case 'terminal':
-      return compact ? <IconTerminal size={12} /> : <IconRobot size={12} />
+      return <IconTerminal size={12} />
     case 'data-source':
     case 'saved-query':
     case 'data-query':

@@ -17,6 +17,11 @@ export interface WorkspaceTarget {
   readonly ownerRevision?: number
 }
 
+export type WorkspaceRemoteStatus = Pick<
+  RemoteStatus,
+  'state' | 'capabilities' | 'compatibility' | 'endpointName' | 'remoteError'
+>
+
 interface WorkspaceState {
   committing: boolean
   /** Incoming routing ids are reserved only while main confirms activation. */
@@ -24,7 +29,9 @@ interface WorkspaceState {
   activeWorkspaceRef: WorkspaceRef
   settingsSnapshot: WorkspaceSettingsSnapshot | null
   refreshSettings: () => Promise<void>
-  remoteStatus: Pick<RemoteStatus, 'state' | 'capabilities' | 'compatibility'> | null | undefined
+  remoteStatus: WorkspaceRemoteStatus | null | undefined
+  remoteStatusError: string | null
+  invalidateRemoteStatus: () => void
   refreshRemoteStatus: () => Promise<void>
   homeRevision: number
   homeDrafting: boolean
@@ -40,12 +47,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   committing: false,
   activeWorkspaceRef: globalWorkspaceRef(),
   remoteStatus: undefined,
+  remoteStatusError: null,
+  invalidateRemoteStatus: () => {
+    statusRequest++
+    set({ remoteStatus: null, remoteStatusError: null })
+  },
   refreshRemoteStatus: async () => {
     const target = captureActiveWorkspaceTarget()
     const { ref } = target
     if (ref.kind !== 'remote') return
     const request = ++statusRequest
-    set({ remoteStatus: undefined })
+    set({ remoteStatus: undefined, remoteStatusError: null })
     try {
       const status = await window.cclinkStudio.remote.getStatus(ref)
       if (isWorkspaceTargetCurrent(target) && request === statusRequest)
@@ -55,11 +67,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
                 state: status.state,
                 capabilities: status.capabilities,
                 compatibility: status.compatibility,
+                endpointName: status.endpointName,
+                remoteError: status.remoteError,
               }
             : null,
         })
-    } catch {
-      if (isWorkspaceTargetCurrent(target) && request === statusRequest) set({ remoteStatus: null })
+    } catch (error) {
+      if (isWorkspaceTargetCurrent(target) && request === statusRequest)
+        set({
+          remoteStatus: null,
+          remoteStatusError: error instanceof Error ? error.message : String(error),
+        })
     }
   },
   homeRevision: 0,
@@ -99,6 +117,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set((state) => ({
       activeWorkspaceRef: ref,
       remoteStatus: undefined,
+      remoteStatusError: null,
       generation: confirmedGeneration ?? state.generation + 1,
       homeRevision: 0,
       homeDrafting: false,

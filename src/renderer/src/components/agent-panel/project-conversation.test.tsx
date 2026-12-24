@@ -31,7 +31,7 @@ import {
 function session(): ProjectSession {
   return {
     title: '同一任务',
-    context: { activeWorkspaceRef: { kind: 'global' }, scope: { kind: 'all' } },
+    context: { activeWorkspaceRef: { kind: 'global' } },
     runtime: 'remote',
     variant: 'side',
     timelineKey: 'device/project/session',
@@ -78,7 +78,7 @@ function session(): ProjectSession {
 describe('project conversation interaction policy', () => {
   it('gives reply priority and never dispatches a queued draft through an unsupported shortcut', () => {
     const { input } = session()
-    const decide = () => composerPresentation(input, 'side', '⌘Enter')
+    const decide = () => composerPresentation(input, '⌘Enter')
     expect(decide()).toMatchObject({ submitLabel: '加入队列', canSubmit: true })
     expect(decide().placeholder).not.toContain('改变方向')
     input.running = false
@@ -102,13 +102,13 @@ describe('project conversation interaction policy', () => {
   it('blocks partial sends during image preparation or after a capability is withdrawn', () => {
     const { input } = session()
     const failed = { busy: false, blocked: true, error: '导入失败', cancel: vi.fn() }
-    expect(composerPresentation(input, 'center', null, failed).canSubmit).toBe(false)
+    expect(composerPresentation(input, null, failed).canSubmit).toBe(false)
     input.value = ''
     input.hasContent = true
     input.images = undefined
-    expect(composerPresentation(input, 'center', null).canSubmit).toBe(true)
+    expect(composerPresentation(input, null).canSubmit).toBe(true)
     input.available = false
-    expect(composerPresentation(input, 'center', null).canSubmit).toBe(false)
+    expect(composerPresentation(input, null).canSubmit).toBe(false)
   })
 })
 describe('mounted project conversation', () => {
@@ -818,9 +818,11 @@ describe('mounted project conversation', () => {
     async (variant) => {
       const data = session()
       data.variant = variant
+      data.workbenchSessionId = 's'
       const save = vi.fn()
       data.editTitle = { id: 's', annotation: '标注', save }
       await React.act(async () => root.render(<ProjectConversation session={data} />))
+      expect(Boolean(host.querySelector('[data-agent-action="open-tab"]'))).toBe(variant === 'side')
       for (const selector of ['.agent-chat-note', '.conversation-edit-title']) {
         await React.act(async () => host.querySelector<HTMLButtonElement>(selector)!.click())
         expect(host.querySelectorAll('.conversation-inline-form')).toHaveLength(1)
@@ -834,6 +836,48 @@ describe('mounted project conversation', () => {
       expect(save).toHaveBeenCalledTimes(2)
     },
   )
+  it('shares unsent answers only among mounted views of the same conversation', async () => {
+    const side = session()
+    side.timeline = [
+      {
+        kind: 'question',
+        id: 'request',
+        question: {
+          id: 'q',
+          title: '选择',
+          maxAnswerLength: 80,
+          onSubmit: vi.fn(),
+          questions: [
+            { id: 'field', question: '选项', multiSelect: true, options: [{ label: '保留' }] },
+          ],
+        },
+      },
+    ]
+    const tab = { ...session(), variant: 'center' as const, timeline: side.timeline }
+    const render = (showSide: boolean, showTab: boolean) =>
+      React.act(async () =>
+        root.render(
+          <>
+            {showSide && <ProjectConversation session={side} />}
+            {showTab && <ProjectConversation session={tab} />}
+          </>,
+        ),
+      )
+    const boxes = () =>
+      Array.from(host.querySelectorAll<HTMLInputElement>('.agent-question-options input'))
+    const values = () => boxes().map((box) => box.checked)
+    await render(true, true)
+    await React.act(async () => boxes()[0].click())
+    expect(values()).toEqual([true, true])
+    side.timelineKey = 'another'
+    await render(true, true)
+    expect(values()).toEqual([false, true])
+    await render(false, true)
+    expect(values()).toEqual([true])
+    await render(false, false)
+    await render(false, true)
+    expect(values()).toEqual([false])
+  })
   it('focuses exactly one matching composer when the same session also has a tab', async () => {
     const side = session()
     const tab = session()

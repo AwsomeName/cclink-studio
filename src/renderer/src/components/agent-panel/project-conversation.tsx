@@ -21,8 +21,7 @@ import { useConversationFileOpener } from '../../features/agent-conversations/us
 import { useTerminalConfirmationViewModels } from './terminal-confirmation-view-model'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useSettingsStore } from '../../stores/settings-store'
-import { workspaceRefKey, workspaceRefLabel, type WorkspaceRef } from '@shared/workspace-ref'
-import { buildActiveContextChips } from '../../features/agent-conversations/view-model'
+import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import type { QueueFacts } from '../../features/agent-conversations/queued-message-list'
 import {
   useImageImport,
@@ -119,10 +118,9 @@ export interface ProjectSession extends Pick<
   editTitle?: AgentPanelViewModel['header']['editTitle']
   status: AgentPanelViewModel['header']['status']
   diagnostics: AgentPanelViewModel['header']['diagnostics']
-  context: Parameters<typeof buildActiveContextChips>[0]
+  context: { activeWorkspaceRef: WorkspaceRef }
   activities?: AgentPanelViewModel['activities']
   submissions?: { conversationId: string; workspaceKey: string | null; items: SubmissionPreview[] }
-  syncing?: boolean
   cost?: number | null
   input: InputFacts
 }
@@ -135,7 +133,6 @@ function imageRestriction(input: InputFacts) {
 
 export function composerPresentation(
   input: InputFacts,
-  variant: ProjectSession['variant'],
   steerKey: string | null,
   preparation?: ImagePreparation,
 ) {
@@ -186,9 +183,7 @@ export function composerPresentation(
               .filter(Boolean)
               .join(' · ')
           : toolbar.onOpenResourceMenu
-            ? variant === 'side'
-              ? '继续提问，或用 @ 引用资源…'
-              : '输入消息，@ 挂资源，/ 挂技能；Shift+Enter 换行'
+            ? '继续提问，或用 @ 引用资源…'
             : images && !imageRestriction(input)
               ? '继续提问，或粘贴图片…'
               : '继续提问…')
@@ -299,38 +294,37 @@ function followUpActions(follow: InputFacts['followUp']) {
 /** One interaction policy. Providers retain ownership of drafts, receipts and dispatch. */
 export function ProjectConversation({ session }: { session: ProjectSession }) {
   const { variant, timelineKey, status, submissions, workbenchSessionId } = session
+  const canOpenTab = variant === 'side' && workbenchSessionId !== undefined
   const tabOpen = useTabStore(
     (state) =>
-      variant === 'side' &&
-      workbenchSessionId !== undefined &&
+      canOpenTab &&
       state.tabs.some((tab) =>
         isConversationTab(tab, session.context.activeWorkspaceRef, workbenchSessionId),
       ),
   )
-  const openTab =
-    variant === 'side' && workbenchSessionId !== undefined
-      ? () => {
-          const ref = session.context.activeWorkspaceRef
-          const opened =
-            ref.kind === 'remote'
-              ? openRemoteConversationInWorkbench(workbenchSessionId, ref)
-              : workbenchSessionId && openConversationInWorkbench(workbenchSessionId)
-          if (!opened) {
-            useToastStore.getState().show('会话已失效或项目已切换', 'error')
-            return
-          }
-          const { activeTabId } = useTabStore.getState()
-          if (!activeTabId) return
-          requestAnimationFrame(() => {
-            if (useTabStore.getState().activeTabId !== activeTabId) return
-            document
-              .querySelector<HTMLTextAreaElement>(
-                `[data-workbench-content-tab="${CSS.escape(activeTabId)}"] [data-agent-landmark="composer"] textarea`,
-              )
-              ?.focus()
-          })
+  const openTab = canOpenTab
+    ? () => {
+        const ref = session.context.activeWorkspaceRef
+        const opened =
+          ref.kind === 'remote'
+            ? openRemoteConversationInWorkbench(workbenchSessionId, ref)
+            : workbenchSessionId && openConversationInWorkbench(workbenchSessionId)
+        if (!opened) {
+          useToastStore.getState().show('会话已失效或项目已切换', 'error')
+          return
         }
-      : undefined
+        const { activeTabId } = useTabStore.getState()
+        if (!activeTabId) return
+        requestAnimationFrame(() => {
+          if (useTabStore.getState().activeTabId !== activeTabId) return
+          document
+            .querySelector<HTMLTextAreaElement>(
+              `[data-workbench-content-tab="${CSS.escape(activeTabId)}"] [data-agent-landmark="composer"] textarea`,
+            )
+            ?.focus()
+        })
+      }
+    : undefined
   const timeline = useMemo(() => {
     if (!submissions?.items.length) return session.timeline
     const { conversationId, workspaceKey, items } = submissions
@@ -375,7 +369,6 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     value: input.value,
     onValueChange: input.onChange,
   })
-  const workspaceName = workspaceRefLabel(session.context.activeWorkspaceRef)
   const workspaceKey = workspaceRefKey(session.context.activeWorkspaceRef)
   const suggestionsEnabled = useSettingsStore((s) => s.settings.promptSuggestions !== false)
   const steerKey = useCommandShortcutLabel(AGENT_FOLLOW_UP.supplement.id)
@@ -455,7 +448,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     if (files.length) addImages(files)
     if (errors.length) notify(errors.join('、'))
   }
-  const presentation = composerPresentation(input, variant, steerKey, preparation)
+  const presentation = composerPresentation(input, steerKey, preparation)
   const submit = usePreparedImageSend(
     preparation,
     images,
@@ -607,10 +600,6 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
             diagnostics: session.diagnostics,
             status: working ? { ...status, label, tone: 'working' } : status,
           },
-          contextChips:
-            variant === 'center'
-              ? buildActiveContextChips(session.context).filter((chip) => chip.kind !== 'workspace')
-              : [],
           activities: session.activities ?? [],
           permissions:
             session.pinned || input.reading
@@ -620,17 +609,6 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
           onOpenFilePath: openFile,
           restoreArchived: session.restoreArchived,
           costLabel: session.cost == null ? null : '费用 $' + session.cost.toFixed(4),
-          empty: {
-            title: session.syncing
-              ? '正在同步会话…'
-              : workspaceName
-                ? `我们应该在 ${workspaceName} 中构建什么？`
-                : '开始工作',
-            description: 'Agent 会以当前工作空间和上下文栏中的目标作为操作边界。',
-            suggestions: toolbar.onOpenResourceMenu
-              ? ['打开网页并整理资料', '新建 Markdown 草稿', '继续当前工作空间任务']
-              : ['分析当前工作空间', '检查最近修改', '继续已有任务'],
-          },
         }}
       />
     </RemoteConversationTerminal.Provider>

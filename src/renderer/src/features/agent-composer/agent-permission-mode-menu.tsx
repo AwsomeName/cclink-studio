@@ -9,7 +9,6 @@ export function AgentPermissionModeMenu({
   mode,
   running,
   activeMode,
-  compact = false,
   disabled,
   disabledReason,
   onChange,
@@ -19,7 +18,6 @@ export function AgentPermissionModeMenu({
 }: {
   /** Local interactive conversation only. */
   machineAccess?: MachineAccessControl
-  compact?: boolean
   mode?: PermissionMode
   running?: boolean
   activeMode?: PermissionMode
@@ -46,9 +44,8 @@ export function AgentPermissionModeMenu({
           (selected ? `Studio 权限模式（本地与远程共用）: ${selected.label}` : '查看执行权限')
         }
       >
-        {compact ? null : <IconCircle size={8} filled color={selected?.color} />}
         <span className="agent-mode-btn-label">
-          {running && mode && activeMode !== mode ? '下轮 · ' : compact ? '权限：' : null}
+          {running && mode && activeMode !== mode ? '下轮 · ' : '权限：'}
           {machineAccess?.enabled ? '全机 · ' : null}
           {selected?.label ?? '由远端管理'}
         </span>

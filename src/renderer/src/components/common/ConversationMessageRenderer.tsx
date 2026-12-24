@@ -62,7 +62,7 @@ const MessageTime = memo(function MessageTime({ timestamp }: { timestamp: number
 
 export const ConversationMessageRenderer = memo(function ConversationMessageRenderer({
   message,
-  showAuthor = false,
+  surface = 'center',
   conversationId,
   workspaceKey,
   onOpenFilePath,
@@ -72,7 +72,8 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   detached = false,
 }: {
   message: AgentMessage
-  showAuthor?: boolean
+  /** Navigation destination for branches. Message presentation is independent of position. */
+  surface?: 'side' | 'center'
   conversationId: string
   workspaceKey: string | null
   onOpenFilePath?: (path: string) => void
@@ -104,7 +105,6 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
     const conversation = state.conversations[conversationId]
     return supportsConversationCommands(conversation) && workspaceKey === activeWorkspaceKey
   })
-  const surface = showAuthor ? ('side' as const) : ('center' as const)
   const local = !!panelId && !detached && workspaceKey === activeWorkspaceKey
   const branchable = useAgentStore(
     (s) =>
@@ -148,7 +148,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   const speechText = message.isStreaming
     ? ''
     : message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n\n')
-  const hasAuthor = showAuthor && message.role === 'assistant'
+  const hasAuthor = message.role === 'assistant'
   const actions =
     copyText || speechText.trim() ? (
       <div className="message-actions" role="group" aria-label="消息操作">

@@ -21,7 +21,6 @@ it('keeps an open assistant message on the Studio clock across time zone changes
       <ConversationMessageRenderer
         conversationId="history"
         workspaceKey={null}
-        showAuthor
         message={{ id: 'reply', role: 'assistant', timestamp, rawText: '', content: [] }}
       />
     </>

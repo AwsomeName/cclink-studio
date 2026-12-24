@@ -23,6 +23,22 @@ afterAll(() => {
 })
 
 describe('AgentPanelView product contract', () => {
+  it.each(['idle', 'messages', 'running', 'error', 'permission'] as const)(
+    'renders identical %s content in either position',
+    (scenario) => {
+      for (const runtime of ['local', 'remote'] as const) {
+        const view = model(runtime, scenario)
+        const side = renderToStaticMarkup(<AgentPanelView model={view} />)
+        view.variant = 'center'
+        const center = renderToStaticMarkup(<AgentPanelView model={view} />)
+        expect(
+          center
+            .replace('agent-panel-center', 'agent-panel-side')
+            .replace('data-agent-panel-variant="center"', 'data-agent-panel-variant="side"'),
+        ).toBe(side)
+      }
+    },
+  )
   it('shows the end of long reminder approvals as scrollable plain text alongside the task ID', () => {
     const view = model('local', 'permission')
     view.permissions[0].rows = [
@@ -214,7 +230,7 @@ describe('AgentPanelView product contract', () => {
   })
 
   it.each(['local', 'remote'] as const)(
-    'places the %s tab button between status and diagnostics only in the side panel',
+    'places the %s tab button between status and diagnostics when available',
     (runtime) => {
       const view = model(runtime, 'idle')
       view.header.openTab = vi.fn()
@@ -223,7 +239,7 @@ describe('AgentPanelView product contract', () => {
       expect(html).toMatch(
         /role="status".*待审批.*data-agent-action="open-tab".*aria-label="在中间 Tab 打开".*data-agent-action="diagnostics"/s,
       )
-      view.variant = 'center'
+      view.header.openTab = undefined
       expect(renderToStaticMarkup(<AgentPanelView model={view} />)).not.toContain(
         'data-agent-action="open-tab"',
       )
@@ -241,13 +257,15 @@ describe('AgentPanelView product contract', () => {
     expect(html).not.toContain('<select')
   })
 
-  it('shows a center chat title once and no empty context row', () => {
-    const view = { ...model('remote', 'idle'), variant: 'center' as const, contextChips: [] }
+  it('shows a center chat title once and no context bar', () => {
+    const view = { ...model('remote', 'idle'), variant: 'center' as const }
     view.header = { ...view.header, title: '远程会话标题' }
     const html = renderToStaticMarkup(<AgentPanelView model={view} />)
-    expect(html.split('远程会话标题')).toHaveLength(2)
+    expect(html.match(/>远程会话标题</g)).toHaveLength(1)
     expect(html).not.toContain('<select')
     expect(html).not.toContain('agent-context-bar')
+    expect(html).toContain('agent-chat-compact')
+    expect(html).toContain('agent-input-top-slot')
   })
 
   it('shows image upload progress and exposes a dedicated cancel action', () => {
@@ -388,13 +406,14 @@ describe('AgentPanelView product contract', () => {
     expect(compactHtml).toContain('class="agent-chat-note"')
 
     const centerHtml = renderToStaticMarkup(<AgentPanelView model={centerLocal} />)
-    expect(centerHtml).toContain('data-agent-landmark="context"')
+    expect(centerHtml).not.toContain('data-agent-landmark="context"')
     expect(centerHtml).toContain('data-agent-action="diagnostics"')
-    expect(centerHtml).not.toContain('agent-input-top-slot')
-    expect(centerHtml).toContain('agent-resource-bar-label')
-    expect(centerHtml).toContain('agent-skill-strip-label')
-    expect(centerHtml).toContain('@ LCD.PcbDoc')
-    expect(centerHtml).toContain('agent-context-usage-btn critical')
+    expect(centerHtml).toContain('agent-chat-compact')
+    expect(centerHtml).toContain('agent-input-top-slot')
+    expect(centerHtml).not.toContain('agent-resource-bar-label')
+    expect(centerHtml).not.toContain('agent-skill-strip-label')
+    expect(centerHtml).not.toContain('@ LCD.PcbDoc')
+    expect(centerHtml).toContain('agent-chat-usage-button critical')
   })
 })
 
@@ -515,7 +534,6 @@ function model(
       status: { tone: 'ready', label: '已就绪', detail: '已就绪' },
       diagnostics: { state: 'enabled', label: '诊断', onInvoke: () => undefined },
     },
-    contextChips: [{ id: 'workspace', kind: 'workspace', label: '/workspace', detail: runtime }],
     notices:
       scenario === 'error'
         ? [{ id: 'error', tone: 'error', title: 'Agent 离线', detail: '连接失败' }]
@@ -558,7 +576,6 @@ function model(
             },
           ]
         : [],
-    empty: { title: '开始工作', description: '描述' },
     composer: {
       value: '',
       placeholder: '输入消息',

@@ -45,12 +45,42 @@ try {
     const { useUIStore } = await import('/src/stores/ui-store.ts')
     useUIStore.getState().setAgentPanelMode('right', 'user')
     useUIStore.getState().setAgentPanelWidth(350)
+    const { useAgentStore } = await import('/src/stores/agent-store.ts')
+    const messages = [
+      ['user', '项目计划里还有哪些待办？'],
+      ['assistant', '还有两项待办。\n\n1. 核对设计稿里的项目名称。\n2. 补齐验收日期和负责人。'],
+      ['user', '先核对名称，保留我的标注。'],
+      ['assistant', '两份文档的项目名称一致。个人标注已保留，验收日期和负责人仍待补充。'],
+    ].map(([role, text], index) => ({
+      id: 'example-' + index,
+      timestamp: Date.now() - (4 - index) * 60000,
+      role,
+      rawText: text,
+      content: [{ type: 'text', text }],
+    }))
+    useAgentStore.setState(({ conversations, activeConversationId: id }) => ({
+      messages,
+      conversations: { ...conversations, [id]: { ...conversations[id], messages } },
+    }))
   }, workspace)
   const side = page.locator('.agent-panel-side')
   const button = side.locator('[data-agent-action="open-tab"]')
   const input = side.locator('[data-agent-landmark="composer"] textarea')
   const center = page.locator('.workbench-content .agent-panel-center')
   const composer = center.locator('[data-agent-landmark="composer"] textarea')
+  const presentation = (panel) =>
+    panel.evaluate((node) => {
+      const color = (selector) => getComputedStyle(node.querySelector(selector)).backgroundColor
+      return {
+        header: color('.agent-panel-header:has(.agent-panel-header-main)'),
+        card: color('.agent-input-card'),
+        slot: color('.agent-input-card .agent-input-top-slot'),
+        actions: [...node.querySelectorAll('[data-agent-action]')]
+          .map((action) => action.dataset.agentAction)
+          .filter((name) => name !== 'open-tab'),
+        placeholder: node.querySelector('textarea.agent-input').placeholder,
+      }
+    })
   for (const transport of ['local', 'cclink', 'cclink-draft', 'codexhost', 'codexhost-draft']) {
     if (transport !== 'local')
       await page.evaluate(async (scenario) => {
@@ -126,6 +156,51 @@ try {
     assert.equal(await button.getAttribute('data-tab-open'), 'true')
     assert.equal(await composer.inputValue(), draft)
     assert.equal(await center.locator('[data-agent-action="open-tab"]').count(), 0)
+    if (transport === 'local') {
+      for (const panel of [side, center]) {
+        await panel.locator('.agent-chat-author time').first().waitFor()
+        assert.equal(await panel.locator('.agent-chat-author time').count(), 2)
+        assert.equal(await panel.locator('.agent-message .message-actions').count(), 4)
+      }
+      await center.locator('.conversation-edit-title').click()
+      await center.getByLabel('会话标题').fill('核对项目计划')
+      await center.getByLabel('个人标注').fill('检查草稿和资源')
+      await center.getByRole('button', { name: '保存', exact: true }).click()
+      for (const panel of [side, center]) {
+        assert.equal(
+          await panel.locator('.conversation-edit-title strong').textContent(),
+          '核对项目计划',
+        )
+        assert.equal(await panel.locator('.agent-chat-note').textContent(), '检查草稿和资源')
+      }
+      await side.locator('.agent-chat-note').click()
+      await side.getByLabel('会话标题').press('Escape')
+      assert.equal(await composer.inputValue(), draft)
+    }
+    if (process.env.CCLINK_AGENT_PAGE_EVIDENCE) {
+      const evidence = process.env.CCLINK_AGENT_PAGE_EVIDENCE
+      await mkdir(evidence, { recursive: true })
+      await page.screenshot({ path: join(evidence, 'session-tab-' + transport + '.png') })
+    }
+    const expected = await presentation(side)
+    assert.deepEqual(await presentation(center), expected, transport)
+    assert.equal(expected.actions.filter((action) => action === 'contextUsage').length, 1)
+    for (const panel of [center, side]) {
+      assert.equal(
+        await panel.locator('.agent-context-bar, .agent-resource-bar, .agent-skill-strip').count(),
+        0,
+      )
+      await panel.locator('[data-agent-action="contextUsage"]').click()
+      await page.locator('.agent-context-usage-menu').waitFor()
+      await page.keyboard.press('Escape')
+      await page.locator('.agent-context-usage-menu').waitFor({ state: 'hidden' })
+      if (transport === 'local') {
+        await panel.locator('.agent-resource-empty-trigger').click()
+        await page.locator('.agent-resource-menu').waitFor()
+        await page.keyboard.press('Escape')
+        await page.locator('.agent-resource-menu').waitFor({ state: 'hidden' })
+      }
+    }
     await composer.fill(draft + '-edit')
     assert.equal(await input.inputValue(), draft + '-edit')
     await button.press('Enter')
@@ -138,6 +213,30 @@ try {
         .map((t) => t.id)
     })
     assert.equal(ids.length, 1)
+    if (transport === 'local') {
+      const originalId = await page.evaluate(async () => {
+        const { useAgentStore } = await import('/src/stores/agent-store.ts')
+        return useAgentStore.getState().activeConversationId
+      })
+      await input.fill('/new')
+      await input.press('Enter')
+      await page.waitForFunction(async (id) => {
+        const { useAgentStore } = await import('/src/stores/agent-store.ts')
+        return useAgentStore.getState().activeConversationId !== id
+      }, originalId)
+      await input.fill('另一条未发消息')
+      assert.equal(await composer.inputValue(), '')
+      await composer.fill(draft + '-edit')
+      assert.equal(await input.inputValue(), '另一条未发消息')
+      await page.evaluate(async (id) => {
+        const { useAgentStore } = await import('/src/stores/agent-store.ts')
+        useAgentStore.getState().switchConversation(id)
+      }, originalId)
+      await page.waitForFunction(
+        (value) => document.querySelector('.agent-panel-side textarea')?.value === value,
+        draft + '-edit',
+      )
+    }
     if (transport === 'codexhost') {
       const select = (id) =>
         page.evaluate(async (selectedSessionId) => {

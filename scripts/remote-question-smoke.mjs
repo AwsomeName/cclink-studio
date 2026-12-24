@@ -342,17 +342,15 @@ try {
         overflow: list.scrollWidth > list.clientWidth,
       }
     }, width)
-    const inset = variant === 'side' ? 10 : Math.max(16, (width - 960) / 2)
+    const inset = Math.max(10, (width - 1000) / 2)
     const column = [layout.main[0] + inset, layout.main[1] - inset]
     assert.deepEqual(layout.reply, column, variant + ' reply at ' + width)
     assert.deepEqual(layout.queue, column)
     assert.deepEqual(layout.permission, column)
-    if (variant === 'side') {
-      assert(
-        layout.selectorLabels.every((size) => size >= 28),
-        'collapsed selector at ' + width,
-      )
-    }
+    assert(
+      layout.selectorLabels.every((size) => size >= 28),
+      variant + ' collapsed selector at ' + width,
+    )
     assert.equal(layout.userRight, layout.reply[1])
     assert.deepEqual(layout.activity, layout.reply)
     assert.deepEqual(layout.input, layout.reply)
@@ -363,7 +361,6 @@ try {
     assert.equal(layout.toolbarOverflow, false, 'toolbar overflow at ' + width)
     assert.equal(layout.overflow, false)
   }
-  for (const width of [2360, 960, 840, 720, 453, 360, 320]) await checkColumn(width, 'center')
   async function setVariant(variant) {
     await host.evaluate((node, variant) => {
       node.style.left = variant === 'side' ? 'auto' : '0'
@@ -371,8 +368,11 @@ try {
     }, variant)
     await host.locator('.agent-panel-' + variant).waitFor()
   }
-  await setVariant('side')
-  for (const width of [960, 420, 350, 320, 280, 220]) await checkColumn(width, 'side')
+  for (const variant of ['center', 'side']) {
+    await setVariant(variant)
+    for (const width of [2360, 1020, 960, 840, 720, 453, 420, 360, 350, 320, 280, 220])
+      await checkColumn(width, variant)
+  }
   await host.locator('.agent-follow-up-toggle').click()
   const followUp = host.locator('.agent-follow-up-menu')
   await followUp.waitFor()
@@ -392,7 +392,7 @@ try {
   await separator.dblclick()
   await host.locator('.agent-composer-wrap.resized').waitFor({ state: 'detached' })
   await composer.fill('')
-  // Resize only the pane. Above 992px the composer moves without changing width.
+  // Resize only the pane. Above 1020px the composer moves without changing width.
   for (const action of ['addContext', 'role', 'permissionMode', 'contextUsage', 'runtime']) {
     await host.evaluate((node) => (node.style.width = '1000px'))
     const trigger = host.locator('[data-agent-action="' + action + '"]')
@@ -677,8 +677,8 @@ try {
   assert.deepEqual(answers[0], answers[1])
   // Identical session facts must produce the same layout regardless of the source.
   const panel = page.locator('#project-chat-smoke .agent-panel')
-  await page.evaluate(() => window.questionSmoke.variant('side'))
-  await panel.locator('.agent-input-top-slot').waitFor()
+  await host.evaluate((node) => (node.style.width = '320px'))
+  await setVariant('side')
   const input = panel.locator('textarea.agent-input')
   await page.mouse.move(0, 0)
   for (const theme of ['light', 'dark']) {
@@ -791,9 +791,9 @@ try {
         ok: true,
         remoteWasStubbed: true,
         checked: [
-          'centered timeline, inline reviews, image actions and toolbar from 320 to 2360 px',
+          'same timeline, inline reviews, image actions and toolbar in both positions from 220 to 2360 px',
           'five open toolbar menus follow their triggers when only the pane resizes',
-          'side column, selector labels, resized draft and follow-up menu from 220 to 960 px',
+          'selector labels, resized draft and narrow follow-up menu',
           'open @ and / menus follow the composer in both layouts when only the pane resizes',
           'single toolbar at 320, 420 and 820 px',
           'local and remote action positions match',

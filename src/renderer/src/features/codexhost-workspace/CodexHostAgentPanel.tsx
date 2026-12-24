@@ -900,7 +900,7 @@ function CodexHostController({
   const facts: ProjectSession = {
     fileWorkspace: workspaceRef,
     runtime: 'remote',
-    context: { activeWorkspaceRef: workspaceRef, scope: { kind: 'all' } },
+    context: { activeWorkspaceRef: workspaceRef },
     variant,
     timelineKey: JSON.stringify([workspaceRefKey(workspaceRef), sessionId]),
     onCompletionViewed:

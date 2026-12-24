@@ -79,21 +79,10 @@
   min-width: 0;
   min-height: 0;
 }
-.agent-workspace-chat > .agent-panel {
-  border-left: 0;
-}
 .agent-workspace [hidden] {
   display: none !important;
 }
 
-.agent-composer-toolbar:has(.agent-conversation-usage) {
-  flex-wrap: wrap;
-}
-.agent-conversation-usage {
-  flex: 0 0 100%;
-  color: var(--text-secondary);
-  font-size: 11px;
-}
 .conversation-managed-row {
   position: relative;
 }
@@ -183,8 +172,9 @@
   justify-content: space-between;
 }
 
-/* The side chat uses the approved compact panel proportions and theme tokens. */
-.agent-workspace {
+/* Workbench tabs are mounted outside the agent workspace. */
+.agent-workspace,
+.agent-chat-compact {
   --chat-bg: #191c20;
   --chat-header: #12151b;
   --chat-header-accent: #5ea8ff;
@@ -241,11 +231,11 @@
   --chat-green-border: rgba(129, 182, 156, 0.34);
   --chat-green-ink: #b4dfc9;
 }
-.agent-workspace[data-agent-navigation='chat'] {
+.agent-chat-compact {
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
   -webkit-font-smoothing: antialiased;
 }
-[data-theme='light'] .agent-workspace {
+[data-theme='light'] :is(.agent-workspace, .agent-chat-compact) {
   --chat-header: var(--chat-bg);
   --chat-header-accent: var(--chat-blue);
   --chat-bg: #fafbfc;
@@ -437,16 +427,6 @@
   opacity: 1;
   color: var(--chat-ink);
   background: var(--chat-chip-close-hover-bg);
-}
-.agent-panel-center .agent-chat-note {
-  display: flex;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-.agent-panel-center .agent-chat-edit-icon {
-  margin-left: 4px;
 }
 .agent-chat-compact .agent-chat-note {
   align-self: flex-start;
@@ -652,7 +632,7 @@
   border: 1px solid var(--chat-line);
 }
 .agent-chat-compact .agent-composer-wrap {
-  padding: 8px 10px 10px;
+  padding: 8px 0 10px;
 }
 .agent-chat-compact .agent-composer-wrap .agent-input-card {
   margin: 0;
