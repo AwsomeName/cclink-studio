@@ -1306,7 +1306,15 @@ export function projectTurns(
       const id = JSON.stringify([turn.id, item.id])
       if (item.kind === 'user') {
         reply = undefined
+        const resources = item.imageAssetIds?.map((imageAssetId, index) => ({
+          id: id + ':image:' + index,
+          kind: 'image' as const,
+          label: '图片 ' + (index + 1),
+          ref: { type: 'image' as const, imageAssetId: imageAssetId ?? undefined },
+        }))
+        const unavailable = (item.images ?? 0) - (resources?.length ?? 0)
         push({
+          ...(resources?.length ? { resources } : {}),
           id,
           role: 'user',
           timestamp: turn.startedAt ?? 0,
@@ -1316,7 +1324,11 @@ export function projectTurns(
               text:
                 (synced?.includes(id) ? '同步追加 · ' : '') +
                 item.text +
-                (item.images ? (item.text ? '\n\n' : '') + '🖼 ' + item.images + ' 张图片' : ''),
+                (unavailable > 0
+                  ? (item.text ? '\n\n' : '') +
+                    unavailable +
+                    ' 张图片不可用，远端未返回可预览的图片'
+                  : ''),
             },
           ],
           // What the user typed: copying and the ↑ history must not pick up our own marks.

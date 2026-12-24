@@ -45,6 +45,12 @@ export interface ProjectedSnapshot {
 }
 
 export interface ProjectionHints {
+  projectImages?: (
+    turnId: string,
+    clientId: unknown,
+    first: boolean,
+    parts: unknown[],
+  ) => (string | null)[]
   /** Turns Studio itself asked to stop, or denied an approval in. */
   reasons: Map<string, CodexHostInterruptReason>
   /** Turns Studio is stopping right now. */
@@ -166,8 +172,13 @@ export function projectSnapshot(
       const exhausted =
         state === 'failed' && codexUsageLimit(record(turn['error'])['codexErrorInfo'])
       const raw = turn['items']
+      let firstUser = true
       const items = (Array.isArray(raw) ? raw : [])
-        .map((item) => projectItem(record(item)))
+        .map((item) => {
+          const projected = projectItem(record(item), id, firstUser, hints.projectImages)
+          if (projected?.kind === 'user') firstUser = false
+          return projected
+        })
         .filter((item): item is CodexHostItemView => item !== null)
       suggestion = undefined
       for (const item of items) {
@@ -241,7 +252,12 @@ export function userRequest(value: string): string {
   return at < 0 ? value : value.slice(at + marker.length)
 }
 
-function projectItem(item: Record<string, unknown>): CodexHostItemView | null {
+function projectItem(
+  item: Record<string, unknown>,
+  turnId: string,
+  first: boolean,
+  projectImages: ProjectionHints['projectImages'],
+): CodexHostItemView | null {
   const id = text(item['id']) ?? ''
   switch (item['type']) {
     case 'userMessage': {
@@ -251,13 +267,15 @@ function projectItem(item: Record<string, unknown>): CodexHostItemView | null {
         .filter((part) => part['type'] === 'text' && typeof part['text'] === 'string')
         .map((part) => part['text'] as string)
         .join('\n')
-      // Image bytes stay on the Host; the view only says how many were sent.
-      const images = content.filter((part) => {
+      const parts = content.filter((part) => {
         const type = record(part)['type']
         return type === 'image' || type === 'localImage'
-      }).length
+      })
+      const images = parts.length
+      const assets = images ? projectImages?.(turnId, item.clientId, first, parts) : undefined
       return {
         kind: 'user',
+        ...(assets?.some(Boolean) ? { imageAssetIds: assets } : {}),
         id,
         text: clip(images ? userRequest(value) : originalRemotePrompt(value)),
         ...(images ? { images } : {}),

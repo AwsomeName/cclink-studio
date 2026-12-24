@@ -49,6 +49,7 @@ import { legacyAgentProfileRefToRoleRef } from '../../shared/agent-profile'
 interface AgentIpcDeps {
   getHubWorkspacePath: () => string | undefined
   messageImageRoot?: string
+  readTransientMessageImage?: (conversationId: string, assetId: string) => string | null | undefined
   trustedRendererGuard: TrustedRendererGuard
   getAgentBridge: () => AgentBridge | null
   getAgentRuntimeStateStore?: () => AgentRuntimeStateStore | null
@@ -275,6 +276,9 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
   })
   handle(agentIpc.readMessageImage, async (_event, conversationId, assetId) => {
     try {
+      const transient = deps.readTransientMessageImage?.(conversationId, assetId)
+      if (transient === null) return { success: false as const, error: '远端图片不可用' }
+      if (transient) return { success: true as const, dataUrl: transient }
       if (!messageImages) return { success: false as const, error: '图片附件存储不可用' }
       return { success: true as const, dataUrl: await messageImages.read(conversationId, assetId) }
     } catch {

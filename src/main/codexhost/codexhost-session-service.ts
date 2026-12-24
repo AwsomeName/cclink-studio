@@ -67,6 +67,7 @@ import type { CodexHostConnection } from './codexhost-connection-store'
 import type { CodexHostConnections } from './codexhost-remote-provider'
 import { parseCodexHostOrigin } from './codexhost-origin'
 import { SnapshotTurns, knownTurns, restoreTurns } from './codexhost-snapshot-turns'
+import { CodexHostMessageImages } from './codexhost-message-images'
 import { projectSnapshot } from './codexhost-session-projection'
 import type { CodexHostSessionStore } from './codexhost-session-store'
 import { RECENT_TURNS, readOlderTurns, readTurnPage } from './codexhost-turn-history'
@@ -162,6 +163,7 @@ interface OwnedTurn {
 
 interface SessionRuntime {
   delivery?: CodexHostDelivery
+  pendingImages?: ReturnType<CodexHostMessageImages['submitted']>
   unresolvedHandoff?: {
     input: CodexHostHandoffInput
     previous: Set<string>
@@ -303,6 +305,14 @@ export class CodexHostSessionService {
   private readonly now: () => number
   private disposed = false
   private readonly offResume?: () => void
+  private readonly images = new CodexHostMessageImages()
+
+  readMessageImage(scope: string, assetId: string) {
+    if (this.disposed || !this.runtimes.has(scope)) return
+    const session = this.session(scope)
+    if (!this.options.connections.get(session.machineId)) return
+    return this.images.read(sessionKey(session), assetId)
+  }
 
   constructor(private readonly options: CodexHostSessionServiceOptions) {
     this.now = options.now ?? Date.now
@@ -593,6 +603,7 @@ export class CodexHostSessionService {
     if (!runtime) return
     this.invalidate(runtime)
     for (const link of this.links.values()) link.recent?.forget(id)
+    this.images.forget(id)
     this.runtimes.delete(id)
   }
 
@@ -621,6 +632,8 @@ export class CodexHostSessionService {
 
   credentialsChanged(machineId: string): void {
     this.permissionsChanged(machineId)
+    for (const id of this.runtimes.keys())
+      if (this.machineOf(id) === machineId) this.images.forget(id)
     const link = this.links.get(machineId)
     if (!link) return
     this.stopLink(machineId, link)
@@ -909,6 +922,7 @@ export class CodexHostSessionService {
     if (runtime.delivery.state !== 'unknown' || runtime.delivery.messageId !== messageId)
       throw new CodexHostSessionError('STALE', '消息状态已变化，请刷新原会话')
     runtime.delivery = undefined
+    runtime.pendingImages = undefined
   }
 
   private ordinaryThread(key: string) {
@@ -1494,11 +1508,16 @@ export class CodexHostSessionService {
           }),
       )
       if (matches.length === 1) {
+        if (runtime.pendingImages?.clientId === runtime.delivery.messageId) {
+          this.images.confirm(key, text(matches[0].id)!, runtime.pendingImages)
+          runtime.pendingImages = undefined
+        }
         runtime.delivery = { ...runtime.delivery, state: 'accepted' }
         if (watched) watched.lastSend = 'confirmed-by-snapshot'
       }
     }
-    let projected = projectSnapshot(snapshot, runtime)
+    const hints = { ...runtime, projectImages: this.images.project.bind(this.images, key) }
+    let projected = projectSnapshot(snapshot, hints)
     // A changed event may beat the acknowledgement of turn/start. Don't surface a
     // transient manual card or assume ownership until we know the actual turn ID.
     if (automatic && runtime.starting && projected.interactions.length) {
@@ -1591,7 +1610,7 @@ export class CodexHostSessionService {
         )
           throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
       }
-      if (handled.size) projected = projectSnapshot(snapshot, runtime, handled)
+      if (handled.size) projected = projectSnapshot(snapshot, hints, handled)
     }
     return {
       session,
@@ -1873,7 +1892,7 @@ export class CodexHostSessionService {
     const link = this.links.get(machineId)
     if (link) this.stopLink(machineId, link)
     for (const id of this.runtimes.keys())
-      if (this.machineOf(id) === machineId) this.runtimes.delete(id)
+      if (this.machineOf(id) === machineId) this.clearRuntime(id)
     this.options.store.forgetMachine(machineId, this.directory.forgetMachine(machineId))
   }
 
@@ -1882,6 +1901,7 @@ export class CodexHostSessionService {
     this.offResume?.()
     this.permissionsChanged()
     for (const [id, link] of this.links) this.stopLink(id, link)
+    this.images.clear()
     this.directory.dispose()
   }
 
@@ -1905,6 +1925,7 @@ export class CodexHostSessionService {
     const link = this.links.get(connection.id)
     const attempt = link?.attempt
     runtime.delivery = undefined
+    runtime.pendingImages = undefined
     if (link) link.lastSend = 'submitting'
     const prompt = prepareRemotePrompt(
       message,
@@ -1922,6 +1943,9 @@ export class CodexHostSessionService {
       )!,
       (text) => text.length <= MAX_MESSAGE_CHARS,
     )
+    const receipt = images.length
+      ? this.images.submitted(sessionKey(session), messageId, images)
+      : undefined
     const starting = client.chat('turn/start', {
       threadId,
       clientUserMessageId: messageId,
@@ -1934,6 +1958,8 @@ export class CodexHostSessionService {
       const started = await starting
       id = text(record(started['turn'])['id']) ?? text(started['turnId'])
       if (!id) throw new CodexHostError('protocol', '未收到轮次编号')
+      if (receipt && !this.disposed && runtime.generation === generation)
+        this.images.confirm(sessionKey(session), id, receipt)
       if (link) link.lastSend = 'accepted'
     } catch (error) {
       const mapped = this.mapError(error, connection, attempt)
@@ -1948,6 +1974,7 @@ export class CodexHostSessionService {
       }
       if (link)
         link.lastSend = 'unconfirmed-' + (error instanceof CodexHostError ? error.code : 'error')
+      runtime.pendingImages = receipt
       runtime.delivery = { messageId, state: 'unknown' }
       throw new CodexHostSessionError(
         'DELIVERY_UNKNOWN',

@@ -170,6 +170,7 @@ import { CodexHostSlotAdapter } from '../codexhost/codexhost-slot-adapter'
 import { CodexHostRemoteProvider } from '../codexhost/codexhost-remote-provider'
 import { convertRemoteStep } from '../cad/remote-step-conversion'
 import { registerCodexHostWorkspaceIpc } from '../codexhost/codexhost-workspace-ipc'
+import { scopedSessionId } from '../codexhost/codexhost-session-key'
 import { CodexHostSessionService } from '../codexhost/codexhost-session-service'
 import { CodexHostSessionStore } from '../codexhost/codexhost-session-store'
 import {
@@ -1757,6 +1758,10 @@ export async function bootstrapMainProcessServices(
   registerAgentIpc({
     getHubWorkspacePath: () => runtime.workspaceStateService?.getFixedSpaces().hub?.workspacePath,
     messageImageRoot: join(app.getPath('userData'), 'agent-message-images'),
+    readTransientMessageImage: (id, assetId) =>
+      scopedSessionId(id)
+        ? (runtime.codexHostSessionService?.readMessageImage(id, assetId) ?? null)
+        : undefined,
     trustedRendererGuard: runtime.trustedRendererGuard,
     getAgentBridge: () => runtime.agentBridge,
     getAgentRuntimeStateStore: () => runtime.agentRuntimeStateStore,

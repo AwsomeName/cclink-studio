@@ -127,7 +127,7 @@ export type CodexHostTurnState =
 export type CodexHostInterruptReason = 'stopped' | 'denied' | 'host-restart'
 
 export type CodexHostItemView =
-  | { kind: 'user'; id: string; text: string; images?: number }
+  | { kind: 'user'; id: string; text: string; images?: number; imageAssetIds?: (string | null)[] }
   | { kind: 'assistant'; id: string; text: string }
   | {
       kind: 'command'

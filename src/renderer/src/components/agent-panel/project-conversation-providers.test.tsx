@@ -273,6 +273,44 @@ it.each(['cclink', 'codexhost'] as const)(
     ])
   },
 )
+it('opens the shared image preview for a synchronized CodexHost image-only message', async () => {
+  const dataUrl = 'data:image/png;base64,AQID'
+  const readMessageImage = vi.fn(async () => ({ success: true, dataUrl }))
+  Object.assign(window.cclinkStudio, { agent: { readMessageImage } })
+  Object.assign(window.cclinkStudio.codexHostWorkspace, {
+    readSession: async () =>
+      ok({
+        session: summary('s'),
+        link: 'online',
+        interactions: [],
+        epoch: 'test',
+        turns: [
+          {
+            id: 't',
+            state: 'completed',
+            items: [
+              { kind: 'user', id: 'u', text: '', images: 2, imageAssetIds: ['asset', null] },
+              { kind: 'user', id: 'old', text: '之前的消息', images: 1 },
+            ],
+          },
+        ],
+      }),
+  })
+  await show(ref)
+  await act(async () => useCodexHostSessionStore.getState().select(ref, 's'))
+  expect(readMessageImage).toHaveBeenCalledWith('s', 'asset')
+  const image = host.querySelector<HTMLImageElement>('.agent-message.user .message-image-preview')!
+  expect(image.src).toBe(dataUrl)
+  expect(host.querySelector('.message-image-unavailable')?.textContent).toContain('图片 2')
+  expect(host.querySelector('.agent-messages')?.textContent).toContain('1 张图片不可用')
+  await act(async () => image.click())
+  expect(document.querySelector<HTMLImageElement>('.agent-image-preview img')?.src).toBe(dataUrl)
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('[aria-label="关闭图片预览"]')!.click(),
+  )
+  expect(document.querySelector('.agent-image-preview')).toBeNull()
+})
+
 const firstImage = {
   id: 'first',
   name: 'one.png',

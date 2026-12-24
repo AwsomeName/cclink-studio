@@ -795,6 +795,143 @@ describe('CodexHostSessionService', () => {
     await expect(service.sendMessage({ sessionId: 'th1', text: ' ' })).rejects.toThrow('不能为空')
   })
 
+  it('rebuilds scoped previews from history and binds path-only echoes to the original send', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const data =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+    const png = 'data:image/png;base64,' + data
+    const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+    const session = await service.createSession({
+      ref,
+      harness: 'codex',
+      text: '',
+      images: [
+        {
+          id: 'img',
+          name: 'sent.png',
+          mediaType: 'image/png',
+          size: Buffer.from(data, 'base64').length,
+          data,
+        },
+      ],
+    })
+    const key = sessionKey(session)
+    const user = (id: string, ...content: unknown[]) => ({ id, type: 'userMessage', content })
+    const file = { type: 'localImage', path: '/h/.codex/attachments/a.png' }
+    const turn = (id: string, ...items: unknown[]) => ({ id, status: 'completed', items })
+    const old = turn(
+      't0',
+      user('u', { type: 'image', url: gif }, file, { type: 'image', url: png }),
+    )
+    client.snapshot.mockResolvedValue({
+      turnsPage: {
+        data: [old, turn('t1', user('u', file), user('extra', file)), turn('t2', user('u', file))],
+      },
+    })
+    const view = await service.readSession(key)
+    const [history, sent, another] = view.turns
+    const original = history.items[0]
+    if (original.kind !== 'user') throw Error('missing user')
+    const [first, missing, last] = original.imageAssetIds!
+    expect(missing).toBeNull()
+    expect(service.readMessageImage(key, first!)).toBe(gif)
+    expect(service.readMessageImage(key, last!)).toBe(png)
+    expect(
+      service.readMessageImage(sessionKey({ ...session, workspacePath: '/other' }), last!),
+    ).toBeUndefined()
+    expect(sent.items[0]).toMatchObject({ images: 1, imageAssetIds: [last] })
+    expect(sent.items[1]).not.toHaveProperty('imageAssetIds')
+    expect(another.items[0]).not.toHaveProperty('imageAssetIds')
+    expect(JSON.stringify(view)).not.toMatch(/base64|attachments|sent.png/)
+    expect(JSON.stringify(store.list(MACHINE, ref.path))).not.toMatch(/base64|imageAssetIds/)
+    service.credentialsChanged(MACHINE)
+    expect(service.readMessageImage(key, last!)).toBeUndefined()
+    client.call.mockImplementation(async (method: string) =>
+      method === 'thread/read' ? { thread: { status: { type: 'notLoaded' } } } : { data: [old] },
+    )
+    expect((await service.readSession(key)).turns[0].items[0]).toEqual(original)
+    expect(service.readMessageImage(key, last!)).toBe(png)
+    service.removeSession(key)
+    expect(service.readMessageImage(key, last!)).toBeUndefined()
+  })
+
+  it('only restores a path-only preview after an ambiguous send has one exact receipt', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const key = sessionKey(await service.createSession({ ref, harness: 'codex', text: 'start' }))
+    const data = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+    client.snapshot.mockResolvedValue({ turnsPage: { data: [] } })
+    client.chat.mockRejectedValueOnce(new CodexHostError('timeout', 'lost'))
+    await expect(
+      service.sendMessage({
+        sessionId: key,
+        text: '',
+        images: [
+          {
+            id: 'i',
+            name: 'a.gif',
+            mediaType: 'image/gif',
+            data,
+            size: Buffer.from(data, 'base64').length,
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'DELIVERY_UNKNOWN' })
+    const clientId = client.chat.mock.calls.at(-1)![1].clientUserMessageId
+    const turn = (id: string) => ({
+      id,
+      status: 'completed',
+      items: [
+        {
+          id: 'u',
+          type: 'userMessage',
+          clientId,
+          content: [{ type: 'localImage', path: 'host-only' }],
+        },
+      ],
+    })
+    client.snapshot.mockResolvedValueOnce({ turnsPage: { data: [turn('a'), turn('b')] } })
+    const ambiguous = await service.readSession(key)
+    expect(ambiguous.delivery?.state).toBe('unknown')
+    for (const row of ambiguous.turns) expect(row.items[0]).not.toHaveProperty('imageAssetIds')
+    client.snapshot.mockResolvedValueOnce({ turnsPage: { data: [turn('b')] } })
+    const confirmed = await service.readSession(key)
+    expect(confirmed.delivery?.state).toBe('accepted')
+    expect(confirmed.turns[0].items[0]).toMatchObject({
+      imageAssetIds: [expect.stringMatching(/\.gif$/)],
+    })
+  })
+
+  it('never loads remote URLs, paths, unsupported or oversized images into the preview', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const session = await service.createSession({ ref, harness: 'codex', text: 'hello' })
+    const invalid = [
+      'https://example.org/test.png',
+      'file:///test.jpg',
+      'data:image/svg+xml;base64,PHN2Zy8+',
+      'data:image/png;base64,AQID',
+      'data:image/png;base64,' + Buffer.alloc(6 * 1024 * 1024).toString('base64'),
+    ]
+    client.snapshot.mockResolvedValue({
+      turnsPage: {
+        data: [
+          {
+            id: 't',
+            status: 'completed',
+            items: [
+              {
+                id: 'u',
+                type: 'userMessage',
+                content: invalid.map((url) => ({ type: 'image', url })),
+              },
+            ],
+          },
+        ],
+      },
+    })
+    const view = await service.readSession(sessionKey(session))
+    expect(view.turns[0].items[0]).toEqual({ kind: 'user', id: 'u', text: '', images: 5 })
+  })
+
   it('shows only the typed words and an image count for a file-wrapped image message', async () => {
     service.setChatEnabled(MACHINE, true)
     await service.createSession({ ref, harness: 'codex', text: 'hi' })
