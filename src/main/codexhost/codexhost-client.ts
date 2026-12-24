@@ -606,7 +606,13 @@ export class CodexHostClient {
     if (!(CODEXHOST_READ_METHODS as readonly string[]).includes(method)) {
       throw new CodexHostError('protocol', `方法不在只读白名单内：${method}`)
     }
-    const body = record(await this.request('POST', '/api/ch/v1/rpc', { method, params }, options))
+    // A history page shrunk to one turn cannot shrink further, and even its summary
+    // carries the sent images as data URLs.
+    const maxBytes =
+      method === 'thread/turns/list' && params['limit'] === 1 ? MAX_SNAPSHOT_BYTES : undefined
+    const body = record(
+      await this.request('POST', '/api/ch/v1/rpc', { method, params }, options, maxBytes),
+    )
     if (body['error'] !== undefined) {
       const error = record(body['error'])
       const code = typeof error['code'] === 'number' ? error['code'] : undefined

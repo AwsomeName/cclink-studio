@@ -56,6 +56,25 @@ describe('CodexHost turn history', () => {
     await expect(readOlderTurns(looping, 't', 'a')).rejects.toThrow('分页异常')
   })
 
+  it('lets only a single-turn history page exceed 4 MB, in full or as a summary', async () => {
+    const url = 'data:image/png;base64,' + 'A'.repeat(5_140_000)
+    const turn = { id: 't0', items: [{ type: 'userMessage', content: [{ type: 'image', url }] }] }
+    const fetchImpl = async () =>
+      new Response(JSON.stringify({ result: { data: [turn], nextCursor: null } }))
+    const client = new CodexHostClient({ origin: 'http://h', token: 'secret', fetchImpl })
+    await expect(readTurnPage(client, 't', 5)).resolves.toMatchObject({ data: [{ id: 't0' }] })
+    for (const itemsView of ['full', 'summary'])
+      await expect(
+        client.call('thread/turns/list', { limit: 1, itemsView }),
+      ).resolves.toHaveProperty('data')
+    await expect(client.call('thread/turns/list', { limit: 2 })).rejects.toBeInstanceOf(
+      CodexHostTooLargeError,
+    )
+    await expect(client.call('thread/read', { limit: 1 })).rejects.toBeInstanceOf(
+      CodexHostTooLargeError,
+    )
+  })
+
   it('reports an answer over 4 MB as too large, but accepts such a snapshot', async () => {
     const fetchImpl = async () =>
       new Response(JSON.stringify({ result: { big: 'x'.repeat(5 * 1024 * 1024) } }))

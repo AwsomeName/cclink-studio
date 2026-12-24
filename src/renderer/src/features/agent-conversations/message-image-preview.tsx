@@ -34,8 +34,12 @@ export function MessageImagePreview({
   const anchorRef = useRef<HTMLButtonElement>(null)
   const [previewKey, setPreviewKey] = useState<string | null>(null)
 
+  const source = immediateSource ?? (loaded?.key === key ? loaded.source : null)
+
+  // A failed read is retried when the message is projected again (a new resource object):
+  // a transient cache may have been refilled under the same content-hashed asset id.
   useEffect(() => {
-    if (immediateSource || !assetId) return
+    if (source || !assetId) return
     let disposed = false
     void window.cclinkStudio.agent.readMessageImage(conversationId, assetId).then(
       (result) => {
@@ -49,9 +53,8 @@ export function MessageImagePreview({
     return () => {
       disposed = true
     }
-  }, [assetId, conversationId, immediateSource, key])
+  }, [assetId, conversationId, source, key, resource])
 
-  const source = immediateSource ?? (loaded?.key === key ? loaded.source : null)
   if (source && failedSource !== source) {
     return (
       <>

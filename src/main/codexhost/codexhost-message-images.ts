@@ -21,7 +21,14 @@ export class CodexHostMessageImages {
   constructor(private readonly budget = 48 * 1024 * 1024) {}
 
   read(scope: string, assetId: string) {
-    return this.images.get(scope + '/' + assetId)
+    const key = scope + '/' + assetId
+    const url = this.images.get(key)
+    // Least recently used goes first: submitted bytes of a path-only echo cannot be fetched again.
+    if (url !== undefined) {
+      this.images.delete(key)
+      this.images.set(key, url)
+    }
+    return url
   }
 
   forget(scope: string) {
