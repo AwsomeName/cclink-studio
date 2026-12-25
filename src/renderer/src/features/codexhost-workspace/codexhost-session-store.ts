@@ -1677,6 +1677,12 @@ export function startNewHostSession(input: {
     return false
   const workspaceKey = workspaceRefKey(ref)
   if (!workspaceKey) return false
+  const newKey = codexHostDraftKey(ref, null)
+  const before = host.getState()
+  if (before.pendingActions[newKey] || before.held[newKey]) {
+    useToastStore.getState().show('当前项目的新会话正在处理上一条操作，请先核对后再切换', 'info')
+    return false
+  }
 
   host.setState((state) => ({
     draftHarness: {
@@ -1690,7 +1696,6 @@ export function startNewHostSession(input: {
   }))
 
   const s = host.getState()
-  const newKey = codexHostDraftKey(ref, null)
   const existingNew = s.drafts[newKey]
   const hasExistingNew = Boolean(existingNew?.text.trim() || existingNew?.images.length)
   const currentDraft = s.drafts[sessionId]

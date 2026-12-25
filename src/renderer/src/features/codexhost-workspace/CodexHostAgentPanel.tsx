@@ -762,7 +762,8 @@ function CodexHostController({
         }
       },
     })
-    if (!started) setError(switchBlock(sessionId, workspaceRef) ?? '会话状态已变化，请重新选择')
+    if (!started && !canStartNewHostSession(sessionId, workspaceRef))
+      setError(switchBlock(sessionId, workspaceRef) ?? '会话状态已变化，请重新选择')
   }
   if (
     !sessionId &&

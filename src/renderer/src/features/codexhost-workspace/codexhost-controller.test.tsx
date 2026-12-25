@@ -905,9 +905,27 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
     expect(store.getState().drafts[newDraftKey]?.text).toBe('改过的草稿')
     expect(store.getState().drafts['n1']).toBeUndefined()
 
+    // Never mutate the workspace's new-session draft or harness while a new-session submit/hold is active.
+    await act(async () => {
+      store.getState().hold(newDraftKey, { messageId: 'pending-new' })
+      store.getState().updateDraft('n1', () => ({ text: '待切换草稿', images: [] }))
+      store.getState().select(ref, 'n1')
+    })
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
+    )
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n1')
+    expect(store.getState().drafts['n1']?.text).toBe('待切换草稿')
+    expect(useToastStore.getState().message).toContain('新会话正在处理上一条操作')
+
     // From a pinned workbench tab while the sidebar selects another session, pivoting opens a
     // new-session tab without hijacking the sidebar's selection.
     await act(async () => {
+      store.setState((state) => {
+        const held = { ...state.held }
+        delete held[newDraftKey]
+        return { held }
+      })
       useTabStore.setState({ tabs: [], activeTabId: null })
       store.getState().select(ref, 'n1')
       root.render(<CodexHostAgentPanel workspaceRef={ref} pinnedSessionId="n1" />)
