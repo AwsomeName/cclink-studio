@@ -43,3 +43,4 @@ Fixes #(issue number)
 - [ ] Documentation updated if needed
 - [ ] Package or edition changes include the target checks from `docs/ops/package-target-check.md`
 - [ ] No new warnings introduced
+- [ ] I have read and agree to the [CLA](CLA.md)

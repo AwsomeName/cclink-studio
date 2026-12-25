@@ -110,14 +110,9 @@ Changes that alter security boundaries, module dependencies, lifecycle ownership
 
 ## Boundary
 
-CCLink Studio is the open source desktop shell. It must run without official production endpoints or official account services.
+CCLink Studio is the sole GPL-3.0-only open-source desktop application for CCLink and must boot and run standalone from this repository without cloud credentials or remote services.
 
-Do not add official account, subscription, quota, payment, message-network, cloud-sync, network-workspace, signing, notarization, artifact-upload, Android SDK download, AVD management, emulator launch, or hosted-device implementations to the OSS default path.
-
-Official integration belongs to `/Users/apple/Desktop/cclink-dev` and `/Users/apple/Desktop/chat-cc`.
-
-OSS and commercial packages are separate targets. Packaging changes must follow
-[`docs/ops/package-target-check.md`](docs/ops/package-target-check.md).
+Do not add desktop payment flows, local Pro paywalls, WebDAV sync, open third-party plugin marketplaces, Android SDK downloads, AVD management, emulator launches, or hosted device farms. Cloud business services and the remote Agent runtime (`AwsomeName/agent`) are maintained independently, and signing/notarization run only on protected release runners.
 
 ## Testing
 
@@ -138,6 +133,8 @@ Ideas for contributions:
 - UI/UX improvements
 - Performance optimizations
 
-## License
+## License & CLA
 
-By contributing, you agree that your contributions will be licensed under the [GPL v3 License](LICENSE).
+CCLink Studio is licensed under the [GNU General Public License v3.0 only (GPL-3.0-only)](LICENSE).
+
+Before your first pull request can be merged, you must sign our [Contributor License Agreement (CLA)](CLA.md). When you open a pull request, our GitHub Actions bot will prompt you automatically — reply with `I have read the CLA Document and I hereby sign the CLA` to complete signing.
