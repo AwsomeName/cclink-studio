@@ -9,6 +9,7 @@ import { openResponsesEndpoint } from './opencode-openai'
 import { backendWorkspacePath } from './workspace-path'
 import { macOwnerCommandPolicy, runMacOwnerCommand } from './macos-owner-command'
 import { runOwnerShellCommand } from './owner-shell-command'
+import { hostEnvironmentForAgent } from '../../hosts/host-agent-exposure'
 import { EDITOR_WRITE_GUIDANCE } from './editor-write-guidance'
 
 export class OpenCodeBackend extends AcpChatBackend {
@@ -53,7 +54,7 @@ export class OpenCodeBackend extends AcpChatBackend {
             return runOwnerShellCommand(command, cwd, callSignal)
           const policy = macOwnerCommandPolicy(
             { cwd, writable: [cwd], protected: [...(o.machineAccess?.protectedRoots ?? [])] },
-            process.env,
+            { ...process.env, ...hostEnvironmentForAgent() },
           )
           return runMacOwnerCommand(policy, ['/bin/sh', '-c', command], callSignal, 600000)
         }

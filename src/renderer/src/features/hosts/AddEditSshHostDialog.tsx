@@ -33,6 +33,7 @@ export function AddEditSshHostDialog({
   const [port, setPort] = useState(String(host?.port ?? 22))
   const [auth, setAuth] = useState(host?.auth ?? 'key')
   const [password, setPassword] = useState('')
+  const [clearPassword, setClearPassword] = useState(false)
   const [environment, setEnvironment] = useState<Environment>(host ? environmentOf(host) : 'normal')
   const [note, setNote] = useState(host?.note ?? '')
   const [links, setLinks] = useState<SshHost['links']>(host?.links ?? initialLinks ?? {})
@@ -81,22 +82,42 @@ export function AddEditSshHostDialog({
     if (!ready || busy) return
     setBusy(true)
     setError('')
-    const input = {
+    const resolvedLan =
+      environment === 'lan'
+        ? true
+        : environment === 'production'
+          ? host && address.trim() === host.address
+            ? host.lan
+            : lanAddress
+          : false
+    const baseInput = {
       name: name.trim(),
       address: address.trim(),
       port: portNumber,
       ...(user.trim() ? { user: user.trim() } : {}),
       auth,
-      lan: environment === 'lan',
+      lan: resolvedLan,
       production: environment === 'production',
       note: note.trim(),
       links,
-      ...(auth === 'password' && password ? { password } : {}),
     }
     try {
       const saved = host
-        ? await window.cclinkStudio.hosts.update({ id: host.id, ...input })
-        : await window.cclinkStudio.hosts.create(input)
+        ? await window.cclinkStudio.hosts.update({
+            id: host.id,
+            ...baseInput,
+            ...(auth === 'password'
+              ? clearPassword
+                ? { password: null }
+                : password
+                  ? { password }
+                  : {}
+              : {}),
+          })
+        : await window.cclinkStudio.hosts.create({
+            ...baseInput,
+            ...(auth === 'password' && password ? { password } : {}),
+          })
       await loadHosts()
       openHostDialog(null)
       selectHost(saved.id, saved.name)
@@ -218,15 +239,37 @@ export function AddEditSshHostDialog({
             登录密码
             <input
               type="password"
-              value={password}
+              value={clearPassword ? '' : password}
+              disabled={clearPassword}
               maxLength={1024}
               autoComplete="off"
-              placeholder={host?.hasPassword ? '已保存，留空则不修改' : '留空则每次在终端里输入'}
+              placeholder={
+                clearPassword
+                  ? '保存后将清除已保存密码，登录时手动输入'
+                  : host?.hasPassword
+                    ? '已保存，留空则不修改'
+                    : '留空则每次在终端里输入'
+              }
               onChange={(event) => setPassword(event.target.value)}
             />
             <small>
               保存在本机权限收紧的文件里，不写入系统钥匙串，也不会拼进命令。
               {sshpass === false && ' 本机没有 sshpass，登录时仍需手动输入密码。'}
+              {host?.hasPassword && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    className="hosts-link"
+                    onClick={() => {
+                      setClearPassword((prev) => !prev)
+                      setPassword('')
+                    }}
+                  >
+                    {clearPassword ? '撤销清除' : '清除已保存密码'}
+                  </button>
+                </>
+              )}
             </small>
           </label>
         )}

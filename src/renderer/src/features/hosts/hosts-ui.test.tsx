@@ -205,4 +205,19 @@ describe('hosts page', () => {
     expect(useHostsStore.getState().dialog).toBeNull()
     expect(useHostsStore.getState().probes[id]).toMatchObject({ reachable: true })
   })
+
+  it('preserves LAN flag on a LAN production host and supports clearing saved password', async () => {
+    const lanProd: SshHost = { ...host, address: '192.168.1.10', lan: true, production: true }
+    useHostsStore.setState({ snapshot: snapshot(lanProd), selectedId: id })
+    api.update.mockResolvedValue({ ...lanProd, hasPassword: false })
+    api.list.mockResolvedValue(snapshot({ ...lanProd, hasPassword: false }))
+    api.probe.mockResolvedValue({ reachable: true, message: '', checkedAt: 1 })
+
+    await render(<AddEditSshHostDialog id={id} />)
+    await click(button('清除已保存密码'))
+    await click(button('保存'))
+    expect(api.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id, lan: true, production: true, password: null }),
+    )
+  })
 })

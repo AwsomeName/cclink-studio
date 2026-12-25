@@ -51,13 +51,31 @@ export function ImportSshConfigDialog(): React.ReactElement {
     }
   }
 
+  const selectable = scan?.candidates.filter((item) => !item.imported).map((item) => item.alias) ?? []
+  const allSelected = selectable.length > 0 && chosen.length === selectable.length
+
   return (
     <HostDialog
       title="从 ~/.ssh/config 导入"
       busy={busy}
       footer={
         <>
-          <span className="hosts-muted">已选 {chosen.length} 台新主机</span>
+          <span className="hosts-muted">
+            已选 {chosen.length} 台新主机
+            {selectable.length > 1 && (
+              <>
+                {' · '}
+                <button
+                  type="button"
+                  className="hosts-link"
+                  disabled={busy}
+                  onClick={() => setChosen(allSelected ? [] : selectable)}
+                >
+                  {allSelected ? '清空选择' : '全选'}
+                </button>
+              </>
+            )}
+          </span>
           <span className="hosts-dialog-buttons">
             <button type="button" disabled={busy} onClick={() => openHostDialog(null)}>
               取消

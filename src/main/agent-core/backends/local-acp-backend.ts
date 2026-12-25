@@ -1,4 +1,5 @@
 import { AGY_MIN_VERSION, versionAtLeast } from '../../../shared/agent-runtime'
+import { hostEnvironmentForAgent } from '../../hosts/host-agent-exposure'
 import { guardAgentCommand } from '../tools/space-source-protection'
 import {
   PROTOCOL_VERSION,
@@ -181,7 +182,7 @@ export async function connectAcp(
   const launch = guardAgentCommand(executable, profile.args)
   const child = spawn(launch.command, launch.args, {
     cwd,
-    env: { ...buildAcpEnvironment(), ...options.environment },
+    env: { ...buildAcpEnvironment(), ...hostEnvironmentForAgent(), ...options.environment },
     shell: false,
     detached: options.detached ?? false,
     stdio: ['pipe', 'pipe', 'pipe'],
