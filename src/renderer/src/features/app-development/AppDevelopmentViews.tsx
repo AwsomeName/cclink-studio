@@ -12,6 +12,7 @@ export type AppDevelopmentViewProps = {
   onReveal: (node: ProductNode) => void
   onOverview: () => void
   revealVersion: number
+  projectName?: string
 }
 
 type ProductIndex = {
@@ -148,6 +149,7 @@ export function AppDevelopmentTree({
   onSelect,
   onRefresh,
   revealVersion,
+  projectName,
 }: AppDevelopmentViewProps): ReactElement {
   const nodes = snapshot?.nodes ?? NO_NODES
   const index = useMemo(() => buildIndex(nodes), [nodes])
@@ -320,7 +322,9 @@ export function AppDevelopmentTree({
   return (
     <section className="appdev-tree" aria-label="功能目录">
       <header className="appdev-tree-head">
-        <span>功能目录</span>
+        <span className="appdev-tree-title" title={projectName}>
+          功能目录{projectName && ` · ${projectName}`}
+        </span>
         <div className="appdev-tree-tools">
           <button
             type="button"

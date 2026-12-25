@@ -265,7 +265,8 @@ export function useProductSession(tabId: string | null) {
 }
 
 export function ProductSidebar() {
-  return <AppDevelopmentTree {...useProduct()} />
+  const projectName = useActiveLocalRoot()?.split('/').filter(Boolean).at(-1)
+  return <AppDevelopmentTree {...useProduct()} projectName={projectName} />
 }
 export function ProductDetail() {
   return <AppDevelopmentDetail {...useProduct()} />

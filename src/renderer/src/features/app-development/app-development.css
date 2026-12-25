@@ -621,3 +621,10 @@
 .appdev-context:enabled:hover {
   background: var(--bg-hover);
 }
+
+.appdev-tree-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -46,6 +46,8 @@ const hash = async () => {
   return result.sort()
 }
 let page
+let building = false
+let build
 try {
   await mkdir(join(a, 'screens'), { recursive: true })
   await mkdir(join(root, '阅读体验'))
@@ -239,8 +241,8 @@ try {
     .click()
   // Build output next to product/ must neither hide the tree nor delay a real move.
   await mkdir(join(workspace, 'build'))
-  let building = true
-  const build = (async () => {
+  building = true
+  build = (async () => {
     for (let n = 0; building; n++) {
       await writeFile(join(workspace, 'build', `out-${n % 50}.js`), String(n))
       await new Promise((resolve) => setTimeout(resolve, 15))
@@ -335,6 +337,8 @@ try {
     )
   throw error
 } finally {
+  building = false
+  await build?.catch(() => {})
   await studio.stop()
   await rm(directory, { recursive: true, force: true })
 }
