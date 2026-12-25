@@ -167,3 +167,5 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0091 CodexHost 项目的交互终端](0091-codexhost-terminal.md) accepted。按已确认的原型接入原生远程终端，复用现有 Terminal 生命周期，保留只读文件和对话边界。
 
 - [0092 本机 agy 作为普通会话的算力位](0092-local-agy-session-slot.md) accepted。修订 0030，普通本地会话可切到 agy，agy 也参与排序和自动接手。沿用统一授权和会话交接，不设 agy 专属权限限制。
+
+- [0093 按需下载并在独立子进程中运行 Claude Agent SDK](0093-isolated-managed-claude-sdk-worker.md) proposed。移出 `package.json` 与 `app.asar`，按固定哈希下载 ~920KB `claude-sdk` 并在独立 `ELECTRON_RUN_AS_NODE` Worker 中运行；缺组件即主动提示一键补装；加固内置 Claude 与 Claude 桌面版的 5 层路径与沙箱隔离。
