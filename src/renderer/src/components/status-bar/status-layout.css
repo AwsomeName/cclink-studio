@@ -16,8 +16,15 @@
 .status-bar-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   height: var(--statusbar-height);
+}
+.status-bar-sep {
+  width: 1px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.26);
+  margin: 0 2px;
+  flex: none;
 }
 .status-bar-right {
   justify-content: flex-end;
@@ -33,35 +40,48 @@
 }
 .status-bar .status-bar-workspace,
 .status-bar .status-bar-workspace-switch {
-  max-width: min(270px, 24cqi);
-}
-.status-bar .status-bar-workspace:has(.status-source) {
-  opacity: 1;
+  max-width: min(190px, 18cqi);
+  font-weight: 500;
 }
 .status-bar-left:has(.status-bar-workspace-switch) .status-bar-workspace {
   display: none;
 }
-.status-bar .status-bar-url,
 .status-bar .remote-desktop-status {
   max-width: 15cqi;
 }
 .status-bar-left .git-status-trigger {
   min-width: 0;
-  max-width: 20cqi;
+  max-width: 16cqi;
   overflow: hidden;
+  gap: 5px;
 }
-.status-bar-left .status-bar-running-work:has(.work-pending, .work-failed) {
-  background: #ffffff19;
-  box-shadow: inset 0 0 0 1px #ffffff40;
-  height: 19px;
+.status-bar-left .git-status-change-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  margin-left: 0;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.2);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+.status-bar-left .status-bar-running-work:has(.work-count) {
+  background: rgba(0, 0, 0, 0.16);
   opacity: 1;
 }
+.status-bar-left .status-bar-running-work:has(.work-count):hover,
+.status-bar-left .status-bar-running-work:has(.work-count)[aria-expanded='true'] {
+  background: rgba(0, 0, 0, 0.26);
+}
 .status-bar-left .rq-hosts {
-  contain: inline-size;
-  flex: 1 1 0;
-  min-width: 156px;
-  padding-left: 8px;
-  border-left: 1px solid #ffffff45;
+  flex: none;
+  padding-left: 6px;
+  margin-left: 2px;
+  border-left: 1px solid rgba(255, 255, 255, 0.26);
 }
 .status-bar-left .rq-hosts:empty {
   display: none;
@@ -139,13 +159,7 @@
 
 /* Preserve workspace identity and time before folding the tools. */
 .status-bar[data-fit~='trim']
-  :is(
-    .status-bar-edition-name,
-    .status-bar-url,
-    .git-status-lines,
-    .rq-seg-reset,
-    .tts-secondary-control
-  ) {
+  :is(.status-bar-edition-name, .rq-seg-reset, .tts-secondary-control) {
   display: none;
 }
 .status-bar[data-fit~='trim'] .status-bar-left {
@@ -198,16 +212,13 @@
   max-width: 62px;
 }
 .status-bar[data-fit~='compact'] .status-bar-workspace {
-  max-width: 148px;
-}
-.status-bar[data-fit~='compact'] .rq-hosts {
-  min-width: 114px;
+  max-width: 136px;
 }
 .status-bar[data-fit~='compact'] .git-status-trigger {
-  max-width: 130px;
+  max-width: 120px;
 }
 .status-bar[data-fit~='media']
-  :is(.status-source, .status-bar-ai, .rq-segments, .rq-placeholder, .rq-failed-text) {
+  :is(.status-bar-ai, .rq-segments, .rq-placeholder, .rq-failed-text) {
   display: none;
 }
 .status-bar[data-fit~='media'] .rq-machine > span {
@@ -236,8 +247,8 @@
   max-width: 95px;
 }
 .status-bar[data-fit~='small'] .rq-hosts {
-  min-width: 100px;
-  padding: 0 2px;
+  padding-left: 4px;
+  margin-left: 0;
 }
 .status-bar[data-fit~='small'] .status-bar-clock {
   display: none;
@@ -290,7 +301,7 @@
     .rq-machine svg,
     .status-more svg,
     .status-bar-workspace svg,
-    .work-count svg,
+    .work-count .status-bar-text,
     .voice-status > span:not(.voice-dot)
   ) {
   display: none;
@@ -298,11 +309,8 @@
 .status-bar[data-fit~='tiny'] .status-bar-workspace {
   max-width: 72px;
 }
-.status-bar[data-fit~='tiny'] .rq-hosts {
-  min-width: 84px;
-}
 .status-bar[data-fit~='tiny'] .rq-chip-name {
-  max-width: 42px;
+  max-width: 56px;
 }
 .status-bar[data-fit~='tiny'] .status-bar-workspace-switch {
   max-width: 64px;

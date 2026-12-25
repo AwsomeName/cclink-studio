@@ -154,6 +154,18 @@ export function GitStatusBarItem({
     } else void sync()
   }
 
+  const lineStatsText =
+    snapshot.additions > 0 || snapshot.deletions > 0
+      ? `+${snapshot.additions} -${snapshot.deletions}${snapshot.lineStatsIncomplete ? '*' : ''}`
+      : ''
+  const triggerTitle = [
+    branchLabel,
+    `${snapshot.changeCount} 个变更`,
+    lineStatsText,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
   return (
     <div className="git-status-root" ref={rootRef}>
       <button
@@ -164,7 +176,7 @@ export function GitStatusBarItem({
         aria-expanded={open}
         aria-haspopup="dialog"
         data-overflow="Git 状态"
-        title={`${branchLabel} · ${snapshot.changeCount} 个变更`}
+        title={triggerTitle}
         onClick={() => {
           setOpen((value) => !value)
           if (!open) void refresh()
@@ -172,12 +184,9 @@ export function GitStatusBarItem({
       >
         <IconBranch size={13} />
         <span className="status-bar-text">{branchLabel}</span>
-        <span className="git-status-change-count">● {snapshot.changeCount}</span>
-        {(snapshot.additions > 0 || snapshot.deletions > 0) && (
-          <span className="git-status-lines" title="Git 可计算的已知增删行数">
-            <span className="additions">+{snapshot.additions}</span>
-            <span className="deletions">-{snapshot.deletions}</span>
-            {snapshot.lineStatsIncomplete && <span aria-label="行数统计不完整">*</span>}
+        {dirty && (
+          <span className="git-status-change-count" aria-label={`${snapshot.changeCount} 个变更`}>
+            {snapshot.changeCount}
           </span>
         )}
       </button>
@@ -226,7 +235,14 @@ export function GitStatusBarItem({
           >
             <span>变更</span>
             <span className="git-status-change-summary">
-              {dirty ? formatGitChangeSummary(snapshot) : '工作区干净'}{' '}
+              {dirty ? formatGitChangeSummary(snapshot) : '工作区干净'}
+              {lineStatsText && (
+                <span className="git-popover-lines" title="Git 可计算的已知增删行数">
+                  <span className="additions">+{snapshot.additions}</span>
+                  <span className="deletions">-{snapshot.deletions}</span>
+                  {snapshot.lineStatsIncomplete && <span aria-label="行数统计不完整">*</span>}
+                </span>
+              )}{' '}
               <IconChevronRight size={12} />
             </span>
           </button>

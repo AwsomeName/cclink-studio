@@ -228,16 +228,16 @@ export function RunningWork({
       >
         {counts.length ? (
           counts.map(({ group, count }) => (
-            <span className="work-count" key={group}>
-              <Mark kind={group} size={13} />
-              {count}
+            <span className={`work-count work-pill-${group}`} key={group}>
+              <span className={`work-dot work-${group}`} aria-hidden="true" />
+              <span className="work-num">{count}</span>
               <span className="status-bar-text">{labels[group]}</span>
             </span>
           ))
         ) : (
           <>
             <Mark kind="empty" size={13} />
-            <span className="status-bar-text">后台工作</span>
+            <span className="status-bar-text">后台</span>
           </>
         )}
       </button>

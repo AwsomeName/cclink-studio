@@ -24,7 +24,6 @@ import { VoiceInputStatusItem } from '../../features/voice-input/VoiceInput'
 import {
   useFsStore,
   useTabStore,
-  useBrowserStore,
   useUpdateStore,
   useWorkspaceStore,
   useGitBackupStore,
@@ -32,9 +31,8 @@ import {
 import {
   IconChevronDown,
   IconClipboard,
-  IconLink,
+  IconFolder,
   IconProjects,
-  IconGlobe,
   IconCloudDownload,
   IconBranch,
 } from '../common/Icons'
@@ -65,9 +63,6 @@ export function StatusBar(): React.ReactElement {
   useImageDownloadNotifications()
   const bar = useStatusBarLayout()
   const activeTab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
-  const currentUrl = useBrowserStore((s) =>
-    activeTab?.type === 'browser' ? s.tabs[activeTab.id]?.url : undefined,
-  )
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const projectSettings = useWorkspaceStore((s) => s.settingsSnapshot)
   const { root: workspacePath, refresh, git, remoteLabel } = useProjectTools()
@@ -209,6 +204,7 @@ export function StatusBar(): React.ReactElement {
               activeWorkspaceRef.kind === 'local' ? statusContextProps('workspace') : undefined
             }
           />
+          <span className="status-bar-sep" aria-hidden="true" />
           {switchingPath && (
             <span
               className="status-bar-item status-bar-workspace-switch"
@@ -227,22 +223,15 @@ export function StatusBar(): React.ReactElement {
             title={workspaceKey ?? '未归档'}
             {...statusContextProps('workspace')}
           >
-            {activeWorkspaceRef.kind === 'remote' && <IconGlobe size={12} />}
+            <IconFolder size={12} />
             <span className="status-bar-text">
-              {activeWorkspaceRef.kind !== 'global' && (
-                <span className="status-source">
-                  {activeWorkspaceRef.kind === 'remote' ? '远程' : '本机'} ·{' '}
-                </span>
-              )}
               {activeWorkspaceRef.kind === 'local' &&
               activeWorkspaceRef.path === personal?.workspacePath
                 ? '我的空间'
                 : activeWorkspaceRef.kind === 'local' &&
                     projectSettings?.workspacePath === activeWorkspaceRef.path
                   ? projectSettings.settings.name
-                  : activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.endpointName
-                    ? activeWorkspaceRef.endpointName
-                    : workspaceRefLabel(activeWorkspaceRef)}
+                  : workspaceRefLabel(activeWorkspaceRef)}
             </span>
           </span>
 
@@ -259,7 +248,9 @@ export function StatusBar(): React.ReactElement {
               {remoteSnapshot ? (
                 <>
                   <span className="status-bar-text">{getGitBranchLabel(remoteSnapshot)}</span>
-                  {remoteSnapshot.changeCount > 0 && <span>● {remoteSnapshot.changeCount}</span>}
+                  {remoteSnapshot.changeCount > 0 && (
+                    <span className="git-status-change-count">{remoteSnapshot.changeCount}</span>
+                  )}
                 </>
               ) : (
                 <span>
@@ -287,18 +278,6 @@ export function StatusBar(): React.ReactElement {
           <VoiceInputStatusItem />
 
           {activeTab?.type === 'remote-desktop' && <RemoteDesktopStatusItem tab={activeTab} />}
-
-          {/* 浏览器 URL（截断显示） */}
-          {activeTab?.type === 'browser' && currentUrl && (
-            <span
-              className="status-bar-item status-bar-url"
-              title={currentUrl}
-              {...statusContextProps('browser-url')}
-            >
-              <IconLink size={12} />
-              <span className="status-bar-text">{truncateUrl(currentUrl)}</span>
-            </span>
-          )}
           <QuotaStatusItem />
         </div>
 
@@ -447,16 +426,5 @@ function getUpdateStatusLabel(
       return '更新失败'
     default:
       return '检查更新'
-  }
-}
-
-/** 截断 URL 显示 */
-function truncateUrl(url: string): string {
-  try {
-    const u = new URL(url)
-    const path = u.pathname === '/' ? '' : u.pathname
-    return `${u.host}${path}`
-  } catch {
-    return url.slice(0, 40) + (url.length > 40 ? '...' : '')
   }
 }

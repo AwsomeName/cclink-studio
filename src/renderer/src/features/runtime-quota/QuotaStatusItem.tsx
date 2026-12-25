@@ -112,14 +112,29 @@ export function QuotaStatusItem(): React.ReactElement {
     }
   }, [load])
 
-  const summary = remote
-    ? remoteQuotaSummary(remoteHost?.runtimes ?? [], now)
-    : quotaStatusSummary(board, now)
+  const localSummary = quotaStatusSummary(board, now)
+  const summary = remote ? remoteQuotaSummary(remoteHost?.runtimes ?? [], now) : localSummary
   const localRefreshing = isThisMachineRefreshing(board, busy)
   const refreshing = remote ? !!remoteHost?.busy : localRefreshing
   const local = board?.nodes.find((node) => node.source === 'local')
   const localRefreshError = localError ?? (local?.errorCode === 'TIMEOUT' ? local.detail : null)
   const refreshError = remote ? null : localRefreshError
+  const localHigh = localSummary.segments.some(
+    (segment) => segment.level === 'tight' || segment.level === 'exhausted',
+  )
+  const localFailed = !!localRefreshError && localSummary.mode !== 'segments'
+  const localIndicator = {
+    high: localHigh,
+    failed: localFailed,
+    label: localFailed ? '刷新失败' : localHigh ? '高用量' : '在线',
+    title: [
+      '本机 · 当前电脑',
+      localSummary.title,
+      localRefreshError && '刷新失败：' + localRefreshError,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  }
   const hasReading = summary.primary !== null && summary.primary.used !== null
   const hostState = remote
     ? remoteHost
@@ -191,16 +206,38 @@ export function QuotaStatusItem(): React.ReactElement {
 
   const panelKind = panel?.kind
   const panelId = panel?.kind === 'host' ? panel.id : null
-  // Resolved on every read: a host button can be re-rendered or folded into +N while open.
+  // Resolved on every read: a host button can be re-rendered or folded into dots while open.
   const anchorRef = useMemo(
     () => ({
       get current(): HTMLElement | null {
         if (right) return entryRef.current
         const root = hostsRef.current
-        const chip = Array.from(root?.querySelectorAll<HTMLElement>('[data-host-id]') ?? []).find(
-          (element) => element.dataset.hostId === panelId,
+        if (panelKind === 'local') {
+          return (
+            root?.querySelector<HTMLElement>('[data-host-local]') ??
+            root?.querySelector<HTMLElement>('[data-other-hosts-toggle]') ??
+            root
+          )
+        }
+        if (panelKind === 'missing') {
+          return root?.querySelector<HTMLElement>('[data-host-missing]') ?? root
+        }
+        if (panelKind === 'host') {
+          const chip = Array.from(root?.querySelectorAll<HTMLElement>('[data-host-id]') ?? []).find(
+            (element) => element.dataset.hostId === panelId,
+          )
+          return (
+            chip ??
+            root?.querySelector<HTMLElement>('[data-other-hosts-toggle]') ??
+            root?.querySelector<HTMLElement>('[data-host-overview]') ??
+            root
+          )
+        }
+        return (
+          root?.querySelector<HTMLElement>('[data-host-overview]') ??
+          root?.querySelector<HTMLElement>('[data-other-hosts-toggle]') ??
+          root
         )
-        return chip ?? root?.querySelector<HTMLElement>('[data-host-overview]') ?? root
       },
     }),
     // A new identity per view also repositions the surface when its size changes.
@@ -296,17 +333,21 @@ export function QuotaStatusItem(): React.ReactElement {
     <>
       <RemoteHostBar
         hosts={hosts}
+        activeRemote={remote ? { id: remote.id, name: shortName, missingText } : null}
+        localHost={localIndicator}
         rootRef={hostsRef}
-        selectedId={right ? null : panelId}
-        overviewOpen={!right && panelKind === 'overview'}
+        selectedKind={!right ? (panelKind ?? null) : null}
+        selectedHostId={!right ? panelId : null}
+        onLocal={() => toggle({ kind: 'local' })}
         onHost={(id) => toggle({ kind: 'host', id })}
+        onMissing={() => toggle({ kind: 'missing' })}
         onOverview={() => toggle({ kind: 'overview' })}
       />
       {entrySlot ? createPortal(projectEntry, entrySlot) : projectEntry}
       <FloatingSurface
         anchorRef={anchorRef}
         open={open}
-        placement="top-end"
+        placement={right ? 'top-end' : 'top-start'}
         className={`rq-popover${panelKind === 'overview' ? ' rq-popover-wide' : ''}`}
         initialFocusRef={bodyRef}
         onRequestClose={close}

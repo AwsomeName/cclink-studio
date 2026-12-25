@@ -1,11 +1,25 @@
 .git-status-root .git-sync-split {
   border: 0;
-  border-left: 1px solid rgb(255 255 255 / 28%);
+  border-left: 1px solid rgb(255 255 255 / 24%);
   background: rgb(255 255 255 / 12%);
   color: inherit;
   white-space: nowrap;
   font: inherit;
   cursor: pointer;
+}
+.git-popover-lines {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+}
+.git-popover-lines .additions {
+  color: #4ade80;
+}
+.git-popover-lines .deletions {
+  color: #f87171;
 }
 .git-status-popover .git-status-refresh {
   width: auto;

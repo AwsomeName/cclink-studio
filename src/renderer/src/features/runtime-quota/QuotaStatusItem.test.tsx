@@ -568,6 +568,10 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
       await act(async () => {
         renderItem()
       })
+      // 本机项目下默认只显本机主胶囊，其他主机缩略为状态点簇，点击后原地展开。
+      expect(container.querySelector('[data-host-local]')?.textContent).toContain('本机')
+      expect(container.querySelectorAll('[data-host-id]')).toHaveLength(0)
+      click('[data-other-hosts-toggle]')
       const chips = () => Array.from(container.querySelectorAll<HTMLElement>('[data-host-id]'))
       expect(chips().map((c) => c.dataset.hostId)).toEqual([
         'codexhost:far',
@@ -581,7 +585,7 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
       ])
       expect(
         chips().every(
-          (c) => !c.textContent?.includes('在线') && c.querySelector('.rq-glyph-online'),
+          (c) => !c.textContent?.includes('在线') && c.querySelector('.rq-dot-online, .rq-dot-high'),
         ),
       ).toBe(true)
       click('[data-host-overview]')
@@ -604,10 +608,11 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
       )
       expect(document.body.querySelector('.rq-notice')?.textContent).toContain('仅共享')
       act(() => useCclinkStore.setState({ serversCheckedAt: NOW - 90_000 }))
-      expect(chips()[1].textContent).toContain('待核实')
-      expect(chips()[1].querySelector('.rq-glyph-online')).toBeNull()
+      const cclinkChip = () => container.querySelector<HTMLElement>('[data-host-id="cclink:far"]')!
+      expect(cclinkChip().textContent).toContain('待核实')
+      expect(cclinkChip().querySelector('.rq-dot-online')).toBeNull()
       act(() => useCclinkStore.setState({ serversCheckedAt: NOW, serversStale: true }))
-      expect(chips()[1].title).toContain('待核实')
+      expect(cclinkChip().title).toContain('待核实')
       act(() => useCclinkStore.setState({ session: { loggedIn: false, user: null } }))
       studioPairing.mockResolvedValue({ state: { devices: [] } })
       await act(async () => notify())
@@ -644,6 +649,7 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     const runtimes = [makeRuntime('claude-code', 'Claude Code', [makeWindow(58)])]
     remote.hosts = [makeHost('codexhost:air', { runtimes })]
     renderItem()
+    click('[data-other-hosts-toggle]')
     click('[data-host-id="codexhost:air"]')
     const store = useRuntimeQuotaStore.getState()
     expect(store.refreshIfStale).toHaveBeenCalledExactlyOnceWith({ nodeId: 'codexhost:air' })
@@ -662,6 +668,7 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     const unchecked = makeHost('b', { status: 'unchecked', action: '检查' })
     remote.hosts = [offline, unchecked]
     renderItem()
+    click('[data-other-hosts-toggle]')
     click('[data-host-id="a"]')
     click('[data-host-id="b"]')
     expect(useRuntimeQuotaStore.getState().refreshIfStale).not.toHaveBeenCalled()
@@ -692,6 +699,7 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     expect(useRuntimeQuotaStore.getState().refreshThisMachine).toHaveBeenCalledTimes(1)
     expect(ready.run).not.toHaveBeenCalled()
 
+    click('[data-other-hosts-toggle]')
     click('[data-host-overview]')
     click('[data-refresh-remote]')
     expect(ready.run).toHaveBeenCalledTimes(1)
@@ -705,23 +713,53 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     )
   })
 
-  it('空间不足时折叠为 +N 且异常主机优先保留；无配对时不显示远端入口', () => {
+  it('主位只显示当前项目主机，其他主机缩略为状态点且可点击展开与收起；无配对时不显示', () => {
     renderItem()
     expect(container.querySelector('.rq-hosts')?.childElementCount).toBe(0)
 
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100)
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      return this.querySelectorAll('[data-host-id]').length > 1 ? 200 : 100
-    })
-    remote.hosts = [makeHost('a'), makeHost('b'), makeHost('c', { status: 'offline' })]
+    remote.hosts = [
+      makeHost('codexhost:a', { short: '主机A' }),
+      makeHost('codexhost:b', { short: '主机B', high: true }),
+      makeHost('codexhost:c', { short: '主机C', status: 'offline', label: '已断联' }),
+      makeHost('codexhost:d', { short: '主机D' }),
+    ]
     renderItem()
-    const ids = Array.from(container.querySelectorAll<HTMLElement>('[data-host-id]')).map(
+    // 本机项目：主胶囊是本机，其他 4 台折叠为 3 个状态点 + "+1"，且断联点置前并触发红框告警。
+    expect(container.querySelector('.rq-host-primary')?.textContent).toContain('本机')
+    const toggle = container.querySelector<HTMLButtonElement>('[data-other-hosts-toggle]')!
+    expect(toggle.classList.contains('rq-other-dots-alert')).toBe(true)
+    expect(toggle.querySelectorAll('.rq-dot')).toHaveLength(3)
+    expect(toggle.querySelector('.rq-dot')?.classList.contains('rq-dot-offline')).toBe(true)
+    expect(toggle.querySelector('.rq-dot-extra')?.textContent).toBe('+1')
+
+    // 点击点簇原地展开，点击收起按钮关闭。
+    click('[data-other-hosts-toggle]')
+    const expandedIds = Array.from(container.querySelectorAll<HTMLElement>('.rq-other-drawer [data-host-id]')).map(
       (element) => element.dataset.hostId,
     )
-    expect(ids).toEqual(['c'])
-    expect(container.querySelector('[data-host-overview]')?.textContent).toBe('+2')
+    expect(expandedIds).toEqual(['codexhost:c', 'codexhost:b', 'codexhost:a', 'codexhost:d'])
+    click('[data-other-hosts-collapse]')
+    expect(container.querySelector('.rq-other-drawer')).toBeNull()
+    expect(container.querySelector('[data-other-hosts-toggle]')).not.toBeNull()
+
+    // 切换到远程项目主机 B：主胶囊直接显示主机 B，其他主机抽屉含本机且不再重复主机 B。
+    activate({
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'b',
+      endpointName: '主机B',
+      workspaceId: 'p',
+      path: '/p',
+    })
+    expect(container.querySelector('.rq-host-primary')?.getAttribute('data-host-id')).toBe(
+      'codexhost:b',
+    )
+    click('[data-other-hosts-toggle]')
+    const remoteDrawerIds = Array.from(
+      container.querySelectorAll<HTMLElement>('.rq-other-drawer [data-host-id]'),
+    ).map((element) => element.dataset.hostId)
+    expect(remoteDrawerIds).not.toContain('codexhost:b')
+    expect(container.querySelector('.rq-other-drawer [data-host-local]')).not.toBeNull()
   })
 
   it('本机面板只含本机信息，并挂载到状态栏的本机插槽', () => {

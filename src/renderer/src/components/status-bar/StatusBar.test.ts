@@ -12,5 +12,7 @@ describe('StatusBar product boundary', () => {
     expect(source).not.toContain('Agent 就绪')
     expect(source).not.toContain("statusContextProps('active-tab')")
     expect(source).not.toContain('git-backup-status')
+    expect(source).not.toContain('status-bar-url')
+    expect(source).not.toContain('status-source')
   })
 })
