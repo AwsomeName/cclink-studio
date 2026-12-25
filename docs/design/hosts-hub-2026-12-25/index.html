@@ -1,0 +1,2438 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CCLink Studio — 主机管理（顶栏固定入口 + SSH）交互原型</title>
+  <style>
+    :root {
+      --bg-titlebar: #191c22;
+      --titlebar-top: #1f232a;
+      --titlebar-well: rgba(7, 9, 13, 0.52);
+      --titlebar-label: #adb7c6;
+      --titlebar-icon: #8996a9;
+      --titlebar-accent: #76bbff;
+      --bg-sidebar: #252526;
+      --bg-workbench: #1e1e1e;
+      --bg-agent: #252526;
+      --bg-statusbar: #007acc;
+      --bg-tab: #2d2d2d;
+      --bg-tab-active: #1e1e1e;
+      --bg-input: #3c3c3c;
+      --bg-secondary: #2d2d2d;
+      --bg-card: #24262b;
+      --bg-card-elevated: #2a2d33;
+      --bg-hover: #2a2d2e;
+      --bg-active: #37373d;
+
+      --text-primary: #cccccc;
+      --text-secondary: #969696;
+      --text-muted: #707070;
+      --text-active: #ffffff;
+      --accent: #0078d4;
+      --accent-hover: #1a8ad4;
+
+      --green: #3fb950;
+      --green-bg: rgba(63, 185, 80, 0.14);
+      --green-border: rgba(63, 185, 80, 0.35);
+      --amber: #e3b341;
+      --amber-bg: rgba(227, 179, 65, 0.14);
+      --amber-border: rgba(227, 179, 65, 0.38);
+      --red: #f85149;
+      --red-bg: rgba(248, 81, 73, 0.14);
+      --red-border: rgba(248, 81, 73, 0.38);
+      --blue-bg: rgba(118, 187, 255, 0.14);
+      --blue-border: rgba(118, 187, 255, 0.35);
+
+      --border-color: #3c3c3c;
+      --border-subtle: #2b2b2b;
+      --radius-sm: 4px;
+      --radius-md: 6px;
+      --radius-lg: 8px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+      --font-mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--bg-workbench);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      background: transparent;
+      border: none;
+      cursor: pointer;
+    }
+
+    input, select, textarea {
+      font: inherit;
+      color: var(--text-active);
+      background: var(--bg-input);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      outline: none;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--titlebar-accent);
+    }
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    /* Prototype top guide banner (dismissible) */
+    .proto-bar {
+      height: 30px;
+      background: #141923;
+      border-bottom: 1px solid #283548;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      font-size: 11.5px;
+      color: #a8c7ea;
+      flex-shrink: 0;
+    }
+    .proto-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .proto-badge {
+      background: rgba(118, 187, 255, 0.16);
+      color: var(--titlebar-accent);
+      border: 1px solid rgba(118, 187, 255, 0.35);
+      padding: 1px 6px;
+      border-radius: 99px;
+      font-weight: 600;
+      font-size: 10.5px;
+    }
+    .proto-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .proto-btn {
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid #334663;
+      color: #cfe3ff;
+      font-size: 11px;
+    }
+    .proto-btn:hover { background: rgba(118, 187, 255, 0.12); }
+
+    /* ====== 第一层：Titlebar / ProjectStrip ====== */
+    .titlebar {
+      height: 44px;
+      background: var(--bg-titlebar);
+      border-bottom: 1px solid #101216;
+      display: flex;
+      align-items: center;
+      padding: 0 10px;
+      gap: 8px;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .traffic-lights {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0 6px 0 4px;
+    }
+    .tl { width: 11px; height: 11px; border-radius: 50%; }
+    .tl.r { background: #ff5f56; }
+    .tl.y { background: #ffbd2e; }
+    .tl.g { background: #27c93f; }
+
+    .titlebar-icon-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--titlebar-icon);
+    }
+    .titlebar-icon-btn:hover { background: rgba(255,255,255,0.06); color: var(--text-active); }
+
+    .project-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    .project-strip-spaces {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      background: var(--titlebar-well);
+      padding: 3px;
+      border-radius: 7px;
+      border: 1px solid rgba(255,255,255,0.04);
+      flex-shrink: 0;
+    }
+
+    .strip-item {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--titlebar-label);
+      font-size: 12.5px;
+      position: relative;
+      transition: background 100ms ease, color 100ms ease;
+      white-space: nowrap;
+    }
+    .strip-item svg { color: var(--titlebar-icon); flex-shrink: 0; }
+    .strip-item:hover { background: rgba(255,255,255,0.06); color: var(--text-active); }
+    .strip-item:hover svg { color: var(--text-active); }
+
+    .strip-space {
+      padding: 0 8px;
+    }
+    .strip-space .space-label { display: none; }
+    .strip-space.active {
+      background: #2b303a;
+      color: var(--text-active);
+      font-weight: 500;
+      padding: 0 11px;
+    }
+    .strip-space.active svg { color: var(--titlebar-accent); }
+    .strip-space.active .space-label { display: inline; }
+    .strip-space.active::after,
+    .strip-project.active::after {
+      content: "";
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: 0;
+      height: 2px;
+      background: var(--titlebar-accent);
+      border-radius: 2px;
+    }
+
+    .strip-badge-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--green);
+      margin-left: -2px;
+    }
+    .strip-new-pill {
+      font-size: 9.5px;
+      padding: 0 4px;
+      border-radius: 3px;
+      background: rgba(118, 187, 255, 0.2);
+      color: var(--titlebar-accent);
+      border: 1px solid rgba(118, 187, 255, 0.35);
+      margin-left: 1px;
+    }
+
+    .strip-sep {
+      width: 1px;
+      height: 18px;
+      background: rgba(255,255,255,0.1);
+      flex-shrink: 0;
+      margin: 0 2px;
+    }
+
+    .strip-projects {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .strip-projects::-webkit-scrollbar { display: none; }
+
+    .strip-project.active {
+      background: #2b303a;
+      color: var(--text-active);
+      font-weight: 500;
+    }
+    .strip-project .close-x {
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-left: 2px;
+      opacity: 0.7;
+    }
+    .strip-project .close-x:hover { color: var(--text-active); opacity: 1; }
+
+    .titlebar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .tb-pill {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--titlebar-label);
+      border: 1px solid transparent;
+    }
+    .tb-pill:hover { background: rgba(255,255,255,0.06); color: var(--text-active); }
+    .tb-pill.active {
+      background: #27303f;
+      border-color: #3a4f6d;
+      color: var(--text-active);
+    }
+
+    /* ====== 主体三栏 ====== */
+    .main-area {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* 左侧边栏 */
+    .sidebar {
+      width: 264px;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      min-height: 0;
+    }
+
+    .sidebar-header {
+      padding: 10px 12px 8px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .sidebar-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sidebar-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-active);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .sidebar-count {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 400;
+    }
+    .sidebar-head-actions {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .icon-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+    }
+    .icon-btn:hover { background: var(--bg-hover); color: var(--text-active); }
+
+    .search-box {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .search-box svg {
+      position: absolute;
+      left: 8px;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+    .search-box input {
+      width: 100%;
+      height: 28px;
+      padding: 0 8px 0 26px;
+      font-size: 12px;
+      background: #1e1f22;
+      border-color: #34363c;
+    }
+
+    .filter-chips {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .chip {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      color: var(--text-secondary);
+      background: rgba(255,255,255,0.03);
+      border: 1px solid transparent;
+    }
+    .chip:hover { color: var(--text-active); background: rgba(255,255,255,0.07); }
+    .chip.active {
+      color: var(--text-active);
+      background: rgba(118, 187, 255, 0.16);
+      border-color: rgba(118, 187, 255, 0.35);
+    }
+
+    .sidebar-quick-actions {
+      display: flex;
+      gap: 6px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .btn {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+    .btn:hover { background: #383b42; color: var(--text-active); }
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .btn.primary:hover { background: var(--accent-hover); }
+    .btn.subtle {
+      background: transparent;
+      border-color: var(--border-color);
+    }
+    .btn.danger {
+      color: #ff8e88;
+      border-color: rgba(248, 81, 73, 0.35);
+    }
+    .btn.danger:hover { background: var(--red-bg); }
+    .btn.sm { height: 25px; padding: 0 8px; font-size: 11.5px; }
+    .btn.flex1 { flex: 1; }
+
+    .host-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 8px 12px;
+    }
+    .group-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      padding: 8px 6px 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .host-row {
+      width: 100%;
+      text-align: left;
+      padding: 8px 9px;
+      border-radius: var(--radius-md);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 2px;
+      border: 1px solid transparent;
+      position: relative;
+    }
+    .host-row:hover { background: var(--bg-hover); }
+    .host-row.active {
+      background: #2f333c;
+      border-color: #424957;
+    }
+    .host-row-top {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .status-dot.online { background: var(--green); box-shadow: 0 0 0 2px rgba(63,185,80,0.18); }
+    .status-dot.offline { background: #6e7681; }
+    .status-dot.warn { background: var(--amber); }
+
+    .host-name {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-active);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+    }
+    .host-term-count {
+      font-size: 10.5px;
+      padding: 0 5px;
+      border-radius: 99px;
+      background: rgba(118, 187, 255, 0.16);
+      color: var(--titlebar-accent);
+      font-family: var(--font-mono);
+    }
+
+    .host-row-sub {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      padding-left: 14px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .host-row-tags {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding-left: 14px;
+      flex-wrap: wrap;
+    }
+
+    .tag {
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 3px;
+      border: 1px solid #3a3d45;
+      color: #b4bcc8;
+      background: rgba(255,255,255,0.03);
+    }
+    .tag.ssh { color: #9cd4ff; border-color: rgba(118,187,255,0.32); background: rgba(118,187,255,0.1); }
+    .tag.codexhost { color: #7ee787; border-color: rgba(63,185,80,0.32); background: rgba(63,185,80,0.1); }
+    .tag.cclink { color: #d2a8ff; border-color: rgba(210,168,255,0.32); background: rgba(210,168,255,0.1); }
+    .tag.prod { color: #ffb3ad; border-color: var(--red-border); background: var(--red-bg); }
+    .tag.lan { color: #a5d6ff; border-color: rgba(165,214,255,0.28); background: rgba(165,214,255,0.08); }
+    .tag.ai { color: #f2cc60; border-color: var(--amber-border); background: var(--amber-bg); }
+
+    .sidebar-footer {
+      border-top: 1px solid var(--border-subtle);
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .sidebar-footer button {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-secondary);
+      padding: 3px 6px;
+      border-radius: 4px;
+    }
+    .sidebar-footer button:hover { background: var(--bg-hover); color: var(--text-active); }
+
+    /* ====== 中间工作台 ====== */
+    .workbench {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-workbench);
+    }
+
+    /* 第二层：TabBar */
+    .tabbar {
+      height: 36px;
+      background: var(--bg-tab);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: stretch;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+    .tabbar::-webkit-scrollbar { display: none; }
+
+    .wb-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0 13px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      border-right: 1px solid var(--border-subtle);
+      position: relative;
+      white-space: nowrap;
+      max-width: 220px;
+    }
+    .wb-tab:hover { background: rgba(255,255,255,0.03); color: var(--text-active); }
+    .wb-tab.active {
+      background: var(--bg-tab-active);
+      color: var(--text-active);
+    }
+    .wb-tab.active::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: var(--titlebar-accent);
+    }
+    .wb-tab .tab-close {
+      margin-left: 4px;
+      width: 16px;
+      height: 16px;
+      border-radius: 3px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+    }
+    .wb-tab .tab-close:hover { background: rgba(255,255,255,0.1); color: var(--text-active); }
+
+    .tabbar-add {
+      padding: 0 10px;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+    }
+    .tabbar-add:hover { color: var(--text-active); background: rgba(255,255,255,0.04); }
+
+    /* 主机概览区 */
+    .wb-body {
+      flex: 1;
+      overflow-y: auto;
+      min-height: 0;
+    }
+
+    .overview-wrap {
+      max-width: 920px;
+      padding: 20px 24px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .host-hero {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      flex-wrap: wrap;
+    }
+    .hero-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .hero-title {
+      font-size: 19px;
+      font-weight: 600;
+      color: var(--text-active);
+    }
+    .status-pill {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 99px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-weight: 500;
+    }
+    .status-pill.online { background: var(--green-bg); color: var(--green); border: 1px solid var(--green-border); }
+    .status-pill.offline { background: rgba(110,118,129,0.15); color: #9ea7b3; border: 1px solid rgba(110,118,129,0.35); }
+    .status-pill.warn { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-border); }
+
+    .hero-meta {
+      margin-top: 6px;
+      color: var(--text-secondary);
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .mono { font-family: var(--font-mono); }
+
+    .hero-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid #32353d;
+      border-radius: var(--radius-lg);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .card-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-active);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .card-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .kv-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+    }
+    .kv-item {
+      background: #1d1f24;
+      border: 1px solid #2d3038;
+      border-radius: var(--radius-md);
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .kv-label { font-size: 11px; color: var(--text-secondary); }
+    .kv-val { font-size: 12.5px; color: var(--text-active); word-break: break-all; }
+
+    .route-row {
+      background: #1d1f24;
+      border: 1px solid #2d3038;
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .route-left { display: flex; flex-direction: column; gap: 3px; }
+    .route-name { font-size: 12.5px; color: var(--text-active); font-weight: 500; }
+    .route-desc { font-size: 11.5px; color: var(--text-secondary); }
+
+    .notice-box {
+      padding: 9px 12px;
+      border-radius: var(--radius-md);
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .notice-box.amber {
+      background: var(--amber-bg);
+      border: 1px solid var(--amber-border);
+      color: #f2d586;
+    }
+    .notice-box.blue {
+      background: var(--blue-bg);
+      border: 1px solid var(--blue-border);
+      color: #b7d9ff;
+    }
+    .notice-box.red {
+      background: var(--red-bg);
+      border: 1px solid var(--red-border);
+      color: #ffc1bc;
+    }
+
+    .project-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 10px;
+    }
+    .proj-card {
+      background: #1d1f24;
+      border: 1px solid #2f333b;
+      border-radius: var(--radius-md);
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color 120ms ease;
+    }
+    .proj-card:hover { border-color: var(--titlebar-accent); }
+    .proj-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .proj-card-name { font-weight: 600; color: var(--text-active); font-size: 13px; }
+    .proj-card-path { font-size: 11px; color: var(--text-secondary); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 10px 12px;
+      background: #1d1f24;
+      border: 1px solid #2d3038;
+      border-radius: var(--radius-md);
+    }
+    .toggle-info { display: flex; flex-direction: column; gap: 2px; }
+    .toggle-title { font-size: 12.5px; color: var(--text-active); font-weight: 500; }
+    .toggle-desc { font-size: 11.5px; color: var(--text-secondary); }
+
+    .switch {
+      width: 36px;
+      height: 20px;
+      border-radius: 99px;
+      background: #484c56;
+      position: relative;
+      flex-shrink: 0;
+      transition: background 140ms ease;
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #ffffff;
+      transition: transform 140ms ease;
+    }
+    .switch.on { background: var(--accent); }
+    .switch.on::after { transform: translateX(16px); }
+    .switch.warn.on { background: #c93c37; }
+
+    .code-preview {
+      background: #14161a;
+      border: 1px solid #2a2e36;
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: #b7c3d4;
+      white-space: pre-wrap;
+      line-height: 1.55;
+    }
+
+    /* 模拟 SSH 终端视图 */
+    .terminal-view {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: #141619;
+    }
+    .terminal-toolbar {
+      height: 36px;
+      background: #1d2026;
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .terminal-toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-secondary);
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .terminal-output {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 16px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: #d7dee9;
+    }
+    .term-line { white-space: pre-wrap; word-break: break-all; }
+    .term-dim { color: #7a8494; }
+    .term-green { color: #56d364; }
+    .term-blue { color: #79c0ff; }
+    .term-amber { color: #e3b341; }
+    .term-prompt-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .term-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+    }
+    .term-input:focus { border: none; }
+
+    /* 非主机视图占位（演示顶栏来回切换且终端保活） */
+    .other-space-view {
+      padding: 36px 32px;
+      max-width: 720px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* ====== 右侧 AI 面板 ====== */
+    .agent-panel {
+      width: 330px;
+      background: var(--bg-agent);
+      border-left: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      min-height: 0;
+    }
+    .agent-panel.hidden { display: none; }
+
+    .agent-head {
+      height: 36px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-active);
+    }
+    .agent-ctx-banner {
+      padding: 8px 12px;
+      background: #1f2228;
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .agent-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      padding: 9px 11px;
+      border-radius: var(--radius-md);
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+    .msg.user {
+      background: #2b3444;
+      border: 1px solid #3b4b66;
+      color: var(--text-active);
+      align-self: flex-end;
+      max-width: 92%;
+    }
+    .msg.ai {
+      background: #1e2025;
+      border: 1px solid #2e323b;
+      color: var(--text-primary);
+    }
+    .confirm-card {
+      margin-top: 8px;
+      background: #261e1f;
+      border: 1px solid var(--red-border);
+      border-radius: var(--radius-md);
+      padding: 9px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .confirm-card code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      background: #161416;
+      padding: 5px 7px;
+      border-radius: 4px;
+      color: #ffb8b2;
+      display: block;
+    }
+
+    .agent-quick {
+      padding: 6px 12px;
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .quick-pill {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 99px;
+      background: #2d3038;
+      color: #c2cad6;
+      border: 1px solid #3c404b;
+    }
+    .quick-pill:hover { border-color: var(--titlebar-accent); color: var(--text-active); }
+
+    .agent-composer {
+      padding: 10px 12px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .agent-composer textarea {
+      width: 100%;
+      min-height: 54px;
+      max-height: 110px;
+      resize: none;
+      padding: 8px;
+      font-size: 12px;
+      background: #1c1e22;
+      border-color: #383b44;
+    }
+    .agent-composer-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    /* ====== 底部状态栏 ====== */
+    .statusbar {
+      height: 24px;
+      background: var(--bg-statusbar);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 10px;
+      font-size: 11.5px;
+      flex-shrink: 0;
+      user-select: none;
+    }
+    .sb-group { display: flex; align-items: center; gap: 12px; }
+    .sb-item { display: inline-flex; align-items: center; gap: 5px; opacity: 0.95; }
+
+    /* ====== 弹窗 ====== */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.62);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 520px;
+      max-width: 100%;
+      max-height: 88vh;
+      background: #23262c;
+      border: 1px solid #3c414d;
+      border-radius: 10px;
+      box-shadow: 0 16px 48px rgba(0,0,0,0.6);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-head {
+      padding: 13px 16px;
+      border-bottom: 1px solid #333742;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-head h3 { font-size: 14px; color: var(--text-active); font-weight: 600; }
+    .modal-body {
+      padding: 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal-foot {
+      padding: 12px 16px;
+      border-top: 1px solid #333742;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field.full { grid-column: 1 / -1; }
+    .field label { font-size: 11.5px; color: var(--text-secondary); }
+    .field input, .field select { height: 32px; padding: 0 10px; font-size: 12.5px; }
+
+    .import-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 10px;
+      background: #1c1e24;
+      border: 1px solid #2e323b;
+      border-radius: var(--radius-md);
+    }
+    .import-row.imported { opacity: 0.55; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 16px;
+      bottom: 36px;
+      background: #2b303a;
+      border: 1px solid #444c5c;
+      color: #ffffff;
+      padding: 9px 13px;
+      border-radius: 6px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+      font-size: 12px;
+      z-index: 200;
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: all 160ms ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 980px) {
+      .agent-panel { width: 270px; }
+      .sidebar { width: 220px; }
+    }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- 原型引导条 -->
+  <div class="proto-bar" id="protoBar">
+    <div class="proto-bar-left">
+      <span class="proto-badge">交互原型</span>
+      <span>左上角新增第 4 个固定入口「主机」· 统一管理 SSH / CodexHost / CCLink，并在第二层直接开多台 SSH 终端</span>
+    </div>
+    <div class="proto-actions">
+      <button class="proto-btn" onclick="openAddModal()">试一试：添加 SSH 主机</button>
+      <button class="proto-btn" onclick="openImportModal()">导入 ~/.ssh/config</button>
+      <button class="proto-btn" onclick="document.getElementById('protoBar').style.display='none'">隐藏提示</button>
+    </div>
+  </div>
+
+  <!-- ====== 第一层：Titlebar + ProjectStrip ====== -->
+  <header class="titlebar">
+    <div class="traffic-lights" aria-hidden="true">
+      <span class="tl r"></span><span class="tl y"></span><span class="tl g"></span>
+    </div>
+
+    <div class="project-strip">
+      <!-- 左侧 4 个固定入口（第 4 个是新增的「主机」） -->
+      <div class="project-strip-spaces" role="group" aria-label="固定入口">
+        <button class="strip-item strip-space" data-space="personal" title="我的空间" onclick="switchTopContext('space', 'personal')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+          <span class="space-label">我的空间</span>
+        </button>
+        <button class="strip-item strip-space" data-space="company" title="我的公司" onclick="switchTopContext('space', 'company')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h2m2 0h2M9 11h2m2 0h2M9 15h2m2 0h2M10 21v-3h4v3"/></svg>
+          <span class="space-label">我的公司</span>
+        </button>
+        <button class="strip-item strip-space" data-space="hub" title="项目管理" onclick="switchTopContext('space', 'hub')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/></svg>
+          <span class="space-label">项目管理</span>
+        </button>
+        <button class="strip-item strip-space active" data-space="hosts" title="主机 · 统一管理 SSH 与远程主机" onclick="switchTopContext('space', 'hosts')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1" fill="currentColor"/><circle cx="7" cy="17" r="1" fill="currentColor"/><path d="M12 7h5M12 17h5"/></svg>
+          <span class="space-label">主机</span>
+          <span class="strip-badge-dot" title="4 台在线"></span>
+        </button>
+      </div>
+
+      <span class="strip-sep"></span>
+
+      <!-- 右侧项目标签（沿用真实截图中的项目名与远程小电脑图标） -->
+      <div class="strip-projects" id="projectStripList"></div>
+    </div>
+
+    <div class="titlebar-right">
+      <button class="tb-pill" onclick="showToast('已打开设置 → 远程连接与主机')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+        设置
+      </button>
+      <button class="tb-pill active" id="toggleAgentBtn" onclick="toggleAgentPanel()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        对话
+      </button>
+    </div>
+  </header>
+
+  <!-- ====== 主体三栏 ====== -->
+  <div class="main-area">
+    <!-- 左侧：主机列表 Sidebar -->
+    <aside class="sidebar" id="hostsSidebar">
+      <div class="sidebar-header">
+        <div class="sidebar-title-row">
+          <div class="sidebar-title">
+            主机管理 <span class="sidebar-count" id="hostCountLabel"></span>
+          </div>
+          <div class="sidebar-head-actions">
+            <button class="icon-btn" title="刷新所有主机连通性" onclick="refreshAllHosts()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+            <button class="icon-btn" title="添加 SSH 主机" onclick="openAddModal()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="search-box">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+          <input type="text" id="hostSearch" placeholder="筛选名称、地址或别名…" oninput="renderHostList()" />
+        </div>
+
+        <div class="filter-chips" id="filterChips">
+          <button class="chip active" data-filter="all" onclick="setFilter('all')">全部</button>
+          <button class="chip" data-filter="ssh" onclick="setFilter('ssh')">SSH</button>
+          <button class="chip" data-filter="collab" onclick="setFilter('collab')">远程协作</button>
+          <button class="chip" data-filter="online" onclick="setFilter('online')">在线</button>
+        </div>
+      </div>
+
+      <div class="sidebar-quick-actions">
+        <button class="btn primary sm flex1" onclick="openAddModal()">+ 添加 SSH</button>
+        <button class="btn sm flex1" onclick="openImportModal()">导入 ssh config</button>
+      </div>
+
+      <div class="host-list" id="hostList"></div>
+
+      <div class="sidebar-footer">
+        <button onclick="showToast('跳转到设置：CCLink / CodexHost / 局域网共享与 sshpass 检测')">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+          主机设置
+        </button>
+        <span style="font-size:11px;color:var(--green);" title="PATH 中检测到 sshpass">sshpass 就绪</span>
+      </div>
+    </aside>
+
+    <!-- 中间：第二层 TabBar + 主机概览 / SSH 终端 -->
+    <main class="workbench">
+      <div class="tabbar" id="workbenchTabbar"></div>
+      <div class="wb-body" id="workbenchBody"></div>
+    </main>
+
+    <!-- 右侧：AI 协助面板 -->
+    <aside class="agent-panel" id="agentPanel">
+      <div class="agent-head">
+        <span>主机运维助手</span>
+        <span style="font-size:11px;color:var(--text-secondary);" id="agentScopeBadge">上下文：已授权主机</span>
+      </div>
+      <div class="agent-ctx-banner" id="agentCtxBanner"></div>
+      <div class="agent-messages" id="agentMessages"></div>
+      <div class="agent-quick" id="agentQuickActions"></div>
+      <div class="agent-composer">
+        <textarea id="agentInput" placeholder="输入运维需求，例如：检查这台机器的磁盘和 GPU 显存占用…" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();sendAgentPrompt();}"></textarea>
+        <div class="agent-composer-foot">
+          <span>权限：按主机「交给 AI」与生产保护执行</span>
+          <button class="btn primary sm" onclick="sendAgentPrompt()">发送</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 底部状态栏 -->
+  <footer class="statusbar">
+    <div class="sb-group">
+      <span class="sb-item" id="sbContext">主机 · 副Mac-Pro</span>
+      <span class="sb-item" id="sbTermCount">SSH 终端：1 活跃</span>
+    </div>
+    <div class="sb-group">
+      <span class="sb-item">主机目录（只读聚合 + HostService）</span>
+      <span class="sb-item">CCLink Studio 原型</span>
+    </div>
+  </footer>
+</div>
+
+<!-- ====== 弹窗 1：添加 / 编辑 SSH 主机 ====== -->
+<div class="modal-backdrop" id="addModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="addModalTitle">添加 SSH 主机</h3>
+      <button class="icon-btn" onclick="closeModal('addModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <div class="field">
+          <label>主机名称 *</label>
+          <input id="fName" placeholder="例如：gpu-worker-02" />
+        </div>
+        <div class="field">
+          <label>主机地址 / IP *</label>
+          <input id="fHost" placeholder="例如：192.168.1.88 或 10.0.0.12" oninput="onHostAddressInput()" />
+        </div>
+        <div class="field">
+          <label>用户名 *</label>
+          <input id="fUser" value="ubuntu" />
+        </div>
+        <div class="field">
+          <label>端口</label>
+          <input id="fPort" type="number" value="22" />
+        </div>
+        <div class="field">
+          <label>认证方式</label>
+          <select id="fAuth" onchange="togglePasswordField()">
+            <option value="system-key">系统 SSH 密钥（~/.ssh 默认）</option>
+            <option value="password">登录密码（经 sshpass -e 环境变量）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>环境标注</label>
+          <select id="fEnv">
+            <option value="lan">局域网（自动识别私有网段 / .local）</option>
+            <option value="normal">普通主机（公网 / 测试机）</option>
+            <option value="prod">生产主机（AI 执行强制逐次确认）</option>
+          </select>
+        </div>
+        <div class="field full" id="fPasswordWrap" style="display:none;">
+          <label>SSH 登录密码（本地权限收紧文件存储，不写入系统钥匙串）</label>
+          <input id="fPassword" type="password" placeholder="输入密码；注入 AI 时仅使用环境变量，不拼命令行" />
+        </div>
+        <div class="field full">
+          <label>用途备注（帮助自己和 AI 理解这台机器）</label>
+          <input id="fNote" placeholder="例如：局域网 GPU 训练机，部署 Docker 与模型推理服务" />
+        </div>
+      </div>
+
+      <div class="notice-box blue" id="fAutoHint">
+        <span>输入私有 IP（10/172.16/192.168）或 .local 时自动标为「局域网」并默认允许「交给 AI」（可随时关闭）。</span>
+      </div>
+      <div id="fTestResult" style="display:none;"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="testNewHost()">测试连接</button>
+      <div style="display:flex;gap:8px;">
+        <button class="btn subtle" onclick="closeModal('addModal')">取消</button>
+        <button class="btn primary" onclick="saveNewHost()">保存并查看</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ====== 弹窗 2：从 ~/.ssh/config 只读导入 ====== -->
+<div class="modal-backdrop" id="importModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>从 ~/.ssh/config 导入</h3>
+      <button class="icon-btn" onclick="closeModal('importModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="notice-box blue">
+        <span>只读解析本机 <code class="mono">~/.ssh/config</code>，以 Host 别名引用。Studio 不改写 config，也不读取或复制你的私钥。</span>
+      </div>
+      <div id="sshConfigList" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+    <div class="modal-foot">
+      <span style="font-size:11.5px;color:var(--text-secondary);" id="importSelCount">已选 2 台新主机</span>
+      <div style="display:flex;gap:8px;">
+        <button class="btn subtle" onclick="closeModal('importModal')">取消</button>
+        <button class="btn primary" onclick="confirmImportSshConfig()">导入所选主机</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ====== 弹窗 3：「交给 AI」风险确认 ====== -->
+<div class="modal-backdrop" id="aiConfirmModal">
+  <div class="modal" style="width:460px;">
+    <div class="modal-head">
+      <h3>确认将主机交给 AI 使用</h3>
+      <button class="icon-btn" onclick="closeModal('aiConfirmModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <p style="color:var(--text-active);" id="aiConfirmTitle"></p>
+      <div class="notice-box amber" style="flex-direction:column;align-items:flex-start;gap:6px;">
+        <div>1. 主机名称、地址与连接方式（及环境变量中的密码引用）会进入 AI 会话上下文。</div>
+        <div>2. 当 AI 读取不可信网页或外部文件时，存在被诱导滥用凭证或误操作主机的风险。</div>
+        <div>3. 你可以随时关闭此开关；关闭后对新运行生效。</div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span></span>
+      <div style="display:flex;gap:8px;">
+        <button class="btn subtle" onclick="closeModal('aiConfirmModal')">取消</button>
+        <button class="btn primary" onclick="confirmEnableAi()">确认交给 AI</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  // ====== 模拟数据（严格贴合用户截图与现有 Studio 通道） ======
+  const projects = [
+    { id: 'air-app', name: 'air-app', remote: false, hostId: 'local' },
+    { id: 'cclink-studio', name: 'cclink-studio', remote: true, hostId: 'sub-mac', path: '/Users/apple/Desktop/cclink-dev/cclink-studio' },
+    { id: 'sszz-cloud', name: 'sszz-cloud', remote: true, hostId: 'sub-mac', path: '/Users/apple/work/sszz-cloud' },
+    { id: 'sszz-admin', name: 'sszz-admin', remote: false, hostId: 'local' },
+    { id: 'agent', name: 'agent', remote: false, hostId: 'local' },
+  ];
+
+  const hosts = [
+    {
+      id: 'sub-mac',
+      name: '副Mac-Pro',
+      subtitle: 'apple@副Mac-Pro.local · SSH + CodexHost',
+      status: 'online',
+      latency: '2 ms',
+      group: 'managed',
+      env: 'lan',
+      allowAi: true,
+      note: '工作室副机，运行 CodexHost 并提供 SSH 运维入口，承载主力远程项目',
+      ssh: {
+        source: '~/.ssh/config',
+        alias: 'sub-mac',
+        host: '副Mac-Pro.local',
+        user: 'apple',
+        port: 22,
+        auth: 'system-key',
+      },
+      codexhost: {
+        activeRoute: '局域网直连 http://192.168.31.138:56947',
+        backupRoute: '公网中转 wss://relay.cclink.sim/sub-mac',
+        version: 'v0.35.1',
+        quota: 'Codex 5h 剩余 68%',
+      },
+      projects: [
+        { id: 'cclink-studio', name: 'cclink-studio', path: '/Users/apple/Desktop/cclink-dev/cclink-studio', branch: 'main' },
+        { id: 'sszz-cloud', name: 'sszz-cloud', path: '/Users/apple/work/sszz-cloud', branch: 'feat/sync' },
+      ],
+    },
+    {
+      id: 'lab-gpu',
+      name: 'lab-gpu-01',
+      subtitle: 'ubuntu@192.168.31.204:22',
+      status: 'online',
+      latency: '4 ms',
+      group: 'managed',
+      env: 'lan',
+      allowAi: true,
+      note: '局域网 RTX 4090 Linux 主机，跑本地模型推理与构建脚本',
+      ssh: {
+        source: '手工登记',
+        alias: '',
+        host: '192.168.31.204',
+        user: 'ubuntu',
+        port: 22,
+        auth: 'password',
+        envVar: 'CCLINK_HOST_LAB_GPU_01_PASSWORD',
+      },
+      projects: [],
+    },
+    {
+      id: 'prod-api',
+      name: 'prod-hk-api',
+      subtitle: 'deploy@47.242.18.92:2222',
+      status: 'online',
+      latency: '36 ms',
+      group: 'managed',
+      env: 'prod',
+      allowAi: true,
+      note: '香港线上业务 API 节点（Nginx + Docker Compose），变更需确认',
+      ssh: {
+        source: '~/.ssh/config',
+        alias: 'prod-hk-api',
+        host: '47.242.18.92',
+        user: 'deploy',
+        port: 2222,
+        auth: 'system-key',
+      },
+      projects: [],
+    },
+    {
+      id: 'office-linux',
+      name: 'office-build-box',
+      subtitle: 'dev@10.10.2.15 · CCLink + SSH',
+      status: 'offline',
+      latency: '上次在线 2 小时前',
+      group: 'managed',
+      env: 'lan',
+      allowAi: false,
+      note: '公司机房编译机，同时绑定了 CCLink 远程 Agent',
+      ssh: {
+        source: '手工登记',
+        alias: '',
+        host: '10.10.2.15',
+        user: 'dev',
+        port: 22,
+        auth: 'system-key',
+      },
+      cclink: {
+        deviceId: 'cclink-dev-8821',
+        status: '离线',
+      },
+      projects: [
+        { id: 'ci-runner', name: 'firmware-sdk', path: '/srv/builds/firmware-sdk', branch: 'release/2.1' },
+      ],
+    },
+    {
+      id: 'local',
+      name: '本机（MacBook Pro）',
+      subtitle: 'localhost · 本地工作台',
+      status: 'online',
+      latency: '本机',
+      group: 'local',
+      env: 'lan',
+      allowAi: true,
+      note: '当前运行 Studio 的电脑，可查看对外共享与托管 Agent 状态',
+      localInfo: {
+        lanShare: '已开启（6 位配对码有效）',
+        cclinkHost: '未开启托管',
+      },
+      projects: [
+        { id: 'air-app', name: 'air-app', path: '~/work/air-app', branch: 'main' },
+        { id: 'sszz-admin', name: 'sszz-admin', path: '~/work/sszz-admin', branch: 'main' },
+      ],
+    }
+  ];
+
+  const sshConfigCandidates = [
+    { alias: 'sub-mac', host: '副Mac-Pro.local', user: 'apple', port: 22, imported: true },
+    { alias: 'prod-hk-api', host: '47.242.18.92', user: 'deploy', port: 2222, imported: true },
+    { alias: 'nas-home', host: '192.168.31.10', user: 'admin', port: 22, imported: false, checked: true },
+    { alias: 'sg-edge-02', host: '13.214.88.19', user: 'root', port: 22, imported: false, checked: true },
+  ];
+
+  // ====== 应用状态 ======
+  let topContext = { type: 'space', id: 'hosts' }; // 'space' | 'project'
+  let activeFilter = 'all';
+  let selectedHostId = 'sub-mac';
+  let activeTabId = 'overview'; // 'overview' | termId
+  let agentOpen = true;
+  let pendingAiHostId = null;
+
+  // 预置一个已打开的 SSH 终端 Tab，展示第二层效果
+  const terminalTabs = [
+    {
+      id: 'term-1',
+      hostId: 'lab-gpu',
+      title: 'lab-gpu-01 · SSH',
+      lines: [
+        { cls: 'term-dim', text: 'Connecting via sshpass -e (SSHPASS=$CCLINK_HOST_LAB_GPU_01_PASSWORD) -> ubuntu@192.168.31.204:22 ...' },
+        { cls: 'term-green', text: 'Connected to lab-gpu-01 (Ubuntu 24.04.1 LTS, Linux 6.8.0-49-generic)' },
+        { cls: '', text: 'ubuntu@lab-gpu-01:~$ nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader' },
+        { cls: 'term-blue', text: 'NVIDIA GeForce RTX 4090, 8420 MiB, 24564 MiB' },
+        { cls: '', text: 'ubuntu@lab-gpu-01:~$ uptime' },
+        { cls: '', text: ' 15:31:08 up 14 days,  6:12,  1 user,  load average: 0.42, 0.38, 0.35' },
+      ]
+    }
+  ];
+
+  const agentChat = [
+    {
+      role: 'ai',
+      text: '已进入「主机」工作台。你可以直接问我某台已授权主机的状态，或在概览页一键打开 SSH 终端。点击下方快捷指令可体验局域网免打扰执行与生产主机确认流。'
+    }
+  ];
+
+  // ====== 顶栏渲染与切换 ======
+  function renderTopStrip() {
+    document.querySelectorAll('.strip-space').forEach(btn => {
+      const isAct = topContext.type === 'space' && topContext.id === btn.dataset.space;
+      btn.classList.toggle('active', isAct);
+    });
+
+    const wrap = document.getElementById('projectStripList');
+    wrap.innerHTML = projects.map(p => {
+      const isAct = topContext.type === 'project' && topContext.id === p.id;
+      const icon = p.remote
+        ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>`
+        : '';
+      return `
+        <button class="strip-item strip-project ${isAct ? 'active' : ''}" onclick="switchTopContext('project', '${p.id}')">
+          ${icon}
+          <span>${p.name}</span>
+          ${p.remote ? '<span class="close-x">×</span>' : ''}
+        </button>
+      `;
+    }).join('') + `<button class="titlebar-icon-btn" title="打开项目" onclick="showToast('打开本地或远程项目')">+</button>`;
+  }
+
+  function switchTopContext(type, id) {
+    topContext = { type, id };
+    renderTopStrip();
+    const sidebar = document.getElementById('hostsSidebar');
+    sidebar.style.display = (type === 'space' && id === 'hosts') ? 'flex' : 'none';
+    renderTabbar();
+    renderWorkbench();
+    renderStatusBar();
+  }
+
+  // ====== 左侧主机列表 ======
+  function setFilter(f) {
+    activeFilter = f;
+    document.querySelectorAll('#filterChips .chip').forEach(c => {
+      c.classList.toggle('active', c.dataset.filter === f);
+    });
+    renderHostList();
+  }
+
+  function getFilteredHosts() {
+    const q = (document.getElementById('hostSearch')?.value || '').trim().toLowerCase();
+    return hosts.filter(h => {
+      if (activeFilter === 'ssh' && !h.ssh) return false;
+      if (activeFilter === 'collab' && !h.codexhost && !h.cclink) return false;
+      if (activeFilter === 'online' && h.status !== 'online') return false;
+      if (!q) return true;
+      const hay = `${h.name} ${h.subtitle} ${h.note} ${h.ssh?.host || ''} ${h.ssh?.alias || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  function renderHostList() {
+    const list = getFilteredHosts();
+    const onlineCnt = hosts.filter(h => h.group === 'managed' && h.status === 'online').length;
+    const totalManaged = hosts.filter(h => h.group === 'managed').length;
+    document.getElementById('hostCountLabel').textContent = `${onlineCnt}/${totalManaged} 在线`;
+
+    const managed = list.filter(h => h.group === 'managed');
+    const local = list.filter(h => h.group === 'local');
+
+    const renderRow = (h) => {
+      const termCount = terminalTabs.filter(t => t.hostId === h.id).length;
+      const tags = [];
+      if (h.ssh) tags.push(`<span class="tag ssh">SSH</span>`);
+      if (h.codexhost) tags.push(`<span class="tag codexhost">CodexHost</span>`);
+      if (h.cclink) tags.push(`<span class="tag cclink">CCLink</span>`);
+      if (h.env === 'prod') tags.push(`<span class="tag prod">生产</span>`);
+      else if (h.env === 'lan' && h.group === 'managed') tags.push(`<span class="tag lan">局域网</span>`);
+      if (h.allowAi && h.group === 'managed') tags.push(`<span class="tag ai">AI</span>`);
+
+      return `
+        <button class="host-row ${selectedHostId === h.id ? 'active' : ''}" onclick="selectHost('${h.id}')">
+          <div class="host-row-top">
+            <span class="status-dot ${h.status}"></span>
+            <span class="host-name">${escapeHtml(h.name)}</span>
+            ${termCount ? `<span class="host-term-count">&gt;_ ${termCount}</span>` : ''}
+          </div>
+          <div class="host-row-sub">${escapeHtml(h.subtitle)}</div>
+          <div class="host-row-tags">${tags.join('')}</div>
+        </button>
+      `;
+    };
+
+    let html = '';
+    if (managed.length) {
+      html += `<div class="group-label"><span>远程与 SSH 主机</span><span>${managed.length}</span></div>`;
+      html += managed.map(renderRow).join('');
+    }
+    if (local.length) {
+      html += `<div class="group-label"><span>本机</span><span>1</span></div>`;
+      html += local.map(renderRow).join('');
+    }
+    if (!html) {
+      html = `<div style="padding:20px 10px;color:var(--text-secondary);text-align:center;font-size:12px;">没有匹配的主机</div>`;
+    }
+    document.getElementById('hostList').innerHTML = html;
+  }
+
+  function selectHost(id) {
+    selectedHostId = id;
+    const hostTerms = terminalTabs.filter(t => t.hostId === id);
+    const keepCurrent = activeTabId !== 'overview' && hostTerms.some(t => t.id === activeTabId);
+    if (!keepCurrent) activeTabId = 'overview';
+    renderHostList();
+    renderTabbar();
+    renderWorkbench();
+    renderAgentContext();
+    renderStatusBar();
+  }
+
+  // ====== 第二层 TabBar（按当前主机过滤显示，其他主机终端后台保活） ======
+  function renderTabbar() {
+    const bar = document.getElementById('workbenchTabbar');
+    if (topContext.type !== 'space' || topContext.id !== 'hosts') {
+      const label = topContext.type === 'project'
+        ? projects.find(p => p.id === topContext.id)?.name || '项目'
+        : ({ personal: '我的空间', company: '我的公司', hub: '项目管理' }[topContext.id] || '工作空间');
+      bar.innerHTML = `
+        <div class="wb-tab active">
+          <span>${escapeHtml(label)} · 首页</span>
+        </div>
+      `;
+      return;
+    }
+
+    const host = getSelectedHost();
+    const visibleTerms = terminalTabs.filter(t => t.hostId === host.id);
+    const otherActiveCount = terminalTabs.length - visibleTerms.length;
+    let html = `
+      <button class="wb-tab ${activeTabId === 'overview' ? 'active' : ''}" onclick="activateTab('overview')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/></svg>
+        <span>${escapeHtml(host.name)} · 概览</span>
+      </button>
+    `;
+
+    for (const t of visibleTerms) {
+      const isAct = activeTabId === t.id;
+      html += `
+        <div class="wb-tab ${isAct ? 'active' : ''}" onclick="activateTab('${t.id}')" style="cursor:pointer;">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <span>${escapeHtml(t.title)}</span>
+          <button class="tab-close" title="关闭终端" onclick="event.stopPropagation();closeTerminalTab('${t.id}')">×</button>
+        </div>
+      `;
+    }
+
+    if (host.ssh) {
+      html += `<button class="tabbar-add" title="为当前主机新建 SSH 终端" onclick="openSshTerminal('${host.id}')">+ 新建 SSH 终端</button>`;
+    }
+    if (otherActiveCount > 0) {
+      html += `<span style="margin-left:auto;padding:0 12px;display:inline-flex;align-items:center;font-size:11px;color:var(--text-secondary);">其他主机 ${otherActiveCount} 个终端后台保活</span>`;
+    }
+    bar.innerHTML = html;
+  }
+
+  function activateTab(tabId) {
+    activeTabId = tabId;
+    if (tabId !== 'overview') {
+      const t = terminalTabs.find(x => x.id === tabId);
+      if (t) selectedHostId = t.hostId;
+    }
+    renderHostList();
+    renderTabbar();
+    renderWorkbench();
+    renderAgentContext();
+    renderStatusBar();
+  }
+
+  function openSshTerminal(hostId) {
+    const h = hosts.find(x => x.id === hostId);
+    if (!h || !h.ssh) return;
+    if (h.status === 'offline') {
+      showToast(`${h.name} 当前离线，仍已尝试打开 SSH 终端`);
+    }
+    const existingCount = terminalTabs.filter(t => t.hostId === hostId).length;
+    const id = 'term-' + Date.now();
+    const cmd = buildSshCommand(h);
+    const term = {
+      id,
+      hostId,
+      title: existingCount ? `${h.name} · SSH #${existingCount + 1}` : `${h.name} · SSH`,
+      lines: [
+        { cls: 'term-dim', text: `$ ${cmd}` },
+        h.status === 'offline'
+          ? { cls: 'term-amber', text: `ssh: connect to host ${h.ssh.host} port ${h.ssh.port}: Operation timed out` }
+          : { cls: 'term-green', text: `Connected to ${h.name} (${h.ssh.user}@${h.ssh.host}:${h.ssh.port})` },
+        ...(h.status === 'offline' ? [] : [
+          { cls: 'term-dim', text: `Last login: Fri Dec 25 15:20:11 2026 from 192.168.31.102` },
+        ])
+      ]
+    };
+    terminalTabs.push(term);
+    selectedHostId = hostId;
+    activeTabId = id;
+    renderHostList();
+    renderTabbar();
+    renderWorkbench();
+    renderStatusBar();
+    showToast(`已在第二层打开 ${h.name} 的 SSH 终端`);
+  }
+
+  function closeTerminalTab(tabId) {
+    const idx = terminalTabs.findIndex(t => t.id === tabId);
+    if (idx === -1) return;
+    terminalTabs.splice(idx, 1);
+    if (activeTabId === tabId) {
+      activeTabId = terminalTabs.length ? terminalTabs[Math.max(0, idx - 1)].id : 'overview';
+    }
+    renderHostList();
+    renderTabbar();
+    renderWorkbench();
+    renderStatusBar();
+  }
+
+  function buildSshCommand(h) {
+    if (!h.ssh) return '';
+    const target = h.ssh.alias ? h.ssh.alias : `${h.ssh.user}@${h.ssh.host}${h.ssh.port !== 22 ? ' -p ' + h.ssh.port : ''}`;
+    if (h.ssh.auth === 'password') {
+      const envName = h.ssh.envVar || `CCLINK_HOST_${h.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_PASSWORD`;
+      const strict = h.env === 'lan' ? ' -o StrictHostKeyChecking=accept-new' : '';
+      return `SSHPASS="$${envName}" sshpass -e ssh${strict} ${target}`;
+    }
+    return `ssh ${target}`;
+  }
+
+  // ====== 中间内容区渲染 ======
+  function getSelectedHost() {
+    return hosts.find(h => h.id === selectedHostId) || hosts[0];
+  }
+
+  function renderWorkbench() {
+    const body = document.getElementById('workbenchBody');
+
+    // 演示切到其他顶栏入口后，再点回「主机」终端依旧存活
+    if (topContext.type !== 'space' || topContext.id !== 'hosts') {
+      const isProj = topContext.type === 'project';
+      const proj = isProj ? projects.find(p => p.id === topContext.id) : null;
+      const title = isProj ? `项目工作台：${proj.name}` : ({ personal: '我的空间', company: '我的公司', hub: '项目管理' }[topContext.id]);
+      body.innerHTML = `
+        <div class="other-space-view">
+          <div style="font-size:18px;font-weight:600;color:var(--text-active);">${escapeHtml(title)}</div>
+          <p style="color:var(--text-secondary);">
+            ${isProj && proj.remote
+              ? `这是一个位于主机 <strong>${escapeHtml(hosts.find(h => h.id === proj.hostId)?.name || '')}</strong> 上的远程项目（<code class="mono">${escapeHtml(proj.path || '')}</code>）。`
+              : '这里保留原有空间 / 项目工作台视图。'}
+          </p>
+          <div class="notice-box blue">
+            <span>你的 <strong>${terminalTabs.length}</strong> 个主机 SSH 终端仍在后台保活。随时点左上角「主机」即可无缝切回。</span>
+            <button class="btn primary sm" onclick="switchTopContext('space', 'hosts')">返回主机视图</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    // 若当前激活的是某个 SSH 终端 Tab
+    if (activeTabId !== 'overview') {
+      const term = terminalTabs.find(t => t.id === activeTabId);
+      const host = hosts.find(h => h.id === term.hostId);
+      body.innerHTML = `
+        <div class="terminal-view">
+          <div class="terminal-toolbar">
+            <div class="terminal-toolbar-left">
+              <span class="status-dot ${host.status}"></span>
+              <strong style="color:var(--text-active);">${escapeHtml(host.name)}</strong>
+              <span class="mono">${escapeHtml(host.ssh.user)}@${escapeHtml(host.ssh.host)}:${host.ssh.port}</span>
+              ${host.env === 'prod' ? '<span class="tag prod">生产主机</span>' : ''}
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn sm" onclick="runDemoCmd('${term.id}', 'df -h /')">查磁盘</button>
+              <button class="btn sm" onclick="runDemoCmd('${term.id}', 'docker ps --format \"table {{.Names}}\\t{{.Status}}\"')">查容器</button>
+              <button class="btn sm" onclick="activateTab('overview')">查看主机概览</button>
+            </div>
+          </div>
+          <div class="terminal-output" id="termOut" onclick="document.getElementById('termCmdInput')?.focus()">
+            ${term.lines.map(l => `<div class="term-line ${l.cls}">${escapeHtml(l.text)}</div>`).join('')}
+            <div class="term-prompt-row">
+              <span class="term-green">${escapeHtml(host.ssh.user)}@${escapeHtml(host.name)}:~$</span>
+              <input id="termCmdInput" class="term-input" placeholder="输入命令回车模拟执行（如 uname -a / ls / top）" onkeydown="if(event.key==='Enter'){runDemoCmd('${term.id}', this.value); this.value='';}" />
+            </div>
+          </div>
+        </div>
+      `;
+      const out = document.getElementById('termOut');
+      if (out) out.scrollTop = out.scrollHeight;
+      return;
+    }
+
+    // 主机概览页
+    const h = getSelectedHost();
+    const sshCmd = buildSshCommand(h);
+    const statusText = h.status === 'online' ? `在线 · ${h.latency}` : `离线 · ${h.latency}`;
+
+    body.innerHTML = `
+      <div class="overview-wrap">
+        <div class="host-hero">
+          <div>
+            <div class="hero-title-row">
+              <h1 class="hero-title">${escapeHtml(h.name)}</h1>
+              <span class="status-pill ${h.status}">
+                <span class="status-dot ${h.status}"></span>${escapeHtml(statusText)}
+              </span>
+              ${h.env === 'prod' ? '<span class="tag prod">生产主机</span>' : ''}
+              ${h.env === 'lan' && h.group === 'managed' ? '<span class="tag lan">局域网</span>' : ''}
+            </div>
+            <div class="hero-meta">
+              <span>${escapeHtml(h.note || '未填写用途备注')}</span>
+            </div>
+          </div>
+
+          <div class="hero-actions">
+            ${h.ssh ? `<button class="btn primary" onclick="openSshTerminal('${h.id}')">&gt;_ 打开 SSH 终端</button>` : ''}
+            ${h.group === 'managed' ? `<button class="btn" onclick="pingHost('${h.id}')">测试连接</button>` : ''}
+            ${h.ssh ? `<button class="btn subtle" onclick="copyText('${escapeJs(sshCmd)}', '已复制 SSH 命令')">复制命令</button>` : ''}
+            ${h.group === 'managed' ? `<button class="btn danger" onclick="deleteHost('${h.id}')">移除</button>` : ''}
+          </div>
+        </div>
+
+        ${h.ssh ? `
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title">
+                <span class="tag ssh">SSH</span>
+                SSH 连接通道
+              </div>
+              <span class="card-sub">来源：${escapeHtml(h.ssh.source)}</span>
+            </div>
+            <div class="kv-grid">
+              <div class="kv-item">
+                <span class="kv-label">目标地址</span>
+                <span class="kv-val mono">${escapeHtml(h.ssh.user)}@${escapeHtml(h.ssh.host)}:${h.ssh.port}</span>
+              </div>
+              <div class="kv-item">
+                <span class="kv-label">配置别名 / 认证方式</span>
+                <span class="kv-val">${h.ssh.alias ? `<span class="mono">${escapeHtml(h.ssh.alias)}</span> · ` : ''}${h.ssh.auth === 'password' ? '密码（sshpass -e 环境变量）' : '系统 SSH 密钥（~/.ssh）'}</span>
+              </div>
+              <div class="kv-item">
+                <span class="kv-label">主机指纹策略</span>
+                <span class="kv-val">${h.env === 'lan' ? '局域网首次自动接受（accept-new）' : '严格校验（需先手动确认指纹）'}</span>
+              </div>
+            </div>
+            <div class="route-row">
+              <div class="route-left">
+                <span class="route-name">终端启动命令（复用现有本地 Terminal）</span>
+                <span class="route-desc mono">${escapeHtml(sshCmd)}</span>
+              </div>
+              <button class="btn sm" onclick="openSshTerminal('${h.id}')">新建终端 Tab</button>
+            </div>
+          </section>
+        ` : ''}
+
+        ${h.codexhost ? `
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title">
+                <span class="tag codexhost">CodexHost</span>
+                远程协作通道（聚合视图 · 沿用 CodexHost 连接）
+              </div>
+              <span class="card-sub">${escapeHtml(h.codexhost.version)} · ${escapeHtml(h.codexhost.quota)}</span>
+            </div>
+            <div class="route-row">
+              <div class="route-left">
+                <span class="route-name">${escapeHtml(h.codexhost.activeRoute)}</span>
+                <span class="route-desc">自动选路 · 优先局域网，离开局域网自动切公网中转</span>
+              </div>
+              <span class="status-pill online">使用中</span>
+            </div>
+            <div class="route-row">
+              <div class="route-left">
+                <span class="route-name">${escapeHtml(h.codexhost.backupRoute)}</span>
+                <span class="route-desc">TLS 加密中转 · 主入口保留</span>
+              </div>
+              <button class="btn sm" onclick="showToast('打开既有 CodexHost 路由管理弹窗')">管理路由</button>
+            </div>
+          </section>
+        ` : ''}
+
+        ${h.cclink ? `
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title">
+                <span class="tag cclink">CCLink</span>
+                CCLink 远程设备（聚合视图）
+              </div>
+              <span class="card-sub">设备 ID：${escapeHtml(h.cclink.deviceId)}</span>
+            </div>
+            <div class="route-row">
+              <div class="route-left">
+                <span class="route-name">状态：${escapeHtml(h.cclink.status)}</span>
+                <span class="route-desc">支持远程读写文件、AI 任务与远端 PTY；连接状态由 CCLink 服务统一维护</span>
+              </div>
+              <button class="btn sm" onclick="showToast('跳转到设置 → CCLink 远程服务检查设备配对')">查看配对</button>
+            </div>
+          </section>
+        ` : ''}
+
+        ${h.localInfo ? `
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title">本机对外能力</div>
+            </div>
+            <div class="kv-grid">
+              <div class="kv-item">
+                <span class="kv-label">局域网目录共享</span>
+                <span class="kv-val">${escapeHtml(h.localInfo.lanShare)}</span>
+              </div>
+              <div class="kv-item">
+                <span class="kv-label">CCLink 托管 Agent</span>
+                <span class="kv-val">${escapeHtml(h.localInfo.cclinkHost)}</span>
+              </div>
+            </div>
+          </section>
+        ` : ''}
+
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">这台主机上的项目（${h.projects.length}）</div>
+            <button class="btn sm" onclick="showToast('浏览并从 ${escapeJs(h.name)} 打开新项目')">+ 打开项目</button>
+          </div>
+          ${h.projects.length ? `
+            <div class="project-cards">
+              ${h.projects.map(p => `
+                <div class="proj-card">
+                  <div class="proj-card-top">
+                    <span class="proj-card-name">${escapeHtml(p.name)}</span>
+                    <span class="tag">${escapeHtml(p.branch)}</span>
+                  </div>
+                  <div class="proj-card-path">${escapeHtml(p.path)}</div>
+                  <div style="margin-top:4px;display:flex;justify-content:flex-end;">
+                    <button class="btn sm" onclick="openProjectFromHost('${p.id}', '${escapeJs(p.name)}', '${h.id}')">在顶栏打开项目 →</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : `
+            <div style="font-size:12px;color:var(--text-secondary);">
+              该主机当前仅用于 SSH 运维，没有挂载远程工作区项目。需要时可点右上角「打开 SSH 终端」直接操作。
+            </div>
+          `}
+        </section>
+
+        ${h.group === 'managed' ? `
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title">AI 协作与安全保护（ADR 0036 / 0037）</div>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-title">交给 AI 使用</span>
+                <span class="toggle-desc">开启后，本机 Agent 会话可见该主机的连接方式与环境变量名（不包含明文密码）</span>
+              </div>
+              <button class="switch ${h.allowAi ? 'on' : ''}" role="switch" aria-checked="${h.allowAi}" onclick="toggleAllowAi('${h.id}')"></button>
+            </div>
+            <div class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-title">生产主机保护</span>
+                <span class="toggle-desc">开启后，AI 对该主机发起任何 ssh / scp / rsync 命令前都必须经你逐次确认</span>
+              </div>
+              <button class="switch warn ${h.env === 'prod' ? 'on' : ''}" role="switch" aria-checked="${h.env === 'prod'}" onclick="toggleProdFlag('${h.id}')"></button>
+            </div>
+            ${h.allowAi && h.ssh ? `
+              <div>
+                <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px;">注入给 AI 的只读清单预览（不含任何密码值）：</div>
+                <div class="code-preview">- 主机: ${escapeHtml(h.name)} (${h.env === 'prod' ? '生产 · 需逐次确认' : '局域网'})
+  用途: ${escapeHtml(h.note || '未填写')}
+  用法: ${escapeHtml(sshCmd)}${h.ssh.auth === 'password' ? `\n  环境变量: ${escapeHtml(h.ssh.envVar || 'CCLINK_HOST_PASSWORD')} (仅进程注入，不写入对话)` : ''}</div>
+              </div>
+            ` : ''}
+          </section>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  function runDemoCmd(termId, cmd) {
+    const clean = (cmd || '').trim();
+    if (!clean) return;
+    const term = terminalTabs.find(t => t.id === termId);
+    const host = hosts.find(h => h.id === term.hostId);
+    term.lines.push({ cls: '', text: `${host.ssh.user}@${host.name}:~$ ${clean}` });
+
+    if (clean.startsWith('df')) {
+      term.lines.push({ cls: 'term-blue', text: 'Filesystem      Size  Used Avail Use% Mounted on\n/dev/nvme0n1p2  1.8T  612G  1.1T  36% /' });
+    } else if (clean.startsWith('docker')) {
+      term.lines.push({ cls: 'term-green', text: 'NAMES           STATUS\nvllm-server     Up 6 days (healthy)\nnginx-gateway   Up 14 days' });
+    } else if (clean.startsWith('uname')) {
+      term.lines.push({ cls: '', text: `Linux ${host.name} 6.8.0-49-generic x86_64 GNU/Linux` });
+    } else if (clean === 'ls') {
+      term.lines.push({ cls: 'term-blue', text: 'deployments/   logs/   models/   scripts/   docker-compose.yml' });
+    } else {
+      term.lines.push({ cls: 'term-dim', text: `[原型模拟输出] 已在 ${host.name} 执行: ${clean}` });
+    }
+    renderWorkbench();
+  }
+
+  function openProjectFromHost(projId, projName, hostId) {
+    if (!projects.find(p => p.id === projId)) {
+      projects.push({ id: projId, name: projName, remote: true, hostId });
+    }
+    switchTopContext('project', projId);
+    showToast(`已切换到第一层项目：${projName}`);
+  }
+
+  function pingHost(hostId) {
+    const h = hosts.find(x => x.id === hostId);
+    if (!h) return;
+    h.status = 'online';
+    h.latency = h.env === 'lan' ? '3 ms' : '31 ms';
+    renderHostList();
+    renderWorkbench();
+    showToast(`${h.name} 连通性检测通过（${h.latency}）`);
+  }
+
+  function refreshAllHosts() {
+    showToast('已刷新所有主机连通状态');
+    renderHostList();
+  }
+
+  function deleteHost(hostId) {
+    const idx = hosts.findIndex(x => x.id === hostId);
+    if (idx === -1) return;
+    const name = hosts[idx].name;
+    hosts.splice(idx, 1);
+    selectedHostId = hosts[0].id;
+    activeTabId = 'overview';
+    renderHostList();
+    renderTabbar();
+    renderWorkbench();
+    renderAgentContext();
+    showToast(`已移除主机 ${name}`);
+  }
+
+  // ====== AI 开关与生产保护 ======
+  function toggleAllowAi(hostId) {
+    const h = hosts.find(x => x.id === hostId);
+    if (!h) return;
+    if (h.allowAi) {
+      h.allowAi = false;
+      renderHostList();
+      renderWorkbench();
+      renderAgentContext();
+      showToast(`已关闭 ${h.name} 的「交给 AI」，对新会话生效`);
+      return;
+    }
+    pendingAiHostId = hostId;
+    document.getElementById('aiConfirmTitle').textContent = `确认将主机「${h.name}」纳入 AI 可用资源清单？`;
+    openModal('aiConfirmModal');
+  }
+
+  function confirmEnableAi() {
+    const h = hosts.find(x => x.id === pendingAiHostId);
+    if (h) {
+      h.allowAi = true;
+      renderHostList();
+      renderWorkbench();
+      renderAgentContext();
+      showToast(`已授权 AI 使用主机 ${h.name}`);
+    }
+    closeModal('aiConfirmModal');
+  }
+
+  function toggleProdFlag(hostId) {
+    const h = hosts.find(x => x.id === hostId);
+    if (!h) return;
+    h.env = h.env === 'prod' ? 'lan' : 'prod';
+    renderHostList();
+    renderWorkbench();
+    renderAgentContext();
+    showToast(h.env === 'prod' ? `${h.name} 已标为生产主机：AI 执行将逐次确认` : `${h.name} 已取消生产标注`);
+  }
+
+  // ====== 右侧 AI 面板 ======
+  function toggleAgentPanel() {
+    agentOpen = !agentOpen;
+    document.getElementById('agentPanel').classList.toggle('hidden', !agentOpen);
+    document.getElementById('toggleAgentBtn').classList.toggle('active', agentOpen);
+  }
+
+  function renderAgentContext() {
+    const h = getSelectedHost();
+    const banner = document.getElementById('agentCtxBanner');
+    const quick = document.getElementById('agentQuickActions');
+
+    if (h.allowAi) {
+      banner.innerHTML = `
+        <div style="color:var(--text-active);font-weight:500;">当前焦点主机：${escapeHtml(h.name)}</div>
+        <div>${h.env === 'prod' ? '生产保护已开启：远程命令需逐次人工确认' : '已授权交给 AI：可直接通过 SSH 查询状态与排查'}</div>
+      `;
+      quick.innerHTML = `
+        <button class="quick-pill" onclick="sendAgentPrompt('帮我检查 ${escapeJs(h.name)} 的磁盘和内存使用')">检查磁盘与内存</button>
+        <button class="quick-pill" onclick="sendAgentPrompt('在 ${escapeJs(h.name)} 上重启 nginx 服务')">重启服务（测确认流）</button>
+      `;
+    } else {
+      banner.innerHTML = `
+        <div style="color:var(--amber);font-weight:500;">${escapeHtml(h.name)} 未授权给 AI</div>
+        <div>此主机不会进入 AI 会话清单。如需让 AI 协助运维，请在概览页打开「交给 AI 使用」。</div>
+      `;
+      quick.innerHTML = `<button class="quick-pill" onclick="toggleAllowAi('${h.id}')">授权这台主机给 AI</button>`;
+    }
+
+    const msgWrap = document.getElementById('agentMessages');
+    msgWrap.innerHTML = agentChat.map((m, idx) => {
+      if (m.role === 'user') return `<div class="msg user">${escapeHtml(m.text)}</div>`;
+      return `
+        <div class="msg ai">
+          <div>${escapeHtml(m.text)}</div>
+          ${m.confirm ? `
+            <div class="confirm-card">
+              <div style="font-size:11.5px;color:#ff9e98;font-weight:600;">生产主机执行确认（ADR 0037）</div>
+              <code>${escapeHtml(m.confirm.cmd)}</code>
+              ${m.confirm.done
+                ? `<div style="font-size:11.5px;color:var(--green);">已确认执行：nginx reload 成功（退出码 0）</div>`
+                : `<div style="display:flex;gap:6px;">
+                    <button class="btn primary sm" onclick="approveProdCmd(${idx})">确认执行</button>
+                    <button class="btn subtle sm" onclick="rejectProdCmd(${idx})">拒绝</button>
+                  </div>`
+              }
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }).join('');
+    msgWrap.scrollTop = msgWrap.scrollHeight;
+  }
+
+  function sendAgentPrompt(preset) {
+    const input = document.getElementById('agentInput');
+    const text = (preset ?? input.value).trim();
+    if (!text) return;
+    if (!preset) input.value = '';
+    const h = getSelectedHost();
+    agentChat.push({ role: 'user', text });
+
+    if (!h.allowAi) {
+      agentChat.push({ role: 'ai', text: `主机「${h.name}」当前未开启「交给 AI」，我无法连接它。你可以先在左侧概览页开启授权，或自己点「打开 SSH 终端」操作。` });
+    } else if (h.env === 'prod' || text.includes('重启')) {
+      const cmd = `${buildSshCommand(h)} "sudo systemctl reload nginx"`;
+      agentChat.push({
+        role: 'ai',
+        text: `检测到目标主机「${h.name}」涉及服务变更${h.env === 'prod' ? '且标为生产主机' : ''}，需要你确认后再执行：`,
+        confirm: { cmd, done: false }
+      });
+    } else {
+      agentChat.push({
+        role: 'ai',
+        text: `已通过只读 SSH 检查「${h.name}」：\n• 根分区 / 使用率 36%（剩余 1.1T）\n• 内存占用 11.4G / 64G\n• 负载正常（0.42），无异常告警。`
+      });
+    }
+    renderAgentContext();
+  }
+
+  function approveProdCmd(idx) {
+    agentChat[idx].confirm.done = true;
+    renderAgentContext();
+    showToast('已执行确认后的远程命令');
+  }
+  function rejectProdCmd(idx) {
+    agentChat.splice(idx, 1, { role: 'ai', text: '已取消该远程命令执行。' });
+    renderAgentContext();
+  }
+
+  // ====== 添加 SSH 主机弹窗 ======
+  function openAddModal() {
+    document.getElementById('fName').value = '';
+    document.getElementById('fHost').value = '';
+    document.getElementById('fUser').value = 'ubuntu';
+    document.getElementById('fPort').value = '22';
+    document.getElementById('fAuth').value = 'system-key';
+    document.getElementById('fEnv').value = 'lan';
+    document.getElementById('fPassword').value = '';
+    document.getElementById('fNote').value = '';
+    document.getElementById('fTestResult').style.display = 'none';
+    togglePasswordField();
+    openModal('addModal');
+  }
+
+  function togglePasswordField() {
+    const isPwd = document.getElementById('fAuth').value === 'password';
+    document.getElementById('fPasswordWrap').style.display = isPwd ? 'flex' : 'none';
+  }
+
+  function isPrivateHost(addr) {
+    return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(addr) || addr.endsWith('.local');
+  }
+
+  function onHostAddressInput() {
+    const addr = document.getElementById('fHost').value.trim();
+    const envEl = document.getElementById('fEnv');
+    const hint = document.getElementById('fAutoHint');
+    if (isPrivateHost(addr)) {
+      envEl.value = 'lan';
+      hint.className = 'notice-box blue';
+      hint.innerHTML = `<span>已识别为局域网地址（${escapeHtml(addr)}）：保存后默认开启「交给 AI」并采用 accept-new 指纹策略（可随时关闭）。</span>`;
+    } else if (addr) {
+      if (envEl.value === 'lan') envEl.value = 'normal';
+      hint.className = 'notice-box amber';
+      hint.innerHTML = `<span>非局域网地址：默认不开启「交给 AI」，需保存后手动确认开启。</span>`;
+    }
+  }
+
+  function testNewHost() {
+    const addr = document.getElementById('fHost').value.trim() || '192.168.31.99';
+    const port = document.getElementById('fPort').value || '22';
+    const res = document.getElementById('fTestResult');
+    res.style.display = 'flex';
+    res.className = 'notice-box blue';
+    res.innerHTML = `<span>连接测试成功：${escapeHtml(addr)}:${escapeHtml(port)} TCP/SSH 握手正常（延迟 4 ms）</span>`;
+  }
+
+  function saveNewHost() {
+    const name = document.getElementById('fName').value.trim();
+    const host = document.getElementById('fHost').value.trim();
+    const user = document.getElementById('fUser').value.trim() || 'root';
+    const port = Number(document.getElementById('fPort').value) || 22;
+    const auth = document.getElementById('fAuth').value;
+    const env = document.getElementById('fEnv').value;
+    const note = document.getElementById('fNote').value.trim();
+    if (!name || !host) {
+      showToast('请填写主机名称和地址');
+      return;
+    }
+    const id = 'host-' + Date.now();
+    const newHost = {
+      id,
+      name,
+      subtitle: `${user}@${host}:${port}`,
+      status: 'online',
+      latency: env === 'lan' ? '4 ms' : '28 ms',
+      group: 'managed',
+      env,
+      allowAi: env === 'lan',
+      note: note || '新登记的 SSH 主机',
+      ssh: {
+        source: '手工登记',
+        alias: '',
+        host,
+        user,
+        port,
+        auth,
+        envVar: auth === 'password' ? `CCLINK_HOST_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_PASSWORD` : undefined
+      },
+      projects: []
+    };
+    hosts.splice(hosts.length - 1, 0, newHost);
+    closeModal('addModal');
+    switchTopContext('space', 'hosts');
+    selectHost(id);
+    showToast(env === 'lan' ? `已添加 ${name}（局域网已默认交给 AI，可关闭）` : `已添加 ${name}`);
+  }
+
+  // ====== 导入 ~/.ssh/config 弹窗 ======
+  function openImportModal() {
+    renderImportList();
+    openModal('importModal');
+  }
+
+  function renderImportList() {
+    const wrap = document.getElementById('sshConfigList');
+    wrap.innerHTML = sshConfigCandidates.map((c, idx) => `
+      <label class="import-row ${c.imported ? 'imported' : ''}">
+        <input type="checkbox" ${c.imported ? 'disabled checked' : (c.checked ? 'checked' : '')} onchange="toggleImportCandidate(${idx}, this.checked)" />
+        <div style="flex:1;min-width:0;">
+          <div style="color:var(--text-active);font-weight:500;">${escapeHtml(c.alias)} ${c.imported ? '<span class="tag" style="margin-left:4px;">已导入</span>' : ''}</div>
+          <div class="mono" style="font-size:11.5px;color:var(--text-secondary);">${escapeHtml(c.user)}@${escapeHtml(c.host)}:${c.port}</div>
+        </div>
+        ${isPrivateHost(c.host) ? '<span class="tag lan">局域网</span>' : '<span class="tag">公网</span>'}
+      </label>
+    `).join('');
+    const cnt = sshConfigCandidates.filter(c => !c.imported && c.checked).length;
+    document.getElementById('importSelCount').textContent = `已选 ${cnt} 台新主机`;
+  }
+
+  function toggleImportCandidate(idx, checked) {
+    sshConfigCandidates[idx].checked = checked;
+    renderImportList();
+  }
+
+  function confirmImportSshConfig() {
+    const toAdd = sshConfigCandidates.filter(c => !c.imported && c.checked);
+    if (!toAdd.length) {
+      closeModal('importModal');
+      return;
+    }
+    let lastId = selectedHostId;
+    for (const c of toAdd) {
+      c.imported = true;
+      const isLan = isPrivateHost(c.host);
+      lastId = 'imp-' + c.alias;
+      hosts.splice(hosts.length - 1, 0, {
+        id: lastId,
+        name: c.alias,
+        subtitle: `${c.user}@${c.host}:${c.port}`,
+        status: 'online',
+        latency: isLan ? '3 ms' : '41 ms',
+        group: 'managed',
+        env: isLan ? 'lan' : 'normal',
+        allowAi: isLan,
+        note: '从 ~/.ssh/config 只读导入',
+        ssh: { source: '~/.ssh/config', alias: c.alias, host: c.host, user: c.user, port: c.port, auth: 'system-key' },
+        projects: []
+      });
+    }
+    closeModal('importModal');
+    switchTopContext('space', 'hosts');
+    selectHost(lastId);
+    showToast(`已从 ~/.ssh/config 导入 ${toAdd.length} 台主机`);
+  }
+
+  // ====== 通用辅助 ======
+  function renderStatusBar() {
+    const host = getSelectedHost();
+    document.getElementById('sbContext').textContent =
+      (topContext.type === 'space' && topContext.id === 'hosts')
+        ? `主机 · ${host.name} (${host.status === 'online' ? '在线' : '离线'})`
+        : `当前视图 · ${topContext.id}`;
+    document.getElementById('sbTermCount').textContent = `SSH 终端：${terminalTabs.length} 活跃`;
+  }
+
+  function openModal(id) { document.getElementById(id).classList.add('open'); }
+  function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  function copyText(text, msg) {
+    if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+    showToast(msg);
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+  function escapeJs(s) {
+    return String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  }
+
+  // 初始化
+  renderTopStrip();
+  renderHostList();
+  renderTabbar();
+  renderWorkbench();
+  renderAgentContext();
+  renderStatusBar();
+</script>
+</body>
+</html>
