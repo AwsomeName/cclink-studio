@@ -36,10 +36,10 @@
 
 <br />
 
-![CCLink Studio：多项目工作空间、本地文件树、内嵌浏览器和右侧 Agent 会话列表](docs/images/readme/browser-workspace.jpg)
+![CCLink Studio v0.3.40 工作台全景动态演示：文件树、Markdown 编辑、源码标签、真实本地终端与能力全景面板](docs/images/readme/workbench-tour.gif)
 
 <div align="center">
-  <sub>真实工作台（v0.1.134）：顶部切换项目，左侧管理文件与能力入口，中央并排浏览网页与文档，右侧持续协作对话。</sub>
+  <sub><strong>实机动态演示（v0.3.40，隔离演示项目）</strong>：在同一个窗口内浏览文件树、编辑 Markdown、并排查看源码、在真实本地 PTY 执行命令，并一键展开左侧「全部」能力抽屉。</sub>
 </div>
 
 ---
@@ -54,6 +54,21 @@
 | **上下文就在手边** | 当前编辑的 Markdown、打开的网页、终端输出、PCB 图纸、数据源记录均可直接挂载给 Agent；对话里的 shell 代码块可一键送入真实本地终端运行并接管输入。 |
 | **Local-First，零厂商锁定** | 单仓库独立运行，不强绑定任何云账号；多套本机 Agent 后端自由切换，凭证仅存于本机（不依赖系统钥匙串），远程能力全部按需开启且失败不影响本地使用。 |
 
+<table>
+  <tr>
+    <td width="50%">
+      <img src="promotion/assets/graphics/capability-map.png" alt="CCLink Studio 围绕工作空间的能力关系示意" />
+      <br />
+      <sub><strong>围绕工作空间组织一切</strong>：文件、Markdown、内嵌浏览器、本地终端与 Agent 共享同一份项目现场。</sub>
+    </td>
+    <td width="50%">
+      <img src="promotion/assets/graphics/workflow.png" alt="从资料归位到可修改成果的四步协作流" />
+      <br />
+      <sub><strong>四步可核验协作流</strong>：材料归位 → 明确范围 → 授权内工具协作 → 检查并保存回本地项目。</sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## 核心能力
@@ -67,6 +82,14 @@
 - **交互式本地终端与 Git**：内置基于 `node-pty` 的本地 Terminal，支持在会话代码块中直接运行命令并切回终端交互输入；内置左下角 Git 状态、Diff、提交推送与项目同步。
 - **语音输入与本地朗读**：内置语音转写及基于 Kokoro 的本地离线 TTS 朗读，支持 Markdown、网页选区与对话消息朗读。
 
+![CCLink Studio 多项目工作空间、内嵌浏览器与右侧 Agent 会话](docs/images/readme/browser-workspace.jpg)
+
+<div align="center">
+  <sub>真实工作台（v0.1.134）：顶部切换项目，左侧浏览文件，中央用内嵌浏览器阅读参考网页，右侧随时与 Agent 讨论。</sub>
+</div>
+
+<br />
+
 <table>
   <tr>
     <td width="50%">
@@ -77,7 +100,7 @@
     <td width="50%">
       <img src="docs/images/readme/conversation-terminal.png" alt="对话代码块一键运行并接入真实终端" />
       <br />
-      <sub><strong>代码块直连本地 PTY</strong>（Electron 验收截图，v0.1.131）：支持程序等待输入时由用户在终端接管。</sub>
+      <sub><strong>代码块直连本地 PTY</strong>（Electron 验收截图，v0.1.131）：程序等待输入时，可直接切到中央 Terminal 接管。</sub>
     </td>
   </tr>
 </table>
@@ -89,6 +112,14 @@
 ### 2. 多后端 Agent 与算力位
 
 CCLink Studio 不绑定单一模型厂商，也不替你代持模型服务。所有 Agent 后端在主进程走同一套权限与工具授权体系，支持算力位菜单切换、额度池观测、待发送消息队列与模型用量分析。
+
+![CCLink Studio v0.3.40 多后端 Agent 算力位切换与全局设置动态演示](docs/images/readme/agent-slots-demo.gif)
+
+<div align="center">
+  <sub><strong>实机动态演示（v0.3.40，隔离演示环境）</strong>：右侧新建会话与提示词输入 → 展开底部多后端算力位选择器 → 浏览全新的「服务商与密钥」「外观」「编辑器」设置页。</sub>
+</div>
+
+<br />
 
 | 后端 | 定位与凭证来源 | 隔离与说明 |
 | --- | --- | --- |
@@ -127,9 +158,9 @@ CCLink Studio 不绑定单一模型厂商，也不替你代持模型服务。所
 
 ---
 
-### 4. 三大固定空间与可观测内容运营
+### 4. 三大固定空间、效率导航与可观测内容运营
 
-左侧导航支持一键收展与「全部」能力面板，并固定提供三个高频工作入口，与普通本地项目共享同一套工作空间切换、会话绑定与现场恢复机制：
+左侧导航支持一键收展与「全部」能力面板，顶栏内置全局搜索（支持本地文件与硬件/网页搜索源）与命令面板，并固定提供三个高频工作入口，与普通本地项目共享同一套工作空间切换、会话绑定与现场恢复机制：
 
 | 固定入口 | 核心用途 |
 | --- | --- |
@@ -137,11 +168,20 @@ CCLink Studio 不绑定单一模型厂商，也不替你代持模型服务。所
 | **我的公司** | 公司经营与账目、内容独立创作、分步可观测文章发布、手机真机已安装 App 投递、已发布作品的只读运营数据采集 |
 | **项目管理** | 只读查看已连接的研发总览、产品与项目详情、每日 Markdown 项目文档、GitHub 提交与发布进度 |
 
-![CCLink Studio 文章发布：分步执行计划、公开页面图片核验及 Agent 执行记录](artifacts/article-day192-20260922/toutiao-plan-result.jpeg)
-
-<div align="center">
-  <sub>历史实测截图（v0.1.94）：文章发布采用分步可观测执行计划，展示步骤状态、等待原因与公开页面核验结果（实际发布需用户账号与文章授权）。</sub>
-</div>
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/images/readme/navigation-and-themes.gif" alt="左侧导航一键收展、全局搜索、命令面板与外观设置动态演示" />
+      <br />
+      <sub><strong>效率导航与个性化（实机动态演示，v0.3.40）</strong>：项目首页、左栏导航一键收展、全局搜索、命令面板与外观主题/缩放设置。</sub>
+    </td>
+    <td width="50%">
+      <img src="artifacts/article-day192-20260922/toutiao-plan-result.jpeg" alt="文章发布分步执行计划与公开页面核验" />
+      <br />
+      <sub><strong>可观测文章发布（历史实测，v0.1.94）</strong>：分步展示执行状态、等待原因与公开页面核验结果（实际发布需用户账号与文章授权）。</sub>
+    </td>
+  </tr>
+</table>
 
 相关文档：[个人与公司空间](docs/features/personal-company-spaces-product-design.md) · [项目管理](docs/design/project-management-2026-12-16/README.md) · [文章发布执行协议](docs/features/article-publishing-observable-execution-protocol.md) · [左侧导航](docs/features/unified-left-navigation.md) · [项目同步](docs/features/project-sync-product-design.md)
 
