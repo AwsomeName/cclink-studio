@@ -56,6 +56,9 @@ interface AgentIpcDeps {
   getAgentRoleRegistry?: () => AgentRoleRegistry | null
   getDefaultAgentRoleRef?: () => AgentRoleRef
   permissionManager: PermissionManager
+  resolveOpenSession?: (
+    response: import('../../shared/ipc/agent-session-open').AgentOpenSessionResult,
+  ) => void
   /** 用于把权限模式写入持久设置；缺失时 agent:setPermissionMode 只改运行时。 */
   getSettingsService?: () => SettingsService | null
   getMcpClientMgr: () => McpClientManager | null
@@ -751,6 +754,11 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
   handle(agentIpc.resolveToolConfirmation, (_event, ...args) => {
     const [id, approved, alwaysAllow] = args
     permissionManager.resolveConfirmation(id, approved, alwaysAllow)
+  })
+
+  // 渲染进程回传「AI 新建会话」执行结果
+  handle(agentIpc.resolveOpenSession, (_event, response) => {
+    deps.resolveOpenSession?.(response)
   })
 
   // 获取当前权限模式

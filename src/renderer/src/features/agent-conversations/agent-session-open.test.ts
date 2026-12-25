@@ -1,0 +1,238 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { localWorkspaceRef, remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
+import { useAgentStore } from '../../stores/agent-store'
+import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import {
+  codexHostDraftKey,
+  useCodexHostSessionStore,
+} from '../codexhost-workspace/codexhost-session-store'
+
+const mocks = vi.hoisted(() => ({
+  send: vi.fn(async () => ({ status: 'accepted' as const, runId: 'run-new' })),
+  revealProjectChat: vi.fn(),
+  revealAgentChatAndFocus: vi.fn(),
+  createCodexHostSession: vi.fn(),
+  loadWorkspace: vi.fn(async () => {}),
+  loadSession: vi.fn(async () => {}),
+}))
+
+vi.mock('./conversation-run-controller', () => ({
+  createConversationRunController: () => ({
+    send: mocks.send,
+  }),
+}))
+
+vi.mock('./project-conversations', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./project-conversations')>()
+  return {
+    ...actual,
+    revealProjectChat: mocks.revealProjectChat,
+    revealAgentChatAndFocus: mocks.revealAgentChatAndFocus,
+  }
+})
+
+import { createConversationRuntimeForWorkspace } from './view-model'
+import { handleAgentOpenSessionRequest } from './agent-session-open'
+
+describe('handleAgentOpenSessionRequest', () => {
+  const localRef = localWorkspaceRef('/tmp/demo-local')
+  const localKey = workspaceRefKey(localRef)!
+  const remoteRef = remoteWorkspaceRef(
+    {
+      endpointId: 'mac-mini',
+      workspaceId: '/Users/me/demo-remote',
+      path: '/Users/me/demo-remote',
+      label: 'demo-remote',
+      endpointName: '副 Mac',
+    },
+    'codexhost',
+  )
+  const remoteKey = workspaceRefKey(remoteRef)!
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useAgentStore.setState({
+      conversations: {},
+      conversationOrder: [],
+      activeConversationId: '',
+    })
+    useOpenProjectsStore.setState({
+      openWorkspaceRefs: [localRef, remoteRef],
+    })
+    useWorkspaceStore.setState({
+      activeWorkspaceRef: localRef,
+    })
+    useCodexHostSessionStore.setState({
+      workspaces: {},
+      views: {},
+      drafts: {},
+      draftHarness: {},
+      loadWorkspace: mocks.loadWorkspace,
+      loadSession: mocks.loadSession,
+    } as never)
+    ;(window as unknown as Record<string, unknown>).cclinkStudio = {
+      codexHostWorkspace: {
+        createSession: mocks.createCodexHostSession,
+      },
+    }
+  })
+
+  it('creates a new local conversation, switches focus, and sends prompt when send=true', async () => {
+    const sourceId = useAgentStore.getState().createConversation({
+      runtime: createConversationRuntimeForWorkspace(localRef),
+      runtimeBinding: { kind: 'codex' },
+      activate: true,
+    })
+
+    const result = await handleAgentOpenSessionRequest({
+      requestId: 'req-local-1',
+      workspaceKind: 'local',
+      workspaceKey: localKey,
+      sourceConversationId: sourceId,
+      title: 'Claude SDK 评估',
+      prompt: '核查所有 @anthropic-ai/claude-agent-sdk 引用',
+      send: true,
+      harness: 'antigravity',
+      focus: true,
+    })
+
+    expect(result).toMatchObject({
+      requestId: 'req-local-1',
+      ok: true,
+      mode: 'started',
+      focused: true,
+    })
+    expect(result.sessionId).toBeTruthy()
+    const created = useAgentStore.getState().conversations[result.sessionId!]
+    expect(created.title).toBe('Claude SDK 评估')
+    expect(created.runtimeBinding).toEqual({ kind: 'acp', implementationId: 'agy' })
+    expect(useAgentStore.getState().activeConversationId).toBe(result.sessionId)
+    expect(mocks.send).toHaveBeenCalledWith('核查所有 @anthropic-ai/claude-agent-sdk 引用')
+    expect(mocks.revealAgentChatAndFocus).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not steal focus when user already switched to another local conversation', async () => {
+    const sourceId = useAgentStore.getState().createConversation({
+      runtime: createConversationRuntimeForWorkspace(localRef),
+      activate: true,
+    })
+    const otherId = useAgentStore.getState().createConversation({
+      runtime: createConversationRuntimeForWorkspace(localRef),
+      activate: true,
+    })
+
+    const result = await handleAgentOpenSessionRequest({
+      requestId: 'req-local-bg',
+      workspaceKind: 'local',
+      workspaceKey: localKey,
+      sourceConversationId: sourceId,
+      prompt: '稍后讨论的草稿',
+      send: false,
+      focus: true,
+    })
+
+    expect(result).toMatchObject({ ok: true, mode: 'draft', focused: false })
+    expect(useAgentStore.getState().activeConversationId).toBe(otherId)
+    expect(useAgentStore.getState().conversations[result.sessionId!]?.input).toBe('稍后讨论的草稿')
+    expect(mocks.send).not.toHaveBeenCalled()
+  })
+
+  it('creates a real CodexHost session and focuses it when send=true', async () => {
+    useWorkspaceStore.setState({ activeWorkspaceRef: remoteRef })
+    useCodexHostSessionStore.setState({
+      workspaces: {
+        [remoteKey]: {
+          selectedSessionId: 'remote-src',
+          data: {
+            sessions: [
+              {
+                id: 'remote-src',
+                machineId: 'mac-mini',
+                workspacePath: remoteRef.path,
+                title: '原会话',
+                harness: 'antigravity',
+                harnessName: 'Antigravity',
+                createdAt: 1,
+                updatedAt: 1,
+              },
+            ],
+          } as never,
+        },
+      },
+    })
+    mocks.createCodexHostSession.mockResolvedValueOnce({
+      success: true,
+      value: { id: 'remote-new', turnId: 'turn-1' },
+    })
+
+    const result = await handleAgentOpenSessionRequest({
+      requestId: 'req-remote-1',
+      workspaceKind: 'codexhost',
+      workspaceKey: remoteKey,
+      sourceConversationId: 'remote-src',
+      title: 'Claude SDK 评估',
+      prompt: '请检查主进程依赖',
+      send: true,
+      focus: true,
+    })
+
+    expect(mocks.createCodexHostSession).toHaveBeenCalledWith({
+      ref: remoteRef,
+      harness: 'antigravity',
+      text: '请检查主进程依赖',
+    })
+    expect(result).toEqual({
+      requestId: 'req-remote-1',
+      ok: true,
+      mode: 'started',
+      sessionId: 'remote-new',
+      focused: true,
+    })
+    expect(useCodexHostSessionStore.getState().workspaces[remoteKey]?.selectedSessionId).toBe(
+      'remote-new',
+    )
+    expect(mocks.revealAgentChatAndFocus).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens CodexHost blank draft with prefilled prompt when send=false and protects existing drafts', async () => {
+    useWorkspaceStore.setState({ activeWorkspaceRef: remoteRef })
+    useCodexHostSessionStore.setState({
+      workspaces: { [remoteKey]: { selectedSessionId: 'remote-src' } },
+    })
+
+    const draftResult = await handleAgentOpenSessionRequest({
+      requestId: 'req-remote-draft',
+      workspaceKind: 'codexhost',
+      workspaceKey: remoteKey,
+      sourceConversationId: 'remote-src',
+      prompt: '先整理好的上下文',
+      send: false,
+      harness: 'claude-code',
+      focus: true,
+    })
+
+    const draftKey = codexHostDraftKey(remoteRef, null)
+    expect(draftResult).toMatchObject({ ok: true, mode: 'draft', sessionId: null, focused: true })
+    expect(useCodexHostSessionStore.getState().drafts[draftKey]?.text).toBe('先整理好的上下文')
+    expect(useCodexHostSessionStore.getState().draftHarness[remoteKey]).toEqual({
+      id: 'claude-code',
+      path: remoteRef.path,
+    })
+    expect(useCodexHostSessionStore.getState().workspaces[remoteKey]?.selectedSessionId).toBeNull()
+
+    // Second request with different text must not clobber existing unsent draft.
+    const conflictResult = await handleAgentOpenSessionRequest({
+      requestId: 'req-remote-conflict',
+      workspaceKind: 'codexhost',
+      workspaceKey: remoteKey,
+      sourceConversationId: 'remote-src',
+      prompt: '另一段草稿内容',
+      send: false,
+      focus: true,
+    })
+    expect(conflictResult).toMatchObject({ ok: false, code: 'DRAFT_CONFLICT' })
+    expect(useCodexHostSessionStore.getState().drafts[draftKey]?.text).toBe('先整理好的上下文')
+  })
+})

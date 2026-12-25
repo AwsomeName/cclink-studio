@@ -1,4 +1,8 @@
 import { safeSuggestion } from '../../../shared/prompt-suggestion'
+import {
+  stripRemoteNewSessionHint,
+  withRemoteNewSessionHint,
+} from './session-open-protocol'
 import type { AgentSendOptions } from './types'
 
 export type PromptSuggestionTarget = NonNullable<AgentSendOptions['promptSuggestion']>
@@ -82,21 +86,34 @@ export function prepareRemotePrompt(
   workspaceKey: string,
   fits: (value: string) => boolean,
   includeArtifactHint = true,
+  includeNewSessionHint = false,
 ) {
   const base = includeArtifactHint ? withRemoteArtifactHint(message, fits) : message
-  const extended = base + remoteSuffix
+  const session = includeNewSessionHint
+    ? withRemoteNewSessionHint(base, fits, message)
+    : { text: base, enabled: false }
+  const extended = session.text + remoteSuffix
   const target =
-    message && !message.startsWith('/') && fits(extended)
+    !session.enabled && message && !message.startsWith('/') && fits(extended)
       ? source?.(conversationId, workspaceKey)
       : undefined
-  return { text: target ? extended : base, target }
+  return {
+    text: target ? extended : session.text,
+    target,
+    ...(session.enabled ? { allowNewSession: true as const } : {}),
+  }
 }
 
 // Strip at most one of each suffix, in reverse order of attachment. Messages sent
 // before the artifact hint existed carry only remoteSuffix and still restore.
 export function originalRemotePrompt(value: string): string {
-  const base = value.endsWith(remoteSuffix) ? value.slice(0, -remoteSuffix.length) : value
-  return base.endsWith(artifactSuffix) ? base.slice(0, -artifactSuffix.length) : base
+  const withoutSuggestion = value.endsWith(remoteSuffix)
+    ? value.slice(0, -remoteSuffix.length)
+    : value
+  const withoutNewSession = stripRemoteNewSessionHint(withoutSuggestion)
+  return withoutNewSession.endsWith(artifactSuffix)
+    ? withoutNewSession.slice(0, -artifactSuffix.length)
+    : withoutNewSession
 }
 
 export function projectSuggestionText(value: string, complete = true) {

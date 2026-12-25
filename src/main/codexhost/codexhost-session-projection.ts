@@ -2,6 +2,10 @@ import {
   originalRemotePrompt,
   projectSuggestionText,
 } from '../agent-core/backends/prompt-suggestion'
+import {
+  projectNewSessionText,
+  type ParsedNewSessionAction,
+} from '../agent-core/backends/session-open-protocol'
 import { codexUsageLimit } from '../../shared/agent-handoff'
 import type {
   CodexHostInteractionView,
@@ -41,6 +45,8 @@ const NATIVE_APPROVALS = new Set([
 export interface ProjectedSnapshot {
   /** Main-only. Never returned with the session view. */
   suggestion?: string
+  /** Main-only. Never returned with the session view. */
+  newSession?: ParsedNewSessionAction
   epoch?: string
   activeTurnId?: string
   turns: CodexHostTurnView[]
@@ -166,6 +172,7 @@ export function projectSnapshot(
   recent.sort((a, b) => numberOf(a['startedAt']) - numberOf(b['startedAt']))
   const rawTurns = history.concat(recent)
   let suggestion: string | undefined
+  let newSession: ParsedNewSessionAction | undefined
   const turns = rawTurns
     .filter((turn) => text(turn['id']))
     .map((turn): CodexHostTurnView => {
@@ -189,16 +196,30 @@ export function projectSnapshot(
         })
         .filter((item): item is CodexHostItemView => item !== null)
       suggestion = undefined
+      newSession = undefined
       for (const item of items) {
         if (item.kind !== 'assistant') continue
-        const result = projectSuggestionText(
-          item.text,
-          state !== 'running' && state !== 'running-elsewhere',
-        )
-        item.text = clip(result.text)
+        const complete = state !== 'running' && state !== 'running-elsewhere'
+        // Strip trailing suggestion and new-session markers in either order so
+        // raw protocol lines never leak into visible text.
+        let visible = item.text
+        let itemSuggestion: string | undefined
+        let itemNewSession: ParsedNewSessionAction | undefined
+        for (let pass = 0; pass < 2; pass++) {
+          const sug = projectSuggestionText(visible, complete)
+          visible = sug.text
+          if (sug.suggestion) itemSuggestion = sug.suggestion
+          const act = projectNewSessionText(visible, complete)
+          visible = act.text
+          if (act.action) itemNewSession = act.action
+        }
+        item.text = clip(visible)
         // A user supplement or another step can follow a progress message.
         // Only the final assistant item can speak for the completed turn.
-        if (item === items.at(-1)) suggestion = result.suggestion
+        if (item === items.at(-1)) {
+          suggestion = itemSuggestion
+          newSession = itemNewSession
+        }
       }
       const replayable =
         exhausted &&
@@ -228,6 +249,7 @@ export function projectSnapshot(
     turns,
     interactions,
     ...(suggestion ? { suggestion } : {}),
+    ...(newSession ? { newSession } : {}),
   } satisfies ProjectedSnapshot
 }
 

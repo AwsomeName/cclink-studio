@@ -59,6 +59,7 @@ import { registerCredentialsIpc } from '../credentials/credentials-ipc'
 import { PermissionManager } from '../mcp/permission'
 import { McpClientManager } from '../mcp/client-manager'
 import { registerAgentIpc } from '../ipc/agent-ipc'
+import { SessionOpenCoordinator } from '../agent/session-open-coordinator'
 import { issuePersonalSpaceAccess } from '../agent/personal-space-access'
 import { isUpdateFinalizing } from '../../shared/update'
 import { registerUpdaterIpc } from '../ipc/updater-ipc'
@@ -696,6 +697,10 @@ export async function bootstrapMainProcessServices(
           : null,
     )
     // ADR 0045: same connection store; the provider is the only reader of tokens for files.
+    const sessionOpenCoordinator = new SessionOpenCoordinator({
+      getWindow: () => runtime.mainWindow,
+    })
+    runtime.sessionOpenCoordinator = sessionOpenCoordinator
     const codexHostSessions = new CodexHostSessionService({
       bindTerminalMounts: (keys, conversationId, ref) => {
         const mounts = runtime.terminalSessionRegistry?.mounts
@@ -710,6 +715,24 @@ export async function bootstrapMainProcessServices(
       },
       routes: codexHostConnections.routes,
       promptSuggestion: (id, key) => runtime.agentBridge?.remotePromptSuggestion(id, key),
+      onNewSessionAction: ({ workspaceKey, sourceConversationId, action, permissionMode }) => {
+        // Strict mode never auto-submits a remote first turn; downgrade to prefilled draft.
+        const send = permissionMode === 'strict' ? false : action.send
+        void sessionOpenCoordinator
+          .requestOpenSession({
+            workspaceKind: 'codexhost',
+            workspaceKey,
+            sourceConversationId,
+            ...(action.title ? { title: action.title } : {}),
+            ...(action.prompt ? { prompt: action.prompt } : {}),
+            send,
+            ...(action.harness ? { harness: action.harness } : {}),
+            focus: true,
+          })
+          .catch((error) => {
+            console.warn('[CodexHost] 触发新建会话失败:', error)
+          })
+      },
       permissionMode: () => runtime.permissionManager?.getMode(),
       authorize: (input) =>
         runtime.toolHost?.authorizeRemoteTurn(input) ?? Promise.resolve({ behavior: 'confirm' }),
@@ -1794,6 +1817,7 @@ export async function bootstrapMainProcessServices(
     getAgentRoleRegistry: () => runtime.agentRoleRegistry,
     getDefaultAgentRoleRef: () => runtime.settingsService!.getAll().defaultAgentRoleRef,
     permissionManager: runtime.permissionManager,
+    resolveOpenSession: (response) => runtime.sessionOpenCoordinator?.resolveOpenSession(response),
     getSettingsService: () => runtime.settingsService,
     getMcpClientMgr: () => runtime.mcpClientMgr,
     getCapabilities: () => getAgentCapabilities(runtime),

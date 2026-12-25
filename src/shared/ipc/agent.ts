@@ -296,6 +296,10 @@ export const agentIpc = {
     [id: string, approved: boolean, alwaysAllow?: boolean],
     void
   >('agent:resolveToolConfirmation'),
+  resolveOpenSession: defineIpcCall<
+    [response: import('./agent-session-open').AgentOpenSessionResult],
+    void
+  >('agent:resolveOpenSession'),
   listReviews: defineIpcCall<[], import('../ai-review').ReviewRow[]>('agent:listReviews'),
   getPermissionMode: defineIpcCall<[], AgentPermissionMode>('agent:getPermissionMode'),
   setPermissionMode: defineIpcCall<[mode: AgentPermissionMode], void>('agent:setPermissionMode'),
@@ -325,6 +329,7 @@ export const agentIpcEvents = {
   confirmationsInvalidated: 'agent:confirmationsInvalidated',
   reviewsChanged: 'agent:reviewsChanged',
   externalRun: 'agent:externalRun',
+  openSessionRequest: 'agent:openSessionRequest',
 } as const
 
 export interface AgentIpcEventPayloads {
@@ -336,6 +341,7 @@ export interface AgentIpcEventPayloads {
   [agentIpcEvents.confirmationsInvalidated]: AgentConfirmationsInvalidatedEvent
   [agentIpcEvents.reviewsChanged]: true
   [agentIpcEvents.externalRun]: AgentExternalRunEvent
+  [agentIpcEvents.openSessionRequest]: import('./agent-session-open').AgentOpenSessionRequest
 }
 
 /**

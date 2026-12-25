@@ -3,6 +3,7 @@ import { onHandoffTerminal } from '../features/agent-conversations/handoff'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
 import { useEffect } from 'react'
+import { handleAgentOpenSessionRequest } from '../features/agent-conversations/agent-session-open'
 import { useAgentStore } from '../stores/agent-store'
 import { useSettingsStore } from '../stores/settings-store'
 import type { ContentBlock, PermissionMode, ToolConfirmationRequest } from '../types'
@@ -624,6 +625,13 @@ export function useAgentStreamEvents(): void {
       },
     )
 
+    const offOpenSession = window.cclinkStudio.agent.onOpenSessionRequest((request) => {
+      stream.flush()
+      void handleAgentOpenSessionRequest(request)
+        .then((result) => window.cclinkStudio.agent.resolveOpenSession(result))
+        .catch(() => {})
+    })
+
     // 权限模式切换等原因撤销等待中确认时，同步移除确认卡（工具已按拒绝结束，不会执行）。
     const offInvalidated = window.cclinkStudio.agent.onConfirmationsInvalidated((event) => {
       stream.flush()
@@ -669,6 +677,7 @@ export function useAgentStreamEvents(): void {
       offRunStatus()
       offExternalRun()
       offConfirmation()
+      offOpenSession()
       offInvalidated()
       window.removeEventListener('focus', refreshPermission)
       offSettings()

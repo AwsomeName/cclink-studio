@@ -459,6 +459,12 @@ export interface AgentApiContract {
     callback: (event: import('./ipc/agent').AgentConfirmationsInvalidatedEvent) => void,
   ): () => void
   resolveToolConfirmation(id: string, approved: boolean, alwaysAllow?: boolean): Promise<void>
+  onOpenSessionRequest(
+    callback: (request: import('./ipc/agent-session-open').AgentOpenSessionRequest) => void,
+  ): () => void
+  resolveOpenSession(
+    response: import('./ipc/agent-session-open').AgentOpenSessionResult,
+  ): Promise<void>
   listReviews(): Promise<import('./ai-review').ReviewRow[]>
   onReviewsChanged(callback: () => void): () => void
   getPermissionMode(): Promise<import('./settings-constants').PermissionMode>

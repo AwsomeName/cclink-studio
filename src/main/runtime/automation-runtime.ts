@@ -21,6 +21,7 @@ import { AgyDelegationService } from '../agent/agy-delegation-service'
 import { CodexHostDelegationService } from '../codexhost/codexhost-delegation-service'
 import { isOwnOrigin } from '../codexhost/codexhost-origin'
 import { CodexHostDelegateToolModule } from '../mcp/modules/codexhost-delegate'
+import { StudioSessionToolModule } from '../mcp/modules/session'
 import { HardwareToolModule } from '../mcp/modules/hardware'
 import { CadToolModule } from '../mcp/modules/cad'
 import { AndroidToolModule } from '../mcp/modules/android'
@@ -79,6 +80,9 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
       },
     })
     runtime.toolHost.registerModule(new CodexHostDelegateToolModule(codexHostDelegation))
+    if (runtime.sessionOpenCoordinator) {
+      runtime.toolHost.registerModule(new StudioSessionToolModule(runtime.sessionOpenCoordinator))
+    }
     runtime.cclinkRemoteService?.setToolAuthorizationHost(runtime.toolHost)
   } catch (error) {
     runtime.toolHost = null
@@ -363,6 +367,7 @@ export async function shutdownAutomationRuntime(runtime: CclinkStudioRuntimeStat
   agyDelegationServices.delete(runtime)
   await runShutdownStep('AgyDelegationService', () => agyDelegationService?.dispose())
   await runShutdownStep('EditorModule', () => runtime.editorModule?.destroy())
+  await runShutdownStep('SessionOpenCoordinator', () => runtime.sessionOpenCoordinator?.dispose())
   await runShutdownStep('AgentDeviceManager', () => runtime.agentDeviceManager?.destroy())
   runtime.cclinkRemoteService?.setToolAuthorizationHost(null)
   await runShutdownStep('McpToolHost', () => runtime.toolHost?.stop())

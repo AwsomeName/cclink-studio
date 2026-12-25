@@ -10,6 +10,7 @@ import { inspectCodexHostHarness } from './codexhost-probe'
 import type { CodexHostRoutes } from './codexhost-routes'
 import { CodexHostRetry } from './codexhost-retry'
 import { sessionKey } from './codexhost-session-key'
+import type { ParsedNewSessionAction } from '../agent-core/backends/session-open-protocol'
 import type { PermissionMode } from '../../shared/settings-constants'
 import type {
   RemoteTurnRequest,
@@ -113,6 +114,12 @@ export interface CodexHostSessionServiceOptions {
   ) => readonly { output: string }[]
   routes?: CodexHostRoutes
   promptSuggestion?: RemoteSuggestionSource
+  onNewSessionAction?: (event: {
+    workspaceKey: string
+    sourceConversationId: string
+    action: ParsedNewSessionAction
+    permissionMode: PermissionMode
+  }) => void
   permissionMode?: () => PermissionMode | undefined
   authorize?: (input: RemoteTurnRequest) => Promise<RemoteToolAuthorizationPlan>
   connections: CodexHostConnections
@@ -160,6 +167,8 @@ interface MachineLink {
 
 interface OwnedTurn {
   suggestion?: PromptSuggestionTarget
+  allowNewSession?: boolean
+  workspaceKey?: string
   id: string
   epoch?: string
   machineId: string
@@ -1711,6 +1720,25 @@ export class CodexHostSessionService {
         projected.suggestion
       )
         publishSuggestion(turn.suggestion, projected.suggestion)
+      if (
+        turn.allowNewSession &&
+        turn.workspaceKey &&
+        epoch &&
+        last?.id === turn.id &&
+        last.state === 'completed' &&
+        !last.summaryOnly &&
+        !runtime.stopping.has(turn.id) &&
+        !runtime.reasons.has(turn.id) &&
+        !projected.interactions.length &&
+        projected.newSession
+      ) {
+        this.options.onNewSessionAction?.({
+          workspaceKey: turn.workspaceKey,
+          sourceConversationId: sessionKey(session),
+          action: projected.newSession,
+          permissionMode: turn.mode,
+        })
+      }
       this.retireTurn(runtime, refreshRevision)
     }
     if (
@@ -2154,6 +2182,7 @@ export class CodexHostSessionService {
       (text) => text.length <= MAX_MESSAGE_CHARS,
       // Dedicated read-only home requests must never be asked to write files.
       !home,
+      !home,
     )
     const receipt = images.length
       ? this.images.submitted(sessionKey(session), messageId, images)
@@ -2209,6 +2238,8 @@ export class CodexHostSessionService {
     runtime.automaticTurn = {
       id,
       suggestion: prompt.target?.(id),
+      allowNewSession: prompt.allowNewSession,
+      workspaceKey: workspaceRefKey(ref) ?? undefined,
       epoch,
       mode,
       machineId: connection.id,

@@ -12,6 +12,7 @@ import type { BrowserAuthProcessService } from '../browser/browser-auth-process-
 import type { BrowserInstanceStore } from '../persistence/browser-instance-store'
 import type { PlaywrightBridge } from '../playwright/playwright-bridge'
 import type { AgentBridge } from '../agent/agent-bridge'
+import type { SessionOpenCoordinator } from '../agent/session-open-coordinator'
 import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 import type { ClaudeRuntimeManager } from '../agent/claude-runtime-manager'
 import type { McpToolHost } from '../mcp/tool-host'
@@ -110,6 +111,7 @@ export interface CclinkStudioRuntimeState {
   localIdentityService: LocalIdentityService | null
   fileService: FileService | null
   editorModule: EditorToolModule | null
+  sessionOpenCoordinator: SessionOpenCoordinator | null
   adbBridge: AdbBridge | null
   activeDeviceManager: ActiveDeviceManager | null
   physicalDeviceManager: PhysicalDeviceManager | null
@@ -227,6 +229,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     localIdentityService: null,
     fileService: null,
     editorModule: null,
+    sessionOpenCoordinator: null,
     adbBridge: null,
     activeDeviceManager: null,
     physicalDeviceManager: null,

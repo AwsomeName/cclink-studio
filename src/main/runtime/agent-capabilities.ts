@@ -51,6 +51,11 @@ const MODULE_CATALOG: Record<string, { label: string; description: string }> = {
     label: '定时任务',
     description: '查询当前工作空间的定时任务、运行状态和历史。完全访问可管理任务和运行。',
   },
+  'studio-session': {
+    label: '新建项目会话',
+    description:
+      '允许当前会话在所属本地项目里按用户要求新开会话窗口、预填整理好的上下文或直接发起首轮对话。关闭后会话不再提供该工具。',
+  },
 }
 
 const CAPABILITY_LABELS: Record<AgentCapabilityStatus['name'], string> = {
