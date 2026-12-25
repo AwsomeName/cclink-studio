@@ -94,7 +94,7 @@ test('only the protected release job requests a hosted Mac', () => {
   const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'))
   assert.equal(
     scripts.verify,
-    'pnpm smoke:browser-on-demand-inventory && pnpm verify:oss-boundary && pnpm verify:package-boundary && pnpm verify:credential-boundary && pnpm verify:claude-scheduling-boundary && pnpm verify:context-actions && pnpm verify:release && pnpm format:check && pnpm lint && pnpm test && pnpm build && pnpm test:browser-on-demand',
+    'pnpm smoke:browser-on-demand-inventory && pnpm verify:oss-boundary && pnpm verify:package-boundary && pnpm verify:credential-boundary && pnpm verify:claude-scheduling-boundary && pnpm verify:context-actions && pnpm verify:article-publishing-boundary && pnpm verify:release && pnpm format:check && pnpm lint && pnpm test && pnpm build && pnpm test:browser-on-demand',
   )
 })
 

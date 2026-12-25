@@ -175,7 +175,8 @@ function Preferences() {
               1. 打开 <strong>Mac 系统设置 → 通知</strong>，找到当前运行的 CCLink
               Studio，确认已开启「允许通知」并将提醒样式设为横幅或提醒。
               <br />
-              2. 若当前处于专注模式、屏幕共享或外接镜像投屏，系统会默认静音横幅，可在结束后重新点击「发送测试通知」确认。
+              2.
+              若当前处于专注模式、屏幕共享或外接镜像投屏，系统会默认静音横幅，可在结束后重新点击「发送测试通知」确认。
             </div>
           )}
         </div>
@@ -556,9 +557,7 @@ function Plan({
 
       {confirm ? (
         <div className="rem-confirm-inline">
-          <span>
-            {confirm.row ? '移除「' + confirm.row.text + '」？' : '删除整份提醒文档？'}
-          </span>
+          <span>{confirm.row ? '移除「' + confirm.row.text + '」？' : '删除整份提醒文档？'}</span>
           <div className="rem-section-controls">
             <button
               type="button"

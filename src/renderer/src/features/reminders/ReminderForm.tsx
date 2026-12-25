@@ -94,11 +94,7 @@ export function ReminderFromReply({
               }
             >
               管理提醒 · {p.doc?.title ?? p.file} ·{' '}
-              {p.enabled
-                ? p.upcoming[0]
-                  ? when(p.upcoming[0].at)
-                  : '等待条件或已结束'
-                : '已暂停'}
+              {p.enabled ? (p.upcoming[0] ? when(p.upcoming[0].at) : '等待条件或已结束') : '已暂停'}
             </button>
           ))}
       </div>

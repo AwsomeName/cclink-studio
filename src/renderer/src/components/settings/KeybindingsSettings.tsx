@@ -400,9 +400,7 @@ export function KeybindingsSettings(): React.ReactElement {
   const pausedIds = new Set(paused.map((o) => o.commandId))
   const modifiedCount = commands.filter(
     (c) =>
-      c.shortcutPolicy &&
-      c.configurable !== false &&
-      overrides.some((o) => o.commandId === c.id),
+      c.shortcutPolicy && c.configurable !== false && overrides.some((o) => o.commandId === c.id),
   ).length
   const showCommandIds = query.includes('.')
 
@@ -562,8 +560,7 @@ export function KeybindingsSettings(): React.ReactElement {
           <div className="kb-banner-body">
             <div className="kb-banner-title">确认恢复全部默认快捷键？</div>
             <div className="kb-banner-desc">
-              将移除 {overrides.length}{' '}
-              项自定义并恢复新版出厂键。非网页新建目标与其他设置保持不变。
+              将移除 {overrides.length} 项自定义并恢复新版出厂键。非网页新建目标与其他设置保持不变。
             </div>
           </div>
           <div className="kb-banner-actions">
@@ -866,7 +863,9 @@ export function KeybindingsSettings(): React.ReactElement {
                           key={keyChordId(binding)}
                           type="button"
                           className="keybindings-kbd-trigger"
-                          title={index === 0 ? '点击重新录制主键' : '点击修改此备用键（Delete 移除）'}
+                          title={
+                            index === 0 ? '点击重新录制主键' : '点击修改此备用键（Delete 移除）'
+                          }
                           onClick={() => void beginRecording(command.id, false, index)}
                         >
                           <kbd>{formatKeyChord(binding, mac)}</kbd>

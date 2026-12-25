@@ -137,9 +137,7 @@ it('renders grouped preferences above plans, shows test notice bar, and toggles 
   expect(node.querySelector('.rem-notice-bar')?.textContent).toContain('已发送测试桌面通知')
 
   await click('收不到通知？查看排查')
-  expect(node.querySelector('.rem-troubleshoot-box')?.textContent).toContain(
-    'Mac 系统设置 → 通知',
-  )
+  expect(node.querySelector('.rem-troubleshoot-box')?.textContent).toContain('Mac 系统设置 → 通知')
 })
 
 it('renders a single create button in empty state and hides preferences in project mode', async () => {
