@@ -1,9 +1,8 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { createRequire } from 'node:module'
-import { pathToFileURL } from 'node:url'
-import { Worker } from 'node:worker_threads'
 import { CodexAppServer } from '../agent-core/backends/codex-app-server'
+import { getDefaultClaudeTransport } from '../agent-core/runtime/claude-transport'
+import type { ClaudeTransport } from '../agent-core/runtime/claude-transport-types'
 import type { TrustedAgentSessionRecord } from './agent-runtime-state-store'
 
 export interface BranchPoint {
@@ -81,72 +80,32 @@ async function forkCodex(sessionId: string, cwd: string, points: BranchPoint[]):
   }
 }
 
-// SDK transcript APIs resolve CLAUDE_CONFIG_DIR from process.env. Keep Studio's
-// private profile and the user's CLI profile separate even during concurrent runs.
+// Each Claude fork runs in an isolated worker with explicit CLAUDE_CONFIG_DIR (ADR 0093).
 async function forkClaude(
   sessionId: string,
   dir: string,
   points: BranchPoint[],
   profile: string,
+  transport: ClaudeTransport,
 ): Promise<Fork> {
-  const sdk = pathToFileURL(
-    createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk'),
-  ).href
-  const worker = new Worker(
-    `
-    const {parentPort,workerData}=require('node:worker_threads')
-    const {isDeepStrictEqual}=require('node:util')
-    const {sdk,sessionId,dir,points}=workerData
-    async function fork(){
-      const {forkSession,getSessionMessages}=await import(sdk)
-      const source=await getSessionMessages(sessionId,{dir})
-      const upToMessageId=points.at(-1).nativeId
-      const end=source.findIndex(m=>m.uuid===upToMessageId && m.type==='assistant')
-      if(end<0)throw Error()
-      const child=await forkSession(sessionId,{dir,upToMessageId})
-      if(!child.sessionId||child.sessionId===sessionId)throw Error()
-      const messages=await getSessionMessages(child.sessionId,{dir})
-      if(messages.length!==end+1||messages.some((m,i)=>m.type!==source[i].type||!isDeepStrictEqual(m.message,source[i].message)))throw Error()
-      const ids=new Map(messages.map((m,i)=>[source[i].uuid,m.uuid]))
-      return {sessionId:child.sessionId,points:points.flatMap(p=>ids.has(p.nativeId)?[{...p,nativeId:ids.get(p.nativeId)}]:[])}
-    }
-    fork().then(result=>parentPort.postMessage(result),()=>parentPort.postMessage(null))
-  `,
-    {
-      eval: true,
-      workerData: { sdk, sessionId, dir, points },
-      env: {
-        HOME: process.env.HOME,
-        USERPROFILE: process.env.USERPROFILE,
-        CLAUDE_CONFIG_DIR: profile,
-      },
-      execArgv: [],
-    },
-  )
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await new Promise<Fork>((resolve, reject) => {
-      const fail = () => reject(Error('Claude 分支边界核验失败'))
-      timer = setTimeout(fail, 30000)
-      worker.once('message', (result: Fork | null) => (result ? resolve(result) : fail()))
-      worker.once('error', fail)
-      worker.once('exit', fail)
-    })
-  } finally {
-    clearTimeout(timer)
-    await worker.terminate()
-  }
+  return transport.forkSession({
+    sessionId,
+    dir,
+    points,
+    configDir: profile,
+  })
 }
 
 export async function forkNativeConversation(
   source: TrustedAgentSessionRecord,
   runId: string,
   profile: string,
+  transport: ClaudeTransport = getDefaultClaudeTransport(),
 ): Promise<Fork> {
   const all = source.branchPoints ?? []
   const end = all.findIndex((point) => point.runId === runId)
   const cwd = source.workspaceKey
-  if (!cwd || end < 0) throw Error('这条回复没有可核验的分支位置')
+  if (!cwd || source.boardDesign || end < 0) throw Error('这条回复没有可核验的分支位置')
   const points = all.slice(0, end + 1)
   switch (source.runtimeBindingKey) {
     case 'codex':
@@ -157,9 +116,10 @@ export async function forkNativeConversation(
         cwd,
         points,
         process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
+        transport,
       )
     case 'claude-code':
-      if (profile) return forkClaude(source.sessionId, cwd, points, profile)
+      if (profile) return forkClaude(source.sessionId, cwd, points, profile, transport)
   }
   throw Error('当前运行时不支持精确分支')
 }

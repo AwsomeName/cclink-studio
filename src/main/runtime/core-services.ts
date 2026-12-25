@@ -84,6 +84,10 @@ import { bootstrapOptionalMainServices } from './optional-main-services'
 import { runShutdownStep } from './shutdown'
 import { registerDiagnosticsIpc } from '../ipc/diagnostics-ipc'
 import { UsageLedgerService } from '../usage/usage-ledger-service'
+import {
+  createManagedClaudeSdkBridge,
+  installDefaultClaudeTransport,
+} from '../agent-core/runtime/claude-transport'
 import { testClaudeModelConnection } from '../agent/claude-model-connection-test'
 import { GitHubReleaseProvider } from '../update/github-release-provider'
 import { NoopUpdateProvider } from '../update/noop-update-provider'
@@ -257,6 +261,9 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   runtime.runtimeComponentManager = new RuntimeComponentManager(
     join(app.getPath('userData'), 'runtime-components'),
     { credentials: runtime.credentialService ?? undefined },
+  )
+  installDefaultClaudeTransport(
+    createManagedClaudeSdkBridge(() => runtime.runtimeComponentManager!.resolveManagedClaudeSdk()),
   )
   try {
     await runtime.runtimeComponentManager.initialize()

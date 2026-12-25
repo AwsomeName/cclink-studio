@@ -1,7 +1,8 @@
 import { detectLocalClaudeForOwnLogin } from '../agent/claude-code-detector'
 import { withClaudeControlQuery } from '../agent-core/runtime/claude-control-query'
 import { buildOwnLoginClaudeEnvironment } from '../agent-core/runtime/claude-process-environment'
-import { spawnOwnLoginClaudeProcess } from '../agent-core/runtime/claude-process-launch'
+import { ClaudeSdkUnavailableError } from '../agent-core/runtime/claude-transport'
+import type { ClaudeTransport } from '../agent-core/runtime/claude-transport-types'
 
 // Leave headroom inside the shared 20 s node timeout for Codex and agy.
 const USAGE_TIMEOUT_MS = 12_000
@@ -10,7 +11,10 @@ export type ClaudeUsageResult =
   | { usage: unknown }
   | { errorCode: 'CLI_NOT_FOUND' | 'TIMEOUT' | 'INCOMPATIBLE' | 'UNKNOWN'; detail: string }
 
-export async function probeLocalClaudeUsage(signal: AbortSignal): Promise<ClaudeUsageResult> {
+export async function probeLocalClaudeUsage(
+  signal: AbortSignal,
+  transport?: ClaudeTransport,
+): Promise<ClaudeUsageResult> {
   const limit = AbortSignal.any([signal, AbortSignal.timeout(USAGE_TIMEOUT_MS)])
   try {
     limit.throwIfAborted()
@@ -25,23 +29,27 @@ export async function probeLocalClaudeUsage(signal: AbortSignal): Promise<Claude
     }
     return await withClaudeControlQuery<ClaudeUsageResult>(
       {
+        lane: 'own-login',
+        executablePath: path,
         env,
-        pathToClaudeCodeExecutable: path,
-        spawnClaudeCodeProcess: (options) => spawnOwnLoginClaudeProcess(options),
         settings: { disableAllHooks: true },
         tools: [],
         permissionMode: 'dontAsk',
       },
       limit,
       async (probe) => {
-        await probe.initializationResult()
-        const usage = probe.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET
-        if (typeof usage !== 'function')
-          return { errorCode: 'INCOMPATIBLE', detail: '当前 Claude SDK 不支持查询订阅额度' }
-        return { usage: await usage.call(probe) }
+        const response = await probe.getUsage()
+        if (!response.supported) {
+          return { errorCode: 'INCOMPATIBLE', detail: response.reason }
+        }
+        return { usage: response.usage }
       },
+      transport,
     )
-  } catch {
+  } catch (error) {
+    if (error instanceof ClaudeSdkUnavailableError) {
+      return { errorCode: 'INCOMPATIBLE', detail: error.message }
+    }
     if (limit.aborted) return { errorCode: 'TIMEOUT', detail: '本机 Claude 额度查询超时' }
     return { errorCode: 'UNKNOWN', detail: '本机 Claude 额度查询失败，请检查 CLI 版本、登录与网络' }
   }

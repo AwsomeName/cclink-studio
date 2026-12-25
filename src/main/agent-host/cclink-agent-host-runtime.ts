@@ -5,6 +5,7 @@ import {
   registerTrustedIpcContract,
   type TrustedRendererGuard,
 } from '../ipc/trusted-renderer-guard'
+import { MANAGED_CLAUDE_SDK_VERSION } from '../runtime-components/claude-runtime-catalog'
 import { CclinkAgentHostService } from './cclink-agent-host-service'
 import { AgentPackageStore } from './cclink-agent-package'
 
@@ -20,7 +21,12 @@ export function createCclinkAgentHostService(): CclinkAgentHostService {
     shimSource: join(__dirname, 'agent-host-shim.cjs'),
     components: {
       nodePtyRoot: join(unpacked, 'node_modules', 'node-pty'),
-      claudeAgentSdkRoot: join(appPath, 'node_modules', '@anthropic-ai', 'claude-agent-sdk'),
+      claudeAgentSdkRoot: join(
+        app.getPath('userData'),
+        'runtime-components',
+        'claude-sdk',
+        MANAGED_CLAUDE_SDK_VERSION,
+      ),
       fileHelper: app.isPackaged
         ? join(process.resourcesPath, 'agent-host', 'chatcc-file-atomic')
         : join(appPath, 'out', 'agent-host', 'chatcc-file-atomic'),

@@ -2,8 +2,13 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import type { Options, Query } from '@anthropic-ai/claude-agent-sdk'
 import type { ResolvedClaudeRuntime } from '../../shared/claude-runtime'
+import type {
+  ClaudeActiveQuery,
+  ClaudeQueryStartOptions,
+  ClaudeSdkMessage,
+  ClaudeTransport,
+} from '../agent-core/runtime/claude-transport-types'
 import { testClaudeModelConnection } from './claude-model-connection-test'
 
 const claudeConfigDir = await mkdtemp(join(tmpdir(), 'studio-claude-connection-test-'))
@@ -44,7 +49,11 @@ describe('testClaudeModelConnection', () => {
         total_cost_usd: 0.0012,
       },
     ])
-    const createQuery = vi.fn((_request: unknown) => sdkQuery)
+    const startQuery = vi.fn(async (_options: ClaudeQueryStartOptions) => sdkQuery)
+    const transport: ClaudeTransport = {
+      startQuery,
+      forkSession: vi.fn(),
+    }
     const now = vi.fn().mockReturnValueOnce(100).mockReturnValueOnce(350)
 
     const result = await testClaudeModelConnection(
@@ -56,7 +65,7 @@ describe('testClaudeModelConnection', () => {
         apiKey: 'test-key',
         modelName: 'claude-test',
       },
-      { createQuery: createQuery as never, now },
+      { transport, now },
     )
 
     expect(result).toEqual({
@@ -66,20 +75,23 @@ describe('testClaudeModelConnection', () => {
       durationMs: 250,
       totalCostUsd: 0.0012,
     })
-    const request = createQuery.mock.calls[0]?.[0] as { options?: Options } | undefined
-    expect(request?.options).toMatchObject({
-      pathToClaudeCodeExecutable: '/app/agent-runtime/claude',
+    const options = startQuery.mock.calls[0]?.[0]
+    expect(options).toMatchObject({
+      lane: 'studio-api-key',
+      executablePath: '/app/agent-runtime/claude',
       tools: [],
       allowedTools: [],
       maxTurns: 1,
       model: 'claude-test',
     })
-    expect(request?.options?.env).toMatchObject({
+    expect(options?.env).toMatchObject({
       ANTHROPIC_API_KEY: 'test-key',
       ANTHROPIC_BASE_URL: 'https://example.com/anthropic',
     })
-    expect(request?.options?.env?.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
-    expect(request?.options?.env?.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
+    expect(options?.env?.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
+    expect(options?.env?.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
+    expect(sdkQuery.pushUserMessage).toHaveBeenCalledOnce()
+    expect(sdkQuery.closeInput).toHaveBeenCalledOnce()
     expect(sdkQuery.close).toHaveBeenCalledOnce()
   })
 
@@ -93,6 +105,10 @@ describe('testClaudeModelConnection', () => {
         result: 'Invalid API key secret-value',
       },
     ])
+    const transport: ClaudeTransport = {
+      startQuery: async () => sdkQuery,
+      forkSession: vi.fn(),
+    }
 
     const result = await testClaudeModelConnection(
       {
@@ -103,7 +119,7 @@ describe('testClaudeModelConnection', () => {
         apiKey: 'secret-value',
         modelName: 'claude-test',
       },
-      { createQuery: (() => sdkQuery) as never, now: () => 100 },
+      { transport, now: () => 100 },
     )
 
     expect(result).toMatchObject({
@@ -119,7 +135,11 @@ describe('testClaudeModelConnection', () => {
       { type: 'assistant', error: 'authentication_failed' },
       { type: 'result', is_error: true, result: 'Invalid API key' },
     ])
-    const createQuery = vi.fn((_request: unknown) => sdkQuery)
+    const startQuery = vi.fn(async (_options: ClaudeQueryStartOptions) => sdkQuery)
+    const transport: ClaudeTransport = {
+      startQuery,
+      forkSession: vi.fn(),
+    }
 
     await testClaudeModelConnection(
       {
@@ -130,18 +150,22 @@ describe('testClaudeModelConnection', () => {
         apiKey: 'invalid-key',
         modelName: 'claude-test',
       },
-      { createQuery: createQuery as never, now: () => 100 },
+      { transport, now: () => 100 },
     )
 
-    const request = createQuery.mock.calls[0]?.[0] as { options?: Options } | undefined
-    expect(request?.options?.env).toMatchObject({
+    const options = startQuery.mock.calls[0]?.[0] as ClaudeQueryStartOptions | undefined
+    expect(options?.env).toMatchObject({
       CLAUDE_CONFIG_DIR: claudeConfigDir,
       ANTHROPIC_API_KEY: 'invalid-key',
     })
   })
 
   it('rejects OpenAI-compatible format before launching the runtime', async () => {
-    const createQuery = vi.fn()
+    const startQuery = vi.fn()
+    const transport: ClaudeTransport = {
+      startQuery,
+      forkSession: vi.fn(),
+    }
 
     const result = await testClaudeModelConnection(
       {
@@ -152,22 +176,35 @@ describe('testClaudeModelConnection', () => {
         apiKey: 'test-key',
         modelName: 'gpt-test',
       },
-      { createQuery: createQuery as never, now: () => 100 },
+      { transport, now: () => 100 },
     )
 
     expect(result).toMatchObject({
       success: false,
       code: 'API_FORMAT_UNSUPPORTED',
     })
-    expect(createQuery).not.toHaveBeenCalled()
+    expect(startQuery).not.toHaveBeenCalled()
   })
 })
 
-function fakeQuery(events: unknown[]): Query & { close: ReturnType<typeof vi.fn> } {
+function fakeQuery(events: ClaudeSdkMessage[]): ClaudeActiveQuery & {
+  pushUserMessage: ReturnType<typeof vi.fn>
+  closeInput: ReturnType<typeof vi.fn>
+  close: ReturnType<typeof vi.fn>
+} {
   const iterator = (async function* () {
     for (const event of events) yield event
   })()
-  return Object.assign(iterator, { close: vi.fn() }) as unknown as Query & {
-    close: ReturnType<typeof vi.fn>
+  return {
+    pid: null,
+    pushUserMessage: vi.fn(),
+    closeInput: vi.fn(),
+    getContextUsage: vi.fn(async () => null),
+    supportedCommands: vi.fn(async () => []),
+    initializationResult: vi.fn(async () => ({})),
+    getUsage: vi.fn(async () => ({ supported: false as const, reason: 'unused' })),
+    close: vi.fn(),
+    forceKill: vi.fn(),
+    [Symbol.asyncIterator]: () => iterator,
   }
 }

@@ -186,6 +186,8 @@ function pendingThinking(text: string): string {
   return ''
 }
 
+import type { ClaudeSdkMessage } from '../runtime/claude-transport-types'
+
 // Claude emits text three ways. Keep the marker out of the streaming UI,
 // assistant snapshots and final transcript. Only the final result can supply a hint.
 export class ClaudeSuggestionProjection {
@@ -194,12 +196,23 @@ export class ClaudeSuggestionProjection {
   suggestion?: string
 
   project(
-    event: import('@anthropic-ai/claude-agent-sdk').SDKMessage,
+    event: ClaudeSdkMessage,
     flush: (tail: Record<string, unknown>) => void,
   ): Record<string, unknown> | undefined {
     if (event.type === 'stream_event') {
-      const part = event.event
-      if (part.type === 'content_block_delta' && part.delta.type === 'thinking_delta') {
+      const part = event.event as
+        | {
+            type?: string
+            index?: number
+            delta?: { type?: string; thinking?: string; text?: string }
+          }
+        | undefined
+      if (!part || typeof part.index !== 'number') return event
+      if (
+        part.type === 'content_block_delta' &&
+        part.delta?.type === 'thinking_delta' &&
+        typeof part.delta.thinking === 'string'
+      ) {
         const text = (this.thinking.get(part.index) ?? '') + part.delta.thinking
         const pending = pendingThinking(text)
         this.thinking.set(part.index, pending)
@@ -207,7 +220,11 @@ export class ClaudeSuggestionProjection {
         if (!thinking) return
         return { ...event, event: { ...part, delta: { ...part.delta, thinking } } }
       }
-      if (part.type === 'content_block_delta' && part.delta.type === 'text_delta') {
+      if (
+        part.type === 'content_block_delta' &&
+        part.delta?.type === 'text_delta' &&
+        typeof part.delta.text === 'string'
+      ) {
         const line = this.streams.get(part.index) ?? new PromptSuggestionLine()
         this.streams.set(part.index, line)
         const text = line.push(part.delta.text)
@@ -230,13 +247,15 @@ export class ClaudeSuggestionProjection {
           })
       }
     }
-    if (event.type === 'assistant' && Array.isArray(event.message.content)) {
-      const content = event.message.content.map((block) => {
-        if (block.type === 'thinking') return { ...block, thinking: cleanThinking(block.thinking) }
-        if (block.type !== 'text') return block
+    const message = event.message as { content?: unknown } | undefined
+    if (event.type === 'assistant' && Array.isArray(message?.content)) {
+      const content = message.content.map((block: Record<string, unknown>) => {
+        if (block.type === 'thinking' && typeof block.thinking === 'string')
+          return { ...block, thinking: cleanThinking(block.thinking) }
+        if (block.type !== 'text' || typeof block.text !== 'string') return block
         return { ...block, text: projectSuggestionText(block.text).text }
       })
-      return { ...event, message: { ...event.message, content } }
+      return { ...event, message: { ...message, content } }
     }
     if (
       event.type === 'result' &&

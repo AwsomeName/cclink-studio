@@ -20,17 +20,22 @@ import {
   type McpConfigComposer,
   type ClaudeCodeBackendOptions,
 } from './local-claude-code-backend'
+import {
+  ClaudeSdkUnavailableError,
+  installDefaultClaudeTransport,
+} from '../runtime/claude-transport'
+import { createMockClaudeTransport } from '../runtime/claude-transport-test-helper'
 import { ClaudeRuntimeUnavailableError } from './claude-runtime-unavailable-error'
 
 const claudeConfigDir = await mkdtemp(join(tmpdir(), 'studio-claude-backend-test-'))
-afterAll(() => rm(claudeConfigDir, { recursive: true, force: true }))
+afterAll(() => {
+  installDefaultClaudeTransport(null)
+  return rm(claudeConfigDir, { recursive: true, force: true })
+})
 afterEach(() => vi.unstubAllEnvs())
 
 const queryMock = vi.hoisted(() => vi.fn())
-
-vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
-  query: queryMock,
-}))
+installDefaultClaudeTransport(createMockClaudeTransport(queryMock))
 
 vi.mock('node:fs/promises', async (load) => {
   const fs = await load<typeof import('node:fs/promises')>()
@@ -212,6 +217,45 @@ function createBackendFixture(
     composeMcpConfig,
   }
 }
+
+describe('LocalClaudeCodeBackend ClaudeTransport SDK availability errors', () => {
+  it('maps CLAUDE_SDK_MISSING to ClaudeRuntimeUnavailableError for studio lane and error event for own-login', async () => {
+    const { backend } = createBackendFixture(undefined, undefined, undefined, {
+      transport: {
+        startQuery: async () => {
+          throw new ClaudeSdkUnavailableError('CLAUDE_SDK_MISSING', '缺少 Claude 适配组件')
+        },
+        forkSession: vi.fn(),
+      },
+    })
+    await expect(backend.sendMessage('hello')).rejects.toMatchObject({
+      name: 'ClaudeRuntimeUnavailableError',
+      code: 'CLAUDE_SDK_MISSING',
+    })
+
+    const ownLoginEvents: Array<{ type: string; data: unknown }> = []
+    const { backend: ownLoginBackend } = createBackendFixture(undefined, undefined, undefined, {
+      credentialMode: 'own-login',
+      transport: {
+        startQuery: async () => {
+          throw new ClaudeSdkUnavailableError('CLAUDE_SDK_MISSING', '缺少 Claude 适配组件')
+        },
+        forkSession: vi.fn(),
+      },
+    })
+    ownLoginBackend.onEvent((type, data) => ownLoginEvents.push({ type, data }))
+    await ownLoginBackend.sendMessage('hello')
+    expect(ownLoginEvents).toContainEqual({
+      type: 'error',
+      data: {
+        type: 'error',
+        operation: 'message',
+        code: 'CLAUDE_SDK_MISSING',
+        message: '缺少 Claude 适配组件',
+      },
+    })
+  })
+})
 
 function createBackend(): LocalClaudeCodeBackend {
   return createBackendFixture().backend
@@ -981,31 +1025,14 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
   it('force-kills a Claude Code process that ignores stop and drops its late events', async () => {
     vi.useFakeTimers()
     try {
-      const stuck = createDeferredQuery()
-      stuck.close = vi.fn()
+      const stuck = Object.assign(createDeferredQuery(), {
+        close: vi.fn(),
+        forceKill: vi.fn(),
+        pid: 4321,
+      })
       const next = createDeferredQuery()
-      const child = { pid: 4321, exitCode: null, signalCode: null, kill: vi.fn(() => true) }
-      queryMock
-        .mockImplementationOnce(
-          (params: {
-            options: {
-              abortController: AbortController
-              spawnClaudeCodeProcess: (options: Record<string, unknown>) => unknown
-            }
-          }) => {
-            params.options.spawnClaudeCodeProcess({
-              command: 'claude',
-              args: [],
-              cwd: '/',
-              env: {},
-              signal: params.options.abortController.signal,
-            })
-            return stuck
-          },
-        )
-        .mockReturnValueOnce(next)
+      queryMock.mockReturnValueOnce(stuck).mockReturnValueOnce(next)
       const { backend } = createBackendFixture()
-      ;(backend as unknown as { spawnProcess: () => typeof child }).spawnProcess = () => child
       const onEvent = vi.fn()
       backend.onEvent(onEvent)
 
@@ -1016,11 +1043,11 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       })
       await vi.advanceTimersByTimeAsync(ABORT_QUERY_EXIT_GRACE_MS - 1)
       expect(stuck.close).toHaveBeenCalledTimes(1)
-      expect(child.kill).not.toHaveBeenCalled()
+      expect(stuck.forceKill).not.toHaveBeenCalled()
       expect(settled).toBe(false)
 
       await vi.advanceTimersByTimeAsync(1)
-      expect(child.kill).toHaveBeenCalledWith('SIGKILL')
+      expect(stuck.forceKill).toHaveBeenCalledTimes(1)
       expect(settled).toBe(false)
 
       await vi.advanceTimersByTimeAsync(ABORT_FORCED_EXIT_GRACE_MS)
@@ -1165,9 +1192,11 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       },
     )
 
-    await backend.sendMessage('普通问答')
-
-    expect(getLastQueryParams().options).not.toHaveProperty('pathToClaudeCodeExecutable')
+    await expect(backend.sendMessage('普通问答')).rejects.toMatchObject({
+      name: 'ClaudeRuntimeUnavailableError',
+      code: 'MANAGED_RUNTIME_MISSING',
+    })
+    expect(queryMock).not.toHaveBeenCalled()
   })
 
   it('blocks file tools from using absolute paths outside the conversation workspace', async () => {

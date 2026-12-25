@@ -25,6 +25,45 @@ it('rejects missing or ineligible boundaries before touching a runtime', async (
   }
 })
 
+it('routes claude-code and claude-local forks through ClaudeTransport with isolated configDir', async () => {
+  const forkSession = vi.fn(async (input) => ({
+    sessionId: 'forked-' + input.sessionId,
+    points: input.points,
+  }))
+  const transport = {
+    startQuery: vi.fn(),
+    forkSession,
+  }
+  const studioRecord = { ...source, runtimeBindingKey: 'claude-code' }
+  const studioFork = await forkNativeConversation(
+    studioRecord,
+    'r1',
+    '/tmp/studio-claude-api',
+    transport,
+  )
+  expect(studioFork.sessionId).toBe('forked-' + source.sessionId)
+  expect(forkSession).toHaveBeenCalledWith({
+    sessionId: source.sessionId,
+    dir: '/demo',
+    points: [source.branchPoints![0]],
+    configDir: '/tmp/studio-claude-api',
+  })
+
+  vi.stubEnv('CLAUDE_CONFIG_DIR', '/tmp/user-own-claude')
+  try {
+    const localRecord = { ...source, runtimeBindingKey: 'claude-local' }
+    await forkNativeConversation(localRecord, 'r2', '/tmp/studio-claude-api', transport)
+    expect(forkSession).toHaveBeenLastCalledWith({
+      sessionId: source.sessionId,
+      dir: '/demo',
+      points: source.branchPoints,
+      configDir: '/tmp/user-own-claude',
+    })
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
+
 // Empty, disposable CLI profiles. Never send a turn or load any user session.
 it.skipIf(!process.env.CCLINK_BRANCH_NATIVE).each(['codex', 'claude-code', 'claude-local'])(
   'fork and re-fork through the first reply · %s',

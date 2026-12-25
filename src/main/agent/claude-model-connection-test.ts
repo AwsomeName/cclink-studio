@@ -2,9 +2,7 @@ import {
   openClaudeConnection,
   type ClaudeConnection,
 } from '../agent-core/backends/claude-connection'
-import { spawnClaudeProcess } from '../agent-core/runtime/claude-process-launch'
 import { tmpdir } from 'os'
-import { query, type Query, type SDKAssistantMessageError } from '@anthropic-ai/claude-agent-sdk'
 import type { ResolvedClaudeRuntime } from '../../shared/claude-runtime'
 import type {
   ApiFormat,
@@ -15,6 +13,12 @@ import {
   buildClaudeProcessEnvironment,
   prepareClaudeConfigDirectory,
 } from '../agent-core/runtime/claude-process-environment'
+import { getDefaultClaudeTransport } from '../agent-core/runtime/claude-transport'
+import type {
+  ClaudeActiveQuery,
+  ClaudeAssistantMessageError,
+  ClaudeTransport,
+} from '../agent-core/runtime/claude-transport-types'
 import type { CreateModelUsageObserver, ModelUsageObserver } from '../../shared/model-usage'
 import { providerFromBaseUrl } from '../usage/model-usage-normalize'
 
@@ -34,12 +38,11 @@ export interface ClaudeModelConnectionTestInput {
 }
 
 export interface ClaudeModelConnectionTestDependencies {
-  createQuery: typeof query
+  transport?: ClaudeTransport
   now: () => number
 }
 
 const DEFAULT_DEPENDENCIES: ClaudeModelConnectionTestDependencies = {
-  createQuery: query,
   now: Date.now,
 }
 
@@ -74,12 +77,13 @@ export async function testClaudeModelConnection(
   let local: Awaited<ReturnType<typeof openClaudeConnection>> | undefined
   let succeeded = false
   let timedOut = false
+  let sdkQuery: ClaudeActiveQuery | null = null
   const timeout = setTimeout(() => {
     timedOut = true
     abortController.abort()
+    sdkQuery?.close()
   }, normalizeTimeout(input.timeoutMs))
-  let sdkQuery: Query | null = null
-  let assistantError: SDKAssistantMessageError | undefined
+  let assistantError: ClaudeAssistantMessageError | undefined
   let usage: ModelUsageObserver | undefined
   try {
     usage = input.createUsageObserver?.({
@@ -96,26 +100,32 @@ export async function testClaudeModelConnection(
       apiKey = local.token
     }
     await prepareClaudeConfigDirectory(input.claudeConfigDir)
-    sdkQuery = dependencies.createQuery({
-      prompt: `Reply with exactly ${CONNECTION_TEST_MARKER}. Do not use tools.`,
-      options: {
-        abortController,
-        cwd: tmpdir(),
-        pathToClaudeCodeExecutable: input.runtime.executablePath,
-        env: buildClaudeProcessEnvironment({
-          configDir: input.claudeConfigDir,
-          apiKey,
-          apiBaseUrl: local?.url ?? input.apiBaseUrl,
-        }),
-        settingSources: [],
-        spawnClaudeCodeProcess: spawnClaudeProcess,
-        tools: [],
-        allowedTools: [],
-        maxTurns: 1,
-        includePartialMessages: true,
-        model: modelName,
-      },
+    const transport = dependencies.transport ?? getDefaultClaudeTransport()
+    sdkQuery = await transport.startQuery({
+      lane: 'studio-api-key',
+      executablePath: input.runtime.executablePath,
+      cwd: tmpdir(),
+      env: buildClaudeProcessEnvironment({
+        configDir: input.claudeConfigDir,
+        apiKey,
+        apiBaseUrl: local?.url ?? input.apiBaseUrl,
+      }),
+      settingSources: [],
+      tools: [],
+      allowedTools: [],
+      maxTurns: 1,
+      includePartialMessages: true,
+      model: modelName,
     })
+    sdkQuery.pushUserMessage({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: `Reply with exactly ${CONNECTION_TEST_MARKER}. Do not use tools.`,
+      },
+      parent_tool_use_id: null,
+    })
+    sdkQuery.closeInput()
 
     for await (const event of sdkQuery) {
       try {
@@ -123,7 +133,9 @@ export async function testClaudeModelConnection(
       } catch {
         console.warn('[ModelUsage] connection-test usage recording failed')
       }
-      if (event.type === 'assistant' && event.error) assistantError = event.error
+      if (event.type === 'assistant' && typeof event.error === 'string') {
+        assistantError = event.error
+      }
       if (event.type !== 'result') continue
 
       if (event.is_error) {
@@ -175,7 +187,7 @@ export async function testClaudeModelConnection(
 
 function connectionFailure(
   rawMessage: string,
-  assistantError: SDKAssistantMessageError | undefined,
+  assistantError: ClaudeAssistantMessageError | undefined,
   apiKey: string,
   timedOut: boolean,
   startedAt: number,
@@ -197,7 +209,7 @@ function connectionFailure(
 
 function classifyConnectionFailure(
   message: string,
-  assistantError?: SDKAssistantMessageError,
+  assistantError?: ClaudeAssistantMessageError,
 ): ClaudeModelConnectionErrorCode {
   if (
     assistantError === 'authentication_failed' ||
@@ -262,7 +274,7 @@ function failureMessage(code: ClaudeModelConnectionErrorCode, detail: string): s
   return normalizedDetail ? `${message}\n${normalizedDetail}` : message
 }
 
-function extractResultError(event: { result?: unknown; errors?: unknown }): string {
+function extractResultError(event: Record<string, unknown>): string {
   if (typeof event.result === 'string' && event.result.trim()) return event.result
   if (Array.isArray(event.errors)) {
     const errors = event.errors.filter((item): item is string => typeof item === 'string')

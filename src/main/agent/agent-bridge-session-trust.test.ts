@@ -9,10 +9,15 @@ import { OwnerMemoryService } from '../owner/owner-memory'
 import { AgentBridge } from './agent-bridge'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
 import { createDefaultAgentConversationConfiguration } from '../../shared/agent-role'
+import { installDefaultClaudeTransport } from '../agent-core/runtime/claude-transport'
+import { createMockClaudeTransport } from '../agent-core/runtime/claude-transport-test-helper'
 import { LocalCodexBackend } from '../agent-core/backends/local-codex-backend'
 
 const claudeConfigDir = await mkdtemp(join(tmpdir(), 'studio-claude-bridge-test-'))
-afterAll(() => rm(claudeConfigDir, { recursive: true, force: true }))
+afterAll(() => {
+  installDefaultClaudeTransport(null)
+  return rm(claudeConfigDir, { recursive: true, force: true })
+})
 
 const queryMock = vi.hoisted(() => vi.fn())
 vi.mock('./claude-code-detector', () => ({ detectLocalClaudeForOwnLogin: vi.fn() }))
@@ -23,9 +28,7 @@ vi.mock('./automatic-agent-selection', () => ({
   })),
 }))
 
-vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
-  query: queryMock,
-}))
+installDefaultClaudeTransport(createMockClaudeTransport(queryMock))
 
 function createMockQuery(
   sessionId: string,
@@ -82,6 +85,7 @@ function createBridge(
     null,
     {
       apiKey,
+      claudeCodePath: '/usr/local/bin/claude',
       claudeConfigDir,
       sessionCompatibilityFingerprint: 'runtime-fingerprint',
       runtimeStateStore,

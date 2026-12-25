@@ -9,16 +9,20 @@ import { createDefaultAgentConversationConfiguration } from '../../shared/agent-
 import { LocalClaudeCodeBackend } from '../agent-core/backends/local-claude-code-backend'
 import { LocalCodexBackend } from '../agent-core/backends/local-codex-backend'
 import { OwnerIdentityContext } from '../owner/owner-identity-context'
+import { installDefaultClaudeTransport } from '../agent-core/runtime/claude-transport'
+import { createMockClaudeTransport } from '../agent-core/runtime/claude-transport-test-helper'
 import { AgentBridge } from './agent-bridge'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
 
 const claudeConfigDir = await mkdtemp(join(tmpdir(), 'studio-claude-bridge-test-'))
-afterAll(() => rm(claudeConfigDir, { recursive: true, force: true }))
+afterAll(() => {
+  installDefaultClaudeTransport(null)
+  return rm(claudeConfigDir, { recursive: true, force: true })
+})
 
 const queryMock = vi.hoisted(() => vi.fn())
 const temporaryDirectories: string[] = []
-
-vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: queryMock }))
+installDefaultClaudeTransport(createMockClaudeTransport(queryMock))
 
 afterEach(async () => {
   await Promise.all(
@@ -109,6 +113,7 @@ function createBridge(
       null,
       {
         apiKey: 'test-key',
+        claudeCodePath: '/usr/local/bin/claude',
         syncAddressContext,
         personalMemory,
         claudeConfigDir,
