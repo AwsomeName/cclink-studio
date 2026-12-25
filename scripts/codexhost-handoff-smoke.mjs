@@ -171,7 +171,7 @@ try {
     await checkReply(harness)
   }
   await panel.getByText('展开详情', { exact: true }).first().click()
-  await panel.getByText('查看原段', { exact: true }).click()
+  await panel.getByText('查看原段工具输出', { exact: true }).click()
   await panel
     .locator('.agent-timeline-status', { hasText: '带入' })
     .first()
@@ -222,11 +222,10 @@ try {
   await closeTest()
   await wait(500)
   await open()
-  await page
-    .locator('.chs-group-heading', { hasText: schedule ? '5 段' : '4 段' })
-    .first()
-    .waitFor()
-  console.log('PASS recovered group after restart')
+  // One row per conversation; the second handoff of the first segment is a branch of its own.
+  await page.locator('.dock-session-open[title*="接手"]').first().waitFor()
+  assert.equal(await page.locator('.dock-session-row').count(), schedule ? 2 : 1)
+  console.log('PASS recovered single row after restart')
 } catch (error) {
   console.log('Failed step', error.message.slice(0, 520))
   if (page && !page.isClosed())

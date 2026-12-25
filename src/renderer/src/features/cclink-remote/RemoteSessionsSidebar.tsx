@@ -1,5 +1,10 @@
 import { useSessionPins } from '../agent-conversations/session-pins'
-import { sortedSessionRows } from '../agent-conversations/session-order'
+import { filterSessionGroups, projectSessions } from '../agent-conversations/session-groups'
+import {
+  SessionGroupView,
+  SessionListRow,
+  type SessionRowSlots,
+} from '../agent-conversations/session-group-view'
 import { sessionRowActions } from '../agent-conversations/local-session-sidebar'
 import { useState } from 'react'
 import { type RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -32,10 +37,12 @@ export function RemoteSessionsSidebar({
   const [query, setQuery] = useState('')
   const [showArchived, setShowArchived] = useState(false)
   const pins = useSessionPins(workspaceRef)
-  const matching = rows.filter((row) => row.archived === showArchived && row.matches(query))
-  const visible = sortedSessionRows(
-    matching.map((row) => ({ ...row, pinOrder: showArchived ? 0 : pins.order(row) })),
-  )
+  const listed = projectSessions(
+    rows.map((row) => ({ ...row, pinOrder: row.archived ? 0 : pins.order(row) })),
+  ).groups.filter((group) => group.root.archived === showArchived)
+  const visible = query.trim()
+    ? filterSessionGroups(listed, (session) => session.segments.some((row) => row.matches(query)))
+    : listed
   return (
     <div className="sidebar-section remote-sessions-sidebar">
       <label className="session-sidebar-search">
@@ -73,16 +80,24 @@ export function RemoteSessionsSidebar({
           </div>
         )
       ) : (
-        visible.map(({ session, active, stopping, badge }) => (
-          <RemoteSessionRow
-            key={session.id}
-            pinned={!showArchived && !!pins.order(session)}
-            session={session}
-            workspaceRef={workspaceRef}
-            active={active}
-            stopping={stopping}
-            badge={badge}
-            onOpened={onOpened}
+        visible.map((group) => (
+          <SessionGroupView
+            key={group.root.key}
+            group={group}
+            render={({ row: { session, stopping, badge }, active, pinOrder }, slots) => (
+              <SessionListRow key={session.id} slots={slots}>
+                <RemoteSessionRow
+                  slots={slots}
+                  pinned={!!pinOrder}
+                  session={session}
+                  workspaceRef={workspaceRef}
+                  active={active}
+                  stopping={stopping}
+                  badge={badge}
+                  onOpened={onOpened}
+                />
+              </SessionListRow>
+            )}
           />
         ))
       )}
@@ -91,6 +106,7 @@ export function RemoteSessionsSidebar({
 }
 
 function RemoteSessionRow({
+  slots,
   pinned,
   session,
   workspaceRef,
@@ -99,6 +115,7 @@ function RemoteSessionRow({
   badge,
   onOpened,
 }: {
+  slots: SessionRowSlots
   pinned: boolean
   session: CclinkRemoteSession
   workspaceRef: RemoteWorkspaceRef
@@ -180,7 +197,9 @@ function RemoteSessionRow({
         />
         <span className="remote-session-title">
           {pinned && <IconPin size={13} className="dock-pin" />}
+          {slots.tag}
           {session.name}
+          {slots.via}
         </span>
       </button>
       <div className="remote-session-footer">

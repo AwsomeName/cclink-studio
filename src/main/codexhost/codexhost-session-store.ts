@@ -172,8 +172,13 @@ export class CodexHostSessionStore {
   }
 
   /** Studio's own title, note and archive mark laid over a session from any source. */
-  withNotes(session: CodexHostSessionSummary): CodexHostSessionSummary {
-    const { title, annotation, archivedAt } = this.loadNotes()[sessionKey(session)] ?? {}
+  withNotes(session: CodexHostSessionSummary, sources: string[] = []): CodexHostSessionSummary {
+    const notes = this.loadNotes()
+    const { archivedAt } = notes[sessionKey(session)] ?? {}
+    // A handoff continues the conversation, so the name the user gave it carries over.
+    const line = [sessionKey(session), ...sources].map((key) => notes[key])
+    const title = line.find((note) => note?.title)?.title
+    const annotation = line.find((note) => note?.annotation !== undefined)?.annotation
     return {
       ...session,
       ...(title ? { title } : {}),

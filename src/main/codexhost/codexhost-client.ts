@@ -22,6 +22,8 @@ export const CODEXHOST_READ_METHODS = [
   'thread/turns/list',
   'codexhost/thread/ownership/list',
   'codexhost/thread/inspect',
+  // Delegation edges of that whole computer; the directory keeps those of listed Threads only.
+  'codexhost/thread/tree/read',
   'codexhost/thread/handoff/history',
   'codexhost/harness/plugins/list',
   'codexhost/harness/inspect',

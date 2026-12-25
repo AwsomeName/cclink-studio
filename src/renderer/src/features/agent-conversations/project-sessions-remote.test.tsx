@@ -23,6 +23,7 @@ import { useAgentStore } from '../../stores/agent-store'
 import { CodexHostSessionsList } from '../codexhost-workspace/codexhost-session-list'
 import { RemoteSessionsSidebar } from '../cclink-remote/RemoteSessionsSidebar'
 import { LocalSessionsList } from './local-session-sidebar'
+import { useSessionGroupExpansion } from './session-group-view'
 import { ProjectSessionsDock } from './project-sessions-dock'
 import { sessionPinKey } from './session-pins'
 
@@ -100,6 +101,7 @@ afterEach(() => {
   useUIStore.setState(useUIStore.getInitialState(), true)
   codex.useCodexHostSessionStore.setState(codex.useCodexHostSessionStore.getInitialState(), true)
   useToastStore.getState().dismiss()
+  useSessionGroupExpansion.setState({ expanded: {} })
   reveal.mockClear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -350,7 +352,7 @@ it('labels a CodexHost session that waits for confirmation, until it is answered
   expect(bySelector('.dock-track.running').textContent).toBe('')
 })
 
-it('labels the head and only the waiting segment of a handoff group', () => {
+it('shows a handed-off conversation as one row and takes all of it along', async () => {
   const store = codex.useCodexHostSessionStore
   const entry = store.getState().workspaces[key]
   const next = {
@@ -373,9 +375,92 @@ it('labels the head and only the waiting segment of a handoff group', () => {
     activities: { two: { state: 'waiting-question', turnId: 't', waiting: true, preview: '' } },
   })
   mount(hostWorkspace)
-  const right = () => Array.from(host.querySelectorAll('.dock-more'), (item) => item.textContent)
-  expect(right()).toEqual(['待确认', '01/01', '待确认'])
-  expect(bySelector('.chs-group-heading .dock-track.waiting')).toBeTruthy()
+  expect(host.querySelectorAll('.dock-session-row')).toHaveLength(1)
+  expect(bySelector('.dock-session-open').dataset.conversationId).toBe('two')
+  expect(bySelector('.dock-session-open').title).toContain('接手 Codex → Claude Code')
+  expect(bySelector('.dock-track.waiting')).toBeTruthy()
+  expect(bySelector('.dock-heading span').textContent).toBe('1')
+  // An older pin sits on the first segment: the row shows and clears it.
+  act(() => {
+    store.setState({ activities: {} })
+    useUIStore.getState().setSessionPin(sessionPinKey(hostWorkspace, 'one'), 5)
+  })
+  expect(bySelector('.dock-pin')).toBeTruthy()
+  await click('.dock-more')
+  expect(menu()).toContain('取消置顶')
+  await click('[data-context-action="codexhost-thread.pin"]')
+  expect(bySelector('.dock-pin')).toBeNull()
+  const calls: string[] = []
+  act(() =>
+    store.setState({
+      updateSession: async ({ sessionId, archived }) => {
+        calls.push(sessionId)
+        const now = store.getState().workspaces[key]!
+        const sessions = now.data!.sessions.map((item) =>
+          item.id === sessionId ? { ...item, archivedAt: archived ? 9 : undefined } : item,
+        )
+        store.setState({ workspaces: { [key]: { ...now, data: { ...now.data!, sessions } } } })
+      },
+    }),
+  )
+  await click('.dock-more')
+  await click('[data-context-action="codexhost-thread.archive"]')
+  expect(calls).toEqual(['one', 'two'])
+  expect(host.querySelectorAll('.dock-session-row')).toHaveLength(0)
+  await click('.dock-filters [aria-label="已归档 1"]')
+  await click('.dock-session-open')
+  expect(calls).toEqual(['one', 'two', 'two', 'one'])
+  expect(host.querySelectorAll('.dock-session-row')).toHaveLength(1)
+})
+
+it('hangs delegated sessions below their parent in the dock and the right-hand list', async () => {
+  const store = codex.useCodexHostSessionStore
+  const entry = store.getState().workspaces[key]
+  const task = (id: string, title: string, parentId: string) => ({
+    ...hostThread,
+    id,
+    title,
+    harness: 'claude-code' as const,
+    delegation: { parentId },
+  })
+  store.setState({
+    workspaces: {
+      [key]: {
+        ...entry,
+        data: {
+          ...entry.data!,
+          sessions: [
+            hostThread,
+            task('task', '子任务', 'one'),
+            { ...task('deep', '孙任务', 'task'), harness: 'antigravity' },
+            task('lost', '孤儿', 'gone'),
+          ],
+        },
+      },
+    },
+  })
+  mount(hostWorkspace)
+  const titles = () =>
+    Array.from(host.querySelectorAll('.dock-session-title'), (item) => item.textContent)
+  expect(titles()).toEqual(expect.arrayContaining(['主机会话', '孤儿']))
+  expect(titles()).toHaveLength(2)
+  expect(bySelector('.session-origin-tag').textContent).toBe('派生')
+  expect(bySelector('.session-group-summary').textContent).toBe('2 派生')
+  // Folded or not, an approval below is never missed.
+  const wait = { state: 'waiting-approval' as const, turnId: 't', waiting: true, preview: '' }
+  act(() => store.setState({ activities: { deep: wait } }))
+  expect(titles()).toHaveLength(4)
+  expect(bySelector('.session-group-children .session-via-tag').textContent).toBe('↳ Claude')
+  await click('.session-group-caret')
+  expect(bySelector('.session-group-summary.waiting').textContent).toBe('1 待确认')
+  await click('.dock-filters [aria-label="待关注 1"]')
+  expect(titles()).toEqual(['主机会话', '孙任务'])
+  await click('.dock-filters button')
+  act(() => root.render(<CodexHostSessionsList workspaceRef={hostWorkspace} />))
+  expect(host.querySelectorAll('.session-sidebar-row')).toHaveLength(2)
+  await click('.session-group-caret')
+  expect(host.querySelectorAll('.session-group-children .session-sidebar-row')).toHaveLength(2)
+  expect(bySelector('.session-group-children .session-harness-tag').textContent).toBeTruthy()
 })
 
 it('shows no activity on an archived session', async () => {
@@ -619,7 +704,7 @@ it.each(['cclink', 'codexhost'] as const)(
     expect(bySelector('.dock-pin')).toBeTruthy()
     await action('archive')
     expect(Array.from(host.querySelectorAll('.dock-filters button'), (b) => b.textContent)).toEqual(
-      ['全部', '归档1'],
+      ['全部', '待关注0', '归档1'],
     )
     await click('.dock-filters [aria-label="已归档 1"]')
     await click('.dock-session-open')

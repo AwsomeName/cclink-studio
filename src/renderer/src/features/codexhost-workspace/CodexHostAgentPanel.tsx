@@ -1,4 +1,7 @@
 import { useHandoffTimeline } from './HostHandoff'
+import { codexHostNodes } from './codexhost-session-nodes'
+import { projectSessions } from '../agent-conversations/session-groups'
+import { SessionRelationStrip } from '../agent-conversations/session-relation-strip'
 import { CodexHostSlotMenu, sameProposal, type HostHandoffProposal } from './CodexHostSlotMenu'
 import { openRemoteConversationInWorkbench } from '../agent-conversations/conversation-workbench'
 import type { CodexHostHandoffInput } from '@shared/ipc/codexhost-workspace'
@@ -127,6 +130,35 @@ export function useWorkspaceEntry(workspaceRef: RemoteWorkspaceRef, pinned = fal
       void store.loadWorkspace(workspaceRef, pinned)
   }, [workspaceRef, pinned])
   return { entry, link: link ?? entry?.data?.link ?? 'idle' }
+}
+
+/** Subscribes on its own: another session's progress must not redraw the whole conversation. */
+function CodexHostSessionRelations({
+  workspaceRef,
+  sessionId,
+  onOpen,
+}: {
+  workspaceRef: RemoteWorkspaceRef
+  sessionId: string
+  onOpen: (id: string) => void
+}) {
+  const entry = useCodexHostSessionStore((state) => codexHostWorkspaceEntry(state, workspaceRef))
+  const link = useCodexHostSessionStore((state) => state.links[workspaceRef.endpointId])
+  const activities = useCodexHostSessionStore((state) => state.activities)
+  const seenTurns = useCodexHostSessionStore((state) => state.seenTurns)
+  const projection = useMemo(
+    () =>
+      projectSessions(
+        codexHostNodes(
+          entry?.data?.sessions ?? [],
+          { activities, seenTurns },
+          link ?? entry?.data?.link ?? 'idle',
+          sessionId,
+        ),
+      ),
+    [entry, link, activities, seenTurns, sessionId],
+  )
+  return <SessionRelationStrip projection={projection} sessionId={sessionId} onOpen={onOpen} />
 }
 
 export function CodexHostAgentPanel({
@@ -1060,6 +1092,13 @@ function CodexHostController({
         ? markViewed
         : undefined,
     title: session?.title ?? '新会话',
+    relations: sessionId && (
+      <CodexHostSessionRelations
+        workspaceRef={workspaceRef}
+        sessionId={sessionId}
+        onOpen={openSegment}
+      />
+    ),
     workbenchSessionId: entry && !session?.archivedAt && !view?.removed ? sessionId : undefined,
     pinned: pinnedSessionId !== undefined,
     editTitle: session && {

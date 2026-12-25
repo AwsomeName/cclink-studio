@@ -15,6 +15,10 @@ import {
   stopCodexHost,
   useCodexHostSessionStore,
 } from '../../codexhost-workspace/codexhost-session-store'
+import {
+  currentCodexHostSessions,
+  setCodexHostSessionArchived,
+} from '../../codexhost-workspace/codexhost-session-nodes'
 import type { CommandContext } from '../context-target'
 import { inDock, sessionMenu } from './session-menu'
 
@@ -39,7 +43,18 @@ function current(context?: CommandContext) {
     store.seenTurns[session.id],
     store.links[session.machineId] ?? store.workspaces[target.workspaceKey]?.data?.link ?? 'idle',
   )
-  return { ref, session, busy: badge === '待确认' || badge === '运行中' ? badge : null }
+  const running = (value: typeof badge) => (value === '待确认' || value === '运行中' ? value : null)
+  // A list row stands for the whole conversation, including the segments it went on from.
+  const logical = currentCodexHostSessions(ref).ownerOf(session.id)
+  const whole = logical?.row.id === session.id ? logical : undefined
+  return {
+    ref,
+    session,
+    busy: running(badge),
+    /** Also set while an earlier segment still runs or waits. */
+    unfinished: running(badge) ?? running(whole?.badge ?? null),
+    earlier: whole?.segments.slice(0, -1).map((node) => node.id) ?? [],
+  }
 }
 
 function required(context?: CommandContext) {
@@ -55,7 +70,7 @@ export async function openCodexHostSession(context?: CommandContext) {
   const selected = () => useCodexHostSessionStore.getState().workspaces[key]?.selectedSessionId
   const previous = selected()
   const store = useCodexHostSessionStore.getState()
-  if (session.archivedAt) await store.updateSession({ sessionId: session.id, archived: false })
+  if (session.archivedAt) await setCodexHostSessionArchived(ref, session.id, false)
   if (!isWorkspaceTargetCurrent(workspace) || !current(context) || selected() !== previous) return
   store.select(ref, session.id)
   useUIStore.getState().showAgentChat()
@@ -65,8 +80,10 @@ export function createCodexHostThreadContextCommands(): Command[] {
   const category = '远程会话'
   return [
     sessionPinCommand('codexhost-thread', (ctx) => {
-      const session = current(ctx)?.session
-      return session?.archivedAt ? null : session
+      const found = current(ctx)
+      return found && !found.session.archivedAt
+        ? { id: found.session.id, earlier: found.earlier }
+        : null
     }),
     {
       id: 'codexHost.openConversation',
@@ -142,23 +159,23 @@ export function createCodexHostThreadContextCommands(): Command[] {
         return Boolean(found && !found.session.archivedAt)
       },
       enabled: (context) => {
-        const busy = current(context)?.busy
+        const busy = current(context)?.unfinished
         return {
           enabled: !busy,
           reason: busy ? '会话' + busy + '，请先结束本轮任务' : undefined,
         }
       },
       action: async (context) => {
-        const { session, busy, ref } = required(context)
-        if (busy || session.archivedAt) throw new Error('会话状态已变化')
+        const { session, unfinished, ref, earlier } = required(context)
+        if (unfinished || session.archivedAt) throw new Error('会话状态已变化')
         const workspace = captureActiveWorkspaceTarget()
         const entry = () => useCodexHostSessionStore.getState().workspaces[workspaceRefKey(ref)!]
-        const selected = entry()?.selectedSessionId === session.id
-        const finishPinArchive = preparePinArchive(workspace, session)
-        await useCodexHostSessionStore
-          .getState()
-          .updateSession({ sessionId: session.id, archived: true })
-        const restorePin = finishPinArchive()
+        const selected = [session.id, ...earlier].find((id) => id === entry()?.selectedSessionId)
+        const finishPins = [session.id, ...earlier].map((id) =>
+          preparePinArchive(workspace, { id }),
+        )
+        const archived = await setCodexHostSessionArchived(ref, session.id, true)
+        const restorePins = finishPins.map((finish) => finish())
         const stamp = current(context)?.session.archivedAt
         if (!inDock(context) || !stamp) return
         const fallback = entry()?.selectedSessionId
@@ -167,16 +184,16 @@ export function createCodexHostThreadContextCommands(): Command[] {
           async () => {
             if (current(context)?.session.archivedAt !== stamp) throw new Error('归档记录已变化')
             const store = useCodexHostSessionStore.getState()
-            await store.updateSession({ sessionId: session.id, archived: false })
+            await setCodexHostSessionArchived(ref, session.id, false, archived)
             if (
               selected &&
               isWorkspaceTargetCurrent(workspace) &&
               entry()?.selectedSessionId === fallback
             )
-              store.select(ref, session.id)
+              store.select(ref, selected)
           },
           undefined,
-          restorePin,
+          () => restorePins.forEach((restore) => restore?.()),
         )
       },
     },
@@ -189,10 +206,8 @@ export function createCodexHostThreadContextCommands(): Command[] {
       visible: (context) => Boolean(current(context)?.session.archivedAt),
       action: async (context) => {
         if (inDock(context)) return openCodexHostSession(context)
-        const { session } = required(context)
-        await useCodexHostSessionStore
-          .getState()
-          .updateSession({ sessionId: session.id, archived: false })
+        const { session, ref } = required(context)
+        await setCodexHostSessionArchived(ref, session.id, false)
       },
     },
   ]

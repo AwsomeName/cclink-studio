@@ -11,9 +11,10 @@ export function sessionPinCommand(
   kind: SessionTarget['kind'],
   resolve: (
     context: CommandContext,
-  ) => { id: string; hubSource?: string | null } | null | undefined,
+  ) => { id: string; hubSource?: string | null; earlier?: string[] } | null | undefined,
 ): Command {
-  function key(context?: CommandContext) {
+  /** The session's own key first, then those of the segments it went on from. */
+  function keys(context?: CommandContext) {
     const { activeWorkspaceRef: ref, committing } = useWorkspaceStore.getState()
     if (
       !context ||
@@ -24,7 +25,12 @@ export function sessionPinCommand(
     )
       return null
     const session = resolve(context)
-    return session && sessionPinKey(ref, session.id, session.hubSource)
+    return (
+      session &&
+      [session.id, ...(session.earlier ?? [])].map((id) =>
+        sessionPinKey(ref, id, session.hubSource),
+      )
+    )
   }
   return {
     id: sessionCommands[kind].pin,
@@ -32,15 +38,17 @@ export function sessionPinCommand(
     contextOnly: true,
     category: '会话',
     risk: 'local-write',
-    visible: (context) => !!key(context),
+    visible: (context) => !!keys(context),
     contextLabel: (context) => {
-      const id = key(context)
-      return id && useUIStore.getState().sessionPins[id] ? '取消置顶' : '置顶会话'
+      const { sessionPins } = useUIStore.getState()
+      return keys(context)?.some((id) => sessionPins[id]) ? '取消置顶' : '置顶会话'
     },
     action: (context) => {
-      const id = key(context)
-      if (!id) throw new Error('会话已归档、已移除或项目已切换')
-      toggleSessionPin(id)
+      const ids = keys(context)
+      if (!ids?.[0]) throw new Error('会话已归档、已移除或项目已切换')
+      const { sessionPins } = useUIStore.getState()
+      const pinned = ids.filter((id) => sessionPins[id])
+      for (const id of pinned.length ? pinned : [ids[0]]) toggleSessionPin(id)
     },
   }
 }

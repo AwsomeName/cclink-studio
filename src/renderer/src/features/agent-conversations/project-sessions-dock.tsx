@@ -1,8 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { workspaceRefKey, type RemoteWorkspaceRef, type WorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore, useCclinkStore, useUIStore } from '../../stores'
-import { groupSegments, HostSessionGroup } from '../codexhost-workspace/HostSessionGroup'
-import type { CodexHostSessionSummary } from '@shared/codexhost-session'
 import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
 import { SidebarHeightSash } from '../../components/sidebar/SidebarHeightSash'
 import { MIN_LEFT_SESSIONS_HEIGHT } from '../../stores/ui-store'
@@ -16,10 +14,9 @@ import {
   IconSearch,
 } from '../../components/common/Icons'
 import {
-  conversationActivityBadge,
   conversationRowActions,
   type SessionRowActions,
-  matchesConversationSearch,
+  localSessionNode,
   sessionRowActions,
   SESSION_ACTIVITY_LABELS,
 } from './local-session-sidebar'
@@ -46,26 +43,21 @@ import { useToastStore } from '../../components/common/Toast'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
 
 import { useSessionPins } from './session-pins'
-import { localSessionSortTime, sortedSessionRows } from './session-order'
+import {
+  countBadges,
+  filterSessionGroups,
+  projectSessions,
+  type LogicalSession,
+  type SessionGroup,
+  type SessionNode,
+} from './session-groups'
+import { BADGE_CLASS, SessionGroupView, type SessionRowSlots } from './session-group-view'
 import './project-sessions-dock.css'
 
-type Badge = ReturnType<typeof conversationActivityBadge>
-const statusClass = { 待确认: 'waiting', 运行中: 'running', 新完成: 'completed' }
-
 /** One dock row, whichever store the session lives in. */
-export interface DockSession {
-  session?: CodexHostSessionSummary
-  id: string
-  title: string
-  badge: Badge
-  pinOrder?: number
-  /** Position and date heading; see sessionSortTime. */
-  sortedAt: number
-  updatedAt: number
-  active: boolean
+export interface DockSession extends SessionNode {
   matches: (query: string) => boolean
   actions: SessionRowActions
-  archived: boolean
   detail?: string
 }
 
@@ -90,11 +82,13 @@ export function sessionCalendar(now: Date) {
   }
 }
 
+type DockGroup = SessionGroup<DockSession> & { open?: boolean }
+
 function SessionRows({
-  rows,
+  groups,
   afterOpen,
 }: {
-  rows: DockSession[]
+  groups: DockGroup[]
   afterOpen: (archived: boolean) => void
 }) {
   const [today, setToday] = useState(() => new Date())
@@ -109,32 +103,30 @@ function SessionRows({
     }
   }, [today])
   const calendar = sessionCalendar(today)
-  const pinnedCount = rows.filter((row) => row.pinOrder).length
+  const pinnedCount = groups.filter((group) => group.pinOrder).length
   let previous: string | null = null
-  return groupSegments(rows).map((segments) => {
-    // A handoff group sits where its first sorted member does, so date it by that member.
-    const { members } = segments
-    const pinned = members.some((row) => row.pinOrder)
-    const group = pinned ? '置顶' : calendar(Math.max(...members.map((row) => row.sortedAt))).day
-    const heading = previous !== group
-    previous = group
+  return groups.map((group) => {
+    const day = group.pinOrder ? '置顶' : calendar(group.sortedAt).day
+    const heading = previous !== day
+    previous = day
     return (
-      <React.Fragment key={segments.latest.id}>
+      <React.Fragment key={group.root.key}>
         {heading && (
           <div className="dock-group">
-            {group}
-            {pinned && <span>{pinnedCount}</span>}
+            {day}
+            {group.pinOrder && <span>{pinnedCount}</span>}
           </div>
         )}
-        <HostSessionGroup
-          {...segments}
-          render={(item, title) => (
+        <SessionGroupView
+          group={group}
+          render={(session, slots) => (
             <CompactSessionRow
-              session={item}
-              displayTitle={title}
+              key={session.key}
+              session={session}
+              slots={slots}
               afterOpen={afterOpen}
-              stamp={calendar(item.sortedAt)}
-              updated={calendar(item.updatedAt)}
+              stamp={calendar(session.sortedAt)}
+              updated={calendar(session.row.updatedAt)}
             />
           )}
         />
@@ -144,8 +136,8 @@ function SessionRows({
 }
 
 function CompactSessionRow({
-  displayTitle,
-  session: { id, title, pinOrder, badge, sortedAt, active, actions, archived, detail },
+  session: { row: node, pinOrder, badge, sortedAt, active, archived },
+  slots,
   afterOpen,
   stamp,
   updated,
@@ -153,10 +145,11 @@ function CompactSessionRow({
   /** Same clock as the date heading; `updated` only describes the latest result. */
   stamp: { day: string; time: string }
   updated: { day: string; time: string }
-  session: DockSession
-  displayTitle?: string
+  session: LogicalSession<DockSession>
+  slots: SessionRowSlots
   afterOpen: (archived: boolean) => void
 }): React.ReactElement {
+  const { id, title, actions, detail } = node
   const [editing, setEditing] = useState(false)
   const row = useRef<HTMLDivElement>(null)
   const target = { ...actions.target, surface: 'project-dock' as const }
@@ -239,10 +232,17 @@ function CompactSessionRow({
   const time = unread ? unreadTime : formatRelativeSessionTime(sortedAt)
   const trackLabel = unread ? '未读' : badge === '待确认' ? badge : null
   const activity = unread ? '运行已完成，结果未查看' : badge
-  const tooltip = [title, pinOrder ? '已置顶' : null, archived ? '已归档' : activity, detail, time]
+  const tooltip = [
+    title,
+    pinOrder ? '已置顶' : null,
+    archived ? '已归档' : activity,
+    slots.detail,
+    detail,
+    time,
+  ]
     .filter(Boolean)
     .join(' · ')
-  const status = badge ? statusClass[badge] : ''
+  const status = badge ? BADGE_CLASS[badge] : ''
   return (
     <div
       ref={row}
@@ -281,6 +281,7 @@ function CompactSessionRow({
         />
       ) : (
         <>
+          {slots.caret}
           <button
             type="button"
             className="dock-session-open"
@@ -294,8 +295,11 @@ function CompactSessionRow({
             onClick={() => void execute(openId)}
           >
             {pinOrder ? <IconPin className="dock-pin" size={14} /> : null}
-            <span className="dock-session-title">{displayTitle ?? title}</span>
+            {slots.tag}
+            <span className="dock-session-title">{title}</span>
+            {slots.via}
           </button>
+          {slots.summary}
           <button
             type="button"
             className="dock-more"
@@ -446,14 +450,7 @@ function LocalDockContent({
   const sessions = groups.current
     .concat(frame.expanded ? groups.closed : [])
     .map<DockSession>((conversation) => ({
-      id: conversation.id,
-      title: conversation.title,
-      badge: conversation.archivedAt ? null : conversationActivityBadge(conversation, pending),
-      sortedAt: localSessionSortTime(conversation),
-      updatedAt: conversation.updatedAt,
-      active: conversation.id === activeId,
-      matches: (query) => matchesConversationSearch(conversation, query),
-      archived: !!conversation.archivedAt,
+      ...localSessionNode(conversation, activeId, pending),
       actions: conversationRowActions(conversation),
     }))
   return (
@@ -509,16 +506,10 @@ function CodexHostDockContent({
   ...frame
 }: DockFrame & { workspace: RemoteWorkspaceRef }) {
   const { rows, loaded, error, notice, hasMore } = useCodexHostSessionRows(workspace)
-  const sessions = rows.map((row) => ({
-    ...row,
-    title: row.session.title,
-    updatedAt: row.session.updatedAt,
-    archived: !!row.session.archivedAt,
-  }))
   return (
     <DockContent
       {...frame}
-      sessions={sessions}
+      sessions={rows}
       notice={error ?? notice ?? (loaded ? undefined : '正在加载会话…')}
       more={hasMore ? <LoadMoreSessions workspaceRef={workspace} /> : undefined}
     />
@@ -545,19 +536,17 @@ function DockContent({
   /** Loads sessions older than the listed ones. */
   more?: React.ReactNode
 }): React.ReactElement {
-  const [showArchived, setShowArchived] = useState(false)
+  const [view, setView] = useState<'all' | 'attention' | 'archived'>('all')
+  const showArchived = view === 'archived'
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
-  const sorted = expanded
-    ? sortedSessionRows(
-        sessions.map((row) => (row.archived ? row : { ...row, pinOrder: pinOrder(row) })),
-      )
-    : sessions
-  const current = sorted.filter((row) => !row.archived)
-  const closed = sorted.filter((row) => row.archived)
+  const projection = projectSessions(
+    sessions.map((row) => (row.archived ? row : { ...row, pinOrder: pinOrder(row) })),
+  )
+  const current = projection.groups.filter((group) => !group.root.archived)
+  const closed = projection.groups.filter((group) => group.root.archived)
   const closedCount = closed.length
-  const counts = { 待确认: 0, 运行中: 0, 新完成: 0 }
-  for (const { badge } of current) if (badge) counts[badge]++
+  const counts = countBadges(projection.sessions.filter((session) => !session.archived))
   const attention = counts.待确认 + counts.运行中 + counts.新完成
   const summary = SESSION_ACTIVITY_LABELS.filter((label) => counts[label])
     .map((label) => label + ' ' + counts[label])
@@ -565,7 +554,7 @@ function DockContent({
   const resetFilters = () => {
     setSearch(false)
     setQuery('')
-    setShowArchived(false)
+    setView('all')
   }
   const afterOpen = (archived: boolean) => {
     if (archived) resetFilters()
@@ -583,13 +572,19 @@ function DockContent({
   )
   const visible = showArchived ? closed : current
   const other = showArchived ? current : closed
-  const rows = expanded ? visible.filter((row) => row.matches(query)) : []
+  const searching = !!query.trim()
+  const matching = (session: LogicalSession<DockSession>) =>
+    (view !== 'attention' || !!session.badge) &&
+    (!searching || session.segments.some((row) => row.matches(query)))
+  const narrow = (groups: SessionGroup<DockSession>[]) =>
+    searching || view === 'attention' ? filterSessionGroups(groups, matching) : groups
+  const rows: DockGroup[] = expanded ? narrow(visible) : []
   const matchesElsewhere =
-    expanded && !rows.length && query.trim() ? other.filter((row) => row.matches(query)).length : 0
+    expanded && !rows.length && searching && view !== 'attention' ? narrow(other).length : 0
   return (
     <>
       <header>
-        {heading(groupSegments(current).length)}
+        {heading(current.length)}
         {!expanded && <span className="dock-counts">{count}</span>}
         <span className="dock-spacer" />
         <button
@@ -616,18 +611,27 @@ function DockContent({
           <div className="dock-filters" role="group" aria-label="筛选项目会话">
             <button
               type="button"
-              aria-pressed={!showArchived}
+              aria-pressed={view === 'all'}
               title="全部未归档会话"
-              onClick={() => setShowArchived(false)}
+              onClick={() => setView('all')}
             >
               全部
+            </button>
+            <button
+              type="button"
+              aria-label={'待关注 ' + attention}
+              aria-pressed={view === 'attention'}
+              title={summary || '没有待关注的会话'}
+              onClick={() => setView('attention')}
+            >
+              待关注<span className="dock-attention-count">{attention}</span>
             </button>
             <button
               type="button"
               aria-label={'已归档 ' + closedCount}
               aria-pressed={showArchived}
               title={'已归档 ' + closedCount}
-              onClick={() => setShowArchived(true)}
+              onClick={() => setView('archived')}
             >
               归档<span className="dock-archive-count">{closedCount}</span>
             </button>
@@ -690,7 +694,7 @@ function DockContent({
               buttons[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus()
             }}
           >
-            <SessionRows rows={rows} afterOpen={afterOpen} />
+            <SessionRows groups={rows} afterOpen={afterOpen} />
             {notice && (
               <div className="dock-empty" role="status">
                 {notice}
@@ -698,19 +702,25 @@ function DockContent({
             )}
             {!rows.length && !notice && (
               <div className="dock-empty">
-                {query.trim() ? '没有匹配的会话' : showArchived ? '暂无已归档会话' : '暂无项目会话'}
+                {searching
+                  ? '没有匹配的会话'
+                  : view === 'attention'
+                    ? '暂无待关注会话'
+                    : showArchived
+                      ? '暂无已归档会话'
+                      : '暂无项目会话'}
                 {matchesElsewhere > 0 && (
-                  <button type="button" onClick={() => setShowArchived(!showArchived)}>
+                  <button type="button" onClick={() => setView(showArchived ? 'all' : 'archived')}>
                     查看{showArchived ? '未归档' : '已归档'}中的 {matchesElsewhere} 条匹配
                   </button>
                 )}
-                {!query.trim() && !showArchived && (
+                {!searching && view === 'all' && (
                   <>
                     <button type="button" onClick={newConversation}>
                       + 新建项目会话
                     </button>
                     {closedCount > 0 && (
-                      <button type="button" onClick={() => setShowArchived(true)}>
+                      <button type="button" onClick={() => setView('archived')}>
                         查看已归档 ({closedCount})
                       </button>
                     )}
@@ -718,7 +728,7 @@ function DockContent({
                 )}
               </div>
             )}
-            {!showArchived && more}
+            {view === 'all' && more}
           </div>
         </div>
       )}

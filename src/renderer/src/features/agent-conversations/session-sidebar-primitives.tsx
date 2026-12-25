@@ -61,6 +61,8 @@ export function SessionSidebarGroup({
 
 export function SessionSidebarRow({
   title,
+  titleTag,
+  titleSuffix,
   rowTitle,
   pinned,
   statusKind,
@@ -80,6 +82,9 @@ export function SessionSidebarRow({
   onDragStart,
 }: {
   title: string
+  /** Small marks before and after the title. */
+  titleTag?: ReactNode
+  titleSuffix?: ReactNode
   rowTitle?: string
   pinned?: boolean
   statusKind: SessionSidebarStatusKind
@@ -114,7 +119,9 @@ export function SessionSidebarRow({
         <span className="session-sidebar-row-head">
           <span className="session-sidebar-row-title">
             {pinned && <IconPin size={13} className="dock-pin" />}
+            {titleTag}
             {title}
+            {titleSuffix}
           </span>
           {compactStatus && (
             <span className="session-sidebar-row-compact-status" title={activityTitle}>

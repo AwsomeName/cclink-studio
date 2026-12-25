@@ -1,9 +1,18 @@
-import { groupSegments, HostSessionGroup } from './HostSessionGroup'
+import {
+  codexHostNodes,
+  harnessLabel,
+  removeCodexHostSession,
+  setCodexHostSessionArchived,
+} from './codexhost-session-nodes'
+import {
+  countBadges,
+  filterSessionGroups,
+  projectSessions,
+} from '../agent-conversations/session-groups'
+import { SessionGroupView, SessionListRow } from '../agent-conversations/session-group-view'
 import { useClearArchivedPins, useSessionPins } from '../agent-conversations/session-pins'
-import { sessionSortTime, sortedSessionRows } from '../agent-conversations/session-order'
 import { useMemo, useState } from 'react'
 import {
-  CODEXHOST_HARNESS_LABEL,
   CODEXHOST_ORIGIN_LABEL,
   type CodexHostSessionSummary,
   type CodexHostWorkspaceSessions,
@@ -27,12 +36,6 @@ import {
   type CodexHostSessionActivity,
 } from './codexhost-session-store'
 
-const harnessLabel = (session: CodexHostSessionSummary): string =>
-  session.harnessName ??
-  (Object.hasOwn(CODEXHOST_HARNESS_LABEL, session.harness)
-    ? CODEXHOST_HARNESS_LABEL[session.harness]!
-    : session.harness)
-
 /** Which AI, and where the session was started if that was not in this Studio. */
 const sourceLabel = (session: CodexHostSessionSummary): string =>
   session.origin && session.origin !== 'studio'
@@ -44,20 +47,18 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
   const { entry, link } = useWorkspaceEntry(workspaceRef)
   const activities = useCodexHostSessionStore((state) => state.activities)
   const seenTurns = useCodexHostSessionStore((state) => state.seenTurns)
-  const rows = (entry?.data?.sessions ?? []).map((session) => {
-    const activity = activities[session.id]
+  const rows = codexHostNodes(
+    entry?.data?.sessions ?? [],
+    { activities, seenTurns },
+    link,
+    entry?.selectedSessionId,
+  ).map((node) => {
+    const { session, activity } = node
     const text = [session.title, session.annotation, activity?.preview, sourceLabel(session)]
       .join(' ')
       .toLowerCase()
     return {
-      id: session.id,
-      session,
-      activity,
-      sortedAt: sessionSortTime(session, !!session.archivedAt, activity?.lastUserAt),
-      badge: session.archivedAt
-        ? null
-        : codexHostActivityBadge(activity, seenTurns[session.id], link),
-      active: entry?.selectedSessionId === session.id,
+      ...node,
       matches: (query: string) => text.includes(query.trim().toLowerCase()),
       actions: sessionRowActions({
         kind: 'codexhost-thread',
@@ -84,10 +85,13 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
   }
 }
 
-/** How many other sessions of the project need the user, run, or just ended (as local projects). */
+/**
+ * How many other sessions of the project need the user, run, or just ended (as local projects),
+ * and how many rows the archive has. A conversation counts once, whatever AIs it went through.
+ */
 export function useCodexHostActivityCounts(
   workspaceRef: RemoteWorkspaceRef | null,
-): Record<SessionActivityFilter, number> {
+): Record<SessionActivityFilter | 'archived', number> {
   const entry = useCodexHostSessionStore((state) =>
     workspaceRef ? codexHostWorkspaceEntry(state, workspaceRef) : undefined,
   )
@@ -97,17 +101,18 @@ export function useCodexHostActivityCounts(
   const activities = useCodexHostSessionStore((state) => state.activities)
   const seenTurns = useCodexHostSessionStore((state) => state.seenTurns)
   return useMemo(() => {
-    const counts = { 待确认: 0, 运行中: 0, 新完成: 0 }
-    for (const { id, archivedAt } of entry?.data?.sessions ?? []) {
-      if (archivedAt || id === entry?.selectedSessionId) continue
-      const badge = codexHostActivityBadge(
-        activities[id],
-        seenTurns[id],
+    const { groups, sessions } = projectSessions(
+      codexHostNodes(
+        entry?.data?.sessions ?? [],
+        { activities, seenTurns },
         link ?? entry?.data?.link ?? 'idle',
-      )
-      if (badge) counts[badge] += 1
+        entry?.selectedSessionId,
+      ),
+    )
+    return {
+      ...countBadges(sessions.filter((session) => !session.archived && !session.active)),
+      archived: groups.filter((group) => group.root.archived).length,
     }
-    return counts
   }, [entry, link, activities, seenTurns])
 }
 
@@ -165,16 +170,18 @@ export function CodexHostSessionsList({
     useCodexHostSessionRows(workspaceRef)
   const [query, setQuery] = useState('')
   const pins = useSessionPins(workspaceRef)
-  const visible = sortedSessionRows(
-    rows
-      .filter(
-        (row) =>
-          (activityFilter
-            ? row.badge === activityFilter && !row.active
-            : Boolean(row.session.archivedAt) === archivedOnly) && row.matches(query),
-      )
-      .map((row) => ({ ...row, pinOrder: archivedOnly ? 0 : pins.order(row) })),
-  )
+  const listed = projectSessions(
+    rows.map((row) => ({ ...row, pinOrder: row.archived ? 0 : pins.order(row) })),
+  ).groups.filter((group) => group.root.archived === (archivedOnly && !activityFilter))
+  const visible =
+    activityFilter || query.trim()
+      ? filterSessionGroups(
+          listed,
+          (session) =>
+            (!activityFilter || (session.badge === activityFilter && !session.active)) &&
+            session.segments.some((row) => row.matches(query)),
+        )
+      : listed
   return (
     <div className="sidebar-section">
       <label className="session-sidebar-search" title="搜索项目会话标题、标注或摘要">
@@ -195,65 +202,71 @@ export function CodexHostSessionsList({
           {notice}
         </div>
       )}
-      {groupSegments(visible).map((group) => (
-        <HostSessionGroup
-          key={group.id}
-          {...group}
-          render={({ session, activity, badge, active, actions, sortedAt }, segmentTitle) => {
+      {visible.map((group) => (
+        <SessionGroupView
+          key={group.root.key}
+          group={group}
+          render={(logical, slots) => {
+            const { row, badge, active, sortedAt, pinOrder } = logical
+            const { session, activity, actions } = row
             const status = rowStatus(activity, badge, active, archivedOnly)
-            const { updateSession, removeSession } = useCodexHostSessionStore.getState()
+            const { updateSession } = useCodexHostSessionStore.getState()
             return (
-              <ManagedSessionRow
-                key={session.id}
-                sessionId={session.id}
-                title={session.title}
-                annotation={session.annotation}
-                busy={badge === '运行中' || badge === '待确认'}
-                removal={{
-                  label: '从 Studio 移除',
-                  question: `从 Studio 移除「${session.title}」？`,
-                  consequence: `对话仍保留在 ${machineName} 的 CodexHost 里，但 Studio 不再显示它，也不能在 Studio 里恢复。只想收起请用归档。`,
-                  confirm: '确认移除',
-                  done: '会话已从 Studio 移除',
-                }}
-                onRename={(title, annotation) =>
-                  updateSession({ sessionId: session.id, title, annotation })
-                }
-                onArchive={() => updateSession({ sessionId: session.id, archived: true })}
-                onRestore={
-                  archivedOnly
-                    ? () => updateSession({ sessionId: session.id, archived: false })
-                    : undefined
-                }
-                onDelete={() => removeSession(session.id)}
-              >
-                <SessionSidebarRow
-                  title={segmentTitle ?? session.title}
-                  conversationId={session.id}
-                  pinned={!archivedOnly && !!pins.order(session)}
-                  {...actions.rowProps}
-                  statusKind={status.kind}
-                  active={active}
-                  muted={archivedOnly}
-                  time={formatRelativeSessionTime(
-                    badge === '新完成' ? session.updatedAt : sortedAt,
-                  )}
-                  preview={[badge, sourceLabel(session), session.annotation || activity?.preview]
-                    .filter(Boolean)
-                    .join(' · ')}
-                  compactStatus={status.label}
-                  meta={harnessLabel(session)}
-                  onOpen={async () => {
-                    try {
-                      await openCodexHostSession({ source: 'toolbar', target: actions.target })
-                    } catch (error) {
-                      useToastStore
-                        .getState()
-                        .show(error instanceof Error ? error.message : '打开会话失败', 'error')
-                    }
+              <SessionListRow key={session.id} slots={slots}>
+                <ManagedSessionRow
+                  sessionId={session.id}
+                  title={session.title}
+                  annotation={session.annotation}
+                  busy={badge === '运行中' || badge === '待确认'}
+                  removal={{
+                    label: '从 Studio 移除',
+                    question: `从 Studio 移除「${session.title}」？`,
+                    consequence: `对话仍保留在 ${machineName} 的 CodexHost 里，但 Studio 不再显示它，也不能在 Studio 里恢复。只想收起请用归档。`,
+                    confirm: '确认移除',
+                    done: '会话已从 Studio 移除',
                   }}
-                />
-              </ManagedSessionRow>
+                  onRename={(title, annotation) =>
+                    updateSession({ sessionId: session.id, title, annotation })
+                  }
+                  onArchive={() => setCodexHostSessionArchived(workspaceRef, session.id, true)}
+                  onRestore={
+                    archivedOnly
+                      ? () => setCodexHostSessionArchived(workspaceRef, session.id, false)
+                      : undefined
+                  }
+                  onDelete={() => removeCodexHostSession(workspaceRef, session.id)}
+                >
+                  <SessionSidebarRow
+                    title={session.title}
+                    titleTag={slots.tag}
+                    titleSuffix={slots.via}
+                    rowTitle={[session.title, slots.detail].filter(Boolean).join(' · ')}
+                    conversationId={session.id}
+                    pinned={!!pinOrder}
+                    {...actions.rowProps}
+                    statusKind={status.kind}
+                    active={active}
+                    muted={archivedOnly}
+                    time={formatRelativeSessionTime(
+                      badge === '新完成' ? session.updatedAt : sortedAt,
+                    )}
+                    preview={[badge, sourceLabel(session), session.annotation || activity?.preview]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    compactStatus={status.label}
+                    meta={harnessLabel(session)}
+                    onOpen={async () => {
+                      try {
+                        await openCodexHostSession({ source: 'toolbar', target: actions.target })
+                      } catch (error) {
+                        useToastStore
+                          .getState()
+                          .show(error instanceof Error ? error.message : '打开会话失败', 'error')
+                      }
+                    }}
+                  />
+                </ManagedSessionRow>
+              </SessionListRow>
             )
           }}
         />

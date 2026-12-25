@@ -1,6 +1,13 @@
 import { messageSummary } from './pasted-text'
 import { clearSessionPin, useSessionPins } from './session-pins'
-import { localSessionSortTime, sortedSessionRows } from './session-order'
+import { localSessionSortTime } from './session-order'
+import {
+  filterSessionGroups,
+  projectSessions,
+  type SessionGroup,
+  type SessionNode,
+} from './session-groups'
+import { SessionGroupView, SessionListRow, type SessionRowSlots } from './session-group-view'
 import {
   useProjectSessions,
   selectedProjectConversation,
@@ -138,20 +145,30 @@ export async function openProjectConversation(
   revealConversation()
 }
 
-function sortConversations(
-  conversations: readonly AgentConversationState[],
-  pinOrder?: (conversation: AgentConversationState) => number,
-): AgentConversationState[] {
-  return sortedSessionRows(
-    conversations.map((conversation) => ({
-      id: conversation.id,
-      pinOrder: pinOrder?.(conversation),
-      sortedAt: localSessionSortTime(conversation),
-      conversation,
-    })),
-  ).map((row) => row.conversation)
+interface LocalNode extends SessionNode {
+  conversation: AgentConversationState
+  matches: (query: string) => boolean
 }
 
+/** A local conversation in the shared session model. One conversation keeps its history when it
+ * changes the AI, and no local runtime records delegated sessions, so there is no relation. */
+export function localSessionNode(
+  conversation: AgentConversationState,
+  activeId: string,
+  pending: ReturnType<typeof useAgentStore.getState>['pendingConfirmations'],
+): LocalNode {
+  return {
+    id: conversation.id,
+    title: conversation.title,
+    badge: conversation.archivedAt ? null : conversationActivityBadge(conversation, pending),
+    sortedAt: localSessionSortTime(conversation),
+    updatedAt: conversation.updatedAt,
+    active: conversation.id === activeId,
+    archived: !!conversation.archivedAt,
+    matches: (query: string) => matchesConversationSearch(conversation, query),
+    conversation,
+  }
+}
 export function LocalSessionsList({
   workspaceRef,
   sessionGroups,
@@ -183,13 +200,20 @@ export function LocalSessionsList({
 }): React.ReactElement {
   const [query, setQuery] = useState('')
   const [showClosed, setShowClosed] = useState(false)
-  const filteredSessionGroups = activityFilter
-    ? sessionGroups
-    : filterConversationGroups(sessionGroups, query)
+  const pending = useAgentStore((state) => state.pendingConfirmations)
   const pins = useSessionPins(workspaceRef)
-  const current = sortConversations(filteredSessionGroups.current, pins.order)
-  const closed = archivedOnly || showClosed ? sortConversations(filteredSessionGroups.closed) : []
-  const visibleCount = filteredSessionGroups.current.length + filteredSessionGroups.closed.length
+  const { groups } = projectSessions(
+    [...sessionGroups.current, ...sessionGroups.closed].map((conversation) => ({
+      ...localSessionNode(conversation, activeConversationId, pending),
+      pinOrder: conversation.archivedAt ? 0 : pins.order(conversation),
+    })),
+  )
+  const filtered =
+    !activityFilter && query.trim()
+      ? filterSessionGroups(groups, (session) => session.segments.some((row) => row.matches(query)))
+      : groups
+  const current = filtered.filter((group) => !group.root.archived)
+  const closed = filtered.filter((group) => group.root.archived)
 
   return (
     <div className="sidebar-section">
@@ -203,13 +227,11 @@ export function LocalSessionsList({
           />
         </label>
       )}
-      {visibleCount > 0 ? (
+      {filtered.length > 0 ? (
         <>
           <ConversationGroup
             title={workspaceRef.kind === 'global' ? '未归档' : '当前项目'}
-            conversations={current}
-            rank={pins.order}
-            activeConversationId={activeConversationId}
+            groups={current}
             onOpen={(conversation) => openProjectConversation(conversation, revealConversation)}
             onRename={renameConversation}
             onDelete={async (id) => {
@@ -222,11 +244,10 @@ export function LocalSessionsList({
             }}
             showTitle={false}
           />
-          {filteredSessionGroups.closed.length > 0 && (
+          {closed.length > 0 && (
             <ConversationGroup
               title="已归档"
-              conversations={closed}
-              activeConversationId={activeConversationId}
+              groups={closed}
               onOpen={(conversation) => openProjectConversation(conversation, revealConversation)}
               onRename={renameConversation}
               onRestore={restoreArchivedConversation}
@@ -234,7 +255,6 @@ export function LocalSessionsList({
               muted
               showTitle={!archivedOnly}
               collapsed={!archivedOnly && !showClosed}
-              count={filteredSessionGroups.closed.length}
               onToggleCollapsed={() => setShowClosed((value) => !value)}
             />
           )}
@@ -256,8 +276,7 @@ export function LocalSessionsList({
 
 function ConversationGroup({
   title,
-  conversations,
-  activeConversationId,
+  groups,
   onOpen,
   onRename,
   onArchive,
@@ -265,14 +284,11 @@ function ConversationGroup({
   onDelete,
   muted = false,
   collapsed = false,
-  count,
   onToggleCollapsed,
-  rank,
   showTitle = true,
 }: {
   title: string
-  conversations: AgentConversationState[]
-  activeConversationId: string
+  groups: SessionGroup<LocalNode>[]
   onOpen: (conversation: AgentConversationState) => void
   onRename?: (id: string, title: string, note: string) => void
   onArchive?: (conversationId: string) => void
@@ -280,34 +296,37 @@ function ConversationGroup({
   onDelete?: (conversationId: string) => void
   muted?: boolean
   collapsed?: boolean
-  count?: number
   onToggleCollapsed?: () => void
-  rank?: (c: AgentConversationState) => number
   showTitle?: boolean
 }): React.ReactElement | null {
-  const groupCount = count ?? conversations.length
-
   return (
     <SessionSidebarGroup
       title={title}
-      count={groupCount}
+      count={groups.length}
       collapsed={collapsed}
       collapsedText="点击展开已归档会话"
       onToggleCollapsed={onToggleCollapsed}
       showTitle={showTitle}
     >
-      {conversations.map((conversation) => (
-        <ConversationRow
-          key={conversation.id}
-          conversation={conversation}
-          pinned={!!rank?.(conversation)}
-          active={conversation.id === activeConversationId}
-          muted={muted}
-          onOpen={() => onOpen(conversation)}
-          onRename={onRename}
-          onArchive={onArchive ? () => onArchive(conversation.id) : undefined}
-          onRestore={onRestore ? () => onRestore(conversation.id) : undefined}
-          onDelete={onDelete ? () => onDelete(conversation.id) : undefined}
+      {groups.map((group) => (
+        <SessionGroupView
+          key={group.root.key}
+          group={group}
+          render={({ row: { conversation }, pinOrder, active }, slots) => (
+            <ConversationRow
+              key={conversation.id}
+              conversation={conversation}
+              slots={slots}
+              pinned={!!pinOrder}
+              active={active}
+              muted={muted}
+              onOpen={() => onOpen(conversation)}
+              onRename={onRename}
+              onArchive={onArchive ? () => onArchive(conversation.id) : undefined}
+              onRestore={onRestore ? () => onRestore(conversation.id) : undefined}
+              onDelete={onDelete ? () => onDelete(conversation.id) : undefined}
+            />
+          )}
         />
       ))}
     </SessionSidebarGroup>
@@ -375,6 +394,7 @@ export function sessionRowActions(
 }
 
 function ConversationRow({
+  slots,
   pinned,
   conversation,
   active,
@@ -386,6 +406,7 @@ function ConversationRow({
   onDelete,
 }: {
   conversation: AgentConversationState
+  slots: SessionRowSlots
   pinned: boolean
   active: boolean
   muted: boolean
@@ -402,52 +423,56 @@ function ConversationRow({
   const requests = useAgentStore((state) => state.pendingConfirmations)
   const badge = conversationActivityBadge(conversation, requests)
   return (
-    <ManagedSessionRow
-      sessionId={conversation.id}
-      hubSource={conversation.hubSource}
-      title={conversation.title}
-      annotation={conversation.annotation}
-      busy={badge === '运行中' || badge === '待确认'}
-      removal={{
-        label: '删除会话',
-        question: `删除「${conversation.title}」？`,
-        consequence: '消息和标注将永久删除，工作区文件不受影响。',
-        confirm: '确认删除',
-        done: '会话已删除',
-      }}
-      onRename={onRename && ((name, note) => onRename(conversation.id, name, note))}
-      onArchive={onArchive}
-      onRestore={onRestore}
-      onDelete={onDelete}
-    >
-      <SessionSidebarRow
+    <SessionListRow slots={slots}>
+      <ManagedSessionRow
+        sessionId={conversation.id}
+        hubSource={conversation.hubSource}
         title={conversation.title}
-        conversationId={conversation.id}
-        {...rowProps}
-        pinned={pinned}
-        rowTitle={conversation.title}
-        statusKind={status.kind}
-        active={active}
-        muted={muted}
-        time={formatRelativeSessionTime(
-          badge === '新完成' ? conversation.updatedAt : localSessionSortTime(conversation),
-        )}
-        preview={[badge, conversation.annotation || preview].filter(Boolean).join(' · ')}
-        activity={`${activity.label} · ${activity.detail}`}
-        activityTitle={activity.detail}
-        compactStatus={
-          activity.kind === 'error' || activity.kind === 'running' ? activity.label : undefined
-        }
-        meta={`${status.label} · ${conversation.messages.length} 条消息${
-          activity.toolCount > 0 ? ` · ${activity.toolCount} 次工具` : ''
-        }${activity.errorCount > 0 ? ` · ${activity.errorCount} 个错误` : ''}${
-          conversation.mountedResources.length > 0
-            ? ` · ${conversation.mountedResources.length} 个资源`
-            : ''
-        }`}
-        onOpen={onOpen}
-      />
-    </ManagedSessionRow>
+        annotation={conversation.annotation}
+        busy={badge === '运行中' || badge === '待确认'}
+        removal={{
+          label: '删除会话',
+          question: `删除「${conversation.title}」？`,
+          consequence: '消息和标注将永久删除，工作区文件不受影响。',
+          confirm: '确认删除',
+          done: '会话已删除',
+        }}
+        onRename={onRename && ((name, note) => onRename(conversation.id, name, note))}
+        onArchive={onArchive}
+        onRestore={onRestore}
+        onDelete={onDelete}
+      >
+        <SessionSidebarRow
+          title={conversation.title}
+          titleTag={slots.tag}
+          titleSuffix={slots.via}
+          conversationId={conversation.id}
+          {...rowProps}
+          pinned={pinned}
+          rowTitle={conversation.title}
+          statusKind={status.kind}
+          active={active}
+          muted={muted}
+          time={formatRelativeSessionTime(
+            badge === '新完成' ? conversation.updatedAt : localSessionSortTime(conversation),
+          )}
+          preview={[badge, conversation.annotation || preview].filter(Boolean).join(' · ')}
+          activity={`${activity.label} · ${activity.detail}`}
+          activityTitle={activity.detail}
+          compactStatus={
+            activity.kind === 'error' || activity.kind === 'running' ? activity.label : undefined
+          }
+          meta={`${status.label} · ${conversation.messages.length} 条消息${
+            activity.toolCount > 0 ? ` · ${activity.toolCount} 次工具` : ''
+          }${activity.errorCount > 0 ? ` · ${activity.errorCount} 个错误` : ''}${
+            conversation.mountedResources.length > 0
+              ? ` · ${conversation.mountedResources.length} 个资源`
+              : ''
+          }`}
+          onOpen={onOpen}
+        />
+      </ManagedSessionRow>
+    </SessionListRow>
   )
 }
 
@@ -624,15 +649,6 @@ export function matchesConversationSearch(
     .join(' ')
     .toLowerCase()
     .includes(normalized)
-}
-
-function filterConversationGroups(
-  groups: WorkspaceConversationGroups,
-  query: string,
-): WorkspaceConversationGroups {
-  const matches = (conversation: AgentConversationState) =>
-    matchesConversationSearch(conversation, query)
-  return { current: groups.current.filter(matches), closed: groups.closed.filter(matches) }
 }
 
 function getConversationPreview(conversation: AgentConversationState): string {

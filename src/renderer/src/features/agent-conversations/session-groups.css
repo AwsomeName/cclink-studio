@@ -1,0 +1,174 @@
+/* Shared by the project dock, the right-hand session lists and the open conversation. */
+.session-harness-tag,
+.session-origin-tag {
+  flex: none;
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 76px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tag-ink, var(--text-secondary));
+  background: color-mix(in srgb, var(--tag-ink, var(--text-secondary)) 16%, transparent);
+}
+.session-origin-tag {
+  font-weight: 400;
+}
+.session-harness-tag[data-harness='claude-code'] {
+  --tag-ink: #fbbf24;
+}
+.session-harness-tag[data-harness='codex'] {
+  --tag-ink: #93c5fd;
+}
+.session-harness-tag[data-harness='antigravity'] {
+  --tag-ink: #c4b5fd;
+}
+[data-theme='light'] .session-harness-tag[data-harness='claude-code'] {
+  --tag-ink: #8a5700;
+}
+[data-theme='light'] .session-harness-tag[data-harness='codex'] {
+  --tag-ink: #0061ad;
+}
+[data-theme='light'] .session-harness-tag[data-harness='antigravity'] {
+  --tag-ink: #6841c0;
+}
+.session-via-tag {
+  flex: none;
+  max-width: 64px;
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.session-group-children {
+  margin: 0 0 3px 13px;
+  padding-left: 7px;
+  border-left: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
+}
+.session-group-caret,
+.session-group-summary {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.session-group-caret {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+}
+.session-group-caret:disabled {
+  cursor: default;
+}
+.session-group-summary,
+.project-sessions-dock .session-group-summary {
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--summary-ink, var(--text-secondary));
+  background: color-mix(in srgb, var(--summary-ink, var(--text-primary)) 14%, transparent);
+}
+.session-group-summary.waiting,
+.session-relations .waiting {
+  --summary-ink: var(--dock-wait, #f1bc59);
+}
+.session-group-summary:is(.running, .completed),
+.session-relations :is(.running, .completed) {
+  --summary-ink: var(--dock-running, #78b3ff);
+}
+[data-theme='light'] :is(.session-group-summary, .session-relations button).waiting {
+  --summary-ink: #8a5700;
+}
+[data-theme='light']
+  :is(.session-group-summary, .session-relations button):is(.running, .completed) {
+  --summary-ink: #0061ad;
+}
+.session-list-parent {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.session-list-parent > div {
+  flex: 1;
+  min-width: 0;
+}
+.session-sidebar-row-title > .session-harness-tag,
+.session-sidebar-row-title > .session-origin-tag {
+  margin-right: 5px;
+  vertical-align: middle;
+}
+.session-relations {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 96px;
+  overflow: auto;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.session-relations > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.session-relations > div > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-relations button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: min(100%, 280px);
+  height: 23px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--summary-ink, var(--text-primary)) 28%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  color: var(--text-primary);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.session-relations button:hover {
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+.session-relations button:focus-visible,
+.session-group-caret:focus-visible,
+.session-group-summary:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.session-relations b {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+.session-relations small {
+  flex: none;
+  color: var(--summary-ink, var(--text-secondary));
+}

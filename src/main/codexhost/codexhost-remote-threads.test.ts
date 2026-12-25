@@ -12,6 +12,8 @@ import { CodexHostError, CodexHostClient } from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
 import { CodexHostSessionService } from './codexhost-session-service'
 import { CodexHostSessionStore } from './codexhost-session-store'
+import { projectSession, sessionKey } from './codexhost-session-key'
+import { isUserThread, managedWorktree } from './codexhost-thread-directory'
 
 /** ADR 0058, against a Host that answers like CodexHost 0.41.0 was measured to. */
 
@@ -54,6 +56,8 @@ class FakeHost {
   snapshotExtra: Record<string, unknown> = {
     configuration: { effectivePermissionModeId: ':read-only' },
   }
+  /** Answer of `codexhost/thread/tree/read`; a Host without the method answers `incompatible`. */
+  tree: { parents: Record<string, string>; handoffs?: Record<string, unknown> } | null = null
   failure: Error | null = null
   events: ReadableStreamDefaultController<Uint8Array> | null = null
 
@@ -86,6 +90,10 @@ class FakeHost {
           harnessId: 'claude-code',
         })),
       }
+    if (method === 'codexhost/thread/tree/read') {
+      if (this.tree) return this.tree
+      throw new CodexHostError('incompatible', method)
+    }
     const found = this.threads.find((item) => item.id === params['threadId'])
     if (!found) throw new CodexHostError('remote-error', 'CodexHost：thread not loaded: x')
     if (method === 'thread/read') return { thread: found }
@@ -526,7 +534,11 @@ describe('CodexHost remote Threads', () => {
     expect(events.filter((e) => e.refreshFiles)).toEqual([
       expect.objectContaining({ link: 'online', sessionIds: 'all' }),
     ])
-    expect(methods.slice(previous)).toEqual(['codexhost/harness/plugins/list', 'thread/list'])
+    expect(methods.slice(previous)).toEqual([
+      'codexhost/harness/plugins/list',
+      'codexhost/thread/tree/read',
+      'thread/list',
+    ])
     expect((await service.listWorkspace(ref)).listError).toBeUndefined()
   })
 
@@ -597,5 +609,86 @@ describe('CodexHost remote Threads', () => {
     expect(readFileSync(join(directory, 'codexhost', 'remote-threads.json'), 'utf8')).not.toContain(
       'desk',
     )
+  })
+
+  describe('delegated sessions', () => {
+    const scoped = (id: string) => sessionKey({ machineId: MACHINE, workspacePath: '/w/proj', id })
+    const tree = '/Users/me/.codexhost/worktrees/proj-0123456789ab/fix-login'
+    const calls = (method: string) => host.call.mock.calls.filter(([name]) => name === method)
+    const find = async (id: string) =>
+      (await service.listWorkspace(ref)).sessions.find((session) => session.id === id)
+
+    it('takes the parent from the Host’s records and hands out scoped keys only', async () => {
+      host.threads = [thread('root', 1), thread('task', 2), thread('cli', 3), thread('self', 4)]
+      host.tree = { parents: { task: 'root', cli: 'client:local-cli', self: 'self' } }
+      const { sessions } = await service.listWorkspace(ref)
+      const by = Object.fromEntries(sessions.map((row) => [row.id, row.delegation]))
+      expect(by).toEqual({
+        root: undefined,
+        task: { parentId: scoped('root') },
+        cli: { client: 'local-cli' },
+        self: undefined,
+      })
+      const shown = JSON.stringify(projectSession(sessions.find((row) => row.id === 'task')!))
+      expect(shown).not.toMatch(/"(?:root|task)"/)
+    })
+
+    it('lists as before on a Host without the tree, and does not keep asking it', async () => {
+      host.threads = [thread('root', 1), thread('task', 2)]
+      expect(await ids()).toEqual(['task', 'root'])
+      service.watch([MACHINE], [ref])
+      await vi.advanceTimersByTimeAsync(10_000)
+      const before = calls('thread/list').length
+      await vi.advanceTimersByTimeAsync(130_000)
+      expect(await ids()).toEqual(['task', 'root'])
+      expect(calls('thread/list').length).toBeGreaterThan(before + 2)
+      // Asked again only after a reconnect, never by the poll.
+      expect(calls('codexhost/thread/tree/read').length).toBeLessThanOrEqual(
+        host.openEvents.mock.calls.length + 1,
+      )
+    })
+
+    it('finds a task in a managed worktree through its parent, without showing its path', async () => {
+      host.threads = [
+        thread('root', 1),
+        thread('task', 2, { cwd: tree }),
+        thread('foreign', 3, { cwd: '/w/other' }),
+        thread('stray', 4, { cwd: tree }),
+      ]
+      host.tree = { parents: { task: 'root', foreign: 'root', stray: 'unknown' } }
+      expect(await ids()).toEqual(['task', 'root'])
+      const task = await find('task')
+      expect(task).toMatchObject({
+        worktree: 'fix-login',
+        delegation: { parentId: scoped('root') },
+      })
+      expect(JSON.stringify(task)).not.toContain('.codexhost')
+      expect(
+        readFileSync(join(directory, 'codexhost', 'remote-threads.json'), 'utf8'),
+      ).not.toContain('"task"')
+      // Reading it is allowed for that Thread alone.
+      await expect(service.readSession('task')).resolves.toBeTruthy()
+    })
+
+    it('still hides helper Threads the Host happens to record', () => {
+      const child = thread('child', 1, { parentThreadId: 'root' })
+      expect(isUserThread(child)).toBe(false)
+      expect(isUserThread(child, false, 'other')).toBe(false)
+      expect(isUserThread(child, false, 'root')).toBe(true)
+      for (const extra of [
+        { ephemeral: true },
+        { agentRole: 'reviewer' },
+        { source: { subAgent: 'review' } },
+        { threadSource: 'subagent' },
+      ])
+        expect(isUserThread({ ...child, ...extra }, false, 'root')).toBe(false)
+    })
+
+    it('accepts only worktrees CodexHost made for this repository', () => {
+      expect(managedWorktree(tree, '/w/proj')).toBe('fix-login')
+      expect(managedWorktree(tree, '/w/other')).toBeUndefined()
+      expect(managedWorktree(tree + '/../../x', '/w/proj')).toBeUndefined()
+      expect(managedWorktree('/w/worktrees/proj-0123456789ab/x', '/w/proj')).toBeUndefined()
+    })
   })
 })

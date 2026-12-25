@@ -430,17 +430,12 @@ export class CodexHostSessionService {
         .map((session) => this.describe(session)),
       ...own.map((session): CodexHostSessionSummary => ({ ...session, origin: 'studio' })),
     ].sort((a, b) => b.updatedAt - a.updatedAt)
+    // Archiving is Studio's own mark. The renderer needs the edge to keep the segments one session.
     const visible = new Map(rows.map((row) => [sessionKey(row), row]))
     return rows.map((row) => {
       if (!row.handoff) return row
       const source = visible.get(row.handoff.sourceId)
-      if (
-        !row.archivedAt &&
-        source &&
-        !source.archivedAt &&
-        source.harness === row.handoff.sourceHarness
-      )
-        return row
+      if (source && source.harness === row.handoff.sourceHarness) return row
       return { ...row, handoff: undefined, handoffUnavailable: true }
     })
   }
@@ -448,13 +443,29 @@ export class CodexHostSessionService {
   /** A listed Thread with what only Studio knows: its own notes, and that it created it. */
   private describe(remote: CodexHostSessionSummary): CodexHostSessionSummary {
     const own = this.options.store.get(sessionKey(remote))
-    return this.options.store.withNotes({
-      ...remote,
-      ...(own ? { origin: 'studio' } : {}),
-      ...(own && remote.harness === 'external'
-        ? { harness: own.harness, harnessName: own.harnessName }
-        : {}),
-    })
+    return this.options.store.withNotes(
+      {
+        ...remote,
+        ...(own ? { origin: 'studio' } : {}),
+        ...(own && remote.harness === 'external'
+          ? { harness: own.harness, harnessName: own.harnessName }
+          : {}),
+      },
+      this.handoffSources(remote),
+    )
+  }
+
+  /** Earlier segments of the same conversation, nearest first. */
+  private handoffSources(session: CodexHostSessionSummary): string[] {
+    const keys: string[] = []
+    const seen = new Set([sessionKey(session)])
+    let source = session.handoff?.sourceId
+    while (source && !seen.has(source)) {
+      seen.add(source)
+      keys.push(source)
+      source = this.directory.get(source)?.handoff?.sourceId
+    }
+    return keys
   }
 
   private machineOf(id: string): string | null {
@@ -897,12 +908,12 @@ export class CodexHostSessionService {
     runtime.pendingImages = undefined
   }
 
-  private ordinaryThread(key: string) {
+  private ordinaryThread(key: string, readOnly = false) {
     const row = this.session(key)
     const store = this.options.store
     if (
       sessionKey(row) !== key ||
-      row.archivedAt ||
+      (row.archivedAt && !readOnly) ||
       store.isHidden(key) ||
       store.relayOwner(key) ||
       !Object.hasOwn(CODEXHOST_HARNESS_LABEL, row.harness)
@@ -938,6 +949,9 @@ export class CodexHostSessionService {
     const uncertain = () =>
       new CodexHostSessionError('HANDOFF_UNKNOWN', '交接结果待核对，草稿已保留。请勿重复创建。')
     if (runtime.unresolvedHandoff) throw uncertain()
+    // The Host would create the target in that worktree, where this project cannot find it again.
+    if (source.worktree)
+      throw new CodexHostSessionError('FAILED', '独立 worktree 中的派生会话暂不支持切换算力位')
     if (
       !link ||
       !attempt ||
@@ -1124,9 +1138,10 @@ export class CodexHostSessionService {
   }
 
   async handoffHistory(input: CodexHostHistoryInput) {
-    const target = this.ordinaryThread(input.sessionId)
+    const target = this.ordinaryThread(input.sessionId, true)
     const edge = target.handoff
-    const source = this.ordinaryThread(input.sourceId)
+    // An earlier segment may have been archived on its own; its history stays readable.
+    const source = this.ordinaryThread(input.sourceId, true)
     if (
       !edge ||
       edge.sourceId !== input.sourceId ||
@@ -1154,8 +1169,8 @@ export class CodexHostSessionService {
         { signal: attempt?.signal },
       )
       this.assertSendConnection(connection, attempt)
-      this.ordinaryThread(input.sourceId)
-      if (this.ordinaryThread(input.sessionId).handoff?.sourceId !== input.sourceId)
+      this.ordinaryThread(input.sourceId, true)
+      if (this.ordinaryThread(input.sessionId, true).handoff?.sourceId !== input.sourceId)
         throw new CodexHostSessionError('STALE', '交接来源已变化')
       return historyPage(result, edge, input.before)
     })
@@ -1308,7 +1323,7 @@ export class CodexHostSessionService {
     if (thread.id && thread.id !== session.id)
       throw new CodexHostSessionError('STALE', '远端线程与请求不一致')
     if (!cwd) return
-    if (!(await this.directory.ownsCwd(session.machineId, session.workspacePath, cwd)))
+    if (!(await this.directory.ownsCwd(session.machineId, session.workspacePath, cwd, session.id)))
       throw new CodexHostSessionError('NOT_FOUND', '这个会话不属于当前项目')
   }
 
@@ -1644,7 +1659,9 @@ export class CodexHostSessionService {
     if (input.archived) this.invalidate(this.runtime(sessionKey(session)))
     this.options.store.annotate(sessionKey(session), {
       ...(input.title ? { title: input.title } : {}),
-      ...(input.annotation !== undefined ? { annotation: input.annotation || undefined } : {}),
+      ...(input.annotation !== undefined
+        ? { annotation: input.annotation || (session.handoff ? '' : undefined) }
+        : {}),
       ...(input.archived !== undefined
         ? { archivedAt: input.archived ? this.now() : undefined }
         : {}),

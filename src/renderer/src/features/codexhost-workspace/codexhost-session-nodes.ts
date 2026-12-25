@@ -1,0 +1,127 @@
+import {
+  CODEXHOST_HARNESS_LABEL,
+  type CodexHostLinkState,
+  type CodexHostSessionSummary,
+} from '@shared/codexhost-session'
+import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
+import {
+  projectSessions,
+  type LogicalSession,
+  type SessionNode,
+  type SessionProjection,
+  type SessionRelation,
+} from '../agent-conversations/session-groups'
+import { sessionSortTime } from '../agent-conversations/session-order'
+import {
+  codexHostActivityBadge,
+  codexHostWorkspaceEntry,
+  useCodexHostSessionStore,
+  type CodexHostSessionActivity,
+} from './codexhost-session-store'
+
+/** CodexHost facts for the shared session model; grouping itself lives in `session-groups`. */
+
+export const harnessLabel = (session: CodexHostSessionSummary): string =>
+  session.harnessName ??
+  (Object.hasOwn(CODEXHOST_HARNESS_LABEL, session.harness)
+    ? CODEXHOST_HARNESS_LABEL[session.harness]!
+    : session.harness)
+
+export function codexHostRelation(session: CodexHostSessionSummary): SessionRelation {
+  return {
+    scope: JSON.stringify([session.machineId, session.workspacePath]),
+    harness: session.harness,
+    label: harnessLabel(session),
+    handoff: session.handoff,
+    delegation: session.delegation,
+    worktree: session.worktree,
+  }
+}
+
+export interface CodexHostNode extends SessionNode {
+  session: CodexHostSessionSummary
+  activity?: CodexHostSessionActivity
+}
+
+type HostState = ReturnType<typeof useCodexHostSessionStore.getState>
+
+export function codexHostNodes(
+  sessions: readonly CodexHostSessionSummary[],
+  { activities, seenTurns }: Pick<HostState, 'activities' | 'seenTurns'>,
+  link: CodexHostLinkState,
+  selectedId?: string | null,
+): CodexHostNode[] {
+  return sessions.map((session) => {
+    const activity = activities[session.id]
+    return {
+      id: session.id,
+      session,
+      activity,
+      title: session.title,
+      archived: !!session.archivedAt,
+      badge: session.archivedAt
+        ? null
+        : codexHostActivityBadge(activity, seenTurns[session.id], link),
+      active: selectedId === session.id,
+      sortedAt: sessionSortTime(session, !!session.archivedAt, activity?.lastUserAt),
+      updatedAt: session.updatedAt,
+      relation: { ...codexHostRelation(session), lastUserAt: activity?.lastUserAt },
+    }
+  })
+}
+
+/** The same projection the lists show, for commands that run outside a component. */
+export function currentCodexHostSessions(
+  ref: RemoteWorkspaceRef,
+): SessionProjection<CodexHostNode> {
+  const state = useCodexHostSessionStore.getState()
+  const entry = codexHostWorkspaceEntry(state, ref)
+  return projectSessions(
+    codexHostNodes(
+      entry?.data?.sessions ?? [],
+      state,
+      state.links[ref.endpointId] ?? entry?.data?.link ?? 'idle',
+      entry?.selectedSessionId,
+    ),
+  )
+}
+
+/** The whole conversation a list row stands for: `id` is where it goes on. */
+function segmentsOf(ref: RemoteWorkspaceRef, id: string): string[] {
+  const owner = currentCodexHostSessions(ref).ownerOf(id)
+  return owner?.row.id === id ? owner.segments.map((node) => node.id) : [id]
+}
+
+/**
+ * Archives or restores every segment and returns the ones that changed. The segment the row
+ * shows decides where the conversation is listed, so it goes last into the archive and first out:
+ * a failure in between leaves one row in its old place.
+ */
+export async function setCodexHostSessionArchived(
+  ref: RemoteWorkspaceRef,
+  id: string,
+  archived: boolean,
+  only: string[] = segmentsOf(ref, id),
+): Promise<string[]> {
+  const { updateSession } = useCodexHostSessionStore.getState()
+  const listed = new Map(
+    codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), ref)?.data?.sessions.map(
+      (session) => [session.id, session],
+    ),
+  )
+  const wanted = only.filter((segment) => {
+    const session = listed.get(segment)
+    return session && !!session.archivedAt !== archived
+  })
+  for (const sessionId of archived ? wanted : [...wanted].reverse())
+    await updateSession({ sessionId, archived })
+  return wanted
+}
+
+/** Hides every segment in Studio; earlier ones first, or they would come back as rows. */
+export async function removeCodexHostSession(ref: RemoteWorkspaceRef, id: string): Promise<void> {
+  for (const segment of segmentsOf(ref, id))
+    await useCodexHostSessionStore.getState().removeSession(segment)
+}
+
+export type CodexHostLogicalSession = LogicalSession<CodexHostNode>

@@ -71,3 +71,30 @@
 ## 回收
 
 Host 将来提供按项目的变更事件时，删除轮询。Host 提供释放写入权的方法时，在一轮结束后主动释放。
+
+## 修订：协作派生按父子展示（2026-12-25，用户确认）
+
+用 `codexhost delegate` 派出的子会话是用户可以打开、续聊和审批的正式会话。它们挂在父会话下面，不再与父会话平铺。
+
+### 实测（CodexHost 0.55.0，只读）
+
+- `thread/list` 和 `thread/read` 有 `parentThreadId` 字段，但派生会话的值也是 `null`。`ownership/list` 与 `inspect` 不含父会话。
+- `codexhost/thread/tree/read` 返回 `parents`（子 → 父）和 `handoffs`。当时的 14 条父子关系与 CodexHost CLI 的记录全部一致，最深两层。关系变化时有 `codexhost/thread/tree/changed` 事件。
+- `parents` 只含派生记录。Codex 原生子 Agent 不在其中。Host 会省略在它那边置顶的子会话。
+- 由外部程序发起的派生（CLI 中显示为 `client:<name>`）**在这个通道没有返回**。
+- 独立 worktree 中的派生会话不会出现在项目的 `thread/list` 里，但可以按 ID `thread/read`。
+
+### 决定
+
+- 只读类增加 `codexhost/thread/tree/read`。这是归属的唯一依据，不按标题、时间或目录猜测。方法不存在或读取失败时，列表照常显示，只是不分组。
+- 关系先转成不透明的会话键再交给渲染层。渲染层拿不到原始 Thread ID、父会话以外的整机关系和 worktree 路径。关系只留在内存，不写入 `remote-threads.json`。
+- §2 的过滤不放宽。带 `parentThreadId` 的线程，仅当它与 Host 派生记录中的父会话相同才显示。`ephemeral`、子 Agent 角色和来源、文件树临时线程仍然隐藏。
+- 「worktree 会话不出现在列表里」仅对派生会话例外：Host 记录的父会话已在本项目列表中，且目录是 CodexHost 为同名仓库建的 worktree，才按 ID 读取。每次最多 30 条。渲染层只收到 worktree 名称。
+- 展示时先合并接手，再挂派生，所以父会话换算力位后子会话不会断开。多层派生只缩进一级，孙会话标出直接父会话。父行收起时显示待确认、运行中、未读或派生数量。
+- 父会话已归档或不在当前列表时，子会话独立成行并标「派生」。Host 没有返回关系的外部派生会话显示为普通会话。
+
+### 已知限制
+
+- 重启或离线时，在重新核实关系前，相关会话会暂时分行显示。
+- 用 `CODEXHOST_WORKTREES_DIR` 改过位置的 worktree 不识别。
+- 本地会话和 CCLink 远程会话目前没有派生关系的数据来源。它们使用同一分组模型，将来有数据即可显示。

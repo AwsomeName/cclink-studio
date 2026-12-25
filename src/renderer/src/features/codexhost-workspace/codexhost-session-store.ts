@@ -1615,6 +1615,8 @@ export function switchBlock(id: string, ref: RemoteWorkspaceRef, settling = fals
     !belongsToRef(view.session, ref)
   )
     return '请先核对连接和会话状态'
+  if (info.sessions.some((row) => row.id === id && row.worktree))
+    return '独立 worktree 中的派生会话暂不支持切换算力位'
   if (!settling && s.handoffs[id]) return '请先处理当前交接'
   if (view.interactions.length) return '请先处理原段的审批或提问'
   if (

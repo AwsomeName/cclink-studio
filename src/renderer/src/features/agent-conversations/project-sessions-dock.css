@@ -73,6 +73,7 @@
 }
 .dock-heading span,
 .dock-group,
+.dock-attention-count,
 .dock-archive-count {
   font-weight: 400;
   font-size: 11px;
@@ -100,7 +101,7 @@
 }
 .dock-filters {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   flex: none;
   gap: 3px;
   margin: 0 var(--dock-inset) 7px;
@@ -209,6 +210,22 @@
   padding-inline: 8px;
   border-radius: inherit;
   text-align: left;
+}
+.dock-session-row > .session-group-caret {
+  margin-left: 2px;
+}
+.dock-session-row > .session-group-caret + .dock-session-open {
+  padding-left: 2px;
+}
+.dock-session-open > :is(.session-harness-tag, .session-origin-tag) {
+  margin-right: 6px;
+}
+.dock-session-open > .session-via-tag {
+  margin-left: 5px;
+}
+.session-group-children .dock-session-row {
+  height: 29px;
+  font-size: 12.5px;
 }
 .dock-pin {
   flex: none;
@@ -382,6 +399,17 @@
   }
 }
 @container (max-width:239px) {
+  .dock-session-open > .session-via-tag,
+  .dock-session-row .dock-track-label {
+    display: none;
+  }
+  .project-sessions-dock .session-group-children {
+    margin-left: 9px;
+    padding-left: 3px;
+  }
+  .session-group-children .dock-session-row .dock-more {
+    min-width: 38px;
+  }
   .dock-archive-count {
     display: none;
   }
@@ -415,6 +443,7 @@
   .project-sessions-dock header:has(.dock-counts) button:not(.dock-heading) {
     width: 20px;
   }
+  .dock-attention-count,
   .dock-heading span {
     display: none;
   }

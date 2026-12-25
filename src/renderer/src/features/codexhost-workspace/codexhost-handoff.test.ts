@@ -1,8 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { CodexHostSessionSummary, CodexHostSessionView } from '@shared/codexhost-session'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
-import { ancestors } from './HostHandoff'
-import { groupSegments } from './HostSessionGroup'
 import {
   useCodexHostSessionStore as host,
   cancelHostSwitch,
@@ -157,23 +155,12 @@ it('an uncertain reply never retries and pending approvals block switching', asy
   })
   expect(switchBlock('a', ref)).toContain('审批')
 })
-it('groups by verified same-project sources and follows only the chosen branch', () => {
-  const sibling = { ...target, id: 'c' }
-  const last = {
-    ...source,
-    id: 'd',
-    handoff: { ...target.handoff!, sourceId: 'b', sourceHarness: 'claude-code', createdAt: 4 },
-  }
-  const rows = [
-    source,
-    target,
-    sibling,
-    last,
-    { ...target, id: 'foreign', workspacePath: '/other' },
-  ]
-  expect(ancestors(rows, 'd').map((t) => t.id)).toEqual(['b', 'd'])
-  const groups = groupSegments(rows.map((session) => ({ id: session.id, session, active: false })))
-  expect(groups.map((g) => g.latest.id)).toEqual(['d', 'foreign'])
-  expect(ancestors([{ ...source, archivedAt: 1 }, target], 'b')).toEqual([])
-  expect(ancestors([{ ...last, id: 'a' }, target], 'b')).toEqual([])
+it('does not offer a switch for a delegated session in its own worktree', () => {
+  setup()
+  const [entry] = Object.values(host.getState().workspaces)
+  const sessions = [{ ...source, worktree: 'task' }, target]
+  host.setState({
+    workspaces: { [workspaceRefKey(ref)!]: { ...entry!, data: { ...entry!.data!, sessions } } },
+  })
+  expect(switchBlock('a', ref)).toContain('worktree')
 })

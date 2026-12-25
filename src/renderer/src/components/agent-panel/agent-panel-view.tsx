@@ -31,6 +31,7 @@ import {
   type KeyboardEvent,
   type PointerEventHandler,
   type ReactElement,
+  type ReactNode,
   type Ref,
   type TouchEventHandler,
   type UIEventHandler,
@@ -292,6 +293,8 @@ export interface AgentPanelViewModel {
   timelineKey: string
   onCompletionViewed?: () => void
   header: AgentPanelHeaderModel
+  /** Where the conversation came from and what it delegated; right below the header. */
+  relations?: ReactNode
   notices: AgentPanelNoticeModel[]
   activities: AgentPanelActivityModel[]
   permissions: AgentPanelPermissionModel[]
@@ -457,6 +460,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
         ) : (
           <PanelHeader key={model.timelineKey} model={model.header} />
         )}
+        {model.relations}
         <NoticePermissionArea notices={model.notices} activities={[]} permissions={[]} />
         <MessageTimeline
           key={`timeline:${model.timelineKey}`}

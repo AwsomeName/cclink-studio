@@ -70,6 +70,14 @@ export interface CodexHostHandoff {
   createdAt: number
 }
 
+/** Who gave this session its task, as that computer records it (`codexhost delegate`). */
+export interface CodexHostDelegation {
+  /** Scoped id of the parent; it may be archived, or older than the loaded pages. */
+  parentId?: string
+  /** An external client without a parent Thread, for Hosts that report one. */
+  client?: string
+}
+
 export interface CodexHostHistoryPage {
   turns: CodexHostTurnView[]
   before?: number
@@ -78,6 +86,9 @@ export interface CodexHostHistoryPage {
 export interface CodexHostSessionSummary {
   handoff?: CodexHostHandoff
   handoffUnavailable?: boolean
+  delegation?: CodexHostDelegation
+  /** Name of the managed git worktree a delegated session works in, never its path. */
+  worktree?: string
   /** Opaque Studio session id at the IPC boundary. The Host adapter retains the raw Thread id. */
   id: string
   machineId: string

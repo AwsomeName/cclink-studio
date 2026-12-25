@@ -30,6 +30,8 @@ const FULL_SYNC_MS = 60_000
 const EVENT_DEBOUNCE_MS = 500
 const MAX_CACHED_ROWS = 100
 const MAX_CACHED_WORKSPACES = 50
+/** Delegated Threads in worktrees read one by one per refresh; `thread/list` never has them. */
+const MAX_WORKTREE_READS = 30
 
 /** Threads a Studio on that computer runs for itself: Bots, scheduled tasks, probes, memory. */
 const STUDIO_INTERNAL_PREVIEW =
@@ -49,7 +51,16 @@ const LIST_EVENTS = new Set([
   'turn/start',
   'turn/started',
   'turn/completed',
+  'codexhost/thread/tree/changed',
 ])
+/** Of those, the ones after which a delegation edge may be new or gone. */
+const TREE_EVENTS = /^(?:codexhost\/thread\/tree\/|thread\/(?:started|deleted|(?:un)?archived?)$)/u
+
+const threadId = z.string().min(1).max(256)
+const treeSchema = z.object({
+  parents: z.record(threadId, threadId),
+  handoffs: z.record(threadId, z.unknown()).optional(),
+})
 
 const cachedSessionSchema = z.object({
   pendingCodex: z.literal(true).optional(),
@@ -77,6 +88,8 @@ const cacheSchema = z.object({
 
 interface Row {
   inspected?: boolean
+  /** Set only for a delegated Thread that works in a managed worktree of this project. */
+  worktreeCwd?: string
   session: CodexHostSessionSummary
   /** Anything here changing means the row must be read again. */
   signature: string
@@ -91,6 +104,13 @@ interface WorkspaceThreads {
   /** Working directories the Host counts as this workspace (path aliases included). */
   cwds: Set<string>
   hostFilters?: boolean
+  /** Child → parent, and the Threads a handoff created. Unset until the Host has answered. */
+  tree?: { parents: ReadonlyMap<string, string>; handoffs: ReadonlySet<string> }
+  treeStale: boolean
+  /** Delegated Threads known to work elsewhere: a Thread never changes its folder. */
+  outside: Set<string>
+  /** Worktree Threads already looked at since the edges were last read. */
+  tried: Set<string>
   verifiedListCwd?: string
   syncedAt: number
   fullSyncAt: number
@@ -127,6 +147,8 @@ export class CodexHostThreadDirectory {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly refreshes = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly harnesses = new Map<string, string>()
+  /** Hosts without `thread/tree/read`; asked again after the next reconnect. */
+  private readonly treeless = new Set<string>()
   private readonly cachePath: string | undefined
   private readonly now: () => number
 
@@ -177,7 +199,7 @@ export class CodexHostThreadDirectory {
     return true
   }
 
-  // Inspect a few new rows per poll, without opening/resuming native Threads or
+  // Inspect a few new rows per poll, handoff targets the Host named first, without opening/resuming native Threads or
   // delaying the list. Keep the facts only in this live directory, never on disk.
   inspectNext(machineId: string, path: string) {
     const signal = this.options.handoffSignal?.(machineId)
@@ -187,7 +209,9 @@ export class CodexHostThreadDirectory {
     const rows = [...entry.rows.values()]
       .filter((r) => !r.inspected && Object.hasOwn(CODEXHOST_HARNESS_LABEL, r.session.harness))
       .sort((a, b) => newestFirst(a.session, b.session))
-    for (const row of rows.slice(0, 4)) {
+    const named = rows.filter((row) => entry.tree?.handoffs.has(row.session.id)).slice(0, 12)
+    const next = [...named, ...rows.filter((row) => !named.includes(row))]
+    for (const row of next.slice(0, Math.max(4, named.length))) {
       row.inspected = true
       const target = row.session
       void Promise.resolve()
@@ -218,6 +242,9 @@ export class CodexHostThreadDirectory {
       }
       for (const [id, row] of page.rows) if (!entry.rows.has(id)) entry.rows.set(id, row)
       entry.cursor = page.cursor
+      for (const [id, row] of await this.worktreeRows(entry, entry.rows, false))
+        entry.rows.set(id, row)
+      this.relate(entry)
       this.persist()
     })
     this.inspectNext(machineId, path)
@@ -242,13 +269,14 @@ export class CodexHostThreadDirectory {
   }
 
   /** Whether a Thread working in `cwd` belongs to the workspace it was listed in. */
-  async ownsCwd(machineId: string, path: string, cwd: string): Promise<boolean> {
+  async ownsCwd(machineId: string, path: string, cwd: string, id?: string): Promise<boolean> {
     const normalized = normalizeCwd(cwd)
     if (normalized === normalizeCwd(path)) return true
     const entry = this.entry(machineId, path)
     // Listed from the cache: other spellings of the folder are only known after a read.
     if (entry.cursor === undefined) await this.sync(entry, true)
-    return entry.cwds.has(normalized)
+    // A worktree belongs to the project only for the delegated Thread it was made for.
+    return entry.cwds.has(normalized) || (!!id && entry.rows.get(id)?.worktreeCwd === normalized)
   }
 
   forget(id: string): void {
@@ -280,6 +308,7 @@ export class CodexHostThreadDirectory {
   /** The machine is online: read its lists now and keep them current. */
   resume(machineId: string): void {
     this.pause(machineId)
+    this.treeless.delete(machineId)
     let timer: ReturnType<typeof setTimeout>
     const schedule = (delay: number, first: boolean): void => {
       timer = setTimeout(() => void tick(first), delay)
@@ -309,6 +338,8 @@ export class CodexHostThreadDirectory {
 
   /** A CodexHost notification: lists may have to be read again. */
   noteEvent(machineId: string, method: string | undefined): void {
+    if (method && TREE_EVENTS.test(method))
+      for (const entry of this.openEntries(machineId)) entry.treeStale = true
     if (!method || !LIST_EVENTS.has(method) || this.refreshes.has(machineId)) return
     this.refreshes.set(
       machineId,
@@ -339,6 +370,9 @@ export class CodexHostThreadDirectory {
         path,
         rows: new Map(),
         cwds: new Set(),
+        treeStale: true,
+        outside: new Set(),
+        tried: new Set(),
         syncedAt: 0,
         fullSyncAt: 0,
         open: false,
@@ -389,6 +423,8 @@ export class CodexHostThreadDirectory {
   /** Returns whether known Threads were missing from a cheap read (nothing is removed then). */
   private async readHead(entry: WorkspaceThreads, full: boolean): Promise<boolean> {
     const first = entry.cursor === undefined
+    if (full) entry.treeStale = true
+    const refreshTree = entry.treeStale
     const page = await this.page(
       entry,
       full ? { limit: PAGE_SIZE } : { limit: POLL_SIZE, useStateDbOnly: true },
@@ -427,9 +463,17 @@ export class CodexHostThreadDirectory {
         /* An unverified entry cannot expose a new thread. */
       }
     }
+    const listed = [...page.rows.keys()]
+    for (const [id, row] of await this.worktreeRows(
+      entry,
+      new Map([...entry.rows, ...page.rows]),
+      refreshTree,
+    ))
+      page.rows.set(id, row)
     const missing = [...entry.rows].filter(
       ([id, row]) =>
-        !page.rows.has(id) && (page.cursor === null || row.session.updatedAt > page.floor),
+        !page.rows.has(id) &&
+        (page.cursor === null || !!row.worktreeCwd || row.session.updatedAt > page.floor),
     )
     if (missing.length && !full) return true
     const changed: string[] = []
@@ -442,7 +486,7 @@ export class CodexHostThreadDirectory {
       !first &&
       page.cursor !== null &&
       entry.rows.size > 0 &&
-      ![...page.rows.keys()].some((id) => entry.rows.has(id))
+      !listed.some((id) => entry.rows.has(id))
     if (first || gap || entry.cursor === undefined) {
       for (const id of entry.rows.keys()) if (!page.rows.has(id)) entry.rows.delete(id)
       entry.cursor = page.cursor
@@ -462,6 +506,7 @@ export class CodexHostThreadDirectory {
       changed.push(id)
       entry.rows.set(id, row)
     }
+    for (const id of this.relate(entry)) if (!changed.includes(id)) changed.push(id)
     entry.syncedAt = this.now()
     if (full) entry.fullSyncAt = entry.syncedAt
     if (changed.length || first) this.persist()
@@ -475,6 +520,7 @@ export class CodexHostThreadDirectory {
     options: { limit: number; cursor?: string; useStateDbOnly?: boolean },
   ): Promise<{ rows: Map<string, Row>; cursor: string | null; floor: number }> {
     const client = this.options.client(entry.machineId)
+    const tree = this.readTree(entry, client)
     const list = async (cwd: string) =>
       record(
         await client.call('thread/list', {
@@ -539,27 +585,19 @@ export class CodexHostThreadDirectory {
       )
       entry.hostFilters = Array.isArray(probe['data']) && probe['data'].length === 0
     }
+    await tree
     const threads = raw.filter((thread) => {
       const cwd = text(thread['cwd'])
-      if (!cwd || !text(thread['id']) || !isUserThread(thread)) return false
+      const id = text(thread['id'])
+      if (!cwd || !id || !isUserThread(thread, false, entry.tree?.parents.get(id))) return false
       return normalizeCwd(cwd) === root || entry.hostFilters === true
     })
     await this.readHarnesses(entry, client, threads)
     const rows = new Map<string, Row>()
     for (const thread of threads) {
       entry.cwds.add(normalizeCwd(text(thread['cwd'])!))
-      const session = this.summary(entry, thread)
-      rows.set(session.id, {
-        session,
-        signature: JSON.stringify([
-          session.updatedAt,
-          session.title,
-          record(thread['status'])['type'],
-          session.origin,
-          session.createdAt,
-          session.harness,
-        ]),
-      })
+      const row = this.row(entry, thread)
+      rows.set(row.session.id, row)
     }
     const last = raw.at(-1)
     return {
@@ -567,6 +605,139 @@ export class CodexHostThreadDirectory {
       cursor: text(result['nextCursor']) ?? null,
       floor: last ? milliseconds(last['updatedAt']) : 0,
     }
+  }
+
+  private row(entry: WorkspaceThreads, thread: Record<string, unknown>): Row {
+    const session = this.summary(entry, thread)
+    return {
+      session,
+      signature: JSON.stringify([
+        session.updatedAt,
+        session.title,
+        record(thread['status'])['type'],
+        session.origin,
+        session.createdAt,
+        session.harness,
+      ]),
+    }
+  }
+
+  /**
+   * Who delegated what (ADR 0058, 2026-12-25). CodexHost 0.55.0 reports it only here: neither
+   * `thread/list`, `thread/read`, ownership nor inspect carry the parent. Never fails the list.
+   */
+  private async readTree(entry: WorkspaceThreads, client: CodexHostClient): Promise<void> {
+    if (!entry.treeStale || this.treeless.has(entry.machineId)) return
+    entry.treeStale = false
+    const code = (error: unknown) =>
+      error instanceof CodexHostError ? error.detail.rpcCode : undefined
+    const read = (params: Record<string, unknown>) =>
+      client.call('codexhost/thread/tree/read', params)
+    try {
+      const tree = treeSchema.parse(
+        await read({ includeHandoffs: true }).catch((error: unknown) => {
+          if (code(error) !== -32602) throw error
+          return read({})
+        }),
+      )
+      entry.tree = {
+        parents: new Map(Object.entries(tree.parents)),
+        handoffs: new Set(Object.keys(tree.handoffs ?? {})),
+      }
+    } catch (error) {
+      // Without edges every session simply stays in the list on its own.
+      if (error instanceof CodexHostError && error.code === 'incompatible')
+        this.treeless.add(entry.machineId)
+      else if (error instanceof CodexHostError) entry.treeStale = true
+    }
+  }
+
+  /**
+   * Delegated Threads in a managed worktree have another `cwd`, so the Host never lists them
+   * here. Only a recorded edge up to a listed session leads to one, and it is read by id.
+   */
+  private async worktreeRows(
+    entry: WorkspaceThreads,
+    known: ReadonlyMap<string, Row>,
+    refresh: boolean,
+  ): Promise<Map<string, Row>> {
+    const rows = new Map<string, Row>()
+    const parents = entry.tree?.parents
+    if (!parents) return rows
+    if (refresh) entry.tried.clear()
+    const wanted: string[] = []
+    for (const id of parents.keys()) {
+      const row = known.get(id)
+      if ((row && !row.worktreeCwd) || entry.outside.has(id)) continue
+      const seen = new Set([id])
+      let ancestor = parents.get(id)
+      while (ancestor && !seen.has(ancestor)) {
+        const found = known.get(ancestor)
+        if (found && !found.worktreeCwd) break
+        seen.add(ancestor)
+        ancestor = parents.get(ancestor)
+      }
+      if (!ancestor || seen.has(ancestor)) continue
+      if (row && !refresh) rows.set(id, row)
+      else if (!entry.tried.has(id)) wanted.push(id)
+    }
+    if (!wanted.length) return rows
+    const client = this.options.client(entry.machineId)
+    const threads: Record<string, unknown>[] = []
+    await Promise.all(
+      wanted.slice(0, MAX_WORKTREE_READS).map(async (id) => {
+        entry.tried.add(id)
+        let thread: Record<string, unknown>
+        try {
+          thread = record(
+            record(await client.call('thread/read', { threadId: id, includeTurns: false })).thread,
+          )
+        } catch (error) {
+          const previous = known.get(id)
+          // Unreachable is not gone; an answered error is.
+          if (previous && !(error instanceof CodexHostError && error.code === 'remote-error'))
+            rows.set(id, previous)
+          return
+        }
+        const cwd = text(thread['cwd'])
+        if (thread['id'] !== id || !cwd) return
+        if (!managedWorktree(cwd, entry.path)) entry.outside.add(id)
+        else if (thread['archived'] !== true && isUserThread(thread, false, parents.get(id)))
+          threads.push(thread)
+      }),
+    )
+    await this.readHarnesses(entry, client, threads)
+    for (const thread of threads) {
+      const cwd = normalizeCwd(text(thread['cwd'])!)
+      const row = this.row(entry, thread)
+      row.worktreeCwd = cwd
+      row.session.worktree = managedWorktree(cwd, entry.path)
+      rows.set(row.session.id, row)
+    }
+    return rows
+  }
+
+  /** Lays the Host's delegation edges over the rows; returns the Threads whose edge changed. */
+  private relate(entry: WorkspaceThreads): string[] {
+    if (!entry.tree) return []
+    const changed: string[] = []
+    for (const [id, row] of entry.rows) {
+      const parent = entry.tree.parents.get(id)
+      const client = parent?.match(/^client:([\w.-]{1,64})$/u)?.[1]
+      const parentId =
+        parent && parent !== id && !parent.startsWith('client:')
+          ? sessionKey({ ...row.session, id: parent })
+          : undefined
+      const previous = row.session.delegation
+      if (previous?.parentId === parentId && previous?.client === client) continue
+      const { delegation: _, ...session } = row.session
+      row.session =
+        parentId || client
+          ? { ...session, delegation: { ...(parentId ? { parentId } : { client }) } }
+          : session
+      changed.push(id)
+    }
+    return changed
   }
 
   /** List rows of external AIs do not say which one runs them. */
@@ -662,7 +833,9 @@ export class CodexHostThreadDirectory {
         path: entry.path,
         syncedAt: entry.syncedAt,
         sessions: this.snapshot(entry)
-          .sessions.slice(0, MAX_CACHED_ROWS)
+          // Without its live edge a worktree Thread would look like one of the project's own.
+          .sessions.filter((s) => !s.worktree)
+          .slice(0, MAX_CACHED_ROWS)
           .map((s) =>
             entry.rows.get(s.id)?.signature === 'unlisted-codex' ? { ...s, pendingCodex: true } : s,
           ),
@@ -676,9 +849,19 @@ export class CodexHostThreadDirectory {
 }
 
 /** Only conversations a person holds: no sub-agents, helper Threads or file-tree scope Threads. */
-export function isUserThread(thread: Record<string, unknown>, verifiedHandoff = false): boolean {
+export function isUserThread(
+  thread: Record<string, unknown>,
+  verifiedHandoff = false,
+  /** Parent in the Host's delegation records: that child is a session of its own. */
+  delegatedBy?: string,
+): boolean {
   if (thread['ephemeral'] === true) return false
-  if (text(thread['parentThreadId']) || text(thread['agentRole']) || text(thread['agentNickname']))
+  const parent = text(thread['parentThreadId'])
+  if (
+    (parent && parent !== delegatedBy) ||
+    text(thread['agentRole']) ||
+    text(thread['agentNickname'])
+  )
     return false
   // Codex describes sub-agent sources as an object, user sources as a name.
   if (thread['source'] !== null && typeof thread['source'] === 'object') return false
@@ -711,6 +894,31 @@ const keyOf = (machineId: string, path: string): string => `${machineId}\n${norm
 
 function normalizeCwd(path: string): string {
   return path.length > 1 ? path.replace(/[\\/]+$/u, '') || '/' : path
+}
+
+/**
+ * Name of the worktree when `cwd` lies in one that `codexhost delegate --worktree` made for this
+ * project's repository: `<root>/<repo>-<hash>/<branch>`. Any other folder is another project.
+ */
+export function managedWorktree(cwd: string, projectPath: string): string | undefined {
+  const parts = cwd.split(/[\\/]/u)
+  if (parts.includes('..')) return undefined
+  const at = parts.findIndex(
+    (part, index) =>
+      part === '.codexhost-worktrees' ||
+      (part === 'worktrees' && parts[index - 1] === '.codexhost'),
+  )
+  const repo = at < 0 ? undefined : parts[at + 1]?.match(/^(.+)-[0-9a-f]{12}$/u)?.[1]
+  const branch = parts[at + 2]
+  if (!repo || !branch) return undefined
+  const plain = (value: string) =>
+    value
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .toLowerCase()
+      .slice(0, 48)
+  return projectPath.split(/[\\/]/u).some((part) => part && plain(part) === plain(repo))
+    ? branch.slice(0, 128)
+    : undefined
 }
 
 function firstLine(value: string): string {

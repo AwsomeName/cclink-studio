@@ -11,7 +11,6 @@ import {
   CodexHostSessionsList,
   useCodexHostActivityCounts,
 } from '../../features/codexhost-workspace/codexhost-session-list'
-import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import type { SessionActivityFilter } from '../../stores/ui-store'
 import { useProjectSessions } from '../../features/agent-conversations/project-conversations'
 import { ReadingContext } from '../../features/agent-conversations/reading-context'
@@ -44,16 +43,10 @@ export function AgentWorkspace({
   const archived = useUIStore((state) => state.agentArchivedOnly)
   const scrollRef = useRef<HTMLDivElement>(null)
   const { groups, activeId, pending } = useProjectSessions(workspace, reading?.source)
-  const codexHostArchived = useCodexHostSessionStore((state) =>
-    codexHost
-      ? (state.workspaces[workspaceKey]?.data?.sessions.filter((item) => item.archivedAt).length ??
-        0)
-      : 0,
-  )
   const filtered = filter
     ? conversationsByActivity(groups.current, activeId, pending)[filter]
     : null
-  const codexHostCounts = useCodexHostActivityCounts(codexHost && filter ? workspace : null)
+  const codexHostCounts = useCodexHostActivityCounts(codexHost && listVisible ? workspace : null)
   useLayoutEffect(() => {
     if (listVisible && scrollRef.current)
       scrollRef.current.scrollTop = filter ? 0 : (listScrollPositions.get(listKey) ?? 0)
@@ -102,7 +95,8 @@ export function AgentWorkspace({
                       aria-pressed={archived}
                       onClick={() => showFilter(null, true)}
                     >
-                      已归档 <span>{codexHost ? codexHostArchived : groups.closed.length}</span>
+                      已归档{' '}
+                      <span>{codexHost ? codexHostCounts.archived : groups.closed.length}</span>
                     </button>
                   </div>
                 ))}

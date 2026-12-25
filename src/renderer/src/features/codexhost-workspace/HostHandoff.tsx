@@ -4,29 +4,10 @@ import {
   type CodexHostSessionSummary,
   type CodexHostTurnView,
 } from '@shared/codexhost-session'
+import { handoffLineage } from '../agent-conversations/session-groups'
+import { codexHostRelation } from './codexhost-session-nodes'
+import { useCodexHostSessionStore } from './codexhost-session-store'
 import type { AgentPanelTimelineItem } from '../../components/agent-panel/agent-panel-view'
-
-export function ancestors(sessions: CodexHostSessionSummary[], id: string | null) {
-  const byId = new Map(sessions.filter((s) => !s.archivedAt).map((s) => [s.id, s]))
-  const seen = new Set<string>()
-  const chain: CodexHostSessionSummary[] = []
-  let cursor = id ? byId.get(id) : undefined
-  while (cursor?.handoff) {
-    if (seen.has(cursor.id)) return []
-    seen.add(cursor.id)
-    const prev = byId.get(cursor.handoff.sourceId)
-    if (
-      !prev ||
-      prev.machineId !== cursor.machineId ||
-      prev.workspacePath !== cursor.workspacePath ||
-      prev.harness !== cursor.handoff.sourceHarness
-    )
-      break
-    chain.unshift(cursor)
-    cursor = prev
-  }
-  return chain
-}
 
 type Page = { turns: CodexHostTurnView[]; before?: number; error?: boolean; loading?: boolean }
 export function useHandoffTimeline(
@@ -36,7 +17,18 @@ export function useHandoffTimeline(
   open: (id: string) => void,
   project: (turns: CodexHostTurnView[], id: string) => AgentPanelTimelineItem[],
 ) {
-  const chain = ancestors(sessions ?? [], id)
+  // Every segment after the first carries the handoff that started it.
+  const chain = handoffLineage(
+    (sessions ?? []).map((session) => ({
+      id: session.id,
+      relation: codexHostRelation(session),
+      session,
+    })),
+    id,
+  )
+    .slice(1)
+    .map((node) => node.session)
+  const outboxes = useCodexHostSessionStore((state) => state.outboxes)
   const [pages, setPages] = useState<Record<string, Page>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const key = JSON.stringify(chain.map((s) => [s.id, s.handoff]))
@@ -109,11 +101,18 @@ export function useHandoffTimeline(
       })
     if (page?.turns.length) timeline.push(...project(page.turns, edge.sourceId))
     const shown = expanded[target.id]
+    const queued = outboxes[edge.sourceId]?.items.length ?? 0
     timeline.push({
       kind: 'status',
       id: prefix,
       label,
-      detail: '带入 ' + edge.included + ' 轮 · 省略 ' + edge.omitted + ' 轮',
+      detail:
+        '带入 ' +
+        edge.included +
+        ' 轮 · 省略 ' +
+        edge.omitted +
+        ' 轮' +
+        (queued ? ' · 原段暂停队列 ' + queued + ' 条' : ''),
       action: {
         label: shown ? '收起详情' : '展开详情',
         run: () => setExpanded((p) => ({ ...p, [target.id]: !shown })),
@@ -124,8 +123,10 @@ export function useHandoffTimeline(
         kind: 'status',
         id: prefix + '-detail',
         label: '交接至原段第 ' + edge.boundary + ' 轮',
-        detail: '工具详情和附件保留在原段',
-        action: { label: '查看原段', run: () => open(edge.sourceId) },
+        detail:
+          '工具详情和附件保留在原段' +
+          (queued ? '，' + queued + ' 条排队消息也在原段等待处理' : ''),
+        action: { label: '查看原段工具输出', run: () => open(edge.sourceId) },
       })
   }
   return timeline

@@ -117,6 +117,7 @@ export interface ProjectSession extends Pick<
   | 'timeline'
   | 'permissions'
   | 'notices'
+  | 'relations'
   | 'restoreArchived'
   | 'onCompletionViewed'
 > {
@@ -653,6 +654,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
               ? session.permissions
               : [...session.permissions, ...confirmations],
           notices: session.notices,
+          relations: session.relations,
           onOpenFilePath: openFile,
           restoreArchived: session.restoreArchived,
           costLabel: session.cost == null ? null : '费用 $' + session.cost.toFixed(4),
