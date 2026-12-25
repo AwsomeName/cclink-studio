@@ -19,7 +19,7 @@
 <p>
   <a href="https://github.com/AwsomeName/cclink-studio/releases/latest"><strong>Download macOS DMG</strong></a>
   ·
-  <a href="#core-interaction--key-capabilities">Key Capabilities</a>
+  <a href="#core-capabilities-in-detail">Key Capabilities</a>
   ·
   <a href="#engineering-architecture--design-trade-offs">Architecture & Trade-Offs</a>
   ·
@@ -34,88 +34,115 @@
 
 <br />
 
-![CCLink Studio three-pane cross-domain interactive demo: 3D mechanical design, KiCad PCB layout, visible web publishing, and OPC custom capabilities](docs/images/readme/workbench-architecture.gif)
+![CCLink Studio realistic workbench UI animation: 3D mechanical design, KiCad PCB layout, split-view docs & visible browser publishing, and OPC company hub with compute slots](docs/images/readme/workbench-hero.gif)
 
 <div align="center">
-  <sub><strong>Concept animation (100% synthetic sample data)</strong>: One consistent layout — Top Space Switcher + Left Resource & Capability List + Center Multi-Modal Viewer & Workbench + Right Agent Control Panel — across 3D, circuits, publishing, and OPC operations.</sub>
+  <sub><strong>Interactive workbench tour (100% synthetic sample data, authentic Studio UI)</strong>: One consistent three-pane workspace — Left Resource & Capability List + Center Multi-Modal Artifact Workbench + Right Agent Control Panel — across engineering, content, and OPC operations.</sub>
 </div>
 
 ---
 
-## Core Interaction & Key Capabilities
+## Core Mental Model: Expert Control & Visual Learning in Three Panes
 
-### 1. The Three-Pane Workbench: Expert Control & Visual Learning for Beginners
+CCLink Studio is neither another code-only IDE nor a black-box "prompt once and hope" generator. Because AI output quality depends heavily on human taste and domain experience, Studio puts real professional artifacts and live steps directly in front of you:
 
-CCLink Studio is neither another code-only IDE nor a black-box "prompt once and pray" generator. Because the quality of AI output depends heavily on human taste, judgment, and domain experience, Studio puts real professional artifacts and live execution steps directly in front of you:
+- **Left Pane (Resource & Capability List)**: Top capability grid plus a persistent **All** drawer (pin, reorder, or create custom capabilities); lower list dynamically switches to the active resource tree (files, `.work.md` task trees, Bot affairs, browser accounts, or project apps).
+- **Center Pane (All-Type Artifact Viewer & Professional Workbench)**: Multi-tab, split-view, and detachable browser windows. Inside work modes it splits into **Upper & Lower panels**—visual domain artifacts on top (3D assemblies, PCB copper layers, visible web pages, docs, ledgers, terminals) and real progress, verification evidence, and controls below, with **two-way click-to-highlight**.
+- **Right Pane (Agent Interaction & Control Panel)**: Attach files, PDF datasheets, web pages, or photos via `@`, switch local AI backends (compute slots) and permission modes, queue follow-ups while running, and approve, steer, or take over anytime.
 
-- **Left Pane (Resource & Capability List)**: Top capability grid plus a persistent **All** drawer (pin, hide, reorder, or create custom capabilities); lower list dynamically switches to the active resource index (file tree, task files, Bot affairs, browser accounts, calendars, or project apps).
-- **Center Pane (All-Type Artifact Viewer & Professional Workbench)**: Multi-tab, split-view, and detachable browser windows. Inside structured work modes, it splits into **Upper & Lower panels**—visual domain artifacts on top (3D assemblies & cross-sections, PCB copper & routing, visible web pages, video timelines, docs, or ledgers) and live step progress, verification evidence, and action buttons below, with **two-way highlight & click-to-locate**.
-- **Right Pane (Agent Interaction & Control Panel)**: Attach files, PDF datasheets, web pages, or photos via `@`, switch local AI backends (compute slots) and permission levels, queue follow-up prompts while a run is active, and approve, steer, or stop actions at any moment.
-
-![Human-in-the-loop interactive co-creation: expert intervention and beginner visual learning](docs/images/readme/human-ai-loop.gif)
-
-<div align="center">
-  <sub><strong>Human-in-the-loop co-creation (concept animation)</strong>: Never silently overwrite originals—experts refine directly while newcomers learn visually.</sub>
-</div>
-
-- **For Experienced Practitioners (Precise Intervention & Instant Takeover)**: Click any 3D face to send exact spatial coordinates to the Agent and compare before/after cross-sections before saving `V2.step`; watch an Agent route KiCad PCB traces live, undo with one click, or press `X` to take over push-and-shove routing yourself; attach a PDF datasheet so the Agent returns verified pinout page screenshots; take over visible browser tabs whenever fine judgment or verification is needed.
-- **For Cross-Domain Learners & Beginners (Visual Learning Environment)**: Inspect 3D solids, interactive Altium schematic tours, PCB ratsnest/DRC highlights, and step-by-step publishing plans without first mastering a dozen heavyweight desktop suites—ask the Agent right next to the artifact and learn as you build.
+For **experienced practitioners**, AI handles heavy lifting while you click 3D faces to direct geometry edits, press `X` to take over PCB shove-routing, and inspect diffs before saving a new version. For **beginners and cross-domain builders**, interactive highlights, ratsnest/DRC pointers, and visible step plans turn professional tools into a live visual learning studio.
 
 ---
 
-### 2. Cross-Domain Workspaces Beyond Programming
+## Core Capabilities in Detail
 
-Code is just one of many materials here. Studio hosts diverse professional artifacts in one interface while delegating heavy domain solvers to background engines:
+### 1. 3D Mechanical Design: STEP Assembly Tuning & AI Free Modeling
 
-| Domain | What Works Today in Studio | Honest Boundaries |
+Iterate on real `STEP` solids right inside the center canvas instead of guessing dimensions in plain text.
+
+![CCLink Studio 3D mechanical design UI: STEP before/after overlay, click-surface prompting, OpenCascade geometry verification, and progress steps](docs/images/readme/feature-3d-cad.png)
+
+- **Click-to-Prompt on Real Geometry**: Click any 3D face to send exact spatial coordinates plus reference photos straight to the Agent; supports curved slots, wire channels, static lid interference, hinge swing angles, and cross-hinge flex-cable checks.
+- **Read-Only Originals + Overlay Diff**: Every edit generates a candidate version (`V2.step`, `V3.step`) with `Before / After / Overlay / Cross-Section` comparison so originals are never silently overwritten.
+- **Parametric AI Free Modeling**: Built-in OpenCascade WASM (`replicad`) runs AI-generated parametric scripts inside a time- and memory-bounded worker thread, verifying valid solids and reporting measured bounding boxes and volume deltas across every revision.
+- *Boundary*: Complex full-assembly tolerances still require human sign-off; verification relies on OpenCascade solid validity and measured geometry.
+
+> Docs (Chinese): [STEP Mechanical Design](docs/features/step-product-design.md) · [AI Free Modeling](docs/features/ai-free-modeling.md)
+
+---
+
+### 2. Electronics & EDA: Native KiCad Editor & Altium Read-Only Tour
+
+Keep schematics, PCB copper layers, component datasheets, and manufacturing checks side by side—letting AI assist while hardware engineers retain full manual control.
+
+![CCLink Studio KiCad PCB editor UI: live trace routing, layer toggles, two-way DRC highlight, and PDF datasheet pin verification](docs/images/readme/feature-eda-pcb.png)
+
+- **Native KiCad Schematic & PCB Editing**: Place footprints, draw custom board outlines, press `X` for live walkaround/shove routing, press `V` for vias, draw copper pours and keepouts, and watch an Agent lay out components and traces live (with focus view & screen recording).
+- **Review Queue + Datasheet Cross-Checking**: Attach PDF datasheets so the Agent verifies pinouts and returns original page snapshots; AI traces stay in a pending review queue—accept all, undo, or press `X` to shove-route manually.
+- **Local KiCad Verification + Altium Preview**: Press `⌘S` to invoke local KiCad in the background for DRC, zone fills, and Gerber/drill/BOM/pick-and-place export (editing and saving still work without KiCad with an unverified indicator); Altium & Gerber support layer toggles, component search, and interactive schematic tours.
+
+> Docs (Chinese): [KiCad Schematic](docs/features/kicad-schematic-editor.md) · [KiCad Board](docs/features/kicad-board-editor.md) · [Altium Preview](docs/features/altium-readonly-preview.md)
+
+---
+
+### 3. Docs, Visible Embedded Browser, Video & Observable Publishing
+
+Write drafts, inspect live web pages, run real terminal commands, and manage observable publishing in split views—no black-box scripts or window juggling.
+
+![CCLink Studio split-view UI: Markdown WYSIWYG editor, visible Chromium browser with isolated account profile, and observable step-by-step publishing plan](docs/images/readme/feature-docs-web.png)
+
+- **Dual-Mode Markdown & Multi-Format Previews**: Tiptap WYSIWYG + CodeMirror source editing with autosave, external-change conflict protection, local image handling, and AI illustration; read-only previews for PDF, Word, Excel, and PPTX; voice input and offline Kokoro TTS.
+- **Embedded Chromium & Global Account Catalog**: Isolated per-account browser profiles—sign in normally and save the active profile in place without relogging; detach browser tabs into separate windows; on-demand Playwright automation runs strictly in visible tabs.
+- **Observable Publishing & Video Workbench**: Publishing breaks into event-driven verified steps (account & draft check → body & images → draft save → human release confirmation → public page verification) with restart recovery, physical Android app delivery, and read-only publication metrics; video workbench handles script-to-storyboard, assets, pay-per-call cloud video, and local FFmpeg MP4 export.
+- **Real Terminal, Git, Data & Android**: Built-in `node-pty` terminal linked to chat code blocks (take over interactive prompts directly), Git status/diff/private sync, read-only local data sources, reviewed Cloudflare Worker deploys, and physical USB/Wi-Fi Android device control.
+
+> Docs (Chinese): [Document Editor](docs/features/document-editor.md) · [Browser Automation](docs/features/browser-automation.md) · [Observable Publishing Protocol](docs/features/article-publishing-observable-execution-protocol.md) · [Local TTS](docs/features/local-tts.md) · [Conversation Command Run](docs/features/conversation-command-run.md)
+
+---
+
+### 4. Three-Layer Custom Capabilities & Local Git Sandboxed Apps
+
+Shape the workbench around your own domain and business process instead of squeezing into static menus:
+
+![CCLink Studio three-layer custom capabilities animation: L1 All Capabilities drawer, L2 custom Vendor Comparison work mode, and L3 sandboxed project dashboard app with source protection](docs/images/readme/feature-custom-capability.gif)
+
+1. **L1 · Per-Project Capability Layout**: Pin, hide, or reorder entries from the top-left **All** drawer so hardware, writing, and company workspaces each surface their own tools—without touching data or granting extra permissions.
+2. **L2 · Custom Reusable Work Modes (`Create Capability`)**: Build structured workflows from **Vendor Comparison** or **Item-by-Item Review** templates with custom fields, required checks, lead-time/budget caps, and ranking rules. Works **100% locally with zero model calls** or with optional AI suggestions; rule edits apply only to future runs while each historical run stays locked in its own `.work.md`.
+3. **L3 · Sandboxed Personal & Project Business Apps**: Inside a Git-enabled **My Space** or local project, a dedicated **Customization Agent** builds and hot-reloads business pages, multi-frontend dashboards, and verified local backend services—no Studio rebuild needed. Main-process source protection blocks ordinary Agents and Bots from altering app code; executable changes require isolated preview and explicit data grants, with one-click fallback to the default view.
+
+> Docs (Chinese): [Workspace Capabilities](docs/features/workspace-capabilities.md) · [Custom Work Modes](docs/features/custom-work-modes.md) · [Work Modes & Task Files](docs/features/work-modes.md)
+
+---
+
+### 5. One-Person Company (OPC) Operations Hub, Project Bots & Multi-Backend Slots
+
+Three pinned spaces—**My Space**, **My Company**, and **Project Management**—share the exact same switching, session binding, and recovery engine as your specialized project workspaces while keeping data strictly isolated.
+
+![CCLink Studio OPC Company Hub and multi-backend compute slot menu UI: real blocker overview, monthly ledger reconciliation, Bot affairs, and isolated AI backends](docs/images/readme/feature-opc-slots.png)
+
+- **My Space (Personal Base)**: Notes, personal memory, diary-aggregated progress, reminders, diet logs, Tech Daily briefings, and custom personal apps.
+- **My Company (OPC Hub)**: Real blocker overview (no fabricated health scores—every item drills down to original receipts, drafts, or affairs), business project mapping, monthly bank/receipt ledgers with AI classification suggestions and manual confirmation, decision cards, publishing operations, and after-sales tracking.
+- **Project Management (R&D Overview)**: Read-only multi-project progress, daily Markdown logs, and GitHub commits/releases with side-by-side AI Q&A.
+- **Three Collaboration Levels**: Interactive Chat → File-Based Tasks (`.work.md` short tasks & `.longterm.md` recurring watchdogs) → Project **Bots** that sign scope/acceptance contracts, orchestrate execution sessions by dependency, verify evidence, and ask only when human judgment is needed (*general affair templates are in progress; automated Bot execution currently covers research affairs*).
+- **BYO Multi-Backend Compute Slots**: Switch freely among **Local Codex (Default)**, **Studio Built-In Claude** (API key), **Local Claude** (CLI login), **Local agy**, and **OpenCode** with strict credential isolation and explicit error reporting (never silently burning another backend's quota).
+
+> Docs (Chinese): [Personal & Company Spaces](docs/features/personal-company-spaces-product-design.md) · [Bots & Affairs](docs/features/ai-employees.md) · [Agent System](docs/features/agent-system.md) · [Model Usage](docs/features/model-usage.md)
+
+---
+
+### 6. Multi-Machine & Opt-In Remote Collaboration
+
+Every remote channel is strictly opt-in; offline networks or unconfigured remotes never block local work.
+
+![CCLink Studio Hosts Hub UI: managing SSH hosts, CodexHost LAN direct routes, noVNC remote desktop, and remote projects](docs/images/readme/feature-hosts-hub.png)
+
+| Channel | CCLink Login Required? | Capabilities & Boundaries |
 | --- | --- | --- |
-| **3D Mechanical Design** | **STEP Assembly & Enclosure Tuning** (alignment, surface-click prompting, curved slots & wire channels, static lid interference, hinge swing checks, before/after overlay); **AI Free Modeling** (built-in OpenCascade WASM parametric STEP generation with version chains and measured dimensions/volume diffs). | Full complex assembly tolerances still require human engineering sign-off; AI modeling relies on OpenCascade valid-solid checks and measured geometry. |
-| **Electronics & EDA** | **Native KiCad Schematic & PCB Editor** (symbol/footprint placement, arbitrary board outlines, live walkaround/shove routing, copper pours, live Agent layout viewing & recording, background local KiCad DRC & fabrication export); **Altium & Gerber Read-Only Preview** (layer toggles, component lookup, interactive schematic tour). | DRC, copper fills, and Gerber/BOM export delegate to a locally installed KiCad (viewing, editing, and saving still work without KiCad with an unverified badge); Altium is strictly read-only. |
-| **Docs, Office & Web** | Dual WYSIWYG (Tiptap) + source (CodeMirror) Markdown with autosave, conflict protection, and AI illustration; PDF / Word / Excel / PPTX previews; voice input & offline Kokoro TTS; embedded Chromium with isolated multi-account sessions and on-demand Playwright automation. | Office previews are read-only; browser debugging stays off by default; CAPTCHAs, payments, and sensitive submissions always hand back to you. |
-| **Video & Content Operations** | **Promotional Video Workbench** (script-to-storyboard, narration, asset search, pay-per-call cloud video confirmation, local FFmpeg MP4 export); **Observable Article Publishing** (step-by-step state, draft save, public-page verification, restart recovery), Android installed-app delivery, and read-only publication metrics. | Video rendering requires local FFmpeg; public publishing requires explicit per-account and per-article authorization. |
-| **Engineering, Cloud, Data & Devices** | Real interactive `node-pty` terminal (run chat code blocks directly and take over input), Git status & private sync, read-only local data sources, Cloudflare Worker status/logs/reviewed deploy, physical USB/Wi-Fi Android device control via ADB + scrcpy. | Android connects only to your own physical devices (no SDK download or emulators); data sources are read-only. |
+| **Hosts / SSH & Remote Desktop** | No | Manage local and SSH hosts, import `~/.ssh/config`, one-click passwordless SSH setup, remote SSH terminals, and `noVNC` remote desktop tabs (kept alive across workspace switches) |
+| **CodexHost Remote Projects** | No | Pair with your own CodexHost to open remote projects (read-only files), chat, approve/stop turns, and mount read-only terminal selections |
+| **CCLink Managed Remote** | Optional Phone Login | Sign-in decoupled from connection; pair with open-source remote Agent ([`AwsomeName/agent`](https://github.com/AwsomeName/agent)) for bounded remote file edits, remote sessions, and remote PTY |
 
-> **Designed to Scale Across Disciplines**: The shared pattern—visual domain artifacts + solver/engine adapters + verifiable run evidence + right-pane AI control—naturally extends beyond today's domains. Design specifications already exist in the repo for **AI Chips (memristor/SPICE)**, **Bionic Brain (connectome simulation)**, and **Remote Robotics Simulation (Isaac Sim / MuJoCo / ROS)** (design stage, not yet implemented), paving the way toward **protein modeling, biochemistry, and materials science**.
-
----
-
-### 3. Three-Layer Custom Capabilities & Sandboxed Apps
-
-Instead of locking every profession into static menus, Studio lets users shape their own tools across three progressive layers:
-
-![Three-layer custom capabilities: layout customization, reusable work modes, and sandboxed apps](docs/images/readme/custom-capabilities.png)
-
-<div align="center">
-  <sub><strong>Three-layer customizability (concept diagram)</strong>: From workspace capability layout to reusable work modes to sandboxed business apps in your own Git repo.</sub>
-</div>
-
-1. **Per-Workspace Capability Layout**: Pin, hide, or reorder capabilities from the top-left **All** drawer so hardware projects, writing workspaces, and company spaces each look like the exact tool they need to be—without touching underlying data or background runs.
-2. **Custom Reusable Work Modes (`Create Capability`)**: Build structured workflows from built-in templates (**Vendor Comparison**, **Item-by-Item Review**) with custom fields, required checks, lead-time/budget caps, and ranking rules. Runs **100% locally without a model** or with optional AI advice; updating rules affects only future runs while historical `.work.md` records keep their original quotes, rules, and decisions intact.
-3. **Custom Personal Apps & Project Business Pages**: Inside a Git-enabled **My Space** or local project, a dedicated **Customization Agent** can build and hot-reload custom business pages, dashboards, and verified local backend services—no Studio rebuild required. Main-process source protection prevents ordinary Agents and Bots from altering app code; executable changes require isolated preview and explicit user confirmation before receiving scoped data permissions, with one-click fallback to the default view.
-
----
-
-### 4. Three Collaboration Granularities & One-Person Company (OPC) Platform
-
-#### Three Levels of Human-AI Collaboration
-- **Interactive Chat**: Step-by-step co-working alongside open docs, boards, 3D parts, or web pages.
-- **Tasks as Files (`.work.md` / `.longterm.md`)**: Short tasks and recurring watchdogs live as readable Markdown files inside your project—versionable in Git and legible outside Studio, while opening inside Studio as split visual/progress workbenches.
-- **Project Bots & Affairs**: Agents execute steps; Bots own outcomes. Create project-scoped Bots that draft a scope-and-acceptance contract, spawn or reuse execution sessions by dependency, verify evidence, and surface a single decision card in the right pane only when human judgment is required (*note: general affair templates are under active development; automated Bot execution currently covers research affairs*).
-
-#### OPC Space Architecture + BYO Multi-Backend AI & Opt-In Multi-Machine Channels
-
-![One-Person Company (OPC) ecosystem: My Space, My Company, Project Management, cross-domain projects, BYO AI, and opt-in remote channels](docs/images/readme/opc-ecosystem.png)
-
-<div align="center">
-  <sub><strong>One-Person Company (OPC) workbench map (concept diagram)</strong>: Three fixed spaces + unlimited cross-domain projects + BYO compute & opt-in remote reach.</sub>
-</div>
-
-- **My Space (Personal Base)**: Notes, personal memory, diary-aggregated progress, reminders, diet logs, Tech Daily briefings, and custom personal pages.
-- **My Company (OPC Operations Hub)**: Real blocker overview (no fabricated health scores—every item drills down to original records), business projects, monthly bank/receipt ledgers, standalone content creation, observable publishing, publication metrics, and customer/after-sales tracking.
-- **Project Management (R&D Overview)**: Read-only aggregation of multi-project progress, daily Markdown journals, and GitHub commits/releases with side-by-side AI Q&A.
-- **BYO AI & Three Opt-In Remote Channels**:
-  - Switch freely among **Local Codex (Default)**, **Studio Built-In Claude**, **Local Claude**, **Local agy**, and **OpenCode** with isolated credentials and explicit error reporting (never silently falling back to burn another account's quota).
-  - Enable on demand: **Hosts / SSH & noVNC Remote Desktop (no login)**, **CodexHost Remote Projects (no login, read-only files)**, and **CCLink Managed Remote (optional login, pairing with open-source [`AwsomeName/agent`](https://github.com/AwsomeName/agent))**.
+> **Built to Expand Across Disciplines**: The same three-pane architecture (visual artifact + solver adapter + verifiable run evidence + right-pane AI control) extends naturally to broader scientific and engineering domains. Design specs are already drafted in the repo for **AI Chips (memristor/SPICE)**, **Bionic Brain (connectome simulation)**, and **Remote Robotics Simulation (Isaac Sim / MuJoCo / ROS)** (design stage, not yet implemented), paving the way toward **protein modeling, biochemistry, and materials science**.
 
 ---
 
@@ -123,7 +150,7 @@ Instead of locking every profession into static menus, Studio lets users shape t
 
 ### Process Isolation & Single Source of Truth
 
-CCLink Studio enforces `contextIsolation: true` and `nodeIntegration: false`. The renderer cannot touch the filesystem, child processes, or secrets directly; every request passes through a typed `preload` allowlist and runtime schema validation before the Electron main process arbitrates state and permissions.
+CCLink Studio enforces `contextIsolation: true` and `nodeIntegration: false`. The renderer has no direct access to the filesystem, child processes, or secrets; all calls pass through a typed `preload` allowlist and runtime schema validation before the main process arbitrates state and permissions.
 
 ```mermaid
 flowchart LR
@@ -151,11 +178,11 @@ flowchart LR
 
 | Dimension | Our Choice | Why |
 | --- | --- | --- |
-| **Local-First, Zero Login Wall** | All local capabilities are free forever and boot standalone from one repo; remote channels activate strictly on demand | Personal and OPC assets must keep working offline and never be held hostage by cloud outages or logins |
-| **No OS Keychain (`NO_SYSTEM_KEYCHAIN`)** | App runtime never touches macOS Keychain or `safeStorage`; user API keys live in restricted local files, while local CLI logins stay owned by each CLI | Eliminates keychain prompt fatigue, avoids cross-tool credential contamination, and keeps OSS builds runnable out of the box |
-| **One Permission Broker & Shared Core** | Every Agent backend and UI shares the same main-process authorization (`Strict / Auto / Full Access`, with a toolless independent AI reviewer in `Auto`); fixed spaces, local projects, and remote workspaces share one switch/restore/command engine | Prevents secondary hidden allowlists, parallel forked implementations, and stale UI state overwriting live background work |
-| **Evidence Over AI Self-Reports** | PCB edits, 3D rebuilds, publishing, and deploys advance only on real tool receipts and verification checks; CAPTCHAs, payments, legal notices, account changes, and out-of-scope deletes always pause for a human | Keeps automation trustworthy; read-only originals and atomic writes prevent half-baked corruption |
-| **Thin Installer & Graceful Degradation** | Heavy external engines aren't stuffed into the DMG: managed Claude runtime, OCCT WASM, and scrcpy install on demand; KiCad / FFmpeg / adb delegate to local installations; missing tools degrade only their own capability | Keeps installer size lean and ensures missing optional tools never block app startup |
+| **Local-First, Zero Login Wall** | All local capabilities are free forever and boot standalone from one repo; remote channels activate strictly on demand | Personal and OPC assets must keep working offline and never be locked behind cloud outages or logins |
+| **No OS Keychain (`NO_SYSTEM_KEYCHAIN`)** | App runtime never touches macOS Keychain or `safeStorage`; user API keys live in restricted local files, while local CLI logins stay owned by each CLI | Eliminates keychain prompts, prevents cross-tool credential leaks, and keeps OSS builds runnable out of the box |
+| **One Permission Broker & Shared Core** | Every Agent backend and UI shares the same main-process authorization (`Strict / Auto / Full Access`, with a toolless independent AI reviewer in `Auto`); fixed spaces, local projects, and remote workspaces share one switch/restore/command engine | Prevents secondary hidden allowlists, forked implementations, and stale UI state overwriting live runs |
+| **Evidence Over AI Self-Reports** | PCB edits, 3D rebuilds, publishing, and deploys advance only on real tool receipts and verification checks; CAPTCHAs, payments, legal notices, account changes, and out-of-scope deletes always pause for a human | Keeps automation trustworthy; read-only originals and atomic writes prevent corrupted state |
+| **Thin Installer & Graceful Degradation** | Managed Claude runtime, OCCT WASM, and scrcpy install on demand; KiCad / FFmpeg / adb delegate to local installations; missing tools degrade only their own capability | Keeps installer size lean and ensures missing optional tools never block app startup |
 | **Cross-Workspace & Native-View Guards** | Workspace switches carry generation tokens to drop stale responses; browser automation binds `workspace + session + run + tab + profile`; main process owns native browser view bounds with a top protection line | Eliminates cross-project write races, wrong-tab automation, and native browser views occluding the tab bar |
 
 ### Core Tech Stack
