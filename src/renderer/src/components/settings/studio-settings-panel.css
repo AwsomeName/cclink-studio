@@ -14,7 +14,7 @@
   display: flex;
   overflow: hidden;
 }
-.studio-settings-panel .studio-settings-sidebar {
+.studio-settings-panel .settings-page .studio-settings-sidebar {
   display: flex;
   padding: 0;
   overflow: hidden;
@@ -24,7 +24,7 @@
     width 200ms ease-out,
     opacity 200ms ease-out;
 }
-.studio-settings-panel .studio-settings-sidebar.collapsed {
+.studio-settings-panel .settings-page .studio-settings-sidebar.collapsed {
   border-right: 0;
 }
 .studio-settings-sidebar-inner {

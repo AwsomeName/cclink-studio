@@ -7,6 +7,8 @@ import { useCommandStore } from '../../stores/command-store'
 import { SettingsPage } from './SettingsPage'
 import { SettingsAgentBanner } from './SettingsAgentBanner'
 import { useAppPageStore } from '../../stores/app-page-store'
+import { useUIStore } from '../../stores/ui-store'
+import { revealProjectChat } from '../../features/agent-conversations/project-conversations'
 import { searchSettings, settingRoute, settingTarget } from './settings-search'
 
 beforeEach(() => {
@@ -284,5 +286,14 @@ describe('统一三栏壳层模式', () => {
     const markup = renderToStaticMarkup(<SettingsAgentBanner section={section} />)
     expect(markup).toContain('当前对话所属：')
     expect(markup).toContain('Studio 全局设置 › 通用 › 编辑器')
+  })
+
+  it('在全局设置页内新建或展开对话时留在设置页，并收起联网搜索抽屉', () => {
+    useAppPageStore.setState({ page: 'settings', searchAgentOpen: true })
+    useUIStore.setState({ agentPanelMode: 'hidden' })
+    revealProjectChat()
+    expect(useAppPageStore.getState().page).toBe('settings')
+    expect(useAppPageStore.getState().searchAgentOpen).toBe(false)
+    expect(useUIStore.getState().agentPanelMode).toBe('right')
   })
 })

@@ -139,8 +139,13 @@ export function activeProjectSource(workspace: WorkspaceRef) {
 
 export function revealProjectChat(source?: string) {
   const app = useAppPageStore.getState()
-  if (source) app.openProjectHub()
-  else app.showWorkbench()
+  if (app.page === 'settings') {
+    if (app.searchAgentOpen) useAppPageStore.setState({ searchAgentOpen: false })
+  } else if (source) {
+    app.openProjectHub()
+  } else {
+    app.showWorkbench()
+  }
   useUIStore.getState().showAgentChat()
 }
 

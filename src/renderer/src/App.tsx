@@ -298,7 +298,7 @@ function MainLayout(): React.ReactElement {
   const sidebarContentVisible = sidebarVisible
   const diaryWorkspaceType = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type)
   const showNavigation = isProjectNavPanel(activePanel)
-  // 顶栏「项目导览」三态：设置页内收起/展开设置导航；工作台与项目管埋按导览/子面板切换。
+  // 顶栏「项目导览」三态：设置页内收起/展开设置导航；工作台与项目管理按导览/子面板切换。
   const projectNavLabel = inSettings
     ? sidebarVisible
       ? '收起设置导航'
@@ -684,7 +684,10 @@ function MainLayout(): React.ReactElement {
           </button>
           <CclinkAccountEntry />
           <BotTopbarActions
-            reveal={revealChatLayout}
+            reveal={() => {
+              if (searchAgentOpen) useAppPageStore.setState({ searchAgentOpen: false })
+              revealChatLayout()
+            }}
             visible={botVisible}
             collapse={collapseChatPanel}
           />
@@ -697,6 +700,7 @@ function MainLayout(): React.ReactElement {
                 listVisible ? (agentCollapsible ? '收起项目会话列表' : '返回会话') : '项目会话列表'
               }
               onClick={() => {
+                if (searchAgentOpen) useAppPageStore.setState({ searchAgentOpen: false })
                 cancelPendingDeskSelection()
                 revealChatLayout()
                 useUIStore.getState().toggleAgentSessions(agentCollapsible)
@@ -716,6 +720,7 @@ function MainLayout(): React.ReactElement {
               aria-label={chatVisible && agentCollapsible ? '收起对话面板' : '当前对话'}
               onClick={() => {
                 if (chatVisible) return collapseChatPanel()
+                if (searchAgentOpen) useAppPageStore.setState({ searchAgentOpen: false })
                 cancelPendingDeskSelection()
                 if (botSelected) ensureProjectConversation(activeWorkspaceRef)
                 revealAgentChatAndFocus()

@@ -100,6 +100,11 @@ export function BotTopbarActions({
             reveal()
             void openOwnerDesk(id)
           } else if (blocked.length) {
+            const app = useAppPageStore.getState()
+            if (app.page === 'settings') {
+              app.showWorkbench()
+              if (useAppPageStore.getState().page === 'settings') return
+            }
             reveal()
             openOwnerAffair(blocked[0].id)
             revealCurrentChat()
