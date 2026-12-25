@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { CodexHostSessionSummary, CodexHostSessionView } from '@shared/codexhost-session'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { useTabStore } from '../../stores/tab-store'
 import {
   useCodexHostSessionStore as host,
   cancelHostSwitch,
@@ -371,4 +372,159 @@ it('returns directly to the predecessor when switching back to the source AI and
     kind: 'blocked',
     reason: '前段会话轮次已变化，请返回原段核对后再切换',
   })
+})
+
+it('locks both current and predecessor sessions during pivoted handoff and keeps pinned or non-empty segments', async () => {
+  const third: CodexHostSessionSummary = {
+    ...source,
+    id: 'c',
+    harness: 'antigravity',
+    handoff: {
+      sourceId: 'a',
+      sourceHarness: 'codex',
+      createdAt: 3,
+      included: 1,
+      boundary: 1,
+      omitted: 0,
+    },
+  }
+  const sourceView: CodexHostSessionView = {
+    epoch: 'e',
+    session: source,
+    link: 'online',
+    turns: [{ id: 't', items: [{ id: 'u1', kind: 'user', text: 'hi' }], state: 'completed' }],
+    interactions: [],
+  }
+  const failedHandedOffView: CodexHostSessionView = {
+    epoch: 'e',
+    session: target,
+    link: 'online',
+    turns: [
+      {
+        id: 'tb1',
+        state: 'failed',
+        items: [{ id: 'ub1', kind: 'user', text: '重试这句' }],
+      },
+    ],
+    interactions: [],
+  }
+  let releaseList!: () => void
+  const listWait = new Promise<void>((resolve) => {
+    releaseList = resolve
+  })
+  const dataAfter = {
+    machineName: 'Machine',
+    link: 'online' as const,
+    chatEnabled: true,
+    sessions: [source, target, third],
+  }
+  const handoff = vi.fn().mockResolvedValue({ success: true, value: third })
+  const removeSession = vi.fn().mockResolvedValue({ success: true, value: null })
+  vi.stubGlobal('window', {
+    cclinkStudio: {
+      codexHostWorkspace: {
+        handoff,
+        removeSession,
+        readSession: vi.fn(async ({ sessionId }: { sessionId: string }) => ({
+          success: true,
+          value:
+            sessionId === 'a'
+              ? sourceView
+              : sessionId === 'b'
+                ? failedHandedOffView
+                : { epoch: 'e', session: third, link: 'online', turns: [], interactions: [] },
+        })),
+        listSessions: vi.fn(async () => {
+          await listWait
+          return { success: true, value: dataAfter }
+        }),
+      },
+    },
+  })
+  host.setState({
+    workspaces: {
+      [workspaceRefKey(ref)!]: {
+        selectedSessionId: 'b',
+        data: { ...dataAfter, sessions: [source, target] },
+      },
+    },
+    views: { a: sourceView, b: failedHandedOffView },
+    links: { mac: 'online' },
+    // Whitespace-only draft must not block carrying over the failed first user prompt.
+    drafts: { b: { text: '   ', images: [] } },
+  })
+  const open = vi.fn((id: string) => {
+    host.setState((s) => ({
+      workspaces: {
+        ...s.workspaces,
+        [workspaceRefKey(ref)!]: { ...s.workspaces[workspaceRefKey(ref)!]!, selectedSessionId: id },
+      },
+    }))
+  })
+
+  const switching = requestHostSwitch(
+    {
+      ref,
+      sessionId: 'a',
+      epoch: 'e',
+      turnId: 't',
+      completedTurnId: 't',
+      target: 'antigravity',
+    },
+    () => true,
+    open,
+    'b',
+  )
+  await Promise.resolve()
+  await Promise.resolve()
+  // While loadWorkspace is in flight, both the current segment and predecessor remain locked.
+  expect(host.getState().pendingActions.b).toBeDefined()
+  expect(host.getState().pendingActions.a).toBeDefined()
+  releaseList()
+  await switching
+  expect(host.getState().pendingActions.b).toBeUndefined()
+  expect(host.getState().pendingActions.a).toBeUndefined()
+  expect(host.getState().drafts.c?.text).toBe('重试这句')
+  // Non-empty failed segment must never be pruned.
+  expect(removeSession).not.toHaveBeenCalled()
+
+  // Even for an empty handed-off segment, never prune while a pinned workbench tab points to it.
+  useTabStore.setState({
+    tabs: [
+      {
+        id: 'tab-b',
+        title: 'same',
+        type: 'remote-conversation',
+        workspaceRef: ref,
+        remoteConversation: { sessionId: 'b' },
+      } as never,
+    ],
+  })
+  host.setState({
+    workspaces: {
+      [workspaceRefKey(ref)!]: {
+        selectedSessionId: 'b',
+        data: { ...dataAfter, sessions: [source, target] },
+      },
+    },
+    views: {
+      a: sourceView,
+      b: { epoch: 'e', session: target, link: 'online', turns: [], interactions: [] },
+    },
+    drafts: {},
+  })
+  try {
+    expect(
+      returnToHandoffSource({
+        ref,
+        sessionId: 'b',
+        sourceId: 'a',
+        current: () => true,
+        open,
+      }),
+    ).toBe(true)
+    expect(removeSession).not.toHaveBeenCalled()
+  } finally {
+    useTabStore.setState({ tabs: [], activeTabId: null })
+  }
 })

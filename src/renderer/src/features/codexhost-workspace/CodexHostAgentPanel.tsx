@@ -363,7 +363,10 @@ function CodexHostController({
           state.pendingActions[handoffSourceId] ||
           state.handoffs[handoffSourceId] ||
           state.held[handoffSourceId] ||
-          state.awaitingRead[handoffSourceId],
+          state.awaitingRead[handoffSourceId] ||
+          state.outboxes[handoffSourceId]?.dispatchId ||
+          state.outboxes[handoffSourceId]?.replacement ||
+          ['pending', 'unknown'].includes(state.steering[handoffSourceId]?.status ?? ''),
         )
       : false,
   )
@@ -371,7 +374,7 @@ function CodexHostController({
   const needsPivotSource = Boolean(
     sessionId &&
     handoffSourceId &&
-    hasStream &&
+    link === 'online' &&
     view &&
     !view.turns.some((turn) => turn.state === 'completed') &&
     (!handoffSourceView || handoffSourceView.historyIncomplete) &&
@@ -379,12 +382,15 @@ function CodexHostController({
     !handoffSourceRestoring,
   )
   useEffect(() => {
-    if (!needsPivotSource || !handoffSourceId) return
-    const key = JSON.stringify([sessionId, handoffSourceId, link])
+    if (!needsPivotSource || !handoffSourceId) {
+      loadedPivotSource.current = null
+      return
+    }
+    const key = JSON.stringify([sessionId, handoffSourceId])
     if (loadedPivotSource.current === key) return
     loadedPivotSource.current = key
     void useCodexHostSessionStore.getState().loadSession(handoffSourceId, false)
-  }, [needsPivotSource, sessionId, handoffSourceId, link])
+  }, [needsPivotSource, sessionId, handoffSourceId])
   const lastTurn = view?.turns.at(-1)
   // A fast Host may already be done in the first snapshot. The receipt binds
   // the composer to its exact turn before that read, including a new session.
@@ -710,7 +716,6 @@ function CodexHostController({
       !connected ||
       probing ||
       !allowSwitch ||
-      switchReason ||
       target === selectedAI ||
       !options.some((option) => option.id === target && option.ready)
     )
@@ -739,7 +744,7 @@ function CodexHostController({
         },
       }
     }
-    if (currentPivot) return
+    if (currentPivot || switchBlock(sessionId, workspaceRef)) return
     if (!view?.epoch || !lastTurn) return
     const completedTurnId = active
       ? lastTurn.id
@@ -1428,7 +1433,17 @@ function CodexHostController({
               onStartNewSession={startNewWithAI}
               onHandoff={confirmHandoff}
               onCancelReservation={() => sessionId && cancelHostSwitch(sessionId)}
-              onRefresh={() => setProbeRequest({ refresh: true })}
+              onRefresh={() => {
+                setProbeRequest({ refresh: true })
+                if (
+                  handoffSourceId &&
+                  view &&
+                  !view.turns.some((turn) => turn.state === 'completed')
+                ) {
+                  loadedPivotSource.current = null
+                  void useCodexHostSessionStore.getState().loadSession(handoffSourceId, false)
+                }
+              }}
               onOpenSettings={() =>
                 useAppPageStore.getState().openSettings('codexhost:' + workspaceRef.endpointId)
               }

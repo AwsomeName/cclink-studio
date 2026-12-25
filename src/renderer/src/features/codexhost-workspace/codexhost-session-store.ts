@@ -1772,34 +1772,38 @@ function transferDraftBetweenSegments(
   toId: string,
   expectedDraft: Draft | undefined,
   includeLastUserTurn: boolean,
+  notifyQueue = false,
 ): void {
   const state = host.getState()
   const notices: string[] = []
   const targetDraft = state.drafts[toId]
   const hasTargetDraft = Boolean(targetDraft?.text.trim() || targetDraft?.images.length)
-  if (expectedDraft?.text) {
+  if (expectedDraft?.text.trim()) {
     if (!hasTargetDraft) {
       state.updateDraft(toId, () => ({ text: expectedDraft.text, images: [] }))
       state.updateDraft(fromId, (d) => ({ ...d, text: '' }))
     } else {
       notices.push('目标已有草稿，原稿保留在原段')
     }
-  } else if (includeLastUserTurn) {
-    const userItem = lastUserItem(state.views[fromId])
-    const userText = userItem?.text ?? ''
-    const userImageCount = userItem
-      ? Math.max(userItem.images ?? 0, userItem.imageAssetIds?.length ?? 0)
-      : 0
-    if (userText.trim()) {
-      if (hasTargetDraft) notices.push('目标已有草稿，未带入上一轮输入')
-      else state.updateDraft(toId, () => ({ text: userText, images: [] }))
+  } else {
+    if (expectedDraft?.text) state.updateDraft(fromId, (d) => ({ ...d, text: '' }))
+    if (includeLastUserTurn) {
+      const userItem = lastUserItem(state.views[fromId])
+      const userText = userItem?.text ?? ''
+      const userImageCount = userItem
+        ? Math.max(userItem.images ?? 0, userItem.imageAssetIds?.length ?? 0)
+        : 0
+      if (userText.trim()) {
+        if (hasTargetDraft) notices.push('目标已有草稿，未带入上一轮输入')
+        else state.updateDraft(toId, () => ({ text: userText, images: [] }))
+      }
+      if (userImageCount > 0)
+        notices.push('原段中的 ' + userImageCount + ' 张图片未带入，需要时请重新添加')
     }
-    if (userImageCount > 0)
-      notices.push('原段中的 ' + userImageCount + ' 张图片未带入，需要时请重新添加')
   }
   if (expectedDraft?.images.length) notices.push('图片保留在原段，需要时请重新添加')
   const queuedCount = host.getState().outboxes[fromId]?.items.length ?? 0
-  if (queuedCount > 0 && includeLastUserTurn)
+  if (queuedCount > 0 && (includeLastUserTurn || notifyQueue))
     notices.push('原段中的 ' + queuedCount + ' 条排队消息保留在原段')
   if (host.getState().terminalMounts[fromId]?.length)
     notices.push('终端挂载保留在原段，需要时请重新挂载')
@@ -1820,7 +1824,13 @@ export function returnToHandoffSource(input: {
   if (pivot?.kind !== 'ready' || pivot.sourceId !== sourceId) return false
   const state = host.getState()
   if (!codexHostTabSession(state, ref, sourceId)) return false
-  transferDraftBetweenSegments(sessionId, sourceId, state.drafts[sessionId], !pivot.isEmptySegment)
+  transferDraftBetweenSegments(
+    sessionId,
+    sourceId,
+    state.drafts[sessionId],
+    !pivot.isEmptySegment,
+    true,
+  )
   open(sourceId)
   pruneUnusedEmptyHandoff(sessionId, ref)
   return true
@@ -1996,10 +2006,21 @@ async function settleHostSwitch(ownerId: string) {
     useToastStore.getState().show(block ?? '轮次已变化或未成功完成，已取消交接', 'info')
     return
   }
-  const finish = state.beginAction(ownerId)
-  if (!finish) {
+  const finishOwner = state.beginAction(ownerId)
+  if (!finishOwner) {
     clearSwitch(ownerId, job)
     return
+  }
+  const finishSource = pivoted ? state.beginAction(input.sessionId) : undefined
+  if (pivoted && !finishSource) {
+    finishOwner()
+    clearSwitch(ownerId, job)
+    useToastStore.getState().show('前段会话正在处理其他操作，已取消交接', 'info')
+    return
+  }
+  const finish = () => {
+    finishSource?.()
+    finishOwner()
   }
   const sending: HostSwitch = { ...job, phase: 'sending' }
   host.setState({ handoffs: { ...state.handoffs, [ownerId]: sending } })
@@ -2021,7 +2042,6 @@ async function settleHostSwitch(ownerId: string) {
       belongsToRef(reply.value, input.ref)
     ) {
       clearSwitch(ownerId, sending)
-      finish()
       await openHandoffTarget(sending, reply.value)
         .then((opened) => {
           openedPivoted = pivoted && opened
@@ -2074,8 +2094,19 @@ export async function reconcileHostSwitch(
   const s = host.getState()
   const job = s.handoffs[ownerId]
   if (job?.phase !== 'unknown' || !current()) return
-  const finish = s.beginAction(ownerId)
-  if (!finish) return
+  const pivoted = job.fromSessionId !== job.input.sessionId
+  const finishOwner = s.beginAction(ownerId)
+  if (!finishOwner) return
+  const finishSource = pivoted ? s.beginAction(job.input.sessionId) : undefined
+  if (pivoted && !finishSource) {
+    finishOwner()
+    useToastStore.getState().show('前段会话正在处理其他操作，请稍后再核对', 'info')
+    return
+  }
+  const finish = () => {
+    finishSource?.()
+    finishOwner()
+  }
   let openedPivoted = false
   try {
     const result = await window.cclinkStudio.codexHostWorkspace.reconcileHandoff({
@@ -2084,15 +2115,13 @@ export async function reconcileHostSwitch(
     if (!result.success) throw Error(result.error.message)
     if (!result.value.length) throw Error('尚未找到匹配的目标，请稍后核对，未再次创建')
     clearSwitch(ownerId, job)
-    finish()
     if (
       result.value.length === 1 &&
       current() &&
       window.confirm('已找到同一来源和交接点的目标，打开该段？')
     ) {
       openedPivoted =
-        job.fromSessionId !== job.input.sessionId &&
-        (await openHandoffTarget({ ...job, current, open }, result.value[0]!))
+        pivoted && (await openHandoffTarget({ ...job, current, open }, result.value[0]!))
     } else {
       await s.loadWorkspace(job.input.ref, true)
       useToastStore.getState().show('请展开项目会话，逐段核对交接记录', 'info')
