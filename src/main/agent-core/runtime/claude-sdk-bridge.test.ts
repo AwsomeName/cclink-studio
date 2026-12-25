@@ -3,7 +3,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { buildForkWorkerEnv, buildWorkerProcessEnv, ClaudeSdkBridge } from './claude-sdk-bridge'
+import {
+  buildForkWorkerEnv,
+  buildWorkerProcessEnv,
+  ClaudeSdkBridge,
+  resolveDefaultWorkerScriptPath,
+} from './claude-sdk-bridge'
 import type { ClaudeSdkMessage } from './claude-transport-types'
 
 let tempRoot = ''
@@ -73,6 +78,7 @@ export function query({ prompt, options }) {
       yield {
         type: 'system',
         subtype: 'env_check',
+        workerPid: process.pid,
         workerRunAsNode: process.env.ELECTRON_RUN_AS_NODE ?? null,
         workerAnthropicKey: process.env.ANTHROPIC_API_KEY ?? null,
         workerConfigDir: process.env.CLAUDE_CONFIG_DIR ?? null,
@@ -225,7 +231,16 @@ describe('ClaudeSdkBridge + isolated claude-sdk-worker', () => {
     ).rejects.toThrow('显式绝对路径')
   })
 
-  it('clears ELECTRON_RUN_AS_NODE inside the worker and keeps studio-api-key env clean', async () => {
+  it('resolves default worker script path from both out/main and out/main/chunks', () => {
+    expect(resolveDefaultWorkerScriptPath('/app/out/main')).toBe(
+      '/app/out/main/claude-sdk-worker.js',
+    )
+    expect(resolveDefaultWorkerScriptPath('/app/out/main/chunks')).toBe(
+      '/app/out/main/claude-sdk-worker.js',
+    )
+  })
+
+  it('clears ELECTRON_RUN_AS_NODE inside the worker, keeps studio-api-key env clean, and exits without leaking worker', async () => {
     const bridge = createBridge()
     const active = await bridge.startQuery({
       lane: 'studio-api-key',
@@ -247,6 +262,10 @@ describe('ClaudeSdkBridge + isolated claude-sdk-worker', () => {
       passedExecutable: process.execPath,
       passedEnvRunAsNode: null,
     })
+    // Caller did NOT call active.close(); worker must still exit cleanly without leaking.
+    const workerPid = events[0].workerPid as number
+    expect(workerPid).toBeGreaterThan(0)
+    expect(await waitForPidDead(workerPid)).toBe(true)
   })
 
   it('supports bidirectional PreToolUse/canUseTool callbacks, supplement input, and control RPCs', async () => {

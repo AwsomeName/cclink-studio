@@ -273,6 +273,9 @@ export function ComponentManagementSettings({
   const storeRuntimeBusy = useClaudeComponentStatusStore((state) => state.runtimeBusy)
   const refreshClaudeStore = useClaudeComponentStatusStore((state) => state.refresh)
   const installClaudeSdk = useClaudeComponentStatusStore((state) => state.installSdk)
+  const installOrRepairManagedClaude = useClaudeComponentStatusStore(
+    (state) => state.installOrRepairManagedClaude,
+  )
   const [cadStatus, setCadStatus] = useState<CadBackendStatus | null>(null)
   const [runtimeResources, setRuntimeResources] = useState<RuntimeResourceStatus[]>([])
   const [busyOperation, setBusyOperation] = useState<{
@@ -337,10 +340,11 @@ export function ComponentManagementSettings({
           operation === 'check'
             ? await api.checkManagedClaude()
             : operation === 'install'
-              ? await api.installManagedClaude()
+              ? await installOrRepairManagedClaude(false)
               : operation === 'repair'
-                ? await api.repairManagedClaude()
+                ? await installOrRepairManagedClaude(true)
                 : await api.uninstallManagedClaude()
+        if (!result) return
         if (operation === 'check' && api.checkManagedClaudeSdk) {
           await api.checkManagedClaudeSdk()
         }
@@ -365,7 +369,7 @@ export function ComponentManagementSettings({
         setBusyOperation(null)
       }
     },
-    [loadSettings, refresh],
+    [installOrRepairManagedClaude, loadSettings, refresh],
   )
 
   const runRuntimeResourceOperation = useCallback(

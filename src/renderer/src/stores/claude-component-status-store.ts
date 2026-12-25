@@ -79,7 +79,7 @@ export const useClaudeComponentStatusStore = create<ClaudeComponentStatusState>(
       }
       if (!prev.sdkBusy && !prev.runtimeBusy) {
         next.lastError =
-          next.claudeSdk?.failure?.message ?? next.managedClaude?.failure?.message ?? prev.lastError
+          next.claudeSdk?.failure?.message ?? next.managedClaude?.failure?.message ?? null
       }
       return next
     })

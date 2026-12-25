@@ -129,7 +129,21 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
             type="button"
             className="settings-secondary-btn"
             disabled={sdkBusy}
-            onClick={() => void installClaudeSdk(claudeSdk.health === 'damaged')}
+            onClick={() => {
+              void installClaudeSdk(claudeSdk.health === 'damaged').then((result) => {
+                if (!result) return
+                if (result.success) {
+                  setNotice({
+                    error: false,
+                    text: status.enabled
+                      ? '已补装 Claude 适配组件（0.3.211）。请在下方「管理 Agent」中重启 Agent 后生效。'
+                      : '已补装 Claude 适配组件（0.3.211），开启远程访问后将自动启用远程 Claude。',
+                  })
+                } else if (result.error) {
+                  setNotice({ error: true, text: result.error })
+                }
+              })
+            }}
           >
             {sdkBusy
               ? claudeSdk.progress?.percent != null

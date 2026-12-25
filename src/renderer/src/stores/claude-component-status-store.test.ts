@@ -77,6 +77,11 @@ describe('useClaudeComponentStatusStore', () => {
     expect(installManagedClaudeSdk).toHaveBeenCalledOnce()
     expect(useClaudeComponentStatusStore.getState().claudeSdk?.health).toBe('healthy')
     expect(useClaudeComponentStatusStore.getState().sdkBusy).toBe(false)
+
+    // Stale error clears once a healthy refresh arrives.
+    useClaudeComponentStatusStore.setState({ lastError: 'stale network error' })
+    await useClaudeComponentStatusStore.getState().refresh()
+    expect(useClaudeComponentStatusStore.getState().lastError).toBeNull()
     vi.unstubAllGlobals()
   })
 })

@@ -53,6 +53,7 @@ interface LoadedSdkQuery extends AsyncIterable<ClaudeSdkMessage> {
 const DISCONNECT_KILL_GRACE_MS = 1_000
 
 let sdkModule: LoadedSdkModule | null = null
+let linesInterface: ReturnType<typeof createInterface> | null = null
 let activeQuery: LoadedSdkQuery | null = null
 let activeAbortController: AbortController | null = null
 let activeChild: ClaudeSpawnedProcess | null = null
@@ -69,6 +70,23 @@ const pendingCallbacks = new Map<
 function send(message: WorkerToMainMessage): void {
   if (process.stdout.destroyed || process.stdout.writableEnded) return
   process.stdout.write(`${JSON.stringify(message)}\n`)
+}
+
+function exitCleanlyAfterFlush(): void {
+  if (shuttingDown) return
+  shuttingDown = true
+  linesInterface?.close()
+  process.stdin.destroy()
+  const exit = (): void => {
+    process.exit(0)
+  }
+  if (process.stdout.writableNeedDrain) {
+    process.stdout.once('drain', exit)
+    const fallback = setTimeout(exit, 250)
+    fallback.unref()
+  } else {
+    setImmediate(exit)
+  }
 }
 
 function parseSdkPath(argv: string[]): string {
@@ -300,6 +318,7 @@ async function handleQueryStart(options: ClaudeQueryStartOptions): Promise<void>
     activeQuery = null
     activeAbortController = null
     activeChild = null
+    exitCleanlyAfterFlush()
   }
 }
 
@@ -400,6 +419,8 @@ async function handleSessionFork(
       id,
       error: error instanceof Error ? error.message : String(error),
     })
+  } finally {
+    exitCleanlyAfterFlush()
   }
 }
 
@@ -478,6 +499,7 @@ async function main(): Promise<void> {
   sdkModule = loaded as LoadedSdkModule
 
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
+  linesInterface = lines
   lines.on('line', (line) => {
     if (!line.trim()) return
     try {

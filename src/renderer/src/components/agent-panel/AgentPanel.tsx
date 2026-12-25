@@ -1294,6 +1294,9 @@ export function LocalAgentPanelController({
                                 )
                               : await installClaudeSdk(sdkDamaged)
                             if (result?.success) {
+                              if (needsBundle) {
+                                await useSettingsStore.getState().loadSettings()
+                              }
                               showToast(
                                 needsBundle
                                   ? '内置 Claude 已安装并启用'

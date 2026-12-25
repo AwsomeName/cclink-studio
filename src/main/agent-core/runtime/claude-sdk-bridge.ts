@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { isAbsolute, join } from 'node:path'
+import { basename, isAbsolute, join } from 'node:path'
 import type {
   ClaudeActiveQuery,
   ClaudeControlMethod,
@@ -67,7 +67,7 @@ export class ClaudeSdkBridge implements ClaudeTransport {
 
   constructor(options: ClaudeSdkBridgeOptions) {
     this.resolveSdkEntryPath = options.resolveSdkEntryPath
-    this.workerScriptPath = options.workerScriptPath ?? join(__dirname, 'claude-sdk-worker.js')
+    this.workerScriptPath = options.workerScriptPath ?? resolveDefaultWorkerScriptPath()
     this.execPath = options.execPath ?? process.execPath
     this.execArgv = options.execArgv ?? []
     this.runAsNode = options.runAsNode ?? true
@@ -260,26 +260,41 @@ class WorkerQuerySession implements ClaudeActiveQuery {
   close(): void {
     if (this.closed) return
     this.closed = true
-    writeWorkerMessage(this.worker, { type: 'query.close' })
-    try {
-      this.worker.stdin.end()
-    } catch {
-      // Stdin already closed.
+    const closedError = new Error('Claude SDK Worker 已关闭')
+    if (this.readyReject) {
+      this.readyReject(closedError)
+      this.readyReject = null
     }
-    const timer = setTimeout(() => terminateWorker(this.worker), WORKER_CLOSE_KILL_GRACE_MS)
-    timer.unref()
-    this.worker.once('exit', () => clearTimeout(timer))
+    if (this.startedReject) {
+      this.startedReject(closedError)
+      this.startedReject = null
+    }
+    writeWorkerMessage(this.worker, { type: 'query.close' })
+    this.endWorkerStdinAndScheduleCleanup(WORKER_CLOSE_KILL_GRACE_MS)
   }
 
   forceKill(): void {
     this.closed = true
+    const killedError = new Error('Claude SDK Worker 已强制终止')
+    if (this.readyReject) {
+      this.readyReject(killedError)
+      this.readyReject = null
+    }
+    if (this.startedReject) {
+      this.startedReject(killedError)
+      this.startedReject = null
+    }
     writeWorkerMessage(this.worker, { type: 'query.force_kill' })
+    this.endWorkerStdinAndScheduleCleanup(WORKER_FORCE_KILL_GRACE_MS)
+  }
+
+  private endWorkerStdinAndScheduleCleanup(graceMs: number): void {
     try {
       this.worker.stdin.end()
     } catch {
       // Stdin already closed.
     }
-    const timer = setTimeout(() => terminateWorker(this.worker), WORKER_FORCE_KILL_GRACE_MS)
+    const timer = setTimeout(() => terminateWorker(this.worker), graceMs)
     timer.unref()
     this.worker.once('exit', () => clearTimeout(timer))
   }
@@ -381,10 +396,13 @@ class WorkerQuerySession implements ClaudeActiveQuery {
         this.wakeIterator()
         return
       case 'query.end':
+        this.closed = true
         this.finishStream()
         this.rejectPendingControls(new Error('Claude 查询已结束'))
+        this.endWorkerStdinAndScheduleCleanup(WORKER_CLOSE_KILL_GRACE_MS)
         return
       case 'query.error': {
+        this.closed = true
         const error = new Error(message.message)
         if (this.startedReject) {
           this.startedReject(error)
@@ -392,6 +410,7 @@ class WorkerQuerySession implements ClaudeActiveQuery {
         }
         this.failStream(error)
         this.rejectPendingControls(error)
+        this.endWorkerStdinAndScheduleCleanup(WORKER_CLOSE_KILL_GRACE_MS)
         return
       }
       case 'control.response': {
@@ -490,6 +509,12 @@ class WorkerQuerySession implements ClaudeActiveQuery {
     this.eventWake = null
     wake?.()
   }
+}
+
+export function resolveDefaultWorkerScriptPath(baseDir = __dirname): string {
+  return basename(baseDir) === 'chunks'
+    ? join(baseDir, '..', 'claude-sdk-worker.js')
+    : join(baseDir, 'claude-sdk-worker.js')
 }
 
 export function buildWorkerProcessEnv(
