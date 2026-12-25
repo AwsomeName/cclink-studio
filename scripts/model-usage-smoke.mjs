@@ -4,9 +4,15 @@ import { createServer } from 'node:http'
 import { mkdtemp, readFile, rm, writeFile, mkdir, cp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
-import { query } from '@anthropic-ai/claude-agent-sdk'
 import { Worker } from 'node:worker_threads'
+
+const sdkPath = process.env.CCLINK_CLAUDE_SDK_PATH?.trim()
+if (!sdkPath) {
+  throw new Error('请通过环境变量 CCLINK_CLAUDE_SDK_PATH 指定已安装的 sdk.mjs 路径（ADR 0093）')
+}
+const { query } = await import(pathToFileURL(resolve(sdkPath)).href)
 
 const { ModelUsageStore } = await import('../src/main/usage/model-usage-store.ts')
 const { ModelUsageCollector } = await import('../src/main/usage/model-usage-collector.ts')

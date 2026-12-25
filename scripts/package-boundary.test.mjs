@@ -178,6 +178,33 @@ test('desktop packages keep Claude Runtime out of the app bundle', () => {
   assert.match(releaseWorkflow, /test ! -e "\$app_path\/Contents\/Resources\/agent-runtime"/)
 })
 
+test('desktop packages and main/preload source never bundle or import @anthropic-ai/claude-agent-sdk (ADR 0093)', () => {
+  assert.equal(packageJson.dependencies?.['@anthropic-ai/claude-agent-sdk'], undefined)
+  assert.equal(packageJson.devDependencies?.['@anthropic-ai/claude-agent-sdk'], undefined)
+  assert.equal(packageJson.optionalDependencies?.['@anthropic-ai/claude-agent-sdk'], undefined)
+  assert.throws(
+    () =>
+      afterPack.verifyArchive([
+        '/out/renderer/pptx-preview.html',
+        '/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs',
+      ]),
+    /Forbidden proprietary SDK file/,
+  )
+  const runtimeSourceFiles = [
+    ...collectSourceFiles(join(projectRoot, 'src', 'main')),
+    ...collectSourceFiles(join(projectRoot, 'src', 'preload')),
+  ].filter((file) => !file.endsWith('.test.ts') && !file.endsWith('.test.tsx'))
+  const sdkImport =
+    /(?:from\s+|import\s*\(|require\s*\()\s*['"]@anthropic-ai\/claude-agent-sdk(?:['"/])/
+  for (const file of runtimeSourceFiles) {
+    assert.doesNotMatch(
+      readFileSync(file, 'utf8'),
+      sdkImport,
+      `${file} must not import @anthropic-ai/claude-agent-sdk directly`,
+    )
+  }
+})
+
 test('local packaging rejects a malformed app archive before reporting success', () => {
   assert.match(localPackageScript, /app\.asar\/package\.json/)
   assert.match(localPackageScript, /JSON\.parse/)

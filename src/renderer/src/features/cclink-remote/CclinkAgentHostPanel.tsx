@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type {
   CclinkAgentHostPhase,
   CclinkAgentHostResult,
   CclinkAgentHostStatus,
 } from '@shared/ipc/cclink-agent-host'
 import { Toggle } from '../../components/common/Toggle'
+import { useClaudeComponentStatusStore } from '../../stores/claude-component-status-store'
 import { useAgentHostStatus, useAgentHostStatusStore } from './cclink-agent-host-status'
 import { idSuffix } from './CclinkHostList'
 
@@ -25,8 +26,16 @@ type Action = 'enable' | 'disable' | 'pair' | 'update' | 'restart' | 'reset'
 export function CclinkAgentHostPanel(): React.ReactElement | null {
   const api = window.cclinkStudio.cclinkAgentHost
   const status = useAgentHostStatus()
+  const claudeSdk = useClaudeComponentStatusStore((s) => s.claudeSdk)
+  const sdkBusy = useClaudeComponentStatusStore((s) => s.sdkBusy)
+  const refreshClaudeSdk = useClaudeComponentStatusStore((s) => s.refresh)
+  const installClaudeSdk = useClaudeComponentStatusStore((s) => s.installSdk)
   const setStatus = (next: CclinkAgentHostStatus): void =>
     useAgentHostStatusStore.getState().set(next)
+
+  useEffect(() => {
+    void refreshClaudeSdk()
+  }, [refreshClaudeSdk])
   const [busy, setBusy] = useState<Action | null>(null)
   const [pairing, setPairing] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -107,6 +116,29 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
       )}
       {status.detail && <p>{status.detail}</p>}
       <p>输入另一台 Studio 或手机生成的码。退出 Studio 停止托管。</p>
+      {claudeSdk && claudeSdk.health !== 'healthy' && (
+        <div className="rd-sdk-notice" role="status">
+          <div className="rd-sdk-notice-body">
+            <strong>远程 Claude 能力缺少适配组件（约 1 MB）</strong>
+            <span>
+              不影响远程文件浏览与终端；补装约 1 MB 适配组件后即可在远程任务中使用 Claude（无需下载
+              240 MB 托管运行时）。
+            </span>
+          </div>
+          <button
+            type="button"
+            className="settings-secondary-btn"
+            disabled={sdkBusy}
+            onClick={() => void installClaudeSdk(claudeSdk.health === 'damaged')}
+          >
+            {sdkBusy
+              ? claudeSdk.progress?.percent != null
+                ? `安装中 ${claudeSdk.progress.percent}%`
+                : '安装中…'
+              : '一键补装 (1MB)'}
+          </button>
+        </div>
+      )}
       <div className="rd-row">
         {canPair && (
           <button

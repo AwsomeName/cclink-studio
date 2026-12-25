@@ -56,6 +56,7 @@ import {
   type AgentResourceCandidate,
   type AgentSkillCandidate,
 } from '../../features/agent-conversations/view-model'
+import { useClaudeComponentStatusStore } from '../../stores/claude-component-status-store'
 import { useStudioPermission } from '../../features/agent-composer/use-studio-permission'
 import type { BrowserActionLog, BrowserTaskRun } from '@shared/ipc/browser'
 import type { AgentCapabilityStatus } from '@shared/agent-protocol'
@@ -562,6 +563,27 @@ export function LocalAgentPanelController({
   const handleOpenAgentSettings = useCallback(() => {
     openTab({ type: 'settings', title: 'Agent 设置', icon: '⚙️', settingsSection: 'agent' })
   }, [openTab])
+
+  const handleOpenComponentsSettings = useCallback(() => {
+    openTab({ type: 'settings', title: '组件管理', icon: '🧩', settingsSection: 'components' })
+  }, [openTab])
+
+  const claudeSdkStatus = useClaudeComponentStatusStore((s) => s.claudeSdk)
+  const managedClaudeStatus = useClaudeComponentStatusStore((s) => s.managedClaude)
+  const claudeSdkBusy = useClaudeComponentStatusStore((s) => s.sdkBusy)
+  const claudeRuntimeBusy = useClaudeComponentStatusStore((s) => s.runtimeBusy)
+  const refreshClaudeComponents = useClaudeComponentStatusStore((s) => s.refresh)
+  const installClaudeSdk = useClaudeComponentStatusStore((s) => s.installSdk)
+  const installManagedClaude = useClaudeComponentStatusStore((s) => s.installOrRepairManagedClaude)
+  const activeRuntimeForClaude = (
+    activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
+  ).kind
+  const isClaudeRuntimeSelected =
+    activeRuntimeForClaude === 'claude-local' || activeRuntimeForClaude === 'claude-code'
+
+  useEffect(() => {
+    if (isClaudeRuntimeSelected) void refreshClaudeComponents()
+  }, [isClaudeRuntimeSelected, refreshClaudeComponents])
 
   const timelineKey = `local:${workspaceRefKey(activeWorkspaceRef)}:${activeConversationId}`
   const diagnostics = useConversationDiagnostics(timelineKey, async () => {
@@ -1209,6 +1231,91 @@ export function LocalAgentPanelController({
                   ],
                 },
               ]
+            : []),
+          ...(!reading &&
+          isClaudeRuntimeSelected &&
+          claudeSdkStatus &&
+          (activeRuntimeForClaude === 'claude-local'
+            ? claudeSdkStatus.health !== 'healthy'
+            : claudeSdkStatus.health !== 'healthy' ||
+              (settings.claudeRuntimeSource === 'managed' &&
+                managedClaudeStatus?.supported &&
+                managedClaudeStatus.health !== 'healthy'))
+            ? (() => {
+                const busy = claudeSdkBusy || claudeRuntimeBusy
+                const percent =
+                  claudeSdkStatus.progress?.percent ?? managedClaudeStatus?.progress?.percent
+                const runtimeReady = managedClaudeStatus?.health === 'healthy'
+                const sdkDamaged = claudeSdkStatus.health === 'damaged'
+                const needsBundle =
+                  activeRuntimeForClaude === 'claude-code' &&
+                  settings.claudeRuntimeSource === 'managed' &&
+                  Boolean(managedClaudeStatus?.supported) &&
+                  !runtimeReady
+                const title =
+                  activeRuntimeForClaude === 'claude-local'
+                    ? sdkDamaged
+                      ? 'Claude 适配组件损坏（约 1 MB）'
+                      : '缺少 Claude 适配组件（约 1 MB）'
+                    : needsBundle
+                      ? '内置 Claude 尚未安装（约 241 MB）'
+                      : '内置 Claude 需补装适配组件（仅补 1 MB）'
+                const detail =
+                  activeRuntimeForClaude === 'claude-local'
+                    ? '本机 Claude 需要该隔离适配组件运行；无需下载 240 MB 托管运行时，点击一次即可完成。'
+                    : needsBundle
+                      ? '将一次安装并启用 Claude 适配组件（1 MB）与独立托管运行时（240 MB），与 Claude 桌面版目录完全隔离。'
+                      : '检测到已安装托管运行时，只需补装约 1 MB 适配组件即可恢复使用，不重复下载 240 MB。'
+                const actionLabel = busy
+                  ? percent !== null && percent !== undefined
+                    ? `正在安装 ${percent}%`
+                    : '正在安装…'
+                  : needsBundle
+                    ? '一键安装并启用'
+                    : activeRuntimeForClaude === 'claude-local'
+                      ? '一键安装（约 1 MB）'
+                      : '一键补装（约 1 MB）'
+                return [
+                  {
+                    id: 'claude-component-missing',
+                    tone: 'warning' as const,
+                    title,
+                    detail,
+                    actions: [
+                      {
+                        id: 'install-claude-component',
+                        label: actionLabel,
+                        disabled: busy || loading,
+                        onInvoke: () => {
+                          void (async () => {
+                            const result = needsBundle
+                              ? await installManagedClaude(
+                                  managedClaudeStatus?.health === 'damaged',
+                                )
+                              : await installClaudeSdk(sdkDamaged)
+                            if (result?.success) {
+                              showToast(
+                                needsBundle
+                                  ? '内置 Claude 已安装并启用'
+                                  : 'Claude 适配组件已安装，可直接发送消息',
+                                'success',
+                              )
+                            } else if (result?.error) {
+                              showToast(result.error, 'error')
+                            }
+                          })()
+                        },
+                      },
+                      {
+                        id: 'open-component-management',
+                        label: '查看组件管理',
+                        disabled: false,
+                        onInvoke: handleOpenComponentsSettings,
+                      },
+                    ],
+                  },
+                ]
+              })()
             : []),
           ...(!activeRole
             ? [

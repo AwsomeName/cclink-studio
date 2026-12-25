@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { _electron as electron } from 'playwright-core'
 
 // Real Electron + real Claude, with only a loopback API and disposable credentials.
@@ -131,7 +132,11 @@ function inspectStoredSession(configDir, sessionId) {
           listed: (await listSessions()).some(session => session.sessionId === id),
           messageCount: (await getSessionMessages(id)).length,
         }));`,
-        import.meta.resolve('@anthropic-ai/claude-agent-sdk'),
+        process.env.CCLINK_CLAUDE_SDK_PATH
+          ? pathToFileURL(resolve(process.env.CCLINK_CLAUDE_SDK_PATH)).href
+          : pathToFileURL(
+              join(userData, 'runtime-components', 'claude-sdk', '0.3.211', 'sdk.mjs'),
+            ).href,
         sessionId,
       ],
       {

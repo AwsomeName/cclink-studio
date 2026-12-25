@@ -43,10 +43,23 @@ const rendererBuildOnlyDependencies = [
 // PPTX embeds these transitive libraries in its offline frame.
 const bundledModules = new Set([...rendererBuildOnlyDependencies, 'echarts', 'zrender'])
 
+// Proprietary SDK must never be redistributed inside app.asar (ADR 0093).
+const forbiddenPackagePrefixes = ['@anthropic-ai/claude-agent-sdk']
+
 // Check the archive index, including entries that electron-builder unpacks.
 function verifyArchive(entries) {
   const paths = entries.map((name) => name.replaceAll('\\', '/').replace(/^\//, ''))
   if (!paths.includes('out/renderer/pptx-preview.html')) throw Error('Missing offline PPTX frame')
+  const forbidden = paths.find((path) => {
+    const module = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/g
+    for (const [, name] of path.matchAll(module)) {
+      if (forbiddenPackagePrefixes.some((prefix) => name === prefix || name.startsWith(prefix + '-'))) {
+        return true
+      }
+    }
+    return false
+  })
+  if (forbidden) throw Error('Forbidden proprietary SDK file in app.asar: ' + forbidden)
   const extra = paths.find((path) => {
     if (/\.(?:map|tsbuildinfo|d\.[cm]?ts)$/i.test(path)) return true
     const module = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/g

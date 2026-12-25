@@ -1,11 +1,10 @@
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
+import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { query } from '@anthropic-ai/claude-agent-sdk'
 import { expect, it } from 'vitest'
 import {
   buildOwnLoginClaudeEnvironment,
@@ -60,11 +59,17 @@ it.skipIf(process.platform !== 'darwin')(
 it.skipIf(process.platform !== 'darwin' || process.env.CCLINK_TEST_OWNER_SANDBOX !== '1')(
   'initializes the real Claude SDK subprocess with the credential guard enabled',
   async () => {
-    const require = createRequire(import.meta.url)
-    const sdkRequire = createRequire(require.resolve('@anthropic-ai/claude-agent-sdk'))
-    const executable = sdkRequire.resolve(
-      '@anthropic-ai/claude-agent-sdk-darwin-' + process.arch + '/claude',
-    )
+    const sdkPath = process.env.CCLINK_CLAUDE_SDK_PATH
+    const executable = process.env.CCLINK_CLAUDE_EXECUTABLE_PATH
+    if (!sdkPath || !executable) {
+      throw new Error('CCLINK_CLAUDE_SDK_PATH and CCLINK_CLAUDE_EXECUTABLE_PATH are required')
+    }
+    const { query } = (await import(pathToFileURL(sdkPath).href)) as {
+      query: (input: { prompt: unknown; options: Record<string, unknown> }) => {
+        initializationResult: () => Promise<{ commands: unknown }>
+        close: () => void
+      }
+    }
     await withClaudeProbeEnvironment(async (env) => {
       const input = new PassThrough({ objectMode: true })
       const runtime = query({

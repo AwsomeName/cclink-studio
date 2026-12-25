@@ -168,6 +168,7 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 
 - [0092 本机 agy 作为普通会话的算力位](0092-local-agy-session-slot.md) accepted。修订 0030，普通本地会话可切到 agy，agy 也参与排序和自动接手。沿用统一授权和会话交接，不设 agy 专属权限限制。
 
-- [0093 按需下载并在独立子进程中运行 Claude Agent SDK](0093-isolated-managed-claude-sdk-worker.md) accepted（阶段 1–3 已实现，待阶段 4–5 与真机验收）。移出 `package.json` 与 `app.asar`，按固定哈希下载 ~920KB `claude-sdk` 并在独立 `ELECTRON_RUN_AS_NODE` Worker 中运行；缺组件即主动提示一键补装；加固内置 Claude 与 Claude 桌面版的 5 层路径与沙箱隔离。
+- [0093 按需下载并在独立子进程中运行 Claude Agent SDK](0093-isolated-managed-claude-sdk-worker.md) accepted（阶段 1–5 代码与工程门禁已完成，待真机验收）。移出 `package.json`、`pnpm-lock.yaml` 与 `app.asar`，按固定哈希下载 ~920KB `claude-sdk` 并在独立 `ELECTRON_RUN_AS_NODE` Worker 中运行；缺组件即主动提示一键补装；加固内置 Claude 与 Claude 桌面版的 5 层路径与沙箱隔离。
 
 - [0094 将 Studio 设置升级为固定能力空间并与 userData 机密存储物理分离](0094-settings-fixed-workspace.md) accepted（分阶段实施中）。`fixedSpaceRoles` 新增 `'settings'`（`~/CCLink Studio/设置`），绑定专属设置 Agent 并复用统一空间切换与 `settingsReturnTarget` 返回；声明式配置与 `userData` 机密保险箱物理分离，主进程唯一状态所有者提供双向热同步、明文密钥与静默扩权拦截及 `browserAutomationMode` 启动快照兼容。
+- [0095 官方文章发布闭源适配包与主进程受控加载边界](0095-official-article-publishing-adapter-pack.md) proposed。文章发布平台适配层按 Step 0～3 在仓内收口至 `src/main/article-publishing/platforms/<id>/` 并由边界脚本强制单向依赖；安全闸、状态存储、`documentGeneration` 与发布按钮例外留在宿主；Step 4 迁入独立私有仓并通过 `src/main/article-publishing/pack/` 在主进程内验签执行内存字节，外部加载器合入 `main` 前本 ADR 须转为 `accepted`。

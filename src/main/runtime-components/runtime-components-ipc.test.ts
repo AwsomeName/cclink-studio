@@ -114,8 +114,8 @@ describe('registerRuntimeComponentsIpc', () => {
     expect(manager.uninstallManagedClaude).toHaveBeenCalledOnce()
     expect(manager.getManagedClaudeSdkStatus).toHaveBeenCalledOnce()
     expect(manager.checkManagedClaudeSdk).toHaveBeenCalledOnce()
-    expect(manager.installManagedClaudeSdk).toHaveBeenCalledOnce()
-    expect(manager.repairManagedClaudeSdk).toHaveBeenCalledOnce()
+    expect(manager.installManagedClaudeSdk).toHaveBeenCalledTimes(2)
+    expect(manager.repairManagedClaudeSdk).toHaveBeenCalledTimes(2)
     expect(manager.uninstallManagedClaudeSdk).toHaveBeenCalledOnce()
     expect(manager.listRuntimeResources).toHaveBeenCalledOnce()
     expect(manager.installRuntimeResource).toHaveBeenCalledWith('occt-runtime')
@@ -173,6 +173,9 @@ describe('registerRuntimeComponentsIpc', () => {
         finishActivation = resolve
       })
       const manager = {
+        getManagedClaudeStatus: vi.fn(() => status),
+        installManagedClaudeSdk: vi.fn(async () => ({ success: true, status: {} })),
+        repairManagedClaudeSdk: vi.fn(async () => ({ success: true, status: {} })),
         installManagedClaude: vi.fn(async () => {
           events.push('install')
           return { success: true, status }
@@ -206,6 +209,8 @@ describe('registerRuntimeComponentsIpc', () => {
     const status = { constrainedVersion: '2.1.211', installedVersions: ['2.1.211'] }
     const release = vi.fn()
     const manager = {
+      getManagedClaudeStatus: vi.fn(() => status),
+      installManagedClaudeSdk: vi.fn(async () => ({ success: true, status: {} })),
       installManagedClaude: vi
         .fn()
         .mockResolvedValueOnce({ success: false, status, error: 'DOWNLOAD_FAILED' })

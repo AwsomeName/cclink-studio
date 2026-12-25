@@ -5,10 +5,12 @@ import type { CadBackendStatus } from '@shared/ipc/cad'
 import { MANAGED_CLAUDE_RUNTIME_VERSION } from '@shared/settings-constants'
 import type {
   ManagedClaudeRuntimeStatus,
+  ManagedClaudeSdkStatus,
   RuntimeResourceComponentId,
   RuntimeResourceStatus,
 } from '@shared/ipc/runtime-components'
 import { APP_VERSION } from '../../app-metadata'
+import { useClaudeComponentStatusStore } from '../../stores/claude-component-status-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { ExternalToolsSection } from '../external-tools/ExternalToolsSection'
@@ -138,40 +140,58 @@ function isManagedClaudeEnabled(status: ClaudeRuntimeStatus | null): boolean {
 function claudeRow(
   status: ClaudeRuntimeStatus | null,
   managed: ManagedClaudeRuntimeStatus | null,
+  sdk: ManagedClaudeSdkStatus | null,
   failed: boolean,
 ): ManagedCapabilityRow {
   const active = status?.active
   const managedVersion = managed?.installedVersions[0] ?? null
+  const sdkHealthy = sdk === null ? true : sdk.health === 'healthy'
+  const sdkDamaged = sdk?.health === 'damaged'
+  const sdkInstalling =
+    sdk?.phase === 'checking' ||
+    sdk?.phase === 'downloading' ||
+    sdk?.phase === 'verifying' ||
+    sdk?.phase === 'installing' ||
+    sdk?.phase === 'uninstalling'
   const installing =
+    sdkInstalling ||
     managed?.phase === 'checking' ||
     managed?.phase === 'downloading' ||
     managed?.phase === 'verifying' ||
     managed?.phase === 'installing' ||
     managed?.phase === 'uninstalling'
-  const damaged = managed?.health === 'damaged'
+  const damaged = managed?.health === 'damaged' || sdkDamaged
   return {
     id: 'claude-code-runtime',
     name: 'Claude Code Runtime',
-    description: '安装后自动启用；配置和聊天记录与 Claude 桌面端分开保存',
+    description: '安装后自动启用；配置和聊天记录与 Claude 桌面端完全隔离',
     kind: 'Runtime',
     installationState: damaged
       ? 'unavailable'
-      : managedVersion || active
-        ? 'installed'
-        : failed
-          ? 'unavailable'
-          : 'not-installed',
+      : managedVersion && !sdkHealthy
+        ? 'not-installed'
+        : managedVersion || active
+          ? 'installed'
+          : failed
+            ? 'unavailable'
+            : 'not-installed',
     installationLabel: damaged
       ? '已损坏 · 可修复'
       : managedVersion
-        ? isManagedClaudeEnabled(status)
-          ? '已启用 · Studio 管理'
-          : '已安装 · 待启用'
+        ? !sdkHealthy
+          ? '需补装适配组件'
+          : isManagedClaudeEnabled(status)
+            ? '已启用 · Studio 管理'
+            : '已安装 · 待启用'
         : active
-          ? `已安装 · ${active.source}`
-          : failed
-            ? '不可用'
-            : '未安装',
+          ? !sdkHealthy
+            ? '需补装适配组件'
+            : `已安装 · ${active.source}`
+          : sdk?.health === 'healthy'
+            ? '适配组件已就绪'
+            : failed
+              ? '不可用'
+              : '未安装',
     installedVersion: managedVersion ?? active?.claudeCodeVersion ?? null,
     constrainedVersion: managed?.constrainedVersion
       ? `仅 ${managed.constrainedVersion}`
@@ -245,13 +265,16 @@ export function ComponentManagementSettings({
 }: { focusHost?: boolean; onHost?: () => void } = {}): React.ReactElement {
   const loadSettings = useSettingsStore((state) => state.loadSettings)
   const generation = useWorkspaceStore((state) => state.generation)
-  const [claudeStatus, setClaudeStatus] = useState<ClaudeRuntimeStatus | null>(null)
-  const [managedClaudeStatus, setManagedClaudeStatus] = useState<ManagedClaudeRuntimeStatus | null>(
-    null,
-  )
+  const claudeStatus = useClaudeComponentStatusStore((state) => state.claudeRuntime)
+  const managedClaudeStatus = useClaudeComponentStatusStore((state) => state.managedClaude)
+  const claudeSdkStatus = useClaudeComponentStatusStore((state) => state.claudeSdk)
+  const claudeFailed = useClaudeComponentStatusStore((state) => state.runtimeFailed)
+  const storeSdkBusy = useClaudeComponentStatusStore((state) => state.sdkBusy)
+  const storeRuntimeBusy = useClaudeComponentStatusStore((state) => state.runtimeBusy)
+  const refreshClaudeStore = useClaudeComponentStatusStore((state) => state.refresh)
+  const installClaudeSdk = useClaudeComponentStatusStore((state) => state.installSdk)
   const [cadStatus, setCadStatus] = useState<CadBackendStatus | null>(null)
   const [runtimeResources, setRuntimeResources] = useState<RuntimeResourceStatus[]>([])
-  const [claudeFailed, setClaudeFailed] = useState(false)
   const [busyOperation, setBusyOperation] = useState<{
     id: string
     operation: ComponentOperation
@@ -259,29 +282,18 @@ export function ComponentManagementSettings({
   const [installMessage, setInstallMessage] = useState<string | null>(null)
 
   const refresh = useCallback(async (): Promise<void> => {
-    const [runtimeResult, managedResult, cadResult, resourcesResult] = await Promise.allSettled([
-      window.cclinkStudio.settings.getClaudeRuntimeStatus(),
-      window.cclinkStudio.runtimeComponents.getManagedClaudeStatus(),
+    const [, cadResult, resourcesResult] = await Promise.allSettled([
+      refreshClaudeStore(),
       window.cclinkStudio.cad.getBackendStatus(),
       window.cclinkStudio.runtimeComponents.listRuntimeResources(),
     ])
 
-    if (runtimeResult.status === 'fulfilled' && runtimeResult.value.success) {
-      setClaudeStatus(runtimeResult.value.status ?? null)
-      setClaudeFailed(!runtimeResult.value.status)
-    } else {
-      setClaudeFailed(true)
-    }
-
-    if (managedResult.status === 'fulfilled') {
-      setManagedClaudeStatus(managedResult.value)
-      if (managedResult.value.failure) {
-        setInstallMessage(
-          `${managedResult.value.failure.code}: ${managedResult.value.failure.message}`,
-        )
-      }
-    } else {
-      setClaudeFailed(true)
+    const latestManaged = useClaudeComponentStatusStore.getState().managedClaude
+    const latestSdk = useClaudeComponentStatusStore.getState().claudeSdk
+    if (latestSdk?.failure) {
+      setInstallMessage(`${latestSdk.failure.code}: ${latestSdk.failure.message}`)
+    } else if (latestManaged?.failure) {
+      setInstallMessage(`${latestManaged.failure.code}: ${latestManaged.failure.message}`)
     }
 
     if (cadResult.status === 'fulfilled') {
@@ -292,7 +304,7 @@ export function ComponentManagementSettings({
       const failure = resourcesResult.value.find((item) => item.failure)?.failure
       if (failure) setInstallMessage(`${failure.code}: ${failure.message}`)
     }
-  }, [])
+  }, [refreshClaudeStore])
 
   useEffect(() => {
     void refresh()
@@ -329,7 +341,9 @@ export function ComponentManagementSettings({
               : operation === 'repair'
                 ? await api.repairManagedClaude()
                 : await api.uninstallManagedClaude()
-        setManagedClaudeStatus(result.status)
+        if (operation === 'check' && api.checkManagedClaudeSdk) {
+          await api.checkManagedClaudeSdk()
+        }
         setInstallMessage(
           result.success
             ? operation === 'check'
@@ -419,9 +433,30 @@ export function ComponentManagementSettings({
     [runtimeResources],
   )
 
+  const runClaudeSdkInstall = useCallback(
+    async (repair = false): Promise<void> => {
+      setBusyOperation({ id: 'claude-code-runtime', operation: repair ? 'repair' : 'install' })
+      setInstallMessage(null)
+      try {
+        const result = await installClaudeSdk(repair)
+        if (result) {
+          setInstallMessage(
+            result.success
+              ? `Claude 适配组件 ${result.status.installedVersion ?? ''} 已安装并通过校验（独立 Worker 隔离运行）。`
+              : (result.error ?? 'Claude 适配组件安装失败'),
+          )
+        }
+      } finally {
+        await refresh()
+        setBusyOperation(null)
+      }
+    },
+    [installClaudeSdk, refresh],
+  )
+
   const rows = useMemo(
     () => [
-      claudeRow(claudeStatus, managedClaudeStatus, claudeFailed),
+      claudeRow(claudeStatus, managedClaudeStatus, claudeSdkStatus, claudeFailed),
       runtimeResourceRow(
         'occt-runtime',
         resourceStatus('occt-runtime'),
@@ -479,7 +514,15 @@ export function ComponentManagementSettings({
         : []),
       ...BUILTIN_ROWS,
     ],
-    [cadStatus, claudeFailed, claudeStatus, managedClaudeStatus, resourceStatus, runtimeResources],
+    [
+      cadStatus,
+      claudeFailed,
+      claudeSdkStatus,
+      claudeStatus,
+      managedClaudeStatus,
+      resourceStatus,
+      runtimeResources,
+    ],
   )
 
   return (
@@ -500,12 +543,20 @@ export function ComponentManagementSettings({
           <tbody>
             <OpenCodeComponentRow />
             {rows.map((row) => {
-              const currentBusy = busyOperation?.id === row.id || row.busy
+              const currentBusy =
+                busyOperation?.id === row.id ||
+                row.busy ||
+                (row.managerKind === 'claude' && (storeSdkBusy || storeRuntimeBusy))
               const managedClaudeSelected =
                 row.managerKind === 'claude' && claudeStatus?.selection.source === 'managed'
+              const needsSdkOnly =
+                row.managerKind === 'claude' &&
+                Boolean(managedClaudeStatus?.installedVersions?.length) &&
+                claudeSdkStatus !== null &&
+                claudeSdkStatus.health !== 'healthy'
               const progress =
                 row.managerKind === 'claude'
-                  ? managedClaudeStatus?.progress?.percent
+                  ? (claudeSdkStatus?.progress?.percent ?? managedClaudeStatus?.progress?.percent)
                   : row.operationComponentId
                     ? resourceStatus(row.operationComponentId)?.progress?.percent
                     : null
@@ -514,6 +565,48 @@ export function ComponentManagementSettings({
                   <td>
                     <strong>{row.name}</strong>
                     <small>{row.description}</small>
+                    {row.id === 'claude-code-runtime' && claudeSdkStatus && (
+                      <div className="component-sub-status-list">
+                        <div
+                          className={`component-sub-status-item ${
+                            claudeSdkStatus.health === 'healthy' ? 'ok' : 'warn'
+                          }`}
+                        >
+                          <span className="component-sub-dot" />
+                          <span>
+                            适配组件 {claudeSdkStatus.constrainedVersion}{' '}
+                            <span className="component-sub-muted">
+                              ·{' '}
+                              {claudeSdkStatus.health === 'healthy'
+                                ? '已就绪'
+                                : claudeSdkStatus.health === 'damaged'
+                                  ? '已损坏（约 1 MB）'
+                                  : '缺失（约 1 MB）'}
+                            </span>
+                          </span>
+                        </div>
+                        <div
+                          className={`component-sub-status-item ${
+                            managedClaudeStatus?.health === 'healthy' ? 'ok' : ''
+                          }`}
+                        >
+                          <span className="component-sub-dot" />
+                          <span>
+                            托管运行时{' '}
+                            {managedClaudeStatus?.constrainedVersion ??
+                              MANAGED_CLAUDE_RUNTIME_VERSION}{' '}
+                            <span className="component-sub-muted">
+                              ·{' '}
+                              {managedClaudeStatus?.health === 'healthy'
+                                ? '已就绪'
+                                : managedClaudeStatus?.health === 'damaged'
+                                  ? '已损坏'
+                                  : '未安装（240 MB）'}
+                            </span>
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </td>
                   <td>
                     <span className={`component-kind component-kind-${row.kind}`}>{row.kind}</span>
@@ -575,7 +668,24 @@ export function ComponentManagementSettings({
                           </button>
                         ) : (
                           <>
+                            {needsSdkOnly && (
+                              <button
+                                type="button"
+                                className="settings-secondary-btn component-row-action"
+                                disabled={Boolean(currentBusy)}
+                                onClick={() =>
+                                  void runClaudeSdkInstall(claudeSdkStatus?.health === 'damaged')
+                                }
+                              >
+                                {currentBusy
+                                  ? progress !== null && progress !== undefined
+                                    ? `${progress}%`
+                                    : '补装中'
+                                  : '补装适配组件 (1MB)'}
+                              </button>
+                            )}
                             {row.managerKind === 'claude' &&
+                              !needsSdkOnly &&
                               !isManagedClaudeEnabled(claudeStatus) && (
                                 <button
                                   type="button"

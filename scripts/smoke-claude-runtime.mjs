@@ -4,8 +4,15 @@ import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { fileURLToPath } from 'node:url'
-import { query } from '@anthropic-ai/claude-agent-sdk'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+async function loadManagedClaudeSdk() {
+  const sdkPath = process.env.CCLINK_CLAUDE_SDK_PATH?.trim()
+  if (!sdkPath) {
+    throw new Error('请通过环境变量 CCLINK_CLAUDE_SDK_PATH 指定已安装的 sdk.mjs 路径（ADR 0093）')
+  }
+  return import(pathToFileURL(resolve(sdkPath)).href)
+}
 
 const execFileAsync = promisify(execFile)
 const scriptDir = dirname(fileURLToPath(import.meta.url))
@@ -103,6 +110,7 @@ async function runQuery(options, runtime) {
   childEnv.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
   if (options.apiBaseUrl) childEnv.ANTHROPIC_BASE_URL = options.apiBaseUrl
 
+  const { query } = await loadManagedClaudeSdk()
   const sdkQuery = query({
     prompt: `Reply with exactly ${SUCCESS_MARKER}. Do not use tools.`,
     options: {

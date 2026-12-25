@@ -179,6 +179,16 @@ async function installAndActivate(
       error: 'RUNTIME_UNAVAILABLE: Claude Code 启用服务未初始化，请重启 Studio 后重试。',
     }
   }
+  const sdkResult = repair
+    ? await manager.repairManagedClaudeSdk()
+    : await manager.installManagedClaudeSdk()
+  if (!sdkResult.success) {
+    return {
+      success: false,
+      status: manager.getManagedClaudeStatus(),
+      error: sdkResult.error ?? 'Claude 适配组件安装失败',
+    }
+  }
   const result = repair ? await manager.repairManagedClaude() : await manager.installManagedClaude()
   if (!result.success) return result
   try {

@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
-import { query } from '@anthropic-ai/claude-agent-sdk'
+import { pathToFileURL } from 'node:url'
 import {
   buildClaudeProcessEnvironment,
   prepareClaudeConfigDirectory,
@@ -203,6 +203,14 @@ describe('Claude subprocess credential isolation', () => {
       })
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
       const address = server.address() as { port: number }
+      const sdkPath = process.env.CCLINK_CLAUDE_SDK_PATH
+      if (!sdkPath) throw new Error('CCLINK_CLAUDE_SDK_PATH is required for real smoke')
+      const { query } = (await import(pathToFileURL(sdkPath).href)) as {
+        query: (input: {
+          prompt: string
+          options: Record<string, unknown>
+        }) => AsyncIterable<{ type: string; is_error?: boolean }> & { close: () => void }
+      }
       try {
         for (const apiKey of ['studio-smoke-key', 'invalid-studio-key']) {
           const env = buildClaudeProcessEnvironment({
@@ -238,7 +246,7 @@ describe('Claude subprocess credential isolation', () => {
               abortController,
             },
           })
-          let result: { is_error: boolean } | undefined
+          let result: { is_error?: boolean } | undefined
           try {
             try {
               for await (const event of stream) if (event.type === 'result') result = event
