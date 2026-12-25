@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LocalWorkspaceRef } from '@shared/workspace-ref'
-import type { PhysicalDevice } from '@shared/ipc/android'
+import type {
+  LegacyPhoneBinding,
+  PhoneAppBinding,
+  PhoneBindingsResult,
+  PhoneSupportedApp,
+  PhysicalDevice,
+} from '@shared/ipc/android'
+import {
+  isPhoneAppManualOnly,
+  phoneAppByPackage,
+  phonePlatformForOrigin,
+} from '@shared/ipc/android-phone-apps'
 import type { WebAffair } from '@shared/web-affairs/web-affair-types'
 import { useAndroidStore } from '../../stores/android-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -11,14 +22,14 @@ import {
   buildPhoneDeliveryAffairInput,
   defaultSerial,
   findPhoneDelivery,
-  loadBindings,
+  phoneAppLabel,
   PHONE_STAGE_LABEL,
   phoneDeliveryStage,
   phoneMaterialsFromInspect,
-  removeBinding,
-  saveBindings,
-  upsertBinding,
-  type PhoneAccountBinding,
+  phoneStepNode,
+  readLegacyBindings,
+  withoutLegacy,
+  writeLegacyLeftovers,
 } from './company-phone-model'
 import './company-phone.css'
 
@@ -90,17 +101,82 @@ function usePhysicalDevices(): {
   return { devices, error, refresh }
 }
 
-function useBindings(ref: LocalWorkspaceRef) {
-  const [bindings, setBindings] = useState<PhoneAccountBinding[]>(() => loadBindings(ref))
-  useEffect(() => setBindings(loadBindings(ref)), [ref.path])
-  const update = useCallback(
-    (next: PhoneAccountBinding[]) => {
-      saveBindings(ref, next)
-      setBindings(next)
+type LegacyLeftover = LegacyPhoneBinding & { reason: string }
+
+// 同一工作空间的旧绑定只迁移一次，两个面板同时挂载也不会重复提交。
+const migrations = new Map<
+  string,
+  Promise<{ result: PhoneBindingsResult; leftovers: LegacyLeftover[] }>
+>()
+
+async function loadBindingsOnce(ref: LocalWorkspaceRef) {
+  const legacy = readLegacyBindings(ref)
+  if (legacy.length === 0) {
+    const result = await window.cclinkStudio.android.getPhoneBindings({ workspacePath: ref.path })
+    return { result, leftovers: [] as LegacyLeftover[] }
+  }
+  const pending =
+    migrations.get(ref.path) ??
+    window.cclinkStudio.android
+      .migrateLegacyPhoneBindings({ workspacePath: ref.path, bindings: legacy })
+      .then((migrated) => {
+        // 迁移失败时 localStorage 保持原样；成功后只留下需要重选的旧绑定。
+        writeLegacyLeftovers(ref, migrated.unresolved)
+        return { result: migrated, leftovers: migrated.unresolved }
+      })
+      .finally(() => migrations.delete(ref.path))
+  migrations.set(ref.path, pending)
+  return pending
+}
+
+/** 绑定只从主进程读写；旧 localStorage 绑定在首次读取时迁移。 */
+function usePhoneBindings(ref: LocalWorkspaceRef) {
+  const [bindings, setBindings] = useState<PhoneAppBinding[]>([])
+  const [leftovers, setLeftovers] = useState<LegacyLeftover[]>([])
+  const [notice, setNotice] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const generation = useRef(0)
+
+  const apply = useCallback((result: PhoneBindingsResult) => {
+    setBindings(result.bindings)
+    setNotice(result.notice ?? null)
+    setError(null)
+  }, [])
+
+  useEffect(() => {
+    const token = ++generation.current
+    setBindings([])
+    setLeftovers([])
+    loadBindingsOnce(ref)
+      .then(({ result, leftovers: rest }) => {
+        if (token !== generation.current) return
+        apply(result)
+        setLeftovers(rest)
+      })
+      .catch((reason: unknown) => {
+        if (token === generation.current) setError(message(reason, '手机绑定暂不可用'))
+      })
+    return () => {
+      generation.current++
+    }
+  }, [ref.path, apply])
+
+  const dismissLeftover = useCallback(
+    (item: LegacyPhoneBinding) => {
+      setLeftovers((current) => {
+        const next = withoutLegacy(current, item)
+        writeLegacyLeftovers(ref, next)
+        return next
+      })
     },
     [ref.path],
   )
-  return [bindings, update] as const
+
+  return { bindings, leftovers, notice, error, apply, dismissLeftover }
+}
+
+function deviceName(device: { serial: string; model?: string }): string {
+  return device.model ? device.model + ' · ' + device.serial : device.serial
 }
 
 export function CompanyPhone({
@@ -111,10 +187,37 @@ export function CompanyPhone({
   accounts: CompanyWebAccountRow[]
 }): React.JSX.Element {
   const { devices, error, refresh } = usePhysicalDevices()
-  const [bindings, setBindings] = useBindings(workspaceRef)
+  const phone = usePhoneBindings(workspaceRef)
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [draft, setDraft] = useState({ serial: '', accountId: '', appName: '' })
+  const [draft, setDraft] = useState({ serial: '', packageName: '', accountId: '' })
+  const [apps, setApps] = useState<PhoneSupportedApp[] | null>(null)
+  const [appsError, setAppsError] = useState<string | null>(null)
+  const onlineDevices = devices.filter((item) => item.state === 'device')
+
+  // 选中设备后读取该机已安装的受支持 App；切换设备即丢弃旧结果。
+  useEffect(() => {
+    setApps(null)
+    setAppsError(null)
+    if (!draft.serial) return
+    let live = true
+    window.cclinkStudio.android
+      .listPhoneApps({ workspacePath: workspaceRef.path, serial: draft.serial })
+      .then((list) => {
+        if (live) setApps(list)
+      })
+      .catch((reason: unknown) => {
+        if (live) setAppsError(message(reason, '无法读取手机上的 App'))
+      })
+    return () => {
+      live = false
+    }
+  }, [draft.serial, workspaceRef.path])
+
+  const selectedApp = apps?.find((item) => item.packageName === draft.packageName) ?? null
+  const matchingAccounts = selectedApp
+    ? accounts.filter((row) => phonePlatformForOrigin(row.website.origin) === selectedApp.platform)
+    : []
 
   const connect = async (serial: string): Promise<void> => {
     setBusy(serial)
@@ -129,18 +232,44 @@ export function CompanyPhone({
     }
   }
 
-  const addBinding = (): void => {
-    if (!draft.serial || !draft.accountId || !draft.appName.trim()) return
-    const device = devices.find((item) => item.serial === draft.serial)
-    if (
-      !device ||
-      device.state !== 'device' ||
-      !accounts.some((row) => row.account.id === draft.accountId)
-    )
-      return setNotice('请先确认手机在线并选择有效账号')
-    const next = upsertBinding(bindings, { ...draft, deviceLabel: device.model ?? draft.serial })
-    setBindings(next)
-    setDraft({ serial: '', accountId: '', appName: '' })
+  const addBinding = async (): Promise<void> => {
+    if (!draft.serial || !draft.packageName || !draft.accountId) return
+    setBusy('bind')
+    try {
+      phone.apply(
+        await window.cclinkStudio.android.bindPhoneApp({
+          workspacePath: workspaceRef.path,
+          ...draft,
+        }),
+      )
+      const legacy = phone.leftovers.find(
+        (item) => item.serial === draft.serial && item.accountId === draft.accountId,
+      )
+      if (legacy) phone.dismissLeftover(legacy)
+      setDraft({ serial: '', packageName: '', accountId: '' })
+      setNotice('已保存绑定')
+    } catch (reason) {
+      setNotice(message(reason, '绑定失败'))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const unbind = async (item: PhoneAppBinding): Promise<void> => {
+    setBusy('bind')
+    try {
+      phone.apply(
+        await window.cclinkStudio.android.unbindPhoneApp({
+          workspacePath: workspaceRef.path,
+          serial: item.serial,
+          packageName: item.packageName,
+        }),
+      )
+    } catch (reason) {
+      setNotice(message(reason, '解除失败'))
+    } finally {
+      setBusy(null)
+    }
   }
 
   const accountName = (id: string): string =>
@@ -155,16 +284,18 @@ export function CompanyPhone({
         </button>
       </header>
       <p className="company-phone__hint">
-        只支持本人 USB 或 Wi-Fi ADB 真机。App 内登录由你在手机上完成，这里只记录 App
-        当前对应哪个全局账号。
+        只支持本人 USB 或 Wi-Fi ADB 真机。App 内登录由你在手机上完成，这里只记录手机上哪个 App
+        对应哪个全局账号。
       </p>
       {error ? <p className="company-phone__error">{error}</p> : null}
+      {phone.error ? <p className="company-phone__error">{phone.error}</p> : null}
+      {phone.notice ? <p className="company-phone__error">{phone.notice}</p> : null}
       {notice ? <p className="company-phone__notice">{notice}</p> : null}
       <ul className="company-phone__devices">
         {devices.length === 0 ? <li>未发现真机。请用 USB 连接并在手机上允许调试。</li> : null}
         {devices.map((device) => (
           <li key={device.serial}>
-            <span>{device.model ? device.model + ' · ' + device.serial : device.serial}</span>
+            <span>{deviceName(device)}</span>
             <span className={`company-phone__state is-${device.state}`}>
               {device.state === 'device'
                 ? '在线'
@@ -184,17 +315,37 @@ export function CompanyPhone({
       </ul>
       <h4>App 与账号绑定</h4>
       <ul className="company-phone__bindings">
-        {bindings.length === 0 ? <li>尚未绑定。</li> : null}
-        {bindings.map((item) => (
-          <li key={`${item.serial}:${item.accountId}`}>
+        {phone.bindings.length === 0 && phone.leftovers.length === 0 ? <li>尚未绑定。</li> : null}
+        {phone.bindings.map((item) => {
+          const app = phoneAppByPackage(item.packageName)
+          return (
+            <li key={`${item.serial}:${item.packageName}`}>
+              <span>{item.deviceLabel ? `${item.deviceLabel} · ${item.serial}` : item.serial}</span>
+              <span>
+                {phoneAppLabel(item.packageName)}
+                {app && isPhoneAppManualOnly(app) ? '（仅人工操作）' : ''}
+              </span>
+              <span>{accountName(item.accountId)}</span>
+              <button type="button" disabled={!!busy} onClick={() => void unbind(item)}>
+                解除
+              </button>
+            </li>
+          )
+        })}
+        {phone.leftovers.map((item) => (
+          <li key={`legacy:${item.serial}:${item.accountId}:${item.appName}`}>
             <span>{item.deviceLabel ?? item.serial}</span>
-            <span>{item.appName}</span>
+            <span>旧绑定「{item.appName}」</span>
             <span>{accountName(item.accountId)}</span>
+            <span className="company-phone__error">{item.reason}</span>
             <button
               type="button"
-              onClick={() => setBindings(removeBinding(bindings, item.serial, item.accountId))}
+              onClick={() => setDraft({ serial: item.serial, packageName: '', accountId: '' })}
             >
-              解除
+              重选
+            </button>
+            <button type="button" onClick={() => phone.dismissLeftover(item)}>
+              移除
             </button>
           </li>
         ))}
@@ -203,29 +354,54 @@ export function CompanyPhone({
         <select
           aria-label="设备"
           value={draft.serial}
-          onChange={(e) => setDraft({ ...draft, serial: e.target.value })}
+          onChange={(e) => setDraft({ serial: e.target.value, packageName: '', accountId: '' })}
         >
-          <option value="">选择设备</option>
-          {devices.map((device) => (
+          <option value="">选择在线手机</option>
+          {onlineDevices.map((device) => (
             <option key={device.serial} value={device.serial}>
-              {device.model ? device.model + ' · ' + device.serial : device.serial}
+              {deviceName(device)}
+            </option>
+          ))}
+          {draft.serial && !onlineDevices.some((item) => item.serial === draft.serial) ? (
+            <option value={draft.serial}>{draft.serial}（未在线）</option>
+          ) : null}
+        </select>
+        <select
+          aria-label="App"
+          value={draft.packageName}
+          disabled={!apps || apps.length === 0}
+          onChange={(e) => setDraft({ ...draft, packageName: e.target.value, accountId: '' })}
+        >
+          <option value="">
+            {!draft.serial
+              ? '先选择手机'
+              : appsError
+                ? '无法读取 App'
+                : !apps
+                  ? '正在读取已安装的 App…'
+                  : apps.length === 0
+                    ? '没有已安装的受支持 App'
+                    : '选择手机上的 App'}
+          </option>
+          {apps?.map((item) => (
+            <option key={item.packageName} value={item.packageName}>
+              {item.label}
+              {item.manualOnly ? '（仅人工操作）' : ''}
             </option>
           ))}
         </select>
-        <input
-          aria-label="App 名称"
-          placeholder="App，例如 小红书"
-          maxLength={64}
-          value={draft.appName}
-          onChange={(e) => setDraft({ ...draft, appName: e.target.value })}
-        />
         <select
           aria-label="账号"
           value={draft.accountId}
+          disabled={!selectedApp}
           onChange={(e) => setDraft({ ...draft, accountId: e.target.value })}
         >
-          <option value="">选择全局账号</option>
-          {accounts.map((row) => (
+          <option value="">
+            {selectedApp && matchingAccounts.length === 0
+              ? `没有${selectedApp.label}账号`
+              : '选择全局账号'}
+          </option>
+          {matchingAccounts.map((row) => (
             <option key={row.account.id} value={row.account.id}>
               {row.website.name} · {row.account.label}
             </option>
@@ -233,12 +409,13 @@ export function CompanyPhone({
         </select>
         <button
           type="button"
-          onClick={addBinding}
-          disabled={!draft.serial || !draft.accountId || !draft.appName.trim()}
+          onClick={() => void addBinding()}
+          disabled={!!busy || !draft.serial || !draft.packageName || !draft.accountId}
         >
           保存绑定
         </button>
       </div>
+      {appsError ? <p className="company-phone__error">{appsError}</p> : null}
     </section>
   )
 }
@@ -262,15 +439,16 @@ export function CompanyPhoneDelivery({
 }): React.JSX.Element {
   const accountId = account.account.id
   const accountName = account.account.label
-  const [bindings] = useBindings(workspaceRef)
-  const options = bindingsForAccount(bindings, accountId)
-  const optionKey = options.map((item) => item.serial).join('|')
+  const phone = usePhoneBindings(workspaceRef)
+  const options = bindingsForAccount(phone.bindings, accountId)
+  const optionKey = options.map((item) => `${item.serial}:${item.packageName}`).join('|')
   const [serial, setSerial] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [affair, setAffair] = useState<WebAffair | null>(null)
   const [materials, setMaterials] = useState<PhoneMaterials | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [credential, setCredential] = useState('')
   // 异步防切换：上下文变化即递增，旧请求结果一律丢弃。
   const generation = useRef(0)
@@ -318,6 +496,7 @@ export function CompanyPhoneDelivery({
     setConfirmed(false)
     setBusy(false)
     setError(null)
+    setNotice(null)
     setCredential('')
     void loadAffair(token)
     void loadMaterials(token)
@@ -337,6 +516,7 @@ export function CompanyPhoneDelivery({
   }, [optionKey, contextKey])
 
   const binding = options.find((item) => item.serial === serial) ?? null
+  const bindingApp = binding ? phoneAppByPackage(binding.packageName) : null
   const stage = affair ? phoneDeliveryStage(affair) : null
   const blocked = !materials || materials.blockers.length > 0
 
@@ -344,6 +524,7 @@ export function CompanyPhoneDelivery({
     const token = generation.current
     setBusy(true)
     setError(null)
+    setNotice(null)
     try {
       await task(token)
     } catch (reason) {
@@ -356,12 +537,13 @@ export function CompanyPhoneDelivery({
     }
   }
 
-  const updateNode = async (
+  /** 人工步骤（本人提交、登记凭据）；设备步骤只能由主进程按真实结果更新。 */
+  const completeManualStep = async (
     current: WebAffair,
-    index: number,
+    step: 'manual' | 'credential',
     resultNote: string,
   ): Promise<void> => {
-    const target = current.flow.nodes[index]
+    const target = phoneStepNode(current, step)
     if (!target) throw new Error('事务步骤缺失')
     const result = await window.cclinkStudio.webAffairs.updateNode({
       workspaceRef,
@@ -373,25 +555,35 @@ export function CompanyPhoneDelivery({
     if (!result.success) throw new Error(result.error.message)
   }
 
-  /** 传送只发往事务登记的原始设备；首节点由主进程在传送成功后更新。 */
+  /** 传送只发往事务登记的原始设备；结果由主进程核对后写入首个步骤。 */
   const transfer = async (current: WebAffair, token: number): Promise<void> => {
     const original = current.phoneDelivery?.serial
     if (!original) throw new Error('该事务未登记手机设备')
-    if (!loadBindings(workspaceRef).some((b) => b.serial === original && b.accountId === accountId))
-      throw Error('请先恢复原设备与账号的绑定')
-    await assertDeviceOnline(original)
+    const result = await window.cclinkStudio.android.pushPhoneDelivery({
+      workspacePath: workspaceRef.path,
+      affairId: current.id,
+      serial: original,
+    })
     if (token !== generation.current) return
-    try {
-      await window.cclinkStudio.android.pushPhoneDelivery({
-        workspacePath: workspaceRef.path,
-        affairId: current.id,
-        serial: original,
-      })
-    } catch (reason) {
-      throw new Error(
-        `传送到 ${original} 失败：${message(reason, '未知错误')}。可在原设备在线后重试。`,
-      )
-    }
+    if (!result.ok) throw new Error(`传送未完成：${result.message}`)
+    setNotice(
+      result.mediaScan.failed.length
+        ? `已传送并核对大小，但 ${result.mediaScan.failed.join('、')} 未能请求媒体库扫描，App 相册里可能暂时看不到`
+        : `已传送 ${result.files.length} 个文件并核对大小`,
+    )
+  }
+
+  const openApp = async (current: WebAffair, token: number): Promise<void> => {
+    const original = current.phoneDelivery?.serial
+    if (!original) throw new Error('该事务未登记手机设备')
+    const result = await window.cclinkStudio.android.openPhoneDeliveryApp({
+      workspacePath: workspaceRef.path,
+      affairId: current.id,
+      serial: original,
+    })
+    if (token !== generation.current) return
+    if (!result.ok) throw new Error(`打开 App 未完成：${result.message}`)
+    setNotice(`已在手机打开${phoneAppLabel(result.packageName)}，前台已核对`)
   }
 
   const start = () =>
@@ -422,6 +614,10 @@ export function CompanyPhoneDelivery({
 
   const original = affair?.phoneDelivery?.serial
   const originalBinding = options.find((item) => item.serial === original)
+  const originalLabel = originalBinding?.deviceLabel ?? original
+  const affairApp = affair?.phoneDelivery?.packageName
+    ? phoneAppByPackage(affair.phoneDelivery.packageName)
+    : null
 
   return (
     <section className="company-phone-delivery" aria-label="手机投递">
@@ -431,11 +627,13 @@ export function CompanyPhoneDelivery({
           管理手机
         </button>
       </header>
+      {phone.error ? <p className="company-phone__error">{phone.error}</p> : null}
       {affair && stage ? (
         <div className="company-phone-delivery__progress">
           <p>
             <strong>{PHONE_STAGE_LABEL[stage]}</strong>
-            <span> · 设备 {originalBinding?.deviceLabel ?? original}</span>
+            <span> · 设备 {originalLabel}</span>
+            {affairApp ? <span> · {affairApp.label}</span> : null}
           </p>
           <ol>
             {affair.flow.nodes.map((item) => (
@@ -456,8 +654,22 @@ export function CompanyPhoneDelivery({
               disabled={busy}
               onClick={() => void run((t) => transfer(affair, t))}
             >
-              重新传送到原设备 {originalBinding?.deviceLabel ?? original}
+              重新传送到原设备 {originalLabel}
             </button>
+          ) : null}
+          {stage === 'open-app' && affairApp ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void run((t) => openApp(affair, t))}
+            >
+              在 {originalLabel} 打开{affairApp.label}并核对前台
+            </button>
+          ) : null}
+          {stage === 'manual' && affairApp && isPhoneAppManualOnly(affairApp) ? (
+            <p className="company-phone__hint">
+              {affairApp.label}不允许自动投稿，请在手机上自己填写并提交。
+            </p>
           ) : null}
           {stage === 'manual' && original && originalBinding && (
             <button
@@ -474,11 +686,15 @@ export function CompanyPhoneDelivery({
               disabled={busy}
               onClick={() =>
                 void run(() =>
-                  updateNode(affair, 1, '本人已在手机 App 中完成操作（人工自述，未核验）'),
+                  completeManualStep(
+                    affair,
+                    'manual',
+                    '本人已在手机 App 中填写并提交（人工自述，未核验）',
+                  ),
                 )
               }
             >
-              我已在手机 App 中操作完成
+              我已在 App 内提交
             </button>
           ) : null}
           {stage === 'credential' ? (
@@ -494,7 +710,13 @@ export function CompanyPhoneDelivery({
                 type="button"
                 disabled={busy || !credential.trim()}
                 onClick={() =>
-                  void run(() => updateNode(affair, 2, `人工凭据：${credential.trim()}（未核验）`))
+                  void run(() =>
+                    completeManualStep(
+                      affair,
+                      'credential',
+                      `人工凭据：${credential.trim()}（未核验）`,
+                    ),
+                  )
                 }
               >
                 登记凭据
@@ -542,13 +764,13 @@ export function CompanyPhoneDelivery({
               >
                 <option value="">选择设备</option>
                 {options.map((item) => (
-                  <option key={item.serial} value={item.serial}>
+                  <option key={`${item.serial}:${item.packageName}`} value={item.serial}>
                     {(item.deviceLabel && item.deviceLabel !== item.serial
                       ? item.deviceLabel + ' · '
                       : '') +
                       item.serial +
                       ' · ' +
-                      item.appName}
+                      phoneAppLabel(item.packageName)}
                   </option>
                 ))}
               </select>
@@ -560,7 +782,7 @@ export function CompanyPhoneDelivery({
                   onChange={(e) => setConfirmed(e.target.checked)}
                 />
                 确认把以上定稿与配图传送到 {binding?.deviceLabel ?? '所选设备'}，由我在{' '}
-                {binding?.appName ?? 'App'} 中以 {accountName} 人工发布
+                {bindingApp?.label ?? 'App'} 中以 {accountName} 填写并提交
               </label>
               <button
                 type="button"
@@ -573,6 +795,7 @@ export function CompanyPhoneDelivery({
           )}
         </div>
       )}
+      {notice ? <p className="company-phone__notice">{notice}</p> : null}
       {error ? <p className="company-phone__error">{error}</p> : null}
     </section>
   )

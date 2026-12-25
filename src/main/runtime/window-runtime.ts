@@ -10,7 +10,9 @@ import { BrowserInstanceStore } from '../persistence/browser-instance-store'
 import { registerDialogIpc } from '../ipc/dialog-ipc'
 import { WindowRecorder } from '../recording/window-recorder'
 import { registerWindowIpc } from '../ipc/window-ipc'
-import { registerAndroidIpc } from '../ipc/android-ipc'
+import { registerAndroidIpc, type PhoneDeliveryHost } from '../ipc/android-ipc'
+import { PhoneBindingStore } from '../android/phone-binding-store'
+import { phonePlatformForOrigin } from '../../shared/ipc/android-phone-apps'
 import { AdbBridge } from '../android/adb-bridge'
 import { ActiveDeviceManager } from '../android/active-device-manager'
 import { PhysicalDeviceManager } from '../android/physical-device-manager'
@@ -406,10 +408,40 @@ function bootstrapAndroidWindowCapability(runtime: CclinkStudioRuntimeState): vo
     runtime.physicalDeviceManager,
     trustedRendererGuard,
     runtime.fileService,
-    async (workspacePath, affairId) => {
-      const workspaceId = await runtime.workspaceStateService?.getLocalProjectId(workspacePath)
+    createPhoneDeliveryHost(runtime),
+  )
+  console.log('[CCLink Studio] Android 模块已注册（真机连接）')
+}
+
+/** 手机投递宿主：绑定归 PhoneBindingStore，进度只写 WebAffair。 */
+function createPhoneDeliveryHost(runtime: CclinkStudioRuntimeState): PhoneDeliveryHost {
+  return {
+    bindings: new PhoneBindingStore(join(app.getPath('userData'), 'android-phone-bindings.json')),
+    resolveWorkspaceId: async (workspacePath) =>
+      (await runtime.workspaceStateService?.getLocalProjectId(workspacePath)) ?? null,
+    accountPlatform: (accountId) => {
+      const catalog = runtime.webResourceService?.getSnapshot()
+      if (!catalog?.success) return { ok: false, message: '账号目录暂不可用' }
+      const account = catalog.data.accounts.find((item) => item.id === accountId)
+      if (!account || account.archivedAt || account.mergedIntoAccountId)
+        return { ok: false, message: '账号不存在或已归档' }
+      const website = catalog.data.websites.find((item) => item.id === account.websiteId)
+      return { ok: true, platform: website ? phonePlatformForOrigin(website.origin) : null }
+    },
+    record: async (affair, workspaceId, report) => {
       const service = runtime.webAffairService
-      if (!workspaceId || !service) throw Error('工作空间或投递服务不可用')
+      if (!service) return { ok: false, message: '投递服务不可用' }
+      const saved = await service.recordPhoneDeviceStep(
+        affair.id,
+        workspaceId,
+        affair.updatedAt,
+        report,
+      )
+      return saved.success ? { ok: true } : { ok: false, message: saved.error.message }
+    },
+    prepareAffair: async ({ workspacePath, workspaceId, affairId, checkMaterials }) => {
+      const service = runtime.webAffairService
+      if (!service) throw Error('工作空间或投递服务不可用')
       const result = service.getProjectSnapshot(workspaceId)
       const affair = result.success && result.data.affairs.find((item) => item.id === affairId)
       if (
@@ -431,6 +463,7 @@ function bootstrapAndroidWindowCapability(runtime: CclinkStudioRuntimeState): vo
         )
       )
         throw Error('投递账号已不可用')
+      if (!checkMaterials) return affair
       const checked = await runtime.articlePublishingService?.inspectSource({
         workspaceRef: affair.workspaceRef,
         markdownPath: affair.materials[0].path,
@@ -448,21 +481,9 @@ function bootstrapAndroidWindowCapability(runtime: CclinkStudioRuntimeState): vo
         expected.some((path, index) => path !== affair.materials[index].path)
       )
         throw Error('定稿配图已更改，请重新核对')
-      return {
-        affair,
-        recordTransfer: async (count) => {
-          const saved = await service.recordPhoneTransfer(
-            affairId,
-            workspaceId,
-            affair.updatedAt,
-            count,
-          )
-          if (!saved.success) throw Error('已传送，但任务记录未更新：' + saved.error.message)
-        },
-      }
+      return affair
     },
-  )
-  console.log('[CCLink Studio] Android 模块已注册（真机连接）')
+  }
 }
 
 function startWindowCapability(

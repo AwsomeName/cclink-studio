@@ -47,6 +47,7 @@ import type {
   WebResourceSnapshot,
 } from '../../shared/web-resources/web-resource-types'
 import { WEB_AFFAIR_CATALOG } from '../../shared/web-affairs/web-affair-catalog'
+import { phonePlatformForOrigin } from '../../shared/ipc/android-phone-apps'
 import type {
   BindWebAffairAttemptInput,
   ClaimLegacyWebAffairInput,
@@ -74,6 +75,7 @@ import type {
   WebAffairNode,
   WebAffairNodeStatus,
   WebAffairOperationResult,
+  WebAffairPhoneDelivery,
   WebAffairProjectSnapshot,
   WebAffairRuntimeBinding,
   WebAffairSnapshot,
@@ -148,6 +150,19 @@ import {
 } from '../../shared/article-publishing/platform-draft-anchor'
 
 const AFFAIR_LIMIT = 1_000
+
+/** 新手机投递：传送素材 → 打开 App 并核对前台 → 本人在 App 内填写提交 → 登记凭据。 */
+const PHONE_DELIVERY_APP_NODE_COUNT = 4
+
+/** 由主进程按设备结果完成的前置步骤数：旧三步事务只有传送。 */
+function phoneDeviceNodeCount(phone: WebAffairPhoneDelivery): number {
+  return phone.packageName ? 2 : 1
+}
+
+export type PhoneDeviceStepReport =
+  | { step: 'transfer'; outcome: 'completed'; count: number; note: string }
+  | { step: 'open-app'; outcome: 'completed'; packageName: string; note: string }
+  | { step: 'transfer' | 'open-app'; outcome: 'failed'; note: string }
 
 // Run inside the existing serialized create operation, including when two windows
 // choose different channels concurrently. A retry belongs to its original affair.
@@ -2138,29 +2153,60 @@ export class WebAffairService {
     return this.enqueueScoped(input.affairId, workspaceId, () => this.updateNodeNow(input))
   }
 
-  /** Only called by the device service after all push operations returned successfully. */
-  recordPhoneTransfer(
+  /**
+   * Only called by the device service with a real device result. Completing the
+   * transfer/open-app steps is reserved for the main process; a failure keeps the
+   * step retryable and only records the reason.
+   */
+  recordPhoneDeviceStep(
     affairId: string,
     workspaceId: string,
     expectedUpdate: string,
-    count: number,
+    report: PhoneDeviceStepReport,
   ) {
     return this.enqueueScoped(affairId, workspaceId, async () => {
       const affair = this.findAffair(affairId)
+      const phone = affair?.phoneDelivery
+      const index = report.step === 'transfer' ? 0 : 1
+      const node = affair?.flow.nodes[index]
       if (
-        !affair?.phoneDelivery ||
+        !affair ||
+        !phone ||
+        !node ||
         affair.updatedAt !== expectedUpdate ||
-        affair.materials.length !== count ||
-        affair.flow.nodes[0].status !== 'ready'
+        ['completed', 'failed', 'cancelled'].includes(affair.status) ||
+        node.status !== 'ready' ||
+        (report.step === 'open-app' && !phone.packageName)
       )
         return this.transitionError('手机投递已变化，请刷新原任务')
+      if (report.outcome === 'failed') {
+        const now = this.timestamp()
+        const nodes = affair.flow.nodes.map((item) =>
+          item.id === node.id ? { ...item, lastResultNote: report.note, updatedAt: now } : item,
+        )
+        return this.persistAffair({
+          ...affair,
+          flow: { ...affair.flow, nodes },
+          events: this.appendEvent(
+            affair,
+            this.event('node-status-changed', `${node.title}未完成：${report.note}`, now, {
+              nodeId: node.id,
+            }),
+          ),
+          updatedAt: now,
+        })
+      }
+      if (report.step === 'transfer' && affair.materials.length !== report.count)
+        return this.transitionError('手机投递已变化，请刷新原任务')
+      if (report.step === 'open-app' && report.packageName !== phone.packageName)
+        return this.transitionError('前台 App 与任务绑定的 App 不一致')
       return this.updateNodeNow(
         {
           workspaceRef: affair.workspaceRef,
           affairId,
-          nodeId: affair.flow.nodes[0].id,
+          nodeId: node.id,
           status: 'completed',
-          resultNote: `已传送 ${count} 个文件到 Download/CCLink/${affairId}`,
+          resultNote: report.note,
         },
         true,
       )
@@ -2268,16 +2314,21 @@ export class WebAffairService {
     }
 
     if (input.phoneDelivery) {
+      const phone = input.phoneDelivery
+      const website = resources.websites.find((item) => item.id === accounts[0]?.websiteId)
       if (
         input.workspaceRef.kind !== 'local' ||
         effectiveAccountIds.length !== 1 ||
         accounts[0]?.mergedIntoAccountId ||
         groups.length ||
         input.templateRef ||
-        input.nodeTitles.length !== 3 ||
+        input.nodeTitles.length !== PHONE_DELIVERY_APP_NODE_COUNT ||
         !/\.(md|markdown)$/iu.test(input.materialPaths[0] ?? '')
       )
         return this.invalid('手机投递需要一个有效账号和一份本地定稿')
+      if (!phone.packageName || !phone.platform) return this.invalid('手机投递需要选定手机上的 App')
+      if (!website || phonePlatformForOrigin(website.origin) !== phone.platform)
+        return this.invalid('手机 App 与账号所属网站不是同一平台')
       const root = input.workspaceRef.path
       if (
         input.materialPaths.some((path) => {
@@ -3115,7 +3166,7 @@ export class WebAffairService {
 
   private async updateNodeNow(
     rawInput: UpdateWebAffairNodeInput,
-    transferred = false,
+    deviceVerified = false,
   ): Promise<WebAffairOperationResult<WebAffair>> {
     if (!this.snapshot) return this.unavailable()
     const parsed = updateWebAffairNodeInputSchema.safeParse(rawInput)
@@ -3126,10 +3177,11 @@ export class WebAffairService {
     if (!affair || !currentNode) return this.notFound('事务或流程节点不存在')
     if (
       affair.phoneDelivery &&
-      !transferred &&
-      (currentNode.id === affair.flow.nodes[0].id || input.status !== 'completed')
+      !deviceVerified &&
+      (affair.flow.nodes.indexOf(currentNode) < phoneDeviceNodeCount(affair.phoneDelivery) ||
+        input.status !== 'completed')
     )
-      return this.transitionError('传送结果由设备回执确认，人工环节请在手机投递中完成')
+      return this.transitionError('设备步骤由手机实际结果确认，人工环节请在手机投递中完成')
     if (!ALLOWED_TRANSITIONS[currentNode.status].has(input.status)) {
       return this.transitionError(`节点不能从“${currentNode.status}”变为“${input.status}”`)
     }

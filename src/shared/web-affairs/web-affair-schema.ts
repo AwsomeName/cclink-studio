@@ -1,6 +1,11 @@
 import { z } from 'zod'
 import { absolutePathSchema } from '../ipc/input-schema'
 import { articlePublishingStateSchema } from '../article-publishing/article-publishing-schema'
+import {
+  phoneAppByPackage,
+  PHONE_APP_PACKAGES,
+  PHONE_APP_PLATFORMS,
+} from '../ipc/android-phone-apps'
 
 const trimmedText = (maxLength: number, label: string): z.ZodString =>
   z.string().trim().min(1, `${label}不能为空`).max(maxLength, `${label}过长`)
@@ -62,8 +67,19 @@ const templateRefSchema = z
   .strict()
 
 const phoneDeliverySchema = z
-  .object({ serial: z.string().trim().min(1).max(256).regex(/^\S+$/u) })
+  .object({
+    serial: z.string().trim().min(1).max(256).regex(/^\S+$/u),
+    packageName: z.enum(PHONE_APP_PACKAGES).optional(),
+    platform: z.enum(PHONE_APP_PLATFORMS).optional(),
+  })
   .strict()
+  .refine(
+    (value) =>
+      value.packageName === undefined && value.platform === undefined
+        ? true
+        : phoneAppByPackage(value.packageName ?? '')?.platform === value.platform,
+    { message: '手机 App 与平台不一致', path: ['platform'] },
+  )
 
 export const createWebAffairInputSchema = z
   .object({
@@ -604,6 +620,14 @@ const webAffairSchema = z
         code: 'custom',
         path: ['phoneDelivery'],
         message: '手机投递必须关联一个本地项目、账号和定稿',
+      })
+    }
+    // 只约束带 App 的新流程，旧的三步事务按原样读取。
+    if (value.phoneDelivery?.packageName && value.flow.nodes.length !== 4) {
+      context.addIssue({
+        code: 'custom',
+        path: ['phoneDelivery'],
+        message: '手机投递的步骤数量与流程版本不一致',
       })
     }
     if (value.kind === 'article-publishing' && !value.articlePublishing) {

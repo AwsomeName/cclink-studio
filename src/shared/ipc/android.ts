@@ -1,4 +1,5 @@
 import { defineIpcCall } from './contract'
+import type { PhoneAppPackage, PhoneAppPlatform } from './android-phone-apps'
 
 export interface AndroidDeviceInfo {
   model: string
@@ -81,10 +82,95 @@ export interface AndroidPhoneDeliveryInput {
   serial: string
 }
 
-export interface AndroidPhoneDeliveryResult {
+/** 设备步骤失败的原因：由主进程按真实 adb 结果判定，界面只负责说明。 */
+export type AndroidPhoneStepFailureCode =
+  | 'device-offline'
+  | 'not-bound'
+  | 'app-not-installed'
+  | 'screen-off'
+  | 'device-locked'
+  | 'foreground-mismatch'
+  | 'launch-failed'
+  | 'transfer-failed'
+  | 'size-mismatch'
+  | 'record-failed'
+
+export interface AndroidPhoneStepFailure {
+  ok: false
+  code: AndroidPhoneStepFailureCode
+  message: string
+}
+
+export type AndroidPhoneDeliveryResult =
+  | {
+      ok: true
+      serial: string
+      files: Array<{ name: string; remotePath: string; size: number }>
+      /** 媒体库扫描只是请求，失败不影响传送结论。 */
+      mediaScan: { requested: number; failed: string[] }
+      transferredAt: string
+    }
+  | AndroidPhoneStepFailure
+
+export type AndroidPhoneOpenAppResult =
+  | { ok: true; serial: string; packageName: string; openedAt: string }
+  | (AndroidPhoneStepFailure & { foregroundPackage?: string })
+
+/** 真机 App ↔ 全局账号绑定。账号本身归全局账号目录，这里只存引用。 */
+export interface PhoneAppBinding {
   serial: string
-  files: Array<{ name: string; remotePath: string }>
-  transferredAt: string
+  packageName: PhoneAppPackage
+  platform: PhoneAppPlatform
+  accountId: string
+  deviceLabel?: string
+  boundAt: string
+}
+
+export interface PhoneSupportedApp {
+  platform: PhoneAppPlatform
+  packageName: PhoneAppPackage
+  label: string
+  manualOnly: boolean
+}
+
+export interface AndroidPhoneWorkspaceInput {
+  workspacePath: string
+}
+
+export interface AndroidListPhoneAppsInput extends AndroidPhoneWorkspaceInput {
+  serial: string
+}
+
+export interface AndroidBindPhoneAppInput extends AndroidListPhoneAppsInput {
+  packageName: string
+  accountId: string
+}
+
+export interface AndroidUnbindPhoneAppInput extends AndroidListPhoneAppsInput {
+  packageName: string
+}
+
+/** 旧版 localStorage 里的自由文本绑定，只用于一次性迁移。 */
+export interface LegacyPhoneBinding {
+  serial: string
+  accountId: string
+  appName: string
+  deviceLabel?: string
+}
+
+export interface AndroidMigratePhoneBindingsInput extends AndroidPhoneWorkspaceInput {
+  bindings: LegacyPhoneBinding[]
+}
+
+export interface PhoneBindingsResult {
+  bindings: PhoneAppBinding[]
+  /** 绑定文件损坏等需要告知用户的情况。 */
+  notice?: string
+}
+
+export interface AndroidMigratePhoneBindingsResult extends PhoneBindingsResult {
+  migrated: number
+  unresolved: Array<LegacyPhoneBinding & { reason: string }>
 }
 
 export interface ScrcpyTouchPayload {
@@ -151,6 +237,14 @@ export interface AndroidApiContract {
   dumpUi(): Promise<AndroidDumpUiResult>
   installApk(path: string): Promise<AndroidCommandResult>
   pushPhoneDelivery(input: AndroidPhoneDeliveryInput): Promise<AndroidPhoneDeliveryResult>
+  openPhoneDeliveryApp(input: AndroidPhoneDeliveryInput): Promise<AndroidPhoneOpenAppResult>
+  listPhoneApps(input: AndroidListPhoneAppsInput): Promise<PhoneSupportedApp[]>
+  getPhoneBindings(input: AndroidPhoneWorkspaceInput): Promise<PhoneBindingsResult>
+  bindPhoneApp(input: AndroidBindPhoneAppInput): Promise<PhoneBindingsResult>
+  unbindPhoneApp(input: AndroidUnbindPhoneAppInput): Promise<PhoneBindingsResult>
+  migrateLegacyPhoneBindings(
+    input: AndroidMigratePhoneBindingsInput,
+  ): Promise<AndroidMigratePhoneBindingsResult>
 
   connectMirror(deviceId: string): Promise<void>
   disconnectMirror(): Promise<void>
@@ -187,6 +281,26 @@ export const androidIpc = {
   pushPhoneDelivery: defineIpcCall<[input: AndroidPhoneDeliveryInput], AndroidPhoneDeliveryResult>(
     'android:pushPhoneDelivery',
   ),
+  openPhoneDeliveryApp: defineIpcCall<
+    [input: AndroidPhoneDeliveryInput],
+    AndroidPhoneOpenAppResult
+  >('android:openPhoneDeliveryApp'),
+  listPhoneApps: defineIpcCall<[input: AndroidListPhoneAppsInput], PhoneSupportedApp[]>(
+    'android:listPhoneApps',
+  ),
+  getPhoneBindings: defineIpcCall<[input: AndroidPhoneWorkspaceInput], PhoneBindingsResult>(
+    'android:getPhoneBindings',
+  ),
+  bindPhoneApp: defineIpcCall<[input: AndroidBindPhoneAppInput], PhoneBindingsResult>(
+    'android:bindPhoneApp',
+  ),
+  unbindPhoneApp: defineIpcCall<[input: AndroidUnbindPhoneAppInput], PhoneBindingsResult>(
+    'android:unbindPhoneApp',
+  ),
+  migrateLegacyPhoneBindings: defineIpcCall<
+    [input: AndroidMigratePhoneBindingsInput],
+    AndroidMigratePhoneBindingsResult
+  >('android:migrateLegacyPhoneBindings'),
   connectMirror: defineIpcCall<[deviceId: string], void>('scrcpy:connect'),
   disconnectMirror: defineIpcCall<[], void>('scrcpy:disconnect'),
 } as const

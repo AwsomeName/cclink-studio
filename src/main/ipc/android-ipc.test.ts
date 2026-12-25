@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { WebAffair } from '../../shared/web-affairs/web-affair-types'
-import { registerAndroidIpc } from './android-ipc'
+import { PhoneBindingStore } from '../android/phone-binding-store'
+import { registerAndroidIpc, type PhoneDeliveryHost } from './android-ipc'
 
 const mockIpcMain = vi.hoisted(() => ({
   handlers: new Map<string, (...args: any[]) => any>(),
@@ -19,80 +20,331 @@ const mockIpcMain = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({ ipcMain: mockIpcMain }))
 
+const CSDN = 'net.csdn.csdnplus'
+const ACCOUNT = randomUUID()
+const OTHER_ACCOUNT = randomUUID()
+const SERIAL = 'phone-A'
+
+/** 模拟 adb：按命令内容返回设备输出，记录每次调用的 serial 与参数。 */
+function fakeAdb(options: {
+  sizes?: Map<string, number>
+  packages?: string
+  installed?: boolean
+  foreground?: string
+  locked?: boolean
+  pushError?: string
+}) {
+  return vi.fn(async (_serial: string, args: string[]) => {
+    const command = args.join(' ')
+    const out = (stdout: string) => ({ stdout, stderr: '' })
+    if (args[0] === 'push') {
+      if (options.pushError) throw Error(options.pushError)
+      return out('1 file pushed')
+    }
+    if (command.includes('stat -c')) {
+      const name = /'([^']+)'$/u.exec(command)?.[1] ?? ''
+      return out(`${options.sizes?.get(name.split('/').pop()!) ?? 0}\n`)
+    }
+    if (command.includes('pm list packages')) return out(options.packages ?? '')
+    if (command.includes('pm path'))
+      return out(options.installed === false ? '' : 'package:/data/app/base.apk\n')
+    if (command.includes('getprop ro.build.version.sdk')) return out('33\n')
+    if (command.includes('content call')) return out('Result: Bundle[{}]\n')
+    if (command.includes('dumpsys power')) return out('mWakefulness=Awake\n')
+    if (command.includes('dumpsys window policy'))
+      return out(`KeyguardServiceDelegate\n  showing=${options.locked ? 'true' : 'false'}\n`)
+    if (command.includes('monkey')) return out('Events injected: 1\n')
+    if (command.includes('dumpsys activity activities'))
+      return out(
+        `  mResumedActivity: ActivityRecord{1a2b u0 ${options.foreground ?? CSDN}/.Main t9}\n`,
+      )
+    return out('')
+  })
+}
+
 describe('registerAndroidIpc', () => {
-  beforeEach(() => {
+  let workspacePath = ''
+
+  beforeEach(async () => {
     mockIpcMain.handlers.clear()
     mockIpcMain.listeners.clear()
+    workspacePath = await realpath(await mkdtemp(join(tmpdir(), 'phone-ipc-')))
   })
 
-  it('only records a transfer after the bound physical device receives every material', async () => {
-    const workspacePath = await mkdtemp(join(tmpdir(), 'phone-ipc-'))
-    try {
-      const runtime = createRuntime()
-      const sender = { id: 12 }
-      const input = { workspacePath, serial: 'phone-A', affairId: randomUUID() }
-      const recordTransfer = vi.fn(async () => {})
-      const materials = await Promise.all(
-        ['draft.md', 'card.png'].map(async (name) => {
-          const path = join(workspacePath, name)
-          await writeFile(path, name)
-          const info = await stat(path)
-          return {
-            path,
-            name,
-            state: 'available',
-            size: info.size,
-            modifiedAt: info.mtime.toISOString(),
-          }
-        }),
-      )
-      const affair = {
-        id: input.affairId,
-        phoneDelivery: { serial: input.serial },
-        materials,
-        status: 'active',
-        flow: { nodes: [{ status: 'ready' }] },
-      } as unknown as WebAffair
-      const prepare = vi.fn(async () => ({ affair, recordTransfer }))
-      const canActivateWorkspace = vi.fn(() => false)
-      let fail = true
-      const send = vi.fn(async (_serial: string, args: string[]) => {
-        if (fail && args[0] === 'push' && args[1].endsWith('png')) throw Error('设备离线')
-      })
-      registerAndroidIpc(
-        { ...runtime.adbBridge, execAdbWithSerial: send } as never,
-        runtime.mainWindow as never,
-        runtime.scrcpyBridge as never,
-        runtime.activeDeviceManager as never,
-        runtime.physicalDeviceManager as never,
-        createGuard(sender) as never,
-        { canActivateWorkspace } as never,
-        prepare,
-      )
-      const push = mockIpcMain.handlers.get('android:pushPhoneDelivery')!
-      expect(() => push({ sender: 'other' }, input)).toThrow('untrusted')
-      await expect(push({ sender }, input)).rejects.toThrow('工作空间')
-      await expect(push({ sender }, { ...input, remotePath: 'other' })).rejects.toThrow()
-      expect(prepare).not.toHaveBeenCalled()
-      canActivateWorkspace.mockReturnValue(true)
-      const device = { serial: input.serial, state: 'device', isEmulator: false }
-      runtime.physicalDeviceManager.listPhysicalDevices.mockResolvedValue([
-        { ...device, isEmulator: true },
-      ])
-      await expect(push({ sender }, input)).rejects.toThrow('真机')
-      expect(send).not.toHaveBeenCalled()
-      runtime.physicalDeviceManager.listPhysicalDevices.mockResolvedValue([device])
-      await expect(push({ sender }, input)).rejects.toThrow('设备离线')
-      expect(recordTransfer).not.toHaveBeenCalled()
-      fail = false
-      const first = push({ sender }, input)
-      await expect(push({ sender }, input)).rejects.toThrow('正在传送')
-      expect((await first).files).toHaveLength(2)
-      expect(send.mock.calls.every(([serial]) => serial === input.serial)).toBe(true)
-      expect(recordTransfer).toHaveBeenCalledExactlyOnceWith(2)
-    } finally {
-      await rm(workspacePath, { recursive: true, force: true })
+  afterEach(async () => {
+    await rm(workspacePath, { recursive: true, force: true })
+  })
+
+  async function phoneAffair(nodes: string[] = ['ready', 'blocked', 'blocked', 'blocked']) {
+    const sizes = new Map<string, number>()
+    const materials = await Promise.all(
+      ['draft.md', 'card.png'].map(async (name, index) => {
+        const path = join(workspacePath, name)
+        await writeFile(path, name.repeat(index + 1))
+        const info = await stat(path)
+        sizes.set(`${String(index).padStart(2, '0')}-${name}`, info.size)
+        return {
+          path,
+          name,
+          state: 'available',
+          size: info.size,
+          modifiedAt: info.mtime.toISOString(),
+        }
+      }),
+    )
+    const affair = {
+      id: randomUUID(),
+      phoneDelivery: { serial: SERIAL, packageName: CSDN, platform: 'csdn' },
+      accountIds: [ACCOUNT],
+      materials,
+      status: 'active',
+      updatedAt: '2026-12-25T00:00:00.000Z',
+      flow: { nodes: nodes.map((status, index) => ({ id: `n${index}`, status })) },
+    } as unknown as WebAffair
+    return { affair, sizes }
+  }
+
+  function setup(adb: ReturnType<typeof fakeAdb>, affair?: WebAffair) {
+    const runtime = createRuntime()
+    const sender = { id: 12 }
+    const bindings = new PhoneBindingStore(join(workspacePath, 'bindings.json'))
+    const record = vi.fn<PhoneDeliveryHost['record']>(async () => ({ ok: true }))
+    const host: PhoneDeliveryHost = {
+      bindings,
+      resolveWorkspaceId: async () => 'ws-1',
+      accountPlatform: (id) =>
+        id === ACCOUNT
+          ? { ok: true, platform: 'csdn' }
+          : id === OTHER_ACCOUNT
+            ? { ok: true, platform: 'zhihu' }
+            : { ok: false, message: '账号不存在或已归档' },
+      prepareAffair: vi.fn(async () => {
+        if (!affair) throw Error('未找到当前工作空间的手机投递')
+        return affair
+      }),
+      record,
     }
+    const canActivateWorkspace = vi.fn(() => true)
+    runtime.physicalDeviceManager.listPhysicalDevices.mockResolvedValue([
+      { serial: SERIAL, state: 'device', isEmulator: false, model: 'Pixel 8' },
+    ])
+    registerAndroidIpc(
+      { ...runtime.adbBridge, execAdbWithSerial: adb } as never,
+      runtime.mainWindow as never,
+      runtime.scrcpyBridge as never,
+      runtime.activeDeviceManager as never,
+      runtime.physicalDeviceManager as never,
+      createGuard(sender) as never,
+      { canActivateWorkspace } as never,
+      host,
+    )
+    const call = (channel: string, input: unknown) =>
+      mockIpcMain.handlers.get(`android:${channel}`)!({ sender }, input)
+    return { runtime, sender, bindings, record, host, canActivateWorkspace, call }
+  }
+
+  it('transfers only to the bound phone, verifies sizes and records the real outcome', async () => {
+    const { affair, sizes } = await phoneAffair()
+    const adb = fakeAdb({ sizes })
+    const { runtime, bindings, record, canActivateWorkspace, call, sender } = setup(adb, affair)
+    const input = { workspacePath, serial: SERIAL, affairId: affair.id }
+    const push = mockIpcMain.handlers.get('android:pushPhoneDelivery')!
+
+    expect(() => push({ sender: 'other' }, input)).toThrow('untrusted')
+    canActivateWorkspace.mockReturnValueOnce(false)
+    await expect(push({ sender }, input)).rejects.toThrow('工作空间')
+    await expect(push({ sender }, { ...input, remotePath: '/etc' })).rejects.toThrow()
+    await expect(call('pushPhoneDelivery', { ...input, serial: 'phone-B' })).rejects.toThrow(
+      '原手机',
+    )
+
+    // 未绑定：不碰设备，记录原因。
+    await expect(call('pushPhoneDelivery', input)).resolves.toMatchObject({
+      ok: false,
+      code: 'not-bound',
+    })
+    expect(adb).not.toHaveBeenCalled()
+    await bindings.upsert('ws-1', {
+      serial: SERIAL,
+      packageName: CSDN,
+      platform: 'csdn',
+      accountId: ACCOUNT,
+    })
+
+    // 设备离线（模拟器不算自有真机）。
+    runtime.physicalDeviceManager.listPhysicalDevices.mockResolvedValueOnce([
+      { serial: SERIAL, state: 'device', isEmulator: true },
+    ])
+    await expect(call('pushPhoneDelivery', input)).resolves.toMatchObject({
+      code: 'device-offline',
+    })
+    expect(record).toHaveBeenLastCalledWith(affair, 'ws-1', {
+      step: 'transfer',
+      outcome: 'failed',
+      note: expect.stringContaining('未在线'),
+    })
+
+    // 远端大小不符：传送失败，不记完成。
+    sizes.set('01-card.png', 1)
+    await expect(call('pushPhoneDelivery', input)).resolves.toMatchObject({
+      ok: false,
+      code: 'size-mismatch',
+    })
+    sizes.set('01-card.png', (await stat(join(workspacePath, 'card.png'))).size)
+
+    const first = call('pushPhoneDelivery', input)
+    await expect(call('pushPhoneDelivery', input)).rejects.toThrow('正在处理')
+    await expect(first).resolves.toMatchObject({
+      ok: true,
+      files: [{ name: '00-draft.md' }, { name: '01-card.png' }],
+      mediaScan: { requested: 1, failed: [] },
+    })
+    expect(adb.mock.calls.every(([serial]) => serial === SERIAL)).toBe(true)
+    expect(record).toHaveBeenLastCalledWith(affair, 'ws-1', {
+      step: 'transfer',
+      outcome: 'completed',
+      count: 2,
+      note: expect.stringContaining('大小已核对'),
+    })
+  })
+
+  it('reports a disconnected phone during push as a retryable device failure', async () => {
+    const { affair, sizes } = await phoneAffair()
+    const adb = fakeAdb({ sizes, pushError: "adb push failed: device 'phone-A' not found" })
+    const { bindings, record, call } = setup(adb, affair)
+    await bindings.upsert('ws-1', {
+      serial: SERIAL,
+      packageName: CSDN,
+      platform: 'csdn',
+      accountId: ACCOUNT,
+    })
+    await expect(
+      call('pushPhoneDelivery', { workspacePath, serial: SERIAL, affairId: affair.id }),
+    ).resolves.toMatchObject({ ok: false, code: 'device-offline' })
+    expect(record).toHaveBeenCalledExactlyOnceWith(affair, 'ws-1', {
+      step: 'transfer',
+      outcome: 'failed',
+      note: expect.stringContaining('断开'),
+    })
+  })
+
+  it('opens the bound App and only completes the step when it is in the foreground', async () => {
+    const { affair } = await phoneAffair(['completed', 'ready', 'blocked', 'blocked'])
+    const input = { workspacePath, serial: SERIAL, affairId: affair.id }
+    const binding = {
+      serial: SERIAL,
+      packageName: CSDN,
+      platform: 'csdn',
+      accountId: ACCOUNT,
+    } as const
+
+    const locked = setup(fakeAdb({ locked: true }), affair)
+    await locked.bindings.upsert('ws-1', binding)
+    await expect(locked.call('openPhoneDeliveryApp', input)).resolves.toMatchObject({
+      ok: false,
+      code: 'device-locked',
+    })
+    expect(locked.record).toHaveBeenLastCalledWith(affair, 'ws-1', {
+      step: 'open-app',
+      outcome: 'failed',
+      note: expect.stringContaining('锁屏'),
+    })
+
+    mockIpcMain.handlers.clear()
+    const missing = setup(fakeAdb({ installed: false }), affair)
+    await missing.bindings.upsert('ws-1', binding)
+    await expect(missing.call('openPhoneDeliveryApp', input)).resolves.toMatchObject({
+      code: 'app-not-installed',
+    })
+
+    mockIpcMain.handlers.clear()
+    const adb = fakeAdb({})
+    const ok = setup(adb, affair)
+    await ok.bindings.upsert('ws-1', binding)
+    const opened = ok.call('openPhoneDeliveryApp', input)
+    await expect(opened).resolves.toMatchObject({ ok: true, packageName: CSDN })
+    expect(ok.record).toHaveBeenLastCalledWith(affair, 'ws-1', {
+      step: 'open-app',
+      outcome: 'completed',
+      packageName: CSDN,
+      note: expect.stringContaining('前台是CSDN'),
+    })
+    expect(adb.mock.calls.every(([serial]) => serial === SERIAL)).toBe(true)
+  })
+
+  it('refuses to open an App for legacy deliveries or out-of-order steps', async () => {
+    const { affair } = await phoneAffair(['ready', 'blocked', 'blocked', 'blocked'])
+    const { call } = setup(fakeAdb({}), affair)
+    const input = { workspacePath, serial: SERIAL, affairId: affair.id }
+    await expect(call('openPhoneDeliveryApp', input)).rejects.toThrow('不能执行')
+    ;(affair as { phoneDelivery: object }).phoneDelivery = { serial: SERIAL }
+    await expect(call('openPhoneDeliveryApp', input)).rejects.toThrow('旧版本')
+  })
+
+  it('binds only installed supported Apps to an account of the same platform', async () => {
+    const adb = fakeAdb({
+      packages: `package:${CSDN}\npackage:com.xingin.xhs\npackage:com.android.chrome\n`,
+    })
+    const { runtime, call, bindings } = setup(adb)
+    await expect(call('listPhoneApps', { workspacePath, serial: SERIAL })).resolves.toEqual([
+      { platform: 'csdn', packageName: CSDN, label: 'CSDN', manualOnly: false },
+      { platform: 'xiaohongshu', packageName: 'com.xingin.xhs', label: '小红书', manualOnly: true },
+    ])
+    const bind = { workspacePath, serial: SERIAL, packageName: CSDN, accountId: ACCOUNT }
+    await expect(
+      call('bindPhoneApp', { ...bind, packageName: 'com.android.chrome' }),
+    ).rejects.toThrow()
+    await expect(call('bindPhoneApp', { ...bind, accountId: OTHER_ACCOUNT })).rejects.toThrow(
+      '不是CSDN账号',
+    )
+    runtime.physicalDeviceManager.listPhysicalDevices.mockResolvedValueOnce([])
+    await expect(call('bindPhoneApp', bind)).rejects.toThrow('未在线')
+    await expect(call('bindPhoneApp', bind)).resolves.toMatchObject({
+      bindings: [{ serial: SERIAL, packageName: CSDN, accountId: ACCOUNT, deviceLabel: 'Pixel 8' }],
+    })
+    await expect(bindings.list('ws-other')).resolves.toEqual({ bindings: [] })
+    await expect(
+      call('unbindPhoneApp', { workspacePath, serial: SERIAL, packageName: CSDN }),
+    ).resolves.toEqual({ bindings: [] })
+  })
+
+  it('rejects binding an App that is not installed on the phone', async () => {
+    const { call } = setup(fakeAdb({ installed: false }))
+    await expect(
+      call('bindPhoneApp', {
+        workspacePath,
+        serial: SERIAL,
+        packageName: CSDN,
+        accountId: ACCOUNT,
+      }),
+    ).rejects.toThrow('没有安装CSDN')
+  })
+
+  it('migrates legacy bindings only on exact App names and returns the rest for reselection', async () => {
+    const { call } = setup(fakeAdb({}))
+    const result = await call('migrateLegacyPhoneBindings', {
+      workspacePath,
+      bindings: [
+        { serial: SERIAL, accountId: ACCOUNT, appName: ' CSDN ', deviceLabel: 'Pixel' },
+        { serial: SERIAL, accountId: ACCOUNT, appName: 'CSDN 客户端' },
+        { serial: SERIAL, accountId: OTHER_ACCOUNT, appName: 'CSDN' },
+        { serial: SERIAL, accountId: 'missing', appName: '知乎' },
+      ],
+    })
+    expect(result.migrated).toBe(1)
+    expect(result.bindings).toMatchObject([{ packageName: CSDN, accountId: ACCOUNT }])
+    expect(result.unresolved.map((item: { reason: string }) => item.reason)).toEqual([
+      expect.stringContaining('无法识别'),
+      expect.stringContaining('不是CSDN账号'),
+      expect.stringContaining('不存在'),
+    ])
+    // 重复迁移不会重复添加。
+    const again = await call('migrateLegacyPhoneBindings', {
+      workspacePath,
+      bindings: [{ serial: SERIAL, accountId: ACCOUNT, appName: 'CSDN' }],
+    })
+    expect(again).toMatchObject({ migrated: 1, unresolved: [] })
+    expect(again.bindings).toHaveLength(1)
   })
 
   it('rejects an untrusted sender before an APK install', () => {

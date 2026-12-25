@@ -15,6 +15,7 @@ import type { ArticlePublishingSourcePreview } from '../../shared/article-publis
 import type { WebResourceSnapshot } from '../../shared/web-resources/web-resource-types'
 import type { WebAffairSnapshot } from '../../shared/web-affairs/web-affair-types'
 import { WebAffairService, type ArticlePublishingAgentReporter } from './web-affair-service'
+import type { PhoneDeviceStepReport } from './web-affair-service'
 import { WebAffairStore } from './web-affair-store'
 
 const PRINCIPAL_ID = '11111111-1111-4111-8111-111111111111'
@@ -22,6 +23,21 @@ const WEBSITE_ID = '22222222-2222-4222-8222-222222222222'
 const ACCOUNT_ID = '33333333-3333-4333-8333-333333333333'
 const SECOND_ACCOUNT_ID = '33333333-3333-4333-8333-333333333334'
 const WORKSPACE_ID = '44444444-4444-4444-8444-444444444444'
+const CSDN = 'net.csdn.csdnplus' as const
+const ZHIHU = 'com.zhihu.android' as const
+
+function phoneInput(workspaceRef: { kind: 'local'; path: string }) {
+  return {
+    workspaceRef,
+    title: '手机投递 · Article',
+    objective: '交接',
+    principalId: PRINCIPAL_ID,
+    accountIds: [ACCOUNT_ID],
+    materialPaths: [join(workspaceRef.path, 'article.md'), join(workspaceRef.path, 'image.png')],
+    nodeTitles: ['传送素材', '打开 App 并核对前台', '本人填写提交', '登记凭据'],
+    phoneDelivery: { serial: 'USB-1', packageName: CSDN, platform: 'csdn' as const },
+  }
+}
 
 describe('article publishing persistent state', () => {
   let directory = ''
@@ -44,16 +60,7 @@ describe('article publishing persistent state', () => {
     const service = createService(directory)
     await service.load()
     const workspaceRef = { kind: 'local' as const, path: directory }
-    const input = {
-      workspaceRef,
-      title: '手机投递 · Article',
-      objective: '交接',
-      principalId: PRINCIPAL_ID,
-      accountIds: [ACCOUNT_ID],
-      materialPaths: [sourcePath, imagePath],
-      nodeTitles: ['传送', '手工投稿', '登记凭据'],
-      phoneDelivery: { serial: 'USB-1' },
-    }
+    const input = phoneInput(workspaceRef)
     const [first, second, web] = await Promise.allSettled([
       service.createAffair(input, WORKSPACE_ID),
       service.createAffair(input, WORKSPACE_ID),
@@ -78,19 +85,66 @@ describe('article publishing persistent state', () => {
         },
         WORKSPACE_ID,
       )
+    // 设备步骤（传送、打开 App）不能由界面直接完成。
     expect((await complete(0)).success).toBe(false)
     expect((await complete(1)).success).toBe(false)
-    expect((await service.recordPhoneTransfer(a.id, WORKSPACE_ID, a.updatedAt, 1)).success).toBe(
+    expect((await complete(2)).success).toBe(false)
+    const record = (updatedAt: string, report: PhoneDeviceStepReport) =>
+      service.recordPhoneDeviceStep(a.id, WORKSPACE_ID, updatedAt, report)
+    const transfer = { step: 'transfer', outcome: 'completed', note: '已传送' } as const
+    expect((await record(a.updatedAt, { ...transfer, count: 1 })).success).toBe(false)
+    expect(
+      (
+        await record(a.updatedAt, {
+          step: 'open-app',
+          outcome: 'completed',
+          packageName: CSDN,
+          note: 'x',
+        })
+      ).success,
+    ).toBe(false)
+    // 失败只记录原因，步骤保持可重试。
+    const failed = await record(a.updatedAt, {
+      step: 'transfer',
+      outcome: 'failed',
+      note: '手机已断开连接',
+    })
+    if (!failed.success) throw Error(failed.error.message)
+    expect(failed.data.flow.nodes[0]).toMatchObject({
+      status: 'ready',
+      lastResultNote: '手机已断开连接',
+    })
+    expect((await record(a.updatedAt, { ...transfer, count: 2 })).success).toBe(false)
+    const transferred = await record(failed.data.updatedAt, { ...transfer, count: 2 })
+    if (!transferred.success) throw Error(transferred.error.message)
+    expect(transferred.data.flow.nodes.map((node) => node.status)).toEqual([
+      'completed',
+      'ready',
+      'blocked',
+      'blocked',
+    ])
+    expect((await record(transferred.data.updatedAt, { ...transfer, count: 2 })).success).toBe(
       false,
     )
-    expect((await service.recordPhoneTransfer(a.id, WORKSPACE_ID, a.updatedAt, 2)).success).toBe(
-      true,
-    )
-    expect((await service.recordPhoneTransfer(a.id, WORKSPACE_ID, a.updatedAt, 2)).success).toBe(
-      false,
-    )
-    expect((await complete(1)).success).toBe(true)
+    expect((await complete(1)).success).toBe(false)
+    const openApp = { step: 'open-app', outcome: 'completed', note: '前台已核对' } as const
+    expect(
+      (await record(transferred.data.updatedAt, { ...openApp, packageName: 'com.zhihu.android' }))
+        .success,
+    ).toBe(false)
+    const lockedNote = await record(transferred.data.updatedAt, {
+      step: 'open-app',
+      outcome: 'failed',
+      note: '手机处于锁屏状态',
+    })
+    if (!lockedNote.success) throw Error(lockedNote.error.message)
+    expect(lockedNote.data.flow.nodes[0]!.status).toBe('completed')
+    expect(lockedNote.data.flow.nodes[1]!.lastResultNote).toBe('手机处于锁屏状态')
+    const opened = await record(lockedNote.data.updatedAt, { ...openApp, packageName: CSDN })
+    if (!opened.success) throw Error(opened.error.message)
+    expect((await complete(3)).success).toBe(false)
     expect((await complete(2)).success).toBe(true)
+    expect((await complete(3)).success).toBe(true)
     await service.flush()
     const reloaded = createService(directory)
     await reloaded.load()
@@ -111,6 +165,87 @@ describe('article publishing persistent state', () => {
       (await reloaded.createAffair({ ...input, accountIds: [SECOND_ACCOUNT_ID] }, WORKSPACE_ID))
         .success,
     ).toBe(false)
+  })
+
+  it('rejects phone deliveries whose App is missing or belongs to another platform', async () => {
+    const service = createService(directory)
+    await service.load()
+    const workspaceRef = { kind: 'local' as const, path: directory }
+    const input = phoneInput(workspaceRef)
+    const attempts = [
+      { ...input, phoneDelivery: { serial: 'USB-1' } },
+      { ...input, phoneDelivery: { serial: 'USB-1', packageName: ZHIHU, platform: 'zhihu' } },
+      { ...input, phoneDelivery: { serial: 'USB-1', packageName: CSDN, platform: 'zhihu' } },
+      {
+        ...input,
+        phoneDelivery: { serial: 'USB-1', packageName: 'com.evil.app', platform: 'csdn' },
+      },
+      { ...input, nodeTitles: ['传送', '手工投稿', '登记凭据'] },
+    ]
+    for (const attempt of attempts) {
+      const result = await service.createAffair(attempt as never, WORKSPACE_ID)
+      expect(result.success).toBe(false)
+    }
+    expect((await service.createAffair(input, WORKSPACE_ID)).success).toBe(true)
+  })
+
+  it('keeps legacy three-step phone deliveries readable and completable', async () => {
+    const service = createService(directory)
+    await service.load()
+    const workspaceRef = { kind: 'local' as const, path: directory }
+    const created = await service.createAffair(phoneInput(workspaceRef), WORKSPACE_ID)
+    if (!created.success) throw Error(created.error.message)
+    await service.flush()
+    // 把刚创建的事务改写成旧版三步事务：只有 serial，没有打开 App 这一步。
+    const file = join(directory, 'affairs.json')
+    const raw = JSON.parse(await readFile(file, 'utf8')) as WebAffairSnapshot
+    const legacy = raw.affairs.find((item) => item.id === created.data.id)!
+    const [first, , manual, credential] = legacy.flow.nodes
+    legacy.phoneDelivery = { serial: 'USB-1' }
+    legacy.flow.nodes = [first!, manual!, credential!]
+    legacy.flow.edges = [
+      { id: randomUUID(), fromNodeId: first!.id, toNodeId: manual!.id },
+      { id: randomUUID(), fromNodeId: manual!.id, toNodeId: credential!.id },
+    ]
+    await writeFile(file, JSON.stringify(raw))
+    const reloaded = createService(directory)
+    await reloaded.load()
+    const snapshot = reloaded.getProjectSnapshot(WORKSPACE_ID)
+    if (!snapshot.success) throw Error(snapshot.error.message)
+    const affair = snapshot.data.affairs.find((item) => item.id === legacy.id)!
+    expect(affair.phoneDelivery).toEqual({ serial: 'USB-1' })
+    const complete = (i: number) =>
+      reloaded.updateNode(
+        {
+          workspaceRef,
+          affairId: affair.id,
+          nodeId: affair.flow.nodes[i]!.id,
+          status: 'completed',
+          resultNote: '本人登记',
+        },
+        WORKSPACE_ID,
+      )
+    expect((await complete(0)).success).toBe(false)
+    expect(
+      (
+        await reloaded.recordPhoneDeviceStep(affair.id, WORKSPACE_ID, affair.updatedAt, {
+          step: 'open-app',
+          outcome: 'failed',
+          note: '旧事务没有 App',
+        })
+      ).success,
+    ).toBe(false)
+    const transferred = await reloaded.recordPhoneDeviceStep(
+      affair.id,
+      WORKSPACE_ID,
+      affair.updatedAt,
+      { step: 'transfer', outcome: 'completed', count: 2, note: '已传送' },
+    )
+    expect(transferred.success).toBe(true)
+    expect((await complete(1)).success).toBe(true)
+    const done = await complete(2)
+    if (!done.success) throw Error(done.error.message)
+    expect(done.data.status).toBe('completed')
   })
 
   it.each(['draft', 'running', 'result-unknown'] as const)(

@@ -5,15 +5,40 @@ import {
   phoneMaterialsFromInspect,
   buildPhoneDeliveryAffairInput,
   findPhoneDelivery,
-  parseBindings,
+  parseLegacyBindings,
   phoneDeliveryStage,
-  removeBinding,
-  upsertBinding,
+  phoneDeliverySteps,
+  phoneStepNode,
+  readLegacyBindings,
+  withoutLegacy,
+  writeLegacyLeftovers,
   type PhoneDeliveryAffairLike,
 } from './company-phone-model'
 
 const ref = { kind: 'local' as const, path: '/ws' }
-const binding = { serial: 'SER1', accountId: 'acc', appName: '小红书', deviceLabel: 'Mi 14' }
+const binding = {
+  serial: 'SER1',
+  accountId: 'acc',
+  packageName: 'com.xingin.xhs',
+  platform: 'xiaohongshu',
+  deviceLabel: 'Mi 14',
+  boundAt: '2026-12-24T00:00:00Z',
+} as const
+const legacy = { serial: 'SER1', accountId: 'acc', appName: '小红书', deviceLabel: 'Mi 14' }
+const appDelivery = { serial: 'SER1', packageName: 'com.xingin.xhs', platform: 'xiaohongshu' }
+
+const nodes = (...statuses: string[]) => ({
+  nodes: statuses.map((status, index) => ({ id: `n${index + 1}`, title: 't', status })),
+})
+
+function memoryStorage(): Storage {
+  const data = new Map<string, string>()
+  return {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => void data.set(key, value),
+    removeItem: (key: string) => void data.delete(key),
+  } as unknown as Storage
+}
 
 function affair(overrides: Partial<PhoneDeliveryAffairLike> = {}): PhoneDeliveryAffairLike {
   return {
@@ -43,17 +68,36 @@ describe('company phone model', () => {
     expect(input.title.startsWith('手机投递 · ')).toBe(true)
     expect(input.accountIds).toEqual(['acc'])
     expect(input.materialPaths).toEqual(['/ws/post.md', '/ws/a.png'])
-    expect(input.phoneDelivery).toEqual({ serial: 'SER1' })
-    expect(input.nodeTitles).toHaveLength(3)
+    expect(input.phoneDelivery).toEqual(appDelivery)
+    expect(input.nodeTitles).toHaveLength(4)
   })
 
-  it('parses bindings defensively and upserts/removes', () => {
-    expect(parseBindings('not json')).toEqual([])
-    expect(parseBindings(JSON.stringify([{ serial: 1 }]))).toEqual([])
-    const list = upsertBinding(upsertBinding([], binding), { ...binding, appName: ' 新 ' })
-    expect(list).toHaveLength(1)
-    expect(list[0]!.appName).toBe('新')
-    expect(removeBinding(list, 'SER1', 'acc')).toEqual([])
+  it('parses legacy bindings defensively and keeps only what still needs the user', () => {
+    expect(parseLegacyBindings('not json')).toEqual([])
+    expect(parseLegacyBindings(JSON.stringify([{ serial: 1 }]))).toEqual([])
+    const storage = memoryStorage()
+    const other = { ...legacy, appName: '某个 App' }
+    writeLegacyLeftovers(ref, [legacy, other], storage)
+    expect(readLegacyBindings(ref, storage)).toEqual([legacy, other])
+    writeLegacyLeftovers(ref, withoutLegacy([legacy, other], legacy), storage)
+    expect(readLegacyBindings(ref, storage)).toEqual([other])
+    writeLegacyLeftovers(ref, [], storage)
+    expect(readLegacyBindings(ref, storage)).toEqual([])
+  })
+
+  it('walks four steps for App deliveries and three for older ones', () => {
+    const next = (...statuses: string[]) =>
+      affair({ phoneDelivery: appDelivery, flow: nodes(...statuses) })
+    expect(phoneDeliveryStage(next('ready', 'pending', 'pending', 'pending'))).toBe('transfer')
+    expect(phoneDeliveryStage(next('completed', 'ready', 'pending', 'pending'))).toBe('open-app')
+    expect(phoneDeliveryStage(next('completed', 'completed', 'ready', 'pending'))).toBe('manual')
+    expect(phoneStepNode(next('completed', 'ready', 'pending', 'pending'), 'open-app')?.id).toBe(
+      'n2',
+    )
+    const old = affair({ flow: nodes('completed', 'ready', 'pending') })
+    expect(phoneDeliverySteps(old)).toEqual(['transfer', 'manual', 'credential'])
+    expect(phoneDeliveryStage(old)).toBe('manual')
+    expect(phoneStepNode(old, 'open-app')).toBeNull()
   })
 
   it('finds only phone deliveries for same account and manuscript', () => {

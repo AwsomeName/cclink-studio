@@ -1,6 +1,17 @@
 import type { WorkspaceRef } from '../workspace-ref'
 import type { WebServiceStartupFailure } from '../web-service-startup'
 import type { ArticlePublishingState } from '../article-publishing/article-publishing-types'
+import type { PhoneAppPackage, PhoneAppPlatform } from '../ipc/android-phone-apps'
+
+/**
+ * 手机投递绑定的真机与 App。旧事务只有 serial（三步流程）；
+ * 带 packageName/platform 的事务走四步流程，前两步由主进程按设备结果更新。
+ */
+export interface WebAffairPhoneDelivery {
+  serial: string
+  packageName?: PhoneAppPackage
+  platform?: PhoneAppPlatform
+}
 
 export type ImageResearchDecision = 'self-saved' | 'skipped'
 
@@ -341,7 +352,7 @@ export interface WebAffair {
   flowProposals: WebAffairFlowProposal[]
   templateRef?: WebAffairTemplateRef
   /** Bound physical device. Account and original files stay in the affair's references. */
-  phoneDelivery?: { serial: string }
+  phoneDelivery?: WebAffairPhoneDelivery
   articlePublishing?: ArticlePublishingState
   imageResearch?: ImageResearchState
   events: WebAffairEvent[]
@@ -387,7 +398,7 @@ export interface WebAffairChangedPayload {
 }
 
 export interface CreateWebAffairInput {
-  phoneDelivery?: { serial: string }
+  phoneDelivery?: WebAffairPhoneDelivery
   title: string
   objective: string
   principalId: string

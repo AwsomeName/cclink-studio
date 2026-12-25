@@ -9,12 +9,58 @@ import { executeAndroidAction } from '../android/android-actions'
 import { ensureStoreInstalled } from '../android/store-installer'
 import type { FileService } from '../fs/file-service'
 import type { WebAffair } from '../../shared/web-affairs/web-affair-types'
-import { planPhoneDelivery, PHONE_DELIVERY_REMOTE_ROOT } from '../android/phone-delivery'
+import type {
+  AndroidPhoneDeliveryInput,
+  AndroidPhoneDeliveryResult,
+  AndroidPhoneOpenAppResult,
+  AndroidPhoneStepFailure,
+  AndroidMigratePhoneBindingsResult,
+  PhysicalDevice,
+} from '../../shared/ipc/android'
+import {
+  isPhoneAppManualOnly,
+  phoneAppByPackage,
+  phoneAppForLegacyName,
+  type PhoneAppPlatform,
+} from '../../shared/ipc/android-phone-apps'
+import {
+  openAndVerifyPhoneApp,
+  planPhoneDelivery,
+  transferPhoneDelivery,
+} from '../android/phone-delivery'
+import type { PhoneBindingDraft, PhoneBindingStore } from '../android/phone-binding-store'
+import { isPhoneAppInstalled, listInstalledPhoneApps } from '../android/phone-shell'
+import type { PhoneDeviceStepReport } from '../web-affairs/web-affair-service'
 import {
   registerTrustedIpcContract,
   registerTrustedIpcListener,
   type TrustedRendererGuard,
 } from './trusted-renderer-guard'
+
+/**
+ * 手机投递需要的宿主能力。绑定归 PhoneBindingStore，发布进度归 WebAffair；
+ * IPC 只负责核对并把真实设备结果交给它们。
+ */
+export interface PhoneDeliveryHost {
+  bindings: PhoneBindingStore
+  resolveWorkspaceId(workspacePath: string): Promise<string | null>
+  /** 账号可用时返回其网站平台（识别不了为 null）。 */
+  accountPlatform(
+    accountId: string,
+  ): { ok: true; platform: PhoneAppPlatform | null } | { ok: false; message: string }
+  /** 核对事务、工作空间、账号；传送步骤还核对定稿与配图未变。 */
+  prepareAffair(input: {
+    workspacePath: string
+    workspaceId: string
+    affairId: string
+    checkMaterials: boolean
+  }): Promise<WebAffair>
+  record(
+    affair: WebAffair,
+    workspaceId: string,
+    report: PhoneDeviceStepReport,
+  ): Promise<{ ok: true } | { ok: false; message: string }>
+}
 
 /**
  * 注册 Android 相关的 IPC 处理器。
@@ -30,63 +76,269 @@ export function registerAndroidIpc(
   physicalDeviceManager: PhysicalDeviceManager,
   trustedRendererGuard: TrustedRendererGuard,
   fileService?: FileService | null,
-  preparePhoneDelivery?: (
-    workspacePath: string,
-    affairId: string,
-  ) => Promise<{ affair: WebAffair; recordTransfer: (count: number) => Promise<void> }>,
+  phoneDelivery?: PhoneDeliveryHost,
 ): void {
-  const assertWorkspace = (rendererId: number, workspacePath: string): void => {
+  const workspaceIdFor = async (rendererId: number, workspacePath: string): Promise<string> => {
     if (!fileService?.canActivateWorkspace(rendererId, workspacePath))
       throw new Error('当前窗口无权访问该工作空间')
+    if (!phoneDelivery) throw new Error('手机投递服务不可用')
+    const workspaceId = await phoneDelivery.resolveWorkspaceId(workspacePath)
+    if (!workspaceId) throw new Error('工作空间不可用')
+    return workspaceId
   }
-  // 同一事务同一时刻只允许一次传送，防重复点击。
+  const onlineDevice = async (serial: string): Promise<PhysicalDevice | null> => {
+    const devices = await physicalDeviceManager.listPhysicalDevices()
+    const device = devices.find((item) => item.serial === serial)
+    return device && !device.isEmulator && device.state === 'device' ? device : null
+  }
+  const requireOnlineDevice = async (serial: string): Promise<PhysicalDevice> => {
+    const device = await onlineDevice(serial)
+    if (!device) throw new Error('手机未在线或未授权，请先连接并在手机上允许调试')
+    return device
+  }
+  const checkAccount = (accountId: string, platform: PhoneAppPlatform, label: string) => {
+    const account = phoneDelivery?.accountPlatform(accountId)
+    if (!account) return '账号目录不可用'
+    if (!account.ok) return account.message
+    if (account.platform !== platform) return `该账号不是${label}账号，不能绑定到${label} App`
+    return null
+  }
+  // 同一事务同一时刻只允许一个设备步骤，防重复点击。
   const deliveriesInFlight = new Set<string>()
+
+  /**
+   * 设备步骤公共流程：权限 → 事务 → serial/包名与绑定一致 → 设备在线 → 执行 → 记录到 WebAffair。
+   * 设备层面的失败写进对应步骤的说明，步骤保持可重试；权限和参数问题直接拒绝。
+   */
+  const runDeviceStep = async <Result extends { ok: boolean }>(
+    rendererId: number,
+    input: AndroidPhoneDeliveryInput,
+    step: 'transfer' | 'open-app',
+    execute: (affair: WebAffair) => Promise<{ result: Result; report?: PhoneDeviceStepReport }>,
+  ): Promise<Result | AndroidPhoneStepFailure> => {
+    const workspaceId = await workspaceIdFor(rendererId, input.workspacePath)
+    const host = phoneDelivery!
+    if (deliveriesInFlight.has(input.affairId)) throw new Error('该手机投递正在处理上一步')
+    deliveriesInFlight.add(input.affairId)
+    try {
+      const affair = await host.prepareAffair({
+        workspacePath: input.workspacePath,
+        workspaceId,
+        affairId: input.affairId,
+        checkMaterials: step === 'transfer',
+      })
+      const phone = affair.phoneDelivery!
+      if (phone.serial !== input.serial) throw new Error('只能在任务登记的原手机上继续')
+      const index = step === 'transfer' ? 0 : 1
+      if (step === 'open-app' && !phone.packageName)
+        throw new Error('该手机投递创建于旧版本，没有绑定 App')
+      if (affair.flow.nodes[index]?.status !== 'ready') throw new Error('这一步当前不能执行')
+      const fail = async (failure: AndroidPhoneStepFailure) => {
+        await host.record(affair, workspaceId, { step, outcome: 'failed', note: failure.message })
+        return failure
+      }
+      const accountId = affair.accountIds[0]
+      const { bindings } = await host.bindings.list(workspaceId)
+      const bound = bindings.some(
+        (item) =>
+          item.serial === phone.serial &&
+          item.accountId === accountId &&
+          (!phone.packageName || item.packageName === phone.packageName),
+      )
+      if (!bound)
+        return await fail({
+          ok: false,
+          code: 'not-bound',
+          message: '该手机与账号的 App 绑定已变化，请在手机管理中恢复原绑定后重试',
+        })
+      if (!(await onlineDevice(phone.serial)))
+        return await fail({
+          ok: false,
+          code: 'device-offline',
+          message: '手机未在线或未授权，请重新连接后重试',
+        })
+      const { result, report } = await execute(affair)
+      if (!result.ok) return await fail(result as unknown as AndroidPhoneStepFailure)
+      const saved = await host.record(affair, workspaceId, report!)
+      if (!saved.ok)
+        return {
+          ok: false,
+          code: 'record-failed',
+          message: `手机上已完成，但任务记录未更新：${saved.message}`,
+        }
+      return result
+    } finally {
+      deliveriesInFlight.delete(input.affairId)
+    }
+  }
 
   registerTrustedIpcContract(
     androidIpcContracts.pushPhoneDelivery,
     trustedRendererGuard,
-    async (event, input) => {
-      assertWorkspace(event.sender.id, input.workspacePath)
-      if (!preparePhoneDelivery) throw new Error('事务服务不可用')
-      if (deliveriesInFlight.has(input.affairId)) throw new Error('该手机投递正在传送')
-      deliveriesInFlight.add(input.affairId)
-      try {
-        const { affair, recordTransfer } = await preparePhoneDelivery(
-          input.workspacePath,
-          input.affairId,
-        )
-        const devices = await physicalDeviceManager.listPhysicalDevices()
-        const device = devices.find((item) => item.serial === input.serial)
-        if (!device || device.isEmulator || device.state !== 'device')
-          throw new Error('绑定的自有真机未在线或未授权')
-        const files = await planPhoneDelivery({
-          affair,
-          serial: input.serial,
-          workspacePath: input.workspacePath,
-        })
-        await adbBridge.execAdbWithSerial(input.serial, [
-          'shell',
-          'mkdir',
-          '-p',
-          PHONE_DELIVERY_REMOTE_ROOT + '/' + input.affairId,
-        ])
-        for (const file of files) {
-          await adbBridge.execAdbWithSerial(
-            input.serial,
-            ['push', file.localPath, file.remotePath],
-            {
-              timeout: 120_000,
+    (event, input) =>
+      runDeviceStep<AndroidPhoneDeliveryResult>(
+        event.sender.id,
+        input,
+        'transfer',
+        async (affair) => {
+          const files = await planPhoneDelivery({
+            affair,
+            serial: input.serial,
+            workspacePath: input.workspacePath,
+          })
+          const result = await transferPhoneDelivery(adbBridge, input.serial, affair.id, files)
+          if (!result.ok) return { result }
+          const images = result.mediaScan.requested + result.mediaScan.failed.length
+          const scan = !images
+            ? ''
+            : result.mediaScan.failed.length
+              ? `；${result.mediaScan.failed.length} 张图片未能请求媒体库扫描，App 相册里可能暂时看不到，可在手机文件管理的 Download/CCLink 中找到`
+              : `；已请求媒体库收录 ${images} 张图片`
+          return {
+            result,
+            report: {
+              step: 'transfer',
+              outcome: 'completed',
+              count: files.length,
+              note: `已传送 ${files.length} 个文件到 Download/CCLink/${affair.id}，大小已核对${scan}`,
             },
-          )
+          }
+        },
+      ),
+  )
+
+  registerTrustedIpcContract(
+    androidIpcContracts.openPhoneDeliveryApp,
+    trustedRendererGuard,
+    (event, input) =>
+      runDeviceStep<AndroidPhoneOpenAppResult>(
+        event.sender.id,
+        input,
+        'open-app',
+        async (affair) => {
+          const packageName = affair.phoneDelivery!.packageName!
+          const result = await openAndVerifyPhoneApp(adbBridge, input.serial, packageName)
+          if (!result.ok) return { result }
+          const label = phoneAppByPackage(packageName)?.label ?? packageName
+          return {
+            result,
+            report: {
+              step: 'open-app',
+              outcome: 'completed',
+              packageName,
+              note: `已在手机打开${label}，并确认前台是${label}`,
+            },
+          }
+        },
+      ),
+  )
+
+  registerTrustedIpcContract(
+    androidIpcContracts.listPhoneApps,
+    trustedRendererGuard,
+    async (event, input) => {
+      await workspaceIdFor(event.sender.id, input.workspacePath)
+      await requireOnlineDevice(input.serial)
+      const apps = await listInstalledPhoneApps(adbBridge, input.serial)
+      return apps.map((app) => ({
+        platform: app.platform,
+        packageName: app.packageName,
+        label: app.label,
+        manualOnly: isPhoneAppManualOnly(app),
+      }))
+    },
+  )
+
+  registerTrustedIpcContract(
+    androidIpcContracts.getPhoneBindings,
+    trustedRendererGuard,
+    async (event, input) =>
+      phoneDelivery!.bindings.list(await workspaceIdFor(event.sender.id, input.workspacePath)),
+  )
+
+  /** 绑定前核对：真机在线、App 确实已安装、账号可用且与 App 同平台。 */
+  registerTrustedIpcContract(
+    androidIpcContracts.bindPhoneApp,
+    trustedRendererGuard,
+    async (event, input) => {
+      const workspaceId = await workspaceIdFor(event.sender.id, input.workspacePath)
+      const app = phoneAppByPackage(input.packageName)
+      if (!app) throw new Error('不支持该 App')
+      const mismatch = checkAccount(input.accountId, app.platform, app.label)
+      if (mismatch) throw new Error(mismatch)
+      const device = await requireOnlineDevice(input.serial)
+      if (!(await isPhoneAppInstalled(adbBridge, input.serial, app.packageName)))
+        throw new Error(`这台手机没有安装${app.label}，不能绑定`)
+      return phoneDelivery!.bindings.upsert(workspaceId, {
+        serial: input.serial,
+        packageName: app.packageName,
+        platform: app.platform,
+        accountId: input.accountId,
+        ...(device.model && { deviceLabel: device.model.slice(0, 256) }),
+      })
+    },
+  )
+
+  registerTrustedIpcContract(
+    androidIpcContracts.unbindPhoneApp,
+    trustedRendererGuard,
+    async (event, input) =>
+      phoneDelivery!.bindings.remove(
+        await workspaceIdFor(event.sender.id, input.workspacePath),
+        input.serial,
+        input.packageName,
+      ),
+  )
+
+  /**
+   * 一次性迁移旧 localStorage 绑定：名称精确对应到目录 App 且账号同平台才迁移，
+   * 其余原样退回并说明原因，由用户重选。
+   */
+  registerTrustedIpcContract(
+    androidIpcContracts.migrateLegacyPhoneBindings,
+    trustedRendererGuard,
+    async (event, input): Promise<AndroidMigratePhoneBindingsResult> => {
+      const workspaceId = await workspaceIdFor(event.sender.id, input.workspacePath)
+      const unresolved: AndroidMigratePhoneBindingsResult['unresolved'] = []
+      const candidates: Array<{
+        legacy: (typeof input.bindings)[number]
+        draft: PhoneBindingDraft
+      }> = []
+      for (const legacy of input.bindings) {
+        const app = phoneAppForLegacyName(legacy.appName)
+        if (!app) {
+          unresolved.push({ ...legacy, reason: `无法识别 App「${legacy.appName}」，请重新选择` })
+          continue
         }
-        await recordTransfer(files.length)
-        return {
-          serial: input.serial,
-          files: files.map(({ name, remotePath }) => ({ name, remotePath })),
-          transferredAt: new Date().toISOString(),
+        const mismatch = checkAccount(legacy.accountId, app.platform, app.label)
+        if (mismatch) {
+          unresolved.push({ ...legacy, reason: mismatch })
+          continue
         }
-      } finally {
-        deliveriesInFlight.delete(input.affairId)
+        candidates.push({
+          legacy,
+          draft: {
+            serial: legacy.serial,
+            packageName: app.packageName,
+            platform: app.platform,
+            accountId: legacy.accountId,
+            ...(legacy.deviceLabel && { deviceLabel: legacy.deviceLabel }),
+          },
+        })
+      }
+      const saved = await phoneDelivery!.bindings.importLegacy(
+        workspaceId,
+        candidates.map((item) => item.draft),
+      )
+      for (const { legacy, draft } of candidates) {
+        if (!saved.imported.includes(draft))
+          unresolved.push({ ...legacy, reason: '这台手机的该 App 已绑定其他账号，请确认后重选' })
+      }
+      return {
+        bindings: saved.bindings,
+        ...(saved.notice && { notice: saved.notice }),
+        migrated: saved.imported.length,
+        unresolved,
       }
     },
   )
