@@ -18,20 +18,40 @@ const CORE: readonly CodexHostHandoffInput['target'][] = ['codex', 'claude-code'
 /** This many AIs failing for the same reason share one heading instead of repeating it. */
 const GROUP_SIZE = 3
 
-export interface HostHandoffProposal {
-  input: CodexHostHandoffInput
-  schedule: boolean
-}
+export type HostHandoffProposal =
+  | {
+      kind?: 'handoff'
+      input: CodexHostHandoffInput
+      schedule: boolean
+      /** Set when re-handoffing from an unfinished handed-off segment via its predecessor. */
+      reusedSource?: { harness: CodexHostHandoffInput['target'] }
+    }
+  | {
+      kind: 'return'
+      sessionId: string
+      sourceId: string
+      target: CodexHostHandoffInput['target']
+    }
 
 /** Both start from the same turn, in the same way: what the user read is what would run. */
 export function sameProposal(a: HostHandoffProposal, b: HostHandoffProposal): boolean {
+  if (a.kind === 'return' || b.kind === 'return') {
+    return (
+      a.kind === 'return' &&
+      b.kind === 'return' &&
+      a.sessionId === b.sessionId &&
+      a.sourceId === b.sourceId &&
+      a.target === b.target
+    )
+  }
   return (
     a.schedule === b.schedule &&
     a.input.sessionId === b.input.sessionId &&
     a.input.epoch === b.input.epoch &&
     a.input.turnId === b.input.turnId &&
     a.input.completedTurnId === b.input.completedTurnId &&
-    a.input.target === b.input.target
+    a.input.target === b.input.target &&
+    a.reusedSource?.harness === b.reusedSource?.harness
   )
 }
 
@@ -53,6 +73,8 @@ export interface CodexHostSlotMenuProps {
   canStartNew?: boolean
   /** The current session was handed off from an earlier segment. */
   hasPreviousSegment?: boolean
+  /** Picking this AI returns directly to the verified predecessor segment instead of creating a new one. */
+  returnTarget?: CodexHostHandoffInput['target']
   blockReason?: string
   running: boolean
   /** The newest turn failed or was interrupted: a handoff starts from an earlier one. */
@@ -187,11 +209,13 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
             ? unverified
               ? '未验证'
               : '新建'
-            : pickable && inSession && props.running
-              ? '本轮后切'
-              : !inSession && ready && unverified
-                ? '未验证'
-                : ''
+            : pickable && inSession && props.returnTarget === id
+              ? '返回原段'
+              : pickable && inSession && props.running
+                ? '本轮后切'
+                : !inSession && ready && unverified
+                  ? '未验证'
+                  : ''
     const warning = reserved || (known && !ready) || (current && unconfirmed) || badge === '未验证'
     const name = option?.name ?? fallbackName
     return (
@@ -242,7 +266,9 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
     </button>
   )
   const banner = mainBanner(props)
-  const latest = page.kind === 'handoff' ? props.propose(page.proposal.input.target) : undefined
+  const proposalTarget = (proposal: HostHandoffProposal) =>
+    proposal.kind === 'return' ? proposal.target : proposal.input.target
+  const latest = page.kind === 'handoff' ? props.propose(proposalTarget(page.proposal)) : undefined
   const unverifiedProblem =
     page.kind === 'unverified'
       ? (optionProblem(props, page.option.id) ??
@@ -262,8 +288,10 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
           ? '主机与交接说明'
           : page.kind === 'unverified'
             ? '使用未验证算力位'
-            : (page.proposal.schedule ? '预约本轮后交接至 ' : '交接至 ') +
-              CODEXHOST_HARNESS_LABEL[page.proposal.input.target]
+            : page.proposal.kind === 'return'
+              ? '返回原段 ' + CODEXHOST_HARNESS_LABEL[page.proposal.target]
+              : (page.proposal.schedule ? '预约本轮后交接至 ' : '交接至 ') +
+                CODEXHOST_HARNESS_LABEL[page.proposal.input.target]
 
   return (
     <div className="handoff" ref={root} role="group" aria-label={title}>
@@ -367,7 +395,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
       {page.kind === 'handoff' && (
         <HandoffConfirm
           // Another turn needs its own yes.
-          key={JSON.stringify([page.proposal.schedule, page.proposal.input])}
+          key={JSON.stringify(page.proposal)}
           proposal={page.proposal}
           problem={handoffProblem(props, page.proposal, latest)}
           onRenew={
@@ -440,6 +468,8 @@ function handoffProblem(
 ): Banner | undefined {
   if (latest) {
     if (sameProposal(shown, latest)) return
+    if (shown.kind === 'return' || latest.kind === 'return')
+      return { tone: 'warning', text: '会话状态已变化，请重新核对切换方式' }
     return {
       tone: 'warning',
       text:
@@ -450,7 +480,8 @@ function handoffProblem(
             : '会话轮次已变化，请重新核对交接点',
     }
   }
-  const problem = optionProblem(props, shown.input.target)
+  const targetId = shown.kind === 'return' ? shown.target : shown.input.target
+  const problem = optionProblem(props, targetId)
   if (problem) return problem
   if (!props.canSwitch) return { tone: 'error', text: '该主机版本或当前 AI 不支持交接' }
   return { tone: 'warning', text: props.blockReason ?? '当前不能交接，请返回重新选择' }
@@ -496,6 +527,14 @@ function mainBanner(props: CodexHostSlotMenuProps): Banner | undefined {
       text: '该主机版本或当前 AI 不支持交接，可继续原会话或新建会话',
     }
   if (props.blockReason) return { tone: 'warning', text: props.blockReason }
+  if (props.returnTarget)
+    return {
+      tone: 'info',
+      text:
+        '当前段尚无已完成轮次；可直接切回原段 ' +
+        CODEXHOST_HARNESS_LABEL[props.returnTarget] +
+        '，或沿用前段历史改交接至其他 AI',
+    }
   if (props.running) return { tone: 'info', text: '本轮执行中，选择算力位可预约结束后交接' }
   if (props.fallback)
     return { tone: 'warning', text: '上一轮未完成，切换时将从更早的已完成轮次交接' }
@@ -529,7 +568,7 @@ function Route({ label, value }: { label: string; value: string }) {
 }
 
 function HandoffConfirm({
-  proposal: { input, schedule },
+  proposal,
   machineName,
   source,
   problem,
@@ -547,14 +586,54 @@ function HandoffConfirm({
   onConfirm(): void
 }) {
   const [checked, setChecked] = useState(false)
+  if (proposal.kind === 'return') {
+    const target = CODEXHOST_HARNESS_LABEL[proposal.target]
+    return (
+      <div className="handoff-body">
+        <div className="handoff-review">
+          <Route label={'同主机返回原段 · ' + machineName} value={source + ' → ' + target} />
+          <ul className="handoff-points">
+            <li>当前段尚无已完成轮次，将直接返回交接前的 {target} 会话继续，保留原有上下文。</li>
+            <li>保留文字草稿，等你手动发送，不会创建新会话。</li>
+          </ul>
+          {problem && <Notice {...problem} />}
+          <div className="handoff-actions handoff-actions-even">
+            <button type="button" onClick={onCancel}>
+              取消
+            </button>
+            <button
+              type="button"
+              className="selected"
+              disabled={!onRenew && Boolean(problem)}
+              onClick={onRenew ?? onConfirm}
+            >
+              {onRenew ? '重新核对' : '确认切换'}
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+  const { input, schedule, reusedSource } = proposal
   const fallback = input.completedTurnId !== input.turnId
   const target = CODEXHOST_HARNESS_LABEL[input.target]
+  const sourceLabel = reusedSource ? CODEXHOST_HARNESS_LABEL[reusedSource.harness] : source
   return (
     <div className="handoff-body">
       <div className="handoff-review">
-        <Route label={'同主机分段交接 · ' + machineName} value={source + ' → ' + target} />
+        <Route label={'同主机分段交接 · ' + machineName} value={sourceLabel + ' → ' + target} />
         <ul className="handoff-points">
-          <li>CodexHost 会把部分已完成的对话交给 {target}，内容可能发送给其模型服务商。</li>
+          <li>
+            {reusedSource
+              ? '当前 ' +
+                source +
+                ' 段尚无已完成轮次，将沿用前段 ' +
+                sourceLabel +
+                ' 已完成的对话交接至 ' +
+                target +
+                '，内容可能发送给其模型服务商。'
+              : 'CodexHost 会把部分已完成的对话交给 ' + target + '，内容可能发送给其模型服务商。'}
+          </li>
           <li>较早的内容可能被省略，附件和审批留在原段。</li>
           <li>保留文字草稿，等你手动发送。原段待发队列将暂停。</li>
         </ul>

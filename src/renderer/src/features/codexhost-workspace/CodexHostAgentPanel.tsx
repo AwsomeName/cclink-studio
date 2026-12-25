@@ -65,6 +65,8 @@ import {
   codexHostDraftKey,
   requestHostSwitch,
   reconcileHostSwitch,
+  resolveHandoffPivot,
+  returnToHandoffSource,
   startNewHostSession,
   switchBlock,
   codexHostTabSession,
@@ -343,6 +345,46 @@ function CodexHostController({
   }, [selection])
   const machineName = entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost'
   const session = entry?.data?.sessions.find((item) => item.id === sessionId) ?? view?.session
+  const handoffSourceId = session?.handoff?.sourceId
+  // Subscribe to the predecessor snapshot so an unfinished handed-off segment can re-handoff or return.
+  const handoffSourceView = useCodexHostSessionStore((state) =>
+    handoffSourceId ? state.views[handoffSourceId] : undefined,
+  )
+  const handoffSourceError = useCodexHostSessionStore((state) =>
+    handoffSourceId ? state.viewErrors[handoffSourceId] : undefined,
+  )
+  const handoffSourceRestoring = useCodexHostSessionStore((state) =>
+    handoffSourceId ? state.restoring[handoffSourceId] : undefined,
+  )
+  // Re-render when predecessor busy flags clear so consecutive switching unlocks immediately.
+  useCodexHostSessionStore((state) =>
+    handoffSourceId
+      ? Boolean(
+          state.pendingActions[handoffSourceId] ||
+          state.handoffs[handoffSourceId] ||
+          state.held[handoffSourceId] ||
+          state.awaitingRead[handoffSourceId],
+        )
+      : false,
+  )
+  const loadedPivotSource = useRef<string | null>(null)
+  const needsPivotSource = Boolean(
+    sessionId &&
+    handoffSourceId &&
+    hasStream &&
+    view &&
+    !view.turns.some((turn) => turn.state === 'completed') &&
+    (!handoffSourceView || handoffSourceView.historyIncomplete) &&
+    !handoffSourceError &&
+    !handoffSourceRestoring,
+  )
+  useEffect(() => {
+    if (!needsPivotSource || !handoffSourceId) return
+    const key = JSON.stringify([sessionId, handoffSourceId, link])
+    if (loadedPivotSource.current === key) return
+    loadedPivotSource.current = key
+    void useCodexHostSessionStore.getState().loadSession(handoffSourceId, false)
+  }, [needsPivotSource, sessionId, handoffSourceId, link])
   const lastTurn = view?.turns.at(-1)
   // A fast Host may already be done in the first snapshot. The receipt binds
   // the composer to its exact turn before that read, including a new session.
@@ -642,7 +684,17 @@ function CodexHostController({
     }
   }
   const selectedAI = session?.harness ?? harness
-  const switchReason = sessionId ? switchBlock(sessionId, workspaceRef) : undefined
+  const rawSwitchReason = sessionId ? switchBlock(sessionId, workspaceRef) : undefined
+  const handoffPivot = sessionId ? resolveHandoffPivot(sessionId, workspaceRef) : undefined
+  const switchReason =
+    handoffPivot?.kind === 'ready'
+      ? undefined
+      : handoffPivot?.kind === 'loading'
+        ? '正在核对前段会话状态…'
+        : handoffPivot?.kind === 'blocked'
+          ? handoffPivot.reason
+          : rawSwitchReason
+  const returnTarget = handoffPivot?.kind === 'ready' ? handoffPivot.sourceHarness : undefined
   const canStartNew = sessionId ? canStartNewHostSession(sessionId, workspaceRef) : false
   const allowSwitch = sessionId && supported && Object.hasOwn(CODEXHOST_HARNESS_LABEL, selectedAI)
   const selectedName =
@@ -658,18 +710,43 @@ function CodexHostController({
       !connected ||
       probing ||
       !allowSwitch ||
-      !view?.epoch ||
-      !lastTurn ||
       switchReason ||
       target === selectedAI ||
       !options.some((option) => option.id === target && option.ready)
     )
       return
+    const currentPivot = resolveHandoffPivot(sessionId, workspaceRef)
+    if (currentPivot?.kind === 'ready') {
+      if (target === currentPivot.sourceHarness) {
+        return {
+          kind: 'return',
+          sessionId,
+          sourceId: currentPivot.sourceId,
+          target,
+        }
+      }
+      return {
+        kind: 'handoff',
+        schedule: false,
+        reusedSource: { harness: currentPivot.sourceHarness },
+        input: {
+          ref: workspaceRef,
+          sessionId: currentPivot.sourceId,
+          turnId: currentPivot.sourceTurnId,
+          epoch: currentPivot.sourceEpoch,
+          completedTurnId: currentPivot.completedTurnId,
+          target,
+        },
+      }
+    }
+    if (currentPivot) return
+    if (!view?.epoch || !lastTurn) return
     const completedTurnId = active
       ? lastTurn.id
       : view.turns.findLast((turn) => turn.state === 'completed')?.id
     if (!completedTurnId) return
     return {
+      kind: 'handoff',
       schedule: active,
       input: {
         ref: workspaceRef,
@@ -682,12 +759,24 @@ function CodexHostController({
     }
   }
   const confirmHandoff = (proposal: HostHandoffProposal) => {
-    const latest = proposeHandoff(proposal.input.target)
+    const target = proposal.kind === 'return' ? proposal.target : proposal.input.target
+    const latest = proposeHandoff(target)
     if (!latest || !sameProposal(proposal, latest)) {
       setError(switchReason ?? '轮次已变化，请重新选择交接点')
       return
     }
-    void requestHostSwitch(proposal.input, currentSwitchView, openSegment)
+    if (proposal.kind === 'return') {
+      const ok = returnToHandoffSource({
+        ref: workspaceRef,
+        sessionId: proposal.sessionId,
+        sourceId: proposal.sourceId,
+        current: currentSwitchView,
+        open: openSegment,
+      })
+      if (!ok) setError(switchReason ?? '前段会话状态已变化，请重新核对')
+      return
+    }
+    void requestHostSwitch(proposal.input, currentSwitchView, openSegment, sessionId!)
   }
   const selectNewSessionAI = (chosen: CodexHostHarnessOption, confirmed: boolean) => {
     const option = options.find((item) => item.id === chosen.id && item.ready)
@@ -1322,10 +1411,13 @@ function CodexHostController({
               canSwitch={Boolean(allowSwitch)}
               canStartNew={canStartNew}
               hasPreviousSegment={Boolean(session?.handoff)}
+              returnTarget={returnTarget}
               blockReason={switchReason}
               running={active}
               fallback={
-                !active && (lastTurn?.state === 'interrupted' || lastTurn?.state === 'failed')
+                handoffPivot?.kind === 'ready'
+                  ? handoffPivot.sourceTurnId !== handoffPivot.completedTurnId
+                  : !active && (lastTurn?.state === 'interrupted' || lastTurn?.state === 'failed')
               }
               handoff={handoff && { target: handoff.input.target, phase: handoff.phase }}
               needsAcknowledgement={(option) =>

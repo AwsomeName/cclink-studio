@@ -35,7 +35,10 @@ const CURSOR: CodexHostHarnessOption = {
   ready: true,
   verified: false,
 }
-const proposal = (change: Partial<HostHandoffProposal['input']> = {}, schedule = false) => ({
+const proposal = (
+  change: Partial<Extract<HostHandoffProposal, { input: unknown }>['input']> = {},
+  schedule = false,
+) => ({
   schedule,
   input: {
     ref: {
@@ -440,4 +443,57 @@ it('starts a fresh session directly when no turn has completed yet', async () =>
   await press(button('返回'))
   await show({ canStartNew: true, hasPreviousSegment: true })
   expect(banner()).toContain('不继承前段交接历史')
+})
+
+it('offers returning to predecessor or re-handoffing on an empty handed-off segment', async () => {
+  const returnProposal: HostHandoffProposal = {
+    kind: 'return',
+    sessionId: 'b',
+    sourceId: 'a',
+    target: 'codex',
+  }
+  const reHandoffProposal: HostHandoffProposal = {
+    kind: 'handoff',
+    schedule: false,
+    reusedSource: { harness: 'codex' },
+    input: {
+      ref: {
+        kind: 'remote',
+        transport: 'codexhost',
+        endpointId: 'mac',
+        workspaceId: '/p',
+        path: '/p',
+      },
+      sessionId: 'a',
+      turnId: 't1',
+      epoch: 'e1',
+      completedTurnId: 't1',
+      target: 'antigravity',
+    },
+  }
+  const allReady = CORE.map((item) => ({ ...item, ready: true, reason: undefined }))
+  await show({
+    options: allReady,
+    selected: { id: 'claude-code', name: 'Claude Code' },
+    canSwitch: true,
+    canStartNew: false,
+    hasPreviousSegment: true,
+    returnTarget: 'codex',
+    propose: (target) => (target === 'codex' ? returnProposal : reHandoffProposal),
+  })
+  expect(banner()).toContain('直接切回原段 Codex')
+  expect(slot('codex')!.textContent).toContain('返回原段')
+
+  await press(slot('codex'))
+  expect(title()).toBe('返回原段 Codex')
+  expect(container.textContent).toContain('不会创建新会话')
+  await press(button('确认切换'))
+  expect(props.onHandoff).toHaveBeenCalledWith(returnProposal)
+
+  await press(button('返回'))
+  await press(slot('antigravity'))
+  expect(title()).toBe('交接至 agy')
+  expect(container.textContent).toContain('沿用前段 Codex 已完成的对话交接至 agy')
+  await press(button('确认切换'))
+  expect(props.onHandoff).toHaveBeenCalledWith(reHandoffProposal)
 })

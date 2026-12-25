@@ -4,7 +4,10 @@ import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import {
   useCodexHostSessionStore as host,
   cancelHostSwitch,
+  canStartNewHostSession,
   requestHostSwitch,
+  resolveHandoffPivot,
+  returnToHandoffSource,
   switchBlock,
   enqueueCodexHostMessage,
 } from './codexhost-session-store'
@@ -163,4 +166,209 @@ it('does not offer a switch for a delegated session in its own worktree', () => 
     workspaces: { [workspaceRefKey(ref)!]: { ...entry!, data: { ...entry!.data!, sessions } } },
   })
   expect(switchBlock('a', ref)).toContain('worktree')
+})
+
+it('pivots an empty handed-off segment to a third AI without becoming a new session and prunes the unused segment', async () => {
+  const third: CodexHostSessionSummary = {
+    ...source,
+    id: 'c',
+    harness: 'antigravity',
+    handoff: {
+      sourceId: 'a',
+      sourceHarness: 'codex',
+      createdAt: 3,
+      included: 1,
+      boundary: 1,
+      omitted: 0,
+    },
+  }
+  const sourceView: CodexHostSessionView = {
+    epoch: 'e',
+    session: source,
+    link: 'online',
+    turns: [{ id: 't', items: [{ id: 'u1', kind: 'user', text: 'hi' }], state: 'completed' }],
+    interactions: [],
+  }
+  const emptyTargetView: CodexHostSessionView = {
+    epoch: 'e',
+    session: target,
+    link: 'online',
+    turns: [],
+    interactions: [],
+  }
+  const dataAfter = {
+    machineName: 'Machine',
+    link: 'online' as const,
+    chatEnabled: true,
+    sessions: [source, target, third],
+  }
+  host.setState({
+    workspaces: {
+      [workspaceRefKey(ref)!]: {
+        selectedSessionId: 'b',
+        data: { ...dataAfter, sessions: [source, target] },
+      },
+    },
+    views: { a: sourceView, b: emptyTargetView },
+    links: { mac: 'online' },
+    drafts: { b: { text: 'second draft', images: [] } },
+  })
+  const handoff = vi.fn().mockResolvedValue({ success: true, value: third })
+  const removeSession = vi.fn().mockResolvedValue({ success: true, value: null })
+  const open = vi.fn((id: string) => {
+    host.setState((s) => ({
+      workspaces: {
+        ...s.workspaces,
+        [workspaceRefKey(ref)!]: { ...s.workspaces[workspaceRefKey(ref)!]!, selectedSessionId: id },
+      },
+    }))
+  })
+  vi.stubGlobal('window', {
+    cclinkStudio: {
+      codexHostWorkspace: {
+        handoff,
+        removeSession,
+        readSession: vi.fn(async ({ sessionId }: { sessionId: string }) => ({
+          success: true,
+          value:
+            sessionId === 'a'
+              ? sourceView
+              : sessionId === 'b'
+                ? emptyTargetView
+                : { epoch: 'e', session: third, link: 'online', turns: [], interactions: [] },
+        })),
+        listSessions: async () => ({ success: true, value: dataAfter }),
+      },
+    },
+  })
+
+  expect(canStartNewHostSession('b', ref)).toBe(false)
+  const pivot = resolveHandoffPivot('b', ref)
+  expect(pivot).toEqual({
+    kind: 'ready',
+    sourceId: 'a',
+    sourceHarness: 'codex',
+    sourceEpoch: 'e',
+    sourceTurnId: 't',
+    completedTurnId: 't',
+    isEmptySegment: true,
+  })
+
+  await requestHostSwitch(
+    {
+      ref,
+      sessionId: 'a',
+      epoch: 'e',
+      turnId: 't',
+      completedTurnId: 't',
+      target: 'antigravity',
+    },
+    () => true,
+    open,
+    'b',
+  )
+
+  expect(handoff).toHaveBeenCalledTimes(1)
+  expect(handoff).toHaveBeenCalledWith(
+    expect.objectContaining({ sessionId: 'a', completedTurnId: 't', target: 'antigravity' }),
+  )
+  expect(open).toHaveBeenCalledWith('c')
+  expect(host.getState().drafts.c?.text).toBe('second draft')
+  expect(host.getState().drafts.b).toBeUndefined()
+  expect(removeSession).toHaveBeenCalledWith({ sessionId: 'b' })
+})
+
+it('returns directly to the predecessor when switching back to the source AI and blocks if source moved on', () => {
+  const sourceView: CodexHostSessionView = {
+    epoch: 'e',
+    session: source,
+    link: 'online',
+    turns: [{ id: 't', items: [], state: 'completed' }],
+    interactions: [],
+  }
+  const emptyTargetView: CodexHostSessionView = {
+    epoch: 'e',
+    session: target,
+    link: 'online',
+    turns: [],
+    interactions: [],
+  }
+  const removeSession = vi.fn().mockResolvedValue({ success: true, value: null })
+  vi.stubGlobal('window', {
+    cclinkStudio: {
+      codexHostWorkspace: {
+        removeSession,
+        readSession: vi.fn(async ({ sessionId }: { sessionId: string }) => ({
+          success: true,
+          value: sessionId === 'a' ? sourceView : emptyTargetView,
+        })),
+      },
+    },
+  })
+  host.setState({
+    workspaces: {
+      [workspaceRefKey(ref)!]: {
+        selectedSessionId: 'b',
+        data: {
+          machineName: 'Machine',
+          link: 'online',
+          chatEnabled: true,
+          sessions: [source, target],
+        },
+      },
+    },
+    views: { a: sourceView, b: emptyTargetView },
+    links: { mac: 'online' },
+    drafts: { b: { text: 'back to codex', images: [] } },
+  })
+
+  const open = vi.fn((id: string) => {
+    host.setState((s) => ({
+      workspaces: {
+        ...s.workspaces,
+        [workspaceRefKey(ref)!]: { ...s.workspaces[workspaceRefKey(ref)!]!, selectedSessionId: id },
+      },
+    }))
+  })
+  expect(
+    returnToHandoffSource({
+      ref,
+      sessionId: 'b',
+      sourceId: 'a',
+      current: () => true,
+      open,
+    }),
+  ).toBe(true)
+  expect(open).toHaveBeenCalledWith('a')
+  expect(host.getState().drafts.a?.text).toBe('back to codex')
+  expect(removeSession).toHaveBeenCalledWith({ sessionId: 'b' })
+
+  // If the predecessor progressed beyond the handoff boundary, pivot must block instead of silently switching.
+  host.setState({
+    workspaces: {
+      [workspaceRefKey(ref)!]: {
+        selectedSessionId: 'b',
+        data: {
+          machineName: 'Machine',
+          link: 'online',
+          chatEnabled: true,
+          sessions: [source, target],
+        },
+      },
+    },
+    views: {
+      a: {
+        ...sourceView,
+        turns: [
+          { id: 't', items: [], state: 'completed' },
+          { id: 't2', items: [], state: 'completed' },
+        ],
+      },
+      b: emptyTargetView,
+    },
+  })
+  expect(resolveHandoffPivot('b', ref)).toEqual({
+    kind: 'blocked',
+    reason: '前段会话轮次已变化，请返回原段核对后再切换',
+  })
 })

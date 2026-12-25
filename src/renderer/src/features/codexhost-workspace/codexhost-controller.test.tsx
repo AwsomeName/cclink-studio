@@ -956,3 +956,171 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
     vi.unstubAllGlobals()
   }
 })
+
+it('keeps consecutive AI switches in the same conversation instead of turning into a new session', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const ref: RemoteWorkspaceRef = {
+    kind: 'remote',
+    transport: 'codexhost',
+    endpointId: 'mac-c',
+    workspaceId: '/c',
+    path: '/c',
+  }
+  const s1 = {
+    id: 's1',
+    machineId: 'mac-c',
+    workspacePath: '/c',
+    harness: 'codex',
+    title: 'same convo',
+    origin: 'studio',
+    createdAt: 1,
+    updatedAt: 1,
+  }
+  const s2 = {
+    ...s1,
+    id: 's2',
+    harness: 'claude-code',
+    createdAt: 2,
+    updatedAt: 2,
+    handoff: {
+      sourceId: 's1',
+      sourceHarness: 'codex' as const,
+      boundary: 1,
+      included: 1,
+      omitted: 0,
+      createdAt: 2,
+    },
+  }
+  const s3 = {
+    ...s1,
+    id: 's3',
+    harness: 'antigravity',
+    createdAt: 3,
+    updatedAt: 3,
+    handoff: {
+      sourceId: 's1',
+      sourceHarness: 'codex' as const,
+      boundary: 1,
+      included: 1,
+      omitted: 0,
+      createdAt: 3,
+    },
+  }
+  let listed = [s1]
+  const ok = (value: unknown) => ({ success: true, value })
+  const handoff = vi.fn(async (input: { sessionId: string; target: string }) => {
+    if (input.target === 'claude-code') {
+      listed = [s1, s2]
+      return ok(s2)
+    }
+    listed = [s1, s2, s3]
+    return ok(s3)
+  })
+  const removeSession = vi.fn(async ({ sessionId }: { sessionId: string }) => {
+    listed = listed.filter((item) => item.id !== sessionId)
+    return ok(null)
+  })
+  const views: Record<string, unknown> = {
+    s1: {
+      session: s1,
+      turns: [{ id: 't1', state: 'completed', items: [{ kind: 'user', id: 'u1', text: 'hello' }] }],
+      interactions: [],
+      epoch: 'e',
+      link: 'online',
+    },
+    s2: { session: s2, turns: [], interactions: [], epoch: 'e', link: 'online' },
+    s3: { session: s3, turns: [], interactions: [], epoch: 'e', link: 'online' },
+  }
+  Object.defineProperty(window, 'cclinkStudio', {
+    configurable: true,
+    value: {
+      codexHostWorkspace: {
+        handoff,
+        removeSession,
+        handoffHistory: vi.fn(async () => ok({ turns: [] })),
+        listSessions: vi.fn(async () =>
+          ok({
+            machineName: 'C',
+            chatEnabled: true,
+            canHandoff: true,
+            link: 'online',
+            sessions: listed,
+            harnesses: [
+              { id: 'codex', name: 'Codex', ready: true, verified: true },
+              { id: 'claude-code', name: 'Claude Code', ready: true, verified: true },
+              { id: 'antigravity', name: 'agy', ready: true, verified: true },
+            ],
+          }),
+        ),
+        readSession: vi.fn(async ({ sessionId }: { sessionId: string }) =>
+          views[sessionId]
+            ? ok(views[sessionId])
+            : { success: false, error: { code: 'NOT_FOUND', message: 'not found' } },
+        ),
+      },
+    },
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const previousWorkspace = useWorkspaceStore.getState()
+  useWorkspaceStore.getState().commitActiveWorkspace(ref)
+  const store = useCodexHostSessionStore
+  const workspaceKey = workspaceRefKey(ref)!
+  const clickButton = (text: string) => {
+    const button = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(text))
+    expect(button).toBeDefined()
+    button!.click()
+  }
+  try {
+    await act(async () => root.render(<CodexHostAgentPanel workspaceRef={ref} />))
+    await act(async () => store.getState().select(ref, 's1'))
+    await act(async () => void (await store.getState().loadSession('s1')))
+    await act(async () =>
+      store.getState().updateDraft('s1', () => ({ text: 'keep my draft', images: [] })),
+    )
+
+    // 1st switch: Codex (s1) -> Claude Code (s2)
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
+    )
+    await act(async () => clickButton('确认切换'))
+    expect(handoff).toHaveBeenCalledTimes(1)
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('s2')
+    expect(store.getState().drafts['s2']?.text).toBe('keep my draft')
+
+    // 2nd consecutive switch before sending any turn in s2: must NOT become a new session.
+    expect(host.textContent).not.toContain('改用其他 AI 新建会话')
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="antigravity"]')!.click(),
+    )
+    expect(host.textContent).toContain('沿用前段 Codex 已完成的对话交接至 agy')
+    await act(async () => clickButton('确认切换'))
+    expect(handoff).toHaveBeenCalledTimes(2)
+    expect(handoff).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sessionId: 's1', completedTurnId: 't1', target: 'antigravity' }),
+    )
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('s3')
+    expect(store.getState().drafts['s3']?.text).toBe('keep my draft')
+    expect(removeSession).toHaveBeenCalledWith({ sessionId: 's2' })
+
+    // 3rd consecutive switch back to Codex: returns directly to s1 without creating another handoff.
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="codex"]')!.click(),
+    )
+    expect(host.textContent).toContain('返回原段 Codex')
+    await act(async () => clickButton('确认切换'))
+    expect(handoff).toHaveBeenCalledTimes(2)
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('s1')
+    expect(store.getState().drafts['s1']?.text).toBe('keep my draft')
+    expect(removeSession).toHaveBeenCalledWith({ sessionId: 's3' })
+  } finally {
+    await act(async () => {
+      useToastStore.getState().dismiss()
+      root.unmount()
+    })
+    useWorkspaceStore.setState(previousWorkspace, true)
+    Reflect.deleteProperty(window, 'cclinkStudio')
+    vi.unstubAllGlobals()
+  }
+})

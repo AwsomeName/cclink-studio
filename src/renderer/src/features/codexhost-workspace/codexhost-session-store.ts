@@ -1588,6 +1588,8 @@ export function startCodexHostSessionSync(): void {
 const HANDOFF_PAUSE = '交接期间暂停，消息留在原段，请核对后继续'
 type HostSwitch = {
   input: CodexHostHandoffInput
+  /** Segment where the user initiated the switch; equals `input.sessionId` for direct handoff. */
+  fromSessionId: string
   phase: 'reserved' | 'sending' | 'unknown'
   reservation: HandoffReservation<CodexHostHandoffInput['target']>
   draft?: Draft
@@ -1644,11 +1646,81 @@ export function switchBlock(id: string, ref: RemoteWorkspaceRef, settling = fals
   if (!view.turns.some((t) => t.state === 'completed')) return NO_COMPLETED_TURN_BLOCK
 }
 
-/** True when a session has no completed turn yet and can cleanly pivot into a new session. */
+export type HandoffPivot =
+  | { kind: 'loading'; sourceId: string }
+  | { kind: 'blocked'; reason: string }
+  | {
+      kind: 'ready'
+      sourceId: string
+      sourceHarness: CodexHostHandoffInput['target']
+      sourceEpoch: string
+      sourceTurnId: string
+      completedTurnId: string
+      isEmptySegment: boolean
+    }
+
+/**
+ * When a handed-off segment has no completed turn of its own yet, keep switching within the
+ * same conversation by reusing its verified predecessor instead of starting a blank new session.
+ */
+function isHandoffTarget(harness: string): harness is CodexHostHandoffInput['target'] {
+  return harness === 'codex' || harness === 'claude-code' || harness === 'antigravity'
+}
+
+export function resolveHandoffPivot(
+  id: string,
+  ref: RemoteWorkspaceRef,
+  settling = false,
+): HandoffPivot | undefined {
+  const s = host.getState()
+  const view = s.views[id]
+  const info = codexHostWorkspaceEntry(s, ref)?.data
+  const listed = info?.sessions.find((row) => row.id === id && !row.archivedAt)
+  const edge = listed?.handoff ?? view?.session.handoff
+  if (!edge) return
+  const block = switchBlock(id, ref, settling)
+  if (block !== EMPTY_TURNS_BLOCK && block !== NO_COMPLETED_TURN_BLOCK) return
+  if (!isHandoffTarget(edge.sourceHarness))
+    return { kind: 'blocked', reason: '前段会话不支持连续切换，请先核对原段' }
+  const sourceRow = info?.sessions.find(
+    (row) => row.id === edge.sourceId && !row.archivedAt && row.harness === edge.sourceHarness,
+  )
+  if (!sourceRow) return { kind: 'blocked', reason: '前段会话不可用，请先核对原段' }
+  if (s.viewErrors[edge.sourceId])
+    return { kind: 'blocked', reason: '无法核对前段会话，请刷新后重试' }
+  const sourceView = s.views[edge.sourceId]
+  if (!sourceView || sourceView.historyIncomplete)
+    return { kind: 'loading', sourceId: edge.sourceId }
+  const sourceBlock = switchBlock(edge.sourceId, ref)
+  if (sourceBlock) return { kind: 'blocked', reason: '前段会话暂不能交接：' + sourceBlock }
+  if (sourceView.activeTurnId)
+    return { kind: 'blocked', reason: '前段会话仍在执行中，请先查看原段' }
+  const sourceLast = sourceView.turns.at(-1)
+  const completedIndex = sourceView.turns.map((turn) => turn.state).lastIndexOf('completed')
+  if (
+    !sourceView.epoch ||
+    !sourceLast ||
+    completedIndex < 0 ||
+    completedIndex + 1 !== edge.boundary
+  )
+    return { kind: 'blocked', reason: '前段会话轮次已变化，请返回原段核对后再切换' }
+  return {
+    kind: 'ready',
+    sourceId: edge.sourceId,
+    sourceHarness: edge.sourceHarness,
+    sourceEpoch: sourceView.epoch,
+    sourceTurnId: sourceLast.id,
+    completedTurnId: sourceView.turns[completedIndex]!.id,
+    isEmptySegment: (view?.turns.length ?? 0) === 0,
+  }
+}
+
+/** True only when a standalone session (without handoff history) has no completed turn yet. */
 export function canStartNewHostSession(id: string, ref: RemoteWorkspaceRef): boolean {
-  const block = switchBlock(id, ref)
-  if (block === NO_COMPLETED_TURN_BLOCK) return true
-  return block === EMPTY_TURNS_BLOCK && Boolean(host.getState().views[id]?.session.handoff)
+  const s = host.getState()
+  const listed = codexHostWorkspaceEntry(s, ref)?.data?.sessions.find((row) => row.id === id)
+  if (listed?.handoff || s.views[id]?.session.handoff) return false
+  return switchBlock(id, ref) === NO_COMPLETED_TURN_BLOCK
 }
 
 function lastUserItem(view?: CodexHostSessionView) {
@@ -1661,6 +1733,97 @@ function lastUserItem(view?: CodexHostSessionView) {
     }
   }
   return
+}
+
+function hasPinnedTabForSession(sessionId: string, ref: RemoteWorkspaceRef): boolean {
+  return useTabStore
+    .getState()
+    .tabs.some(
+      (tab) =>
+        tab.type === 'remote-conversation' &&
+        tab.remoteConversation?.sessionId === sessionId &&
+        tab.workspaceRef &&
+        sameWorkspaceIdentity(ref, tab.workspaceRef),
+    )
+}
+
+function pruneUnusedEmptyHandoff(sessionId: string, ref: RemoteWorkspaceRef): void {
+  const state = host.getState()
+  const view = state.views[sessionId]
+  const entry = codexHostWorkspaceEntry(state, ref)
+  if (
+    !view?.session.handoff ||
+    view.turns.length > 0 ||
+    entry?.selectedSessionId === sessionId ||
+    state.drafts[sessionId]?.text.trim() ||
+    state.drafts[sessionId]?.images.length ||
+    state.outboxes[sessionId]?.items.length ||
+    state.terminalMounts[sessionId]?.length ||
+    state.pendingActions[sessionId] ||
+    state.handoffs[sessionId] ||
+    hasPinnedTabForSession(sessionId, ref)
+  )
+    return
+  void state.removeSession(sessionId).catch(() => undefined)
+}
+
+function transferDraftBetweenSegments(
+  fromId: string,
+  toId: string,
+  expectedDraft: Draft | undefined,
+  includeLastUserTurn: boolean,
+): void {
+  const state = host.getState()
+  const notices: string[] = []
+  const targetDraft = state.drafts[toId]
+  const hasTargetDraft = Boolean(targetDraft?.text.trim() || targetDraft?.images.length)
+  if (expectedDraft?.text) {
+    if (!hasTargetDraft) {
+      state.updateDraft(toId, () => ({ text: expectedDraft.text, images: [] }))
+      state.updateDraft(fromId, (d) => ({ ...d, text: '' }))
+    } else {
+      notices.push('目标已有草稿，原稿保留在原段')
+    }
+  } else if (includeLastUserTurn) {
+    const userItem = lastUserItem(state.views[fromId])
+    const userText = userItem?.text ?? ''
+    const userImageCount = userItem
+      ? Math.max(userItem.images ?? 0, userItem.imageAssetIds?.length ?? 0)
+      : 0
+    if (userText.trim()) {
+      if (hasTargetDraft) notices.push('目标已有草稿，未带入上一轮输入')
+      else state.updateDraft(toId, () => ({ text: userText, images: [] }))
+    }
+    if (userImageCount > 0)
+      notices.push('原段中的 ' + userImageCount + ' 张图片未带入，需要时请重新添加')
+  }
+  if (expectedDraft?.images.length) notices.push('图片保留在原段，需要时请重新添加')
+  const queuedCount = host.getState().outboxes[fromId]?.items.length ?? 0
+  if (queuedCount > 0 && includeLastUserTurn)
+    notices.push('原段中的 ' + queuedCount + ' 条排队消息保留在原段')
+  if (host.getState().terminalMounts[fromId]?.length)
+    notices.push('终端挂载保留在原段，需要时请重新挂载')
+  if (notices.length) useToastStore.getState().show(notices.join('；'), 'info')
+}
+
+/** Switches back from an unfinished handed-off segment to its predecessor, keeping drafts. */
+export function returnToHandoffSource(input: {
+  ref: RemoteWorkspaceRef
+  sessionId: string
+  sourceId: string
+  current: () => boolean
+  open: (id: string) => void
+}): boolean {
+  const { ref, sessionId, sourceId, current, open } = input
+  if (!current()) return false
+  const pivot = resolveHandoffPivot(sessionId, ref)
+  if (pivot?.kind !== 'ready' || pivot.sourceId !== sourceId) return false
+  const state = host.getState()
+  if (!codexHostTabSession(state, ref, sourceId)) return false
+  transferDraftBetweenSegments(sessionId, sourceId, state.drafts[sessionId], !pivot.isEmptySegment)
+  open(sourceId)
+  pruneUnusedEmptyHandoff(sessionId, ref)
+  return true
 }
 
 /** Pivots from an unfinished session to a new session with another AI, never auto-sending. */
@@ -1754,37 +1917,56 @@ export async function requestHostSwitch(
   input: CodexHostHandoffInput,
   current: () => boolean,
   open: (id: string) => void,
+  fromSessionId = input.sessionId,
 ) {
   const id = input.sessionId
+  const ownerId = fromSessionId
   const s = host.getState()
-  const view = s.views[id]
-  if (
-    !current() ||
-    switchBlock(id, input.ref) ||
-    view?.epoch !== input.epoch ||
-    view.turns.at(-1)?.id !== input.turnId
-  )
-    return
+  if (!current()) return
+  if (ownerId === id) {
+    const view = s.views[id]
+    if (
+      switchBlock(id, input.ref) ||
+      view?.epoch !== input.epoch ||
+      view.turns.at(-1)?.id !== input.turnId
+    )
+      return
+  } else {
+    const pivot = resolveHandoffPivot(ownerId, input.ref)
+    if (
+      pivot?.kind !== 'ready' ||
+      pivot.sourceId !== id ||
+      pivot.sourceEpoch !== input.epoch ||
+      pivot.sourceTurnId !== input.turnId ||
+      pivot.completedTurnId !== input.completedTurnId ||
+      input.target === pivot.sourceHarness ||
+      s.handoffs[id] ||
+      s.pendingActions[id]
+    )
+      return
+  }
   const job: HostSwitch = {
     input,
+    fromSessionId: ownerId,
     current,
     open,
-    draft: s.drafts[id],
+    draft: s.drafts[ownerId],
     reservation: reserveHandoff(input.turnId, [input.target]),
     phase: 'reserved',
   }
-  host.setState({ handoffs: { ...s.handoffs, [id]: job } })
-  if (s.outboxes[id]?.items.length)
-    s.updateOutbox(id, (b) => ({ ...b, pauseReason: HANDOFF_PAUSE }))
-  await settleHostSwitch(id)
+  host.setState({ handoffs: { ...s.handoffs, [ownerId]: job } })
+  if (s.outboxes[ownerId]?.items.length)
+    s.updateOutbox(ownerId, (b) => ({ ...b, pauseReason: HANDOFF_PAUSE }))
+  await settleHostSwitch(ownerId)
 }
 
-async function settleHostSwitch(id: string) {
+async function settleHostSwitch(ownerId: string) {
   const state = host.getState()
-  const job = state.handoffs[id]
+  const job = state.handoffs[ownerId]
   if (job?.phase !== 'reserved') return
   const { input } = job
-  const view = state.views[id]
+  const pivoted = job.fromSessionId !== input.sessionId
+  const view = state.views[input.sessionId]
   const latest = view?.turns.at(-1)
   const verdict = settleHandoff(
     job.reservation,
@@ -1796,94 +1978,121 @@ async function settleHostSwitch(id: string) {
     input.completedTurnId !== input.turnId &&
     latest?.id === input.turnId &&
     (latest.state === 'failed' || latest.state === 'interrupted')
-  if (view?.epoch === input.epoch && verdict === 'wait') return
-  const block = switchBlock(id, input.ref, true)
+  if (!pivoted && view?.epoch === input.epoch && verdict === 'wait') return
+  const pivot = pivoted ? resolveHandoffPivot(ownerId, input.ref, true) : undefined
+  const block = pivoted
+    ? pivot?.kind === 'ready' &&
+      pivot.sourceId === input.sessionId &&
+      pivot.sourceEpoch === input.epoch &&
+      pivot.sourceTurnId === input.turnId &&
+      pivot.completedTurnId === input.completedTurnId
+      ? undefined
+      : pivot?.kind === 'blocked'
+        ? pivot.reason
+        : '前段会话状态已变化，已取消交接'
+    : switchBlock(input.sessionId, input.ref, true)
   if (view?.epoch !== input.epoch || (!fallback && verdict !== 'switch') || block) {
-    clearSwitch(id, job)
+    clearSwitch(ownerId, job)
     useToastStore.getState().show(block ?? '轮次已变化或未成功完成，已取消交接', 'info')
     return
   }
-  const finish = state.beginAction(id)
+  const finish = state.beginAction(ownerId)
   if (!finish) {
-    clearSwitch(id, job)
+    clearSwitch(ownerId, job)
     return
   }
   const sending: HostSwitch = { ...job, phase: 'sending' }
-  host.setState({ handoffs: { ...state.handoffs, [id]: sending } })
+  host.setState({ handoffs: { ...state.handoffs, [ownerId]: sending } })
+  let openedPivoted = false
   try {
     const reply = await window.cclinkStudio.codexHostWorkspace.handoff(input)
-    if (host.getState().handoffs[id] !== sending) return
+    if (host.getState().handoffs[ownerId] !== sending) return
     if (!reply.success) {
       if (reply.error.code !== 'HANDOFF_UNKNOWN') {
-        clearSwitch(id, sending)
+        clearSwitch(ownerId, sending)
         useToastStore.getState().show(reply.error.message, 'error')
         return
       }
     } else if (
-      reply.value.handoff?.sourceId === id &&
-      reply.value.id !== id &&
+      reply.value.handoff?.sourceId === input.sessionId &&
+      reply.value.id !== input.sessionId &&
+      reply.value.id !== ownerId &&
       reply.value.harness === input.target &&
       belongsToRef(reply.value, input.ref)
     ) {
-      clearSwitch(id, sending)
-      await openHandoffTarget(sending, reply.value).catch(() => {
-        useToastStore.getState().show('交接已完成，打开新段失败。请刷新项目会话后打开。', 'error')
-      })
+      clearSwitch(ownerId, sending)
+      finish()
+      await openHandoffTarget(sending, reply.value)
+        .then((opened) => {
+          openedPivoted = pivoted && opened
+        })
+        .catch(() => {
+          useToastStore.getState().show('交接已完成，打开新段失败。请刷新项目会话后打开。', 'error')
+        })
       return
     }
   } catch {
     /* The RPC may have reached the Host. A read is the only safe retry. */
   } finally {
     finish()
+    if (openedPivoted) pruneUnusedEmptyHandoff(ownerId, input.ref)
   }
-  if (host.getState().handoffs[id] === sending)
-    host.setState((s) => ({ handoffs: { ...s.handoffs, [id]: { ...sending, phase: 'unknown' } } }))
+  if (host.getState().handoffs[ownerId] === sending)
+    host.setState((s) => ({
+      handoffs: { ...s.handoffs, [ownerId]: { ...sending, phase: 'unknown' } },
+    }))
 }
 
-async function openHandoffTarget(job: HostSwitch, target: CodexHostSessionSummary) {
-  const { ref, sessionId: id } = job.input
+async function openHandoffTarget(
+  job: HostSwitch,
+  target: CodexHostSessionSummary,
+): Promise<boolean> {
+  const { ref, sessionId: sourceId } = job.input
+  const ownerId = job.fromSessionId
   await host.getState().loadWorkspace(ref, true)
   const state = host.getState()
   if (
     !job.current() ||
-    state.drafts[id] !== job.draft ||
+    state.drafts[ownerId] !== job.draft ||
     !codexHostTabSession(state, ref, target.id)
   ) {
     useToastStore.getState().show('交接已完成，请在项目会话中打开新段。原稿保留在原段。', 'info')
-    return
+    return false
   }
-  if (job.draft?.text && !state.drafts[target.id]) {
-    state.updateDraft(target.id, () => ({ text: job.draft!.text, images: [] }))
-    state.updateDraft(id, (d) => ({ ...d, text: '' }))
-  } else if (job.draft?.text) useToastStore.getState().show('目标已有草稿，原稿保留在原段', 'info')
-  if (job.draft?.images.length)
-    useToastStore.getState().show('图片保留在原段，需要时请重新添加', 'info')
-  if (host.getState().terminalMounts[id]?.length)
-    useToastStore.getState().show('终端挂载保留在原段，需要时请重新挂载', 'info')
+  const pivoted = ownerId !== sourceId
+  const includeLastUser = pivoted && (state.views[ownerId]?.turns.length ?? 0) > 0
+  transferDraftBetweenSegments(ownerId, target.id, job.draft, includeLastUser)
   job.open(target.id)
+  return true
 }
 
 export async function reconcileHostSwitch(
-  id: string,
+  ownerId: string,
   current: () => boolean,
   open: (id: string) => void,
 ) {
   const s = host.getState()
-  const job = s.handoffs[id]
+  const job = s.handoffs[ownerId]
   if (job?.phase !== 'unknown' || !current()) return
-  const finish = s.beginAction(id)
+  const finish = s.beginAction(ownerId)
   if (!finish) return
+  let openedPivoted = false
   try {
-    const result = await window.cclinkStudio.codexHostWorkspace.reconcileHandoff({ sessionId: id })
+    const result = await window.cclinkStudio.codexHostWorkspace.reconcileHandoff({
+      sessionId: job.input.sessionId,
+    })
     if (!result.success) throw Error(result.error.message)
     if (!result.value.length) throw Error('尚未找到匹配的目标，请稍后核对，未再次创建')
-    clearSwitch(id, job)
+    clearSwitch(ownerId, job)
+    finish()
     if (
       result.value.length === 1 &&
       current() &&
       window.confirm('已找到同一来源和交接点的目标，打开该段？')
     ) {
-      await openHandoffTarget({ ...job, current, open }, result.value[0]!)
+      openedPivoted =
+        job.fromSessionId !== job.input.sessionId &&
+        (await openHandoffTarget({ ...job, current, open }, result.value[0]!))
     } else {
       await s.loadWorkspace(job.input.ref, true)
       useToastStore.getState().show('请展开项目会话，逐段核对交接记录', 'info')
@@ -1892,5 +2101,6 @@ export async function reconcileHostSwitch(
     useToastStore.getState().show(e instanceof Error ? e.message : '核对失败', 'error')
   } finally {
     finish()
+    if (openedPivoted) pruneUnusedEmptyHandoff(ownerId, job.input.ref)
   }
 }
