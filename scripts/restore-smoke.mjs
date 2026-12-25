@@ -109,6 +109,12 @@ async function prepareWorkspaceCapability(path) {
     projectId: null,
   }
   await writeFile(statePath, JSON.stringify(state), 'utf8')
+  const settingsPath = join(userDataPath, 'settings.json')
+  const settings = await readFile(settingsPath, 'utf8')
+    .then((value) => JSON.parse(value))
+    .catch(() => ({}))
+  settings.componentSetupPageSeenVersion = 99
+  await writeFile(settingsPath, JSON.stringify(settings), 'utf8')
 }
 
 async function main() {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { rmSync } from 'node:fs'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { seedWorkspaceProfile } from './smoke-workspace-profile.mjs'
 import { createViewSmokeRuntime } from './smoke-view-driver.mjs'
@@ -46,6 +46,12 @@ async function main() {
   await mkdir(profile, { recursive: true })
   await mkdir(terminalRoot, { recursive: true })
   await seedWorkspaceProfile(profile, terminalRoot)
+  const settingsPath = join(profile, 'settings.json')
+  const settings = await readFile(settingsPath, 'utf8')
+    .then((value) => JSON.parse(value))
+    .catch(() => ({}))
+  settings.componentSetupPageSeenVersion = 99
+  await writeFile(settingsPath, JSON.stringify(settings), 'utf8')
   const browser = await launch()
   const page = browser.page
   const rendererDiagnostics = []
