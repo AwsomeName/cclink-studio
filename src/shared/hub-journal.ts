@@ -163,6 +163,8 @@ export interface JournalView {
   previousMarkdown?: string
   /** Full synthesized Markdown document returned by AI collection, applied safely in the editor. */
   synthesizedMarkdown?: string
+  /** The exact saved text that document was generated from. Never apply it over anything else. */
+  synthesizedBase?: string
 }
 export type JournalResult = { ok: true; view: JournalView } | { ok: false; message: string }
 

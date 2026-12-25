@@ -14,6 +14,7 @@ import {
   applyJournalEvidence,
   applyPendingSynthesisDocument,
   journalReadBase,
+  journalReadNotice,
 } from './journal-document'
 
 export type JournalPanel = 'doc' | 'today' | 'changes' | 'sources' | 'source'
@@ -140,7 +141,9 @@ export function usePanorama(
               source,
               date: action.date,
               markdown: stripCclinkMarkdownMetadata(result.view.synthesizedMarkdown),
-              baseContent: stripCclinkMarkdownMetadata(result.view.markdown ?? ''),
+              baseContent: stripCclinkMarkdownMetadata(
+                result.view.synthesizedBase ?? result.view.markdown ?? '',
+              ),
             })
           }
         }
@@ -269,14 +272,10 @@ export function usePanorama(
             })
           }
           if (current() && result.message) setMessage(result.message)
-          else if (
-            manual &&
-            current() &&
-            !next.synthesizedMarkdown &&
-            next.day?.synthesis?.status !== 'failed' &&
-            next.day?.synthesis?.status !== 'skipped'
-          ) {
-            useToastStore.getState().show('已检查授权仓库，暂无新增提交', 'info')
+          else if (manual && current() && !next.synthesizedMarkdown) {
+            const notice = journalReadNotice(v, next)
+            if (notice.failed) setMessage(notice.text)
+            else useToastStore.getState().show(notice.text, 'info')
           }
           publish(publishedView, v.today)
         }
@@ -363,9 +362,7 @@ export function usePanorama(
       setMessage('')
       setPanel('doc')
     }
-    setCollecting(
-      Array.from(collectingKeys.current).some((k) => k.startsWith(source + ':')),
-    )
+    setCollecting(Array.from(collectingKeys.current).some((k) => k.startsWith(source + ':')))
     if (!active) {
       // A refresh made on another page must not suppress the first daily read here.
       localRefresh.current = false
@@ -425,8 +422,11 @@ export function usePanorama(
       void collect(next, true)
     return next
   }
+  // A past day is read-only, so its unapplied result can no longer be used.
   const pendingSynthesis =
-    pendingSynth?.source === source && pendingSynth.date === selected ? pendingSynth : undefined
+    pendingSynth?.source === source && pendingSynth.date === selected && selected === view?.today
+      ? pendingSynth
+      : undefined
   async function applyPendingSynthesis() {
     if (!pendingSynthesis || !view?.markdownPath || !view.day || selected !== view.today) return
     const result = await applyPendingSynthesisDocument(

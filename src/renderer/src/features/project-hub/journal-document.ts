@@ -54,7 +54,13 @@ export async function applyJournalEvidence(
       : undefined
   const diskBase = stripCclinkMarkdownMetadata(view.markdown ?? '')
   const baseContent = snapshot?.content ?? diskBase
-  const cleanView = (): JournalView => ({ ...view, synthesizedMarkdown: undefined })
+  // The document may have been saved while the AI was working, so `diskBase` can be newer.
+  const synthesisBase = stripCclinkMarkdownMetadata(view.synthesizedBase ?? view.markdown ?? '')
+  const cleanView = (): JournalView => ({
+    ...view,
+    synthesizedMarkdown: undefined,
+    synthesizedBase: undefined,
+  })
   if (rawSynthesized !== undefined && !synthesized) {
     return {
       view: cleanView(),
@@ -72,7 +78,10 @@ export async function applyJournalEvidence(
     view.day.date !== view.today
   )
     return synthesized
-      ? { view: cleanView(), pendingSynthesis: { markdown: synthesized, baseContent: diskBase } }
+      ? {
+          view: cleanView(),
+          pendingSynthesis: { markdown: synthesized, baseContent: synthesisBase },
+        }
       : { view }
   try {
     const base = baseContent
@@ -90,13 +99,17 @@ export async function applyJournalEvidence(
     }
     if (!current())
       return synthesized
-        ? { view: cleanView(), pendingSynthesis: { markdown: synthesized, baseContent: diskBase } }
+        ? {
+            view: cleanView(),
+            pendingSynthesis: { markdown: synthesized, baseContent: synthesisBase },
+          }
         : { view }
     const store = useEditorStore.getState()
     const file = store.files[path]
     if (
       !snapshot ||
       base !== diskBase ||
+      (synthesized !== undefined && base !== synthesisBase) ||
       (snapshot.version !== undefined && file?.versionHash !== snapshot.version) ||
       !file?.versionHash ||
       file.loading ||
@@ -110,7 +123,7 @@ export async function applyJournalEvidence(
       return {
         view: cleanView(),
         ...(synthesized
-          ? { pendingSynthesis: { markdown: synthesized, baseContent: diskBase } }
+          ? { pendingSynthesis: { markdown: synthesized, baseContent: synthesisBase } }
           : { message: '正文正在编辑或已变化，新增提交只保留在「更新依据」中。' }),
       }
     }
@@ -120,8 +133,7 @@ export async function applyJournalEvidence(
         useToastStore.getState().show('已基于各仓库近期提交与文档完成 AI 综合整理', 'success')
       return {
         view: {
-          ...view,
-          synthesizedMarkdown: undefined,
+          ...cleanView(),
           markdown: useEditorStore.getState().files[path]?.savedContent ?? updated,
         },
         ...(synthesized ? { synthesisApplied: true } : {}),
@@ -137,8 +149,36 @@ export async function applyJournalEvidence(
   return {
     view: cleanView(),
     ...(synthesized
-      ? { pendingSynthesis: { markdown: synthesized, baseContent: diskBase } }
+      ? { pendingSynthesis: { markdown: synthesized, baseContent: synthesisBase } }
       : { message: '未能自动补入进展，请在「更新依据」中核对。' }),
+  }
+}
+
+/** What a manual run did when it left the document alone. Never call a failure "nothing new". */
+export function journalReadNotice(
+  before: JournalView,
+  after: JournalView,
+): { text: string; failed: boolean } {
+  const synthesis = after.day?.synthesis
+  if (
+    synthesis &&
+    synthesis.at !== before.day?.synthesis?.at &&
+    (synthesis.status === 'failed' || synthesis.status === 'skipped')
+  )
+    return { text: synthesis.detail, failed: true }
+  const read = after.day?.sources.filter((s) => after.policy.repos.includes(s.repo)) ?? []
+  const failed = read.filter((s) => s.status === '读取失败')
+  if (failed.length)
+    return {
+      text: failed.length + ' 个仓库读取失败，请在「更新依据」中查看原因后重试。',
+      failed: true,
+    }
+  const updated = read.some(
+    (s) => s.head !== before.day?.sources.find((x) => x.repo === s.repo)?.head,
+  )
+  return {
+    text: updated ? '已读取新增提交，可在「更新依据」中核对' : '已检查授权仓库，暂无新增提交',
+    failed: false,
   }
 }
 

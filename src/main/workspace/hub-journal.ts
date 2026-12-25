@@ -35,6 +35,27 @@ type Context = {
   generate: (prompt: string) => Promise<string>
   confirm: (detail: string) => Promise<boolean>
   signal: AbortSignal
+  /** Time for reading and AI together. Must end before `signal` does, see `withinBudget`. */
+  budgetMs?: number
+}
+// The caller aborts the whole request after 180 seconds.
+const defaultBudgetMs = 165_000
+
+/** A slow model may only cost its own answer. Evidence already read is still saved afterwards. */
+async function withinBudget<T>(deadline: number, task: () => Promise<T>): Promise<T> {
+  const left = deadline - Date.now()
+  if (left <= 0) throw new JournalError('AI 整理超时')
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      task(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new JournalError('AI 整理超时')), left)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 async function read<T>(file: string, schema: z.ZodType<T>) {
   return schema.parse(JSON.parse(await readRegular(file)))
@@ -378,6 +399,7 @@ export class HubJournal {
           before: prior?.status === '首次读取' ? undefined : (prior?.before ?? s.head),
         }
       })
+      const deadline = Date.now() + (ctx.budgetMs ?? defaultBudgetMs)
       const baseMarkdown = (await documents.read(today)) ?? ''
       const {
         sources: collected,
@@ -391,7 +413,7 @@ export class HubJournal {
           check()
           if (JSON.stringify(await policy()) !== JSON.stringify(view.policy))
             throw new JournalError('读取范围已改变')
-          return ctx.generate(prompt)
+          return withinBudget(deadline, () => ctx.generate(prompt))
         },
         ctx.signal,
         today,
@@ -427,7 +449,7 @@ export class HubJournal {
               lastUpdate: row.summary ? row.lastUpdate : prior.lastUpdate,
             }
           }
-          if (row.status === '有更新' || row.status === '首次读取') {
+          if (row.status === '有更新' || row.status === '首次读取' || row.status === '部分记录') {
             if (prior && prior.head === row.head) {
               return {
                 ...row,
@@ -435,7 +457,7 @@ export class HubJournal {
                 lastUpdate: row.summary ? row.lastUpdate : prior.lastUpdate,
               }
             }
-            if (row.status === '有更新' || row.summary)
+            if (row.status === '有更新' || (row.status === '首次读取' && row.summary))
               addProgress(latest.nodes, row.projects, journalBrief(row))
           }
           return row
@@ -447,7 +469,8 @@ export class HubJournal {
           ...view,
           ...(await latestTexts()),
           day: latest,
-          ...(synthesizedMarkdown ? { synthesizedMarkdown } : {}),
+          // The text the AI started from. The file may have been saved again in the meantime.
+          ...(synthesizedMarkdown ? { synthesizedMarkdown, synthesizedBase: baseMarkdown } : {}),
         }
       })
     } finally {

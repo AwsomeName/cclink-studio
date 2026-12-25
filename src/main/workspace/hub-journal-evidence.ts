@@ -10,6 +10,7 @@ import {
   type JournalSynthesis,
 } from '../../shared/hub-journal'
 import { HubReadError, type HubTransport } from './project-hub-github'
+import { containsBriefSecretText } from '../git/cclink-studio-path-policy'
 import { filterAgentEvidence, stripUrlCredentials } from './workspace-brief-ai'
 
 type Generate = (prompt: string) => Promise<string>
@@ -131,22 +132,47 @@ function cleanExcerpt(text: string, limit: number) {
 }
 
 /**
+ * One line of text, such as a commit title or a file path. The document filter also drops lines that
+ * merely end in a credential word because a value could follow; a single line has no next line.
+ */
+function cleanLine(text: string, limit: number) {
+  const safe = cleanExcerpt(text, limit)
+  if (safe) return safe
+  const line = stripUrlCredentials(text).trim()
+  return /[\r\n\0]/.test(line) || containsBriefSecretText(line) ? '' : line.slice(0, limit)
+}
+
+/**
  * Check a full Markdown document for actual secrets or embedded URL credentials without tripping
  * on ordinary Chinese/English prose like "密码：已支持清空" or "[官网](https://a.com)，使用@pkg".
  */
 const STRICT_URL_CREDENTIAL_RE =
-  /(?:^|[\s(["'（【「：:=])(?:[a-z][a-z0-9+.-]*:\/\/|\/\/)[^\s/?#@|<>"'`)\]}，。、；：（）【】「」]+@/i
+  /(?:^|[\s(["'（【「：:=])(?:[a-z][a-z0-9+.-]*:\/\/|\/\/)(?!git@)[^\s/?#@|<>"'`)\]}，。、；：（）【】「」]+@/i
 const KNOWN_SECRET_TOKEN_RE =
   /\b(?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?basic[ \t]+[A-Za-z0-9+/]|\bBearer[ \t]+[A-Za-z0-9._~+/-]{8,}|\b(?:github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}\b|AIza[\w-]{35}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{16,})|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/i
-const ASCII_CREDENTIAL_ASSIGNMENT_RE =
-  /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|secret|token)[ \t]*[=:][ \t]*["']?([A-Za-z0-9_\-.+/]{8,})["']?(?=[\s,;)|`"'\]}]|$)/gi
-const PLACEHOLDER_SECRET_RE = /^(?:sample|example|placeholder|changeme|your[_-]?.*|x{6,}|\*{6,}|test[_-]?token|dummy[_-]?.*)$/i
+// Names may be qualified (DB_PASSWORD, AWS_SECRET_ACCESS_KEY) or Chinese, so `\b` is not enough.
+const CREDENTIAL_ASSIGNMENT_RE =
+  /(?:(?<![A-Za-z0-9])(api[ _-]?key|(?:secret[_-]?)?access[ _-]?key|private[_-]?key|secret[_-]?key|password|passwd|secret|token)(?:[_-](?:prod|test|dev|staging|live))?|密码|口令|密钥|令牌|秘钥)[*_"'`]*[ \t]*([=:：])[ \t]*[*"'`]*((?:(?!["'`|<>])[\x21-\x7e]){8,})/gi
+const PLACEHOLDER_SECRET_RE =
+  /^(?:sample|example|placeholder|changeme|your[_-]?.*|x{6,}|\*{6,}|test[_-]?token|dummy[_-]?.*)$/i
 
-function hasAsciiCredentialAssignment(text: string): boolean {
-  for (const match of text.matchAll(ASCII_CREDENTIAL_ASSIGNMENT_RE)) {
-    const value = match[1]
-    if (!value || PLACEHOLDER_SECRET_RE.test(value)) continue
-    return true
+function hasCredentialAssignment(text: string): boolean {
+  for (const match of text.matchAll(CREDENTIAL_ASSIGNMENT_RE)) {
+    const [all, name, separator, raw] = match
+    const value = raw.replace(/[),.;:!?\]}]+$/, '')
+    // Variables, Markdown links and addresses describe where a value lives, not the value.
+    if (value.length < 8 || PLACEHOLDER_SECRET_RE.test(value) || /^(?:[$[({]|https?:)/i.test(value))
+      continue
+    if (/[A-Za-z]/.test(value) && /\d/.test(value)) return true
+    // Plain words after a Chinese name or colon are ordinary prose.
+    const next = text[match.index! + all.length]
+    if (
+      name &&
+      separator !== '：' &&
+      /^[\w\-.+/]+$/.test(value) &&
+      (value !== raw || !next || /[\s|`"']/.test(next))
+    )
+      return true
   }
   return false
 }
@@ -155,7 +181,7 @@ export function hasActualDocumentSecret(text: string): boolean {
   if (text.includes('\0')) return true
   if (STRICT_URL_CREDENTIAL_RE.test(text)) return true
   if (KNOWN_SECRET_TOKEN_RE.test(text)) return true
-  if (hasAsciiCredentialAssignment(text)) return true
+  if (hasCredentialAssignment(text)) return true
   if (
     Array.from(text.matchAll(/\bBasic[ \t]+([A-Za-z0-9+/]+=*)/gi)).some(([, payload]) =>
       Buffer.from(payload, 'base64').includes(0x3a),
@@ -168,7 +194,7 @@ export function hasActualDocumentSecret(text: string): boolean {
 }
 
 function sanitizeCommit(raw: z.infer<typeof rawCommit>): JournalSource['commits'][number] {
-  const title = cleanExcerpt(raw.title, 480) || (raw.title.trim() ? '[已过滤敏感提交标题]' : '')
+  const title = cleanLine(raw.title, 480) || (raw.title.trim() ? '[已过滤敏感提交标题]' : '')
   const body = raw.body ? cleanExcerpt(raw.body, 400) : ''
   return {
     sha: raw.sha,
@@ -238,7 +264,7 @@ async function fetchChangedFiles(
     return parsed.data.files
       .slice(0, 30)
       .map((file) => {
-        const path = cleanExcerpt(file.filename, 280)
+        const path = cleanLine(file.filename, 280)
         return {
           path,
           status: (file.status || 'modified').slice(0, 32),
@@ -357,6 +383,108 @@ export function isValidSynthesizedMarkdown(base: string, candidate: string) {
   return true
 }
 
+/** Models sometimes wrap the whole document in a code fence, which would turn it into a code block. */
+function unwrapMarkdownFence(base: string, text: string) {
+  if (/^\s*(?:```|~~~)/.test(base)) return text
+  return /^```(?:markdown|md)?[ \t]*\n([\s\S]*)\n```$/i.exec(text)?.[1].trim() ?? text
+}
+
+// Compare wording only: spacing, punctuation, escapes, emphasis and dates may be reformatted.
+const wording = (text: string) =>
+  text
+    .replace(/<br\s*\/?>|&(?:[a-z]+|#\d+);|\d{4}-\d{2}-\d{2}/gi, '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '')
+
+function tableCells(line: string) {
+  const cells = line.trim().split(/(?<!\\)\|/)
+  if (cells.length > 1 && !cells[0].trim()) cells.shift()
+  if (cells.length > 1 && !cells.at(-1)!.trim()) cells.pop()
+  return cells
+}
+
+function documentContent(markdown: string) {
+  const lines = markdown.split('\n')
+  const headings: string[] = []
+  const prose: string[] = []
+  const items: { key: string; cells: Map<string, string>; line: string }[] = []
+  let section = ''
+  let fence = ''
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
+    if (fence) {
+      if (mark?.startsWith(fence)) fence = ''
+      else prose.push(line)
+      continue
+    }
+    if (mark) {
+      fence = mark
+      continue
+    }
+    const heading = /^ {0,3}(#{1,6})\s+(.*)$/.exec(line)
+    if (heading) {
+      // The document title commonly names the day.
+      if (heading[1].length > 1) headings.push(heading[2])
+      if (heading[1].length === 2) section = wording(heading[2])
+      continue
+    }
+    const divider = lines[i + 1] ?? ''
+    if (line.includes('|') && divider.includes('|') && /^[\s|:-]*-[\s|:-]*$/.test(divider)) {
+      const header = tableCells(line).map(wording)
+      const isItems = header.includes('事项') && header.includes('计划')
+      if (!isItems) prose.push(line)
+      for (i += 2; i < lines.length && lines[i].includes('|'); i++) {
+        if (!wording(lines[i])) continue
+        if (!isItems) {
+          prose.push(lines[i])
+          continue
+        }
+        const cells = new Map(tableCells(lines[i]).map((cell, at) => [header[at] ?? '', cell]))
+        items.push({
+          key: section + '|' + wording(cells.get('事项') ?? ''),
+          cells,
+          line: lines[i],
+        })
+      }
+      i--
+      continue
+    }
+    // Lists may be renumbered.
+    prose.push(line.replace(/^[\s>]*(?:[-*+]\s+|\d+[.)]\s+)?/, ''))
+  }
+  return { headings, prose, items }
+}
+
+/**
+ * The first piece of the user's own text that a rewritten document no longer has. Only the 进展记录
+ * column may be condensed; section titles, paragraphs, lists, other tables, items and plans must stay.
+ */
+export function lostUserContent(base: string, candidate: string): string | undefined {
+  const before = documentContent(base)
+  const after = documentContent(candidate)
+  const excerpt = (text: string) => text.trim().slice(0, 60)
+  const headings = new Set(after.headings.map(wording))
+  const heading = before.headings.find((text) => !headings.has(wording(text)))
+  if (heading) return excerpt(heading)
+  const all = wording(candidate)
+  const line = before.prose.find((text) => !all.includes(wording(text)))
+  if (line) return excerpt(line)
+  for (const item of before.items) {
+    const same = after.items.filter((row) => row.key === item.key)
+    if (same.length < before.items.filter((row) => row.key === item.key).length)
+      return excerpt(item.cells.get('事项') || item.line)
+    const missing = (row: (typeof same)[number]) =>
+      [...item.cells].find(
+        ([column, text]) =>
+          column !== '进展记录' && !wording(row.cells.get(column) ?? '').includes(wording(text)),
+      )
+    if (same.every(missing)) return excerpt(missing(same[0])![1])
+  }
+  return undefined
+}
+
 function projectContext(nodes: JournalNode[], reports: JournalDay['reports']) {
   const groups = new Map(nodes.filter((n) => !n.parent).map((n) => [n.id, n.title]))
   const reportById = new Map(reports.map((r) => [r.id, r]))
@@ -467,7 +595,7 @@ async function summarizeReposOnly(
         .parse(parseAiJson(result, (value) => Array.isArray(value)))
       if (new Set(summaries.map((s) => s.index)).size !== batch.length) throw Error()
       for (const item of summaries) {
-        batch[item.index].summary = filterAgentEvidence(item.summary).slice(0, 600)
+        batch[item.index].summary = cleanLine(item.summary, 600)
       }
     } catch {
       for (const row of batch) row.detail = 'AI 未返回有效摘要，已保留原始提交与变更记录。'
@@ -590,6 +718,8 @@ export async function collectEvidence(
           if (files.length) s.changedFiles = files
         }
       } catch (err) {
+        // The gh CLI and HTTP 429 report the limit as an error instead of a GraphQL result.
+        if (err instanceof HubReadError && err.message.includes('限流')) rateLimited = true
         s.status = '读取失败'
         s.detail = (
           err instanceof HubReadError ? err.message : '查询中断或超时，保留上次成功位置'
@@ -603,7 +733,10 @@ export async function collectEvidence(
 
   const active = wanted.filter(
     (s) =>
-      (s.status === '首次读取' && ((fresh.get(s)?.length ?? 0) > 0 || (s.docs?.length ?? 0) > 0)) ||
+      (s.status === '首次读取' &&
+        // A first read stays one for the whole day. Do not merge the same evidence in twice.
+        !(options.alreadySynthesized && s.lastUpdate?.ai && s.lastUpdate.date === date) &&
+        ((fresh.get(s)?.length ?? 0) > 0 || (s.docs?.length ?? 0) > 0)) ||
       ((s.status === '有更新' || s.status === '部分记录') && (fresh.get(s)?.length ?? 0) > 0),
   )
   const retryable =
@@ -661,6 +794,7 @@ export async function collectEvidence(
         projects: projectContext(options.nodes ?? [], options.reports ?? []),
         repositories: repoEvidencePayload(targets, fresh),
       }
+      let failure = 'AI 综合整理未返回有效文档，已保留原正文与原始提交变更依据。'
       try {
         signal.throwIfAborted()
         const raw = await generate(
@@ -691,18 +825,24 @@ export async function collectEvidence(
         )
         const fullSchema = z.object({
           markdown: z.string().trim().min(1),
-          summaries: z
-            .array(
-              z.object({
-                repo: z.string().trim().min(1),
-                summary: z.string().trim().min(1).max(600),
-              }),
-            )
-            .optional(),
+          summaries: z.array(z.unknown()).catch([]),
+        })
+        // An empty or overlong summary only loses itself, never the complete document.
+        const repoSummary = z.object({
+          repo: z.string().trim().min(1),
+          summary: z.string().trim().min(1),
         })
         const full = fullSchema.safeParse(parsedRaw)
         if (full.success) {
-          const cleaned = full.data.markdown.replace(/\r\n?/g, '\n').trim()
+          const cleaned = unwrapMarkdownFence(
+            normalizedBase,
+            full.data.markdown.replace(/\r\n?/g, '\n').trim(),
+          )
+          const lost = lostUserContent(normalizedBase, cleaned)
+          if (lost) {
+            failure = 'AI 整理结果缺少原有内容「' + lost + '」，已保留原正文与原始提交变更依据。'
+            throw new Error('synthesized markdown dropped user content')
+          }
           if (
             hasActualDocumentSecret(cleaned) ||
             !isValidSynthesizedMarkdown(normalizedBase, cleaned)
@@ -710,9 +850,11 @@ export async function collectEvidence(
             throw new Error('synthesized markdown failed integrity or safety check')
           }
           synthesizedMarkdown = cleaned + '\n'
-          for (const item of full.data.summaries ?? []) {
-            const match = targets.find((s) => s.repo.toLowerCase() === item.repo.toLowerCase())
-            if (match) match.summary = filterAgentEvidence(item.summary).slice(0, 600)
+          for (const entry of full.data.summaries) {
+            const item = repoSummary.safeParse(entry).data
+            const match =
+              item && targets.find((s) => s.repo.toLowerCase() === item.repo.toLowerCase())
+            if (match) match.summary = cleanLine(item.summary, 600)
           }
           synthesis = {
             at: Date.now(),
@@ -739,7 +881,7 @@ export async function collectEvidence(
             .min(1)
             .parse(parsedRaw)
           for (const item of legacy) {
-            targets[item.index].summary = filterAgentEvidence(item.summary).slice(0, 600)
+            targets[item.index].summary = cleanLine(item.summary, 600)
           }
           synthesis = {
             at: Date.now(),
@@ -752,7 +894,7 @@ export async function collectEvidence(
         synthesis = {
           at: Date.now(),
           status: 'failed',
-          detail: 'AI 综合整理未返回有效文档，已保留原正文与原始提交变更依据。',
+          detail: failure,
           repos: targets.map((s) => s.repo),
         }
         for (const row of targets) {

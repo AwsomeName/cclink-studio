@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HubJournal } from './hub-journal'
+import { collectEvidence, hasActualDocumentSecret, lostUserContent } from './hub-journal-evidence'
+import { HubReadError } from './project-hub-github'
 import {
   journalCommand,
   type JournalCommand,
@@ -487,4 +489,163 @@ it('preserves first-read status and changedFiles when enabling AI on the same fi
   expect(second.day?.sources[0].changedFiles?.length).toBeGreaterThan(0)
   expect(second.day?.synthesis?.status).toBe('pending')
   expect(second.synthesizedMarkdown).toContain('调整零件，仍需试装。')
+})
+
+it('returns the exact text the AI started from when the document is saved again meanwhile', async () => {
+  const { writeFile } = await import('node:fs/promises')
+  const authorized = await allow(await open())
+  const base = authorized.markdown!
+  generate.mockImplementationOnce(async () => {
+    await writeFile(authorized.markdownPath!, base + '\n整理期间手写的判断。\n')
+    return synthesizedDoc()
+  })
+  const result = await collect(authorized)
+  expect(result.synthesizedMarkdown).toContain('仍需试装')
+  expect(result.synthesizedBase).toBe(base)
+  expect(result.markdown).toContain('整理期间手写的判断。')
+})
+
+it('rejects a synthesized document that drops sections, judgements, lists or plans', () => {
+  const base =
+    '# 2026-12-20 进度\n\n## 新品\n\n只做试装，暂缓开模。\n\n' +
+    '| 事项 | 进展记录 | 计划 |\n| --- | --- | --- |\n| **外壳** | 旧进展 | 周五复核 |\n| 电池 | 无 |  |\n\n' +
+    '## 采购\n\n1. 联系供应商\n2. 比价\n\n| 物料 | 数量 |\n| --- | --- |\n| 螺丝 | 200 |\n'
+  const same = base
+    .replace('2026-12-20 进度', '2026-12-21 进度')
+    .replace('**外壳** | 旧进展', '外壳 | 2026-12-21：调整零件<br>旧进展')
+    .replace('只做试装，暂缓开模。', '**只做试装**, 暂缓开模')
+    .replace('2. 比价', '- 比价')
+  expect(lostUserContent(base, same)).toBeUndefined()
+  for (const [from, to, lost] of [
+    ['## 采购', '## 其他', '采购'],
+    ['**只做试装**, 暂缓开模', '进展顺利。', '只做试装'],
+    ['周五复核', '已完成', '周五复核'],
+    ['| 电池 | 无 |  |\n', '', '电池'],
+    ['- 比价\n', '', '比价'],
+    ['| 螺丝 | 200 |', '| 螺丝 | 20 |', '螺丝'],
+  ])
+    expect(lostUserContent(base, same.replace(from, to))).toContain(lost)
+})
+
+it('keeps the document when AI drops a plan, and accepts a fenced one with unusable summaries', async () => {
+  const authorized = await allow(await open())
+  generate.mockResolvedValueOnce(synthesizedDoc().replace('周五复核', '已完成'))
+  const dropped = await collect(authorized)
+  expect(dropped.synthesizedMarkdown).toBeUndefined()
+  expect(dropped.day?.synthesis).toMatchObject({ status: 'failed' })
+  expect(dropped.day?.synthesis?.detail).toContain('周五复核')
+
+  const { markdown } = JSON.parse(synthesizedDoc())
+  generate.mockResolvedValueOnce(
+    JSON.stringify({
+      markdown: '```markdown\n' + markdown + '\n```',
+      summaries: [{ repo: 'team/device', summary: '' }, null, { repo: 'team/device', summary: '长'.repeat(900) }],
+    }),
+  )
+  const result = await collect(dropped, true)
+  expect(result.day?.synthesis?.status).toBe('pending')
+  expect(result.synthesizedMarkdown).toBe(markdown + '\n')
+  expect(result.day?.sources[0].summary).toHaveLength(600)
+})
+
+it('saves the evidence when the model does not answer in time', async () => {
+  const authorized = await allow(await open())
+  generate.mockImplementationOnce(() => new Promise<string>(() => {}))
+  const result = await service.run(
+    journalCommand.parse({
+      action: { kind: 'collect', manual: false, ...at(authorized) },
+      source: '/registry',
+      readAt: 5,
+    }),
+    { ...context, budgetMs: 300 },
+  )
+  expect(result.day?.synthesis?.status).toBe('failed')
+  expect(result.day?.sources[0].commits).toHaveLength(1)
+  expect((await open()).day?.collected).toBeDefined()
+})
+
+it('does not send first-day evidence again once it was applied', async () => {
+  const first = await collect(await allow(await open()))
+  const applied = await run({ kind: 'synthesis', status: 'applied', ...at(first) })
+  const again = await collect(applied, true)
+  expect(generate).toHaveBeenCalledTimes(1)
+  expect(again.day?.sources[0]).toMatchObject({
+    status: '首次读取',
+    summary: '调整零件，仍需试装。',
+  })
+})
+
+it('keeps the summary of a partial range when it is read again', async () => {
+  await collect(await allow(await open()))
+  day++
+  api.mockResolvedValueOnce(response('b'))
+  const partial = await collect(await open())
+  const applied = await run({ kind: 'synthesis', status: 'applied', ...at(partial) })
+  api.mockResolvedValueOnce(response('b'))
+  const again = await collect(applied, true)
+  expect(again.day?.sources[0]).toMatchObject({
+    status: '部分记录',
+    summary: '调整零件，仍需试装。',
+    lastUpdate: { ai: true },
+  })
+})
+
+it('stops asking GitHub once the CLI or HTTP transport reports the rate limit', async () => {
+  const rows = ['a/one', 'a/two', 'a/three', 'a/four', 'a/five'].map((repo) => ({
+    repo,
+    projects: ['a'],
+    branch: '',
+    checked: 0,
+    status: '未授权' as const,
+    detail: '',
+    commits: [],
+    summary: '',
+  }))
+  const limited = vi.fn(async () => {
+    throw new HubReadError('GitHub 限流，请稍后同步。')
+  })
+  const { sources } = await collectEvidence(
+    rows,
+    { repos: rows.map((r) => r.repo), ai: true },
+    async () => limited,
+    generate,
+    context.signal,
+    '2026-12-21',
+  )
+  expect(limited).toHaveBeenCalledTimes(3)
+  expect(sources.every((s) => s.status === '读取失败' && s.detail.includes('限流'))).toBe(true)
+})
+
+it('detects qualified, symbol-bearing and Chinese credentials without blocking ordinary prose', () => {
+  for (const secret of [
+    'DB_PASSWORD=hunter2222',
+    'AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG',
+    'password=Abc!2345xyz',
+    'API Key: abcdef123456',
+    '**密码**：Xy7kd93k2，下一步轮换',
+    '克隆 `https://alice:hunter2@h.com/a.git`',
+  ])
+    expect(hasActualDocumentSecret(secret), secret).toBe(true)
+  for (const prose of [
+    '密码：已支持清空与留空；API Key：只用 Studio 内置配置',
+    'password=${DB_PASSWORD_2026}',
+    'token：[轮换说明2](docs/token2.md)',
+    '密钥：ed25519',
+    '远端 ssh://git@github.com/team/device.git',
+  ])
+    expect(hasActualDocumentSecret(prose), prose).toBe(false)
+})
+
+it('keeps titles, paths and summaries that only end in a credential word', async () => {
+  const reply = response('a')
+  reply.data.repository.defaultBranchRef.target.history.nodes[0].title = '修复重置密码'
+  api.mockResolvedValueOnce(reply)
+  api.mockResolvedValueOnce({
+    files: [{ filename: 'src/auth/password', status: 'modified', additions: 1, deletions: 0 }],
+  })
+  generate.mockResolvedValueOnce(synthesizedDoc('已支持轮换 refresh token'))
+  const { day: saved } = await collect(await allow(await open()))
+  expect(saved?.sources[0].commits[0].title).toBe('修复重置密码')
+  expect(saved?.sources[0].changedFiles?.[0].path).toBe('src/auth/password')
+  expect(saved?.sources[0].summary).toBe('已支持轮换 refresh token')
 })
