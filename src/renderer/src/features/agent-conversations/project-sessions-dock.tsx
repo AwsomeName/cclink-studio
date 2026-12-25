@@ -1,7 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { workspaceRefKey, type RemoteWorkspaceRef, type WorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore, useCclinkStore, useUIStore } from '../../stores'
-import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
+import {
+  codexHostWorkspaceEntry,
+  useCodexHostSessionStore,
+} from '../codexhost-workspace/codexhost-session-store'
+import { cancelPendingDeskSelection } from '../owner/owner-workbench'
 import { SidebarHeightSash } from '../../components/sidebar/SidebarHeightSash'
 import { MIN_LEFT_SESSIONS_HEIGHT } from '../../stores/ui-store'
 import {
@@ -157,8 +161,10 @@ function CompactSessionRow({
   const commands = sessionCommands[target.kind]
   const rename = 'rename' in commands ? commands.rename : undefined
   const openId = archived && 'restore' in commands ? commands.restore : commands.open
-  const workspace = captureActiveWorkspaceTarget()
-  const onExecuted = (commandId: string) => {
+  const onExecuted = (
+    commandId: string,
+    workspace = captureActiveWorkspaceTarget(),
+  ) => {
     if (!isWorkspaceTargetCurrent(workspace)) return
     if (commandId === commands.pin) {
       const list = row.current?.closest('.dock-session-list')
@@ -175,7 +181,10 @@ function CompactSessionRow({
         target.kind === 'remote-thread'
           ? useCclinkStore.getState().selectedSessionId
           : target.kind === 'codexhost-thread'
-            ? useCodexHostSessionStore.getState().workspaces[target.workspaceKey]?.selectedSessionId
+            ? workspace.ref.kind === 'remote'
+              ? codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), workspace.ref)
+                  ?.selectedSessionId
+              : undefined
             : selectedProjectConversation(
                 useAgentStore.getState(),
                 workspace.ref,
@@ -221,13 +230,17 @@ function CompactSessionRow({
   const [opening, setOpening] = useState(false)
   const execute = async (command: string, inputValue?: string) => {
     if (opening) return
-    if (command === openId) setOpening(true)
+    const executionWorkspace = captureActiveWorkspaceTarget()
+    if (command === openId) {
+      cancelPendingDeskSelection()
+      setOpening(true)
+    }
     try {
       const result = await useCommandStore
         .getState()
         .executeCommand(command, { ...context, inputValue })
       if (!result.ok) useToastStore.getState().show(result.message ?? '操作无法完成', 'error')
-      else onExecuted(command)
+      else onExecuted(command, executionWorkspace)
     } finally {
       if (command === openId) setOpening(false)
     }

@@ -59,15 +59,25 @@ export function openFileRangeResource(resource: AgentMountedResource): void {
 }
 
 let scheduledComposerFocusToken = 0
+let scheduledComposerFocusFrame: number | null = null
+
+function cancelScheduledComposerFocusFrame(): void {
+  if (scheduledComposerFocusFrame !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(scheduledComposerFocusFrame)
+  }
+  scheduledComposerFocusFrame = null
+}
 
 export function focusAgentComposer(): void {
   scheduledComposerFocusToken++
+  cancelScheduledComposerFocusFrame()
   if (typeof window === 'undefined') return
   window.dispatchEvent(new Event(AGENT_FOCUS_COMPOSER_EVENT))
 }
 
 export function focusConversationComposer(conversationId: string): void {
   scheduledComposerFocusToken++
+  cancelScheduledComposerFocusFrame()
   if (typeof window === 'undefined') return
   window.dispatchEvent(new CustomEvent(AGENT_FOCUS_COMPOSER_EVENT, { detail: conversationId }))
 }
@@ -92,6 +102,7 @@ export function isElementShown(element: Element): boolean {
 export function findAgentComposer(
   matches: (conversationId?: string) => boolean = () => true,
 ): HTMLTextAreaElement | null {
+  if (typeof document === 'undefined') return null
   const candidates = Array.from(
     document.querySelectorAll<HTMLTextAreaElement>('.agent-panel textarea.agent-input'),
   ).filter(
@@ -118,8 +129,9 @@ export function findWorkbenchTabComposer(tabId: string): HTMLTextAreaElement | n
 
 /**
  * Schedules focusing the active project composer on the next animation frame.
- * A newer request supersedes older pending ones, and `shouldFocus` prevents stale
- * async completions from stealing focus after workspace or session switches.
+ * A newer request supersedes older pending ones, `shouldFocus` prevents stale
+ * async completions from stealing focus, and one retry frame covers a panel or
+ * tab whose React commit lands across a vsync boundary.
  */
 export function scheduleAgentComposerFocus(
   options: {
@@ -129,23 +141,41 @@ export function scheduleAgentComposerFocus(
   } = {},
 ): () => void {
   const token = ++scheduledComposerFocusToken
+  cancelScheduledComposerFocusFrame()
   if (typeof requestAnimationFrame !== 'function') return () => {}
-  const frame = requestAnimationFrame(() => {
-    if (token !== scheduledComposerFocusToken) return
-    if (options.shouldFocus && !options.shouldFocus()) return
-    if (options.tabId) {
-      findWorkbenchTabComposer(options.tabId)?.focus()
-      return
-    }
-    if (options.conversationId) {
-      focusConversationComposer(options.conversationId)
-      return
-    }
-    focusAgentComposer()
-  })
+  const attempt = (remainingRetries: number): void => {
+    scheduledComposerFocusFrame = requestAnimationFrame(() => {
+      scheduledComposerFocusFrame = null
+      if (token !== scheduledComposerFocusToken) return
+      if (options.shouldFocus && !options.shouldFocus()) return
+      if (typeof document === 'undefined') {
+        if (options.conversationId) focusConversationComposer(options.conversationId)
+        else if (!options.tabId) focusAgentComposer()
+        return
+      }
+      if (options.tabId) {
+        const target = findWorkbenchTabComposer(options.tabId)
+        if (target) target.focus()
+        else if (remainingRetries > 0) attempt(remainingRetries - 1)
+        return
+      }
+      if (options.conversationId) {
+        const target = findAgentComposer((id) => id === options.conversationId)
+        if (target) focusConversationComposer(options.conversationId)
+        else if (remainingRetries > 0) attempt(remainingRetries - 1)
+        return
+      }
+      const target = findAgentComposer()
+      if (target) focusAgentComposer()
+      else if (remainingRetries > 0) attempt(remainingRetries - 1)
+    })
+  }
+  attempt(1)
   return () => {
-    if (token === scheduledComposerFocusToken) scheduledComposerFocusToken++
-    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
+    if (token === scheduledComposerFocusToken) {
+      scheduledComposerFocusToken++
+      cancelScheduledComposerFocusFrame()
+    }
   }
 }
 

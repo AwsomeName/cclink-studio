@@ -24,6 +24,7 @@ import { openConversationInWorkbench } from '../../agent-conversations/conversat
 import { conversationBusyStatus } from '../../agent-conversations/conversation-state'
 
 import { openProjectConversation } from '../../agent-conversations/local-session-sidebar'
+import { cancelPendingDeskSelection } from '../../owner/owner-workbench'
 
 export function canStopThread(
   target: ContextTarget | undefined,
@@ -102,6 +103,7 @@ export function createThreadContextCommands(): Command[] {
         const thread = currentThread(context)
         if (!id || !thread || !canOpenProjectThread(context))
           throw new Error('请选择已打开的项目临时会话')
+        cancelPendingDeskSelection()
         if (inDock(context))
           return openProjectConversation(thread, (shouldFocus) =>
             revealAgentChatAndFocus({ shouldFocus }),
@@ -223,10 +225,12 @@ export function createThreadContextCommands(): Command[] {
         const id = threadId(context)
         const thread = currentThread(context)
         if (!id || !thread) throw new Error('会话已不存在')
-        if (inDock(context))
+        if (inDock(context)) {
+          cancelPendingDeskSelection()
           return openProjectConversation(thread, (shouldFocus) =>
             revealAgentChatAndFocus({ shouldFocus }),
           )
+        }
         await useAgentStore.getState().restoreArchivedConversation(id)
       },
     },

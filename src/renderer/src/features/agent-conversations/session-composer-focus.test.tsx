@@ -410,4 +410,59 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
     await flushFrames()
     expect(document.activeElement).toBe(other)
   })
+
+  it('retries once on the next frame if the composer mounts after the first animation frame', async () => {
+    const side = makeSession('side', 'local')
+    await React.act(async () => root.render(<div />))
+    scheduleAgentComposerFocus()
+    // Frame 1 runs before React has committed the newly revealed composer.
+    await flushFrames()
+    expect(frames.size).toBe(1)
+
+    await React.act(async () => root.render(<ProjectConversation session={side} />))
+    const onFocus = vi.fn()
+    host.addEventListener('focusin', onFocus)
+    await flushFrames()
+    expect(document.activeElement).toBe(side.input.textareaRef.current)
+    expect(onFocus).toHaveBeenCalledTimes(1)
+    side.input.textareaRef.current?.blur()
+    await flushFrames()
+    expect(document.activeElement).not.toBe(side.input.textareaRef.current)
+  })
+
+  it('still reveals and focuses a dock row after workspace generation changes without remounting the dock', async () => {
+    useWorkspaceStore.getState().commitActiveWorkspace(localRef)
+    const runtime = createConversationRuntimeForWorkspace(localRef)
+    const first = useAgentStore.getState().createConversation({ runtime })
+    useAgentStore.getState().createConversation({ runtime })
+    useUIStore.setState({ agentPanelMode: 'hidden', agentContentMode: 'list' })
+
+    const side = makeSession('side', 'local')
+    await React.act(async () =>
+      root.render(
+        <>
+          <ProjectSessionsDock
+            workspace={localRef}
+            defaultExpanded
+            revealChatLayout={vi.fn()}
+          />
+          <SidePanelVisibilityHarness session={side} />
+        </>,
+      ),
+    )
+
+    // Advance workspace generation without re-rendering the already mounted dock row.
+    useWorkspaceStore.setState((s) => ({ generation: s.generation + 1 }))
+
+    const row = host.querySelector<HTMLButtonElement>(`button[data-conversation-id="${first}"]`)!
+    await React.act(async () => {
+      row.click()
+    })
+    expect(useUIStore.getState()).toMatchObject({
+      agentPanelMode: 'right',
+      agentContentMode: 'chat',
+    })
+    await flushFrames()
+    expect(document.activeElement).toBe(side.input.textareaRef.current)
+  })
 })
