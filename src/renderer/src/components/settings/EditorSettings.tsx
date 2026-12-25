@@ -78,7 +78,13 @@ function FontFamilyControl({
     setError(false)
     if (!next) setCustomOpen(false)
     const target = next || DEFAULT_SETTINGS.editorFontFamily
-    if (target !== value) onCommit(target)
+    if (target !== value) {
+      onCommit(target)
+      return
+    }
+    // 与已保存值相同时不会触发上面的同步，这里直接回到已保存状态。
+    setCustomOpen(false)
+    setDraft(customDraft(value))
   }
 
   return (

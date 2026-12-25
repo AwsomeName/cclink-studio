@@ -39,6 +39,18 @@ interface SettingsState {
   setPermissionSaving: (saving: boolean) => void
 }
 
+/**
+ * 数值步进与恢复默认共用的串行队列。恢复请求若直接发出，仍在排队的步进会在它之后
+ * 用旧值继续计算，把刚恢复的值改掉。
+ */
+let numericWrites: Promise<unknown> = Promise.resolve()
+
+function enqueueNumericWrite<T>(write: () => Promise<T>): Promise<T> {
+  const task = numericWrites.then(write)
+  numericWrites = task.catch(() => undefined)
+  return task
+}
+
 export const useSettingsStore = create<SettingsState>((set) => ({
   settings: { ...DEFAULT_SETTINGS },
   loading: true,
@@ -73,7 +85,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
 
   resetSettings: async () => {
     try {
-      const result = await window.cclinkStudio.settings.reset()
+      const result = await enqueueNumericWrite(() => window.cclinkStudio.settings.reset())
       if (result.success && result.settings) {
         set({ settings: result.settings, error: result.warning ?? null })
         return
@@ -87,7 +99,10 @@ export const useSettingsStore = create<SettingsState>((set) => ({
 
   resetSetting: async (key) => {
     try {
-      const result = await window.cclinkStudio.settings.resetKey(key)
+      const reset = () => window.cclinkStudio.settings.resetKey(key)
+      const result = await (key === 'appZoomLevel' || key === 'editorFontSize'
+        ? enqueueNumericWrite(reset)
+        : reset())
       if (result.success && result.settings) {
         set({ settings: result.settings, error: null })
         return true
@@ -106,7 +121,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
 }))
 
 /**
- * 数值设置的串行写入队列。连续操作时上一次写入尚未返回，store 中仍是旧值；
+ * 数值设置的串行写入。连续操作时上一次写入尚未返回，store 中仍是旧值；
  * 任务真正开始时才以 store 中最新确认的值计算目标，失败不会污染后续步进。
  */
 function createSettingQueue(
@@ -114,17 +129,13 @@ function createSettingQueue(
   clamp: (value: number) => number,
   failureMessage: string,
 ): (resolveValue: (confirmed: number) => number) => Promise<void> {
-  let queue: Promise<unknown> = Promise.resolve()
-  return (resolveValue) => {
-    const task = queue.then(async () => {
+  return (resolveValue) =>
+    enqueueNumericWrite(async () => {
       const store = useSettingsStore.getState()
       const target = clamp(resolveValue(store.settings[key]))
       const success = await store.updateSettings({ [key]: target })
       if (!success) throw new Error(useSettingsStore.getState().error ?? failureMessage)
     })
-    queue = task.catch(() => undefined)
-    return task
-  }
 }
 
 const enqueueZoom = createSettingQueue('appZoomLevel', clampAppZoomLevel, '应用缩放更新失败')

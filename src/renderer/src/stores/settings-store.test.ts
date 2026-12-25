@@ -108,6 +108,28 @@ describe('编辑器字号', () => {
     expect(calls).toEqual([15, 16, 17, 14, 13])
   })
 
+  it.each(['resetSetting', 'resetSettings'] as const)(
+    '%s 排在已点击的步进之后，不会被旧步进覆盖',
+    async (action) => {
+      const calls = stubFontSize(14)
+      const reset = vi.fn(async () => {
+        calls.push(0)
+        return { success: true, settings: { ...DEFAULT_SETTINGS } }
+      })
+      Object.assign(window.cclinkStudio.settings, { reset, resetKey: reset })
+      await Promise.all([
+        stepEditorFontSize(1),
+        stepEditorFontSize(1),
+        stepEditorFontSize(1),
+        useSettingsStore.getState()[action]('editorFontSize'),
+      ])
+      expect(calls).toEqual([15, 16, 17, 0])
+      expect(useSettingsStore.getState().settings.editorFontSize).toBe(14)
+      await stepEditorFontSize(1)
+      expect(calls.at(-1)).toBe(15)
+    },
+  )
+
   it('某一步失败后，排队的步进仍从已确认的值开始', async () => {
     let failed = false
     const calls = stubFontSize(14, () => !failed && (failed = true))

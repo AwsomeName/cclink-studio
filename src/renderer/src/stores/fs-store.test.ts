@@ -1697,6 +1697,75 @@ describe('fs-store workspace switching', () => {
       expect(useFsStore.getState().expandedPaths).toEqual([root + '/open'])
     })
 
+    it('切换前发出的读取晚返回时，不会用旧结果覆盖', async () => {
+      const readDir = mockDisk()
+      useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: root } })
+      setHidden(true)
+      await useFsStore.getState().setWorkspace(root)
+      let release!: () => void
+      readDir.mockImplementationOnce(async (path) => {
+        await new Promise<void>((resolve) => (release = resolve))
+        return [entry(path + '/file.md'), entry(path + '/.env')]
+      })
+      const expanding = useFsStore.getState().toggleDir(root + '/open')
+      setHidden(false)
+      await vi.waitFor(() => expect(paths()).toContain(root + '/open/file.md'))
+      release()
+      await expanding
+      expect(paths()).toEqual([root + '/open', root + '/open/file.md', root + '/closed'])
+    })
+
+    it('切换项目途中改变设置，新项目显示后按新设置刷新', async () => {
+      const readDir = mockDisk()
+      useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: root } })
+      let release!: () => void
+      readDir.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (release = resolve))
+        return [entry(root + '/open', 'directory')]
+      })
+      const switching = useFsStore.getState().setWorkspace(root)
+      setHidden(true)
+      await new Promise((resolve) => setTimeout(resolve))
+      release()
+      await switching
+      await vi.waitFor(() => expect(paths()).toContain(root + '/.env'))
+    })
+
+    it('隐藏时移除已展开的隐藏目录；子目录读取失败不影响其他目录', async () => {
+      const readDir = mockDisk()
+      useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: root } })
+      let denied = ''
+      readDir.mockImplementation(async (path) => {
+        if (path === denied) throw new Error('EACCES')
+        const hidden = useSettingsStore.getState().settings.showHiddenFiles
+        if (path !== root)
+          return [entry(path + '/file.md'), ...(hidden ? [entry(path + '/.env')] : [])]
+        return [
+          ...(hidden ? [entry(root + '/.git', 'directory')] : []),
+          entry(root + '/open', 'directory'),
+          entry(root + '/closed', 'directory'),
+        ]
+      })
+      setHidden(true)
+      const store = useFsStore.getState()
+      await store.setWorkspace(root)
+      for (const name of ['/.git', '/open', '/closed']) await store.toggleDir(root + name)
+
+      denied = root + '/open'
+      setHidden(false)
+      await vi.waitFor(() =>
+        expect(paths()).toEqual([root + '/open', root + '/closed', root + '/closed/file.md']),
+      )
+      expect(useFsStore.getState().tree[0].loadError).toContain('EACCES')
+
+      denied = ''
+      setHidden(true)
+      await vi.waitFor(() =>
+        expect(paths().filter((path) => path.endsWith('/.env'))).toHaveLength(3),
+      )
+      expect(useFsStore.getState().tree[0]).toMatchObject({ path: root + '/.git', expanded: true })
+    })
+
     it('首次加载设置、其他设置变化、未打开或远程工作区都不读目录', async () => {
       const readDir = mockDisk()
       useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: root } })

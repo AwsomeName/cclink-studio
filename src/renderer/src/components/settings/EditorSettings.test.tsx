@@ -120,6 +120,29 @@ it('默认字体下选择自定义后留空应用，回到系统默认且不写�
   expect(set).not.toHaveBeenCalled()
 })
 
+it('应用的字体与当前预设相同时回到该预设，不重复写入', async () => {
+  await render()
+  await choose('serif')
+  await choose('custom')
+  await type(` ${custom()!.value} `)
+  await apply()
+  expect(select().value).toBe('serif')
+  expect(custom()).toBeNull()
+  expect(set).toHaveBeenCalledTimes(1)
+})
+
+it('写入失败时保留自定义字体草稿，可直接重试', async () => {
+  await render()
+  await choose('custom')
+  await type('Menlo')
+  set.mockResolvedValueOnce({ success: false } as never)
+  await apply()
+  expect(select().value).toBe('custom')
+  expect(custom()!.value).toBe('Menlo')
+  await apply()
+  expect(useSettingsStore.getState().settings.editorFontFamily).toBe('Menlo')
+})
+
 it('单项恢复默认会收起自定义输入框', async () => {
   await render({ editorFontFamily: 'Menlo' })
   await click(row('editorFontFamily').querySelector<HTMLElement>('.settings-reset-setting')!)

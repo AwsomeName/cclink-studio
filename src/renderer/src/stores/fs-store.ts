@@ -987,8 +987,14 @@ export const useFsStore = create<FsState>((set, get) => ({
     const workspacePath = get().workspacePath
     try {
       if (!workspacePath || !isPathWithin(workspacePath, dirPath)) return false
-      const entries = await window.cclinkStudio.fs.readDir(dirPath)
-      if (!current()) return false
+      let showHidden: boolean
+      let entries: FsDirEntry[]
+      do {
+        showHidden = useSettingsStore.getState().settings.showHiddenFiles
+        entries = await window.cclinkStudio.fs.readDir(dirPath)
+        if (!current()) return false
+        // 读取期间切换了隐藏文件，结果按旧设置过滤，不能覆盖新的文件树。
+      } while (showHidden !== useSettingsStore.getState().settings.showHiddenFiles)
       set((state) => {
         const currentChildren =
           dirPath === state.workspacePath
@@ -1495,11 +1501,28 @@ function collapsedLoadedDirs(nodes: FileTreeNode[], hidden = false): string[] {
   })
 }
 
+/** 等待正在进行的项目切换：目标项目的文件树可能已按旧设置读取，但尚未显示。 */
+function workspaceSwitchSettled(): Promise<void> {
+  const busy = () => {
+    const { loading, switchingPath } = useFsStore.getState()
+    return loading || switchingPath !== null
+  }
+  if (!busy()) return Promise.resolve()
+  return new Promise((resolve) => {
+    const unsubscribe = useFsStore.subscribe(() => {
+      if (busy()) return
+      unsubscribe()
+      resolve()
+    })
+  })
+}
+
 let hiddenFilesRefresh: Promise<void> = Promise.resolve()
 
 /** 隐藏文件由主进程读目录时过滤，切换后所有已加载的目录都要重读。 */
 async function refreshLoadedTree(): Promise<void> {
   const { getState } = useFsStore
+  await workspaceSwitchSettled()
   if (
     !getState().workspacePath ||
     useWorkspaceStore.getState().activeWorkspaceRef.kind === 'remote'
