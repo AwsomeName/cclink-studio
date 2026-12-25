@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CCLink Studio · 视频创作工作台 v2 交互原型</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-root">
+    <!-- 0. 顶部 30px 快捷视角直达条（所有功能亦可在界面内直接点击流转） -->
+    <div class="proto-bar" role="navigation" aria-label="原型核验视角切换">
+      <div class="proto-brand">
+        <span class="proto-badge">PROTOTYPE v2</span>
+        <span>单侧栏 + 多版本 Tab + 双态(视频/大纲) + 真实多轨音轨</span>
+      </div>
+      <div class="proto-views" id="protoViewBar"></div>
+    </div>
+
+    <!-- 1. Studio 真实风格窗口顶栏 -->
+    <header class="studio-topbar">
+      <div class="topbar-left">
+        <button class="icon-btn-sm" id="btnToggleSidebar" title="切换侧栏显隐">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="11" rx="2"/><line x1="6" y1="2.5" x2="6" y2="13.5"/></svg>
+        </button>
+        <button class="icon-btn-sm" title="我的空间">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 7.2L8 2.5l5.5 4.7V13a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V7.2z"/></svg>
+        </button>
+        <button class="icon-btn-sm" title="我的公司">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="2.5" width="10" height="11" rx="1.2"/><line x1="6" y1="5.5" x2="10" y2="5.5"/><line x1="6" y1="8" x2="10" y2="8"/></svg>
+        </button>
+        <button class="icon-btn-sm" title="项目管理">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>
+        </button>
+        <div class="workspace-pill">蓝牙戒指 PCB 复刻</div>
+        <button class="icon-btn-sm" title="打开项目">+</button>
+      </div>
+
+      <div class="global-search">
+        <span>🔍 全局搜索文件、动作或会话</span>
+        <span class="mono">⌘P</span>
+      </div>
+
+      <div class="topbar-right">
+        <span class="topbar-chip"><span class="dot-green"></span> 微信</span>
+        <span class="topbar-chip">⚙ 设置</span>
+        <span class="topbar-chip login-pill">👤 CCLink 登录 / 注册</span>
+        <span class="topbar-chip">🤖 Bot</span>
+        <span class="topbar-chip chat-active">💬 对话</span>
+      </div>
+    </header>
+
+    <!-- 2. 主体三栏：一个左侧栏 + 多个中间版本 Tab + 一个右侧 Agent -->
+    <div class="studio-body">
+      <!-- 2A. 左侧栏 (272px)：仅保留 4 个干净核心区块 -->
+      <aside class="left-sidebar" id="leftSidebar">
+        <div class="nav-fold-header">
+          <button class="nav-fold-trigger" id="btnFoldNav" aria-expanded="false">
+            <span id="navFoldChevron">▸</span>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#60a5fa" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="1.8"/><path d="M2 6h12M5.5 3l1.5 3M9.5 3L11 6"/></svg>
+            <strong id="navFoldTitle">视频创作</strong>
+            <span class="nav-fold-action" id="navFoldActionText">展开导航</span>
+          </button>
+          <button class="btn-ghost" id="btnAllFeatures" style="padding:2px 6px;font-size:11px;">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
+            全部
+          </button>
+        </div>
+
+        <div class="nav-grid hidden" id="navGrid"></div>
+
+        <!-- 极简 4 区块滚动区：1.素材  2.版本迭代  3.单行平台与画幅  4.可折叠编辑控制 -->
+        <div class="sidebar-scroll" id="sidebarScroll"></div>
+
+        <div class="sidebar-dock">
+          <div class="dock-conversations">
+            <div class="dock-header">
+              <span>▾ 项目会话 <span class="mono">2</span></span>
+              <span>🔍 ＋</span>
+            </div>
+            <div class="dock-conv-item">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🎬 视频创作协作会话</span>
+              <span style="color:var(--text-muted);font-size:10px;">刚刚</span>
+            </div>
+          </div>
+          <div class="dock-settings">
+            <span>⚙</span>
+            <span>项目设置</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 2B. 中间多版本 Tab 工作台 -->
+      <main class="center-workbench">
+        <!-- 多版本 Tab 栏：每个中间版本都是独立 Tab -->
+        <div class="workbench-tabs" id="workbenchTabs"></div>
+
+        <!-- Tab 内极简顶栏：[ 视频 | 大纲 ] + 版本简标 + 导出 -->
+        <div class="tab-topbar" id="tabTopbar"></div>
+
+        <!-- 状态 A：视频为主态（上方 60%+ 纯净视频舞台 + 下方含真实音轨波形的多轨时间轴） -->
+        <section class="video-mode-pane" id="videoModePane">
+          <div class="diff-strip hidden" id="diffStrip"></div>
+
+          <div class="pure-stage" id="pureStage">
+            <canvas id="stageCanvas" width="960" height="540"></canvas>
+            <div class="stage-pill-hint hidden" id="stageHint"></div>
+            <div class="preflight-popover hidden" id="preflightPopover"></div>
+          </div>
+
+          <div class="multitrack-panel" id="multitrackPanel"></div>
+        </section>
+
+        <!-- 状态 B：大纲为主态（彻底收起视频，释放完整空间进行大纲设计与章节编辑） -->
+        <section class="outline-mode-pane hidden" id="outlineModePane"></section>
+      </main>
+
+      <!-- 2C. 右侧唯一 Agent 协作面板 -->
+      <aside class="right-agent">
+        <div class="agent-header">
+          <div class="agent-title">
+            <span class="blue-bar"></span>
+            <span>视频创作协作会话</span>
+            <span style="color:var(--text-muted);font-weight:400;">✎</span>
+          </div>
+          <span class="status-idle">● 空闲</span>
+        </div>
+
+        <div class="agent-messages" id="agentMessages"></div>
+
+        <div class="agent-quick-chips" id="agentQuickChips"></div>
+
+        <div class="agent-composer">
+          <div class="composer-context-bar">
+            <button class="anchor-pill" id="composerAnchorPill" title="自动同步当前激活版本 Tab、视图模式与焦点"></button>
+            <span style="font-size:10px;color:var(--text-muted);white-space:nowrap;flex-shrink:0;">单一 Agent</span>
+          </div>
+          <textarea id="agentInput" placeholder="对当前版本 Tab 提要求（视频态改节奏切点，大纲态改结构文案）…"></textarea>
+          <div class="composer-footer">
+            <span>📎 本机 Codex ▾ &nbsp;·&nbsp; 完全访问 ▾</span>
+            <button class="send-circle" id="btnSendAgent" title="发送">↑</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- 3. Studio 底部状态栏 -->
+    <footer class="studio-statusbar">
+      <div class="sb-group">
+        <span>⛁ 后台工作</span>
+        <span class="mono">⑂ main ● 2</span>
+        <span>本机 · 蓝牙戒指 PCB 复刻</span>
+        <span>🔊 本地朗读 (Kokoro 就绪)</span>
+      </div>
+      <div class="sb-group">
+        <span>⏺ 录屏 (伴生轨已启用)</span>
+        <span>✓ FFmpeg 流式管线就绪</span>
+        <span class="mono">CCLink Studio v0.3.31</span>
+      </div>
+    </footer>
+
+    <div class="studio-toast hidden" id="studioToast" role="status"></div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
