@@ -19,6 +19,8 @@
 <p>
   <a href="https://github.com/AwsomeName/cclink-studio/releases/latest"><strong>Download macOS DMG</strong></a>
   ·
+  <a href="#why-cclink-studio-instead-of-vscode--codex--claude">Why CCLink Studio</a>
+  ·
   <a href="#core-capabilities-in-detail">Key Capabilities</a>
   ·
   <a href="#engineering-architecture--design-trade-offs">Architecture & Trade-Offs</a>
@@ -42,13 +44,25 @@
 
 ---
 
-## Core Mental Model: Expert Control & Visual Learning in Three Panes
+## Why CCLink Studio Instead of VSCode / Codex / Claude?
 
-CCLink Studio is neither another code-only IDE nor a black-box "prompt once and hope" generator. Because AI output quality depends heavily on human taste and domain experience, Studio puts real professional artifacts and live steps directly in front of you:
+CCLink Studio does not replace Codex or Claude—it natively hosts and orchestrates them. It exists to solve **structural gaps that existing tools cannot bridge on their own**:
 
-- **Left Pane (Resource & Capability List)**: Top capability grid plus a persistent **All** drawer (pin, reorder, or create custom capabilities); lower list dynamically switches to the active resource tree (files, `.work.md` task trees, Bot affairs, browser accounts, or project apps).
-- **Center Pane (All-Type Artifact Viewer & Professional Workbench)**: Multi-tab, split-view, and detachable browser windows. Inside work modes it splits into **Upper & Lower panels**—visual domain artifacts on top (3D assemblies, PCB copper layers, visible web pages, docs, ledgers, terminals) and real progress, verification evidence, and controls below, with **two-way click-to-highlight**.
-- **Right Pane (Agent Interaction & Control Panel)**: Attach files, PDF datasheets, web pages, or photos via `@`, switch local AI backends (compute slots) and permission modes, queue follow-ups while running, and approve, steer, or take over anytime.
+| Existing Tool | Where It Shines | Structural Limitation | How CCLink Studio Solves It |
+| --- | --- | --- | --- |
+| **VSCode & Code IDEs** | Code editing & extensions | Architected around plain-text source files; **cannot natively embed an independent, multi-account real browser**. Yet much of real work happens in web portals (cloud console deploys on Alibaba/Tencent/AWS, government/enterprise form filings, content publishing, PCB ordering), forcing constant window switching and copy-pasting | Embeds real Chromium with isolated account profiles as a first-class tab right alongside local files and AI—fully visible and ready for human takeover at any moment |
+| **Legacy CAD / EDA / Pro Suites** | Domain-specific authoring | Built in the pre-AI era with closed architectures and heavy silos; bolting on a chat sidebar cannot integrate AI into the live design canvas | Hosts 3D STEP inspection/modeling, native KiCad schematic/PCB editing, and Altium tours directly in one canvas while delegating heavy checks to local engines |
+| **CLI / Chat-Only AI (Codex / Claude)** | Autonomous coding & shell | No unified visual workbench for non-code artifacts; when working on PCB copper, 3D cross-sections, PDF datasheets, web forms, or ledgers, experts cannot inspect and steer visually and beginners cannot see what is happening | Connects directly to your local Codex / Claude / agy while adding **Left Resource List + Center Visual Workbench + Right Agent Control Panel** so humans and AI co-create in one live workspace |
+
+### Inspired by Linux's "Everything Is a File"
+
+Whether it is source code, Markdown notes, a PDF chip datasheet, a PCB board (`.kicad_pcb`), a 3D enclosure (`.step`), a structured task (`.work.md`), or a live web page—everything is represented by a concrete file or inspectable artifact. CCLink Studio tears down the walls between them:
+
+- **Left Pane (Resource & Capability List)**: Organizes every project file, datasheet, task tree, browser account, and custom capability in one place.
+- **Center Pane (All-Type Artifact Viewer & Workbench)**: Opens and operates on **any file type and real web page** visually inside a single window (splitting into an upper visual artifact and lower verified step progress with two-way click-to-highlight).
+- **Right Pane (Agent Interaction & Control Panel)**: Lets AI read and act across both the left-pane materials and the center-pane live workspace, with queued follow-ups and instant human takeover.
+
+> **A Concrete End-to-End Example**: Imagine a hardware beginner ordering a prototype PCB on JLCPCB. Inside one Studio window, the **center pane** opens the local schematic/PCB alongside the chip's PDF datasheet; the **right pane** has AI read the datasheet, verify pinouts, and check manufacturing outputs; then in an **embedded real browser tab** inside the exact same window, AI uses those local project files to fill in board specs and upload production files step by step. **Every step is visual, stays inside one window, and lets a human step in anytime for parts selection, sign-off, or payment**—an experience no standalone VSCode, Codex, or Claude can deliver.
 
 For **experienced practitioners**, AI handles heavy lifting while you click 3D faces to direct geometry edits, press `X` to take over PCB shove-routing, and inspect diffs before saving a new version. For **beginners and cross-domain builders**, interactive highlights, ratsnest/DRC pointers, and visible step plans turn professional tools into a live visual learning studio.
 
