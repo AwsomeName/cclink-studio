@@ -36,15 +36,11 @@ export function ImportSshConfigDialog(): React.ReactElement {
       await loadHosts()
       openHostDialog(null)
       if (added[0]) selectHost(added[0].id, added[0].name)
-      const shared = added.filter((host) => host.allowAi).length
       useToastStore
         .getState()
-        .show(
-          `已导入 ${added.length} 台主机` +
-            (shared ? `，其中 ${shared} 台局域网主机默认交给 AI，可在概览页关闭` : ''),
-          'success',
-          { durationMs: 8000 },
-        )
+        .show(`已导入 ${added.length} 台主机，默认不交给 AI，如需开放可在概览页逐台确认`, 'success', {
+          durationMs: 8000,
+        })
     } catch (reason) {
       setError(hostErrorText(reason))
       setBusy(false)
@@ -95,7 +91,8 @@ export function ImportSshConfigDialog(): React.ReactElement {
     >
       <p className="hosts-notice">
         只读解析本机 <code>~/.ssh/config</code>，按 Host 别名引用。Studio 不改写
-        config，也不读取或复制你的私钥。局域网主机导入后默认交给 AI，可随时关闭。
+        config，也不读取或复制你的私钥。导入的主机默认不交给 AI，如需开放给 Agent
+        请在概览页逐台确认。
       </p>
       {!scan && !error && <p role="status">正在读取…</p>}
       {scan?.state === 'missing' && <p>这台电脑没有 ~/.ssh/config，可以手动添加 SSH 主机。</p>}

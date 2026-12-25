@@ -46,8 +46,8 @@ export function AddEditSshHostDialog({
   const portNumber = Number(port)
   const validPort = Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535
   const ready = !!name.trim() && !!address.trim() && validPort
-  // Main decides the same way; a changed address needs a new hand-over unless it is on the LAN.
-  const revokesAi = !!host?.allowAi && address.trim() !== host.address && !lanAddress
+  // Main decides the same way; a changed address always requires re-confirmation before handing to AI.
+  const revokesAi = !!host?.allowAi && address.trim() !== host.address
   const freeMachines = machines.filter(
     (item) => !hosts.some((other) => other.id !== id && other.links.codexhost === item.id),
   )
@@ -124,19 +124,11 @@ export function AddEditSshHostDialog({
       if (host) {
         void probeHost(saved.id)
         useToastStore.getState().show(`已保存 ${saved.name}`, 'success')
-      } else
-        useToastStore.getState().show(
-          saved.allowAi
-            ? `已添加 ${saved.name}。局域网主机默认交给 AI 使用`
-            : `已添加 ${saved.name}`,
-          'success',
-          saved.allowAi
-            ? {
-                durationMs: 10_000,
-                action: { label: '不交给 AI', run: () => void withdrawAi(saved.id) },
-              }
-            : undefined,
-        )
+      } else {
+        useToastStore
+          .getState()
+          .show(`已添加 ${saved.name}，默认不交给 AI，如需开放请在概览页确认`, 'success')
+      }
     } catch (reason) {
       setError(hostErrorText(reason))
       setBusy(false)
@@ -329,12 +321,10 @@ export function AddEditSshHostDialog({
         </p>
       )}
       {!host && address.trim() && (
-        <p className={`hosts-notice ${lanAddress ? '' : 'warn'}`}>
-          {environment === 'production'
-            ? '生产主机不会默认交给 AI，需要保存后在概览页确认。'
-            : lanAddress
-              ? '识别为局域网地址，保存后默认交给 AI 使用，可随时关闭。'
-              : '不是局域网地址，不会默认交给 AI，需要保存后在概览页确认。'}
+        <p className="hosts-notice">
+          {lanAddress
+            ? '识别为局域网地址（首次连接自动接受指纹）。所有主机默认不交给 AI，如需开放请保存后在概览页确认。'
+            : '所有主机默认不交给 AI，如需开放请保存后在概览页确认。'}
         </p>
       )}
       {revokesAi && (
@@ -353,14 +343,4 @@ export function AddEditSshHostDialog({
       )}
     </HostDialog>
   )
-}
-
-async function withdrawAi(id: string): Promise<void> {
-  try {
-    await window.cclinkStudio.hosts.setFlag({ id, flag: 'allowAi', value: false })
-    await loadHosts()
-    useToastStore.getState().show('已关闭，这台主机不会进入 AI 会话清单', 'success')
-  } catch (error) {
-    useToastStore.getState().show(hostErrorText(error), 'error')
-  }
 }

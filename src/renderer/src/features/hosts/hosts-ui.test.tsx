@@ -126,9 +126,9 @@ describe('hosts page', () => {
     await type(field('主机名称'), ' lab ')
     await type(field('主机地址'), '192.168.1.8')
     expect(field('环境标注').value).toBe('lan')
-    expect(document.body.textContent).toContain('保存后默认交给 AI')
+    expect(document.body.textContent).toContain('所有主机默认不交给 AI')
     await type(field('环境标注'), 'production')
-    expect(document.body.textContent).toContain('生产主机不会默认交给 AI')
+    expect(document.body.textContent).toContain('所有主机默认不交给 AI')
     await type(field('环境标注'), 'lan')
 
     api.probe.mockResolvedValue({ reachable: false, message: '连接超时', checkedAt: 1 })
@@ -141,13 +141,13 @@ describe('hosts page', () => {
     )
     await click(button('保存并查看'))
     expect(document.querySelector('[role=alert]')?.textContent).toBe('已有同名主机：lab')
-    api.create.mockResolvedValue({ ...host, name: 'lab', allowAi: true })
+    api.create.mockResolvedValue({ ...host, name: 'lab', allowAi: false })
     await click(button('保存并查看'))
     const sent = api.create.mock.calls.at(-1)![0]
     expect(sent).toMatchObject({ name: 'lab', lan: true, production: false, auth: 'key' })
     expect(sent).not.toHaveProperty('password')
     expect(sent).not.toHaveProperty('allowAi')
-    expect(useToastStore.getState().action?.label).toBe('不交给 AI')
+    expect(useToastStore.getState().message).toContain('默认不交给 AI')
   })
 
   it('keeps a saved password hidden and unchanged when editing', async () => {
@@ -171,7 +171,7 @@ describe('hosts page', () => {
       ],
       warnings: ['第 3 行无法识别，已跳过'],
     })
-    api.importSshConfig.mockResolvedValue([{ ...host, allowAi: true }])
+    api.importSshConfig.mockResolvedValue([{ ...host, allowAi: false }])
     await render(<ImportSshConfigDialog />)
     const boxes = [...document.querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
     expect(boxes.map((box) => box.disabled)).toEqual([false, true])

@@ -15,7 +15,7 @@ let unregister: () => void
 beforeEach(() => {
   current = production
   unregister = registerHostAgentExposure({
-    inventory: () => '',
+    focusContext: () => '',
     environment: () => ({}),
     production: () => current,
   })

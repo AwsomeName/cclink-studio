@@ -21,6 +21,7 @@ import { AgyDelegationService } from '../agent/agy-delegation-service'
 import { CodexHostDelegationService } from '../codexhost/codexhost-delegation-service'
 import { isOwnOrigin } from '../codexhost/codexhost-origin'
 import { CodexHostDelegateToolModule } from '../mcp/modules/codexhost-delegate'
+import { SshHostsToolModule } from '../mcp/modules/ssh-hosts'
 import { StudioSessionToolModule } from '../mcp/modules/session'
 import { HardwareToolModule } from '../mcp/modules/hardware'
 import { CadToolModule } from '../mcp/modules/cad'
@@ -80,6 +81,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
       },
     })
     runtime.toolHost.registerModule(new CodexHostDelegateToolModule(codexHostDelegation))
+    runtime.toolHost.registerModule(new SshHostsToolModule(() => runtime.hostService))
     if (runtime.sessionOpenCoordinator) {
       runtime.toolHost.registerModule(new StudioSessionToolModule(runtime.sessionOpenCoordinator))
     }

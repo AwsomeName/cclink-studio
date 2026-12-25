@@ -735,6 +735,15 @@ export class AgentBridge {
           pdfMounts,
           resources: context?.resources,
           terminalMounts,
+          workspaceRef: context?.workspaceRef,
+          automaticRuntime:
+            context?.automaticRuntime || !!workTask || !ordinaryAgentChat(conversationId),
+          disableBuiltinTools: context?.disableBuiltinTools,
+          allowedTools: context?.allowedTools,
+          articlePublishingPolicy: context?.articlePublishingPolicy,
+          imageResearchPolicy: context?.imageResearchPolicy,
+          ownerExecutionId: context?.ownerExecutionId,
+          ownerSession,
           reviewContext:
             context?.interactiveLocalMessage &&
             ordinaryAgentChat(conversationId) &&

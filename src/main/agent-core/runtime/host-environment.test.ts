@@ -10,7 +10,7 @@ afterEach(() => unregister())
 
 it('gives both Claude runtimes the variables of hosts handed to AI, and nothing after withdrawal', () => {
   unregister = registerHostAgentExposure({
-    inventory: () => '',
+    focusContext: () => '',
     environment: () => ({ CCLINK_HOST_GPU_PASSWORD: 'secret' }),
     production: () => ({ known: true, any: false, match: () => null }),
   })

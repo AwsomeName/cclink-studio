@@ -323,7 +323,7 @@ describe('Codex lifecycle and authorization', () => {
 
   it('keeps full access but has Codex announce commands while a production host exists', async () => {
     const unregister = registerHostAgentExposure({
-      inventory: () => '',
+      focusContext: () => '',
       environment: () => ({}),
       production: () => ({ known: true, any: true, match: () => null }),
     })

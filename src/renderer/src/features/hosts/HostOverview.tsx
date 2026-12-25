@@ -460,7 +460,8 @@ function AiProtection({
           <div>
             <strong>{codexhost ? '交给 AI 使用（SSH）' : '交给 AI 使用'}</strong>
             <p className="hosts-muted">
-              开启后，本机 Agent 会话能看到这台主机的 SSH 连接方式和环境变量名，看不到密码。
+              开启后，本机 Agent 可通过工具按需查询这台主机的 SSH
+              连接方式和环境变量名，不会自动注入所有会话，也看不到密码。
             </p>
           </div>
           <Toggle
@@ -492,7 +493,7 @@ function AiProtection({
       </div>
       {(ssh?.allowAi || codexhost?.policy.allowAi) && (
         <div>
-          <p className="hosts-muted">AI 会看到的信息（不含任何密码或令牌）：</p>
+          <p className="hosts-muted">AI 按需查询时会看到的信息（不含任何密码或令牌）：</p>
           <pre className="hosts-preview">
             {[
               `名称：${entryName}${production ? '（生产主机，逐次确认）' : ''}`,

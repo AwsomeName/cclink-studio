@@ -118,19 +118,23 @@ describe('HostService', () => {
     expect(await readFile(file, 'utf8')).toBe('{broken')
     // Production marks are unknown now, so the policy must confirm rather than allow.
     expect(again.production()).toMatchObject({ known: false, any: true })
-    expect(again.inventory()).toBe('')
+    expect(again.focusContext('/hosts')).toBe('')
+    expect(again.listAuthorizedSshHosts()).toEqual({
+      available: false,
+      sshpassAvailable: false,
+      hosts: [],
+    })
   })
 
-  it('hands over only LAN hosts by default and requires the risk dialog afterwards', async () => {
+  it('starts every created host closed to AI and requires risk confirmation, revoking on any address change', async () => {
     const hosts = service()
     await hosts.load()
     const lan = await hosts.create(input)
     const wan = await hosts.create({ ...input, name: 'wan', address: '8.8.8.8', lan: false })
-    // The renderer's own LAN mark must not hand over a public address.
     const lied = await hosts.create({ ...input, name: 'lied', address: '1.1.1.1', lan: true })
     const prod = await hosts.create({ ...input, name: 'prod', production: true })
-    expect([lan, wan, lied, prod].map((host) => host.allowAi)).toEqual([true, false, false, false])
-    await expect(hosts.setFlag({ id: wan.id, flag: 'allowAi', value: true })).rejects.toThrow(
+    expect([lan, wan, lied, prod].map((host) => host.allowAi)).toEqual([false, false, false, false])
+    await expect(hosts.setFlag({ id: lan.id, flag: 'allowAi', value: true })).rejects.toThrow(
       '确认风险',
     )
     const allowed = await hosts.setFlag({
@@ -140,8 +144,17 @@ describe('HostService', () => {
       riskAccepted: true,
     })
     expect(allowed.allowAi).toBe(true)
-    const moved = await hosts.update({ ...input, id: wan.id, name: 'wan', address: '9.9.9.9' })
-    expect(moved.allowAi).toBe(false)
+    const movedToWan = await hosts.update({ ...input, id: wan.id, name: 'wan', address: '9.9.9.9' })
+    expect(movedToWan.allowAi).toBe(false)
+
+    await hosts.setFlag({ id: lan.id, flag: 'allowAi', value: true, riskAccepted: true })
+    const movedToLan = await hosts.update({
+      ...input,
+      id: lan.id,
+      name: 'gpu',
+      address: '192.168.1.9',
+    })
+    expect(movedToLan.allowAi).toBe(false)
   })
 
   it('keeps the password in CredentialService only and never returns it', async () => {
@@ -153,10 +166,13 @@ describe('HostService', () => {
     expect(host.command).toBe(
       'SSHPASS="$CCLINK_HOST_GPU_PASSWORD" sshpass -e ssh -o StrictHostKeyChecking=accept-new root@192.168.1.8',
     )
+    expect(hosts.environment()).toEqual({})
+    await hosts.setFlag({ id: host.id, flag: 'allowAi', value: true, riskAccepted: true })
     const visible = [
       JSON.stringify(host),
       JSON.stringify(hosts.list()),
-      hosts.inventory(),
+      JSON.stringify(hosts.listAuthorizedSshHosts()),
+      hosts.focusContext('/hosts'),
       await readFile(join(root, 'hosts', 'hosts.json'), 'utf8'),
     ]
     for (const text of visible) expect(text).not.toContain(SECRET)
@@ -207,11 +223,12 @@ describe('HostService', () => {
     const hosts = service()
     await hosts.load()
     const host = await hosts.create(withPassword)
+    await hosts.setFlag({ id: host.id, flag: 'allowAi', value: true, riskAccepted: true })
     expect(hosts.list().sshpass.available).toBe(false)
     expect(hosts.terminalLaunch(host.id)).toMatchObject({ command: '/bin/ssh', env: {} })
     expect(hosts.terminalLaunch(host.id).notice).toContain('sshpass')
     expect(hosts.environment()).toEqual({})
-    expect(hosts.inventory()).toContain('未安装 sshpass')
+    expect(hosts.listAuthorizedSshHosts().hosts[0]?.limitation).toContain('未安装 sshpass')
     tools = []
     expect(() => hosts.terminalLaunch(host.id)).toThrow('没有找到 ssh')
     expect(() => hosts.terminalLaunch('00000000-0000-4000-8000-000000000000')).toThrow('不存在')
@@ -230,23 +247,35 @@ describe('HostService', () => {
     expect(hosts.terminalLaunch(wan.id).args).toEqual(['-p', '2200', 'root@8.8.8.8'])
   })
 
-  it('shows AI only the hosts handed to it, and what the user is looking at', async () => {
+  it('exposes authorized SSH hosts only on demand via listAuthorizedSshHosts, and focusContext only on the Hosts workspace', async () => {
     const hosts = service()
     await hosts.load()
-    await hosts.create({ ...input, note: '训练机' })
+    const gpu = await hosts.create({ ...input, note: '训练机' })
     const hidden = await hosts.create({ ...withPassword, name: 'hidden', address: '8.8.8.8' })
+    expect(hosts.listAuthorizedSshHosts().hosts).toEqual([])
+    await hosts.setFlag({ id: gpu.id, flag: 'allowAi', value: true, riskAccepted: true })
+
+    const listed = hosts.listAuthorizedSshHosts()
+    expect(listed.available).toBe(true)
+    expect(listed.hosts).toHaveLength(1)
+    expect(listed.hosts[0]).toMatchObject({ name: 'gpu', note: '训练机', address: '192.168.1.8' })
+    expect(hosts.listAuthorizedSshHosts('训练').hosts).toHaveLength(1)
+    expect(hosts.listAuthorizedSshHosts('hidden').hosts).toEqual([])
+
     hosts.setFocus({ hostId: hidden.id, workspacePath: '/hosts' })
-    expect(hosts.inventory()).toContain('训练机')
-    for (const text of [hosts.inventory(), hosts.inventory('/hosts')]) {
-      expect(text).not.toContain('8.8.8.8')
-      expect(text).not.toContain('hidden')
-    }
+    expect(hosts.focusContext()).toBe('')
+    expect(hosts.focusContext('/other')).toBe('')
+    expect(hosts.focusContext('/hosts')).toContain('没有交给 AI')
+    expect(hosts.focusContext('/hosts')).not.toContain('8.8.8.8')
+    expect(hosts.focusContext('/hosts')).not.toContain('hidden')
+
+    hosts.setFocus({ hostId: gpu.id, workspacePath: '/hosts' })
+    expect(hosts.focusContext('/hosts')).toContain('ssh_hosts_list')
+    expect(hosts.focusContext('/other')).toBe('')
     expect(hosts.environment()).toEqual({})
-    expect(hosts.inventory('/hosts')).toContain('没有交给 AI')
-    expect(hosts.inventory('/other')).not.toContain('没有交给 AI')
   })
 
-  it('imports ssh config by alias without changing it, and skips known aliases', async () => {
+  it('imports ssh config by alias without changing it, skips known aliases, and keeps allowAi false', async () => {
     const hosts = service()
     await hosts.load()
     expect(await hosts.scanSshConfig()).toMatchObject({ state: 'missing', candidates: [] })
@@ -259,7 +288,7 @@ describe('HostService', () => {
 
     const added = await hosts.importSshConfig(['lab', 'pub'])
     expect(added.map((host) => [host.alias, host.allowAi, host.lan])).toEqual([
-      ['lab', true, true],
+      ['lab', false, true],
       ['pub', false, false],
     ])
     expect(hosts.terminalLaunch(added[1]!.id).args).toEqual(['pub'])
@@ -450,8 +479,10 @@ describe('HostService', () => {
     })
     expect(onEnabled).toHaveBeenCalledWith(machineId)
     expect(hosts.isCodexHostAllowedForAi(machineId)).toBe(true)
-    expect(hosts.inventory()).toContain('副Mac-Pro')
-    expect(hosts.inventory()).toContain('codexhost_delegate_')
+    hosts.setFocus({ hostId: `codexhost:${machineId}`, workspacePath: '/hosts' })
+    expect(hosts.focusContext('/hosts')).toContain('副Mac-Pro')
+    expect(hosts.focusContext('/hosts')).toContain('codexhost_delegate_')
+    expect(hosts.focusContext('/other')).toBe('')
 
     await hosts.setCodexHostFlag({ machineId, flag: 'production', value: true })
     expect(hosts.codexHostProduction(machineId)).toMatchObject({

@@ -26,20 +26,28 @@ describe('buildAgentMessageWithContext', () => {
       }),
     ).not.toContain('terminal_read_output')
   })
-  it('adds the host inventory to ordinary chats only, and drops it once hosts are withdrawn', () => {
+  it('adds only the Hosts-page focus hint to ordinary local chats, and skips restricted runs', () => {
     const production = { known: true, any: false, match: () => null }
     const unregister = registerHostAgentExposure({
-      inventory: (path) => 'HOSTS ' + (path ?? 'none'),
+      focusContext: (path) => (path === '/hosts' ? 'HOST_FOCUS /hosts' : ''),
       environment: () => ({}),
       production: () => production,
     })
-    const local = { kind: 'local' as const, path: '/hosts' }
-    const text = buildAgentMessageWithContext('看磁盘', { workspaceRef: local })
-    expect(text).toContain('HOSTS /hosts')
+    const localHosts = { kind: 'local' as const, path: '/hosts' }
+    const otherProject = { kind: 'local' as const, path: '/projects/demo' }
+    const text = buildAgentMessageWithContext('看磁盘', { workspaceRef: localHosts })
+    expect(text).toContain('HOST_FOCUS /hosts')
     expect(text.endsWith('看磁盘')).toBe(true)
+    expect(buildAgentMessageWithContext('看磁盘', { workspaceRef: otherProject })).toBe('看磁盘')
     for (const context of [
-      { workspaceRef: local, disableBuiltinTools: true },
-      { workspaceRef: local, allowedTools: ['Read'] },
+      { workspaceRef: localHosts, automaticRuntime: true },
+      { workspaceRef: localHosts, disableBuiltinTools: true },
+      { workspaceRef: localHosts, allowedTools: ['Read'] },
+      { workspaceRef: localHosts, ownerExecutionId: 'exec-1' },
+      {
+        workspaceRef: localHosts,
+        ownerSession: { ownerId: 'bot-1', affairId: null },
+      },
       {
         workspaceRef: {
           kind: 'remote' as const,
@@ -50,9 +58,9 @@ describe('buildAgentMessageWithContext', () => {
         },
       },
     ])
-      expect(buildAgentMessageWithContext('看磁盘', context)).not.toContain('HOSTS')
+      expect(buildAgentMessageWithContext('看磁盘', context)).not.toContain('HOST_FOCUS')
     unregister()
-    expect(buildAgentMessageWithContext('看磁盘', { workspaceRef: local })).toBe('看磁盘')
+    expect(buildAgentMessageWithContext('看磁盘', { workspaceRef: localHosts })).toBe('看磁盘')
   })
 
   it('returns the original message when no resources are mounted', () => {

@@ -18,7 +18,8 @@ export interface ProductionCodexHostCheck {
 }
 
 export interface HostAgentExposure {
-  inventory(workspacePath?: string): string
+  /** Only returns a short hint when the user is chatting inside the Hosts page workspace. */
+  focusContext(workspacePath?: string): string
   environment(): Record<string, string>
   production(): ProductionHosts
   codexHostProduction?(machineId: string): ProductionCodexHostCheck
@@ -34,12 +35,12 @@ export function registerHostAgentExposure(next: HostAgentExposure): () => void {
   }
 }
 
-/** Empty when no host is handed to AI. An unavailable catalog must not block a conversation. */
-export function hostInventoryForAgent(workspacePath?: string): string {
+/** Empty outside the Hosts page workspace. An unavailable catalog must not block a conversation. */
+export function hostFocusContextForAgent(workspacePath?: string): string {
   try {
-    return exposure?.inventory(workspacePath) ?? ''
+    return exposure?.focusContext(workspacePath) ?? ''
   } catch (error) {
-    console.warn('[Hosts] 主机清单不可用，本轮不提供:', String(error))
+    console.warn('[Hosts] 主机聚焦上下文不可用，本轮不提供:', String(error))
     return ''
   }
 }

@@ -13,6 +13,7 @@ import { installDefaultClaudeTransport } from '../agent-core/runtime/claude-tran
 import { createMockClaudeTransport } from '../agent-core/runtime/claude-transport-test-helper'
 import { AgentBridge } from './agent-bridge'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
+import { registerHostAgentExposure } from '../hosts/host-agent-exposure'
 
 const claudeConfigDir = await mkdtemp(join(tmpdir(), 'studio-claude-bridge-test-'))
 afterAll(() => {
@@ -773,5 +774,69 @@ describe('AgentBridge run lifecycle', () => {
       errorCode: 'runtime_owner_lost',
       completedAt: expect.any(Number),
     })
+  })
+
+  it('forwards workspaceRef and exclusion flags so only ordinary Hosts-page chats receive host focus', async () => {
+    const hostsDir = await mkdtemp(join(tmpdir(), 'cclink-hosts-ws-'))
+    const projectDir = await mkdtemp(join(tmpdir(), 'cclink-project-ws-'))
+    temporaryDirectories.push(hostsDir, projectDir)
+    const unregister = registerHostAgentExposure({
+      focusContext: (path) => (path === hostsDir ? 'HOST_FOCUS_HINT' : ''),
+      environment: () => ({}),
+      production: () => ({ known: true, any: false, match: () => null }),
+    })
+    const { bridge } = createBridge({ cancelForRun: vi.fn() })
+    const runCompleted = async () => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'result', subtype: 'success', is_error: false, result: 'ok' }
+      },
+      close: vi.fn(),
+    })
+    queryMock.mockImplementation(() => runCompleted())
+    try {
+      const readSentContent = async (callIndex: number): Promise<string> => {
+        const prompt = queryMock.mock.calls[callIndex][0].prompt
+        return (await prompt[Symbol.asyncIterator]().next()).value.message.content
+      }
+
+      // 1. Ordinary interactive chat inside the Hosts workspace gets the focus hint
+      await bridge.sendMessage('看看状态', 'agent-100-hosts', {
+        runId: 'run-hosts',
+        interactiveLocalMessage: true,
+        workspaceRef: { kind: 'local', path: hostsDir },
+        sessionId: null,
+      })
+      expect(await readSentContent(0)).toContain('HOST_FOCUS_HINT')
+
+      // 2. Ordinary interactive chat in another project gets NO host focus hint
+      await bridge.sendMessage('看看状态', 'agent-101-proj', {
+        runId: 'run-proj',
+        interactiveLocalMessage: true,
+        workspaceRef: { kind: 'local', path: projectDir },
+        sessionId: null,
+      })
+      expect(await readSentContent(1)).not.toContain('HOST_FOCUS_HINT')
+
+      // 3. Restricted / non-ordinary runs even in the Hosts workspace get NO host focus hint
+      await bridge.sendMessage('看看状态', 'agent-102-restricted', {
+        runId: 'run-restricted',
+        workspaceRef: { kind: 'local', path: hostsDir },
+        disableBuiltinTools: true,
+        allowedTools: [],
+        sessionId: null,
+      })
+      expect(await readSentContent(2)).not.toContain('HOST_FOCUS_HINT')
+
+      await bridge.sendMessage('看看状态', 'agent-103-bot-affair', {
+        runId: 'run-affair',
+        workspaceRef: { kind: 'local', path: hostsDir },
+        ownerExecutionId: 'exec-1',
+        sessionId: null,
+      })
+      expect(await readSentContent(3)).not.toContain('HOST_FOCUS_HINT')
+    } finally {
+      unregister()
+      await bridge.destroy()
+    }
   })
 })

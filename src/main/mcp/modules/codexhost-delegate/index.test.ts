@@ -83,7 +83,7 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
       },
     }
     unregisterExposure = registerHostAgentExposure({
-      inventory: () => '',
+      focusContext: () => '',
       environment: () => ({}),
       production: () => ({ known: true, any: false, match: () => null }),
       codexHostProduction: (machineId) =>
