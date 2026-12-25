@@ -10,10 +10,16 @@ export type {
   Provider,
   ApiFormat,
   ProviderPreset,
+  ThemeSourceSetting,
   AppSettings,
 } from '../settings-constants'
 
-export { PROVIDER_PRESETS, DEFAULT_SETTINGS, getPresetBaseUrl } from '../settings-constants'
+export {
+  PROVIDER_PRESETS,
+  DEFAULT_SETTINGS,
+  THEME_SOURCES,
+  getPresetBaseUrl,
+} from '../settings-constants'
 
 import type { NetworkProxyMode } from '../network-proxy'
 import type { AppSettings } from '../settings-constants'
@@ -213,12 +219,166 @@ export interface DownloadLocationStatus {
   willTrySystemFallback?: boolean
   issue?: DownloadDirectoryIssue
 }
+
+export const SETTINGS_SYNC_ISSUE_CODES = [
+  'INVALID_JSON',
+  'SCHEMA_INVALID',
+  'SECRET_DETECTED_IN_DECLARATIVE_FILE',
+  'PRIVILEGE_ESCALATION_BLOCKED',
+  'UNSAFE_FILE',
+  'RUNTIME_SWITCH_PENDING',
+  'APPLY_FAILED',
+] as const
+export type SettingsSyncIssueCode = (typeof SETTINGS_SYNC_ISSUE_CODES)[number]
+
+export const SETTINGS_DECLARATIVE_FILE_STATUSES = [
+  'uninitialized',
+  'synced',
+  'invalid',
+  'blocked',
+  'degraded',
+] as const
+export type SettingsDeclarativeFileStatus = (typeof SETTINGS_DECLARATIVE_FILE_STATUSES)[number]
+
+export interface SettingsSyncIssue {
+  file: string
+  fieldPath: string
+  code: SettingsSyncIssueCode
+  message: string
+  detectedAt: string
+}
+
+export interface SettingsDeclarativeFileState {
+  file: string
+  status: SettingsDeclarativeFileStatus
+  revision: string | null
+  updatedAt: string | null
+}
+
+export interface SettingsSyncDiagnosticsSnapshot {
+  workspacePath: string | null
+  bound: boolean
+  watching: boolean
+  files: SettingsDeclarativeFileState[]
+  issues: SettingsSyncIssue[]
+}
+
+export interface SettingsChangedEvent {
+  settings: AppSettings
+  diagnostics: SettingsSyncDiagnosticsSnapshot
+  source: 'ipc' | 'file-sync'
+}
+
+export const settingsIpcEvents = {
+  changed: 'settings:changed',
+} as const
+
+function isBoundedString(value: unknown, maxLength: number): value is string {
+  return typeof value === 'string' && value.length <= maxLength && !value.includes('\0')
+}
+
+export function parseSettingsSyncDiagnostics(
+  value: unknown,
+): SettingsSyncDiagnosticsSnapshot | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as Partial<SettingsSyncDiagnosticsSnapshot>
+  if (
+    candidate.workspacePath !== null &&
+    (!isBoundedString(candidate.workspacePath, 4096) || candidate.workspacePath.length === 0)
+  )
+    return null
+  if (typeof candidate.bound !== 'boolean' || typeof candidate.watching !== 'boolean') return null
+  if (!Array.isArray(candidate.files) || candidate.files.length > 32) return null
+  if (!Array.isArray(candidate.issues) || candidate.issues.length > 64) return null
+
+  const validStatuses = new Set<string>(SETTINGS_DECLARATIVE_FILE_STATUSES)
+  const files: SettingsDeclarativeFileState[] = []
+  for (const rawFile of candidate.files) {
+    if (!rawFile || typeof rawFile !== 'object' || Array.isArray(rawFile)) return null
+    const entry = rawFile as Partial<SettingsDeclarativeFileState>
+    if (
+      !isBoundedString(entry.file, 128) ||
+      entry.file.length === 0 ||
+      typeof entry.status !== 'string' ||
+      !validStatuses.has(entry.status) ||
+      (entry.revision !== null && !isBoundedString(entry.revision, 128)) ||
+      (entry.updatedAt !== null && !isBoundedString(entry.updatedAt, 64))
+    )
+      return null
+    files.push({
+      file: entry.file,
+      status: entry.status as SettingsDeclarativeFileStatus,
+      revision: entry.revision,
+      updatedAt: entry.updatedAt,
+    })
+  }
+
+  const validCodes = new Set<string>(SETTINGS_SYNC_ISSUE_CODES)
+  const issues: SettingsSyncIssue[] = []
+  for (const rawIssue of candidate.issues) {
+    if (!rawIssue || typeof rawIssue !== 'object' || Array.isArray(rawIssue)) return null
+    const issue = rawIssue as Partial<SettingsSyncIssue>
+    if (
+      !isBoundedString(issue.file, 128) ||
+      issue.file.length === 0 ||
+      !isBoundedString(issue.fieldPath, 256) ||
+      typeof issue.code !== 'string' ||
+      !validCodes.has(issue.code) ||
+      !isBoundedString(issue.message, 1024) ||
+      issue.message.length === 0 ||
+      !isBoundedString(issue.detectedAt, 64)
+    )
+      return null
+    issues.push({
+      file: issue.file,
+      fieldPath: issue.fieldPath,
+      code: issue.code as SettingsSyncIssueCode,
+      message: issue.message,
+      detectedAt: issue.detectedAt,
+    })
+  }
+
+  return {
+    workspacePath: candidate.workspacePath,
+    bound: candidate.bound,
+    watching: candidate.watching,
+    files,
+    issues,
+  }
+}
+
+export function parseSettingsChangedEvent(value: unknown): SettingsChangedEvent | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as Partial<SettingsChangedEvent>
+  if (candidate.source !== 'ipc' && candidate.source !== 'file-sync') return null
+  const diagnostics = parseSettingsSyncDiagnostics(candidate.diagnostics)
+  if (!diagnostics) return null
+  const settings = candidate.settings
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return null
+  const record = settings as unknown as Record<string, unknown>
+  // Never allow populated secret slots across the preload event boundary.
+  if (record.apiKey !== '' || record.codexApiKey !== '' || record.meshyApiKey !== '') return null
+  if (
+    typeof record.editorFontSize !== 'number' ||
+    typeof record.appZoomLevel !== 'number' ||
+    typeof record.permissionMode !== 'string'
+  )
+    return null
+  return {
+    settings: settings as AppSettings,
+    diagnostics,
+    source: candidate.source,
+  }
+}
+
 export interface SettingsApiContract {
   chooseDownloadDirectory(): Promise<DownloadDirectoryChoice>
   getDownloadLocationStatus(): Promise<DownloadLocationStatus>
   revealDownloadDirectory(): Promise<void>
   getActiveBrowserAutomationMode(): Promise<AppSettings['browserAutomationMode']>
   getAll(): Promise<AppSettings>
+  getSyncDiagnostics(): Promise<SettingsSyncDiagnosticsSnapshot>
+  onChanged(callback: (event: SettingsChangedEvent) => void): () => void
   getSecretStatus(): Promise<SettingsSecretStatus>
   set(updates: Partial<AppSettings>): Promise<SettingsOperationResult>
   setSecret(key: SettingsSecretKey, value: string): Promise<SettingsSecretOperationResult>
@@ -255,6 +415,9 @@ export const settingsIpc = {
     'settings:getActiveBrowserAutomationMode',
   ),
   getAll: defineIpcCall<[], AppSettings>('settings:getAll'),
+  getSyncDiagnostics: defineIpcCall<[], SettingsSyncDiagnosticsSnapshot>(
+    'settings:getSyncDiagnostics',
+  ),
   getSecretStatus: defineIpcCall<[], SettingsSecretStatus>('settings:getSecretStatus'),
   set: defineIpcCall<[Partial<AppSettings>], SettingsOperationResult>('settings:set'),
   saveClaudeConnection: defineIpcCall<[ClaudeConnectionInput], ClaudeConnectionSaveResult>(

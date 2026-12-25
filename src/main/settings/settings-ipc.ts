@@ -36,7 +36,17 @@ import type { McpToolHost } from '../mcp/tool-host'
 import type { TrustedRendererGuard } from '../ipc/trusted-renderer-guard'
 import { registerTrustedIpcContract } from '../ipc/trusted-renderer-guard'
 import { settingsIpcContracts as settingsIpc } from '../../shared/ipc/settings-contract'
-import type { ClaudeModelConnectionTestOperationResult } from '../../shared/ipc/settings'
+import {
+  settingsIpcEvents,
+  type ClaudeModelConnectionTestOperationResult,
+  type SettingsChangedEvent,
+  type SettingsSyncDiagnosticsSnapshot,
+} from '../../shared/ipc/settings'
+import {
+  EMPTY_SETTINGS_SYNC_DIAGNOSTICS,
+  type ExternalSettingsApplyOutcome,
+  type SettingsWorkspaceSyncService,
+} from './settings-workspace-sync'
 import {
   testClaudeModelConnection,
   type ClaudeModelConnectionTestInput,
@@ -76,8 +86,169 @@ export function registerSettingsIpc(
   ) => Promise<{ settings: AppSettings; warning?: string }> = async (reset) => ({
     settings: await reset(),
   }),
+  options: {
+    getMainWindow?: () => BrowserWindow | null
+    applyThemeSource?: (theme: AppSettings['themeSource']) => void
+    getWorkspaceSync?: () => SettingsWorkspaceSyncService | null
+    registerExternalApplier?: (
+      applier: ((partial: Partial<AppSettings>) => Promise<ExternalSettingsApplyOutcome>) | null,
+    ) => void
+  } = {},
 ): AgentCredentialMutation {
   let modelConnectionTestPending = false
+  const currentDiagnostics = (): SettingsSyncDiagnosticsSnapshot =>
+    options.getWorkspaceSync?.()?.getDiagnostics() ?? EMPTY_SETTINGS_SYNC_DIAGNOSTICS
+
+  const broadcastSettingsChanged = (
+    settings: AppSettings,
+    source: 'ipc' | 'file-sync',
+    diagnostics: SettingsSyncDiagnosticsSnapshot = currentDiagnostics(),
+  ): void => {
+    const win = options.getMainWindow?.()
+    if (!win || win.isDestroyed()) return
+    const payload: SettingsChangedEvent = {
+      settings,
+      diagnostics,
+      source,
+    }
+    win.webContents.send(settingsIpcEvents.changed, payload)
+  }
+
+  const applyChangedSettingsSideEffects = async (
+    changed: Partial<AppSettings>,
+    updated: AppSettings,
+    runtimeCommit?: {
+      selection: ClaudeRuntimeSelection
+      probe: Extract<ClaudeRuntimeProbeResult, { success: true }>
+      runtimeManager: ClaudeRuntimeManager
+    } | null,
+  ): Promise<void> => {
+    if ('themeSource' in changed) {
+      options.applyThemeSource?.(updated.themeSource)
+    }
+    if ('updateTrack' in changed) {
+      await applyUpdateTrack(updated.updateTrack)
+    }
+    if ('appZoomLevel' in changed) {
+      applyAppZoomLevel(updated.appZoomLevel)
+    }
+    if (NETWORK_PROXY_SETTING_KEYS.some((key) => key in changed)) {
+      await applyNetworkProxy(updated)
+    }
+    if (changed.permissionMode) {
+      const mode = changed.permissionMode as string
+      if (VALID_PERMISSION_MODES.has(mode)) {
+        permissionManager.setMode(mode as PermissionMode)
+      } else {
+        console.warn('[SettingsIPC] 无效的权限模式:', mode)
+      }
+    }
+    if (changed.disabledAgentToolModules) {
+      applyToolModuleSettings(getToolHost(), updated.disabledAgentToolModules)
+    }
+    const agentBridge = getAgentBridge()
+    if (changed.promptSuggestions === false) agentBridge?.invalidatePromptSuggestions()
+    if (runtimeCommit) {
+      runtimeCommit.runtimeManager.commit(runtimeCommit.selection, runtimeCommit.probe.runtime)
+    }
+    const changesAgent = Object.keys(changed).some((key) => AGENT_SETTING_KEYS.has(key))
+    if (agentBridge && changesAgent) {
+      reconfigureAgent(agentBridge, settingsService, getClaudeRuntimeManager())
+    } else if (changesAgent) {
+      await recoverAgentRuntime()
+    }
+  }
+
+  const applyExternalSettingsUpdate = async (
+    partial: Partial<AppSettings>,
+  ): Promise<ExternalSettingsApplyOutcome> => {
+    let releaseAgentLock: (() => void) | null = null
+    try {
+      if (partial.downloadLocationMode === 'custom') {
+        const path = settingsService.getAll().customDownloadDirectory
+        try {
+          checkDownloadDirectory(path, true)
+        } catch (error) {
+          return { ok: false, code: 'APPLY_FAILED', message: directoryIssue(error, path).message }
+        }
+      }
+      const normalizedPartial = normalizeClaudeRuntimeSettingsUpdate(
+        settingsService.getAll(),
+        partial,
+      )
+      const changesAgentSettings = Object.keys(normalizedPartial).some((key) =>
+        AGENT_SETTING_KEYS.has(key),
+      )
+      if (changesAgentSettings || 'autoProjectAccess' in normalizedPartial) {
+        releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
+        if (!releaseAgentLock) {
+          return {
+            ok: false,
+            code: 'RUNTIME_SWITCH_PENDING',
+            message: 'Agent 正在响应，运行时和模型配置将在任务结束后才能切换',
+          }
+        }
+      }
+      const runtimeManager = getClaudeRuntimeManager()
+      const changesRuntime =
+        'claudeRuntimeSource' in normalizedPartial ||
+        'claudeCodePath' in normalizedPartial ||
+        'claudeManagedVersion' in normalizedPartial
+      const runtimeSelection = changesRuntime
+        ? selectionFromSettings({ ...settingsService.getAll(), ...normalizedPartial })
+        : null
+      if (
+        runtimeSelection?.source === 'bundled' &&
+        !settingsService.getRuntimeSettings().apiKey.trim()
+      ) {
+        return {
+          ok: false,
+          code: 'APPLY_FAILED',
+          message:
+            'AUTH_REQUIRED: Studio 管理的 Claude Code 仅支持显式 API 凭证，不能使用 Claude 订阅登录',
+        }
+      }
+      const runtimeProbe =
+        runtimeSelection && runtimeManager ? await runtimeManager.probe(runtimeSelection) : null
+      if (runtimeProbe && !runtimeProbe.success) {
+        return {
+          ok: false,
+          code: 'APPLY_FAILED',
+          message: `${runtimeProbe.failure.code}: ${runtimeProbe.failure.message}`,
+        }
+      }
+
+      const updated = await settingsService.applyValidatedFileSync(normalizedPartial)
+      await applyChangedSettingsSideEffects(
+        normalizedPartial,
+        updated,
+        runtimeSelection && runtimeProbe?.success && runtimeManager
+          ? { selection: runtimeSelection, probe: runtimeProbe, runtimeManager }
+          : null,
+      )
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, code: 'APPLY_FAILED', message: settingsIpcError(error) }
+    } finally {
+      releaseAgentLock?.()
+    }
+  }
+
+  options.registerExternalApplier?.(applyExternalSettingsUpdate)
+  const unsubscribeSettingsChange = settingsService.onDidChange?.((settings, source) => {
+    if (source === 'ipc') {
+      void options
+        .getWorkspaceSync?.()
+        ?.syncFromMemory(settings)
+        .finally(() => broadcastSettingsChanged(settings, source))
+    } else {
+      broadcastSettingsChanged(settings, source)
+    }
+  })
+  trustedRendererGuard.ipcRegistrations?.onDispose(() => {
+    unsubscribeSettingsChange?.()
+    options.registerExternalApplier?.(null)
+  })
 
   const downloads = (): BrowserDownloadStore => {
     const store = getDownloadStore()
@@ -131,6 +302,10 @@ export function registerSettingsIpc(
   )
   registerTrustedIpcContract(settingsIpc.getAll, trustedRendererGuard, () => {
     return settingsService.getAll()
+  })
+
+  registerTrustedIpcContract(settingsIpc.getSyncDiagnostics, trustedRendererGuard, () => {
+    return currentDiagnostics()
   })
 
   registerTrustedIpcContract(settingsIpc.getSecretStatus, trustedRendererGuard, () => {
@@ -289,44 +464,13 @@ export function registerSettingsIpc(
       }
 
       const updated = await settingsService.set(normalizedPartial)
-
-      if ('updateTrack' in normalizedPartial) {
-        await applyUpdateTrack(updated.updateTrack)
-      }
-
-      if ('appZoomLevel' in normalizedPartial) {
-        applyAppZoomLevel(updated.appZoomLevel)
-      }
-
-      if (NETWORK_PROXY_SETTING_KEYS.some((key) => key in normalizedPartial)) {
-        await applyNetworkProxy(updated)
-      }
-
-      // 权限模式只影响后续启动的轮次
-      if (normalizedPartial.permissionMode) {
-        const mode = normalizedPartial.permissionMode as string
-        if (VALID_PERMISSION_MODES.has(mode)) {
-          permissionManager.setMode(mode as PermissionMode)
-        } else {
-          console.warn('[SettingsIPC] 无效的权限模式:', mode)
-        }
-      }
-
-      if (normalizedPartial.disabledAgentToolModules) {
-        applyToolModuleSettings(getToolHost(), updated.disabledAgentToolModules)
-      }
-
-      // API 配置变更：热重载后端
-      const agentBridge = getAgentBridge()
-      if (normalizedPartial.promptSuggestions === false) agentBridge?.invalidatePromptSuggestions()
-      if (runtimeSelection && runtimeProbe?.success && runtimeManager) {
-        runtimeManager.commit(runtimeSelection, runtimeProbe.runtime)
-      }
-      if (agentBridge && changesAgentSettings) {
-        reconfigureAgent(agentBridge, settingsService, runtimeManager)
-      } else if (changesAgentSettings) {
-        await recoverAgentRuntime()
-      }
+      await applyChangedSettingsSideEffects(
+        normalizedPartial,
+        updated,
+        runtimeSelection && runtimeProbe?.success && runtimeManager
+          ? { selection: runtimeSelection, probe: runtimeProbe, runtimeManager }
+          : null,
+      )
 
       return { success: true, settings: updated }
     } catch (err) {
@@ -348,6 +492,7 @@ export function registerSettingsIpc(
       // 默认运行时（Studio 管理版本）可能尚未安装；恢复默认照常完成，运行时以失败状态呈现。
       const probe = runtimeManager ? await runtimeManager.probe(selection) : null
       const { settings, warning } = await withPersonalizationReset(() => settingsService.reset())
+      options.applyThemeSource?.(settings.themeSource)
       await applyUpdateTrack(settings.updateTrack)
       applyAppZoomLevel(settings.appZoomLevel)
       await applyNetworkProxy(settings)
@@ -394,6 +539,10 @@ export function registerSettingsIpc(
             claudeManagedVersion: DEFAULT_SETTINGS.claudeManagedVersion,
           })
         : await settingsService.resetKey(key)
+
+      if (key === 'themeSource') {
+        options.applyThemeSource?.(updated.themeSource)
+      }
 
       if (key === 'updateTrack') {
         await applyUpdateTrack(updated.updateTrack)

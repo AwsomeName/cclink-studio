@@ -5,6 +5,7 @@ import { useAppPageStore } from '../stores/app-page-store'
 import { useAgentStore } from '../stores/agent-store'
 import { useAndroidStore } from '../stores/android-store'
 import { openAgentFileTab, useTabStore } from '../stores/tab-store'
+import { useSettingsStore } from '../stores/settings-store'
 import { useUpdateStore } from '../stores/update-store'
 
 /** 订阅主进程推送事件，并写入 renderer stores。 */
@@ -81,6 +82,16 @@ export function useMainProcessEvents(): void {
     })
     return () => {
       offUpdate()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof window.cclinkStudio.settings.onChanged !== 'function') return
+    const offSettings = window.cclinkStudio.settings.onChanged((event) => {
+      useSettingsStore.getState().applyChangedEvent(event)
+    })
+    return () => {
+      offSettings()
     }
   }, [])
 }

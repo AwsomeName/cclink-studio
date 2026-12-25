@@ -5,19 +5,26 @@
  */
 
 import { create } from 'zustand'
-import type { AppSettings } from '@shared/ipc/settings'
+import type {
+  AppSettings,
+  SettingsChangedEvent,
+  SettingsSyncDiagnosticsSnapshot,
+} from '@shared/ipc/settings'
 import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
 import {
   APP_ZOOM_LEVEL_STEP,
   clampAppZoomLevel,
   clampEditorFontSize,
 } from '@shared/settings-constants'
+import { syncThemeFromSettings } from './theme-store'
 
 type AppSettingKey = Extract<keyof AppSettings, string>
 
 interface SettingsState {
   /** 当前设置 */
   settings: AppSettings
+  /** 声明式设置空间同步诊断状态 */
+  syncDiagnostics: SettingsSyncDiagnosticsSnapshot | null
   /** 是否正在加载 */
   loading: boolean
   /** 权限模式写入正在进行（跨挂载点共享，防止并发重复提交） */
@@ -27,6 +34,8 @@ interface SettingsState {
 
   /** 从主进程加载设置 */
   loadSettings: () => Promise<void>
+  /** 接收主进程推送的设置与热同步诊断变更 */
+  applyChangedEvent: (event: SettingsChangedEvent) => void
   /** 更新部分设置 */
   updateSettings: (partial: Partial<AppSettings>) => Promise<boolean>
   /** 恢复默认设置 */
@@ -51,26 +60,51 @@ function enqueueNumericWrite<T>(write: () => Promise<T>): Promise<T> {
   return task
 }
 
-export const useSettingsStore = create<SettingsState>((set) => ({
+export const useSettingsStore = create<SettingsState>((set, get) => ({
   settings: { ...DEFAULT_SETTINGS },
+  syncDiagnostics: null,
   loading: true,
   permissionSaving: false,
   error: null,
 
   loadSettings: async () => {
     try {
-      const settings = await window.cclinkStudio.settings.getAll()
-      set({ settings, loading: false, error: null })
+      const api = window.cclinkStudio.settings
+      const [settings, syncDiagnostics] = await Promise.all([
+        api.getAll(),
+        typeof api.getSyncDiagnostics === 'function'
+          ? api.getSyncDiagnostics().catch(() => null)
+          : Promise.resolve(null),
+      ])
+      const legacyTheme = syncThemeFromSettings(settings.themeSource, { fromInitialLoad: true })
+      set({
+        settings: legacyTheme ? { ...settings, themeSource: legacyTheme } : settings,
+        syncDiagnostics,
+        loading: false,
+        error: null,
+      })
+      if (legacyTheme) {
+        void get().updateSettings({ themeSource: legacyTheme })
+      }
     } catch (err) {
       console.error('[SettingsStore] 加载设置失败:', err)
       set({ loading: false, error: String(err) })
     }
   },
 
+  applyChangedEvent: (event) => {
+    syncThemeFromSettings(event.settings.themeSource)
+    set({
+      settings: event.settings,
+      syncDiagnostics: event.diagnostics,
+    })
+  },
+
   updateSettings: async (partial) => {
     try {
       const result = await window.cclinkStudio.settings.set(partial)
       if (result.success && result.settings) {
+        syncThemeFromSettings(result.settings.themeSource)
         set({ settings: result.settings, error: null })
         return true
       }
@@ -87,6 +121,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     try {
       const result = await enqueueNumericWrite(() => window.cclinkStudio.settings.reset())
       if (result.success && result.settings) {
+        syncThemeFromSettings(result.settings.themeSource)
         set({ settings: result.settings, error: result.warning ?? null })
         return
       }
@@ -104,6 +139,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
         ? enqueueNumericWrite(reset)
         : reset())
       if (result.success && result.settings) {
+        syncThemeFromSettings(result.settings.themeSource)
         set({ settings: result.settings, error: null })
         return true
       }

@@ -23,6 +23,7 @@ import { terminalIpcEvents } from '../../shared/ipc/terminal'
 import { windowIpcEvents } from '../../shared/ipc/window'
 import { workbenchWindowIpcEvents } from '../../shared/ipc/workbench-window'
 import { workspaceStateIpcEvents } from '../../shared/ipc/workspace-state'
+import { settingsIpcEvents } from '../../shared/ipc/settings'
 import { updateIpcEvents } from '../../shared/update/update-contract'
 
 export interface IpcEventFlowInventory {
@@ -104,6 +105,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     },
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onChanged', 'unsubscribe'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: settingsIpcEvents,
+    owner: 'Settings',
+    definitionFile: 'src/shared/ipc/settings.ts',
+    definitionName: 'settingsIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/settings/settings-ipc.ts', 'src/main/runtime/core-services.ts'],
+    bridgeFiles: ['src/preload/index.ts'],
+    consumerFiles: ['src/renderer/src/bootstrap/use-main-process-events.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onChanged'],
   }),
   ...expandEventGroup({
     keys: ['snapshotChanged'],

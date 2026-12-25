@@ -24,9 +24,11 @@ export function PersonalFirstUseOverlay({
     return useWorkspaceStore.subscribe(
       ({ activeWorkspaceRef: next }, { activeWorkspaceRef: previous }) => {
         if (next.kind === 'global' || workspaceRefKey(next) === workspaceRefKey(previous)) return
+        const spaces = useFixedSpacesStore.getState().spaces
         if (
           next.kind === 'local' &&
-          next.path === useFixedSpacesStore.getState().spaces?.personal?.workspacePath
+          (next.path === spaces?.personal?.workspacePath ||
+            next.path === spaces?.settings?.workspacePath)
         )
           return
         useFixedSpacesStore.setState({ firstUse: false })

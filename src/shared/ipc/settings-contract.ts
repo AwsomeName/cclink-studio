@@ -80,6 +80,7 @@ export const settingsIpcContracts = {
   ),
   getActiveBrowserAutomationMode: bindNoArgsIpc(settingsIpc.getActiveBrowserAutomationMode),
   getAll: bindNoArgsIpc(settingsIpc.getAll),
+  getSyncDiagnostics: bindNoArgsIpc(settingsIpc.getSyncDiagnostics),
   getSecretStatus: bindNoArgsIpc(settingsIpc.getSecretStatus),
   set: bindIpcParser(
     settingsIpc.set,

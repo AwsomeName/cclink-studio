@@ -101,6 +101,7 @@ import {
 import { WechatInbox, WechatEntry } from './features/wechat-inbox/WechatInbox'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { SettingsAgentBanner } from './components/settings/SettingsAgentBanner'
+import './components/settings/settings-workspace-navigation'
 import {
   leaveBlocked,
   revealSettingsAgent,
@@ -110,7 +111,11 @@ import {
 } from './stores/app-page-store'
 import { CompanySpaceDialog } from './features/workspace-open/CompanySpaceDialog'
 import { PersonalFirstUseOverlay } from './features/workspace-open/PersonalFirstUseOverlay'
-import { isHubWorkspace, useFixedSpacesStore } from './features/workspace-open/fixed-spaces-store'
+import {
+  isHubWorkspace,
+  isSettingsWorkspace,
+  useFixedSpacesStore,
+} from './features/workspace-open/fixed-spaces-store'
 import { isStandardProject } from './stores/workspace-store'
 import { ProjectStrip } from './components/project-strip/ProjectStrip'
 import { useAnyFloatingSurfaceOpen } from './components/common/floating-surface-registry'
@@ -260,18 +265,26 @@ function MainLayout(): React.ReactElement {
   const standardProject = useWorkspaceStore(isStandardProject)
   useReminderNavigation()
   const appPage = useAppPageStore((s) => s.page)
+  const settingsIntent = useAppPageStore((s) => s.settingsIntent)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const hubWorkspace = useFixedSpacesStore((s) => isHubWorkspace(activeWorkspaceRef, s.spaces))
+  const settingsWorkspace = useFixedSpacesStore((s) =>
+    isSettingsWorkspace(activeWorkspaceRef, s.spaces),
+  )
   const inHub = hubWorkspace && appPage === 'project-hub'
   const inHosts = useInHosts()
   const inSettings = appPage === 'settings'
+  const settingsButtonActive = inSettings || settingsIntent === 'settings'
   // These pages show their own center view, so the chat stays on the right.
   const ownCenter = inHub || inHosts || inSettings
   // Restore the fixed workspace's page after startup, settings, and non-strip navigation.
   useLayoutEffect(() => {
     if (hubWorkspace && appPage === 'workbench') useAppPageStore.getState().openProjectHub()
     if (!hubWorkspace && appPage === 'project-hub') useAppPageStore.getState().showWorkbench()
-  }, [hubWorkspace, appPage])
+    if (settingsWorkspace && appPage === 'workbench' && settingsIntent === 'workbench') {
+      useAppPageStore.getState().enterRestoredSettingsWorkspace()
+    }
+  }, [hubWorkspace, settingsWorkspace, appPage, settingsIntent])
   const wechatEntry = useRef<HTMLButtonElement>(null)
   const workspaceReady = useWorkspaceBootstrap()
   useComponentSetupOnboarding(workspaceReady)
@@ -561,7 +574,7 @@ function MainLayout(): React.ReactElement {
           if (
             inSettings &&
             button?.closest(
-              '.app-topbar-agent-actions,[data-project-nav-button],[data-bot-panel-button]',
+              '.app-topbar-agent-actions,[data-project-nav-button],[data-bot-panel-button],.project-strip-add,.project-strip-history-button',
             )
           )
             return
@@ -578,7 +591,9 @@ function MainLayout(): React.ReactElement {
             e.stopPropagation()
             return
           }
-          useAppPageStore.getState().showWorkbench()
+          const directProjectSwitch =
+            inSettings && Boolean(button.closest('.project-strip-item,.project-history-item'))
+          useAppPageStore.getState().showWorkbench({ restoreWorkspace: !directProjectSwitch })
           // 切回工作台时原面板已经恢复。只拦截同一入口，换面板仍交给按钮处理。
           if (
             workbenchCovered &&
@@ -659,10 +674,10 @@ function MainLayout(): React.ReactElement {
           )}
           <button
             type="button"
-            className={`app-topbar-settings ${appPage === 'settings' ? 'active' : ''}`}
+            className={`app-topbar-settings ${settingsButtonActive ? 'active' : ''}`}
             title="Studio 设置"
             aria-label="Studio 设置"
-            aria-expanded={appPage === 'settings'}
+            aria-expanded={settingsButtonActive}
             aria-controls="studio-settings-page"
             onContextMenu={(event) => {
               event.preventDefault()
@@ -686,7 +701,7 @@ function MainLayout(): React.ReactElement {
                 )
             }}
             onClick={() => {
-              if (appPage === 'settings') useAppPageStore.getState().showWorkbench()
+              if (settingsButtonActive) useAppPageStore.getState().showWorkbench()
               else void executeCommand('settings.open', { source: 'toolbar' })
             }}
           >
@@ -904,18 +919,12 @@ function MainLayout(): React.ReactElement {
                     activeWorkspaceRef.path === spacePanel.workspacePath ? (
                     <SpaceAgentPanel panel={spacePanel} />
                   ) : (
-                    <HubAgent
-                      active={inHub || (hubWorkspace && inSettings)}
-                      notice={inSettings && <SettingsAgentBanner />}
-                    >
+                    <HubAgent active={inHub} notice={inSettings && <SettingsAgentBanner />}>
                       {(header) => (
                         <AgentWorkspace
                           chatHeader={
                             inSettings ? (
-                              <>
-                                <SettingsAgentBanner />
-                                {inHosts ? <HostAgentBanner /> : header}
-                              </>
+                              <SettingsAgentBanner />
                             ) : inHosts ? (
                               <HostAgentBanner />
                             ) : productActive ? (

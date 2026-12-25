@@ -20,7 +20,7 @@ import {
 } from '../network/network-routing'
 import { createProxyCoreService } from '../network/proxy-core-factory'
 import { registerNetworkProxyIpc } from '../network/network-proxy-ipc'
-import { app, dialog, net, powerMonitor, shell, type Event } from 'electron'
+import { app, dialog, nativeTheme, net, powerMonitor, shell, type Event } from 'electron'
 import { basename, join, resolve } from 'node:path'
 import {
   companySyncHooks,
@@ -51,6 +51,8 @@ import { registerArticlePublishingIpc } from '../article-publishing/article-publ
 import { registerWechatIPC } from '../ipc/wechat-ipc'
 import { SettingsService } from '../settings/settings-service'
 import { activateInstalledManagedClaude, registerSettingsIpc } from '../settings/settings-ipc'
+import { SettingsWorkspaceSyncService } from '../settings/settings-workspace-sync'
+import { settingsIpcEvents } from '../../shared/ipc/settings'
 import { bindSpaceSource } from '../agent-core/tools/space-source-protection'
 import { PersonalAppRuntime } from '../personal-app/personal-app-runtime'
 import { createPersonalizationService } from '../personalization/personalization-runtime'
@@ -297,6 +299,46 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
     () => runtime.credentialService?.resolveCredential('git:github')?.token ?? null,
   )
   await runtime.workspaceStateService.loadState()
+  runtime.settingsWorkspaceSync = new SettingsWorkspaceSyncService({
+    getSettings: () => runtime.settingsService!.getAll(),
+    applyExternalUpdate: async (partial) => {
+      if (runtime.settingsExternalApplier) {
+        return runtime.settingsExternalApplier(partial)
+      }
+      try {
+        const updated = await runtime.settingsService!.applyValidatedFileSync(partial)
+        await applyNetworkRouting(updated, { waitForCore: false })
+        return { ok: true }
+      } catch (error) {
+        return {
+          ok: false,
+          code: 'APPLY_FAILED',
+          message: error instanceof Error ? error.message : String(error),
+        }
+      }
+    },
+    onDiagnosticsChanged: (diagnostics) => {
+      const win = runtime.mainWindow
+      const settings = runtime.settingsService?.getAll()
+      if (win && !win.isDestroyed() && settings) {
+        win.webContents.send(settingsIpcEvents.changed, {
+          settings,
+          diagnostics,
+          source: 'file-sync',
+        })
+      }
+    },
+  })
+  runtime.workspaceStateService.setSettingsWorkspaceReadyListener((settingsRoot) =>
+    runtime.settingsWorkspaceSync?.attach(settingsRoot),
+  )
+  if (runtime.workspaceStateService.getFixedSpaces().settings) {
+    try {
+      await runtime.workspaceStateService.resolveFixedSpace('settings')
+    } catch (error) {
+      console.warn('[CCLink Studio] 设置固定空间目录暂不可用，已降级使用 userData 快照:', error)
+    }
+  }
   // Native process policies are fixed at launch. Cover the canonical folder even
   // when an Agent starts before the first-use wizard creates the personal space.
   const personalRoot = await runtime.workspaceStateService.personalRootPath()
@@ -404,13 +446,19 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   await runShutdownStep('VideoGenerationService', () => runtime.videoGenerationService?.flush())
   await runShutdownStep('MediaRenderService', () => runtime.mediaRenderService?.flush())
   runtime.workspaceStateService?.stopHubReads()
+  await runShutdownStep('SettingsWorkspaceSyncService', () =>
+    runtime.settingsWorkspaceSync?.dispose(),
+  )
   await runShutdownStep('WorkspaceStateService', () => runtime.workspaceStateService?.flush())
   await runShutdownStep('UsageLedgerService', () => runtime.usageLedgerService?.flush())
   await runShutdownStep('AgentRoleRegistry', () => runtime.agentRoleRegistry?.flush())
   await runShutdownStep('AgentRuntimeStateStore', () => runtime.agentRuntimeStateStore?.flush())
   runtime.personalizationService = null
+  runtime.workspaceStateService?.setSettingsWorkspaceReadyListener(undefined)
   runtime.workspaceStateService?.setBriefChangeListener(undefined)
   runtime.workspaceStateService = null
+  runtime.settingsWorkspaceSync = null
+  runtime.settingsExternalApplier = null
   runtime.workbenchTabModel = null
   runtime.browserBookmarkModel = null
   runtime.scheduledTaskService = null
@@ -1912,6 +1960,16 @@ export async function bootstrapMainProcessServices(
     (settings) => applyNetworkRouting(settings),
     () => runtime.browserDownloadStore,
     runtime.personalizationService?.handleSettingsReset.bind(runtime.personalizationService),
+    {
+      getMainWindow: () => runtime.mainWindow,
+      applyThemeSource: (theme) => {
+        nativeTheme.themeSource = theme
+      },
+      getWorkspaceSync: () => runtime.settingsWorkspaceSync,
+      registerExternalApplier: (applier) => {
+        runtime.settingsExternalApplier = applier
+      },
+    },
   )
   registerNetworkProxyIpc(runtime.trustedRendererGuard, () => runtime.settingsService!.getAll())
   console.log('[CCLink Studio] 设置 IPC 已注册')

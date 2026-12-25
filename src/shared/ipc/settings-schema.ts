@@ -11,6 +11,7 @@ import {
   PERMISSION_MODES,
   AUTO_ACCESS_CHOICES,
   SUPPORTED_AGENT_PROVIDERS,
+  THEME_SOURCES,
 } from '../settings-constants'
 import { MAX_BINDINGS_PER_COMMAND, MAX_KEYBINDING_OVERRIDES } from '../keybindings'
 
@@ -102,6 +103,7 @@ const settingsUpdateSchema = z
     notifyMessage: z.boolean(),
     notifyPreview: z.boolean(),
     clockTimeZone: z.enum(CLOCK_TIME_ZONES),
+    themeSource: z.enum(THEME_SOURCES),
     appZoomLevel: z.number().finite().min(APP_ZOOM_LEVEL_MIN).max(APP_ZOOM_LEVEL_MAX),
     recentWorkspacePaths: z.array(pathString).max(100),
     startupWorkspaceTarget: z.enum(['resume', 'default', 'unfiled']),

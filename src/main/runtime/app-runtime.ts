@@ -26,6 +26,10 @@ import type { ActiveDeviceManager } from '../android/active-device-manager'
 import type { PhysicalDeviceManager } from '../android/physical-device-manager'
 import type { ScrcpyBridge } from '../android/scrcpy-bridge'
 import type { SettingsService } from '../settings/settings-service'
+import type {
+  ExternalSettingsApplyOutcome,
+  SettingsWorkspaceSyncService,
+} from '../settings/settings-workspace-sync'
 import type { CredentialService } from '../credentials/credential-service'
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
 import type { MeshyService } from '../meshy/meshy-service'
@@ -118,6 +122,12 @@ export interface CclinkStudioRuntimeState {
   agentDeviceManager: AgentDeviceManager | null
   scrcpyBridge: ScrcpyBridge | null
   settingsService: SettingsService | null
+  settingsWorkspaceSync: SettingsWorkspaceSyncService | null
+  settingsExternalApplier:
+    | ((
+        partial: Partial<import('../settings/types').AppSettings>,
+      ) => Promise<ExternalSettingsApplyOutcome>)
+    | null
   personalApp: PersonalAppRuntime | null
   personalizationService: PersonalizationService | null
   cclinkAgentHostService: CclinkAgentHostService | null
@@ -236,6 +246,8 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     agentDeviceManager: null,
     scrcpyBridge: null,
     settingsService: null,
+    settingsWorkspaceSync: null,
+    settingsExternalApplier: null,
     personalApp: null,
     personalizationService: null,
     cclinkAgentHostService: null,

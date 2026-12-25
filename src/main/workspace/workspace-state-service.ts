@@ -678,6 +678,7 @@ function migrateWorkspaceStateFile(raw: unknown): WorkspaceStateFile {
       !validRef(fixed.company) ||
       (fixed.hub !== undefined && !validRef(fixed.hub)) ||
       (fixed.hosts !== undefined && !validRef(fixed.hosts)) ||
+      (fixed.settings !== undefined && !validRef(fixed.settings)) ||
       typeof fixed.legacyDefaultPath !== 'string'
     )
       throw new Error('固定空间关联损坏，保留原关联与资料')
@@ -872,6 +873,13 @@ export class WorkspaceStateService {
   private readonly activeWorkspaceListeners = new Set<
     (previous: string | null, closed: boolean) => void
   >()
+  private settingsWorkspaceReadyListener?: (workspacePath: string) => Promise<void> | void
+
+  setSettingsWorkspaceReadyListener(
+    listener?: (workspacePath: string) => Promise<void> | void,
+  ): void {
+    this.settingsWorkspaceReadyListener = listener
+  }
 
   private readonly checkLocalPath = machineBrowseGuard([app.getPath('userData')])
 
@@ -1926,10 +1934,10 @@ export class WorkspaceStateService {
   }
 
   async resolveFixedSpace(role: FixedSpaceRole): Promise<string> {
-    // Only an explicit first open may initialize these two. Never adopt a source or
+    // Only an explicit first open may initialize these spaces. Never adopt a source or
     // recreate a missing bound workspace, even when its directory no longer exists.
-    if (role === 'hub' || role === 'hosts') {
-      const label = role === 'hub' ? '项目管理' : '主机'
+    if (role === 'hub' || role === 'hosts' || role === 'settings') {
+      const label = role === 'hub' ? '项目管理' : role === 'hosts' ? '主机' : '设置'
       await this.fixedOperation(async () => {
         const fixed = this.getFixedSpaces()
         const root = join(await realpath(app.getPath('home')), 'CCLink Studio', label)
@@ -1961,6 +1969,9 @@ export class WorkspaceStateService {
       }))
     )
       throw new Error('原公司数据库不可用；请定位原公司资料，不会创建空公司替代')
+    if (role === 'settings') {
+      await this.settingsWorkspaceReadyListener?.(verified.workspacePath)
+    }
     return verified.workspacePath
   }
 
@@ -2107,6 +2118,7 @@ export class WorkspaceStateService {
       const company = await this.inspectFixedIdentity(path)
       if (fixed.hub) this.assertIndependent(company, fixed.hub)
       if (fixed.hosts) this.assertIndependent(company, fixed.hosts)
+      if (fixed.settings) this.assertIndependent(company, fixed.settings)
       const description = await CompanyWorkspaceService.describeExisting({
         workspacePath: company.workspacePath,
         workspaceId: company.projectId,

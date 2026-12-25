@@ -4,6 +4,8 @@ import { authIpcEvents, type AuthApiContract } from '../shared/ipc/auth'
 import { browserIpcEvents } from '../shared/ipc/browser'
 import { cclinkIpcEvents, type CclinkApiContract } from '../shared/ipc/cclink'
 import { fsIpcEvents, type FsApiContract } from '../shared/ipc/fs'
+import { settingsIpcEvents, type SettingsApiContract } from '../shared/ipc/settings'
+import { DEFAULT_SETTINGS } from '../shared/settings-constants'
 import { windowIpcEvents, type WindowApiContract } from '../shared/ipc/window'
 import {
   mediaProjectsIpcEvents,
@@ -68,6 +70,7 @@ describe('preload event boundaries', () => {
         auth: AuthApiContract
         cclink: CclinkApiContract
         fs: FsApiContract
+        settings: SettingsApiContract
         window: WindowApiContract
         scheduledTasks: ScheduledTasksApiContract
         mediaProjects: MediaProjectsApiContract
@@ -81,6 +84,7 @@ describe('preload event boundaries', () => {
     const scheduledCallback = vi.fn()
     const mediaCallback = vi.fn()
     const fsCallback = vi.fn()
+    const settingsCallback = vi.fn()
     exposed.auth.onSessionChanged(authCallback)
     exposed.cclink.onRealtimeStatus(statusCallback)
     exposed.cclink.onRealtimeEvent(realtimeCallback)
@@ -88,6 +92,7 @@ describe('preload event boundaries', () => {
     exposed.window.onShortcutCaptureInput(shortcutCallback)
     exposed.scheduledTasks.onChanged(scheduledCallback)
     exposed.mediaProjects.onChanged(mediaCallback)
+    exposed.settings.onChanged(settingsCallback)
     ipcRenderer.invoke.mockResolvedValueOnce('watch-1')
     await exposed.fs.watchDir('/workspace', fsCallback)
 
@@ -99,6 +104,14 @@ describe('preload event boundaries', () => {
     listeners.get(scheduledTasksIpcEvents.changed)?.({}, '')
     listeners.get(mediaProjectsIpcEvents.changed)?.({}, 42)
     listeners.get(fsIpcEvents.watchDirChanged)?.({}, { watchId: 'watch-1', event: 'rename' })
+    listeners.get(settingsIpcEvents.changed)?.(
+      {},
+      {
+        settings: { ...DEFAULT_SETTINGS, apiKey: 'leaked-secret' },
+        diagnostics: { workspacePath: null, bound: false, watching: false, files: [], issues: [] },
+        source: 'ipc',
+      },
+    )
     expect(authCallback).not.toHaveBeenCalled()
     expect(statusCallback).not.toHaveBeenCalled()
     expect(realtimeCallback).not.toHaveBeenCalled()
@@ -107,6 +120,7 @@ describe('preload event boundaries', () => {
     expect(scheduledCallback).not.toHaveBeenCalled()
     expect(mediaCallback).not.toHaveBeenCalled()
     expect(fsCallback).not.toHaveBeenCalled()
+    expect(settingsCallback).not.toHaveBeenCalled()
 
     const session = { loggedIn: false, user: null }
     const status = { state: 'online' as const }
@@ -125,6 +139,11 @@ describe('preload event boundaries', () => {
       chord: { code: 'KeyK', modifiers: ['primary' as const] },
     }
     const fsChange = { watchId: 'watch-1', event: 'change' as const, filePath: '/workspace/a.md' }
+    const settingsEvent = {
+      settings: { ...DEFAULT_SETTINGS },
+      diagnostics: { workspacePath: null, bound: false, watching: false, files: [], issues: [] },
+      source: 'file-sync' as const,
+    }
     listeners.get(authIpcEvents.sessionChanged)?.({}, session)
     listeners.get(cclinkIpcEvents.realtimeStatus)?.({}, status)
     listeners.get(cclinkIpcEvents.realtimeEvent)?.({}, realtime)
@@ -133,6 +152,7 @@ describe('preload event boundaries', () => {
     listeners.get(scheduledTasksIpcEvents.changed)?.({}, '/workspace')
     listeners.get(mediaProjectsIpcEvents.changed)?.({}, '/workspace')
     listeners.get(fsIpcEvents.watchDirChanged)?.({}, fsChange)
+    listeners.get(settingsIpcEvents.changed)?.({}, settingsEvent)
     expect(authCallback).toHaveBeenCalledWith(session)
     expect(statusCallback).toHaveBeenCalledWith(status)
     expect(realtimeCallback).toHaveBeenCalledWith(realtime)
@@ -141,5 +161,6 @@ describe('preload event boundaries', () => {
     expect(scheduledCallback).toHaveBeenCalledWith('/workspace')
     expect(mediaCallback).toHaveBeenCalledWith('/workspace')
     expect(fsCallback).toHaveBeenCalledWith(fsChange)
+    expect(settingsCallback).toHaveBeenCalledWith(settingsEvent)
   })
 })

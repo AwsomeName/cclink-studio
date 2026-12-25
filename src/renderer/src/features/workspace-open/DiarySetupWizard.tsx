@@ -15,6 +15,7 @@ import { showWorkspaceHome } from './workspace-home-navigation'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { DiaryImportPicker, ipcMessage } from './DiaryImport'
 import { DiaryRepositoryForm, type DiaryConnection } from './DiaryRepositoryForm'
+import { FIRST_USE_DIARY_DRAFT_SCOPE } from './diary-repository-draft-store'
 import { syncDiarySpace } from './diary-sync-controller'
 import { defaultBuiltInChoice, ensureBuiltInDiaryTasks } from './diary-builtin-tasks'
 import notebook from './diary-notebook.svg'
@@ -167,7 +168,13 @@ export function DiarySetupWizard({
           </div>
         </>
       ) : (
-        <DiaryRepositoryForm mode="url" restore back={back} connect={enter} />
+        <DiaryRepositoryForm
+          mode="url"
+          draftScope={FIRST_USE_DIARY_DRAFT_SCOPE}
+          restore
+          back={back}
+          connect={enter}
+        />
       )}
       {error && <p role="alert">{error}</p>}
     </section>

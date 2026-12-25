@@ -48,7 +48,12 @@ import { officialIpc } from '../shared/ipc/official'
 import { diagnosticsIpc } from '../shared/ipc/diagnostics'
 import type { WorkspaceSwitchTraceInput } from '../shared/workspace-switch-trace'
 import type { RendererLagWindowInput } from '../shared/runtime-lag'
-import { settingsIpc, type SettingsApiContract } from '../shared/ipc/settings'
+import {
+  parseSettingsChangedEvent,
+  settingsIpc,
+  settingsIpcEvents,
+  type SettingsApiContract,
+} from '../shared/ipc/settings'
 import { credentialsIpc, type CredentialsApiContract } from '../shared/ipc/credentials'
 import {
   parseTerminalConfirmationRequest,
@@ -152,6 +157,15 @@ const settingsApi: SettingsApiContract = {
   getActiveBrowserAutomationMode: () =>
     invokeIpcContract(settingsIpc.getActiveBrowserAutomationMode),
   getAll: () => invokeIpcContract(settingsIpc.getAll),
+  getSyncDiagnostics: () => invokeIpcContract(settingsIpc.getSyncDiagnostics),
+  onChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+      const parsed = parseSettingsChangedEvent(value)
+      if (parsed) callback(parsed)
+    }
+    ipcRenderer.on(settingsIpcEvents.changed, listener)
+    return () => ipcRenderer.removeListener(settingsIpcEvents.changed, listener)
+  },
   getSecretStatus: () => invokeIpcContract(settingsIpc.getSecretStatus),
   set: (updates) => invokeIpcContract(settingsIpc.set, updates),
   setSecret: (key, value) => invokeIpcContract(settingsIpc.setSecret, key, value),

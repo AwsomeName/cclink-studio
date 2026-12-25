@@ -13,7 +13,6 @@ import {
   type ProviderAction,
 } from '@shared/web-search/web-search-types'
 import { closeSearchAgent, useAppPageStore } from '../../stores/app-page-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
 import { SearchProposalContext, type SearchProposal } from './search-proposal'
 import { SearchProviderTable } from './search-provider-table'
 import './search-providers.css'
@@ -64,7 +63,6 @@ export function WebSearchConnectionForm({
   const [notice, setNotice] = useState<{ error?: boolean; text: string }>()
   const [mode, setMode] = useState<'free' | 'key'>()
   const drawer = useAppPageStore((s) => s.searchAgentOpen)
-  const local = useWorkspaceStore((s) => s.activeWorkspaceRef.kind === 'local')
   const target =
     typeof document === 'undefined'
       ? null
@@ -76,10 +74,6 @@ export function WebSearchConnectionForm({
     return () => onDirtyChange(false)
   }, [dirty, hasInput, onDirtyChange])
   useEffect(() => () => void closeSearchAgent(), [])
-  // 抽屉只支持本地项目。切到远程项目后收起它，否则统一右栏会一直被它挡住。
-  useEffect(() => {
-    if (!local) closeSearchAgent()
-  }, [local])
   if (!status && searchFailed)
     return (
       <p role="alert">
@@ -189,8 +183,7 @@ export function WebSearchConnectionForm({
             target && (
               <button
                 type="button"
-                disabled={!local}
-                title={local ? '打开当前项目会话' : '请先打开本地项目'}
+                title="打开设置空间专属会话"
                 onClick={() => useAppPageStore.setState({ searchAgentOpen: !drawer })}
               >
                 {drawer ? '收起 Agent' : '问 Agent'}
@@ -218,59 +211,65 @@ export function WebSearchConnectionForm({
         <h2>全局默认策略</h2>
         <div className="ws-strategies">
           {(Object.keys(SEARCH_STRATEGIES) as SearchPolicy['strategy'][]).map((s) => (
-            <button
-              key={s}
-              aria-pressed={s === policy.strategy}
-              onClick={() => configure({ strategy: s })}
-            >
-              <strong>{SEARCH_STRATEGIES[s]}</strong>
+            <label key={s} className={policy.strategy === s ? 'selected' : undefined}>
+              <input
+                type="radio"
+                name="search-strategy"
+                checked={policy.strategy === s}
+                onChange={() => configure({ strategy: s })}
+              />
+              <b>{SEARCH_STRATEGIES[s]}</b>
               <small>{descriptions[s]}</small>
-            </button>
+            </label>
           ))}
         </div>
-        <div className="mc-pair">
-          {policy.strategy === 'single' && (
-            <label>
-              仅用服务
-              <select
-                value={policy.single}
-                onChange={(e) => configure({ single: e.target.value as SearchProviderId })}
-              >
-                {policy.order.map((id) => (
-                  <option key={id} value={id}>
-                    {SEARCH_NAMES[id]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label>
-            并发上限
+        {policy.strategy === 'single' && (
+          <label className="mc-field">
+            默认服务
             <select
-              value={policy.concurrency}
-              onChange={(e) => configure({ concurrency: Number(e.target.value) })}
+              value={policy.single}
+              onChange={(e) => configure({ single: e.target.value as SearchProviderId })}
             >
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option value={n} key={n}>
-                  {n} 家
+              {status.providers.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {SEARCH_NAMES[row.id]}
+                  {row.enabled && row.verifiedAt ? '' : '（未启用）'}
                 </option>
               ))}
             </select>
           </label>
-          <label>
-            本月总上限（0 不限）
+        )}
+        {policy.strategy === 'parallel' && (
+          <label className="mc-field">
+            每次最多同时调用
+            <select
+              value={policy.concurrency}
+              onChange={(e) => configure({ concurrency: Number(e.target.value) })}
+            >
+              {[2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n} 家服务
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {policy.strategy === 'priority' && (
+          <p className="mc-hint">按上方列表从上到下依次尝试，用「上移／下移」调整顺序。</p>
+        )}
+        <div className="mc-grid">
+          <label className="mc-field">
+            每月搜索+读取上限（0 为不限）
             <input
               type="number"
               min={0}
-              max={1000000}
+              max={100000}
               value={settings.monthlyLimit}
-              onChange={(e) =>
-                update({ monthlyLimit: Math.max(0, Math.trunc(Number(e.target.value))) })
-              }
+              onChange={(e) => update({ monthlyLimit: Math.max(0, Number(e.target.value) || 0) })}
             />
           </label>
-          <label>
-            默认结果数
+          <label className="mc-field">
+            默认结果条数
             <select
               value={settings.resultCount}
               onChange={(e) => update({ resultCount: Number(e.target.value) })}
@@ -327,11 +326,10 @@ export function WebSearchConnectionForm({
       </fieldset>
       {drawer &&
         target &&
-        local &&
         createPortal(
           <aside className="ws-agent">
             <header>
-              <b>当前项目会话</b>
+              <b>设置空间专属会话</b>
               <button onClick={closeSearchAgent}>收起 ×</button>
             </header>
             <p>试试“优先使用 Tavily 搜索”。不要在会话中填写密钥。更改默认策略需要手动确认。</p>

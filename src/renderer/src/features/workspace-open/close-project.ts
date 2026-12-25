@@ -12,6 +12,7 @@ import {
   useOpenProjectsStore,
 } from '../../stores/open-projects-store'
 import { openPersonalSpace, useFixedSpacesStore } from './fixed-spaces-store'
+import { clearDiaryRepositoryDraft } from './diary-repository-draft-store'
 import { openWorkspaceRef } from './workspace-open-controller'
 
 /** Run after any project-specific work/cleanup confirmation. Commit removal only
@@ -42,6 +43,8 @@ export async function closeProjectView(ref: LocalWorkspaceRef | RemoteWorkspaceR
     }
   }
   if (!stillOpen() || workspaceRefKey(active()) === key) return
-  if (ref.kind === 'local') projects.removeProject(ref.path)
-  else projects.removeRemoteProject(ref)
+  if (ref.kind === 'local') {
+    clearDiaryRepositoryDraft(ref.path)
+    projects.removeProject(ref.path)
+  } else projects.removeRemoteProject(ref)
 }

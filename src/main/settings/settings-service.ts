@@ -22,6 +22,7 @@ import {
   CLOCK_TIME_ZONES,
   PERMISSION_MODES,
   AUTO_ACCESS_CHOICES,
+  THEME_SOURCES,
 } from '../../shared/settings-constants'
 import type { SettingsSecretKey } from '../../shared/ipc/settings'
 import type { SettingsSecretStatus } from '../../shared/ipc/settings'
@@ -47,6 +48,7 @@ const VALID_VALUES: Record<string, Set<string>> = {
   macNewTabTarget: new Set(['terminal', 'markdown']),
   downloadLocationMode: new Set(DOWNLOAD_LOCATION_MODES),
   clockTimeZone: new Set(CLOCK_TIME_ZONES),
+  themeSource: new Set<string>(THEME_SOURCES),
   startupWorkspaceTarget: new Set(['resume', 'default', 'unfiled']),
   updateTrack: new Set<string>(['stable', 'beta']),
   backendType: new Set<string>(['claude-code']),
@@ -78,10 +80,32 @@ export class SettingsService {
   private migrationBlocked = false
   private writeQueue: Promise<void> = Promise.resolve()
   private mutationQueue: Promise<void> = Promise.resolve()
+  private readonly changeListeners = new Set<
+    (settings: AppSettings, source: 'ipc' | 'file-sync') => void
+  >()
 
   constructor(private readonly credentialService: CredentialService) {
     this.storeFilePath = join(app.getPath('userData'), 'settings.json')
     this.store = { ...DEFAULT_SETTINGS }
+  }
+
+  onDidChange(listener: (settings: AppSettings, source: 'ipc' | 'file-sync') => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  private notifyChanged(source: 'ipc' | 'file-sync'): AppSettings {
+    const snapshot = this.getAll()
+    for (const listener of this.changeListeners) {
+      try {
+        listener(snapshot, source)
+      } catch (error) {
+        console.warn('[SettingsService] 变更监听器回调异常:', error)
+      }
+    }
+    return snapshot
   }
 
   /**
@@ -262,7 +286,7 @@ export class SettingsService {
       }
       await this.saveState(next)
       this.store = next
-      return this.getAll()
+      return this.notifyChanged('ipc')
     })
   }
 
@@ -271,7 +295,7 @@ export class SettingsService {
       const next = { ...this.store, workbenchName: name, workbenchIconFile: iconFile }
       await this.saveState(next)
       this.store = next
-      return this.getAll()
+      return this.notifyChanged('ipc')
     })
   }
 
@@ -421,7 +445,7 @@ export class SettingsService {
         throw new Error('连接设置保存失败，原配置已保留。请检查设置文件的写入权限。')
       }
       this.store = nextStore
-      return this.getAll()
+      return this.notifyChanged('ipc')
     })
   }
 
@@ -477,7 +501,54 @@ export class SettingsService {
       assertValidNetworkProxy(nextStore)
       await this.saveState(nextStore)
       this.store = nextStore
-      return this.getAll()
+      return this.notifyChanged('ipc')
+    })
+  }
+
+  /**
+   * 应用来自 `~/CCLink Studio/设置` 声明式文件且已通过安全与 Schema 校验的外部变更。
+   * 同步写回 `userData/settings.json` 以保证 `browserAutomationMode` 极早期启动快照与备份一致。
+   */
+  async applyValidatedFileSync(partial: Partial<AppSettings>): Promise<AppSettings> {
+    assertSupportedAgentApiUpdate(partial)
+    if (Object.keys(partial).some((key) => SECRET_KEYS.has(key))) {
+      throw new Error('敏感设置必须通过专用凭证接口更新')
+    }
+    const filtered: Partial<AppSettings> = {}
+    for (const key of Object.keys(partial)) {
+      if (!SETTINGS_KEYS.has(key)) continue
+      const val = (partial as Record<string, unknown>)[key]
+      if (key === 'disabledAgentToolModules') {
+        ;(filtered as unknown as Record<string, unknown>)[key] = normalizeModuleIds(val)
+        continue
+      }
+      if (key === 'defaultAgentRoleRef') {
+        const roleRef = normalizeAgentRoleRef(val)
+        if (roleRef) {
+          ;(filtered as unknown as Record<string, unknown>)[key] = roleRef
+        }
+        continue
+      }
+      if (key === 'keybindingOverrides') {
+        ;(filtered as unknown as Record<string, unknown>)[key] = normalizeKeybindingOverrides(val)
+        continue
+      }
+      const validSet = VALID_VALUES[key]
+      if (validSet && !validSet.has(val as string)) {
+        throw new Error(`无效的设置枚举值: ${key}=${String(val)}`)
+      }
+      ;(filtered as Record<string, unknown>)[key] = val
+    }
+    return this.enqueueMutation(async () => {
+      if (filtered.downloadLocationMode === 'custom' && !this.store.customDownloadDirectory)
+        throw new Error('请先通过文件夹选择器指定自定义保存目录')
+      const normalized = normalizeClaudeRuntimeSettingsUpdate(this.store, filtered)
+      const nextStore = { ...this.store, ...normalized }
+      this.assertKeyDestination(nextStore)
+      assertValidNetworkProxy(nextStore)
+      await this.saveState(nextStore)
+      this.store = nextStore
+      return this.notifyChanged('file-sync')
     })
   }
 
@@ -500,7 +571,7 @@ export class SettingsService {
       }
       await this.saveState(nextStore)
       this.store = nextStore
-      return this.getAll()
+      return this.notifyChanged('ipc')
     })
   }
 
@@ -523,7 +594,7 @@ export class SettingsService {
       this.assertKeyDestination(nextStore)
       await this.saveState(nextStore)
       this.store = nextStore
-      return this.getAll()
+      return this.notifyChanged('ipc')
     })
   }
 

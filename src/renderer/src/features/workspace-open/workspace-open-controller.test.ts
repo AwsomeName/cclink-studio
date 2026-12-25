@@ -30,6 +30,17 @@ import {
 } from '../../utils/workspace-state'
 import { beginWorkspaceRuntimeTransition } from '../../utils/workspace-transition'
 import { useAppPageStore } from '../../stores/app-page-store'
+import {
+  installSettingsWorkspaceNavigation,
+  openSettingsWorkbench,
+  returnFromSettings,
+} from '../../components/settings/settings-workspace-navigation'
+import {
+  clearDiaryRepositoryDraft,
+  getDiaryRepositoryDraft,
+  patchDiaryRepositoryDraft,
+  resetDiaryRepositoryDraftsForTests,
+} from './diary-repository-draft-store'
 import { openResearchBoard, returnFromResearchBoard } from '../project-hub/navigation'
 import { ensureHubConversation } from '../project-hub/HubAgent'
 import { openPersonalSpace, useFixedSpacesStore } from './fixed-spaces-store'
@@ -776,5 +787,55 @@ describe('workspace-open-controller', () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain(remoteA.path)
     expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(localRef)
     warn.mockRestore()
+  })
+
+  it('switches to the fixed settings workspace from local or remote projects, returns to settingsReturnTarget, and retains diary repository form drafts', async () => {
+    installSettingsWorkspaceNavigation()
+    resetDiaryRepositoryDraftsForTests()
+    const api = window.cclinkStudio.workspaceState
+    const settingsPath = '/workspace/cclink-settings'
+    api.resolveFixedSpace = vi.fn(async (role: string) => ({
+      success: true,
+      workspacePath: role === 'settings' ? settingsPath : '/workspace/default',
+    }))
+    api.getFixedSpaces = vi.fn(async () => ({
+      ...(await api.ensurePersonalSpace()),
+      settings: { workspacePath: settingsPath, projectId: 'settings-id' },
+    }))
+
+    // 1. Open local project and store an uncommitted repository draft before jumping to GitHub settings
+    await openWorkspaceRef(localRef)
+    patchDiaryRepositoryDraft(localRef.path, { mode: 'create', name: 'public-diary' })
+
+    expect(await openSettingsWorkbench('connections:github')).toBe(true)
+    expect(api.resolveFixedSpace).toHaveBeenCalledWith('settings')
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(localWorkspaceRef(settingsPath))
+    expect(useAppPageStore.getState().page).toBe('settings')
+    expect(useAppPageStore.getState().settingsReturnTarget).toEqual(localRef)
+
+    // Secondary directed jump inside settings does not clobber the original settingsReturnTarget
+    expect(await openSettingsWorkbench('editor')).toBe(true)
+    expect(useAppPageStore.getState().settingsReturnTarget).toEqual(localRef)
+
+    // Return to workbench restores localRef and keeps the uncommitted draft
+    expect(await returnFromSettings()).toBe(true)
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(localRef)
+    expect(useAppPageStore.getState().page).toBe('workbench')
+    expect(getDiaryRepositoryDraft(localRef.path)).toMatchObject({
+      mode: 'create',
+      name: 'public-diary',
+    })
+
+    // 2. Enter settings from a CodexHost remote project and return cleanly
+    const remote = { ...remoteA, transport: 'codexhost' as const }
+    await openWorkspaceRef(remote)
+    expect(await openSettingsWorkbench('search-service')).toBe(true)
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(localWorkspaceRef(settingsPath))
+    expect(await returnFromSettings()).toBe(true)
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(remote)
+
+    // Closing the local project clears its transient repository draft
+    clearDiaryRepositoryDraft(localRef.path)
+    expect(getDiaryRepositoryDraft(localRef.path)).toBeUndefined()
   })
 })

@@ -97,6 +97,9 @@ export type DownloadLocationMode = (typeof DOWNLOAD_LOCATION_MODES)[number]
 export const BROWSER_AUTOMATION_MODES = ['on-demand', 'legacy-cdp'] as const
 export type BrowserAutomationMode = (typeof BROWSER_AUTOMATION_MODES)[number]
 
+export const THEME_SOURCES = ['dark', 'light', 'system'] as const
+export type ThemeSourceSetting = (typeof THEME_SOURCES)[number]
+
 export interface AppSettings {
   /** 已展示过的组件管理首次配置页版本；0 表示从未展示。 */
   componentSetupPageSeenVersion: number
@@ -196,6 +199,8 @@ export interface AppSettings {
 
   // ─── 外观增强 ───
 
+  /** 应用颜色主题；dark / light / system（跟随系统）。 */
+  themeSource: ThemeSourceSetting
   /** 工作台自定义名称；空串＝使用默认名称。只能通过个性化接口修改。 */
   workbenchName: string
   /** 自定义图标在 userData/personalization 下的文件名；空串＝默认图标。 */
@@ -388,6 +393,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceInputSilenceTimeoutSec: 60,
 
   // 外观
+  themeSource: 'dark',
   workbenchName: '',
   workbenchIconFile: '',
   appZoomLevel: 0,

@@ -1,6 +1,6 @@
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import { isAbsolute, join } from 'node:path'
-import { app, screen } from 'electron'
+import { app, nativeTheme, screen } from 'electron'
 import { BrowserManager, MAIN_BROWSER_HOST_ID } from '../browser/browser-manager'
 import { BrowserTaskRuntime } from '../browser/browser-task-runtime'
 import { BrowserDownloadStore } from '../browser/browser-download-store'
@@ -51,6 +51,7 @@ export function createWindowRuntime(
   runtime: CclinkStudioRuntimeState,
   options: CreateWindowRuntimeOptions,
 ): void {
+  nativeTheme.themeSource = runtime.settingsService?.getAll().themeSource ?? 'dark'
   runtime.mainWindow = createMainWindow({
     isDev: runtime.isDev,
     preloadPath: options.preloadPath,

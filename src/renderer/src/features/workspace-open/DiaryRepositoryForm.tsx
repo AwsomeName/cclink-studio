@@ -18,6 +18,11 @@ import {
 } from './DiarySyncChoice'
 import { ipcMessage } from './DiaryImport'
 import { syncLocation } from './diary-sync-state'
+import {
+  clearDiaryRepositoryDraft,
+  getDiaryRepositoryDraft,
+  patchDiaryRepositoryDraft,
+} from './diary-repository-draft-store'
 import './diary-entry.css'
 
 export function temporaryAuth(value: string) {
@@ -85,6 +90,7 @@ export function DiaryLocalSummary() {
 
 interface Props {
   mode: Mode
+  draftScope?: string
   current?: string
   restore?: boolean
   disabled?: boolean
@@ -95,6 +101,7 @@ interface Props {
 }
 export function DiaryRepositoryForm({
   mode,
+  draftScope,
   current,
   restore,
   disabled,
@@ -104,8 +111,20 @@ export function DiaryRepositoryForm({
   onBusy,
 }: Props) {
   const account = useDiaryGitHubAccount()
-  const [name, setName] = useState(defaultDiarySyncChoice.name)
-  const [address, setAddress] = useState('')
+  const [name, setNameState] = useState(
+    () => getDiaryRepositoryDraft(draftScope)?.name ?? defaultDiarySyncChoice.name,
+  )
+  const [address, setAddressState] = useState(
+    () => getDiaryRepositoryDraft(draftScope)?.address ?? '',
+  )
+  const setName = (nextName: string) => {
+    setNameState(nextName)
+    patchDiaryRepositoryDraft(draftScope, { mode, name: nextName })
+  }
+  const setAddress = (nextAddress: string) => {
+    setAddressState(nextAddress)
+    patchDiaryRepositoryDraft(draftScope, { mode, address: nextAddress })
+  }
   const [credential, setCredential] = useState('')
   const [preview, setPreview] = useState<DiaryRepositoryPreview>()
   const [busy, setBusy] = useState(false)
@@ -139,6 +158,7 @@ export function DiaryRepositoryForm({
         const empty = await window.cclinkStudio.git.previewDiaryRepository({ url: target })
         if (empty.target) throw Error('新仓库已有内容，请重新检查仓库。')
         await connect({ url: target, diaryPreview: { ref: empty.ref, target: '' } })
+        clearDiaryRepositoryDraft(draftScope)
       } else {
         if (!syncLocation(url).address) throw Error('请输入不含凭证的 HTTPS 或 SSH 仓库地址。')
         if (url === current) throw Error('请填写不同的仓库地址。')
@@ -151,6 +171,7 @@ export function DiaryRepositoryForm({
         } else {
           const { ref, target } = preview
           await connect({ ...input, diaryPreview: { ref, target } })
+          clearDiaryRepositoryDraft(draftScope)
         }
       }
     } catch (e) {
@@ -168,7 +189,14 @@ export function DiaryRepositoryForm({
   )
   return (
     <div className="de-form">
-      <button className="de-link" disabled={blocked} onClick={back}>
+      <button
+        className="de-link"
+        disabled={blocked}
+        onClick={() => {
+          clearDiaryRepositoryDraft(draftScope)
+          back()
+        }}
+      >
         <IconArrowLeft /> {restore ? '返回欢迎页' : '返回同步'}
       </button>
       <h3>

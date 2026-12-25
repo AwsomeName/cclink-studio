@@ -9,13 +9,27 @@ import {
   DiaryRepositoryForm,
   type DiaryConnection,
 } from './DiaryRepositoryForm'
+import {
+  clearDiaryRepositoryDraft,
+  getDiaryRepositoryDraft,
+  patchDiaryRepositoryDraft,
+  type DiaryRepositoryDraftMode,
+} from './diary-repository-draft-store'
 
 export function DiarySyncLocation({ path, close }: { path: string; close?: () => void }) {
   const state = useDiaryState(path)
   const dirty = useDiaryDirtyTab(path)
   const status = state.status
   const current = status?.snapshot?.remoteUrl
-  const [mode, setMode] = useState<'create' | 'url'>()
+  const draftScope = close ? undefined : path
+  const [mode, setModeState] = useState<'create' | 'url' | undefined>(
+    () => getDiaryRepositoryDraft(draftScope)?.mode,
+  )
+  const setMode = (nextMode: DiaryRepositoryDraftMode | undefined) => {
+    setModeState(nextMode)
+    if (nextMode === undefined) clearDiaryRepositoryDraft(draftScope)
+    else patchDiaryRepositoryDraft(draftScope, { mode: nextMode })
+  }
   const [disconnect, setDisconnect] = useState(false)
   const [error, setError] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
@@ -41,6 +55,7 @@ export function DiarySyncLocation({ path, close }: { path: string; close?: () =>
   const connect = async (input: DiaryConnection) => {
     const failure = await syncDiarySpace(path, true, input)
     if (failure) throw Error(failure)
+    clearDiaryRepositoryDraft(draftScope)
     close?.()
   }
   const stop = async () => {
@@ -52,6 +67,7 @@ export function DiarySyncLocation({ path, close }: { path: string; close?: () =>
   const form = mode && (
     <DiaryRepositoryForm
       mode={mode}
+      draftScope={draftScope}
       current={current}
       connect={connect}
       back={() => {

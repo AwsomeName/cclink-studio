@@ -3,9 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
 import { useSettingsStore } from '../../stores'
+import { syncThemeFromSettings, useThemeStore } from '../../stores/theme-store'
 import { useCommandStore } from '../../stores/command-store'
 import { SettingsPage } from './SettingsPage'
-import { SettingsAgentBanner } from './SettingsAgentBanner'
+import { resolveSettingsAgentWorkspaceLabel, SettingsAgentBanner } from './SettingsAgentBanner'
 import {
   registerSettingsLeaveGuard,
   revealSettingsAgent,
@@ -374,5 +375,40 @@ describe('统一三栏壳层模式', () => {
 
   it('横幅用固定空间名称，未打开项目时与状态栏一致', () => {
     expect(renderToStaticMarkup(<SettingsAgentBanner />)).toContain('当前对话所属：未归档')
+    expect(
+      resolveSettingsAgentWorkspaceLabel(
+        { kind: 'local', path: '/Users/me/CCLink Studio/设置' },
+        {
+          version: 1,
+          personal: null,
+          company: null,
+          legacyDefaultPath: '',
+          settings: { workspacePath: '/Users/me/CCLink Studio/设置', projectId: 'settings-id' },
+        },
+      ),
+    ).toBe('Studio 设置')
+    const markup = renderToStaticMarkup(
+      <SettingsAgentBanner
+        section={{ id: 'search-service', group: '模型与服务', label: '联网搜索' }}
+      />,
+    )
+    expect(markup).toContain('专属设置空间，修改声明式配置实时生效')
+  })
+
+  it('themeSource 无损吸收旧版 localStorage 主题并支持主进程热同步刷新', () => {
+    const storage = new Map<string, string>([['cclink-studio-theme', 'light']])
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => void storage.set(key, value),
+    })
+    useThemeStore.setState({ theme: 'dark', resolvedTheme: 'dark' })
+    expect(syncThemeFromSettings('dark', { fromInitialLoad: true })).toBe('light')
+    expect(useThemeStore.getState().theme).toBe('light')
+    expect(storage.get('cclink-studio-theme-migrated-v1')).toBe('1')
+
+    // Subsequent file hot-sync from main process updates themeStore and localStorage cache
+    expect(syncThemeFromSettings('dark')).toBeNull()
+    expect(useThemeStore.getState().theme).toBe('dark')
+    expect(storage.get('cclink-studio-theme')).toBe('dark')
   })
 })

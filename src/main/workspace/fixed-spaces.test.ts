@@ -461,4 +461,38 @@ describe('fixed spaces preserve original data', () => {
       (await service.connectCompanySpace({ workspacePath: path }, configure)).personal,
     ).toEqual(fixed.personal)
   })
+
+  it('binds the settings fixed workspace on demand after identity verification and notifies the sync listener', async () => {
+    const fixed = await service.ensurePersonalSpace()
+    expect(fixed.settings).toBeUndefined()
+    const readyPaths: string[] = []
+    service.setSettingsWorkspaceReadyListener(async (resolvedPath) => {
+      // At the moment the listener fires, fixedSpaces.settings must already be persisted and valid.
+      expect(service.getFixedSpaces().settings?.workspacePath).toBe(resolvedPath)
+      readyPaths.push(resolvedPath)
+    })
+
+    const [first, second] = await Promise.all([
+      service.resolveFixedSpace('settings'),
+      service.resolveFixedSpace('settings'),
+    ])
+    const expectedPath = join(paths.root, 'CCLink Studio', '设置')
+    expect(first).toBe(expectedPath)
+    expect(second).toBe(expectedPath)
+    expect(readyPaths).toEqual([expectedPath, expectedPath])
+
+    const bound = service.getFixedSpaces()
+    expect(bound.settings?.projectId).not.toBe(fixed.personal!.projectId)
+    await expect(
+      service.connectCompanySpace({ workspacePath: expectedPath, shortcutOnly: true }, configure),
+    ).rejects.toThrow('独立目录')
+
+    await service.flush()
+    const restarted = new WorkspaceStateService()
+    await restarted.loadState()
+    expect(await restarted.resolveFixedSpace('settings')).toBe(expectedPath)
+    await rename(expectedPath, expectedPath + '-moved')
+    await expect(restarted.resolveFixedSpace('settings')).rejects.toThrow()
+    await restarted.flush()
+  })
 })

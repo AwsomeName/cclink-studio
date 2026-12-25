@@ -311,6 +311,8 @@ export interface FixedSpaces {
   hub?: FixedSpaceRef
   /** Local session workspace of the hosts workbench. Host facts live in HostService. */
   hosts?: FixedSpaceRef
+  /** Local session and declarative configuration workspace of Studio Settings (ADR 0094). */
+  settings?: FixedSpaceRef
   /** Read-only data source, never a workspace permission or activation target. */
   hubDirectory?: string
   hubRepository?: string

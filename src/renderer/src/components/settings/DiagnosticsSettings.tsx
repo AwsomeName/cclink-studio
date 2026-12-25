@@ -35,6 +35,18 @@ export function DiagnosticsSettings({
           title: '可选组件',
           value: `${resources.filter((item) => item.health === 'healthy').length} / ${resources.length} 项已安装且通过原服务检查；详情见组件管理`,
         })),
+        (typeof window.cclinkStudio.settings.getSyncDiagnostics === 'function'
+          ? window.cclinkStudio.settings.getSyncDiagnostics()
+          : Promise.resolve(null)
+        ).then((diag) => ({
+          title: '设置配置同步',
+          value:
+            !diag || !diag.bound
+              ? '设置固定空间尚未首次绑定（当前使用 userData 快照）'
+              : diag.issues.length > 0
+                ? `有 ${diag.issues.length} 项配置拦截（${diag.issues.map((item) => `${item.file}:${item.fieldPath}`).join('、')}）`
+                : `${diag.watching ? '双向热同步正常' : '文件监听已降级'} · ${diag.files.filter((f) => f.status === 'synced').length} / ${diag.files.length} 个声明文件已对齐`,
+        })),
       ]),
     ])
       .then(([value, checks]) => {
@@ -45,7 +57,7 @@ export function DiagnosticsSettings({
               check.status === 'fulfilled'
                 ? check.value
                 : {
-                    title: ['定时任务', '下载保存位置', '可选组件'][index],
+                    title: ['定时任务', '下载保存位置', '可选组件', '设置配置同步'][index],
                     value: '读取失败：' + String(check.reason),
                   },
             ),
