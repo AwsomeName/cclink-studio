@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { IconBots, IconPanelLeft, IconPlus } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
-import { useAppPageStore } from '../../stores/app-page-store'
+import { leaveBlocked, useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
 import { createBotInActiveProject } from './owner-contacts'
 import { useOwnerPrefs } from './owner-status'
@@ -19,8 +19,10 @@ import { useProfileLocations } from './home-locations'
 export function showBotList(toggle: boolean): void {
   const app = useAppPageStore.getState()
   if (app.page === 'settings') {
+    // 有未保存草稿时先确认，确认后继续打开 Bot 列表；此时只展示，不收起。
+    if (leaveBlocked(() => showBotList(false))) return
     app.showWorkbench()
-    if (useAppPageStore.getState().page === 'settings') return
+    toggle = false
   }
   const ui = useUIStore.getState()
   if (ui.agentPanelMode === 'center') {
@@ -100,14 +102,15 @@ export function BotTopbarActions({
             reveal()
             void openOwnerDesk(id)
           } else if (blocked.length) {
-            const app = useAppPageStore.getState()
-            if (app.page === 'settings') {
-              app.showWorkbench()
-              if (useAppPageStore.getState().page === 'settings') return
+            const open = () => {
+              if (leaveBlocked(open)) return
+              if (useAppPageStore.getState().page === 'settings')
+                useAppPageStore.getState().showWorkbench()
+              reveal()
+              openOwnerAffair(blocked[0].id)
+              revealCurrentChat()
             }
-            reveal()
-            openOwnerAffair(blocked[0].id)
-            revealCurrentChat()
+            open()
           } else showBotList(false)
         }}
       >

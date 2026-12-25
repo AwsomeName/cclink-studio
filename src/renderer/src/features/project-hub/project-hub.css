@@ -1180,3 +1180,7 @@ div.hub-feature {
   cursor: text;
   background: none;
 }
+.hub-agent-placeholder {
+  flex: 1;
+  min-width: 0;
+}

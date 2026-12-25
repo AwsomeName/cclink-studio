@@ -57,9 +57,11 @@ export function useReminderNavigation() {
   const source = useAppPageStore((s) => s.hubSource)
   const panelId = useAgentStore((s) => {
     if (ref.kind === 'remote') return undefined
-    if (page === 'project-hub')
+    if (page === 'wechat') return undefined
+    // Studio 设置的右栏仍显示原工作区的会话。
+    if (page === 'project-hub' || (page === 'settings' && source))
       return source ? selectedProjectConversation(s, ref, source)?.id : undefined
-    return page === 'workbench' ? selectedProjectConversation(s, ref)?.id : undefined
+    return selectedProjectConversation(s, ref)?.id
   })
   const tabId = useTabStore(
     (s) => s.tabs.find((t) => t.id === s.activeTabId)?.conversation?.sessionId,
@@ -68,7 +70,7 @@ export function useReminderNavigation() {
   const visible = useUIStore((s) => s.agentPanelMode !== 'hidden' && s.agentContentMode === 'chat')
   useEffect(() => {
     const ids =
-      page !== 'workbench' && page !== 'project-hub'
+      page === 'wechat'
         ? []
         : [
             ...(visible && panelId ? [panelId] : []),

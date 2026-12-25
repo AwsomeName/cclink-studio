@@ -101,7 +101,13 @@ import {
 import { WechatInbox, WechatEntry } from './features/wechat-inbox/WechatInbox'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { SettingsAgentBanner } from './components/settings/SettingsAgentBanner'
-import { leaveBlocked, useAppPageStore } from './stores/app-page-store'
+import {
+  leaveBlocked,
+  revealSettingsAgent,
+  SETTINGS_CENTER_WIDTH,
+  settingsAgentYields,
+  useAppPageStore,
+} from './stores/app-page-store'
 import { CompanySpaceDialog } from './features/workspace-open/CompanySpaceDialog'
 import { PersonalFirstUseOverlay } from './features/workspace-open/PersonalFirstUseOverlay'
 import { isHubWorkspace, useFixedSpacesStore } from './features/workspace-open/fixed-spaces-store'
@@ -341,8 +347,12 @@ function MainLayout(): React.ReactElement {
   const activeTabId = useTabStore((s) => s.activeTabId)
   const searchAgentOpen = useAppPageStore((s) => s.page === 'settings' && s.searchAgentOpen)
   const agentInCenter = !ownCenter && agentPanelMode === 'center'
+  // 设置页把中间的 Agent 移到右栏时，隐藏的工作台保持空着，不额外挂载 Tab 内容。
+  const centerAgentAside = inSettings && agentPanelMode === 'center' && !hubWorkspace && !inHosts
+  const agentYields = useAppPageStore((s) => settingsAgentYields(s, viewportWidth))
+  const agentCovered = searchAgentOpen || agentYields
   const agentInRight =
-    !searchAgentOpen && (agentPanelMode === 'right' || (ownCenter && agentPanelMode === 'center'))
+    !agentCovered && (agentPanelMode === 'right' || (ownCenter && agentPanelMode === 'center'))
   const otherPage = inSettings || inWechat
   // Unbound spaces cover the whole project until their normal workspace transition commits.
   const fixedSetup = useFixedSpacesStore((s) => {
@@ -351,7 +361,7 @@ function MainLayout(): React.ReactElement {
   })
   const firstUseBusy = useFixedSpacesStore((s) => s.firstUseBusy)
   const workbenchCovered = inWechat || !!fixedSetup
-  const agentPanelVisible = !workbenchCovered && !searchAgentOpen && agentPanelMode !== 'hidden'
+  const agentPanelVisible = !workbenchCovered && !agentCovered && agentPanelMode !== 'hidden'
   const listVisible = agentPanelVisible && agentContentMode === 'list'
   const deskSelected = useAgentStore((s) => s.activeConversationId.startsWith('owner-desk-'))
   const botSelected = activeWorkspaceRef.kind === 'local' && !hubWorkspace && deskSelected
@@ -396,6 +406,7 @@ function MainLayout(): React.ReactElement {
       sidebarWidth,
       agentPanelWidth,
       agentInRight,
+      minCenterWidth: inSettings ? SETTINGS_CENTER_WIDTH : undefined,
     },
     resizePreview,
   )
@@ -685,7 +696,7 @@ function MainLayout(): React.ReactElement {
           <CclinkAccountEntry />
           <BotTopbarActions
             reveal={() => {
-              if (searchAgentOpen) useAppPageStore.setState({ searchAgentOpen: false })
+              revealSettingsAgent()
               revealChatLayout()
             }}
             visible={botVisible}
@@ -700,10 +711,11 @@ function MainLayout(): React.ReactElement {
                 listVisible ? (agentCollapsible ? '收起项目会话列表' : '返回会话') : '项目会话列表'
               }
               onClick={() => {
-                if (searchAgentOpen) useAppPageStore.setState({ searchAgentOpen: false })
+                const covered = revealSettingsAgent()
                 cancelPendingDeskSelection()
                 revealChatLayout()
-                useUIStore.getState().toggleAgentSessions(agentCollapsible)
+                if (covered) useUIStore.getState().showAgentSessions()
+                else useUIStore.getState().toggleAgentSessions(agentCollapsible)
                 syncCollapsedTabLayout()
               }}
             >
@@ -720,7 +732,7 @@ function MainLayout(): React.ReactElement {
               aria-label={chatVisible && agentCollapsible ? '收起对话面板' : '当前对话'}
               onClick={() => {
                 if (chatVisible) return collapseChatPanel()
-                if (searchAgentOpen) useAppPageStore.setState({ searchAgentOpen: false })
+                revealSettingsAgent()
                 cancelPendingDeskSelection()
                 if (botSelected) ensureProjectConversation(activeWorkspaceRef)
                 revealAgentChatAndFocus()
@@ -787,72 +799,72 @@ function MainLayout(): React.ReactElement {
                   />
                 }
               />
-            ) : (
-              <>
-                <div
-                  id="workspace-sidebar"
-                  className={`workspace-sidebar-shell ${inHub ? 'hub-sidebar' : ''} ${sidebarContentVisible ? '' : 'collapsed'}`}
-                  inert={!sidebarContentVisible}
-                  style={{
-                    display: 'flex',
-                    overflow: 'hidden',
-                    transition: 'width 200ms ease-out, opacity 200ms ease-out',
-                    width: panelLayout.sidebarWidth,
-                    minWidth: panelLayout.sidebarWidth,
-                    opacity: sidebarContentVisible ? 1 : 0,
-                  }}
+            ) : null}
+            {/* 设置页只隐藏工作台，不能卸载：编辑、终端和未保存的表单要在返回后原样保留。 */}
+            <div style={{ display: inSettings ? 'none' : 'contents' }}>
+              <div
+                id={inSettings ? undefined : 'workspace-sidebar'}
+                className={`workspace-sidebar-shell ${inHub ? 'hub-sidebar' : ''} ${sidebarContentVisible ? '' : 'collapsed'}`}
+                inert={!sidebarContentVisible}
+                style={{
+                  display: 'flex',
+                  overflow: 'hidden',
+                  transition: 'width 200ms ease-out, opacity 200ms ease-out',
+                  width: panelLayout.sidebarWidth,
+                  minWidth: panelLayout.sidebarWidth,
+                  opacity: sidebarContentVisible ? 1 : 0,
+                }}
+              >
+                <ErrorBoundary
+                  fallback={(e, retry) => (
+                    <PanelErrorFallback error={e} retry={retry} title="侧栏" />
+                  )}
                 >
-                  <ErrorBoundary
-                    fallback={(e, retry) => (
-                      <PanelErrorFallback error={e} retry={retry} title="侧栏" />
-                    )}
-                  >
-                    <WorkspaceSidebar
-                      inHub={inHub}
-                      inHosts={inHosts}
-                      projectSettingsActive={projectSettingsActive}
-                      settingsDisabled={workspaceLoading || workspacePicking || workspaceSwitching}
-                    />
-                  </ErrorBoundary>
-                </div>
-
-                {sidebarContentVisible && (
-                  <ResizeHandle
-                    area="sidebar"
-                    onReset={() => {
-                      if ((!inHub && standardProject) || planTarget?.node.childElementCount)
-                        void executeCommand('sidebar.resetWidth', { source: 'toolbar' })
-                    }}
-                    side="left"
-                    onResize={previewPanelResize}
-                    onResizeStart={() => beginPanelResize('sidebar')}
-                    onResizeEnd={finishPanelResize}
+                  <WorkspaceSidebar
+                    inHub={inHub}
+                    inHosts={inHosts}
+                    projectSettingsActive={projectSettingsActive}
+                    settingsDisabled={workspaceLoading || workspacePicking || workspaceSwitching}
                   />
-                )}
+                </ErrorBoundary>
+              </div>
 
-                {agentInCenter ? (
-                  searchAgentOpen ? null : (
-                    <div className="agent-panel-center-shell">
-                      <ErrorBoundary
-                        fallback={(e, retry) => (
-                          <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
-                        )}
-                      >
-                        <AgentWorkspace variant="center" />
-                      </ErrorBoundary>
-                    </div>
-                  )
-                ) : (
-                  <ErrorBoundary
-                    fallback={(e, retry) => (
-                      <PanelErrorFallback error={e} retry={retry} title="主区域" />
-                    )}
-                  >
-                    <Workbench shortcutHelp={inlineShortcutHelp ? shortcutHelp : null} />
-                  </ErrorBoundary>
-                )}
-              </>
-            )}
+              {sidebarContentVisible && (
+                <ResizeHandle
+                  area="sidebar"
+                  onReset={() => {
+                    if ((!inHub && standardProject) || planTarget?.node.childElementCount)
+                      void executeCommand('sidebar.resetWidth', { source: 'toolbar' })
+                  }}
+                  side="left"
+                  onResize={previewPanelResize}
+                  onResizeStart={() => beginPanelResize('sidebar')}
+                  onResizeEnd={finishPanelResize}
+                />
+              )}
+
+              {agentInCenter ? (
+                searchAgentOpen ? null : (
+                  <div className="agent-panel-center-shell">
+                    <ErrorBoundary
+                      fallback={(e, retry) => (
+                        <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
+                      )}
+                    >
+                      <AgentWorkspace variant="center" />
+                    </ErrorBoundary>
+                  </div>
+                )
+              ) : centerAgentAside ? null : (
+                <ErrorBoundary
+                  fallback={(e, retry) => (
+                    <PanelErrorFallback error={e} retry={retry} title="主区域" />
+                  )}
+                >
+                  <Workbench shortcutHelp={inlineShortcutHelp ? shortcutHelp : null} />
+                </ErrorBoundary>
+              )}
+            </div>
 
             {agentInRight && (
               <ResizeHandle
@@ -876,7 +888,7 @@ function MainLayout(): React.ReactElement {
                 opacity: agentInRight ? 1 : 0,
               }}
             >
-              {agentInRight && !searchAgentOpen && (
+              {agentInRight && (
                 <ErrorBoundary
                   fallback={(e, retry) => (
                     <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
@@ -892,14 +904,17 @@ function MainLayout(): React.ReactElement {
                     activeWorkspaceRef.path === spacePanel.workspacePath ? (
                     <SpaceAgentPanel panel={spacePanel} />
                   ) : (
-                    <HubAgent active={inHub || (hubWorkspace && inSettings)}>
+                    <HubAgent
+                      active={inHub || (hubWorkspace && inSettings)}
+                      notice={inSettings && <SettingsAgentBanner />}
+                    >
                       {(header) => (
                         <AgentWorkspace
                           chatHeader={
                             inSettings ? (
                               <>
                                 <SettingsAgentBanner />
-                                {header}
+                                {inHosts ? <HostAgentBanner /> : header}
                               </>
                             ) : inHosts ? (
                               <HostAgentBanner />

@@ -1,5 +1,5 @@
 import { useClearArchivedPins } from './session-pins'
-import { useAppPageStore } from '../../stores/app-page-store'
+import { revealSettingsAgent, useAppPageStore } from '../../stores/app-page-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { isHubWorkspace } from '../workspace-open/fixed-spaces-store'
@@ -140,7 +140,7 @@ export function activeProjectSource(workspace: WorkspaceRef) {
 export function revealProjectChat(source?: string) {
   const app = useAppPageStore.getState()
   if (app.page === 'settings') {
-    if (app.searchAgentOpen) useAppPageStore.setState({ searchAgentOpen: false })
+    revealSettingsAgent()
   } else if (source) {
     app.openProjectHub()
   } else {

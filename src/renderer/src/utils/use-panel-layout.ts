@@ -31,6 +31,7 @@ export function usePanelLayout(
       previous.input.viewportWidth === input.viewportWidth &&
       previous.input.agentInRight === input.agentInRight &&
       previous.input.agentListOnly === input.agentListOnly &&
+      previous.input.minCenterWidth === input.minCenterWidth &&
       previous.input.sidebarWidth === input.sidebarWidth
     ) {
       if (previous.input.agentPanelWidth !== input.agentPanelWidth) {

@@ -17,6 +17,8 @@ export interface ActiveSettingsSection {
 
 interface AppPageState {
   searchAgentOpen?: boolean
+  /** 本次打开设置后，用户是否主动展开过右栏；只影响窄窗口。 */
+  settingsAgentShown?: boolean
   page: AppPage
   /** Current source for commands while the Hub page is mounted. */
   hubSource?: string
@@ -55,6 +57,39 @@ export function leaveBlocked(retry: () => void): boolean {
   return useAppPageStore.getState().page === 'settings' && (settingsLeaveGuard?.(retry) ?? false)
 }
 
+export function closeSearchAgent(): void {
+  if (useAppPageStore.getState().searchAgentOpen)
+    useAppPageStore.setState({ searchAgentOpen: false })
+}
+
+/** 设置表单需要的中栏宽度；窗口放不下左栏、中栏和右栏三者的最小宽度时，右栏先让位。 */
+export const SETTINGS_CENTER_WIDTH = 480
+export const SETTINGS_THREE_COLUMN_WIDTH = 868
+
+/** 窄窗口打开设置时右栏先收着，用户在设置里主动打开后才显示。不改已保存的布局。 */
+export function settingsAgentYields(
+  state: Pick<AppPageState, 'page' | 'settingsAgentShown'>,
+  viewportWidth: number,
+): boolean {
+  return (
+    state.page === 'settings' &&
+    !state.settingsAgentShown &&
+    viewportWidth < SETTINGS_THREE_COLUMN_WIDTH
+  )
+}
+
+/**
+ * 打开统一右栏的入口都先调用：收起与它互斥的联网搜索抽屉，并取消窄窗口让位。
+ * 返回 true 表示右栏刚才被这两者挡着，开关键此时应直接展开，不能当成再次点击。
+ */
+export function revealSettingsAgent(): boolean {
+  const state = useAppPageStore.getState()
+  if (state.page !== 'settings') return false
+  const covered = !!state.searchAgentOpen || settingsAgentYields(state, window.innerWidth)
+  useAppPageStore.setState({ searchAgentOpen: false, settingsAgentShown: true })
+  return covered
+}
+
 export const useAppPageStore = create<AppPageState>((set, get) => {
   return {
     page: 'workbench',
@@ -74,6 +109,7 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
         if (state.page === 'settings' && !section && !onCloudVerified) return state
         return {
           page: 'settings',
+          settingsAgentShown: state.page === 'settings' && state.settingsAgentShown,
           onCloudVerified,
           settingsSection: section,
           settingsRequest: state.settingsRequest + 1,

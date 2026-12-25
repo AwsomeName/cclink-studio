@@ -117,9 +117,12 @@ function ReadingPanel({
 }
 export function HubAgent({
   active,
+  notice,
   children,
 }: {
   active: boolean
+  /** Shown above the placeholder too, where there is no conversation header. */
+  notice?: ReactNode
   children: (header?: ReactNode) => ReactNode
 }) {
   const { research } = useHub()
@@ -128,8 +131,11 @@ export function HubAgent({
   if (!active) return <>{children()}</>
   if (!ready || !research)
     return (
-      <div className="hub-context">
-        {!ready ? '正在打开项目管理工作空间…' : '连接汇总仓库后可使用研发会话。'}
+      <div className="hub-agent-placeholder">
+        {notice}
+        <div className="hub-context">
+          {!ready ? '正在打开项目管理工作空间…' : '连接汇总仓库后可使用研发会话。'}
+        </div>
       </div>
     )
   return <ReadingPanel r={research}>{children}</ReadingPanel>

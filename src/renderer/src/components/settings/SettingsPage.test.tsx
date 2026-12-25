@@ -6,7 +6,14 @@ import { useSettingsStore } from '../../stores'
 import { useCommandStore } from '../../stores/command-store'
 import { SettingsPage } from './SettingsPage'
 import { SettingsAgentBanner } from './SettingsAgentBanner'
-import { useAppPageStore } from '../../stores/app-page-store'
+import {
+  registerSettingsLeaveGuard,
+  revealSettingsAgent,
+  settingsAgentYields,
+  useAppPageStore,
+} from '../../stores/app-page-store'
+import { isCommandBlockedBySettings } from '../../features/shortcuts/use-shortcut-router'
+import { showBotList } from '../../features/owner/bot-topbar-actions'
 import { useUIStore } from '../../stores/ui-store'
 import { revealProjectChat } from '../../features/agent-conversations/project-conversations'
 import { searchSettings, settingRoute, settingTarget } from './settings-search'
@@ -295,5 +302,62 @@ describe('统一三栏壳层模式', () => {
     expect(useAppPageStore.getState().page).toBe('settings')
     expect(useAppPageStore.getState().searchAgentOpen).toBe(false)
     expect(useUIStore.getState().agentPanelMode).toBe('right')
+  })
+
+  it('设置页只放行左右栏与对话快捷键，不操作被隐藏的工作台 Tab', () => {
+    expect(isCommandBlockedBySettings('workbench.closeTab')).toBe(false)
+    useAppPageStore.setState({ page: 'settings' })
+    for (const id of ['workbench.closeTab', 'workbench.save', 'tab.nextTab', 'editor.selectAll'])
+      expect(isCommandBlockedBySettings(id)).toBe(true)
+    for (const id of [
+      'workbench.toggleSidebar',
+      'workbench.toggleAgentPanel',
+      'agent.newConversation',
+    ])
+      expect(isCommandBlockedBySettings(id)).toBe(false)
+    expect(isCommandBlockedBySettings('agent.supplement', 'agent')).toBe(false)
+  })
+
+  it('草稿确认后继续打开 Bot 列表', () => {
+    useAppPageStore.setState({ page: 'settings' })
+    useUIStore.setState({ agentPanelMode: 'right', activePanel: 'files', sidebarVisible: false })
+    let proceed: (() => void) | undefined
+    const unregister = registerSettingsLeaveGuard((retry) => {
+      if (proceed) return false
+      proceed = retry
+      return true
+    })
+    try {
+      showBotList(true)
+      expect(useAppPageStore.getState().page).toBe('settings')
+      expect(useUIStore.getState().activePanel).toBe('files')
+      proceed!()
+      expect(useAppPageStore.getState().page).toBe('workbench')
+      expect(useUIStore.getState()).toMatchObject({ activePanel: 'bots', sidebarVisible: true })
+    } finally {
+      unregister()
+    }
+  })
+
+  it('窄窗口打开设置时右栏先让位，用户打开后保留到离开设置', () => {
+    vi.stubGlobal('window', { innerWidth: 640 })
+    try {
+      useAppPageStore.getState().openSettings()
+      expect(settingsAgentYields(useAppPageStore.getState(), 640)).toBe(true)
+      expect(settingsAgentYields(useAppPageStore.getState(), 1280)).toBe(false)
+      expect(revealSettingsAgent()).toBe(true)
+      expect(revealSettingsAgent()).toBe(false)
+      useAppPageStore.getState().openSettings('editor')
+      expect(settingsAgentYields(useAppPageStore.getState(), 640)).toBe(false)
+      useAppPageStore.getState().showWorkbench()
+      useAppPageStore.getState().openSettings()
+      expect(settingsAgentYields(useAppPageStore.getState(), 640)).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('横幅用固定空间名称，未打开项目时与状态栏一致', () => {
+    expect(renderToStaticMarkup(<SettingsAgentBanner />)).toContain('当前对话所属：未归档')
   })
 })

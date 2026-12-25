@@ -1,28 +1,14 @@
 import { type ActiveSettingsSection, useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import {
-  useFixedSpacesStore,
-  isHubWorkspace,
-} from '../../features/workspace-open/fixed-spaces-store'
-import { useInHosts } from '../../features/hosts/HostsRuntime'
+import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
+import { workspaceRefLabel } from '@shared/workspace-ref'
 
-function currentWorkspaceLabel(inHosts: boolean, hubWorkspace: boolean): string {
-  if (inHosts) return '主机'
-  if (hubWorkspace) return '项目管理'
-  const state = useWorkspaceStore.getState()
-  const ref = state.activeWorkspaceRef
-  const customName = state.settingsSnapshot?.settings.name?.trim()
-  if (customName) return customName
-  if (ref.kind === 'remote')
-    return ref.label || ref.path.split(/[\\/]/).filter(Boolean).at(-1) || ref.path || '远程项目'
-  if (ref.kind === 'local') {
-    const type = state.settingsSnapshot?.settings.type
-    if (type === 'diary') return '我的空间'
-    if (type === 'company') return '我的公司'
-    return ref.path.split(/[\\/]/).filter(Boolean).at(-1) || ref.path
-  }
-  return '本机'
-}
+const FIXED_SPACES = [
+  ['personal', '我的空间'],
+  ['company', '我的公司'],
+  ['hub', '项目管理'],
+  ['hosts', '主机'],
+] as const
 
 /** Studio 全局设置三栏模式下，右侧统一 Agent 面板顶部的作用域提示条。 */
 export function SettingsAgentBanner({
@@ -32,14 +18,16 @@ export function SettingsAgentBanner({
 } = {}): React.ReactElement {
   const storeSection = useAppPageStore((s) => s.settingsActiveSection)
   const section = sectionOverride ?? storeSection
-  const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  const settingsSnapshot = useWorkspaceStore((s) => s.settingsSnapshot)
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const snapshot = useWorkspaceStore((s) => s.settingsSnapshot)
   const spaces = useFixedSpacesStore((s) => s.spaces)
-  const inHosts = useInHosts()
-  const hubWorkspace = isHubWorkspace(activeWorkspaceRef, spaces)
-  // 订阅 settingsSnapshot / activeWorkspaceRef 变化，确保切换工作区时名称同步刷新。
-  void settingsSnapshot
-  const workspaceLabel = currentWorkspaceLabel(inHosts, hubWorkspace)
+  const path = ref.kind === 'local' ? ref.path : undefined
+  // 固定空间用顶栏的固定名称，其他项目用项目名。
+  const fixed = FIXED_SPACES.find(([role]) => path && spaces?.[role]?.workspacePath === path)
+  const workspaceLabel =
+    fixed?.[1] ??
+    ((path && snapshot?.workspacePath === path && snapshot.settings.name?.trim()) ||
+      workspaceRefLabel(ref))
   const sectionText = section
     ? `Studio 全局设置 › ${section.group} › ${section.label}`
     : 'Studio 全局设置'

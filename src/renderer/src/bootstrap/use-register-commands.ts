@@ -5,6 +5,7 @@ import { trackRecentTabs } from './commands/terminal-navigation'
 import { useEffect } from 'react'
 import { useCommandStore } from '../stores/command-store'
 import { useTabStore } from '../stores/tab-store'
+import { revealSettingsAgent } from '../stores/app-page-store'
 import { useUIStore } from '../stores/ui-store'
 import { createAgentCommands } from './commands/agent-commands'
 import { createVoiceInputCommands } from '../features/voice-input/voice-input-commands'
@@ -39,6 +40,7 @@ export function useRegisterCommands(): void {
       ...createViewCommands({
         toggleSidebar,
         toggleAgentPanel: () => {
+          if (revealSettingsAgent()) return useUIStore.getState().showAgentChat()
           toggleAgentPanel()
           const { activeTabId, setTabLayout } = useTabStore.getState()
           if (activeTabId)

@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react'
-import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { SettingsPage } from './SettingsPage'
 import './studio-settings-panel.css'
@@ -20,8 +19,7 @@ export function StudioSettingsPanel({
   const section = useAppPageStore((s) => s.settingsSection)
   const request = useAppPageStore((s) => s.settingsRequest)
   const close = useAppPageStore((s) => s.showWorkbench)
-  // 设置页打开时隐藏原生浏览器视图，防止浮在设置表单上方。
-  useFloatingSurfaceRegistration(open)
+  // 原生浏览器视图由 App 按当前页面隐藏。这里不登记为浮层，否则右栏的快捷键会全部失效。
   if (!open) return null
   return (
     <section id="studio-settings-page" className="studio-settings-panel" aria-label="Studio 设置">

@@ -17,7 +17,7 @@ try {
     ['build', '--outDir', process.env.DIARY_BUILD],
     { stdio: ['ignore', 'ignore', 'inherit'] },
   )
-  session = await makeHome(root, 'studio')
+  session = await makeHome(root, 'studio', { browserAutomationMode: 'legacy-cdp' })
   const page = await session.launch({
     HOME: session.home,
     CODEX_HOME: join(root, 'codex'),
@@ -119,7 +119,7 @@ try {
   await page.locator('.settings-search-result').filter({ hasText: '个人微信' }).click()
   await checkSettings()
   await page
-    .locator('.studio-settings-panel > header')
+    .locator('.studio-settings-center-header')
     .getByRole('button', { name: '返回工作台' })
     .click()
   await editor.waitFor()

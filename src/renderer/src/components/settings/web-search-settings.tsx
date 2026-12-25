@@ -12,7 +12,7 @@ import {
   type WebSearchStatus,
   type ProviderAction,
 } from '@shared/web-search/web-search-types'
-import { useAppPageStore } from '../../stores/app-page-store'
+import { closeSearchAgent, useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { SearchProposalContext, type SearchProposal } from './search-proposal'
 import { SearchProviderTable } from './search-provider-table'
@@ -75,7 +75,11 @@ export function WebSearchConnectionForm({
     onDirtyChange(dirty || hasInput)
     return () => onDirtyChange(false)
   }, [dirty, hasInput, onDirtyChange])
-  useEffect(() => () => useAppPageStore.setState({ searchAgentOpen: false }), [])
+  useEffect(() => () => void closeSearchAgent(), [])
+  // 抽屉只支持本地项目。切到远程项目后收起它，否则统一右栏会一直被它挡住。
+  useEffect(() => {
+    if (!local) closeSearchAgent()
+  }, [local])
   if (!status && searchFailed)
     return (
       <p role="alert">
@@ -328,9 +332,7 @@ export function WebSearchConnectionForm({
           <aside className="ws-agent">
             <header>
               <b>当前项目会话</b>
-              <button onClick={() => useAppPageStore.setState({ searchAgentOpen: false })}>
-                收起 ×
-              </button>
+              <button onClick={closeSearchAgent}>收起 ×</button>
             </header>
             <p>试试“优先使用 Tavily 搜索”。不要在会话中填写密钥。更改默认策略需要手动确认。</p>
             <SearchProposalContext.Provider value={review}>

@@ -20,6 +20,8 @@ import {
 import { terminalContextTarget } from '../context-actions/terminal-context-surface'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
 import { isElementShown } from '../markdown/markdown-navigation'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { VOICE_INPUT_TOGGLE_COMMAND } from '../voice-input/voice-input-commands'
 import { isAnyFloatingSurfaceOpen } from '../../components/common/floating-surface-registry'
 import { resolveEffectiveKeybindings } from './keybinding-resolver'
 import type { EffectiveKeybinding } from './keybinding-resolver'
@@ -152,6 +154,23 @@ export function shouldSuppressShortcutForUi(input: {
   return input.contextMenuOpen || input.floatingSurfaceOpen || input.dialogOpen
 }
 
+/** Studio 设置里能用的快捷键：只操作左右栏和右侧对话，不动被隐藏的工作台 Tab。 */
+const SETTINGS_PAGE_COMMANDS = new Set([
+  'workbench.toggleSidebar',
+  'workbench.toggleAgentPanel',
+  'agent.newConversation',
+  'agent.showConversations',
+  VOICE_INPUT_TOGGLE_COMMAND,
+])
+
+export function isCommandBlockedBySettings(commandId: string, scope?: ShortcutScope): boolean {
+  return (
+    useAppPageStore.getState().page === 'settings' &&
+    scope !== 'agent' &&
+    !SETTINGS_PAGE_COMMANDS.has(commandId)
+  )
+}
+
 const FOCUS_COMPOSER_COMMAND = 'agent.focusComposer'
 
 function isBlankDocument(target: EventTarget | null): boolean {
@@ -267,6 +286,7 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       }
       if (
         isShortcutCaptureActive() ||
+        isCommandBlockedBySettings(id) ||
         useCommandStore.getState().paletteOpen ||
         useContextMenuStore.getState().open ||
         isAnyFloatingSurfaceOpen() ||
@@ -285,6 +305,7 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
     const hold = createCommandHoldHint({
       canShow: () =>
         Boolean(pendingHelp) &&
+        useAppPageStore.getState().page !== 'settings' &&
         (useTabStore.getState().activeTabId ?? null) === pendingHelp?.tabId &&
         !useCommandStore.getState().paletteOpen &&
         !useContextMenuStore.getState().open &&
@@ -413,7 +434,7 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
         editing,
         isShortcutBindingAvailable,
       )
-      if (!binding) return
+      if (!binding || isCommandBlockedBySettings(binding.commandId, binding.scope)) return
       if (
         binding.commandId === 'window.reload' &&
         useTabStore.getState().getActiveTab()?.type === 'browser'

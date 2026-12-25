@@ -8,6 +8,7 @@ import {
 import type { Command } from '../../stores/command-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCclinkStore } from '../../stores/cclink-store'
+import { revealSettingsAgent } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import {
@@ -138,7 +139,10 @@ export function createAgentCommands(): Command[] {
       ...macShortcut('global'),
       label: '打开项目会话列表',
       category: 'Agent',
-      action: () => useUIStore.getState().showAgentSessions(),
+      action: () => {
+        revealSettingsAgent()
+        useUIStore.getState().showAgentSessions()
+      },
     },
     {
       // Plain Enter on a blank workbench is routed here by the shortcut router. It is a fixed
@@ -161,6 +165,7 @@ export function createAgentCommands(): Command[] {
         const target = captureActiveWorkspaceTarget()
         const activeWorkspaceRef = target.ref
         cancelPendingDeskSelection()
+        revealSettingsAgent()
         revealChatLayout()
         if (activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'codexhost') {
           // CodexHost creates the session with its first message, so this only opens a blank draft.

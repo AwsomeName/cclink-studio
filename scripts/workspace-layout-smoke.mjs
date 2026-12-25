@@ -33,6 +33,9 @@ await Promise.all(
 )
 // 沿用 restore-smoke 的测试登记：只授权本次创建的目录，不修改应用权限入口。
 await mkdir(join(evidenceDir, 'user-data'))
+// Playwright 需要 DevTools 端口；默认的按需自动化模式不会打开它。
+const automationSettings = JSON.stringify({ browserAutomationMode: 'legacy-cdp' })
+await writeFile(join(evidenceDir, 'user-data', 'settings.json'), automationSettings)
 await writeFile(
   join(evidenceDir, 'user-data', 'workspace-state.json'),
   JSON.stringify({
@@ -71,6 +74,7 @@ process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT = String(rendererPort)
 const { logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
 const controlledUserData = join(evidenceDir, 'controlled-user-data')
 await mkdir(controlledUserData)
+await writeFile(join(controlledUserData, 'settings.json'), automationSettings)
 await writeFile(
   join(controlledUserData, 'workspace-state.json'),
   await readFile(join(evidenceDir, 'user-data', 'workspace-state.json')),

@@ -308,8 +308,8 @@
     position: absolute;
     z-index: 10;
     right: 0;
-    top: 80px;
-    bottom: 25px;
+    top: 0;
+    bottom: 0;
     width: min(420px, 90vw);
     box-shadow: -6px 0 22px #0003;
   }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { isBrowserPageCommand } from '@shared/ipc/browser'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { isAnyFloatingSurfaceOpen } from '../../components/common/floating-surface-registry'
 import { useToastStore } from '../../components/common/Toast'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
@@ -121,6 +122,7 @@ export function useBrowserFindBridge(): void {
           !useCommandStore.getState().paletteOpen &&
           !useContextMenuStore.getState().open &&
           !isAnyFloatingSurfaceOpen() &&
+          useAppPageStore.getState().page !== 'settings' &&
           !document.querySelector('[role="dialog"],[aria-modal="true"]')
         )
       }

@@ -45,6 +45,7 @@
   padding: 4px 8px 6px;
   font-size: 12.5px;
   color: var(--text-primary);
+  white-space: nowrap;
   flex-shrink: 0;
 }
 .studio-settings-scope-pill {
@@ -122,6 +123,8 @@
   }
 }
 .studio-settings-panel-body {
+  /* 窄窗口下联网搜索抽屉以此定位。 */
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -163,6 +166,7 @@
   background: color-mix(in srgb, var(--bg-sidebar) 75%, var(--bg-workbench));
   font-size: 11.5px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
   flex-shrink: 0;
 }
 .settings-agent-banner strong {
@@ -171,4 +175,9 @@
 }
 .settings-agent-banner span {
   color: var(--text-secondary);
+}
+
+/* 工作台左栏和设置导航都不是 .main-area 的直接子元素，拖拽调宽时同样要关掉过渡。 */
+body.is-resizing-panels .main-area .workspace-sidebar-shell {
+  transition: none !important;
 }

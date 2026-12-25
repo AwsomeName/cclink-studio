@@ -17,6 +17,8 @@ export interface PanelLayoutInput {
   agentPanelWidth: number
   agentInRight: boolean
   agentListOnly?: boolean
+  /** Defaults to the workbench minimum; settings forms need more room. */
+  minCenterWidth?: number
 }
 
 export interface PanelLayout {
@@ -35,6 +37,7 @@ export function getPanelLayout(
     agentPanelWidth,
     agentInRight,
     agentListOnly,
+    minCenterWidth = MIN_WORKBENCH_WIDTH,
   }: PanelLayoutInput,
   retainedAgentWidth?: number,
 ): PanelLayout {
@@ -43,7 +46,7 @@ export function getPanelLayout(
   const budget =
     (Number.isFinite(viewportWidth) ? Math.max(0, viewportWidth) : 0) -
     (Number(sidebarContentVisible) + Number(agentInRight)) * RESIZE_HANDLE_WIDTH -
-    MIN_WORKBENCH_WIDTH
+    minCenterWidth
   const sidebarBounds = {
     min: MIN_SIDEBAR_WIDTH,
     max: Math.max(
