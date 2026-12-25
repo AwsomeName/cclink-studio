@@ -51,6 +51,7 @@ export const webSearchSettingsInputSchema = z
         codex: z.boolean(),
         claudeCode: z.boolean(),
         opencode: z.boolean().optional(),
+        agy: z.boolean().optional(),
         owner: z.boolean(),
       })
       .strict(),

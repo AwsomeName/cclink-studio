@@ -711,16 +711,19 @@ export function agySlotStatus(
       : null
     return result('exhausted', clock ? `额度耗尽 · ${clock} 恢复` : '额度耗尽')
   }
-  for (const pool of ['gemini', 'claude-gpt'] as const) {
+  // One pool can be spent while the slot still works, and agy's default model may be in that pool.
+  const parts = (['gemini', 'claude-gpt'] as const).flatMap((pool) => {
     const used = windows
       .filter((w) => agyPoolId(w) === pool && !isWindowStale(w, now) && w.usedPercent !== null)
       .map((w) => w.usedPercent!)
-    if (used.length && Math.max(...used) < 100)
-      return result(
-        'ready',
-        `${pool === 'gemini' ? 'Gemini' : '共用池'} 剩 ${Math.floor(100 - Math.max(...used))}%`,
-      )
-  }
+    if (!used.length) return []
+    const left = Math.floor(100 - Math.max(...used))
+    const name = pool === 'gemini' ? 'Gemini' : '共用池'
+    return [{ spent: left <= 0, text: left <= 0 ? `${name} 已用完` : `${name} 剩 ${left}%` }]
+  })
+  if (parts.some((part) => part.spent))
+    return result('ready', parts.map((part) => part.text).join(' · '))
+  if (parts.length) return result('ready', parts[0].text)
   return result('ready')
 }
 

@@ -152,6 +152,51 @@ describe('agy in an ordinary chat', () => {
     expect(approved.result()).toContain('allowed')
   })
 
+  it('applies the same boundary without a project and keeps files written there', async () => {
+    const t = await setup()
+    const none = { workspacePath: undefined }
+    await t.send(call(write(join(t.root, 'outside'))), 'auto', none)
+    expect(t.result()).toContain('只允许访问本会话工作目录内的文件')
+    await t.send(call(write(join(t.root, 'outside'))), 'full', none)
+    expect(t.result()).toContain('allowed')
+    await t.send('CWD', 'full', none)
+    const cwd = t.result()
+    expect(cwd).toContain('agy-chat-')
+    // Empty directories do not pile up; one with the user's files stays and is used again.
+    await expect(access(cwd)).rejects.toThrow()
+    await mkdir(cwd)
+    await writeFile(join(cwd, 'kept.txt'), 'x')
+    await t.send('CWD', 'full', none)
+    expect(t.result()).toBe(cwd)
+    expect(await readFile(join(cwd, 'kept.txt'), 'utf8')).toBe('x')
+  })
+
+  it.each(['full', 'auto', 'strict'] as const)(
+    'keeps a turn to the target the user chose (%s)',
+    async (mode) => {
+      const t = await setup({ approve: true })
+      const calls = [
+        write(join(t.project, 'a')),
+        command('ls'),
+        { name: 'unknown_tool', kind: 'other', rawInput: {} },
+      ]
+      for (const tool of calls) {
+        await t.send(call(tool), mode, { forceVisibleBrowser: true })
+        expect(t.result()).toContain('本轮用户限定了操作目标')
+      }
+      t.backend.setScope({ kind: 'editor' })
+      for (const tool of calls) {
+        await t.send(call(tool), mode)
+        expect(t.result()).toContain('本轮用户限定了操作目标')
+      }
+      expect(t.asked).toEqual([])
+      // Lifting the limit applies from the next turn.
+      t.backend.setScope({ kind: 'all' })
+      await t.send(call(calls[0]), mode)
+      expect(t.result()).toContain('allowed')
+    },
+  )
+
   it('rejects a Studio tool that this turn does not have', async () => {
     const t = await setup()
     await t.send('STUDIO missing_tool', 'full')
@@ -247,6 +292,14 @@ describe.skipIf(!real)('real agy', () => {
     expect(t.events.some((e) => e.data?.event?.type === 'notice')).toBe(true)
   }, 120_000)
 
+  it('continues a chat without a project', async () => {
+    const t = await setup({ real: true })
+    const none = { workspacePath: undefined }
+    await t.send('记住代码 PLUM-3391。只回复 OK。', 'full', none)
+    await t.send('刚才的代码是什么？只回复代码。', 'full', none)
+    expect(t.result()).toContain('PLUM-3391')
+  }, 120_000)
+
   it('stops a running command', async () => {
     const t = await setup({ real: true })
     const done = join(t.project, 'done')
@@ -268,7 +321,7 @@ import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')
 const sessionId = 'fake-session'
-let opened, mode = 'auto', server, prompt, text, step = 0
+let opened, cwd, mode = 'auto', server, prompt, text, step = 0
 const say = (t) => send({ method: 'session/update', params: { sessionId, update: {
   sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } } } })
 const end = (stopReason) => { send({ id: prompt, result: { stopReason } }); prompt = undefined }
@@ -293,6 +346,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } }, authMethods: [] } })
   else if (method === 'session/new' || method === 'session/resume') {
     opened = method.slice(8)
+    cwd = params.cwd
     server = params.mcpServers[0].name
     send({ id, result: { ...(opened === 'new' ? { sessionId } : {}), configOptions: options() } })
   } else if (method === 'session/set_config_option') {
@@ -313,6 +367,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (call) ask(JSON.parse(call[1]))
     else if (studio) ask({ rawInput: { ServerName: server, ToolName: studio[1], Arguments: {} } })
+    else if (text === 'CWD') { say(cwd); end('end_turn') }
     else if (text.includes('STATE')) { say(opened + ' mode=' + mode); end('end_turn') }
     else finish()
   } else if (id === 'ask') {

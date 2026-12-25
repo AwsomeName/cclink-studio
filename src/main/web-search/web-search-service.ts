@@ -466,7 +466,7 @@ export class WebSearchService {
     const backend =
       source === 'claude-code'
         ? 'claudeCode'
-        : source === 'codex' || source === 'opencode'
+        : source === 'codex' || source === 'opencode' || source === 'agy'
           ? source
           : 'owner'
     // These two callers are user-facing surfaces, not agents. Both still obey service and usage limits.

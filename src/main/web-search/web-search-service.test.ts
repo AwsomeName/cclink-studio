@@ -150,15 +150,18 @@ describe('WebSearchToolModule visibility', () => {
     expect(module.isVisible({ agentBackend: 'codex' })).toBe(true)
     expect(module.isVisible({ agentBackend: 'claude-code' })).toBe(false)
     expect(module.isVisible({ agentBackend: 'opencode' })).toBe(true)
+    expect(module.isVisible({ agentBackend: 'agy' })).toBe(true)
     await service.saveSettings({
       ...DEFAULT_WEB_SEARCH_SETTINGS,
       enabled: true,
-      backends: { ...DEFAULT_WEB_SEARCH_SETTINGS.backends, opencode: false },
+      backends: { ...DEFAULT_WEB_SEARCH_SETTINGS.backends, opencode: false, agy: false },
     })
     expect(module.isVisible({ agentBackend: 'opencode' })).toBe(false)
-    await expect(service.search({ query: 'x' }, { source: 'opencode' })).rejects.toMatchObject({
-      code: 'DISABLED',
-    })
+    expect(module.isVisible({ agentBackend: 'agy' })).toBe(false)
+    for (const source of ['opencode', 'agy'] as const)
+      await expect(service.search({ query: 'x' }, { source })).rejects.toMatchObject({
+        code: 'DISABLED',
+      })
 
     expect(module.isVisible({ agentBackend: 'codex', forceVisibleBrowser: true })).toBe(false)
     expect(module.isVisible({})).toBe(false)

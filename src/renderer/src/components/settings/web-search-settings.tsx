@@ -299,7 +299,7 @@ export function WebSearchConnectionForm({
         <div className="mc-row">
           <div className="mc-inline">
             允许调用{' '}
-            {(['codex', 'claudeCode', 'opencode', 'owner'] as const).map((k, i) => (
+            {(['codex', 'claudeCode', 'opencode', 'agy', 'owner'] as const).map((k, i) => (
               <label key={k}>
                 <input
                   type="checkbox"
@@ -308,7 +308,7 @@ export function WebSearchConnectionForm({
                     update({ backends: { ...settings.backends, [k]: e.target.checked } })
                   }
                 />{' '}
-                {['Codex', '内置 Claude Code', 'OpenCode', 'Bot'][i]}
+                {['Codex', '内置 Claude Code', 'OpenCode', 'agy', 'Bot'][i]}
               </label>
             ))}
           </div>

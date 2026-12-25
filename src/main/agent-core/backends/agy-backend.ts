@@ -11,7 +11,7 @@ import type {
 } from '@agentclientprotocol/sdk'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, realpath, rm, rmdir } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -58,14 +58,13 @@ export class AgyBackend extends AcpChatBackend {
     const executable = await this.resolveExecutable()
     if (!executable) throw Error('未找到 agy，请先在本机安装并登录')
     const project = backendWorkspacePath(o)
-    let scratch: string | undefined
-    if (!project) {
-      await mkdir(this.config.agy.workspaceRoot, { recursive: true, mode: 0o700 })
-      scratch = await mkdtemp(join(this.config.agy.workspaceRoot, 'agy-chat-'))
-    }
+    const key = createHash('sha256').update(id).digest('hex').slice(0, 10)
+    // Without a project the chat keeps one directory, so files written there survive the turn.
+    const scratch = project ? undefined : join(this.config.agy.workspaceRoot, 'agy-chat-' + key)
+    if (scratch) await mkdir(scratch, { recursive: true, mode: 0o700 })
     const cwd = await realpath(project || scratch!)
     // agy caches tool descriptions per server name; chats must not overwrite each other's.
-    const server = 'cclink_studio_' + createHash('sha256').update(id).digest('hex').slice(0, 10)
+    const server = 'cclink_studio_' + key
     const cache = join(MCP_CACHE, server)
     // agy writes inside TMPDIR without asking. Give it a directory of its own, so files elsewhere
     // in the system temp folder (including a project there) still reach the permission check.
@@ -149,6 +148,7 @@ export class AgyBackend extends AcpChatBackend {
         { onPermission: permission, onUpdate: update, onExit: () => {} },
         { detached: true, environment: { TMPDIR: temporary } },
       )
+      signal.throwIfAborted()
       const { agent } = acp.connection
       const mcpServers = [
         {
@@ -196,7 +196,7 @@ export class AgyBackend extends AcpChatBackend {
         o.agentProfile?.systemInstructions,
         project
           ? `当前 Studio 项目根目录为 ${cwd}。`
-          : '当前会话没有绑定项目，访问文件请使用绝对路径。',
+          : `当前会话没有绑定项目，工作目录为 ${cwd}。访问其他位置请使用绝对路径。`,
         `Studio 的浏览器、编辑器、提醒等能力由 MCP 服务器 ${server} 提供，需要时直接调用。`,
         this.scope.kind !== 'all' || o.forceVisibleBrowser
           ? '本轮用户限定了操作目标，只使用该 MCP 服务器提供的工具。'
@@ -247,7 +247,8 @@ export class AgyBackend extends AcpChatBackend {
       if (acp) await stopProcess(acp, signal.aborted, await commands)
       if (token) await this.host.cancelToolSession(token)
       await rm(cache, { recursive: true, force: true }).catch(() => {})
-      if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => {})
+      // Only removes it when empty.
+      if (scratch) await rmdir(scratch).catch(() => {})
     }
   }
 
@@ -264,30 +265,36 @@ export class AgyBackend extends AcpChatBackend {
       return studioTools.has(request.tool)
         ? { behavior: 'allow' as const, reason: undefined }
         : { behavior: 'deny' as const, reason: '本轮没有这个 Studio 工具' }
+    // The user chose this turn's target; other agents run such a turn without native tools too.
+    if (context.forceVisibleBrowser || this.scope.kind !== 'all')
+      return {
+        behavior: 'deny' as const,
+        reason: `本轮用户限定了操作目标，请只使用 MCP 服务器 ${server} 提供的工具，失败时如实说明`,
+      }
     if (request.via === 'classified')
       return this.host.authorizeClassifiedTool({ ...request, context })
     let { params } = request
     const workspace = context.trustedWorkspace
-    if (workspace?.kind === 'local') {
-      const policy = await resolveWorkspaceToolInput(
-        request.toolName,
-        params,
-        cwd,
-        undefined,
-        workspace.machineAccess,
-        !workspace.machineAccess && this.host.hasFullLocalAccess(context),
-      )
-      if (policy.escapedPath || policy.error)
-        return {
-          behavior: 'deny' as const,
-          reason: policy.error
-            ? '无法安全验证文件路径'
-            : workspace.machineAccess
-              ? `不能修改 Studio 自己的数据目录：${policy.escapedPath}`
-              : `当前权限档只允许访问本项目内的文件：${policy.escapedPath}`,
-        }
-      params = policy.updatedInput ?? params
-    }
+    const machineAccess = workspace?.kind === 'local' ? workspace.machineAccess : undefined
+    // Applies without a project as well: only full access reaches beyond the working directory.
+    const policy = await resolveWorkspaceToolInput(
+      request.toolName,
+      params,
+      cwd,
+      undefined,
+      machineAccess,
+      !machineAccess && this.host.hasFullLocalAccess(context),
+    )
+    if (policy.escapedPath || policy.error)
+      return {
+        behavior: 'deny' as const,
+        reason: policy.error
+          ? '无法安全验证文件路径'
+          : machineAccess
+            ? `不能修改 Studio 自己的数据目录：${policy.escapedPath}`
+            : `当前权限档只允许访问${workspace?.kind === 'local' ? '本项目' : '本会话工作目录'}内的文件：${policy.escapedPath}`,
+      }
+    params = policy.updatedInput ?? params
     return this.host.authorizeSdkTool({
       toolName: request.toolName,
       params,

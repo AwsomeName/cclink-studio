@@ -756,9 +756,13 @@ describe('agySlotStatus', () => {
   it('显示额度池剩余量，一个池用完不算整体耗尽', () => {
     expect(slot([gemini(20), gemini(55, { periodType: 'weekly' }), shared(100)])).toMatchObject({
       state: 'ready',
-      text: 'Gemini 剩 45%',
+      text: 'Gemini 剩 45% · 共用池 已用完',
     })
-    expect(slot([gemini(100), shared(30)])).toMatchObject({ state: 'ready', text: '共用池 剩 70%' })
+    expect(slot([gemini(100), shared(30)])).toMatchObject({
+      state: 'ready',
+      text: 'Gemini 已用完 · 共用池 剩 70%',
+    })
+    expect(slot([gemini(20), shared(30)]).text).toBe('Gemini 剩 80%')
   })
   it('全部用完时给出最早恢复的池，且该池取最晚的窗口', () => {
     const at = (hour: number) => ({ resetsAt: `2026-12-06T${hour}:00:00Z` })

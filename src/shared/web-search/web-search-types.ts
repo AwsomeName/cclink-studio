@@ -72,6 +72,7 @@ export interface WebSearchBackendAccess {
   codex: boolean
   claudeCode: boolean
   opencode?: boolean
+  agy?: boolean
   owner: boolean
 }
 
@@ -79,7 +80,8 @@ export function webSearchBackendEnabled(
   backends: WebSearchBackendAccess,
   key: keyof WebSearchBackendAccess,
 ) {
-  return backends[key] ?? key === 'opencode'
+  // Keys added later are missing from saved settings and start switched on.
+  return backends[key] ?? (key === 'opencode' || key === 'agy')
 }
 
 export type WebSearchKeySource = 'agent' | 'own'

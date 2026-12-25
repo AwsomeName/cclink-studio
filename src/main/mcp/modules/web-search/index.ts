@@ -123,7 +123,8 @@ export class WebSearchToolModule implements ToolModule {
     const source = sourceOf(context)
     if (source === 'owner' || source === 'decision')
       return context.webSearchAllowed === true && this.service.isAvailableFor('owner')
-    if (source === 'codex' || source === 'opencode') return this.service.isAvailableFor(source)
+    if (source === 'codex' || source === 'opencode' || source === 'agy')
+      return this.service.isAvailableFor(source)
     if (source === 'claude-code') return this.service.isAvailableFor('claudeCode')
     return false
   }

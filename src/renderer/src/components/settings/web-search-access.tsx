@@ -14,6 +14,7 @@ const ROWS: Array<{ key: keyof WebSearchBackendAccess; label: string; note: stri
     note: '使用 DeepSeek 模型时 Claude Code 已有内置搜索，默认不重复提供。',
   },
   { key: 'opencode', label: 'OpenCode', note: '使用相同的 Studio 搜索服务和额度。' },
+  { key: 'agy', label: 'agy', note: 'agy 自带搜索不受此开关影响，这里只控制 Studio 搜索服务。' },
   { key: 'owner', label: 'Bot 调研', note: '每个事务仍需在简报里勾选“允许联网搜索”。' },
 ]
 
