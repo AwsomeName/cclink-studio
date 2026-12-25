@@ -16,6 +16,11 @@ const origin =
   process.argv.find((arg) => arg.startsWith('--renderer='))?.slice(11) || 'http://localhost:5173'
 await symlink(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir')
 await mkdir(join(dir, 'user-data'))
+// Playwright 要靠调试端口连接 Electron，产品默认已改为按需接管、不开端口。
+await writeFile(
+  join(dir, 'user-data', 'settings.json'),
+  JSON.stringify({ browserAutomationMode: 'legacy-cdp', componentSetupPageSeenVersion: 99 }),
+)
 const localPath = join(dir, 'local-workspace')
 await mkdir(localPath)
 await writeFile(
@@ -218,21 +223,26 @@ try {
     await useCclinkStore.getState().loadSessions(ref)
   }, ref)
   const list = page.locator('.agent-navigation-list')
-  const running = list.locator('[data-session-id="running"]')
-  await running.getByRole('button', { name: '停止', exact: true }).waitFor()
-  assert(await running.getByRole('button', { name: '删除', exact: true }).isDisabled())
+  const row = (id) =>
+    list
+      .locator('.conversation-managed-row')
+      .filter({ has: page.locator(`[data-conversation-id="${id}"]`) })
+  const running = row('running')
+  await running.getByRole('button', { name: '停止运行', exact: true }).waitFor()
+  assert(await running.getByRole('button', { name: '删除远程会话', exact: true }).isDisabled())
   const geometry = await list.evaluate((list) => {
     const bounds = list.getBoundingClientRect()
     return {
       width: bounds.width,
       contentWidth: list.scrollWidth,
-      rows: [...list.querySelectorAll('.remote-session-row')].map((row) => ({
+      rows: [...list.querySelectorAll('.conversation-managed-row')].map((row) => ({
         height: row.getBoundingClientRect().height,
         buttonsInside: [...row.querySelectorAll('button')].every(
           (b) => b.getBoundingClientRect().right <= bounds.right + 1,
         ),
         titleEllipsis:
-          getComputedStyle(row.querySelector('.remote-session-title')).textOverflow === 'ellipsis',
+          getComputedStyle(row.querySelector('.session-sidebar-row-title')).textOverflow ===
+          'ellipsis',
       })),
     }
   })
@@ -241,7 +251,7 @@ try {
     JSON.stringify(geometry),
   )
   assert(geometry.contentWidth <= geometry.width + 1, JSON.stringify(geometry))
-  await list.locator('.remote-sessions-sidebar').screenshot({ path: join(dir, 'session-list.png') })
+  await list.locator('.sidebar-section').screenshot({ path: join(dir, 'session-list.png') })
   await page.screenshot({ path: join(dir, 'sessions-before.png') })
   for (const width of [250, 350]) {
     await page.evaluate(
@@ -256,7 +266,7 @@ try {
     )
     assert(
       await list.evaluate((list) =>
-        [...list.querySelectorAll('.remote-session-actions button')].every(
+        [...list.querySelectorAll('.conversation-row-tools button')].every(
           (button) =>
             button.getBoundingClientRect().right <= list.getBoundingClientRect().right + 1,
         ),
@@ -265,9 +275,9 @@ try {
   }
   await page.evaluate(() => window.controlsSmoke.useUIStore.getState().setAgentListWidth(200))
   const navigation = await runSessionNavigationParitySmoke({ page, app, ref, localPath, dir })
-  await running.getByRole('button', { name: '停止', exact: true }).click()
+  await running.getByRole('button', { name: '停止运行', exact: true }).click()
   await page.getByText('远端已接受停止请求，等待任务结束', { exact: true }).waitFor()
-  assert(await running.getByRole('button', { name: '删除', exact: true }).isDisabled())
+  assert(await running.getByRole('button', { name: '删除远程会话', exact: true }).isDisabled())
   assert.equal(
     await app.evaluate(
       () => globalThis.controlsSent.filter((m) => m.cc_type === 'cancel_generation').length,
@@ -280,35 +290,37 @@ try {
       window.controlsSmoke.useCclinkStore.getState().sessions.find((s) => s.id === 'running')
         ?.status === 'idle',
   )
-  const idle = list.locator('[data-session-id="idle"]')
-  await idle.getByRole('button', { name: '删除', exact: true }).click()
-  await idle.getByRole('button', { name: '取消', exact: true }).click()
+  const idle = row('idle')
+  const confirm = list.getByRole('group', { name: '删除远程会话确认', exact: true })
+  await idle.getByRole('button', { name: '删除远程会话', exact: true }).click()
+  await confirm.getByRole('button', { name: '取消', exact: true }).click()
   assert.equal(
     await app.evaluate(
       () => globalThis.controlsSent.filter((m) => m.cc_type === 'session_delete').length,
     ),
     0,
   )
-  await idle.getByRole('button', { name: '删除', exact: true }).click()
+  await idle.getByRole('button', { name: '删除远程会话', exact: true }).click()
   await app.evaluate(() => {
     globalThis.controlsOffline = true
   })
-  await idle.getByRole('button', { name: '确认删除', exact: true }).click()
+  await confirm.getByRole('button', { name: '确认删除', exact: true }).click()
   await list.getByRole('alert').filter({ hasText: '远程设备离线' }).waitFor()
-  assert.equal(await idle.count(), 1)
+  assert.equal(await confirm.count(), 1)
   await app.evaluate(() => {
     globalThis.controlsOffline = false
   })
-  await idle.getByRole('button', { name: '确认删除', exact: true }).click()
-  await idle.waitFor({ state: 'detached' })
+  await confirm.getByRole('button', { name: '确认删除', exact: true }).click()
+  await confirm.waitFor({ state: 'detached' })
+  assert.equal(await idle.count(), 0)
   assert.equal(
     await app.evaluate(
       () => globalThis.controlsSent.filter((m) => m.cc_type === 'session_delete').length,
     ),
     1,
   )
-  await list.getByRole('button', { name: '查看已归档会话', exact: true }).click()
-  await list.locator('[data-session-id="archived"] .remote-session-open').click()
+  await list.getByRole('button', { name: /^已归档/ }).click()
+  await list.locator('[data-conversation-id="archived"]').click()
   await page.waitForFunction(
     () =>
       document.querySelector('.agent-workspace-chat .agent-panel-heading strong')?.textContent ===
@@ -318,18 +330,14 @@ try {
     await page.evaluate(() => window.controlsSmoke.useCclinkStore.getState().selectedSessionId),
     'archived',
   )
-  await list.getByRole('button', { name: '返回当前会话', exact: true }).click()
-  await list
-    .locator('[data-session-id="archived"]')
-    .getByRole('button', { name: '归档', exact: true })
-    .click()
-  await list.getByRole('button', { name: '查看已归档会话', exact: true }).click()
-  await list
-    .locator('[data-session-id="archived"]')
-    .getByRole('button', { name: '恢复', exact: true })
-    .click()
-  await list.getByRole('button', { name: '返回当前会话', exact: true }).click()
-  await list.locator('[data-session-id="archived"]').waitFor()
+  // Opening a session returned to the chat; the list starts again with the current sessions.
+  await page.getByRole('button', { name: '项目会话列表', exact: true }).click()
+  await list.getByRole('button', { name: '全部', exact: true }).click()
+  await row('archived').getByRole('button', { name: '归档会话', exact: true }).click()
+  await list.getByRole('button', { name: /^已归档/ }).click()
+  await row('archived').getByRole('button', { name: '恢复会话', exact: true }).click()
+  await list.getByRole('button', { name: '全部', exact: true }).click()
+  await row('archived').waitFor()
   await page.screenshot({ path: join(dir, 'sessions-after.png') })
   const results = { ok: true, geometry, navigation, artifacts: dir }
   await writeFile(join(dir, 'results.json'), JSON.stringify(results, null, 2))

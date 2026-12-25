@@ -17,7 +17,7 @@
 - 列表宽度和收放由 UIStore 的工作空间布局分区保存，窄窗口抽屉为临时呈现。
 - `agent.newConversation` 是唯一新建命令，执行时按当前工作空间类型路由；不创建远程工作空间下的伪本地会话。
 - 本地 `agent-store` 与远程 `cclink-store` 继续分别拥有各自状态。统一组件不持久化第二份会话数据，也不改变 `RemoteWorkspaceRef` 边界。
-- 远程 Agent 聊天区保留状态、设备信息和诊断；完整列表复用 `RemoteSessionsSidebar`。
+- 远程 Agent 聊天区保留状态、设备信息和诊断；完整列表与本地、CodexHost 项目共用 `ProjectSessionList`。
 - CCLink 远程服务在首条用户消息时生成最多 30 个字符的标题；同步只返回占位标题时保留本机已有的明确标题，远端返回明确标题时仍采用远端事实。
 
 ## 失败降级与边界

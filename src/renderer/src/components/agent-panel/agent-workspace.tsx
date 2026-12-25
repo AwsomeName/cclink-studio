@@ -1,27 +1,13 @@
-import { useContext, useLayoutEffect, useRef } from 'react'
+import { useContext } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import { useAgentStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
-import {
-  conversationsByActivity,
-  LocalSessionsList,
-  type WorkspaceConversationGroups,
-} from '../../features/agent-conversations/local-session-sidebar'
-import { RemoteSessionsSidebar } from '../../features/cclink-remote/RemoteSessionsSidebar'
-import {
-  CodexHostSessionsList,
-  useCodexHostActivityCounts,
-} from '../../features/codexhost-workspace/codexhost-session-list'
-import type { SessionActivityFilter } from '../../stores/ui-store'
-import {
-  revealAgentChatAndFocus,
-  useProjectSessions,
-} from '../../features/agent-conversations/project-conversations'
+import { useUIStore, useWorkspaceStore } from '../../stores'
+import { LocalSessionsList } from '../../features/agent-conversations/local-session-sidebar'
+import { CclinkSessionsList } from '../../features/cclink-remote/cclink-session-list'
+import { CodexHostSessionsList } from '../../features/codexhost-workspace/codexhost-session-list'
 import { ReadingContext } from '../../features/agent-conversations/reading-context'
 import { AgentPanel } from './AgentPanel'
 import { ConversationSaveFailureBanner } from '../../features/agent-conversations/conversation-save-failure-banner'
 import './agent-workspace.css'
-
-const listScrollPositions = new Map<string, number>()
 
 /**
  * The Agent area shows one page at a time (ADR 0042, 2026-12-05): the current conversation, or —
@@ -36,28 +22,7 @@ export function AgentWorkspace({
   chatHeader?: React.ReactNode
   variant?: 'side' | 'center'
 }): React.ReactElement {
-  const workspace = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  const workspaceKey = workspaceRefKey(workspace) ?? 'global'
-  const reading = useContext(ReadingContext)
-  const listKey = reading ? JSON.stringify([workspaceKey, reading.source]) : workspaceKey
   const listVisible = useUIStore((state) => state.agentContentMode === 'list')
-  const codexHost = workspace.kind === 'remote' && workspace.transport === 'codexhost'
-  const filter = useUIStore((state) => state.sessionActivityFilter)
-  const archived = useUIStore((state) => state.agentArchivedOnly)
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const { groups, activeId, pending } = useProjectSessions(workspace, reading?.source)
-  const filtered = filter
-    ? conversationsByActivity(groups.current, activeId, pending)[filter]
-    : null
-  const codexHostCounts = useCodexHostActivityCounts(codexHost && listVisible ? workspace : null)
-  useLayoutEffect(() => {
-    if (listVisible && scrollRef.current)
-      scrollRef.current.scrollTop = filter ? 0 : (listScrollPositions.get(listKey) ?? 0)
-  }, [listKey, listVisible, filter])
-  const showFilter = (next: SessionActivityFilter | null, archivedOnly = false) => {
-    useUIStore.getState().setAgentArchivedOnly(archivedOnly)
-    useUIStore.getState().setSessionActivityFilter(next)
-  }
 
   return (
     <div
@@ -76,57 +41,7 @@ export function AgentWorkspace({
             aria-label="项目会话列表"
             style={{ width: '100%' }}
           >
-            <div className="agent-navigation-list-heading">
-              <span>项目会话列表</span>
-              {(workspace.kind !== 'remote' || codexHost) &&
-                (filter ? (
-                  <>
-                    <span>
-                      {filter} · {codexHost ? codexHostCounts[filter] : filtered?.length}
-                    </span>
-                    <button type="button" onClick={() => showFilter(null)}>
-                      查看全部
-                    </button>
-                  </>
-                ) : (
-                  <div className="agent-list-filters" role="group" aria-label="会话范围">
-                    <button type="button" aria-pressed={!archived} onClick={() => showFilter(null)}>
-                      全部
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={archived}
-                      onClick={() => showFilter(null, true)}
-                    >
-                      已归档{' '}
-                      <span>{codexHost ? codexHostCounts.archived : groups.closed.length}</span>
-                    </button>
-                  </div>
-                ))}
-            </div>
-            <div
-              className="agent-navigation-list-content"
-              ref={scrollRef}
-              onScroll={(event) => {
-                if (!filter && event.currentTarget.clientHeight > 0)
-                  listScrollPositions.set(listKey, event.currentTarget.scrollTop)
-              }}
-            >
-              <AgentSessionList
-                activeId={activeId}
-                key={
-                  workspace.kind === 'remote'
-                    ? workspaceKey
-                    : JSON.stringify([listKey, filter, archived])
-                }
-                activityFilter={filter}
-                archivedOnly={!filter && archived}
-                groups={{
-                  current: filtered ?? (archived ? [] : groups.current),
-                  closed: !filter && archived ? groups.closed : [],
-                }}
-              />
-            </div>
+            <AgentSessionList />
           </nav>
         )}
       </div>
@@ -134,49 +49,20 @@ export function AgentWorkspace({
   )
 }
 
-function AgentSessionList({
-  activeId,
-  groups,
-  activityFilter,
-  archivedOnly,
-}: {
-  activeId: string
-  groups: WorkspaceConversationGroups
-  activityFilter: SessionActivityFilter | null
-  archivedOnly: boolean
-}): React.ReactElement {
+/** Picks where the sessions come from. The list itself is the same for every project. */
+function AgentSessionList(): React.ReactElement {
   const workspace = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  const tabs = useTabStore((state) => state.tabs)
-  const agent = useAgentStore.getState()
-  if (workspace.kind === 'remote' && workspace.transport === 'codexhost')
-    return (
-      <CodexHostSessionsList
-        workspaceRef={workspace}
-        archivedOnly={archivedOnly}
-        activityFilter={activityFilter}
-      />
-    )
-  if (workspace.kind === 'remote')
-    return (
-      <RemoteSessionsSidebar
-        workspaceRef={workspace}
-        onOpened={() => useUIStore.getState().showAgentChat()}
-      />
-    )
+  const source = useContext(ReadingContext)?.source
+  const key = JSON.stringify([workspaceRefKey(workspace), source])
+  if (workspace.kind !== 'remote')
+    return <LocalSessionsList key={key} workspaceRef={workspace} source={source} />
+  if (workspace.transport === 'codexhost')
+    return <CodexHostSessionsList key={key} workspaceRef={workspace} />
   return (
-    <LocalSessionsList
+    <CclinkSessionsList
+      key={key}
       workspaceRef={workspace}
-      sessionGroups={groups}
-      activityFilter={activityFilter}
-      archivedOnly={archivedOnly}
-      activeConversationId={activeId}
-      archiveConversation={agent.archiveConversation}
-      restoreArchivedConversation={agent.restoreArchivedConversation}
-      deleteConversation={agent.deleteConversation}
-      renameConversation={agent.renameConversation}
-      tabs={tabs}
-      closeTab={useTabStore.getState().closeTab}
-      revealConversation={(shouldFocus) => revealAgentChatAndFocus({ shouldFocus })}
+      onOpened={() => useUIStore.getState().showAgentChat()}
     />
   )
 }

@@ -20,8 +20,9 @@ import { useRegisterContextActions } from '../context-actions/use-register-conte
 import { useContextMenuStore } from '../context-actions/context-menu-store'
 import { remoteAgentComposerKey } from '../cclink-remote/remote-message-queue-state'
 import { useAgentStore } from '../../stores/agent-store'
+import { useTabStore } from '../../stores/tab-store'
 import { CodexHostSessionsList } from '../codexhost-workspace/codexhost-session-list'
-import { RemoteSessionsSidebar } from '../cclink-remote/RemoteSessionsSidebar'
+import { CclinkSessionsList } from '../cclink-remote/cclink-session-list'
 import { LocalSessionsList } from './local-session-sidebar'
 import { useSessionGroupExpansion } from './session-group-view'
 import { ProjectSessionsDock } from './project-sessions-dock'
@@ -60,6 +61,21 @@ const hostThread = {
   harness: 'codex',
 }
 const hostWorkspace = remoteWorkspaceRef(ref, 'codexhost')
+const localWorkspace = localWorkspaceRef('/workspace')
+type LocalConversation = ReturnType<typeof useAgentStore.getState>['conversations'][string]
+/** Replaces the local conversations of `localWorkspace`; the agent store is reset after each test. */
+function seedLocal(...items: (Partial<LocalConversation> & { id: string })[]) {
+  const { conversations, activeConversationId } = useAgentStore.getInitialState()
+  const base = conversations[activeConversationId]
+  const runtime = { ...base.runtime, workspaceRef: localWorkspace }
+  useAgentStore.setState({
+    activeConversationId: '',
+    conversationOrder: items.map((item) => item.id),
+    conversations: Object.fromEntries(
+      items.map((item) => [item.id, { ...base, messages: [], runtime, ...item }]),
+    ),
+  })
+}
 const key = workspaceRefKey(hostWorkspace)!
 function mount(workspace: WorkspaceRef) {
   useWorkspaceStore.getState().commitActiveWorkspace(workspace)
@@ -97,6 +113,7 @@ afterEach(() => {
   host.remove()
   useContextMenuStore.getState().hide('execute')
   useCclinkStore.setState(useCclinkStore.getInitialState(), true)
+  useAgentStore.setState(useAgentStore.getInitialState(), true)
   useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
   useUIStore.setState(useUIStore.getInitialState(), true)
   codex.useCodexHostSessionStore.setState(codex.useCodexHostSessionStore.getInitialState(), true)
@@ -228,27 +245,16 @@ it('shows the sort time on idle rows in both sidebars, and the result time while
   expect(open.title).toContain('3 小时前')
   expect(open.getAttribute('aria-label')).toContain('3 小时前')
 
-  const agent = useAgentStore.getState()
-  const base = agent.conversations[agent.activeConversationId]
-  const showLists = (changes: Partial<typeof base> = {}) =>
-    act(() =>
+  const showLists = (changes: Partial<LocalConversation> = {}) =>
+    act(() => {
+      seedLocal({ id: 'local', ...times, ...changes })
       root.render(
         <>
-          <LocalSessionsList
-            {...agent}
-            workspaceRef={hostWorkspace}
-            sessionGroups={{
-              current: [{ ...base, messages: [], ...times, ...changes }],
-              closed: [],
-            }}
-            tabs={[]}
-            closeTab={vi.fn()}
-            revealConversation={reveal}
-          />
+          <LocalSessionsList workspaceRef={localWorkspace} />
           <CodexHostSessionsList workspaceRef={hostWorkspace} />
         </>,
-      ),
-    )
+      )
+    })
   const shown = () =>
     Array.from(host.querySelectorAll('.session-sidebar-row-time'), (item) => item.textContent)
   showLists()
@@ -281,31 +287,17 @@ it('orders archives by last update in the right-hand lists, as the dock does', a
   mount(workspace)
   await click('.dock-filters [aria-label="已归档 2"]')
   expect(ids()).toEqual(['early', 'late'])
-  act(() => root.render(<RemoteSessionsSidebar workspaceRef={workspace} />))
-  await click('.remote-sessions-filter')
+  act(() => root.render(<CclinkSessionsList workspaceRef={workspace} />))
+  await click('.agent-list-filters button:last-child')
   expect(ids()).toEqual(['early', 'late'])
 
-  const agent = useAgentStore.getState()
-  const base = agent.conversations[agent.activeConversationId]
-  act(() =>
-    root.render(
-      <LocalSessionsList
-        {...agent}
-        workspaceRef={workspace}
-        archivedOnly
-        sessionGroups={{
-          current: [],
-          closed: [
-            { ...base, ...late, id: 'late', archivedAt: late.updatedAt },
-            { ...base, ...early, id: 'early', archivedAt: early.updatedAt },
-          ],
-        }}
-        tabs={[]}
-        closeTab={vi.fn()}
-        revealConversation={reveal}
-      />,
-    ),
-  )
+  act(() => {
+    seedLocal(
+      { id: 'late', ...late, archivedAt: late.updatedAt },
+      { id: 'early', ...early, archivedAt: early.updatedAt },
+    )
+    root.render(<LocalSessionsList workspaceRef={localWorkspace} />)
+  })
   expect(ids()).toEqual(['early', 'late'])
 })
 
@@ -522,22 +514,23 @@ it('shows the same CCLink status in the dock and the right-hand list', () => {
     mount(workspace)
     const track = bySelector('.dock-track')
     const dock = track && [track.className, track.textContent]
-    act(() => root.render(<RemoteSessionsSidebar workspaceRef={workspace} />))
+    act(() => root.render(<CclinkSessionsList workspaceRef={workspace} />))
     const status = bySelector('.session-sidebar-status').className.split(' ').at(-1)
-    return { dock, right: [status, bySelector('.remote-session-meta').textContent] }
+    return { dock, right: [status, bySelector('.session-sidebar-row-preview').textContent] }
   }
   const waiting = {
     dock: ['dock-track waiting', '待确认'],
-    right: ['running', '待确认 · 0 条'],
+    right: ['running', '待确认 · 0 条消息'],
   }
-  const running = { dock: ['dock-track running', ''], right: ['running', '运行中 · 0 条'] }
+  const running = { dock: ['dock-track running', ''], right: ['running', '运行中 · 0 条消息'] }
   const active = [{ ...remote, status: 'active' as const }]
   expect(show({ sessions: active, messages: { [id]: [approval] } })).toEqual(waiting)
   expect(show({ sessions: active })).toEqual(running)
   // Sent, but the remote has not reported the run yet.
   expect(show({ sessions: [remote], remoteMessageQueues: { [id]: queue } })).toEqual(running)
-  expect(bySelector('.remote-session-actions [title="停止远端任务"]')).toBeNull()
-  expect(show({ sessions: [remote] })).toEqual({ dock: null, right: ['idle', '空闲 · 0 条'] })
+  expect(bySelector('[aria-label="停止运行"]')).toBeNull()
+  expect(bySelector('[aria-label="归档会话"]').disabled).toBe(true)
+  expect(show({ sessions: [remote] })).toEqual({ dock: null, right: ['idle', '0 条消息'] })
 })
 
 it('labels a local session that waits for confirmation, until it is answered', () => {
@@ -760,4 +753,198 @@ it('never lists or pins the old CodexHost directory when a workspace key is rebo
     }),
   ).toThrow('项目已切换')
   expect(useUIStore.getState().sessionPins).toEqual({})
+})
+
+/** The same three sessions in every kind of project: idle, running and archived. */
+const listCases = {
+  local: () => {
+    seedLocal(
+      { id: 'idle', title: '甲 空闲', createdAt: 4 },
+      { id: 'busy', title: '乙 运行', createdAt: 3, runStatus: 'running', activeRunId: 'run' },
+      { id: 'old', title: '丙 归档', createdAt: 1, archivedAt: 5 },
+    )
+    return <LocalSessionsList workspaceRef={localWorkspace} />
+  },
+  codexhost: () => {
+    const store = codex.useCodexHostSessionStore
+    const entry = store.getState().workspaces[key]
+    const sessions = [
+      { ...hostThread, id: 'idle', title: '甲 空闲', createdAt: 4 },
+      { ...hostThread, id: 'busy', title: '乙 运行', createdAt: 3 },
+      { ...hostThread, id: 'old', title: '丙 归档', archivedAt: 5 },
+    ]
+    store.setState({
+      workspaces: { [key]: { ...entry, data: { ...entry.data!, sessions, hasMore: true } } },
+      activities: { busy: { state: 'running', turnId: 't', waiting: false, preview: '' } },
+    })
+    return <CodexHostSessionsList workspaceRef={hostWorkspace} />
+  },
+  cclink: (onOpened?: () => void) => {
+    useCclinkStore.setState({
+      sessions: [
+        { ...remote, id: 'idle', name: '甲 空闲', createdAt: 4 },
+        { ...remote, id: 'busy', name: '乙 运行', createdAt: 3, status: 'active' },
+        { ...remote, id: 'old', name: '丙 归档', status: 'archived' },
+        { ...remote, id: 'elsewhere', serverId: 'other' },
+      ],
+    })
+    return <CclinkSessionsList workspaceRef={remoteWorkspaceRef(ref)} onOpened={onOpened} />
+  },
+}
+const listWorkspaces = {
+  local: localWorkspace,
+  codexhost: hostWorkspace,
+  cclink: remoteWorkspaceRef(ref),
+}
+const listed = () =>
+  Array.from(
+    host.querySelectorAll<HTMLElement>('.conversation-managed-row [data-conversation-id]'),
+    (item) => item.dataset.conversationId,
+  )
+/** A tool of the row that shows `id`. */
+const tool = (id: string, label: string) =>
+  bySelector(`[data-conversation-id="${id}"]`).parentElement!.querySelector<HTMLButtonElement>(
+    `[aria-label="${label}"]`,
+  )
+const search = (text: string) =>
+  act(() => {
+    const input = bySelector<HTMLInputElement>('.session-sidebar-search input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+function mountList(kind: keyof typeof listCases, onOpened?: () => void) {
+  useWorkspaceStore.getState().commitActiveWorkspace(listWorkspaces[kind])
+  const list = listCases[kind](onOpened)
+  function App() {
+    useRegisterContextActions()
+    return list
+  }
+  act(() => root.render(<App />))
+}
+
+it.each(['local', 'codexhost', 'cclink'] as const)(
+  'gives the %s list the same filters, search, rows and tools',
+  async (kind) => {
+    mountList(kind)
+    const scope = () =>
+      Array.from(host.querySelectorAll('.agent-list-filters button'), (b) => [
+        b.textContent,
+        b.getAttribute('aria-pressed'),
+      ])
+    expect(scope()).toEqual([
+      ['全部', 'true'],
+      ['已归档 1', 'false'],
+    ])
+    expect(listed()).toEqual(['idle', 'busy'])
+    expect(!!bySelector('.codexhost-load-more')).toBe(kind === 'codexhost')
+    const removal = { local: '删除会话', codexhost: '从 Studio 移除', cclink: '删除远程会话' }[kind]
+    for (const label of ['归档会话', removal]) {
+      expect(tool('idle', label)!.disabled).toBe(false)
+      expect(tool('busy', label)!.disabled).toBe(true)
+      expect(tool('busy', label)!.title).toBe('请先结束本轮任务')
+    }
+    // Real differences: only CCLink stops from the list, and it cannot rename.
+    expect(!!tool('busy', '停止运行')).toBe(kind === 'cclink')
+    expect(tool('idle', '停止运行')).toBeNull()
+    expect(!!tool('idle', '编辑标题与标注')).toBe(kind !== 'cclink')
+
+    search('甲')
+    expect(listed()).toEqual(['idle'])
+    search('没有')
+    expect(bySelector('.project-panel-empty').textContent).toBe('没有匹配的会话')
+    search('')
+
+    await click('.agent-list-filters button:last-child')
+    expect(listed()).toEqual(['old'])
+    expect(tool('old', '恢复会话')!.disabled).toBe(false)
+    expect(bySelector('.session-sidebar-row').draggable).toBe(false)
+    expect(bySelector('.codexhost-load-more')).toBeNull()
+
+    act(() => useUIStore.getState().showAgentSessions('运行中'))
+    expect(listed()).toEqual(['busy'])
+    expect(bySelector('.agent-navigation-list-heading').textContent).toContain('运行中 · 1')
+    act(() => useUIStore.getState().showAgentSessions('待确认'))
+    expect(bySelector('.project-panel-empty').textContent).toBe('暂无其他待确认会话')
+    await click('.agent-navigation-list-heading button')
+    expect(listed()).toEqual(['idle', 'busy'])
+  },
+)
+
+it('stops, archives, drags and opens a CCLink session from the shared row', async () => {
+  const workspace = remoteWorkspaceRef(ref)
+  const stopAgentRun = vi.fn().mockResolvedValue(true)
+  const setSessionArchived = vi.fn().mockResolvedValue(true)
+  const onOpened = vi.fn()
+  mountList('cclink', onOpened)
+  useCclinkStore.setState({ stopAgentRun, setSessionArchived, loadMessages: vi.fn() })
+  await act(async () => tool('busy', '停止运行')!.click())
+  expect(stopAgentRun).toHaveBeenCalledWith(workspace, 'busy')
+  act(() =>
+    useCclinkStore.setState({
+      remoteControls: { [remoteAgentComposerKey(workspace, 'busy')]: { submitting: true } },
+    } as never),
+  )
+  expect(tool('busy', '正在请求停止')!.disabled).toBe(true)
+
+  await act(async () => tool('idle', '归档会话')!.click())
+  expect(setSessionArchived).toHaveBeenCalledWith('idle', true)
+
+  const setData = vi.fn()
+  const drag = new Event('dragstart', { bubbles: true })
+  Object.assign(drag, { dataTransfer: { setData } })
+  act(() => void bySelector('[data-conversation-id="idle"]').dispatchEvent(drag))
+  expect(setData).toHaveBeenCalled()
+
+  await click('[data-conversation-id="idle"]')
+  expect(useCclinkStore.getState().selectedSessionId).toBe('idle')
+  expect(onOpened).toHaveBeenCalledOnce()
+})
+
+it('deletes a CCLink session only after confirmation and keeps it open to retry', async () => {
+  const deleteSession = vi.fn(async () => {
+    useCclinkStore.setState({ error: '远程设备离线' })
+    return false
+  })
+  mountList('cclink')
+  useCclinkStore.setState({ deleteSession })
+  await act(async () => tool('idle', '删除远程会话')!.click())
+  const confirm = '[role=group][aria-label="删除远程会话确认"]'
+  expect(bySelector(confirm).textContent).toContain('关联终端会关闭，无法撤销')
+  expect(deleteSession).not.toHaveBeenCalled()
+  await click(confirm + ' button:last-child')
+  expect(deleteSession).toHaveBeenCalledOnce()
+  expect(bySelector('[role=alert]').textContent).toBe('远程设备离线')
+  expect(bySelector(confirm)).toBeTruthy()
+  deleteSession.mockImplementation(async () => {
+    useCclinkStore.setState({ sessions: [], error: null })
+    return true
+  })
+  await click(confirm + ' button:last-child')
+  expect(bySelector(confirm)).toBeNull()
+  expect(useToastStore.getState().message).toBe('远程会话已删除')
+})
+
+it('closes the tab of a local session when it is archived or deleted from the list', async () => {
+  const tab = (id: string) => ({
+    id: 'tab-' + id,
+    type: 'conversation',
+    conversation: { runtime: { location: 'local' }, sessionId: id },
+  })
+  const closeTab = vi.fn()
+  const done = vi.fn().mockResolvedValue(undefined)
+  const tabs = useTabStore.getState()
+  try {
+    useAgentStore.setState({ archiveConversation: done, deleteConversation: done })
+    mountList('local')
+    useTabStore.setState({ tabs: [tab('idle'), tab('old')], closeTab } as never)
+    await act(async () => tool('idle', '归档会话')!.click())
+    expect(closeTab).toHaveBeenLastCalledWith('tab-idle')
+    await click('.agent-list-filters button:last-child')
+    await act(async () => tool('old', '删除会话')!.click())
+    await click('.conversation-inline-form button:last-child')
+    expect(done).toHaveBeenLastCalledWith('old')
+    expect(closeTab).toHaveBeenLastCalledWith('tab-old')
+  } finally {
+    useTabStore.setState(tabs, true)
+  }
 })

@@ -39,6 +39,8 @@ await writeFile(
     lastWorkspacePath: workspace,
     componentSetupPageSeenVersion: 2,
     claudeRuntimeSource: 'system',
+    // Playwright 要靠调试端口连接 Electron，产品默认已改为按需接管、不开端口。
+    browserAutomationMode: 'legacy-cdp',
   }),
 )
 const launcher = join(root, 'launch.cjs')
@@ -120,7 +122,10 @@ try {
 ;({ app, page } = await launch())
 try {
   // 项目会话列表在右栏（ADR 0042）：已归档的会话在列表顶上的「已归档」里。
-  await page.locator('.agent-list-filters').getByRole('button', { name: /^已归档/ }).click()
+  await page
+    .locator('.agent-list-filters')
+    .getByRole('button', { name: /^已归档/ })
+    .click()
   const row = (id) =>
     page
       .locator('.conversation-managed-row')
@@ -168,7 +173,10 @@ try {
 ;({ app, page } = await launch())
 try {
   // 项目会话列表在右栏（ADR 0042）：已归档的会话在列表顶上的「已归档」里。
-  await page.locator('.agent-list-filters').getByRole('button', { name: /^已归档/ }).click()
+  await page
+    .locator('.agent-list-filters')
+    .getByRole('button', { name: /^已归档/ })
+    .click()
   assert.equal(await page.locator('[data-conversation-id="delete-a"]').count(), 0)
   assert.equal(await page.locator('[data-conversation-id="delete-b"]').count(), 0)
   await page.locator('[data-conversation-id="keep-c"]').first().waitFor()

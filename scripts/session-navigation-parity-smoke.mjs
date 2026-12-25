@@ -11,7 +11,10 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
   const measure = () =>
     page.evaluate(() => {
       const rect = (selector) => {
-        const { x, width, right } = document.querySelector(selector).getBoundingClientRect()
+        // The list exists only while it is shown (ADR 0042).
+        const element = document.querySelector(selector)
+        if (!element) return null
+        const { x, width, right } = element.getBoundingClientRect()
         return { x, width, right }
       }
       return {
@@ -20,6 +23,17 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
         workbench: rect('.workbench'),
       }
     })
+  // Window and panel sizes arrive over several frames; compare only a layout that stopped moving.
+  const settled = async () => {
+    let last = await measure()
+    for (let i = 0; i < 40; i += 1) {
+      await page.waitForTimeout(150)
+      const next = await measure()
+      if (JSON.stringify(next) === JSON.stringify(last)) return next
+      last = next
+    }
+    throw new Error('Layout did not settle: ' + JSON.stringify(last))
+  }
   const results = {}
   for (const kind of ['local', 'remote']) {
     await resize(1440)
@@ -50,11 +64,12 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
       { kind, ref, localPath },
     )
     await presentation('list')
-    const before = await measure()
+    const before = await settled()
     const row = page.locator(`.agent-navigation-list [data-conversation-id="${sessionId}"]`)
     await row.click()
     await presentation('chat')
-    const collapsed = await measure()
+    const collapsed = await settled()
+    assert.equal(collapsed.list, null, kind)
     assert.equal(collapsed.chat.width, before.list.width, kind)
     assert.equal(collapsed.workbench.width, before.workbench.width, kind)
 
@@ -62,7 +77,7 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
     const height = () => input.evaluate((el) => el.getBoundingClientRect().height)
     await input.fill('')
     const emptyHeight = await height()
-    assert.equal(emptyHeight, 64, kind)
+    assert.equal(emptyHeight, 120, kind)
     await input.fill(Array.from({ length: 8 }, (_, index) => `第 ${index + 1} 行`).join('\n'))
     const growingHeight = await height()
     assert(growingHeight > emptyHeight && growingHeight < 240, kind)
@@ -81,7 +96,7 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
     assert.equal(await input.inputValue(), '布局对照草稿', kind)
     await resize(1440)
     await presentation('chat')
-    assert.deepEqual(await measure(), collapsed, kind)
+    assert.deepEqual(await settled(), collapsed, kind)
     await input.fill('')
     assert.equal(await height(), emptyHeight, kind)
     await page.screenshot({ path: join(dir, `${kind}-navigation-parity.png`) })

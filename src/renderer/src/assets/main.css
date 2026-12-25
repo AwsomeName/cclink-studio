@@ -5411,47 +5411,6 @@ button.project-panel-row.active {
   opacity: 0.72;
 }
 
-.session-sidebar-group {
-  margin-top: 4px;
-}
-
-.session-sidebar-group-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 16px 4px 32px;
-  color: var(--text-secondary);
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.session-sidebar-group-title.collapsible {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  cursor: pointer;
-}
-
-.session-sidebar-group-title.collapsible:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.session-sidebar-group-title.collapsible span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.session-sidebar-group-title svg {
-  transition: transform 0.12s ease;
-}
-
-.session-sidebar-group-title svg.collapsed {
-  transform: rotate(-90deg);
-}
-
 .session-sidebar-row {
   width: calc(100% - 12px);
   position: relative;

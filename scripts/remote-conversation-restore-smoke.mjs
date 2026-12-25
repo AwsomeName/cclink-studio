@@ -81,6 +81,11 @@ await writeFile(
   }),
   { mode: 0o600 },
 )
+// Playwright 要靠调试端口连接 Electron，产品默认已改为按需接管、不开端口。
+await writeFile(
+  join(userData, 'settings.json'),
+  JSON.stringify({ browserAutomationMode: 'legacy-cdp' }),
+)
 let app
 let page
 async function launch() {
@@ -159,11 +164,11 @@ async function verifyHistory(label) {
   const list = page.locator('.agent-navigation-list')
   await list.locator('[data-conversation-id="history-0"]').waitFor({ state: 'visible' })
   assert.equal(await list.locator('[data-conversation-id]').count(), 3)
-  await list.getByRole('button', { name: '查看已归档会话', exact: true }).click()
+  await list.getByRole('button', { name: /^已归档/ }).click()
   await list.locator('[data-conversation-id="history-3"]').waitFor({ state: 'visible' })
   assert.equal(await list.locator('[data-conversation-id]').count(), 2)
   await page.screenshot({ path: join(runDir, `${label}-archived.png`) })
-  await list.getByRole('button', { name: '返回当前会话', exact: true }).click()
+  await list.getByRole('button', { name: '全部', exact: true }).click()
   await list.locator('[data-conversation-id="history-0"]').click()
   await page.getByText('恢复正文 history-0', { exact: true }).waitFor({ state: 'visible' })
   await page.screenshot({ path: join(runDir, `${label}-messages.png`) })
@@ -206,7 +211,7 @@ try {
       .commitActiveWorkspace({ ...ref, workspaceId: 'unreadable-history' })
   }, ref)
   await page.locator('.agent-navigation-list').getByRole('alert').waitFor({ state: 'visible' })
-  assert.equal(await page.getByText('当前远程项目暂无会话', { exact: true }).count(), 0)
+  assert.equal(await page.getByText('当前工作空间暂无会话', { exact: true }).count(), 0)
   console.log(
     JSON.stringify(
       {

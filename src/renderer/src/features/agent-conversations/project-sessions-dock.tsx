@@ -27,8 +27,8 @@ import {
 } from './local-session-sidebar'
 import { formatRelativeSessionTime, sessionTimeMs } from './session-sidebar-primitives'
 import { CodexRecoveryDialog } from './codex-recovery-dialog'
-import { useRemoteSessionRows, remoteThreadTargetFor } from '../cclink-remote/remote-session-rows'
-import { writeRemoteConversationDragData } from './conversation-workbench'
+import { useRemoteSessionRows } from '../cclink-remote/remote-session-rows'
+import { cclinkSessionRowActions } from '../cclink-remote/cclink-session-list'
 import { sessionCommands } from '../context-actions/domains/session-menu'
 import {
   captureActiveWorkspaceTarget,
@@ -504,12 +504,7 @@ function CclinkDockContent({ workspace, ...frame }: DockFrame & { workspace: Rem
   const sessions = rows.map(({ session, ...row }) => ({
     ...row,
     detail: session.messageCount + ' 条',
-    actions: sessionRowActions(
-      remoteThreadTargetFor(workspace, session.id),
-      row.archived
-        ? undefined
-        : (event) => writeRemoteConversationDragData(event.dataTransfer, session.id, workspace),
-    ),
+    actions: cclinkSessionRowActions(workspace, session),
   }))
   return (
     <DockContent

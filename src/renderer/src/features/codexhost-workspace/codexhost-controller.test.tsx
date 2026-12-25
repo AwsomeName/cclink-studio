@@ -479,8 +479,9 @@ it('lists sessions like a local project: status, archive, rename and opening one
     expect(row('s-list')).toBeNull()
     expect(selected()).toBe('s-other')
 
-    await act(async () => root.render(<CodexHostSessionsList workspaceRef={ref} archivedOnly />))
-    useUIStore.setState({ agentContentMode: 'list' })
+    await act(async () =>
+      useUIStore.setState({ agentContentMode: 'list', agentArchivedOnly: true }),
+    )
     await act(async () => row('s-old')!.click())
     expect(updateSession).toHaveBeenLastCalledWith({ sessionId: 's-old', archived: false })
     expect(selected()).toBe('s-old')
