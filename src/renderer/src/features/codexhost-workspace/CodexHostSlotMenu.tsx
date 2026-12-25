@@ -23,6 +23,18 @@ export interface HostHandoffProposal {
   schedule: boolean
 }
 
+/** Both start from the same turn, in the same way: what the user read is what would run. */
+export function sameProposal(a: HostHandoffProposal, b: HostHandoffProposal): boolean {
+  return (
+    a.schedule === b.schedule &&
+    a.input.sessionId === b.input.sessionId &&
+    a.input.epoch === b.input.epoch &&
+    a.input.turnId === b.input.turnId &&
+    a.input.completedTurnId === b.input.completedTurnId &&
+    a.input.target === b.input.target
+  )
+}
+
 export interface CodexHostSlotMenuProps {
   mode: 'new' | 'session'
   machineName: string
@@ -43,6 +55,7 @@ export interface CodexHostSlotMenuProps {
   fallback: boolean
   handoff?: { target: CodexHostHandoffInput['target']; phase: 'reserved' | 'sending' | 'unknown' }
   needsAcknowledgement(option: CodexHostHarnessOption): boolean
+  /** Reads the current state on every call; `undefined` means no handoff is possible now. */
   propose(target: CodexHostHandoffInput['target']): HostHandoffProposal | undefined
   onSelect(option: CodexHostHarnessOption, acknowledged: boolean): void
   onHandoff(proposal: HostHandoffProposal): void
@@ -73,10 +86,11 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
   const back = () => setPage({ kind: 'main' })
   useEscapeDismiss(page.kind !== 'main', back)
   useLayoutEffect(() => {
+    // The header comes first; while its refresh button is disabled the first usable row does.
     root.current
-      ?.querySelector<HTMLButtonElement>('header button:not(:disabled)')
+      ?.querySelector<HTMLButtonElement>('button:not(:disabled)')
       ?.focus({ preventScroll: true })
-  }, [page.kind])
+  }, [page])
 
   const inSession = mode === 'session'
   const isCore = (id: string) => CORE.some((core) => core === id)
@@ -101,7 +115,8 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
     }))
 
   function pick(option: CodexHostHarnessOption) {
-    if (option.id === selected.id) {
+    // A kept choice loses its acknowledgement when the workspace or permission mode changes.
+    if (option.id === selected.id && (inSession || !props.needsAcknowledgement(option))) {
       close()
     } else if (inSession) {
       const target = CORE.find((id) => id === option.id)
@@ -123,7 +138,11 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
     const unverified = option ? !option.verified : !isCore(id)
     // Without a finished probe nothing is known about an absent AI, so it is not "未就绪".
     const known = Boolean(option) || probe === 'done'
-    const pickable = ready && (!inSession || (connected && props.canSwitch && !props.blockReason))
+    const pickable =
+      ready &&
+      (id === 'codex' || probe !== 'loading') &&
+      (!inSession || (connected && probe !== 'loading' && props.canSwitch && !props.blockReason))
+    const unconfirmed = !inSession && ready && !!option && props.needsAcknowledgement(option)
     const meta = ready
       ? (id === 'codex' ? '原生' : unverified ? '未经验证' : '已验证') + ' · ' + capability(id)
       : known
@@ -136,7 +155,9 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
     const badge = current
       ? known && !ready
         ? '当前 · 未就绪'
-        : '当前'
+        : unconfirmed
+          ? '当前 · 需确认'
+          : '当前'
       : reserved
         ? '已预约'
         : known && !ready
@@ -146,7 +167,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
             : !inSession && ready && unverified
               ? '未验证'
               : ''
-    const warning = reserved || (known && !ready) || (badge === '未验证' && !current)
+    const warning = reserved || (known && !ready) || (current && unconfirmed) || badge === '未验证'
     const name = option?.name ?? fallbackName
     return (
       <div className="handoff-row" key={id}>
@@ -174,11 +195,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
           <strong>{name}</strong>
           <em>{meta}</em>
           {badge && <small className={warning ? 'warning' : ''}>{badge}</small>}
-          {!current &&
-            pickable &&
-            (inSession || (option && props.needsAcknowledgement(option))) && (
-              <IconChevronRight size={13} />
-            )}
+          {pickable && (unconfirmed || (inSession && !current)) && <IconChevronRight size={13} />}
         </button>
       </div>
     )
@@ -198,6 +215,9 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
     </button>
   )
   const banner = mainBanner(props)
+  const latest = page.kind === 'handoff' ? props.propose(page.proposal.input.target) : undefined
+  const unverifiedProblem =
+    page.kind === 'unverified' ? optionProblem(props, page.option.id) : undefined
   const title =
     page.kind === 'main'
       ? '远端算力位'
@@ -305,7 +325,15 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
       )}
       {page.kind === 'handoff' && (
         <HandoffConfirm
+          // Another turn needs its own yes.
+          key={JSON.stringify([page.proposal.schedule, page.proposal.input])}
           proposal={page.proposal}
+          problem={handoffProblem(props, page.proposal, latest)}
+          onRenew={
+            latest && !sameProposal(page.proposal, latest)
+              ? () => setPage({ kind: 'handoff', proposal: latest })
+              : undefined
+          }
           machineName={machineName}
           source={selected.name}
           onCancel={back}
@@ -323,9 +351,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
               tone="warning"
               text="审批与提问行为未经 Studio 验证，可能卡在等待审批。这个 AI 也不支持会话内交接。"
             />
-            {!extra.some((option) => option.id === page.option.id) && (
-              <Notice tone="error" text="远端状态已变化，这个 AI 当前未就绪。" />
-            )}
+            {unverifiedProblem && <Notice {...unverifiedProblem} />}
             <div className="handoff-actions handoff-actions-even">
               <button type="button" onClick={back}>
                 取消
@@ -333,7 +359,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
               <button
                 type="button"
                 className="selected"
-                disabled={!extra.some((option) => option.id === page.option.id)}
+                disabled={Boolean(unverifiedProblem)}
                 onClick={() => {
                   props.onSelect(page.option, true)
                   close()
@@ -347,6 +373,45 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
       )}
     </div>
   )
+}
+
+/** Why an AI cannot be used right now. Not knowing yet is not the same as "未就绪". */
+function optionProblem(props: CodexHostSlotMenuProps, id: string): Banner | undefined {
+  if (!props.connected)
+    return { tone: 'error', text: props.machineName + ' ' + props.linkText + '，请等待连接恢复' }
+  if (props.probe === 'loading') return { tone: 'info', text: '正在核对远端 AI 状态…' }
+  if (props.probe === 'failed')
+    return { tone: 'error', text: props.probeError || '无法读取远端 AI 状态' }
+  const option = props.options.find((item) => item.id === id)
+  if (option?.ready) return
+  return {
+    tone: 'error',
+    text: '远端状态已变化，这个 AI 当前未就绪' + (option?.reason ? '：' + option.reason : ''),
+  }
+}
+
+/** The confirmation page keeps what the user read, so it must say when that stopped being true. */
+function handoffProblem(
+  props: CodexHostSlotMenuProps,
+  shown: HostHandoffProposal,
+  latest: HostHandoffProposal | undefined,
+): Banner | undefined {
+  if (latest) {
+    if (sameProposal(shown, latest)) return
+    return {
+      tone: 'warning',
+      text:
+        shown.schedule && !latest.schedule
+          ? '本轮已结束，无需再预约，请按最新状态重新核对'
+          : !shown.schedule && latest.schedule
+            ? '会话已开始新一轮，现在只能预约本轮结束后交接'
+            : '会话轮次已变化，请重新核对交接点',
+    }
+  }
+  const problem = optionProblem(props, shown.input.target)
+  if (problem) return problem
+  if (!props.canSwitch) return { tone: 'error', text: '该主机版本或当前 AI 不支持交接' }
+  return { tone: 'warning', text: props.blockReason ?? '当前不能交接，请返回重新选择' }
 }
 
 function mainBanner(props: CodexHostSlotMenuProps): Banner | undefined {
@@ -370,7 +435,12 @@ function mainBanner(props: CodexHostSlotMenuProps): Banner | undefined {
       text: mode === 'session' ? '正在核对主机交接能力' : '正在读取其他 AI…',
     }
   if (probe === 'failed') return { tone: 'error', text: props.probeError || '无法读取远端 AI 状态' }
-  if (mode === 'new') return
+  if (mode === 'new') {
+    const option = props.options.find((item) => item.id === props.selected.id)
+    if (option?.ready && props.needsAcknowledgement(option))
+      return { tone: 'warning', text: '请重新确认使用 ' + option.name + '，确认前不能发送' }
+    return
+  }
   if (!props.canSwitch)
     return {
       tone: 'warning',
@@ -413,12 +483,17 @@ function HandoffConfirm({
   proposal: { input, schedule },
   machineName,
   source,
+  problem,
+  onRenew,
   onCancel,
   onConfirm,
 }: {
   proposal: HostHandoffProposal
   machineName: string
   source: string
+  problem?: Banner
+  /** Present when a handoff is still possible, only from another state than the one shown. */
+  onRenew?(): void
   onCancel(): void
   onConfirm(): void
 }) {
@@ -434,7 +509,8 @@ function HandoffConfirm({
           <li>较早的内容可能被省略，附件和审批留在原段。</li>
           <li>保留文字草稿，等你手动发送。原段待发队列将暂停。</li>
         </ul>
-        {fallback && (
+        {problem && <Notice {...problem} />}
+        {fallback && !problem && (
           <label className="handoff-banner warning">
             <input
               type="checkbox"
@@ -451,10 +527,10 @@ function HandoffConfirm({
           <button
             type="button"
             className="selected"
-            disabled={fallback && !checked}
-            onClick={onConfirm}
+            disabled={!onRenew && (Boolean(problem) || (fallback && !checked))}
+            onClick={onRenew ?? onConfirm}
           >
-            {schedule ? '确认预约' : '确认切换'}
+            {onRenew ? '重新核对' : schedule ? '确认预约' : '确认切换'}
           </button>
         </div>
       </div>

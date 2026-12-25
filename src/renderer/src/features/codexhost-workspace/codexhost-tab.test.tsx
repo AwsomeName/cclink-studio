@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useSettingsStore } from '../../stores/settings-store'
 import { useTabStore } from '../../stores/tab-store'
 import { openRemoteConversationInWorkbench } from '../agent-conversations/conversation-workbench'
 import { CodexHostAgentPanel } from './CodexHostAgentPanel'
@@ -94,6 +95,27 @@ it.each([true, false])(
         await click('.handoff-actions button:last-child')
         expect(document.querySelector('.handoff')).toBeNull()
         expect(host.getState().draftHarness[key]?.id).toBe('cursor-cli')
+        // The acknowledgement expired (another project was opened meanwhile): ask again.
+        const send = () => container.querySelector<HTMLButtonElement>('[data-agent-action="send"]')!
+        const kept = host.getState().draftHarness[key]!
+        await act(async () =>
+          host.setState({
+            draftHarness: { [key]: { ...kept, acknowledgedGeneration: undefined } },
+          }),
+        )
+        expect(send().disabled).toBe(true)
+        expect(container.textContent).toContain('请在算力位中重新确认')
+        // Full access needs no acknowledgement at all.
+        const settings = useSettingsStore.getState().settings
+        await act(async () =>
+          useSettingsStore.setState({ settings: { ...settings, permissionMode: 'full' } }),
+        )
+        expect(send().disabled).toBe(false)
+        await act(async () => useSettingsStore.setState({ settings }))
+        await click('[data-agent-action="runtime"]')
+        await click('[data-runtime-option="cursor-cli"]')
+        await click('.handoff-actions button:last-child')
+        expect(send().disabled).toBe(false)
       }
       await act(async () => {
         expect(openRemoteConversationInWorkbench(null, ref)).toBe(true)

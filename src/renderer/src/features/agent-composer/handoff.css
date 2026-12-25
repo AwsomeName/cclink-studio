@@ -348,6 +348,16 @@
 }
 
 /* Remote CodexHost slot menu: additions to the shared surface. */
+.handoff {
+  --handoff-ok: #3fb950;
+  --handoff-warning: var(--warning-color, #d49932);
+  --handoff-error: var(--error-color, #f85149);
+}
+[data-theme='light'] .handoff {
+  --handoff-ok: #1a7f37;
+  --handoff-warning: #885400;
+  --handoff-error: #c42b1c;
+}
 .handoff header .handoff-scope {
   min-width: 0;
   overflow: hidden;
@@ -356,7 +366,6 @@
 .handoff header .handoff-refresh {
   margin-left: auto;
 }
-.handoff > header,
 .handoff > footer {
   flex: none;
 }
@@ -370,10 +379,10 @@
   background: color-mix(in srgb, var(--text-secondary) 60%, transparent);
 }
 .handoff-dot.ready {
-  background: #3fb950;
+  background: var(--handoff-ok);
 }
 .handoff-dot.warning {
-  background: var(--warning-color, #d49932);
+  background: var(--handoff-warning);
 }
 .handoff-banner {
   --tone: var(--handoff-blue);
@@ -387,10 +396,10 @@
   overflow-wrap: anywhere;
 }
 .handoff-banner.warning {
-  --tone: var(--warning-color, #d49932);
+  --tone: var(--handoff-warning);
 }
 .handoff-banner.error {
-  --tone: #f85149;
+  --tone: var(--handoff-error);
 }
 .handoff-review > .handoff-banner {
   margin: 0;

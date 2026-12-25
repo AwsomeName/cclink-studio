@@ -1,5 +1,5 @@
 import { useHandoffTimeline } from './HostHandoff'
-import { CodexHostSlotMenu, type HostHandoffProposal } from './CodexHostSlotMenu'
+import { CodexHostSlotMenu, sameProposal, type HostHandoffProposal } from './CodexHostSlotMenu'
 import { openRemoteConversationInWorkbench } from '../agent-conversations/conversation-workbench'
 import type { CodexHostHandoffInput } from '@shared/ipc/codexhost-workspace'
 import { ChatConsentDialog } from './ChatConsentDialog'
@@ -235,42 +235,70 @@ function CodexHostController({
   const acknowledged = draftChoice?.acknowledgedGeneration === generation
   const [supported, setSupported] = useState(false)
   const handoff = useCodexHostSessionStore((s) => (sessionId ? s.handoffs[sessionId] : undefined))
-  const [probeRevision, setProbeRevision] = useState(0)
-  const lastProbeRevision = useRef(0)
+  const [probeRequest, setProbeRequest] = useState({ refresh: false })
+  const lastProbeRequest = useRef(probeRequest)
+  const [probing, setProbing] = useState(false)
+  // Asked while the link was only being checked: a "no" then says nothing about the Host.
+  const [handoffUnsettled, setHandoffUnsettled] = useState(false)
   const [external, setExternal] = useState<CodexHostHarnessOption[] | null>(null)
   const options: CodexHostHarnessOption[] = [NATIVE_CODEX_OPTION, ...(external ?? [])]
   const permission = useStudioPermission()
   const fullAccess = permission.permissionMode === 'full'
   const [probeError, setProbeError] = useState('')
   const hasStream = hasCodexHostStream(link)
+  const liveLink = useRef(link)
+  useLayoutEffect(() => {
+    liveLink.current = link
+  }, [link])
   useEffect(() => {
     let current = true
-    setExternal(null)
+    const again = probeRequest !== lastProbeRequest.current
+    lastProbeRequest.current = probeRequest
+    const forget = () => {
+      setExternal(null)
+      setSupported(false)
+    }
+    // Asking the same Host again keeps the last answer on screen; nothing can be picked meanwhile.
+    if (!again || !hasStream) forget()
     setProbeError('')
-    const refresh = probeRevision !== lastProbeRevision.current
-    lastProbeRevision.current = probeRevision
-    setSupported(false)
+    setHandoffUnsettled(false)
+    setProbing(hasStream)
     if (hasStream) {
+      const online = liveLink.current === 'online'
       void window.cclinkStudio.codexHostWorkspace
-        .listSessions({ ref: workspaceRef, probeHarnesses: refresh ? 'refresh' : true })
+        .listSessions({
+          ref: workspaceRef,
+          probeHarnesses: again && probeRequest.refresh ? 'refresh' : true,
+        })
         .then((result) => {
           if (!current) return
+          setProbing(false)
           if (!result.success) {
+            forget()
             setProbeError(result.error.message)
             return
           }
           setSupported(result.value.canHandoff === true)
+          setHandoffUnsettled(
+            result.value.canHandoff === false && !(online && liveLink.current === 'online'),
+          )
           const available = result.value.harnesses ?? []
           setExternal(available.filter((option) => option.id !== 'codex'))
         })
         .catch(() => {
-          if (current) setProbeError('无法读取远端 AI 状态')
+          if (!current) return
+          setProbing(false)
+          forget()
+          setProbeError('无法读取远端 AI 状态')
         })
     }
     return () => {
       current = false
     }
-  }, [workspaceRef, sessionId, hasStream, probeRevision])
+  }, [workspaceRef, sessionId, hasStream, probeRequest])
+  useEffect(() => {
+    if (link === 'online' && handoffUnsettled) setProbeRequest({ refresh: false })
+  }, [link, handoffUnsettled])
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const draftKey = codexHostDraftKey(workspaceRef, sessionId)
   const sourceDraft = useCodexHostSessionStore((state) => state.drafts[draftKey]) ?? EMPTY_DRAFT
@@ -331,7 +359,11 @@ function CodexHostController({
   const canSend =
     (sessionId ||
       options.some(
-        (option) => option.id === harness && option.ready && (option.verified || acknowledged),
+        (option) =>
+          option.id === harness &&
+          option.ready &&
+          (option.id === 'codex' || !probing) &&
+          (option.verified || acknowledged || fullAccess),
       )) &&
     connected &&
     (!handoff || (handoff.phase === 'reserved' && active && enqueue)) &&
@@ -600,6 +632,8 @@ function CodexHostController({
   ): HostHandoffProposal | undefined => {
     if (
       !sessionId ||
+      !connected ||
+      probing ||
       !allowSwitch ||
       !view?.epoch ||
       !lastTurn ||
@@ -625,13 +659,8 @@ function CodexHostController({
     }
   }
   const confirmHandoff = (proposal: HostHandoffProposal) => {
-    if (
-      switchReason ||
-      proposal.input.sessionId !== sessionId ||
-      proposal.input.epoch !== view?.epoch ||
-      proposal.input.turnId !== lastTurn?.id ||
-      proposal.schedule !== active
-    ) {
+    const latest = proposeHandoff(proposal.input.target)
+    if (!latest || !sameProposal(proposal, latest)) {
       setError(switchReason ?? '轮次已变化，请重新选择交接点')
       return
     }
@@ -651,6 +680,18 @@ function CodexHostController({
       },
     }))
   }
+  if (
+    !sessionId &&
+    connected &&
+    !fullAccess &&
+    !acknowledged &&
+    options.some((option) => option.id === harness && option.ready && !option.verified)
+  )
+    notices.push({
+      id: 'unverified-ai',
+      tone: 'warning',
+      title: selectedName + ' 未经 Studio 验证，请在算力位中重新确认后再发送。',
+    })
   if (session?.handoffUnavailable)
     notices.push({
       id: 'missing-segment',
@@ -1193,7 +1234,15 @@ function CodexHostController({
               connected={connected}
               linkText={restoring ? '正在核对原会话' : LINK_TEXT[link]}
               options={options}
-              probe={probeError ? 'failed' : external ? 'done' : connected ? 'loading' : 'idle'}
+              probe={
+                probeError
+                  ? 'failed'
+                  : connected && (probing || !external)
+                    ? 'loading'
+                    : external
+                      ? 'done'
+                      : 'idle'
+              }
               probeError={probeError}
               selected={{ id: selectedAI, name: currentName || selectedName }}
               hostSupportsHandoff={supported}
@@ -1211,7 +1260,7 @@ function CodexHostController({
               onSelect={selectNewSessionAI}
               onHandoff={confirmHandoff}
               onCancelReservation={() => sessionId && cancelHostSwitch(sessionId)}
-              onRefresh={() => setProbeRevision((value) => value + 1)}
+              onRefresh={() => setProbeRequest({ refresh: true })}
               onOpenSettings={() =>
                 useAppPageStore.getState().openSettings('codexhost:' + workspaceRef.endpointId)
               }

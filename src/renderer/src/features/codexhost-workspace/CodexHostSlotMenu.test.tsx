@@ -218,11 +218,95 @@ it('asks before a new session uses an unverified AI, unless already acknowledged
   await press(slot('cursor-cli'))
   expect(props.onSelect).toHaveBeenLastCalledWith(CURSOR, false)
 
-  // It stopped being ready while the page was open.
-  await show({ needsAcknowledgement: () => true })
+  // The page says why it cannot go on, and never calls an unread state "未就绪".
+  await show({ needsAcknowledgement: (option) => !option.verified })
   await press(slot('cursor-cli'))
-  await show({ options: CORE })
+  await show({ probe: 'loading', options: [CORE[0]!] })
   expect(button('继续使用').disabled).toBe(true)
+  expect(container.textContent).toContain('正在核对远端 AI 状态')
+  expect(container.textContent).not.toContain('未就绪')
+  await show({ probe: 'done', connected: false, linkText: '离线' })
+  expect(container.textContent).toContain('Mac Studio 离线')
+  await show({ connected: true, options: CORE })
+  expect(button('继续使用').disabled).toBe(true)
+  expect(container.textContent).toContain('当前未就绪')
+  await show({ options: [...CORE, CURSOR] })
+  expect(button('继续使用').disabled).toBe(false)
+})
+
+it('lets a kept unverified choice be confirmed again, and closes on a settled one', async () => {
+  await show({
+    mode: 'new',
+    canSwitch: false,
+    options: [...CORE, CURSOR],
+    selected: { id: 'cursor-cli', name: 'Cursor CLI' },
+  })
+  expect(slot('cursor-cli')!.textContent).toContain('当前 · 需确认')
+  expect(banner()).toContain('请重新确认使用 Cursor CLI')
+  await press(slot('cursor-cli'))
+  expect(props.close).not.toHaveBeenCalled()
+  await press(button('继续使用'))
+  expect(props.onSelect).toHaveBeenCalledWith(CURSOR, true)
+  await press(button('返回'))
+  await show({ needsAcknowledgement: () => false, close: vi.fn(), onSelect: vi.fn() })
+  expect(banner()).toBeUndefined()
+  await press(slot('cursor-cli'))
+  expect(props.close).toHaveBeenCalledTimes(1)
+  expect(props.onSelect).not.toHaveBeenCalled()
+})
+
+it('blocks an outdated handoff page, says why, and rechecks only on request', async () => {
+  await show({ running: true, propose: () => proposal({}, true) })
+  await press(slot('claude-code'))
+  expect(button('确认预约').disabled).toBe(false)
+
+  // The turn ended: what was read (a reservation) is not silently turned into a handoff.
+  await show({ running: false, propose: () => proposal() })
+  expect(button('确认预约')).toBeUndefined()
+  expect(banner()).toContain('本轮已结束')
+  await press(button('重新核对'))
+  expect(props.onHandoff).not.toHaveBeenCalled()
+  expect(title()).toBe('交接至 Claude Code')
+  expect(button('确认切换').disabled).toBe(false)
+
+  await show({ blockReason: '请先处理原段的审批或提问', propose: () => undefined })
+  expect(button('确认切换').disabled).toBe(true)
+  expect(banner()).toBe('请先处理原段的审批或提问')
+  await show({ blockReason: undefined, probe: 'loading' })
+  expect(banner()).toContain('正在核对')
+  await show({
+    probe: 'done',
+    options: [CORE[0]!, { ...CORE[1]!, ready: false, reason: '未登录' }],
+  })
+  expect(banner()).toContain('当前未就绪：未登录')
+  await show({ connected: false, linkText: '离线' })
+  expect(banner()).toContain('Mac Studio 离线')
+
+  // A newer failed turn needs its own yes, even if an earlier one was given.
+  const failed = proposal({ turnId: 't3', completedTurnId: 't2' })
+  await show({ connected: true, options: CORE, propose: () => failed })
+  await press(button('重新核对'))
+  await act(async () => container.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+  expect(button('确认切换').disabled).toBe(false)
+  await show({ propose: () => proposal({ turnId: 't4', completedTurnId: 't2' }) })
+  await press(button('重新核对'))
+  expect(button('确认切换').disabled).toBe(true)
+  expect(props.onHandoff).not.toHaveBeenCalled()
+})
+
+it('keeps the known list while refreshing and never takes focus from the filter', async () => {
+  await show()
+  await press(button('暂不可用'))
+  const search = container.querySelector<HTMLInputElement>('input[type=search]')!
+  search.focus()
+  await show({ probe: 'loading' })
+  await show({ probe: 'done', options: [...CORE, ...OTHERS.slice(1)] })
+  expect(document.activeElement).toBe(search)
+  await press(button('返回'))
+  await show({ probe: 'loading' })
+  expect(slot('claude-code')!.disabled).toBe(true)
+  expect(slot('claude-code')!.textContent).toContain('已验证')
+  expect(container.textContent).not.toContain('不支持交接')
 })
 
 it('keeps a session made by another AI visible and folds unverified AIs away', async () => {
@@ -286,13 +370,23 @@ it('returns to the first page on Escape before the surface closes', async () => 
   )
   const surface = document.querySelector('.floating-surface')!
   const heading = () => surface.querySelector('header strong')!.textContent
-  await act(async () =>
-    surface.querySelector<HTMLButtonElement>('footer button:last-child')!.click(),
-  )
-  expect(heading()).toBe('主机与交接说明')
-  await escape()
-  expect(heading()).toBe('远端算力位')
-  expect(props.close).not.toHaveBeenCalled()
+  for (const [selector, name] of [
+    ['footer button:last-child', '主机与交接说明'],
+    ['footer button:first-child', '暂不可用'],
+    ['[data-runtime-option="claude-code"]', '交接至 Claude Code'],
+  ] as const) {
+    await act(async () => surface.querySelector<HTMLButtonElement>(selector)!.click())
+    expect(heading()).toBe(name)
+    // The filter field must not keep Escape for itself.
+    surface.querySelector<HTMLInputElement>('input')?.focus()
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      )
+    })
+    expect(heading()).toBe('远端算力位')
+    expect(props.close).not.toHaveBeenCalled()
+  }
   await escape()
   expect(props.close).toHaveBeenCalledTimes(1)
   await act(async () => surfaceRoot.unmount())

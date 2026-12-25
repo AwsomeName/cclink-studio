@@ -698,13 +698,11 @@ it('hands a session over from inside the slot menu, reserves while running, and 
     turns = [...turns, { id: 't3', state: 'running', items: [] }]
     activeTurnId = 't3'
     await reload()
-    await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
-    await act(async () => button('确认切换').click())
+    expect(button('确认切换')).toBeUndefined()
+    expect(host.textContent).toContain('会话已开始新一轮')
+    await act(async () => button('重新核对').click())
     expect(handoff).toHaveBeenCalledTimes(2)
     expect(store.getState().handoffs['c1']).toBeUndefined()
-    expect(JSON.stringify(model.notices.map((n) => n.title))).toContain('轮次已变化')
-
-    await pickClaude()
     await act(async () => button('确认预约').click())
     expect(store.getState().handoffs['c1']).toMatchObject({
       phase: 'reserved',
@@ -713,6 +711,44 @@ it('hands a session over from inside the slot menu, reserves while running, and 
     expect(handoff).toHaveBeenCalledTimes(2)
     await act(async () => button('取消已预约交接').click())
     expect(store.getState().handoffs['c1']).toBeUndefined()
+
+    // Refreshing the same Host never shows it as unable to hand over, but blocks picking.
+    const api = window.cclinkStudio.codexHostWorkspace
+    const answer = vi.mocked(api.listSessions).getMockImplementation()!
+    let finish!: () => void
+    vi.mocked(api.listSessions).mockImplementationOnce(
+      (input) => new Promise((resolve) => (finish = () => resolve(answer(input)))),
+    )
+    const claude = () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="刷新远端 AI 状态"]')!.click(),
+    )
+    expect(claude().disabled).toBe(true)
+    expect(claude().textContent).toContain('已验证')
+    expect(host.textContent).not.toContain('不支持交接')
+    await act(async () => finish())
+    expect(claude().disabled).toBe(false)
+
+    // A "no" given while the link was only being checked is asked again once, when it is back.
+    await act(async () => store.setState({ links: { 'mac-c': 'offline' } }))
+    const unsure = async (input: Parameters<typeof answer>[0]) => {
+      const reply = await answer(input)
+      return reply.success ? { ...reply, value: { ...reply.value, canHandoff: false } } : reply
+    }
+    vi.mocked(api.listSessions).mockImplementationOnce(unsure)
+    await act(async () => store.setState({ links: { 'mac-c': 'checking' } }))
+    expect(claude().disabled).toBe(true)
+    await act(async () => store.setState({ links: { 'mac-c': 'online' } }))
+    expect(claude().disabled).toBe(false)
+    // A Host that really cannot is not asked over and over.
+    vi.mocked(api.listSessions).mockImplementation(unsure)
+    const calls = vi.mocked(api.listSessions).mock.calls.length
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="刷新远端 AI 状态"]')!.click(),
+    )
+    expect(vi.mocked(api.listSessions).mock.calls.length).toBe(calls + 1)
+    expect(host.textContent).toContain('不支持交接')
   } finally {
     await act(async () => root.unmount())
     useWorkspaceStore.setState(previousWorkspace, true)

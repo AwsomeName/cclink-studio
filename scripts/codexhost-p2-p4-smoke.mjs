@@ -342,6 +342,8 @@ try {
   if (await runtime.count()) {
     await runtime.click()
     const option = page.locator('[data-runtime-option="claude-code"]')
+    // The row is there, disabled, before the Host has answered; wait for the real verdict.
+    await option.filter({ hasText: '未就绪' }).waitFor({ timeout: 30000 })
     assert.equal(await option.isDisabled(), true)
     pass('Claude Code is greyed out: “' + (await option.innerText()) + '”')
     await page.keyboard.press('Escape')
