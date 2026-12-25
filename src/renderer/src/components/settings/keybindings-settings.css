@@ -1,0 +1,680 @@
+/* 快捷键设置页样式 — 沿用 Studio 深色/浅色主题变量与 settings-layout.css 全宽规则 */
+
+.shortcut-settings {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.shortcut-settings .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ===== 统一按钮体系 ===== */
+.shortcut-settings .kb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 5px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--transition-fast, 100ms),
+    border-color var(--transition-fast, 100ms),
+    color var(--transition-fast, 100ms),
+    opacity var(--transition-fast, 100ms);
+}
+
+.shortcut-settings .kb-btn:hover:not(:disabled) {
+  background: var(--bg-active);
+  border-color: color-mix(in srgb, var(--border-color) 70%, var(--text-primary));
+  color: var(--text-active);
+}
+
+.shortcut-settings .kb-btn:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.shortcut-settings .kb-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.shortcut-settings .kb-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.shortcut-settings .kb-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #ffffff;
+}
+
+.shortcut-settings .kb-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.shortcut-settings .kb-btn-ghost:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-color);
+  color: var(--text-primary);
+}
+
+.shortcut-settings .kb-btn-danger-ghost {
+  background: transparent;
+  border-color: var(--border-color);
+  color: var(--text-secondary);
+}
+
+.shortcut-settings .kb-btn-danger-ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--status-error, #f47174) 14%, transparent);
+  border-color: color-mix(in srgb, var(--status-error, #f47174) 48%, transparent);
+  color: var(--status-error, #f47174);
+}
+
+.shortcut-settings .kb-btn-sm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.shortcut-settings .kb-btn-icon {
+  width: 24px;
+  padding: 0;
+  font-size: 13px;
+}
+
+.shortcut-settings .kb-btn.is-recording {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 45%, var(--text-active));
+}
+
+/* ===== 1. 页头（与全局其他设置页保持 h2 20px/600 顶对齐） ===== */
+.keybindings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.keybindings-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.keybindings-header h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.keybindings-subtitle {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.keybindings-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-block: -3px;
+}
+
+/* ===== 2. 条件提示横幅 ===== */
+.keybindings-message,
+.keybindings-conflict,
+.keybindings-sync-status:not(.sr-only) {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-sidebar);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.keybindings-message.is-info {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-sidebar));
+}
+
+.keybindings-conflict {
+  border-color: color-mix(in srgb, var(--status-warning, #cca700) 55%, transparent);
+  background: color-mix(in srgb, var(--status-warning, #cca700) 9%, var(--bg-sidebar));
+}
+
+.keybindings-sync-status.is-error {
+  border-color: color-mix(in srgb, var(--status-error, #f47174) 55%, transparent);
+  background: color-mix(in srgb, var(--status-error, #f47174) 10%, var(--bg-sidebar));
+  color: var(--status-error, #f47174);
+}
+
+.keybindings-sync-status.is-pending {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-sidebar));
+}
+
+.kb-banner-body {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.kb-banner-title {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.kb-banner-desc {
+  margin-top: 3px;
+  color: var(--text-secondary);
+}
+
+.kb-banner-details {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.kb-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.kb-link-toggle {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-accent-hover, #1a8ad4);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ===== 3. 非网页时新建偏好条 ===== */
+.keybindings-pref-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-sidebar) 45%, transparent);
+}
+
+.keybindings-pref-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.keybindings-pref-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.kb-kbd-inline {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+/* 分段控制器 */
+.kb-segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-sidebar);
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.kb-segmented button {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--transition-fast, 100ms),
+    color var(--transition-fast, 100ms);
+}
+
+.kb-segmented button:hover {
+  color: var(--text-primary);
+}
+
+.kb-segmented button[aria-pressed='true'] {
+  background: var(--bg-active);
+  color: var(--text-active);
+}
+
+.kb-seg-count {
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  opacity: 0.78;
+}
+
+/* ===== 4. 单行主工具栏 ===== */
+.keybindings-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.keybindings-search-box {
+  position: relative;
+  flex: 1 1 220px;
+  min-width: 160px;
+  display: flex;
+}
+
+.keybindings-search {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.keybindings-search:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.keybindings-search-clear {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.keybindings-search-clear:hover {
+  background: var(--bg-active);
+  color: var(--text-active);
+}
+
+.keybindings-scope-select {
+  height: 30px;
+  min-width: 112px;
+  padding: 0 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+}
+
+.keybindings-scope-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.keybindings-count-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.keybindings-help-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.keybindings-help-trigger {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.keybindings-help-trigger:hover,
+.keybindings-help-trigger:focus-visible {
+  color: var(--text-active);
+  border-color: var(--accent);
+  outline: none;
+}
+
+.keybindings-help-popover {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 276px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-sidebar);
+  box-shadow: var(--shadow-elevated, 0 4px 16px rgba(0, 0, 0, 0.5));
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: normal;
+  z-index: 20;
+}
+
+.keybindings-help-popover strong {
+  color: var(--text-primary);
+}
+
+.keybindings-help-wrap:hover .keybindings-help-popover,
+.keybindings-help-wrap:focus-within .keybindings-help-popover {
+  display: block;
+}
+
+/* ===== 5. 快捷键分组列表 ===== */
+.keybindings-list {
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+  gap: 0;
+}
+
+.keybindings-command-group + .keybindings-command-group {
+  margin-top: 0;
+}
+
+.keybindings-category {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 14px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.keybindings-command-group + .keybindings-command-group .keybindings-category {
+  border-top: 1px solid var(--border-color);
+}
+
+.keybindings-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto auto;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 42px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  transition: background var(--transition-fast, 100ms);
+}
+
+.keybindings-row:last-child {
+  border-bottom: 0;
+}
+
+.keybindings-row:hover,
+.keybindings-row:focus-within,
+.keybindings-row.is-recording {
+  background: var(--bg-hover);
+}
+
+.keybindings-row.is-recording {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.keybindings-command {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.kb-dot-modified {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.kb-cmd-label {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.kb-cmd-default {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.kb-tag-shared {
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  border: 1px solid color-mix(in srgb, var(--status-warning, #cca700) 45%, transparent);
+  color: var(--status-warning, #cca700);
+  background: color-mix(in srgb, var(--status-warning, #cca700) 10%, transparent);
+  flex-shrink: 0;
+}
+
+.kb-cmd-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+  opacity: 0;
+  transition: opacity var(--transition-fast, 100ms);
+}
+
+.keybindings-row:hover .kb-cmd-id,
+.keybindings-row:focus-within .kb-cmd-id,
+.keybindings-list.show-ids .kb-cmd-id {
+  opacity: 0.72;
+}
+
+/* 渐进式行操作：位于按键胶囊左侧，常态隐匿但不阻断脚本/辅助技术点击 */
+.keybindings-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-wrap: wrap;
+  opacity: 0;
+  transition: opacity var(--transition-fast, 100ms);
+}
+
+.keybindings-row:hover .keybindings-row-actions,
+.keybindings-row:focus-within .keybindings-row-actions,
+.keybindings-row.is-recording .keybindings-row-actions {
+  opacity: 1;
+}
+
+/* 按键胶囊列：始终稳稳贴齐右侧边缘 */
+.keybindings-keys {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.keybindings-kbd-trigger {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.keybindings-kbd-trigger:focus-visible {
+  outline: none;
+}
+
+.keybindings-kbd-trigger:focus-visible kbd {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.keybindings-keys kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 78px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 85%, var(--text-secondary));
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  color: var(--text-active);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  transition:
+    border-color var(--transition-fast, 100ms),
+    background var(--transition-fast, 100ms),
+    color var(--transition-fast, 100ms);
+}
+
+.keybindings-kbd-trigger:hover kbd {
+  background: var(--bg-active);
+  border-color: var(--text-secondary);
+}
+
+.keybindings-kbd-trigger.is-empty kbd {
+  border-style: dashed;
+  border-bottom-width: 1px;
+  border-color: var(--border-color);
+  background: transparent;
+  color: var(--text-secondary);
+  opacity: 0.72;
+  font-weight: 400;
+}
+
+.keybindings-kbd-trigger.is-empty:hover kbd {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text-primary);
+  opacity: 1;
+}
+
+.keybindings-kbd-trigger.is-recording kbd {
+  min-width: 132px;
+  border-style: solid;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: color-mix(in srgb, var(--accent) 45%, var(--text-active));
+}
+
+.keybindings-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* 窄容器响应（匹配 settings-content 容器查询） */
+@container settings-content (max-width: 660px) {
+  .keybindings-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .keybindings-keys {
+    justify-content: flex-start;
+  }
+
+  .keybindings-row-actions {
+    justify-content: flex-start;
+    opacity: 1;
+  }
+}

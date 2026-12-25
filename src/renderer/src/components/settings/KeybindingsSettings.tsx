@@ -25,6 +25,7 @@ import {
   type ShortcutCaptureResult,
 } from '../../features/shortcuts/shortcut-capture'
 import { useBrowserFindStore } from '../../features/browser/browser-find-store'
+import './keybindings-settings.css'
 
 const CAPTURE_TIMEOUT_MS = 30_000
 
@@ -57,6 +58,7 @@ export function KeybindingsSettings(): React.ReactElement {
   const overrides = settings.keybindingOverrides
   const effective = useResolvedOverrides()
   const [confirmReset, setConfirmReset] = useState(false)
+  const [layoutDetailsOpen, setLayoutDetailsOpen] = useState(false)
   const [filter, setFilter] = useState<'all' | 'changed' | 'shared' | 'free'>('all')
   const adding = useRef(false)
   const captureRevision = useRef(0)
@@ -361,114 +363,306 @@ export function KeybindingsSettings(): React.ReactElement {
     const c = commands.find((item) => item.id === o.commandId)
     return c && effectiveBindingsForCommand(c, overrides).length > o.bindings.length
   })
+  const pausedIds = new Set(paused.map((o) => o.commandId))
+  const modifiedCount = overrides.filter((o) => commands.some((c) => c.id === o.commandId)).length
+  const showCommandIds = query.includes('.')
+
   return (
     <fieldset disabled={saving} className="shortcut-settings">
-      {mac && (
-        <>
-          <div className="keybindings-toolbar">
-            <label>
-              非网页时新建　
-              <select
-                className="settings-select"
-                value={settings.macNewTabTarget}
-                onChange={(e) =>
-                  void persist(
-                    { macNewTabTarget: e.target.value === 'terminal' ? 'terminal' : 'markdown' },
-                    '已更新新建标签偏好',
-                  )
+      <div className="keybindings-header">
+        <div className="keybindings-title-wrap">
+          <h2>快捷键</h2>
+          <span className="keybindings-subtitle">点击按键直接录制修改，修改后立即生效</span>
+        </div>
+        <div className="keybindings-header-actions">
+          {mac && (
+            <button
+              type="button"
+              className={`kb-btn${recording?.commandId === 'test' ? ' is-recording' : ''}`}
+              onClick={() => {
+                if (recording?.commandId === 'test') {
+                  stopRecording()
+                  return
                 }
-              >
-                <option value="terminal">终端</option>
-                <option value="markdown">Markdown</option>
-              </select>
-            </label>
-            <button type="button" onClick={() => void beginRecording('test')}>
+                void beginRecording('test')
+              }}
+            >
               {recording?.commandId === 'test' ? '请按下组合键…' : '试按快捷键'}
             </button>
-            {backup && (
+          )}
+          <button
+            type="button"
+            className="kb-btn kb-btn-danger-ghost"
+            disabled={overrides.length === 0 && (!mac || standard)}
+            onClick={() => {
+              setPendingConflict(null)
+              if (mac) setConfirmReset(true)
+              else void saveOverrides([], '已恢复全部默认快捷键；其他设置没有改变')
+            }}
+          >
+            全部恢复默认
+          </button>
+        </div>
+      </div>
+
+      <div
+        className={`keybindings-sync-status is-${browserShortcutSync.status}${
+          browserShortcutSync.status === 'synced' ? ' sr-only' : ''
+        }`}
+        role="status"
+      >
+        <div className="kb-banner-body">
+          <span>
+            浏览器网页快捷键：
+            {browserShortcutSync.status === 'synced'
+              ? `已同步（版本 ${browserShortcutSync.configVersion}）`
+              : browserShortcutSync.status === 'pending'
+                ? '同步中…'
+                : `同步失败：${browserShortcutSync.message ?? '未知错误'}`}
+          </span>
+        </div>
+        {browserShortcutSync.status === 'error' && (
+          <div className="kb-banner-actions">
+            <button type="button" className="kb-btn kb-btn-sm" onClick={retryBrowserShortcutSync}>
+              重试
+            </button>
+          </div>
+        )}
+      </div>
+
+      {mac && !standard && (
+        <div className="keybindings-message is-info">
+          <div className="kb-banner-body">
+            <div className="kb-banner-title">发现新版默认键位方案（当前沿用旧键位）</div>
+            <div className="kb-banner-desc">
+              已取消 ⌘R 重载整个窗口，网页内用于刷新；升级后自动保留自定义键。
               <button
                 type="button"
-                onClick={() =>
-                  void persist(
-                    {
-                      macNewTabTarget: backup.target,
-                      macShortcutLayout: backup.layout,
-                      keybindingOverrides: backup.overrides,
-                      macShortcutBackup: null,
-                    },
-                    '已撤销上次布局变更',
-                  )
-                }
+                className="kb-link-toggle"
+                onClick={() => setLayoutDetailsOpen((open) => !open)}
               >
-                撤销布局变更
+                {layoutDetailsOpen ? '收起具体变化' : '查看具体变化'}
+              </button>
+            </div>
+            {layoutDetailsOpen && (
+              <div className="kb-banner-details">
+                新版将非网页新建默认改为终端，⇧⌘T 恢复标签，⌥⇧⌘T 插入时间，⇧⌘S 另存为，⇧⌘X
+                删除线，⌃Tab / ⌃⇧Tab 或 ⇧⌘[ / ] 切换标签。
+              </div>
+            )}
+          </div>
+          <div className="kb-banner-actions">
+            <button
+              type="button"
+              className="kb-btn kb-btn-primary kb-btn-sm"
+              onClick={() => applyLayout(false)}
+            >
+              应用新版键位
+            </button>
+            {settings.macShortcutLayout === 'pending' && (
+              <button
+                type="button"
+                className="kb-btn kb-btn-sm"
+                onClick={() => void persist({ macShortcutLayout: 'classic' }, '已保留旧键位')}
+              >
+                保留旧键位
               </button>
             )}
           </div>
-          {!standard && (
-            <div className="keybindings-message">
-              当前沿用旧键位。已取消 ⌘R 重载整个窗口，网页内用于刷新。
-              <p>
-                新版将非网页新建默认改为终端，⇧⌘T 恢复标签，⌥⇧⌘T 插入时间，⇧⌘S 另存为，⇧⌘X
-                删除线，⌃Tab / ⌃⇧Tab 或 ⇧⌘[ / ] 切换标签。保留自定义键。
-              </p>
-              <button type="button" onClick={() => applyLayout(false)}>
-                应用新版键位
-              </button>
-              {settings.macShortcutLayout === 'pending' && (
-                <button
-                  type="button"
-                  onClick={() => void persist({ macShortcutLayout: 'classic' }, '已保留旧键位')}
-                >
-                  保留旧键位
-                </button>
-              )}
-            </div>
-          )}
-          {paused.length > 0 && (
-            <div className="keybindings-conflict">
-              系统保护或自定义键优先，以下冲突键已暂停：
-              {paused.map((o) => commands.find((c) => c.id === o.commandId)?.label).join('、')}
-            </div>
-          )}
-        </>
-      )}
-      <div className="keybindings-toolbar">
-        <input
-          className="settings-select keybindings-search"
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="搜索命令或快捷键"
-          aria-label="搜索快捷键"
-        />
-        <button
-          type="button"
-          disabled={overrides.length === 0 && (!mac || standard)}
-          onClick={() => {
-            setPendingConflict(null)
-            if (mac) setConfirmReset(true)
-            else void saveOverrides([], '已恢复全部默认快捷键；其他设置没有改变')
-          }}
-        >
-          全部恢复默认
-        </button>
-      </div>
-      {confirmReset && (
-        <div className="keybindings-conflict">
-          <span>
-            将移除 {overrides.length} 项自定义并恢复新版出厂键。非网页新建目标与其他设置保持不变。
-          </span>
-          <button type="button" onClick={() => applyLayout(true)}>
-            确认恢复
-          </button>
-          <button type="button" onClick={() => setConfirmReset(false)}>
-            取消
-          </button>
         </div>
       )}
+
+      {mac && backup && (
+        <div className="keybindings-message">
+          <div className="kb-banner-body">
+            <div className="kb-banner-title">已保留上次键位布局备份，可随时还原。</div>
+          </div>
+          <div className="kb-banner-actions">
+            <button
+              type="button"
+              className="kb-btn kb-btn-sm"
+              onClick={() =>
+                void persist(
+                  {
+                    macNewTabTarget: backup.target,
+                    macShortcutLayout: backup.layout,
+                    keybindingOverrides: backup.overrides,
+                    macShortcutBackup: null,
+                  },
+                  '已撤销上次布局变更',
+                )
+              }
+            >
+              撤销布局变更
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mac && paused.length > 0 && (
+        <div className="keybindings-conflict">
+          <div className="kb-banner-body">
+            <span>
+              系统保护或自定义键优先，以下冲突键已暂停：
+              {paused.map((o) => commands.find((c) => c.id === o.commandId)?.label).join('、')}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {confirmReset && (
+        <div className="keybindings-conflict" role="alert">
+          <div className="kb-banner-body">
+            <div className="kb-banner-title">确认恢复全部默认快捷键？</div>
+            <div className="kb-banner-desc">
+              将移除 {overrides.length}{' '}
+              项自定义并恢复新版出厂键。非网页新建目标与其他设置保持不变。
+            </div>
+          </div>
+          <div className="kb-banner-actions">
+            <button
+              type="button"
+              className="kb-btn kb-btn-primary kb-btn-sm"
+              onClick={() => applyLayout(true)}
+            >
+              确认恢复
+            </button>
+            <button
+              type="button"
+              className="kb-btn kb-btn-sm"
+              onClick={() => setConfirmReset(false)}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {orphanOverrides.length > 0 && (
+        <div className="keybindings-conflict" role="alert">
+          <div className="kb-banner-body">
+            <span>
+              发现 {orphanOverrides.length} 项已不存在命令的旧配置：
+              {orphanOverrides.map((override) => override.commandId).join('、')}
+            </span>
+          </div>
+          <div className="kb-banner-actions">
+            <button
+              type="button"
+              className="kb-btn kb-btn-sm"
+              onClick={() =>
+                void saveOverrides(
+                  overrides.filter(
+                    (override) =>
+                      !orphanOverrides.some((orphan) => orphan.commandId === override.commandId),
+                  ),
+                  '已清理失效的快捷键配置',
+                )
+              }
+            >
+              清理失效配置
+            </button>
+          </div>
+        </div>
+      )}
+
+      {message && !pendingConflict && (
+        <div ref={feedback} className="keybindings-message" role="status">
+          <div className="kb-banner-body">
+            <span>{message}</span>
+          </div>
+          <div className="kb-banner-actions">
+            <button
+              type="button"
+              className="kb-btn kb-btn-ghost kb-btn-sm"
+              onClick={() => setMessage(null)}
+            >
+              关闭
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pendingConflict && (
+        <div ref={feedback} className="keybindings-conflict" role="alert">
+          <div className="kb-banner-body">
+            <span>{message}</span>
+          </div>
+          <div className="kb-banner-actions">
+            <button
+              type="button"
+              className="kb-btn kb-btn-primary kb-btn-sm"
+              onClick={confirmConflict}
+            >
+              确认改绑
+            </button>
+            <button
+              type="button"
+              className="kb-btn kb-btn-sm"
+              onClick={() => {
+                setPendingConflict(null)
+                setMessage('已取消改绑，原按键保持不变')
+              }}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mac && (
+        <div className="keybindings-pref-strip">
+          <div className="keybindings-pref-label">
+            <kbd className="kb-kbd-inline">⌘T</kbd>
+            <span>非网页标签页时的默认新建类型</span>
+            <span className="keybindings-pref-hint">（网页内按 ⌘T 仍新建网页标签）</span>
+          </div>
+          <div className="kb-segmented" role="group" aria-label="非网页时新建">
+            {(
+              [
+                ['terminal', '终端'],
+                ['markdown', 'Markdown'],
+              ] as const
+            ).map(([target, label]) => (
+              <button
+                key={target}
+                type="button"
+                aria-pressed={settings.macNewTabTarget === target}
+                onClick={() => {
+                  if (settings.macNewTabTarget === target) return
+                  void persist({ macNewTabTarget: target }, '已更新新建标签偏好')
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="keybindings-toolbar">
+        <div className="keybindings-search-box">
+          <input
+            className="keybindings-search"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索命令名称、快捷键或命令 ID"
+            aria-label="搜索快捷键"
+          />
+          {query && (
+            <button
+              type="button"
+              className="keybindings-search-clear"
+              aria-label="清空搜索"
+              onClick={() => setQuery('')}
+            >
+              ×
+            </button>
+          )}
+        </div>
         <select
-          className="settings-select"
+          className="keybindings-scope-select"
           aria-label="按作用范围筛选"
           value={area}
           onChange={(e) => setArea(e.target.value)}
@@ -480,137 +674,165 @@ export function KeybindingsSettings(): React.ReactElement {
             </option>
           ))}
         </select>
-        {(['all', 'changed', 'shared', 'free'] as const).map((key, i) => (
-          <button
-            type="button"
-            key={key}
-            aria-pressed={filter === key}
-            onClick={() => setFilter(key)}
-          >
-            {['全部', '自定义', '按焦点复用', '未绑定'][i]}
-          </button>
-        ))}
-        <small>{configurableCommands.length} 项</small>
-      </div>
-      <p className="settings-description keybindings-help">
-        “修改”替换主键，“＋”增加备用键，最多四个。Esc 取消，Delete
-        清空。按键未送达时请检查系统快捷键。
-      </p>
-      <div className={`keybindings-sync-status is-${browserShortcutSync.status}`} role="status">
-        <span>
-          浏览器网页快捷键：
-          {browserShortcutSync.status === 'synced'
-            ? `已同步（版本 ${browserShortcutSync.configVersion}）`
-            : browserShortcutSync.status === 'pending'
-              ? '同步中…'
-              : `同步失败：${browserShortcutSync.message ?? '未知错误'}`}
-        </span>
-        {browserShortcutSync.status === 'error' && (
-          <button type="button" onClick={retryBrowserShortcutSync}>
-            重试
-          </button>
-        )}
-      </div>
-      {orphanOverrides.length > 0 && (
-        <div className="keybindings-conflict" role="alert">
-          <span>
-            发现 {orphanOverrides.length} 项已不存在命令的旧配置：
-            {orphanOverrides.map((override) => override.commandId).join('、')}
+        <div className="kb-segmented" role="group" aria-label="按绑定状态筛选">
+          {(
+            [
+              ['all', '全部'],
+              ['changed', '已自定义'],
+              ['shared', '多处共用'],
+              ['free', '未绑定'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              type="button"
+              key={key}
+              aria-pressed={filter === key}
+              onClick={() => setFilter(key)}
+            >
+              {label}
+              {key === 'changed' && modifiedCount > 0 && (
+                <span className="kb-seg-count">{modifiedCount}</span>
+              )}
+            </button>
+          ))}
+        </div>
+        <div className="keybindings-count-meta">
+          <span>{configurableCommands.length} 项</span>
+          <span className="keybindings-help-wrap">
+            <button type="button" className="keybindings-help-trigger" aria-label="快捷键操作说明">
+              ?
+            </button>
+            <div className="keybindings-help-popover" role="tooltip">
+              <strong>操作说明</strong>
+              <div>
+                点击按键或“修改”替换主键，“＋”增加备用键（最多 {MAX_BINDINGS_PER_COMMAND} 个）。
+              </div>
+              <div>录制时按 Esc 取消，按 Delete 清空。按键未送达时请检查系统快捷键。</div>
+            </div>
           </span>
-          <button
-            type="button"
-            onClick={() =>
-              void saveOverrides(
-                overrides.filter(
-                  (override) =>
-                    !orphanOverrides.some((orphan) => orphan.commandId === override.commandId),
-                ),
-                '已清理失效的快捷键配置',
-              )
-            }
-          >
-            清理失效配置
-          </button>
         </div>
-      )}
-      {message && !pendingConflict && (
-        <div ref={feedback} className="keybindings-message" role="status">
-          {message}
-        </div>
-      )}
-      {pendingConflict && (
-        <div ref={feedback} className="keybindings-conflict" role="alert">
-          <span>{message}</span>
-          <button type="button" onClick={confirmConflict}>
-            确认改绑
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setPendingConflict(null)
-              setMessage('已取消改绑，原按键保持不变')
-            }}
-          >
-            取消
-          </button>
-        </div>
-      )}
-      <div className="settings-group keybindings-list">
+      </div>
+
+      <div className={`settings-group keybindings-list${showCommandIds ? ' show-ids' : ''}`}>
         {commandGroups.map(([category, groupCommands]) => (
           <div className="keybindings-command-group" key={category}>
-            <div className="keybindings-category">{category}</div>
+            <div className="keybindings-category">
+              <span>{category}</span>
+              <span>{groupCommands.length}</span>
+            </div>
             {groupCommands.map((command) => {
               const policy = command.shortcutPolicy
               if (!policy) return null
               const bindings = effectiveBindingsForCommand(command, effective)
               const modified = overrides.some((override) => override.commandId === command.id)
               const isRecording = recording?.commandId === command.id
+              const isShared = bindings.some((k) => (shared.get(keyChordId(k)) ?? 0) > 1)
+              const canRestore = modified || pausedIds.has(command.id)
               return (
-                <div className="settings-row keybindings-row" key={command.id}>
-                  <div className="settings-label keybindings-command">
-                    <span>{command.label}</span>
-                    <span className="settings-description">
-                      {command.id} · {SCOPE_LABELS[policy.scope]}
-                      {modified ? ' · 已修改' : ' · 默认'}
-                      {modified &&
-                        ' · 默认键 ' +
-                          (policy.defaultBindings.map((k) => formatKeyChord(k, mac)).join(' / ') ||
-                            '无')}
-                    </span>
+                <div
+                  className={`keybindings-row${isRecording ? ' is-recording' : ''}`}
+                  key={command.id}
+                >
+                  <div className="keybindings-command">
+                    {modified && <span className="kb-dot-modified" title="已自定义" />}
+                    <span className="kb-cmd-label">{command.label}</span>
+                    {modified && (
+                      <span className="kb-cmd-default">
+                        已修改 · 默认{' '}
+                        {policy.defaultBindings.map((k) => formatKeyChord(k, mac)).join(' / ') ||
+                          '无'}
+                      </span>
+                    )}
+                    {isShared && (
+                      <span className="kb-tag-shared" title="与不同作用域命令按焦点共用同键">
+                        多处共用
+                      </span>
+                    )}
+                    <span className="kb-cmd-id">{command.id}</span>
                   </div>
-                  <div className="settings-control keybindings-actions">
-                    <kbd>
-                      {isRecording
-                        ? '请按下组合键…'
-                        : bindings.length > 0
-                          ? bindings.map((binding) => formatKeyChord(binding, mac)).join(' / ')
-                          : '未设置'}
-                    </kbd>
-                    <button type="button" onClick={() => void beginRecording(command.id)}>
-                      {isRecording ? '录制中' : '修改'}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={'添加备用键 ' + command.label}
-                      disabled={!bindings.length || bindings.length >= MAX_BINDINGS_PER_COMMAND}
-                      onClick={() => void beginRecording(command.id, true)}
-                    >
-                      ＋
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!bindings.length}
-                      onClick={() => propose(command.id, [])}
-                    >
-                      清空
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!modified && !paused.some((o) => o.commandId === command.id)}
-                      onClick={() => propose(command.id, policy.defaultBindings, true)}
-                    >
-                      恢复默认
-                    </button>
+
+                  <div className="keybindings-row-actions">
+                    {isRecording ? (
+                      <button
+                        type="button"
+                        className="kb-btn kb-btn-sm is-recording"
+                        onClick={stopRecording}
+                      >
+                        录制中
+                      </button>
+                    ) : (
+                      <>
+                        {bindings.length > 0 && bindings.length < MAX_BINDINGS_PER_COMMAND && (
+                          <button
+                            type="button"
+                            className="kb-btn kb-btn-sm kb-btn-icon"
+                            aria-label={'添加备用键 ' + command.label}
+                            title="添加备用键"
+                            onClick={() => void beginRecording(command.id, true)}
+                          >
+                            ＋
+                          </button>
+                        )}
+                        {bindings.length > 0 && (
+                          <button
+                            type="button"
+                            className="kb-btn kb-btn-ghost kb-btn-sm"
+                            onClick={() => propose(command.id, [])}
+                          >
+                            清空
+                          </button>
+                        )}
+                        {canRestore && (
+                          <button
+                            type="button"
+                            className="kb-btn kb-btn-ghost kb-btn-sm"
+                            onClick={() => propose(command.id, policy.defaultBindings, true)}
+                          >
+                            恢复默认
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="kb-btn kb-btn-sm"
+                          onClick={() => void beginRecording(command.id)}
+                        >
+                          修改
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="keybindings-keys">
+                    {isRecording ? (
+                      <button
+                        type="button"
+                        className="keybindings-kbd-trigger is-recording"
+                        onClick={stopRecording}
+                      >
+                        <kbd>请按下组合键…</kbd>
+                      </button>
+                    ) : bindings.length > 0 ? (
+                      bindings.map((binding) => (
+                        <button
+                          key={keyChordId(binding)}
+                          type="button"
+                          className="keybindings-kbd-trigger"
+                          title="点击重新录制主键"
+                          onClick={() => void beginRecording(command.id)}
+                        >
+                          <kbd>{formatKeyChord(binding, mac)}</kbd>
+                        </button>
+                      ))
+                    ) : (
+                      <button
+                        type="button"
+                        className="keybindings-kbd-trigger is-empty"
+                        title="点击设置快捷键"
+                        onClick={() => void beginRecording(command.id)}
+                      >
+                        <kbd>未设置</kbd>
+                      </button>
+                    )}
                   </div>
                 </div>
               )

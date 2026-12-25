@@ -39,6 +39,7 @@
 
 .settings-page .settings-content > .settings-section > h2,
 .settings-page .settings-header h2,
+.settings-page .keybindings-header h2,
 .settings-page .connections-header h1,
 .settings-page .own-settings > h1,
 .project-settings-page > .workspace-settings-form > h2 {
@@ -71,9 +72,6 @@
 /* These rows have no side padding to hang outside. */
 .settings-page .connections-advanced .settings-row {
   margin-inline: 0;
-}
-.settings-page .keybindings-category {
-  padding-inline: 0;
 }
 
 /* Bot 全局默认 reuses the Bot page component. */
@@ -109,9 +107,6 @@
   .settings-page .settings-control :is(input, select) {
     min-width: 0;
     max-width: 100%;
-  }
-  .settings-page .keybindings-command {
-    flex-basis: 100%;
   }
   .settings-page .settings-header {
     flex-wrap: wrap;

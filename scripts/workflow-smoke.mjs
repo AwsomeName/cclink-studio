@@ -1428,8 +1428,8 @@ async function main() {
       null,
       { timeout: 5_000 },
     )
-    const findRow = page.locator('.keybindings-row', { hasText: /workbench\.find ·/ }).first()
-    const saveRow = page.locator('.keybindings-row', { hasText: /workbench\.save ·/ }).first()
+    const findRow = page.locator('.keybindings-row', { hasText: 'workbench.find' }).first()
+    const saveRow = page.locator('.keybindings-row', { hasText: 'workbench.save' }).first()
 
     await saveRow.getByRole('button', { name: '修改' }).click()
     await page.keyboard.press(`${modifier}+G`)

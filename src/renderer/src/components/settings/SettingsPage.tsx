@@ -827,6 +827,7 @@ export function SettingsPage({
       {![
         'appearance',
         'editor',
+        'shortcuts',
         'diagnostics',
         'components',
         'model-usage',

@@ -220,9 +220,10 @@ try {
         const gap = await content
           .locator('.keybindings-toolbar:has(.keybindings-search)')
           .evaluate((bar) => {
-            const search = bar.querySelector('input').getBoundingClientRect()
-            const reset = bar.querySelector('button').getBoundingClientRect()
-            return reset.left - search.right - parseFloat(getComputedStyle(bar).columnGap)
+            const search = bar.querySelector('.keybindings-search-box').getBoundingClientRect()
+            const next = bar.querySelector('.keybindings-scope-select').getBoundingClientRect()
+            if (Math.abs(next.top - search.top) > 12) return 0
+            return next.left - search.right - parseFloat(getComputedStyle(bar).columnGap)
           })
         if (Math.abs(gap) > 1) problems.push(`${name}: unused search space ${gap}px`)
       }

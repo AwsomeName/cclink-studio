@@ -192,10 +192,12 @@ describe('SettingsPage secrets', () => {
 
   it('renders the configurable shortcut controls instead of the old hard-coded list', () => {
     const markup = renderToStaticMarkup(<SettingsPage initialSection="shortcuts" />)
+    const content = markup.slice(markup.indexOf('<main'))
 
-    expect(markup).toContain('搜索快捷键')
-    expect(markup).toContain('全部恢复默认')
-    expect(markup).not.toContain('新建 Tab')
+    expect(content).toContain('搜索快捷键')
+    expect(content).toContain('全部恢复默认')
+    expect(content).not.toContain('恢复所有设置')
+    expect(content).not.toContain('新建 Tab')
   })
 })
 
