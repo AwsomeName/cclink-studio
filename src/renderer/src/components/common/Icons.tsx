@@ -183,6 +183,31 @@ export function IconProjects(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 主机 */
+export function IconHosts(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <>
+      <rect x="2" y="2.5" width="12" height="4.75" rx="1" stroke="currentColor" strokeWidth="1.2" />
+      <rect
+        x="2"
+        y="8.75"
+        width="12"
+        height="4.75"
+        rx="1"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
+      <path
+        d="M4.5 4.9h.01M4.5 11.1h.01M7 4.9h4.5M7 11.1h4.5"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+    </>,
+  )
+}
+
 /** 立体模型 / 硬件文件 */
 export function IconCube(p: IconProps = defaults): React.ReactElement {
   return I(

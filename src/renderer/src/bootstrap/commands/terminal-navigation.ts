@@ -21,6 +21,8 @@ import { getEditorContextSurface } from '../../features/context-actions/editor-c
 import type { Tab } from '../../types'
 import { buildTerminalTabDraft, isInteractiveTerminalRuntime } from '../../utils/terminal-tab'
 import { recordTerminalLifecycleEvent } from '../../utils/terminal-lifecycle'
+import { currentHostId } from '../../features/hosts/navigation'
+import { openCurrentHostTerminal } from '../../features/hosts/host-terminals'
 
 export function focusedTabs(): Tab[] {
   const groups = resolveCurrentGroups()
@@ -33,6 +35,8 @@ export function terminalAvailability() {
 }
 
 export async function newTerminal(from?: TerminalRuntimeRef) {
+  // The hosts page opens a terminal on the host that is showing, whichever entry was used.
+  if (currentHostId() !== undefined) return openCurrentHostTerminal()
   const target = captureActiveWorkspaceTarget()
   const ref = await ensureTerminalAvailable()
   if (!isWorkspaceTargetCurrent(target)) throw new Error('已切换项目，请重试')

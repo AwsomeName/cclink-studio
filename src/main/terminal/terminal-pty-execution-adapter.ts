@@ -118,6 +118,7 @@ export class PtyExecutionAdapter implements TerminalExecutionAdapter {
       input.runtime.shell || getDefaultShell(),
       input.sessionId,
       this.browserEnvironment,
+      input.launch,
     )
     const child = this.spawnPty({
       shell: launch.shell,
@@ -295,13 +296,27 @@ function createPtyLaunch(
   shell: string,
   sessionId: string,
   browserEnvironment: NodeJS.ProcessEnv,
+  program?: TerminalStartInput['launch'],
 ): { shell: string; args?: string[] } {
-  if (process.platform === 'win32') return { shell }
+  if (process.platform === 'win32')
+    return program ? { shell: program.command, args: program.args } : { shell }
   const interactiveShellArguments = getInteractiveShellArguments(shell)
   const browserAssignments = ['PATH', 'BROWSER', 'npm_config_browser'].flatMap((key) => {
     const value = browserEnvironment[key]
     return typeof value === 'string' ? [`${key}=${shellQuote(value)}`] : []
   })
+  if (program) {
+    // Keep sh as the parent: the orphan cleaner recognizes this PTY by the id in its argv.
+    const words = [program.command, ...program.args].map(shellQuote).join(' ')
+    const notice = program.notice ? `printf '%s\\n' ${shellQuote(program.notice)}; ` : ''
+    return {
+      shell: '/bin/sh',
+      args: [
+        '-c',
+        `${notice}CCLINK_STUDIO_TERMINAL_SESSION_ID=${shellQuote(sessionId)} ${words}; status=$?; exit $status`,
+      ],
+    }
+  }
   return {
     shell: '/bin/sh',
     args: [

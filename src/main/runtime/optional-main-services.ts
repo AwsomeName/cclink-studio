@@ -145,6 +145,10 @@ export async function bootstrapOptionalMainServices(
       runtime.terminalExecutionAdapter ?? undefined,
       runtime.mainWindow.webContents,
       runtime.terminalSessionStore ?? undefined,
+      (hostId) => {
+        if (!runtime.hostService) throw new Error('主机服务未就绪，无法打开 SSH 终端')
+        return runtime.hostService.terminalLaunch(hostId)
+      },
     )
   } catch (error) {
     runtime.terminalExecutionEventUnsubscribe?.()

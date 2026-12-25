@@ -29,6 +29,8 @@ import { PersonalAppHome } from '../../features/personal-app/PersonalAppHome'
 import { useSpacePanel } from '../../features/personal-app/SpaceAgentPanel'
 import { WorkspaceHomeFrame } from '../../features/workspace-open/WorkspaceHomeFrame'
 import { ProjectHub } from '../../features/project-hub/ProjectHub'
+import { HostOverview } from '../../features/hosts/HostOverview'
+import { useInHosts } from '../../features/hosts/HostsRuntime'
 import { WorkspaceHome } from '../../features/workspace-open/WorkspaceHome'
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { Terminal as XtermTerminal } from '@xterm/xterm'
@@ -170,6 +172,7 @@ export function WorkbenchContent({
     activeTab?.type === 'workspace-frontend' ||
     (activeTab?.type === 'browser' && isRegisteredSite(activeTab.initialUrl))
   const revision = useSpacePanel((s) => s.revision)
+  const inHosts = useInHosts()
 
   useEffect(() => {
     if (contextMenuOpen || !browserPreviewDataUrl) return
@@ -192,9 +195,11 @@ export function WorkbenchContent({
             <RemoteDesktopTab key={tab.id} tab={tab} active={activeTab?.id === tab.id} />
           ),
         )}
-        {(showHome ||
-          (homeTab && !spacePath && appTab && activeWorkspaceRef.kind === 'local') ||
-          (spacePath && homeTab && tabs.some((t) => t.settingsSection === 'personalization'))) &&
+        {inHosts && showHome && <HostOverview />}
+        {!inHosts &&
+          (showHome ||
+            (homeTab && !spacePath && appTab && activeWorkspaceRef.kind === 'local') ||
+            (spacePath && homeTab && tabs.some((t) => t.settingsSection === 'personalization'))) &&
           activeWorkspaceRef.kind !== 'global' && (
             <WorkspaceHomeFrame key={workspaceGeneration} visible={showHome}>
               <WorkspaceHome key={(homeTab?.id ?? '') + (spacePath ? revision : '')} />

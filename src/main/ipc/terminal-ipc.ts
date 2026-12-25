@@ -27,6 +27,7 @@ import {
   type TerminalPermissionRisk,
   type TerminalRuntimeRef,
 } from '../../shared/terminal'
+import type { HostTerminalLaunch } from '../hosts/host-service'
 import { inspectTerminalActivities } from '../terminal/terminal-activity'
 import type { TerminalAuditStore } from '../terminal/terminal-audit-store'
 import type { TerminalCommandOrchestrator } from '../terminal/terminal-command-orchestrator'
@@ -51,6 +52,7 @@ export function registerTerminalIpc(
   terminalExecutionAdapter?: TerminalExecutionAdapter,
   webContents?: WebContents,
   terminalSessionStore?: TerminalSessionStore,
+  hostLaunch?: (hostId: string) => HostTerminalLaunch,
 ): () => void {
   const handle = <Args extends unknown[], Result>(
     contract: IpcInvokeContract<Args, Result>,
@@ -222,10 +224,23 @@ export function registerTerminalIpc(
       terminalSessionRegistry.transition(input.terminalSessionId, 'starting')
 
     try {
+      const { hostId } = input.runtime
+      if (hostId && !hostLaunch) throw new Error('主机服务未就绪，无法打开 SSH 终端')
+      const host = hostId ? hostLaunch?.(hostId) : undefined
       const result = await terminalExecutionAdapter.start({
         sessionId: input.terminalSessionId,
         runtime: input.runtime,
         size: input.size,
+        ...(host
+          ? {
+              env: host.env,
+              launch: {
+                command: host.command,
+                args: host.args,
+                ...(host.notice ? { notice: host.notice } : {}),
+              },
+            }
+          : {}),
         ...(input.runtime.workspaceRef.kind === 'local' ? { requireCwd: true } : {}),
         ...(persisted?.attachable && persisted.processId
           ? { resume: { processId: persisted.processId } }

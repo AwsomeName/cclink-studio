@@ -1,0 +1,60 @@
+import { app } from 'electron'
+import { join } from 'node:path'
+import { hostsIpc } from '../../shared/ipc/hosts'
+import {
+  registerTrustedIpcContract,
+  TrustedIpcRegistrationScope,
+  type TrustedRendererGuard,
+} from '../ipc/trusted-renderer-guard'
+import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
+import type { RuntimeService } from '../runtime/service-registry'
+import { registerHostAgentExposure } from './host-agent-exposure'
+import { HostService } from './host-service'
+
+export function registerHostsIpc(service: HostService, guard: TrustedRendererGuard): void {
+  registerTrustedIpcContract(hostsIpc.list, guard, () => service.list())
+  registerTrustedIpcContract(hostsIpc.create, guard, (_event, input) => service.create(input))
+  registerTrustedIpcContract(hostsIpc.update, guard, (_event, input) => service.update(input))
+  registerTrustedIpcContract(hostsIpc.remove, guard, (_event, id) => service.remove(id))
+  registerTrustedIpcContract(hostsIpc.setFlag, guard, (_event, input) => service.setFlag(input))
+  registerTrustedIpcContract(hostsIpc.probe, guard, (_event, input) => service.probe(input))
+  registerTrustedIpcContract(hostsIpc.scanSshConfig, guard, () => service.scanSshConfig())
+  registerTrustedIpcContract(hostsIpc.importSshConfig, guard, (_event, aliases) =>
+    service.importSshConfig(aliases),
+  )
+  registerTrustedIpcContract(hostsIpc.focus, guard, (_event, input) => service.setFocus(input))
+}
+
+/** Starts before terminals and Agents. An unreadable catalog degrades only the hosts page. */
+export function createHostsRuntime(runtime: CclinkStudioRuntimeState): RuntimeService {
+  let dispose: (() => void) | undefined
+  return {
+    name: 'hosts',
+    async start() {
+      const trusted = runtime.trustedRendererGuard
+      if (!trusted) return
+      const service = new HostService({
+        directory: join(app.getPath('userData'), 'hosts'),
+        credentials: () => runtime.credentialService,
+      })
+      await service.load()
+      runtime.hostService = service
+      const unregister = registerHostAgentExposure(service)
+      const registrations = new TrustedIpcRegistrationScope()
+      dispose = () => {
+        registrations.dispose()
+        unregister()
+        runtime.hostService = null
+      }
+      registerHostsIpc(service, {
+        assert: trusted.assert.bind(trusted),
+        isTrusted: trusted.isTrusted.bind(trusted),
+        ipcRegistrations: registrations,
+      })
+    },
+    stop() {
+      dispose?.()
+      dispose = undefined
+    },
+  }
+}

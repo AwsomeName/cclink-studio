@@ -1,4 +1,5 @@
 import { cloudServicesIpc } from '../../shared/ipc/cloud-services'
+import { hostsIpc } from '../../shared/ipc/hosts'
 import { desktopIpc } from '../../shared/ipc/remote-desktop'
 import { ownerDirectoryIpc } from '../../shared/ipc/owner-directory'
 import { ownerResearchIpc } from '../../shared/ipc/owner-research'
@@ -184,6 +185,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: ownerResearchIpc,
     handlerFiles: ['src/main/owner/read-public-readme.ts'],
     preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'Hosts',
+    definitionFile: 'src/shared/ipc/hosts.ts',
+    definitionName: 'hostsIpc',
+    definitions: hostsIpc,
+    handlerFiles: ['src/main/hosts/hosts-runtime.ts'],
+    preloadFiles: ['src/preload/hosts-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'RemoteDesktop',

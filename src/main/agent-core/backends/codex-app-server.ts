@@ -1,3 +1,4 @@
+import { hostEnvironmentForAgent } from '../../hosts/host-agent-exposure'
 import { guardAgentCommand } from '../tools/space-source-protection'
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface, type Interface } from 'node:readline'
@@ -85,7 +86,7 @@ export function codexEnvironment(): NodeJS.ProcessEnv {
   ].join(',')
   env.NO_PROXY = noProxy
   env.no_proxy = noProxy
-  return env
+  return { ...env, ...hostEnvironmentForAgent() }
 }
 
 /**

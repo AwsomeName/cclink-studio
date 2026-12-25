@@ -11,6 +11,7 @@ import {
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { openDiarySync } from '../../features/workspace-open/open-diary-sync'
 import { RunningWork } from './RunningWork'
+import { HostStatusItem } from '../../features/hosts/HostStatusItem'
 import { ProjectSyncStatus, useProjectSyncPath } from '../../features/project-sync/ProjectSyncCard'
 import { useGitFetchSchedule } from '../../features/project-sync/git-remote-updates'
 import {
@@ -245,6 +246,7 @@ export function StatusBar(): React.ReactElement {
             </span>
           </span>
 
+          <HostStatusItem />
           {projectSettings?.settings.type === 'diary' && <AiStatusBarItem />}
           {activeWorkspaceRef.kind === 'remote' ? (
             <ProjectSyncButton

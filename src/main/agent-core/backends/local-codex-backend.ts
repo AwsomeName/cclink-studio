@@ -6,6 +6,7 @@ import {
 } from './prompt-suggestion'
 import { CodexWorkspaceCommands, workspaceCommandProfile } from './codex-workspace-command'
 import { isWorkspaceCommand } from '../tools/workspace-command'
+import { productionHosts } from '../../hosts/host-agent-exposure'
 import { codexCommand, codexPatch, expandsCodexGrant } from '../tools/codex-approval'
 import { codexUsageLimit } from '../../../shared/agent-handoff'
 import { needsQuotaReview } from './quota-handoff'
@@ -326,6 +327,9 @@ export class LocalCodexBackend implements IAgentBackend {
       !options.disableBuiltinTools &&
       unattendedReads
     const unrestrictedNative = fullLocal && this.nativeToolsAllowed
+    // Codex must still announce native commands when some may target a production host.
+    // The broker allows everything else in full access without a prompt (ADR 0037).
+    const announceCommands = unrestrictedNative && productionHosts().any
     const fullMachine = this.nativeToolsAllowed && (!!machine || unrestrictedNative)
     let commands: CodexWorkspaceCommands | undefined
     const threadTools = new CodexThreadTools()
@@ -622,7 +626,7 @@ export class LocalCodexBackend implements IAgentBackend {
         // despite sandbox_workspace_write.writable_roots being explicitly empty.
         runtimeWorkspaceRoots: [this.cwd],
         modelProvider: 'openai',
-        approvalPolicy: unrestrictedNative ? 'never' : 'untrusted',
+        approvalPolicy: unrestrictedNative && !announceCommands ? 'never' : 'untrusted',
         approvalsReviewer: 'user',
         ...(desk || restricted
           ? { permissions: profileId }
@@ -702,7 +706,7 @@ export class LocalCodexBackend implements IAgentBackend {
       assertCodexPermissionBoundary(
         response,
         fullMachine ? 'dangerFullAccess' : this.nativeToolsAllowed ? 'workspaceWrite' : 'readOnly',
-        unrestrictedNative,
+        unrestrictedNative && !announceCommands,
       )
       if (
         (desk || restricted) &&

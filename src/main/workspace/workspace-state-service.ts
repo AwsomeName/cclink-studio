@@ -677,6 +677,7 @@ function migrateWorkspaceStateFile(raw: unknown): WorkspaceStateFile {
       !validRef(fixed.personal) ||
       !validRef(fixed.company) ||
       (fixed.hub !== undefined && !validRef(fixed.hub)) ||
+      (fixed.hosts !== undefined && !validRef(fixed.hosts)) ||
       typeof fixed.legacyDefaultPath !== 'string'
     )
       throw new Error('固定空间关联损坏，保留原关联与资料')
@@ -1115,7 +1116,8 @@ export class WorkspaceStateService {
           throw new Error('默认工作空间路径存在文件或符号链接，请另选目录')
         }
         if (last && info) {
-          if (options.requireNew) throw Error('项目管理目录已被占用，请先移走原目录：' + target)
+          if (options.requireNew)
+            throw Error(newDirectoryName + '目录已被占用，请先移走原目录：' + target)
           const known = Object.values(this.state.localWorkspaces).some(
             (entry) => entry.workspacePath === target && entry.projectId,
           )
@@ -1397,6 +1399,7 @@ export class WorkspaceStateService {
       const directory = selected ? await realpath(selected) : fixed.hubDirectory
       if (!directory) return null
       if (fixed.hub) this.assertSeparateRoots(fixed.hub.workspacePath, directory)
+      if (fixed.hosts) this.assertSeparateRoots(fixed.hosts.workspacePath, directory)
       const overview = await readHubOverview(directory).catch(() => {
         throw Error('无法读取项目登记，请选择含有效 projects/registry.json 的汇总仓库根目录。')
       })
@@ -1923,22 +1926,23 @@ export class WorkspaceStateService {
   }
 
   async resolveFixedSpace(role: FixedSpaceRole): Promise<string> {
-    // Only an explicit first open may initialize the Hub. Never adopt a source or
+    // Only an explicit first open may initialize these two. Never adopt a source or
     // recreate a missing bound workspace, even when its directory no longer exists.
-    if (role === 'hub') {
+    if (role === 'hub' || role === 'hosts') {
+      const label = role === 'hub' ? '项目管理' : '主机'
       await this.fixedOperation(async () => {
         const fixed = this.getFixedSpaces()
-        const root = join(await realpath(app.getPath('home')), 'CCLink Studio', '项目管理')
-        if (fixed.hub) {
-          if (fixed.hub.workspacePath !== root) throw Error('项目管理固定目录已变化，请恢复原目录')
+        const root = join(await realpath(app.getPath('home')), 'CCLink Studio', label)
+        const bound = fixed[role]
+        if (bound) {
+          if (bound.workspacePath !== root) throw Error(label + '固定目录已变化，请恢复原目录')
           return
         }
         for (const other of fixedSpaceRefs(fixed))
           this.assertSeparateRoots(root, other.workspacePath)
         if (fixed.hubDirectory) this.assertSeparateRoots(root, fixed.hubDirectory)
-        const path = await this.ensureDefaultWorkspace('', '项目管理', { requireNew: true })
-        const hub = await this.inspectFixedIdentity(path)
-        await this.commitFixedSpaces({ ...fixed, hub })
+        const path = await this.ensureDefaultWorkspace('', label, { requireNew: true })
+        await this.commitFixedSpaces({ ...fixed, [role]: await this.inspectFixedIdentity(path) })
       })
     }
     const ref = this.getFixedSpaces()[role]
@@ -2102,6 +2106,7 @@ export class WorkspaceStateService {
       const path = input.workspacePath ?? (await this.ensureDefaultWorkspace('', '我的公司'))
       const company = await this.inspectFixedIdentity(path)
       if (fixed.hub) this.assertIndependent(company, fixed.hub)
+      if (fixed.hosts) this.assertIndependent(company, fixed.hosts)
       const description = await CompanyWorkspaceService.describeExisting({
         workspacePath: company.workspacePath,
         workspaceId: company.projectId,

@@ -1,4 +1,5 @@
 import { guardAgentCommand } from '../tools/space-source-protection'
+import { hostEnvironmentForAgent } from '../../hosts/host-agent-exposure'
 import { spawn } from 'node:child_process'
 
 /** ADR 0055: a full-access Bot command runs like one typed into the user's own terminal. */
@@ -20,7 +21,10 @@ export function runOwnerShellCommand(
   timeoutMs = OWNER_SHELL_TIMEOUT_MS,
   outputBytes = OWNER_SHELL_OUTPUT_BYTES,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  return runOwnerArgv(ownerShellArgv(command), cwd, timeoutMs, signal, outputBytes)
+  return runOwnerArgv(ownerShellArgv(command), cwd, timeoutMs, signal, outputBytes, {
+    ...process.env,
+    ...hostEnvironmentForAgent(),
+  })
 }
 
 /** Runs a fixed argv (no shell) with the same limits, used for host-side helper reads. */
@@ -30,6 +34,7 @@ export function runOwnerArgv(
   timeoutMs = OWNER_SHELL_TIMEOUT_MS,
   signal?: AbortSignal,
   outputBytes = OWNER_SHELL_OUTPUT_BYTES,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   signal?.throwIfAborted()
   const [program, ...args] = argv
@@ -37,7 +42,7 @@ export function runOwnerArgv(
     const launch = guardAgentCommand(program, args)
     const child = spawn(launch.command, launch.args, {
       cwd,
-      env: process.env,
+      env,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     })

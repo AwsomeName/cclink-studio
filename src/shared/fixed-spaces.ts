@@ -1,6 +1,6 @@
 import type { FixedSpaces } from './ipc/workspace-state'
 
-export const fixedSpaceRoles = ['personal', 'company', 'hub'] as const
+export const fixedSpaceRoles = ['personal', 'company', 'hub', 'hosts'] as const
 export type FixedSpaceRole = (typeof fixedSpaceRoles)[number]
 
 export function fixedSpaceRefs(spaces?: FixedSpaces | null) {

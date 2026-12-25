@@ -13,7 +13,7 @@ import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import type { Command } from '../../stores/command-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTerminalStore } from '../../stores/terminal-store'
-import { useTabStore } from '../../stores/tab-store'
+import { revealTabScope, useTabStore } from '../../stores/tab-store'
 import {
   useWorkspaceStore,
   captureActiveWorkspaceTarget,
@@ -74,12 +74,12 @@ export function revealConversationTerminal(session: TerminalSessionSnapshot): vo
   useAppPageStore.getState().showWorkbench()
   revealTabFromConversation()
   const tabs = useTabStore.getState()
-  tabs.selectScope(undefined)
   const existing = tabs.tabs.find(
     (tab) =>
       tab.terminal?.sessionId === session.sessionId ||
       tab.terminalRecord?.sessionId === session.sessionId,
   )
+  revealTabScope(existing)
   if (existing) {
     void activateOrFocusTab(existing.id)
     return

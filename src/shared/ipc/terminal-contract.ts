@@ -59,6 +59,7 @@ const terminalRuntimeSchema = z
     cwd: z.string().min(1).max(32_768).optional(),
     shell: z.string().min(1).max(4_096).optional(),
     endpointId: z.string().trim().min(1).max(256).optional(),
+    hostId: z.uuid().optional(),
   })
   .strict()
 const terminalPtyStartSchema = z

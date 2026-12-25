@@ -96,6 +96,32 @@ describe('fixed spaces preserve original data', () => {
     await restarted.flush()
   })
 
+  it('binds the hosts workspace once, apart from the other fixed spaces, and never repairs it', async () => {
+    const fixed = await service.ensurePersonalSpace()
+    expect(fixed.hosts).toBeUndefined()
+    const [hub, path, second] = await Promise.all([
+      service.resolveFixedSpace('hub'),
+      service.resolveFixedSpace('hosts'),
+      service.resolveFixedSpace('hosts'),
+    ])
+    expect(path).toBe(join(paths.root, 'CCLink Studio', '主机'))
+    expect(second).toBe(path)
+    const bound = service.getFixedSpaces()
+    expect(bound.hub?.workspacePath).toBe(hub)
+    expect(bound.hosts?.projectId).not.toBe(bound.hub?.projectId)
+    await expect(
+      service.connectCompanySpace({ workspacePath: path, shortcutOnly: true }, configure),
+    ).rejects.toThrow('独立目录')
+    await service.flush()
+    const restarted = new WorkspaceStateService()
+    await restarted.loadState()
+    expect(restarted.getFixedSpaces()).toEqual(bound)
+    await rename(path, path + '-moved')
+    await expect(restarted.resolveFixedSpace('hosts')).rejects.toThrow()
+    await expect(readdir(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await restarted.flush()
+  })
+
   it('never adopts an existing folder or writes identity into a Hub source', async () => {
     const path = join(paths.root, 'CCLink Studio', '项目管理')
     await mkdir(path, { recursive: true })

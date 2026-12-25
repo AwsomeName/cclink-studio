@@ -1,3 +1,4 @@
+import { hostInventoryForAgent } from '../hosts/host-agent-exposure'
 import { boardDesignHint } from '../eda/board-design'
 import type {
   AgentConversationContinuity,
@@ -97,6 +98,20 @@ export function buildAgentMessageWithContext(
   }
   const resources = normalizeResources(context?.resources)
   const skills = normalizeSkills(context?.skills)
+  // Task runs with a fixed tool list, and Bot affairs, do not get the general host inventory.
+  const hosts =
+    context?.disableBuiltinTools ||
+    context?.allowedTools ||
+    context?.articlePublishingPolicy ||
+    context?.imageResearchPolicy ||
+    context?.ownerExecutionId ||
+    context?.ownerSession?.affairId ||
+    context?.workspaceRef?.kind === 'remote'
+      ? ''
+      : hostInventoryForAgent(
+          context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
+        )
+  if (hosts) message = [hosts, '本轮用户请求', message].join('\n')
   if (resources.length === 0 && skills.length === 0) return message
 
   return [

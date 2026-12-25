@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { HOST_SCOPE_PREFIX } from '@shared/hosts'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { inTabScope, useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -60,7 +61,9 @@ useEditorGroupsStore.subscribe((state, prev) => {
       STORAGE_KEY,
       JSON.stringify(
         Object.fromEntries(
-          Object.entries(state.layouts).filter(([key]) => !key.startsWith('hub:')),
+          Object.entries(state.layouts).filter(
+            ([key]) => !key.startsWith('hub:') && !key.startsWith(HOST_SCOPE_PREFIX),
+          ),
         ),
       ),
     )

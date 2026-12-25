@@ -410,7 +410,7 @@ function deleteReasonForWord(word: string): string | null {
   return null
 }
 
-function commandBasename(token: string): string {
+export function commandBasename(token: string): string {
   // 剥离子 shell/命令组粘连的起始括号（如 `(rm -rf x)` 的 token 是 `(rm`）。
   const withoutGrouping = token.replace(/^[({]+/, '')
   return (withoutGrouping.split('/').pop() ?? withoutGrouping).toLowerCase()
@@ -428,7 +428,7 @@ function rawScanHitsDeleteOrKill(command: string): boolean {
 }
 
 /** 剥离重定向：吞掉重定向操作符及其目标 token；`<<` marker 一并处理（heredoc 已另行保守扫描）。 */
-function stripRedirections(tokens: ShellToken[]): ShellToken[] {
+export function stripRedirections(tokens: ShellToken[]): ShellToken[] {
   const kept: ShellToken[] = []
   let index = 0
   while (index < tokens.length) {
@@ -449,7 +449,7 @@ function stripRedirections(tokens: ShellToken[]): ShellToken[] {
 }
 
 /** 按顶层操作符切分命令段；引号内不切分。 */
-function splitSegments(command: string): string[] {
+export function splitSegments(command: string): string[] {
   const segments: string[] = []
   let current = ''
   let index = 0
@@ -517,7 +517,7 @@ interface SubstitutionExtraction {
 }
 
 /** 抽出 `$(...)`、反引号与 `<( )`/`>( )` 进程替换，返回剩余文本与内层命令。 */
-function extractSubstitutions(command: string): SubstitutionExtraction {
+export function extractSubstitutions(command: string, placeholder = ' '): SubstitutionExtraction {
   let rest = ''
   const inner: string[] = []
   let index = 0
@@ -547,14 +547,14 @@ function extractSubstitutions(command: string): SubstitutionExtraction {
     if (ch === '$' && command[index + 1] === '(') {
       const close = findMatchingParen(command, index + 1)
       inner.push(command.slice(index + 2, close))
-      rest += ' '
+      rest += placeholder
       index = close + 1
       continue
     }
     if ((ch === '<' || ch === '>') && command[index + 1] === '(') {
       const close = findMatchingParen(command, index + 1)
       inner.push(command.slice(index + 2, close))
-      rest += ' '
+      rest += placeholder
       index = close + 1
       continue
     }
@@ -562,7 +562,7 @@ function extractSubstitutions(command: string): SubstitutionExtraction {
       const end = command.indexOf('`', index + 1)
       const stop = end === -1 ? n : end
       inner.push(command.slice(index + 1, stop))
-      rest += ' '
+      rest += placeholder
       index = stop + 1
       continue
     }
@@ -586,7 +586,7 @@ function findMatchingParen(command: string, openIndex: number): number {
 }
 
 /** 引号感知分词；token 文本已去掉引号，`quoted` 记录是否整体被引号包裹。 */
-function tokenize(segment: string): ShellToken[] {
+export function tokenize(segment: string): ShellToken[] {
   const tokens: ShellToken[] = []
   let index = 0
   const n = segment.length

@@ -1,0 +1,186 @@
+// @vitest-environment jsdom
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SshHost } from '@shared/hosts'
+import { useToastStore } from '../../components/common/Toast'
+import { AddEditSshHostDialog } from './AddEditSshHostDialog'
+import { HostAgentBanner } from './HostAgentBanner'
+import { HostAiConfirmDialog } from './HostAiConfirmDialog'
+import { HostOverview } from './HostOverview'
+import { ImportSshConfigDialog } from './ImportSshConfigDialog'
+import { useHostsStore } from './hosts-store'
+
+const id = '11111111-1111-4111-8111-111111111111'
+const host: SshHost = {
+  id,
+  name: 'gpu',
+  source: 'manual',
+  address: '8.8.8.8',
+  port: 22,
+  user: 'root',
+  auth: 'password',
+  hasPassword: true,
+  passwordVariable: 'CCLINK_HOST_GPU_PASSWORD',
+  lan: false,
+  production: false,
+  allowAi: false,
+  note: '',
+  links: {},
+  command: 'ssh root@8.8.8.8',
+  createdAt: 1,
+}
+const api = {
+  list: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
+  setFlag: vi.fn(),
+  probe: vi.fn(),
+  scanSshConfig: vi.fn(),
+  importSshConfig: vi.fn(),
+}
+let root: Root
+let container: HTMLDivElement
+const render = (node: React.ReactNode) => act(async () => root.render(node))
+const button = (text: string) =>
+  [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === text)!
+const field = (text: string) =>
+  [...document.querySelectorAll('label')]
+    .find((item) => item.textContent?.includes(text))!
+    .querySelector<HTMLInputElement>('input, select')!
+const click = (element: HTMLElement) => act(async () => element.click())
+const type = (element: HTMLElement, value: string) =>
+  act(async () => {
+    const prototype =
+      element instanceof HTMLSelectElement
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value)
+    element.dispatchEvent(
+      new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }),
+    )
+  })
+const snapshot = (value: SshHost) => ({ hosts: [value], sshpass: { available: true } })
+
+beforeEach(() => {
+  vi.stubGlobal('React', React)
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  for (const mock of Object.values(api)) mock.mockReset()
+  api.list.mockResolvedValue(snapshot(host))
+  ;(window as unknown as { cclinkStudio: unknown }).cclinkStudio = { hosts: api }
+  useHostsStore.setState({
+    ...useHostsStore.getInitialState(),
+    snapshot: snapshot(host),
+    selectedId: id,
+  })
+  container = document.body.appendChild(document.createElement('div'))
+  root = createRoot(container)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  container.remove()
+  vi.unstubAllGlobals()
+})
+
+describe('hosts page', () => {
+  it('asks for the risk dialog before a host is handed to AI, and turns off at once', async () => {
+    await render(<HostOverview />)
+    const toggle = () => document.querySelector<HTMLElement>('[aria-label="交给 AI 使用"]')!
+    await click(toggle())
+    expect(api.setFlag).not.toHaveBeenCalled()
+    expect(useHostsStore.getState().dialog).toEqual({ kind: 'confirm-ai', id })
+
+    await render(<HostAiConfirmDialog id={id} />)
+    expect(document.querySelectorAll('[role=dialog] li')).toHaveLength(3)
+    api.list.mockResolvedValue(snapshot({ ...host, allowAi: true }))
+    await click(button('确认交给 AI'))
+    expect(api.setFlag).toHaveBeenCalledWith({
+      id,
+      flag: 'allowAi',
+      value: true,
+      riskAccepted: true,
+    })
+
+    await render(<HostOverview />)
+    expect(document.querySelector('.hosts-preview')?.textContent).toContain(
+      'CCLINK_HOST_GPU_PASSWORD',
+    )
+    await click(toggle())
+    expect(api.setFlag).toHaveBeenLastCalledWith({ id, flag: 'allowAi', value: false })
+  })
+
+  it('says next to the chat whether AI may use the host', async () => {
+    await render(<HostAgentBanner />)
+    expect(container.textContent).toContain('未交给 AI')
+    await act(async () =>
+      useHostsStore.setState({ snapshot: snapshot({ ...host, allowAi: true, production: true }) }),
+    )
+    expect(container.textContent).toContain('每条远程命令都要你确认')
+  })
+
+  it('detects LAN addresses, tests before saving and never sends an unset password', async () => {
+    await render(<AddEditSshHostDialog />)
+    await type(field('主机名称'), ' lab ')
+    await type(field('主机地址'), '192.168.1.8')
+    expect(field('环境标注').value).toBe('lan')
+    expect(document.body.textContent).toContain('保存后默认交给 AI')
+    await type(field('环境标注'), 'production')
+    expect(document.body.textContent).toContain('生产主机不会默认交给 AI')
+    await type(field('环境标注'), 'lan')
+
+    api.probe.mockResolvedValue({ reachable: false, message: '连接超时', checkedAt: 1 })
+    await click(button('测试连接'))
+    expect(api.probe).toHaveBeenCalledWith({ address: '192.168.1.8', port: 22 })
+    expect(document.body.textContent).toContain('连接超时')
+
+    api.create.mockRejectedValueOnce(
+      new Error("Error invoking remote method 'hosts:create': Error: 已有同名主机：lab"),
+    )
+    await click(button('保存并查看'))
+    expect(document.querySelector('[role=alert]')?.textContent).toBe('已有同名主机：lab')
+    api.create.mockResolvedValue({ ...host, name: 'lab', allowAi: true })
+    await click(button('保存并查看'))
+    const sent = api.create.mock.calls.at(-1)![0]
+    expect(sent).toMatchObject({ name: 'lab', lan: true, production: false, auth: 'key' })
+    expect(sent).not.toHaveProperty('password')
+    expect(sent).not.toHaveProperty('allowAi')
+    expect(useToastStore.getState().action?.label).toBe('不交给 AI')
+  })
+
+  it('keeps a saved password hidden and unchanged when editing', async () => {
+    await render(<AddEditSshHostDialog id={id} />)
+    expect(field('登录密码').value).not.toContain('secret')
+    api.update.mockResolvedValue(host)
+    api.probe.mockResolvedValue({ reachable: true, message: '', checkedAt: 1 })
+    await type(field('用途备注'), '训练')
+    await click(button('保存'))
+    expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ id, note: '训练' }))
+    expect(api.update.mock.calls[0]![0]).not.toHaveProperty('password')
+  })
+
+  it('imports only new aliases and shows skipped lines', async () => {
+    const candidate = { address: '10.0.0.1', port: 22, lan: true, imported: false }
+    api.scanSshConfig.mockResolvedValue({
+      state: 'ready',
+      candidates: [
+        { ...candidate, alias: 'new' },
+        { ...candidate, alias: 'old', imported: true },
+      ],
+      warnings: ['第 3 行无法识别，已跳过'],
+    })
+    api.importSshConfig.mockResolvedValue([{ ...host, allowAi: true }])
+    await render(<ImportSshConfigDialog />)
+    const boxes = [...document.querySelectorAll<HTMLInputElement>('input[type=checkbox]')]
+    expect(boxes.map((box) => box.disabled)).toEqual([false, true])
+    expect(document.body.textContent).toContain('第 3 行')
+    await click(button('导入所选主机'))
+    expect(api.importSshConfig).toHaveBeenCalledWith(['new'])
+  })
+
+  it('explains a missing ssh config', async () => {
+    api.scanSshConfig.mockResolvedValue({ state: 'missing', candidates: [], warnings: [] })
+    await render(<ImportSshConfigDialog />)
+    expect(document.body.textContent).toContain('没有 ~/.ssh/config')
+    expect(button('导入所选主机').disabled).toBe(true)
+  })
+})

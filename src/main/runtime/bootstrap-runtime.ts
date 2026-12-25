@@ -1,4 +1,5 @@
 import { createCompanyWorkspaceRuntime } from '../company-workspace/company-workspace-runtime'
+import { createHostsRuntime } from '../hosts/hosts-runtime'
 import { createDesktopRuntime } from '../remote-desktop/desktop-runtime'
 import { createLocalTtsRuntime } from '../local-tts/local-tts-runtime'
 import { createVoiceInputRuntime } from '../voice-input/voice-input-runtime'
@@ -49,6 +50,7 @@ export function createRuntimeServiceRegistry(
     start: () => createWindowRuntime(runtime, windowOptions),
     stop: () => destroyWindowRuntime(runtime),
   })
+  registry.register(createHostsRuntime(runtime))
   registry.register({
     name: 'main-process-services',
     start: () => bootstrapMainProcessServices(runtime),

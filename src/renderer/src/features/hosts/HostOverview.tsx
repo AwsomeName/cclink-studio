@@ -1,0 +1,415 @@
+import { useEffect, useRef, useState } from 'react'
+import { useToastStore } from '../../components/common/Toast'
+import { Toggle } from '../../components/common/Toggle'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { copyTextToClipboard } from '../../utils/clipboard'
+import { useWorkspaceOpenStore } from '../workspace-open/workspace-open-store'
+import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { sshTarget, useHostProjects, useSelectedHostEntry, type HostEntry } from './host-entries'
+import { closeHostTerminals, openHostTerminal, useHostTerminalCounts } from './host-terminals'
+import { hostErrorText, loadHosts, openHostDialog, probeHost, useHostsStore } from './hosts-store'
+import { selectHost } from './navigation'
+import './hosts.css'
+
+const toast = useToastStore.getState().show
+const settings = (section: string) => useAppPageStore.getState().openSettings(section)
+
+/** Runs one action at a time and reports its failure next to nothing else: the shared toast. */
+function useAction(): [boolean, (action: () => Promise<unknown>) => void] {
+  const [busy, setBusy] = useState(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  return [
+    busy,
+    (action) => {
+      if (busy) return
+      setBusy(true)
+      void action()
+        .catch((error) => toast(hostErrorText(error), 'error'))
+        .finally(() => {
+          if (mounted.current) setBusy(false)
+        })
+    },
+  ]
+}
+
+export function HostOverview(): React.ReactElement {
+  const entry = useSelectedHostEntry()
+  const loaded = useHostsStore((s) => s.snapshot !== null)
+  const error = useHostsStore((s) => s.error)
+  return (
+    <main className="hosts-overview">
+      {entry ? (
+        <Overview key={entry.id} entry={entry} />
+      ) : (
+        <p role="status">{error ?? (loaded ? '这台主机暂时不在列表里。' : '正在读取主机…')}</p>
+      )}
+    </main>
+  )
+}
+
+function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
+  const { ssh, codexhost, cclink, share } = entry
+  const terminals = useHostTerminalCounts()[entry.id] ?? 0
+  const [busy, run] = useAction()
+  const terminal = () => run(() => openHostTerminal(entry.id, entry.name))
+
+  async function remove(): Promise<void> {
+    const { response } = await window.cclinkStudio.dialog.showMessageBox({
+      type: 'warning',
+      title: '移除主机',
+      message: `从列表移除“${entry.name}”吗？`,
+      detail:
+        (terminals ? `这台主机的 ${terminals} 个终端会一并结束。` : '') +
+        (ssh?.hasPassword ? '已保存的密码会同时删除。' : '') +
+        '不会改动 ~/.ssh/config 和远端主机。',
+      buttons: ['移除', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+    })
+    if (response !== 0) return
+    await closeHostTerminals(entry.id)
+    await window.cclinkStudio.hosts.remove(entry.id)
+    await loadHosts()
+    selectHost('local', '本机')
+    toast(`已移除 ${entry.name}`, 'success')
+  }
+
+  return (
+    <>
+      <header className="hosts-hero">
+        <div>
+          <div className="hosts-hero-title">
+            <h1>{entry.name}</h1>
+            <span className={`hosts-pill ${entry.status}`} role="status">
+              {entry.statusText}
+            </span>
+            {ssh?.production && <span className="hosts-tag production">生产主机</span>}
+            {ssh?.lan && <span className="hosts-tag lan">局域网</span>}
+          </div>
+          <p className="hosts-muted">{ssh ? ssh.note || '未填写用途备注' : entry.subtitle}</p>
+        </div>
+        <div className="hosts-buttons">
+          {(ssh || entry.local) && (
+            <button type="button" className="hosts-btn primary" disabled={busy} onClick={terminal}>
+              &gt;_ {ssh ? '打开 SSH 终端' : '打开本机终端'}
+            </button>
+          )}
+          {ssh && (
+            <>
+              <button
+                type="button"
+                className="hosts-btn"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    const result = await probeHost(ssh.id)
+                    if (result) toast(result.message, result.reachable ? 'success' : 'error')
+                  })
+                }
+              >
+                测试连接
+              </button>
+              <button
+                type="button"
+                className="hosts-btn"
+                onClick={() =>
+                  run(async () => {
+                    await copyTextToClipboard(ssh.command)
+                    toast('已复制 SSH 命令', 'success')
+                  })
+                }
+              >
+                复制命令
+              </button>
+              <button
+                type="button"
+                className="hosts-btn"
+                onClick={() => openHostDialog({ kind: 'edit', id: ssh.id })}
+              >
+                编辑
+              </button>
+              <button
+                type="button"
+                className="hosts-btn danger"
+                disabled={busy}
+                onClick={() => run(remove)}
+              >
+                移除
+              </button>
+            </>
+          )}
+          {!ssh && (codexhost || cclink) && (
+            <button
+              type="button"
+              className="hosts-btn"
+              onClick={() =>
+                openHostDialog({
+                  kind: 'add',
+                  name: entry.name,
+                  links: {
+                    ...(codexhost ? { codexhost: codexhost.machine.id } : {}),
+                    ...(cclink ? { cclink: cclink.server.id } : {}),
+                  },
+                })
+              }
+            >
+              补充 SSH 信息
+            </button>
+          )}
+        </div>
+      </header>
+
+      {ssh && (
+        <section className="hosts-card">
+          <h2>
+            SSH 连接通道
+            <small>来源：{ssh.source === 'ssh-config' ? '~/.ssh/config' : '手工登记'}</small>
+          </h2>
+          <dl>
+            <div>
+              <dt>目标地址</dt>
+              <dd>
+                <code>{sshTarget(ssh)}</code>
+              </dd>
+            </div>
+            <div>
+              <dt>{ssh.alias ? '配置别名 / 认证方式' : '认证方式'}</dt>
+              <dd>
+                {ssh.alias && (
+                  <>
+                    <code>{ssh.alias}</code> ·{' '}
+                  </>
+                )}
+                {ssh.auth === 'key'
+                  ? '系统 SSH 密钥（~/.ssh）'
+                  : ssh.hasPassword
+                    ? '已保存的密码（经环境变量）'
+                    : '密码（登录时输入）'}
+              </dd>
+            </div>
+            <div>
+              <dt>主机指纹策略</dt>
+              <dd>{ssh.lan ? '首次自动接受，变化时拒绝' : '首次需在终端里确认'}</dd>
+            </div>
+          </dl>
+          <div className="hosts-command">
+            <span className="hosts-muted">终端启动命令</span>
+            <code>{ssh.command}</code>
+          </div>
+        </section>
+      )}
+
+      {codexhost && (
+        <Channel
+          title="CodexHost"
+          text={
+            codexhost.probe?.kind === 'online'
+              ? `${codexhost.probe.data.hostname} · ${codexhost.probe.data.version}`
+              : '远程项目与 AI 对话，状态由 CodexHost 连接维护'
+          }
+          action="管理连接"
+          onAction={() => settings('codexhost:' + codexhost.machine.id)}
+        />
+      )}
+      {cclink && (
+        <Channel
+          title="CCLink"
+          text={[
+            cclink.stale ? '状态待核实' : cclink.server.status === 'online' ? '在线' : '不在线',
+            cclink.server.hostname,
+            cclink.server.os,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+          action="查看配对"
+          onAction={() => settings('cclink:' + cclink.server.id)}
+        />
+      )}
+      {share && (
+        <Channel
+          title="局域网目录共享"
+          text={`${share.incoming ? '对方访问本机目录' : '本机访问对方目录'} · ${share.root}`}
+          action="管理共享"
+          onAction={() => settings('studio-pairing')}
+        />
+      )}
+      {entry.local && (
+        <section className="hosts-card">
+          <h2>本机对外能力</h2>
+          <div className="hosts-buttons">
+            <button type="button" className="hosts-btn" onClick={() => settings('studio-pairing')}>
+              局域网目录共享
+            </button>
+            <button type="button" className="hosts-btn" onClick={() => settings('codexhost')}>
+              CodexHost
+            </button>
+            <button type="button" className="hosts-btn" onClick={() => settings('cclink')}>
+              CCLink 托管
+            </button>
+          </div>
+        </section>
+      )}
+
+      <Projects entry={entry} />
+      {ssh && <AiProtection ssh={ssh} run={run} busy={busy} />}
+    </>
+  )
+}
+
+function Channel({
+  title,
+  text,
+  action,
+  onAction,
+}: {
+  title: string
+  text: string
+  action: string
+  onAction: () => void
+}): React.ReactElement {
+  return (
+    <section className="hosts-card">
+      <div className="hosts-line">
+        <h2>{title}</h2>
+        <span className="hosts-muted">{text}</span>
+        <button type="button" className="hosts-btn" onClick={onAction}>
+          {action}
+        </button>
+      </div>
+    </section>
+  )
+}
+
+function Projects({ entry }: { entry: HostEntry }): React.ReactElement {
+  const projects = useHostProjects(entry)
+  const [busy, run] = useAction()
+  const machine = entry.codexhost?.machine
+  const server = entry.cclink?.server
+  const picker = useWorkspaceOpenStore.getState
+  const open = entry.local
+    ? () => picker().show()
+    : machine
+      ? () => picker().show('codexhost', { initialMachineId: machine.id })
+      : server
+        ? () => picker().showRemote(server.id)
+        : null
+  return (
+    <section className="hosts-card">
+      <div className="hosts-line">
+        <h2>这台主机上的项目（{projects.length}）</h2>
+        {open && (
+          <button type="button" className="hosts-btn" onClick={open}>
+            + 打开项目
+          </button>
+        )}
+      </div>
+      {projects.length ? (
+        <div className="hosts-projects">
+          {projects.map((project) => (
+            <button
+              key={
+                project.ref.kind +
+                project.path +
+                ('endpointId' in project.ref ? project.ref.endpointId : '')
+              }
+              type="button"
+              disabled={busy}
+              title={project.path}
+              onClick={() => run(() => openWorkspaceRef(project.ref))}
+            >
+              <strong>{project.name}</strong>
+              <code>{project.path}</code>
+              <span className="hosts-muted">{project.open ? '切换到项目' : '最近用过 · 打开'}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="hosts-muted">
+          {open ? '还没有打开过这台主机上的项目。' : '这台主机只登记了 SSH，没有远程项目通道。'}
+        </p>
+      )}
+    </section>
+  )
+}
+
+function AiProtection({
+  ssh,
+  busy,
+  run,
+}: {
+  ssh: NonNullable<HostEntry['ssh']>
+  busy: boolean
+  run: (action: () => Promise<unknown>) => void
+}): React.ReactElement {
+  const set = (flag: 'allowAi' | 'production', value: boolean, message: string) =>
+    run(async () => {
+      await window.cclinkStudio.hosts.setFlag({ id: ssh.id, flag, value })
+      await loadHosts()
+      toast(message, 'success')
+    })
+  return (
+    <section className="hosts-card">
+      <h2>AI 协作与安全保护</h2>
+      <div className="hosts-toggle">
+        <div>
+          <strong>交给 AI 使用</strong>
+          <p className="hosts-muted">
+            开启后，本机 Agent 会话能看到这台主机的连接方式和环境变量名，看不到密码。
+          </p>
+        </div>
+        <Toggle
+          aria-label="交给 AI 使用"
+          checked={ssh.allowAi}
+          disabled={busy}
+          onChange={(value) =>
+            value
+              ? openHostDialog({ kind: 'confirm-ai', id: ssh.id })
+              : set('allowAi', false, '已关闭，对新的一轮对话生效')
+          }
+        />
+      </div>
+      <div className="hosts-toggle">
+        <div>
+          <strong>生产主机保护</strong>
+          <p className="hosts-muted">
+            开启后，AI 对这台主机执行 ssh / scp / rsync 前，每次都要你确认，完全访问档也一样。
+          </p>
+        </div>
+        <Toggle
+          aria-label="生产主机保护"
+          checked={ssh.production}
+          disabled={busy}
+          onChange={(value) =>
+            set(
+              'production',
+              value,
+              value ? '已标为生产主机，AI 命令将逐次确认' : '已取消生产主机标注',
+            )
+          }
+        />
+      </div>
+      {ssh.allowAi && (
+        <div>
+          <p className="hosts-muted">AI 会看到的信息（不含密码）：</p>
+          <pre className="hosts-preview">
+            {[
+              `名称：${ssh.name}${ssh.production ? '（生产主机，逐次确认）' : ''}`,
+              ssh.note && `用途：${ssh.note}`,
+              `地址：${ssh.address}`,
+              `用法：${ssh.command}`,
+              ssh.passwordVariable && `密码环境变量：${ssh.passwordVariable}`,
+            ]
+              .filter(Boolean)
+              .join('\n')}
+          </pre>
+        </div>
+      )}
+    </section>
+  )
+}

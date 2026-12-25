@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { registerHostAgentExposure } from '../hosts/host-agent-exposure'
 import { buildAgentMessageWithContext } from './message-context'
 
 describe('buildAgentMessageWithContext', () => {
@@ -25,6 +26,35 @@ describe('buildAgentMessageWithContext', () => {
       }),
     ).not.toContain('terminal_read_output')
   })
+  it('adds the host inventory to ordinary chats only, and drops it once hosts are withdrawn', () => {
+    const production = { known: true, any: false, match: () => null }
+    const unregister = registerHostAgentExposure({
+      inventory: (path) => 'HOSTS ' + (path ?? 'none'),
+      environment: () => ({}),
+      production: () => production,
+    })
+    const local = { kind: 'local' as const, path: '/hosts' }
+    const text = buildAgentMessageWithContext('看磁盘', { workspaceRef: local })
+    expect(text).toContain('HOSTS /hosts')
+    expect(text.endsWith('看磁盘')).toBe(true)
+    for (const context of [
+      { workspaceRef: local, disableBuiltinTools: true },
+      { workspaceRef: local, allowedTools: ['Read'] },
+      {
+        workspaceRef: {
+          kind: 'remote' as const,
+          transport: 'cclink' as const,
+          endpointId: 'a',
+          workspaceId: 'w',
+          path: '/w',
+        },
+      },
+    ])
+      expect(buildAgentMessageWithContext('看磁盘', context)).not.toContain('HOSTS')
+    unregister()
+    expect(buildAgentMessageWithContext('看磁盘', { workspaceRef: local })).toBe('看磁盘')
+  })
+
   it('returns the original message when no resources are mounted', () => {
     expect(buildAgentMessageWithContext('继续整理')).toBe('继续整理')
     expect(buildAgentMessageWithContext('继续整理', { resources: [] })).toBe('继续整理')

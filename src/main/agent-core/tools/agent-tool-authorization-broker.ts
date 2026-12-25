@@ -1,4 +1,5 @@
 import { hasFullLocalAccess, canUseTool, directToolTarget } from './run-access'
+import { containsCredentials } from './ai-review'
 import { automaticAccessRisk } from './automatic-access-policy'
 import { commandCard, isWorkspaceCommand } from './workspace-command'
 import { sanitizeDiagnosticText } from '../../../shared/diagnostics'
@@ -10,6 +11,7 @@ import type {
   ToolExecutionContext,
   ToolExecutionPolicy,
 } from './types.js'
+import { productionCommandFor, type ProductionCommand } from './production-host-policy.js'
 import { deleteKillReasonFor } from './delete-kill-policy.js'
 import { workTaskDenialFor } from './work-task-write-policy.js'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
@@ -99,6 +101,8 @@ interface InternalToolAuthorizationRequest {
   annotations: ToolAnnotations | undefined
   executionPolicy: ToolExecutionPolicy | null | undefined
   context: ToolExecutionContext
+  /** The user has just approved exactly this call; do not ask or review it a second time. */
+  approvedByUser?: true
 }
 
 interface SdkToolAuthorizationRequest {
@@ -315,6 +319,8 @@ export class AgentToolAuthorizationBroker {
 
   /** Remote transport owns the pending request/card; the same broker owns the decision. */
   planRemoteTool(request: RemoteToolAuthorizationInput): RemoteToolAuthorizationPlan {
+    const production = productionCommandFor(request.toolName, request.params)
+    if (production) return { behavior: 'confirm', reason: production.reason }
     if (this.currentMode(request) === 'full') return { behavior: 'allow' }
     const androidDenial = androidAccessReason(request.toolName)
     if (androidDenial) return { behavior: 'deny', reason: androidDenial }
@@ -345,6 +351,8 @@ export class AgentToolAuthorizationBroker {
   async authorizeRemoteTurn(input: RemoteTurnRequest): Promise<RemoteToolAuthorizationPlan> {
     const { operation, signal, messages, conversationId, runId } = input
     const { toolName, params, workspacePath } = operation
+    const production = productionCommandFor(toolName, params)
+    if (production) return { behavior: 'confirm', reason: production.reason }
     if (this.currentMode(input) === 'full') return { behavior: 'allow' }
     const guard = remoteToolConfirmationReason({ toolName, params, workspacePath })
     if (guard) return { behavior: 'confirm', reason: guard }
@@ -445,7 +453,74 @@ export class AgentToolAuthorizationBroker {
     return this.authorizeLocal(request)
   }
 
+  /**
+   * ADR 0037: a command aimed at a production host needs the user, in every permission mode and
+   * for every Agent. All other rules still apply after the user agrees.
+   */
   private async authorizeLocal(
+    request: InternalToolAuthorizationRequest,
+    fallbackReason?: string,
+  ): Promise<ToolAuthorizationResult> {
+    const production = productionCommandFor(request.toolName, request.params)
+    if (!production) return this.decideLocal(request, fallbackReason)
+    const answer = await this.confirmProduction(request, production)
+    return answer.behavior === 'allow'
+      ? this.decideLocal({ ...request, approvedByUser: true }, fallbackReason)
+      : answer
+  }
+
+  private async confirmProduction(
+    { context, toolName, params }: InternalToolAuthorizationRequest,
+    production: ProductionCommand,
+  ): Promise<ToolAuthorizationResult> {
+    const deny = (reason: string): ToolAuthorizationResult => ({ behavior: 'deny', reason })
+    const command = String(params.command)
+    if (context.conversationId?.startsWith('internal-ai-review-'))
+      return deny('审核会话不可请求确认')
+    if (command.length > 12_288 || containsCredentials(command))
+      return deny('生产主机命令过长或含明文凭证，无法完整展示给用户确认，请拆分或移除后重试')
+    const mode = this.currentMode(context)
+    const input: ToolConfirmationInput = {
+      permissionMode: context.permissionMode,
+      conversationId: context.conversationId,
+      runId: context.agentRunId ?? undefined,
+      toolName,
+      params,
+      ...(context.trustedWorkspace?.kind === 'local'
+        ? { workspaceRoot: context.trustedWorkspace.rootPath }
+        : {}),
+      riskLevel: 'destructive',
+      summary: [
+        { label: '生产主机', value: production.host },
+        ...(command.match(/[\s\S]{1,1024}/g) ?? []).map((value, index) => ({
+          label: index ? '续' : '命令',
+          value,
+          monospace: true,
+        })),
+      ],
+      reason: production.reason,
+      guard: production.reason,
+      allowAlways: false,
+      abortSignal: context.abortSignal,
+    }
+    const controller = this.permissionController
+    const decision = controller.requestCommandDecision
+      ? await controller.requestCommandDecision(input, context.abortSignal)
+      : (await controller.requestConfirmation(input))
+        ? 'approved'
+        : 'denied'
+    if (context.abortSignal?.aborted) return deny('RUN_CANCELLED 运行已取消，命令未执行')
+    if (mode !== this.currentMode(context))
+      return deny('MODE_CHANGED 权限模式已切换，本次操作未执行')
+    if (decision === 'approved') return { behavior: 'allow', confirmationGranted: true }
+    return deny(
+      decision === 'denied'
+        ? 'USER_DECLINED 本人拒绝了对生产主机的这条命令，不要重试'
+        : '生产主机命令没有得到本人确认，未执行',
+    )
+  }
+
+  private async decideLocal(
     request: InternalToolAuthorizationRequest,
     fallbackReason?: string,
   ): Promise<ToolAuthorizationResult> {
@@ -480,7 +555,7 @@ export class AgentToolAuthorizationBroker {
       if (context.abortSignal?.aborted || this.currentMode(context) !== 'auto')
         return { behavior: 'deny', reason: '本轮已取消或权限已变更' }
       if (risk?.decision === 'deny') return { behavior: 'deny', reason: risk.reason }
-      if (risk || (!plan.allowed && toolName === 'Bash')) {
+      if (!request.approvedByUser && (risk || (!plan.allowed && toolName === 'Bash'))) {
         const reason = risk?.reason ?? plan.reason
         return this.confirmWorkspaceCommand(
           {
@@ -501,6 +576,7 @@ export class AgentToolAuthorizationBroker {
         )
       }
     }
+    if (request.approvedByUser) return { behavior: 'allow', confirmationGranted: true }
     if (plan.allowed) return { behavior: 'allow' }
     const outcome = await this.confirm(
       {
@@ -618,26 +694,28 @@ export class AgentToolAuthorizationBroker {
         (levelAsks ? 'Bot 权限级别要求你逐次确认' : undefined)
       if (executionPolicy?.humanOnly || studioAsks || (!plan.allowed && !workerAuto) || reason) {
         const tainted = !!afterExternalRead()
-        const outcome = await this.confirm(
-          {
-            permissionMode: context.permissionMode,
-            conversationId: context.conversationId,
-            runId: context.agentRunId ?? undefined,
-            workspaceRoot: authority.cwd,
-            toolName,
-            params,
-            riskLevel: plan.riskLevel,
-            summary: executionPolicy?.summary,
-            guard: reason ?? plan.guard,
-            reason: reason ?? plan.reason,
-            allowAlways: false,
-          },
-          fullAccess || (authority.level === 'delegate' && !studioAsks),
-          !!executionPolicy?.humanOnly ||
-            (!fullLocal && !!executionPolicy?.userConfirmation) ||
-            tainted,
-          context.abortSignal,
-        )
+        const outcome = request.approvedByUser
+          ? { behavior: 'allow' as const, reason: undefined }
+          : await this.confirm(
+              {
+                permissionMode: context.permissionMode,
+                conversationId: context.conversationId,
+                runId: context.agentRunId ?? undefined,
+                workspaceRoot: authority.cwd,
+                toolName,
+                params,
+                riskLevel: plan.riskLevel,
+                summary: executionPolicy?.summary,
+                guard: reason ?? plan.guard,
+                reason: reason ?? plan.reason,
+                allowAlways: false,
+              },
+              fullAccess || (authority.level === 'delegate' && !studioAsks),
+              !!executionPolicy?.humanOnly ||
+                (!fullLocal && !!executionPolicy?.userConfirmation) ||
+                tainted,
+              context.abortSignal,
+            )
         if (outcome.behavior === 'deny') return outcome
         const latest = effectiveOwnerAuthority(
           await host.authority(context),

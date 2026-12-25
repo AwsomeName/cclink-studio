@@ -83,6 +83,8 @@ export interface TerminalRuntimeRef {
   cwd?: string
   shell?: string
   endpointId?: string
+  /** Saved SSH host this local PTY connects to. Main resolves the actual command. */
+  hostId?: string
 }
 
 /** All Studio PTYs start at the bound root. Shell navigation never changes this origin. */
@@ -95,6 +97,7 @@ export function terminalRuntimeMatchesWorkspace(runtime: TerminalRuntimeRef): bo
       runtime.transport === ref.transport &&
       runtime.backend === 'remote-shell' &&
       runtime.endpointId === ref.endpointId &&
+      runtime.hostId === undefined &&
       (runtime.cwd === ref.path || (ref.transport === 'cclink' && runtime.cwd === undefined))
     )
   return (
@@ -117,7 +120,8 @@ export function sameTerminalRuntime(a: TerminalRuntimeRef, b: TerminalRuntimeRef
     a.backend === b.backend &&
     a.cwd === b.cwd &&
     a.shell === b.shell &&
-    a.endpointId === b.endpointId
+    a.endpointId === b.endpointId &&
+    a.hostId === b.hostId
   )
 }
 

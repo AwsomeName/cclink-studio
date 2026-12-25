@@ -23,7 +23,7 @@ import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { findLocalTab, localFileDraft } from './local-file-draft'
 import { workspaceRefKey } from '@shared/workspace-ref'
 
-import { folderTitle, useTabStore } from '../../stores/tab-store'
+import { folderTitle, revealTabScope, useTabStore } from '../../stores/tab-store'
 
 /**
  * ADR 0082: open local files and folders from anywhere on the disk. Files go through the same
@@ -32,7 +32,7 @@ import { folderTitle, useTabStore } from '../../stores/tab-store'
 
 function revealLocalTab() {
   useAppPageStore.getState().showWorkbench()
-  useTabStore.getState().selectScope(undefined)
+  revealTabScope()
   revealTabFromConversation()
   dismissIdleFirstUse()
 }
@@ -273,7 +273,7 @@ export async function openLocalFile(
         continue
       }
       const draft = localFileDraft(checked, inside ? root : null, restoreHtmlView)
-      useTabStore.getState().selectScope(undefined)
+      revealTabScope()
       useTabStore.getState().openTab({
         ...draft,
         ...(inside && root ? { workspaceRef: { kind: 'local', path: root } } : ownership),

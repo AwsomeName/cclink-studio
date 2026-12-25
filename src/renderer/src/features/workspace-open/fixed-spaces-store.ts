@@ -38,6 +38,13 @@ export function isHubWorkspace(ref: WorkspaceRef, spaces = useFixedSpacesStore.g
   return ref.kind === 'local' && ref.path === spaces?.hub?.workspacePath
 }
 
+export function isHostsWorkspace(
+  ref: WorkspaceRef,
+  spaces = useFixedSpacesStore.getState().spaces,
+) {
+  return ref.kind === 'local' && ref.path === spaces?.hosts?.workspacePath
+}
+
 export async function openPersonalSpace(): Promise<LocalWorkspaceRef | null> {
   const ref = await openFixedSpace('personal')
   if (!ref) return null
@@ -79,6 +86,7 @@ async function resolveFixedPath(role: FixedSpaceRole, generation: number, sectio
   if (!isWorkspaceRuntimeTransitionCurrent(generation)) return
   if (!result.success || !result.workspacePath) {
     if (role === 'hub') throw Error(result.error || '项目管理工作空间不可用')
+    if (role === 'hosts') throw Error(result.error || '主机工作空间不可用')
     useFixedSpacesStore.setState({
       setup: { section, generation, error: result.error || '原公司目录不可用' },
     })

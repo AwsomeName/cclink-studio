@@ -88,6 +88,9 @@ import {
   useHasPlanSidebar,
   usePlanSidebarTarget,
 } from './features/space-host/plan-sidebar'
+import { HostsRuntime, useInHosts } from './features/hosts/HostsRuntime'
+import { HostsSidebar } from './features/hosts/HostsSidebar'
+import { HostAgentBanner } from './features/hosts/HostAgentBanner'
 import { HubProvider, useHub } from './features/project-hub/hub-context'
 import { HubTools, HubSidebarContent } from './features/project-hub/ProjectHub'
 import {
@@ -118,10 +121,12 @@ import { useReminderNavigation } from './features/reminders/reminder-navigation'
 
 function WorkspaceSidebar({
   inHub,
+  inHosts,
   projectSettingsActive,
   settingsDisabled,
 }: {
   inHub: boolean
+  inHosts: boolean
   projectSettingsActive: boolean
   settingsDisabled: boolean
 }) {
@@ -150,6 +155,21 @@ function WorkspaceSidebar({
   const hasBelowShortcuts = showCalendar || hasPlanSidebar
   const shortcutsAboveSessions = workspace.kind !== 'global' && !hasBelowShortcuts
   const settingsActive = inHub ? sourcesPath === path : projectSettingsActive
+  // A tool panel opened by a command still replaces the host list until it is closed.
+  if (inHosts && !subPanel)
+    return (
+      <>
+        {visible && <HostsSidebar />}
+        <ProjectSessionsDock
+          key={workspaceRefKey(workspace)}
+          workspace={workspace}
+          hasPanel
+          autoCollapse
+          defaultExpanded={false}
+          revealChatLayout={revealChatLayout}
+        />
+      </>
+    )
   return (
     <>
       {visible && (
@@ -235,6 +255,9 @@ function MainLayout(): React.ReactElement {
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const hubWorkspace = useFixedSpacesStore((s) => isHubWorkspace(activeWorkspaceRef, s.spaces))
   const inHub = hubWorkspace && appPage === 'project-hub'
+  const inHosts = useInHosts()
+  // Both show their own center page, so the chat stays on the right.
+  const ownCenter = inHub || inHosts
   // Restore the fixed workspace's page after startup, settings, and non-strip navigation.
   useLayoutEffect(() => {
     if (hubWorkspace && appPage === 'workbench') useAppPageStore.getState().openProjectHub()
@@ -310,8 +333,8 @@ function MainLayout(): React.ReactElement {
   const workspaceOpenButtonRef = useRef<HTMLButtonElement>(null)
   const tabs = useTabStore((s) => s.tabs)
   const activeTabId = useTabStore((s) => s.activeTabId)
-  const agentInCenter = !inHub && agentPanelMode === 'center'
-  const agentInRight = agentPanelMode === 'right' || (inHub && agentPanelMode === 'center')
+  const agentInCenter = !ownCenter && agentPanelMode === 'center'
+  const agentInRight = agentPanelMode === 'right' || (ownCenter && agentPanelMode === 'center')
   const searchAgentOpen = useAppPageStore((s) => s.page === 'settings' && s.searchAgentOpen)
   const otherPage = appPage === 'settings' || inWechat
   // Unbound spaces cover the whole project until their normal workspace transition commits.
@@ -429,7 +452,7 @@ function MainLayout(): React.ReactElement {
   useBrowserEvents()
   useBrowserViewLifecycle(
     workbenchCovered ||
-      inHub !== (activeTab?.tabScope !== undefined) ||
+      ownCenter !== (activeTab?.tabScope !== undefined) ||
       agentInCenter ||
       floatingSurfaceOpen ||
       panelResizing ||
@@ -712,6 +735,7 @@ function MainLayout(): React.ReactElement {
         </div>
       )}
       <OwnerBackground />
+      <HostsRuntime />
       <WechatConnectionContext.Provider value={wechatScope === null ? null : wechat}>
         <StudioSettingsPanel />
         {wechatScope !== null && (
@@ -745,6 +769,7 @@ function MainLayout(): React.ReactElement {
             >
               <WorkspaceSidebar
                 inHub={inHub}
+                inHosts={inHosts}
                 projectSettingsActive={projectSettingsActive}
                 settingsDisabled={workspaceLoading || workspacePicking || workspaceSwitching}
               />
@@ -824,7 +849,11 @@ function MainLayout(): React.ReactElement {
                 ) : (
                   <HubAgent active={inHub}>
                     {(header) => (
-                      <AgentWorkspace chatHeader={productActive ? <ProductHeader /> : header} />
+                      <AgentWorkspace
+                        chatHeader={
+                          inHosts ? <HostAgentBanner /> : productActive ? <ProductHeader /> : header
+                        }
+                      />
                     )}
                   </HubAgent>
                 )}

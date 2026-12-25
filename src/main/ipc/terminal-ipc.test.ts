@@ -20,6 +20,7 @@ vi.mock('electron', () => ({
 }))
 
 import { remoteWorkspaceRef } from '../../shared/workspace-ref'
+import { TerminalSessionRegistry } from '../terminal/terminal-session-registry'
 import { registerTerminalIpc as registerProductionTerminalIpc } from './terminal-ipc'
 
 const trustedRendererGuard = {
@@ -264,6 +265,64 @@ describe('registerTerminalIpc', () => {
       mockIpcMain.handlers.get('terminal:startPty')?.({}, { terminalSessionId: '' }),
     ).resolves.toEqual({ success: false, error: 'Terminal PTY 启动参数无效' })
     expect(terminalExecutionAdapter.start).not.toHaveBeenCalled()
+  })
+
+  it('lets main resolve a host terminal and never trusts a command from the renderer', async () => {
+    const hostId = '11111111-1111-4111-8111-111111111111'
+    const start = vi.fn(async (_input: unknown) => ({ processId: 1 }))
+    const hostLaunch = vi.fn(() => ({
+      command: '/usr/bin/ssh',
+      args: ['lab'],
+      env: { SSHPASS: 'secret' },
+    }))
+    const registerWith = (launch?: typeof hostLaunch) =>
+      registerTerminalIpc(
+        null,
+        undefined,
+        new TerminalSessionRegistry(),
+        undefined,
+        { start, onEvent: () => () => {} } as never,
+        undefined,
+        undefined,
+        launch,
+      )
+    registerWith(hostLaunch)
+    let session = 0
+    const request = (runtime: object, extra: object = {}) =>
+      mockIpcMain.handlers.get('terminal:startPty')!(
+        {},
+        {
+          terminalSessionId: `host-terminal-${++session}`,
+          runtime: { ...terminalRuntime, ...runtime },
+          ...extra,
+        },
+      )
+    expect(await request({ hostId }, { launch: { command: 'evil', args: [] } })).toMatchObject({
+      success: false,
+    })
+    expect(start).not.toHaveBeenCalled()
+    const result = await request({ hostId })
+    expect(result).toMatchObject({ success: true })
+    expect(JSON.stringify(result)).not.toContain('secret')
+    expect(hostLaunch).toHaveBeenCalledWith(hostId)
+    expect(start).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        env: { SSHPASS: 'secret' },
+        launch: { command: '/usr/bin/ssh', args: ['lab'] },
+      }),
+    )
+
+    expect(await request({ hostId: '-oProxyCommand=x' })).toMatchObject({ success: false })
+    await request({})
+    expect(start.mock.calls.at(-1)![0]).not.toHaveProperty('launch')
+
+    start.mockClear()
+    registerWith()
+    expect(await request({ hostId })).toMatchObject({
+      success: false,
+      error: expect.stringContaining('主机服务未就绪'),
+    })
+    expect(start).not.toHaveBeenCalled()
   })
 
   it('reports an unavailable PTY backend for a valid start request', async () => {

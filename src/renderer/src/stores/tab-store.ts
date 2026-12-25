@@ -1,3 +1,4 @@
+import { hostIdFromScope } from '@shared/hosts'
 import { ownsEditorDraft } from '../utils/owns-editor-draft'
 import {
   discardTaskEdits,
@@ -125,12 +126,22 @@ export function currentTabWorkspace(): WorkspaceRef {
 export function inTabScope(tab: Tab, scope?: string): boolean {
   return (
     tab.tabScope === scope ||
+    // A host shows its own overview and terminals only; other hosts keep running unseen.
     (tab.tabScope === undefined &&
       scope !== undefined &&
+      hostIdFromScope(scope) === undefined &&
       tab.type !== 'workspace-home' &&
       tab.type !== 'project-hub' &&
       tab.type !== 'browser')
   )
+}
+
+/** Leave the project-management scope to show a project Tab. The hosts page has no unscoped view,
+ * so there the Tab's own host is selected instead. */
+export function revealTabScope(tab?: Tab): void {
+  const { tabScope, selectScope } = useTabStore.getState()
+  if (hostIdFromScope(tabScope) === undefined) selectScope(undefined)
+  else if (hostIdFromScope(tab?.tabScope) !== undefined) selectScope(tab?.tabScope)
 }
 
 export function belongsToWorkspace(tab: Tab, key: string | null, scope?: string): boolean {
@@ -451,7 +462,8 @@ interface OpenTabOptions {
 interface TabState {
   tabScope?: string
   selections: Map<string | undefined, string | null>
-  selectScope: (scope?: string) => void
+  /** `homeTitle` names the overview Tab of a host scope. */
+  selectScope: (scope?: string, homeTitle?: string) => void
   /** 打开的 Tab 列表 */
   tabs: Tab[]
   /** 当前激活的 Tab ID */
@@ -593,7 +605,7 @@ export const useTabStore = create<TabState>((set, get) => ({
   tabs: DEFAULT_TABS,
   tabScope: undefined,
   selections: new Map(),
-  selectScope: (scope) => {
+  selectScope: (scope, homeTitle) => {
     const state = get()
     if (state.tabScope === scope) return
     const key = workspaceRefKey(currentTabWorkspace())
@@ -604,7 +616,11 @@ export const useTabStore = create<TabState>((set, get) => ({
     const activeTabId = visible.find((tab) => tab.id === selected)?.id ?? visible[0]?.id ?? null
     set({ tabScope: scope, selections, activeTabId, addressFocusRequestTabId: null })
     if (scope !== undefined && !visible.some((tab) => tab.type === 'workspace-home')) {
-      get().openTab({ type: 'workspace-home', title: '研发总览', icon: '⌂', hubPath: ['home'] })
+      get().openTab(
+        hostIdFromScope(scope) === undefined
+          ? { type: 'workspace-home', title: '研发总览', icon: '⌂', hubPath: ['home'] }
+          : { type: 'workspace-home', title: homeTitle ?? '主机概览', icon: '⌂' },
+      )
       if (activeTabId) get().activateTab(activeTabId)
     }
   },
@@ -694,7 +710,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     if ((type === 'project-hub' || hubPath) && scope === undefined) return
     if (!restore) {
       const app = useAppPageStore.getState()
-      if (scope !== undefined) {
+      if (scope !== undefined && hostIdFromScope(scope) === undefined) {
         if (app.page !== 'project-hub') app.openProjectHub()
       } else if (app.page !== 'workbench') app.showWorkbench()
     }
@@ -967,7 +983,10 @@ export const useTabStore = create<TabState>((set, get) => ({
         title,
         icon,
         workspaceRef: resolvedWorkspaceRef,
-        ...(tabScope !== undefined && (type === 'browser' || hubPath) ? { tabScope, hubPath } : {}),
+        ...(tabScope !== undefined &&
+        (type === 'browser' || hubPath || hostIdFromScope(tabScope) !== undefined)
+          ? { tabScope, hubPath }
+          : {}),
         filePath,
         ...(localExternal && filePath ? { localExternal, matchedLocalRoot } : {}),
         ...(localPreviewReason ? { localPreviewReason } : {}),

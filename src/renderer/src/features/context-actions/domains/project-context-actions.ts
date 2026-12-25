@@ -1,6 +1,7 @@
 import { captureProjectOpening } from '../../../stores/open-projects-store'
 import { closeProjectView } from '../../workspace-open/close-project'
 import { openResearchBoard } from '../../project-hub/navigation'
+import { openHostsWorkbench } from '../../hosts/navigation'
 import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { requestWorkCleanup, localConversations } from '../../running-work/work-cleanup'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -42,6 +43,8 @@ async function activateProject(path: string): Promise<boolean> {
   if (path === useFixedSpacesStore.getState().spaces?.personal?.workspacePath)
     return !!(await openPersonalSpace())
   if (path === useFixedSpacesStore.getState().spaces?.hub?.workspacePath) return openResearchBoard()
+  if (path === useFixedSpacesStore.getState().spaces?.hosts?.workspacePath)
+    return openHostsWorkbench()
   if (path === useFixedSpacesStore.getState().spaces?.company?.workspacePath)
     return openBoundCompany('overview')
   const active = useWorkspaceStore.getState().activeWorkspaceRef

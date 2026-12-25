@@ -16,6 +16,8 @@ export interface TerminalStartInput {
   runtime: TerminalRuntimeRef
   size?: TerminalSize
   env?: Record<string, string>
+  /** Main-issued program that replaces the login shell, for example ssh to a saved host. */
+  launch?: { command: string; args: string[]; notice?: string }
   resume?: { processId?: string | number }
   /** 消息命令必须使用原目录；目录失效时让 PTY 启动失败，禁止回退。 */
   requireCwd?: boolean

@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path'
 import { mkdir, lstat, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { hostEnvironmentForAgent } from '../../hosts/host-agent-exposure'
 
 export const CLAUDE_AUTH_ISOLATION_VERSION = 'studio-api-key-v1'
 export const STUDIO_CLAUDE_AUTH_REQUIRED =
@@ -23,6 +24,7 @@ export function buildClaudeProcessEnvironment(input: {
   }
   return {
     ...env,
+    ...hostEnvironmentForAgent(),
     ...(process.platform === 'darwin'
       ? { PATH: `${join(input.configDir, 'bin')}:${env.PATH ?? '/usr/bin:/bin'}` }
       : {}),
@@ -84,5 +86,5 @@ export function buildOwnLoginClaudeEnvironment(inheritedEnv = process.env): Node
     if (/^(CCLINK_|ELECTRON_)/.test(key) || key === 'CLAUDECODE') delete env[key]
   }
   env.CLAUDE_AGENT_SDK_CLIENT_APP = 'cclink-studio'
-  return env
+  return { ...env, ...hostEnvironmentForAgent() }
 }

@@ -154,6 +154,7 @@ export interface CclinkStudioRuntimeState {
   dietService: DietService | null
   foodPurchaseService: FoodPurchaseService | null
   diaryDietExtractor: DiaryDietExtractor | null
+  hostService: import('../hosts/host-service').HostService | null
   terminalAuditStore: TerminalAuditStore | null
   terminalConfirmationService: TerminalConfirmationService | null
   terminalSessionRegistry: TerminalSessionRegistry | null
@@ -266,6 +267,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     dietService: null,
     foodPurchaseService: null,
     diaryDietExtractor: null,
+    hostService: null,
     terminalAuditStore: null,
     terminalConfirmationService: null,
     terminalSessionRegistry: null,

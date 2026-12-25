@@ -54,6 +54,7 @@ import type {
 
 export interface CCLinkStudioAPI {
   remoteDesktop: import('../shared/ipc/remote-desktop').DesktopApi
+  hosts: import('../shared/ipc/hosts').HostsApi
   localTts: import('../shared/local-tts').LocalTtsApi
   voiceInput: import('../shared/voice-input').VoiceInputApi
   reportWorkbenchBounds: (bounds: BrowserWorkbenchBounds) => void

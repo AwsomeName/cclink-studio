@@ -309,6 +309,8 @@ export interface DiaryImportResult {
 export interface FixedSpaces {
   /** Local session workspace, independent of the read-only Hub source. */
   hub?: FixedSpaceRef
+  /** Local session workspace of the hosts workbench. Host facts live in HostService. */
+  hosts?: FixedSpaceRef
   /** Read-only data source, never a workspace permission or activation target. */
   hubDirectory?: string
   hubRepository?: string

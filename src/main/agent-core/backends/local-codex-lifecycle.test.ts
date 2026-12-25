@@ -1,3 +1,4 @@
+import { registerHostAgentExposure } from '../../hosts/host-agent-exposure'
 import { buildAgentResourceContext } from '../../agent/resource-context'
 import { DEFAULT_SETTINGS } from '../../settings/types'
 import { tmpdir } from 'node:os'
@@ -318,6 +319,29 @@ describe('Codex lifecycle and authorization', () => {
     }
     host.hasFullLocalAccess.mockReturnValue(false)
     await expect(backend.sendMessage('test')).rejects.toThrow(/权限与 Studio 要求不一致/)
+  })
+
+  it('keeps full access but has Codex announce commands while a production host exists', async () => {
+    const unregister = registerHostAgentExposure({
+      inventory: () => '',
+      environment: () => ({}),
+      production: () => ({ known: true, any: true, match: () => null }),
+    })
+    try {
+      const { backend, host } = fixture()
+      host.hasFullLocalAccess.mockReturnValue(true)
+      fake.policyExtras = { approvalPolicy: 'untrusted', sandbox: { type: 'dangerFullAccess' } }
+      const run = backend.sendMessage('test', {})
+      await started()
+      expect(fake.messages.find((m) => m.method === 'thread/start')?.params).toMatchObject({
+        approvalPolicy: 'untrusted',
+        sandbox: 'danger-full-access',
+      })
+      complete()
+      await run
+    } finally {
+      unregister()
+    }
   })
 
   it.each([

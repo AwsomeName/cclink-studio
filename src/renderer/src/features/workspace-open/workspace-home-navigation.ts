@@ -1,4 +1,4 @@
-import { isHubWorkspace } from './fixed-spaces-store'
+import { isHostsWorkspace, isHubWorkspace } from './fixed-spaces-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
 import { openHosting } from '../personal-app/hosting-navigation'
@@ -24,6 +24,15 @@ export function showWorkspaceHome(
       useTabStore
         .getState()
         .openTab({ type: 'workspace-home', title: '研发总览', icon: '⌂', hubPath: ['home'] })
+    return true
+  }
+  if (isHostsWorkspace(ref) && !section) {
+    useAppPageStore.getState().showWorkbench()
+    useUIStore.getState().showPanel('workspace-home')
+    // The host scope always has an overview; its title names the selected host.
+    const { tabs, tabScope, activateTab } = useTabStore.getState()
+    const home = tabs.find((tab) => tab.type === 'workspace-home' && tab.tabScope === tabScope)
+    if (home) activateTab(home.id)
     return true
   }
   const snapshot = useWorkspaceStore.getState().settingsSnapshot

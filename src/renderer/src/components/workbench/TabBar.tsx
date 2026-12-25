@@ -13,9 +13,12 @@ import {
   type RefObject,
 } from 'react'
 import type { Tab } from '../../types'
+import { hostIdFromScope } from '@shared/hosts'
+import { HostTabActions } from '../../features/hosts/HostTabActions'
 import { IconClose } from '../common/Icons'
 import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import { useBrowserStore } from '../../stores/browser-store'
+import { useTabStore } from '../../stores/tab-store'
 import { isContextMenuKeyboardEvent } from '../../features/context-actions/context-menu-trigger'
 import { hasExceededTabDragThreshold, shouldRequestTabDetach } from './tab-detach-drag'
 import { RemoteDesktopTabControls } from '../../features/remote-desktop/desktop-controls'
@@ -46,6 +49,7 @@ function getPointerDropTabId(clientX: number, clientY: number): string | null {
 
 /** 项目管理的两个入口页：固定后也要显示文字，否则首页和项目只剩图标。 */
 function hubEntryLabel(tab: Tab): string | null {
+  if (tab.type === 'workspace-home' && hostIdFromScope(tab.tabScope) !== undefined) return tab.title
   const route = tab.hubPath?.at(-1)
   if (tab.type === 'workspace-home' && route === 'home') return '首页'
   if (tab.type === 'project-hub' && route === 'journal') return '项目'
@@ -55,6 +59,7 @@ function hubEntryLabel(tab: Tab): string | null {
 /** 固定标签中需要显示文字的宽度；null 表示只显示图标。 */
 function pinnedLabelWidth(tab: Tab): number | null {
   if (tab.type === 'work-task') return 120
+  if (hostIdFromScope(tab.tabScope) !== undefined && tab.type === 'workspace-home') return 160
   return hubEntryLabel(tab) ? 72 : null
 }
 
@@ -129,6 +134,7 @@ export function TabBar({
   onDropOutsideTabs,
 }: TabBarProps): React.ReactElement {
   const setAgentMode = useUIStore((state) => state.setAgentPanelMode)
+  const hostId = useTabStore((state) => hostIdFromScope(state.tabScope))
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const layout = inactive ? undefined : activeTab?.workbenchLayout
   useEffect(() => {
@@ -750,7 +756,14 @@ export function TabBar({
             onActivate={onActivate}
             onClose={onClose}
           />
-          {showCreateActions && (
+          {showCreateActions && hostId !== undefined && (
+            <HostTabActions
+              hostId={hostId}
+              onNewTerminal={onNewTerminal}
+              onFocusGroup={onFocusGroup}
+            />
+          )}
+          {showCreateActions && hostId === undefined && (
             <div className="tab-strip-plus">
               <TabCreateMenu
                 onNewBrowser={onNewBrowser}

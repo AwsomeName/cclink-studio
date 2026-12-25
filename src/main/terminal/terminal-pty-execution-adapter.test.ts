@@ -67,6 +67,27 @@ describe('PtyExecutionAdapter', () => {
     }
   })
 
+  it.skipIf(process.platform === 'win32')(
+    'runs a main-issued SSH launch with quoted arguments and the password only in env',
+    async () => {
+      const spawnPty = vi.fn((_input: PtySpawnInput) => createMockPty())
+      const adapter = new PtyExecutionAdapter({ spawnPty })
+      await adapter.start({
+        sessionId: 'terminal-ssh',
+        runtime: createRuntime(),
+        env: { SSHPASS: "s3cret'x" },
+        launch: { command: '/bin/sshpass', args: ['-e', 'ssh', "root@a'b"], notice: '提示' },
+      })
+      const input = spawnPty.mock.calls[0][0]
+      const script = input.args?.join(' ') ?? ''
+      expect(script).toContain('terminal-ssh')
+      expect(script).toContain("'/bin/sshpass' '-e' 'ssh' 'root@a'")
+      expect(script).toContain('提示')
+      expect(script).not.toContain('s3cret')
+      expect(input.env?.SSHPASS).toBe("s3cret'x")
+    },
+  )
+
   it('passes a required cwd unchanged to the OS even if it disappeared', async () => {
     const spawnPty = vi.fn((_input: PtySpawnInput) => {
       throw new Error('chdir failed')

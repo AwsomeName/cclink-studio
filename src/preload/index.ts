@@ -25,6 +25,7 @@ import {
   parseOwnerRuntimeState,
 } from '../shared/ipc/owner-runtime'
 import { contextBridge, ipcRenderer } from 'electron'
+import { hostsApi } from './hosts-api'
 import { desktopApi } from './remote-desktop-api'
 import { localTtsApi } from './local-tts-api'
 import { voiceInputApi } from './voice-input-api'
@@ -529,6 +530,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
 
   gitBackup: gitBackupApi,
   remoteDesktop: desktopApi,
+  hosts: hostsApi,
   localTts: localTtsApi,
   voiceInput: voiceInputApi,
 

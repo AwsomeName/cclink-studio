@@ -27,6 +27,7 @@ import {
   IconMonitor,
   IconHome,
   IconPlus,
+  IconHosts,
   IconProjects,
 } from '../common/Icons'
 import { useToastStore } from '../common/Toast'
@@ -36,6 +37,7 @@ import {
 } from '../../features/context-actions/context-menu-trigger'
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
 import { openResearchBoard } from '../../features/project-hub/navigation'
+import { openHostsWorkbench } from '../../features/hosts/navigation'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 
@@ -372,6 +374,7 @@ export function ProjectStrip({
               ['personal', '我的空间', personalPath, openPersonalSpace, IconHome],
               ['company', '我的公司', companyPath, openCompanySpaceHome, IconBuilding],
               ['hub', '项目管理', hubPath, openResearchBoard, IconProjects],
+              ['hosts', '主机', spaces?.hosts?.workspacePath, openHostsWorkbench, IconHosts],
             ] as const
           ).map(([role, label, path, open, Icon]) => {
             // Setup is the visible page; the underlying project stays bound until confirmation.

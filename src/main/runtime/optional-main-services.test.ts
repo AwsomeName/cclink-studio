@@ -79,6 +79,7 @@ describe('bootstrapOptionalMainServices', () => {
       undefined,
       runtime.mainWindow?.webContents,
       undefined,
+      expect.any(Function),
     )
   })
 })

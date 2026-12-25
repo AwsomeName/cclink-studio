@@ -1,0 +1,36 @@
+import { hostIdFromScope, hostScope } from '@shared/hosts'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { useTabStore } from '../../stores/tab-store'
+import { useUIStore } from '../../stores/ui-store'
+import { openFixedSpace } from '../workspace-open/fixed-spaces-store'
+import { setSelectedHost, useHostsStore } from './hosts-store'
+
+/** Same activation path as the other fixed spaces; HostsRuntime then restores the host's Tabs. */
+export async function openHostsWorkbench(): Promise<boolean> {
+  if (!(await openFixedSpace('hosts'))) return false
+  useAppPageStore.getState().showWorkbench()
+  const ui = useUIStore.getState()
+  ui.showPanel('workspace-home')
+  ui.showAgentChat()
+  return true
+}
+
+export function hostTabTitle(name: string): string {
+  return name + ' · 概览'
+}
+
+/** Shows one host's Tabs. Terminals of other hosts stay in the store and keep running. */
+export function selectHost(id: string, name: string): void {
+  setSelectedHost(id)
+  useTabStore.getState().selectScope(hostScope(id), hostTabTitle(name))
+}
+
+/** Host whose Tabs are on screen; undefined outside the hosts page. */
+export function currentHostId(): string | undefined {
+  return hostIdFromScope(useTabStore.getState().tabScope)
+}
+
+export function currentSshHost() {
+  const id = currentHostId()
+  return id ? useHostsStore.getState().snapshot?.hosts.find((host) => host.id === id) : undefined
+}

@@ -1,0 +1,323 @@
+import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isLanAddress } from '../../shared/hosts'
+import { HostService, probeSshBanner, type HostServiceOptions } from './host-service'
+
+const SECRET = 'p@ss word$1'
+let root: string
+let secrets: Map<string, string>
+let ready: boolean
+let tools: string[]
+
+const credentials = {
+  getStatus: () => ({ status: ready ? 'ready' : 'locked' }),
+  resolveCredential: (id: string) =>
+    secrets.has(id) ? { id, kind: 'basic', password: secrets.get(id) } : undefined,
+  setCredential: async (input: { id: string; fields: { password: string } }) => {
+    secrets.set(input.id, input.fields.password)
+  },
+  removeCredential: async (id: string) => {
+    secrets.delete(id)
+  },
+}
+
+function service(options: Partial<HostServiceOptions> = {}) {
+  return new HostService({
+    directory: join(root, 'hosts'),
+    sshConfigPath: join(root, 'config'),
+    credentials: () => credentials as never,
+    findExecutable: (name) => (tools.includes(name) ? '/bin/' + name : null),
+    ...options,
+  })
+}
+const input = {
+  name: 'gpu',
+  address: '192.168.1.8',
+  port: 22,
+  user: 'root',
+  auth: 'key' as const,
+  lan: true,
+  production: false,
+  note: '',
+  links: {},
+}
+const withPassword = { ...input, auth: 'password' as const, password: SECRET }
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'studio-hosts-'))
+  secrets = new Map()
+  ready = true
+  tools = ['ssh', 'sshpass']
+})
+afterEach(() => rm(root, { recursive: true, force: true }))
+
+describe('isLanAddress', () => {
+  it.each([
+    '10.0.0.1',
+    '172.16.0.1',
+    '172.31.9.9',
+    '192.168.0.2',
+    'mac.local',
+    'fd00::1',
+    'FE80::1',
+  ])('treats %s as LAN', (address) => expect(isLanAddress(address)).toBe(true))
+  it.each(['8.8.8.8', '172.32.0.1', '192.169.0.1', '10.0.0.1.example.com', 'local', '.local', ''])(
+    'does not treat %j as LAN',
+    (address) => expect(isLanAddress(address)).toBe(false),
+  )
+})
+
+describe('HostService', () => {
+  it('stores hosts atomically with private permissions and survives a restart', async () => {
+    const hosts = service()
+    await hosts.load()
+    expect(hosts.list().hosts).toEqual([])
+    const created = await hosts.create(input)
+    await hosts.update({ ...input, id: created.id, name: 'gpu-2', port: 2222 })
+    const file = join(root, 'hosts', 'hosts.json')
+    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    expect(await readdir(join(root, 'hosts'))).toEqual(['hosts.json'])
+
+    const again = service()
+    await again.load()
+    expect(again.list().hosts[0]).toMatchObject({ name: 'gpu-2', port: 2222, id: created.id })
+    await again.remove(created.id)
+    expect(again.list().hosts).toEqual([])
+  })
+
+  it('serializes concurrent writes and rejects duplicate names', async () => {
+    const hosts = service()
+    await hosts.load()
+    await Promise.all(['a', 'b', 'c'].map((name) => hosts.create({ ...input, name })))
+    expect(hosts.list().hosts).toHaveLength(3)
+    await expect(hosts.create({ ...input, name: 'a' })).rejects.toThrow('已有同名主机')
+  })
+
+  it('keeps an unreadable file untouched and refuses to write over it', async () => {
+    const hosts = service()
+    await hosts.load()
+    await hosts.create(input)
+    const file = join(root, 'hosts', 'hosts.json')
+    await writeFile(file, '{broken')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const again = service()
+    await again.load()
+    warn.mockRestore()
+    expect(() => again.list()).toThrow('原文件已保留')
+    await expect(again.create(input)).rejects.toThrow('原文件已保留')
+    expect(await readFile(file, 'utf8')).toBe('{broken')
+    // Production marks are unknown now, so the policy must confirm rather than allow.
+    expect(again.production()).toMatchObject({ known: false, any: true })
+    expect(again.inventory()).toBe('')
+  })
+
+  it('hands over only LAN hosts by default and requires the risk dialog afterwards', async () => {
+    const hosts = service()
+    await hosts.load()
+    const lan = await hosts.create(input)
+    const wan = await hosts.create({ ...input, name: 'wan', address: '8.8.8.8', lan: false })
+    // The renderer's own LAN mark must not hand over a public address.
+    const lied = await hosts.create({ ...input, name: 'lied', address: '1.1.1.1', lan: true })
+    const prod = await hosts.create({ ...input, name: 'prod', production: true })
+    expect([lan, wan, lied, prod].map((host) => host.allowAi)).toEqual([true, false, false, false])
+    await expect(hosts.setFlag({ id: wan.id, flag: 'allowAi', value: true })).rejects.toThrow(
+      '确认风险',
+    )
+    const allowed = await hosts.setFlag({
+      id: wan.id,
+      flag: 'allowAi',
+      value: true,
+      riskAccepted: true,
+    })
+    expect(allowed.allowAi).toBe(true)
+    const moved = await hosts.update({ ...input, id: wan.id, name: 'wan', address: '9.9.9.9' })
+    expect(moved.allowAi).toBe(false)
+  })
+
+  it('keeps the password in CredentialService only and never returns it', async () => {
+    const hosts = service()
+    await hosts.load()
+    const host = await hosts.create(withPassword)
+    expect([...secrets]).toEqual([[`ssh-host:${host.id}`, SECRET]])
+    expect(host).toMatchObject({ hasPassword: true, passwordVariable: 'CCLINK_HOST_GPU_PASSWORD' })
+    expect(host.command).toBe(
+      'SSHPASS="$CCLINK_HOST_GPU_PASSWORD" sshpass -e ssh -o StrictHostKeyChecking=accept-new root@192.168.1.8',
+    )
+    const visible = [
+      JSON.stringify(host),
+      JSON.stringify(hosts.list()),
+      hosts.inventory(),
+      await readFile(join(root, 'hosts', 'hosts.json'), 'utf8'),
+    ]
+    for (const text of visible) expect(text).not.toContain(SECRET)
+    expect(hosts.environment()).toEqual({ CCLINK_HOST_GPU_PASSWORD: SECRET })
+
+    const { password: _password, ...unchanged } = withPassword
+    await hosts.update({ ...unchanged, id: host.id })
+    expect(secrets.size).toBe(1)
+    await hosts.update({ ...input, id: host.id })
+    expect(secrets.size).toBe(0)
+  })
+
+  it('removes the password with the host, and keeps both when the file is locked', async () => {
+    const hosts = service()
+    await hosts.load()
+    const host = await hosts.create(withPassword)
+    ready = false
+    await expect(hosts.create({ ...withPassword, name: 'other' })).rejects.toThrow('凭证文件不可用')
+    await expect(hosts.remove(host.id)).rejects.toThrow('凭证文件不可用')
+    expect(hosts.list().hosts).toHaveLength(1)
+    ready = true
+    await hosts.remove(host.id)
+    expect(secrets.size).toBe(0)
+  })
+
+  it('does not leave a password behind when the list cannot be saved', async () => {
+    const hosts = service({ directory: join(root, 'readonly', 'hosts') })
+    await hosts.load()
+    await writeFile(join(root, 'readonly'), '')
+    await expect(hosts.create(withPassword)).rejects.toThrow()
+    expect(secrets.size).toBe(0)
+  })
+
+  it('starts password logins through the environment, never the arguments', async () => {
+    const hosts = service()
+    await hosts.load()
+    const host = await hosts.create(withPassword)
+    const launch = hosts.terminalLaunch(host.id)
+    expect(launch.command).toBe('/bin/sshpass')
+    expect(launch.args.slice(0, 2)).toEqual(['-e', '/bin/ssh'])
+    expect(launch.args).not.toContain('-p')
+    expect(launch.args.join(' ')).not.toContain(SECRET)
+    expect(launch.env).toEqual({ SSHPASS: SECRET })
+  })
+
+  it('falls back to a manual login without sshpass and injects no password', async () => {
+    tools = ['ssh']
+    const hosts = service()
+    await hosts.load()
+    const host = await hosts.create(withPassword)
+    expect(hosts.list().sshpass.available).toBe(false)
+    expect(hosts.terminalLaunch(host.id)).toMatchObject({ command: '/bin/ssh', env: {} })
+    expect(hosts.terminalLaunch(host.id).notice).toContain('sshpass')
+    expect(hosts.environment()).toEqual({})
+    expect(hosts.inventory()).toContain('未安装 sshpass')
+    tools = []
+    expect(() => hosts.terminalLaunch(host.id)).toThrow('没有找到 ssh')
+    expect(() => hosts.terminalLaunch('00000000-0000-4000-8000-000000000000')).toThrow('不存在')
+  })
+
+  it('only accepts new fingerprints automatically on the LAN', async () => {
+    const hosts = service()
+    await hosts.load()
+    const wan = await hosts.create({
+      ...input,
+      name: 'wan',
+      address: '8.8.8.8',
+      port: 2200,
+      lan: false,
+    })
+    expect(hosts.terminalLaunch(wan.id).args).toEqual(['-p', '2200', 'root@8.8.8.8'])
+  })
+
+  it('shows AI only the hosts handed to it, and what the user is looking at', async () => {
+    const hosts = service()
+    await hosts.load()
+    await hosts.create({ ...input, note: '训练机' })
+    const hidden = await hosts.create({ ...withPassword, name: 'hidden', address: '8.8.8.8' })
+    hosts.setFocus({ hostId: hidden.id, workspacePath: '/hosts' })
+    expect(hosts.inventory()).toContain('训练机')
+    for (const text of [hosts.inventory(), hosts.inventory('/hosts')]) {
+      expect(text).not.toContain('8.8.8.8')
+      expect(text).not.toContain('hidden')
+    }
+    expect(hosts.environment()).toEqual({})
+    expect(hosts.inventory('/hosts')).toContain('没有交给 AI')
+    expect(hosts.inventory('/other')).not.toContain('没有交给 AI')
+  })
+
+  it('imports ssh config by alias without changing it, and skips known aliases', async () => {
+    const hosts = service()
+    await hosts.load()
+    expect(await hosts.scanSshConfig()).toMatchObject({ state: 'missing', candidates: [] })
+    const text =
+      'Host *\n User me\nHost lab\n HostName 10.1.1.1\nHost bad;rm\nHost pub\n HostName 8.8.4.4\n'
+    await writeFile(join(root, 'config'), text)
+    const scan = await hosts.scanSshConfig()
+    expect(scan.candidates.map((item) => item.alias)).toEqual(['lab', 'pub'])
+    expect(scan.warnings.join()).toContain('bad;rm')
+
+    const added = await hosts.importSshConfig(['lab', 'pub'])
+    expect(added.map((host) => [host.alias, host.allowAi, host.lan])).toEqual([
+      ['lab', true, true],
+      ['pub', false, false],
+    ])
+    expect(hosts.terminalLaunch(added[1]!.id).args).toEqual(['pub'])
+    expect((await hosts.scanSshConfig()).candidates.every((item) => item.imported)).toBe(true)
+    expect(await hosts.importSshConfig(['lab'])).toEqual([])
+    await expect(hosts.importSshConfig(['gone'])).rejects.toThrow('重新扫描')
+    expect(await readFile(join(root, 'config'), 'utf8')).toBe(text)
+  })
+
+  it.skipIf(process.getuid?.() === 0)('reports an unreadable ssh config', async () => {
+    const hosts = service()
+    await hosts.load()
+    await writeFile(join(root, 'config'), 'Host a\n')
+    await chmod(join(root, 'config'), 0)
+    expect((await hosts.scanSshConfig()).state).toBe('unreadable')
+  })
+
+  it('matches production hosts by address, alias and any alias of that address', async () => {
+    await writeFile(join(root, 'config'), 'Host web\n HostName 8.8.8.8\n')
+    const hosts = service()
+    await hosts.load()
+    expect(hosts.production().any).toBe(false)
+    const host = await hosts.create({ ...input, name: '线上', address: '8.8.8.8' })
+    await hosts.setFlag({ id: host.id, flag: 'production', value: true })
+    const production = hosts.production()
+    expect(production.match('8.8.8.8')).toBe('线上')
+    expect(production.match('WEB')).toBe('线上')
+    expect(production.match('other')).toBeNull()
+  })
+
+  it('probes behind a jump host through ssh and others directly', async () => {
+    await writeFile(
+      join(root, 'config'),
+      'Host in\n HostName 10.0.0.9\n ProxyJump gate\nHost gate\n',
+    )
+    const result = { reachable: true, message: 'ok', checkedAt: 1 }
+    const probeAlias = vi.fn(async () => result)
+    const probeAddress = vi.fn(async () => result)
+    const hosts = service({ probeAlias, probeAddress })
+    await hosts.load()
+    const [inner, gate] = await hosts.importSshConfig(['in', 'gate'])
+    await hosts.probe({ id: inner!.id })
+    await hosts.probe({ id: gate!.id })
+    expect(probeAlias).toHaveBeenCalledWith('/bin/ssh', 'in')
+    expect(probeAddress).toHaveBeenCalledWith('gate', 22)
+  })
+})
+
+describe('probeSshBanner', () => {
+  it('needs an SSH greeting, not just an open port', async () => {
+    let greet = true
+    const server = createServer((socket) => {
+      socket.on('error', () => {})
+      if (greet) socket.write('SSH-2.0-test\r\n')
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    const { port } = server.address() as AddressInfo
+    expect(await probeSshBanner('127.0.0.1', port)).toMatchObject({ reachable: true })
+    greet = false
+    expect(await probeSshBanner('127.0.0.1', port, 100)).toMatchObject({
+      reachable: false,
+      message: '端口已连通，但没有 SSH 响应',
+    })
+    await new Promise((done) => server.close(done))
+    expect(await probeSshBanner('127.0.0.1', port)).toMatchObject({ reachable: false })
+  })
+})

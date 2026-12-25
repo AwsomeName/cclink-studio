@@ -113,6 +113,7 @@ function isTerminalRuntimePayload(value: unknown): value is TerminalRuntimeRef {
   if (runtime.cwd !== undefined && !isBoundedString(runtime.cwd, 32_768)) return false
   if (runtime.shell !== undefined && !isBoundedString(runtime.shell, 4_096)) return false
   if (runtime.endpointId !== undefined && !isBoundedString(runtime.endpointId, 256)) return false
+  if (runtime.hostId !== undefined && !isBoundedString(runtime.hostId, 256)) return false
   return (
     runtime.transport !== 'codexhost' ||
     terminalRuntimeMatchesWorkspace(runtime as TerminalRuntimeRef)
