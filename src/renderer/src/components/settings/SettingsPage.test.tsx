@@ -411,4 +411,76 @@ describe('统一三栏壳层模式', () => {
     expect(useThemeStore.getState().theme).toBe('dark')
     expect(storage.get('cclink-studio-theme')).toBe('dark')
   })
+
+  it('按文件粒度递增 fileSyncCounters，无关文件或阻断诊断不重建其他领域面板', () => {
+    useSettingsStore.setState({
+      settings: { ...DEFAULT_SETTINGS },
+      syncDiagnostics: null,
+      fileSyncRevision: 0,
+      fileSyncCounters: {},
+      fileSyncedDigests: {},
+    })
+    const baseSettings = { ...DEFAULT_SETTINGS }
+    // 首次同步建立基线 digest，不误触发额外 remount
+    useSettingsStore.getState().applyChangedEvent({
+      settings: baseSettings,
+      diagnostics: {
+        workspacePath: '/home/test/CCLink Studio/设置',
+        bound: true,
+        watching: true,
+        files: [
+          { file: 'general.json', status: 'synced', revision: 'gen-1', updatedAt: null },
+          { file: 'roles.json', status: 'synced', revision: 'roles-1', updatedAt: null },
+        ],
+        issues: [],
+      },
+      source: 'file-sync',
+    })
+    expect(useSettingsStore.getState().fileSyncCounters).toEqual({})
+
+    // general.json 触发 blocked 诊断时，不应递增 roles.json 或全局 fileSyncRevision
+    useSettingsStore.getState().applyChangedEvent({
+      settings: baseSettings,
+      diagnostics: {
+        workspacePath: '/home/test/CCLink Studio/设置',
+        bound: true,
+        watching: true,
+        files: [
+          { file: 'general.json', status: 'blocked', revision: 'gen-bad', updatedAt: null },
+          { file: 'roles.json', status: 'synced', revision: 'roles-1', updatedAt: null },
+        ],
+        issues: [
+          {
+            file: 'general.json',
+            fieldPath: 'agent.permissionMode',
+            code: 'PRIVILEGE_ESCALATION_BLOCKED',
+            message: 'blocked',
+            detectedAt: '2026-12-26T00:00:00Z',
+          },
+        ],
+      },
+      source: 'file-sync',
+    })
+    expect(useSettingsStore.getState().fileSyncCounters['roles.json']).toBeUndefined()
+    expect(useSettingsStore.getState().fileSyncRevision).toBe(0)
+
+    // 仅当 roles.json 实际同步到新 revision 时，才递增 roles.json 计数
+    useSettingsStore.getState().applyChangedEvent({
+      settings: baseSettings,
+      diagnostics: {
+        workspacePath: '/home/test/CCLink Studio/设置',
+        bound: true,
+        watching: true,
+        files: [
+          { file: 'general.json', status: 'blocked', revision: 'gen-bad', updatedAt: null },
+          { file: 'roles.json', status: 'synced', revision: 'roles-2', updatedAt: null },
+        ],
+        issues: [],
+      },
+      source: 'file-sync',
+    })
+    expect(useSettingsStore.getState().fileSyncCounters['roles.json']).toBe(1)
+    expect(useSettingsStore.getState().fileSyncCounters['remote-and-hosts.json']).toBeUndefined()
+    expect(useSettingsStore.getState().fileSyncRevision).toBe(1)
+  })
 })

@@ -289,8 +289,7 @@ export class SettingsWorkspaceSyncService {
       if (this.disposed || !root) return
       const handler = this.handlers.get(file)
       if (!handler) return
-      const currentStatus = this.fileStates.get(file)?.status
-      if (currentStatus === 'invalid' || currentStatus === 'blocked') return
+      if (this.isDiskPreservedStatus(file)) return
       let serialized: string
       try {
         serialized = await handler.serialize()
@@ -315,14 +314,24 @@ export class SettingsWorkspaceSyncService {
     })
   }
 
+  private isDiskPreservedStatus(file: DeclarativeSettingsFileName): boolean {
+    const status = this.fileStates.get(file)?.status
+    if (status === 'invalid' || status === 'blocked') return true
+    if (status === 'degraded') {
+      return (this.fileIssues.get(file) ?? []).some(
+        (issue) => issue.code === 'RUNTIME_SWITCH_PENDING',
+      )
+    }
+    return false
+  }
+
   private async syncSerializedFileLocked(
     root: string,
     file: DeclarativeSettingsFileName,
     serialized: string,
   ): Promise<boolean> {
-    const currentStatus = this.fileStates.get(file)?.status
-    // 遵守 ADR 0094 不变量：磁盘文件处于 invalid / blocked 时绝不反向覆盖用户或 Agent 编辑中的文件。
-    if (currentStatus === 'invalid' || currentStatus === 'blocked') {
+    // 遵守 ADR 0094 不变量：磁盘文件处于 invalid / blocked 或 RUNTIME_SWITCH_PENDING 待收敛时，绝不反向覆盖用户或 Agent 编辑中的文件。
+    if (this.isDiskPreservedStatus(file)) {
       return false
     }
     const digest = sha256(serialized)

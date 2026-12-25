@@ -356,7 +356,14 @@ export function SettingsPage({
   const revealTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
   const settings = useSettingsStore((state) => state.settings)
   const syncDiagnostics = useSettingsStore((state) => state.syncDiagnostics)
-  const fileSyncRevision = useSettingsStore((state) => state.fileSyncRevision)
+  const fileSyncCounters = useSettingsStore((state) => state.fileSyncCounters)
+  const rolesSyncRev = fileSyncCounters['roles.json'] ?? 0
+  const mcpSyncRev = fileSyncCounters['mcp-servers.json'] ?? 0
+  const botDefaultsSyncRev = fileSyncCounters['bot-defaults.json'] ?? 0
+  const remoteHostsSyncRev = fileSyncCounters['remote-and-hosts.json'] ?? 0
+  const dataCloudSyncRev = fileSyncCounters['data-and-cloud.json'] ?? 0
+  const modelsSyncRev = fileSyncCounters['models-and-providers.json'] ?? 0
+  const webSearchSyncRev = fileSyncCounters['web-search.json'] ?? 0
   const loading = useSettingsStore((state) => state.loading)
   const error = useSettingsStore((state) => state.error)
   const loadSettings = useSettingsStore((state) => state.loadSettings)
@@ -464,20 +471,33 @@ export function SettingsPage({
   }, [activeSection, refreshClaudeRuntimeStatus])
 
   const connectionsBusy = connectionBusy || credentialBusy || secretBusy || claudeRuntimeBusy
-  const [domainViewRevision, setDomainViewRevision] = useState(0)
+  const [providerSyncRev, setProviderSyncRev] = useState(0)
+  const [connectionsSyncRev, setConnectionsSyncRev] = useState(0)
+
   useEffect(() => {
-    if (fileSyncRevision === 0) return
-    notifyAgentRolesChanged()
-    void refreshMcp().catch(() => undefined)
-    if (!connectionDirty && !connectionsBusy) {
-      setDomainViewRevision(fileSyncRevision)
-      if (activeSection === 'connections') {
-        void refreshConnections()
-        void refreshClaudeRuntimeStatus()
-      }
+    if (rolesSyncRev > 0) notifyAgentRolesChanged()
+  }, [rolesSyncRev])
+
+  useEffect(() => {
+    if (mcpSyncRev > 0) void refreshMcp().catch(() => undefined)
+  }, [mcpSyncRev])
+
+  const providerFileRevision = modelsSyncRev + webSearchSyncRev
+  useEffect(() => {
+    if (providerFileRevision === 0 || connectionDirty || connectionsBusy) return
+    setProviderSyncRev(providerFileRevision)
+  }, [providerFileRevision, connectionDirty, connectionsBusy])
+
+  const connectionsFileRevision = modelsSyncRev + dataCloudSyncRev
+  useEffect(() => {
+    if (connectionsFileRevision === 0 || connectionDirty || connectionsBusy) return
+    setConnectionsSyncRev(connectionsFileRevision)
+    if (activeSection === 'connections') {
+      void refreshConnections()
+      void refreshClaudeRuntimeStatus()
     }
   }, [
-    fileSyncRevision,
+    connectionsFileRevision,
     connectionDirty,
     connectionsBusy,
     activeSection,
@@ -918,20 +938,20 @@ export function SettingsPage({
           <p className="settings-description">
             复用原角色库。角色用于会话与任务，不改变当前项目类型。
           </p>
-          <AgentRolesSidebar key={domainViewRevision} />
+          <AgentRolesSidebar key={rolesSyncRev} />
         </section>
       )}
       {activeSection === 'data-connections' && (
         <section className="settings-section">
           <h2>数据源连接</h2>
-          <DataSourcesPanel key={domainViewRevision} configuration />
+          <DataSourcesPanel key={dataCloudSyncRev} configuration />
         </section>
       )}
       {(activeSection === 'cclink' ||
         activeSection === 'codexhost' ||
         activeSection === 'studio-pairing') && (
         <RemoteDevicesSection
-          key={`${activeSection}:${domainViewRevision}`}
+          key={`${activeSection}:${remoteHostsSyncRev}`}
           service={activeSection}
           initialIncoming={location.hostTarget === 'incoming'}
           onManageHost={() => navigateSettings('components', undefined, undefined, 'component')}
@@ -1063,7 +1083,7 @@ export function SettingsPage({
 
       {activeSection === 'owner-defaults' && (
         <div className="owner-dialog own-global-defaults">
-          <OwnerSettings key={domainViewRevision} />
+          <OwnerSettings key={botDefaultsSyncRev} />
         </div>
       )}
       {activeSection === 'components' && (
@@ -1095,7 +1115,7 @@ export function SettingsPage({
         activeSection === 'agent-models' ||
         activeSection === 'search-service') && (
         <ProviderSettings
-          key={`${formKey}:${domainViewRevision}`}
+          key={`${formKey}:${providerSyncRev}`}
           section={activeSection}
           selected={focusProvider}
           agent={connectionService === 'claude' ? 'claude' : 'opencode'}
@@ -1112,7 +1132,7 @@ export function SettingsPage({
       )}
       {activeSection === 'connections' && (
         <ApiConnectionsSettings
-          key={domainViewRevision}
+          key={connectionsSyncRev}
           service={connectionService}
           busy={connectionsBusy}
           onSelectService={(service) => navigateSettings('connections', service)}

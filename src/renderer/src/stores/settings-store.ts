@@ -25,8 +25,12 @@ interface SettingsState {
   settings: AppSettings
   /** 声明式设置空间同步诊断状态 */
   syncDiagnostics: SettingsSyncDiagnosticsSnapshot | null
-  /** 每次收到主进程 file-sync 变更事件时递增，驱动领域设置子面板实时刷新 */
+  /** 每次由声明式文件热同步成功落地时递增，供通用订阅者感知文件变化 */
   fileSyncRevision: number
+  /** 按声明式文件名记录已同步成功的版本计数，避免无关文件改动或诊断报错误重建其他设置面板 */
+  fileSyncCounters: Record<string, number>
+  /** 按声明式文件名记录最近一次已同步成功的摘要（仅用于增量去重） */
+  fileSyncedDigests: Record<string, string | null>
   /** 是否正在加载 */
   loading: boolean
   /** 权限模式写入正在进行（跨挂载点共享，防止并发重复提交） */
@@ -62,10 +66,22 @@ function enqueueNumericWrite<T>(write: () => Promise<T>): Promise<T> {
   return task
 }
 
+function seedSyncedDigests(
+  diagnostics: SettingsSyncDiagnosticsSnapshot | null,
+): Record<string, string | null> {
+  const digests: Record<string, string | null> = {}
+  for (const entry of diagnostics?.files ?? []) {
+    if (entry.status === 'synced') digests[entry.file] = entry.revision
+  }
+  return digests
+}
+
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   settings: { ...DEFAULT_SETTINGS },
   syncDiagnostics: null,
   fileSyncRevision: 0,
+  fileSyncCounters: {},
+  fileSyncedDigests: {},
   loading: true,
   permissionSaving: false,
   error: null,
@@ -83,6 +99,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       set({
         settings: legacyTheme ? { ...settings, themeSource: legacyTheme } : settings,
         syncDiagnostics,
+        fileSyncedDigests: seedSyncedDigests(syncDiagnostics),
         loading: false,
         error: null,
       })
@@ -97,12 +114,27 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   applyChangedEvent: (event) => {
     syncThemeFromSettings(event.settings.themeSource)
-    set((state) => ({
-      settings: event.settings,
-      syncDiagnostics: event.diagnostics,
-      fileSyncRevision:
-        event.source === 'file-sync' ? state.fileSyncRevision + 1 : state.fileSyncRevision,
-    }))
+    set((state) => {
+      const nextDigests = { ...state.fileSyncedDigests }
+      const nextCounters = { ...state.fileSyncCounters }
+      let syncedAny = false
+      for (const entry of event.diagnostics?.files ?? []) {
+        if (entry.status !== 'synced' || entry.revision === null) continue
+        const prev = nextDigests[entry.file]
+        nextDigests[entry.file] = entry.revision
+        if (event.source === 'file-sync' && prev !== undefined && prev !== entry.revision) {
+          nextCounters[entry.file] = (nextCounters[entry.file] ?? 0) + 1
+          syncedAny = true
+        }
+      }
+      return {
+        settings: event.settings,
+        syncDiagnostics: event.diagnostics,
+        fileSyncedDigests: nextDigests,
+        fileSyncCounters: syncedAny ? nextCounters : state.fileSyncCounters,
+        fileSyncRevision: syncedAny ? state.fileSyncRevision + 1 : state.fileSyncRevision,
+      }
+    })
   },
 
   updateSettings: async (partial) => {

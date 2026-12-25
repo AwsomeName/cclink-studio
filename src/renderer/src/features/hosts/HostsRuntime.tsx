@@ -43,13 +43,15 @@ function ActiveHosts(): React.ReactElement {
   const revision = useHostsStore((s) => s.collabRevision)
   const dialog = useHostsStore((s) => s.dialog)
   const ids = useHostsStore((s) => s.snapshot?.hosts.map((host) => host.id).join(' ') ?? '')
-  const fileSyncRevision = useSettingsStore((s) => s.fileSyncRevision)
+  const remoteHostsSyncRev = useSettingsStore(
+    (s) => s.fileSyncCounters['remote-and-hosts.json'] ?? 0,
+  )
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   useHostTabScope(selected, selectedId)
 
   useEffect(() => {
-    if (fileSyncRevision > 0) void loadHosts()
-  }, [fileSyncRevision])
+    if (remoteHostsSyncRev > 0) void loadHosts()
+  }, [remoteHostsSyncRev])
 
   useEffect(() => {
     void loadHosts()
