@@ -12,60 +12,166 @@ import type { ArticlePublishingState } from '../../shared/article-publishing/art
 import type { Page } from 'playwright-core'
 import { CsdnPublishingAdapter } from './csdn-publishing-adapter'
 import { ZhihuPublishingAdapter, ZHIHU_MANAGEMENT_URL } from './zhihu-publishing-adapter'
+import { PublishingDocumentGenerationTracker } from './publishing-document-generation'
+import type {
+  PublishingDraftListProbe,
+  PublishingPageProbe,
+  PublishingPlatformId,
+} from './publishing-page-types'
 
-export class PublishingAdapter {
-  private readonly bilibili = new BilibiliPublishingAdapter()
-  private readonly toutiao = new ToutiaoPublishingAdapter()
-  private readonly weibo = new WeiboPublishingAdapter()
-  private readonly jike = new JikePublishingAdapter()
-  private readonly xiaohongshu = new XiaohongshuPublishingAdapter()
-  private readonly juejin = new JuejinPublishingAdapter()
-  private readonly csdn = new CsdnPublishingAdapter()
-  private readonly zhihu = new ZhihuPublishingAdapter()
-  private forPage(page: Page) {
-    if (new URL(page.url()).origin === 'https://t.bilibili.com') return this.bilibili
+export type PublishingBodyVerifyResult = Awaited<ReturnType<CsdnPublishingAdapter['verifyBody']>>
+
+export interface PublishingAdapterLike {
+  documentGeneration(page: Page): number
+  probe(
+    page: Page,
+    fields?: ArticlePublishingState['fields'],
+    draftId?: string,
+    assets?: readonly BilibiliImageSource[],
+  ): Promise<PublishingPageProbe>
+  probeDraftList(page: Page): Promise<PublishingDraftListProbe>
+  verifyBody(
+    page: Page,
+    html: string,
+    assets?: readonly BilibiliImageSource[],
+  ): Promise<PublishingBodyVerifyResult>
+}
+
+interface RegisteredPlatformAdapter {
+  probe(
+    page: Page,
+    fields?: ArticlePublishingState['fields'],
+    draftId?: string,
+    assets?: readonly BilibiliImageSource[],
+  ): Promise<PublishingPageProbe>
+  probeDraftList(page: Page): Promise<PublishingDraftListProbe>
+  verifyBody(
+    page: Page,
+    html: string,
+    assets?: readonly BilibiliImageSource[],
+  ): Promise<PublishingBodyVerifyResult>
+}
+
+export class PublishingAdapterRegistry {
+  private readonly adapters: Readonly<Record<PublishingPlatformId, RegisteredPlatformAdapter>>
+
+  constructor(overrides?: Partial<Record<PublishingPlatformId, RegisteredPlatformAdapter>>) {
+    const bilibili = new BilibiliPublishingAdapter()
+    const toutiao = new ToutiaoPublishingAdapter()
+    const weibo = new WeiboPublishingAdapter()
+    const jike = new JikePublishingAdapter()
+    const xiaohongshu = new XiaohongshuPublishingAdapter()
+    const juejin = new JuejinPublishingAdapter()
+    const csdn = new CsdnPublishingAdapter()
+    const zhihu = new ZhihuPublishingAdapter()
+
+    this.adapters = {
+      bilibili: overrides?.bilibili ?? {
+        probe: (page, _fields, _draftId, assets = []) => bilibili.probe(page, assets),
+        probeDraftList: (page) => bilibili.probeDraftList(page),
+        verifyBody: (page, html, assets = []) => bilibili.verifyBody(page, html, assets),
+      },
+      toutiao: overrides?.toutiao ?? {
+        probe: (page, fields) => toutiao.probe(page, fields),
+        probeDraftList: (page) => toutiao.probeDraftList(page),
+        verifyBody: (page, html) => toutiao.verifyBody(page, html),
+      },
+      weibo: overrides?.weibo ?? {
+        probe: (page) => weibo.probe(page),
+        probeDraftList: (page) => weibo.probeDraftList(page),
+        verifyBody: (page, html) => weibo.verifyBody(page, html),
+      },
+      jike: overrides?.jike ?? {
+        probe: (page) => jike.probe(page),
+        probeDraftList: (page) => jike.probeDraftList(page),
+        verifyBody: (page, html) => jike.verifyBody(page, html),
+      },
+      xiaohongshu: overrides?.xiaohongshu ?? {
+        probe: (page) => xiaohongshu.probe(page),
+        probeDraftList: (page) => xiaohongshu.probeDraftList(page),
+        verifyBody: (page, html) => xiaohongshu.verifyBody(page, html),
+      },
+      juejin: overrides?.juejin ?? {
+        probe: (page, fields, draftId) => juejin.probe(page, fields, draftId),
+        probeDraftList: (page) => juejin.probeDraftList(page),
+        verifyBody: (page, html) => juejin.verifyBody(page, html),
+      },
+      zhihu: overrides?.zhihu ?? {
+        probe: (page) => zhihu.probe(page),
+        probeDraftList: (page) => zhihu.probeDraftList(page),
+        verifyBody: (page, html) => zhihu.verifyBody(page, html),
+      },
+      csdn: overrides?.csdn ?? {
+        probe: (page) => csdn.probe(page),
+        probeDraftList: (page) => csdn.probeDraftList(page),
+        verifyBody: (page, html) => csdn.verifyBody(page, html),
+      },
+    }
+  }
+
+  get(adapterId: PublishingPlatformId): RegisteredPlatformAdapter {
+    return this.adapters[adapterId]
+  }
+
+  /** Step 1a preserves legacy URL fallback to CSDN; Step 1b removes implicit fallback. */
+  resolvePlatformIdForPage(page: Page): PublishingPlatformId {
+    const url = new URL(page.url())
+    if (url.origin === 'https://t.bilibili.com') return 'bilibili'
     if (
       ['https://mp.toutiao.com', 'https://www.toutiao.com', 'https://toutiao.com'].includes(
-        new URL(page.url()).origin,
+        url.origin,
       )
     )
-      return this.toutiao
-    if (new URL(page.url()).origin === 'https://weibo.com') return this.weibo
-    if (new URL(page.url()).origin === 'https://web.okjike.com') return this.jike
-    if (['creator.xiaohongshu.com', 'www.xiaohongshu.com'].includes(new URL(page.url()).hostname))
-      return this.xiaohongshu
-    if (new URL(page.url()).hostname === 'juejin.cn') return this.juejin
-    return new URL(page.url()).hostname.endsWith('.zhihu.com') ? this.zhihu : this.csdn
+      return 'toutiao'
+    if (url.origin === 'https://weibo.com') return 'weibo'
+    if (url.origin === 'https://web.okjike.com') return 'jike'
+    if (['creator.xiaohongshu.com', 'www.xiaohongshu.com'].includes(url.hostname))
+      return 'xiaohongshu'
+    if (url.hostname === 'juejin.cn') return 'juejin'
+    return url.hostname.endsWith('.zhihu.com') ? 'zhihu' : 'csdn'
   }
-  documentGeneration(page: Page) {
-    return this.csdn.documentGeneration(page)
+
+  forPage(page: Page): RegisteredPlatformAdapter {
+    return this.get(this.resolvePlatformIdForPage(page))
   }
+}
+
+export class PublishingAdapter implements PublishingAdapterLike {
+  private readonly documentTracker = new PublishingDocumentGenerationTracker()
+
+  constructor(private readonly registry = new PublishingAdapterRegistry()) {}
+
+  get(adapterId: PublishingPlatformId): RegisteredPlatformAdapter {
+    return this.registry.get(adapterId)
+  }
+
+  documentGeneration(page: Page): number {
+    return this.documentTracker.getGeneration(page)
+  }
+
   probe(
     page: Page,
     fields?: ArticlePublishingState['fields'],
     draftId?: string,
     assets: readonly BilibiliImageSource[] = [],
-  ) {
-    if (new URL(page.url()).origin === 'https://t.bilibili.com')
-      return this.bilibili.probe(page, assets)
-    if (['mp.toutiao.com', 'www.toutiao.com', 'toutiao.com'].includes(new URL(page.url()).hostname))
-      return this.toutiao.probe(page, fields)
-    if (new URL(page.url()).hostname === 'juejin.cn')
-      return this.juejin.probe(page, fields, draftId)
-    return this.forPage(page).probe(page)
+  ): Promise<PublishingPageProbe> {
+    return this.registry.forPage(page).probe(page, fields, draftId, assets)
   }
-  probeDraftList(page: Page) {
-    return this.forPage(page).probeDraftList(page)
+
+  probeDraftList(page: Page): Promise<PublishingDraftListProbe> {
+    return this.registry.forPage(page).probeDraftList(page)
   }
-  verifyBody(page: Page, html: string, assets: readonly BilibiliImageSource[] = []) {
-    if (new URL(page.url()).origin === 'https://t.bilibili.com')
-      return this.bilibili.verifyBody(page, html, assets)
-    return this.forPage(page).verifyBody(page, html)
+
+  verifyBody(
+    page: Page,
+    html: string,
+    assets: readonly BilibiliImageSource[] = [],
+  ): Promise<PublishingBodyVerifyResult> {
+    return this.registry.forPage(page).verifyBody(page, html, assets)
   }
 }
-export function publishingPlatform(
-  id: 'csdn' | 'zhihu' | 'juejin' | 'xiaohongshu' | 'weibo' | 'toutiao' | 'bilibili' | 'jike',
-) {
+
+export function publishingPlatform(id: PublishingPlatformId) {
   if (id === 'bilibili')
     return {
       label: 'B站动态',

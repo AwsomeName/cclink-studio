@@ -138,6 +138,21 @@ async function main() {
       .catch(() => context.pages().find((page) => page.url().includes('confirmation-fixture')))
     assert(page, 'Isolated WebContentsView must be available')
     page.setDefaultTimeout(5000)
+    // Keep production route.continue() from bypassing the offline context.route() fixture.
+    const rawPageRoute = page.route.bind(page)
+    page.route = (pattern, handler) =>
+      rawPageRoute(pattern, (route, req) =>
+        handler(
+          new Proxy(route, {
+            get(target, prop) {
+              if (prop === 'continue') return () => target.fallback()
+              const value = target[prop]
+              return typeof value === 'function' ? value.bind(target) : value
+            },
+          }),
+          req,
+        ),
+      )
     const results = []
     for (const mode of [
       'accepted',
@@ -155,7 +170,7 @@ async function main() {
       const initial = await readBilibiliComposer(page)
       assert(initial.publishSelector, 'Initial publish must be enabled')
       const observations = []
-      const observer = observeBilibiliSubmission(
+      const observer = await observeBilibiliSubmission(
         page,
         {
           uid: '3546384070347419',

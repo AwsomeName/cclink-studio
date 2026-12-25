@@ -38,7 +38,11 @@ import {
   XIAOHONGSHU_SAVE_SELECTOR,
   XIAOHONGSHU_PUBLISH_SELECTOR,
 } from './xiaohongshu-publish-control'
-import { PublishingAdapter, publishingPlatform } from './publishing-adapter'
+import {
+  PublishingAdapter,
+  publishingPlatform,
+  type PublishingAdapterLike,
+} from './publishing-adapter'
 import { randomUUID } from 'node:crypto'
 import {
   prepareArticleBody,
@@ -211,7 +215,6 @@ const AUTOSAVE_STEPS = new Set(['fill-body', 'fill-fields'])
  * It owns no task state and only resolves the current WebAffair snapshot.
  */
 export class ArticlePublishingBrowserPolicy {
-  private readonly adapter = new PublishingAdapter()
   private readonly attestations = new Map<string, TrustedPageAttestation>()
 
   constructor(
@@ -221,6 +224,7 @@ export class ArticlePublishingBrowserPolicy {
     private readonly browserTaskRuntime?: BrowserTaskRuntime | null,
     private readonly awaitRuntimeConvergence?: (attemptId: string) => Promise<void>,
     private readonly browserManager?: BrowserManager | null,
+    private readonly adapter: PublishingAdapterLike = new PublishingAdapter(),
   ) {}
 
   private binding(taskId: string | undefined, tabId: string) {
