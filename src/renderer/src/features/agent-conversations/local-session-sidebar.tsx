@@ -47,8 +47,11 @@ export function conversationActivityBadge(
 /** 右栏收起时，「会话列表」按钮上的小圆点：本项目别的对话在等确认或在运行。 */
 export function useOtherConversationsWaiting(): boolean {
   const workspace = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  const inHub = useAppPageStore((state) => state.page === 'project-hub')
   const source = useAppPageStore((state) => state.hubSource)
+  // Studio 设置的右栏仍是原工作区的对话，项目管理的来源也照旧。
+  const inHub = useAppPageStore(
+    (state) => state.page === 'project-hub' || (state.page === 'settings' && !!state.hubSource),
+  )
   const { groups, activeId, pending } = useProjectSessions(workspace, inHub ? source : undefined)
   if (inHub && (!source || workspace.kind === 'remote')) return false
   const byStatus = conversationsByActivity(groups.current, activeId, pending)
@@ -83,7 +86,8 @@ export async function openProjectConversation(
   const target = captureActiveWorkspaceTarget()
   const source = () => {
     const { page, hubSource } = useAppPageStore.getState()
-    return page === 'project-hub' ? (hubSource ?? null) : undefined
+    if (page === 'project-hub') return hubSource ?? null
+    return page === 'settings' ? hubSource : undefined
   }
   const sameSource = () => source() === (conversation.hubSource ?? undefined)
   if (
