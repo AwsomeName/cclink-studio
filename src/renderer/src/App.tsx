@@ -3,6 +3,7 @@ import { useWorkspaceMemory } from './features/workspace-open/use-workspace-memo
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
 import {
   ensureProjectConversation,
+  revealAgentChatAndFocus,
   revealChatLayout,
   runNewConversationCommand,
 } from './features/agent-conversations/project-conversations'
@@ -698,9 +699,8 @@ function MainLayout(): React.ReactElement {
               onClick={() => {
                 if (chatVisible) return collapseChatPanel()
                 cancelPendingDeskSelection()
-                revealChatLayout()
                 if (botSelected) ensureProjectConversation(activeWorkspaceRef)
-                useUIStore.getState().showAgentChat()
+                revealAgentChatAndFocus()
               }}
             >
               <IconConversation size={14} />

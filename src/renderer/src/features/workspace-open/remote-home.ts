@@ -6,8 +6,15 @@ import { createRemoteMutationIdentity } from '@shared/remote-mutation-identity'
 import { studioHomeFile, studioHomeLimit, studioHomeRules } from '@shared/studio-home'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
-import { useUIStore } from '../../stores/ui-store'
-import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../stores/workspace-store'
+import { revealAgentChatAndFocus } from '../agent-conversations/project-conversations'
+import {
+  codexHostWorkspaceEntry,
+  useCodexHostSessionStore,
+} from '../codexhost-workspace/codexhost-session-store'
 
 function pathOf(
   ref: RemoteWorkspaceRef,
@@ -115,10 +122,15 @@ export function putDraft(key: string, draft?: RemoteHomeDraft) {
 }
 
 export function openHomeSession(ref: RemoteWorkspaceRef, id: string) {
+  const target = captureActiveWorkspaceTarget()
   const store = useCodexHostSessionStore.getState()
   store.select(ref, id)
   void store.loadWorkspace(ref)
-  useUIStore.getState().showAgentChat()
+  revealAgentChatAndFocus({
+    shouldFocus: () =>
+      isWorkspaceTargetCurrent(target) &&
+      codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), ref)?.selectedSessionId === id,
+  })
 }
 export async function sendHome(ref: RemoteWorkspaceRef, text: string, current: () => boolean) {
   const key = draftKey(ref)

@@ -11,6 +11,7 @@ import { isOwnerConversationId } from '@shared/owner/profile'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
 import { conversationWorkspaceKey, lastOrdinaryConversation } from './conversation-workspace-state'
 import { createConversationRuntimeForWorkspace } from './view-model'
+import { scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
 
 type AgentState = ReturnType<typeof useAgentStore.getState>
 
@@ -103,6 +104,24 @@ export function revealChatLayout(): void {
   const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
   if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
     setTabLayout(activeTabId, 'standard')
+}
+
+/**
+ * Shared reveal + composer-focus flow for every project session (local, CCLink remote, CodexHost).
+ */
+export function revealAgentChatAndFocus(
+  options: {
+    shouldFocus?: () => boolean
+    revealLayout?: () => void
+    conversationId?: string
+  } = {},
+): void {
+  ;(options.revealLayout ?? revealChatLayout)()
+  useUIStore.getState().showAgentChat()
+  scheduleAgentComposerFocus({
+    shouldFocus: options.shouldFocus,
+    conversationId: options.conversationId,
+  })
 }
 
 export async function runNewConversationCommand(workspace: WorkspaceRef) {

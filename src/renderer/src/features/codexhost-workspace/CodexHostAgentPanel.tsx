@@ -46,7 +46,12 @@ import type { AgentMessage, AgentMountedResource } from '../../types'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useStudioPermission } from '../agent-composer/use-studio-permission'
 import { PERMISSION_MODE_OPTIONS } from '../agent-composer/composer-view-model'
-import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/workspace-store'
+import {
+  captureActiveWorkspaceTarget,
+  useWorkspaceStore,
+  isWorkspaceTargetCurrent,
+} from '../../stores/workspace-store'
+import { scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
 import { useTabStore } from '../../stores/tab-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
@@ -651,7 +656,16 @@ function CodexHostController({
   const openSegment = (id: string) => {
     if (!currentSwitchView()) return
     if (pinnedSessionId !== undefined) openRemoteConversationInWorkbench(id, workspaceRef)
-    else select(id)
+    else {
+      const target = captureActiveWorkspaceTarget()
+      select(id)
+      scheduleAgentComposerFocus({
+        shouldFocus: () =>
+          isWorkspaceTargetCurrent(target) &&
+          codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), workspaceRef)
+            ?.selectedSessionId === id,
+      })
+    }
   }
   const selectedAI = session?.harness ?? harness
   const switchReason = sessionId ? switchBlock(sessionId, workspaceRef) : undefined
@@ -726,8 +740,18 @@ function CodexHostController({
         confirmed || (option.id === harness && acknowledged) ? generation : undefined,
       openNew: () => {
         if (!currentSwitchView()) return
-        select('')
-        if (pinnedSessionId !== undefined) openRemoteConversationInWorkbench(null, workspaceRef)
+        if (pinnedSessionId !== undefined)
+          openRemoteConversationInWorkbench(null, workspaceRef, { allowNewWhenSelected: true })
+        else {
+          select('')
+          const target = captureActiveWorkspaceTarget()
+          scheduleAgentComposerFocus({
+            shouldFocus: () =>
+              isWorkspaceTargetCurrent(target) &&
+              codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), workspaceRef)
+                ?.selectedSessionId === null,
+          })
+        }
       },
     })
     if (!started) setError(switchBlock(sessionId, workspaceRef) ?? '会话状态已变化，请重新选择')

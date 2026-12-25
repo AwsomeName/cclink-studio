@@ -93,7 +93,7 @@ export function conversationsByActivity(
 
 export async function openProjectConversation(
   conversation: AgentConversationState,
-  revealConversation: () => void,
+  revealConversation: (shouldFocus: () => boolean) => void,
 ): Promise<void> {
   const target = captureActiveWorkspaceTarget()
   const source = () => {
@@ -132,17 +132,16 @@ export async function openProjectConversation(
     selectProjectConversation(target.ref, conversation.hubSource ?? undefined, conversation.id)
   }
   trace('selection-result')
-  if (
-    !sameSource() ||
-    !isWorkspaceTargetCurrent(target) ||
+  const stillSelected = () =>
+    sameSource() &&
+    isWorkspaceTargetCurrent(target) &&
     selectedProjectConversation(
       useAgentStore.getState(),
       target.ref,
       conversation.hubSource ?? undefined,
-    )?.id !== conversation.id
-  )
-    return
-  revealConversation()
+    )?.id === conversation.id
+  if (!stillSelected()) return
+  revealConversation(stillSelected)
 }
 
 interface LocalNode extends SessionNode {
@@ -196,7 +195,7 @@ export function LocalSessionsList({
   renameConversation: ReturnType<typeof useAgentStore.getState>['renameConversation']
   tabs: ReturnType<typeof useTabStore.getState>['tabs']
   closeTab: ReturnType<typeof useTabStore.getState>['closeTab']
-  revealConversation: () => void
+  revealConversation: (shouldFocus: () => boolean) => void
 }): React.ReactElement {
   const [query, setQuery] = useState('')
   const [showClosed, setShowClosed] = useState(false)

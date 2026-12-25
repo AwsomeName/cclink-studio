@@ -12,7 +12,10 @@ import {
   useCodexHostActivityCounts,
 } from '../../features/codexhost-workspace/codexhost-session-list'
 import type { SessionActivityFilter } from '../../stores/ui-store'
-import { useProjectSessions } from '../../features/agent-conversations/project-conversations'
+import {
+  revealAgentChatAndFocus,
+  useProjectSessions,
+} from '../../features/agent-conversations/project-conversations'
 import { ReadingContext } from '../../features/agent-conversations/reading-context'
 import { AgentPanel } from './AgentPanel'
 import { ConversationSaveFailureBanner } from '../../features/agent-conversations/conversation-save-failure-banner'
@@ -173,7 +176,7 @@ function AgentSessionList({
       renameConversation={agent.renameConversation}
       tabs={tabs}
       closeTab={useTabStore.getState().closeTab}
-      revealConversation={useUIStore.getState().showAgentChat}
+      revealConversation={(shouldFocus) => revealAgentChatAndFocus({ shouldFocus })}
     />
   )
 }

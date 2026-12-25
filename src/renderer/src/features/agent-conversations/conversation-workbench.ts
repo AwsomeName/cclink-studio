@@ -15,6 +15,18 @@ import {
   useCodexHostSessionStore,
 } from '../codexhost-workspace/codexhost-session-store'
 import { belongsToProject } from './project-conversations'
+import { scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
+
+function focusActiveConversationTab(): void {
+  const { activeTabId } = useTabStore.getState()
+  if (!activeTabId) return
+  const target = captureActiveWorkspaceTarget()
+  scheduleAgentComposerFocus({
+    tabId: activeTabId,
+    shouldFocus: () =>
+      isWorkspaceTargetCurrent(target) && useTabStore.getState().activeTabId === activeTabId,
+  })
+}
 
 function dragReceipt() {
   const { generation, ownerRevision } = captureActiveWorkspaceTarget()
@@ -137,19 +149,25 @@ export function openConversationInWorkbench(conversationId: string): boolean {
       sessionId: conversation.id,
     },
   })
+  focusActiveConversationTab()
   return true
 }
 
 export function openRemoteConversationInWorkbench(
   sessionId: string | null,
   workspaceRef: RemoteWorkspaceRef,
+  options?: { allowNewWhenSelected?: boolean },
 ): boolean {
   if (!sameWorkspaceIdentity(workspaceRef, currentTabWorkspace())) return false
   let title = '新会话'
   if (workspaceRef.transport === 'codexhost') {
     const state = useCodexHostSessionStore.getState()
     if (sessionId === null) {
-      if (codexHostWorkspaceEntry(state, workspaceRef)?.selectedSessionId !== null) return false
+      if (
+        !options?.allowNewWhenSelected &&
+        codexHostWorkspaceEntry(state, workspaceRef)?.selectedSessionId !== null
+      )
+        return false
     } else {
       const session = codexHostTabSession(state, workspaceRef, sessionId)
       if (!session) return false
@@ -176,5 +194,6 @@ export function openRemoteConversationInWorkbench(
     workspaceRef,
     remoteConversation: { sessionId },
   })
+  focusActiveConversationTab()
   return true
 }

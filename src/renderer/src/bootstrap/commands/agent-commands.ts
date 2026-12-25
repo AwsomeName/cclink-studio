@@ -17,11 +17,16 @@ import {
 } from '../../stores/workspace-store'
 import {
   activeProjectSource,
+  revealAgentChatAndFocus,
   revealChatLayout,
   startProjectConversation,
   selectedProjectConversation,
 } from '../../features/agent-conversations/project-conversations'
-import { findAgentComposer, focusAgentComposer } from '../../features/markdown/markdown-navigation'
+import {
+  findAgentComposer,
+  focusAgentComposer,
+  scheduleAgentComposerFocus,
+} from '../../features/markdown/markdown-navigation'
 import { workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
 import {
   AGENT_FOLLOW_UP,
@@ -159,10 +164,12 @@ export function createAgentCommands(): Command[] {
         revealChatLayout()
         if (activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'codexhost') {
           // CodexHost creates the session with its first message, so this only opens a blank draft.
+          const key = workspaceRefKey(activeWorkspaceRef)!
           useCodexHostSessionStore.getState().select(activeWorkspaceRef, null)
-          useUIStore.getState().showAgentChat()
-          requestAnimationFrame(() => {
-            if (isWorkspaceTargetCurrent(target)) focusAgentComposer()
+          revealAgentChatAndFocus({
+            shouldFocus: () =>
+              isWorkspaceTargetCurrent(target) &&
+              useCodexHostSessionStore.getState().workspaces[key]?.selectedSessionId === null,
           })
           return
         }
@@ -174,13 +181,10 @@ export function createAgentCommands(): Command[] {
             isWorkspaceTargetCurrent(target) &&
             useCclinkStore.getState().selectedSessionId === created.id
           ) {
-            useUIStore.getState().showAgentChat()
-            requestAnimationFrame(() => {
-              if (
+            revealAgentChatAndFocus({
+              shouldFocus: () =>
                 isWorkspaceTargetCurrent(target) &&
-                useCclinkStore.getState().selectedSessionId === created.id
-              )
-                focusAgentComposer()
+                useCclinkStore.getState().selectedSessionId === created.id,
             })
           }
           return
@@ -190,9 +194,7 @@ export function createAgentCommands(): Command[] {
         try {
           await window.cclinkStudio.agent.resetSession(conversationId)
         } finally {
-          requestAnimationFrame(() => {
-            if (intent.current()) focusAgentComposer()
-          })
+          scheduleAgentComposerFocus({ shouldFocus: intent.current })
         }
       },
     },

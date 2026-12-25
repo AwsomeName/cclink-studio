@@ -1,6 +1,9 @@
 import { sessionPinCommand } from './session-pin-command'
 import { preparePinArchive } from '../../agent-conversations/session-pins'
-import { captureActiveWorkspaceTarget } from '../../../stores/workspace-store'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../../stores/workspace-store'
 import { closeSessionTabs, offerArchiveUndo } from './session-archive'
 import { conversationWorkspaceKey } from '../../agent-conversations/conversation-workspace-state'
 import { isOwnerConversationId } from '@shared/owner/profile'
@@ -9,10 +12,12 @@ import { useAgentStore, type AgentConversationState } from '../../../stores/agen
 import { useToastStore } from '../../../components/common/Toast'
 import type { CommandContext, ContextTarget } from '../context-target'
 import { inDock, sessionMenu } from './session-menu'
-import { useUIStore } from '../../../stores/ui-store'
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { createConversationRunController } from '../../agent-conversations/conversation-run-controller'
-import { focusAgentComposer } from '../../markdown/markdown-navigation'
+import {
+  revealAgentChatAndFocus,
+  selectedProjectConversation,
+} from '../../agent-conversations/project-conversations'
 import { buildAgentConversationContextDiagnosticMarkdown } from '../../diagnostics/conversation-context-diagnostics'
 import { openConversationInWorkbench } from '../../agent-conversations/conversation-workbench'
 
@@ -94,14 +99,24 @@ export function createThreadContextCommands(): Command[] {
       visible: canOpenProjectThread,
       action: (context) => {
         const id = threadId(context)
-        if (!id || !canOpenProjectThread(context)) throw new Error('请选择已打开的项目临时会话')
+        const thread = currentThread(context)
+        if (!id || !thread || !canOpenProjectThread(context))
+          throw new Error('请选择已打开的项目临时会话')
         if (inDock(context))
-          return openProjectConversation(currentThread(context)!, () =>
-            requestAnimationFrame(focusAgentComposer),
+          return openProjectConversation(thread, (shouldFocus) =>
+            revealAgentChatAndFocus({ shouldFocus }),
           )
+        const target = captureActiveWorkspaceTarget()
         useAgentStore.getState().switchConversation(id)
-        useUIStore.getState().showAgentChat()
-        requestAnimationFrame(focusAgentComposer)
+        revealAgentChatAndFocus({
+          shouldFocus: () =>
+            isWorkspaceTargetCurrent(target) &&
+            selectedProjectConversation(
+              useAgentStore.getState(),
+              target.ref,
+              thread.hubSource ?? undefined,
+            )?.id === id,
+        })
       },
     },
     {
@@ -206,10 +221,11 @@ export function createThreadContextCommands(): Command[] {
       visible: (context) => Boolean(currentThread(context)?.archivedAt),
       action: async (context) => {
         const id = threadId(context)
-        if (!id || !currentThread(context)) throw new Error('会话已不存在')
+        const thread = currentThread(context)
+        if (!id || !thread) throw new Error('会话已不存在')
         if (inDock(context))
-          return openProjectConversation(currentThread(context)!, () =>
-            requestAnimationFrame(focusAgentComposer),
+          return openProjectConversation(thread, (shouldFocus) =>
+            revealAgentChatAndFocus({ shouldFocus }),
           )
         await useAgentStore.getState().restoreArchivedConversation(id)
       },

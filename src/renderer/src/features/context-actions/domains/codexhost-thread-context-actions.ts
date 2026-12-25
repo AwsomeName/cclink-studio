@@ -2,7 +2,7 @@ import { sessionPinCommand } from './session-pin-command'
 import { preparePinArchive } from '../../agent-conversations/session-pins'
 import { offerArchiveUndo } from './session-archive'
 import type { Command } from '../../../stores/command-store'
-import { useUIStore } from '../../../stores/ui-store'
+import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import {
   captureActiveWorkspaceTarget,
@@ -73,7 +73,9 @@ export async function openCodexHostSession(context?: CommandContext) {
   if (session.archivedAt) await setCodexHostSessionArchived(ref, session.id, false)
   if (!isWorkspaceTargetCurrent(workspace) || !current(context) || selected() !== previous) return
   store.select(ref, session.id)
-  useUIStore.getState().showAgentChat()
+  revealAgentChatAndFocus({
+    shouldFocus: () => isWorkspaceTargetCurrent(workspace) && selected() === session.id,
+  })
 }
 
 export function createCodexHostThreadContextCommands(): Command[] {

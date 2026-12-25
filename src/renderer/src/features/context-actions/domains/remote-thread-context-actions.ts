@@ -7,7 +7,7 @@ import { useToastStore } from '../../../components/common/Toast'
 import { remoteSessionBadge } from '../../cclink-remote/remote-session-rows'
 import { remoteAgentComposerKey } from '../../cclink-remote/remote-message-queue-state'
 import { closeSessionTabs, offerArchiveUndo } from './session-archive'
-import { useUIStore } from '../../../stores/ui-store'
+import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
 import {
   captureActiveWorkspaceTarget,
   isWorkspaceTargetCurrent,
@@ -114,7 +114,11 @@ export function createRemoteThreadContextCommands(): Command[] {
           selected === useCclinkStore.getState().selectedSessionId &&
           currentRemoteThread(context)
         )
-          useUIStore.getState().showAgentChat()
+          revealAgentChatAndFocus({
+            shouldFocus: () =>
+              isWorkspaceTargetCurrent(workspaceTarget) &&
+              useCclinkStore.getState().selectedSessionId === session.id,
+          })
       },
     },
     {

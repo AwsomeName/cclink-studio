@@ -19,7 +19,7 @@ import { isConversationTab, useTabStore } from '../../stores/tab-store'
 import { useTerminalReason } from '../../features/workspace-open/project-tools'
 import { useConversationFileOpener } from '../../features/agent-conversations/use-conversation-file-opener'
 import { useTerminalConfirmationViewModels } from './terminal-confirmation-view-model'
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useSettingsStore } from '../../stores/settings-store'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import type { QueueFacts } from '../../features/agent-conversations/queued-message-list'
@@ -330,18 +330,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
             : workbenchSessionId && openConversationInWorkbench(workbenchSessionId)
         if (!opened) {
           useToastStore.getState().show('会话已失效或项目已切换', 'error')
-          return
         }
-        const { activeTabId } = useTabStore.getState()
-        if (!activeTabId) return
-        requestAnimationFrame(() => {
-          if (useTabStore.getState().activeTabId !== activeTabId) return
-          document
-            .querySelector<HTMLTextAreaElement>(
-              `[data-workbench-content-tab="${CSS.escape(activeTabId)}"] [data-agent-landmark="composer"] textarea`,
-            )
-            ?.focus()
-        })
       }
     : undefined
   const timeline = useMemo(() => {
@@ -408,7 +397,8 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
   const suggestionsEnabled = useSettingsStore((s) => s.settings.promptSuggestions !== false)
   const steerKey = useCommandShortcutLabel(AGENT_FOLLOW_UP.supplement.id)
   const target = commandTarget(followUp?.target)
-  useEffect(() => {
+  const useFocusEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
+  useFocusEffect(() => {
     const focus = (event: Event) => {
       const node = textareaRef.current
       if (!node || event.defaultPrevented) return

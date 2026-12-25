@@ -58,11 +58,17 @@ export function openFileRangeResource(resource: AgentMountedResource): void {
   })
 }
 
+let scheduledComposerFocusToken = 0
+
 export function focusAgentComposer(): void {
+  scheduledComposerFocusToken++
+  if (typeof window === 'undefined') return
   window.dispatchEvent(new Event(AGENT_FOCUS_COMPOSER_EVENT))
 }
 
 export function focusConversationComposer(conversationId: string): void {
+  scheduledComposerFocusToken++
+  if (typeof window === 'undefined') return
   window.dispatchEvent(new CustomEvent(AGENT_FOCUS_COMPOSER_EVENT, { detail: conversationId }))
 }
 
@@ -98,6 +104,49 @@ export function findAgentComposer(
       isElementShown(input),
   )
   return candidates.find((input) => input.closest('.agent-panel-side')) ?? candidates[0] ?? null
+}
+
+export function findWorkbenchTabComposer(tabId: string): HTMLTextAreaElement | null {
+  if (typeof document === 'undefined') return null
+  const escaped =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(tabId) : tabId
+  const input = document.querySelector<HTMLTextAreaElement>(
+    `[data-workbench-content-tab="${escaped}"] .agent-panel textarea.agent-input`,
+  )
+  return input && !input.disabled && isElementShown(input) ? input : null
+}
+
+/**
+ * Schedules focusing the active project composer on the next animation frame.
+ * A newer request supersedes older pending ones, and `shouldFocus` prevents stale
+ * async completions from stealing focus after workspace or session switches.
+ */
+export function scheduleAgentComposerFocus(
+  options: {
+    shouldFocus?: () => boolean
+    conversationId?: string
+    tabId?: string
+  } = {},
+): () => void {
+  const token = ++scheduledComposerFocusToken
+  if (typeof requestAnimationFrame !== 'function') return () => {}
+  const frame = requestAnimationFrame(() => {
+    if (token !== scheduledComposerFocusToken) return
+    if (options.shouldFocus && !options.shouldFocus()) return
+    if (options.tabId) {
+      findWorkbenchTabComposer(options.tabId)?.focus()
+      return
+    }
+    if (options.conversationId) {
+      focusConversationComposer(options.conversationId)
+      return
+    }
+    focusAgentComposer()
+  })
+  return () => {
+    if (token === scheduledComposerFocusToken) scheduledComposerFocusToken++
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
+  }
 }
 
 /** Only navigate to a range that still names the original source. Never clamp stale lines. */

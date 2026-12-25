@@ -34,6 +34,7 @@ import {
   useCodexHostSessionRows,
 } from '../codexhost-workspace/codexhost-session-list'
 import {
+  revealAgentChatAndFocus,
   selectedProjectConversation,
   runNewConversationCommand,
   useProjectSessions,
@@ -89,7 +90,7 @@ function SessionRows({
   afterOpen,
 }: {
   groups: DockGroup[]
-  afterOpen: (archived: boolean) => void
+  afterOpen: (archived: boolean, shouldFocus: () => boolean) => void
 }) {
   const [today, setToday] = useState(() => new Date())
   useEffect(() => {
@@ -147,7 +148,7 @@ function CompactSessionRow({
   updated: { day: string; time: string }
   session: LogicalSession<DockSession>
   slots: SessionRowSlots
-  afterOpen: (archived: boolean) => void
+  afterOpen: (archived: boolean, shouldFocus: () => boolean) => void
 }): React.ReactElement {
   const { id, title, actions, detail } = node
   const [editing, setEditing] = useState(false)
@@ -168,17 +169,21 @@ function CompactSessionRow({
       return
     }
     if (commandId !== openId) return
-    const selected =
-      target.kind === 'remote-thread'
-        ? useCclinkStore.getState().selectedSessionId
-        : target.kind === 'codexhost-thread'
-          ? useCodexHostSessionStore.getState().workspaces[target.workspaceKey]?.selectedSessionId
-          : selectedProjectConversation(
-              useAgentStore.getState(),
-              workspace.ref,
-              useAgentStore.getState().conversations[id]?.hubSource ?? undefined,
-            )?.id
-    if (selected === id) afterOpen(archived)
+    const isSelected = () => {
+      if (!isWorkspaceTargetCurrent(workspace)) return false
+      const selected =
+        target.kind === 'remote-thread'
+          ? useCclinkStore.getState().selectedSessionId
+          : target.kind === 'codexhost-thread'
+            ? useCodexHostSessionStore.getState().workspaces[target.workspaceKey]?.selectedSessionId
+            : selectedProjectConversation(
+                useAgentStore.getState(),
+                workspace.ref,
+                useAgentStore.getState().conversations[id]?.hubSource ?? undefined,
+              )?.id
+      return selected === id
+    }
+    if (isSelected()) afterOpen(archived, isSelected)
   }
   const { rowProps, showMore } = sessionRowActions(target, actions.rowProps.onDragStart, {
     beginRename: rename ? () => setEditing(true) : undefined,
@@ -556,10 +561,9 @@ function DockContent({
     setQuery('')
     setView('all')
   }
-  const afterOpen = (archived: boolean) => {
+  const afterOpen = (archived: boolean, shouldFocus: () => boolean) => {
     if (archived) resetFilters()
-    revealChatLayout()
-    useUIStore.getState().showAgentChat()
+    revealAgentChatAndFocus({ revealLayout: revealChatLayout, shouldFocus })
   }
   const count = attention > 0 && (
     <span
