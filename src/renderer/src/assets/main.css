@@ -7800,6 +7800,34 @@ summary.agent-panel-activity-heading {
   font-style: normal;
 }
 
+/* With an action, wrap whole items in a narrow panel instead of breaking the button's label. */
+.agent-timeline-status:has(> button) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 8px;
+}
+
+.agent-timeline-status > button {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.agent-timeline-status > button:hover {
+  background: var(--bg-hover);
+}
+
+.agent-timeline-status:has(> button) > span {
+  flex: 1 1 14px;
+}
+
 .agent-question-card {
   padding: 10px;
   border: 1px solid var(--border-color);
