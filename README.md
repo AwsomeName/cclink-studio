@@ -6,6 +6,10 @@
 
 **本地优先的开源 AI 桌面工作台——以项目为中心，让文档、网页、终端、工程工具与多后端 Agent 同台协作。**
 
+<p>
+  <strong>简体中文</strong> | <a href="README_EN.md">English</a>
+</p>
+
 [![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-2563eb.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/AwsomeName/cclink-studio?label=Release&color=16a34a)](https://github.com/AwsomeName/cclink-studio/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-111827.svg)](https://github.com/AwsomeName/cclink-studio/releases/latest)
@@ -17,9 +21,9 @@
   ·
   <a href="#核心能力">核心能力</a>
   ·
-  <a href="#多后端-agent-与算力位">多后端 Agent</a>
+  <a href="#2-多后端-agent-与算力位">多后端 Agent</a>
   ·
-  <a href="#跨机与远端协同">跨机与远端</a>
+  <a href="#5-跨机与远端协同">跨机与远端</a>
   ·
   <a href="#快速开始">快速开始</a>
   ·
