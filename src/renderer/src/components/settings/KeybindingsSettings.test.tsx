@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
 import { useCommandStore, type Command } from '../../stores/command-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useBrowserFindStore } from '../../features/browser/browser-find-store'
+import { consumeShortcutCaptureEvent } from '../../features/shortcuts/shortcut-capture'
 import { KeybindingsSettings } from './KeybindingsSettings'
 
 const SAMPLE_COMMANDS: Command[] = [
@@ -153,5 +154,139 @@ describe('KeybindingsSettings', () => {
     expect(modifiedRow.querySelector('.kb-dot-modified')).not.toBeNull()
     expect(modifiedRow.textContent).toContain('已修改 · 默认 无')
     expect(modifiedRow.textContent).toContain('恢复默认')
+  })
+
+  it('replaces only the clicked secondary binding slot, labels append mode, and stops recording on reset-all', async () => {
+    const updateSettings = vi.fn(async () => true)
+    useSettingsStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        keybindingOverrides: [
+          {
+            commandId: 'settings.open',
+            bindings: [
+              { code: 'Comma', modifiers: ['primary'] },
+              { code: 'KeyL', modifiers: ['primary', 'shift'] },
+            ],
+          },
+          {
+            commandId: 'locked.command',
+            bindings: [{ code: 'KeyX', modifiers: ['primary'] }],
+          },
+        ],
+      },
+      updateSettings,
+    })
+    useCommandStore.setState({
+      commands: [
+        ...SAMPLE_COMMANDS,
+        {
+          id: 'locked.command',
+          label: '不可配置命令',
+          configurable: false,
+          action: () => undefined,
+          shortcutPolicy: {
+            scope: 'global',
+            inputPolicy: 'allow',
+            defaultBindings: [{ code: 'KeyZ', modifiers: ['primary'] }],
+          },
+        },
+      ],
+    })
+
+    await act(async () => {
+      root!.render(<KeybindingsSettings />)
+    })
+
+    // 已自定义计数只统计可配置命令（应为 1 而非 2）
+    const changedFilterBtn = Array.from(host!.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('已自定义'),
+    )!
+    expect(changedFilterBtn.querySelector('.kb-seg-count')?.textContent).toBe('1')
+
+    const settingsRow = Array.from(host!.querySelectorAll('.keybindings-row')).find((r) =>
+      r.textContent?.includes('打开 Studio 设置'),
+    )!
+
+    // 点击“＋”进入备用键追加模式时提示明确
+    const addBtn = settingsRow.querySelector<HTMLButtonElement>(
+      'button[aria-label="添加备用键 打开 Studio 设置"]',
+    )!
+    await act(async () => {
+      addBtn.click()
+    })
+    expect(settingsRow.textContent).toContain('按下备用组合键…')
+
+    // 点击“全部恢复默认”会自动停止当前录制并释放 capture guard
+    const resetAllBtn = Array.from(host!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '全部恢复默认',
+    )!
+    await act(async () => {
+      resetAllBtn.click()
+    })
+    expect(setShortcutCaptureGuard).toHaveBeenLastCalledWith(
+      expect.objectContaining({ active: false }),
+    )
+    expect(settingsRow.className).not.toContain('is-recording')
+    updateSettings.mockClear()
+
+    // 点击第二个按键胶囊后按组合键，仅替换第二个槽位，保留主键
+    const kbdTriggers = settingsRow.querySelectorAll<HTMLButtonElement>('.keybindings-kbd-trigger')
+    expect(kbdTriggers).toHaveLength(2)
+    await act(async () => {
+      kbdTriggers[1].click()
+    })
+    await act(async () => {
+      consumeShortcutCaptureEvent(
+        new KeyboardEvent('keydown', {
+          key: 'j',
+          code: 'KeyJ',
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        keybindingOverrides: expect.arrayContaining([
+          {
+            commandId: 'settings.open',
+            bindings: [
+              { code: 'Comma', modifiers: ['primary'] },
+              { code: 'KeyJ', modifiers: ['primary', 'shift'] },
+            ],
+          },
+        ]),
+      }),
+    )
+
+    // 点击第二个按键胶囊后按 Delete，仅移除该备用键而保留主键
+    updateSettings.mockClear()
+    const nextTriggers = settingsRow.querySelectorAll<HTMLButtonElement>('.keybindings-kbd-trigger')
+    await act(async () => {
+      nextTriggers[1].click()
+    })
+    await act(async () => {
+      consumeShortcutCaptureEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Delete',
+          code: 'Delete',
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        keybindingOverrides: expect.arrayContaining([
+          {
+            commandId: 'settings.open',
+            bindings: [{ code: 'Comma', modifiers: ['primary'] }],
+          },
+        ]),
+      }),
+    )
   })
 })

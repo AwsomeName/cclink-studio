@@ -43,6 +43,8 @@ const SCOPE_LABELS = {
 interface RecordingState {
   commandId: string
   sessionId: string
+  mode: 'replace' | 'append' | 'test'
+  slotIndex: number
 }
 
 interface PendingConflict {
@@ -60,7 +62,6 @@ export function KeybindingsSettings(): React.ReactElement {
   const [confirmReset, setConfirmReset] = useState(false)
   const [layoutDetailsOpen, setLayoutDetailsOpen] = useState(false)
   const [filter, setFilter] = useState<'all' | 'changed' | 'shared' | 'free'>('all')
-  const adding = useRef(false)
   const captureRevision = useRef(0)
   const [saving, setSaving] = useState(false)
   const [area, setArea] = useState('')
@@ -224,7 +225,8 @@ export function KeybindingsSettings(): React.ReactElement {
 
   const handleCaptureResult = useCallback(
     (commandId: string, sessionId: string, result: ShortcutCaptureResult): void => {
-      if (recordingRef.current?.sessionId !== sessionId) return
+      const currentRecording = recordingRef.current
+      if (currentRecording?.sessionId !== sessionId) return
       if (result.kind === 'invalid') {
         setMessage(result.message)
         return
@@ -256,8 +258,18 @@ export function KeybindingsSettings(): React.ReactElement {
         )
         return
       }
+      const command = commands.find((c) => c.id === commandId)
+      if (!command) return
+      const existing = effectiveBindingsForCommand(command, effective)
       if (result.kind === 'clear') {
-        propose(commandId, [])
+        if (currentRecording.mode === 'replace' && currentRecording.slotIndex > 0) {
+          propose(
+            commandId,
+            existing.filter((_, index) => index !== currentRecording.slotIndex),
+          )
+        } else {
+          propose(commandId, [])
+        }
         return
       }
       const protectedBy = mac && macShortcutProtection(result.chord, commandId)
@@ -265,25 +277,41 @@ export function KeybindingsSettings(): React.ReactElement {
         setMessage('该键用于' + protectedBy + '，请换一个')
         return
       }
-      const command = commands.find((c) => c.id === commandId)
-      if (!command) return
-      const existing = effectiveBindingsForCommand(command, effective)
-      const keys = adding.current ? existing : existing.slice(1)
-      const rest = keys.filter((k) => keyChordId(k) !== keyChordId(result.chord))
-      propose(commandId, adding.current ? [...rest, result.chord] : [result.chord, ...rest])
+      const nextId = keyChordId(result.chord)
+      if (currentRecording.mode === 'append') {
+        const rest = existing.filter((k) => keyChordId(k) !== nextId)
+        propose(commandId, [...rest, result.chord])
+        return
+      }
+      const targetIndex =
+        currentRecording.slotIndex >= 0 && currentRecording.slotIndex < existing.length
+          ? currentRecording.slotIndex
+          : 0
+      const updated = existing.length > 0 ? [...existing] : [result.chord]
+      updated[targetIndex] = result.chord
+      const deduped: KeyChord[] = []
+      const seen = new Set<string>()
+      for (const binding of updated) {
+        const id = keyChordId(binding)
+        if (seen.has(id)) continue
+        seen.add(id)
+        deduped.push(binding)
+      }
+      propose(commandId, deduped)
     },
     [commands, effective, mac, propose, stopRecording],
   )
 
   const beginRecording = useCallback(
-    async (commandId: string, append = false): Promise<void> => {
-      adding.current = append
+    async (commandId: string, append = false, slotIndex = 0): Promise<void> => {
       setConfirmReset(false)
       stopRecording()
       setMessage(null)
       setPendingConflict(null)
       const sessionId = `shortcut-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-      const nextRecording = { commandId, sessionId }
+      const mode: RecordingState['mode'] =
+        commandId === 'test' ? 'test' : append ? 'append' : 'replace'
+      const nextRecording: RecordingState = { commandId, sessionId, mode, slotIndex }
       const revision = captureRevision.current
       try {
         const guardResult = await window.cclinkStudio.window.setShortcutCaptureGuard({
@@ -364,7 +392,12 @@ export function KeybindingsSettings(): React.ReactElement {
     return c && effectiveBindingsForCommand(c, overrides).length > o.bindings.length
   })
   const pausedIds = new Set(paused.map((o) => o.commandId))
-  const modifiedCount = overrides.filter((o) => commands.some((c) => c.id === o.commandId)).length
+  const modifiedCount = commands.filter(
+    (c) =>
+      c.shortcutPolicy &&
+      c.configurable !== false &&
+      overrides.some((o) => o.commandId === c.id),
+  ).length
   const showCommandIds = query.includes('.')
 
   return (
@@ -395,6 +428,7 @@ export function KeybindingsSettings(): React.ReactElement {
             className="kb-btn kb-btn-danger-ghost"
             disabled={overrides.length === 0 && (!mac || standard)}
             onClick={() => {
+              stopRecording()
               setPendingConflict(null)
               if (mac) setConfirmReset(true)
               else void saveOverrides([], '已恢复全部默认快捷键；其他设置没有改变')
@@ -809,16 +843,18 @@ export function KeybindingsSettings(): React.ReactElement {
                         className="keybindings-kbd-trigger is-recording"
                         onClick={stopRecording}
                       >
-                        <kbd>请按下组合键…</kbd>
+                        <kbd>
+                          {recording?.mode === 'append' ? '按下备用组合键…' : '请按下组合键…'}
+                        </kbd>
                       </button>
                     ) : bindings.length > 0 ? (
-                      bindings.map((binding) => (
+                      bindings.map((binding, index) => (
                         <button
                           key={keyChordId(binding)}
                           type="button"
                           className="keybindings-kbd-trigger"
-                          title="点击重新录制主键"
-                          onClick={() => void beginRecording(command.id)}
+                          title={index === 0 ? '点击重新录制主键' : '点击修改此备用键（Delete 移除）'}
+                          onClick={() => void beginRecording(command.id, false, index)}
                         >
                           <kbd>{formatKeyChord(binding, mac)}</kbd>
                         </button>
