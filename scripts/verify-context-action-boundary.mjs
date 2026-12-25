@@ -23,7 +23,7 @@ const expectedRendererContextMenuOwners = new Set([
   'src/renderer/src/components/topbar/ConversationQuickSwitcher.tsx',
   'src/renderer/src/components/workbench/AltiumPreview.tsx',
   'src/renderer/src/components/workbench/AndroidDisplay.tsx',
-  'src/renderer/src/components/workbench/FilePreview.tsx',
+  'src/renderer/src/components/workbench/ImagePreviewView.tsx',
   'src/renderer/src/components/workbench/use-page-screenshot.tsx',
   'src/renderer/src/components/workbench/SourceTextEditor.tsx',
   'src/renderer/src/components/workbench/MarkdownEditor.tsx',

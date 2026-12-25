@@ -45,7 +45,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 | 网页截图 | `image-preview` | `use-page-screenshot.tsx` | 右键和复制按钮均取原始截图，预览缩放不改变复制尺寸 |
 | 隔离预览 | native image | `src/main/browser/browser-context-menu.ts` | 沙箱文档子帧与独立个人视图复用网页的图片复制命令，不向页面提供剪贴板接口 |
 | Agent 消息图片 | `message-image` | `MessageImageCard.tsx` | 保存、另存为、打开、复制位图/地址/已保存路径、Finder 定位 |
-| 图片预览        | `image-preview`                 | `FilePreview.tsx`                                              | 复制位图、复制路径和 Finder 定位；右键、快捷键和工具栏复用同一命令 |
+| 图片预览        | `image-preview`                 | `ImagePreviewView.tsx`                                         | 复制位图、复制路径和 Finder 定位；右键、快捷键和工具栏复用同一命令 |
 | Terminal        | `terminal`                      | `WorkbenchContent.tsx`                                         | 复制、粘贴、查找、清屏、挂载和生命周期     |
 | Agent Thread    | `thread`                        | `local-session-sidebar.tsx` / `session-sidebar-primitives.tsx` / `ConversationQuickSwitcher.tsx` | 切换、在 Workbench 打开、重命名、停止、诊断和关闭             |
 | CCLink 会话 | `remote-thread` | `ConversationQuickSwitcher.tsx` | 打开、在中间 Tab 打开、归档 |
