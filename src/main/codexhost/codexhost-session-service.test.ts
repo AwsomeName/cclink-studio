@@ -1713,7 +1713,7 @@ describe('CodexHostSessionService', () => {
         return { parents: listedChild ? { child: 'parent' } : {}, handoffs: {} }
       }
       if (method === 'codexhost/thread/ownership/list') {
-        return { owners: [{ threadId: 'child', harnessId: 'claude-code' }] }
+        return { threads: [{ threadId: 'child', harnessId: 'claude-code' }] }
       }
       if (method === 'thread/read') {
         return { thread: { id: 'child', cwd: ref.path, status: { type: 'active' } } }
@@ -1804,7 +1804,7 @@ describe('CodexHostSessionService', () => {
         return { parents: hasEdge ? { child: 'parent' } : {}, handoffs: {} }
       }
       if (method === 'codexhost/thread/ownership/list') {
-        return { owners: [{ threadId: 'child', harnessId: 'claude-code' }] }
+        return { threads: [{ threadId: 'child', harnessId: 'claude-code' }] }
       }
       if (method === 'thread/read') {
         return { thread: { id: 'child', cwd: ref.path, status: { type: 'active' } } }
@@ -1866,6 +1866,182 @@ describe('CodexHostSessionService', () => {
     ).scheduleDiscoveredFollowUps(MACHINE, ['child'])
     await new Promise((resolve) => setTimeout(resolve, 350))
     expect(client.snapshot.mock.calls.length).toBe(snapshotsBefore)
+  })
+
+  it('still refreshes tree on approval after unlisted turn/started, and adopts an already-opened waiting handoff once its edge lands', async () => {
+    fullAccess = true
+    service.setChatEnabled(MACHINE, true)
+    store.upsert({
+      id: 'parent',
+      machineId: MACHINE,
+      workspacePath: ref.path,
+      title: '设置重构',
+      harness: 'antigravity',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    let listedChild = false
+    let hasChildEdge = false
+    client.call.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'codexhost/harness/plugins/list') {
+        return { plugins: [{ id: 'claude-code' }] }
+      }
+      if (method === 'thread/list') {
+        return {
+          data: [
+            { id: 'parent', cwd: ref.path, createdAt: 1, updatedAt: 1, status: { type: 'idle' } },
+            {
+              id: 'handed',
+              cwd: ref.path,
+              createdAt: 2,
+              updatedAt: 2,
+              modelProvider: 'codexhost',
+              status: { type: 'active' },
+            },
+            ...(listedChild
+              ? [
+                  {
+                    id: 'child',
+                    cwd: ref.path,
+                    createdAt: 3,
+                    updatedAt: 3,
+                    modelProvider: 'codexhost',
+                    status: { type: 'active' },
+                  },
+                ]
+              : []),
+          ],
+          nextCursor: null,
+        }
+      }
+      if (method === 'codexhost/thread/tree/read') {
+        return { parents: hasChildEdge ? { child: 'parent' } : {}, handoffs: {} }
+      }
+      if (method === 'codexhost/thread/ownership/list') {
+        return {
+          threads: [
+            { threadId: 'handed', harnessId: 'claude-code' },
+            ...(listedChild ? [{ threadId: 'child', harnessId: 'claude-code' }] : []),
+          ],
+        }
+      }
+      if (method === 'thread/read') {
+        return {
+          thread: {
+            id: String(params?.threadId ?? 'child'),
+            cwd: ref.path,
+            status: { type: 'active' },
+          },
+        }
+      }
+      return { status: 'ready' }
+    })
+    client.snapshot.mockImplementation(async (threadId: string) => ({
+      ...followUp(),
+      thread: { id: threadId, cwd: ref.path },
+      interactions: [
+        {
+          ...followUp().interactions[0]!,
+          requestId: 'req-' + threadId,
+          threadId,
+          request: {
+            ...followUp().interactions[0]!.request,
+            params: { ...followUp().interactions[0]!.request.params, threadId },
+          },
+        },
+      ],
+    }))
+    let push!: (event: unknown) => void
+    client.openEvents.mockImplementation(
+      async () =>
+        new ReadableStream({
+          start(controller) {
+            push = (event) =>
+              controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + '\n'))
+          },
+        }),
+    )
+    service.watch([MACHINE], [ref])
+    await service.listWorkspace(ref)
+    await vi.waitFor(() => expect(push).toBeTypeOf('function'))
+    push({ type: 'hello', cursor: { epoch: 'e1', sequence: 1 } })
+
+    // 1) `child` emits turn/started while unlisted -> listed without edge -> then emits approval when edge exists.
+    listedChild = true
+    push({
+      type: 'changed',
+      cursor: { epoch: 'e1', sequence: 2 },
+      threadId: 'child',
+      method: 'turn/started',
+    })
+    await vi.waitFor(
+      async () =>
+        expect((await service.listWorkspace(ref)).sessions.some((s) => s.id === 'child')).toBe(
+          true,
+        ),
+      { timeout: 3000 },
+    )
+    expect(client.respond).not.toHaveBeenCalled()
+
+    hasChildEdge = true
+    push({
+      type: 'changed',
+      cursor: { epoch: 'e1', sequence: 3 },
+      threadId: 'child',
+      method: 'mcpServer/elicitation/request',
+    })
+    await vi.waitFor(
+      () =>
+        expect(client.respond).toHaveBeenCalledWith(
+          expect.objectContaining({ threadId: 'child', requestId: 'req-child' }),
+        ),
+      { timeout: 4000 },
+    )
+
+    // 2) User already opened `handed` while waiting for approval BEFORE its handoff edge was attached.
+    const handedKey = sessionKey({ id: 'handed', machineId: MACHINE, workspacePath: ref.path })
+    const parentKey = sessionKey({ id: 'parent', machineId: MACHINE, workspacePath: ref.path })
+    expect((await service.readSession(handedKey)).interactions).toHaveLength(1)
+    const dir = (
+      service as unknown as {
+        directory: {
+          attach: (
+            target: import('../../shared/codexhost-session').CodexHostSessionSummary,
+            edge: NonNullable<
+              import('../../shared/codexhost-session').CodexHostSessionSummary['handoff']
+            >,
+          ) => boolean
+        }
+      }
+    ).directory
+    expect(
+      dir.attach(
+        {
+          id: 'handed',
+          machineId: MACHINE,
+          workspacePath: ref.path,
+          title: 'handed',
+          harness: 'claude-code',
+          createdAt: 2,
+          updatedAt: 2,
+        },
+        {
+          sourceId: parentKey,
+          sourceHarness: 'antigravity',
+          boundary: 1,
+          included: 1,
+          omitted: 0,
+          createdAt: 2,
+        },
+      ),
+    ).toBe(true)
+    await vi.waitFor(
+      () =>
+        expect(client.respond).toHaveBeenCalledWith(
+          expect.objectContaining({ threadId: 'handed', requestId: 'req-handed' }),
+        ),
+      { timeout: 4000 },
+    )
   })
 
   it.each([

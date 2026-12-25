@@ -331,7 +331,7 @@ export class CodexHostSessionService {
   private readonly pinnedMachines = new Map<string, number>()
   private readonly subscribers = new Set<(event: CodexHostSessionChangedEvent) => void>()
   /** Threads that emitted a turn or approval event before directory listed or linked them. */
-  private readonly pendingFollowUpThreads = new Map<string, Set<string>>()
+  private readonly pendingFollowUpThreads = new Map<string, Map<string, 'unlisted' | 'unlinked'>>()
 
   private notifyChange(event: CodexHostSessionChangedEvent): void {
     this.options.emit(event)
@@ -1732,11 +1732,14 @@ export class CodexHostSessionService {
         !projected.interactions.length &&
         projected.newSession
       ) {
+        const liveMode = this.options.permissionMode?.()
+        const effectiveMode: PermissionMode =
+          turn.mode === 'strict' || liveMode === 'strict' ? 'strict' : (liveMode ?? turn.mode)
         this.options.onNewSessionAction?.({
           workspaceKey: turn.workspaceKey,
           sourceConversationId: sessionKey(session),
           action: projected.newSession,
-          permissionMode: turn.mode,
+          permissionMode: effectiveMode,
         })
       }
       this.retireTurn(runtime, refreshRevision)
@@ -2311,18 +2314,25 @@ export class CodexHostSessionService {
     )
   }
 
-  private rememberPendingFollowUp(machineId: string, threadId: string): void {
-    let set = this.pendingFollowUpThreads.get(machineId)
-    if (!set) {
-      set = new Set()
-      this.pendingFollowUpThreads.set(machineId, set)
+  private rememberPendingFollowUp(
+    machineId: string,
+    threadId: string,
+    stage: 'unlisted' | 'unlinked',
+  ): boolean {
+    let map = this.pendingFollowUpThreads.get(machineId)
+    if (!map) {
+      map = new Map()
+      this.pendingFollowUpThreads.set(machineId, map)
     }
-    set.delete(threadId)
-    set.add(threadId)
-    if (set.size > 64) {
-      const oldest = set.values().next().value
-      if (oldest !== undefined) set.delete(oldest)
+    const previous = map.get(threadId)
+    const next = previous === 'unlinked' ? 'unlinked' : stage
+    map.delete(threadId)
+    map.set(threadId, next)
+    if (map.size > 64) {
+      const oldest = map.keys().next().value
+      if (oldest !== undefined) map.delete(oldest)
     }
+    return previous !== next
   }
 
   private scheduleDiscoveredFollowUps(machineId: string, sessionIds: string[] | 'all'): void {
@@ -2337,17 +2347,18 @@ export class CodexHostSessionService {
     const ids =
       sessionIds === 'all'
         ? pending
-          ? [...pending]
+          ? [...pending.keys()]
           : []
-        : [...new Set([...sessionIds, ...(pending ?? [])])]
+        : [...new Set([...sessionIds, ...(pending?.keys() ?? [])])]
     for (const id of ids) {
       const hadPending = pending?.has(id) ?? false
       for (const row of this.owners(id, machineId)) {
         const key = sessionKey(row)
         const existing = this.runtimes.get(key)
         if (!hadPending && !row.delegation && !row.handoff) continue
-        if (!hadPending && existing) continue
         if (existing?.elsewhere) continue
+        if (!hadPending && existing && !(existing.hasPendingWork && !existing.automaticTurn))
+          continue
         if (!this.coversFollowUps(row)) continue
         pending?.delete(id)
         this.schedulePendingRead(key, undefined, true)
@@ -3098,11 +3109,10 @@ export class CodexHostSessionService {
     const owners = threadId ? this.owners(threadId, machineId) : []
     const fullChat =
       this.options.permissionMode?.() === 'full' && this.options.store.isChatEnabled(machineId)
-    const wasPending = !!(threadId && this.pendingFollowUpThreads.get(machineId)?.has(threadId))
     let noteMethod = method
     if (threadId && isFollowUpEvent && !owners.length && fullChat) {
-      this.rememberPendingFollowUp(machineId, threadId)
-      if (!wasPending) noteMethod = 'thread/started'
+      if (this.rememberPendingFollowUp(machineId, threadId, 'unlisted'))
+        noteMethod = 'thread/started'
     }
     if (threadId && owners.length) {
       if (method === 'turn/completed') this.options.onTurnSettled?.(machineId)
@@ -3110,8 +3120,8 @@ export class CodexHostSessionService {
         for (const row of owners) {
           const covered = this.coversFollowUps(row)
           if (!covered && isApprovalEvent && !row.delegation && !row.handoff && fullChat) {
-            this.rememberPendingFollowUp(machineId, threadId)
-            if (!wasPending) noteMethod = 'codexhost/thread/tree/changed'
+            if (this.rememberPendingFollowUp(machineId, threadId, 'unlinked'))
+              noteMethod = 'codexhost/thread/tree/changed'
           }
           this.schedulePendingRead(sessionKey(row), undefined, covered)
         }
