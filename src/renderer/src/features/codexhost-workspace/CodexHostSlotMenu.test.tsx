@@ -414,7 +414,21 @@ it('starts a fresh session directly when no turn has completed yet', async () =>
 
   await press(slot('cursor-cli'))
   expect(title()).toBe('使用未验证算力位')
-  await show({ canStartNew: false, blockReason: '本轮状态未确认，暂不能切换' })
+  await show({
+    connected: false,
+    linkText: '离线',
+    canStartNew: false,
+    blockReason: '请先核对连接和会话状态',
+  })
+  expect(button('继续使用').disabled).toBe(true)
+  expect(container.textContent).toContain('Mac Studio 离线')
+
+  await show({
+    connected: true,
+    linkText: '已连接',
+    canStartNew: false,
+    blockReason: '本轮状态未确认，暂不能切换',
+  })
   expect(button('继续使用').disabled).toBe(true)
   expect(container.textContent).toContain('本轮状态未确认')
 

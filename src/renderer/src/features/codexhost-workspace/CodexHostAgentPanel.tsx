@@ -34,7 +34,11 @@ import {
   type CodexHostSessionHarness,
   type CodexHostTurnView,
 } from '@shared/codexhost-session'
-import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import {
+  sameWorkspaceIdentity,
+  workspaceRefKey,
+  type RemoteWorkspaceRef,
+} from '@shared/workspace-ref'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import { imageImportBlockReason } from '../agent-conversations/image-import-jobs'
 import {
@@ -52,7 +56,7 @@ import {
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
 import { scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
-import { useTabStore } from '../../stores/tab-store'
+import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
   allowedTerminalMounts,
@@ -738,6 +742,10 @@ function CodexHostController({
       option,
       acknowledgedGeneration:
         confirmed || (option.id === harness && acknowledged) ? generation : undefined,
+      canOpenNew: () =>
+        currentSwitchView() &&
+        (pinnedSessionId === undefined ||
+          sameWorkspaceIdentity(workspaceRef, currentTabWorkspace())),
       openNew: () => {
         if (!currentSwitchView()) return
         if (pinnedSessionId !== undefined)

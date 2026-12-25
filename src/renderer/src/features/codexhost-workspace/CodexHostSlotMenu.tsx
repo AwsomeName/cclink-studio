@@ -245,9 +245,13 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
   const latest = page.kind === 'handoff' ? props.propose(page.proposal.input.target) : undefined
   const unverifiedProblem =
     page.kind === 'unverified'
-      ? inSession && !startNewMode
-        ? { tone: 'warning' as const, text: props.blockReason ?? '会话状态已变化，请返回重新选择' }
-        : optionProblem(props, page.option.id)
+      ? (optionProblem(props, page.option.id) ??
+        (inSession && !startNewMode
+          ? {
+              tone: 'warning' as const,
+              text: props.blockReason ?? '会话状态已变化，请返回重新选择',
+            }
+          : undefined))
       : undefined
   const title =
     page.kind === 'main'

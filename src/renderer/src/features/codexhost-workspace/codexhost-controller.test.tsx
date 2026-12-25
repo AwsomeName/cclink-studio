@@ -905,16 +905,20 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
     expect(store.getState().drafts[newDraftKey]?.text).toBe('改过的草稿')
     expect(store.getState().drafts['n1']).toBeUndefined()
 
-    // From a pinned workbench tab while the sidebar still selects n1, pivoting opens a new-session tab.
-    useTabStore.setState({ tabs: [], activeTabId: null })
+    // From a pinned workbench tab while the sidebar selects another session, pivoting opens a
+    // new-session tab without hijacking the sidebar's selection.
     await act(async () => {
+      useTabStore.setState({ tabs: [], activeTabId: null })
       store.getState().select(ref, 'n1')
       root.render(<CodexHostAgentPanel workspaceRef={ref} pinnedSessionId="n1" />)
+    })
+    await act(async () => {
+      await Promise.resolve()
     })
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
     )
-    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBeNull()
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n1')
     expect(
       useTabStore
         .getState()
@@ -923,9 +927,11 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
         ),
     ).toBe(true)
   } finally {
-    useToastStore.getState().dismiss()
-    useTabStore.setState({ tabs: [], activeTabId: null })
-    await act(async () => root.unmount())
+    await act(async () => {
+      useToastStore.getState().dismiss()
+      useTabStore.setState({ tabs: [], activeTabId: null })
+      root.unmount()
+    })
     useWorkspaceStore.setState(previousWorkspace, true)
     Reflect.deleteProperty(window, 'cclinkStudio')
     vi.unstubAllGlobals()

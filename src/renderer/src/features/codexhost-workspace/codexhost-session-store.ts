@@ -1669,10 +1669,12 @@ export function startNewHostSession(input: {
   sessionId: string
   option: CodexHostHarnessOption
   acknowledgedGeneration?: number
+  canOpenNew?: () => boolean
   openNew: () => void
 }): boolean {
-  const { ref, sessionId, option, acknowledgedGeneration, openNew } = input
-  if (!option.ready || !canStartNewHostSession(sessionId, ref)) return false
+  const { ref, sessionId, option, acknowledgedGeneration, canOpenNew, openNew } = input
+  if (!option.ready || !canStartNewHostSession(sessionId, ref) || canOpenNew?.() === false)
+    return false
   const workspaceKey = workspaceRefKey(ref)
   if (!workspaceKey) return false
 
