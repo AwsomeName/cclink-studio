@@ -1693,10 +1693,11 @@ export function startNewHostSession(input: {
   const hasExistingNew = Boolean(existingNew?.text.trim() || existingNew?.images.length)
   const currentDraft = s.drafts[sessionId]
   const hasCurrentDraft = Boolean(currentDraft?.text.trim() || currentDraft?.images.length)
+  const notices: string[] = []
 
   if (hasCurrentDraft) {
     if (hasExistingNew) {
-      useToastStore.getState().show('新会话已有草稿，原稿保留在原会话', 'info')
+      notices.push('新会话已有草稿，原稿保留在原会话')
     } else {
       const supportsImages = CODEXHOST_IMAGE_HARNESSES.includes(option.id)
       const movedImages = supportsImages ? currentDraft!.images : []
@@ -1706,7 +1707,7 @@ export function startNewHostSession(input: {
       }
       s.updateDraft(sessionId, () => ({ text: '', images: keptImages }))
       if (keptImages.length) {
-        useToastStore.getState().show('图片保留在原会话，' + option.name + ' 仅支持文字', 'info')
+        notices.push('图片保留在原会话，' + option.name + ' 仅支持文字')
       }
     }
   } else {
@@ -1715,22 +1716,27 @@ export function startNewHostSession(input: {
     const userImageCount = userItem
       ? Math.max(userItem.images ?? 0, userItem.imageAssetIds?.length ?? 0)
       : 0
-    if (userText) {
+    if (userText.trim()) {
       if (hasExistingNew) {
-        useToastStore.getState().show('新会话已有草稿，未带入上一轮输入', 'info')
+        notices.push('新会话已有草稿，未带入上一轮输入')
       } else {
         s.updateDraft(newKey, () => ({ text: userText, images: [] }))
       }
     }
     if (userImageCount > 0) {
-      useToastStore
-        .getState()
-        .show('原会话中的 ' + userImageCount + ' 张图片未带入，需要时请重新添加', 'info')
+      notices.push('原会话中的 ' + userImageCount + ' 张图片未带入，需要时请重新添加')
     }
   }
 
+  const queuedCount = s.outboxes[sessionId]?.items.length ?? 0
+  if (queuedCount > 0) {
+    notices.push('原会话中的 ' + queuedCount + ' 条排队消息保留在原会话')
+  }
   if (s.terminalMounts[sessionId]?.length) {
-    useToastStore.getState().show('终端挂载保留在原会话，需要时请重新挂载', 'info')
+    notices.push('终端挂载保留在原会话，需要时请重新挂载')
+  }
+  if (notices.length) {
+    useToastStore.getState().show(notices.join('；'), 'info')
   }
   openNew()
   return true

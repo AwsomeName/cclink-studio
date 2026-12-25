@@ -5,6 +5,8 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import type { AgentPanelViewModel } from '../../components/agent-panel/agent-panel-view'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { useToastStore } from '../../components/common/Toast'
+import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { CodexHostAgentPanel } from './CodexHostAgentPanel'
@@ -646,6 +648,7 @@ it('hands a session over from inside the slot menu, reserves while running, and 
             harnesses: [
               { id: 'codex', name: 'Codex', ready: true, verified: true },
               { id: 'claude-code', name: 'Claude Code', ready: true, verified: true },
+              { id: 'cursor-cli', name: 'Cursor CLI', ready: true, verified: false },
             ],
           }),
         ),
@@ -794,6 +797,7 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
             harnesses: [
               { id: 'codex', name: 'Codex', ready: true, verified: true },
               { id: 'claude-code', name: 'Claude Code', ready: true, verified: true },
+              { id: 'cursor-cli', name: 'Cursor CLI', ready: true, verified: false },
             ],
           }),
         ),
@@ -829,6 +833,19 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
     await act(async () => root.render(<CodexHostAgentPanel workspaceRef={ref} />))
     await act(async () => store.getState().select(ref, 'n1'))
     await act(async () => void (await store.getState().loadSession('n1', true)))
+    await act(async () =>
+      store.getState().updateOutbox('n1', () => ({
+        items: [
+          {
+            id: 'q1',
+            content: '继续补测',
+            pendingImages: [],
+            enqueuedAt: 1,
+          },
+        ],
+        pauseReason: '已停止',
+      })),
+    )
 
     expect(host.textContent).toContain('改用其他 AI 新建会话')
     const claude = host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!
@@ -839,6 +856,31 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
     expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBeNull()
     expect(store.getState().draftHarness[workspaceKey]?.id).toBe('claude-code')
     expect(store.getState().drafts[newDraftKey]?.text).toBe('项目管理的首页，不要做成翻页')
+    expect(useToastStore.getState().message).toContain('1 张图片未带入')
+    expect(useToastStore.getState().message).toContain('1 条排队消息保留在原会话')
+
+    // Previously acknowledged unverified AI keeps its acknowledgement when pivoted into.
+    const currentGeneration = useWorkspaceStore.getState().generation
+    await act(async () => {
+      store.setState((state) => ({
+        draftHarness: {
+          ...state.draftHarness,
+          [workspaceKey]: {
+            id: 'cursor-cli',
+            path: ref.path,
+            acknowledgedGeneration: currentGeneration,
+          },
+        },
+      }))
+      store.getState().select(ref, 'n1')
+    })
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="cursor-cli"]')!.click(),
+    )
+    expect(store.getState().draftHarness[workspaceKey]).toMatchObject({
+      id: 'cursor-cli',
+      acknowledgedGeneration: currentGeneration,
+    })
 
     // When the unfinished session already has an unsent draft, prefer it unless new-session draft exists.
     await act(async () => {
@@ -862,7 +904,27 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
     )
     expect(store.getState().drafts[newDraftKey]?.text).toBe('改过的草稿')
     expect(store.getState().drafts['n1']).toBeUndefined()
+
+    // From a pinned workbench tab while the sidebar still selects n1, pivoting opens a new-session tab.
+    useTabStore.setState({ tabs: [], activeTabId: null })
+    await act(async () => {
+      store.getState().select(ref, 'n1')
+      root.render(<CodexHostAgentPanel workspaceRef={ref} pinnedSessionId="n1" />)
+    })
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
+    )
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBeNull()
+    expect(
+      useTabStore
+        .getState()
+        .tabs.some(
+          (tab) => tab.type === 'remote-conversation' && tab.remoteConversation?.sessionId === null,
+        ),
+    ).toBe(true)
   } finally {
+    useToastStore.getState().dismiss()
+    useTabStore.setState({ tabs: [], activeTabId: null })
     await act(async () => root.unmount())
     useWorkspaceStore.setState(previousWorkspace, true)
     Reflect.deleteProperty(window, 'cclinkStudio')

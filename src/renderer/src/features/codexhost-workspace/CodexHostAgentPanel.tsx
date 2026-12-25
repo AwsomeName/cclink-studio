@@ -722,11 +722,12 @@ function CodexHostController({
       ref: workspaceRef,
       sessionId,
       option,
-      acknowledgedGeneration: confirmed ? generation : undefined,
+      acknowledgedGeneration:
+        confirmed || (option.id === harness && acknowledged) ? generation : undefined,
       openNew: () => {
         if (!currentSwitchView()) return
+        select('')
         if (pinnedSessionId !== undefined) openRemoteConversationInWorkbench(null, workspaceRef)
-        else select('')
       },
     })
     if (!started) setError(switchBlock(sessionId, workspaceRef) ?? '会话状态已变化，请重新选择')
