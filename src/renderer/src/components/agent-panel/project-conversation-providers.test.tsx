@@ -6,6 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { deliverPromptSuggestion } from '../../features/agent-composer/use-prompt-suggestion'
 import { useTabStore } from '../../stores/tab-store'
+import { useCommandStore } from '../../stores/command-store'
+import { useTerminalStore } from '../../stores/terminal-store'
+import { createConversationTerminalCommands } from '../../features/terminal/conversation-terminal-command'
+import { CodexHostAgentPanel } from '../../features/codexhost-workspace/CodexHostAgentPanel'
 import type { Tab } from '../../types'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -1456,4 +1460,161 @@ it('sends a full CodexHost text attachment alongside an image and recovers it on
   expect(pending.text).toContain(text)
   expect(store().drafts.s).toEqual(pending)
   expect(host.querySelector('.agent-input-card .pasted-text-open')).toBeTruthy()
+})
+
+it('runs a CodexHost reply code block into a remote terminal tab and shows confirmation in a pinned tab', async () => {
+  const prevCommands = useCommandStore.getState().commands
+  const prevTabs = useTabStore.getState().tabs
+  const prevTerminal = useTerminalStore.getState()
+  useCommandStore.getState().registerCommands(createConversationTerminalCommands())
+  let sessions: Array<Record<string, unknown>> = []
+  let finishSubmit!: () => void
+  const submitCommand = vi.fn(
+    (input: { terminalSessionId: string; command: string; workspaceKey: string }) =>
+      new Promise((resolve) => {
+        useTerminalStore.getState().addPendingConfirmation({
+          id: 'confirm-host',
+          terminalSessionId: input.terminalSessionId,
+          workspaceKey: input.workspaceKey,
+          command: input.command,
+          actor: 'user',
+          risk: 'network',
+          reason: '需要确认远程命令',
+          cwd: ref.path,
+          runtime: {
+            location: 'remote',
+            transport: 'codexhost',
+            backend: 'remote-shell',
+            workspaceRef: ref,
+            cwd: ref.path,
+            endpointId: ref.endpointId,
+          },
+          createdAt: 1,
+          expiresAt: Date.now() + 60_000,
+        })
+        finishSubmit = () => {
+          sessions = sessions.map((item) =>
+            item.sessionId === input.terminalSessionId
+              ? { ...item, status: 'running', processId: 'codexhost:pty-1', attachable: true, updatedAt: 2 }
+              : item,
+          )
+          resolve({ success: true, status: 'accepted', execution: 'started' })
+        }
+      }),
+  )
+  const resolveCommandConfirmation = vi.fn(async () => {
+    finishSubmit()
+    return { success: true }
+  })
+  Object.assign(window.cclinkStudio, {
+    remote: {
+      getStatus: async (target: RemoteWorkspaceRef) => ({
+        ref: target,
+        state: 'online',
+        compatibility: 'compatible',
+        capabilities: {
+          file: { read: true },
+          shell: { pty: true },
+          agent: { session: true, stream: true, imageInput: true },
+        },
+      }),
+    },
+    terminal: {
+      listSessions: async () => sessions,
+      recordLifecycleEvent: async (input: Record<string, unknown>) => {
+        sessions = [
+          {
+            sessionId: input.terminalSessionId,
+            runtime: input.runtime,
+            codeBlockSource: input.codeBlockSource,
+            permissionPolicy: input.permissionPolicy,
+            closePolicy: input.closePolicy,
+            status: 'idle',
+            createdAt: 1,
+            updatedAt: 1,
+            attachable: false,
+          },
+        ]
+        return { success: true }
+      },
+      submitCommand,
+      resolveCommandConfirmation,
+    },
+  })
+  Object.assign(window.cclinkStudio.codexHostWorkspace, {
+    listSessions: async () =>
+      ok({
+        link: 'online',
+        machineName: 'Test',
+        chatEnabled: true,
+        sessions: [summary('s')],
+        harnesses: [],
+      }),
+    readSession: async () =>
+      ok({
+        session: summary('s'),
+        epoch: 'test',
+        interactions: [],
+        turns: [
+          {
+            id: 't1',
+            state: 'completed',
+            items: [
+              {
+                kind: 'assistant',
+                id: 'a1',
+                text: '```sh\ngit push origin cla-signatures && git branch -D cla-signatures\n```',
+              },
+            ],
+          },
+        ],
+      }),
+  })
+  try {
+    await act(async () => {
+      useWorkspaceStore.getState().commitActiveWorkspace(ref)
+      root.render(
+        <>
+          <WorkspaceStatus />
+          <CodexHostAgentPanel workspaceRef={ref} pinnedSessionId="s" variant="center" />
+        </>,
+      )
+    })
+    await act(async () => {
+      await useCodexHostSessionStore.getState().loadWorkspace(ref)
+      await useCodexHostSessionStore.getState().loadSession('s')
+    })
+    const runBtn = host.querySelector<HTMLButtonElement>('.conversation-markdown-code-run')!
+    expect(runBtn).toBeTruthy()
+    expect(runBtn.textContent).toContain('在终端运行')
+    await act(async () => {
+      runBtn.click()
+    })
+    expect(submitCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: 'git push origin cla-signatures && git branch -D cla-signatures',
+      }),
+    )
+    expect(host.textContent).toContain('Terminal 命令确认')
+    const approveBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('允许一次'),
+    )!
+    expect(approveBtn).toBeTruthy()
+    await act(async () => {
+      approveBtn.click()
+    })
+    expect(resolveCommandConfirmation).toHaveBeenCalledWith('confirm-host', true)
+    const terminalTab = useTabStore.getState().tabs.find((tab) => tab.type === 'terminal')
+    expect(terminalTab?.terminal?.runtime).toMatchObject({
+      location: 'remote',
+      transport: 'codexhost',
+      backend: 'remote-shell',
+      cwd: ref.path,
+      endpointId: ref.endpointId,
+    })
+  } finally {
+    useCommandStore.setState({ commands: prevCommands })
+    useTabStore.setState({ tabs: prevTabs })
+    useTerminalStore.setState(prevTerminal, true)
+  }
 })

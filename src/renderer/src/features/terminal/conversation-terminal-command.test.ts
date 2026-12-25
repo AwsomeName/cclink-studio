@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAgentConversationState } from '../agent-conversations/conversation-state'
 import { useAgentStore } from '../../stores/agent-store'
 import {
@@ -8,17 +8,32 @@ import {
 import type { CommandContext } from '../context-actions/context-target'
 
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import type { TerminalSessionSnapshot, TerminalSubmitCommandResult } from '@shared/ipc/terminal'
+import type { CodexHostSessionView } from '@shared/codexhost-session'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCclinkStore } from '../../stores/cclink-store'
+import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
+import { useTerminalStore } from '../../stores/terminal-store'
+import { useTabStore } from '../../stores/tab-store'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { remoteAgentComposerKey } from '../cclink-remote/remote-message-queue-state'
 
 const original = useAgentStore.getState()
 const originalWorkspace = useWorkspaceStore.getState()
 const originalCclink = useCclinkStore.getState()
+const originalCodexHost = useCodexHostSessionStore.getState()
+const originalTerminal = useTerminalStore.getState()
+const originalTabs = useTabStore.getState()
+const originalAppPage = useAppPageStore.getState()
 afterEach(() => {
   useAgentStore.setState(original, true)
   useWorkspaceStore.setState(originalWorkspace, true)
   useCclinkStore.setState(originalCclink, true)
+  useCodexHostSessionStore.setState(originalCodexHost, true)
+  useTerminalStore.setState(originalTerminal, true)
+  useTabStore.setState(originalTabs, true)
+  useAppPageStore.setState(originalAppPage, true)
+  vi.unstubAllGlobals()
 })
 
 describe('conversation terminal command boundary', () => {
@@ -200,5 +215,337 @@ describe('remote conversation command ownership', () => {
       messages: { [key]: [{ ...message, type: 'user' }] },
     })
     expect(enabled()).toBe(false)
+  })
+
+  it('supports CodexHost remote replies and enforces device, PTY, session and link guards', () => {
+    const codexRef: RemoteWorkspaceRef = {
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'mac-mini',
+      workspaceId: '/srv/repo',
+      path: '/srv/repo',
+    }
+    const online = {
+      state: 'online' as const,
+      compatibility: 'compatible' as const,
+      capabilities: {
+        file: { read: true, tree: true, write: false, create: false, rename: false, delete: false },
+        shell: { pty: true },
+        agent: { session: true, stream: true },
+      },
+    }
+    const session = {
+      id: 'host-chat',
+      machineId: codexRef.endpointId,
+      workspacePath: codexRef.path,
+      harness: 'codex' as const,
+      title: 'Host chat',
+      origin: 'studio' as const,
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    const messageId = JSON.stringify(['turn-1', 'reason-1'])
+    const makeView = (overrides?: Partial<CodexHostSessionView>): CodexHostSessionView => ({
+      session,
+      link: 'online',
+      epoch: 'e1',
+      interactions: [],
+      turns: [
+        {
+          id: 'turn-1',
+          state: 'completed',
+          startedAt: 1,
+          items: [
+            { kind: 'reasoning', id: 'reason-1', text: 'check branch' },
+            {
+              kind: 'assistant',
+              id: 'reply-1',
+              text: '```sh\ngit push origin cla-signatures && git branch -D cla-signatures\n```',
+            },
+          ],
+        },
+      ],
+      ...overrides,
+    })
+    useWorkspaceStore.setState({ activeWorkspaceRef: codexRef, remoteStatus: online })
+    useCodexHostSessionStore.setState({
+      links: { [codexRef.endpointId]: 'online' },
+      workspaces: {
+        [workspaceRefKey(codexRef)!]: {
+          selectedSessionId: session.id,
+          data: {
+            link: 'online',
+            machineName: 'Mac Mini',
+            chatEnabled: true,
+            sessions: [session],
+            harnesses: [],
+          },
+        },
+      },
+      views: { [session.id]: makeView() },
+    })
+    const command = createConversationTerminalCommands()[0]
+    const context = (workspaceKey = workspaceRefKey(codexRef)!): CommandContext => ({
+      source: 'toolbar',
+      target: {
+        kind: 'message',
+        workspaceKey,
+        conversationId: session.id,
+        messageId,
+        remoteCommandWorkspace: codexRef,
+        codeBlock: { contentIndex: 1, line: 0 },
+      },
+    })
+    expect(command.enabled?.(context())).toBe(true)
+    expect(command.enabled?.(context('/srv/other'))).toBe(false)
+
+    useWorkspaceStore.setState({
+      activeWorkspaceRef: codexRef,
+      remoteStatus: { ...online, capabilities: { ...online.capabilities, shell: { pty: false } } },
+    })
+    expect(command.enabled?.(context())).toBe(false)
+
+    useWorkspaceStore.setState({ activeWorkspaceRef: codexRef, remoteStatus: online })
+    useCodexHostSessionStore.setState({ links: { [codexRef.endpointId]: 'offline' } })
+    expect(command.enabled?.(context())).toBe(false)
+
+    useCodexHostSessionStore.setState({
+      links: { [codexRef.endpointId]: 'online' },
+      localOffline: { [codexRef.endpointId]: true },
+    })
+    expect(command.enabled?.(context())).toBe(false)
+
+    useCodexHostSessionStore.setState({
+      localOffline: {},
+      restoring: { [session.id]: true },
+    })
+    expect(command.enabled?.(context())).toBe(false)
+
+    useCodexHostSessionStore.setState({
+      restoring: {},
+      viewErrors: { [session.id]: 'load failed' },
+    })
+    expect(command.enabled?.(context())).toBe(false)
+
+    useCodexHostSessionStore.setState({
+      viewErrors: {},
+      views: { [session.id]: makeView({ removed: true }) },
+    })
+    expect(command.enabled?.(context())).toBe(false)
+
+    useCodexHostSessionStore.setState({
+      views: { [session.id]: makeView({ session: { ...session, archivedAt: 10 } }) },
+    })
+    expect(command.enabled?.(context())).toBe(false)
+
+    useCodexHostSessionStore.setState({
+      views: {
+        [session.id]: makeView({
+          turns: [{ ...makeView().turns[0], state: 'running' }],
+        }),
+      },
+    })
+    expect(command.enabled?.(context())).toBe(false)
+  })
+
+  it('starts a CodexHost remote terminal tab and cancels stale confirmations when link drops', async () => {
+    const codexRef: RemoteWorkspaceRef = {
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'mac-mini',
+      workspaceId: '/srv/repo',
+      path: '/srv/repo',
+    }
+    const online = {
+      state: 'online' as const,
+      compatibility: 'compatible' as const,
+      capabilities: {
+        file: { read: true, tree: true, write: false, create: false, rename: false, delete: false },
+        shell: { pty: true },
+        agent: { session: true, stream: true },
+      },
+    }
+    const session = {
+      id: 'host-chat',
+      machineId: codexRef.endpointId,
+      workspacePath: codexRef.path,
+      harness: 'codex' as const,
+      title: 'Host chat',
+      origin: 'studio' as const,
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    const messageId = JSON.stringify(['turn-1', 'reply-1'])
+    let sessions: TerminalSessionSnapshot[] = []
+    const recordLifecycleEvent = vi.fn(async (input) => {
+      sessions = [
+        {
+          sessionId: input.terminalSessionId,
+          runtime: input.runtime,
+          codeBlockSource: input.codeBlockSource,
+          permissionPolicy: input.permissionPolicy,
+          closePolicy: input.closePolicy,
+          status: 'idle',
+          createdAt: 1,
+          updatedAt: 1,
+          attachable: false,
+        },
+      ]
+      return { success: true }
+    })
+    const resolveCommandConfirmation = vi.fn(async () => ({ success: true }))
+    const submitCommand = vi.fn(async (input): Promise<TerminalSubmitCommandResult> => {
+      sessions = sessions.map((item) =>
+        item.sessionId === input.terminalSessionId
+          ? {
+              ...item,
+              status: 'running',
+              processId: 'codexhost:term-1',
+              attachable: true,
+              updatedAt: 2,
+            }
+          : item,
+      )
+      return { success: true, status: 'accepted', risk: 'network', execution: 'started', message: 'started' }
+    })
+    vi.stubGlobal('window', {
+      cclinkStudio: {
+        remote: {
+          getStatus: vi.fn(async () => ({ ref: codexRef, ...online })),
+        },
+        terminal: {
+          listSessions: vi.fn(async () => sessions),
+          recordLifecycleEvent,
+          submitCommand,
+          resolveCommandConfirmation,
+        },
+      },
+    })
+    useWorkspaceStore.setState({ activeWorkspaceRef: codexRef, remoteStatus: online })
+    useCodexHostSessionStore.setState({
+      links: { [codexRef.endpointId]: 'online' },
+      workspaces: {
+        [workspaceRefKey(codexRef)!]: {
+          selectedSessionId: session.id,
+          data: {
+            link: 'online',
+            machineName: 'Mac Mini',
+            chatEnabled: true,
+            sessions: [session],
+            harnesses: [],
+          },
+        },
+      },
+      views: {
+        [session.id]: {
+          session,
+          link: 'online',
+          epoch: 'e1',
+          interactions: [],
+          turns: [
+            {
+              id: 'turn-1',
+              state: 'completed',
+              startedAt: 1,
+              items: [
+                {
+                  kind: 'assistant',
+                  id: 'reply-1',
+                  text: '```sh\ngit push origin cla-signatures && git branch -D cla-signatures\n```',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    })
+    const command = createConversationTerminalCommands()[0]
+    await command.action({
+      source: 'toolbar',
+      target: {
+        kind: 'message',
+        workspaceKey: workspaceRefKey(codexRef)!,
+        conversationId: session.id,
+        messageId,
+        remoteCommandWorkspace: codexRef,
+        codeBlock: { contentIndex: 0, line: 0 },
+      },
+    })
+    expect(recordLifecycleEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'created',
+        runtime: expect.objectContaining({
+          location: 'remote',
+          transport: 'codexhost',
+          backend: 'remote-shell',
+          cwd: codexRef.path,
+          endpointId: codexRef.endpointId,
+        }),
+      }),
+    )
+    expect(submitCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: 'git push origin cla-signatures && git branch -D cla-signatures',
+        actor: 'user',
+        workspaceKey: workspaceRefKey(codexRef),
+      }),
+    )
+    const opened = useTabStore.getState().tabs.find((tab) => tab.type === 'terminal')
+    expect(opened?.terminal?.runtime).toMatchObject({
+      location: 'remote',
+      transport: 'codexhost',
+      backend: 'remote-shell',
+      cwd: codexRef.path,
+      endpointId: codexRef.endpointId,
+    })
+
+    // Dropping the CodexHost link during confirmation must reject the stale request.
+    sessions = []
+    useTerminalStore.setState({ sessions: [], pendingConfirmations: [] })
+    let releaseSubmit!: () => void
+    submitCommand.mockImplementationOnce(
+      (input) =>
+        new Promise((resolve) => {
+          useTerminalStore.getState().addPendingConfirmation({
+            id: 'confirm-1',
+            terminalSessionId: input.terminalSessionId,
+            workspaceKey: workspaceRefKey(codexRef)!,
+            command: input.command,
+            actor: 'user',
+            risk: 'network',
+            reason: 'network push',
+            cwd: codexRef.path,
+            runtime: {
+              location: 'remote',
+              transport: 'codexhost',
+              backend: 'remote-shell',
+              workspaceRef: codexRef,
+              cwd: codexRef.path,
+              endpointId: codexRef.endpointId,
+            },
+            createdAt: 1,
+            expiresAt: Date.now() + 60_000,
+          })
+          releaseSubmit = () => resolve({ success: false, status: 'denied', error: '已取消' })
+        }),
+    )
+    const run = command.action({
+      source: 'toolbar',
+      target: {
+        kind: 'message',
+        workspaceKey: workspaceRefKey(codexRef)!,
+        conversationId: session.id,
+        messageId,
+        remoteCommandWorkspace: codexRef,
+        codeBlock: { contentIndex: 0, line: 0 },
+      },
+    })
+    await vi.waitFor(() => {
+      expect(useTerminalStore.getState().pendingConfirmations).toHaveLength(1)
+    })
+    useCodexHostSessionStore.setState({ links: { [codexRef.endpointId]: 'offline' } })
+    expect(resolveCommandConfirmation).toHaveBeenCalledWith('confirm-1', false)
+    releaseSubmit()
+    await expect(run).rejects.toThrow('已取消')
   })
 })

@@ -357,7 +357,16 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
   }
   const { toolbar, textareaRef, followUp } = input
   const openFile = useConversationFileOpener(session.fileWorkspace)
-  const confirmations = useTerminalConfirmationViewModels()
+  const pinnedConversationIds = useMemo(
+    () =>
+      session.pinned
+        ? new Set(
+            timeline.flatMap((item) => (item.kind === 'message' ? [item.conversationId] : [])),
+          )
+        : undefined,
+    [session.pinned, timeline],
+  )
+  const confirmations = useTerminalConfirmationViewModels(pinnedConversationIds)
   const terminalReason = useTerminalReason()
   const remoteScope = useMemo(
     () =>
@@ -639,10 +648,9 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
             status: working ? { ...status, label, tone: 'working' } : status,
           },
           activities: session.activities ?? [],
-          permissions:
-            session.pinned || input.reading
-              ? session.permissions
-              : [...session.permissions, ...confirmations],
+          permissions: input.reading
+            ? session.permissions
+            : [...session.permissions, ...confirmations],
           notices: session.notices,
           relations: session.relations,
           onOpenFilePath: openFile,

@@ -11,20 +11,30 @@ import {
 } from '../../utils/terminal-confirmation'
 import type { AgentPanelPermissionModel } from './agent-panel-view'
 
-export function useTerminalConfirmationViewModels(): AgentPanelPermissionModel[] {
+export function useTerminalConfirmationViewModels(
+  conversationIds?: ReadonlySet<string>,
+): AgentPanelPermissionModel[] {
   const allPendingConfirmations = useTerminalStore((state) => state.pendingConfirmations)
+  const sessions = useTerminalStore((state) => state.sessions)
   const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const removePendingConfirmation = useTerminalStore((state) => state.removePendingConfirmation)
   const [resolvingIds, setResolvingIds] = useState<Set<string>>(new Set())
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
   const pendingConfirmations = useMemo(
     () =>
-      allPendingConfirmations.filter(
-        (request) =>
-          isTerminalConfirmationVisible(request, activeWorkspaceKey) &&
-          sameWorkspaceIdentity(request.runtime.workspaceRef, activeWorkspaceRef),
-      ),
-    [activeWorkspaceKey, activeWorkspaceRef, allPendingConfirmations],
+      allPendingConfirmations.filter((request) => {
+        if (
+          !isTerminalConfirmationVisible(request, activeWorkspaceKey) ||
+          !sameWorkspaceIdentity(request.runtime.workspaceRef, activeWorkspaceRef)
+        )
+          return false
+        if (!conversationIds) return true
+        const session = sessions.find((item) => item.sessionId === request.terminalSessionId)
+        return Boolean(
+          session?.codeBlockSource && conversationIds.has(session.codeBlockSource.conversationId),
+        )
+      }),
+    [activeWorkspaceKey, activeWorkspaceRef, allPendingConfirmations, conversationIds, sessions],
   )
 
   const resolveConfirmation = async (id: string, approved: boolean): Promise<void> => {

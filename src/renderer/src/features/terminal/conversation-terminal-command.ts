@@ -192,7 +192,7 @@ async function runCodeBlock(context?: CommandContext): Promise<void> {
     const unsubscribe = [
       useWorkspaceStore.subscribe(rejectStale),
       resolved.workspaceRef.kind === 'remote'
-        ? observeRemoteCommandSource(rejectStale)
+        ? observeRemoteCommandSource(resolved.workspaceRef, rejectStale)
         : useAgentStore.subscribe((state, previous) => {
             if (
               state.conversations[resolved.source.conversationId] !==
