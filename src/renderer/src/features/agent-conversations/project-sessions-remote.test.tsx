@@ -3,7 +3,12 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, it, expect, vi } from 'vitest'
-import { remoteWorkspaceRef, workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import {
+  localWorkspaceRef,
+  remoteWorkspaceRef,
+  workspaceRefKey,
+  type WorkspaceRef,
+} from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
@@ -55,7 +60,7 @@ const hostThread = {
 }
 const hostWorkspace = remoteWorkspaceRef(ref, 'codexhost')
 const key = workspaceRefKey(hostWorkspace)!
-function mount(workspace: RemoteWorkspaceRef) {
+function mount(workspace: WorkspaceRef) {
   useWorkspaceStore.getState().commitActiveWorkspace(workspace)
   function App() {
     useRegisterContextActions()
@@ -326,6 +331,48 @@ it('keeps the CodexHost result unread until the matching turn is viewed', async 
   act(() => store.getState().markSeen('one', 'new'))
   expect(bySelector('.dock-track.completed')).toBeNull()
   expect(bySelector('.dock-time')).toBeTruthy()
+})
+
+it('labels a CodexHost session that waits for confirmation, until it is answered', () => {
+  const store = codex.useCodexHostSessionStore
+  const activity = { turnId: 'turn', preview: '' }
+  store.setState({
+    activities: { one: { ...activity, state: 'waiting-approval', waiting: true } },
+  })
+  mount(hostWorkspace)
+  expect(bySelector('.dock-track.waiting').textContent).toBe('待确认')
+  expect(bySelector('.dock-track.waiting i')).toBeTruthy()
+  expect(bySelector('.dock-more').title).toContain('待确认')
+  act(() =>
+    store.setState({ activities: { one: { ...activity, state: 'running', waiting: false } } }),
+  )
+  expect(bySelector('.dock-track.waiting')).toBeNull()
+  expect(bySelector('.dock-track.running').textContent).toBe('')
+})
+
+it('labels a local session that waits for confirmation, until it is answered', () => {
+  const initial = useAgentStore.getState()
+  try {
+    const workspace = localWorkspaceRef('/workspace')
+    const base = initial.conversations[initial.activeConversationId]
+    const id = initial.createConversation({ runtime: { ...base.runtime, workspaceRef: workspace } })
+    const request = {
+      id: 'request',
+      conversationId: id,
+      toolName: 'edit',
+      summary: [],
+      riskLevel: 'write' as const,
+    }
+    useAgentStore.setState({ pendingConfirmations: [request] })
+    mount(workspace)
+    expect(bySelector('.dock-track.waiting').textContent).toBe('待确认')
+    expect(bySelector('.dock-more').title).toContain('待确认')
+    act(() => useAgentStore.setState({ pendingConfirmations: [] }))
+    expect(bySelector('.dock-track')).toBeNull()
+    expect(bySelector('.dock-time')).toBeTruthy()
+  } finally {
+    act(() => useAgentStore.setState(initial, true))
+  }
 })
 
 it('uses the same row menu and inline editor on CodexHost, without local-only commands', async () => {

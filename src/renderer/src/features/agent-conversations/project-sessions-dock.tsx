@@ -237,6 +237,7 @@ function CompactSessionRow({
   const unread = badge === '新完成'
   const unreadTime = updated.day === '昨天' ? '昨天 ' + updated.time : updated.time
   const time = unread ? unreadTime : formatRelativeSessionTime(sortedAt)
+  const trackLabel = unread ? '未读' : badge === '待确认' ? badge : null
   const activity = unread ? '运行已完成，结果未查看' : badge
   const tooltip = [title, pinOrder ? '已置顶' : null, archived ? '已归档' : activity, detail, time]
     .filter(Boolean)
@@ -310,7 +311,7 @@ function CompactSessionRow({
             {badge ? (
               <span aria-hidden="true" className={'dock-track ' + status}>
                 <i />
-                {unread && '未读'}
+                {trackLabel && <span className="dock-track-label">{trackLabel}</span>}
               </span>
             ) : (
               <span aria-hidden="true" className="dock-time">

@@ -184,7 +184,7 @@
 .dock-session-row:has(.dock-track) {
   color: var(--text-primary);
 }
-.dock-session-row:has(.dock-track.completed) .dock-session-title {
+.dock-session-row:has(.dock-track:is(.completed, .waiting)) .dock-session-title {
   color: var(--text-active);
   font-weight: 500;
 }
@@ -224,8 +224,11 @@
 }
 .dock-session-row .dock-more {
   display: grid;
-  place-items: center;
-  width: 50px;
+  align-items: center;
+  justify-items: end;
+  width: auto;
+  min-width: 50px;
+  padding-inline: 6px;
   height: 28px;
   flex: none;
   font-size: 11px;
@@ -237,8 +240,9 @@
   display: grid;
   place-items: center;
 }
-.dock-track.completed {
+.dock-track:is(.completed, .waiting) {
   grid-auto-flow: column;
+  align-items: center;
   gap: 5px;
   font-size: 12px;
   font-weight: 500;
@@ -270,8 +274,16 @@
 .dock-short-time {
   display: none;
 }
+.dock-session-row .dock-more:is(:hover, :focus-visible, [aria-expanded='true']) {
+  justify-items: center;
+}
+/* Hidden text keeps its width, so the button cannot shrink away from the pointer. */
+.dock-more > span,
+.dock-more::after {
+  grid-area: 1 / 1;
+}
 .dock-more:is(:hover, :focus-visible, [aria-expanded='true']) > span {
-  display: none;
+  visibility: hidden;
 }
 .dock-more:is(:hover, :focus-visible, [aria-expanded='true'])::after {
   content: '⋯';
@@ -421,5 +433,11 @@
   }
   .dock-session-row .dock-more {
     width: 44px;
+    min-width: 44px;
+    padding-inline: 2px;
+    justify-items: center;
+  }
+  .dock-track-label {
+    display: none;
   }
 }
