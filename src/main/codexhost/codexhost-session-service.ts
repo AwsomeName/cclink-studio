@@ -199,7 +199,9 @@ interface SessionRuntime {
   elsewhere?: string
   /** The user accepted that this session's AI may act without asking (this run of Studio). */
   unattendedAccepted?: boolean
-  /** Only turns started here. Background reads also include other clients' threads. */
+  /** The user sent a message here in this run of Studio; false for a read-only review. */
+  participated?: boolean
+  /** Turns started here, plus follow-up turns covered by full access (ADR 0080). */
   starting?: Promise<unknown>
   automaticTurn?: OwnedTurn
   approval?: CodexHostSessionView['approval']
@@ -759,6 +761,9 @@ export class CodexHostSessionService {
     if (current.origin !== connection.origin || current.token !== connection.token)
       throw new CodexHostSessionError('FAILED', '主机已变化，请重新确认')
     const now = this.now()
+    this.runtime(
+      sessionKey(existing ?? { id, machineId: connection.id, workspacePath: cwd }),
+    ).participated = false
     if (existing) this.options.store.touch(sessionKey(existing))
     else {
       this.options.store.upsert({
@@ -1564,11 +1569,19 @@ export class CodexHostSessionService {
       await runtime.starting.catch(() => undefined)
       return this.readSession(sessionKey(session), includeHistory)
     }
-    const turn = runtime.automaticTurn
-    if (turn && epoch && turn.epoch && epoch !== turn.epoch) {
+    if (runtime.automaticTurn?.epoch && epoch && epoch !== runtime.automaticTurn.epoch) {
       this.invalidate(runtime)
       runtime.approval = undefined
     }
+    if (automatic && epoch)
+      this.adoptTurn(
+        session,
+        runtime,
+        projected,
+        epoch,
+        text(record(snapshot.configuration).effectivePermissionModeId),
+      )
+    const turn = runtime.automaticTurn
     if (
       turn &&
       runtime.automaticTurn === turn &&
@@ -1751,6 +1764,8 @@ export class CodexHostSessionService {
       assertTarget()
       this.requireConversationPermission(session, snapshot)
       this.requireChat(connection.id)
+      const owned = runtime.automaticTurn
+      const generation = runtime.generation
       const current = this.connection(connection.id)
       if (current.token !== connection.token || current.origin !== connection.origin)
         throw new CodexHostSessionError('STALE', '这台电脑的连接已更换')
@@ -1763,14 +1778,34 @@ export class CodexHostSessionService {
           ...(external ? { codexhostSteerStrictTarget: true } : {}),
         })
         const accepted = text(result['turnId'])
+        if (accepted) runtime.participated = true
         if (accepted === turnId && (!result['delivery'] || result['delivery'] === 'activeTurn')) {
           const owned = runtime.automaticTurn
           if (owned?.id === turnId && owned.epoch === epoch)
             owned.messages = [...owned.messages, input.content].slice(-3)
           return { status: 'received' }
         }
-        if (external && result['delivery'] === 'newTurn' && accepted && accepted !== turnId)
+        if (external && result['delivery'] === 'newTurn' && accepted && accepted !== turnId) {
+          // A supplement keeps the permission of the turn it continues, even in a new turn.
+          if (
+            owned?.id === turnId &&
+            owned.epoch === epoch &&
+            runtime.generation === generation &&
+            runtime.automaticTurn?.id !== accepted
+          ) {
+            owned.controller.abort()
+            runtime.automaticTurn = {
+              ...owned,
+              id: accepted,
+              suggestion: undefined,
+              messages: [...owned.messages, input.content].slice(-3),
+              controller: new AbortController(),
+              replies: new Map(),
+            }
+            this.schedulePendingRead(sessionKey(session))
+          }
           return { status: 'received', replacementTurnId: accepted }
+        }
       } catch (error) {
         this.mapError(error, connection)
         if (
@@ -2022,6 +2057,7 @@ export class CodexHostSessionService {
       if (receipt && !this.disposed && runtime.generation === generation)
         this.images.confirm(sessionKey(session), id, receipt)
       if (link) link.lastSend = 'accepted'
+      runtime.participated = true
     } catch (error) {
       const mapped = this.mapError(error, connection, attempt)
       if (
@@ -2037,6 +2073,7 @@ export class CodexHostSessionService {
         link.lastSend = 'unconfirmed-' + (error instanceof CodexHostError ? error.code : 'error')
       runtime.pendingImages = receipt
       runtime.delivery = { messageId, state: 'unknown' }
+      runtime.participated = true
       throw new CodexHostSessionError(
         'DELIVERY_UNKNOWN',
         '送达待核对，请查看原会话，避免重复执行。',
@@ -2069,10 +2106,66 @@ export class CodexHostSessionService {
     return id
   }
 
-  private schedulePendingRead(id: string, sourceMachineId?: string) {
-    const runtime = this.runtimes.get(id)
+  /** Sessions the user works in from Studio. One that was only opened to look at is not. */
+  private coversFollowUps(session: CodexHostSessionSummary): boolean {
+    const key = sessionKey(session)
+    return (
+      this.options.permissionMode?.() === 'full' &&
+      !session.archivedAt &&
+      this.options.store.isChatEnabled(session.machineId) &&
+      (this.runtimes.get(key)?.participated ?? this.options.store.get(key) !== null)
+    )
+  }
+
+  /**
+   * Full access follows the session, not only the turn/start sent from here: the Host opens a new
+   * turn when delegated work finishes, and a lost acknowledgement leaves a turn without an owner.
+   */
+  private adoptTurn(
+    session: CodexHostSessionSummary,
+    runtime: SessionRuntime,
+    view: ReturnType<typeof projectSnapshot>,
+    epoch: string,
+    mode: string | undefined,
+  ) {
+    const id = view.activeTurnId
+    const owned = runtime.automaticTurn
+    if (
+      !id ||
+      owned?.id === id ||
+      runtime.starting ||
+      runtime.home ||
+      runtime.elsewhere ||
+      runtime.stopping.has(id) ||
+      // Read-only reviews from an earlier run are indexed like any other session.
+      (runtime.participated === undefined && mode === ':read-only') ||
+      // Never take over from a turn that has not been seen to end.
+      (owned &&
+        !view.turns.some(
+          (turn) =>
+            turn.id === owned.id && ['completed', 'failed', 'interrupted'].includes(turn.state),
+        )) ||
+      !this.coversFollowUps(session)
+    )
+      return
+    owned?.controller.abort()
+    runtime.approval = undefined
+    runtime.automaticTurn = {
+      id,
+      epoch,
+      mode: 'full',
+      machineId: session.machineId,
+      workspacePath: session.workspacePath,
+      messages: [],
+      controller: new AbortController(),
+      replies: new Map(),
+    }
+  }
+
+  private schedulePendingRead(id: string, sourceMachineId?: string, followUp = false) {
+    const runtime = followUp ? this.runtime(id) : this.runtimes.get(id)
     const turn = runtime?.automaticTurn
-    if (!runtime || !(turn || runtime.hasPendingWork || runtime.stopping.size)) return
+    if (!runtime || !(followUp || turn || runtime.hasPendingWork || runtime.stopping.size)) return
     const machineId = turn?.machineId ?? this.machineOf(id)
     if (
       !machineId ||
@@ -2086,7 +2179,11 @@ export class CodexHostSessionService {
     runtime.refresh = setTimeout(() => {
       runtime.refresh = undefined
       if (!this.disposed && this.runtimes.get(id) === runtime)
-        void this.readSession(id, false, !!runtime.automaticTurn).catch(() => {
+        void this.readSession(
+          id,
+          false,
+          !!runtime.automaticTurn || this.options.permissionMode?.() === 'full',
+        ).catch(() => {
           /* The next Host invalidation re-reads the facts. */
         })
     }, 250)
@@ -2758,10 +2855,11 @@ export class CodexHostSessionService {
       if (event.method === 'turn/completed') this.options.onTurnSettled?.(machineId)
       if (
         event.method === 'turn/completed' ||
+        event.method === 'turn/started' ||
         /approval|interaction|request|question/i.test(text(event.method) ?? '')
       )
         for (const row of this.owners(threadId, machineId))
-          this.schedulePendingRead(sessionKey(row))
+          this.schedulePendingRead(sessionKey(row), undefined, this.coversFollowUps(row))
       this.options.emit({ machineId, link: link.state, sessionIds: [threadId] })
     }
   }

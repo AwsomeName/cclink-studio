@@ -1392,11 +1392,170 @@ describe('CodexHostSessionService', () => {
         expect(view.interactions).toEqual([])
         expect(view.turns[0]?.state).toBe('running')
       }
+      // A restarted Host asks anew. Full access still covers it, with the new epoch.
       client.snapshot.mockResolvedValue(approvalSnapshot('e2'))
       await service.readSession('th1')
-      expect(client.respond).toHaveBeenCalledTimes(1)
+      await service.readSession('th1')
+      expect(client.respond).toHaveBeenCalledTimes(2)
+      expect(client.respond).toHaveBeenLastCalledWith(expect.objectContaining({ epoch: 'e2' }))
     },
   )
+
+  function followUp(id = 't2') {
+    const base = approvalSnapshot()
+    const entry = pluginApproval(7, false)
+    return {
+      ...base,
+      activeTurnId: id,
+      turnsPage: {
+        data: [
+          { ...base.turnsPage.data[0]!, id, startedAt: 2 },
+          { id: 't1', status: 'completed', startedAt: 1, items: [] },
+        ],
+      },
+      interactions: [
+        {
+          ...entry,
+          request: { ...entry.request, params: { ...entry.request.params, turnId: id } },
+        },
+      ],
+    }
+  }
+
+  async function startClaude() {
+    service.setChatEnabled(MACHINE, true)
+    client.call.mockResolvedValueOnce({ plugins: [{ id: 'claude-code' }] })
+    await service.createSession({ ref, harness: 'claude-code', text: 'delegate' })
+  }
+
+  it('covers the turn a finished delegation starts in full mode, once', async () => {
+    fullAccess = true
+    await startClaude()
+    client.snapshot.mockResolvedValue(followUp())
+    const views = await Promise.all([service.readSession('th1'), service.readSession('th1')])
+    expect(client.respond).toHaveBeenCalledOnce()
+    expect(client.respond).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: 7, result: { action: 'accept', content: {} } }),
+    )
+    for (const view of views) {
+      expect(view.interactions).toEqual([])
+      expect(view.approval).toMatchObject({ mode: 'full', owned: true })
+    }
+  })
+
+  it.each(['auto', 'chat off', 'archived', 'only viewed', 'old turn unseen', 'review'])(
+    'leaves a follow-up turn to the user: %s',
+    async (reason) => {
+      fullAccess = reason !== 'auto'
+      await startClaude()
+      const snapshot = followUp()
+      if (reason === 'chat off') service.setChatEnabled(MACHINE, false)
+      if (reason === 'archived') service.updateSession({ sessionId: 'th1', archived: true })
+      if (reason === 'only viewed') {
+        const session = store.get('th1')!
+        service.dispose()
+        vi.spyOn(store, 'get').mockReturnValue(null)
+        service = new CodexHostSessionService({
+          permissionMode: () => 'full',
+          connections: { list: () => [], get: () => connection },
+          store,
+          emit: () => {},
+          createClient: () => client as unknown as CodexHostClient,
+        })
+        vi.spyOn(
+          service as unknown as { session: () => typeof session },
+          'session',
+        ).mockReturnValue(session)
+      }
+      if (reason === 'review') {
+        // As after a restart of Studio: only the Host still knows that it is read-only.
+        service.dispose()
+        service = new CodexHostSessionService({
+          permissionMode: () => 'full',
+          connections: { list: () => [], get: () => connection },
+          store,
+          emit: () => {},
+          createClient: () => client as unknown as CodexHostClient,
+        })
+        Object.assign(snapshot, { configuration: { effectivePermissionModeId: ':read-only' } })
+      }
+      if (reason === 'old turn unseen') snapshot.turnsPage.data.pop()
+      client.snapshot.mockResolvedValue(snapshot)
+      expect((await service.readSession('th1')).interactions).toHaveLength(1)
+      expect(client.respond).not.toHaveBeenCalled()
+    },
+  )
+
+  it('does not resume answering a turn the user is stopping', async () => {
+    fullAccess = true
+    await startClaude()
+    client.snapshot.mockResolvedValue({ ...followUp(), interactions: [] })
+    await service.readSession('th1')
+    await service.interrupt({ ref, sessionId: 'th1', turnId: 't2', epoch: 'e1' })
+    client.snapshot.mockResolvedValue(followUp())
+    await service.readSession('th1')
+    expect(client.respond).not.toHaveBeenCalled()
+  })
+
+  it('covers a turn whose start acknowledgement was lost', async () => {
+    fullAccess = true
+    service.setChatEnabled(MACHINE, true)
+    client.chat.mockImplementation(async (method: string) => {
+      if (method === 'thread/start') return { thread: { id: 'th1' } }
+      throw new CodexHostError('timeout', 'lost')
+    })
+    await expect(
+      service.createSession({ ref, harness: 'codex', text: 'write it' }),
+    ).rejects.toMatchObject({ code: 'DELIVERY_UNKNOWN' })
+    expect((await service.readSession('th1')).interactions).toEqual([])
+    expect(client.respond).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the running permission when a correction opens a new turn', async () => {
+    fullAccess = true
+    await startClaude()
+    client.snapshot.mockResolvedValue({
+      ...approvalSnapshot(),
+      thread: { id: 'th1', codexhostSupportsStrictSteer: true },
+      interactions: [],
+    })
+    await service.readSession('th1')
+    fullAccess = false
+    client.chat.mockResolvedValue({ turnId: 't2', delivery: 'newTurn' })
+    expect(await service.steer(steer)).toEqual({ status: 'received', replacementTurnId: 't2' })
+    client.snapshot.mockResolvedValue(followUp())
+    expect((await service.readSession('th1')).interactions).toEqual([])
+    expect(client.respond).toHaveBeenCalledOnce()
+  })
+
+  it('answers a follow-up in the background, without the session being open', async () => {
+    fullAccess = true
+    await startClaude()
+    let push!: (event: unknown) => void
+    client.openEvents.mockImplementation(
+      async () =>
+        new ReadableStream({
+          start(controller) {
+            push = (event) =>
+              controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + '\n'))
+          },
+        }),
+    )
+    service.watch([MACHINE])
+    await vi.waitFor(() => expect(push).toBeTypeOf('function'))
+    push({ type: 'hello', cursor: { epoch: 'e1', sequence: 1 } })
+    // The turn started here ends and nobody has the session open.
+    client.snapshot.mockResolvedValue({ ...followUp(), activeTurnId: null, interactions: [] })
+    await service.readSession('th1')
+    client.snapshot.mockResolvedValue(followUp())
+    push({
+      type: 'changed',
+      cursor: { epoch: 'e1', sequence: 2 },
+      threadId: 'th1',
+      method: 'mcpServer/elicitation/request',
+    })
+    await vi.waitFor(() => expect(client.respond).toHaveBeenCalledOnce(), { timeout: 3000 })
+  })
 
   function pluginApproval(requestId: number | string, actionId: boolean) {
     return {
