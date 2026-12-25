@@ -147,9 +147,14 @@ export function KeybindingsSettings(): React.ReactElement {
       setSaving(true)
       setPendingConflict(null)
       setConfirmReset(false)
-      const ok = await updateSettings(patch)
-      setSaving(false)
-      setMessage(ok ? success : '保存失败，原快捷键没有改变')
+      try {
+        const ok = await updateSettings(patch)
+        setMessage(ok ? success : '保存失败，原快捷键没有改变')
+      } catch {
+        setMessage('保存失败，原快捷键没有改变')
+      } finally {
+        setSaving(false)
+      }
     },
     [updateSettings, stopRecording],
   )
@@ -176,6 +181,7 @@ export function KeybindingsSettings(): React.ReactElement {
   }
   const propose = useCallback(
     (commandId: string, keys: KeyChord[], reset = false) => {
+      setConfirmReset(false)
       const conflicts = [
         ...new Set(
           keys.flatMap((key) => findKeybindingConflicts(commands, overrides, commandId, key)),
@@ -528,6 +534,13 @@ export function KeybindingsSettings(): React.ReactElement {
               }
             >
               撤销布局变更
+            </button>
+            <button
+              type="button"
+              className="kb-btn kb-btn-ghost kb-btn-sm"
+              onClick={() => void persist({ macShortcutBackup: null }, '已清除上次键位备份')}
+            >
+              不再提示
             </button>
           </div>
         </div>

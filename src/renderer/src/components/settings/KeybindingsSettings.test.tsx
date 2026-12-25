@@ -289,4 +289,32 @@ describe('KeybindingsSettings', () => {
       }),
     )
   })
+
+  it('recovers from updateSettings rejection without locking the form', async () => {
+    const updateSettings = vi.fn(async () => {
+      throw new Error('disk full')
+    })
+    useSettingsStore.setState({
+      settings: { ...DEFAULT_SETTINGS },
+      updateSettings,
+    })
+
+    await act(async () => {
+      root!.render(<KeybindingsSettings />)
+    })
+
+    const settingsRow = Array.from(host!.querySelectorAll('.keybindings-row')).find((r) =>
+      r.textContent?.includes('打开 Studio 设置'),
+    )!
+    const clearBtn = Array.from(settingsRow.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '清空',
+    )!
+    await act(async () => {
+      clearBtn.click()
+    })
+
+    const fieldset = host!.querySelector<HTMLFieldSetElement>('fieldset.shortcut-settings')!
+    expect(fieldset.disabled).toBe(false)
+    expect(host!.textContent).toContain('保存失败，原快捷键没有改变')
+  })
 })
