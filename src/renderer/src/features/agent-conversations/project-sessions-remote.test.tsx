@@ -350,6 +350,97 @@ it('labels a CodexHost session that waits for confirmation, until it is answered
   expect(bySelector('.dock-track.running').textContent).toBe('')
 })
 
+it('labels the head and only the waiting segment of a handoff group', () => {
+  const store = codex.useCodexHostSessionStore
+  const entry = store.getState().workspaces[key]
+  const next = {
+    ...hostThread,
+    id: 'two',
+    harness: 'claude-code' as const,
+    handoff: {
+      sourceId: 'one',
+      sourceHarness: 'codex' as const,
+      createdAt: 3,
+      included: 1,
+      boundary: 1,
+      omitted: 0,
+    },
+  }
+  store.setState({
+    workspaces: {
+      [key]: { ...entry, data: { ...entry.data!, sessions: [hostThread, next] } },
+    },
+    activities: { two: { state: 'waiting-question', turnId: 't', waiting: true, preview: '' } },
+  })
+  mount(hostWorkspace)
+  const right = () => Array.from(host.querySelectorAll('.dock-more'), (item) => item.textContent)
+  expect(right()).toEqual(['待确认', '01/01', '待确认'])
+  expect(bySelector('.chs-group-heading .dock-track.waiting')).toBeTruthy()
+})
+
+it('shows no activity on an archived session', async () => {
+  const store = codex.useCodexHostSessionStore
+  const entry = store.getState().workspaces[key]
+  store.setState({
+    workspaces: {
+      [key]: { ...entry, data: { ...entry.data!, sessions: [{ ...hostThread, archivedAt: 3 }] } },
+    },
+    activities: { one: { state: 'waiting-approval', turnId: 't', waiting: true, preview: '' } },
+  })
+  mount(hostWorkspace)
+  await click('.dock-filters [aria-label="已归档 1"]')
+  expect(bySelector('.dock-track')).toBeNull()
+  expect(bySelector('.dock-time')).toBeTruthy()
+  expect(bySelector('.dock-more').title).toContain('已归档')
+  expect(bySelector('.dock-more').title).not.toContain('待确认')
+})
+
+it('shows the same CCLink status in the dock and the right-hand list', () => {
+  const workspace = remoteWorkspaceRef(ref)
+  const id = remoteAgentComposerKey(workspace, 'one')
+  const queue = {
+    ref: workspace,
+    sessionId: 'one',
+    items: [],
+    pauseReason: null,
+    dispatchId: null,
+    awaitingCompletion: true,
+  }
+  const approval = {
+    type: 'agentTool' as const,
+    id: 'tool',
+    timestamp: 1,
+    tool: {
+      id: 'tool',
+      name: 'edit',
+      state: 'pending' as const,
+      requiresApproval: true,
+      requestId: 'request',
+    },
+  }
+  const show = (changes: Partial<ReturnType<typeof useCclinkStore.getState>>) => {
+    act(() => useCclinkStore.setState({ messages: {}, remoteMessageQueues: {}, ...changes }))
+    mount(workspace)
+    const track = bySelector('.dock-track')
+    const dock = track && [track.className, track.textContent]
+    act(() => root.render(<RemoteSessionsSidebar workspaceRef={workspace} />))
+    const status = bySelector('.session-sidebar-status').className.split(' ').at(-1)
+    return { dock, right: [status, bySelector('.remote-session-meta').textContent] }
+  }
+  const waiting = {
+    dock: ['dock-track waiting', '待确认'],
+    right: ['running', '待确认 · 0 条'],
+  }
+  const running = { dock: ['dock-track running', ''], right: ['running', '运行中 · 0 条'] }
+  const active = [{ ...remote, status: 'active' as const }]
+  expect(show({ sessions: active, messages: { [id]: [approval] } })).toEqual(waiting)
+  expect(show({ sessions: active })).toEqual(running)
+  // Sent, but the remote has not reported the run yet.
+  expect(show({ sessions: [remote], remoteMessageQueues: { [id]: queue } })).toEqual(running)
+  expect(bySelector('.remote-session-actions [title="停止远端任务"]')).toBeNull()
+  expect(show({ sessions: [remote] })).toEqual({ dock: null, right: ['idle', '空闲 · 0 条'] })
+})
+
 it('labels a local session that waits for confirmation, until it is answered', () => {
   const initial = useAgentStore.getState()
   try {

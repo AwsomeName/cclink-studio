@@ -8,7 +8,11 @@ import { useCclinkStore, useCommandStore } from '../../stores'
 import { IconSearch, IconPin } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { writeRemoteConversationDragData } from '../agent-conversations/conversation-workbench'
-import { remoteThreadTargetFor, useRemoteSessionRows } from './remote-session-rows'
+import {
+  remoteSessionBadge,
+  remoteThreadTargetFor,
+  useRemoteSessionRows,
+} from './remote-session-rows'
 import { deleteConfirmedRemoteThread } from '../context-actions/domains/remote-thread-context-actions'
 import {
   captureActiveWorkspaceTarget,
@@ -77,7 +81,7 @@ export function RemoteSessionsSidebar({
             workspaceRef={workspaceRef}
             active={active}
             stopping={stopping}
-            busy={!!badge}
+            badge={badge}
             onOpened={onOpened}
           />
         ))
@@ -92,7 +96,7 @@ function RemoteSessionRow({
   workspaceRef,
   active,
   stopping,
-  busy,
+  badge,
   onOpened,
 }: {
   pinned: boolean
@@ -101,12 +105,14 @@ function RemoteSessionRow({
   onOpened?: () => void
   active: boolean
   stopping: boolean
-  busy: boolean
+  badge: ReturnType<typeof remoteSessionBadge>
 }): React.ReactElement {
   const [pending, setPending] = useState<'open' | 'stop' | 'delete' | 'archive' | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const target = remoteThreadTargetFor(workspaceRef, session.id)
   const context = { source: 'toolbar' as const, target }
+  const busy = !!badge
+  // Only a run the remote reports can be stopped; the badge also covers one still being handed over.
   const running = session.status === 'active'
   const archived = session.status === 'archived'
   const open = async (): Promise<void> => {
@@ -170,7 +176,7 @@ function RemoteSessionRow({
         onClick={() => void open()}
       >
         <span
-          className={`session-sidebar-status ${running ? 'running' : archived ? 'closed' : 'idle'}`}
+          className={`session-sidebar-status ${busy ? 'running' : archived ? 'closed' : 'idle'}`}
         />
         <span className="remote-session-title">
           {pinned && <IconPin size={13} className="dock-pin" />}
@@ -179,7 +185,7 @@ function RemoteSessionRow({
       </button>
       <div className="remote-session-footer">
         <span className="remote-session-meta">
-          {running ? '响应中' : archived ? '已归档' : '空闲'} · {session.messageCount} 条
+          {badge ?? (archived ? '已归档' : '空闲')} · {session.messageCount} 条
         </span>
         <div className="remote-session-actions" aria-label="会话操作">
           {running && (
