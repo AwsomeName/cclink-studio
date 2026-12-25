@@ -211,65 +211,59 @@ export function WebSearchConnectionForm({
         <h2>全局默认策略</h2>
         <div className="ws-strategies">
           {(Object.keys(SEARCH_STRATEGIES) as SearchPolicy['strategy'][]).map((s) => (
-            <label key={s} className={policy.strategy === s ? 'selected' : undefined}>
-              <input
-                type="radio"
-                name="search-strategy"
-                checked={policy.strategy === s}
-                onChange={() => configure({ strategy: s })}
-              />
-              <b>{SEARCH_STRATEGIES[s]}</b>
+            <button
+              key={s}
+              aria-pressed={s === policy.strategy}
+              onClick={() => configure({ strategy: s })}
+            >
+              <strong>{SEARCH_STRATEGIES[s]}</strong>
               <small>{descriptions[s]}</small>
-            </label>
+            </button>
           ))}
         </div>
-        {policy.strategy === 'single' && (
-          <label className="mc-field">
-            默认服务
-            <select
-              value={policy.single}
-              onChange={(e) => configure({ single: e.target.value as SearchProviderId })}
-            >
-              {status.providers.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {SEARCH_NAMES[row.id]}
-                  {row.enabled && row.verifiedAt ? '' : '（未启用）'}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {policy.strategy === 'parallel' && (
-          <label className="mc-field">
-            每次最多同时调用
+        <div className="mc-pair">
+          {policy.strategy === 'single' && (
+            <label>
+              仅用服务
+              <select
+                value={policy.single}
+                onChange={(e) => configure({ single: e.target.value as SearchProviderId })}
+              >
+                {policy.order.map((id) => (
+                  <option key={id} value={id}>
+                    {SEARCH_NAMES[id]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            并发上限
             <select
               value={policy.concurrency}
               onChange={(e) => configure({ concurrency: Number(e.target.value) })}
             >
-              {[2, 3, 4, 5].map((n) => (
-                <option key={n} value={n}>
-                  {n} 家服务
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option value={n} key={n}>
+                  {n} 家
                 </option>
               ))}
             </select>
           </label>
-        )}
-        {policy.strategy === 'priority' && (
-          <p className="mc-hint">按上方列表从上到下依次尝试，用「上移／下移」调整顺序。</p>
-        )}
-        <div className="mc-grid">
-          <label className="mc-field">
-            每月搜索+读取上限（0 为不限）
+          <label>
+            本月总上限（0 不限）
             <input
               type="number"
               min={0}
-              max={100000}
+              max={1000000}
               value={settings.monthlyLimit}
-              onChange={(e) => update({ monthlyLimit: Math.max(0, Number(e.target.value) || 0) })}
+              onChange={(e) =>
+                update({ monthlyLimit: Math.max(0, Math.trunc(Number(e.target.value))) })
+              }
             />
           </label>
-          <label className="mc-field">
-            默认结果条数
+          <label>
+            默认结果数
             <select
               value={settings.resultCount}
               onChange={(e) => update({ resultCount: Number(e.target.value) })}

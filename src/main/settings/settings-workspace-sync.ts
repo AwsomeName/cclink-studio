@@ -153,6 +153,11 @@ export class SettingsWorkspaceSyncService {
       if (this.disposed || !root) return
       let changed = false
       for (const file of WATCHED_DECLARATIVE_FILES) {
+        const currentStatus = this.fileStates.get(file)?.status
+        // 遵守 ADR 0094 不变量：磁盘文件处于 invalid / blocked 时绝不反向覆盖用户或 Agent 编辑中的文件。
+        if (currentStatus === 'invalid' || currentStatus === 'blocked') {
+          continue
+        }
         const serialized = this.serializeDeclarativeFile(file, settings)
         const digest = sha256(serialized)
         if (this.lastMemoryProjectionDigest.get(file) === digest) {

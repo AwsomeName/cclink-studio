@@ -236,12 +236,15 @@ export function registerSettingsIpc(
 
   options.registerExternalApplier?.(applyExternalSettingsUpdate)
   const unsubscribeSettingsChange = settingsService.onDidChange?.((settings, source) => {
+    const sync = options.getWorkspaceSync?.()
     if (source === 'ipc') {
-      void options
-        .getWorkspaceSync?.()
-        ?.syncFromMemory(settings)
-        .finally(() => broadcastSettingsChanged(settings, source))
-    } else {
+      if (sync) {
+        void sync.syncFromMemory(settings).finally(() => broadcastSettingsChanged(settings, source))
+      } else {
+        broadcastSettingsChanged(settings, source)
+      }
+    } else if (!sync) {
+      // file-sync 已挂载 SettingsWorkspaceSyncService 时，由其在 setFileState 更新诊断后统一 emitDiagnostics 推送，避免先发旧诊断再重复广播。
       broadcastSettingsChanged(settings, source)
     }
   })

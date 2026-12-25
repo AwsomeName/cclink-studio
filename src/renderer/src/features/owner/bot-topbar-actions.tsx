@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react'
 import { IconBots, IconPanelLeft, IconPlus } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
-import { leaveBlocked, useAppPageStore } from '../../stores/app-page-store'
+import {
+  leaveBlocked,
+  useAppPageStore,
+  waitForSettingsNavigationIdle,
+} from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
 import { createBotInActiveProject } from './owner-contacts'
 import { useOwnerPrefs } from './owner-status'
@@ -17,19 +21,29 @@ import { useProfileLocations } from './home-locations'
 
 /** 打开左栏「Bot」；Agent 占着中间时先回右栏，与左侧导航点「Bot」一致。 */
 export function showBotList(toggle: boolean): void {
+  const applyPanel = (allowToggle: boolean): void => {
+    const ui = useUIStore.getState()
+    if (ui.agentPanelMode === 'center') {
+      ui.setAgentPanelMode('right', 'user')
+      ui.showPanel('bots')
+    } else if (allowToggle) ui.setActivePanel('bots')
+    else ui.showPanel('bots')
+  }
   const app = useAppPageStore.getState()
-  if (app.page === 'settings') {
+  if (app.page === 'settings' || app.settingsIntent === 'settings') {
     // 有未保存草稿时先确认，确认后继续打开 Bot 列表；此时只展示，不收起。
     if (leaveBlocked(() => showBotList(false))) return
     app.showWorkbench()
+    if (useAppPageStore.getState().page === 'settings') {
+      void waitForSettingsNavigationIdle().then(() => {
+        if (useAppPageStore.getState().page === 'settings') return
+        applyPanel(false)
+      })
+      return
+    }
     toggle = false
   }
-  const ui = useUIStore.getState()
-  if (ui.agentPanelMode === 'center') {
-    ui.setAgentPanelMode('right', 'user')
-    ui.showPanel('bots')
-  } else if (toggle) ui.setActivePanel('bots')
-  else ui.showPanel('bots')
+  applyPanel(toggle)
 }
 
 /**
@@ -128,6 +142,9 @@ export function BotTopbarActions({
           reveal()
           setCreating(true)
           try {
+            // 若点击前刚从设置固定空间触发返回工作台，先等来源工作空间恢复完成，避免把新 Bot 建进设置空间。
+            await waitForSettingsNavigationIdle()
+            if (useAppPageStore.getState().page === 'settings') return
             await createBotInActiveProject()
           } catch (e) {
             useToastStore.getState().show(e instanceof Error ? e.message : String(e), 'error')

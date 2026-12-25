@@ -191,10 +191,19 @@ describe('SettingsWorkspaceSyncService (ADR 0094 Phase 1)', () => {
       code: 'INVALID_JSON',
     })
 
-    // MRU update in SettingsService must not clobber the user's unfixed general.json on disk
+    // MRU update AND declarative UI update must not clobber the user's unfixed general.json on disk
     await settingsService.set({ recentWorkspacePaths: ['/tmp/project-a'] })
     await svc.syncFromMemory(settingsService.getAll())
     expect(await readFile(join(settingsRoot, 'general.json'), 'utf8')).toBe(brokenText)
+
+    await settingsService.set({ editorFontSize: 18 })
+    await svc.syncFromMemory(settingsService.getAll())
+    expect(settingsService.getAll().editorFontSize).toBe(18)
+    expect(await readFile(join(settingsRoot, 'general.json'), 'utf8')).toBe(brokenText)
+    expect(svc.getDiagnostics().issues[0]).toMatchObject({
+      file: 'general.json',
+      code: 'INVALID_JSON',
+    })
 
     // Invalid enum value reports exact fieldPath
     const validBase = JSON.parse(
