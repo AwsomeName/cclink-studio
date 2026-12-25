@@ -203,5 +203,6 @@ describe('hosts page', () => {
     await click(button('开始配置免密'))
     expect(api.setupPasswordless).toHaveBeenCalledWith({ id, createKeyIfMissing: true })
     expect(useHostsStore.getState().dialog).toBeNull()
+    expect(useHostsStore.getState().probes[id]).toMatchObject({ reachable: true })
   })
 })

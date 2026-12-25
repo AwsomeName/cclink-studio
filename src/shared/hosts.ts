@@ -69,8 +69,8 @@ export interface HostProbeResult {
 
 export interface SetupPasswordlessResult {
   host: SshHost
-  /** Path of the local public key installed on the remote host (never a private key). */
-  publicKeyPath: string
+  /** Path of the local public key installed on the remote host (omitted if already authorized). */
+  publicKeyPath?: string
   /** True when a new ed25519 key pair was generated on this computer. */
   createdKey: boolean
   /** True when a previously saved password was removed after key login succeeded. */

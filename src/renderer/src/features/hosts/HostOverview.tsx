@@ -115,14 +115,16 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
               >
                 测试连接
               </button>
-              <button
-                type="button"
-                className="hosts-btn"
-                disabled={busy}
-                onClick={() => openHostDialog({ kind: 'setup-passwordless', id: ssh.id })}
-              >
-                配置免密
-              </button>
+              {ssh.auth === 'password' && (
+                <button
+                  type="button"
+                  className="hosts-btn"
+                  disabled={busy}
+                  onClick={() => openHostDialog({ kind: 'setup-passwordless', id: ssh.id })}
+                >
+                  配置免密
+                </button>
+              )}
               <button
                 type="button"
                 className="hosts-btn"
@@ -175,10 +177,22 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
 
       {ssh && (
         <section className="hosts-card">
-          <h2>
-            SSH 连接通道
-            <small>来源：{ssh.source === 'ssh-config' ? '~/.ssh/config' : '手工登记'}</small>
-          </h2>
+          <div className="hosts-line">
+            <h2>
+              SSH 连接通道
+              <small>来源：{ssh.source === 'ssh-config' ? '~/.ssh/config' : '手工登记'}</small>
+            </h2>
+            {ssh.auth === 'key' && (
+              <button
+                type="button"
+                className="hosts-btn"
+                disabled={busy}
+                onClick={() => openHostDialog({ kind: 'setup-passwordless', id: ssh.id })}
+              >
+                配置免密
+              </button>
+            )}
+          </div>
           <dl>
             <div>
               <dt>目标地址</dt>
@@ -355,12 +369,17 @@ function AiProtection({
   busy: boolean
   run: (action: () => Promise<unknown>) => void
 }): React.ReactElement {
+  const sshpassAvailable = useHostsStore((s) => s.snapshot?.sshpass.available) ?? true
   const set = (flag: 'allowAi' | 'production', value: boolean, message: string) =>
     run(async () => {
       await window.cclinkStudio.hosts.setFlag({ id: ssh.id, flag, value })
       await loadHosts()
       toast(message, 'success')
     })
+  const needsSshpass = ssh.auth === 'password' && ssh.hasPassword && !sshpassAvailable
+  const previewCommand = needsSshpass
+    ? ssh.command.replace(/^SSHPASS="[^"]*"\s+sshpass\s+-e\s+/, '')
+    : ssh.command
   return (
     <section className="hosts-card">
       <h2>AI 协作与安全保护</h2>
@@ -410,8 +429,9 @@ function AiProtection({
               `名称：${ssh.name}${ssh.production ? '（生产主机，逐次确认）' : ''}`,
               ssh.note && `用途：${ssh.note}`,
               `地址：${ssh.address}`,
-              `用法：${ssh.command}`,
-              ssh.passwordVariable && `密码环境变量：${ssh.passwordVariable}`,
+              `用法：${previewCommand}`,
+              ssh.passwordVariable && !needsSshpass && `密码环境变量：${ssh.passwordVariable}`,
+              needsSshpass && '限制：本机未安装 sshpass，AI 无法自动使用已保存密码',
             ]
               .filter(Boolean)
               .join('\n')}

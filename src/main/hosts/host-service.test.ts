@@ -315,6 +315,8 @@ describe('HostService', () => {
       if (file === '/bin/sshpass') {
         expect(options?.env?.SSHPASS).toBe(SECRET)
         expect(args.join(' ')).not.toContain(SECRET)
+        expect(args).toContain('PubkeyAuthentication=no')
+        expect(args.at(-1)).toMatch(/^sh -c '/)
         expect(options?.input?.trim()).toBe('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest user@mac')
         keyInstalled = true
         return { ok: true, stderr: '' }
@@ -385,6 +387,28 @@ describe('HostService', () => {
     await expect(hosts.setupPasswordless({ id: created.id })).rejects.toThrow('免密登录验证未通过')
     expect(secrets.get(`ssh-host:${created.id}`)).toBe(SECRET)
     expect(hosts.list().hosts[0]?.auth).toBe('password')
+  })
+
+  it('does not generate a default key when key login already works', async () => {
+    const sshDir = join(root, '.ssh-empty')
+    tools.push('ssh-keygen')
+    const runCommand = vi.fn(async (file: string) => {
+      if (file === '/bin/ssh') return { ok: true, stderr: '' }
+      throw new Error('should not run ' + file)
+    })
+
+    const hosts = service({ sshDir, runCommand })
+    await hosts.load()
+    const created = await hosts.create(withPassword)
+    const result = await hosts.setupPasswordless({ id: created.id })
+    expect(result).toMatchObject({
+      alreadyAuthorized: true,
+      createdKey: false,
+      passwordCleared: true,
+    })
+    expect(result.publicKeyPath).toBeUndefined()
+    expect(result.host.auth).toBe('key')
+    expect(secrets.size).toBe(0)
   })
 })
 

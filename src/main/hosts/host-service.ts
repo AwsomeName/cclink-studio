@@ -460,10 +460,6 @@ export class HostService implements HostAgentExposure {
       if (!ssh) throw new Error('没有找到 ssh 命令，请先安装 OpenSSH 客户端')
       const runner = this.options.runCommand ?? runProcess
 
-      const { keyPath, publicKey, createdKey } = await this.ensureLocalPublicKey(
-        runner,
-        input.createKeyIfMissing ?? true,
-      )
       const args = this.sshArgs(host)
       const verifyKeyLogin = () =>
         runner(
@@ -473,6 +469,8 @@ export class HostService implements HostAgentExposure {
         )
 
       let alreadyAuthorized = false
+      let keyPath: string | undefined
+      let createdKey = false
       const initial = await verifyKeyLogin()
       if (initial.ok) {
         alreadyAuthorized = true
@@ -480,14 +478,23 @@ export class HostService implements HostAgentExposure {
         if (/Host key verification failed/i.test(initial.stderr)) {
           throw new Error('主机指纹尚未确认，请先点击「打开 SSH 终端」确认一次指纹后再配置免密')
         }
-        const secret = input.password ?? (host.auth === 'password' ? this.password(host.id) : undefined)
+        const secret =
+          input.password ?? (host.auth === 'password' ? this.password(host.id) : undefined)
         if (!secret) {
           throw new Error('请填写一次登录密码以写入公钥（该密码仅本次使用，不会保存）')
         }
         const sshpass = this.find('sshpass')
         if (!sshpass) {
-          throw new Error('本机未安装 sshpass，无法自动推送公钥。请先安装（如 brew install sshpass），或在终端手动执行 ssh-copy-id')
+          throw new Error(
+            '本机未安装 sshpass，无法自动推送公钥。请先安装（如 brew install sshpass），或在终端手动执行 ssh-copy-id',
+          )
         }
+        const ensured = await this.ensureLocalPublicKey(
+          runner,
+          input.createKeyIfMissing ?? true,
+        )
+        keyPath = ensured.keyPath
+        createdKey = ensured.createdKey
         const install = await runner(
           sshpass,
           [
@@ -497,12 +504,16 @@ export class HostService implements HostAgentExposure {
             'ConnectTimeout=10',
             '-o',
             'NumberOfPasswordPrompts=1',
+            '-o',
+            'PubkeyAuthentication=no',
+            '-o',
+            'PreferredAuthentications=password,keyboard-interactive',
             ...args,
             REMOTE_INSTALL_KEY_CMD,
           ],
           {
             env: { ...process.env, SSHPASS: secret },
-            input: `${publicKey}\n`,
+            input: `${ensured.publicKey}\n`,
             timeoutMs: 20_000,
           },
         )
@@ -526,7 +537,7 @@ export class HostService implements HostAgentExposure {
 
       return {
         host: this.project(next),
-        publicKeyPath: keyPath,
+        ...(keyPath ? { publicKeyPath: keyPath } : {}),
         createdKey,
         passwordCleared: hadPassword,
         alreadyAuthorized,
@@ -683,7 +694,7 @@ export function findExecutable(name: string): string | null {
 
 const PROBE_TIMEOUT_MS = 5000
 const REMOTE_INSTALL_KEY_CMD =
-  'umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && key=$(cat) && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF -- "$key" ~/.ssh/authorized_keys || printf "%s\\n" "$key" >> ~/.ssh/authorized_keys)'
+  'sh -c \'umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && key=$(cat) && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF -- "$key" ~/.ssh/authorized_keys || printf "%s\\n" "$key" >> ~/.ssh/authorized_keys)\''
 
 async function readSingleLinePublicKey(path: string): Promise<string | null> {
   try {

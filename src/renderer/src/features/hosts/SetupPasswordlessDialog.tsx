@@ -38,6 +38,12 @@ export function SetupPasswordlessDialog({ id }: { id: string }): React.ReactElem
         createKeyIfMissing: true,
       })
       await loadHosts()
+      useHostsStore.setState((state) => ({
+        probes: {
+          ...state.probes,
+          [host!.id]: { reachable: true, message: '免密登录验证通过', checkedAt: Date.now() },
+        },
+      }))
       openHostDialog(null)
       const details = [
         result.alreadyAuthorized ? '已验证免密可用' : '已写入公钥并验证免密登录',
