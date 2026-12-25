@@ -245,6 +245,16 @@ export class HubJournal {
           )
         }
         if (pending && day) await commit(day)
+      } else if (action.kind === 'synthesis') {
+        if (!day || day.date !== today) throw new JournalError('历史记录只读')
+        if (day.synthesis) {
+          day.synthesis = {
+            ...day.synthesis,
+            status: action.status,
+            ...(action.detail ? { detail: action.detail } : {}),
+          }
+          await commit(day)
+        }
       } else {
         if (!day || day.date !== today || day.revision !== action.revision)
           throw new JournalError('内容已变化，未覆盖其他修改。请重新读取后核对。')
@@ -268,15 +278,6 @@ export class HubJournal {
             undo: action.kind === 'undo',
           })
           await commit(day)
-        } else if (action.kind === 'synthesis') {
-          if (day.synthesis) {
-            day.synthesis = {
-              ...day.synthesis,
-              status: action.status,
-              ...(action.detail ? { detail: action.detail } : {}),
-            }
-            await commit(day)
-          }
         }
       }
       check()
@@ -370,10 +371,13 @@ export class HubJournal {
     if (this.jobs.has(key)) throw new JournalError('正在读取项目更新')
     this.jobs.add(key)
     try {
-      const sources = pendingSources(board.projects, day.sources).map((s) => ({
-        ...s,
-        before: day.sources.find((x) => x.repo === s.repo)?.before ?? s.head,
-      }))
+      const sources = pendingSources(board.projects, day.sources).map((s) => {
+        const prior = day.sources.find((x) => x.repo === s.repo)
+        return {
+          ...s,
+          before: prior?.status === '首次读取' ? undefined : (prior?.before ?? s.head),
+        }
+      })
       const baseMarkdown = (await documents.read(today)) ?? ''
       const {
         sources: collected,

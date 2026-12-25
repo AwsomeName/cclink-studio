@@ -420,33 +420,71 @@ it('does not falsely block Markdown tables mentioning API Key/Token/密码, hand
   const { writeFile } = await import('node:fs/promises')
   const opened = await open()
   const normalTable =
-    '# 项目进度与计划\n\n## 新品\n\n参考 https://cclink.site 与 @modelcontextprotocol/sdk。\n\n' +
+    '# 项目进度与计划\n\n## 新品\n\n参考 [官网](https://cclink.site)，使用@modelcontextprotocol/sdk。\n\n' +
     '| 事项 | 进展记录 | 计划 |\n| --- | --- | --- |\n' +
-    '| Studio 内置 Claude | 只用 Studio API Key，支持 refresh token 与重置密码 | 周五复核 |\n'
+    '| SSH 主机 | 密码：已支持清空与留空；API Key：只用 Studio 内置配置；refresh token：可持久化 | 周五复核 |\n' +
+    '| 发版 | 二次口令：不再要求人工批准 | — |\n'
   await writeFile(opened.markdownPath!, normalTable)
   const authorized = await allow(opened)
   generate.mockResolvedValueOnce(
-    '已为你整理今日文档：\n```json\n' +
+    '已整理 [9 个仓库]（见注 [1]）：\n```json\n' +
       JSON.stringify({
-        markdown: normalTable.replace('只用 Studio API Key', '2026-12-21：调整零件，只用 Studio API Key'),
+        markdown: normalTable.replace(
+          '密码：已支持清空与留空',
+          '2026-12-21：密码：已支持清空与留空',
+        ),
         summaries: [{ repo: 'team/device', summary: '完成零件调整与 API Key 校验说明' }],
       }) +
       '\n```\n以上为整理结果。',
   )
   const first = await collect(authorized)
   expect(first.day?.synthesis?.status).toBe('pending')
-  expect(first.synthesizedMarkdown).toContain('只用 Studio API Key')
+  expect(first.synthesizedMarkdown).toContain('密码：已支持清空与留空')
   expect(first.synthesizedMarkdown).toContain('refresh token')
+  // Confirming synthesis succeeds even if day.revision bumped concurrently.
+  await edit(first, { ...item, plan: '并发改计划' })
   const confirmed = await run({ kind: 'synthesis', status: 'applied', ...at(first) })
+  expect(confirmed.day?.synthesis?.status).toBe('applied')
+
+  // Protocol-relative URL credentials must still be caught and blocked.
+  day++
+  const day2 = await open()
+  await writeFile(
+    day2.markdownPath!,
+    '# 项目进度与计划\n\n## 新品\n\n协议相对凭证：//admin:supersecret@internal.example.com/api\n',
+  )
+  api.mockResolvedValueOnce(response('b', 'a'))
+  api.mockResolvedValueOnce(compareResponse)
+  generate.mockResolvedValueOnce('[{"index":0,"summary":"阻断协议相对凭证"}]')
+  const protoCred = await collect(day2)
+  expect(protoCred.day?.synthesis?.status).toBe('skipped')
+  expect(protoCred.synthesizedMarkdown).toBeUndefined()
+  expect(generate.mock.calls.at(-1)?.[0]).not.toContain('supersecret')
 
   // Next day with no new commits: manual refresh must NOT send old commits to AI or rewrite lastUpdate.date.
   day++
-  const day2 = await open()
-  const callsBeforeDay2 = generate.mock.calls.length
-  api.mockResolvedValueOnce(response('a'))
-  const manualNoChange = await collect(day2, true)
+  const day3 = await open()
+  const callsBeforeDay3 = generate.mock.calls.length
+  api.mockResolvedValueOnce(response('b', 'a'))
+  const manualNoChange = await collect(day3, true)
   expect(manualNoChange.day?.sources[0].status).toBe('无新提交')
-  expect(manualNoChange.day?.sources[0].lastUpdate?.date).toBe('2026-12-21')
-  expect(generate).toHaveBeenCalledTimes(callsBeforeDay2)
-  expect(confirmed.day?.synthesis?.status).toBe('applied')
+  expect(manualNoChange.day?.sources[0].lastUpdate?.date).toBe('2026-12-22')
+  expect(generate).toHaveBeenCalledTimes(callsBeforeDay3)
+})
+
+it('preserves first-read status and changedFiles when enabling AI on the same first day', async () => {
+  const opened = await open()
+  const nonAi = await allow(opened, 'team/device', false)
+  const first = await collect(nonAi)
+  expect(first.day?.sources[0].status).toBe('首次读取')
+  expect(first.day?.sources[0].before).toBeUndefined()
+  expect(first.day?.sources[0].changedFiles?.length).toBeGreaterThan(0)
+
+  const withAi = await allow(first, 'team/device', true)
+  const second = await collect(withAi, true)
+  expect(second.day?.sources[0].status).toBe('首次读取')
+  expect(second.day?.sources[0].before).toBeUndefined()
+  expect(second.day?.sources[0].changedFiles?.length).toBeGreaterThan(0)
+  expect(second.day?.synthesis?.status).toBe('pending')
+  expect(second.synthesizedMarkdown).toContain('调整零件，仍需试装。')
 })

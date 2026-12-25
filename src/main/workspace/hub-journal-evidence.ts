@@ -9,7 +9,6 @@ import {
   type JournalSource,
   type JournalSynthesis,
 } from '../../shared/hub-journal'
-import { containsBriefSecretText } from '../git/cclink-studio-path-policy'
 import { HubReadError, type HubTransport } from './project-hub-github'
 import { filterAgentEvidence, stripUrlCredentials } from './workspace-brief-ai'
 
@@ -133,14 +132,38 @@ function cleanExcerpt(text: string, limit: number) {
 
 /**
  * Check a full Markdown document for actual secrets or embedded URL credentials without tripping
- * on ordinary engineering words like "API Key", "refresh token" or "密码" inside Markdown tables.
+ * on ordinary Chinese/English prose like "密码：已支持清空" or "[官网](https://a.com)，使用@pkg".
  */
-const STRICT_URL_CREDENTIAL_RE = /\b(?:[a-z][a-z0-9+.-]*:\/\/|\/\/)[^\s/?#@|<>"']+@/i
+const STRICT_URL_CREDENTIAL_RE =
+  /(?:^|[\s(["'（【「：:=])(?:[a-z][a-z0-9+.-]*:\/\/|\/\/)[^\s/?#@|<>"'`)\]}，。、；：（）【】「」]+@/i
+const KNOWN_SECRET_TOKEN_RE =
+  /\b(?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?basic[ \t]+[A-Za-z0-9+/]|\bBearer[ \t]+[A-Za-z0-9._~+/-]{8,}|\b(?:github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}\b|AIza[\w-]{35}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{16,})|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/i
+const ASCII_CREDENTIAL_ASSIGNMENT_RE =
+  /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|secret|token)[ \t]*[=:][ \t]*["']?([A-Za-z0-9_\-.+/]{8,})["']?(?=[\s,;)|`"'\]}]|$)/gi
+const PLACEHOLDER_SECRET_RE = /^(?:sample|example|placeholder|changeme|your[_-]?.*|x{6,}|\*{6,}|test[_-]?token|dummy[_-]?.*)$/i
+
+function hasAsciiCredentialAssignment(text: string): boolean {
+  for (const match of text.matchAll(ASCII_CREDENTIAL_ASSIGNMENT_RE)) {
+    const value = match[1]
+    if (!value || PLACEHOLDER_SECRET_RE.test(value)) continue
+    return true
+  }
+  return false
+}
+
 export function hasActualDocumentSecret(text: string): boolean {
-  return (
-    text.includes('\0') ||
-    STRICT_URL_CREDENTIAL_RE.test(text) ||
-    containsBriefSecretText(text)
+  if (text.includes('\0')) return true
+  if (STRICT_URL_CREDENTIAL_RE.test(text)) return true
+  if (KNOWN_SECRET_TOKEN_RE.test(text)) return true
+  if (hasAsciiCredentialAssignment(text)) return true
+  if (
+    Array.from(text.matchAll(/\bBasic[ \t]+([A-Za-z0-9+/]+=*)/gi)).some(([, payload]) =>
+      Buffer.from(payload, 'base64').includes(0x3a),
+    )
+  )
+    return true
+  return /\b(?:curl|wget|http|https)[ \t]+[^\r\n]*[ \t](?:-u[ \t]*|--user(?:=|[ \t]+))(?:"[^"\r\n]*:[^"\r\n]+"|'[^'\r\n]*:[^'\r\n]+'|[^\s"'\\:]+:[^\s"'\\$][^\s"'\\]*)/i.test(
+    text,
   )
 }
 
@@ -238,11 +261,10 @@ function stripJsonFence(text: string) {
     .trim()
 }
 
-/** Extract the first balanced JSON object or array, tolerating model preambles and inner fences. */
-function extractBalancedJson(text: string): string | undefined {
-  const start = text.search(/[{[]/)
-  if (start < 0) return undefined
+/** Extract one balanced JSON object or array starting at `start`. */
+function extractBalancedJsonAt(text: string, start: number): { value: string; end: number } | undefined {
   const open = text[start]
+  if (open !== '{' && open !== '[') return undefined
   const close = open === '{' ? '}' : ']'
   let depth = 0
   let inString = false
@@ -259,21 +281,61 @@ function extractBalancedJson(text: string): string | undefined {
     else if (ch === open) depth++
     else if (ch === close) {
       depth--
-      if (depth === 0) return text.slice(start, i + 1)
+      if (depth === 0) return { value: text.slice(start, i + 1), end: i + 1 }
     }
   }
   return undefined
 }
 
-export function parseAiJson(text: string): unknown {
-  const stripped = stripJsonFence(text)
-  try {
-    return JSON.parse(stripped)
-  } catch {
-    const extracted = extractBalancedJson(text)
-    if (!extracted) throw new SyntaxError('No JSON value found')
-    return JSON.parse(extracted)
+export function parseAiJson(
+  text: string,
+  accept?: (parsed: unknown) => boolean,
+): unknown {
+  const tryParse = (candidate: string): { ok: true; value: unknown } | { ok: false } => {
+    try {
+      const value: unknown = JSON.parse(candidate)
+      if (!accept || accept(value)) return { ok: true, value }
+    } catch {
+      /* continue searching */
+    }
+    return { ok: false }
   }
+
+  const stripped = tryParse(stripJsonFence(text))
+  if (stripped.ok) return stripped.value
+
+  // Prioritize explicit ```json fences so prose brackets like "[9 个仓库]" before the fence are skipped.
+  for (const match of text.matchAll(/```json\s*/gi)) {
+    const start = match.index! + match[0].length
+    const balanced = extractBalancedJsonAt(text, start)
+    if (balanced) {
+      const parsed = tryParse(balanced.value)
+      if (parsed.ok) return parsed.value
+    }
+  }
+
+  // Fallback: scan every top-level `{` or `[` candidate until one parses and matches `accept`.
+  let fallback: unknown
+  let hasFallback = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (ch !== '{' && ch !== '[') continue
+    const balanced = extractBalancedJsonAt(text, i)
+    if (!balanced) continue
+    try {
+      const value: unknown = JSON.parse(balanced.value)
+      if (!accept || accept(value)) return value
+      if (!hasFallback) {
+        fallback = value
+        hasFallback = true
+      }
+      i = balanced.end - 1
+    } catch {
+      /* try next candidate */
+    }
+  }
+  if (hasFallback) return fallback
+  throw new SyntaxError('No JSON value found')
 }
 
 function countSectionHeadings(markdown: string) {
@@ -402,7 +464,7 @@ async function summarizeReposOnly(
           }),
         )
         .length(batch.length)
-        .parse(parseAiJson(result))
+        .parse(parseAiJson(result, (value) => Array.isArray(value)))
       if (new Set(summaries.map((s) => s.index)).size !== batch.length) throw Error()
       for (const item of summaries) {
         batch[item.index].summary = filterAgentEvidence(item.summary).slice(0, 600)
@@ -481,13 +543,22 @@ export async function collectEvidence(
         const repoData = parsed.data.data.repository
         const branch = repoData.defaultBranchRef
         const history = branch.target.history.nodes.map(sanitizeCommit)
+        const prevHead = s.head
         const stop = s.before ? history.findIndex((c) => c.sha === s.before) : -1
         s.branch = branch.name
         s.commits = !s.before
           ? selectFirstReadCommits(history)
           : history.slice(0, stop < 0 ? 50 : stop)
-        const seen = s.head ? s.commits.findIndex((c) => c.sha === s.head) : -1
-        fresh.set(s, !s.before ? s.commits : seen < 0 ? s.commits : s.commits.slice(0, seen))
+        const seen = prevHead ? s.commits.findIndex((c) => c.sha === prevHead) : -1
+        const dayOneAdvance = !s.before && !!prevHead && history[0].sha !== prevHead
+        fresh.set(
+          s,
+          !s.before && !dayOneAdvance
+            ? s.commits
+            : seen < 0
+              ? s.commits
+              : s.commits.slice(0, seen),
+        )
         recentWindow.set(s, selectFirstReadCommits(history))
         s.head = history[0].sha
         s.docs = extractDocs(repoData)
@@ -497,18 +568,22 @@ export async function collectEvidence(
               date: (repoData.latestRelease.publishedAt ?? '').slice(0, 64),
             }
           : undefined
-        s.status = !s.before
-          ? '首次读取'
-          : stop === 0
-            ? '无新提交'
+        s.status = dayOneAdvance
+          ? '有更新'
+          : !s.before
+            ? '首次读取'
+            : stop === 0
+              ? '无新提交'
+              : stop < 0
+                ? '部分记录'
+                : '有更新'
+        s.detail = dayOneAdvance
+          ? ''
+          : !s.before
+            ? '首次采集近期提交与仓库文档，仅反映代码与文档现状，不计为已完成验收。'
             : stop < 0
-              ? '部分记录'
-              : '有更新'
-        s.detail = !s.before
-          ? '首次采集近期提交与仓库文档，仅反映代码与文档现状，不计为已完成验收。'
-          : stop < 0
-            ? '最近 50 条中未找到上次提交，可能存在遗漏或分支变化。'
-            : ''
+              ? '最近 50 条中未找到上次提交，可能存在遗漏或分支变化。'
+              : ''
         s.changedFiles = undefined
         if (s.status !== '无新提交' && s.commits.length > 0) {
           const files = await fetchChangedFiles(api, owner, name, s)
@@ -601,7 +676,19 @@ export async function collectEvidence(
             '仅返回严格 JSON 对象：{"markdown":"整理后的完整 Markdown 正文","summaries":[{"repo":"owner/name","summary":"该仓库本次进展的一句话中文概括（限120字）"}]}。\n输入 ' +
             JSON.stringify(payload),
         )
-        const parsedRaw: unknown = parseAiJson(raw)
+        const parsedRaw: unknown = parseAiJson(
+          raw,
+          (value) =>
+            (typeof value === 'object' &&
+              value !== null &&
+              !Array.isArray(value) &&
+              'markdown' in value) ||
+            (Array.isArray(value) &&
+              value.length > 0 &&
+              typeof value[0] === 'object' &&
+              value[0] !== null &&
+              'summary' in value[0]),
+        )
         const fullSchema = z.object({
           markdown: z.string().trim().min(1),
           summaries: z

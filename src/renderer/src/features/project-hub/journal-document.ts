@@ -12,20 +12,20 @@ import { appendJournalEvidence } from './journal-increments'
 
 /** A manual refresh can start long after the initial open, including after one or more saves. */
 export function journalReadBase(view: JournalView, manual: boolean) {
-  const file =
-    view.markdownPath && manual ? useEditorStore.getState().files[view.markdownPath] : undefined
-  // While the editor is still hydrating from disk right after open, fall back to view.markdown
-  // with an open version so applyJournalEvidence's wait loop can proceed cleanly.
-  if (file?.loading && !file.dirty && !file.error && file.externalContent === undefined) {
-    return {
-      content: stripCclinkMarkdownMetadata(view.markdown ?? ''),
-      version: undefined,
-    }
-  }
+  const disk = stripCclinkMarkdownMetadata(view.markdown ?? '')
+  const file = view.markdownPath ? useEditorStore.getState().files[view.markdownPath] : undefined
   if (file && (file.dirty || file.saving || file.error || file.externalContent !== undefined))
     return undefined
+  // On automatic collect right after open, EditorStore may still be loading or holding a stale
+  // unmounted snapshot from an earlier visit; rely on the fresh disk text from main process.
+  if (!manual) {
+    return { content: disk, version: undefined }
+  }
+  if (file?.loading) {
+    return { content: disk, version: undefined }
+  }
   return {
-    content: file?.savedContent ?? stripCclinkMarkdownMetadata(view.markdown ?? ''),
+    content: file?.savedContent ?? disk,
     version: file?.versionHash,
   }
 }
@@ -41,6 +41,7 @@ export async function applyJournalEvidence(
   message?: string
   pendingSynthesis?: { markdown: string; baseContent?: string }
   synthesisApplied?: boolean
+  synthesisRejected?: boolean
 }> {
   const path = before.markdownPath
   const rawSynthesized =
@@ -51,26 +52,13 @@ export async function applyJournalEvidence(
     rawSynthesized !== undefined && analyzeEditableMarkdown(rawSynthesized).safeToSave
       ? rawSynthesized
       : undefined
-  const baseContent = snapshot?.content ?? stripCclinkMarkdownMetadata(view.markdown ?? '')
-  const unappliedView = (): JournalView => ({
-    ...view,
-    synthesizedMarkdown: undefined,
-    ...(synthesized && view.day?.synthesis?.status === 'pending'
-      ? {
-          day: {
-            ...view.day,
-            synthesis: {
-              ...view.day.synthesis,
-              status: 'skipped',
-              detail: '正文正在编辑或已变化，未自动覆盖。可在顶部提示中应用或查看更新依据。',
-            },
-          },
-        }
-      : {}),
-  })
+  const diskBase = stripCclinkMarkdownMetadata(view.markdown ?? '')
+  const baseContent = snapshot?.content ?? diskBase
+  const cleanView = (): JournalView => ({ ...view, synthesizedMarkdown: undefined })
   if (rawSynthesized !== undefined && !synthesized) {
     return {
-      view: { ...view, synthesizedMarkdown: undefined },
+      view: cleanView(),
+      synthesisRejected: true,
       message: 'AI 返回的 Markdown 存在结构异常，已保留原正文，请在「更新依据」中核对。',
     }
   }
@@ -84,14 +72,14 @@ export async function applyJournalEvidence(
     view.day.date !== view.today
   )
     return synthesized
-      ? { view: unappliedView(), pendingSynthesis: { markdown: synthesized, baseContent } }
+      ? { view: cleanView(), pendingSynthesis: { markdown: synthesized, baseContent: diskBase } }
       : { view }
   try {
     const base = baseContent
     const updated = synthesized ?? appendJournalEvidence(base, before.day, view.day)
     if (base === updated)
       return {
-        view: { ...view, synthesizedMarkdown: undefined },
+        view: cleanView(),
         ...(synthesized ? { synthesisApplied: true } : {}),
       }
     // The first read can finish before the shared editor has mounted.
@@ -102,13 +90,13 @@ export async function applyJournalEvidence(
     }
     if (!current())
       return synthesized
-        ? { view: unappliedView(), pendingSynthesis: { markdown: synthesized, baseContent } }
+        ? { view: cleanView(), pendingSynthesis: { markdown: synthesized, baseContent: diskBase } }
         : { view }
     const store = useEditorStore.getState()
     const file = store.files[path]
     if (
       !snapshot ||
-      base !== stripCclinkMarkdownMetadata(view.markdown ?? '') ||
+      base !== diskBase ||
       (snapshot.version !== undefined && file?.versionHash !== snapshot.version) ||
       !file?.versionHash ||
       file.loading ||
@@ -120,9 +108,9 @@ export async function applyJournalEvidence(
       document.activeElement?.closest('.pj-doc .tiptap, .pj-doc textarea')
     ) {
       return {
-        view: unappliedView(),
+        view: cleanView(),
         ...(synthesized
-          ? { pendingSynthesis: { markdown: synthesized, baseContent } }
+          ? { pendingSynthesis: { markdown: synthesized, baseContent: diskBase } }
           : { message: '正文正在编辑或已变化，新增提交只保留在「更新依据」中。' }),
       }
     }
@@ -147,9 +135,9 @@ export async function applyJournalEvidence(
     // Evidence remains available even if this file cannot be updated.
   }
   return {
-    view: unappliedView(),
+    view: cleanView(),
     ...(synthesized
-      ? { pendingSynthesis: { markdown: synthesized, baseContent } }
+      ? { pendingSynthesis: { markdown: synthesized, baseContent: diskBase } }
       : { message: '未能自动补入进展，请在「更新依据」中核对。' }),
   }
 }

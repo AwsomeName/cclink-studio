@@ -108,8 +108,9 @@ export function usePanorama(
   const displayed = useRef('')
   const [saving, setSaving] = useState(false)
   const seq = useRef(0)
-  const collectSeq = useRef(0)
-  const collectingKey = useRef<string | undefined>(undefined)
+  const collectingKeys = useRef(new Set<string>())
+  const sourceRef = useRef(source)
+  sourceRef.current = source
   const navigation = useRef(0)
   const selection = useRef('')
   const request = useCallback(
@@ -169,12 +170,35 @@ export function usePanorama(
     },
     [source],
   )
+  const confirmSynthesis = useCallback(
+    async (
+      targetSource: string,
+      readAt: number,
+      date: string,
+      revision: number,
+      status: 'applied' | 'skipped',
+      detail?: string,
+    ) => {
+      try {
+        const result = await window.cclinkStudio.workspaceState.hubJournal({
+          source: targetSource,
+          readAt,
+          action: { kind: 'synthesis', date, revision, status, ...(detail ? { detail } : {}) },
+        })
+        return result.ok ? result.view : undefined
+      } catch {
+        return undefined
+      }
+    },
+    [],
+  )
   const collect = useCallback(
     async (v: JournalView, manual: boolean) => {
       if (!v.day || !v.policy.repos.length || (!manual && v.day.collected)) return
       const key = source + ':' + v.today
-      if (collectingKey.current === key) return
+      if (collectingKeys.current.has(key)) return
       const id = seq.current
+      const readAt = r?.data.readAt ?? 1
       if (manual && v.markdownPath) {
         const saved = await saveJournalDocument(v.markdownPath)
         if (id !== seq.current) return
@@ -183,9 +207,8 @@ export function usePanorama(
           return
         }
       }
-      const snapshot = journalReadBase(v, true)
-      const myCollect = ++collectSeq.current
-      collectingKey.current = key
+      const snapshot = journalReadBase(v, manual)
+      collectingKeys.current.add(key)
       setCollecting(true)
       setMessage('')
       if (manual) {
@@ -205,24 +228,38 @@ export function usePanorama(
         if (next) {
           const current = () => id === seq.current && selection.current === v.today
           const result = await applyJournalEvidence(v, next, current, snapshot)
-          if (id !== seq.current) return
-          let publishedView = result.view
+          // Always persist synthesis confirmation once disk .md was written (or rejected), even if the tab switched mid-save.
+          let confirmedView: JournalView | undefined
           if (result.synthesisApplied && next.day) {
+            confirmedView = await confirmSynthesis(
+              source,
+              readAt,
+              v.today,
+              next.day.revision,
+              'applied',
+              next.day.synthesis?.detail.replace('生成今日综合整理', '完成今日综合整理'),
+            )
+          } else if (result.synthesisRejected && next.day) {
+            confirmedView = await confirmSynthesis(
+              source,
+              readAt,
+              v.today,
+              next.day.revision,
+              'skipped',
+              'AI 返回的 Markdown 存在结构异常，已保留原正文。',
+            )
+          }
+          if (id !== seq.current) return
+          const publishedView = confirmedView
+            ? { ...confirmedView, markdown: result.view.markdown }
+            : result.view
+          if (result.synthesisApplied) {
             setDeferred((prev) =>
               prev?.source === source && prev.date === v.today ? undefined : prev,
             )
             setPendingSynth((prev) =>
               prev?.source === source && prev.date === v.today ? undefined : prev,
             )
-            const confirmed = await request({
-              kind: 'synthesis',
-              date: v.today,
-              revision: next.day.revision,
-              status: 'applied',
-              detail: next.day.synthesis?.detail.replace('生成今日综合整理', '完成今日综合整理'),
-            })
-            if (id !== seq.current) return
-            if (confirmed) publishedView = { ...confirmed, markdown: result.view.markdown }
           } else if (result.pendingSynthesis) {
             setPendingSynth({
               source,
@@ -244,13 +281,16 @@ export function usePanorama(
           publish(publishedView, v.today)
         }
       } finally {
-        if (myCollect === collectSeq.current) {
-          collectingKey.current = undefined
-          if (id === seq.current) setCollecting(false)
+        collectingKeys.current.delete(key)
+        if (sourceRef.current === source) {
+          const stillCollecting = Array.from(collectingKeys.current).some((k) =>
+            k.startsWith(source + ':'),
+          )
+          setCollecting(stillCollecting)
         }
       }
     },
-    [request, publish, source],
+    [request, publish, source, r, confirmSynthesis],
   )
   const seed = useMemo(() => (r ? initialJournal(r) : { seed: [], reports: [] }), [r])
   const select = useCallback(
@@ -314,8 +354,6 @@ export function usePanorama(
     setSaving(false)
     if (previousSource.current !== source) {
       previousSource.current = source
-      collectingKey.current = undefined
-      setCollecting(false)
       displayed.current = ''
       selection.current = ''
       following.current = true
@@ -324,11 +362,10 @@ export function usePanorama(
       setMonth('')
       setMessage('')
       setPanel('doc')
-    } else {
-      setCollecting(
-        !!collectingKey.current && collectingKey.current.startsWith(source + ':'),
-      )
     }
+    setCollecting(
+      Array.from(collectingKeys.current).some((k) => k.startsWith(source + ':')),
+    )
     if (!active) {
       // A refresh made on another page must not suppress the first daily read here.
       localRefresh.current = false
@@ -404,13 +441,14 @@ export function usePanorama(
     setPendingSynth(undefined)
     setDeferred(undefined)
     setMessage('')
-    const confirmed = await request({
-      kind: 'synthesis',
-      date: view.today,
-      revision: view.day.revision,
-      status: 'applied',
-      detail: view.day.synthesis?.detail.replace('生成今日综合整理', '完成今日综合整理'),
-    })
+    const confirmed = await confirmSynthesis(
+      source,
+      r?.data.readAt ?? 1,
+      view.today,
+      view.day.revision,
+      'applied',
+      view.day.synthesis?.detail.replace('生成今日综合整理', '完成今日综合整理'),
+    )
     if (confirmed) {
       publish({ ...confirmed, markdown: pendingSynthesis.markdown }, view.today)
       return
@@ -437,13 +475,14 @@ export function usePanorama(
     setPendingSynth(undefined)
     setDeferred(undefined)
     if (view?.day && selected === view.today && view.day.synthesis?.status === 'pending') {
-      void request({
-        kind: 'synthesis',
-        date: view.today,
-        revision: view.day.revision,
-        status: 'skipped',
-        detail: '已保留原正文，暂未应用本次 AI 整理结果。',
-      }).then((next) => {
+      void confirmSynthesis(
+        source,
+        r?.data.readAt ?? 1,
+        view.today,
+        view.day.revision,
+        'skipped',
+        '已保留原正文，暂未应用本次 AI 整理结果。',
+      ).then((next) => {
         if (next) publish(next, view.today)
       })
     }
