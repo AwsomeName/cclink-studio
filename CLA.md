@@ -17,7 +17,7 @@ This Contributor License Agreement ("Agreement") documents the rights granted by
 
 ### 2. Grant of Copyright License
 
-Subject to the terms and conditions of this Agreement, You hereby grant to Us and to recipients of software distributed by Us a **perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license** to reproduce, prepare derivative works of, publicly display, publicly perform, **sublicense (including under GPL-3.0-only, any other open-source license, license exceptions, or proprietary/commercial licenses)**, and distribute Your Contributions and such derivative works.
+Subject to the terms and conditions of this Agreement, You hereby grant to Us and to recipients of software distributed by Us a **perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license** to reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute Your Contributions and such derivative works.
 
 You retain copyright ownership of Your Contributions. Nothing in this Agreement restricts Your right to use Your own Contributions independently for any other purpose.
 
@@ -62,7 +62,7 @@ I have read the CLA Document and I hereby sign the CLA
 
 ### 2. 著作权许可（许可型，保留你的著作权）
 
-你向我们及通过我们获取本软件的接收方授予一项**永久、全球范围、非独占、免费、免版税、不可撤销的著作权许可**，允许我们复制、创作衍生作品、公开展示、公开表演、**再许可（包括但不限于按 GPL-3.0-only、其他开源协议、许可证例外条款或闭源商业许可分发）**以及分发你的贡献及其衍生作品。
+你向我们及通过我们获取本软件的接收方授予一项**永久、全球范围、非独占、免费、免版税、不可撤销的著作权许可**，允许我们复制、创作衍生作品、公开展示、公开表演、再许可及分发你的贡献及其衍生作品。
 
 **你仍保留对你所提交贡献的著作权**，本协议不限制你独立将你自己的贡献用于任何其他用途。
 
