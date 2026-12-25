@@ -6,8 +6,15 @@ import {
   type JournalView,
   type JournalNode,
 } from '@shared/hub-journal'
+import { stripCclinkMarkdownMetadata } from '@shared/markdown-document'
+import { useToastStore } from '../../components/common/Toast'
 import type { Research } from './research-model'
-import { saveJournalDocument, applyJournalEvidence, journalReadBase } from './journal-document'
+import {
+  saveJournalDocument,
+  applyJournalEvidence,
+  applyPendingSynthesisDocument,
+  journalReadBase,
+} from './journal-document'
 
 export type JournalPanel = 'doc' | 'today' | 'changes' | 'sources' | 'source'
 function emptyNode(
@@ -89,12 +96,19 @@ export function usePanorama(
   const zone = useRef<string | undefined>(undefined)
   const [message, setMessage] = useState('')
   const [deferred, setDeferred] = useState<{ source: string; date: string; revision: number }>()
+  const [pendingSynth, setPendingSynth] = useState<{
+    source: string
+    date: string
+    markdown: string
+  }>()
   const [collecting, setCollecting] = useState(false)
   const [month, setMonth] = useState('')
   const [selected, setSelected] = useState('')
   const displayed = useRef('')
   const [saving, setSaving] = useState(false)
   const seq = useRef(0)
+  const collectSeq = useRef(0)
+  const collectingKey = useRef<string | undefined>(undefined)
   const navigation = useRef(0)
   const selection = useRef('')
   const request = useCallback(
@@ -119,6 +133,13 @@ export function usePanorama(
             ))
         ) {
           setDeferred({ source, date: action.date, revision: result.view.day.revision })
+          if (result.view.synthesizedMarkdown) {
+            setPendingSynth({
+              source,
+              date: action.date,
+              markdown: stripCclinkMarkdownMetadata(result.view.synthesizedMarkdown),
+            })
+          }
         }
         if (!current()) return
         if (!result.ok) {
@@ -149,31 +170,61 @@ export function usePanorama(
   const collect = useCallback(
     async (v: JournalView, manual: boolean) => {
       if (!v.day || !v.policy.repos.length || (!manual && v.day.collected)) return
+      const key = source + ':' + v.today
+      if (collectingKey.current === key) return
       const id = seq.current
       if (manual && v.markdownPath) {
-        await saveJournalDocument(v.markdownPath)
+        const saved = await saveJournalDocument(v.markdownPath)
         if (id !== seq.current) return
+        if (!saved) {
+          setMessage('当前文档未保存或存在外部冲突，请先处理后再整理。')
+          return
+        }
       }
-      const snapshot = journalReadBase(v, manual)
+      const snapshot = journalReadBase(v, true)
+      if (!manual && v.markdownPath && !snapshot) return
+      const myCollect = ++collectSeq.current
+      collectingKey.current = key
       setCollecting(true)
       setMessage('')
-      const next = await request({
-        kind: 'collect',
-        date: v.today,
-        revision: v.day.revision,
-        manual,
-      })
-      if (id !== seq.current) return
-      if (next) {
-        const current = () => id === seq.current && selection.current === v.today
-        const result = await applyJournalEvidence(v, next, current, snapshot)
+      try {
+        const next = await request({
+          kind: 'collect',
+          date: v.today,
+          revision: v.day.revision,
+          manual,
+        })
         if (id !== seq.current) return
-        if (current() && result.message) setMessage(result.message)
-        publish(result.view, v.today)
+        if (next) {
+          const current = () => id === seq.current && selection.current === v.today
+          const result = await applyJournalEvidence(v, next, current, snapshot)
+          if (id !== seq.current) return
+          if (result.pendingSynthesis) {
+            setPendingSynth({ source, date: v.today, markdown: result.pendingSynthesis })
+          } else if (next.synthesizedMarkdown && !result.message) {
+            setPendingSynth((prev) =>
+              prev?.source === source && prev.date === v.today ? undefined : prev,
+            )
+          }
+          if (current() && result.message) setMessage(result.message)
+          else if (
+            manual &&
+            current() &&
+            !next.synthesizedMarkdown &&
+            next.day?.sources.every((s) => s.status === '无新提交' || s.status === '未授权')
+          ) {
+            useToastStore.getState().show('已检查授权仓库，暂无新增提交', 'info')
+          }
+          publish(result.view, v.today)
+        }
+      } finally {
+        if (myCollect === collectSeq.current) {
+          collectingKey.current = undefined
+          if (id === seq.current) setCollecting(false)
+        }
       }
-      setCollecting(false)
     },
-    [request, publish],
+    [request, publish, source],
   )
   const seed = useMemo(() => (r ? initialJournal(r) : { seed: [], reports: [] }), [r])
   const select = useCallback(
@@ -234,6 +285,7 @@ export function usePanorama(
   const previousSource = useRef(source)
   useEffect(() => {
     seq.current++
+    collectingKey.current = undefined
     setCollecting(false)
     setSaving(false)
     if (previousSource.current !== source) {
@@ -290,9 +342,11 @@ export function usePanorama(
   }, [active, busy, pendingEvidence, view?.day?.revision, select, selected])
   // The Markdown file owns the text. The page never writes the legacy nodes back.
   async function change(action: Extract<JournalCommand['action'], { kind: 'policy' | 'suggest' }>) {
+    const id = seq.current
     setSaving(true)
     setMessage('')
     const next = await request(action)
+    if (id !== seq.current) return
     setSaving(false)
     if (!next) return
     if (!next.suggestion) publish(next, action.date)
@@ -303,6 +357,35 @@ export function usePanorama(
     )
       void collect(next, true)
     return next
+  }
+  const pendingSynthesis =
+    pendingSynth?.source === source && pendingSynth.date === selected ? pendingSynth : undefined
+  async function applyPendingSynthesis() {
+    if (!pendingSynthesis || !view?.markdownPath || selected !== view.today) return
+    const ok = await applyPendingSynthesisDocument(view.markdownPath, pendingSynthesis.markdown)
+    if (!ok) {
+      setMessage('无法应用 AI 整理结果，请先解决编辑器中的保存或冲突提示。')
+      return
+    }
+    setPendingSynth(undefined)
+    setMessage('')
+    setRecord((prev) =>
+      prev && prev.source === source && prev.view.day?.date === selected
+        ? {
+            source,
+            view: {
+              ...prev.view,
+              markdown: pendingSynthesis.markdown,
+              day: prev.view.day.synthesis
+                ? {
+                    ...prev.view.day,
+                    synthesis: { ...prev.view.day.synthesis, status: 'applied' },
+                  }
+                : prev.view.day,
+            },
+          }
+        : prev,
+    )
   }
   return {
     panel,
@@ -315,6 +398,9 @@ export function usePanorama(
     message,
     pendingEvidence,
     dismissEvidence: () => setDeferred(undefined),
+    pendingSynthesis,
+    applyPendingSynthesis,
+    dismissPendingSynthesis: () => setPendingSynth(undefined),
     retry: () => select(following.current ? undefined : selected || undefined, false),
     setMessage,
     change,

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { stripCclinkMarkdownMetadata } from '../../shared/markdown-document'
 import { hubRepo, type HubProject } from '../../shared/project-hub'
 import {
   journalCommit,
@@ -15,9 +16,9 @@ type Generate = (prompt: string) => Promise<string>
 
 const rawCommit = z.object({
   sha: journalCommit.shape.sha,
-  title: z.string().max(1000),
+  title: z.string(),
   date: journalCommit.shape.date,
-  body: z.string().max(4000).nullish(),
+  body: z.string().nullish(),
   changedFiles: z.number().int().nonnegative().nullish(),
   additions: z.number().int().nonnegative().nullish(),
   deletions: z.number().int().nonnegative().nullish(),
@@ -27,21 +28,29 @@ const blobDoc = z
   .object({
     isBinary: z.boolean().nullish(),
     isTruncated: z.boolean().nullish(),
-    text: z.string().max(200_000).nullish(),
+    text: z.string().nullish(),
   })
   .nullish()
+  .catch(null)
 
 const releaseSchema = z
   .object({
-    tagName: z.string().min(1).max(120),
-    publishedAt: z.string().min(1).max(64),
+    tagName: z.string().min(1),
+    publishedAt: z.string().nullish(),
   })
   .nullish()
+  .catch(null)
 
 const refSchema = z.object({
   name: z.string().max(255),
   target: z.object({ history: z.object({ nodes: z.array(rawCommit).min(1).max(50) }) }),
 })
+
+const graphqlErrorsSchema = z
+  .object({
+    errors: z.array(z.object({ type: z.string().optional() })).optional(),
+  })
+  .passthrough()
 
 const repoResponse = z.object({
   data: z.object({
@@ -60,8 +69,8 @@ const compareFilesResponse = z.object({
   files: z
     .array(
       z.object({
-        filename: z.string().min(1).max(400),
-        status: z.string().max(32).optional(),
+        filename: z.string().min(1),
+        status: z.string().optional(),
         additions: z.number().int().nonnegative().optional(),
         deletions: z.number().int().nonnegative().optional(),
       }),
@@ -81,6 +90,8 @@ const MAX_FIRST_READ_COMMITS = 20
 const MIN_FIRST_READ_COMMITS = 5
 const MAX_DOC_EXCERPT_CHARS = 1200
 const MAX_TOTAL_DOC_CHARS_PER_REPO = 3200
+const MAX_SYNTHESIS_BASE_CHARS = 48_000
+const MAX_TOTAL_EVIDENCE_CHARS = 48_000
 
 export function registeredRepos(projects: HubProject[]) {
   const repos = new Map<string, string[]>()
@@ -105,7 +116,6 @@ export function pendingSources(projects: HubProject[], previous: JournalSource[]
       status: '未授权',
       detail: '',
       commits: [],
-      changedFiles: old?.changedFiles,
       docs: old?.docs,
       release: old?.release,
       summary: '',
@@ -121,7 +131,7 @@ function cleanExcerpt(text: string, limit: number) {
 }
 
 function sanitizeCommit(raw: z.infer<typeof rawCommit>): JournalSource['commits'][number] {
-  const title = cleanExcerpt(raw.title, 480) || raw.title.slice(0, 140)
+  const title = cleanExcerpt(raw.title, 480) || (raw.title.trim() ? '[已过滤敏感提交标题]' : '')
   const body = raw.body ? cleanExcerpt(raw.body, 400) : ''
   return {
     sha: raw.sha,
@@ -194,7 +204,7 @@ async function fetchChangedFiles(
         const path = cleanExcerpt(file.filename, 280)
         return {
           path,
-          status: file.status || 'modified',
+          status: (file.status || 'modified').slice(0, 32),
           ...(file.additions !== undefined ? { additions: file.additions } : {}),
           ...(file.deletions !== undefined ? { deletions: file.deletions } : {}),
         }
@@ -236,7 +246,7 @@ export function isValidSynthesizedMarkdown(base: string, candidate: string) {
 function projectContext(nodes: JournalNode[], reports: JournalDay['reports']) {
   const groups = new Map(nodes.filter((n) => !n.parent).map((n) => [n.id, n.title]))
   const reportById = new Map(reports.map((r) => [r.id, r]))
-  const items = nodes
+  return nodes
     .filter((n) => n.parent)
     .map((n) => ({
       group: groups.get(n.parent!) ?? '',
@@ -252,16 +262,23 @@ function projectContext(nodes: JournalNode[], reports: JournalDay['reports']) {
       }),
     }))
     .slice(0, 120)
-  return items
 }
 
 function repoEvidencePayload(
   targets: JournalSource[],
   fresh: Map<JournalSource, JournalSource['commits']>,
+  maxTotalChars = MAX_TOTAL_EVIDENCE_CHARS,
 ) {
+  const perRepoBudget = Math.max(800, Math.floor(maxTotalChars / Math.max(1, targets.length)))
+  const maxCommits = targets.length > 20 ? 5 : targets.length > 8 ? 8 : 15
+  const maxFiles = targets.length > 20 ? 8 : targets.length > 8 ? 14 : 25
+  const maxBody = targets.length > 15 ? 120 : 260
+  const maxDocChars = Math.min(MAX_DOC_EXCERPT_CHARS, Math.max(200, Math.floor(perRepoBudget * 0.45)))
+
+  let usedChars = 0
   return targets.map((s, index) => {
-    const commits = (fresh.get(s)?.length ? fresh.get(s)! : s.commits).slice(0, 15)
-    return {
+    const commits = (fresh.get(s)?.length ? fresh.get(s)! : s.commits).slice(0, maxCommits)
+    const entry: Record<string, unknown> = {
       index,
       repo: s.repo,
       branch: s.branch,
@@ -271,7 +288,7 @@ function repoEvidencePayload(
       commits: commits.map((c) => ({
         date: c.date.slice(0, 10),
         title: c.title.slice(0, 180),
-        ...(c.body ? { body: c.body.slice(0, 260) } : {}),
+        ...(c.body ? { body: c.body.slice(0, maxBody) } : {}),
         ...(c.changedFiles !== undefined ? { files: c.changedFiles } : {}),
         ...(c.additions !== undefined || c.deletions !== undefined
           ? { diff: `+${c.additions ?? 0}/-${c.deletions ?? 0}` }
@@ -280,15 +297,29 @@ function repoEvidencePayload(
       ...(s.changedFiles?.length
         ? {
             changedFiles: s.changedFiles
-              .slice(0, 25)
+              .slice(0, maxFiles)
               .map(
                 (f) =>
                   `${f.path} (${f.status}${f.additions !== undefined || f.deletions !== undefined ? ` +${f.additions ?? 0}/-${f.deletions ?? 0}` : ''})`,
               ),
           }
         : {}),
-      ...(s.docs?.length ? { docs: s.docs } : {}),
     }
+    if (s.docs?.length && usedChars < maxTotalChars) {
+      let docBudget = Math.min(perRepoBudget, maxTotalChars - usedChars)
+      const docs: { path: string; excerpt: string }[] = []
+      for (const doc of s.docs) {
+        if (docBudget < 100) break
+        const excerpt = doc.excerpt.slice(0, Math.min(maxDocChars, docBudget))
+        if (excerpt) {
+          docs.push({ path: doc.path, excerpt })
+          docBudget -= excerpt.length
+        }
+      }
+      if (docs.length) entry.docs = docs
+    }
+    usedChars += JSON.stringify(entry).length
+    return entry
   })
 }
 
@@ -300,7 +331,7 @@ async function summarizeReposOnly(
 ) {
   for (let i = 0; i < targets.length; i += 8) {
     const batch = targets.slice(i, i + 8)
-    const input = repoEvidencePayload(batch, fresh)
+    const input = repoEvidencePayload(batch, fresh, 24_000)
     try {
       signal.throwIfAborted()
       const result = await generate(
@@ -322,7 +353,7 @@ async function summarizeReposOnly(
         .parse(JSON.parse(stripJsonFence(result)))
       if (new Set(summaries.map((s) => s.index)).size !== batch.length) throw Error()
       for (const item of summaries) {
-        batch[item.index].summary = filterAgentEvidence(item.summary)
+        batch[item.index].summary = filterAgentEvidence(item.summary).slice(0, 600)
       }
     } catch {
       for (const row of batch) row.detail = 'AI 未返回有效摘要，已保留原始提交与变更记录。'
@@ -355,14 +386,28 @@ export async function collectEvidence(
 ): Promise<CollectEvidenceResult> {
   const wanted = rows.filter((s) => policy.repos.includes(s.repo))
   if (!wanted.length) return { sources: rows }
-  const apiPromise = connect()
+  let apiPromise: Promise<HubTransport> | undefined
+  const getApi = () => {
+    if (!apiPromise) {
+      apiPromise = connect()
+      void apiPromise.catch(() => {})
+    }
+    return apiPromise
+  }
   const fresh = new Map<JournalSource, JournalSource['commits']>()
   const recentWindow = new Map<JournalSource, JournalSource['commits']>()
   let cursor = 0
+  let rateLimited = false
 
   async function worker() {
     while (cursor < wanted.length) {
       const s = wanted[cursor++]
+      if (rateLimited) {
+        s.status = '读取失败'
+        s.detail = 'GitHub 限流，请稍后同步。'
+        s.checked = Date.now()
+        continue
+      }
       try {
         signal.throwIfAborted()
         const [owner, name] = hubRepo.parse(s.repo).split('/')
@@ -372,8 +417,13 @@ export async function collectEvidence(
           '",name:"' +
           name +
           '"){latestRelease{tagName publishedAt} defaultBranchRef{name target{... on Commit{history(first:50){nodes{sha:oid title:messageHeadline body:messageBody date:committedDate changedFiles:changedFilesIfAvailable additions deletions}}}}} studioHome:object(expression:"HEAD:STUDIO_HOME.md"){... on Blob{isBinary isTruncated text}} readme:object(expression:"HEAD:README.md"){... on Blob{isBinary isTruncated text}} docsReadme:object(expression:"HEAD:docs/README.md"){... on Blob{isBinary isTruncated text}} changelog:object(expression:"HEAD:CHANGELOG.md"){... on Blob{isBinary isTruncated text}}}}'
-        const api = await apiPromise
+        const api = await getApi()
         const result = await api('graphql', query)
+        const gqlErrors = graphqlErrorsSchema.safeParse(result)
+        if (gqlErrors.success && gqlErrors.data.errors?.some((e) => e.type === 'RATE_LIMITED')) {
+          rateLimited = true
+          throw new HubReadError('GitHub 限流，请稍后同步。')
+        }
         const parsed = repoResponse.safeParse(result)
         if (!parsed.success) throw new HubReadError('无法核实默认分支，请检查读取权限或空仓库')
         const repoData = parsed.data.data.repository
@@ -390,7 +440,10 @@ export async function collectEvidence(
         s.head = history[0].sha
         s.docs = extractDocs(repoData)
         s.release = repoData.latestRelease
-          ? { tag: repoData.latestRelease.tagName, date: repoData.latestRelease.publishedAt }
+          ? {
+              tag: repoData.latestRelease.tagName.slice(0, 120),
+              date: (repoData.latestRelease.publishedAt ?? '').slice(0, 64),
+            }
           : undefined
         s.status = !s.before
           ? '首次读取'
@@ -404,13 +457,16 @@ export async function collectEvidence(
           : stop < 0
             ? '最近 50 条中未找到上次提交，可能存在遗漏或分支变化。'
             : ''
+        s.changedFiles = undefined
         if (s.status !== '无新提交' && s.commits.length > 0) {
           const files = await fetchChangedFiles(api, owner, name, s)
           if (files.length) s.changedFiles = files
         }
       } catch (err) {
         s.status = '读取失败'
-        s.detail = err instanceof HubReadError ? err.message : '查询中断或超时，保留上次成功位置'
+        s.detail = (
+          err instanceof HubReadError ? err.message : '查询中断或超时，保留上次成功位置'
+        ).slice(0, 500)
       }
       s.checked = Date.now()
     }
@@ -423,43 +479,59 @@ export async function collectEvidence(
       (s.status === '首次读取' && ((fresh.get(s)?.length ?? 0) > 0 || (s.docs?.length ?? 0) > 0)) ||
       ((s.status === '有更新' || s.status === '部分记录') && (fresh.get(s)?.length ?? 0) > 0),
   )
-  const manualTargets =
-    options.manual && !active.length
-      ? wanted.filter(
-          (s) =>
-            s.status !== '读取失败' &&
-            (!options.alreadySynthesized || !s.lastUpdate?.ai) &&
-            ((recentWindow.get(s)?.length ?? 0) > 0 || (s.docs?.length ?? 0) > 0),
-        )
-      : []
-  for (const s of manualTargets) {
-    if (!fresh.get(s)?.length && recentWindow.get(s)?.length) {
-      fresh.set(s, recentWindow.get(s)!)
+  const retryable = options.manual
+    ? wanted.filter(
+        (s) =>
+          s.status !== '读取失败' &&
+          !active.includes(s) &&
+          (!options.alreadySynthesized || !s.lastUpdate?.ai) &&
+          (s.commits.length > 0 || (recentWindow.get(s)?.length ?? 0) > 0 || (s.docs?.length ?? 0) > 0),
+      )
+    : []
+  for (const s of retryable) {
+    if (!fresh.get(s)?.length) {
+      if (s.commits.length) fresh.set(s, s.commits)
+      else if (recentWindow.get(s)?.length) fresh.set(s, recentWindow.get(s)!)
     }
   }
-  const targets = active.length ? active : manualTargets
+  const targets = [...active, ...retryable]
 
   let synthesizedMarkdown: string | undefined
   let synthesis: JournalSynthesis | undefined
 
   if (policy.ai && targets.length) {
-    const baseMarkdown = options.baseMarkdown ?? ''
-    const safeBase = filterAgentEvidence(baseMarkdown)
-    const baseHasSensitive = baseMarkdown.trim().length > 0 && safeBase !== baseMarkdown
-    if (!baseMarkdown.trim() || baseHasSensitive) {
+    const rawBase = options.baseMarkdown ?? ''
+    const normalizedBase = stripCclinkMarkdownMetadata(rawBase)
+      .replace(/^\uFEFF/, '')
+      .replace(/\r\n?/g, '\n')
+    const urlSafeBase = stripUrlCredentials(normalizedBase)
+    const safeBase = filterAgentEvidence(urlSafeBase)
+    const baseHasSensitive =
+      normalizedBase.trim().length > 0 &&
+      (urlSafeBase !== normalizedBase || safeBase !== urlSafeBase)
+    const baseTooLarge = safeBase.length > MAX_SYNTHESIS_BASE_CHARS
+
+    if (!normalizedBase.trim() || baseHasSensitive || baseTooLarge) {
       await summarizeReposOnly(targets, fresh, generate, signal)
       if (baseHasSensitive) {
         synthesis = {
           at: Date.now(),
           status: 'skipped',
-          detail: '正文包含疑似敏感信息，已跳过整篇 AI 整理，仅更新各仓库摘要与依据。',
+          detail: '正文包含疑似敏感信息或链接凭证，已跳过整篇 AI 整理，仅更新各仓库摘要与依据。',
+          repos: targets.map((s) => s.repo),
+        }
+      } else if (baseTooLarge) {
+        synthesis = {
+          at: Date.now(),
+          status: 'skipped',
+          detail: '正文超过整篇 AI 整理上限，已保留原正文并仅更新各仓库摘要与依据。',
           repos: targets.map((s) => s.repo),
         }
       }
     } else {
       const payload = {
         date,
-        baseDocument: safeBase.slice(0, 32000),
+        baseDocument: safeBase,
         projects: projectContext(options.nodes ?? [], options.reports ?? []),
         repositories: repoEvidencePayload(targets, fresh),
       }
@@ -492,14 +564,14 @@ export async function collectEvidence(
         })
         const full = fullSchema.safeParse(parsedRaw)
         if (full.success) {
-          const cleaned = filterAgentEvidence(full.data.markdown).trim()
+          const cleaned = filterAgentEvidence(stripUrlCredentials(full.data.markdown)).trim()
           if (!isValidSynthesizedMarkdown(safeBase, cleaned)) {
             throw new Error('synthesized markdown failed integrity check')
           }
           synthesizedMarkdown = cleaned + '\n'
           for (const item of full.data.summaries ?? []) {
             const match = targets.find((s) => s.repo.toLowerCase() === item.repo.toLowerCase())
-            if (match) match.summary = filterAgentEvidence(item.summary)
+            if (match) match.summary = filterAgentEvidence(item.summary).slice(0, 600)
           }
           synthesis = {
             at: Date.now(),
@@ -526,7 +598,7 @@ export async function collectEvidence(
             .min(1)
             .parse(parsedRaw)
           for (const item of legacy) {
-            targets[item.index].summary = filterAgentEvidence(item.summary)
+            targets[item.index].summary = filterAgentEvidence(item.summary).slice(0, 600)
           }
           synthesis = {
             at: Date.now(),
@@ -555,11 +627,12 @@ export async function collectEvidence(
       .slice(0, 2)
       .map((c) => c.title)
       .join(' · ')
+      .slice(0, 1200)
     if (s.summary || fallbackText) {
       s.lastUpdate = {
         date,
         ai: !!s.summary,
-        text: s.summary || fallbackText,
+        text: (s.summary || fallbackText).slice(0, 1200),
       }
     }
   }

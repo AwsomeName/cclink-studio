@@ -267,6 +267,9 @@ function TodayWork({
 
 export function ProjectJournal() {
   const { panorama: p, research, load, busy, setShow } = useHub()
+  const sourceKey = research?.data.repository ?? research?.data.directory ?? 'local'
+  const [dismissedSource, setDismissedSource] = useState('')
+  const setupDismissed = dismissedSource === sourceKey
   return (
     <div className="pj-page" aria-label="项目文档">
       {p.message && (
@@ -278,7 +281,14 @@ export function ProjectJournal() {
           {!research && <button onClick={() => setShow(true)}>数据来源</button>}
         </div>
       )}
-      {p.pendingEvidence && !p.message && (
+      {p.pendingSynthesis && !p.collecting && (
+        <div className="pj pj-message" role="status">
+          AI 已生成今日综合整理结果，因当时正在编辑或已切离正文而未自动覆盖。
+          <button onClick={() => void p.applyPendingSynthesis()}>应用整理结果</button>
+          <button onClick={p.dismissPendingSynthesis}>暂不应用</button>
+        </div>
+      )}
+      {p.pendingEvidence && !p.pendingSynthesis && !p.message && (
         <div className="pj pj-message" role="status">
           离开正文期间收到了提交记录，未自动修改正文。
           <button
@@ -293,7 +303,11 @@ export function ProjectJournal() {
         </div>
       )}
       {p.view ? (
-        <JournalBody key={p.selected} />
+        <JournalBody
+          key={p.selected}
+          setupDismissed={setupDismissed}
+          onDismissSetup={() => setDismissedSource(sourceKey)}
+        />
       ) : (
         !p.message && <p className="pj-empty">正在打开当天文档…</p>
       )}
@@ -301,7 +315,13 @@ export function ProjectJournal() {
   )
 }
 
-function JournalBody() {
+function JournalBody({
+  setupDismissed,
+  onDismissSetup,
+}: {
+  setupDismissed: boolean
+  onDismissSetup: () => void
+}) {
   const { panorama: p } = useHub()
   const v = p.view!
   const { day, markdownPath: path } = v
@@ -309,7 +329,6 @@ function JournalBody() {
   const editable = p.selected === v.today
   const text = useJournalText(v, p.selected)
   const [focus, choose] = useState('')
-  const [setupDismissed, dismissSetup] = useState(false)
   // Closing the page or changing tabs also writes the text; a failed write keeps its draft.
   useEffect(() => {
     if (!editable || !path) return
@@ -324,17 +343,17 @@ function JournalBody() {
     setPanel('sources')
   }
   const name = path?.split(/[\\/]/).at(-1) ?? p.selected + '.md'
-  // Show provenance when AI synthesized today's document or wrote an AI-labelled progress item.
+  // Show provenance when AI synthesized today's document (and it was applied) or wrote an AI-labelled progress item.
   const aiWritten = useMemo(() => {
     if (!editable || !day) return undefined
-    if (day.synthesis?.status === 'applied') {
+    if (day.synthesis?.status === 'applied' && !p.pendingSynthesis) {
       const repo = day.synthesis.repos[0]
       const matched = day.sources.find((s) => s.repo === repo) ?? day.sources[0]
       return { projectId: matched?.projects[0] ?? '' }
     }
     const cell = journalAiWrites(text, day)[0]
     return cell ? { projectId: cell.projects[0] ?? '' } : undefined
-  }, [editable, day, text])
+  }, [editable, day, text, p.pendingSynthesis])
   const needsSetup =
     editable &&
     panel === 'doc' &&
@@ -372,7 +391,7 @@ function JournalBody() {
         <div className="pj pj-message" role="status">
           当前仅展示汇总资料底稿，尚未启用各仓库近期提交变更与文档的 AI 综合整理。
           <button onClick={() => setPanel('sources')}>配置读取范围</button>
-          <button onClick={() => dismissSetup(true)}>暂不提示</button>
+          <button onClick={onDismissSetup}>暂不提示</button>
         </div>
       )}
       <div className="diary-today-editor pj-doc" data-document={path} hidden={!shown}>

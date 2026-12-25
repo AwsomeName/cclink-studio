@@ -397,7 +397,7 @@ export class HubJournal {
               ...prior,
               checked: row.checked,
               status: row.status,
-              detail: row.detail + '。下方保留上次成功读取的记录。',
+              detail: (row.detail + '。下方保留上次成功读取的记录。').slice(0, 500),
             }
           if (row.status === '无新提交' && !row.commits.length && prior?.commits.length) {
             return {
@@ -405,7 +405,7 @@ export class HubJournal {
               commits: prior.commits,
               changedFiles: row.changedFiles?.length ? row.changedFiles : prior.changedFiles,
               summary: row.summary || prior.summary,
-              lastUpdate: row.lastUpdate ?? prior.lastUpdate,
+              lastUpdate: row.summary ? row.lastUpdate : prior.lastUpdate,
             }
           }
           if (row.status === '有更新' || row.status === '首次读取') {

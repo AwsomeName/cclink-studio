@@ -315,3 +315,100 @@ it('rejects invalid dates, filesystem traversal and attempts to supply arbitrary
   ])
     expect(journalCommand.safeParse({ source: 's', readAt: 1, action }).success).toBe(false)
 })
+
+it('redacts secret commit titles, handles CRLF base docs, blocks URL credentials, and skips oversized docs', async () => {
+  const { writeFile } = await import('node:fs/promises')
+  const opened = await open()
+  // CRLF line endings must NOT falsely trip secret detection.
+  await writeFile(opened.markdownPath!, opened.markdown!.replace(/\n/g, '\r\n'))
+  const authorized = await allow(opened)
+  api.mockResolvedValueOnce({
+    data: {
+      repository: {
+        latestRelease: { tagName: 'v1.0.0', publishedAt: null },
+        defaultBranchRef: {
+          name: 'main',
+          target: {
+            history: {
+              nodes: [
+                {
+                  sha: 'a'.repeat(40),
+                  date: '2026-12-20T08:00:00Z',
+                  title: 'API_KEY=sk-secretvalue1234567890abcdef',
+                  body: 'x'.repeat(6000),
+                  changedFiles: 1,
+                  additions: 2,
+                  deletions: 1,
+                },
+              ],
+            },
+          },
+        },
+        studioHome: { isBinary: false, isTruncated: false, text: '# Home\n\nok' },
+        readme: null,
+        docsReadme: null,
+        changelog: { isBinary: false, isTruncated: false, text: 'y'.repeat(250_000) },
+      },
+    },
+  })
+  api.mockResolvedValueOnce(compareResponse)
+  const first = await collect(authorized)
+  expect(first.day?.synthesis?.status).toBe('applied')
+  expect(first.day?.sources[0].commits[0].title).toBe('[已过滤敏感提交标题]')
+  expect(JSON.stringify(first.day)).not.toContain('sk-secretvalue')
+  expect(generate.mock.calls.at(-1)?.[0]).not.toContain('sk-secretvalue')
+
+  // URL credentials in base document must skip full-doc rewrite and never leak.
+  day++
+  const day2 = await open()
+  await writeFile(
+    day2.markdownPath!,
+    '# 项目进度与计划\n\n## 新品\n\n连接 https://alice:hunter2@internal.example.com/db\n',
+  )
+  api.mockResolvedValueOnce(response('b', 'a'))
+  api.mockResolvedValueOnce(compareResponse)
+  generate.mockResolvedValueOnce('[{"index":0,"summary":"凭证保护摘要"}]')
+  const credBlocked = await collect(day2)
+  expect(credBlocked.day?.synthesis?.status).toBe('skipped')
+  expect(credBlocked.synthesizedMarkdown).toBeUndefined()
+  expect(generate.mock.calls.at(-1)?.[0]).not.toContain('hunter2')
+
+  // Oversized base document (> 48k chars) must skip full-doc rewrite instead of truncating.
+  day++
+  const day3 = await open()
+  await writeFile(day3.markdownPath!, '# 项目进度与计划\n\n## 新品\n\n' + '进度记录。'.repeat(12000))
+  api.mockResolvedValueOnce(response('c', 'b', 'a'))
+  api.mockResolvedValueOnce(compareResponse)
+  generate.mockResolvedValueOnce('[{"index":0,"summary":"超长正文保护摘要"}]')
+  const oversized = await collect(day3)
+  expect(oversized.day?.synthesis?.status).toBe('skipped')
+  expect(oversized.day?.synthesis?.detail).toContain('上限')
+  expect(oversized.synthesizedMarkdown).toBeUndefined()
+})
+
+it('does not carry stale changedFiles across days or on REST failure, and reports GraphQL rate limits', async () => {
+  const first = await collect(await allow(await open()))
+  expect(first.day?.sources[0].changedFiles?.length).toBeGreaterThan(0)
+
+  // Next day with no new commits must not carry yesterday's changedFiles.
+  day++
+  api.mockResolvedValueOnce(response('a'))
+  const unchanged = await collect(await open())
+  expect(unchanged.day?.sources[0].status).toBe('无新提交')
+  expect(unchanged.day?.sources[0].changedFiles).toBeUndefined()
+
+  // Next day with new commit where REST compare fails must not show stale changedFiles.
+  day++
+  api.mockResolvedValueOnce(response('b', 'a'))
+  api.mockRejectedValueOnce(new Error('404 compare'))
+  const noFiles = await collect(await open())
+  expect(noFiles.day?.sources[0].status).toBe('有更新')
+  expect(noFiles.day?.sources[0].changedFiles).toBeUndefined()
+
+  // GraphQL RATE_LIMITED surfaces clear rate-limit error.
+  day++
+  api.mockResolvedValueOnce({ errors: [{ type: 'RATE_LIMITED' }] })
+  const limited = await collect(await open())
+  expect(limited.day?.sources[0].status).toBe('读取失败')
+  expect(limited.day?.sources[0].detail).toContain('限流')
+})

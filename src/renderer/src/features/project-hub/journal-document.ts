@@ -27,8 +27,28 @@ export async function applyJournalEvidence(
   view: JournalView,
   current: () => boolean,
   snapshot: ReturnType<typeof journalReadBase>,
-): Promise<{ view: JournalView; message?: string }> {
+): Promise<{ view: JournalView; message?: string; pendingSynthesis?: string }> {
   const path = before.markdownPath
+  const synthesized =
+    view.synthesizedMarkdown !== undefined
+      ? stripCclinkMarkdownMetadata(view.synthesizedMarkdown)
+      : undefined
+  const unappliedView = (): JournalView => ({
+    ...view,
+    synthesizedMarkdown: undefined,
+    ...(synthesized && view.day?.synthesis?.status === 'applied'
+      ? {
+          day: {
+            ...view.day,
+            synthesis: {
+              ...view.day.synthesis,
+              status: 'skipped',
+              detail: '正文正在编辑或已变化，未自动覆盖。可在顶部提示中应用或查看更新依据。',
+            },
+          },
+        }
+      : {}),
+  })
   if (
     !current() ||
     !path ||
@@ -38,22 +58,19 @@ export async function applyJournalEvidence(
     before.day.date !== view.today ||
     view.day.date !== view.today
   )
-    return { view }
+    return synthesized ? { view: unappliedView(), pendingSynthesis: synthesized } : { view }
   try {
     const base = snapshot?.content ?? stripCclinkMarkdownMetadata(view.markdown ?? '')
-    const synthesized =
-      view.synthesizedMarkdown !== undefined
-        ? stripCclinkMarkdownMetadata(view.synthesizedMarkdown)
-        : undefined
     const updated = synthesized ?? appendJournalEvidence(base, before.day, view.day)
-    if (base === updated) return { view }
+    if (base === updated) return { view: { ...view, synthesizedMarkdown: undefined } }
     // The first read can finish before the shared editor has mounted.
     for (let frame = 0; current() && frame < 60; frame++) {
       const file = useEditorStore.getState().files[path]
       if (file && !file.loading) break
       await new Promise(requestAnimationFrame)
     }
-    if (!current()) return { view }
+    if (!current())
+      return synthesized ? { view: unappliedView(), pendingSynthesis: synthesized } : { view }
     const store = useEditorStore.getState()
     const file = store.files[path]
     if (
@@ -70,9 +87,10 @@ export async function applyJournalEvidence(
       document.activeElement?.closest('.pj-doc .tiptap, .pj-doc textarea')
     ) {
       return {
-        view,
+        view: unappliedView(),
+        ...(synthesized ? { pendingSynthesis: synthesized } : {}),
         message: synthesized
-          ? '正文正在编辑或已变化，AI 整理的更新仅保留在「更新依据」中，避免覆盖当前编辑。'
+          ? '正文正在编辑或已变化，AI 整理的更新尚未覆盖当前正文，可点击上方按钮应用或查看「更新依据」。'
           : '正文正在编辑或已变化，新增提交只保留在「更新依据」中。',
       }
     }
@@ -95,7 +113,31 @@ export async function applyJournalEvidence(
   } catch {
     // Evidence remains available even if this file cannot be updated.
   }
-  return { view, message: '未能自动补入进展，请在「更新依据」中核对。' }
+  return {
+    view: unappliedView(),
+    ...(synthesized ? { pendingSynthesis: synthesized } : {}),
+    message: '未能自动补入进展，请在「更新依据」中核对。',
+  }
+}
+
+/** Explicitly apply a deferred AI synthesis to the currently open today document. */
+export async function applyPendingSynthesisDocument(
+  path: string,
+  markdown: string,
+): Promise<boolean> {
+  const store = useEditorStore.getState()
+  const file = store.files[path]
+  if (!file || file.loading || file.saving || file.externalContent !== undefined) return false
+  const prev = file.currentContent
+  store.updateContent(path, markdown)
+  if (await saveJournalDocument(path)) {
+    useToastStore.getState().show('已应用 AI 综合整理结果并保存', 'success')
+    return true
+  }
+  const latest = useEditorStore.getState().files[path]
+  if (latest?.sessionId === file.sessionId && latest.currentContent === markdown && latest.dirty)
+    store.updateContent(path, prev)
+  return false
 }
 
 /** Write the open day before leaving it. The draft and its error stay in EditorStore on failure. */

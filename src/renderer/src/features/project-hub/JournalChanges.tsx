@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { diffLines } from '@shared/diary-change-report'
 import { stripCclinkMarkdownMetadata } from '@shared/markdown-document'
 import {
@@ -121,12 +121,15 @@ export function JournalChanges({
 }) {
   const [mode, setMode] = useState('正文变化')
   const previous = view.previous
+  const synthesizedRepos = new Set(day?.synthesis?.repos ?? [])
   const auto =
     day?.sources.filter(
       (s) =>
         s.status === '有更新' ||
         s.status === '部分记录' ||
-        (s.status === '首次读取' && !!(s.summary || s.lastUpdate)),
+        (s.status === '首次读取' && !!(s.summary || s.lastUpdate)) ||
+        synthesizedRepos.has(s.repo) ||
+        (s.lastUpdate?.date === day.date && !!s.lastUpdate.ai),
     ) ?? []
   const reports =
     day && previous
@@ -222,7 +225,18 @@ export function JournalSources({
   focus: string
 }) {
   const { panorama: p, go, research } = useHub()
-  const [policy, configure] = useState<JournalPolicy>(view.policy)
+  const registered = useMemo(() => new Set(day.sources.map((s) => s.repo)), [day.sources])
+  const sanitizePolicy = (raw: JournalPolicy): JournalPolicy => ({
+    ...raw,
+    repos: raw.repos.filter((repo) => registered.has(repo)),
+  })
+  const [policy, configure] = useState<JournalPolicy>(() => sanitizePolicy(view.policy))
+  useEffect(() => {
+    configure({
+      ...view.policy,
+      repos: view.policy.repos.filter((repo) => registered.has(repo)),
+    })
+  }, [view.policy, registered])
   const [id, choose] = useState(focus)
   const active = day.sources.find((s) => s.projects.includes(id))
   const report = day.reports.find((r) => r.id === id)
@@ -280,13 +294,14 @@ export function JournalSources({
           <button
             disabled={p.collecting || p.saving || policy.repos.length > 100}
             onClick={async () => {
+              const cleaned = sanitizePolicy(policy)
               const result = await p.change({
                 kind: 'policy',
                 date: day.date,
                 revision: day.revision,
-                policy,
+                policy: cleaned,
               })
-              if (result) configure(result.policy)
+              if (result) configure(sanitizePolicy(result.policy))
             }}
           >
             保存读取范围
