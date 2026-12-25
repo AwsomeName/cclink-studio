@@ -224,6 +224,7 @@ async function handleQueryStart(options: ClaudeQueryStartOptions): Promise<void>
           env: sanitizeChildEnv(spawnOptions.env),
         },
         (chunk) => send({ type: 'query.stderr', chunk }),
+        options.extraSandboxDenyRules,
       )
       activeChild = child
       send({ type: 'query.spawned', pid: child.pid ?? null })

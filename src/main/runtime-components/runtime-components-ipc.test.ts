@@ -129,6 +129,9 @@ describe('registerRuntimeComponentsIpc', () => {
       installManagedClaude: vi.fn(),
       repairManagedClaude: vi.fn(),
       uninstallManagedClaude: vi.fn(),
+      getManagedClaudeSdkStatus: vi.fn(() => ({ componentId: 'claude-sdk', phase: 'installed' })),
+      repairManagedClaudeSdk: vi.fn(),
+      uninstallManagedClaudeSdk: vi.fn(),
       listRuntimeResources: vi.fn(() => []),
       checkRuntimeResource: vi.fn(),
       installRuntimeResource: vi.fn(),
@@ -149,6 +152,24 @@ describe('registerRuntimeComponentsIpc', () => {
     const busy = await mockIpcMain.handlers.get('runtime-components:repairManagedClaude')?.({})
     expect(busy).toMatchObject({ success: false, error: expect.stringContaining('正在响应') })
     expect(manager.repairManagedClaude).not.toHaveBeenCalled()
+
+    const sdkRepairBusy = await mockIpcMain.handlers.get(
+      'runtime-components:repairManagedClaudeSdk',
+    )?.({})
+    expect(sdkRepairBusy).toMatchObject({
+      success: false,
+      error: expect.stringContaining('正在响应'),
+    })
+    expect(manager.repairManagedClaudeSdk).not.toHaveBeenCalled()
+
+    const sdkUninstallBusy = await mockIpcMain.handlers.get(
+      'runtime-components:uninstallManagedClaudeSdk',
+    )?.({})
+    expect(sdkUninstallBusy).toMatchObject({
+      success: false,
+      error: expect.stringContaining('正在响应'),
+    })
+    expect(manager.uninstallManagedClaudeSdk).not.toHaveBeenCalled()
 
     mockIpcMain.handlers.clear()
     registerRuntimeComponentsIpc(manager as never, trustedRendererGuard as never, {

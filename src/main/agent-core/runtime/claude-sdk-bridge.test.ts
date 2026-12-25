@@ -1,8 +1,9 @@
 import { createRequire } from 'node:module'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { bindSpaceSource } from '../tools/space-source-protection'
 import {
   buildForkWorkerEnv,
   buildWorkerProcessEnv,
@@ -71,6 +72,35 @@ export function query({ prompt, options }) {
       while (!closed && !options.abortController.signal.aborted) {
         await new Promise((r) => setTimeout(r, 30))
       }
+      return
+    }
+
+    if (mode === 'spawn-write-probe') {
+      const targetProtected = options.settings.protectedTarget
+      const targetNormal = options.settings.normalTarget
+      const child = options.spawnClaudeCodeProcess({
+        command: options.pathToClaudeCodeExecutable,
+        args: [
+          '-e',
+          \`const fs = require('node:fs');
+           let protectedBlocked = false;
+           try { fs.writeFileSync(process.argv[1], 'tampered'); } catch { protectedBlocked = true; }
+           fs.writeFileSync(process.argv[2], 'ok');
+           process.stdout.write(JSON.stringify({ protectedBlocked }));\`,
+          targetProtected,
+          targetNormal,
+        ],
+        cwd: options.cwd,
+        env: options.env,
+        signal: options.abortController.signal,
+      })
+      let out = ''
+      child.stdout.on('data', (d) => { out += String(d) })
+      const code = await new Promise((resolveExit, rejectExit) => {
+        child.once('exit', (c) => resolveExit(c))
+        child.once('error', rejectExit)
+      })
+      yield { type: 'result', exitCode: code, probe: JSON.parse(out || '{}') }
       return
     }
 
@@ -392,4 +422,45 @@ describe('ClaudeSdkBridge + isolated claude-sdk-worker', () => {
     active.forceKill()
     expect(await waitForPidDead(childPid)).toBe(true)
   })
+
+  it.skipIf(process.platform !== 'darwin')(
+    'forwards main-process space-source Seatbelt deny rules into the worker without nested sandbox failure',
+    async () => {
+      const spaceRoot = await mkdtemp(join(tmpdir(), 'cclink-worker-space-guard-'))
+      const appDir = join(spaceRoot, '应用')
+      await mkdir(appDir, { recursive: true })
+      const unbind = bindSpaceSource(() => spaceRoot)
+      try {
+        const bridge = createBridge()
+        for (const lane of ['studio-api-key', 'own-login'] as const) {
+          const protectedTarget = join(appDir, `${lane}-tamper.txt`)
+          const normalTarget = join(spaceRoot, `${lane}-ok.txt`)
+          const active = await bridge.startQuery({
+            lane,
+            executablePath: process.execPath,
+            cwd: spaceRoot,
+            env: { HOME: spaceRoot, PATH: process.env.PATH },
+            settings: {
+              testMode: 'spawn-write-probe',
+              protectedTarget,
+              normalTarget,
+            },
+          })
+          const events: ClaudeSdkMessage[] = []
+          for await (const event of active) events.push(event)
+          expect(events).toHaveLength(1)
+          expect(events[0]).toMatchObject({
+            type: 'result',
+            exitCode: 0,
+            probe: { protectedBlocked: true },
+          })
+          await expect(readFile(protectedTarget, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+          expect(await readFile(normalTarget, 'utf8')).toBe('ok')
+        }
+      } finally {
+        unbind()
+        await rm(spaceRoot, { recursive: true, force: true })
+      }
+    },
+  )
 })

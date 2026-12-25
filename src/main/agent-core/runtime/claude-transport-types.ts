@@ -142,6 +142,8 @@ export interface ClaudeQueryStartOptions {
   hasPreToolUseHook?: boolean
   preToolUseTimeoutSec?: number
   hasCanUseTool?: boolean
+  /** Main-process-computed Seatbelt deny rules (e.g. space-source protection) forwarded to worker. */
+  extraSandboxDenyRules?: string[]
 }
 
 export interface ClaudeQueryCallbacks {

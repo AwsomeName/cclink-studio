@@ -253,6 +253,11 @@ describe('ClaudeSdkManager', () => {
     const resolved = await manager.resolveManagedClaudeSdk()
     expect(resolved.sdkVersion).toBe('0.3.211')
 
+    // Runtime tampering detected by resolve() immediately flips manager status to damaged.
+    await writeFile(resolved.entryPath, 'tampered-after-install')
+    await expect(manager.resolveManagedClaudeSdk()).rejects.toThrow('校验失败')
+    expect(manager.getManagedClaudeSdkStatus().health).toBe('damaged')
+
     const uninstall = await manager.uninstallManagedClaudeSdk()
     expect(uninstall.success).toBe(true)
     expect(manager.getManagedClaudeSdkStatus().health).toBe('not-installed')

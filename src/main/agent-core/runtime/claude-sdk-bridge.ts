@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, isAbsolute, join } from 'node:path'
+import { sourceDenyRules } from '../tools/space-source-protection'
 import type {
   ClaudeActiveQuery,
   ClaudeControlMethod,
@@ -81,11 +82,20 @@ export class ClaudeSdkBridge implements ClaudeTransport {
       throw new Error('Claude Code 可执行文件路径必须是显式绝对路径')
     }
     const sdkPath = await this.resolveSdkEntryPath()
-    const workerEnv = buildWorkerProcessEnv(options.lane, options.env, this.runAsNode)
+    // Compute main-process space-source Seatbelt rules here because bindSpaceSource()
+    // lives in the main process and is not bound inside the isolated worker process.
+    const mainSpaceDenyRules = sourceDenyRules()
+    if (mainSpaceDenyRules.length > 0 && process.platform !== 'darwin') {
+      throw new Error('当前系统无法隔离空间源码，已阻止直接执行 Agent 命令')
+    }
+    const mergedDenyRules = [...mainSpaceDenyRules, ...(options.extraSandboxDenyRules ?? [])]
+    const workerOptions: ClaudeQueryStartOptions =
+      mergedDenyRules.length > 0 ? { ...options, extraSandboxDenyRules: mergedDenyRules } : options
+    const workerEnv = buildWorkerProcessEnv(workerOptions.lane, workerOptions.env, this.runAsNode)
     const worker = this.spawnWorker(sdkPath, workerEnv)
     const session = new WorkerQuerySession(worker, callbacks)
     try {
-      await session.start(options)
+      await session.start(workerOptions)
       return session
     } catch (error) {
       session.forceKill()

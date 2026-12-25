@@ -1265,7 +1265,9 @@ export function LocalAgentPanelController({
                     ? '本机 Claude 需要该隔离适配组件运行；无需下载 240 MB 托管运行时，点击一次即可完成。'
                     : needsBundle
                       ? '将一次安装并启用 Claude 适配组件（1 MB）与独立托管运行时（240 MB），与 Claude 桌面版目录完全隔离。'
-                      : '检测到已安装托管运行时，只需补装约 1 MB 适配组件即可恢复使用，不重复下载 240 MB。'
+                      : runtimeReady
+                        ? '检测到已安装托管运行时，只需补装约 1 MB 适配组件即可恢复使用，不重复下载 240 MB。'
+                        : '当前配置的 Claude Code 需要约 1 MB 隔离适配组件运行，无需下载 240 MB 托管运行时。'
                 const actionLabel = busy
                   ? percent !== null && percent !== undefined
                     ? `正在安装 ${percent}%`

@@ -189,7 +189,23 @@ export class ClaudeSdkManager {
     }
     const entry = this.resolveCatalogEntry()
     const versionRoot = this.versionRoot(entry)
-    await this.verifyInstalledEntryAtRoot(entry, versionRoot)
+    try {
+      await this.verifyInstalledEntryAtRoot(entry, versionRoot)
+    } catch (error) {
+      this.installedVersion = null
+      const code =
+        error instanceof Error && 'code' in error ? (error as NodeJS.ErrnoException).code : null
+      if (code === 'ENOENT' && !(await pathExists(versionRoot))) {
+        this.health = 'not-installed'
+        this.phase = 'idle'
+        this.failure = null
+      } else {
+        this.health = 'damaged'
+        this.phase = 'failed'
+        this.failure = toInstallFailure(error)
+      }
+      throw error
+    }
     return {
       rootDir: versionRoot,
       entryPath: join(versionRoot, 'sdk.mjs'),

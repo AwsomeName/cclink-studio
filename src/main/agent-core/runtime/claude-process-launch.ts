@@ -58,19 +58,42 @@ export function claudeProcessCommand(
   return { command: '/usr/bin/sandbox-exec', args: ['-p', profile, command, ...args] }
 }
 
+export function applySandboxDenyRules(
+  command: string,
+  args: readonly string[],
+  denyRules?: readonly string[],
+): { command: string; args: string[] } {
+  if (!denyRules?.length) return { command, args: [...args] }
+  if (process.platform !== 'darwin') {
+    throw new Error('当前系统无法隔离空间源码，已阻止直接执行 Agent 命令')
+  }
+  const rules = denyRules.join('\n')
+  // Merge into an existing Seatbelt profile. Nested sandbox-exec launches fail on macOS.
+  if (command === '/usr/bin/sandbox-exec' && args[0] === '-p' && typeof args[1] === 'string') {
+    return { command, args: ['-p', `${args[1]}\n${rules}`, ...args.slice(2)] }
+  }
+  return {
+    command: '/usr/bin/sandbox-exec',
+    args: ['-p', `(version 1)\n(allow default)\n${rules}`, command, ...args],
+  }
+}
+
 export function spawnClaudeProcess(
   options: ClaudeSpawnOptions,
   onStderr?: (data: string) => void,
+  extraSandboxDenyRules?: readonly string[],
 ): ClaudeSpawnedProcess {
   const launch = claudeProcessCommand(options.command, options.args, options.env)
-  return spawnOwnLoginClaudeProcess({ ...options, ...launch }, onStderr)
+  return spawnOwnLoginClaudeProcess({ ...options, ...launch }, onStderr, extraSandboxDenyRules)
 }
 
 export function spawnOwnLoginClaudeProcess(
   options: ClaudeSpawnOptions,
   onStderr?: (data: string) => void,
+  extraSandboxDenyRules?: readonly string[],
 ): ClaudeSpawnedProcess {
-  const launch = guardAgentCommand(options.command, options.args)
+  const guarded = guardAgentCommand(options.command, options.args)
+  const launch = applySandboxDenyRules(guarded.command, guarded.args, extraSandboxDenyRules)
   const child = spawn(launch.command, launch.args, {
     cwd: options.cwd,
     env: options.env,

@@ -96,12 +96,18 @@ export function registerRuntimeComponentsIpc(
   registerTrustedIpcContract(
     runtimeComponentsIpcContracts.repairManagedClaudeSdk,
     trustedRendererGuard,
-    () => manager.repairManagedClaudeSdk(),
+    () =>
+      withManagedClaudeSdkMutationLock(manager, dependencies, () =>
+        manager.repairManagedClaudeSdk(),
+      ),
   )
   registerTrustedIpcContract(
     runtimeComponentsIpcContracts.uninstallManagedClaudeSdk,
     trustedRendererGuard,
-    () => manager.uninstallManagedClaudeSdk(),
+    () =>
+      withManagedClaudeSdkMutationLock(manager, dependencies, () =>
+        manager.uninstallManagedClaudeSdk(),
+      ),
   )
   registerTrustedIpcContract(
     runtimeComponentsIpcContracts.listRuntimeResources,
@@ -204,6 +210,28 @@ async function installAndActivate(
       success: false,
       error: `Claude Code 已安装，但启用失败：${error instanceof Error ? error.message : String(error)}。请点击“启用 Studio 版本”重试。`,
     }
+  }
+}
+
+async function withManagedClaudeSdkMutationLock(
+  manager: RuntimeComponentManager,
+  dependencies: RuntimeComponentsIpcDependencies,
+  operation: () => ReturnType<RuntimeComponentManager['repairManagedClaudeSdk']>,
+): Promise<Awaited<ReturnType<RuntimeComponentManager['repairManagedClaudeSdk']>>> {
+  const release = dependencies.beginManagedClaudeMutation
+    ? dependencies.beginManagedClaudeMutation()
+    : () => undefined
+  if (!release) {
+    return {
+      success: false,
+      status: manager.getManagedClaudeSdkStatus(),
+      error: 'COMPONENT_IN_USE: Agent 正在响应，请在任务结束后重试',
+    }
+  }
+  try {
+    return await operation()
+  } finally {
+    release()
   }
 }
 
