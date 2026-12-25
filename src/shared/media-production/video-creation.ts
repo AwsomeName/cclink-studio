@@ -212,9 +212,7 @@ export function nextVideoFolder(parent: string, title: string, exists: (key: str
   return path
 }
 
-export function platformAspectRatio(
-  platform: VideoSettings['platforms'][number],
-): '16:9' | '9:16' {
+export function platformAspectRatio(platform: VideoSettings['platforms'][number]): '16:9' | '9:16' {
   return platform === 'bilibili' || platform === 'web' ? '16:9' : '9:16'
 }
 

@@ -5,11 +5,7 @@ import { VideoCanvasFraming } from './VideoCanvasFraming'
 import { VideoTimelineTracks } from './VideoTimelineTracks'
 import { VideoOutlineView } from './VideoOutlineView'
 import { VideoExportPreflight } from './VideoExportPreflight'
-import type {
-  VideoCue,
-  VideoOutline,
-  VideoSettings,
-} from '@shared/media-production/video-creation'
+import type { VideoCue, VideoOutline, VideoSettings } from '@shared/media-production/video-creation'
 import {
   checkCaptions,
   fullFrame,
@@ -120,10 +116,7 @@ function usePreview(workspacePath: string, projectId: string, asset?: MediaProje
   return result?.path === path ? result : undefined
 }
 
-function buildEffectiveOutline(
-  settings: VideoSettings,
-  scenes: MediaProjectScene[],
-): VideoOutline {
+function buildEffectiveOutline(settings: VideoSettings, scenes: MediaProjectScene[]): VideoOutline {
   if (settings.outline && settings.outline.chapters.length > 0) return settings.outline
   return {
     source: settings.summary ? 'ai-inferred' : 'user-authored',
@@ -159,10 +152,7 @@ export function VideoEditor({
   const options = slice.settings
   const platform = slice.platform
   const ratio = slice.aspectRatio
-  const effectiveOutline = useMemo(
-    () => buildEffectiveOutline(options, scenes),
-    [options, scenes],
-  )
+  const effectiveOutline = useMemo(() => buildEffectiveOutline(options, scenes), [options, scenes])
 
   const [viewMode, setViewMode] = useState<'video' | 'outline'>(
     options.viewMode ?? (options.stage === 'storyboard' ? 'outline' : 'video'),
@@ -200,7 +190,9 @@ export function VideoEditor({
   const cues: VideoCue[] = scene?.clip?.cues ?? []
   const totalSeconds = totalScenesDuration(scenes)
   const before = totalScenesDuration(scenes.slice(0, index))
-  const cursor = scene ? Math.max(0, Math.min(scene.durationSeconds, rounded(playhead - clip.start))) : 0
+  const cursor = scene
+    ? Math.max(0, Math.min(scene.durationSeconds, rounded(playhead - clip.start)))
+    : 0
   const globalTime = rounded(before + cursor)
 
   const review = (s: MediaProjectScene) => {
@@ -224,10 +216,7 @@ export function VideoEditor({
 
   const editSceneAt = (sceneIdx: number, patch: Partial<MediaProjectScene>, commit = false) => {
     const nextScenes = scenes.map((s, i) => (i === sceneIdx ? { ...s, ...patch } : s))
-    commitSlice(
-      { scenes: nextScenes, settings: { ...options, selectedScene: sceneIdx } },
-      commit,
-    )
+    commitSlice({ scenes: nextScenes, settings: { ...options, selectedScene: sceneIdx } }, commit)
   }
 
   const editScene = (patch: Partial<MediaProjectScene>, commit = false) => {
@@ -278,8 +267,8 @@ export function VideoEditor({
   const handleDeriveVersion = (targetPlatform?: MediaProjectPlatform) => {
     const nextPlatform =
       targetPlatform ??
-      (VIDEO_PLATFORMS.find((item) => !versions.some((v) => v.platform === item.id))?.id ??
-        platform)
+      VIDEO_PLATFORMS.find((item) => !versions.some((v) => v.platform === item.id))?.id ??
+      platform
     const id = crypto.randomUUID()
     const derived = deriveNewVersion(p, {
       fromVersionId: versionId,
@@ -353,25 +342,18 @@ export function VideoEditor({
         : [...assets, added]
       // If current project has only 1 empty placeholder scene and user adds a first video/image, bind it immediately!
       const shouldAutoBind =
-        !old &&
-        added.kind !== 'audio' &&
-        scenes.length === 1 &&
-        !scenes[0].assetId
+        !old && added.kind !== 'audio' && scenes.length === 1 && !scenes[0].assetId
       const nextProject = shouldAutoBind
-        ? patchVersionSlice(
-            { ...p, assets: nextAssets },
-            versionId,
-            {
-              scenes: [
-                {
-                  ...scenes[0],
-                  assetId: added.id,
-                  materialKind: 'workspace',
-                  clip: { start: 0, focus: 0.5, locked: false },
-                },
-              ],
-            },
-          )
+        ? patchVersionSlice({ ...p, assets: nextAssets }, versionId, {
+            scenes: [
+              {
+                ...scenes[0],
+                assetId: added.id,
+                materialKind: 'workspace',
+                clip: { start: 0, focus: 0.5, locked: false },
+              },
+            ],
+          })
         : { ...p, assets: nextAssets }
       update(nextProject, true)
       info('')
@@ -573,13 +555,9 @@ export function VideoEditor({
   const hasBgm = Boolean(options.ambient || bgmAsset)
   const bgmLabel = options.ambient ? '轻拨弦 · 本地合成' : (bgmAsset?.fileName ?? '')
 
-  const activeControlsCount = [
-    framingMode,
-    compareOriginal,
-    safe,
-    showDiffBar,
-    hasBgm,
-  ].filter(Boolean).length
+  const activeControlsCount = [framingMode, compareOriginal, safe, showDiffBar, hasBgm].filter(
+    Boolean,
+  ).length
 
   return (
     <div className="video-studio">
@@ -621,9 +599,7 @@ export function VideoEditor({
                           className="video-resource-file"
                           title={a.path}
                           onClick={() =>
-                            absent
-                              ? void material(a)
-                              : void window.cclinkStudio.fs.openPath(a.path)
+                            absent ? void material(a) : void window.cclinkStudio.fs.openPath(a.path)
                           }
                         >
                           {a.fileName}
@@ -706,7 +682,9 @@ export function VideoEditor({
                         type="button"
                         className="video-icon-btn"
                         disabled={versions.length <= 1}
-                        title={versions.length <= 1 ? '至少保留一个版本' : `删除版本「${ver.label}」`}
+                        title={
+                          versions.length <= 1 ? '至少保留一个版本' : `删除版本「${ver.label}」`
+                        }
                         onClick={() => handleDeleteVersion(ver.id, ver.label)}
                       >
                         ×
@@ -735,7 +713,9 @@ export function VideoEditor({
               >
                 <span>{controlsOpen ? '▾' : '▸'} 编辑控制</span>
                 <small>
-                  {activeControlsCount > 0 ? `已启用 ${activeControlsCount} 项` : '取景 / 安全区 / 配乐'}
+                  {activeControlsCount > 0
+                    ? `已启用 ${activeControlsCount} 项`
+                    : '取景 / 安全区 / 配乐'}
                 </small>
               </button>
               {controlsOpen && (
@@ -911,10 +891,7 @@ export function VideoEditor({
       <header className="video-tab-header">
         <div className="video-tab-header-left">
           {!projects && (
-            <button
-              type="button"
-              onClick={() => useUIStore.getState().showPanel('video-creation')}
-            >
+            <button type="button" onClick={() => useUIStore.getState().showPanel('video-creation')}>
               侧栏
             </button>
           )}
@@ -1067,7 +1044,11 @@ export function VideoEditor({
                 {
                   settings: {
                     ...options,
-                    outline: { ...effectiveOutline, source: 'user-authored', chapters: nextChapters },
+                    outline: {
+                      ...effectiveOutline,
+                      source: 'user-authored',
+                      chapters: nextChapters,
+                    },
                   },
                 },
                 false,
@@ -1085,7 +1066,11 @@ export function VideoEditor({
                 {
                   settings: {
                     ...options,
-                    outline: { ...effectiveOutline, source: 'user-authored', chapters: nextChapters },
+                    outline: {
+                      ...effectiveOutline,
+                      source: 'user-authored',
+                      chapters: nextChapters,
+                    },
                   },
                 },
                 false,
@@ -1094,7 +1079,10 @@ export function VideoEditor({
             onPreviewScene={(sceneIdx) => {
               setPreviewIndex(sceneIdx)
               setViewMode('video')
-              commitSlice({ settings: { ...options, selectedScene: sceneIdx, viewMode: 'video' } }, false)
+              commitSlice(
+                { settings: { ...options, selectedScene: sceneIdx, viewMode: 'video' } },
+                false,
+              )
             }}
             onJumpReading={(at) => {
               const matchIdx = scenes.findIndex(
@@ -1152,12 +1140,11 @@ export function VideoEditor({
               ) : !view?.url ? (
                 <div className="video-stage-empty">正在载入视频流…</div>
               ) : (
-                <div className={`video-frame ${ratio === '9:16' && !framingMode ? 'portrait' : ''}`}>
+                <div
+                  className={`video-frame ${ratio === '9:16' && !framingMode ? 'portrait' : ''}`}
+                >
                   {asset.kind === 'image' ? (
-                    <img
-                      src={view.url}
-                      style={{ objectPosition: clip.focus * 100 + '% center' }}
-                    />
+                    <img src={view.url} style={{ objectPosition: clip.focus * 100 + '% center' }} />
                   ) : (
                     <video
                       ref={video}
@@ -1193,9 +1180,7 @@ export function VideoEditor({
                   {framingMode && asset.kind === 'video' && (
                     <VideoCanvasFraming
                       frame={options.frame}
-                      onChange={(frame) =>
-                        commitSlice({ settings: { ...options, frame } }, false)
-                      }
+                      onChange={(frame) => commitSlice({ settings: { ...options, frame } }, false)}
                       onDone={() => {
                         setFramingMode(false)
                         void save()
@@ -1241,10 +1226,10 @@ export function VideoEditor({
               onSplit={split}
               canSplit={Boolean(
                 scene &&
-                  !clip.locked &&
-                  cursor >= 0.1 &&
-                  cursor < scene.durationSeconds &&
-                  scenes.length < 100,
+                !clip.locked &&
+                cursor >= 0.1 &&
+                cursor < scene.durationSeconds &&
+                scenes.length < 100,
               )}
               onToggleClipAudio={() =>
                 editScene({ clip: { ...clip, audioMuted: !clip.audioMuted } }, true)
@@ -1297,9 +1282,7 @@ export function VideoEditor({
                     <button
                       type="button"
                       disabled={
-                        clip.locked ||
-                        index >= scenes.length - 1 ||
-                        scenes[index + 1]?.clip?.locked
+                        clip.locked || index >= scenes.length - 1 || scenes[index + 1]?.clip?.locked
                       }
                       onClick={() => {
                         const nextScenes = [...scenes]

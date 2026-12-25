@@ -103,10 +103,7 @@ export function listProjectVersions(project: MediaProject): VideoVersionItem[] {
   return items
 }
 
-export function resolveVersionSlice(
-  project: MediaProject,
-  versionId?: string,
-): VideoVersionItem {
+export function resolveVersionSlice(project: MediaProject, versionId?: string): VideoVersionItem {
   const versions = listProjectVersions(project)
   if (!versionId || versionId === CURRENT_VERSION_ID) return versions[0]
   return versions.find((item) => item.id === versionId) ?? versions[0]
@@ -190,7 +187,10 @@ export function deriveNewVersion(
     ...scene,
     order,
     clip: scene.clip
-      ? { ...scene.clip, cues: scene.clip.cues ? scene.clip.cues.map((c) => ({ ...c })) : undefined }
+      ? {
+          ...scene.clip,
+          cues: scene.clip.cues ? scene.clip.cues.map((c) => ({ ...c })) : undefined,
+        }
       : undefined,
   }))
   const nextSettings: VideoSettings = {
@@ -228,7 +228,8 @@ export function deleteProjectVersion(
 
   if (versionId === CURRENT_VERSION_ID) {
     const promoted = history.pop()!
-    const nextPlatform = promoted.platform ?? promoted.settings?.platforms[0] ?? project.brief.platform
+    const nextPlatform =
+      promoted.platform ?? promoted.settings?.platforms[0] ?? project.brief.platform
     const nextAspect = promoted.aspectRatio ?? platformAspectRatio(nextPlatform)
     const nextSettings: VideoSettings = {
       ...(promoted.settings ?? defaultVideoSettings(project)),
@@ -264,10 +265,7 @@ export function deleteProjectVersion(
   }
 }
 
-export function activateVersionForExport(
-  project: MediaProject,
-  versionId?: string,
-): MediaProject {
+export function activateVersionForExport(project: MediaProject, versionId?: string): MediaProject {
   if (!versionId || versionId === CURRENT_VERSION_ID) return project
   const slice = resolveVersionSlice(project, versionId)
   if (slice.isCurrent) return project

@@ -437,7 +437,9 @@ export function VideoTimelineTracks({
                 hasVoiceDucking={!voiceMuted}
               />
               <span className="vtl-audio-chip">
-                {hasBgm ? `${bgmLabel} · 人声区自动避让 -12dB` : '未配置配乐（可在左栏编辑控制开启）'}
+                {hasBgm
+                  ? `${bgmLabel} · 人声区自动避让 -12dB`
+                  : '未配置配乐（可在左栏编辑控制开启）'}
               </span>
               <div className="vtl-playhead-line" style={{ left: `${playheadPercent}%` }} />
             </div>

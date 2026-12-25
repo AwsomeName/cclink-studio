@@ -63,7 +63,12 @@ export function VideoCanvasFraming({
       const top = clamp(y - drag.offsetY, 0, 100 - height)
       onChange({
         ...f,
-        mask: { left, top, right: clamp(left + width, left + 2, 100), bottom: clamp(top + height, top + 2, 100) },
+        mask: {
+          left,
+          top,
+          right: clamp(left + width, left + 2, 100),
+          bottom: clamp(top + height, top + 2, 100),
+        },
       })
       return
     }
@@ -94,7 +99,10 @@ export function VideoCanvasFraming({
       onPointerCancel={() => setDrag(null)}
     >
       {/* 裁切外阴影 */}
-      <div className="vf-shade" style={{ left: 0, top: 0, width: `${f.box.left}%`, height: '100%' }} />
+      <div
+        className="vf-shade"
+        style={{ left: 0, top: 0, width: `${f.box.left}%`, height: '100%' }}
+      />
       <div
         className="vf-shade"
         style={{ left: `${f.box.right}%`, top: 0, right: 0, height: '100%' }}
@@ -198,8 +206,7 @@ export function VideoCanvasFraming({
       {/* 画布底部极简操作条 */}
       <div className="vf-toolbar" onPointerDown={(e) => e.stopPropagation()}>
         <span className="vf-coords">
-          取景 {f.box.left}%–{f.box.right}%
-          {f.split !== undefined ? ` · 分界 ${f.split}%` : ''}
+          取景 {f.box.left}%–{f.box.right}%{f.split !== undefined ? ` · 分界 ${f.split}%` : ''}
         </span>
         <button type="button" onClick={() => onChange({ ...fullFrame, mask: f.mask })}>
           完整画面

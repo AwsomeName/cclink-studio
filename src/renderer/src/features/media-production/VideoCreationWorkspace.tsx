@@ -52,10 +52,7 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
       setDirty(false)
       updateDirty(tab.id, false)
       const slice = resolveVersionSlice(next, versionId)
-      updateTitle(
-        tab.id,
-        slice.label ? `${project.title} · ${slice.label}` : project.title,
-      )
+      updateTitle(tab.id, slice.label ? `${project.title} · ${slice.label}` : project.title)
     },
     [tab.id, versionId, updateDirty, updateTitle],
   )
@@ -116,7 +113,9 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
   }, [workspacePath, projectId, dirty, draft, accept])
 
   const mutate = useCallback(
-    (recipe: (project: ReturnType<typeof normalizeProject>) => ReturnType<typeof normalizeProject>) => {
+    (
+      recipe: (project: ReturnType<typeof normalizeProject>) => ReturnType<typeof normalizeProject>,
+    ) => {
       if (!current.current || lock.current) return
       const next = recipe(current.current)
       current.current = next

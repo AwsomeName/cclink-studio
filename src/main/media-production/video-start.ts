@@ -101,7 +101,11 @@ export function initialShots(
   assetId?: string,
 ): MediaProjectScene[] {
   const sections =
-    input.start.kind === 'outline' ? input.start.sections : input.start.kind === 'empty' ? [''] : ['']
+    input.start.kind === 'outline'
+      ? input.start.sections
+      : input.start.kind === 'empty'
+        ? ['']
+        : ['']
   return sections.map((text, order) => ({
     id: randomUUID(),
     order,

@@ -61,7 +61,11 @@ export async function openVideo(
 ) {
   const { tabs, activeTabId } = useTabStore.getState()
   const active = tabs.find((t) => t.id === activeTabId)
-  if (active?.type === 'media-production' && active.dirty && active.mediaProject?.projectId !== project?.id) {
+  if (
+    active?.type === 'media-production' &&
+    active.dirty &&
+    active.mediaProject?.projectId !== project?.id
+  ) {
     const saved = await getMediaProjectDraft(active.id)?.save()
     if (!saved)
       return useToastStore.getState().show('当前视频尚未保存，请检查后再切换工程', 'error')

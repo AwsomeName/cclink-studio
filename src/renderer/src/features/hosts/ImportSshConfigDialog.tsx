@@ -38,9 +38,13 @@ export function ImportSshConfigDialog(): React.ReactElement {
       if (added[0]) selectHost(added[0].id, added[0].name)
       useToastStore
         .getState()
-        .show(`已导入 ${added.length} 台主机，默认不交给 AI，如需开放可在概览页逐台确认`, 'success', {
-          durationMs: 8000,
-        })
+        .show(
+          `已导入 ${added.length} 台主机，默认不交给 AI，如需开放可在概览页逐台确认`,
+          'success',
+          {
+            durationMs: 8000,
+          },
+        )
     } catch (reason) {
       setError(hostErrorText(reason))
       setBusy(false)

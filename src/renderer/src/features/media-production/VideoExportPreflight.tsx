@@ -138,8 +138,8 @@ export function VideoExportPreflight({
               </li>
               {mutedCopy && <li>附带无声版：`-无声.mp4`（便于手机端配平台音乐）</li>}
               <li>
-                配套文件：封面 `.jpg`{coverAt !== undefined ? `（${coverAt}s）` : ''} + 字幕 `.srt` +
-                平台配文 `.md`
+                配套文件：封面 `.jpg`{coverAt !== undefined ? `（${coverAt}s）` : ''} + 字幕 `.srt`
+                + 平台配文 `.md`
               </li>
             </ul>
           </section>

@@ -42,7 +42,8 @@ export function PromotionalVideoSidebar({
     })
   }, [refresh, workspacePath])
 
-  const currentProjectId = activeTab?.type === 'media-production' ? activeTab.mediaProject?.projectId : undefined
+  const currentProjectId =
+    activeTab?.type === 'media-production' ? activeTab.mediaProject?.projectId : undefined
 
   const handleQuickCreate = async (): Promise<void> => {
     if (creating) return
