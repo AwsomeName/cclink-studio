@@ -20,6 +20,7 @@ import {
   type CloudResource,
 } from '../../shared/ipc/cloud-services'
 import type { CredentialService } from '../credentials/credential-service'
+import type { DataAndCloudDeclarativeSettings } from '../../shared/settings-declarative-schema'
 import { Cloudflare, CloudError, pagesEnvironment, reason } from './provider'
 import { Actions, workspaceRepo } from './workflow'
 
@@ -63,11 +64,29 @@ function assertCurrent(scope: CloudScope) {
 export class CloudService {
   private queue = Promise.resolve()
   private tickets = new Map<string, Ticket>()
+  private readonly changeListeners = new Set<() => void>()
   constructor(
     private file: string,
     private credentials: Credentials,
     private repo = workspaceRepo,
   ) {}
+
+  onDidChange(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  private notifyChanged(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[CloudService] 变更监听器异常:', error)
+      }
+    }
+  }
   private async read(): Promise<Row[]> {
     try {
       const rows = fileSchema.parse(JSON.parse(await readFile(this.file, 'utf8'))).rows
@@ -82,7 +101,7 @@ export class CloudService {
       throw new CloudError('storage', '云服务记录无法读取，已停止写入')
     }
   }
-  private async persist(rows: Row[]) {
+  private async persist(rows: Row[], notify = true) {
     const tmp = this.file + '.' + randomUUID()
     try {
       await writeFile(tmp, JSON.stringify(fileSchema.parse({ version: 1, rows })), {
@@ -94,6 +113,87 @@ export class CloudService {
       await unlink(tmp).catch(() => {})
       throw new CloudError('storage', '云服务记录保存失败，请检查磁盘和权限')
     }
+    if (notify) this.notifyChanged()
+  }
+
+  toDeclarativeBindings(): Promise<DataAndCloudDeclarativeSettings['cloudBindings']> {
+    const run = this.queue.then(async () => {
+      const rows = await this.read()
+      return rows.map(({ root, directory, binding }) => ({
+        root,
+        directory,
+        binding: structuredClone(binding),
+      }))
+    })
+    this.queue = run.then(
+      () => {},
+      () => {},
+    )
+    return run
+  }
+
+  applyDeclarativeBindings(
+    next: DataAndCloudDeclarativeSettings['cloudBindings'],
+  ): Promise<boolean> {
+    const run = this.queue.then(async () => {
+      const rows = await this.read()
+      const currentDeclarative = rows.map(({ root, directory, binding }) => ({
+        root,
+        directory,
+        binding,
+      }))
+      if (JSON.stringify(currentDeclarative) === JSON.stringify(next)) {
+        return false
+      }
+      const existingById = new Map(rows.map((row) => [row.binding.id, row]))
+      const seenIds = new Set<string>()
+      for (const item of next) {
+        if (seenIds.has(item.binding.id)) {
+          throw new CloudError('duplicate', `云服务绑定 ID "${item.binding.id}" 重复`)
+        }
+        seenIds.add(item.binding.id)
+      }
+
+      for (const oldRow of rows) {
+        if (!seenIds.has(oldRow.binding.id)) {
+          if (pending(oldRow.history[0])) {
+            throw new CloudError(
+              'pending',
+              `云服务 "${oldRow.binding.alias}" 存在未决部署，请先核验原部署后再解除绑定`,
+            )
+          }
+          for (const [key, ticket] of this.tickets) {
+            if (ticket.binding.id === oldRow.binding.id) this.tickets.delete(key)
+          }
+        }
+      }
+
+      const nextRows: Row[] = next.map((entry) => {
+        const existing = existingById.get(entry.binding.id)
+        if (!existing) {
+          throw new CloudError('invalid', '新增云服务绑定必须在项目云服务界面完成')
+        }
+        const envChanged = existing.binding.environment !== entry.binding.environment
+        return {
+          root: existing.root,
+          directory: existing.directory,
+          binding: structuredClone(entry.binding),
+          last:
+            entry.binding.kind === 'Pages' && envChanged
+              ? undefined
+              : structuredClone(existing.last),
+          history: structuredClone(existing.history),
+        }
+      })
+
+      await this.persist(nextRows, false)
+      return true
+    })
+    this.queue = run.then(
+      () => {},
+      () => {},
+    )
+    return run
   }
   private transact(fn: (rows: Row[]) => Promise<CloudSnapshot>): Promise<CloudResult> {
     const run = this.queue.then(async () => fn(await this.read()))

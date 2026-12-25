@@ -34,6 +34,7 @@ import {
   type UpdateHostInput,
 } from '../../shared/ipc/hosts'
 import type { CredentialService } from '../credentials/credential-service'
+import type { RemoteAndHostsDeclarativeSettings } from '../../shared/settings-declarative-schema'
 import type {
   HostAgentExposure,
   ProductionCodexHostCheck,
@@ -132,10 +133,28 @@ export class HostService implements HostAgentExposure {
   private config: { at: number; value: SshConfig | null } | null = null
   private readonly now: () => number
   private readonly find: (name: string) => string | null
+  private readonly changeListeners = new Set<() => void>()
 
   constructor(private readonly options: HostServiceOptions) {
     this.now = options.now ?? Date.now
     this.find = options.findExecutable ?? findExecutable
+  }
+
+  onDidChange(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  private notifyChanged(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[HostService] 变更监听器异常:', error)
+      }
+    }
   }
 
   private get file(): string {
@@ -183,6 +202,7 @@ export class HostService implements HostAgentExposure {
   private async persist(
     hosts: HostRecord[],
     codexHostPolicies: Record<string, CodexHostPolicy> = this.codexHostPolicies,
+    notify = true,
   ): Promise<void> {
     const cleanPolicies: Record<string, CodexHostPolicy> = {}
     for (const [machineId, policy] of Object.entries(codexHostPolicies)) {
@@ -211,6 +231,109 @@ export class HostService implements HostAgentExposure {
     }
     this.hosts = hosts
     this.codexHostPolicies = Object.assign(Object.create(null), cleanPolicies)
+    if (notify) this.notifyChanged()
+  }
+
+  toDeclarativeSshHosts(): RemoteAndHostsDeclarativeSettings['sshHosts'] {
+    this.assertReady()
+    return this.hosts.map((host) => {
+      const hasPassword = host.auth === 'password' && this.password(host.id) !== undefined
+      return {
+        id: host.id,
+        name: host.name,
+        source: host.source,
+        ...(host.alias !== undefined ? { alias: host.alias } : {}),
+        address: host.address,
+        port: host.port,
+        ...(host.user !== undefined ? { user: host.user } : {}),
+        auth: host.auth,
+        credentialId: hasPassword ? hostCredentialId(host.id) : null,
+        lan: host.lan,
+        production: this.isProduction(host),
+        allowAi: host.allowAi,
+        note: host.note,
+        links: { ...host.links },
+      }
+    })
+  }
+
+  applyDeclarativeState(input: {
+    sshHosts: RemoteAndHostsDeclarativeSettings['sshHosts']
+    codexHostPolicies: Record<string, CodexHostPolicy>
+  }): Promise<boolean> {
+    return this.serial(async () => {
+      this.assertReady()
+      if (input.sshHosts.length > MAX_HOSTS) {
+        throw new Error('主机数量已达上限')
+      }
+      const seenIds = new Set<string>()
+      const seenNames = new Set<string>()
+      const existingById = new Map(this.hosts.map((host) => [host.id, host]))
+      const timestamp = this.now()
+
+      const nextHosts: HostRecord[] = input.sshHosts.map((item) => {
+        if (seenIds.has(item.id)) throw new Error(`SSH 主机 ID "${item.id}" 重复`)
+        seenIds.add(item.id)
+        if (seenNames.has(item.name)) throw new Error(`已有同名主机：${item.name}`)
+        seenNames.add(item.name)
+        const existing = existingById.get(item.id)
+        const record: HostRecord = {
+          id: item.id,
+          name: item.name,
+          source: existing?.source ?? item.source,
+          ...(item.alias !== undefined ? { alias: item.alias } : {}),
+          address: item.address,
+          port: item.port,
+          ...(item.user !== undefined ? { user: item.user } : {}),
+          auth: item.auth,
+          lan: item.lan,
+          production: item.production,
+          allowAi: item.allowAi,
+          note: item.note,
+          links: { ...item.links },
+          createdAt: existing?.createdAt ?? timestamp,
+          updatedAt: existing?.updatedAt ?? timestamp,
+        }
+        if (existing) {
+          const { updatedAt: _oldUp, ...oldRest } = existing
+          const { updatedAt: _newUp, ...newRest } = record
+          if (JSON.stringify(oldRest) !== JSON.stringify(newRest)) {
+            record.updatedAt = timestamp
+          }
+        }
+        return record
+      })
+
+      const currentSshSnapshot = this.toDeclarativeSshHosts()
+      const currentPoliciesSnapshot: Record<string, CodexHostPolicy> = {}
+      for (const machineId of Object.keys(input.codexHostPolicies)) {
+        currentPoliciesSnapshot[machineId] = this.getCodexHostPolicy(machineId)
+      }
+      if (
+        JSON.stringify(currentSshSnapshot) === JSON.stringify(input.sshHosts) &&
+        JSON.stringify(currentPoliciesSnapshot) === JSON.stringify(input.codexHostPolicies)
+      ) {
+        return false
+      }
+
+      const nextIds = new Set(nextHosts.map((host) => host.id))
+      for (const oldHost of this.hosts) {
+        const replacement = nextHosts.find((host) => host.id === oldHost.id)
+        if (
+          !nextIds.has(oldHost.id) ||
+          (oldHost.auth === 'password' && replacement?.auth === 'key')
+        ) {
+          await this.removePassword(oldHost.id)
+        }
+      }
+
+      const mergedPolicies: Record<string, CodexHostPolicy> = {
+        ...this.codexHostPolicies,
+        ...input.codexHostPolicies,
+      }
+      await this.persist(nextHosts, mergedPolicies, false)
+      return true
+    })
   }
 
   private require(id: string): HostRecord {

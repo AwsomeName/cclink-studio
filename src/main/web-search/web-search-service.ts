@@ -3,9 +3,11 @@ import { dirname } from 'node:path'
 import { z } from 'zod'
 import {
   SEARCH_IDS,
+  SEARCH_NAMES,
   webSearchBackendEnabled,
   DEFAULT_POLICY,
   SEARCH_CREDENTIAL_PREFIX,
+  WEB_SEARCH_OWN_CREDENTIAL_ID,
   type SearchProviderId,
   type SearchProviderStatus,
   type TaskSearchChoice,
@@ -18,6 +20,7 @@ import {
   type WebSearchStatus,
   type WebSearchVerifyResult,
 } from '../../shared/web-search/web-search-types'
+import type { WebSearchDeclarativeSettings } from '../../shared/settings-declarative-schema'
 
 import { randomUUID } from 'node:crypto'
 import { planSearch, mergeSearchResults } from '../../shared/web-search/search-plan'
@@ -121,6 +124,25 @@ export class WebSearchService {
   private waiting: Array<() => void> = []
   private changing = false
   private verifying = false
+  private readonly changeListeners = new Set<() => void>()
+
+  onDidChange(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  private notifyChanged(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[WebSearchService] 变更监听器异常:', error)
+      }
+    }
+  }
+
   get activeRequests() {
     return this.inflight + this.waiting.length + Number(this.verifying || this.changing)
   }
@@ -140,6 +162,7 @@ export class WebSearchService {
       },
     }
     await this.persist()
+    this.notifyChanged()
   }
   // Recovery must still work when credential metadata cannot be resolved.
   connectionSnapshot() {
@@ -162,6 +185,7 @@ export class WebSearchService {
       settings: { ...this.state.settings, enabled, keySource },
     }
     await this.persist()
+    this.notifyChanged()
   }
   private loaded = false
   private writes: Promise<void> = Promise.resolve()
@@ -275,7 +299,7 @@ export class WebSearchService {
       webSearchBackendEnabled(s.backends, agent)
     )
   }
-  private async commit(next: State, updateCredential?: () => Promise<unknown>) {
+  private async commit(next: State, updateCredential?: () => Promise<unknown>, notify = true) {
     // Keep the previous key until the new settings are durable. While changing,
     // no searches can start. Roll back the settings if the credential store fails.
     await this.persist(next)
@@ -288,6 +312,137 @@ export class WebSearchService {
       }
     }
     this.state = next
+    if (notify) this.notifyChanged()
+  }
+
+  toDeclarativeSettings(): WebSearchDeclarativeSettings {
+    const settings = this.state.settings
+    const rows = this.rows()
+    const rowById = new Map(rows.map((row) => [row.id, row]))
+    const deepseekRow = rowById.get('deepseek')!
+    const deepseekCredentialId = deepseekRow.configured
+      ? settings.keySource === 'agent'
+        ? 'agent:default'
+        : WEB_SEARCH_OWN_CREDENTIAL_ID
+      : null
+    const providerRef = (id: Exclude<SearchProviderId, 'deepseek'>) => {
+      const row = rowById.get(id)!
+      return {
+        enabled: row.enabled,
+        keyless: row.keyless,
+        credentialId: row.configured ? SEARCH_CREDENTIAL_PREFIX + id : null,
+      }
+    }
+    return {
+      schemaVersion: 1,
+      enabled: settings.enabled,
+      keySource: settings.keySource,
+      monthlyLimit: settings.monthlyLimit,
+      resultCount: (settings.resultCount === 5 || settings.resultCount === 20
+        ? settings.resultCount
+        : 10) as 5 | 10 | 20,
+      backends: { ...settings.backends },
+      policy: structuredClone(settings.policy ?? DEFAULT_POLICY),
+      deepseekEnabled: deepseekRow.enabled,
+      providers: {
+        deepseek: {
+          enabled: deepseekRow.enabled,
+          keyless: false,
+          credentialId: deepseekCredentialId,
+        },
+        you: providerRef('you'),
+        tavily: providerRef('tavily'),
+        exa: providerRef('exa'),
+        doubao: providerRef('doubao'),
+      },
+    }
+  }
+
+  async applyDeclarativeSettings(input: WebSearchDeclarativeSettings): Promise<boolean> {
+    const current = this.toDeclarativeSettings()
+    if (JSON.stringify(current) === JSON.stringify(input)) {
+      return false
+    }
+    if (this.activeRequests) {
+      throw new Error('请等待当前联网搜索或验证任务结束后再修改搜索配置')
+    }
+    if (input.providers.deepseek.keyless) {
+      throw new Error('DeepSeek 联网搜索不支持免密钥模式')
+    }
+    const currentDeepseek = current.deepseekEnabled
+    if (
+      input.deepseekEnabled !== currentDeepseek &&
+      input.providers.deepseek.enabled !== currentDeepseek &&
+      input.deepseekEnabled !== input.providers.deepseek.enabled
+    ) {
+      throw new Error('deepseekEnabled 与 providers.deepseek.enabled 状态不一致')
+    }
+    const nextDeepseekEnabled =
+      input.providers.deepseek.enabled !== currentDeepseek
+        ? input.providers.deepseek.enabled
+        : input.deepseekEnabled
+
+    const deepseekConfigured = !!this.resolveKey(input.keySource)
+    const deepseekVerified =
+      deepseekConfigured &&
+      !!(this.state.lastVerifiedAt ?? (this.state.deepseekEnabled ? 'legacy' : undefined))
+    if (nextDeepseekEnabled && !deepseekVerified) {
+      throw new Error('请先在 Studio 设置 → 联网搜索中关联并验证 DeepSeek 密钥后再启用')
+    }
+
+    const nextConnections = { ...(this.state.connections ?? {}) }
+    for (const id of ['you', 'tavily', 'exa', 'doubao'] as const) {
+      const target = input.providers[id]
+      if (target.keyless && id !== 'you') {
+        throw new Error(`${SEARCH_NAMES[id]} 不支持免密钥模式`)
+      }
+      const expectedCredId = this.credential(id)?.apiKey ? SEARCH_CREDENTIAL_PREFIX + id : null
+      if (target.credentialId !== null && target.credentialId !== expectedCredId) {
+        throw new Error(`不能通过配置文件绑定或更改 ${SEARCH_NAMES[id]} 的凭证 ID`)
+      }
+      const existing = nextConnections[id]
+      const fields = this.credential(id)
+      const valid = Boolean(
+        existing &&
+        existing.verifiedAt &&
+        (target.keyless
+          ? id === 'you' && existing.keyless
+          : !existing.keyless && !!fields?.apiKey && fields.revision === existing.revision),
+      )
+      if (target.enabled && !valid) {
+        throw new Error(`请先在 Studio 设置 → 联网搜索中验证 ${SEARCH_NAMES[id]} 服务后再启用`)
+      }
+      if (existing) {
+        nextConnections[id] = {
+          ...existing,
+          enabled: target.enabled && valid,
+        }
+      }
+    }
+
+    this.changing = true
+    try {
+      await this.commit(
+        {
+          ...this.state,
+          connections: nextConnections,
+          deepseekEnabled: nextDeepseekEnabled,
+          settings: {
+            enabled: input.enabled,
+            keySource: input.keySource,
+            monthlyLimit: input.monthlyLimit,
+            resultCount: input.resultCount,
+            backends: { ...input.backends },
+            policy: structuredClone(input.policy),
+          },
+        },
+        undefined,
+        false,
+      )
+      return true
+    } finally {
+      this.changing = false
+    }
   }
   async saveSettings(input: WebSearchSettingsInput) {
     if (this.activeRequests) throw Error('请等待当前搜索或验证结束')

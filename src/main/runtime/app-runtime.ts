@@ -123,6 +123,7 @@ export interface CclinkStudioRuntimeState {
   scrcpyBridge: ScrcpyBridge | null
   settingsService: SettingsService | null
   settingsWorkspaceSync: SettingsWorkspaceSyncService | null
+  settingsDomainSyncCleanup: (() => void) | null
   settingsExternalApplier:
     | ((
         partial: Partial<import('../settings/types').AppSettings>,
@@ -247,6 +248,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     scrcpyBridge: null,
     settingsService: null,
     settingsWorkspaceSync: null,
+    settingsDomainSyncCleanup: null,
     settingsExternalApplier: null,
     personalApp: null,
     personalizationService: null,

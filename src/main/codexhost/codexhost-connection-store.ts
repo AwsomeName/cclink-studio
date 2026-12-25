@@ -80,6 +80,7 @@ export class CodexHostConnectionStore {
   >()
   private readonly directory: string
   private readonly filePath: string
+  private readonly changeListeners = new Set<() => void>()
 
   constructor(
     userDataPath: string,
@@ -91,6 +92,23 @@ export class CodexHostConnectionStore {
     this.filePath = join(this.directory, 'connections.json')
     this.relayFile = join(this.directory, 'connections-relay-v2.json')
     this.rollbackFile = join(this.directory, 'connection-switch.json')
+  }
+
+  onDidChange(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  private notifyChanged(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[CodexHostConnectionStore] 变更监听器异常:', error)
+      }
+    }
   }
 
   list(): CodexHostConnectionSummary[] {
@@ -176,6 +194,16 @@ export class CodexHostConnectionStore {
     return this.update(id, (connection) => ({ ...connection, name: trimmed }))
   }
 
+  renameFromDeclarativeSync(id: string, name: string): boolean {
+    const trimmed = name.trim()
+    if (!trimmed || trimmed.length > 64) throw new Error('名称需为 1–64 个字符')
+    const current = this.primary(id)
+    if (!current) throw new Error('找不到这台主机')
+    if (current.name === trimmed) return false
+    this.update(id, (connection) => ({ ...connection, name: trimmed }), false)
+    return true
+  }
+
   /** Replace the token in place, e.g. after the user regenerated it on that computer (401). */
   updateToken(id: string, token: string): CodexHostConnectionSummary {
     const trimmed = token.trim()
@@ -252,6 +280,7 @@ export class CodexHostConnectionStore {
   private update(
     id: string,
     change: (connection: CodexHostConnection) => CodexHostConnection,
+    notify = true,
   ): CodexHostConnectionSummary {
     const connections = this.load()
     const index = connections.findIndex((connection) => connection.id === id)
@@ -260,6 +289,7 @@ export class CodexHostConnectionStore {
     this.save(
       connections,
       connections.map((connection, position) => (position === index ? updated : connection)),
+      notify,
     )
     return summarize(updated)
   }
@@ -324,7 +354,11 @@ export class CodexHostConnectionStore {
     writePrivateJson(relay ? this.relayFile : this.filePath, { schemaVersion: 1, connections })
   }
 
-  private save(before: CodexHostConnection[], connections: CodexHostConnection[]): void {
+  private save(
+    before: CodexHostConnection[],
+    connections: CodexHostConnection[],
+    notify = true,
+  ): void {
     const result = combinedSchema.safeParse({ schemaVersion: 1, connections })
     if (!result.success) throw new Error('主机连接配置无效')
     for (const c of connections) {
@@ -355,6 +389,7 @@ export class CodexHostConnectionStore {
       if (changed.length > 1) this.recoverSwitch()
       throw new Error('连接未能保存，请检查本地存储')
     }
+    if (notify && changed.length > 0) this.notifyChanged()
   }
 }
 

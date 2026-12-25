@@ -25,6 +25,8 @@ interface SettingsState {
   settings: AppSettings
   /** 声明式设置空间同步诊断状态 */
   syncDiagnostics: SettingsSyncDiagnosticsSnapshot | null
+  /** 每次收到主进程 file-sync 变更事件时递增，驱动领域设置子面板实时刷新 */
+  fileSyncRevision: number
   /** 是否正在加载 */
   loading: boolean
   /** 权限模式写入正在进行（跨挂载点共享，防止并发重复提交） */
@@ -63,6 +65,7 @@ function enqueueNumericWrite<T>(write: () => Promise<T>): Promise<T> {
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   settings: { ...DEFAULT_SETTINGS },
   syncDiagnostics: null,
+  fileSyncRevision: 0,
   loading: true,
   permissionSaving: false,
   error: null,
@@ -94,10 +97,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   applyChangedEvent: (event) => {
     syncThemeFromSettings(event.settings.themeSource)
-    set({
+    set((state) => ({
       settings: event.settings,
       syncDiagnostics: event.diagnostics,
-    })
+      fileSyncRevision:
+        event.source === 'file-sync' ? state.fileSyncRevision + 1 : state.fileSyncRevision,
+    }))
   },
 
   updateSettings: async (partial) => {

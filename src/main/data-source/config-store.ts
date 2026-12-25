@@ -85,6 +85,12 @@ export class DataSourceConfigStore {
     await this.save()
   }
 
+  async replaceAll(sources: DataSourceConfig[]): Promise<void> {
+    await this.ensureLoaded()
+    this.state.sources = sources.map((item) => ({ ...item }))
+    await this.save()
+  }
+
   private async ensureLoaded(): Promise<void> {
     if (!this.loaded) await this.load()
   }

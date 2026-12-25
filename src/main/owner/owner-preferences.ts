@@ -21,6 +21,7 @@ import {
   type OwnerRootPurpose,
   type OwnerWorkType,
 } from '../../shared/ipc/owner-preferences'
+import type { BotDefaultsDeclarativeSettings } from '../../shared/settings-declarative-schema'
 
 const rootSchema = z.object({
   id: z.string().uuid(),
@@ -83,11 +84,29 @@ const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT'
  */
 export class OwnerPreferences {
   private tail: Promise<unknown> = Promise.resolve()
+  private readonly changeListeners = new Set<() => void>()
   constructor(
     private readonly registry: string,
     private readonly pick: (purpose: OwnerRootPurpose) => Promise<string | undefined>,
     private readonly grantedAffairs: (dev: number, ino: number) => Promise<number>,
   ) {}
+
+  onDidChange(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  private notifyChanged(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[OwnerPreferences] 变更监听器异常:', error)
+      }
+    }
+  }
   private serial<T>(fn: () => Promise<T>) {
     const job = this.tail.then(fn, fn)
     this.tail = job.catch(() => {})
@@ -109,7 +128,7 @@ export class OwnerPreferences {
       throw Error('Bot 全局默认无法读取，已保留原文件：' + this.file())
     }
   }
-  private async store(p: Prefs) {
+  private async store(p: Prefs, notify = true) {
     await mkdir(this.registry, { recursive: true, mode: 0o700 })
     const tmp = join(dirname(this.file()), '.owner-prefs-' + randomUUID() + '.tmp')
     await writeFile(tmp, JSON.stringify(toFile(p)), { flag: 'wx', mode: 0o600 })
@@ -118,6 +137,7 @@ export class OwnerPreferences {
     } finally {
       await unlink(tmp).catch(() => {})
     }
+    if (notify) this.notifyChanged()
   }
   private async check(root: OwnerRootRecord) {
     const stat = await lstat(root.path).catch((e) => {
@@ -244,6 +264,71 @@ export class OwnerPreferences {
       if (change.webLimit) p.webLimit = change.webLimit
       await this.store(p)
       return this.view(p)
+    })
+  }
+
+  async toDeclarativeSettings(): Promise<BotDefaultsDeclarativeSettings> {
+    const p = await this.load()
+    return {
+      schemaVersion: 1,
+      deskSlot: p.deskSlot ?? DEFAULT_DESK_SLOT,
+      sources: { ...p.sources },
+      reminders: { ...p.reminders },
+      runtimes: structuredClone(p.runtimes ?? defaultRuntimeOrder()),
+      runtimeFixed: structuredClone(p.runtimeFixed ?? defaultRuntimeFixed()),
+      webLimit: p.webLimit ?? DEFAULT_WEB_LIMIT,
+      roots: p.roots.map((root) => ({
+        id: root.id,
+        label: root.label,
+        path: root.path,
+      })),
+    }
+  }
+
+  applyDeclarativeSettings(input: BotDefaultsDeclarativeSettings): Promise<boolean> {
+    return this.serial(async () => {
+      const p = await this.load()
+      for (const slot of [...input.runtimes.coordinate, ...input.runtimes.research]) {
+        if (!ownerSlotKind(slot)) throw Error(OWNER_SLOT_NEEDS_STUDIO_TOOLS)
+      }
+      const existingById = new Map(p.roots.map((root) => [root.id, root]))
+      const nextRoots: OwnerRootRecord[] = input.roots.map((item) => {
+        const existing = existingById.get(item.id)
+        if (!existing || existing.path !== item.path) {
+          throw Error('Bot 参考目录只能保留已通过系统选择器登记的目录或移除已有目录')
+        }
+        return {
+          ...existing,
+          label: item.label.trim() || basename(existing.path) || existing.path,
+        }
+      })
+
+      const currentDeclarative: BotDefaultsDeclarativeSettings = {
+        schemaVersion: 1,
+        deskSlot: p.deskSlot ?? DEFAULT_DESK_SLOT,
+        sources: { ...p.sources },
+        reminders: { ...p.reminders },
+        runtimes: structuredClone(p.runtimes ?? defaultRuntimeOrder()),
+        runtimeFixed: structuredClone(p.runtimeFixed ?? defaultRuntimeFixed()),
+        webLimit: p.webLimit ?? DEFAULT_WEB_LIMIT,
+        roots: p.roots.map((root) => ({ id: root.id, label: root.label, path: root.path })),
+      }
+      if (JSON.stringify(currentDeclarative) === JSON.stringify(input)) {
+        return false
+      }
+
+      const nextPrefs: Prefs = {
+        version: 1,
+        roots: nextRoots,
+        deskSlot: deskSlot.parse(input.deskSlot),
+        sources: { ...input.sources },
+        reminders: { ...input.reminders },
+        runtimes: structuredClone(input.runtimes),
+        runtimeFixed: structuredClone(input.runtimeFixed),
+        webLimit: input.webLimit,
+      }
+      await this.store(nextPrefs, false)
+      return true
     })
   }
 }

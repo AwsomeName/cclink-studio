@@ -14,6 +14,7 @@ import type {
   ExternalMcpServer,
   ExternalMcpServerInput,
 } from '../../shared/ipc/agent'
+import type { McpServersDeclarativeSettings } from '../../shared/settings-declarative-schema'
 import type { CredentialService } from '../credentials/credential-service'
 
 export type { ExternalMcpServer, ExternalMcpServerInput } from '../../shared/ipc/agent'
@@ -71,6 +72,24 @@ export class McpClientManager {
   private readonly writeConfig: (configPath: string, config: McpServersConfigV2) => Promise<void>
   private readonly createServerId: () => string
   private readonly createRevision: () => string
+  private readonly changeListeners = new Set<() => void>()
+
+  onDidChange(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  private notifyChanged(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[McpClientManager] 变更监听器异常:', error)
+      }
+    }
+  }
 
   constructor(
     private readonly credentialService: CredentialService,
@@ -435,11 +454,70 @@ export class McpClientManager {
     }
   }
 
-  private async persist(servers: StoredMcpServer[]): Promise<void> {
+  toDeclarativeSettings(): McpServersDeclarativeSettings {
+    this.assertMutable()
+    return {
+      schemaVersion: CONFIG_SCHEMA_VERSION,
+      servers: this.servers.map((server) => ({
+        serverId: server.serverId,
+        name: server.name,
+        transport: server.transport,
+        ...(server.command !== undefined ? { command: server.command } : {}),
+        ...(server.args !== undefined ? { args: [...server.args] } : {}),
+        ...(server.url !== undefined ? { url: server.url } : {}),
+        enabled: server.enabled,
+        ...(server.enabledRoots !== undefined ? { enabledRoots: [...server.enabledRoots] } : {}),
+        ...(server.credentialRef !== undefined
+          ? { credentialRef: { ...server.credentialRef } }
+          : {}),
+      })),
+    }
+  }
+
+  async applyDeclarativeSettings(input: McpServersDeclarativeSettings): Promise<boolean> {
+    return this.enqueueMutation(async () => {
+      this.assertMutable()
+      const parsed = parseV2Config(input)
+      const normalizedServers = parsed.servers.map((server) => {
+        const roots = server.enabledRoots ?? []
+        return {
+          ...server,
+          enabled: roots.length > 0,
+          enabledRoots: [...new Set(roots)],
+        }
+      })
+      const currentSnapshot = this.toDeclarativeSettings()
+      if (
+        JSON.stringify(currentSnapshot.servers) ===
+        JSON.stringify(
+          normalizedServers.map((s) => ({
+            serverId: s.serverId,
+            name: s.name,
+            transport: s.transport,
+            ...(s.command !== undefined ? { command: s.command } : {}),
+            ...(s.args !== undefined ? { args: [...s.args] } : {}),
+            ...(s.url !== undefined ? { url: s.url } : {}),
+            enabled: s.enabled,
+            ...(s.enabledRoots !== undefined ? { enabledRoots: [...s.enabledRoots] } : {}),
+            ...(s.credentialRef !== undefined ? { credentialRef: { ...s.credentialRef } } : {}),
+          })),
+        )
+      ) {
+        return false
+      }
+      await this.persist(normalizedServers, false)
+      this.replaceServers(normalizedServers)
+      await this.cleanupOrphanRevisions(referencedCredentialIds(this.servers))
+      return true
+    })
+  }
+
+  private async persist(servers: StoredMcpServer[], notify = true): Promise<void> {
     await this.writeConfig(this.configPath, {
       schemaVersion: CONFIG_SCHEMA_VERSION,
       servers: servers.map(cloneStoredServer),
     })
+    if (notify) this.notifyChanged()
   }
 
   private assertMutable(): void {

@@ -52,6 +52,15 @@ import { registerWechatIPC } from '../ipc/wechat-ipc'
 import { SettingsService } from '../settings/settings-service'
 import { activateInstalledManagedClaude, registerSettingsIpc } from '../settings/settings-ipc'
 import { SettingsWorkspaceSyncService } from '../settings/settings-workspace-sync'
+import {
+  attachBotDefaultsSyncAdapter,
+  attachDataAndCloudSyncAdapter,
+  attachMcpServersSyncAdapter,
+  attachModelsAndProvidersSyncAdapter,
+  attachRemoteAndHostsSyncAdapter,
+  attachRolesSyncAdapter,
+  attachWebSearchSyncAdapter,
+} from '../settings/settings-domain-sync-adapters'
 import { settingsIpcEvents } from '../../shared/ipc/settings'
 import { bindSpaceSource } from '../agent-core/tools/space-source-protection'
 import { PersonalAppRuntime } from '../personal-app/personal-app-runtime'
@@ -457,6 +466,8 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   runtime.workspaceStateService?.setSettingsWorkspaceReadyListener(undefined)
   runtime.workspaceStateService?.setBriefChangeListener(undefined)
   runtime.workspaceStateService = null
+  runtime.settingsDomainSyncCleanup?.()
+  runtime.settingsDomainSyncCleanup = null
   runtime.settingsWorkspaceSync = null
   runtime.settingsExternalApplier = null
   runtime.workbenchTabModel = null
@@ -2084,11 +2095,71 @@ export async function bootstrapMainProcessServices(
   console.log(`[CCLink Studio] 更新服务已初始化 (provider=${provider.id})`)
 
   await bootstrapOptionalMainServices(runtime)
+
+  runtime.settingsDomainSyncCleanup?.()
+  runtime.settingsDomainSyncCleanup = null
+  if (runtime.settingsWorkspaceSync) {
+    const sync = runtime.settingsWorkspaceSync
+    const domainCleanups: Array<() => void> = []
+    if (runtime.settingsService) {
+      domainCleanups.push(
+        attachModelsAndProvidersSyncAdapter(sync, {
+          settingsService: runtime.settingsService,
+          modelConnections: runtime.credentialService?.connections ?? null,
+          openCode: runtime.runtimeComponentManager?.openCode ?? null,
+          applyLegacyClaudeUpdate: async (partial) => {
+            if (runtime.settingsExternalApplier) {
+              return runtime.settingsExternalApplier(partial)
+            }
+            try {
+              await runtime.settingsService!.applyValidatedFileSync(partial)
+              return { ok: true }
+            } catch (error) {
+              return {
+                ok: false,
+                code: 'APPLY_FAILED',
+                message: error instanceof Error ? error.message : String(error),
+              }
+            }
+          },
+        }),
+      )
+    }
+    if (runtime.webSearchService) {
+      domainCleanups.push(attachWebSearchSyncAdapter(sync, runtime.webSearchService))
+    }
+    if (runtime.mcpClientMgr) {
+      domainCleanups.push(attachMcpServersSyncAdapter(sync, runtime.mcpClientMgr))
+    }
+    domainCleanups.push(attachBotDefaultsSyncAdapter(sync, ownerPreferences))
+    if (runtime.agentRoleRegistry) {
+      domainCleanups.push(attachRolesSyncAdapter(sync, runtime.agentRoleRegistry))
+    }
+    if (runtime.hostService) {
+      domainCleanups.push(
+        attachRemoteAndHostsSyncAdapter(sync, {
+          hostService: runtime.hostService,
+          codexHostConnections: runtime.codexHostConnections,
+        }),
+      )
+    }
+    domainCleanups.push(
+      attachDataAndCloudSyncAdapter(sync, {
+        dataSourceService: runtime.dataSourceService,
+        cloudService: runtime.cloudService ?? null,
+      }),
+    )
+    runtime.settingsDomainSyncCleanup = () => {
+      for (const cleanup of domainCleanups) cleanup()
+    }
+  }
 }
 
 export async function shutdownMainProcessServices(
   runtime: CclinkStudioRuntimeState,
 ): Promise<void> {
+  runtime.settingsDomainSyncCleanup?.()
+  runtime.settingsDomainSyncCleanup = null
   if (runtime.ownerArchiveTimer) clearInterval(runtime.ownerArchiveTimer)
   runtime.ownerArchiveTimer = null
   await runShutdownStep('OwnerRuntime', () => runtime.ownerRuntime?.dispose())

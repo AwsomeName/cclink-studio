@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   OPEN_CODE_KEY,
@@ -56,6 +56,7 @@ export class OpenCodeManager {
   private load?: Promise<void>
   private grants = new Map<string, string>()
   private invalid = false
+  private readonly changeListeners = new Set<() => void>()
   constructor(
     private readonly root: string,
     private readonly credentials?: Pick<
@@ -63,6 +64,23 @@ export class OpenCodeManager {
       'resolveCredential' | 'setCredential' | 'removeCredential' | 'connections'
     >,
   ) {}
+
+  onDidChange(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  private notifyChanged(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[OpenCodeManager] 变更监听器异常:', error)
+      }
+    }
+  }
   get legacyPreferences() {
     return this.preferences
   }
@@ -209,9 +227,53 @@ export class OpenCodeManager {
         await writeFile(path + '.tmp', JSON.stringify(input), { mode: 0o600 })
         await rename(path + '.tmp', path)
         this.preferences = input
+        this.notifyChanged()
       }
       this.grants.clear()
       return await this.status()
+    } finally {
+      this.mutating = false
+    }
+  }
+
+  async applyDeclarativePreferences(
+    next: { model: string; effort: OpenCodeSettings['effort'] } | null,
+  ): Promise<boolean> {
+    await this.init()
+    const current = this.preferences
+      ? { model: this.preferences.model, effort: this.preferences.effort }
+      : null
+    if (JSON.stringify(current) === JSON.stringify(next)) {
+      return false
+    }
+    if (this.mutating || this.controller || this.users) {
+      throw Error('RUNTIME_SWITCH_PENDING: 请等待 OpenCode 任务结束后再修改偏好')
+    }
+    this.mutating = true
+    try {
+      const path = join(this.root, 'preferences.json')
+      if (!next) {
+        await unlink(path).catch((err: NodeJS.ErrnoException) => {
+          if (err.code !== 'ENOENT') throw err
+        })
+        this.preferences = undefined
+      } else {
+        const currentStatus = await this.status()
+        if (currentStatus.models.length > 0 && !currentStatus.models.includes(next.model)) {
+          throw Error(`OpenCode 模型 "${next.model}" 不在当前可用模型列表中`)
+        }
+        const saved: OpenCodeSettings = {
+          action: 'select',
+          model: next.model,
+          effort: next.effort,
+        }
+        await mkdir(this.root, { recursive: true, mode: 0o700 })
+        await writeFile(path + '.tmp', JSON.stringify(saved), { mode: 0o600 })
+        await rename(path + '.tmp', path)
+        this.preferences = saved
+      }
+      this.grants.clear()
+      return true
     } finally {
       this.mutating = false
     }

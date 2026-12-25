@@ -9,6 +9,7 @@ import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
 import { RemoteDevicesSection } from './RemoteDevicesSection'
 import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSidebar'
 import { AgentRolesSidebar } from '../../features/agent-roles/AgentRolesSidebar'
+import { notifyAgentRolesChanged } from '../../features/agent-profiles/use-agent-profiles'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AppSettings, CadBackend } from '@shared/ipc/settings'
@@ -31,6 +32,7 @@ import type { CadBackendStatus, CadCacheStatus } from '@shared/ipc/cad'
 import type { CredentialMetadata, CredentialServiceStatus } from '@shared/ipc/credentials'
 import { useSettingsStore } from '../../stores'
 import { stepAppZoomLevel, updateAppZoomLevel } from '../../stores/settings-store'
+import { refreshMcp } from '../../stores/external-mcp-store'
 import { registerSettingsLeaveGuard, useAppPageStore } from '../../stores/app-page-store'
 import { useThemeStore, type Theme } from '../../stores/theme-store'
 import {
@@ -354,6 +356,7 @@ export function SettingsPage({
   const revealTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
   const settings = useSettingsStore((state) => state.settings)
   const syncDiagnostics = useSettingsStore((state) => state.syncDiagnostics)
+  const fileSyncRevision = useSettingsStore((state) => state.fileSyncRevision)
   const loading = useSettingsStore((state) => state.loading)
   const error = useSettingsStore((state) => state.error)
   const loadSettings = useSettingsStore((state) => state.loadSettings)
@@ -459,6 +462,28 @@ export function SettingsPage({
   useEffect(() => {
     if (activeSection === 'connections') void refreshClaudeRuntimeStatus()
   }, [activeSection, refreshClaudeRuntimeStatus])
+
+  const connectionsBusy = connectionBusy || credentialBusy || secretBusy || claudeRuntimeBusy
+  const [domainViewRevision, setDomainViewRevision] = useState(0)
+  useEffect(() => {
+    if (fileSyncRevision === 0) return
+    notifyAgentRolesChanged()
+    void refreshMcp().catch(() => undefined)
+    if (!connectionDirty && !connectionsBusy) {
+      setDomainViewRevision(fileSyncRevision)
+      if (activeSection === 'connections') {
+        void refreshConnections()
+        void refreshClaudeRuntimeStatus()
+      }
+    }
+  }, [
+    fileSyncRevision,
+    connectionDirty,
+    connectionsBusy,
+    activeSection,
+    refreshConnections,
+    refreshClaudeRuntimeStatus,
+  ])
 
   const searchResults = useMemo(
     () => (searchQuery.trim() ? searchSettings(searchQuery) : []),
@@ -671,8 +696,6 @@ export function SettingsPage({
     ;(target.key === 'externalMcp' ? row : (control ?? row)).focus({ preventScroll: true })
     return () => row.classList.remove('settings-search-hit')
   }, [target])
-
-  const connectionsBusy = connectionBusy || credentialBusy || secretBusy || claudeRuntimeBusy
 
   // 外观页名称与图标草稿的唯一离开守卫：侧栏、搜索、外部定向和返回工作台共用。
   const draftRef = useRef<PersonalizationDraftHandle | null>(null)
@@ -895,20 +918,20 @@ export function SettingsPage({
           <p className="settings-description">
             复用原角色库。角色用于会话与任务，不改变当前项目类型。
           </p>
-          <AgentRolesSidebar />
+          <AgentRolesSidebar key={domainViewRevision} />
         </section>
       )}
       {activeSection === 'data-connections' && (
         <section className="settings-section">
           <h2>数据源连接</h2>
-          <DataSourcesPanel configuration />
+          <DataSourcesPanel key={domainViewRevision} configuration />
         </section>
       )}
       {(activeSection === 'cclink' ||
         activeSection === 'codexhost' ||
         activeSection === 'studio-pairing') && (
         <RemoteDevicesSection
-          key={activeSection}
+          key={`${activeSection}:${domainViewRevision}`}
           service={activeSection}
           initialIncoming={location.hostTarget === 'incoming'}
           onManageHost={() => navigateSettings('components', undefined, undefined, 'component')}
@@ -1040,7 +1063,7 @@ export function SettingsPage({
 
       {activeSection === 'owner-defaults' && (
         <div className="owner-dialog own-global-defaults">
-          <OwnerSettings />
+          <OwnerSettings key={domainViewRevision} />
         </div>
       )}
       {activeSection === 'components' && (
@@ -1072,7 +1095,7 @@ export function SettingsPage({
         activeSection === 'agent-models' ||
         activeSection === 'search-service') && (
         <ProviderSettings
-          key={formKey}
+          key={`${formKey}:${domainViewRevision}`}
           section={activeSection}
           selected={focusProvider}
           agent={connectionService === 'claude' ? 'claude' : 'opencode'}
@@ -1089,6 +1112,7 @@ export function SettingsPage({
       )}
       {activeSection === 'connections' && (
         <ApiConnectionsSettings
+          key={domainViewRevision}
           service={connectionService}
           busy={connectionsBusy}
           onSelectService={(service) => navigateSettings('connections', service)}

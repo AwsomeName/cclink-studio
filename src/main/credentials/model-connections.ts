@@ -34,11 +34,29 @@ export class ModelConnections {
   private held = new Map<string, number>()
   private search?: WebSearchService
   private searchSource?: 'own' | 'agent'
+  private readonly changeListeners = new Set<() => void>()
   constructor(
     private readonly credentials: CredentialService,
     private readonly legacy: () => Legacy,
     private readonly openSettings: () => OpenCodeSettings | undefined,
   ) {}
+
+  onDidChange(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  private notifyChanged(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[ModelConnections] 变更监听器异常:', error)
+      }
+    }
+  }
   attachSearch(search: WebSearchService) {
     this.search = search
     this.searchSource = search.connectionSnapshot().keySource
@@ -203,7 +221,12 @@ export class ModelConnections {
   get busy() {
     return !!this.changing || this.held.size > 0 || !!this.search?.activeRequests
   }
-  private async commit(resetSearch: boolean, write: () => Promise<unknown>, clearAll = false) {
+  private async commit(
+    resetSearch: boolean,
+    write: () => Promise<unknown>,
+    clearAll = false,
+    notify = true,
+  ) {
     // Recheck after asynchronous provider checks, before touching either store.
     if (this.changing) throw Error('连接正在更新，请稍后重试')
     if (resetSearch && this.search?.activeRequests) throw Error('联网搜索正在使用密钥，请稍后再试')
@@ -219,6 +242,119 @@ export class ModelConnections {
     } finally {
       this.changing = false
     }
+    if (notify) this.notifyChanged()
+  }
+
+  toDeclarativeConnections(): ModelConnection[] {
+    return this.entries().map((entry) => structuredClone(entry.item))
+  }
+
+  async applyDeclarativeConnections(nextItems: ModelConnection[]): Promise<boolean> {
+    const entries = this.entries()
+    const currentItems = entries.map((entry) => entry.item)
+    if (JSON.stringify(currentItems) === JSON.stringify(nextItems)) {
+      return false
+    }
+    if (this.busy) {
+      throw Error('RUNTIME_SWITCH_PENDING: 模型连接或密钥正在使用，请等待当前任务结束后再修改')
+    }
+    const entryById = new Map(entries.map((entry) => [entry.item.id, entry]))
+    if (nextItems.length !== entries.length || nextItems.some((item) => !entryById.has(item.id))) {
+      throw Error(
+        '添加或删除服务商 API Key 必须在 Studio「服务商与密钥」界面操作；配置文件仅支持修改账户标签、模型与推理绑定',
+      )
+    }
+    const seenIds = new Set<string>()
+    const seenLabels = new Set<string>()
+    const providerConsumerOwner = new Map<string, string>()
+    const preferredConsumerOwner = new Map<Consumer, string>()
+
+    const normalizedItems: ModelConnection[] = nextItems.map((candidate) => {
+      if (seenIds.has(candidate.id)) throw Error(`连接 ID "${candidate.id}" 重复`)
+      seenIds.add(candidate.id)
+      const existing = entryById.get(candidate.id)!
+      if (candidate.provider !== existing.item.provider) {
+        throw Error(`不能通过配置文件更改连接 "${existing.item.label}" 的服务商类型`)
+      }
+      if (JSON.stringify(candidate.models) !== JSON.stringify(existing.item.models)) {
+        throw Error(
+          `连接 "${candidate.label}" 的可用模型列表由在线密钥验证决定，不能通过配置文件手工增改 models`,
+        )
+      }
+      const labelKey = `${candidate.provider}:${candidate.label}`
+      if (seenLabels.has(labelKey)) {
+        throw Error(`同一服务商下账户名称 "${candidate.label}" 不能重复`)
+      }
+      seenLabels.add(labelKey)
+
+      const nextBindings: ModelConnection['bindings'] = {}
+      for (const consumer of consumers) {
+        const binding = candidate.bindings[consumer]
+        if (!binding) continue
+        if (!providerConsumers[candidate.provider].includes(consumer)) {
+          throw Error(`服务商 ${candidate.provider} 不支持 ${consumer} 用途`)
+        }
+        const expectedModel = consumer === 'search' ? 'search' : binding.model
+        if (consumer !== 'search' && !existing.item.models.includes(expectedModel)) {
+          throw Error(`模型 "${expectedModel}" 不在账户 "${candidate.label}" 已验证的模型列表中`)
+        }
+        if (!optionsFor(candidate.provider, consumer).includes(binding.effort)) {
+          throw Error(`推理强度 "${binding.effort}" 不适用于 ${candidate.provider} / ${consumer}`)
+        }
+        const pcKey = `${candidate.provider}:${consumer}`
+        if (providerConsumerOwner.has(pcKey)) {
+          throw Error(`同一服务商下不能同时将多个账户绑定到同一用途 (${consumer})`)
+        }
+        providerConsumerOwner.set(pcKey, candidate.id)
+        const preferred = consumer === 'search' ? true : binding.preferred
+        if (preferred) {
+          if (preferredConsumerOwner.has(consumer)) {
+            throw Error(`同一用途 (${consumer}) 最多只能有一个首选 (preferred) 连接`)
+          }
+          preferredConsumerOwner.set(consumer, candidate.id)
+        }
+        nextBindings[consumer] = {
+          model: expectedModel,
+          effort: binding.effort,
+          preferred,
+          generation: existing.item.bindings[consumer]?.generation ?? binding.generation,
+        }
+      }
+
+      return storedConnection.parse({
+        id: existing.item.id,
+        rev: existing.item.rev,
+        provider: existing.item.provider,
+        label: candidate.label,
+        models: [...existing.item.models],
+        bindings: nextBindings,
+      })
+    })
+
+    const oldSearchOwner = currentItems.find((item) => item.bindings.search)?.id ?? null
+    const newSearchOwner = normalizedItems.find((item) => item.bindings.search)?.id ?? null
+    const resetSearch = oldSearchOwner !== newSearchOwner
+
+    await this.commit(
+      resetSearch,
+      () =>
+        this.credentials.updateConnections((records) => {
+          const secrets = new Map(entries.map((e) => [e.item.id, records[e.source]?.fields.apiKey]))
+          for (const { source } of entries) delete records[source]
+          for (const item of normalizedItems) {
+            const key = secrets.get(item.id)
+            if (!key) throw Error('密钥已变更')
+            records[item.id] = {
+              kind: 'api-key',
+              fields: { apiKey: key, connection: JSON.stringify(storedConnection.parse(item)) },
+              updatedAt: new Date().toISOString(),
+            }
+          }
+        }),
+      false,
+      false,
+    )
+    return true
   }
   async resetLegacyClaude() {
     // Settings reset deletes only the legacy slot. Shared provider accounts survive.

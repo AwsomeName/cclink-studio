@@ -14,6 +14,7 @@ import type {
   AgentRoleSummary,
 } from '../../shared/agent-role'
 import { agentRoleDraftSchema } from '../../shared/ipc/agent-schema'
+import type { RolesDeclarativeSettings } from '../../shared/settings-declarative-schema'
 import { BuiltinAgentSkillRegistry } from './agent-skill-registry'
 import {
   AGENT_PROFILE_PROMPT_COMPILER_VERSION,
@@ -357,11 +358,29 @@ export class AgentRoleRegistry {
   private readonly builtin = new BuiltinAgentRoleRegistry()
   private snapshot: LocalAgentRoleSnapshot = emptySnapshot()
   private readonly pendingImports = new Map<string, PendingImport>()
+  private readonly changeListeners = new Set<() => void>()
 
   constructor(
     private readonly store = new AgentRoleStore(),
     readonly skills = new BuiltinAgentSkillRegistry(),
   ) {}
+
+  onDidChange(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  private notifyChanged(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[AgentRoleRegistry] 变更监听器异常:', error)
+      }
+    }
+  }
 
   async load(): Promise<void> {
     this.snapshot = await this.store.load()
@@ -679,9 +698,31 @@ export class AgentRoleRegistry {
       ?.versions.find((version) => version.version === ref.version)
   }
 
-  private async commit(next: LocalAgentRoleSnapshot): Promise<void> {
+  toDeclarativeSettings(): RolesDeclarativeSettings {
+    return structuredClone(this.snapshot)
+  }
+
+  async applyDeclarativeSettings(input: RolesDeclarativeSettings): Promise<boolean> {
+    const builtinIds = new Set(this.builtin.list().map((role) => role.roleId))
+    for (const record of input.roles) {
+      if (builtinIds.has(record.roleId)) {
+        throw new Error(
+          `内置角色 "${record.roleId}" 只读，不能在 roles.json 中覆盖；请使用新的自定义 roleId`,
+        )
+      }
+    }
+    const normalized = parseSnapshot(input)
+    if (JSON.stringify(this.snapshot) === JSON.stringify(normalized)) {
+      return false
+    }
+    await this.commit(normalized, false)
+    return true
+  }
+
+  private async commit(next: LocalAgentRoleSnapshot, notify = true): Promise<void> {
     await this.store.save(next)
     this.snapshot = next
+    if (notify) this.notifyChanged()
   }
 
   private prunePendingImports(): void {

@@ -4,6 +4,7 @@ import { lstat, open, realpath, rename, unlink, writeFile } from 'node:fs/promis
 import { dirname, join } from 'node:path'
 import type { ZodError } from 'zod'
 import {
+  ALL_DECLARATIVE_SETTINGS_FILES,
   buildSettingsAgentsMarkdown,
   diffGeneralDeclarativeSettings,
   diffKeybindingsDeclarativeSettings,
@@ -14,6 +15,7 @@ import {
   SETTINGS_KEYBINDINGS_FILE,
   toGeneralDeclarativeSettings,
   toKeybindingsDeclarativeSettings,
+  type DeclarativeSettingsFileName,
 } from '../../shared/settings-declarative-schema'
 import type {
   AppSettings,
@@ -29,12 +31,31 @@ import {
 
 const MAX_DECLARATIVE_FILE_BYTES = 256 * 1024
 const DEFAULT_WATCH_DEBOUNCE_MS = 150
-const WATCHED_DECLARATIVE_FILES = [SETTINGS_GENERAL_FILE, SETTINGS_KEYBINDINGS_FILE] as const
-type DeclarativeFileName = (typeof WATCHED_DECLARATIVE_FILES)[number]
+const CORE_DECLARATIVE_FILES = [SETTINGS_GENERAL_FILE, SETTINGS_KEYBINDINGS_FILE] as const
+const MAX_DIAGNOSTIC_ISSUES = 64
 
 export type ExternalSettingsApplyOutcome =
   | { ok: true }
   | { ok: false; code: 'RUNTIME_SWITCH_PENDING' | 'APPLY_FAILED'; message: string }
+
+export type DeclarativeDomainValidationOutcome =
+  | { ok: true; changed: boolean }
+  | {
+      ok: false
+      status: 'invalid' | 'blocked' | 'degraded'
+      issues: SettingsSyncIssue[]
+    }
+
+export interface DeclarativeDomainHandler {
+  file: DeclarativeSettingsFileName
+  /** 序列化主进程权威内存状态（严格不含任何明文密钥或运行态账本）。 */
+  serialize: () => Promise<string> | string
+  /** 校验外部/Agent JSON（已完成语法解析与通用密钥扫描）并增量热应用到主进程服务。 */
+  validateAndApply: (
+    rawJson: unknown,
+    context: { isInitialAttach: boolean; nowIso: string },
+  ) => Promise<DeclarativeDomainValidationOutcome>
+}
 
 export interface SettingsWorkspaceSyncDependencies {
   getSettings: () => AppSettings
@@ -48,7 +69,7 @@ function sha256(content: string): string {
   return createHash('sha256').update(content, 'utf8').digest('hex')
 }
 
-function formatZodIssues(
+export function formatZodIssues(
   fileName: string,
   error: ZodError,
   detectedAt: string,
@@ -66,7 +87,7 @@ export const EMPTY_SETTINGS_SYNC_DIAGNOSTICS: SettingsSyncDiagnosticsSnapshot = 
   workspacePath: null,
   bound: false,
   watching: false,
-  files: WATCHED_DECLARATIVE_FILES.map((file) => ({
+  files: CORE_DECLARATIVE_FILES.map((file) => ({
     file,
     status: 'uninitialized',
     revision: null,
@@ -84,18 +105,94 @@ export class SettingsWorkspaceSyncService {
   private watcher: FSWatcher | null = null
   private disposed = false
   private queue: Promise<void> = Promise.resolve()
-  private readonly timers = new Map<DeclarativeFileName, ReturnType<typeof setTimeout>>()
+  private readonly handlers = new Map<DeclarativeSettingsFileName, DeclarativeDomainHandler>()
+  private readonly timers = new Map<DeclarativeSettingsFileName, ReturnType<typeof setTimeout>>()
   private readonly lastSelfWriteDigest = new Map<string, string>()
-  private readonly lastMemoryProjectionDigest = new Map<DeclarativeFileName, string>()
-  private readonly fileStates = new Map<DeclarativeFileName, SettingsDeclarativeFileState>()
-  private readonly fileIssues = new Map<DeclarativeFileName, SettingsSyncIssue[]>()
+  private readonly lastMemoryProjectionDigest = new Map<DeclarativeSettingsFileName, string>()
+  private readonly fileStates = new Map<DeclarativeSettingsFileName, SettingsDeclarativeFileState>()
+  private readonly fileIssues = new Map<DeclarativeSettingsFileName, SettingsSyncIssue[]>()
   private readonly debounceMs: number
   private readonly now: () => Date
 
   constructor(private readonly deps: SettingsWorkspaceSyncDependencies) {
     this.debounceMs = deps.debounceMs ?? DEFAULT_WATCH_DEBOUNCE_MS
     this.now = deps.now ?? (() => new Date())
-    for (const file of WATCHED_DECLARATIVE_FILES) {
+    this.registerCoreSettingsHandlers()
+  }
+
+  private registeredFiles(): DeclarativeSettingsFileName[] {
+    return ALL_DECLARATIVE_SETTINGS_FILES.filter((file) => this.handlers.has(file))
+  }
+
+  private registerCoreSettingsHandlers(): void {
+    for (const file of CORE_DECLARATIVE_FILES) {
+      this.ensureFileStateEntry(file)
+      this.handlers.set(file, {
+        file,
+        serialize: () => this.serializeCoreDeclarativeFile(file, this.deps.getSettings()),
+        validateAndApply: async (rawJson, { nowIso }) => {
+          const currentSettings = this.deps.getSettings()
+          let diff: Partial<AppSettings>
+          if (file === SETTINGS_GENERAL_FILE) {
+            const parsed = generalDeclarativeSettingsSchema.safeParse(rawJson)
+            if (!parsed.success) {
+              return {
+                ok: false,
+                status: 'invalid',
+                issues: formatZodIssues(file, parsed.error, nowIso),
+              }
+            }
+            diff = diffGeneralDeclarativeSettings(currentSettings, parsed.data)
+          } else {
+            const parsed = keybindingsDeclarativeSettingsSchema.safeParse(rawJson)
+            if (!parsed.success) {
+              return {
+                ok: false,
+                status: 'invalid',
+                issues: formatZodIssues(file, parsed.error, nowIso),
+              }
+            }
+            diff = diffKeybindingsDeclarativeSettings(currentSettings, parsed.data)
+          }
+
+          if (Object.keys(diff).length === 0) {
+            return { ok: true, changed: false }
+          }
+
+          const privilegeIssues = checkDeclarativeSettingsPrivilegeEscalation(
+            currentSettings,
+            diff,
+            file,
+            nowIso,
+          )
+          if (privilegeIssues.length > 0) {
+            return { ok: false, status: 'blocked', issues: privilegeIssues }
+          }
+
+          const outcome = await this.deps.applyExternalUpdate(diff)
+          if (!outcome.ok) {
+            return {
+              ok: false,
+              status: outcome.code === 'RUNTIME_SWITCH_PENDING' ? 'degraded' : 'invalid',
+              issues: [
+                {
+                  file,
+                  fieldPath: Object.keys(diff)[0] ?? '$',
+                  code: outcome.code,
+                  message: outcome.message,
+                  detectedAt: nowIso,
+                },
+              ],
+            }
+          }
+          return { ok: true, changed: true }
+        },
+      })
+    }
+  }
+
+  private ensureFileStateEntry(file: DeclarativeSettingsFileName): void {
+    if (!this.fileStates.has(file)) {
       this.fileStates.set(file, {
         file,
         status: 'uninitialized',
@@ -106,15 +203,34 @@ export class SettingsWorkspaceSyncService {
     }
   }
 
+  /**
+   * 注册领域声明文件同步处理器。若设置空间已绑定，立即在串行队列中完成首次物化或离线对账。
+   */
+  registerDomainHandler(handler: DeclarativeDomainHandler): void {
+    if (this.disposed) return
+    this.ensureFileStateEntry(handler.file)
+    this.handlers.set(handler.file, handler)
+    if (this.workspacePath) {
+      const expectedRoot = this.workspacePath
+      void this.enqueue(async () => {
+        if (this.disposed || this.workspacePath !== expectedRoot) return
+        if (this.handlers.get(handler.file) !== handler) return
+        await this.initializeOrReconcileFile(expectedRoot, handler.file)
+        this.emitDiagnostics()
+      })
+    }
+  }
+
   getDiagnostics(): SettingsSyncDiagnosticsSnapshot {
+    const activeFiles = this.registeredFiles()
     return {
       workspacePath: this.workspacePath,
       bound: this.workspacePath !== null,
       watching: this.watcher !== null,
-      files: WATCHED_DECLARATIVE_FILES.map((file) => ({ ...this.fileStates.get(file)! })),
-      issues: WATCHED_DECLARATIVE_FILES.flatMap((file) =>
-        (this.fileIssues.get(file) ?? []).map((issue) => ({ ...issue })),
-      ),
+      files: activeFiles.map((file) => ({ ...this.fileStates.get(file)! })),
+      issues: activeFiles
+        .flatMap((file) => (this.fileIssues.get(file) ?? []).map((issue) => ({ ...issue })))
+        .slice(0, MAX_DIAGNOSTIC_ISSUES),
     }
   }
 
@@ -134,7 +250,7 @@ export class SettingsWorkspaceSyncService {
       this.workspacePath = canonicalRoot
 
       await this.materializeAgentsGuide(canonicalRoot)
-      for (const file of WATCHED_DECLARATIVE_FILES) {
+      for (const file of this.registeredFiles()) {
         await this.initializeOrReconcileFile(canonicalRoot, file)
       }
       this.startWatcher(canonicalRoot)
@@ -143,49 +259,96 @@ export class SettingsWorkspaceSyncService {
   }
 
   /**
-   * 当主进程设置通过可信 UI IPC 更新后，按声明式字段投影同步落盘。
+   * 当主进程核心设置通过可信 UI IPC 更新后，按声明式字段投影同步落盘。
    * 若仅变化了 `lastWorkspacePath` 等仅留 `userData` 的运行态字段，则跳过写盘。
    */
-  async syncFromMemory(settings: AppSettings): Promise<void> {
+  async syncFromMemory(settings?: AppSettings): Promise<void> {
     if (this.disposed || !this.workspacePath) return
     await this.enqueue(async () => {
       const root = this.workspacePath
       if (this.disposed || !root) return
       let changed = false
-      for (const file of WATCHED_DECLARATIVE_FILES) {
-        const currentStatus = this.fileStates.get(file)?.status
-        // 遵守 ADR 0094 不变量：磁盘文件处于 invalid / blocked 时绝不反向覆盖用户或 Agent 编辑中的文件。
-        if (currentStatus === 'invalid' || currentStatus === 'blocked') {
-          continue
-        }
-        const serialized = this.serializeDeclarativeFile(file, settings)
-        const digest = sha256(serialized)
-        if (this.lastMemoryProjectionDigest.get(file) === digest) {
-          continue
-        }
-        try {
-          await this.writeDeclarativeFileAtomically(root, file, serialized, digest)
-          this.lastMemoryProjectionDigest.set(file, digest)
-          this.setFileState(file, 'synced', digest, [])
-          changed = true
-        } catch (error) {
-          const nowIso = this.now().toISOString()
-          this.setFileState(file, 'degraded', this.fileStates.get(file)?.revision ?? null, [
-            {
-              file,
-              fieldPath: '$',
-              code: 'APPLY_FAILED',
-              message:
-                '设置已生效并保存在 userData，但同步写入设置空间文件失败：' +
-                (error instanceof Error ? error.message : String(error)),
-              detectedAt: nowIso,
-            },
-          ])
+      const effectiveSettings = settings ?? this.deps.getSettings()
+      for (const file of CORE_DECLARATIVE_FILES) {
+        const serialized = this.serializeCoreDeclarativeFile(file, effectiveSettings)
+        if (await this.syncSerializedFileLocked(root, file, serialized)) {
           changed = true
         }
       }
       if (changed) this.emitDiagnostics()
     })
+  }
+
+  /**
+   * 当指定领域服务通过可信 UI IPC 更新后，同步刷新其对应的声明式配置文件。
+   */
+  async syncDomainFromMemory(file: DeclarativeSettingsFileName): Promise<void> {
+    if (this.disposed || !this.workspacePath) return
+    await this.enqueue(async () => {
+      const root = this.workspacePath
+      if (this.disposed || !root) return
+      const handler = this.handlers.get(file)
+      if (!handler) return
+      const currentStatus = this.fileStates.get(file)?.status
+      if (currentStatus === 'invalid' || currentStatus === 'blocked') return
+      let serialized: string
+      try {
+        serialized = await handler.serialize()
+      } catch (error) {
+        const nowIso = this.now().toISOString()
+        this.setFileState(file, 'degraded', this.fileStates.get(file)?.revision ?? null, [
+          {
+            file,
+            fieldPath: '$',
+            code: 'APPLY_FAILED',
+            message:
+              '序列化设置声明状态失败：' + (error instanceof Error ? error.message : String(error)),
+            detectedAt: nowIso,
+          },
+        ])
+        this.emitDiagnostics()
+        return
+      }
+      if (await this.syncSerializedFileLocked(root, file, serialized)) {
+        this.emitDiagnostics()
+      }
+    })
+  }
+
+  private async syncSerializedFileLocked(
+    root: string,
+    file: DeclarativeSettingsFileName,
+    serialized: string,
+  ): Promise<boolean> {
+    const currentStatus = this.fileStates.get(file)?.status
+    // 遵守 ADR 0094 不变量：磁盘文件处于 invalid / blocked 时绝不反向覆盖用户或 Agent 编辑中的文件。
+    if (currentStatus === 'invalid' || currentStatus === 'blocked') {
+      return false
+    }
+    const digest = sha256(serialized)
+    if (this.lastMemoryProjectionDigest.get(file) === digest) {
+      return false
+    }
+    try {
+      await this.writeDeclarativeFileAtomically(root, file, serialized, digest)
+      this.lastMemoryProjectionDigest.set(file, digest)
+      this.setFileState(file, 'synced', digest, [])
+      return true
+    } catch (error) {
+      const nowIso = this.now().toISOString()
+      this.setFileState(file, 'degraded', this.fileStates.get(file)?.revision ?? null, [
+        {
+          file,
+          fieldPath: '$',
+          code: 'APPLY_FAILED',
+          message:
+            '设置已生效并保存在 userData，但同步写入设置空间文件失败：' +
+            (error instanceof Error ? error.message : String(error)),
+          detectedAt: nowIso,
+        },
+      ])
+      return true
+    }
   }
 
   /** 立即对账所有受管声明文件（供测试与诊断手动触发）。 */
@@ -194,7 +357,7 @@ export class SettingsWorkspaceSyncService {
     await this.enqueue(async () => {
       const root = this.workspacePath
       if (this.disposed || !root) return
-      for (const file of WATCHED_DECLARATIVE_FILES) {
+      for (const file of this.registeredFiles()) {
         await this.reconcileExternalFileChange(root, file)
       }
       this.emitDiagnostics()
@@ -217,8 +380,8 @@ export class SettingsWorkspaceSyncService {
     try {
       this.watcher = watch(root, { persistent: false }, (_eventType, rawFilename) => {
         if (this.disposed || !rawFilename) return
-        const name = String(rawFilename)
-        if (name === SETTINGS_GENERAL_FILE || name === SETTINGS_KEYBINDINGS_FILE) {
+        const name = String(rawFilename) as DeclarativeSettingsFileName
+        if (this.handlers.has(name)) {
           this.scheduleFileReconcile(name)
         }
       })
@@ -233,7 +396,7 @@ export class SettingsWorkspaceSyncService {
     }
   }
 
-  private scheduleFileReconcile(file: DeclarativeFileName): void {
+  private scheduleFileReconcile(file: DeclarativeSettingsFileName): void {
     const existing = this.timers.get(file)
     if (existing) clearTimeout(existing)
     const timer = setTimeout(() => {
@@ -260,7 +423,10 @@ export class SettingsWorkspaceSyncService {
     this.watcher = null
   }
 
-  private serializeDeclarativeFile(file: DeclarativeFileName, settings: AppSettings): string {
+  private serializeCoreDeclarativeFile(
+    file: (typeof CORE_DECLARATIVE_FILES)[number],
+    settings: AppSettings,
+  ): string {
     const payload =
       file === SETTINGS_GENERAL_FILE
         ? toGeneralDeclarativeSettings(settings)
@@ -282,9 +448,13 @@ export class SettingsWorkspaceSyncService {
     await this.writeSafeAtomically(root, targetPath, nextContent, 0o644)
   }
 
-  private async initializeOrReconcileFile(root: string, file: DeclarativeFileName): Promise<void> {
-    const settings = this.deps.getSettings()
-    const serialized = this.serializeDeclarativeFile(file, settings)
+  private async initializeOrReconcileFile(
+    root: string,
+    file: DeclarativeSettingsFileName,
+  ): Promise<void> {
+    const handler = this.handlers.get(file)
+    if (!handler) return
+    const serialized = await handler.serialize()
     const memoryDigest = sha256(serialized)
     this.lastMemoryProjectionDigest.set(file, memoryDigest)
 
@@ -294,18 +464,19 @@ export class SettingsWorkspaceSyncService {
       this.setFileState(file, 'synced', memoryDigest, [])
       return
     }
-    await this.applyReadResult(file, readResult, true)
+    await this.applyReadResult(file, handler, readResult, true)
   }
 
   private async reconcileExternalFileChange(
     root: string,
-    file: DeclarativeFileName,
+    file: DeclarativeSettingsFileName,
   ): Promise<void> {
+    const handler = this.handlers.get(file)
+    if (!handler) return
     const readResult = await this.readSafeFile(root, file)
     if (readResult.kind === 'missing') {
       // 原子保存过程中可能短暂观察到 ENOENT，或用户误删文件；重新从当前主进程状态补齐，不丢失运行配置。
-      const settings = this.deps.getSettings()
-      const serialized = this.serializeDeclarativeFile(file, settings)
+      const serialized = await handler.serialize()
       const digest = sha256(serialized)
       await this.writeDeclarativeFileAtomically(root, file, serialized, digest)
       this.lastMemoryProjectionDigest.set(file, digest)
@@ -315,11 +486,12 @@ export class SettingsWorkspaceSyncService {
     if (readResult.kind === 'ok' && this.lastSelfWriteDigest.get(file) === readResult.digest) {
       return
     }
-    await this.applyReadResult(file, readResult, false)
+    await this.applyReadResult(file, handler, readResult, false)
   }
 
   private async applyReadResult(
-    file: DeclarativeFileName,
+    file: DeclarativeSettingsFileName,
+    handler: DeclarativeDomainHandler,
     readResult: Exclude<
       Awaited<ReturnType<SettingsWorkspaceSyncService['readSafeFile']>>,
       { kind: 'missing' }
@@ -364,83 +536,35 @@ export class SettingsWorkspaceSyncService {
       return
     }
 
-    const currentSettings = this.deps.getSettings()
-    let diff: Partial<AppSettings>
-    if (file === SETTINGS_GENERAL_FILE) {
-      const parsed = generalDeclarativeSettingsSchema.safeParse(rawJson)
-      if (!parsed.success) {
-        this.setFileState(
+    let outcome: DeclarativeDomainValidationOutcome
+    try {
+      outcome = await handler.validateAndApply(rawJson, { isInitialAttach, nowIso })
+    } catch (error) {
+      this.setFileState(file, 'invalid', readResult.digest, [
+        {
           file,
-          'invalid',
-          readResult.digest,
-          formatZodIssues(file, parsed.error, nowIso),
-        )
-        return
-      }
-      diff = diffGeneralDeclarativeSettings(currentSettings, parsed.data)
-    } else {
-      const parsed = keybindingsDeclarativeSettingsSchema.safeParse(rawJson)
-      if (!parsed.success) {
-        this.setFileState(
-          file,
-          'invalid',
-          readResult.digest,
-          formatZodIssues(file, parsed.error, nowIso),
-        )
-        return
-      }
-      diff = diffKeybindingsDeclarativeSettings(currentSettings, parsed.data)
-    }
-
-    if (Object.keys(diff).length === 0) {
-      this.lastSelfWriteDigest.set(file, readResult.digest)
-      if (!isInitialAttach) {
-        const latestSerialized = this.serializeDeclarativeFile(file, currentSettings)
-        this.lastMemoryProjectionDigest.set(file, sha256(latestSerialized))
-      }
-      this.setFileState(file, 'synced', readResult.digest, [])
+          fieldPath: '$',
+          code: 'APPLY_FAILED',
+          message: error instanceof Error ? error.message : String(error),
+          detectedAt: nowIso,
+        },
+      ])
       return
     }
 
-    const privilegeIssues = checkDeclarativeSettingsPrivilegeEscalation(
-      currentSettings,
-      diff,
-      file,
-      nowIso,
-    )
-    if (privilegeIssues.length > 0) {
-      this.setFileState(file, 'blocked', readResult.digest, privilegeIssues)
-      return
-    }
-
-    const outcome = await this.deps.applyExternalUpdate(diff)
     if (!outcome.ok) {
-      this.setFileState(
-        file,
-        outcome.code === 'RUNTIME_SWITCH_PENDING' ? 'degraded' : 'invalid',
-        readResult.digest,
-        [
-          {
-            file,
-            fieldPath: Object.keys(diff)[0] ?? '$',
-            code: outcome.code,
-            message: outcome.message,
-            detectedAt: nowIso,
-          },
-        ],
-      )
+      this.setFileState(file, outcome.status, readResult.digest, outcome.issues)
       return
     }
 
-    const updatedSettings = this.deps.getSettings()
-    const updatedSerialized = this.serializeDeclarativeFile(file, updatedSettings)
+    const updatedSerialized = await handler.serialize()
     this.lastMemoryProjectionDigest.set(file, sha256(updatedSerialized))
     this.lastSelfWriteDigest.set(file, readResult.digest)
     this.setFileState(file, 'synced', readResult.digest, [])
   }
 
   private setFileState(
-    file: DeclarativeFileName,
+    file: DeclarativeSettingsFileName,
     status: SettingsDeclarativeFileStatus,
     revision: string | null,
     issues: SettingsSyncIssue[],
@@ -515,7 +639,7 @@ export class SettingsWorkspaceSyncService {
 
   private async writeDeclarativeFileAtomically(
     canonicalRoot: string,
-    file: DeclarativeFileName,
+    file: DeclarativeSettingsFileName,
     content: string,
     digest: string,
   ): Promise<void> {

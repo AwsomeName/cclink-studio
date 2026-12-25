@@ -19,6 +19,7 @@ import type {
   UpdateDataSourceInput,
 } from './types'
 import type { CredentialService } from '../credentials/credential-service'
+import type { DataAndCloudDeclarativeSettings } from '../../shared/settings-declarative-schema'
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const DEFAULT_MAX_ROWS = 100
@@ -74,6 +75,7 @@ export class DataSourceService {
   private readonly savedQueryStore: SavedQueryStore
   private readonly auditLog: DataSourceAuditLog
   private readonly adapterRegistry: DataSourceAdapterRegistry
+  private readonly changeListeners = new Set<() => void>()
 
   constructor(
     private readonly credentialService: CredentialService,
@@ -85,6 +87,23 @@ export class DataSourceService {
     this.adapterRegistry = options.adapterRegistry ?? new DataSourceAdapterRegistry()
     if (!options.adapterRegistry) {
       this.adapterRegistry.register(new ElasticsearchAdapter())
+    }
+  }
+
+  onDidChange(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => {
+      this.changeListeners.delete(listener)
+    }
+  }
+
+  private notifyChanged(): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[DataSourceService] 变更监听器异常:', error)
+      }
     }
   }
 
@@ -131,7 +150,9 @@ export class DataSourceService {
     if (input.secret) {
       await this.saveSecret(id, input.secret)
     }
-    return this.configStore.upsert(config)
+    const created = await this.configStore.upsert(config)
+    this.notifyChanged()
+    return created
   }
 
   async updateSource(id: string, patch: UpdateDataSourceInput): Promise<DataSourceConfig> {
@@ -157,7 +178,9 @@ export class DataSourceService {
     if (patch.secret) {
       await this.saveSecret(id, patch.secret)
     }
-    return this.configStore.upsert(updated)
+    const saved = await this.configStore.upsert(updated)
+    this.notifyChanged()
+    return saved
   }
 
   async deleteSource(id: string): Promise<void> {
@@ -170,6 +193,88 @@ export class DataSourceService {
       if (!stillReferenced) await this.credentialService.removeCredential(existing.authRef)
     }
     await this.savedQueryStore.removeBySource(id)
+    this.notifyChanged()
+  }
+
+  async toDeclarativeSources(): Promise<DataAndCloudDeclarativeSettings['dataSources']> {
+    const sources = await this.listSources()
+    return sources.map((source) => ({
+      id: source.id,
+      type: source.type,
+      scope: source.scope,
+      name: source.name,
+      endpoint: source.endpoint,
+      ...(source.defaultCollection ? { defaultCollection: source.defaultCollection } : {}),
+      ...(source.authRef ? { authRef: source.authRef } : {}),
+      readOnly: true,
+      ...(source.timeoutMs !== undefined ? { timeoutMs: source.timeoutMs } : {}),
+      ...(source.maxRows !== undefined ? { maxRows: source.maxRows } : {}),
+      ...(source.fieldMapping ? { fieldMapping: structuredClone(source.fieldMapping) } : {}),
+    }))
+  }
+
+  async applyDeclarativeSources(
+    next: DataAndCloudDeclarativeSettings['dataSources'],
+  ): Promise<boolean> {
+    const currentDeclarative = await this.toDeclarativeSources()
+    if (JSON.stringify(currentDeclarative) === JSON.stringify(next)) {
+      return false
+    }
+    const existingList = await this.configStore.list()
+    const existingById = new Map(existingList.map((item) => [item.id, item]))
+    const seenIds = new Set<string>()
+    const timestamp = nowIso()
+
+    const nextConfigs: DataSourceConfig[] = next.map((item) => {
+      if (seenIds.has(item.id)) {
+        throw new DataSourceError('DATA_SOURCE_QUERY_INVALID', `数据源 ID "${item.id}" 重复`)
+      }
+      seenIds.add(item.id)
+      if (item.readOnly !== true) {
+        throw new DataSourceError(
+          'DATA_SOURCE_QUERY_INVALID',
+          '数据源必须保持只读 (readOnly: true)',
+        )
+      }
+      const existing = existingById.get(item.id)
+      const normalized: DataSourceConfig = {
+        id: item.id,
+        type: 'elasticsearch',
+        scope: item.scope,
+        name: item.name.trim(),
+        endpoint: sanitizeEndpoint(item.endpoint),
+        ...(item.defaultCollection ? { defaultCollection: item.defaultCollection.trim() } : {}),
+        ...(item.authRef ? { authRef: item.authRef } : {}),
+        readOnly: true,
+        timeoutMs: normalizeTimeoutMs(item.timeoutMs),
+        maxRows: normalizeMaxRows(item.maxRows),
+        ...(item.fieldMapping ? { fieldMapping: structuredClone(item.fieldMapping) } : {}),
+        createdAt: existing?.createdAt ?? timestamp,
+        updatedAt: existing?.updatedAt ?? timestamp,
+      }
+      if (existing) {
+        const { updatedAt: _oldUp, ...oldRest } = existing
+        const { updatedAt: _newUp, ...newRest } = normalized
+        if (JSON.stringify(oldRest) !== JSON.stringify(newRest)) {
+          normalized.updatedAt = timestamp
+        }
+      }
+      return normalized
+    })
+
+    const nextAuthRefs = new Set(nextConfigs.flatMap((c) => (c.authRef ? [c.authRef] : [])))
+    const nextIds = new Set(nextConfigs.map((c) => c.id))
+    await this.configStore.replaceAll(nextConfigs)
+
+    for (const old of existingList) {
+      if (old.authRef && !nextAuthRefs.has(old.authRef)) {
+        await this.credentialService.removeCredential(old.authRef)
+      }
+      if (!nextIds.has(old.id)) {
+        await this.savedQueryStore.removeBySource(old.id)
+      }
+    }
+    return true
   }
 
   async testConnection(id: string): Promise<ConnectionTestResult> {

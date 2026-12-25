@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo } from 'react'
 import { hostIdFromScope, hostScope, LOCAL_HOST_ID } from '@shared/hosts'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { belongsToWorkspace, currentTabWorkspace, useTabStore } from '../../stores/tab-store'
+import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { watchCclinkHosts } from '../cclink-remote/remote-recovery'
 import { useCodexHostMachineProbes } from '../codexhost-workspace/use-codexhost-machine-probes'
@@ -42,8 +43,13 @@ function ActiveHosts(): React.ReactElement {
   const revision = useHostsStore((s) => s.collabRevision)
   const dialog = useHostsStore((s) => s.dialog)
   const ids = useHostsStore((s) => s.snapshot?.hosts.map((host) => host.id).join(' ') ?? '')
+  const fileSyncRevision = useSettingsStore((s) => s.fileSyncRevision)
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   useHostTabScope(selected, selectedId)
+
+  useEffect(() => {
+    if (fileSyncRevision > 0) void loadHosts()
+  }, [fileSyncRevision])
 
   useEffect(() => {
     void loadHosts()
