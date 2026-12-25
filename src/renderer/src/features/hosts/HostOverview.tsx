@@ -89,7 +89,9 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
             <span className={`hosts-pill ${entry.status}`} role="status">
               {entry.statusText}
             </span>
-            {ssh?.production && <span className="hosts-tag production">生产主机</span>}
+            {(ssh?.production || codexhost?.policy.production) && (
+              <span className="hosts-tag production">生产主机</span>
+            )}
             {ssh?.lan && <span className="hosts-tag lan">局域网</span>}
           </div>
           <p className="hosts-muted">{ssh ? ssh.note || '未填写用途备注' : entry.subtitle}</p>
@@ -279,7 +281,9 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
       )}
 
       <Projects entry={entry} />
-      {ssh && <AiProtection ssh={ssh} run={run} busy={busy} />}
+      {(ssh || codexhost) && (
+        <AiProtection entryName={entry.name} ssh={ssh} codexhost={codexhost} run={run} busy={busy} />
+      )}
     </>
   )
 }
@@ -361,77 +365,140 @@ function Projects({ entry }: { entry: HostEntry }): React.ReactElement {
 }
 
 function AiProtection({
+  entryName,
   ssh,
+  codexhost,
   busy,
   run,
 }: {
-  ssh: NonNullable<HostEntry['ssh']>
+  entryName: string
+  ssh?: HostEntry['ssh']
+  codexhost?: HostEntry['codexhost']
   busy: boolean
   run: (action: () => Promise<unknown>) => void
 }): React.ReactElement {
   const sshpassAvailable = useHostsStore((s) => s.snapshot?.sshpass.available) ?? true
-  const set = (flag: 'allowAi' | 'production', value: boolean, message: string) =>
+  const setSsh = (flag: 'allowAi' | 'production', value: boolean, message: string) =>
     run(async () => {
+      if (!ssh) return
       await window.cclinkStudio.hosts.setFlag({ id: ssh.id, flag, value })
       await loadHosts()
       toast(message, 'success')
     })
-  const needsSshpass = ssh.auth === 'password' && ssh.hasPassword && !sshpassAvailable
-  const previewCommand = needsSshpass
-    ? ssh.command.replace(/^SSHPASS="[^"]*"\s+sshpass\s+-e\s+/, '')
-    : ssh.command
+  const setCodexHost = (flag: 'allowAi' | 'production', value: boolean, message: string) =>
+    run(async () => {
+      if (!codexhost) return
+      await window.cclinkStudio.hosts.setCodexHostFlag({
+        machineId: codexhost.machine.id,
+        flag,
+        value,
+      })
+      await loadHosts()
+      toast(message, 'success')
+    })
+  const setProduction = (value: boolean) =>
+    run(async () => {
+      if (ssh) await window.cclinkStudio.hosts.setFlag({ id: ssh.id, flag: 'production', value })
+      if (codexhost) {
+        await window.cclinkStudio.hosts.setCodexHostFlag({
+          machineId: codexhost.machine.id,
+          flag: 'production',
+          value,
+        })
+      }
+      await loadHosts()
+      toast(value ? '已标为生产主机，AI 执行将逐次确认' : '已取消生产主机标注', 'success')
+    })
+
+  const production = Boolean(ssh?.production || codexhost?.policy.production)
+  const needsSshpass = Boolean(ssh && ssh.auth === 'password' && ssh.hasPassword && !sshpassAvailable)
+  const previewCommand = ssh
+    ? needsSshpass
+      ? ssh.command.replace(/^SSHPASS="[^"]*"\s+sshpass\s+-e\s+/, '')
+      : ssh.command
+    : ''
   return (
     <section className="hosts-card">
       <h2>AI 协作与安全保护</h2>
-      <div className="hosts-toggle">
-        <div>
-          <strong>交给 AI 使用</strong>
-          <p className="hosts-muted">
-            开启后，本机 Agent 会话能看到这台主机的连接方式和环境变量名，看不到密码。
-          </p>
+      {codexhost && (
+        <div className="hosts-toggle">
+          <div>
+            <strong>{ssh ? '交给 AI 使用（CodexHost 跨主机协作）' : '交给 AI 使用'}</strong>
+            <p className="hosts-muted">
+              开启后，本机 Agent 会话可直接委派这台主机上的 Codex 或其他 Agent
+              执行任务并汇总结果，不依赖 SSH，凭据始终隔离在主进程。
+            </p>
+          </div>
+          <Toggle
+            aria-label={ssh ? '交给 AI 使用（CodexHost）' : '交给 AI 使用'}
+            checked={codexhost.policy.allowAi}
+            disabled={busy}
+            onChange={(value) =>
+              value
+                ? openHostDialog({
+                    kind: 'confirm-codexhost-ai',
+                    machineId: codexhost.machine.id,
+                    name: entryName,
+                  })
+                : setCodexHost('allowAi', false, '已关闭跨主机 AI 协作，对新调用立即生效')
+            }
+          />
         </div>
-        <Toggle
-          aria-label="交给 AI 使用"
-          checked={ssh.allowAi}
-          disabled={busy}
-          onChange={(value) =>
-            value
-              ? openHostDialog({ kind: 'confirm-ai', id: ssh.id })
-              : set('allowAi', false, '已关闭，对新的一轮对话生效')
-          }
-        />
-      </div>
+      )}
+      {ssh && (
+        <div className="hosts-toggle">
+          <div>
+            <strong>{codexhost ? '交给 AI 使用（SSH）' : '交给 AI 使用'}</strong>
+            <p className="hosts-muted">
+              开启后，本机 Agent 会话能看到这台主机的 SSH 连接方式和环境变量名，看不到密码。
+            </p>
+          </div>
+          <Toggle
+            aria-label="交给 AI 使用"
+            checked={ssh.allowAi}
+            disabled={busy}
+            onChange={(value) =>
+              value
+                ? openHostDialog({ kind: 'confirm-ai', id: ssh.id })
+                : setSsh('allowAi', false, '已关闭，对新的一轮对话生效')
+            }
+          />
+        </div>
+      )}
       <div className="hosts-toggle">
         <div>
           <strong>生产主机保护</strong>
           <p className="hosts-muted">
-            开启后，AI 对这台主机执行 ssh / scp / rsync 前，每次都要你确认，完全访问档也一样。
+            开启后，AI 对这台主机发起跨主机委派或执行 ssh / scp / rsync
+            前，每次都要你确认，完全访问档也一样。
           </p>
         </div>
         <Toggle
           aria-label="生产主机保护"
-          checked={ssh.production}
+          checked={production}
           disabled={busy}
-          onChange={(value) =>
-            set(
-              'production',
-              value,
-              value ? '已标为生产主机，AI 命令将逐次确认' : '已取消生产主机标注',
-            )
-          }
+          onChange={setProduction}
         />
       </div>
-      {ssh.allowAi && (
+      {(ssh?.allowAi || codexhost?.policy.allowAi) && (
         <div>
-          <p className="hosts-muted">AI 会看到的信息（不含密码）：</p>
+          <p className="hosts-muted">AI 会看到的信息（不含任何密码或令牌）：</p>
           <pre className="hosts-preview">
             {[
-              `名称：${ssh.name}${ssh.production ? '（生产主机，逐次确认）' : ''}`,
-              ssh.note && `用途：${ssh.note}`,
-              `地址：${ssh.address}`,
-              `用法：${previewCommand}`,
-              ssh.passwordVariable && !needsSshpass && `密码环境变量：${ssh.passwordVariable}`,
-              needsSshpass && '限制：本机未安装 sshpass，AI 无法自动使用已保存密码',
+              `名称：${entryName}${production ? '（生产主机，逐次确认）' : ''}`,
+              (ssh?.note || codexhost?.policy.note) &&
+                `用途：${ssh?.note || codexhost?.policy.note}`,
+              codexhost?.policy.allowAi &&
+                `CodexHost 跨主机协作：已授权（machineId: ${codexhost.machine.id}，通过 codexhost_delegate_* 工具委派）`,
+              ssh?.allowAi && `SSH 地址：${ssh.address}`,
+              ssh?.allowAi && `SSH 用法：${previewCommand}`,
+              ssh?.allowAi &&
+                ssh.passwordVariable &&
+                !needsSshpass &&
+                `密码环境变量：${ssh.passwordVariable}`,
+              ssh?.allowAi &&
+                needsSshpass &&
+                '限制：本机未安装 sshpass，AI 无法自动使用已保存密码',
             ]
               .filter(Boolean)
               .join('\n')}

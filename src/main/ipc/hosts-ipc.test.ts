@@ -29,6 +29,7 @@ const service = {
   update: vi.fn(async (value: unknown) => value),
   remove: vi.fn(async () => {}),
   setFlag: vi.fn(async () => ({})),
+  setCodexHostFlag: vi.fn(async () => ({ allowAi: true, production: false })),
   probe: vi.fn(async () => ({})),
   setupPasswordless: vi.fn(async () => ({})),
   scanSshConfig: vi.fn(async () => ({})),
@@ -56,7 +57,7 @@ describe('hosts IPC', () => {
 
   it('rejects every channel from an untrusted renderer', async () => {
     trusted = false
-    expect(handlers.size).toBe(10)
+    expect(handlers.size).toBe(11)
     for (const channel of handlers.keys()) await expect(call(channel)).rejects.toThrow('untrusted')
     for (const method of Object.values(service)) expect(method).not.toHaveBeenCalled()
   })
@@ -91,6 +92,15 @@ describe('hosts IPC', () => {
     await expect(call('hosts:importSshConfig', ['-oX=1'])).rejects.toThrow()
     await expect(call('hosts:importSshConfig', [])).rejects.toThrow()
     await call('hosts:setFlag', { id, flag: 'production', value: true })
+    await call('hosts:setCodexHostFlag', {
+      machineId: id,
+      flag: 'allowAi',
+      value: true,
+      riskAccepted: true,
+    })
+    await expect(
+      call('hosts:setCodexHostFlag', { machineId: 'bad', flag: 'allowAi', value: true }),
+    ).rejects.toThrow()
     await call('hosts:focus', null)
     await call('hosts:installPublicKey', { id, password: 'once', createKeyIfMissing: true })
     await expect(call('hosts:installPublicKey', { id: 'bad' })).rejects.toThrow()

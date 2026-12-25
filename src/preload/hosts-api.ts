@@ -7,6 +7,7 @@ export const hostsApi: HostsApi = {
   update: (input) => invokeIpcContract(hostsIpc.update, input),
   remove: (id) => invokeIpcContract(hostsIpc.remove, id),
   setFlag: (input) => invokeIpcContract(hostsIpc.setFlag, input),
+  setCodexHostFlag: (input) => invokeIpcContract(hostsIpc.setCodexHostFlag, input),
   probe: (input) => invokeIpcContract(hostsIpc.probe, input),
   setupPasswordless: (input) => invokeIpcContract(hostsIpc.setupPasswordless, input),
   scanSshConfig: () => invokeIpcContract(hostsIpc.scanSshConfig),

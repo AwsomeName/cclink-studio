@@ -318,6 +318,22 @@ export class CodexHostSessionService {
   private disposed = false
   private readonly offResume?: () => void
   private readonly images = new CodexHostMessageImages()
+  private readonly watchedMachines = new Set<string>()
+  private readonly pinnedMachines = new Map<string, number>()
+  private readonly subscribers = new Set<(event: CodexHostSessionChangedEvent) => void>()
+
+  private notifyChange(event: CodexHostSessionChangedEvent): void {
+    this.options.emit(event)
+    if (!this.subscribers.size) return
+    const projected = this.projectEvent(event)
+    for (const listener of this.subscribers) {
+      try {
+        listener(projected)
+      } catch {
+        /* listener errors must never disturb session event delivery */
+      }
+    }
+  }
 
   readMessageImage(scope: string, assetId: string) {
     if (this.disposed || !this.runtimes.has(scope)) return
@@ -359,7 +375,7 @@ export class CodexHostSessionService {
           this.links.get(machineId)?.state ?? 'idle',
         ),
       changed: (machineId, sessionIds) =>
-        options.emit({
+        this.notifyChange({
           machineId,
           link: this.links.get(machineId)?.state ?? 'idle',
           sessionIds,
@@ -662,7 +678,7 @@ export class CodexHostSessionService {
     this.stopLink(machineId, link)
     if (!this.options.connections.get(machineId)) {
       // Removal uses the same notification as replacement. The old project may still be open.
-      this.options.emit({ machineId, link: 'idle', sessionIds: [] })
+      this.notifyChange({ machineId, link: 'idle', sessionIds: [] })
       return
     }
     this.startLink(machineId)
@@ -675,6 +691,122 @@ export class CodexHostSessionService {
     if (!enabled) this.permissionsChanged(machineId)
   }
 
+  isChatEnabled(machineId: string): boolean {
+    return this.options.store.isChatEnabled(machineId)
+  }
+
+  sessionMachineId(id: string): string | null {
+    try {
+      return this.session(id).machineId
+    } catch {
+      return null
+    }
+  }
+
+  subscribe(listener: (event: CodexHostSessionChangedEvent) => void): () => void {
+    this.subscribers.add(listener)
+    return () => {
+      this.subscribers.delete(listener)
+    }
+  }
+
+  /**
+   * Holds an active event stream for a machine during background cross-host delegation without
+   * conflicting with the UI's `watch()` calls.
+   */
+  pinMachine(machineId: string): () => void {
+    this.connection(machineId)
+    this.pinnedMachines.set(machineId, (this.pinnedMachines.get(machineId) ?? 0) + 1)
+    this.syncWatchedLinks()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const next = (this.pinnedMachines.get(machineId) ?? 1) - 1
+      if (next <= 0) this.pinnedMachines.delete(machineId)
+      else this.pinnedMachines.set(machineId, next)
+      this.syncWatchedLinks()
+    }
+  }
+
+  async ensureMachineOnline(
+    machineId: string,
+    options: { timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<void> {
+    this.connection(machineId)
+    const timeoutMs = options.timeoutMs ?? 15_000
+    const checkState = (): 'ready' | 'wait' | 'fail' => {
+      const state = this.links.get(machineId)?.state ?? 'idle'
+      if (state === 'online') return 'ready'
+      if (state === 'auth-failed' || state === 'incompatible' || state === 'identity-mismatch')
+        return 'fail'
+      return 'wait'
+    }
+    const failError = () => {
+      const state = this.links.get(machineId)?.state ?? 'offline'
+      if (state === 'auth-failed')
+        return new CodexHostSessionError('FAILED', '远程主机令牌失效，请更新连接')
+      if (state === 'incompatible')
+        return new CodexHostSessionError('FAILED', '远程 CodexHost 版本不兼容，请先更新')
+      if (state === 'identity-mismatch')
+        return new CodexHostSessionError('FAILED', '远程主机身份不匹配，请重新配对')
+      return new CodexHostSessionError('OFFLINE', '无法连接到远程 CodexHost 主机，请确认对端在线')
+    }
+
+    const first = checkState()
+    if (first === 'ready') return
+    if (first === 'fail') throw failError()
+    await this.prepareMachine(machineId)
+    if (!this.links.has(machineId)) this.startLink(machineId)
+    const afterPrepare = checkState()
+    if (afterPrepare === 'ready') return
+    if (afterPrepare === 'fail') throw failError()
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false
+      const done = (error?: Error) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        off()
+        options.signal?.removeEventListener('abort', onAbort)
+        if (error) reject(error)
+        else resolve()
+      }
+      const onAbort = () => done(new CodexHostSessionError('OFFLINE', '已取消等待远程主机连接'))
+      if (options.signal?.aborted) {
+        onAbort()
+        return
+      }
+      options.signal?.addEventListener('abort', onAbort, { once: true })
+      const timer = setTimeout(() => done(failError()), timeoutMs)
+      const off = this.subscribe((event) => {
+        if (event.machineId !== machineId) return
+        const state = checkState()
+        if (state === 'ready') done()
+        else if (state === 'fail') done(failError())
+      })
+      // Re-check immediately in case state transitioned before subscribing.
+      const recheck = checkState()
+      if (recheck === 'ready') done()
+      else if (recheck === 'fail') done(failError())
+    })
+  }
+
+  private syncWatchedLinks(): void {
+    const wanted = new Set<string>()
+    for (const id of this.watchedMachines) {
+      if (this.options.connections.get(id)) wanted.add(id)
+    }
+    for (const id of this.pinnedMachines.keys()) {
+      if (this.options.connections.get(id)) wanted.add(id)
+    }
+    for (const [id, link] of this.links) {
+      if (!wanted.has(id)) this.stopLink(id, link)
+    }
+    for (const id of wanted) if (!this.links.has(id)) this.startLink(id)
+  }
+
   /**
    * Keeps one notification stream per machine that has an open CodexHost workspace and closes
    * the others (§7).
@@ -682,11 +814,9 @@ export class CodexHostSessionService {
   watch(machineIds: string[], refs?: RemoteWorkspaceRef[]): void {
     if (refs)
       this.directory.keepOpen(refs.map((ref) => ({ machineId: ref.endpointId, path: ref.path })))
-    const wanted = new Set(machineIds.filter((id) => this.options.connections.get(id)))
-    for (const [id, link] of this.links) {
-      if (!wanted.has(id)) this.stopLink(id, link)
-    }
-    for (const id of wanted) if (!this.links.has(id)) this.startLink(id)
+    this.watchedMachines.clear()
+    for (const id of machineIds) this.watchedMachines.add(id)
+    this.syncWatchedLinks()
   }
 
   private readonly continuing = new Set<string>()
@@ -2445,7 +2575,7 @@ export class CodexHostSessionService {
   }
 
   private emitSession(session: CodexHostSessionSummary): void {
-    this.options.emit({
+    this.notifyChange({
       machineId: session.machineId,
       link: this.links.get(session.machineId)?.state ?? 'idle',
       sessionIds: [session.id],
@@ -2823,7 +2953,7 @@ export class CodexHostSessionService {
       )
         for (const row of this.owners(threadId, machineId))
           this.schedulePendingRead(sessionKey(row), undefined, this.coversFollowUps(row))
-      this.options.emit({ machineId, link: link.state, sessionIds: [threadId] })
+      this.notifyChange({ machineId, link: link.state, sessionIds: [threadId] })
     }
   }
 
@@ -2856,7 +2986,7 @@ export class CodexHostSessionService {
       link.localOffline ||
       refreshFiles
     ) {
-      this.options.emit({
+      this.notifyChange({
         machineId,
         link: state,
         sessionIds,

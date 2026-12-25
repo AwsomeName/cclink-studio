@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type {
+  CodexHostPolicy,
   HostProbeResult,
   HostsSnapshot,
   SetupPasswordlessResult,
@@ -80,6 +81,19 @@ const flagsInput = z.discriminatedUnion('flag', [
     .strict(),
   z.object({ id, flag: z.literal('production'), value: z.boolean() }).strict(),
 ])
+const codexHostFlagInput = z.discriminatedUnion('flag', [
+  z
+    .object({
+      machineId: id,
+      flag: z.literal('allowAi'),
+      value: z.boolean(),
+      /** Turning it on requires the risk dialog shown next to the switch. */
+      riskAccepted: z.boolean().optional(),
+    })
+    .strict(),
+  z.object({ machineId: id, flag: z.literal('production'), value: z.boolean() }).strict(),
+  z.object({ machineId: id, flag: z.literal('note'), value: hostNoteSchema }).strict(),
+])
 const probeInput = z.union([
   z.object({ id }).strict(),
   z.object({ address: hostAddressSchema, port: hostPortSchema }).strict(),
@@ -101,6 +115,7 @@ const focusInput = z
 export type CreateHostInput = z.infer<typeof createInput>
 export type UpdateHostInput = z.infer<typeof updateInput>
 export type SetHostFlagInput = z.infer<typeof flagsInput>
+export type SetCodexHostFlagInput = z.infer<typeof codexHostFlagInput>
 export type ProbeHostInput = z.infer<typeof probeInput>
 export type SetupPasswordlessInput = z.infer<typeof setupPasswordlessInput>
 export type HostFocus = z.infer<typeof focusInput>
@@ -116,6 +131,10 @@ export const hostsIpc = {
   remove: defineIpcInvoke<[string], void>('hosts:remove', (args) => ipcArgs(id.parse(args[0]))),
   setFlag: defineIpcInvoke<[SetHostFlagInput], SshHost>('hosts:setFlag', (args) =>
     ipcArgs(flagsInput.parse(args[0])),
+  ),
+  setCodexHostFlag: defineIpcInvoke<[SetCodexHostFlagInput], CodexHostPolicy>(
+    'hosts:setCodexHostFlag',
+    (args) => ipcArgs(codexHostFlagInput.parse(args[0])),
   ),
   probe: defineIpcInvoke<[ProbeHostInput], HostProbeResult>('hosts:probe', (args) =>
     ipcArgs(probeInput.parse(args[0])),
@@ -140,6 +159,7 @@ export interface HostsApi {
   update(input: UpdateHostInput): Promise<SshHost>
   remove(id: string): Promise<void>
   setFlag(input: SetHostFlagInput): Promise<SshHost>
+  setCodexHostFlag(input: SetCodexHostFlagInput): Promise<CodexHostPolicy>
   probe(input: ProbeHostInput): Promise<HostProbeResult>
   setupPasswordless(input: SetupPasswordlessInput): Promise<SetupPasswordlessResult>
   scanSshConfig(): Promise<SshConfigScan>

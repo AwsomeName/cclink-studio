@@ -36,6 +36,7 @@ const api = {
   create: vi.fn(),
   update: vi.fn(),
   setFlag: vi.fn(),
+  setCodexHostFlag: vi.fn(),
   probe: vi.fn(),
   setupPasswordless: vi.fn(),
   scanSshConfig: vi.fn(),
@@ -219,5 +220,43 @@ describe('hosts page', () => {
     expect(api.update).toHaveBeenCalledWith(
       expect.objectContaining({ id, lan: true, production: true, password: null }),
     )
+  })
+
+  it('lets users authorize a CodexHost-only machine for AI cross-host delegation', async () => {
+    const machineId = '22222222-2222-4222-8222-222222222222'
+    useHostsStore.setState({
+      ...useHostsStore.getInitialState(),
+      snapshot: { hosts: [], sshpass: { available: true }, codexHostPolicies: {} },
+      collab: {
+        machines: [{ id: machineId, name: '副Mac-Pro', originKind: 'lan' }],
+        probes: {},
+        shares: [],
+        error: null,
+      },
+      selectedId: `codexhost:${machineId}`,
+    })
+    await render(<HostOverview />)
+    const toggle = document.querySelector<HTMLElement>('[aria-label="交给 AI 使用"]')!
+    await click(toggle)
+    expect(useHostsStore.getState().dialog).toEqual({
+      kind: 'confirm-codexhost-ai',
+      machineId,
+      name: '副Mac-Pro',
+    })
+
+    api.setCodexHostFlag.mockResolvedValue({ allowAi: true, production: false })
+    api.list.mockResolvedValue({
+      hosts: [],
+      sshpass: { available: true },
+      codexHostPolicies: { [machineId]: { allowAi: true, production: false } },
+    })
+    await render(<HostAiConfirmDialog codexHost={{ machineId, name: '副Mac-Pro' }} />)
+    await click(button('确认交给 AI'))
+    expect(api.setCodexHostFlag).toHaveBeenCalledWith({
+      machineId,
+      flag: 'allowAi',
+      value: true,
+      riskAccepted: true,
+    })
   })
 })

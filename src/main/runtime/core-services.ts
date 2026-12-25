@@ -671,9 +671,13 @@ export async function bootstrapMainProcessServices(
         runtime.codexHostRemoteProvider?.reset(id)
         runtime.terminalExecutionAdapter?.invalidateCodexHost(id)
         runtime.codexHostSessionService?.credentialsChanged(id)
+        if (!codexHostConnections.get(id)) {
+          void runtime.hostService?.removeCodexHostPolicy(id).catch(() => {})
+        }
       },
       (id) => runtime.codexHostSessionService?.connectionBusy(id) ?? false,
     )
+    runtime.codexHostConnections = codexHostConnections
     runtime.studioPairing = new StudioPairing(app.getPath('userData'), (id) => {
       const win = runtime.mainWindow
       if (win && !win.isDestroyed()) win.webContents.send(studioPairingIpcEvents.devicesChanged)

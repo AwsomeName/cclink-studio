@@ -410,6 +410,50 @@ describe('HostService', () => {
     expect(result.host.auth).toBe('key')
     expect(secrets.size).toBe(0)
   })
+
+  it('persists CodexHost AI authorization and production flags, exposes inventory and cleans up on removal', async () => {
+    const machineId = '11111111-1111-4111-8111-111111111111'
+    const onEnabled = vi.fn()
+    const hosts = service({
+      codexHostMachines: () => [{ id: machineId, name: '副Mac-Pro' }],
+      onCodexHostAllowAiEnabled: onEnabled,
+    })
+    await hosts.load()
+
+    await expect(
+      hosts.setCodexHostFlag({ machineId, flag: 'allowAi', value: true }),
+    ).rejects.toThrow('确认风险')
+    expect(hosts.isCodexHostAllowedForAi(machineId)).toBe(false)
+
+    await hosts.setCodexHostFlag({
+      machineId,
+      flag: 'allowAi',
+      value: true,
+      riskAccepted: true,
+    })
+    expect(onEnabled).toHaveBeenCalledWith(machineId)
+    expect(hosts.isCodexHostAllowedForAi(machineId)).toBe(true)
+    expect(hosts.inventory()).toContain('副Mac-Pro')
+    expect(hosts.inventory()).toContain('codexhost_delegate_')
+
+    await hosts.setCodexHostFlag({ machineId, flag: 'production', value: true })
+    expect(hosts.codexHostProduction(machineId)).toMatchObject({
+      known: true,
+      production: true,
+      hostName: '副Mac-Pro',
+    })
+
+    // Persists across reload
+    const reloaded = service({
+      codexHostMachines: () => [{ id: machineId, name: '副Mac-Pro' }],
+    })
+    await reloaded.load()
+    expect(reloaded.isCodexHostAllowedForAi(machineId)).toBe(true)
+    expect(reloaded.codexHostProduction(machineId).production).toBe(true)
+
+    await reloaded.removeCodexHostPolicy(machineId)
+    expect(reloaded.isCodexHostAllowedForAi(machineId)).toBe(false)
+  })
 })
 
 describe('probeSshBanner', () => {

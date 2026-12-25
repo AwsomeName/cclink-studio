@@ -1,0 +1,307 @@
+import { describe, expect, it, vi } from 'vitest'
+import type {
+  CodexHostSessionChangedEvent,
+  CodexHostSessionSummary,
+  CodexHostSessionView,
+} from '../../shared/codexhost-session'
+import type { CodexHostMachine } from '../../shared/codexhost-workspace'
+import {
+  CodexHostDelegationService,
+  type CodexHostDelegationSessionsPort,
+} from './codexhost-delegation-service'
+import { sessionKey } from './codexhost-session-key'
+import { CodexHostSessionError } from './codexhost-session-service'
+
+const MAC_B = '11111111-1111-4111-8111-111111111111'
+const LINUX_C = '22222222-2222-4222-8222-222222222222'
+const LOCAL_LOOP = '33333333-3333-4333-8333-333333333333'
+
+function createHarness() {
+  const machines: CodexHostMachine[] = [
+    { id: MAC_B, name: '副Mac-Pro', originKind: 'lan' },
+    { id: LINUX_C, name: '编译机 Linux', originKind: 'https' },
+    { id: LOCAL_LOOP, name: '本机测试', originKind: 'loopback' },
+  ]
+  const allowed = new Set<string>([MAC_B])
+  const production = new Set<string>()
+  const chatEnabled = new Set<string>([MAC_B, LINUX_C])
+  const listeners = new Set<(event: CodexHostSessionChangedEvent) => void>()
+  const pinned = new Map<string, number>()
+
+  const views = new Map<string, CodexHostSessionView>()
+  const workspaceSessions = new Map<string, CodexHostSessionSummary[]>()
+  let nextSeq = 1
+
+  const emit = (event: CodexHostSessionChangedEvent) => {
+    for (const listener of listeners) listener(event)
+  }
+
+  const sessions: CodexHostDelegationSessionsPort = {
+    isChatEnabled: (id) => chatEnabled.has(id),
+    sessionMachineId: (id) => views.get(id)?.session.machineId ?? null,
+    pinMachine: (id) => {
+      pinned.set(id, (pinned.get(id) ?? 0) + 1)
+      return () => {
+        const next = (pinned.get(id) ?? 1) - 1
+        if (next <= 0) pinned.delete(id)
+        else pinned.set(id, next)
+      }
+    },
+    ensureMachineOnline: vi.fn(async () => {}),
+    listHarnesses: vi.fn(async () => [
+      { id: 'codex', name: 'Codex', ready: true, verified: true },
+      { id: 'claude-code', name: 'Claude Code', ready: true, verified: true },
+    ]),
+    listWorkspace: vi.fn(async (ref) => ({
+      sessions: workspaceSessions.get(`${ref.endpointId}:${ref.path}`) ?? [],
+      chatEnabled: chatEnabled.has(ref.endpointId),
+      link: 'online',
+    })),
+    createSession: vi.fn(async ({ ref, harness, text }) => {
+      const rawId = `thread-${nextSeq++}`
+      const summary: CodexHostSessionSummary = {
+        id: rawId,
+        machineId: ref.endpointId,
+        workspacePath: ref.path,
+        title: text.slice(0, 30),
+        harness,
+        createdAt: 100,
+        updatedAt: 100,
+      }
+      const key = sessionKey(summary)
+      views.set(key, {
+        session: summary,
+        link: 'online',
+        epoch: 'epoch-1',
+        activeTurnId: 'turn-1',
+        turns: [{ id: 'turn-1', state: 'running', items: [{ kind: 'user', id: 'u1', text }] }],
+        interactions: [],
+      })
+      const wsKey = `${ref.endpointId}:${ref.path}`
+      workspaceSessions.set(wsKey, [summary, ...(workspaceSessions.get(wsKey) ?? [])])
+      return { ...summary, turnId: 'turn-1' }
+    }),
+    sendMessage: vi.fn(async ({ sessionId, text }) => {
+      const view = views.get(sessionId)
+      if (!view) throw new CodexHostSessionError('NOT_FOUND', '找不到会话')
+      const turnId = `turn-${view.turns.length + 1}`
+      view.activeTurnId = turnId
+      view.turns.push({
+        id: turnId,
+        state: 'running',
+        items: [{ kind: 'user', id: `u-${turnId}`, text }],
+      })
+      return { turnId }
+    }),
+    readSession: vi.fn(async (sessionId) => {
+      const view = views.get(sessionId)
+      if (!view) throw new CodexHostSessionError('NOT_FOUND', '找不到会话')
+      return structuredClone(view)
+    }),
+    interrupt: vi.fn(async ({ sessionId }) => {
+      const view = views.get(sessionId)
+      if (!view) return
+      view.activeTurnId = undefined
+      const last = view.turns.at(-1)
+      if (last) last.state = 'interrupted'
+    }),
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+
+  const provider = {
+    listMachines: () => machines,
+    listProjects: vi.fn(async (machineId: string) => ({
+      machineId,
+      machineName: machines.find((m) => m.id === machineId)?.name ?? machineId,
+      hostname: machineId === MAC_B ? 'sub-mac.local' : 'linux-c',
+      version: '0.55.0',
+      filesAvailable: true,
+      projects: [
+        { name: 'cclink-studio', path: '/Users/apple/Desktop/cclink-studio', threadCount: 2 },
+        { name: 'sszz-cloud', path: '/Users/apple/work/sszz-cloud', threadCount: 1 },
+      ],
+    })),
+    prepareOpen: vi.fn(async (_machineId: string, path: string) => ({
+      ok: true as const,
+      path,
+      machineName: '副Mac-Pro',
+      filesAvailable: true,
+    })),
+  }
+
+  const hosts = {
+    isCodexHostAllowedForAi: (id: string) => allowed.has(id),
+    getCodexHostPolicy: (id: string) => ({
+      allowAi: allowed.has(id),
+      production: production.has(id),
+    }),
+    linkedAliasesForCodexHost: (id: string) => (id === MAC_B ? ['副Mac'] : []),
+  }
+
+  const service = new CodexHostDelegationService({
+    provider: () => provider,
+    sessions: () => sessions,
+    hosts: () => hosts,
+  })
+
+  return { service, sessions, provider, allowed, production, chatEnabled, views, pinned, emit }
+}
+
+describe('CodexHostDelegationService', () => {
+  it('resolves host by fuzzy name, enforces authorization, blocks loopback self-loop, and completes task', async () => {
+    const { service, views, emit, pinned } = createHarness()
+
+    await expect(service.listRemoteProjects({ host: '编译机 Linux' })).rejects.toThrow('尚未授权')
+    await expect(service.listRemoteProjects({ host: '本机测试' })).rejects.toThrow('自我委派')
+
+    const startPromise = service.startTask({
+      host: '副 Mac',
+      project: 'cclink-studio',
+      task: '检查 pnpm typecheck 编译情况',
+      timeoutMs: 5_000,
+    })
+
+    // Simulate remote Codex completing the compile check and pushing a change event.
+    setTimeout(() => {
+      const [sessionId, view] = [...views.entries()][0]!
+      view.activeTurnId = undefined
+      view.turns[0] = {
+        id: 'turn-1',
+        state: 'completed',
+        items: [
+          {
+            kind: 'command',
+            id: 'c1',
+            command: 'pnpm typecheck',
+            status: 'completed',
+            exitCode: 0,
+            output: 'Done in 2.1s',
+          },
+          { kind: 'assistant', id: 'a1', text: '编译检查通过，0 处类型错误。' },
+        ],
+      }
+      emit({ machineId: MAC_B, link: 'online', sessionIds: [sessionId] })
+    }, 30)
+
+    const result = await startPromise
+    expect(result.status).toBe('completed')
+    expect(result.machineId).toBe(MAC_B)
+    expect(result.workspacePath).toBe('/Users/apple/Desktop/cclink-studio')
+    expect(result.reply).toContain('编译检查通过')
+    expect(result.recentCommands[0]).toMatchObject({ command: 'pnpm typecheck', exitCode: 0 })
+    expect(pinned.size).toBe(0)
+  })
+
+  it('supports follow-up, interrupt, waiting_approval surfacing, and parallel multi-host wait', async () => {
+    const { service, allowed, views, emit } = createHarness()
+    allowed.add(LINUX_C)
+
+    // Launch two tasks in parallel without blocking (wait: false)
+    const [s1, s2] = await Promise.all([
+      service.startTask({
+        host: '副Mac-Pro',
+        project: 'cclink-studio',
+        task: '检查 web 编译',
+        wait: false,
+      }),
+      service.startTask({
+        host: '编译机 Linux',
+        project: 'sszz-cloud',
+        task: '跑单测',
+        harness: 'claude-code',
+        wait: false,
+      }),
+    ])
+    expect(s1.status).toBe('running')
+    expect(s2.status).toBe('running')
+
+    // Host 1 finishes; Host 2 hits a remote approval prompt
+    setTimeout(() => {
+      const v1 = views.get(s1.sessionId)!
+      v1.activeTurnId = undefined
+      v1.turns[0]!.state = 'completed'
+      v1.turns[0]!.items.push({ kind: 'assistant', id: 'a1', text: 'web 编译通过' })
+
+      const v2 = views.get(s2.sessionId)!
+      v2.turns[0]!.state = 'waiting-approval'
+      v2.interactions = [
+        {
+          requestId: 'req-1',
+          epoch: 'epoch-1',
+          title: '允许执行 rm -rf dist?',
+          description: '删除构建产物',
+          native: true,
+          actions: [{ id: 'approve', label: '允许', effect: 'allow', stopsTurn: false }],
+        },
+      ]
+      emit({ machineId: MAC_B, link: 'online', sessionIds: [s1.sessionId] })
+      emit({ machineId: LINUX_C, link: 'online', sessionIds: [s2.sessionId] })
+    }, 30)
+
+    const results = await service.waitSessions({
+      sessionIds: [s1.sessionId, s2.sessionId],
+      timeoutMs: 5_000,
+    })
+    expect(results[0]).toMatchObject({ status: 'completed', reply: 'web 编译通过' })
+    expect(results[1]).toMatchObject({ status: 'waiting_approval' })
+    expect(results[1]!.pendingInteractions[0]!.title).toContain('rm -rf dist')
+    expect(results[1]!.actionHint).toContain('审批')
+
+    // Follow-up on s1 and then interrupt
+    const followUp = await service.sendFollowUp({
+      sessionId: s1.sessionId,
+      message: '再检查一下 lint',
+      wait: false,
+    })
+    expect(followUp.status).toBe('running')
+
+    const stopped = await service.interruptSession({ sessionId: s1.sessionId })
+    expect(stopped.status).toBe('interrupted')
+  })
+
+  it('recovers across transient OFFLINE errors during wait and blocks nested delegation tag', async () => {
+    const { service, sessions, views, emit } = createHarness()
+
+    await expect(
+      service.startTask({
+        host: '副Mac-Pro',
+        project: 'cclink-studio',
+        task: '[CCLink Studio 跨主机任务] 嵌套循环测试',
+      }),
+    ).rejects.toThrow('防止循环委派')
+
+    const started = await service.startTask({
+      host: '副Mac-Pro',
+      project: 'cclink-studio',
+      task: '检查构建',
+      wait: false,
+    })
+
+    let failedOnce = false
+    const origRead = sessions.readSession
+    sessions.readSession = vi.fn(async (id, includeHistory, automatic) => {
+      if (!failedOnce) {
+        failedOnce = true
+        throw new CodexHostSessionError('OFFLINE', '网络短暂断开')
+      }
+      return origRead(id, includeHistory, automatic)
+    })
+
+    setTimeout(() => {
+      const view = views.get(started.sessionId)!
+      view.activeTurnId = undefined
+      view.turns[0]!.state = 'completed'
+      view.turns[0]!.items.push({ kind: 'assistant', id: 'a2', text: '重连后拿到完整结果' })
+      emit({ machineId: MAC_B, link: 'online', sessionIds: [started.sessionId] })
+    }, 40)
+
+    const [after] = await service.waitSessions({
+      sessionIds: [started.sessionId],
+      timeoutMs: 5_000,
+    })
+    expect(after).toMatchObject({ status: 'completed', reply: '重连后拿到完整结果' })
+  })
+})

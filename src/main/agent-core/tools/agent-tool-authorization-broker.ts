@@ -462,11 +462,62 @@ export class AgentToolAuthorizationBroker {
     fallbackReason?: string,
   ): Promise<ToolAuthorizationResult> {
     const production = productionCommandFor(request.toolName, request.params)
-    if (!production) return this.decideLocal(request, fallbackReason)
-    const answer = await this.confirmProduction(request, production)
-    return answer.behavior === 'allow'
-      ? this.decideLocal({ ...request, approvedByUser: true }, fallbackReason)
-      : answer
+    if (production) {
+      const answer = await this.confirmProduction(request, production)
+      return answer.behavior === 'allow'
+        ? this.decideLocal({ ...request, approvedByUser: true }, fallbackReason)
+        : answer
+    }
+    if (request.executionPolicy?.confirmEvenInFull) {
+      const answer = await this.confirmProductionTool(request)
+      return answer.behavior === 'allow'
+        ? this.decideLocal({ ...request, approvedByUser: true }, fallbackReason)
+        : answer
+    }
+    return this.decideLocal(request, fallbackReason)
+  }
+
+  private async confirmProductionTool({
+    context,
+    toolName,
+    params,
+    executionPolicy,
+  }: InternalToolAuthorizationRequest): Promise<ToolAuthorizationResult> {
+    const deny = (reason: string): ToolAuthorizationResult => ({ behavior: 'deny', reason })
+    if (context.conversationId?.startsWith('internal-ai-review-'))
+      return deny('审核会话不可请求确认')
+    const mode = this.currentMode(context)
+    const input: ToolConfirmationInput = {
+      permissionMode: context.permissionMode,
+      conversationId: context.conversationId,
+      runId: context.agentRunId ?? undefined,
+      toolName,
+      params,
+      ...(context.trustedWorkspace?.kind === 'local'
+        ? { workspaceRoot: context.trustedWorkspace.rootPath }
+        : {}),
+      riskLevel: executionPolicy?.riskLevel ?? 'destructive',
+      summary: executionPolicy?.summary,
+      reason: executionPolicy?.reason ?? '生产主机操作需要本人确认',
+      guard: executionPolicy?.guard ?? executionPolicy?.reason,
+      allowAlways: false,
+      abortSignal: context.abortSignal,
+    }
+    const controller = this.permissionController
+    const decision = controller.requestCommandDecision
+      ? await controller.requestCommandDecision(input, context.abortSignal)
+      : (await controller.requestConfirmation(input))
+        ? 'approved'
+        : 'denied'
+    if (context.abortSignal?.aborted) return deny('RUN_CANCELLED 运行已取消，操作未执行')
+    if (mode !== this.currentMode(context))
+      return deny('MODE_CHANGED 权限模式已切换，本次操作未执行')
+    if (decision === 'approved') return { behavior: 'allow', confirmationGranted: true }
+    return deny(
+      decision === 'denied'
+        ? 'USER_DECLINED 本人拒绝了对生产主机的本次操作，不要重试'
+        : '生产主机操作没有得到本人确认，未执行',
+    )
   }
 
   private async confirmProduction(

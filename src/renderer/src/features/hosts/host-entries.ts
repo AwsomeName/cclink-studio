@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { LOCAL_HOST_ID, type SshHost } from '@shared/hosts'
+import { LOCAL_HOST_ID, type CodexHostPolicy, type SshHost } from '@shared/hosts'
 import type { CclinkServer } from '@shared/cclink'
 import type { CodexHostMachine } from '@shared/codexhost-workspace'
 import type { PairedDevice } from '@shared/ipc/studio-pairing'
@@ -29,7 +29,7 @@ export interface HostEntry {
   status: HostStatus
   statusText: string
   ssh?: SshHost
-  codexhost?: { machine: CodexHostMachine; probe?: MachineProbeState }
+  codexhost?: { machine: CodexHostMachine; probe?: MachineProbeState; policy: CodexHostPolicy }
   cclink?: { server: CclinkServer; stale: boolean }
   share?: PairedDevice
 }
@@ -38,6 +38,7 @@ type Status = Pick<HostEntry, 'status' | 'statusText'>
 
 interface Sources {
   hosts: SshHost[]
+  codexHostPolicies?: Record<string, CodexHostPolicy>
   probes: ReturnType<typeof useHostsStore.getState>['probes']
   machines: CodexHostMachine[]
   machineProbes: Record<string, MachineProbeState>
@@ -78,6 +79,14 @@ export function sshTarget(host: SshHost): string {
 export function buildHostEntries(sources: Sources): HostEntry[] {
   const machines = new Map(sources.machines.map((item) => [item.id, item]))
   const servers = new Map(sources.servers.map((item) => [item.id, item]))
+  const policyOf = (machineId: string, linked?: SshHost): CodexHostPolicy => {
+    const stored = sources.codexHostPolicies?.[machineId]
+    return {
+      allowAi: Boolean(stored?.allowAi),
+      production: Boolean(stored?.production || linked?.production),
+      ...(stored?.note ? { note: stored.note } : linked?.note ? { note: linked.note } : {}),
+    }
+  }
   const entries: HostEntry[] = sources.hosts.map((host) => {
     const machine = host.links.codexhost ? machines.get(host.links.codexhost) : undefined
     const server = host.links.cclink ? servers.get(host.links.cclink) : undefined
@@ -92,7 +101,13 @@ export function buildHostEntries(sources: Sources): HostEntry[] {
       ...sshStatus(sources.probes[host.id]),
       ssh: host,
       ...(machine
-        ? { codexhost: { machine, probe: sources.machineProbes[machine.id] } }
+        ? {
+            codexhost: {
+              machine,
+              probe: sources.machineProbes[machine.id],
+              policy: policyOf(machine.id, host),
+            },
+          }
         : undefined),
       ...(server ? { cclink: { server, stale: sources.serversStale } } : undefined),
     }
@@ -105,7 +120,7 @@ export function buildHostEntries(sources: Sources): HostEntry[] {
       local: false,
       subtitle: probe?.kind === 'online' ? probe.data.hostname : 'CodexHost 远程协作',
       ...machineStatus(probe),
-      codexhost: { machine, probe },
+      codexhost: { machine, probe, policy: policyOf(machine.id) },
     })
   }
   for (const server of servers.values())
@@ -161,6 +176,7 @@ export function filterHostEntries(
 
 export function useHostEntries(): HostEntry[] {
   const hosts = useHostsStore((s) => s.snapshot?.hosts)
+  const codexHostPolicies = useHostsStore((s) => s.snapshot?.codexHostPolicies)
   const probes = useHostsStore((s) => s.probes)
   const collab = useHostsStore((s) => s.collab)
   const servers = useCclinkStore((s) => s.servers)
@@ -169,6 +185,7 @@ export function useHostEntries(): HostEntry[] {
     () =>
       buildHostEntries({
         hosts: hosts ?? [],
+        codexHostPolicies,
         probes,
         machines: collab.machines,
         machineProbes: collab.probes,
@@ -176,7 +193,7 @@ export function useHostEntries(): HostEntry[] {
         servers,
         serversStale,
       }),
-    [hosts, probes, collab, servers, serversStale],
+    [hosts, codexHostPolicies, probes, collab, servers, serversStale],
   )
 }
 

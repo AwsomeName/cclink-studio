@@ -18,6 +18,8 @@ import { WebSearchToolModule } from '../mcp/modules/web-search'
 import { FoodPurchaseToolModule } from '../mcp/modules/food-purchase'
 import { AgyToolModule } from '../mcp/modules/agy'
 import { AgyDelegationService } from '../agent/agy-delegation-service'
+import { CodexHostDelegationService } from '../codexhost/codexhost-delegation-service'
+import { CodexHostDelegateToolModule } from '../mcp/modules/codexhost-delegate'
 import { HardwareToolModule } from '../mcp/modules/hardware'
 import { CadToolModule } from '../mcp/modules/cad'
 import { AndroidToolModule } from '../mcp/modules/android'
@@ -66,6 +68,13 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     runtime.toolHost.registerModule(workspaceCommandModule)
     runtime.toolHost.registerModule(terminalReadModule(runtime))
     runtime.toolHost.registerModule(pdfReadModule(runtime.fileService))
+    const codexHostDelegation = new CodexHostDelegationService({
+      provider: () => runtime.codexHostRemoteProvider,
+      sessions: () => runtime.codexHostSessionService,
+      hosts: () => runtime.hostService,
+      remoteNodeId: (machineId) => runtime.codexHostConnections?.get(machineId)?.remoteNodeId,
+    })
+    runtime.toolHost.registerModule(new CodexHostDelegateToolModule(codexHostDelegation))
     runtime.cclinkRemoteService?.setToolAuthorizationHost(runtime.toolHost)
   } catch (error) {
     runtime.toolHost = null

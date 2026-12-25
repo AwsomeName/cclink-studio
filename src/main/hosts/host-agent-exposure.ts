@@ -11,10 +11,17 @@ export interface ProductionHosts {
   any: boolean
 }
 
+export interface ProductionCodexHostCheck {
+  known: boolean
+  production: boolean
+  hostName?: string
+}
+
 export interface HostAgentExposure {
   inventory(workspacePath?: string): string
   environment(): Record<string, string>
   production(): ProductionHosts
+  codexHostProduction?(machineId: string): ProductionCodexHostCheck
 }
 
 const none: ProductionHosts = { known: true, any: false, match: () => null }
@@ -49,4 +56,12 @@ export function hostEnvironmentForAgent(): Record<string, string> {
 
 export function productionHosts(): ProductionHosts {
   return exposure?.production() ?? none
+}
+
+export function productionCodexHost(machineId: string): ProductionCodexHostCheck {
+  try {
+    return exposure?.codexHostProduction?.(machineId) ?? { known: true, production: false }
+  } catch {
+    return { known: false, production: true }
+  }
 }

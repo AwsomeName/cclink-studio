@@ -94,6 +94,9 @@ function ActiveHosts(): React.ReactElement {
       {dialog?.kind === 'edit' && <AddEditSshHostDialog key={dialog.id} id={dialog.id} />}
       {dialog?.kind === 'import' && <ImportSshConfigDialog />}
       {dialog?.kind === 'confirm-ai' && <HostAiConfirmDialog id={dialog.id} />}
+      {dialog?.kind === 'confirm-codexhost-ai' && (
+        <HostAiConfirmDialog codexHost={{ machineId: dialog.machineId, name: dialog.name }} />
+      )}
       {dialog?.kind === 'setup-passwordless' && (
         <SetupPasswordlessDialog key={dialog.id} id={dialog.id} />
       )}

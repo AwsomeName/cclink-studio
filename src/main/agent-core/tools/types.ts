@@ -188,6 +188,8 @@ export interface ToolExecutionContext {
 export interface ToolExecutionPolicy {
   requireConfirmation: boolean
   humanOnly?: boolean
+  /** Require explicit user confirmation even in full-access mode (e.g. ADR 0037 production host). */
+  confirmEvenInFull?: boolean
   /** Require the user in non-full modes, without classifying this as a personal action. */
   userConfirmation?: boolean
   riskLevel?: 'read' | 'write' | 'destructive'

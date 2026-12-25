@@ -17,6 +17,9 @@ export function registerHostsIpc(service: HostService, guard: TrustedRendererGua
   registerTrustedIpcContract(hostsIpc.update, guard, (_event, input) => service.update(input))
   registerTrustedIpcContract(hostsIpc.remove, guard, (_event, id) => service.remove(id))
   registerTrustedIpcContract(hostsIpc.setFlag, guard, (_event, input) => service.setFlag(input))
+  registerTrustedIpcContract(hostsIpc.setCodexHostFlag, guard, (_event, input) =>
+    service.setCodexHostFlag(input),
+  )
   registerTrustedIpcContract(hostsIpc.probe, guard, (_event, input) => service.probe(input))
   registerTrustedIpcContract(hostsIpc.setupPasswordless, guard, (_event, input) =>
     service.setupPasswordless(input),
@@ -39,6 +42,9 @@ export function createHostsRuntime(runtime: CclinkStudioRuntimeState): RuntimeSe
       const service = new HostService({
         directory: join(app.getPath('userData'), 'hosts'),
         credentials: () => runtime.credentialService,
+        codexHostMachines: () => runtime.codexHostRemoteProvider?.listMachines() ?? [],
+        onCodexHostAllowAiEnabled: (machineId) =>
+          runtime.codexHostSessionService?.setChatEnabled(machineId, true),
       })
       await service.load()
       runtime.hostService = service

@@ -39,9 +39,16 @@ export interface SshpassStatus {
   available: boolean
 }
 
+export interface CodexHostPolicy {
+  allowAi: boolean
+  production: boolean
+  note?: string
+}
+
 export interface HostsSnapshot {
   hosts: SshHost[]
   sshpass: SshpassStatus
+  codexHostPolicies?: Record<string, CodexHostPolicy>
 }
 
 export interface SshConfigCandidate {
