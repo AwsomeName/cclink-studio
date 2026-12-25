@@ -8,6 +8,8 @@ import { useBrowserStore } from './browser-store'
 import { useEditorStore } from './editor-store'
 import { LINK_AUTH_REQUIRED_TREE_MESSAGE, useFsStore } from './fs-store'
 import { useOpenProjectsStore } from './open-projects-store'
+import { useSettingsStore } from './settings-store'
+import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
 import { useTabStore } from './tab-store'
 import { useWorkspaceStore } from './workspace-store'
 import { setWorkspaceStateOwnerKey, setWorkspaceStatePath } from '../utils/workspace-state'
@@ -1630,6 +1632,91 @@ describe('fs-store workspace switching', () => {
         ],
       }),
     ])
+  })
+
+  describe('切换显示隐藏文件', () => {
+    const root = '/Users/apple/project'
+    const setHidden = (showHiddenFiles: boolean) =>
+      useSettingsStore.setState({
+        loading: false,
+        settings: { ...DEFAULT_SETTINGS, showHiddenFiles },
+      })
+    const entry = (path: string, type: 'directory' | 'file' = 'file') => ({
+      name: path.slice(path.lastIndexOf('/') + 1),
+      path,
+      type,
+      size: 0,
+      modifiedAt: 1,
+    })
+    const paths = (nodes = useFsStore.getState().tree): string[] =>
+      nodes.flatMap((node) => [node.path, ...paths(node.children ?? [])])
+    const mockDisk = () => {
+      const readDir = vi.mocked(window.cclinkStudio.fs.readDir)
+      readDir.mockImplementation(async (path) => {
+        const entries =
+          path === root
+            ? [entry(root + '/open', 'directory'), entry(root + '/closed', 'directory')]
+            : [entry(path + '/file.md')]
+        // 与主进程一致：读目录时按当前设置过滤。
+        return useSettingsStore.getState().settings.showHiddenFiles
+          ? [...entries, entry(path + '/.env')]
+          : entries
+      })
+      return readDir
+    }
+
+    beforeEach(() => setHidden(false))
+    afterEach(() => useSettingsStore.setState({ loading: true, settings: { ...DEFAULT_SETTINGS } }))
+
+    it('刷新根目录、已展开目录和已加载的收起目录，保持展开状态', async () => {
+      mockDisk()
+      useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: root } })
+      const store = useFsStore.getState()
+      await store.setWorkspace(root)
+      await store.toggleDir(root + '/open')
+      await store.toggleDir(root + '/closed')
+      await store.toggleDir(root + '/closed')
+      const before = paths()
+
+      setHidden(true)
+      await vi.waitFor(() =>
+        expect(paths().filter((path) => path.endsWith('/.env'))).toEqual([
+          root + '/open/.env',
+          root + '/closed/.env',
+          root + '/.env',
+        ]),
+      )
+      expect(useFsStore.getState().tree).toMatchObject([
+        { path: root + '/open', expanded: true },
+        { path: root + '/closed', expanded: false },
+        { path: root + '/.env' },
+      ])
+
+      setHidden(false)
+      await vi.waitFor(() => expect(paths()).toEqual(before))
+      expect(useFsStore.getState().expandedPaths).toEqual([root + '/open'])
+    })
+
+    it('首次加载设置、其他设置变化、未打开或远程工作区都不读目录', async () => {
+      const readDir = mockDisk()
+      useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: root } })
+      useFsStore.setState({ workspacePath: root })
+      useSettingsStore.setState({ loading: true })
+      setHidden(true)
+      useSettingsStore.setState({
+        settings: { ...useSettingsStore.getState().settings, editorFontSize: 18 },
+      })
+      useFsStore.setState({ workspacePath: null })
+      setHidden(false)
+      await new Promise((resolve) => setTimeout(resolve))
+      useFsStore.setState({ workspacePath: root })
+      useWorkspaceStore.setState({
+        activeWorkspaceRef: { kind: 'remote' } as never,
+      })
+      setHidden(true)
+      await new Promise((resolve) => setTimeout(resolve))
+      expect(readDir).not.toHaveBeenCalled()
+    })
   })
 
   it('keeps unchanged expanded nodes mounted while refreshing their parent', async () => {

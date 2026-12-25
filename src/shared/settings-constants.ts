@@ -269,6 +269,17 @@ export function appZoomPercent(level: number): number {
   return Math.round(100 * 1.2 ** level)
 }
 
+export const EDITOR_FONT_SIZE_MIN = 11
+export const EDITOR_FONT_SIZE_MAX = 24
+
+/** 历史设置可能超出范围或带小数，写入前统一收回有效整数。 */
+export function clampEditorFontSize(size: number): number {
+  return Math.min(EDITOR_FONT_SIZE_MAX, Math.max(EDITOR_FONT_SIZE_MIN, Math.round(size)))
+}
+
+/** 编辑器字体族的长度上限，设置页校验与 IPC schema 共用。 */
+export const EDITOR_FONT_FAMILY_MAX_LENGTH = 1024
+
 /** 所有提供商的预设（唯一权威来源） */
 export const PROVIDER_PRESETS: Record<Provider, ProviderPreset> = {
   anthropic: {

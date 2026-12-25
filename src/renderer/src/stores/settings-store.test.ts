@@ -1,7 +1,13 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
 import { APP_ZOOM_LEVEL_MAX } from '@shared/settings-constants'
-import { stepAppZoomLevel, updateAppZoomLevel, useSettingsStore } from './settings-store'
+import {
+  stepAppZoomLevel,
+  stepEditorFontSize,
+  updateAppZoomLevel,
+  updateEditorFontSize,
+  useSettingsStore,
+} from './settings-store'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -71,4 +77,53 @@ it('连续放大到上限后夹紧，不越界', async () => {
   expect(useSettingsStore.getState().settings.appZoomLevel).toBe(APP_ZOOM_LEVEL_MAX)
   await updateAppZoomLevel(APP_ZOOM_LEVEL_MAX + 10)
   expect(useSettingsStore.getState().settings.appZoomLevel).toBe(APP_ZOOM_LEVEL_MAX)
+})
+
+describe('编辑器字号', () => {
+  function stubFontSize(initial: number, fail?: (size: number) => boolean) {
+    const calls: number[] = []
+    const set = vi.fn(async ({ editorFontSize }: { editorFontSize: number }) => {
+      calls.push(editorFontSize)
+      for (let i = 0; i < 3; i++) await Promise.resolve()
+      if (fail?.(editorFontSize)) return { success: false, error: '写入失败' }
+      return {
+        success: true,
+        settings: { ...useSettingsStore.getState().settings, editorFontSize },
+      }
+    })
+    vi.stubGlobal('window', { cclinkStudio: { settings: { set } } })
+    useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS, editorFontSize: initial } })
+    return calls
+  }
+
+  it('连续步进不丢步，恢复 14px 与步进共用队列', async () => {
+    const calls = stubFontSize(14)
+    await Promise.all([
+      stepEditorFontSize(1),
+      stepEditorFontSize(1),
+      stepEditorFontSize(1),
+      updateEditorFontSize(14),
+      stepEditorFontSize(-1),
+    ])
+    expect(calls).toEqual([15, 16, 17, 14, 13])
+  })
+
+  it('某一步失败后，排队的步进仍从已确认的值开始', async () => {
+    let failed = false
+    const calls = stubFontSize(14, () => !failed && (failed = true))
+    const results = await Promise.allSettled([stepEditorFontSize(1), stepEditorFontSize(1)])
+    expect(results.map((r) => r.status)).toEqual(['rejected', 'fulfilled'])
+    expect(calls).toEqual([15, 15])
+  })
+
+  it.each([
+    [40, -1, 24],
+    [6, 1, 11],
+    [24, 1, 24],
+    [11, -1, 11],
+  ] as const)('%ipx 步进 %i 后为 %ipx', async (initial, direction, expected) => {
+    const calls = stubFontSize(initial)
+    await stepEditorFontSize(direction)
+    expect(calls).toEqual([expected])
+  })
 })

@@ -1,5 +1,4 @@
 import { revealSettingsItem } from './settings-navigation'
-import { isMacPlatform } from '@shared/keybindings'
 import { WechatSettings } from '../../features/wechat-inbox/WechatSettings'
 import { OwnerSettings } from '../../features/owner/owner-settings'
 import { BrowserAutomationSettings } from './BrowserAutomationSettings'
@@ -12,7 +11,6 @@ import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSi
 import { AgentRolesSidebar } from '../../features/agent-roles/AgentRolesSidebar'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
 import type { AppSettings, CadBackend } from '@shared/ipc/settings'
 import type { SettingsSecretStatus } from '@shared/ipc/settings'
 import {
@@ -62,6 +60,8 @@ import { studioClockParts } from '../../utils/studio-clock'
 import { usePersonalizationStore } from '../../features/personalization/personalization-store'
 import { UnsavedChangesDialog } from './UnsavedChangesDialog'
 import './appearance-settings.css'
+import { EditorSettings } from './EditorSettings'
+import { SettingsRow, type AppSettingKey } from './SettingsRow'
 import { ReminderPanel } from '../../features/reminders/ReminderPanel'
 import { VoiceInputSettings } from '../../features/voice-input/VoiceInputSettings'
 import { AgentCapabilitiesSettings } from './AgentCapabilitiesSettings'
@@ -81,14 +81,8 @@ import { ProviderSettings, GoQuotaPanel } from './provider-settings'
 import { modelProviders, providerConsumers, type ModelProvider } from '@shared/model-connections'
 import './settings-layout.css'
 import { WebSearchUsageSection } from './model-usage/web-search-usage'
-import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
-import {
-  buildKeyboardContextMenuInput,
-  isContextMenuKeyboardEvent,
-} from '../../features/context-actions/context-menu-trigger'
 import { searchSettings, settingTarget, type SettingsSectionId } from './settings-search'
 import { resolvePreset } from '../../features/global-search/mcp-catalog'
-type AppSettingKey = Extract<keyof AppSettings, string>
 
 const SETTINGS_SECTIONS: Array<{
   id: SettingsSectionId
@@ -196,10 +190,6 @@ function lastLocation(): SettingsLocation | undefined {
   }
 }
 
-function isModified<K extends AppSettingKey>(key: K, settings: AppSettings): boolean {
-  return settings[key] !== DEFAULT_SETTINGS[key]
-}
-
 function cadBackendLabel(value: CadBackend): string {
   switch (value) {
     case 'none':
@@ -227,64 +217,6 @@ function formatBytes(value: number): string {
   if (value < 1024) return `${value} B`
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
   return `${(value / 1024 / 1024).toFixed(1)} MB`
-}
-
-function SettingsRow({
-  settingKey,
-  settings,
-  onReset,
-  children,
-}: {
-  settingKey: AppSettingKey
-  settings: AppSettings
-  onReset: (key: AppSettingKey) => void
-  children: React.ReactNode
-}): React.ReactElement {
-  const modified = isModified(settingKey, settings)
-  const showContextMenu = useContextMenuStore((state) => state.show)
-  const target = {
-    kind: 'setting' as const,
-    settingKey,
-    label: settingKey,
-    modified,
-  }
-  return (
-    <div
-      className={`settings-row ${modified ? 'modified' : ''}`}
-      data-setting-key={settingKey}
-      data-context-target="setting"
-      tabIndex={-1}
-      onContextMenu={(event) => {
-        event.preventDefault()
-        event.stopPropagation()
-        showContextMenu({
-          target,
-          x: event.clientX,
-          y: event.clientY,
-          focusReturn: event.currentTarget,
-        })
-      }}
-      onKeyDown={(event) => {
-        if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
-        event.preventDefault()
-        event.stopPropagation()
-        showContextMenu(buildKeyboardContextMenuInput(target, event.currentTarget))
-      }}
-    >
-      {modified && <span className="settings-modified-dot" />}
-      {children}
-      {modified && settingKey !== 'appZoomLevel' && (
-        <button
-          className="settings-reset-setting"
-          type="button"
-          onClick={() => onReset(settingKey)}
-          title="恢复默认值"
-        >
-          <IconSettings size={12} />
-        </button>
-      )}
-    </div>
-  )
 }
 
 interface SettingsPageProps {
@@ -864,6 +796,7 @@ export function SettingsPage({
         {missing && <p role="alert">此设置当前不可用，请检查所在分区。</p>}
         {![
           'appearance',
+          'editor',
           'diagnostics',
           'components',
           'model-usage',
@@ -1603,100 +1536,7 @@ export function SettingsPage({
         {activeSection === 'network' && <NetworkProxySettings settings={settings} />}
 
         {activeSection === 'editor' && (
-          <section className="settings-section">
-            <div className="settings-group">
-              <SettingsRow settingKey="markdownAutoSave" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>Markdown 自动保存</span>
-                  <span className="settings-description">
-                    已命名的本地 Markdown 停止输入 1.5
-                    秒后保存。冲突或失败时暂停；未命名文档仅保留草稿。
-                  </span>
-                </div>
-                <div className="settings-control">
-                  <Toggle
-                    checked={settings.markdownAutoSave}
-                    onChange={(checked) => update({ markdownAutoSave: checked })}
-                  />
-                </div>
-              </SettingsRow>
-              <SettingsRow settingKey="editorFontFamily" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>编辑器字体</span>
-                  <span className="settings-description">Markdown 编辑器字体族。</span>
-                </div>
-                <div className="settings-control">
-                  <input
-                    className="settings-input"
-                    value={settings.editorFontFamily}
-                    onChange={(event) => update({ editorFontFamily: event.target.value })}
-                  />
-                </div>
-              </SettingsRow>
-
-              <SettingsRow settingKey="editorFontSize" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>编辑器字号</span>
-                  <span className="settings-description">{settings.editorFontSize}px</span>
-                </div>
-                <div className="settings-control">
-                  <input
-                    className="settings-input"
-                    type="number"
-                    min={11}
-                    max={24}
-                    value={settings.editorFontSize}
-                    onChange={(event) => update({ editorFontSize: Number(event.target.value) })}
-                  />
-                </div>
-              </SettingsRow>
-
-              <SettingsRow settingKey="editorWordWrap" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>自动换行</span>
-                  <span className="settings-description">长文本在编辑器内自动折行。</span>
-                </div>
-                <div className="settings-control">
-                  <Toggle
-                    checked={settings.editorWordWrap}
-                    onChange={(checked) => update({ editorWordWrap: checked })}
-                  />
-                </div>
-              </SettingsRow>
-
-              <SettingsRow settingKey="showHiddenFiles" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>显示隐藏文件</span>
-                  <span className="settings-description">文件树显示点号开头的文件。</span>
-                </div>
-                <div className="settings-control">
-                  <Toggle
-                    checked={settings.showHiddenFiles}
-                    onChange={(checked) => update({ showHiddenFiles: checked })}
-                  />
-                </div>
-              </SettingsRow>
-            </div>
-            {isMacPlatform(typeof navigator === 'undefined' ? '' : navigator.platform) && (
-              <div className="settings-group">
-                <div className="settings-row">
-                  <div className="settings-label">
-                    <span>macOS 打开方式</span>
-                    <span className="settings-description">
-                      将正式版安装到「应用程序」后，可在 Finder 右键选择「打开方式 → CCLink
-                      Studio」，或把文件拖到 Dock 图标。Studio 只登记为候选应用，保留原有默认设置。
-                    </span>
-                    <span className="settings-description">
-                      1. 若要设为默认，在 Finder 选中文件，按 ⌘I 显示简介。
-                    </span>
-                    <span className="settings-description">
-                      2. 在「打开方式」中选择 CCLink Studio，点「全部更改…」并确认。
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
-          </section>
+          <EditorSettings settings={settings} update={update} onReset={resetOne} />
         )}
 
         {activeSection === 'git-backup' && (

@@ -7,7 +7,11 @@
 import { create } from 'zustand'
 import type { AppSettings } from '@shared/ipc/settings'
 import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
-import { APP_ZOOM_LEVEL_STEP, clampAppZoomLevel } from '@shared/settings-constants'
+import {
+  APP_ZOOM_LEVEL_STEP,
+  clampAppZoomLevel,
+  clampEditorFontSize,
+} from '@shared/settings-constants'
 
 type AppSettingKey = Extract<keyof AppSettings, string>
 
@@ -101,22 +105,34 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setPermissionSaving: (saving) => set({ permissionSaving: saving }),
 }))
 
-// 连续操作时上一次写入尚未返回，store 中仍是旧值；所有缩放写入串行执行，
-// 并在任务真正开始时以 store 中最新确认的值计算目标，失败不会污染后续步进。
-let zoomQueue: Promise<unknown> = Promise.resolve()
-
-function enqueueZoom(resolveLevel: (confirmed: number) => number): Promise<void> {
-  const task = zoomQueue.then(async () => {
-    const store = useSettingsStore.getState()
-    const target = clampAppZoomLevel(resolveLevel(store.settings.appZoomLevel))
-    const success = await store.updateSettings({ appZoomLevel: target })
-    if (!success) {
-      throw new Error(useSettingsStore.getState().error ?? '应用缩放更新失败')
-    }
-  })
-  zoomQueue = task.catch(() => undefined)
-  return task
+/**
+ * 数值设置的串行写入队列。连续操作时上一次写入尚未返回，store 中仍是旧值；
+ * 任务真正开始时才以 store 中最新确认的值计算目标，失败不会污染后续步进。
+ */
+function createSettingQueue(
+  key: 'appZoomLevel' | 'editorFontSize',
+  clamp: (value: number) => number,
+  failureMessage: string,
+): (resolveValue: (confirmed: number) => number) => Promise<void> {
+  let queue: Promise<unknown> = Promise.resolve()
+  return (resolveValue) => {
+    const task = queue.then(async () => {
+      const store = useSettingsStore.getState()
+      const target = clamp(resolveValue(store.settings[key]))
+      const success = await store.updateSettings({ [key]: target })
+      if (!success) throw new Error(useSettingsStore.getState().error ?? failureMessage)
+    })
+    queue = task.catch(() => undefined)
+    return task
+  }
 }
+
+const enqueueZoom = createSettingQueue('appZoomLevel', clampAppZoomLevel, '应用缩放更新失败')
+const enqueueEditorFontSize = createSettingQueue(
+  'editorFontSize',
+  clampEditorFontSize,
+  '编辑器字号更新失败',
+)
 
 /** 应用缩放唯一写入口：视图快捷键与外观设置共用，超出上下限时夹紧。 */
 export function updateAppZoomLevel(level: number): Promise<void> {
@@ -126,4 +142,14 @@ export function updateAppZoomLevel(level: number): Promise<void> {
 /** 按固定步长放大（1）或缩小（-1）。 */
 export function stepAppZoomLevel(direction: 1 | -1): Promise<void> {
   return enqueueZoom((confirmed) => confirmed + direction * APP_ZOOM_LEVEL_STEP)
+}
+
+/** 设置编辑器字号，超出范围时夹紧。 */
+export function updateEditorFontSize(size: number): Promise<void> {
+  return enqueueEditorFontSize(() => size)
+}
+
+/** 编辑器字号增大（1）或减小（-1）1px。 */
+export function stepEditorFontSize(direction: 1 | -1): Promise<void> {
+  return enqueueEditorFontSize((confirmed) => confirmed + direction)
 }

@@ -41,6 +41,7 @@ import {
   type WorkspaceTreeProjection,
 } from '../utils/workspace-tree'
 import { useOpenProjectsStore } from './open-projects-store'
+import { useSettingsStore } from './settings-store'
 import { isWorkspaceFile } from '@shared/tab-workspace'
 import {
   captureActiveWorkspaceTarget,
@@ -1484,3 +1485,46 @@ async function restoreExpandedDirs(
     }
   }
 }
+
+/** 已加载过子项、但当前收起的目录。重新展开时会直接使用缓存，不会重读。 */
+function collapsedLoadedDirs(nodes: FileTreeNode[], hidden = false): string[] {
+  return nodes.flatMap((node) => {
+    if (!node.children) return []
+    const collapsed = hidden || !node.expanded
+    return [...(collapsed ? [node.path] : []), ...collapsedLoadedDirs(node.children, collapsed)]
+  })
+}
+
+let hiddenFilesRefresh: Promise<void> = Promise.resolve()
+
+/** 隐藏文件由主进程读目录时过滤，切换后所有已加载的目录都要重读。 */
+async function refreshLoadedTree(): Promise<void> {
+  const { getState } = useFsStore
+  if (
+    !getState().workspacePath ||
+    useWorkspaceStore.getState().activeWorkspaceRef.kind === 'remote'
+  )
+    return
+  const current = captureTreeProjection(getState)
+  await getState().refreshWorkspace()
+  const paths = collapsedLoadedDirs(getState().tree)
+  for (let i = 0; i < paths.length; i += 4) {
+    if (!current()) return
+    await Promise.all(
+      paths
+        .slice(i, i + 4)
+        // 上一批刷新可能已移除隐藏目录及其子目录。
+        .filter((path) => findFileTreeNode(getState().tree, path)?.children)
+        .map((path) => getState().refreshDir(path)),
+    )
+  }
+}
+
+// 设置页切换、单项或全部恢复默认、重新加载设置都经过这里。首次加载不算切换。
+useSettingsStore.subscribe((state, previous) => {
+  if (previous.loading || state.settings.showHiddenFiles === previous.settings.showHiddenFiles)
+    return
+  hiddenFilesRefresh = hiddenFilesRefresh
+    .then(refreshLoadedTree)
+    .catch((error) => console.warn('[fs-store] 切换隐藏文件后刷新失败:', error))
+})

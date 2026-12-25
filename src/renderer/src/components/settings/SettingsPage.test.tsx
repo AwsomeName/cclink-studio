@@ -73,6 +73,49 @@ describe('外观', () => {
   })
 })
 
+describe('编辑器', () => {
+  it('按排版、保存、文件树分组，不含全局恢复和静态说明', () => {
+    const markup = renderToStaticMarkup(<SettingsPage initialSection="editor" />)
+    const content = markup.slice(markup.indexOf('<main'))
+    let previous = -1
+    for (const label of [
+      '排版与显示',
+      '>字体<',
+      '>字号<',
+      '自动换行',
+      '实时预览',
+      '>保存<',
+      'Markdown 自动保存',
+      '>文件树<',
+      '显示隐藏文件',
+    ]) {
+      const position = content.indexOf(label)
+      expect(position, label).toBeGreaterThan(previous)
+      previous = position
+    }
+    expect(content).toContain('系统默认 · 14px · 自动换行')
+    expect(content).not.toMatch(/恢复所有设置|打开方式/)
+  })
+
+  it('搜索能定位到每个选项并标明分组', () => {
+    const groups = {
+      editorFontFamily: '排版与显示',
+      editorFontSize: '排版与显示',
+      editorWordWrap: '排版与显示',
+      markdownAutoSave: '保存',
+      showHiddenFiles: '文件树',
+    }
+    const markup = renderToStaticMarkup(<SettingsPage initialSection="editor" />)
+    for (const [key, group] of Object.entries(groups)) {
+      const hit = searchSettings(key)[0]
+      expect(hit).toMatchObject({ key, description: '通用 › 编辑器 › ' + group })
+      expect(settingTarget(settingRoute(hit))).toBe(hit)
+      expect(markup).toContain(`data-setting-key="${key}"`)
+    }
+    expect(searchSettings('自动保存').some((hit) => hit.label === '编辑器')).toBe(true)
+  })
+})
+
 describe('SettingsPage secrets', () => {
   it('never renders an API key from the public settings snapshot', () => {
     useSettingsStore.setState({
