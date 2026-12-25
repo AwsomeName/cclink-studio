@@ -3497,6 +3497,32 @@ export class BrowserManager {
     )) as T
   }
 
+  /**
+   * 只读页面适配器在主框架执行固定脚本，不等页面加载完：第三方页面常有资源一直挂着，
+   * 而 WebContents.executeJavaScript（含隔离世界版本）要等主框架停止加载才会执行。
+   * 脚本与页面同处一个环境，返回值必须按不可信数据校验，不得据此授权或执行动作。
+   * 调用方必须传入事先核对过的视图身份；执行前后文档代次变化都视为页面已切换。
+   */
+  async readLoadingPageInView<T>(
+    tabId: string,
+    script: string,
+    expected: { runtimeGeneration: number; webContentsId: number; documentGeneration: number },
+  ): Promise<T> {
+    const entry = this.views.get(tabId)
+    const same = (): boolean =>
+      !!entry &&
+      this.views.get(tabId) === entry &&
+      !entry.localSite &&
+      !entry.view.webContents.isDestroyed() &&
+      entry.runtimeGeneration === expected.runtimeGeneration &&
+      entry.view.webContents.id === expected.webContentsId &&
+      entry.fitDocumentGeneration === expected.documentGeneration
+    if (!same()) throw new Error('网页已关闭或已切换')
+    const result: unknown = await entry!.view.webContents.mainFrame.executeJavaScript(script)
+    if (!same()) throw new Error('网页在读取期间发生了跳转')
+    return result as T
+  }
+
   /** main-owned account launch; renderer only materializes the requested workbench projection. */
   async waitForAccountView(
     workspaceKey: string,

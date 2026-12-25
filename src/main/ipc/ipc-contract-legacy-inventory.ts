@@ -38,6 +38,7 @@ import { cadIpc } from '../../shared/ipc/cad'
 import { cclinkIpc } from '../../shared/ipc/cclink'
 import { cclinkAgentHostIpc } from '../../shared/ipc/cclink-agent-host'
 import { companyAccountsIpc } from '../../shared/ipc/company-accounts'
+import { publicationMetricsIpc } from '../../shared/ipc/publication-metrics'
 import { credentialsIpc } from '../../shared/ipc/credentials'
 import { dataSourceIpc } from '../../shared/ipc/data-source'
 import { diagnosticsIpc } from '../../shared/ipc/diagnostics'
@@ -412,6 +413,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: companyAccountsIpc,
     handlerFiles: ['src/main/company-accounts/company-accounts-ipc.ts'],
     preloadFiles: ['src/preload/company-accounts-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'PublicationMetrics',
+    definitionFile: 'src/shared/ipc/publication-metrics.ts',
+    definitionName: 'publicationMetricsIpc',
+    definitions: publicationMetricsIpc,
+    handlerFiles: ['src/main/publication-metrics/publication-metrics-ipc.ts'],
+    preloadFiles: ['src/preload/publication-metrics-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'WebSearch',

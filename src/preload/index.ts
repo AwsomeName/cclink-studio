@@ -71,6 +71,7 @@ import { dataSourceApi } from './data-source-api'
 import { companyAccountsApi } from './company-accounts-api'
 import { webSearchApi } from './web-search-api'
 import { computeSlotsApi } from './compute-slots-api'
+import { publicationMetricsApi } from './publication-metrics-api'
 import {
   codexHostWorkspaceIpc,
   codexHostWorkspaceIpcEvents,
@@ -551,6 +552,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   companyAccounts: companyAccountsApi,
   webSearch: webSearchApi,
   computeSlots: computeSlotsApi,
+  publicationMetrics: publicationMetricsApi,
   onStudioPairingDevicesChanged: (callback: () => void) => {
     const listener = () => callback()
     ipcRenderer.on(studioPairingIpcEvents.devicesChanged, listener)

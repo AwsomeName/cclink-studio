@@ -9,6 +9,7 @@ import type { DataSourceApiContract } from '../shared/ipc/data-source'
 import type { CompanyAccountsApiContract } from '../shared/ipc/company-accounts'
 import type { WebSearchApiContract } from '../shared/ipc/web-search'
 import type { ComputeSlotsApiContract } from '../shared/ipc/compute-slots'
+import type { PublicationMetricsApiContract } from '../shared/ipc/publication-metrics'
 import type { CodexHostWorkspaceApiContract } from '../shared/ipc/codexhost-workspace'
 import type { TechDailyApiContract } from '../shared/ipc/techdaily'
 import type { DietApiContract } from '../shared/ipc/diet'
@@ -76,6 +77,7 @@ export interface CCLinkStudioAPI {
   companyAccounts: CompanyAccountsApiContract
   webSearch: WebSearchApiContract
   computeSlots: ComputeSlotsApiContract
+  publicationMetrics: PublicationMetricsApiContract
   onStudioPairingDevicesChanged: (callback: () => void) => () => void
   studioPairing: (
     input: import('../shared/ipc/studio-pairing').PairAction,

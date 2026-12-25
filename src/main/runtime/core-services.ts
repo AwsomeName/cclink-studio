@@ -39,6 +39,10 @@ import { WebResourceService } from '../web-resources/web-resource-service'
 import { registerWebResourceIpc } from '../web-resources/web-resource-ipc'
 import { WebAffairService } from '../web-affairs/web-affair-service'
 import { registerWebAffairIpc } from '../web-affairs/web-affair-ipc'
+import {
+  createPublicationMetricsService,
+  registerPublicationMetricsIpc,
+} from '../publication-metrics/publication-metrics-ipc'
 import { createWebServiceStartupFailure } from '../diagnostics/web-service-startup-error'
 import { webAffairsIpcEvents } from '../../shared/web-affairs/web-affair'
 import { ArticlePublishingService } from '../article-publishing/article-publishing-service'
@@ -1728,6 +1732,9 @@ export async function bootstrapMainProcessServices(
     runtime.trustedRendererGuard,
   )
   console.log('[CCLink Studio] 文章发布 IPC 已注册')
+
+  const publicationMetricsService = createPublicationMetricsService(runtime)
+  registerPublicationMetricsIpc(() => publicationMetricsService, runtime.trustedRendererGuard)
 
   runtime.imageResearchService = runtime.webAffairService
     ? new ImageResearchService(runtime.webAffairService, {
