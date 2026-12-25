@@ -326,7 +326,7 @@ export function registerAndroidIpc(
           },
         })
       }
-      const saved = await phoneDelivery!.bindings.importLegacy(
+      const saved = await phoneDelivery!.bindings.importMigratedBindings(
         workspaceId,
         candidates.map((item) => item.draft),
       )

@@ -15,7 +15,7 @@ const expectedRendererContextMenuOwners = new Set([
   'src/renderer/src/components/data-sources/DataSourceQueryTab.tsx',
   'src/renderer/src/components/data-sources/DataSourcesPanel.tsx',
   'src/renderer/src/components/project-strip/ProjectStrip.tsx',
-  'src/renderer/src/components/settings/SettingsPage.tsx',
+  'src/renderer/src/components/settings/SettingsRow.tsx',
   'src/renderer/src/components/sidebar/FileTree.tsx',
   'src/renderer/src/components/sidebar/HardwareProductionSection.tsx',
   'src/renderer/src/components/sidebar/Sidebar.tsx',

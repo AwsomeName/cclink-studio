@@ -73,7 +73,7 @@ describe('PhoneBindingStore', () => {
     await store.upsert('ws-1', draft)
     const other = { ...draft, accountId: 'acc-9' }
     const csdn = { ...draft, packageName: 'net.csdn.csdnplus', platform: 'csdn' } as const
-    const result = await store.importLegacy('ws-1', [draft, other, csdn])
+    const result = await store.importMigratedBindings('ws-1', [draft, other, csdn])
     expect(result.imported).toEqual([draft, csdn])
     expect(result.bindings.map((item) => item.accountId)).toEqual(['acc-1', 'acc-1'])
   })

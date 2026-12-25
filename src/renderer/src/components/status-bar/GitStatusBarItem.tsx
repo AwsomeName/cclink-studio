@@ -158,11 +158,7 @@ export function GitStatusBarItem({
     snapshot.additions > 0 || snapshot.deletions > 0
       ? `+${snapshot.additions} -${snapshot.deletions}${snapshot.lineStatsIncomplete ? '*' : ''}`
       : ''
-  const triggerTitle = [
-    branchLabel,
-    `${snapshot.changeCount} 个变更`,
-    lineStatsText,
-  ]
+  const triggerTitle = [branchLabel, `${snapshot.changeCount} 个变更`, lineStatsText]
     .filter(Boolean)
     .join(' · ')
 

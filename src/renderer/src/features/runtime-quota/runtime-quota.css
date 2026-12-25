@@ -267,7 +267,9 @@
   color: #fff;
   font: inherit;
   cursor: pointer;
-  transition: background 100ms ease, border-color 100ms ease;
+  transition:
+    background 100ms ease,
+    border-color 100ms ease;
 }
 .rq-host-primary {
   height: 18px;

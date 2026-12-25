@@ -585,7 +585,8 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
       ])
       expect(
         chips().every(
-          (c) => !c.textContent?.includes('在线') && c.querySelector('.rq-dot-online, .rq-dot-high'),
+          (c) =>
+            !c.textContent?.includes('在线') && c.querySelector('.rq-dot-online, .rq-dot-high'),
         ),
       ).toBe(true)
       click('[data-host-overview]')
@@ -734,9 +735,9 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
 
     // 点击点簇原地展开，点击收起按钮关闭。
     click('[data-other-hosts-toggle]')
-    const expandedIds = Array.from(container.querySelectorAll<HTMLElement>('.rq-other-drawer [data-host-id]')).map(
-      (element) => element.dataset.hostId,
-    )
+    const expandedIds = Array.from(
+      container.querySelectorAll<HTMLElement>('.rq-other-drawer [data-host-id]'),
+    ).map((element) => element.dataset.hostId)
     expect(expandedIds).toEqual(['codexhost:c', 'codexhost:b', 'codexhost:a', 'codexhost:d'])
     click('[data-other-hosts-collapse]')
     expect(container.querySelector('.rq-other-drawer')).toBeNull()

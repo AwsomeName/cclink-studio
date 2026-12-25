@@ -93,7 +93,7 @@ export class PhoneBindingStore {
   }
 
   /** 迁移旧绑定：已有同一手机同一 App 的绑定时保留现有绑定，不覆盖。 */
-  importLegacy(
+  importMigratedBindings(
     workspaceId: string,
     drafts: PhoneBindingDraft[],
   ): Promise<PhoneBindingsResult & { imported: PhoneBindingDraft[] }> {
