@@ -134,7 +134,11 @@ export async function refreshReview(id: string) {
           ?.text.trim()
         if (!reply) throw Error('远端没有返回可用文字')
         store().addSystemMessage(
-          '远端 Codex · ' + receipt.name + ' · 以下是评审意见，仅供参考\n' + reply,
+          '远端 Codex · ' +
+            receipt.name +
+            // Receipts left by the removed relay carry an answer, not a review.
+            (receipt.automatic ? ' · 接手期间的回复\n' : ' · 以下是评审意见，仅供参考\n') +
+            reply,
           id,
           { origin: 'review' },
         )
@@ -143,7 +147,9 @@ export async function refreshReview(id: string) {
       }
       if (turn && (turn.state === 'failed' || turn.state === 'interrupted')) {
         store().addSystemMessage(
-          '远端评审' + (turn.state === 'failed' ? '失败' : '已中断') + '，未重发。',
+          (receipt.automatic ? '远端接手任务' : '远端评审') +
+            (turn.state === 'failed' ? '失败' : '已中断') +
+            '，未重发。',
           id,
         )
         finish()

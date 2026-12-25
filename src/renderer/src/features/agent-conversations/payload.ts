@@ -180,7 +180,23 @@ function latestReviewContext(
   }
   if (!reviews.length) return
   reviews.reverse()
-  return historyExcerpt(reviews, prompt, 12000) || undefined
+  // The newest reviews stay whole. Only what no longer fits is excerpted.
+  const budget = 12000
+  const recent: string[] = []
+  let left = budget
+  while (reviews.length && reviews[reviews.length - 1].length + 2 <= left) {
+    const text = reviews.pop()!
+    recent.unshift(text)
+    left -= text.length + 2
+  }
+  if (!recent.length) {
+    const text = reviews[reviews.length - 1]
+    const gap = '\n[中间已截断]\n'
+    const head = Math.floor(budget * 0.7)
+    return text.slice(0, head) + gap + text.slice(-(budget - head - gap.length))
+  }
+  const older = historyExcerpt(reviews, prompt, left)
+  return [older, ...recent].filter(Boolean).join('\n\n') || undefined
 }
 
 function formatBytes(bytes: number): string {

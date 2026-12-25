@@ -36,6 +36,37 @@ describe('resolveAgentMessageText', () => {
 })
 
 describe('buildAgentSendPayload', () => {
+  describe('remote review context', () => {
+    const context = (...reviews: string[]) => {
+      const c = createAgentConversationState('review')
+      c.messages = reviews.map((text, i) => ({
+        id: 'review-' + i,
+        role: 'system' as const,
+        content: [{ type: 'text' as const, text }],
+        rawText: text,
+        timestamp: i,
+      }))
+      return buildAgentSendPayload('继续', c).reviewContext!
+    }
+    it('keeps both ends of one review that exceeds the budget', () => {
+      const text = context('START' + 'x'.repeat(13000) + 'END')
+      expect(text.length).toBeGreaterThan(11900)
+      expect(text.length).toBeLessThanOrEqual(12000)
+      expect(text.startsWith('START')).toBe(true)
+      expect(text.endsWith('END')).toBe(true)
+    })
+    it('keeps the newest review whole and excerpts older ones in order', () => {
+      const newest = 'NEW' + 'n'.repeat(7000)
+      const text = context('OLD' + 'o'.repeat(9000), 'MID' + 'm'.repeat(9000), newest)
+      expect(text.length).toBeLessThanOrEqual(12000)
+      expect(text.endsWith(newest)).toBe(true)
+      expect(text.indexOf('OLD')).toBeGreaterThanOrEqual(0)
+      expect(text.indexOf('MID')).toBeGreaterThan(text.indexOf('OLD'))
+    })
+    it('leaves reviews within the budget untouched', () => {
+      expect(context('one', 'two')).toBe('one\n\ntwo')
+    })
+  })
   it('accepts only the id on a mounted affair, never a path or a renderer-provided summary', () => {
     const affairId = '3f2b6c1e-8a4d-4c2e-9b1a-0d5e7f6a8b9c'
     const accepts = (ref: object, kind = 'owner-affair') =>

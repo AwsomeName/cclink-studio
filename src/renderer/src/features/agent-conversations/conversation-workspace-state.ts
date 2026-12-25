@@ -297,7 +297,7 @@ export function normalizeConversationSnapshot(
           })
         : createAgentConversationState(id).messages,
     }
-    if (hadActiveHostRelay(conversation)) {
+    if (!hubSource && ref?.kind !== 'remote' && hadActiveHostRelay(conversation)) {
       const text =
         'CodexHost 接手已移除，本会话已切回输入框中显示的本机算力位。历史保留，下一条消息将由本机执行。'
       conversations[id].messages = [
@@ -440,7 +440,7 @@ function normalizeAgentConversationConfiguration(
 /** Sessions saved while a CodexHost relay was answering. The relay itself is never restored. */
 function hadActiveHostRelay(conversation: PersistedAgentConversationState) {
   const handoff = conversation.handoff as { remote?: { active?: unknown } } | undefined
-  return !!handoff?.remote?.active
+  return conversation.runtime?.location === 'local' && !!handoff?.remote?.active
 }
 
 function hasTerminalSdkSessionFailure(messages: PersistedAgentMessage[] | undefined): boolean {
