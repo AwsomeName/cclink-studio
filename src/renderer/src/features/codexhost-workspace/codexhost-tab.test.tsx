@@ -51,7 +51,7 @@ it.each([true, false])(
     )
     const data = { sessions: [], machineName: 'demo', chatEnabled: true, link: 'online' as const }
     const harnesses = [{ id: 'cursor-cli', name: 'Cursor CLI', ready: true, verified: false }]
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    const confirm = vi.spyOn(window, 'confirm')
     Object.defineProperty(window, 'cclinkStudio', {
       configurable: true,
       value: {
@@ -84,20 +84,16 @@ it.each([true, false])(
       })
       if (switched) {
         await act(async () => root.render(<CodexHostAgentPanel workspaceRef={ref} />))
-        const chooseCursor = async () => {
-          await act(async () =>
-            container.querySelector<HTMLButtonElement>('[data-agent-action="runtime"]')!.click(),
-          )
-          await act(async () =>
-            document
-              .querySelector<HTMLButtonElement>('[data-runtime-option="cursor-cli"]')!
-              .click(),
-          )
-        }
-        await chooseCursor()
+        const click = (selector: string) =>
+          act(async () => document.querySelector<HTMLButtonElement>(selector)!.click())
+        await click('[data-agent-action="runtime"]')
+        await click('[data-runtime-option="cursor-cli"]')
+        await click('.handoff-actions button:first-child')
         expect(host.getState().draftHarness[key]).toBeUndefined()
-        await chooseCursor()
-        expect(confirm).toHaveBeenCalledTimes(2)
+        await click('[data-runtime-option="cursor-cli"]')
+        await click('.handoff-actions button:last-child')
+        expect(document.querySelector('.handoff')).toBeNull()
+        expect(host.getState().draftHarness[key]?.id).toBe('cursor-cli')
       }
       await act(async () => {
         expect(openRemoteConversationInWorkbench(null, ref)).toBe(true)
@@ -126,7 +122,7 @@ it.each([true, false])(
       expect(createSession).toHaveBeenCalledWith(
         expect.objectContaining({ harness: session.harness }),
       )
-      expect(confirm).toHaveBeenCalledTimes(switched ? 2 : 0)
+      expect(confirm).not.toHaveBeenCalled()
       if (switched)
         await act(async () =>
           host.setState({ workspaces: { [key]: { selectedSessionId: 'other', data } } }),

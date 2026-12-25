@@ -1,0 +1,544 @@
+import { useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import {
+  CODEXHOST_HARNESS_LABEL,
+  CODEXHOST_IMAGE_HARNESSES,
+  type CodexHostHarnessOption,
+} from '@shared/codexhost-session'
+import type { CodexHostHandoffInput } from '@shared/ipc/codexhost-workspace'
+import {
+  IconArrowLeft,
+  IconCheck,
+  IconChevronRight,
+  IconRefresh,
+} from '../../components/common/Icons'
+import { useEscapeDismiss } from '../../components/common/dismissable-layer'
+import '../agent-composer/handoff.css'
+
+const CORE: readonly CodexHostHandoffInput['target'][] = ['codex', 'claude-code', 'antigravity']
+/** This many AIs failing for the same reason share one heading instead of repeating it. */
+const GROUP_SIZE = 3
+
+export interface HostHandoffProposal {
+  input: CodexHostHandoffInput
+  schedule: boolean
+}
+
+export interface CodexHostSlotMenuProps {
+  mode: 'new' | 'session'
+  machineName: string
+  connected: boolean
+  linkText: string
+  /** Codex is always listed; the others are absent until `probe` is done. */
+  options: CodexHostHarnessOption[]
+  probe: 'idle' | 'loading' | 'done' | 'failed'
+  probeError?: string
+  selected: { id: string; name: string }
+  /** The Host version can hand a conversation over. */
+  hostSupportsHandoff: boolean
+  /** The Host and the current AI both can. */
+  canSwitch: boolean
+  blockReason?: string
+  running: boolean
+  /** The newest turn failed or was interrupted: a handoff starts from an earlier one. */
+  fallback: boolean
+  handoff?: { target: CodexHostHandoffInput['target']; phase: 'reserved' | 'sending' | 'unknown' }
+  needsAcknowledgement(option: CodexHostHarnessOption): boolean
+  propose(target: CodexHostHandoffInput['target']): HostHandoffProposal | undefined
+  onSelect(option: CodexHostHarnessOption, acknowledged: boolean): void
+  onHandoff(proposal: HostHandoffProposal): void
+  onCancelReservation(): void
+  onRefresh(): void
+  onOpenSettings(): void
+  close(): void
+}
+
+type Page =
+  | { kind: 'main' }
+  | { kind: 'unavailable' }
+  | { kind: 'host' }
+  | { kind: 'handoff'; proposal: HostHandoffProposal }
+  | { kind: 'unverified'; option: CodexHostHarnessOption }
+
+type Banner = { tone: 'info' | 'warning' | 'error'; text: string }
+
+function capability(id: string): string {
+  return CODEXHOST_IMAGE_HARNESSES.includes(id) ? '支持图片' : '仅文字'
+}
+
+/** Slot menu of a CodexHost project (ADR 0086). It shows facts; the panel owns every action. */
+export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
+  const { mode, machineName, connected, options, probe, selected, handoff, close } = props
+  const [page, setPage] = useState<Page>({ kind: 'main' })
+  const root = useRef<HTMLDivElement>(null)
+  const back = () => setPage({ kind: 'main' })
+  useEscapeDismiss(page.kind !== 'main', back)
+  useLayoutEffect(() => {
+    root.current
+      ?.querySelector<HTMLButtonElement>('header button:not(:disabled)')
+      ?.focus({ preventScroll: true })
+  }, [page.kind])
+
+  const inSession = mode === 'session'
+  const isCore = (id: string) => CORE.some((core) => core === id)
+  const extra = inSession
+    ? []
+    : options.filter((option) => option.ready && !option.verified && !isCore(option.id))
+  // A session made by another AI, or a choice that stopped being ready, must stay visible.
+  const orphan = !isCore(selected.id) && !extra.some((option) => option.id === selected.id)
+  const unavailable = options
+    .filter(
+      (option) =>
+        !isCore(option.id) &&
+        option.id !== selected.id &&
+        !extra.some((item) => item.id === option.id),
+    )
+    .map((option) => ({
+      id: option.id,
+      name: option.name,
+      reason: option.ready
+        ? '未经 Studio 验证，仅可用于新会话'
+        : (option.reason ?? '远端未说明原因'),
+    }))
+
+  function pick(option: CodexHostHarnessOption) {
+    if (option.id === selected.id) {
+      close()
+    } else if (inSession) {
+      const target = CORE.find((id) => id === option.id)
+      const proposal = target && props.propose(target)
+      if (proposal) setPage({ kind: 'handoff', proposal })
+    } else if (props.needsAcknowledgement(option)) {
+      setPage({ kind: 'unverified', option })
+    } else {
+      props.onSelect(option, false)
+      close()
+    }
+  }
+
+  function row(id: string, fallbackName: string) {
+    const option = options.find((item) => item.id === id)
+    const current = id === selected.id
+    const reserved = handoff?.phase === 'reserved' && handoff.target === id
+    const ready = option?.ready === true
+    const unverified = option ? !option.verified : !isCore(id)
+    // Without a finished probe nothing is known about an absent AI, so it is not "未就绪".
+    const known = Boolean(option) || probe === 'done'
+    const pickable = ready && (!inSession || (connected && props.canSwitch && !props.blockReason))
+    const meta = ready
+      ? (id === 'codex' ? '原生' : unverified ? '未经验证' : '已验证') + ' · ' + capability(id)
+      : known
+        ? (option?.reason ?? '远端未提供这个 AI')
+        : !connected
+          ? '主机未连接'
+          : probe === 'failed'
+            ? '状态未知'
+            : '检查中…'
+    const badge = current
+      ? known && !ready
+        ? '当前 · 未就绪'
+        : '当前'
+      : reserved
+        ? '已预约'
+        : known && !ready
+          ? '未就绪'
+          : pickable && inSession && props.running
+            ? '本轮后切'
+            : !inSession && ready && unverified
+              ? '未验证'
+              : ''
+    const warning = reserved || (known && !ready) || (badge === '未验证' && !current)
+    const name = option?.name ?? fallbackName
+    return (
+      <div className="handoff-row" key={id}>
+        <button
+          type="button"
+          className={current ? 'selected' : reserved ? 'reserved' : ''}
+          data-runtime-option={id}
+          aria-current={current || undefined}
+          aria-label={[name, meta, badge].filter(Boolean).join(' · ')}
+          title={name + ' · ' + meta}
+          disabled={current ? !ready : !pickable}
+          onClick={() => option && pick(option)}
+        >
+          <i>
+            {current ? (
+              <IconCheck size={14} />
+            ) : (
+              <span
+                className={
+                  'handoff-dot' + (!ready || !connected ? '' : unverified ? ' warning' : ' ready')
+                }
+              />
+            )}
+          </i>
+          <strong>{name}</strong>
+          <em>{meta}</em>
+          {badge && <small className={warning ? 'warning' : ''}>{badge}</small>}
+          {!current &&
+            pickable &&
+            (inSession || (option && props.needsAcknowledgement(option))) && (
+              <IconChevronRight size={13} />
+            )}
+        </button>
+      </div>
+    )
+  }
+
+  const refresh = (
+    <button
+      type="button"
+      className="handoff-icon handoff-refresh"
+      aria-label="刷新远端 AI 状态"
+      title={probe === 'loading' ? '正在读取远端 AI 状态' : '刷新远端 AI 状态'}
+      aria-busy={probe === 'loading'}
+      disabled={!connected || probe === 'loading'}
+      onClick={props.onRefresh}
+    >
+      <IconRefresh size={13} className={probe === 'loading' ? 'animate-spin' : undefined} />
+    </button>
+  )
+  const banner = mainBanner(props)
+  const title =
+    page.kind === 'main'
+      ? '远端算力位'
+      : page.kind === 'unavailable'
+        ? '暂不可用'
+        : page.kind === 'host'
+          ? '主机与交接说明'
+          : page.kind === 'unverified'
+            ? '使用未验证算力位'
+            : (page.proposal.schedule ? '预约本轮后交接至 ' : '交接至 ') +
+              CODEXHOST_HARNESS_LABEL[page.proposal.input.target]
+
+  return (
+    <div className="handoff" ref={root} role="group" aria-label={title}>
+      <header>
+        {page.kind !== 'main' && (
+          <button type="button" aria-label="返回远端算力位" className="handoff-icon" onClick={back}>
+            <IconArrowLeft size={15} />
+          </button>
+        )}
+        <strong>{title}</strong>
+        {page.kind === 'main' && (
+          <small className="handoff-scope" title={machineName}>
+            {inSession ? machineName : '新会话'}
+          </small>
+        )}
+        {page.kind === 'unavailable' && <small>{unavailable.length} 项</small>}
+        {(page.kind === 'main' || page.kind === 'unavailable') && refresh}
+      </header>
+      {page.kind === 'main' && (
+        <>
+          <div className="handoff-body">
+            {banner && <Notice {...banner} />}
+            <section>
+              <div className="handoff-caption">{inSession ? '会话内可交接' : '已验证算力位'}</div>
+              {CORE.map((id) => row(id, CODEXHOST_HARNESS_LABEL[id]!))}
+              {orphan && row(selected.id, selected.name)}
+            </section>
+            {extra.length > 0 && (
+              <section>
+                <div className="handoff-caption">其他已就绪（仅新会话 · 未经验证）</div>
+                {extra.map((option) => row(option.id, option.name))}
+              </section>
+            )}
+            {handoff?.phase === 'reserved' && (
+              <section>
+                <button type="button" onClick={props.onCancelReservation}>
+                  取消已预约交接
+                </button>
+              </section>
+            )}
+          </div>
+          <footer>
+            <button
+              type="button"
+              disabled={!unavailable.length}
+              onClick={() => setPage({ kind: 'unavailable' })}
+            >
+              暂不可用<small>{unavailable.length}</small>
+              <IconChevronRight size={13} />
+            </button>
+            <button type="button" onClick={() => setPage({ kind: 'host' })}>
+              主机与说明
+              <IconChevronRight size={13} />
+            </button>
+          </footer>
+        </>
+      )}
+      {page.kind === 'unavailable' && (
+        <UnavailableList items={unavailable} probe={probe} probeError={props.probeError} />
+      )}
+      {page.kind === 'host' && (
+        <div className="handoff-body">
+          <div className="handoff-review">
+            <Fact label="远端主机" value={machineName} />
+            <Fact label="连接状态" value={props.linkText} />
+            <Fact
+              label="会话内交接"
+              value={
+                props.hostSupportsHandoff
+                  ? '支持'
+                  : !connected || probe === 'failed'
+                    ? '未知'
+                    : probe === 'loading'
+                      ? '正在核对'
+                      : '该主机版本不支持'
+              }
+            />
+            <ul className="handoff-points">
+              <li>同一主机、同一项目内，Codex、Claude Code 和 agy 之间可以在会话内分段交接。</li>
+              <li>其他远端 AI 需在主机的 CodexHost 中就绪，且只能用于新建会话。</li>
+              <li>未发送的草稿不会随交接发出，附件和审批留在原段。</li>
+            </ul>
+            <button
+              type="button"
+              onClick={() => {
+                close()
+                props.onOpenSettings()
+              }}
+            >
+              前往主机连接设置 ↗
+            </button>
+          </div>
+        </div>
+      )}
+      {page.kind === 'handoff' && (
+        <HandoffConfirm
+          proposal={page.proposal}
+          machineName={machineName}
+          source={selected.name}
+          onCancel={back}
+          onConfirm={() => {
+            close()
+            props.onHandoff(page.proposal)
+          }}
+        />
+      )}
+      {page.kind === 'unverified' && (
+        <div className="handoff-body">
+          <div className="handoff-review">
+            <Route label={'新会话 · ' + machineName} value={page.option.name} />
+            <Notice
+              tone="warning"
+              text="审批与提问行为未经 Studio 验证，可能卡在等待审批。这个 AI 也不支持会话内交接。"
+            />
+            {!extra.some((option) => option.id === page.option.id) && (
+              <Notice tone="error" text="远端状态已变化，这个 AI 当前未就绪。" />
+            )}
+            <div className="handoff-actions handoff-actions-even">
+              <button type="button" onClick={back}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="selected"
+                disabled={!extra.some((option) => option.id === page.option.id)}
+                onClick={() => {
+                  props.onSelect(page.option, true)
+                  close()
+                }}
+              >
+                继续使用
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function mainBanner(props: CodexHostSlotMenuProps): Banner | undefined {
+  const { mode, handoff, probe } = props
+  if (!props.connected)
+    return {
+      tone: 'error',
+      text: props.machineName + ' ' + props.linkText + '，暂不能交接或刷新远端 AI',
+    }
+  if (handoff) {
+    const name = CODEXHOST_HARNESS_LABEL[handoff.target]
+    if (handoff.phase === 'reserved')
+      return { tone: 'info', text: '已预约本轮成功结束后切换至 ' + name + '，队列暂停在原段' }
+    if (handoff.phase === 'sending')
+      return { tone: 'info', text: '正在交接至 ' + name + '，草稿不会发出' }
+    return { tone: 'warning', text: '交接回执未知，请先在会话中核对交接结果' }
+  }
+  if (probe === 'loading')
+    return {
+      tone: 'info',
+      text: mode === 'session' ? '正在核对主机交接能力' : '正在读取其他 AI…',
+    }
+  if (probe === 'failed') return { tone: 'error', text: props.probeError || '无法读取远端 AI 状态' }
+  if (mode === 'new') return
+  if (!props.canSwitch)
+    return {
+      tone: 'warning',
+      text: '该主机版本或当前 AI 不支持交接，可继续原会话或新建会话',
+    }
+  if (props.blockReason) return { tone: 'warning', text: props.blockReason }
+  if (props.running) return { tone: 'info', text: '本轮执行中，选择算力位可预约结束后交接' }
+  if (props.fallback)
+    return { tone: 'warning', text: '上一轮未完成，切换时将从更早的已完成轮次交接' }
+  return
+}
+
+function Notice({ tone, text }: Banner) {
+  return (
+    <div className={'handoff-banner ' + tone} role="status">
+      {text}
+    </div>
+  )
+}
+
+function Fact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="handoff-key">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  )
+}
+
+function Route({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="handoff-route">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  )
+}
+
+function HandoffConfirm({
+  proposal: { input, schedule },
+  machineName,
+  source,
+  onCancel,
+  onConfirm,
+}: {
+  proposal: HostHandoffProposal
+  machineName: string
+  source: string
+  onCancel(): void
+  onConfirm(): void
+}) {
+  const [checked, setChecked] = useState(false)
+  const fallback = input.completedTurnId !== input.turnId
+  const target = CODEXHOST_HARNESS_LABEL[input.target]
+  return (
+    <div className="handoff-body">
+      <div className="handoff-review">
+        <Route label={'同主机分段交接 · ' + machineName} value={source + ' → ' + target} />
+        <ul className="handoff-points">
+          <li>CodexHost 会把部分已完成的对话交给 {target}，内容可能发送给其模型服务商。</li>
+          <li>较早的内容可能被省略，附件和审批留在原段。</li>
+          <li>保留文字草稿，等你手动发送。原段待发队列将暂停。</li>
+        </ul>
+        {fallback && (
+          <label className="handoff-banner warning">
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={(event) => setChecked(event.target.checked)}
+            />
+            从上一次已完成的轮次交接。跳过未完成的请求，已执行的操作可能改变了文件，请先核对。
+          </label>
+        )}
+        <div className="handoff-actions handoff-actions-even">
+          <button type="button" onClick={onCancel}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="selected"
+            disabled={fallback && !checked}
+            onClick={onConfirm}
+          >
+            {schedule ? '确认预约' : '确认切换'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+type Unavailable = { id: string; name: string; reason: string }
+
+function UnavailableList({
+  items,
+  probe,
+  probeError,
+}: {
+  items: Unavailable[]
+  probe: CodexHostSlotMenuProps['probe']
+  probeError?: string
+}) {
+  const [query, setQuery] = useState('')
+  const reasons = new Map<string, Unavailable[]>()
+  for (const item of items) reasons.set(item.reason, [...(reasons.get(item.reason) ?? []), item])
+  // Decide the grouping before filtering, so typing never moves an AI to another group.
+  const shared = [...reasons].filter(
+    ([reason, group]) => group.length >= GROUP_SIZE || reason.includes('未启用'),
+  )
+  const single = items.filter((item) => !shared.some(([reason]) => reason === item.reason))
+  const needle = query.trim().toLowerCase()
+  const match = (item: Unavailable) =>
+    [item.name, item.id, item.reason].some((text) => text.toLowerCase().includes(needle))
+  const details = single.filter(match)
+  const groups = shared
+    .map(([reason, group]) => [reason, group.filter(match)] as const)
+    .filter(([, group]) => group.length > 0)
+  return (
+    <>
+      <div className="handoff-search">
+        <input
+          type="search"
+          aria-label="筛选暂不可用的远端 AI"
+          placeholder="筛选名称或原因…"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      <div className="handoff-body">
+        {details.length > 0 && (
+          <section className="handoff-reason" aria-label="环境或权限未通过核验">
+            <div className="handoff-key">
+              <strong>环境或权限未通过核验</strong>
+              <small>{details.length} 项</small>
+            </div>
+            {details.map((item) => (
+              <div className="handoff-key handoff-detail" key={item.id}>
+                <strong>{item.name}</strong>
+                <span>{item.reason}</span>
+              </div>
+            ))}
+          </section>
+        )}
+        {groups.map(([reason, group]) => (
+          <section className="handoff-reason" key={reason} aria-label={reason}>
+            <div className="handoff-key">
+              <strong>{reason}</strong>
+              <small>{group.length} 项</small>
+            </div>
+            <div className="handoff-chips">
+              {group.map((item) => (
+                <span key={item.id}>{item.name}</span>
+              ))}
+            </div>
+          </section>
+        ))}
+        {!details.length && !groups.length && (
+          <div className="handoff-note" role="status">
+            {items.length
+              ? '没有匹配「' + query.trim() + '」的远端 AI'
+              : probe === 'loading'
+                ? '正在读取其他 AI…'
+                : probe === 'failed'
+                  ? probeError || '无法读取远端 AI 状态'
+                  : '没有暂不可用的远端 AI'}
+          </div>
+        )}
+      </div>
+    </>
+  )
+}

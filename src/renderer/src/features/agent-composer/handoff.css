@@ -346,3 +346,146 @@
 .handoff .handoff-details .agent-runtime-quota-link strong {
   color: var(--handoff-blue);
 }
+
+/* Remote CodexHost slot menu: additions to the shared surface. */
+.handoff header .handoff-scope {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.handoff header .handoff-refresh {
+  margin-left: auto;
+}
+.handoff > header,
+.handoff > footer {
+  flex: none;
+}
+.handoff-row button.reserved:disabled {
+  opacity: 1;
+}
+.handoff-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-secondary) 60%, transparent);
+}
+.handoff-dot.ready {
+  background: #3fb950;
+}
+.handoff-dot.warning {
+  background: var(--warning-color, #d49932);
+}
+.handoff-banner {
+  --tone: var(--handoff-blue);
+  margin: 8px 8px 2px;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--tone) 28%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--tone) 9%, transparent);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.handoff-banner.warning {
+  --tone: var(--warning-color, #d49932);
+}
+.handoff-banner.error {
+  --tone: #f85149;
+}
+.handoff-review > .handoff-banner {
+  margin: 0;
+}
+.handoff-route {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--handoff-line);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+.handoff-route span {
+  font-size: 11px;
+}
+.handoff-route strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.handoff-points {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 4px;
+  list-style: disc;
+  color: var(--handoff-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.handoff-actions-even {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.handoff-search {
+  flex: none;
+  padding: 8px 8px 4px;
+}
+.handoff-search input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-input, var(--bg-secondary));
+  color: inherit;
+  font: inherit;
+}
+.handoff-search input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.handoff .handoff-reason {
+  display: grid;
+  gap: 6px;
+  padding: 7px 8px 9px;
+}
+.handoff-reason .handoff-key strong {
+  min-width: 0;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.handoff-reason .handoff-detail {
+  align-items: baseline;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+.handoff-reason .handoff-detail strong {
+  flex: none;
+  max-width: 45%;
+  font-size: 12px;
+  font-weight: 500;
+}
+.handoff-reason .handoff-detail span {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  text-align: right;
+  overflow-wrap: anywhere;
+  color: var(--handoff-muted);
+}
+.handoff-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.handoff-chips span {
+  padding: 3px 8px;
+  border: 1px solid var(--handoff-line);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--handoff-muted);
+  font-size: 11.5px;
+}

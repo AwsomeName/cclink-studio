@@ -4,67 +4,7 @@ import {
   type CodexHostSessionSummary,
   type CodexHostTurnView,
 } from '@shared/codexhost-session'
-import type { CodexHostHandoffInput } from '@shared/ipc/codexhost-workspace'
 import type { AgentPanelTimelineItem } from '../../components/agent-panel/agent-panel-view'
-
-export function HostHandoffDialog({
-  input,
-  machine,
-  source,
-  schedule,
-  onClose,
-  onConfirm,
-}: {
-  input: CodexHostHandoffInput
-  machine: string
-  source: string
-  schedule: boolean
-  onClose: () => void
-  onConfirm: () => void
-}) {
-  const [checked, setChecked] = useState(false)
-  const fallback = input.completedTurnId !== input.turnId
-  const title =
-    (schedule ? '预约本轮结束后切换至 ' : '切换算力位至 ') + CODEXHOST_HARNESS_LABEL[input.target]
-  return (
-    <div
-      className="chs-dialog-backdrop"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose()
-      }}
-    >
-      <div className="chs-dialog" role="dialog" aria-modal="true" aria-label={title}>
-        <strong>{title}</strong>
-        <p>
-          {machine} · {source} → {CODEXHOST_HARNESS_LABEL[input.target]}
-        </p>
-        <p>
-          CodexHost 会把部分已完成的对话交给目标
-          AI，内容可能发送给其模型服务商。较早的内容可能被省略，附件和审批留在原段。
-        </p>
-        <p>保留文字草稿，等你手动发送。原段待发队列将暂停。</p>
-        {fallback && (
-          <label>
-            <input
-              type="checkbox"
-              checked={checked}
-              onChange={(e) => setChecked(e.target.checked)}
-            />
-            从上一次已完成的轮次交接。跳过未完成的请求，已执行的操作可能改变了文件，请先核对。
-          </label>
-        )}
-        <div className="chs-dialog-actions">
-          <button type="button" autoFocus onClick={onClose}>
-            取消
-          </button>
-          <button type="button" disabled={fallback && !checked} onClick={onConfirm}>
-            {schedule ? '确认预约' : '确认切换'}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
 
 export function ancestors(sessions: CodexHostSessionSummary[], id: string | null) {
   const byId = new Map(sessions.filter((s) => !s.archivedAt).map((s) => [s.id, s]))

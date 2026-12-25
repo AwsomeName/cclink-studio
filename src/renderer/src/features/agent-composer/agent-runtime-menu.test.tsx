@@ -73,3 +73,47 @@ it('offers three runtime choices and selects own-login Claude', async () => {
     vi.unstubAllGlobals()
   }
 })
+
+it('hosts a runtime-provided menu in the shared surface and lets it close itself', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = vi.fn()
+      disconnect = vi.fn()
+    },
+  )
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  const setOpenMenu = vi.fn()
+  try {
+    await React.act(() =>
+      root.render(
+        <AgentComposerToolbarView
+          runtime={{
+            label: 'agy',
+            renderMenu: (close) => (
+              <div className="handoff">
+                <button onClick={close}>关闭</button>
+              </div>
+            ),
+          }}
+          menu={{ openMenu: 'runtime', setOpenMenu }}
+          loading={false}
+          sendButton={null}
+        />,
+      ),
+    )
+    expect(container.querySelector('[data-agent-action="runtime"]')!.textContent).toBe('agy')
+    const button = document.querySelector<HTMLButtonElement>(
+      '.agent-runtime-menu > .handoff > button',
+    )!
+    button.click()
+    expect(setOpenMenu).toHaveBeenCalledWith(null)
+  } finally {
+    await React.act(() => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  }
+})

@@ -253,13 +253,8 @@ export interface RuntimeOptions {
   detail?: string
   compactLabel?: string
   management?: RuntimeManagement
-  selector?: {
-    label: string
-    value: string
-    options: Array<{ value: string; label: string; detail?: string; disabled?: boolean }>
-    onChange(value: string): void
-  }
-  action?: { label: string; disabled?: boolean; onInvoke(): void }
+  /** Replaces the menu body for a runtime that Studio does not manage (e.g. CodexHost). */
+  renderMenu?(close: () => void): ReactNode
   fixedReason?: string
 }
 
@@ -334,8 +329,6 @@ export function AgentComposerToolbarView({
   const selectedRole =
     roles.find((role) => role.roleId === roleRef?.roleId && role.version === roleRef.version) ??
     null
-  const { selector, action } = runtime
-  const selectedOption = selector?.options.find((o) => o.value === selector.value)
   const toggleMenu = (menu: ComposerMenuName): void => {
     setOpenMenu((current) => (current === menu ? null : menu))
   }
@@ -502,9 +495,7 @@ export function AgentComposerToolbarView({
             title="运行环境"
             onClick={() => toggleMenu('runtime')}
           >
-            <span className="agent-runtime-label">
-              {selectedOption?.label ?? runtime.compactLabel ?? runtime.label}
-            </span>
+            <span className="agent-runtime-label">{runtime.compactLabel ?? runtime.label}</span>
             <IconChevronDown size={12} />
           </button>
           <FloatingSurface
@@ -521,12 +512,8 @@ export function AgentComposerToolbarView({
                   management={runtime.management}
                   close={() => setOpenMenu(null)}
                 />
-              ) : selector ? (
-                <RuntimeChoices
-                  selector={selector}
-                  action={action}
-                  close={() => setOpenMenu(null)}
-                />
+              ) : runtime.renderMenu ? (
+                runtime.renderMenu(() => setOpenMenu(null))
               ) : (
                 <div className="agent-runtime-note">
                   {runtime.fixedReason ?? '当前会话的运行环境已固定'}
@@ -564,60 +551,4 @@ function compactionStatusLabel(state: AgentContextCompactionState): string {
   if (state.status === 'compacting') return '正在压缩上下文'
   if (state.status === 'failed') return state.error || '压缩失败'
   return state.trigger === 'auto' ? 'SDK 已自动压缩' : '上下文已压缩'
-}
-
-function RuntimeChoices({
-  selector,
-  action,
-  close,
-}: {
-  selector: NonNullable<RuntimeOptions['selector']>
-  action?: RuntimeOptions['action']
-  close(): void
-}) {
-  const unavailable = selector.options.filter((option) => option.disabled)
-  const renderOption = (
-    option: NonNullable<RuntimeOptions['selector']>['options'][number],
-  ): ReactElement => (
-    <button
-      key={option.value}
-      type="button"
-      className={option.value === selector.value ? 'selected' : ''}
-      data-runtime-option={option.value}
-      disabled={option.disabled}
-      title={option.detail ?? option.label}
-      onClick={() => {
-        close()
-        selector.onChange(option.value)
-      }}
-    >
-      <IconRobot size={13} />
-      <span>
-        <strong>{option.label}</strong>
-        {option.detail && <em>{option.detail}</em>}
-      </span>
-      {option.value === selector.value && <IconCheck size={11} />}
-    </button>
-  )
-  return (
-    <>
-      {' '}
-      <div className="agent-composer-menu-title">{selector.label}</div>
-      {selector.options.filter((option) => !option.disabled).map(renderOption)}
-      {action && (
-        <button type="button" disabled={action.disabled} onClick={action.onInvoke}>
-          <IconRefresh size={13} />
-          <span>
-            <strong>{action.label}</strong>
-          </span>
-        </button>
-      )}
-      {unavailable.length > 0 && (
-        <>
-          <div className="agent-composer-menu-title">暂不可用</div>
-          {unavailable.map(renderOption)}
-        </>
-      )}
-    </>
-  )
 }

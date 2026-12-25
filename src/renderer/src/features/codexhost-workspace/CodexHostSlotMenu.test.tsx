@@ -1,0 +1,299 @@
+// @vitest-environment jsdom
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { CodexHostHarnessOption } from '@shared/codexhost-session'
+import { FloatingSurface } from '../../components/common/FloatingSurface'
+import {
+  CodexHostSlotMenu,
+  type CodexHostSlotMenuProps,
+  type HostHandoffProposal,
+} from './CodexHostSlotMenu'
+
+const off = (name: string, reason: string): CodexHostHarnessOption => ({
+  id: name.toLowerCase().replaceAll(' ', '-'),
+  name,
+  ready: false,
+  verified: false,
+  reason,
+})
+const CORE: CodexHostHarnessOption[] = [
+  { id: 'codex', name: 'Codex', ready: true, verified: true },
+  { id: 'claude-code', name: 'Claude Code', ready: true, verified: true },
+  { id: 'antigravity', name: 'agy', ready: false, verified: true, reason: '请登录该 CLI' },
+]
+const OTHERS = [
+  off('Devin', '远端 CodexHost 未找到 CLI'),
+  off('Grok', '远端 CodexHost 未找到 CLI'),
+  off('Kimi Code', '远端 CodexHost 未找到 CLI'),
+  off('Gemini CLI', '远端默认权限跳过审批'),
+]
+const CURSOR: CodexHostHarnessOption = {
+  id: 'cursor-cli',
+  name: 'Cursor CLI',
+  ready: true,
+  verified: false,
+}
+const proposal = (change: Partial<HostHandoffProposal['input']> = {}, schedule = false) => ({
+  schedule,
+  input: {
+    ref: {
+      kind: 'remote' as const,
+      transport: 'codexhost' as const,
+      endpointId: 'mac',
+      workspaceId: '/w',
+      path: '/w',
+    },
+    sessionId: 's',
+    epoch: 'e',
+    turnId: 't2',
+    completedTurnId: 't2',
+    target: 'claude-code' as const,
+    ...change,
+  },
+})
+
+let root: Root
+let container: HTMLElement
+let props: CodexHostSlotMenuProps
+beforeEach(() => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  container = document.body.appendChild(document.createElement('div'))
+  root = createRoot(container)
+  props = {
+    mode: 'session',
+    machineName: 'Mac Studio',
+    connected: true,
+    linkText: '已连接',
+    options: [...CORE, ...OTHERS],
+    probe: 'done',
+    selected: { id: 'codex', name: 'Codex' },
+    hostSupportsHandoff: true,
+    canSwitch: true,
+    running: false,
+    fallback: false,
+    needsAcknowledgement: (option) => !option.verified,
+    propose: vi.fn(() => proposal()),
+    onSelect: vi.fn(),
+    onHandoff: vi.fn(),
+    onCancelReservation: vi.fn(),
+    onRefresh: vi.fn(),
+    onOpenSettings: vi.fn(),
+    close: vi.fn(),
+  }
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  container.remove()
+  vi.unstubAllGlobals()
+})
+
+const show = (change: Partial<CodexHostSlotMenuProps> = {}) => {
+  props = { ...props, ...change }
+  return act(async () => root.render(<CodexHostSlotMenu {...props} />))
+}
+const slot = (id: string) =>
+  container.querySelector<HTMLButtonElement>('[data-runtime-option="' + id + '"]')
+const button = (name: string) =>
+  Array.from(container.querySelectorAll('button')).find((b) =>
+    (b.getAttribute('aria-label') ?? b.textContent)?.startsWith(name),
+  )!
+const press = (target: HTMLButtonElement | null) => act(async () => target!.click())
+const title = () => container.querySelector('header strong')!.textContent
+const banner = () => container.querySelector('.handoff-banner')?.textContent
+const escape = () =>
+  act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+
+it('lists only the three verified AIs, keeping one that is not ready greyed out', async () => {
+  await show()
+  expect(
+    Array.from(container.querySelectorAll('[data-runtime-option]')).map((row) =>
+      row.getAttribute('data-runtime-option'),
+    ),
+  ).toEqual(['codex', 'claude-code', 'antigravity'])
+  expect(slot('codex')!.textContent).toBe('Codex原生 · 支持图片当前')
+  expect(slot('codex')!.getAttribute('aria-current')).toBe('true')
+  expect(slot('claude-code')!.disabled).toBe(false)
+  expect(slot('antigravity')!.disabled).toBe(true)
+  expect(slot('antigravity')!.textContent).toBe('agy请登录该 CLI未就绪')
+  expect(container.textContent).not.toContain('Devin')
+  expect(button('暂不可用').textContent).toBe('暂不可用4')
+  expect(banner()).toBeUndefined()
+})
+
+it('groups unavailable AIs by reason and filters by name or reason', async () => {
+  await show()
+  await press(button('暂不可用'))
+  expect(title()).toBe('暂不可用')
+  const group = container.querySelector('[aria-label="远端 CodexHost 未找到 CLI"]')!
+  expect(group.querySelectorAll('.handoff-chips span')).toHaveLength(3)
+  expect(container.textContent!.split('远端 CodexHost 未找到 CLI')).toHaveLength(2)
+  expect(container.querySelector('.handoff-detail')!.textContent).toBe(
+    'Gemini CLI远端默认权限跳过审批',
+  )
+  const search = container.querySelector<HTMLInputElement>('input[type=search]')!
+  const type = (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  await type('grok')
+  // Still a chip under its heading, though only one is left.
+  expect(container.querySelector('.handoff-chips')!.textContent).toBe('Grok')
+  expect(container.querySelector('.handoff-detail')).toBeNull()
+  await type('跳过审批')
+  expect(container.querySelector('.handoff-chips')).toBeNull()
+  expect(container.querySelector('.handoff-detail')!.textContent).toContain('Gemini CLI')
+  await type('nope')
+  expect(container.textContent).toContain('没有匹配「nope」')
+  await press(button('返回'))
+  expect(title()).toBe('远端算力位')
+})
+
+it('confirms a handoff on a second page, with a reservation and a fallback variant', async () => {
+  await show()
+  await press(slot('claude-code'))
+  expect(props.propose).toHaveBeenCalledWith('claude-code')
+  expect(title()).toBe('交接至 Claude Code')
+  expect(container.textContent).toContain('Mac Studio')
+  expect(container.textContent).toContain('Codex → Claude Code')
+  await press(button('取消'))
+  expect(props.onHandoff).not.toHaveBeenCalled()
+  await press(slot('claude-code'))
+  await press(button('确认切换'))
+  expect(props.onHandoff).toHaveBeenCalledWith(proposal())
+  expect(props.close).toHaveBeenCalledTimes(1)
+
+  await press(button('返回'))
+  await show({ running: true, propose: () => proposal({}, true) })
+  expect(slot('claude-code')!.textContent).toContain('本轮后切')
+  await press(slot('claude-code'))
+  expect(title()).toContain('预约本轮后交接')
+  await press(button('确认预约'))
+  expect(props.onHandoff).toHaveBeenLastCalledWith(proposal({}, true))
+
+  await press(button('返回'))
+  const earlier = proposal({ completedTurnId: 't1' })
+  await show({ running: false, fallback: true, propose: () => earlier })
+  expect(banner()).toContain('更早的已完成轮次')
+  await press(slot('claude-code'))
+  expect(button('确认切换').disabled).toBe(true)
+  await act(async () => container.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+  await press(button('确认切换'))
+  expect(props.onHandoff).toHaveBeenLastCalledWith(earlier)
+})
+
+it('shows a reservation once and lets the user cancel it', async () => {
+  await show({
+    running: true,
+    blockReason: '请先处理当前交接',
+    handoff: { target: 'claude-code', phase: 'reserved' },
+  })
+  expect(slot('claude-code')!.textContent).toContain('已预约')
+  expect(slot('claude-code')!.disabled).toBe(true)
+  expect(banner()).toContain('已预约')
+  await press(button('取消已预约交接'))
+  expect(props.onCancelReservation).toHaveBeenCalled()
+  await show({ handoff: { target: 'claude-code', phase: 'unknown' } })
+  expect(banner()).toContain('回执未知')
+  expect(button('取消已预约交接')).toBeUndefined()
+})
+
+it('asks before a new session uses an unverified AI, unless already acknowledged', async () => {
+  await show({ mode: 'new', canSwitch: false, options: [...CORE, CURSOR, ...OTHERS] })
+  expect(container.textContent).toContain('其他已就绪')
+  await press(slot('cursor-cli'))
+  expect(container.textContent).toContain('可能卡在等待审批')
+  expect(props.onSelect).not.toHaveBeenCalled()
+  await press(button('继续使用'))
+  expect(props.onSelect).toHaveBeenLastCalledWith(CURSOR, true)
+  await press(button('返回'))
+  await press(slot('claude-code'))
+  expect(props.onSelect).toHaveBeenLastCalledWith(CORE[1], false)
+  await show({ needsAcknowledgement: () => false })
+  await press(slot('cursor-cli'))
+  expect(props.onSelect).toHaveBeenLastCalledWith(CURSOR, false)
+
+  // It stopped being ready while the page was open.
+  await show({ needsAcknowledgement: () => true })
+  await press(slot('cursor-cli'))
+  await show({ options: CORE })
+  expect(button('继续使用').disabled).toBe(true)
+})
+
+it('keeps a session made by another AI visible and folds unverified AIs away', async () => {
+  await show({
+    selected: { id: 'cursor-cli', name: 'Cursor CLI' },
+    canSwitch: false,
+    options: [...CORE, CURSOR, { ...CURSOR, id: 'opencode', name: 'OpenCode' }],
+  })
+  expect(slot('cursor-cli')!.textContent).toContain('当前')
+  expect(slot('claude-code')!.disabled).toBe(true)
+  expect(banner()).toContain('不支持交接')
+  expect(slot('opencode')).toBeNull()
+  await press(button('暂不可用'))
+  expect(container.textContent).toContain('OpenCode未经 Studio 验证，仅可用于新会话')
+})
+
+it('states a blocking reason once, and refreshes from the header', async () => {
+  await show({ blockReason: '请先处理原段的审批或提问' })
+  expect(container.textContent!.split('请先处理原段的审批或提问')).toHaveLength(2)
+  expect(slot('claude-code')!.disabled).toBe(true)
+  await press(button('刷新'))
+  expect(props.onRefresh).toHaveBeenCalledTimes(1)
+
+  await show({ blockReason: undefined, probe: 'loading', options: [CORE[0]!] })
+  expect(button('刷新').disabled).toBe(true)
+  expect(button('刷新').querySelector('.animate-spin')).not.toBeNull()
+  expect(slot('claude-code')!.textContent).toContain('检查中')
+  expect(slot('claude-code')!.textContent).not.toContain('未就绪')
+
+  await show({ probe: 'failed', probeError: '读取失败' })
+  expect(banner()).toBe('读取失败')
+  expect(button('刷新').disabled).toBe(false)
+
+  await show({ connected: false, linkText: '离线', probe: 'idle', probeError: '' })
+  expect(banner()).toContain('Mac Studio 离线')
+  expect(button('刷新').disabled).toBe(true)
+  expect(slot('claude-code')!.disabled).toBe(true)
+  await press(button('主机与说明'))
+  expect(container.textContent).toContain('连接状态离线')
+  await press(button('前往主机连接设置'))
+  expect(props.close).toHaveBeenCalled()
+  expect(props.onOpenSettings).toHaveBeenCalled()
+})
+
+it('returns to the first page on Escape before the surface closes', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = vi.fn()
+      disconnect = vi.fn()
+    },
+  )
+  const anchorRef = { current: container }
+  const surfaceRoot = createRoot(document.body.appendChild(document.createElement('div')))
+  await act(async () =>
+    surfaceRoot.render(
+      <FloatingSurface anchorRef={anchorRef} open onRequestClose={props.close}>
+        <CodexHostSlotMenu {...props} />
+      </FloatingSurface>,
+    ),
+  )
+  const surface = document.querySelector('.floating-surface')!
+  const heading = () => surface.querySelector('header strong')!.textContent
+  await act(async () =>
+    surface.querySelector<HTMLButtonElement>('footer button:last-child')!.click(),
+  )
+  expect(heading()).toBe('主机与交接说明')
+  await escape()
+  expect(heading()).toBe('远端算力位')
+  expect(props.close).not.toHaveBeenCalled()
+  await escape()
+  expect(props.close).toHaveBeenCalledTimes(1)
+  await act(async () => surfaceRoot.unmount())
+})

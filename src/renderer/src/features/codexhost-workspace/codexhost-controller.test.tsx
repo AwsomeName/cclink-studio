@@ -15,7 +15,13 @@ let model: AgentPanelViewModel
 vi.mock('../../components/agent-panel/agent-panel-view', () => ({
   AgentPanelView: (props: { model: AgentPanelViewModel }) => {
     model = props.model
-    return null
+    // Like the real toolbar: the menu unmounts when it closes, and reopens on its first page.
+    const [opened, reopen] = React.useState(0)
+    return (
+      <div data-slot-menu key={opened}>
+        {props.model.composer.toolbar.runtime.renderMenu?.(() => reopen((n) => n + 1))}
+      </div>
+    )
   },
 }))
 vi.mock('./codexhost-session-store', async (importOriginal) => ({
@@ -116,10 +122,19 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
       const bar = model.composer.toolbar.runtime
       return bar
     }
-    expect(toolbar().selector?.options).toEqual([
-      { value: 'codex', label: 'Codex', disabled: false },
-      { value: '', label: '正在读取其他 AI…', disabled: true },
-    ])
+    const slots = () => host.querySelector<HTMLElement>('[data-slot-menu]')!
+    const slot = (id: string) =>
+      slots().querySelector<HTMLButtonElement>('[data-runtime-option="' + id + '"]')
+    const press = (name: string) =>
+      act(async () =>
+        Array.from(slots().querySelectorAll('button'))
+          .find((b) => (b.getAttribute('aria-label') ?? b.textContent)?.startsWith(name))!
+          .click(),
+      )
+    const refreshSlots = () => press('刷新远端 AI 状态')
+    expect(slot('codex')!.disabled).toBe(false)
+    expect(slot('claude-code')!.textContent).toContain('检查中')
+    expect(slots().textContent).toContain('正在读取其他 AI…')
     await act(async () => model.composer.onChange('hello'))
     expect(model.composer.canSubmit).toBe(true)
     const loaded = useCodexHostSessionStore.getState().workspaces
@@ -129,20 +144,17 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     expect(model.composer.canSubmit).toBe(true)
     expect(api.listSessions).toHaveBeenCalledWith({ ref, probeHarnesses: true })
     await act(async () => failProbe!())
-    expect(toolbar().selector?.options).toContainEqual({
-      value: '',
-      label: '读取失败',
-      disabled: true,
-    })
+    expect(slots().textContent).toContain('读取失败')
     expect(model.composer.canSubmit).toBe(true)
-    await act(async () => toolbar().action?.onInvoke())
+    await refreshSlots()
     expect(api.listSessions).toHaveBeenCalledWith({ ref, probeHarnesses: 'refresh' })
-    const bar = model.composer.toolbar.runtime
-    await act(async () => {
-      bar.selector?.onChange('cursor-cli')
-      model.composer.onChange('hello')
-    })
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('可能卡在等待审批'))
+    await act(async () => slot('cursor-cli')!.click())
+    expect(slots().textContent).toContain('可能卡在等待审批')
+    expect(toolbar().label).toBe('Codex')
+    await press('继续使用')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(toolbar().label).toBe('Cursor CLI')
+    await act(async () => model.composer.onChange('hello'))
     api.listSessions.mockResolvedValueOnce(
       ok({
         machineName: 'Mac',
@@ -152,14 +164,12 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
         harnesses: [],
       }),
     )
-    await act(async () => toolbar().action?.onInvoke())
-    expect(toolbar().selector?.value).toBe('cursor-cli')
+    await refreshSlots()
     expect(model.composer.canSubmit).toBe(false)
-    expect(toolbar().selector?.options).toContainEqual(
-      expect.objectContaining({ value: 'cursor-cli', disabled: true }),
-    )
-    await act(async () => toolbar().action?.onInvoke())
-    expect(toolbar().selector?.value).toBe('cursor-cli')
+    expect(slot('cursor-cli')!.getAttribute('aria-current')).toBe('true')
+    expect(slot('cursor-cli')!.disabled).toBe(true)
+    await refreshSlots()
+    expect(slot('cursor-cli')!.getAttribute('aria-current')).toBe('true')
     await act(async () => model.composer.onSubmit())
     expect(host.querySelector('[role=dialog]')).toBeTruthy()
     expect(api.createSession).not.toHaveBeenCalled()
@@ -186,7 +196,9 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     expect(toolbar().label).toBe('Cursor CLI')
     expect(model.header).not.toHaveProperty('device')
     expect(model.header.status.detail).not.toContain('Mac')
-    expect(toolbar().selector).toBeUndefined()
+    expect(slot('cursor-cli')!.textContent).toContain('当前')
+    expect(slot('codex')!.disabled).toBe(true)
+    expect(slots().textContent).toContain('不支持交接')
     await act(async () => model.composer.onChange('continue'))
     await act(async () => useCodexHostSessionStore.setState({ links: { mac: 'checking' } }))
     expect(model.header.status).toMatchObject({ tone: 'connecting', label: '检查连接中' })
@@ -587,6 +599,123 @@ it('continues another client’s session: older pages, permission, and a turn al
     await act(async () => root.unmount())
     useWorkspaceStore.setState(previousWorkspace, true)
     confirm.mockRestore()
+    Reflect.deleteProperty(window, 'cclinkStudio')
+    vi.unstubAllGlobals()
+  }
+})
+
+it('hands a session over from inside the slot menu, reserves while running, and rechecks the turn', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const ref: RemoteWorkspaceRef = {
+    kind: 'remote',
+    transport: 'codexhost',
+    endpointId: 'mac-c',
+    workspaceId: '/c',
+    path: '/c',
+  }
+  const session = {
+    id: 'c1',
+    machineId: 'mac-c',
+    workspacePath: '/c',
+    harness: 'codex',
+    title: 'work',
+    origin: 'studio',
+    createdAt: 1,
+    updatedAt: 1,
+  }
+  const ok = (value: unknown) => ({ success: true, value })
+  let turns = [{ id: 't1', state: 'completed', items: [] }]
+  let activeTurnId: string | undefined
+  const handoff = vi.fn(async () => ({
+    success: false,
+    error: { code: 'FAILED', message: '拒绝' },
+  }))
+  Object.defineProperty(window, 'cclinkStudio', {
+    configurable: true,
+    value: {
+      codexHostWorkspace: {
+        handoff,
+        listSessions: vi.fn(async () =>
+          ok({
+            machineName: 'C',
+            chatEnabled: true,
+            canHandoff: true,
+            link: 'online',
+            sessions: [session],
+            harnesses: [
+              { id: 'codex', name: 'Codex', ready: true, verified: true },
+              { id: 'claude-code', name: 'Claude Code', ready: true, verified: true },
+            ],
+          }),
+        ),
+        readSession: vi.fn(async () =>
+          ok({ session, turns, interactions: [], epoch: 'e', link: 'online', activeTurnId }),
+        ),
+      },
+    },
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const previousWorkspace = useWorkspaceStore.getState()
+  useWorkspaceStore.getState().commitActiveWorkspace(ref)
+  const store = useCodexHostSessionStore
+  const button = (name: string) =>
+    Array.from(host.querySelectorAll<HTMLButtonElement>('[data-slot-menu] button')).find(
+      (b) => b.textContent === name,
+    )!
+  const pickClaude = () =>
+    act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
+    )
+  const reload = () => act(async () => void (await store.getState().loadSession('c1', true)))
+  const input = { ref, sessionId: 'c1', epoch: 'e', target: 'claude-code' }
+  try {
+    await act(async () => root.render(<CodexHostAgentPanel workspaceRef={ref} />))
+    await act(async () => store.getState().select(ref, 'c1'))
+    await reload()
+
+    await pickClaude()
+    expect(host.querySelector('.chs-dialog')).toBeNull()
+    expect(host.textContent).toContain('Codex → Claude Code')
+    expect(handoff).not.toHaveBeenCalled()
+    await act(async () => button('确认切换').click())
+    expect(handoff).toHaveBeenLastCalledWith({ ...input, turnId: 't1', completedTurnId: 't1' })
+    expect(host.textContent).toContain('会话内可交接')
+
+    // An interrupted turn needs an explicit yes before falling back to the earlier one.
+    turns = [...turns, { id: 't2', state: 'interrupted', items: [] }]
+    await reload()
+    await pickClaude()
+    expect(button('确认切换').disabled).toBe(true)
+    await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+    await act(async () => button('确认切换').click())
+    expect(handoff).toHaveBeenLastCalledWith({ ...input, turnId: 't2', completedTurnId: 't1' })
+    expect(handoff).toHaveBeenCalledTimes(2)
+
+    // The turn moved on while the page was open: nothing is handed over.
+    await pickClaude()
+    turns = [...turns, { id: 't3', state: 'running', items: [] }]
+    activeTurnId = 't3'
+    await reload()
+    await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+    await act(async () => button('确认切换').click())
+    expect(handoff).toHaveBeenCalledTimes(2)
+    expect(store.getState().handoffs['c1']).toBeUndefined()
+    expect(JSON.stringify(model.notices.map((n) => n.title))).toContain('轮次已变化')
+
+    await pickClaude()
+    await act(async () => button('确认预约').click())
+    expect(store.getState().handoffs['c1']).toMatchObject({
+      phase: 'reserved',
+      input: { turnId: 't3', completedTurnId: 't3' },
+    })
+    expect(handoff).toHaveBeenCalledTimes(2)
+    await act(async () => button('取消已预约交接').click())
+    expect(store.getState().handoffs['c1']).toBeUndefined()
+  } finally {
+    await act(async () => root.unmount())
+    useWorkspaceStore.setState(previousWorkspace, true)
     Reflect.deleteProperty(window, 'cclinkStudio')
     vi.unstubAllGlobals()
   }
