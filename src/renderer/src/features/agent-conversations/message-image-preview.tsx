@@ -2,23 +2,9 @@ import { useEffect, useState } from 'react'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import type { AgentMountedResource } from '../../types'
+import { parseRasterDataUrl, safeHttpsImageUrl } from './message-image-url'
 
-export function parseRasterDataUrl(
-  value: string | undefined,
-): { dataUrl: string; mimeType: string; base64: string } | null {
-  const match = value?.match(/^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]+={0,2})$/)
-  return match ? { dataUrl: match[0], mimeType: match[1], base64: match[2] } : null
-}
-
-export function safeHttpsImageUrl(value: string | undefined): string | null {
-  if (!value) return null
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null
-  } catch {
-    return null
-  }
-}
+export { parseRasterDataUrl, safeHttpsImageUrl }
 
 function immediateImageSource(resource: AgentMountedResource): string | null {
   return (
@@ -73,9 +59,10 @@ export function MessageImagePreview({
       }
       const raster = parseRasterDataUrl(source)
       const sourceUrl = safeHttpsImageUrl(resource.ref.sourceUrl)
+      const name = resource.label.trim() || '图片'
       useTabStore.getState().openTab({
         type: 'file-preview',
-        title: resource.label,
+        title: name,
         icon: '🖼️',
         messageImage: {
           conversationId,
@@ -83,7 +70,7 @@ export function MessageImagePreview({
           ...(assetId ? { assetId } : {}),
           ...(sourceUrl ? { sourceUrl } : {}),
           ...(raster ? { dataUrl: raster.dataUrl } : {}),
-          name: resource.label,
+          name,
         },
       })
     }

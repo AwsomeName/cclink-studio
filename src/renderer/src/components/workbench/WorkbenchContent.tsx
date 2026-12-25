@@ -429,6 +429,7 @@ export function WorkbenchContent({
                 <MessageImageTabView
                   key={activeTab.messageImage.imageKey}
                   messageImage={activeTab.messageImage}
+                  title={activeTab.title}
                   tabId={activeTab.id}
                   workspaceKey={workspaceRefKey(activeTab.workspaceRef ?? activeWorkspaceRef)}
                 />

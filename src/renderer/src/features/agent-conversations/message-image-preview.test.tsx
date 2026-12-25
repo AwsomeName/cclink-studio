@@ -137,6 +137,26 @@ describe('MessageImagePreview', () => {
       const zoomIn = host.querySelector<HTMLButtonElement>('button[title="放大"]')!
       await act(async () => zoomIn.click())
       expect(host.querySelector('button[title="适应窗口"]')?.textContent).toBe('125%')
+
+      // Re-rendering with a cloned messageImage object should not re-fetch via IPC,
+      // and a renamed Tab title should reflect in the preview bar.
+      await act(async () =>
+        root.render(
+          <MessageImageTabView
+            tabId="tab-1"
+            workspaceKey="/proj"
+            title="重命名后的图片"
+            messageImage={{
+              conversationId: 'conv-1',
+              imageKey: 'conv-1:asset-1',
+              assetId: 'asset-1',
+              name: '图片 1',
+            }}
+          />,
+        ),
+      )
+      expect(readMessageImage).toHaveBeenCalledTimes(1)
+      expect(host.querySelector('.page-bar-text')?.textContent).toBe('重命名后的图片')
     } finally {
       act(() => root.unmount())
     }

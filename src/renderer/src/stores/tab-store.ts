@@ -33,6 +33,7 @@ import {
 import { isHtmlFilePath } from '../utils/html-files'
 import { isValidBrowserTabMode } from '../features/browser/browser-tab-mode'
 import { isTabIdentityColor, normalizeTabShortName } from '../features/tab-identity/tab-identity'
+import { safeHttpsImageUrl } from '../features/agent-conversations/message-image-url'
 
 export function remoteFileTabWithin(
   tab: Tab,
@@ -234,23 +235,28 @@ export function folderTitle(path: string): string {
 function normalizeMessageImage(
   image: Tab['messageImage'],
 ): Tab['messageImage'] | undefined {
-  if (!image) return undefined
+  if (!image || typeof image !== 'object') return undefined
+  const conversationId =
+    typeof image.conversationId === 'string' ? image.conversationId.trim() : ''
+  const imageKey = typeof image.imageKey === 'string' ? image.imageKey.trim() : ''
+  const name = typeof image.name === 'string' ? image.name.trim() : ''
+  if (!conversationId || !imageKey || !name) return undefined
+  const assetId =
+    typeof image.assetId === 'string' && image.assetId.trim() ? image.assetId.trim() : undefined
+  const sourceUrl = safeHttpsImageUrl(image.sourceUrl) ?? undefined
   return {
-    conversationId: image.conversationId,
-    imageKey: image.imageKey,
-    ...(image.assetId ? { assetId: image.assetId } : {}),
-    ...(image.sourceUrl ? { sourceUrl: image.sourceUrl } : {}),
-    name: image.name,
+    conversationId,
+    imageKey,
+    ...(assetId ? { assetId } : {}),
+    ...(sourceUrl ? { sourceUrl } : {}),
+    name,
   }
 }
 
 function isRestorableMessageImageTab(tab: Tab): boolean {
-  if (!tab.messageImage) return true
-  return Boolean(
-    tab.messageImage.conversationId &&
-      tab.messageImage.imageKey &&
-      (tab.messageImage.assetId || tab.messageImage.sourceUrl),
-  )
+  if (tab.messageImage === undefined) return true
+  const normalized = normalizeMessageImage(tab.messageImage)
+  return Boolean(normalized && (normalized.assetId || normalized.sourceUrl))
 }
 
 function normalizePersistedTab(tab: Tab): Tab {
@@ -258,14 +264,16 @@ function normalizePersistedTab(tab: Tab): Tab {
     browserSaveError: _error,
     fromGlobalSearch: _fromSearch,
     folderView: _folderView,
+    messageImage: rawMessageImage,
     ...persisted
   } = tab
+  const messageImage = normalizeMessageImage(rawMessageImage)
   return {
     ...persisted,
     ...(tab.type === 'workspace-home' ? { settingsSection: undefined } : {}),
     dirty: false,
     webResourceRef: tab.webResourceRef ? { accountId: tab.webResourceRef.accountId } : undefined,
-    messageImage: normalizeMessageImage(tab.messageImage),
+    ...(messageImage ? { messageImage } : {}),
   }
 }
 

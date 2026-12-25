@@ -1361,9 +1361,15 @@ describe('useTabStore', () => {
       expect(useTabStore.getState().activeTabId).toBe('article-task')
     })
 
-    it('restores asset-backed message image tabs without persisted dataUrl and skips ephemeral ones', () => {
+    it('restores asset-backed message image tabs without persisted dataUrl and skips ephemeral or invalid ones', () => {
       useTabStore.getState().hydrateFromWorkspaceState({
         tabs: [
+          {
+            id: 'home',
+            type: 'workspace-home',
+            title: '项目首页',
+            icon: '⌂',
+          },
           {
             id: 'ephemeral-img',
             type: 'file-preview',
@@ -1374,6 +1380,18 @@ describe('useTabStore', () => {
               imageKey: 'conv-1:r1',
               dataUrl: 'data:image/png;base64,AQID',
               name: '临时图',
+            },
+          },
+          {
+            id: 'unsafe-url-img',
+            type: 'file-preview',
+            title: '非法链接',
+            icon: '🖼️',
+            messageImage: {
+              conversationId: 'conv-1',
+              imageKey: 'conv-1:r2',
+              sourceUrl: 'javascript:alert(1)',
+              name: '非法链接',
             },
           },
           {
@@ -1393,19 +1411,20 @@ describe('useTabStore', () => {
         activeTabId: 'ephemeral-img',
       })
 
-      expect(useTabStore.getState().tabs).toEqual([
-        expect.objectContaining({
-          id: 'asset-img',
-          type: 'file-preview',
-          messageImage: {
-            conversationId: 'conv-1',
-            imageKey: 'conv-1:asset-1',
-            assetId: 'asset-1',
-            name: '图片 1',
-          },
-        }),
-      ])
-      expect(useTabStore.getState().activeTabId).toBe('asset-img')
+      const restored = useTabStore.getState().tabs
+      expect(restored.map((tab) => tab.id)).toEqual(['home', 'asset-img'])
+      expect('messageImage' in restored[0]).toBe(false)
+      expect(restored[1]).toMatchObject({
+        id: 'asset-img',
+        type: 'file-preview',
+        messageImage: {
+          conversationId: 'conv-1',
+          imageKey: 'conv-1:asset-1',
+          assetId: 'asset-1',
+          name: '图片 1',
+        },
+      })
+      expect(useTabStore.getState().activeTabId).toBe('home')
     })
   })
 })
