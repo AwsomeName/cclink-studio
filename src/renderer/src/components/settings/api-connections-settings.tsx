@@ -17,7 +17,7 @@ import { captureActiveWorkspaceTarget } from '../../stores/workspace-store'
 import { createConversationRuntimeForWorkspace } from '../../features/agent-conversations/view-model'
 import { resumeDiarySyncAfterAccountChange } from '../../features/workspace-open/DiarySyncStatus'
 import { resumeProjectSyncAfterAccountChange } from '../../features/project-sync/project-sync-view-state'
-import { focusAgentComposer } from '../../features/markdown/markdown-navigation'
+import { revealAgentChatAndFocus } from '../../features/agent-conversations/project-conversations'
 import { IconDatabase, IconRobot } from '../common/Icons'
 import { WEB_SEARCH_OWN_CREDENTIAL_ID } from '@shared/web-search/web-search-types'
 import { OPEN_CODE_KEY } from '@shared/opencode'
@@ -593,8 +593,7 @@ function ConnectionForm({
       runtimeBinding: { kind: 'claude-code' },
       activate: true,
     })
-    useUIStore.getState().showAgentChat()
-    requestAnimationFrame(focusAgentComposer)
+    revealAgentChatAndFocus()
   }
 
   return (

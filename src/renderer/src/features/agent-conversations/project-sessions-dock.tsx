@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { workspaceRefKey, type RemoteWorkspaceRef, type WorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore, useCclinkStore, useUIStore } from '../../stores'
+import { useAppPageStore } from '../../stores/app-page-store'
 import {
   codexHostWorkspaceEntry,
   useCodexHostSessionStore,
@@ -177,20 +178,22 @@ function CompactSessionRow({
     if (commandId !== openId) return
     const isSelected = () => {
       if (!isWorkspaceTargetCurrent(workspace)) return false
-      const selected =
-        target.kind === 'remote-thread'
-          ? useCclinkStore.getState().selectedSessionId
-          : target.kind === 'codexhost-thread'
-            ? workspace.ref.kind === 'remote'
-              ? codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), workspace.ref)
-                  ?.selectedSessionId
-              : undefined
-            : selectedProjectConversation(
-                useAgentStore.getState(),
-                workspace.ref,
-                useAgentStore.getState().conversations[id]?.hubSource ?? undefined,
-              )?.id
-      return selected === id
+      if (target.kind === 'remote-thread')
+        return useCclinkStore.getState().selectedSessionId === id
+      if (target.kind === 'codexhost-thread')
+        return (
+          workspace.ref.kind === 'remote' &&
+          codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), workspace.ref)
+            ?.selectedSessionId === id
+        )
+      const state = useAgentStore.getState()
+      const conversation = state.conversations[id]
+      if (!conversation) return false
+      const { page, hubSource } = useAppPageStore.getState()
+      const activeSource = page === 'project-hub' ? (hubSource ?? null) : undefined
+      if (activeSource !== (conversation.hubSource ?? undefined)) return false
+      return selectedProjectConversation(state, workspace.ref, conversation.hubSource ?? undefined)
+        ?.id === id
     }
     if (isSelected()) afterOpen(archived, isSelected)
   }

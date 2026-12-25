@@ -4,9 +4,8 @@ import { create } from 'zustand'
 import type { Review, CloudItem } from '@shared/ipc/cloud-services'
 import { useAgentStore } from '../../stores/agent-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { useUIStore } from '../../stores/ui-store'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
-import { focusAgentComposer } from '../markdown/markdown-navigation'
+import { revealAgentChatAndFocus } from '../agent-conversations/project-conversations'
 import { openHosting } from '../personal-app/hosting-navigation'
 
 // Navigation only. The main process owns the proposal and its expiration.
@@ -117,6 +116,5 @@ export function askCloudAgent(
       input: prompt,
     })
   else s.setInput(prompt, current.id)
-  useUIStore.getState().showAgentChat()
-  requestAnimationFrame(focusAgentComposer)
+  revealAgentChatAndFocus()
 }

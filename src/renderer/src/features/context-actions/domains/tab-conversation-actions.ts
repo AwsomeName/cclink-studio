@@ -5,7 +5,6 @@ import { useCommandStore } from '../../../stores/command-store'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useBrowserStore } from '../../../stores/browser-store'
 import { useTabStore } from '../../../stores/tab-store'
-import { useUIStore } from '../../../stores/ui-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useToastStore } from '../../../components/common/Toast'
 import type { Tab } from '../../../types'
@@ -28,7 +27,7 @@ import { mountFileResource } from '../../agent-conversations/mount-file'
 import { toMountedResource } from '../../agent-conversations/payload'
 import { tabMounts, type TabMount } from '../../agent-conversations/tab-mounts'
 import { buildQuickThreadList, tabResourceCandidate } from '../../agent-conversations/view-model'
-import { focusAgentComposer } from '../../markdown/markdown-navigation'
+import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
 import { StaleContextTargetError, type CommandContext } from '../context-target'
 import type { MenuChoice, MenuContribution } from '../menu-contribution-registry'
 
@@ -218,8 +217,7 @@ export async function attachLocalFiles(
         workspace.kind === 'local' ? workspace.path : null,
       )
     else {
-      useUIStore.getState().showAgentChat()
-      requestAnimationFrame(focusAgentComposer)
+      revealAgentChatAndFocus()
       await mountConversationResource(resource, id)
     }
   }
@@ -253,8 +251,7 @@ export function createTabConversationCommands(): Command[] {
         const conversationId = ref
           ? sideTerminalTarget(ref).scopeKey
           : useAgentStore.getState().activeConversationId
-        useUIStore.getState().showAgentChat()
-        requestAnimationFrame(focusAgentComposer)
+        revealAgentChatAndFocus()
         await sendTab(tab, conversationId)
       },
     },
@@ -283,8 +280,7 @@ export function createTabConversationCommands(): Command[] {
           if (id === undefined || (id !== null && !codexHostTabSession(state, ref, id)))
             throw new StaleContextTargetError('会话已不存在')
           state.select(ref, id)
-          useUIStore.getState().showAgentChat()
-          requestAnimationFrame(focusAgentComposer)
+          revealAgentChatAndFocus()
           await sendTab(tab, codexHostDraftKey(ref, id))
           return
         }
@@ -304,8 +300,7 @@ export function createTabConversationCommands(): Command[] {
         if (!choice || !projectThreads().some((thread) => thread.id === choice))
           throw new StaleContextTargetError('会话已不存在')
         useAgentStore.getState().switchConversation(choice)
-        useUIStore.getState().showAgentChat()
-        requestAnimationFrame(focusAgentComposer)
+        revealAgentChatAndFocus()
         await sendTab(tab, choice)
       },
     },

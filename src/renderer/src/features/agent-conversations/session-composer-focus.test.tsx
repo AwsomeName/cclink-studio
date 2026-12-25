@@ -10,6 +10,7 @@ import {
   type ProjectSession,
 } from '../../components/agent-panel/project-conversation'
 import { useAgentStore } from '../../stores/agent-store'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useCommandStore } from '../../stores/command-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -165,6 +166,7 @@ beforeEach(() => {
     },
   })
   useAgentStore.setState(useAgentStore.getInitialState(), true)
+  useAppPageStore.setState(useAppPageStore.getInitialState(), true)
   useCclinkStore.setState(useCclinkStore.getInitialState(), true)
   useCodexHostSessionStore.setState(useCodexHostSessionStore.getInitialState(), true)
   useTabStore.setState(useTabStore.getInitialState(), true)
@@ -464,5 +466,55 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
     })
     await flushFrames()
     expect(document.activeElement).toBe(side.input.textareaRef.current)
+  })
+
+  it('does not reveal or focus after switching project-hub sources during an archived restore in the dock', async () => {
+    useWorkspaceStore.getState().commitActiveWorkspace(localRef)
+    useAppPageStore.setState({ page: 'project-hub', hubSource: 'repo-a' })
+    const runtime = createConversationRuntimeForWorkspace(localRef)
+    const archivedId = useAgentStore.getState().createConversation({ runtime, hubSource: 'repo-a' })
+    await useAgentStore.getState().archiveConversation(archivedId)
+    useAgentStore.setState({
+      restoreArchivedConversation: vi.fn(async (id: string) => {
+        useAppPageStore.setState({ page: 'project-hub', hubSource: 'repo-b' })
+        const current = useAgentStore.getState().conversations[id]
+        useAgentStore.setState((s) => ({
+          selectedHubConversationId: id,
+          conversations: { ...s.conversations, [id]: { ...current, archivedAt: null } },
+        }))
+      }),
+    })
+    useUIStore.setState({ agentPanelMode: 'right', agentContentMode: 'list' })
+
+    const side = makeSession('side', 'local')
+    const other = document.body.appendChild(document.createElement('input'))
+    await React.act(async () =>
+      root.render(
+        <>
+          <ProjectSessionsDock
+            workspace={localRef}
+            hubSource="repo-a"
+            defaultExpanded
+            revealChatLayout={vi.fn()}
+          />
+          <SidePanelVisibilityHarness session={side} />
+        </>,
+      ),
+    )
+
+    const archivedTab = host.querySelector<HTMLButtonElement>('button[aria-label^="已归档"]')!
+    await React.act(async () => {
+      archivedTab.click()
+    })
+    const row = host.querySelector<HTMLButtonElement>(
+      `button[data-conversation-id="${archivedId}"]`,
+    )!
+    other.focus()
+    await React.act(async () => {
+      row.click()
+    })
+    await flushFrames()
+    expect(useUIStore.getState().agentContentMode).toBe('list')
+    expect(document.activeElement).toBe(other)
   })
 })
