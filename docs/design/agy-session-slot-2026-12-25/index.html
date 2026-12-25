@@ -1,0 +1,2960 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CCLink Studio 原型 · 算力位加入本机 agy</title>
+    <style>
+      /* ====== 深色主题（默认，来自 src/renderer/src/assets/main.css）====== */
+      :root {
+        --bg-titlebar: #191c22;
+        --titlebar-top: #1f232a;
+        --titlebar-well: #07090d85;
+        --titlebar-label: #adb7c6;
+        --titlebar-icon: #8996a9;
+        --titlebar-accent: #76bbff;
+        --bg-activitybar: #333333;
+        --bg-sidebar: #252526;
+        --bg-workbench: #1e1e1e;
+        --bg-agent: #252526;
+        --bg-statusbar: #007acc;
+        --bg-tab: #2d2d2d;
+        --bg-tab-active: #1e1e1e;
+        --bg-toolbar: #252526;
+        --bg-page-bar: #1e1e1e;
+        --bg-input: #3c3c3c;
+        --bg-secondary: #2d2d2d;
+        --bg-hover: #2a2d2e;
+        --bg-active: #37373d;
+
+        --text-primary: #cccccc;
+        --text-secondary: #969696;
+        --text-active: #ffffff;
+        --text-accent: #007acc;
+        --text-accent-hover: #1a8ad4;
+
+        --border-color: #3c3c3c;
+        --border-subtle: #2b2b2b;
+
+        --shadow-panel: 0 0 8px rgba(0, 0, 0, 0.4);
+        --shadow-elevated: 0 4px 16px rgba(0, 0, 0, 0.5);
+        --shadow-overlay: 0 8px 32px rgba(0, 0, 0, 0.6);
+
+        --bg-primary: #1e1e1e;
+        --bg-tertiary: #2d2d2d;
+        --fg-primary: #cccccc;
+        --fg-secondary: #969696;
+        --fg-muted: #5a5a5a;
+        --accent: #0078d4;
+        --accent-hover: #006abc;
+        --border-default: #3c3c3c;
+        --warning-color: #d49932;
+        --error-color: #f48771;
+        --success-color: #3fb950;
+
+        --demo-bar-bg: #111317;
+        --demo-bar-border: #2c313b;
+        --demo-chip-bg: #1c2028;
+        --demo-chip-hover: #262c37;
+        --demo-chip-text: #c7d0dc;
+        --demo-tag-bg: #352b16;
+        --demo-tag-text: #e2b454;
+      }
+
+      /* ====== 浅色主题（来自 src/renderer/src/assets/main.css）====== */
+      [data-theme='light'] {
+        --bg-titlebar: #e9edf3;
+        --titlebar-top: #f3f5f9;
+        --titlebar-well: #20365a0d;
+        --titlebar-label: #34445c;
+        --titlebar-icon: #516179;
+        --titlebar-accent: #145ca5;
+        --bg-activitybar: #f3f3f3;
+        --bg-sidebar: #f3f3f3;
+        --bg-workbench: #ffffff;
+        --bg-agent: #f3f3f3;
+        --bg-statusbar: #007acc;
+        --bg-tab: #ececec;
+        --bg-tab-active: #ffffff;
+        --bg-toolbar: #f3f3f3;
+        --bg-page-bar: #ffffff;
+        --bg-input: #ffffff;
+        --bg-secondary: #ececec;
+        --bg-hover: #e8e8e8;
+        --bg-active: #d6d6d6;
+
+        --text-primary: #1e1e1e;
+        --text-secondary: #616161;
+        --text-active: #000000;
+        --text-accent: #007acc;
+        --text-accent-hover: #0098ff;
+
+        --border-color: #d4d4d4;
+        --border-subtle: #e0e0e0;
+
+        --shadow-panel: 0 0 8px rgba(0, 0, 0, 0.08);
+        --shadow-elevated: 0 4px 16px rgba(0, 0, 0, 0.1);
+        --shadow-overlay: 0 8px 32px rgba(0, 0, 0, 0.15);
+
+        --bg-primary: #ffffff;
+        --bg-tertiary: #ececec;
+        --fg-primary: #1e1e1e;
+        --fg-secondary: #616161;
+        --fg-muted: #a0a0a0;
+        --accent: #0078d4;
+        --accent-hover: #006abc;
+        --border-default: #d4d4d4;
+        --warning-color: #885400;
+        --error-color: #c72e0f;
+        --success-color: #1f7a38;
+
+        --demo-bar-bg: #e4e8ef;
+        --demo-bar-border: #c5ccd8;
+        --demo-chip-bg: #f6f8fb;
+        --demo-chip-hover: #ffffff;
+        --demo-chip-text: #2a3444;
+        --demo-tag-bg: #f5e6c4;
+        --demo-tag-text: #7d5300;
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        max-width: 100vw;
+        overflow: hidden;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        font-size: 13px;
+        color: var(--text-primary);
+        background: var(--demo-bar-bg);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      button {
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 0;
+        cursor: pointer;
+      }
+
+      button:disabled {
+        cursor: default;
+        opacity: 0.45;
+      }
+
+      ::-webkit-scrollbar {
+        width: 7px;
+        height: 7px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(121, 121, 121, 0.3);
+        border-radius: 4px;
+      }
+
+      /* ====== 画面外侧：演示场景控制条（明显区别于产品界面） ====== */
+      .prototype-root {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        height: 100dvh;
+        overflow: hidden;
+      }
+
+      .demo-bar {
+        flex: none;
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 7px 12px;
+        background: var(--demo-bar-bg);
+        border-bottom: 1px dashed var(--demo-bar-border);
+        color: var(--demo-chip-text);
+        font-size: 11.5px;
+        z-index: 60;
+      }
+
+      .demo-bar-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 600;
+        margin-right: 4px;
+        white-space: nowrap;
+      }
+
+      .demo-mock-tag {
+        padding: 1px 6px;
+        border-radius: 3px;
+        font-size: 10.5px;
+        font-weight: 500;
+        background: var(--demo-tag-bg);
+        color: var(--demo-tag-text);
+      }
+
+      .demo-scenarios {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+
+      .demo-btn {
+        height: 24px;
+        padding: 0 8px;
+        border-radius: 4px;
+        border: 1px solid var(--demo-bar-border);
+        background: var(--demo-chip-bg);
+        color: var(--demo-chip-text);
+        font-size: 11.5px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+      }
+
+      .demo-btn:hover {
+        background: var(--demo-chip-hover);
+      }
+
+      .demo-btn.active {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+      }
+
+      .demo-bar-utils {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      /* ====== Studio 窗口外壳 ====== */
+      .studio-shell {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-workbench);
+        overflow: hidden;
+      }
+
+      /* 顶部标题栏（参考 window.png） */
+      .studio-titlebar {
+        height: 40px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        padding: 0 12px;
+        gap: 10px;
+        background: var(--bg-titlebar);
+        border-bottom: 1px solid var(--border-subtle);
+        color: var(--titlebar-label);
+        font-size: 12px;
+      }
+
+      .traffic-lights {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-right: 6px;
+      }
+      .traffic-lights span {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--border-color);
+      }
+
+      .titlebar-project {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 9px;
+        border-radius: 5px;
+        background: var(--titlebar-well);
+        color: var(--text-primary);
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      .titlebar-right {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .titlebar-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 8px;
+        border-radius: 5px;
+        border: 1px solid var(--border-subtle);
+        background: var(--titlebar-top);
+        color: var(--titlebar-label);
+        font-size: 11.5px;
+        white-space: nowrap;
+      }
+
+      .titlebar-pill.active {
+        border-color: color-mix(in srgb, var(--accent) 45%, var(--border-color));
+        color: var(--titlebar-accent);
+      }
+
+      /* 主体工作区 */
+      .studio-body {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        overflow: hidden;
+      }
+
+      /* 简化的左侧导航栏 */
+      .studio-sidebar {
+        width: 220px;
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-sidebar);
+        border-right: 1px solid var(--border-subtle);
+        padding: 10px;
+        gap: 10px;
+        color: var(--text-secondary);
+        font-size: 12px;
+      }
+
+      .sidebar-heading {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        padding: 2px 4px;
+      }
+
+      .sidebar-item {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 8px;
+        border-radius: 5px;
+        color: var(--text-secondary);
+      }
+
+      .sidebar-item.active {
+        background: var(--bg-active);
+        color: var(--text-primary);
+      }
+
+      /* 简化的中间工作台区域 */
+      .studio-workbench {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-workbench);
+      }
+
+      .workbench-tabs {
+        height: 34px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        background: var(--bg-sidebar);
+        border-bottom: 1px solid var(--border-subtle);
+        padding: 0 8px;
+        gap: 2px;
+      }
+
+      .workbench-tab {
+        height: 100%;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 12px;
+        font-size: 12px;
+        color: var(--text-secondary);
+        border-right: 1px solid var(--border-subtle);
+      }
+
+      .workbench-tab.active {
+        background: var(--bg-workbench);
+        color: var(--text-primary);
+        border-top: 2px solid var(--accent);
+      }
+
+      .workbench-stub {
+        flex: 1;
+        padding: 20px 24px;
+        color: var(--text-secondary);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+        line-height: 1.7;
+        overflow: auto;
+      }
+
+      .workbench-stub .code-line {
+        display: flex;
+        gap: 16px;
+        white-space: pre;
+      }
+
+      .workbench-stub .ln {
+        width: 24px;
+        text-align: right;
+        color: var(--fg-muted);
+        user-select: none;
+        flex: none;
+      }
+
+      /* ====== 右侧会话面板（原型主体，参考 window.png 与 user-menu.png） ====== */
+      .agent-panel {
+        width: 420px;
+        max-width: 100%;
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-workbench);
+        border-left: 1px solid var(--border-color);
+        min-height: 0;
+        position: relative;
+      }
+
+      .agent-panel-header {
+        height: 40px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--border-subtle);
+        background: var(--bg-agent);
+      }
+
+      .agent-session-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .agent-session-title {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .agent-session-tag {
+        font-size: 11px;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: var(--bg-secondary);
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+
+      .agent-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        color: var(--text-secondary);
+      }
+
+      .icon-btn {
+        width: 26px;
+        height: 26px;
+        border-radius: 5px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-secondary);
+      }
+      .icon-btn:hover:not(:disabled) {
+        background: var(--bg-hover);
+        color: var(--text-primary);
+      }
+
+      /* 对话消息流 */
+      .agent-messages {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 14px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .msg-user {
+        align-self: flex-end;
+        max-width: 88%;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-subtle);
+        border-radius: 8px;
+        padding: 8px 11px;
+        color: var(--text-primary);
+        line-height: 1.5;
+        font-size: 12.5px;
+      }
+
+      .msg-assistant {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        color: var(--text-primary);
+        line-height: 1.55;
+        font-size: 12.5px;
+      }
+
+      .msg-assistant-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        color: var(--text-secondary);
+      }
+
+      .msg-assistant-head strong {
+        color: var(--text-primary);
+        font-weight: 500;
+      }
+
+      .msg-tool-note {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 9px;
+        border-radius: 6px;
+        background: var(--bg-agent);
+        border: 1px solid var(--border-subtle);
+        font-size: 11.5px;
+        color: var(--text-secondary);
+      }
+
+      .msg-handoff-notice {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 9px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--accent) 10%, var(--bg-agent));
+        border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border-subtle));
+        color: var(--text-primary);
+        font-size: 11.5px;
+        line-height: 1.45;
+      }
+
+      .msg-handoff-notice svg {
+        color: var(--titlebar-accent);
+        flex: none;
+      }
+
+      .msg-running-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 6px;
+        background: var(--bg-agent);
+        border: 1px solid var(--border-color);
+        font-size: 12px;
+        color: var(--text-primary);
+      }
+
+      .msg-running-left {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+
+      .running-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--titlebar-accent);
+        flex: none;
+      }
+
+      .inline-action-btn {
+        padding: 3px 8px;
+        border-radius: 4px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      .inline-action-btn:hover {
+        background: var(--bg-hover);
+      }
+
+      /* 严格档逐次审批卡 */
+      .approval-card {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 10px 11px;
+        border-radius: 8px;
+        background: var(--bg-agent);
+        border: 1px solid var(--border-color);
+      }
+
+      .approval-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .approval-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .approval-badge {
+        font-size: 11px;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: var(--bg-secondary);
+        color: var(--warning-color);
+      }
+
+      .approval-badge.approved {
+        color: var(--success-color);
+      }
+
+      .approval-badge.rejected {
+        color: var(--error-color);
+      }
+
+      .approval-path {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 11.5px;
+        color: var(--text-secondary);
+        word-break: break-all;
+      }
+
+      .approval-diff {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 11px;
+        line-height: 1.5;
+        padding: 6px 8px;
+        border-radius: 5px;
+        background: var(--bg-workbench);
+        border: 1px solid var(--border-subtle);
+        overflow-x: auto;
+      }
+
+      .diff-del {
+        color: var(--error-color);
+      }
+      .diff-add {
+        color: var(--success-color);
+      }
+
+      .approval-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .btn-primary {
+        height: 28px;
+        padding: 0 12px;
+        border-radius: 5px;
+        background: var(--accent);
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .btn-primary:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+
+      .btn-secondary {
+        height: 28px;
+        padding: 0 12px;
+        border-radius: 5px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-color);
+        color: var(--text-primary);
+        font-size: 12px;
+      }
+      .btn-secondary:hover:not(:disabled) {
+        background: var(--bg-hover);
+      }
+
+      .approval-ended-notice {
+        padding: 7px 9px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--error-color) 10%, var(--bg-workbench));
+        border: 1px solid color-mix(in srgb, var(--error-color) 32%, var(--border-subtle));
+        color: var(--text-primary);
+        font-size: 12px;
+        line-height: 1.45;
+      }
+
+      /* ====== 输入框区（参考 window.png 与 user-menu.png 底部） ====== */
+      .composer-wrap {
+        flex: none;
+        padding: 8px 12px 10px;
+        border-top: 1px solid var(--border-subtle);
+        background: var(--bg-workbench);
+        position: relative;
+      }
+
+      .composer-box {
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-agent);
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        position: relative;
+      }
+
+      .composer-box:focus-within {
+        border-color: color-mix(in srgb, var(--titlebar-accent) 65%, var(--border-color));
+      }
+
+      .composer-top {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 8px 4px;
+        border-bottom: 1px solid var(--border-subtle);
+        font-size: 11.5px;
+        color: var(--text-secondary);
+      }
+
+      .composer-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 7px;
+        border-radius: 4px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-subtle);
+        color: var(--text-primary);
+        font-size: 11px;
+        max-width: 190px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .composer-status-right {
+        margin-left: auto;
+        font-size: 11px;
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+
+      .composer-textarea {
+        width: 100%;
+        min-height: 60px;
+        max-height: 120px;
+        resize: none;
+        border: 0;
+        outline: none;
+        background: transparent;
+        color: var(--text-primary);
+        font: inherit;
+        font-size: 12.5px;
+        line-height: 1.5;
+        padding: 8px 10px;
+      }
+
+      .composer-textarea::placeholder {
+        color: var(--text-secondary);
+      }
+
+      .composer-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 5px 8px 7px;
+      }
+
+      .composer-footer-left {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+        flex-wrap: nowrap;
+      }
+
+      .composer-footer-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: none;
+      }
+
+      .composer-trigger {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 24px;
+        padding: 0 7px;
+        border-radius: 5px;
+        font-size: 11.5px;
+        color: var(--text-secondary);
+        white-space: nowrap;
+        max-width: 155px;
+      }
+
+      .composer-trigger:hover {
+        background: var(--bg-hover);
+        color: var(--text-primary);
+      }
+
+      .composer-trigger.open {
+        background: var(--bg-hover);
+        color: var(--text-primary);
+      }
+
+      .composer-trigger span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .composer-send-btn {
+        width: 26px;
+        height: 26px;
+        border-radius: 6px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--text-primary);
+        color: var(--bg-workbench);
+      }
+
+      .composer-send-btn:hover:not(:disabled) {
+        opacity: 0.88;
+      }
+
+      .composer-send-btn.running {
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-color);
+        color: var(--text-primary);
+      }
+
+      /* 权限下拉菜单（复用现有三档） */
+      .perm-wrap {
+        position: relative;
+      }
+
+      .perm-menu {
+        position: absolute;
+        bottom: calc(100% + 8px);
+        left: 0;
+        width: 210px;
+        background: var(--bg-agent);
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        box-shadow: var(--shadow-elevated);
+        padding: 4px;
+        z-index: 45;
+      }
+
+      .perm-item {
+        width: 100%;
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        text-align: left;
+      }
+
+      .perm-item:hover {
+        background: var(--bg-hover);
+      }
+
+      .perm-item.active {
+        background: color-mix(in srgb, var(--accent) 15%, transparent);
+      }
+
+      .perm-item i {
+        width: 14px;
+        margin-top: 2px;
+        color: var(--titlebar-accent);
+        font-style: normal;
+        flex: none;
+      }
+
+      .perm-item-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .perm-item-text strong {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-primary);
+      }
+
+      .perm-item-text span {
+        font-size: 11px;
+        color: var(--text-secondary);
+      }
+
+      /* ====== 算力位弹出菜单（严格沿用 src/renderer/src/features/agent-composer/handoff.css） ====== */
+      .agent-runtime-menu {
+        position: absolute;
+        bottom: calc(100% + 8px);
+        left: 0;
+        width: 324px;
+        max-width: calc(100vw - 24px);
+        padding: 0;
+        border-radius: 11px;
+        overflow: hidden;
+        background: var(--bg-agent);
+        border: 1px solid var(--border-color);
+        box-shadow: var(--shadow-overlay);
+        z-index: 50;
+      }
+
+      .agent-runtime-menu[hidden] {
+        display: none;
+      }
+
+      .handoff {
+        -webkit-font-smoothing: antialiased;
+        font-weight: 400;
+        --handoff-muted: color-mix(in srgb, var(--text-primary) 16%, var(--text-secondary));
+        --handoff-line: color-mix(in srgb, var(--border-color) 80%, transparent);
+        --handoff-blue: var(--titlebar-accent);
+        color: var(--text-primary);
+        display: flex;
+        flex-direction: column;
+        max-height: min(520px, calc(100dvh - 230px));
+        font-size: 12px;
+      }
+
+      .handoff-body {
+        overflow-y: auto;
+        overflow-x: hidden;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+      }
+
+      .handoff header,
+      .handoff footer,
+      .handoff-row,
+      .handoff-toggle {
+        display: flex;
+        align-items: center;
+      }
+
+      .handoff header {
+        height: 38px;
+        flex: none;
+        padding: 0 10px 0 12px;
+        gap: 8px;
+        border-bottom: 1px solid var(--handoff-line);
+      }
+
+      .handoff header strong {
+        font-size: 12.5px;
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .handoff header small {
+        background: var(--bg-secondary);
+        padding: 1px 6px;
+        border-radius: 4px;
+        margin-left: 0;
+      }
+
+      .handoff header .handoff-order {
+        margin-left: auto;
+        width: auto;
+        min-height: 26px;
+        color: var(--handoff-muted);
+      }
+
+      .handoff header .handoff-icon {
+        margin-left: -6px;
+      }
+
+      .handoff section {
+        padding: 5px;
+        position: relative;
+      }
+
+      .handoff section + section::before,
+      .handoff footer::before {
+        content: '';
+        position: absolute;
+        inset: 0 8px auto;
+        border-top: 1px solid var(--handoff-line);
+      }
+
+      .handoff :is(section, header, footer, .handoff-review) button {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+        min-height: 32px;
+        gap: 7px;
+        padding: 5px 8px;
+        border: 0;
+        border-radius: 7px;
+        font: inherit;
+        color: inherit;
+        text-align: left;
+      }
+
+      .handoff section > button,
+      .handoff .handoff-row > button:first-child {
+        width: 100%;
+      }
+
+      .handoff :is(section, header, footer, .handoff-review) button:hover:not(:disabled) {
+        background: var(--bg-hover);
+      }
+
+      .handoff button:focus-visible {
+        outline: 1px solid var(--accent);
+        outline-offset: -2px;
+      }
+
+      .handoff section > button,
+      .handoff footer button {
+        color: var(--handoff-muted);
+      }
+
+      .handoff :is(section, footer) button > svg:last-child {
+        margin-left: auto;
+        flex-shrink: 0;
+        color: var(--handoff-muted);
+      }
+
+      .handoff :is(section, footer) button > small + svg:last-child {
+        margin-left: -4px;
+      }
+
+      .handoff i {
+        width: 15px;
+        flex: none;
+        display: grid;
+        place-items: center;
+        color: var(--handoff-muted);
+        font-style: normal;
+      }
+
+      .handoff small,
+      .handoff-caption,
+      .handoff section em {
+        font-size: 11.5px;
+        font-weight: 400;
+        color: var(--handoff-muted);
+        font-style: normal;
+      }
+
+      .handoff small {
+        margin-left: auto;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .handoff section button > em,
+      .handoff-sort em {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .handoff-caption {
+        padding: 4px 8px 3px;
+      }
+
+      .handoff .handoff-row > button:first-child,
+      .handoff-sort {
+        min-height: 36px;
+        gap: 8px;
+      }
+
+      .handoff-row strong {
+        flex: none;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--text-primary);
+      }
+
+      .handoff-row button.selected:disabled {
+        opacity: 1;
+        cursor: default;
+      }
+
+      .handoff-row button.selected,
+      .handoff-sort.active {
+        background: color-mix(in srgb, var(--accent) 15%, transparent);
+        border-radius: 7px;
+      }
+
+      .handoff-row .selected :is(i, small),
+      .handoff-sort.active i {
+        color: var(--handoff-blue);
+      }
+
+      .handoff-row .selected strong {
+        font-weight: 600;
+      }
+
+      .handoff-row small.warning,
+      .handoff-row em.warning {
+        color: var(--warning-color);
+      }
+
+      .handoff .handoff-icon,
+      .handoff .handoff-sort button {
+        padding: 0;
+        justify-content: center;
+        min-height: 26px;
+        width: 26px;
+        flex: none;
+      }
+
+      .handoff-sort {
+        padding: 0 6px 0 8px;
+        cursor: grab;
+      }
+
+      .handoff-sort.dragging {
+        opacity: 0.5;
+      }
+
+      .handoff-sort button:first-of-type {
+        margin-left: auto;
+        transform: rotate(180deg);
+      }
+
+      .handoff footer {
+        position: relative;
+        padding: 5px 6px;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .handoff footer button {
+        font-size: 11.5px;
+        white-space: nowrap;
+        gap: 5px;
+        width: 100%;
+      }
+
+      .handoff footer button + button {
+        border-left: 1px solid var(--handoff-line);
+        border-radius: 0;
+      }
+
+      .handoff-note {
+        padding: 8px 12px;
+        line-height: 1.55;
+        color: var(--handoff-muted);
+      }
+
+      .handoff-note p {
+        margin: 6px 0;
+      }
+
+      .handoff-toggle {
+        justify-content: space-between;
+        padding: 12px;
+      }
+
+      .handoff label {
+        cursor: pointer;
+      }
+
+      .handoff-toggle input {
+        appearance: none;
+        padding: 0;
+        border: 0;
+        width: 32px;
+        height: 18px;
+        background: color-mix(in srgb, var(--text-secondary) 50%, var(--bg-secondary));
+        border-radius: 12px;
+        cursor: pointer;
+      }
+
+      .handoff-toggle input:checked {
+        background: var(--accent);
+      }
+
+      .handoff-toggle input::before {
+        content: '';
+        display: block;
+        width: 14px;
+        height: 14px;
+        margin: 2px;
+        background: white;
+        border-radius: 50%;
+      }
+
+      .handoff-toggle input:checked::before {
+        transform: translateX(14px);
+      }
+
+      .handoff-review {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 9px;
+        padding: 12px;
+        overflow-wrap: anywhere;
+        line-height: 1.5;
+      }
+
+      .handoff-review span {
+        color: var(--handoff-muted);
+      }
+
+      .handoff .handoff-review button {
+        background: var(--bg-secondary);
+        justify-content: center;
+      }
+
+      .handoff .handoff-review button.selected {
+        color: #ffffff;
+        background: var(--accent);
+      }
+
+      .handoff .handoff-review button.selected:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+
+      .handoff-key,
+      .handoff-actions {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .handoff-key span {
+        flex: none;
+      }
+
+      .handoff-key strong {
+        text-align: right;
+        font-weight: 500;
+      }
+
+      .handoff-actions {
+        justify-content: flex-end;
+      }
+
+      .handoff .handoff-actions button {
+        width: auto;
+        padding-inline: 14px;
+      }
+
+      /* 新增二级页内复用块：清晰列表、终端命令框、额度卡片 */
+      .handoff-points {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 9px 10px;
+        border-radius: 7px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--handoff-line);
+      }
+
+      .handoff-point {
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--text-primary);
+      }
+
+      .handoff-point-num {
+        flex: none;
+        width: 16px;
+        height: 16px;
+        margin-top: 1px;
+        border-radius: 4px;
+        background: color-mix(in srgb, var(--accent) 16%, transparent);
+        color: var(--handoff-blue);
+        font-size: 11px;
+        font-weight: 600;
+        display: grid;
+        place-items: center;
+      }
+
+      .handoff-cmd-box {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 9px;
+        border-radius: 6px;
+        background: var(--bg-workbench);
+        border: 1px solid var(--border-color);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+        color: var(--text-primary);
+      }
+
+      .handoff .handoff-cmd-box button {
+        min-height: 24px;
+        padding: 2px 8px;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        font-size: 11px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-color);
+        flex: none;
+      }
+
+      .handoff-status-box {
+        padding: 8px 10px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--success-color) 12%, var(--bg-workbench));
+        border: 1px solid color-mix(in srgb, var(--success-color) 35%, var(--border-subtle));
+        color: var(--text-primary);
+        font-size: 11.5px;
+      }
+
+      .handoff-status-box.warning {
+        background: color-mix(in srgb, var(--warning-color) 12%, var(--bg-workbench));
+        border-color: color-mix(in srgb, var(--warning-color) 35%, var(--border-subtle));
+      }
+
+      .handoff-details {
+        padding: 8px 10px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .quota-card {
+        padding: 8px 10px;
+        border-radius: 7px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--handoff-line);
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .quota-card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .quota-card-head strong {
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .quota-bar {
+        height: 4px;
+        border-radius: 2px;
+        background: var(--border-color);
+        overflow: hidden;
+      }
+
+      .quota-bar > div {
+        height: 100%;
+        background: var(--accent);
+      }
+
+      .quota-bar > div.warning {
+        background: var(--warning-color);
+      }
+
+      /* 底部状态栏（参考 window.png） */
+      .studio-statusbar {
+        height: 24px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 10px;
+        background: var(--bg-statusbar);
+        color: #ffffff;
+        font-size: 11px;
+        white-space: nowrap;
+        overflow: hidden;
+      }
+
+      .statusbar-group {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+      }
+
+      /* ====== 响应式：390×844 无横向溢出 ====== */
+      @media (max-width: 900px) {
+        .studio-sidebar,
+        .studio-workbench,
+        .traffic-lights,
+        .titlebar-extra,
+        .statusbar-extra {
+          display: none;
+        }
+
+        .agent-panel {
+          width: 100%;
+          border-left: 0;
+        }
+
+        .demo-bar {
+          padding: 6px 8px;
+          gap: 4px;
+        }
+
+        .demo-bar-utils {
+          margin-left: 0;
+        }
+
+        .composer-wrap {
+          padding: 6px 8px 8px;
+        }
+
+        .agent-runtime-menu {
+          left: 0;
+          width: min(324px, calc(100vw - 16px));
+          max-width: calc(100vw - 16px);
+        }
+
+        .handoff {
+          max-height: min(460px, calc(100dvh - 250px));
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="prototype-root">
+      <!-- 画面外侧：演示场景控制条 -->
+      <div class="demo-bar" role="region" aria-label="演示场景控制条">
+        <div class="demo-bar-label">
+          <span>演示场景</span>
+          <span class="demo-mock-tag">模拟数据</span>
+        </div>
+        <div class="demo-scenarios">
+          <button class="demo-btn active" data-testid="scenario-ready" data-scenario="ready">可用</button>
+          <button class="demo-btn" data-testid="scenario-checking" data-scenario="checking">检查中</button>
+          <button class="demo-btn" data-testid="scenario-exhausted" data-scenario="exhausted">额度耗尽</button>
+          <button class="demo-btn" data-testid="scenario-login" data-scenario="login">未登录</button>
+          <button class="demo-btn" data-testid="scenario-missing" data-scenario="missing">未安装</button>
+          <button class="demo-btn" data-testid="scenario-outdated" data-scenario="outdated">版本过低</button>
+          <button class="demo-btn" data-testid="scenario-running" data-scenario="running">正在执行</button>
+          <button class="demo-btn" data-testid="scenario-strict" data-scenario="strict">严格档审批</button>
+        </div>
+        <div class="demo-bar-utils">
+          <button class="demo-btn" id="btn-reset">重置</button>
+          <button class="demo-btn" id="btn-theme">浅色</button>
+        </div>
+      </div>
+
+      <!-- Studio 主窗口 -->
+      <div class="studio-shell">
+        <div class="studio-titlebar">
+          <div class="traffic-lights" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+          <div class="titlebar-project">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M1.5 3.5A1 1 0 0 1 2.5 2.5h3l1.5 1.5h6.5a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-8.5z"
+                stroke="currentColor"
+                stroke-width="1.2"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span>cclink-studio</span>
+          </div>
+          <div class="titlebar-right">
+            <span class="titlebar-pill titlebar-extra">Bot</span>
+            <span class="titlebar-pill active">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM5.5 6h5M5.5 8.5h3"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                  stroke-linejoin="round"
+                  stroke-linecap="round"
+                />
+              </svg>
+              对话
+            </span>
+            <span class="titlebar-pill titlebar-extra">设置</span>
+            <span class="titlebar-pill titlebar-extra">CCLink 登录 / 注册</span>
+          </div>
+        </div>
+
+        <div class="studio-body">
+          <!-- 左侧栏（从简） -->
+          <aside class="studio-sidebar" aria-label="项目会话列表">
+            <div class="sidebar-heading">项目会话</div>
+            <div class="sidebar-item active">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z"
+                  stroke="currentColor"
+                  stroke-width="1.2"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span>算力位菜单样式核对</span>
+            </div>
+            <div class="sidebar-item">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M4 1.5h5.5L13 5v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z"
+                  stroke="currentColor"
+                  stroke-width="1.1"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span>HandoffMenu.tsx</span>
+            </div>
+            <div class="sidebar-item">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M4 1.5h5.5L13 5v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z"
+                  stroke="currentColor"
+                  stroke-width="1.1"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span>handoff.css</span>
+            </div>
+          </aside>
+
+          <!-- 中间工作台（从简） -->
+          <main class="studio-workbench" aria-label="编辑器预览">
+            <div class="workbench-tabs">
+              <div class="workbench-tab active">HandoffMenu.tsx</div>
+              <div class="workbench-tab">handoff.css</div>
+            </div>
+            <div class="workbench-stub">
+              <div class="code-line"><span class="ln">1</span><span>// src/renderer/src/features/agent-composer/HandoffMenu.tsx</span></div>
+              <div class="code-line"><span class="ln">2</span><span>// 仅展示右侧会话面板与算力位菜单的上下文背景</span></div>
+              <div class="code-line"><span class="ln">3</span><span></span></div>
+              <div class="code-line"><span class="ln">4</span><span>export function HandoffMenu({ id, settings, close }: Props) {</span></div>
+              <div class="code-line"><span class="ln">5</span><span>  // 分隔线上方：自动接手排序区（Codex / 本机 Claude / Claude / CodexHost）</span></div>
+              <div class="code-line"><span class="ln">6</span><span>  // 分隔线下方：仅手动切换区（本机 agy / 本机 OpenCode）</span></div>
+              <div class="code-line"><span class="ln">7</span><span>  return &lt;div className="handoff"&gt;...&lt;/div&gt;</span></div>
+              <div class="code-line"><span class="ln">8</span><span>}</span></div>
+            </div>
+          </main>
+
+          <!-- 右侧会话面板（核心原型区） -->
+          <section class="agent-panel" aria-label="会话面板">
+            <div class="agent-panel-header">
+              <div class="agent-session-meta">
+                <span class="agent-session-title">算力位菜单样式核对</span>
+                <span class="agent-session-tag" id="header-runtime-tag">Codex</span>
+              </div>
+              <div class="agent-header-actions">
+                <button class="icon-btn" title="新建会话" aria-label="新建会话">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                    <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="agent-messages" id="agent-messages"></div>
+
+            <!-- 底部输入框与算力位菜单 -->
+            <div class="composer-wrap">
+              <!-- 算力位弹出菜单 -->
+              <div class="agent-runtime-menu" id="runtime-menu" data-testid="menu"></div>
+
+              <div class="composer-box">
+                <div class="composer-top">
+                  <span style="font-weight: 600">@</span>
+                  <span class="composer-chip">handoff.css</span>
+                  <span class="composer-status-right" id="composer-status-text">就绪</span>
+                </div>
+
+                <textarea
+                  class="composer-textarea"
+                  id="composer-textarea"
+                  data-testid="composer"
+                  placeholder="输入消息，切换算力位时草稿会保留…"
+                ></textarea>
+
+                <div class="composer-footer">
+                  <div class="composer-footer-left">
+                    <button class="icon-btn" title="添加附件" aria-label="添加附件">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                        <path
+                          d="m6 10 5-5q2-2 3 0 .5 1-1 2.5l-6 6q-3 2-5-1-1-2 1-4l6-6"
+                          stroke="currentColor"
+                          stroke-width="1.3"
+                          stroke-linecap="round"
+                        />
+                      </svg>
+                    </button>
+
+                    <button
+                      class="composer-trigger"
+                      id="runtime-trigger"
+                      data-testid="runtime-trigger"
+                      aria-haspopup="dialog"
+                      aria-expanded="true"
+                    >
+                      <span id="runtime-trigger-label">Codex</span>
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                        <path
+                          d="M3 6l5 5 5-5"
+                          stroke="currentColor"
+                          stroke-width="1.2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </button>
+
+                    <div class="perm-wrap">
+                      <button class="composer-trigger" id="perm-trigger" aria-haspopup="menu" aria-expanded="false">
+                        <span id="perm-trigger-label">权限: 自动</span>
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                          <path
+                            d="M3 6l5 5 5-5"
+                            stroke="currentColor"
+                            stroke-width="1.2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          />
+                        </svg>
+                      </button>
+                      <div class="perm-menu" id="perm-menu" hidden></div>
+                    </div>
+                  </div>
+
+                  <div class="composer-footer-right">
+                    <button class="icon-btn" title="语音输入" aria-label="语音输入">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                        <rect
+                          x="5.75"
+                          y="1.75"
+                          width="4.5"
+                          height="8"
+                          rx="2.25"
+                          stroke="currentColor"
+                          stroke-width="1.3"
+                        />
+                        <path
+                          d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25M5.75 14.25h4.5"
+                          stroke="currentColor"
+                          stroke-width="1.3"
+                          stroke-linecap="round"
+                        />
+                      </svg>
+                    </button>
+                    <button class="composer-send-btn" id="send-btn" aria-label="发送消息">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" id="send-btn-icon">
+                        <path
+                          d="M8 2v12M4 6l4-4 4 4"
+                          stroke="currentColor"
+                          stroke-width="1.4"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 底部状态栏 -->
+        <div class="studio-statusbar">
+          <div class="statusbar-group">
+            <span>本地工作区</span>
+            <span class="statusbar-extra">未开启同步</span>
+          </div>
+          <div class="statusbar-group">
+            <span id="statusbar-runtime">当前算力位：Codex</span>
+            <span class="statusbar-extra">CCLink Studio 原型</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // ====== 线性 SVG 图标（与 src/renderer/src/components/common/Icons.tsx 保持一致） ======
+      const ICONS = {
+        check: (size = 14) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5l3 3 6-7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        chevronRight: (size = 13) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        chevronDown: (size = 14) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><path d="M3 6l5 5 5-5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        arrowLeft: (size = 15) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        sort: (size = 13) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><path d="M5.5 3v10M3 5.5L5.5 3 8 5.5M10.5 13V3M8 10.5l2.5 2.5 2.5-2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        lock: (size = 13) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><rect x="3.5" y="7" width="9" height="6.5" rx="1.3" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.2"/></svg>`,
+        globe: (size = 13) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.2"/><ellipse cx="8" cy="8" rx="2.5" ry="6" stroke="currentColor" stroke-width="1.0"/><path d="M2.5 8h11M3 5.5h10M3 10.5h10" stroke="currentColor" stroke-width="0.8" opacity="0.6"/></svg>`,
+        tool: (size = 13) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><path d="M13.5 4.5l-2 2-2-2 2-2a3.5 3.5 0 0 0-4 4.5L3 9.5a1.5 1.5 0 0 0 2 2L9.5 7a3.5 3.5 0 0 0 4-2.5z" stroke="currentColor" stroke-width="1.0" stroke-linejoin="round"/></svg>`,
+        refresh: (size = 13) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><path d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5v3h-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        plus: (size = 14) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`,
+        monitor: (size = 14) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 14h5M8 11.5V14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`,
+        terminal: (size = 13) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" stroke-width="1.15"/><path d="M4 6l2.5 2L4 10M8 10h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        error: (size = 13) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.15"/><path d="M8 5v3.5M8 10.5v.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`,
+        send: (size = 14) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><path d="M8 2v12M4 6l4-4 4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+        stop: (size = 13) =>
+          `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none"><rect x="3" y="3" width="10" height="10" rx="1.5" stroke="currentColor" stroke-width="1.3"/></svg>`,
+      }
+
+      const SLOT_LABELS = {
+        codex: 'Codex',
+        'claude-local': '本机 Claude',
+        'claude-code': 'Claude',
+        codexhost: 'CodexHost',
+        agy: '本机 agy',
+        opencode: '本机 OpenCode',
+      }
+
+      const PERM_OPTIONS = [
+        { key: 'auto', label: '自动', short: '自动', desc: '常见读写自动执行，高风险操作确认' },
+        { key: 'full', label: '完全访问', short: '完全访问', desc: '已授权目标直接执行，不再逐次确认' },
+        { key: 'strict', label: '严格', short: '严格', desc: '改文件、跑命令、读项目外文件逐次审批' },
+      ]
+
+      const DEFAULT_MESSAGES = [
+        {
+          type: 'user',
+          text: '核对一下 handoff.css 里浅色主题的警示色变量和菜单宽度。',
+        },
+        {
+          type: 'assistant',
+          runtime: 'Codex',
+          text: '已核对：算力位菜单宽 324px，浅色主题下警示文字为 #885400，深色主题下为 #d49932。',
+        },
+      ]
+
+      // ====== 全局状态 ======
+      const state = {
+        theme: 'dark',
+        scenario: 'ready',
+        currentSlot: 'codex',
+        agyState: 'ready', // 'ready' | 'checking' | 'exhausted' | 'login' | 'missing' | 'outdated'
+        agyConfirmed: false,
+        agyQuotaPct: 45,
+        agyResetTime: '18:38',
+        agyVersion: 'v1.2.4',
+        agyOutdatedVersion: 'v1.4.9',
+        agyRequiredVersion: 'v1.5.0',
+        menuOpen: true,
+        menuPage: 'main', // 'main' | 'sort' | 'rules' | 'details' | 'agy-confirm' | 'agy-setup' | 'api' | 'host' | 'review' | 'connection'
+        pendingSwitch: null, // e.g. ['agy']
+        scheduledHandoff: null, // e.g. 'agy'
+        autoHandoff: false,
+        apiAllowed: false,
+        order: ['codex', 'claude-local', 'claude-code', 'codexhost'],
+        isRunning: false,
+        permission: 'auto', // 'auto' | 'full' | 'strict'
+        permMenuOpen: false,
+        approvalState: null, // null | 'pending' | 'approved' | 'rejected'
+        messages: DEFAULT_MESSAGES.map((m) => ({ ...m })),
+        recheckState: 'idle', // 'idle' | 'checking' | 'done'
+        copiedCmd: false,
+        dragKind: null,
+      }
+
+      const menuEl = document.getElementById('runtime-menu')
+      const messagesEl = document.getElementById('agent-messages')
+      const triggerEl = document.getElementById('runtime-trigger')
+      const triggerLabelEl = document.getElementById('runtime-trigger-label')
+      const headerRuntimeTagEl = document.getElementById('header-runtime-tag')
+      const statusbarRuntimeEl = document.getElementById('statusbar-runtime')
+      const composerStatusEl = document.getElementById('composer-status-text')
+      const textareaEl = document.getElementById('composer-textarea')
+      const permTriggerEl = document.getElementById('perm-trigger')
+      const permLabelEl = document.getElementById('perm-trigger-label')
+      const permMenuEl = document.getElementById('perm-menu')
+      const sendBtnEl = document.getElementById('send-btn')
+      const btnThemeEl = document.getElementById('btn-theme')
+
+      textareaEl.value = '顺便帮我检查一下移动端 390px 宽度下菜单会不会溢出。'
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+      }
+
+      function getNextLocalTarget() {
+        const idx = state.order.indexOf(state.currentSlot)
+        const candidates = state.order
+          .slice(idx >= 0 ? idx + 1 : 0)
+          .filter((k) => k !== 'codexhost' && (k !== 'claude-code' || state.apiAllowed))
+        return candidates[0] || null
+      }
+
+      function switchSlot(target) {
+        if (target === state.currentSlot) return
+        const prevName = SLOT_LABELS[state.currentSlot]
+        const nextName = SLOT_LABELS[target]
+        state.currentSlot = target
+        state.pendingSwitch = null
+        state.scheduledHandoff = null
+        state.menuPage = 'main'
+        state.menuOpen = false
+        state.messages.push({
+          type: 'handoff',
+          text: `已切换算力位：${prevName} → ${nextName}（已保留对话记录与输入框草稿，未自动发送消息）`,
+        })
+        render()
+      }
+
+      function requestSwitchTo(target) {
+        if (state.isRunning) {
+          state.menuPage = 'main'
+          state.pendingSwitch = [target]
+          render()
+          return
+        }
+        switchSlot(target)
+      }
+
+      function handleSlotClick(kind) {
+        if (kind === 'codexhost') {
+          state.menuPage = 'host'
+          render()
+          return
+        }
+        if (kind === 'claude-code' && (!state.apiAllowed || state.currentSlot === 'claude-code')) {
+          state.menuPage = 'api'
+          render()
+          return
+        }
+        if (kind === 'opencode') {
+          state.menuPage = 'connection'
+          render()
+          return
+        }
+        if (kind === 'agy') {
+          if (state.agyState === 'checking' || state.currentSlot === 'agy') return
+          if (
+            state.agyState === 'login' ||
+            state.agyState === 'missing' ||
+            state.agyState === 'outdated' ||
+            state.agyState === 'exhausted'
+          ) {
+            state.recheckState = 'idle'
+            state.copiedCmd = false
+            state.menuPage = 'agy-setup'
+            render()
+            return
+          }
+          // ready
+          if (!state.agyConfirmed) {
+            state.menuPage = 'agy-confirm'
+            render()
+            return
+          }
+          requestSwitchTo('agy')
+          return
+        }
+        if (kind === state.currentSlot) return
+        requestSwitchTo(kind)
+      }
+
+      function applyScenario(name, { resetConfirmed = false } = {}) {
+        state.scenario = name
+        state.pendingSwitch = null
+        state.scheduledHandoff = null
+        state.recheckState = 'idle'
+        state.copiedCmd = false
+        state.permMenuOpen = false
+        if (resetConfirmed) state.agyConfirmed = false
+
+        if (name === 'ready') {
+          state.agyState = 'ready'
+          state.currentSlot = 'codex'
+          state.isRunning = false
+          state.permission = 'auto'
+          state.approvalState = null
+          state.menuOpen = true
+          state.menuPage = 'main'
+          state.messages = DEFAULT_MESSAGES.map((m) => ({ ...m }))
+        } else if (name === 'checking') {
+          state.agyState = 'checking'
+          state.currentSlot = 'codex'
+          state.isRunning = false
+          state.permission = 'auto'
+          state.approvalState = null
+          state.menuOpen = true
+          state.menuPage = 'main'
+          state.messages = DEFAULT_MESSAGES.map((m) => ({ ...m }))
+        } else if (name === 'exhausted') {
+          state.agyState = 'exhausted'
+          state.currentSlot = 'codex'
+          state.isRunning = false
+          state.permission = 'auto'
+          state.approvalState = null
+          state.menuOpen = true
+          state.menuPage = 'main'
+          state.messages = DEFAULT_MESSAGES.map((m) => ({ ...m }))
+        } else if (name === 'login') {
+          state.agyState = 'login'
+          state.currentSlot = 'codex'
+          state.isRunning = false
+          state.permission = 'auto'
+          state.approvalState = null
+          state.menuOpen = true
+          state.menuPage = 'main'
+          state.messages = DEFAULT_MESSAGES.map((m) => ({ ...m }))
+        } else if (name === 'missing') {
+          state.agyState = 'missing'
+          state.currentSlot = 'codex'
+          state.isRunning = false
+          state.permission = 'auto'
+          state.approvalState = null
+          state.menuOpen = true
+          state.menuPage = 'main'
+          state.messages = DEFAULT_MESSAGES.map((m) => ({ ...m }))
+        } else if (name === 'outdated') {
+          state.agyState = 'outdated'
+          state.currentSlot = 'codex'
+          state.isRunning = false
+          state.permission = 'auto'
+          state.approvalState = null
+          state.menuOpen = true
+          state.menuPage = 'main'
+          state.messages = DEFAULT_MESSAGES.map((m) => ({ ...m }))
+        } else if (name === 'running') {
+          state.agyState = 'ready'
+          state.currentSlot = 'codex'
+          state.isRunning = true
+          state.permission = 'auto'
+          state.approvalState = null
+          state.menuOpen = true
+          state.menuPage = 'main'
+          state.messages = [
+            ...DEFAULT_MESSAGES.map((m) => ({ ...m })),
+            { type: 'user', text: '把浅色模式下的按钮悬停态对比度再检查一遍。' },
+          ]
+        } else if (name === 'strict') {
+          state.agyState = 'ready'
+          state.agyConfirmed = true
+          state.currentSlot = 'agy'
+          state.isRunning = false
+          state.permission = 'strict'
+          state.approvalState = 'pending'
+          state.menuOpen = false
+          state.menuPage = 'main'
+          state.messages = [
+            ...DEFAULT_MESSAGES.map((m) => ({ ...m })),
+            {
+              type: 'handoff',
+              text: '已切换算力位：Codex → 本机 agy（已保留对话记录与输入框草稿，未自动发送消息）',
+            },
+            {
+              type: 'user',
+              text: '帮我把 handoff.css 里浅色主题警示色从 #d49932 调整为 #885400。',
+            },
+            {
+              type: 'tool',
+              text: '本机 agy 已读取项目内文件 src/renderer/src/features/agent-composer/handoff.css（项目内读取不逐次询问）',
+            },
+            {
+              type: 'approval',
+            },
+          ]
+        }
+        render()
+      }
+
+      // ====== 渲染对话消息 ======
+      function renderMessages() {
+        const html = []
+        for (const msg of state.messages) {
+          if (msg.type === 'user') {
+            html.push(`<div class="msg-user">${escapeHtml(msg.text)}</div>`)
+          } else if (msg.type === 'assistant') {
+            html.push(`
+              <div class="msg-assistant">
+                <div class="msg-assistant-head">
+                  <strong>${escapeHtml(msg.runtime)}</strong>
+                  <span>刚刚</span>
+                </div>
+                <div>${escapeHtml(msg.text)}</div>
+              </div>
+            `)
+          } else if (msg.type === 'handoff') {
+            html.push(`
+              <div class="msg-handoff-notice">
+                ${ICONS.refresh(13)}
+                <span>${escapeHtml(msg.text)}</span>
+              </div>
+            `)
+          } else if (msg.type === 'tool') {
+            html.push(`
+              <div class="msg-tool-note">
+                ${ICONS.terminal(13)}
+                <span>${escapeHtml(msg.text)}</span>
+              </div>
+            `)
+          } else if (msg.type === 'approval') {
+            const st = state.approvalState
+            const badgeText =
+              st === 'approved' ? '已允许这一次' : st === 'rejected' ? '已拒绝' : '待审批 · 严格档'
+            const badgeClass =
+              st === 'approved' ? 'approved' : st === 'rejected' ? 'rejected' : ''
+            html.push(`
+              <div class="approval-card">
+                <div class="approval-head">
+                  <div class="approval-title">
+                    ${ICONS.lock(13)}
+                    <span>申请修改文件</span>
+                  </div>
+                  <span class="approval-badge ${badgeClass}">${badgeText}</span>
+                </div>
+                <div class="approval-path">src/renderer/src/features/agent-composer/handoff.css</div>
+                <div class="approval-diff">
+                  <div class="diff-del">- [data-theme='light'] .handoff-row small.warning { color: #d49932; }</div>
+                  <div class="diff-add">+ [data-theme='light'] .handoff-row small.warning { color: #885400; }</div>
+                </div>
+                ${
+                  st === 'pending'
+                    ? `
+                  <div class="approval-actions">
+                    <button class="btn-primary" data-testid="approve" data-action="approve">允许这一次</button>
+                    <button class="btn-secondary" data-testid="reject" data-action="reject">拒绝</button>
+                  </div>
+                `
+                    : ''
+                }
+                ${
+                  st === 'rejected'
+                    ? `
+                  <div class="approval-ended-notice" role="status">
+                    已拒绝，本轮已结束，可以继续发消息。
+                  </div>
+                `
+                    : ''
+                }
+              </div>
+            `)
+          }
+        }
+
+        if (state.isRunning) {
+          const schedText = state.scheduledHandoff
+            ? `已预定本轮结束后切换至 ${SLOT_LABELS[state.scheduledHandoff]}`
+            : `${SLOT_LABELS[state.currentSlot]} 正在执行本轮任务…`
+          html.push(`
+            <div class="msg-running-bar" role="status">
+              <div class="msg-running-left">
+                <span class="running-dot"></span>
+                <span>${escapeHtml(schedText)}</span>
+              </div>
+              <button class="inline-action-btn" data-action="finish-turn">模拟本轮结束</button>
+            </div>
+          `)
+        }
+
+        messagesEl.innerHTML = html.join('')
+        messagesEl.scrollTop = messagesEl.scrollHeight
+      }
+
+      // ====== 渲染算力位菜单 ======
+      function renderAgyRow() {
+        const active = state.currentSlot === 'agy'
+        const st = state.agyState
+        let lead = ''
+        let sub = ''
+        let badge = ''
+        let badgeWarning = false
+        let subWarning = false
+        let showChevron = false
+        let disabled = false
+
+        if (active) {
+          lead = ICONS.check(14)
+          sub = 'Google 登录'
+          badge = '当前'
+          disabled = true
+        } else if (st === 'checking') {
+          lead = ICONS.refresh(13)
+          sub = '检查中…'
+          disabled = true
+        } else if (st === 'ready') {
+          lead = ICONS.terminal(13)
+          sub = 'Google 登录'
+          badge = `剩 ${state.agyQuotaPct}%`
+        } else if (st === 'exhausted') {
+          lead = ICONS.error(13)
+          sub = 'Google 登录'
+          badge = `额度耗尽 · ${state.agyResetTime} 恢复`
+          badgeWarning = true
+          showChevron = true
+        } else if (st === 'login') {
+          lead = ICONS.error(13)
+          sub = '未登录'
+          badge = '去登录'
+          badgeWarning = true
+          showChevron = true
+        } else if (st === 'missing') {
+          lead = ICONS.error(13)
+          sub = '未安装'
+          badge = '查看说明'
+          badgeWarning = true
+          showChevron = true
+        } else if (st === 'outdated') {
+          lead = ICONS.error(13)
+          sub = `${state.agyOutdatedVersion} · 需 ≥ ${state.agyRequiredVersion}`
+          badge = '需升级'
+          badgeWarning = true
+          showChevron = true
+        }
+
+        return `
+          <div class="handoff-row">
+            <button
+              class="${active ? 'selected' : ''}"
+              data-testid="slot-agy"
+              data-slot="agy"
+              ${disabled ? 'disabled' : ''}
+              ${active ? 'aria-current="true"' : ''}
+            >
+              <i>${lead}</i>
+              <strong>本机 agy</strong>
+              <em class="${subWarning ? 'warning' : ''}">${escapeHtml(sub)}</em>
+              ${badge ? `<small class="${badgeWarning ? 'warning' : ''}">${escapeHtml(badge)}</small>` : ''}
+              ${showChevron ? ICONS.chevronRight(13) : ''}
+            </button>
+          </div>
+        `
+      }
+
+      function renderOrderedSlotRow(kind, idx, mode) {
+        const active = state.currentSlot === kind
+        const paid = kind === 'claude-code'
+        const remote = kind === 'codexhost'
+        const infoMap = {
+          codex: 'ChatGPT 登录',
+          'claude-local': '我的登录',
+          'claude-code': 'Studio Key · 按量计费',
+          codexhost: '图文接力',
+        }
+        const name = SLOT_LABELS[kind]
+
+        if (mode === 'sort' || mode === 'rules') {
+          const curIdx = state.order.indexOf(state.currentSlot)
+          const ruleHint = active
+            ? '当前'
+            : curIdx >= 0 && idx < curIdx
+              ? '已跳过'
+              : (paid && !state.apiAllowed) || remote
+                ? '需授权'
+                : ''
+          return `
+            <div
+              class="handoff-row handoff-sort ${active ? 'active' : ''}"
+              draggable="true"
+              data-drag-kind="${kind}"
+              data-drag-index="${idx}"
+            >
+              <i>${idx + 1}</i>
+              <strong>${escapeHtml(name)}</strong>
+              <em>${escapeHtml(infoMap[kind])}</em>
+              ${mode === 'rules' && ruleHint ? `<small>${escapeHtml(ruleHint)}</small>` : ''}
+              <button
+                aria-label="上移 ${escapeHtml(name)}"
+                data-move-kind="${kind}"
+                data-move-to="${idx - 1}"
+                ${idx === 0 ? 'disabled' : ''}
+              >${ICONS.chevronDown(14)}</button>
+              <button
+                aria-label="下移 ${escapeHtml(name)}"
+                data-move-kind="${kind}"
+                data-move-to="${idx + 1}"
+                ${idx === state.order.length - 1 ? 'disabled' : ''}
+              >${ICONS.chevronDown(14)}</button>
+            </div>
+          `
+        }
+
+        const badge = active
+          ? '当前'
+          : remote
+            ? '选主机'
+            : paid
+              ? state.apiAllowed
+                ? '已允许'
+                : '需授权'
+              : ''
+        const lead = active
+          ? ICONS.check(14)
+          : remote
+            ? ICONS.globe(13)
+            : paid
+              ? ICONS.lock(13)
+              : ''
+        const disabled = active && !remote && !paid
+        const showChevron = remote || (paid && (!state.apiAllowed || active))
+        const warn = paid && !state.apiAllowed && !active
+        const testIdAttr = kind === 'codex' ? 'data-testid="slot-codex"' : ''
+
+        return `
+          <div class="handoff-row">
+            <button
+              class="${active ? 'selected' : ''}"
+              ${testIdAttr}
+              data-slot="${kind}"
+              ${disabled ? 'disabled' : ''}
+              ${active ? 'aria-current="true"' : ''}
+            >
+              <i>${lead}</i>
+              <strong>${escapeHtml(name)}</strong>
+              <em>${escapeHtml(infoMap[kind])}</em>
+              ${badge ? `<small class="${warn ? 'warning' : ''}">${escapeHtml(badge)}</small>` : ''}
+              ${showChevron ? ICONS.chevronRight(13) : ''}
+            </button>
+          </div>
+        `
+      }
+
+      function renderAgySetupPage() {
+        const st = state.agyState
+        const checkedDone = state.recheckState === 'done'
+        const isChecking = state.recheckState === 'checking'
+
+        if (checkedDone) {
+          return `
+            <div class="handoff-review" data-testid="login-page">
+              <div class="handoff-status-box">
+                检测通过：本机 agy ${state.agyVersion} 已登录（Google 登录），当前额度池剩 ${state.agyQuotaPct}%。
+              </div>
+              <div class="handoff-actions">
+                <button data-action="back-main">返回算力位</button>
+                <button class="selected" data-action="switch-after-recheck">切换到 agy</button>
+              </div>
+            </div>
+          `
+        }
+
+        if (st === 'exhausted') {
+          return `
+            <div class="handoff-review" data-testid="login-page">
+              <div class="handoff-status-box warning">
+                当前模型所在额度池已耗尽，预计 ${state.agyResetTime} 恢复。恢复前暂不支持切换至此算力位。
+              </div>
+              <div class="handoff-key">
+                <span>登录状态</span>
+                <strong>Google 登录</strong>
+              </div>
+              <div class="handoff-key">
+                <span>额度池</span>
+                <strong>0% · 预计 ${state.agyResetTime} 恢复</strong>
+              </div>
+              <span>可先继续使用其他本机算力位，或在额度恢复后重新检测。</span>
+              <div class="handoff-actions">
+                <button data-action="back-main">返回</button>
+                <button class="selected" data-testid="recheck" data-action="recheck" ${isChecking ? 'disabled' : ''}>
+                  ${isChecking ? '检测中…' : '重新检测'}
+                </button>
+              </div>
+            </div>
+          `
+        }
+
+        if (st === 'login') {
+          return `
+            <div class="handoff-review" data-testid="login-page">
+              <span>本机已检测到 agy，但尚未完成登录。请在系统终端运行以下命令完成 Google 登录：</span>
+              <div class="handoff-cmd-box">
+                <code>agy</code>
+                <button data-action="copy-cmd" data-cmd="agy">${state.copiedCmd ? '已复制' : '复制命令'}</button>
+              </div>
+              <span>Studio 不代登录、不保存凭证。完成后回到此处点击「重新检测」。</span>
+              <div class="handoff-actions">
+                <button data-action="back-main">取消</button>
+                <button class="selected" data-testid="recheck" data-action="recheck" ${isChecking ? 'disabled' : ''}>
+                  ${isChecking ? '检测中…' : '重新检测'}
+                </button>
+              </div>
+            </div>
+          `
+        }
+
+        if (st === 'missing') {
+          return `
+            <div class="handoff-review" data-testid="login-page">
+              <span>未在本机环境检测到 agy 命令。Studio 不负责安装 agy，请先在本机完成安装并在终端登录 Google 账号。</span>
+              <div class="handoff-cmd-box">
+                <code>agy --version</code>
+                <button data-action="copy-cmd" data-cmd="agy --version">${state.copiedCmd ? '已复制' : '复制命令'}</button>
+              </div>
+              <span>安装并登录后，在终端确认上述命令可用，再点击「重新检测」。Studio 不代登录、不保存凭证。</span>
+              <div class="handoff-actions">
+                <button data-action="back-main">返回</button>
+                <button class="selected" data-testid="recheck" data-action="recheck" ${isChecking ? 'disabled' : ''}>
+                  ${isChecking ? '检测中…' : '重新检测'}
+                </button>
+              </div>
+            </div>
+          `
+        }
+
+        // outdated
+        return `
+          <div class="handoff-review" data-testid="login-page">
+            <div class="handoff-key">
+              <span>当前版本</span>
+              <strong>${state.agyOutdatedVersion}</strong>
+            </div>
+            <div class="handoff-key">
+              <span>最低要求版本</span>
+              <strong>≥ ${state.agyRequiredVersion}</strong>
+            </div>
+            <span>当前本机 agy 版本过低，暂无法接入会话。请在终端升级本机 agy 后重新检测。</span>
+            <div class="handoff-cmd-box">
+              <code>agy update</code>
+              <button data-action="copy-cmd" data-cmd="agy update">${state.copiedCmd ? '已复制' : '复制命令'}</button>
+            </div>
+            <div class="handoff-actions">
+              <button data-action="back-main">返回</button>
+              <button class="selected" data-testid="recheck" data-action="recheck" ${isChecking ? 'disabled' : ''}>
+                ${isChecking ? '检测中…' : '重新检测'}
+              </button>
+            </div>
+          </div>
+        `
+      }
+
+      function renderDetailsPage() {
+        const agyQuotaLabel =
+          state.agyState === 'ready'
+            ? `剩 ${state.agyQuotaPct}%`
+            : state.agyState === 'exhausted'
+              ? `额度耗尽 · ${state.agyResetTime} 恢复`
+              : state.agyState === 'login'
+                ? '未登录'
+                : state.agyState === 'missing'
+                  ? '未安装'
+                  : state.agyState === 'outdated'
+                    ? `${state.agyOutdatedVersion}（需 ≥ ${state.agyRequiredVersion}）`
+                    : '检查中…'
+        const agyPctWidth = state.agyState === 'ready' ? state.agyQuotaPct : 0
+        const agyWarn = state.agyState !== 'ready'
+
+        return `
+          <div class="handoff-details">
+            <div class="quota-card">
+              <div class="quota-card-head">
+                <strong>Codex · ChatGPT 登录</strong>
+                <small>剩 72%</small>
+              </div>
+              <div class="quota-bar"><div style="width: 72%"></div></div>
+            </div>
+
+            <div class="quota-card">
+              <div class="quota-card-head">
+                <strong>本机 Claude · 我的登录</strong>
+                <small>剩 61%</small>
+              </div>
+              <div class="quota-bar"><div style="width: 61%"></div></div>
+            </div>
+
+            <div class="quota-card">
+              <div class="quota-card-head">
+                <strong>本机 agy · Google 登录</strong>
+                <small style="${agyWarn ? 'color: var(--warning-color)' : ''}">${escapeHtml(agyQuotaLabel)}</small>
+              </div>
+              <div class="quota-bar"><div class="${agyWarn ? 'warning' : ''}" style="width: ${agyPctWidth}%"></div></div>
+            </div>
+
+            <div class="handoff-points">
+              <div style="font-size: 11.5px; font-weight: 600; color: var(--text-primary)">本机 agy 使用说明</div>
+              <div class="handoff-point">
+                <span class="handoff-point-num">1</span>
+                <span>内容会发往 Google Antigravity 云端。</span>
+              </div>
+              <div class="handoff-point">
+                <span class="handoff-point-num">2</span>
+                <span>agy 读取当前项目内的文件、联网搜索时不会逐次询问，严格档也一样。改文件、运行命令、读项目外文件仍按当前权限档处理。</span>
+              </div>
+            </div>
+          </div>
+        `
+      }
+
+      function renderMenu() {
+        menuEl.hidden = !state.menuOpen
+        triggerEl.setAttribute('aria-expanded', String(state.menuOpen))
+        triggerEl.classList.toggle('open', state.menuOpen)
+        if (!state.menuOpen) return
+
+        const view = state.pendingSwitch ? 'schedule' : state.menuPage
+        const sorting = view === 'sort'
+
+        const titleMap = {
+          main: '算力位',
+          sort: '算力位',
+          rules: '交接规则',
+          details: '额度与设置',
+          'agy-confirm': '切换到本机 agy',
+          'agy-setup':
+            state.agyState === 'exhausted'
+              ? '本机 agy · 额度耗尽'
+              : state.agyState === 'outdated'
+                ? '本机 agy · 版本过低'
+                : state.agyState === 'missing'
+                  ? '本机 agy · 安装说明'
+                  : '本机 agy · 登录说明',
+          api: 'Studio Key 授权',
+          host: 'CodexHost · 图文接力',
+          review: '借用远端 Codex · 文字评审',
+          connection: '用其他连接新建会话',
+          schedule: state.pendingSwitch ? '交给 ' + SLOT_LABELS[state.pendingSwitch[0]] : '算力位',
+        }
+
+        const headerHtml = `
+          <header>
+            ${
+              view !== 'main' && !sorting
+                ? `<button aria-label="返回算力位" class="handoff-icon" data-action="back-main">${ICONS.arrowLeft(15)}</button>`
+                : ''
+            }
+            <strong>${escapeHtml(titleMap[view] || '算力位')}</strong>
+            ${
+              view === 'main' || sorting
+                ? `
+              <small>仅当前会话</small>
+              <button class="handoff-order" data-action="toggle-sort">
+                ${sorting ? ICONS.check(13) : ICONS.sort(13)}
+                ${sorting ? '完成' : '排序'}
+              </button>
+            `
+                : ''
+            }
+          </header>
+        `
+
+        let bodyHtml = ''
+
+        if (view === 'schedule') {
+          const target = state.pendingSwitch[0]
+          bodyHtml = `
+            <div class="handoff-review">
+              <span>当前算力位正在执行本轮任务，请选择切换时机：</span>
+              <button data-action="schedule-after" data-target="${target}">本轮结束后换</button>
+              <button class="selected" data-action="stop-and-switch" data-target="${target}">停止并交接</button>
+              <button data-action="back-main">取消</button>
+            </div>
+          `
+        } else if (view === 'agy-confirm') {
+          bodyHtml = `
+            <div class="handoff-review">
+              <div class="handoff-points">
+                <div class="handoff-point">
+                  <span class="handoff-point-num">1</span>
+                  <span>内容会发往 Google Antigravity 云端。</span>
+                </div>
+                <div class="handoff-point">
+                  <span class="handoff-point-num">2</span>
+                  <span>agy 读取当前项目内的文件、联网搜索时不会逐次询问，严格档也一样。改文件、运行命令、读项目外文件仍按当前权限档处理。</span>
+                </div>
+              </div>
+              <div class="handoff-actions">
+                <button data-action="back-main">取消</button>
+                <button class="selected" data-testid="confirm-switch" data-action="confirm-agy">切换到 agy</button>
+              </div>
+            </div>
+          `
+        } else if (view === 'agy-setup') {
+          bodyHtml = renderAgySetupPage()
+        } else if (view === 'sort') {
+          bodyHtml = `
+            <div class="handoff-note">拖动或点箭头排序，从当前项向下接手。OpenCode 和 agy 仅支持手动切换。</div>
+            <section>
+              ${state.order.map((k, i) => renderOrderedSlotRow(k, i, 'sort')).join('')}
+            </section>
+          `
+        } else if (view === 'rules') {
+          bodyHtml = `
+            <label class="handoff-toggle">
+              额度耗尽后按顺序自动接手
+              <input type="checkbox" data-action="toggle-auto" ${state.autoHandoff ? 'checked' : ''} />
+            </label>
+            <section>
+              ${state.order.map((k, i) => renderOrderedSlotRow(k, i, 'rules')).join('')}
+            </section>
+            <div class="handoff-note">
+              只向下查找，到末尾停止。OpenCode 和 agy 仅支持手动切换。执行过工具时需手动核对。
+              <p>
+                本机交接包含首条需求、历史摘录、近期对话和待办，长消息会截断。仅本机 Codex
+                和已授权图文的 CodexHost 之间可带入已保存的历史图片，其他附件需重新添加。
+              </p>
+              主机授权随会话保存，API 计费授权重开后关闭。
+            </div>
+          `
+        } else if (view === 'details') {
+          bodyHtml = renderDetailsPage()
+        } else if (view === 'api') {
+          bodyHtml = `
+            <div class="handoff-review">
+              <div class="handoff-key">
+                <span>模型与来源</span>
+                <strong>Anthropic · claude-sonnet-4</strong>
+              </div>
+              <span>仅此会话有效，重开 Studio 或更换 API 后需要重新允许。自动接手也可使用此连接。</span>
+              <div class="handoff-actions">
+                <button data-action="back-main">返回</button>
+                <button class="selected" data-action="allow-api">${state.apiAllowed ? '切换至此算力位' : '允许并切换'}</button>
+              </div>
+            </div>
+          `
+        } else if (view === 'host' || view === 'review' || view === 'connection') {
+          bodyHtml = `
+            <div class="handoff-review">
+              <span>此二级页沿用现有 Studio 实现，本次原型聚焦本机 agy 接入流程。</span>
+              <div class="handoff-actions">
+                <button data-action="back-main">返回算力位</button>
+              </div>
+            </div>
+          `
+        } else {
+          // main view
+          const nextLocal = getNextLocalTarget()
+          bodyHtml = `
+            <section>
+              ${state.order.map((k, i) => renderOrderedSlotRow(k, i, 'main')).join('')}
+            </section>
+            <section>
+              ${renderAgyRow()}
+              <div class="handoff-row">
+                <button data-slot="opencode">
+                  <i>${ICONS.tool(13)}</i>
+                  <strong>本机 OpenCode</strong>
+                  <em>未关联密钥</em>
+                  <small class="warning">去设置</small>
+                  ${ICONS.chevronRight(13)}
+                </button>
+              </div>
+              ${
+                state.scheduledHandoff
+                  ? `<button data-action="cancel-scheduled"><i>${ICONS.refresh(13)}</i>取消预定交接<small>→ ${escapeHtml(SLOT_LABELS[state.scheduledHandoff])}</small></button>`
+                  : `<button data-action="next-local" ${nextLocal ? '' : 'disabled'}><i>${ICONS.refresh(13)}</i>下一个本机算力位<small>${nextLocal ? '→ ' + escapeHtml(SLOT_LABELS[nextLocal]) : '暂无可用项'}</small></button>`
+              }
+            </section>
+            <section>
+              <div class="handoff-caption">其他操作</div>
+              <button data-page="connection">
+                <i>${ICONS.plus(14)}</i>
+                用其他连接新建会话
+                ${ICONS.chevronRight(13)}
+              </button>
+              <button data-page="review">
+                <i>${ICONS.monitor(14)}</i>
+                借用远端 Codex<em>文字问答与评审</em>
+                ${ICONS.chevronRight(13)}
+              </button>
+            </section>
+            <footer>
+              <button data-page="rules">
+                自动接手<small>${state.autoHandoff ? '已开启' : '已关闭'}</small>
+                ${ICONS.chevronRight(13)}
+              </button>
+              <button data-page="details">
+                额度与设置
+                ${ICONS.chevronRight(13)}
+              </button>
+            </footer>
+          `
+        }
+
+        menuEl.innerHTML = `<div class="handoff">${headerHtml}<div class="handoff-body">${bodyHtml}</div></div>`
+      }
+
+      // ====== 渲染权限下拉 ======
+      function renderPermMenu() {
+        const cur = PERM_OPTIONS.find((o) => o.key === state.permission) || PERM_OPTIONS[0]
+        permLabelEl.textContent = '权限: ' + cur.short
+        permTriggerEl.setAttribute('aria-expanded', String(state.permMenuOpen))
+        permMenuEl.hidden = !state.permMenuOpen
+        if (!state.permMenuOpen) return
+        permMenuEl.innerHTML = PERM_OPTIONS.map(
+          (opt) => `
+          <button class="perm-item ${opt.key === state.permission ? 'active' : ''}" data-perm="${opt.key}">
+            <i>${opt.key === state.permission ? ICONS.check(13) : ''}</i>
+            <span class="perm-item-text">
+              <strong>${opt.label}</strong>
+              <span>${opt.desc}</span>
+            </span>
+          </button>
+        `,
+        ).join('')
+      }
+
+      // ====== 渲染整体 UI ======
+      function render() {
+        document.documentElement.setAttribute('data-theme', state.theme)
+        btnThemeEl.textContent = state.theme === 'dark' ? '浅色' : '深色'
+
+        // 同步演示栏高亮
+        document.querySelectorAll('[data-scenario]').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.scenario === state.scenario)
+        })
+
+        // 同步当前算力位标签
+        const activeName = SLOT_LABELS[state.currentSlot]
+        triggerLabelEl.textContent = activeName
+        headerRuntimeTagEl.textContent = activeName
+        statusbarRuntimeEl.textContent = '当前算力位：' + activeName
+        composerStatusEl.textContent = state.isRunning
+          ? '执行中…'
+          : state.approvalState === 'pending'
+            ? '等待审批'
+            : '就绪'
+
+        sendBtnEl.classList.toggle('running', state.isRunning)
+        sendBtnEl.setAttribute('aria-label', state.isRunning ? '停止本轮' : '发送消息')
+        sendBtnEl.innerHTML = state.isRunning ? ICONS.stop(13) : ICONS.send(14)
+
+        renderMessages()
+        renderMenu()
+        renderPermMenu()
+      }
+
+      // ====== 事件绑定 ======
+      // 演示条按钮
+      document.querySelectorAll('[data-scenario]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          applyScenario(btn.dataset.scenario)
+        })
+      })
+
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        textareaEl.value = '顺便帮我检查一下移动端 390px 宽度下菜单会不会溢出。'
+        state.order = ['codex', 'claude-local', 'claude-code', 'codexhost']
+        state.autoHandoff = false
+        state.apiAllowed = false
+        applyScenario('ready', { resetConfirmed: true })
+      })
+
+      btnThemeEl.addEventListener('click', () => {
+        state.theme = state.theme === 'dark' ? 'light' : 'dark'
+        render()
+      })
+
+      // 打开/关闭算力位菜单
+      triggerEl.addEventListener('click', () => {
+        state.permMenuOpen = false
+        state.menuOpen = !state.menuOpen
+        if (state.menuOpen) {
+          state.menuPage = 'main'
+          state.pendingSwitch = null
+        }
+        render()
+      })
+
+      // 权限三档菜单
+      permTriggerEl.addEventListener('click', () => {
+        state.menuOpen = false
+        state.permMenuOpen = !state.permMenuOpen
+        render()
+      })
+
+      permMenuEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-perm]')
+        if (!btn) return
+        state.permission = btn.dataset.perm
+        state.permMenuOpen = false
+        render()
+      })
+
+      // 发送 / 停止按钮
+      sendBtnEl.addEventListener('click', () => {
+        if (state.isRunning) {
+          state.isRunning = false
+          state.messages.push({
+            type: 'assistant',
+            runtime: SLOT_LABELS[state.currentSlot],
+            text: '本轮执行已停止。',
+          })
+          render()
+          return
+        }
+        const text = textareaEl.value.trim()
+        if (!text) return
+        textareaEl.value = ''
+        state.messages.push({ type: 'user', text })
+        state.messages.push({
+          type: 'assistant',
+          runtime: SLOT_LABELS[state.currentSlot],
+          text: `（模拟回复）已通过 ${SLOT_LABELS[state.currentSlot]} 收到你的消息，正在按「${
+            PERM_OPTIONS.find((p) => p.key === state.permission)?.label
+          }」权限档处理。`,
+        })
+        render()
+      })
+
+      // 对话区域交互（审批允许/拒绝、模拟本轮结束）
+      messagesEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-action]')
+        if (!btn) return
+        const action = btn.dataset.action
+        if (action === 'approve') {
+          state.approvalState = 'approved'
+          state.messages.push({
+            type: 'assistant',
+            runtime: '本机 agy',
+            text: '已按本次授权更新 src/renderer/src/features/agent-composer/handoff.css，浅色主题警示色已调整为 #885400。',
+          })
+          render()
+        } else if (action === 'reject') {
+          state.approvalState = 'rejected'
+          state.isRunning = false
+          render()
+        } else if (action === 'finish-turn') {
+          state.isRunning = false
+          state.messages.push({
+            type: 'assistant',
+            runtime: SLOT_LABELS[state.currentSlot],
+            text: '已完成本轮对比度检查，未发现异常。',
+          })
+          if (state.scheduledHandoff) {
+            const target = state.scheduledHandoff
+            switchSlot(target)
+            return
+          }
+          render()
+        }
+      })
+
+      // 菜单内部交互委托
+      menuEl.addEventListener('click', (e) => {
+        const moveBtn = e.target.closest('[data-move-kind]')
+        if (moveBtn) {
+          const kind = moveBtn.dataset.moveKind
+          const to = Number(moveBtn.dataset.moveTo)
+          const from = state.order.indexOf(kind)
+          if (from >= 0 && to >= 0 && to < state.order.length) {
+            const next = [...state.order]
+            next.splice(to, 0, ...next.splice(from, 1))
+            state.order = next
+            render()
+          }
+          return
+        }
+
+        const slotBtn = e.target.closest('[data-slot]')
+        if (slotBtn) {
+          handleSlotClick(slotBtn.dataset.slot)
+          return
+        }
+
+        const pageBtn = e.target.closest('[data-page]')
+        if (pageBtn) {
+          state.menuPage = pageBtn.dataset.page
+          render()
+          return
+        }
+
+        const actionBtn = e.target.closest('[data-action]')
+        if (!actionBtn) return
+        const action = actionBtn.dataset.action
+
+        if (action === 'back-main') {
+          state.pendingSwitch = null
+          state.menuPage = 'main'
+          state.recheckState = 'idle'
+          render()
+        } else if (action === 'toggle-sort') {
+          state.menuPage = state.menuPage === 'sort' ? 'main' : 'sort'
+          render()
+        } else if (action === 'confirm-agy') {
+          state.agyConfirmed = true
+          requestSwitchTo('agy')
+        } else if (action === 'schedule-after') {
+          state.scheduledHandoff = actionBtn.dataset.target
+          state.pendingSwitch = null
+          state.menuOpen = false
+          render()
+        } else if (action === 'stop-and-switch') {
+          const target = actionBtn.dataset.target
+          state.isRunning = false
+          state.messages.push({
+            type: 'assistant',
+            runtime: SLOT_LABELS[state.currentSlot],
+            text: '已停止当前轮次并准备交接上下文。',
+          })
+          switchSlot(target)
+        } else if (action === 'cancel-scheduled') {
+          state.scheduledHandoff = null
+          render()
+        } else if (action === 'next-local') {
+          const next = getNextLocalTarget()
+          if (next) requestSwitchTo(next)
+        } else if (action === 'copy-cmd') {
+          const cmd = actionBtn.dataset.cmd || 'agy'
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(cmd).catch(() => {})
+          }
+          state.copiedCmd = true
+          render()
+          setTimeout(() => {
+            state.copiedCmd = false
+            if (state.menuOpen && state.menuPage === 'agy-setup') render()
+          }, 1500)
+        } else if (action === 'recheck') {
+          state.recheckState = 'checking'
+          render()
+          setTimeout(() => {
+            state.agyState = 'ready'
+            state.recheckState = 'done'
+            render()
+          }, 360)
+        } else if (action === 'switch-after-recheck') {
+          state.recheckState = 'idle'
+          if (!state.agyConfirmed) {
+            state.menuPage = 'agy-confirm'
+            render()
+          } else {
+            requestSwitchTo('agy')
+          }
+        } else if (action === 'allow-api') {
+          state.apiAllowed = true
+          requestSwitchTo('claude-code')
+        }
+      })
+
+      menuEl.addEventListener('change', (e) => {
+        if (e.target.matches('[data-action="toggle-auto"]')) {
+          state.autoHandoff = e.target.checked
+          render()
+        }
+      })
+
+      // 排序拖拽支持
+      menuEl.addEventListener('dragstart', (e) => {
+        const row = e.target.closest('[data-drag-kind]')
+        if (!row) return
+        state.dragKind = row.dataset.dragKind
+        row.classList.add('dragging')
+      })
+
+      menuEl.addEventListener('dragover', (e) => {
+        if (state.dragKind && e.target.closest('[data-drag-kind]')) {
+          e.preventDefault()
+        }
+      })
+
+      menuEl.addEventListener('drop', (e) => {
+        const row = e.target.closest('[data-drag-kind]')
+        if (!row || !state.dragKind) return
+        e.preventDefault()
+        const to = Number(row.dataset.dragIndex)
+        const from = state.order.indexOf(state.dragKind)
+        state.dragKind = null
+        if (from >= 0 && to >= 0 && from !== to) {
+          const next = [...state.order]
+          next.splice(to, 0, ...next.splice(from, 1))
+          state.order = next
+          render()
+        }
+      })
+
+      menuEl.addEventListener('dragend', () => {
+        state.dragKind = null
+        menuEl.querySelectorAll('.dragging').forEach((el) => el.classList.remove('dragging'))
+      })
+
+      // Esc 逐级返回 / 关闭
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return
+        if (state.permMenuOpen) {
+          state.permMenuOpen = false
+          render()
+          return
+        }
+        if (!state.menuOpen) return
+        if (state.pendingSwitch) {
+          state.pendingSwitch = null
+          state.menuPage = 'main'
+          render()
+          return
+        }
+        if (state.menuPage !== 'main') {
+          state.menuPage = 'main'
+          state.recheckState = 'idle'
+          render()
+          return
+        }
+        state.menuOpen = false
+        render()
+      })
+
+      // 点击空白处关闭弹出层
+      document.addEventListener('mousedown', (e) => {
+        if (e.target.closest('.demo-bar')) return
+        if (
+          state.menuOpen &&
+          !e.target.closest('#runtime-menu') &&
+          !e.target.closest('#runtime-trigger')
+        ) {
+          state.menuOpen = false
+          render()
+        }
+        if (
+          state.permMenuOpen &&
+          !e.target.closest('#perm-menu') &&
+          !e.target.closest('#perm-trigger')
+        ) {
+          state.permMenuOpen = false
+          render()
+        }
+      })
+
+      // 初始渲染
+      render()
+    </script>
+  </body>
+</html>
