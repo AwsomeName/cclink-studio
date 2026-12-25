@@ -220,6 +220,19 @@ export interface DownloadLocationStatus {
   issue?: DownloadDirectoryIssue
 }
 
+export const DECLARATIVE_SETTINGS_FILE_NAMES = [
+  'general.json',
+  'keybindings.json',
+  'models-and-providers.json',
+  'web-search.json',
+  'mcp-servers.json',
+  'bot-defaults.json',
+  'remote-and-hosts.json',
+  'data-and-cloud.json',
+  'roles.json',
+] as const
+export type DeclarativeSettingsFileName = (typeof DECLARATIVE_SETTINGS_FILE_NAMES)[number]
+
 export const SETTINGS_SYNC_ISSUE_CODES = [
   'INVALID_JSON',
   'SCHEMA_INVALID',
@@ -261,6 +274,12 @@ export interface SettingsSyncDiagnosticsSnapshot {
   watching: boolean
   files: SettingsDeclarativeFileState[]
   issues: SettingsSyncIssue[]
+}
+
+export interface SettingsSyncOperationResult {
+  success: boolean
+  error?: string
+  diagnostics: SettingsSyncDiagnosticsSnapshot
 }
 
 export interface SettingsChangedEvent {
@@ -378,6 +397,8 @@ export interface SettingsApiContract {
   getActiveBrowserAutomationMode(): Promise<AppSettings['browserAutomationMode']>
   getAll(): Promise<AppSettings>
   getSyncDiagnostics(): Promise<SettingsSyncDiagnosticsSnapshot>
+  restoreDeclarativeFile(file: DeclarativeSettingsFileName): Promise<SettingsSyncOperationResult>
+  reconcileDeclarativeFiles(): Promise<SettingsSyncOperationResult>
   onChanged(callback: (event: SettingsChangedEvent) => void): () => void
   getSecretStatus(): Promise<SettingsSecretStatus>
   set(updates: Partial<AppSettings>): Promise<SettingsOperationResult>
@@ -417,6 +438,12 @@ export const settingsIpc = {
   getAll: defineIpcCall<[], AppSettings>('settings:getAll'),
   getSyncDiagnostics: defineIpcCall<[], SettingsSyncDiagnosticsSnapshot>(
     'settings:getSyncDiagnostics',
+  ),
+  restoreDeclarativeFile: defineIpcCall<[DeclarativeSettingsFileName], SettingsSyncOperationResult>(
+    'settings:restoreDeclarativeFile',
+  ),
+  reconcileDeclarativeFiles: defineIpcCall<[], SettingsSyncOperationResult>(
+    'settings:reconcileDeclarativeFiles',
   ),
   getSecretStatus: defineIpcCall<[], SettingsSecretStatus>('settings:getSecretStatus'),
   set: defineIpcCall<[Partial<AppSettings>], SettingsOperationResult>('settings:set'),

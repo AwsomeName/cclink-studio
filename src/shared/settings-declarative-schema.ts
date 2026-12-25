@@ -42,6 +42,10 @@ export const SETTINGS_REMOTE_HOSTS_FILE = 'remote-and-hosts.json'
 export const SETTINGS_DATA_CLOUD_FILE = 'data-and-cloud.json'
 export const SETTINGS_ROLES_FILE = 'roles.json'
 export const SETTINGS_AGENTS_MD_FILE = 'AGENTS.md'
+export const SETTINGS_GITIGNORE_FILE = '.gitignore'
+
+export const SETTINGS_GITIGNORE_START = '# BEGIN CCLink Studio settings excludes v1'
+export const SETTINGS_GITIGNORE_END = '# END CCLink Studio settings excludes v1'
 
 export const ALL_DECLARATIVE_SETTINGS_FILES = [
   SETTINGS_GENERAL_FILE,
@@ -714,6 +718,27 @@ export const rolesDeclarativeSchema = z
 
 export type RolesDeclarativeSettings = z.infer<typeof rolesDeclarativeSchema>
 
+export function buildSettingsGitignoreContent(existingContent = ''): string {
+  const managedBlock = [
+    SETTINGS_GITIGNORE_START,
+    '/.cclink-studio/*',
+    '!/.cclink-studio/workspace-settings.json',
+    '/.settings-sync-*.tmp',
+    '.DS_Store',
+    '*.bak',
+    SETTINGS_GITIGNORE_END,
+  ].join('\n')
+  const start = existingContent.indexOf(SETTINGS_GITIGNORE_START)
+  const end = existingContent.indexOf(SETTINGS_GITIGNORE_END)
+  if (start >= 0 && end > start) {
+    const after = end + SETTINGS_GITIGNORE_END.length
+    return `${existingContent.slice(0, start)}${managedBlock}${existingContent.slice(after)}`
+  }
+  const prefix =
+    existingContent && !existingContent.endsWith('\n') ? `${existingContent}\n` : existingContent
+  return `${prefix}${managedBlock}\n`
+}
+
 export function buildSettingsAgentsMarkdown(existingContent?: string): string {
   let userNotes = '在此记录你的个人配置偏好备注，Studio 更新说明模板时会保留本区块内容。'
   if (existingContent) {
@@ -729,31 +754,53 @@ export function buildSettingsAgentsMarkdown(existingContent?: string): string {
 
   return `# CCLink Studio 设置空间（声明式配置目录）
 
-本目录（\`~/CCLink Studio/设置\`）是 CCLink Studio 的固定设置能力空间（ADR 0094）。
-你（设置 Agent）可以直接读取并修改本目录下的声明式配置文件；主进程校验通过后会**实时热更新内存状态与左侧设置界面**，无需重启应用。
+本目录（\`~/CCLink Studio/设置\`）是 CCLink Studio 的第 5 个固定能力空间（ADR 0094）。
+你（设置 Agent）可直接读取并编辑本目录下的 9 个声明式 JSON 文件；主进程通过严格 Schema 与安全守卫校验后**实时热更新内存状态与左侧设置界面**，无需重启应用。
 
-## 文件职责
+## 受管声明文件与核心字段契约（9 项）
 
-- \`general.json\`：外观主题（\`appearance.themeSource\`: \`"dark" | "light" | "system"\`）、界面缩放（\`-5\` 至 \`5\`）、时区、编辑器（字号 \`11\`–\`24\`、字体、Tab 宽度、自动换行、自动保存、行号、隐藏文件）、通知偏好、语音输入、启动工作空间、浏览器、网络代理、CAD 后端、GitHub 备份用户名及 Agent 基础运行偏好。
-- \`keybindings.json\`：macOS 快捷键布局（\`"standard" | "classic" | "pending"\`）、新标签目标（\`"terminal" | "markdown"\`）与自定义快捷键覆盖表 \`keybindingOverrides\`。
-- \`models-and-providers.json\`：服务商连接非敏感元数据（账户标签 \`label\`、已验证模型列表 \`models\`、Claude / OpenCode / Search 用途绑定 \`bindings\` 与推理强度 \`effort\`）、内置 Claude 旧版连接参数与 OpenCode 默认模型偏好；真实 API Key 按连接 \`id\` 留守 \`userData\` 凭证库。
-- \`web-search.json\`：联网搜索总开关、密钥来源、月度上限 \`monthlyLimit\`、单次结果条数（\`5 | 10 | 20\`）、各 Agent 后端访问开关 \`backends\`、多源路由策略 \`policy\`（\`"single" | "priority" | "parallel" | "agent"\` 及 \`order\` 排序）与各搜索源开关；24 个月 \`usage\` 用量账本与在线验证时间戳留守 \`userData/web-search/state.json\`。
-- \`mcp-servers.json\`：外部 MCP 服务器非敏感声明（\`serverId\`、\`name\`、\`transport\`、\`command\`、\`args\`、\`url\`、\`enabled\`、\`enabledRoots\` 及不透明的 \`credentialRef\`）；敏感环境变量 \`env\` 与请求头 \`headers\` 严禁写入本文件。
-- \`bot-defaults.json\`：Bot 全局默认主对话算力位 \`deskSlot\`、信息源开关 \`sources\`、顶栏提醒开关、统筹/检索算力位优先级 \`runtimes\`、固定开关 \`runtimeFixed\`、单事务联网上限 \`webLimit\`，以及已登记参考目录投影 \`roots\`。
-- \`remote-and-hosts.json\`：SSH 主机非敏感清单 \`sshHosts\` 与已配对 CodexHost 主机非敏感元数据 \`codexHostMachines\`（名称、备注、端口、AI 访问与生产环境策略）；SSH 密码与 CodexHost 访问 \`token\` 留守 \`userData\`。
-- \`data-and-cloud.json\`：只读数据源连接声明 \`dataSources\`（强制 \`readOnly: true\`，凭证按 \`authRef\` 引用）与项目 Cloudflare 服务绑定声明 \`cloudBindings\`（部署流水 \`history\`、实时观测 \`last\` 与审批票据留守 \`userData\`）。
-- \`roles.json\`：本地创建或导入的自定义 Agent 角色库（含角色职责、边界、推荐技能引用与 \`soulMarkdown\` 正文，内置角色只读不落盘）。
+1. \`general.json\`（\`schemaVersion: 1\`）
+   - \`appearance\`：\`themeSource\`（\`"dark" | "light" | "system"\`）、\`appZoomLevel\`（\`-5\` 至 \`5\`）、\`clockTimeZone\`；\`workbenchName\` 与 \`workbenchIconFile\` 仅限外观面板修改。
+   - \`editor\`：\`editorFontFamily\`、\`editorFontSize\`（整数 \`11\`–\`24\`）、\`editorTabSize\`（\`1\`–\`16\`）、\`editorWordWrap\`、\`markdownAutoSave\`、\`editorLineNumbers\`、\`showHiddenFiles\`。
+   - \`notifications\` / \`voiceInput\` / \`workspace\`（\`startupWorkspaceTarget\`: \`"resume" | "default" | "unfiled"\`，\`updateTrack\`: \`"stable" | "beta"\`）。
+   - \`browser\`：\`browserAutomationMode\`（\`"on-demand" | "legacy-cdp"\`）、\`defaultZoomMode\`（\`"fit" | "manual"\`）、\`browserAddressBarAutoHide\`、\`browserSearchEngine\`、\`defaultDeviceMode\`（\`"desktop" | "mobile"\`）、\`downloadLocationMode\`（\`"system" | "custom" | "ask"\`）；\`customDownloadDirectory\` 仅限系统文件夹选择器修改。
+   - \`network\`：\`networkProxyMode\`（\`"off" | "manual" | "direct" | "core"\`）、\`networkProxyUrl\`、\`networkProxyBypass\`。
+   - \`cad\` / \`gitBackup\`（\`gitBackupUsername\`）。
+   - \`agent\`：\`permissionMode\`（\`"strict" | "auto" | "full"\`，仅允许向更严格档位收窄）、\`autoProjectAccess\`（\`"workspace" | "machine" | "migrated"\`）、\`personalSpaceFullAccess\`、\`promptSuggestions\`、\`disabledAgentToolModules\`（仅允许追加禁用项）、\`defaultAgentRoleRef\`（\`{ roleId, version }\`）、\`claudeRuntimeSource\`（\`"managed" | "system" | "custom" | "bundled"\`）、\`claudeCodePath\`、\`claudeManagedVersion\`。
+2. \`keybindings.json\`（\`schemaVersion: 1\`）
+   - \`macShortcutLayout\`（\`"standard" | "classic" | "pending"\`）、\`macNewTabTarget\`（\`"terminal" | "markdown"\`）、\`macShortcutBackup\`、\`keybindingOverrides\`（\`Array<{ commandId, bindings: Array<{ code, modifiers }> }\>\`，其中 \`modifiers\` 取自 \`"primary" | "control" | "alt" | "shift"\`）。
+3. \`models-and-providers.json\`（\`schemaVersion: 1\`）
+   - \`connections\`：已保存账户的 \`label\`、已验证 \`models\`（只读校验列表）及 \`bindings\`（\`claude\` / \`opencode\` / \`search\` 的 \`model\`、\`effort\`、\`preferred\`、\`generation\`）；其中 \`effort\` 对 \`claude\`/\`search\` 固定为 \`"default"\`，对 OpenAI \`opencode\` 支持 \`"default" | "low" | "medium" | "high" | "xhigh"\`，对 DeepSeek \`opencode\` 支持 \`"default" | "on" | "off"\`。
+   - \`legacyClaude\`（\`provider\`、\`apiBaseUrl\`、\`modelName\`、\`apiFormat: "anthropic"\`）与 \`openCodePreferences\`（\`{ model, effort } | null\`）。
+4. \`web-search.json\`（\`schemaVersion: 1\`）
+   - \`enabled\`、\`keySource\`（\`"agent" | "own"\`）、\`monthlyLimit\`（\`0\`–\`1000000\`）、\`resultCount\`（\`5 | 10 | 20\`）、\`backends\`（\`codex\`、\`claudeCode\`、\`opencode\`、\`agy\`、\`owner\`）。
+   - \`policy\`：\`strategy\`（\`"single" | "priority" | "parallel" | "agent"\`）、\`single\`、\`order\`（必须无重复包含全部 5 个服务 \`["deepseek", "you", "tavily", "exa", "doubao"]\`）、\`concurrency\`（\`1\`–\`5\`）。
+   - \`deepseekEnabled\` 与 \`providers\`（仅已在界面完成在线验证的搜索源可设为 \`enabled: true\`；24 个月调用统计账本保存在 \`userData\`）。
+5. \`mcp-servers.json\`（\`schemaVersion: 2\`）
+   - \`servers\`：\`Array<{ serverId, name, transport: "stdio" | "http" | "sse", command?, args?, url?, enabled, enabledRoots?, credentialRef? }>\`（可新增 \`enabled: false, enabledRoots: []\` 的无凭据服务，或编辑未启用项目服务的参数）。
+6. \`bot-defaults.json\`（\`schemaVersion: 1\`）
+   - \`deskSlot\`（\`"local/codex" | "local/claude-code"\`）、\`sources\`（\`github\`、\`docs\`、\`thirdParty\`）、\`reminders.topbarCount\`、\`webLimit\`（\`1\`–\`200\`）。
+   - \`runtimes\`（\`coordinate\` 与 \`research\` 算力位优先级数组，可选本机算力位 \`"local/codex" | "local/claude-code" | "local/antigravity"\`）与 \`runtimeFixed\`（\`coordinate\`、\`research\` 布尔值）。
+   - \`roots\`：仅允许修改已有参考目录的 \`label\` 或移除条目，新增目录路径必须走系统文件夹选择器。
+7. \`remote-and-hosts.json\`（\`schemaVersion: 1\`）
+   - \`sshHosts\`：支持维护主机 \`name\`、\`port\`、\`user\`、\`lan\`、\`note\`、\`links\`，以及收紧 \`allowAi: false\` 或开启 \`production: true\`（新增主机须保持 \`allowAi: false\`、\`source: "manual"\`）。
+   - \`codexHostMachines\`：支持修改已配对主机 \`name\`、\`policy.note\`，以及收紧 \`policy.allowAi: false\` 或开启 \`policy.production: true\`。
+8. \`data-and-cloud.json\`（\`schemaVersion: 1\`）
+   - \`dataSources\`：只读 Elasticsearch 数据源声明（强制 \`readOnly: true\`，\`scope: "workspace" | "global"\`，\`timeoutMs: 1000..60000\`，\`maxRows: 1..500\`）。
+   - \`cloudBindings\`：支持修改已绑定 Cloudflare 资源的显示 \`binding.alias\`、\`binding.environment\`（\`"staging" | "production"\`）或移除非部署中的绑定。
+9. \`roles.json\`（\`schemaVersion: 1\`）
+   - \`roles\`：本地自定义角色列表 \`Array<{ roleId, archived, versions }>\`；每个版本需包含 \`roleId\`、递增整数 \`version\`、\`source\`（\`"local" | "imported"\`）、\`createdAt\`、\`label\`、\`description\`、\`icon\`（\`"assistant" | "challenger" | "fact-checker" | "product" | "architect" | "governance" | "rights"\`）、非空 \`goals\`/\`instructions\`/\`boundaries\`、\`suitableFor\`、\`unsuitableFor\`、\`examples\`、\`recommendedSkillRefs\` 及可选 \`soulMarkdown\`（禁止内嵌 HTML 脚本或远程图片）。内置角色只读不可覆盖。
 
-## 安全与权限红线（主进程强制拦截）
+## 安全与权限红线（主进程与 Git 双重强制拦截）
 
-1. **严禁写入任何明文密钥或令牌（\`SECRET_DETECTED_IN_DECLARATIVE_FILE\`）**：
-   - API Key、Access/Refresh Token、SSH 密码、数据库密码、外部 MCP 的 \`env\`/\`headers\`、CodexHost 令牌、代理订阅链接与 Cookie 全部保存在受保护的 \`userData\` 凭证库中，永不进入本目录。
-   - 若文件内出现敏感字段（如 \`apiKey\`、\`token\`、\`password\`、\`secret\`、MCP \`env\`/\`headers\`）或疑似密钥文本（如 \`sk-*\`、\`ghp_*\`、\`Bearer \`、PEM 私钥、带认证 URL），主进程将拒绝加载该文件并保持原运行态。遇到需要配置密钥的操作，请引导用户在左侧设置界面中填写。
-2. **严禁通过改写文件静默扩权（\`PRIVILEGE_ESCALATION_BLOCKED\`）**：
-   - 本机路径与外观类：\`browser.customDownloadDirectory\`、\`appearance.workbenchName\`、\`appearance.workbenchIconFile\`、\`bot-defaults.json\` 新增或更改 \`roots[].path\`（须系统选择器校验 \`dev/ino\`）、\`mcp-servers.json\` 新增 \`enabledRoots\` 或篡改已授权项目的启动命令/地址、\`data-and-cloud.json\` 新增本地项目云绑定或篡改已绑凭证数据源的 \`endpoint\`，均必须在设置界面操作。
-   - 权限与生产保护类：提高 \`agent.permissionMode\`（如 \`strict → auto/full\`）、将 \`agent.autoProjectAccess\` 设为 \`"machine"\`、开启 \`agent.personalSpaceFullAccess\`、恢复已禁用的 \`agent.disabledAgentToolModules\`、将主机或 CodexHost 的 \`allowAi\` 从 \`false\` 改为 \`true\`、将 \`production\` 从 \`true\` 改为 \`false\`、或将数据源 \`readOnly\` 改为 \`false\`，必须由用户本人在 Studio 界面确认；向更严格方向收窄可直接修改文件生效。
-3. **错误不覆盖保护**：
-   - 当 JSON 语法或字段值不合法时，主进程不会覆盖你的修改，并会在设置页顶部与「运行状态与诊断」输出精确字段路径与原因，修正后保存即可恢复同步。
+1. **零明文凭证（\`SECRET_DETECTED_IN_DECLARATIVE_FILE\`）**：
+   - 所有第三方凭证值均保存在受保护的 \`userData\` 目录，本目录只允许保留不透明引用 ID（如 \`credentialId\`、\`credentialRef\`、\`authRef\`）。
+   - 严禁在任何 JSON 或 Markdown 文件中写入敏感凭证键名（包括 \`apiKey\`、\`token\`、\`secret\`、\`password\` 及外部 MCP 的 \`env\`/\`headers\`）或真实凭据串；主进程热同步与 Studio Git 提交/推送门禁均会直接拦截。需要录入或更换凭据时，请引导用户在左侧设置界面操作。
+2. **防静默扩权（\`PRIVILEGE_ESCALATION_BLOCKED\`）**：
+   - 凡涉及授予新本机目录访问权（自定义下载目录、Bot \`roots\` 新路径、MCP \`enabledRoots\` 新项目、新云服务目录绑定）、调高 Agent 权限档位、开启全机访问、解禁已禁用工具模块、开启主机/CodexHost \`allowAi\`、解除 \`production\` 保护或更改已绑凭据数据源 \`endpoint\`，均必须由用户本人在 Studio 界面确认；向更严格方向收窄可直接改文件即时生效。
+3. **错误现场保留与排障恢复**：
+   - 当文件存在 JSON 语法错误、Schema 不匹配或触发安全拦截时，主进程会保持上次合法运行态且**绝不覆盖你编辑的文件**；设置页顶部横幅与「运行状态与诊断」会列出精确文件名与字段路径，修正保存后立即恢复同步（用户也可在界面显式点击「恢复为当前生效配置」重写该文件）。
+   - 本目录若初始化 Git 仓库，\`.cclink-studio/state/\` 会话记录与临时文件已默认排除，切勿强制暂存。
 
 ${SETTINGS_USER_NOTES_START}
 ${userNotes}

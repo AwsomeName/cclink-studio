@@ -36,12 +36,16 @@ export const CCLINK_STUDIO_EXCLUDE_RULES = [
   '!/.cclink-studio/shared/journal/',
   '/.cclink-studio/shared/journal/*',
   '!/.cclink-studio/shared/journal/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md',
+  // Temporary atomic write files inside the Settings fixed workspace (ADR 0094).
+  '/.settings-sync-*.tmp',
 ]
 
 const briefPathspec = ':(glob)**/' + workspaceBriefPath
 const briefCopyPathspec = briefPathspec + '.*'
+const settingsSyncTempPathspec = ':(glob)**/.settings-sync-*.tmp'
 const isBriefCopy = (path: string) =>
   /(?:^|\/)\.cclink-studio\/workspace-brief\.json\.[^/]+$/.test(path)
+const isSettingsSyncTemp = (path: string) => /(?:^|\/)\.settings-sync-[^/]+\.tmp$/.test(path)
 
 interface GitPathPolicyRunner {
   readPolicyBlob?(cwd: string, spec: string): Promise<string>
@@ -89,7 +93,8 @@ export function findForbiddenCclinkStudioPaths(paths: string[]): string[] {
             /(?:^|\/)提醒\/本机(?:\/|$)/u.test(path) ||
             path === '.cclink-studio' ||
             path.startsWith('.cclink-studio/') ||
-            isBriefCopy(path),
+            isBriefCopy(path) ||
+            isSettingsSyncTemp(path),
         )
         .filter(
           (path) =>
@@ -115,6 +120,7 @@ export async function inspectCclinkStudioIndex(
     '.cclink-studio',
     ':(glob)**/提醒/本机/**',
     briefCopyPathspec,
+    settingsSyncTempPathspec,
   ])
   return findForbiddenCclinkStudioPaths(splitNullPaths(result.stdout))
 }
@@ -199,6 +205,7 @@ export async function inspectCclinkStudioOutgoingHistory(
     '.cclink-studio',
     ':(glob)**/提醒/本机/**',
     briefCopyPathspec,
+    settingsSyncTempPathspec,
   ])
   return findForbiddenCclinkStudioPaths(
     splitNullPaths(result.stdout).map((path) => path.replace(/^\n+/, '')),

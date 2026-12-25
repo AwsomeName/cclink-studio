@@ -302,4 +302,35 @@ describe('SettingsWorkspaceSyncService (ADR 0094 Phase 1)', () => {
         .issues.some((issue) => issue.file === 'keybindings.json' && issue.code === 'UNSAFE_FILE'),
     ).toBe(true)
   })
+
+  it('materializes .gitignore excluding .cclink-studio/state and restores an invalid/blocked file only when restoreFileFromMemory is explicitly invoked', async () => {
+    await settingsService.set({ editorFontSize: 19, themeSource: 'light' })
+    const svc = createSyncService()
+    const settingsRoot = await workspaceStateService.resolveFixedSpace('settings')
+
+    const gitignoreRaw = await readFile(join(settingsRoot, '.gitignore'), 'utf8')
+    expect(gitignoreRaw).toContain('/.cclink-studio/*')
+    expect(gitignoreRaw).toContain('/.settings-sync-*.tmp')
+
+    // Corrupt general.json on disk
+    const corruptedText = '{ invalid json that user is editing'
+    await writeFile(join(settingsRoot, 'general.json'), corruptedText, 'utf8')
+    await svc.reconcileNow()
+    expect(svc.getDiagnostics().issues).toContainEqual(
+      expect.objectContaining({ file: 'general.json', code: 'INVALID_JSON' }),
+    )
+
+    // Normal UI update MUST NOT overwrite corrupted general.json
+    await settingsService.set({ editorFontSize: 21 })
+    await svc.syncFromMemory(settingsService.getAll())
+    expect(await readFile(join(settingsRoot, 'general.json'), 'utf8')).toBe(corruptedText)
+
+    // Explicit user action restoreFileFromMemory('general.json') atomically restores authoritative state & clears issues
+    const restored = await svc.restoreFileFromMemory('general.json')
+    expect(restored.success).toBe(true)
+    expect(restored.diagnostics.issues).toEqual([])
+    const restoredGeneral = JSON.parse(await readFile(join(settingsRoot, 'general.json'), 'utf8'))
+    expect(restoredGeneral.editor.editorFontSize).toBe(21)
+    expect(restoredGeneral.appearance.themeSource).toBe('light')
+  })
 })

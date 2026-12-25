@@ -18,6 +18,8 @@ export interface ActiveSettingsSection {
 export interface ShowWorkbenchOptions {
   /** 为 false 时仅切换页面投影，交由紧随其后的显式项目打开入口直接切换工作空间。 */
   restoreWorkspace?: boolean
+  /** 在设置固定空间内切到工作台编辑器查看声明文件时保留原 settingsReturnTarget，以便后续仍能返回来源项目。 */
+  keepReturnTarget?: boolean
 }
 
 export interface SettingsWorkspaceDriver {
@@ -62,6 +64,8 @@ interface AppPageState {
   settingsRequest: number
   /** 进入 Studio 设置前的工作空间，用于「返回工作台」安全切回。 */
   settingsReturnTarget?: WorkspaceRef
+  /** 用户在设置空间内主动切到工作台编辑器修正声明文件时为 true，避免布局恢复钩子自动弹回设置表单。 */
+  editingSettingsWorkspaceFile?: boolean
   openWechat: () => void
   hubReturnTarget?: WorkspaceRef
   openProjectHub: (from?: WorkspaceRef) => void
@@ -171,6 +175,7 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
         set({
           page: 'settings',
           settingsIntent: 'settings',
+          editingSettingsWorkspaceFile: false,
           settingsAgentShown: state.page === 'settings' && state.settingsAgentShown,
           onCloudVerified,
           settingsSection: section,
@@ -182,6 +187,7 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
       const returnTarget = driver.captureReturnTarget(state.settingsReturnTarget)
       set({
         settingsIntent: 'settings',
+        editingSettingsWorkspaceFile: false,
         settingsReturnTarget: returnTarget,
         settingsAgentShown: state.page === 'settings' && state.settingsAgentShown,
         onCloudVerified,
@@ -225,7 +231,8 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
         set({
           page: 'workbench',
           settingsIntent: 'workbench',
-          settingsReturnTarget: undefined,
+          editingSettingsWorkspaceFile: Boolean(options?.keepReturnTarget),
+          ...(options?.keepReturnTarget ? {} : { settingsReturnTarget: undefined }),
           onCloudVerified: undefined,
           settingsActiveSection: undefined,
         })
@@ -233,7 +240,7 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
       }
 
       const target = state.settingsReturnTarget
-      set({ settingsIntent: 'workbench' })
+      set({ settingsIntent: 'workbench', editingSettingsWorkspaceFile: false })
       void enqueueSettingsNavigation(async () => {
         if (get().settingsIntent !== 'workbench') return
         const restored = await driver.restoreReturnWorkspace(target)

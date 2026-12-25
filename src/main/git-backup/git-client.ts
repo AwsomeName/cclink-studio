@@ -12,6 +12,10 @@ import {
   resolveKnownRemoteBaseRef,
   updateCclinkStudioExcludeBlock,
 } from '../git/cclink-studio-path-policy'
+import {
+  inspectSettingsWorkspaceIndexSecrets,
+  inspectSettingsWorkspaceOutgoingSecrets,
+} from '../git/settings-workspace-git-policy'
 
 const EXCLUDE_RULES = [
   '# CCLink Studio manual backup',
@@ -164,6 +168,18 @@ export class GitClient {
 
   inspectSharedTaskOutgoingContent(workspacePath: string, base: string | null, head: string) {
     return inspectSharedTaskOutgoingContent(this.executor, workspacePath, base, head)
+  }
+
+  inspectSettingsWorkspaceIndexSecrets(workspacePath: string): Promise<string[]> {
+    return inspectSettingsWorkspaceIndexSecrets(this.executor, workspacePath)
+  }
+
+  inspectSettingsWorkspaceOutgoingSecrets(
+    workspacePath: string,
+    base: string | null,
+    head: string,
+  ): Promise<string[]> {
+    return inspectSettingsWorkspaceOutgoingSecrets(this.executor, workspacePath, base, head)
   }
 
   commit(workspacePath: string, message: string, allowEmpty = false): Promise<GitCommandResult> {

@@ -5,6 +5,7 @@ import { BrowserAutomationSettings } from './BrowserAutomationSettings'
 import { DownloadLocationSettings } from './DownloadLocationSettings'
 import { NetworkProxySettings } from './NetworkProxySettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
+import { SettingsSyncDiagnosticsView } from './SettingsSyncDiagnosticsView'
 import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
 import { RemoteDevicesSection } from './RemoteDevicesSection'
 import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSidebar'
@@ -905,19 +906,7 @@ export function SettingsPage({
 
       {loading && <div className="settings-description">正在加载设置...</div>}
       {error && <div className="settings-error">{error}</div>}
-      {syncDiagnostics && syncDiagnostics.issues.length > 0 && (
-        <div className="settings-error" role="alert" data-settings-sync-issues="true">
-          <strong>设置文件热同步拦截（当前保留上次合法配置，原文件未覆盖）：</strong>
-          {syncDiagnostics.issues.map((issue, idx) => (
-            <div key={`${issue.file}:${issue.fieldPath}:${idx}`}>
-              <code>
-                {issue.file} › {issue.fieldPath}
-              </code>
-              ：{issue.message}
-            </div>
-          ))}
-        </div>
-      )}
+      <SettingsSyncDiagnosticsView diagnostics={syncDiagnostics} variant="banner" />
 
       {activeSection === 'web-accounts' && (
         <section className="settings-section">

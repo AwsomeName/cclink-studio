@@ -1,5 +1,7 @@
 import { isFixedSpacePath } from '@shared/fixed-spaces'
+import type { DeclarativeSettingsFileName } from '@shared/ipc/settings'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { fileTabDraft } from '../../features/local-browse/local-file-draft'
 import {
   isSettingsWorkspace,
   openFixedSpace,
@@ -9,8 +11,11 @@ import {
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
 import { useFsStore } from '../../stores/fs-store'
 import { projectStripEntries, useOpenProjectsStore } from '../../stores/open-projects-store'
+import { useSettingsStore } from '../../stores/settings-store'
+import { openAgentFileTab } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import {
+  leaveBlocked,
   registerSettingsWorkspaceDriver,
   useAppPageStore,
   waitForSettingsNavigationIdle,
@@ -107,4 +112,52 @@ export async function returnFromSettings(): Promise<boolean> {
   useAppPageStore.getState().showWorkbench()
   await waitForSettingsNavigationIdle()
   return useAppPageStore.getState().page !== 'settings'
+}
+
+/**
+ * 在 `~/CCLink Studio/设置` 固定空间的工作台编辑器中打开指定受管声明文件进行修正：
+ * 遵守 `leaveBlocked` 未保存草稿守卫，且保留进入设置前的 `settingsReturnTarget`。
+ */
+export async function openDeclarativeSettingsFileInWorkbench(
+  file: DeclarativeSettingsFileName,
+): Promise<boolean> {
+  if (
+    leaveBlocked(() => {
+      void openDeclarativeSettingsFileInWorkbench(file)
+    })
+  ) {
+    return false
+  }
+  await waitForSettingsNavigationIdle()
+  let settingsRoot =
+    useSettingsStore.getState().syncDiagnostics?.workspacePath ??
+    useFixedSpacesStore.getState().spaces?.settings?.workspacePath ??
+    null
+  if (!settingsRoot || !isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef)) {
+    const opened = await openFixedSpace('settings')
+    if (!opened || opened.kind !== 'local') return false
+    settingsRoot = opened.path
+  }
+  const normalizedRoot = settingsRoot.replace(/[/\\]+$/, '')
+  const filePath = `${normalizedRoot}/${file}`
+  const dot = file.lastIndexOf('.')
+  const workspaceKey = workspaceRefKey({ kind: 'local', path: normalizedRoot }) ?? normalizedRoot
+  useAppPageStore.getState().showWorkbench({
+    restoreWorkspace: false,
+    keepReturnTarget: true,
+  })
+  openAgentFileTab(
+    fileTabDraft(
+      {
+        name: file,
+        path: filePath,
+        type: 'file',
+        extension: dot > 0 ? file.slice(dot).toLowerCase() : undefined,
+      },
+      workspaceKey,
+    ),
+    workspaceKey,
+    true,
+  )
+  return true
 }

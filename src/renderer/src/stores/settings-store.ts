@@ -7,6 +7,7 @@
 import { create } from 'zustand'
 import type {
   AppSettings,
+  DeclarativeSettingsFileName,
   SettingsChangedEvent,
   SettingsSyncDiagnosticsSnapshot,
 } from '@shared/ipc/settings'
@@ -48,6 +49,10 @@ interface SettingsState {
   resetSettings: () => Promise<void>
   /** 重置单个设置到默认值 */
   resetSetting: (key: AppSettingKey) => Promise<boolean>
+  /** 用户显式确认后，用当前主进程生效配置重写指定受管声明文件 */
+  restoreDeclarativeFile: (file: DeclarativeSettingsFileName) => Promise<boolean>
+  /** 立即触发设置目录全量对账 */
+  reconcileDeclarativeFiles: () => Promise<boolean>
   /** 清除错误 */
   clearError: () => void
   /** 内部：设置权限保存中状态 */
@@ -191,6 +196,48 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   clearError: () => set({ error: null }),
   setPermissionSaving: (saving) => set({ permissionSaving: saving }),
+
+  restoreDeclarativeFile: async (file) => {
+    try {
+      const api = window.cclinkStudio.settings
+      if (typeof api.restoreDeclarativeFile !== 'function') return false
+      const result = await api.restoreDeclarativeFile(file)
+      set({
+        syncDiagnostics: result.diagnostics,
+        fileSyncedDigests: {
+          ...get().fileSyncedDigests,
+          ...seedSyncedDigests(result.diagnostics),
+        },
+        error: result.success ? null : (result.error ?? '恢复声明式设置文件失败'),
+      })
+      return result.success
+    } catch (err) {
+      console.error('[SettingsStore] 恢复声明文件失败:', err)
+      set({ error: String(err) })
+      return false
+    }
+  },
+
+  reconcileDeclarativeFiles: async () => {
+    try {
+      const api = window.cclinkStudio.settings
+      if (typeof api.reconcileDeclarativeFiles !== 'function') return false
+      const result = await api.reconcileDeclarativeFiles()
+      set({
+        syncDiagnostics: result.diagnostics,
+        fileSyncedDigests: {
+          ...get().fileSyncedDigests,
+          ...seedSyncedDigests(result.diagnostics),
+        },
+        error: result.success ? null : (result.error ?? '对账声明式设置文件失败'),
+      })
+      return result.success
+    } catch (err) {
+      console.error('[SettingsStore] 对账声明文件失败:', err)
+      set({ error: String(err) })
+      return false
+    }
+  },
 }))
 
 /**

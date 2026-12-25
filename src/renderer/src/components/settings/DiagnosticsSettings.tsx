@@ -1,7 +1,10 @@
 import './diagnostics-settings.css'
 import { useEffect, useState } from 'react'
+import type { SettingsSyncDiagnosticsSnapshot } from '@shared/ipc/settings'
 import { useCommandStore } from '../../stores/command-store'
+import { useSettingsStore } from '../../stores/settings-store'
 import { collectFrameworkDiagnosticReport } from '../../features/diagnostics/framework-diagnostic-report'
+import { SettingsSyncDiagnosticsView } from './SettingsSyncDiagnosticsView'
 
 /** A read projection of existing services, not a new capability/health owner. */
 export function DiagnosticsSettings({
@@ -9,6 +12,9 @@ export function DiagnosticsSettings({
 }: {
   navigate: (section: 'components' | 'model-usage' | 'connections') => void
 }): React.ReactElement {
+  const storeSyncDiagnostics = useSettingsStore((state) => state.syncDiagnostics)
+  const [fetchedSyncDiagnostics, setFetchedSyncDiagnostics] =
+    useState<SettingsSyncDiagnosticsSnapshot | null>(null)
   const [report, setReport] = useState('')
   const [summary, setSummary] = useState<Array<{ title: string; value: string }>>([])
   const [error, setError] = useState('')
@@ -38,15 +44,18 @@ export function DiagnosticsSettings({
         (typeof window.cclinkStudio.settings.getSyncDiagnostics === 'function'
           ? window.cclinkStudio.settings.getSyncDiagnostics()
           : Promise.resolve(null)
-        ).then((diag) => ({
-          title: '设置配置同步',
-          value:
-            !diag || !diag.bound
-              ? '设置固定空间尚未首次绑定（当前使用 userData 快照）'
-              : diag.issues.length > 0
-                ? `有 ${diag.issues.length} 项配置拦截（${diag.issues.map((item) => `${item.file}:${item.fieldPath}`).join('、')}）`
-                : `${diag.watching ? '双向热同步正常' : '文件监听已降级'} · ${diag.files.filter((f) => f.status === 'synced').length} / ${diag.files.length} 个声明文件已对齐`,
-        })),
+        ).then((diag) => {
+          if (alive) setFetchedSyncDiagnostics(diag)
+          return {
+            title: '设置配置同步',
+            value:
+              !diag || !diag.bound
+                ? '设置固定空间尚未首次绑定（当前使用 userData 快照）'
+                : diag.issues.length > 0
+                  ? `有 ${diag.issues.length} 项配置拦截（${diag.issues.map((item) => `${item.file}:${item.fieldPath}`).join('、')}）`
+                  : `${diag.watching ? '双向热同步正常' : '文件监听已降级'} · ${diag.files.filter((f) => f.status === 'synced').length} / ${diag.files.length} 个声明文件已对齐`,
+          }
+        }),
       ]),
     ])
       .then(([value, checks]) => {
@@ -112,6 +121,11 @@ export function DiagnosticsSettings({
           ))}
         </div>
       )}
+      <SettingsSyncDiagnosticsView
+        diagnostics={storeSyncDiagnostics ?? fetchedSyncDiagnostics}
+        variant="table"
+        onAfterSyncChange={() => setRevision((value) => value + 1)}
+      />
       <details className="diagnostics-details">
         <summary>查看脱敏诊断明细</summary>
         <pre aria-label="脱敏诊断报告">{report}</pre>

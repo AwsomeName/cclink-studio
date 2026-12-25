@@ -6,12 +6,14 @@ import type { ZodError } from 'zod'
 import {
   ALL_DECLARATIVE_SETTINGS_FILES,
   buildSettingsAgentsMarkdown,
+  buildSettingsGitignoreContent,
   diffGeneralDeclarativeSettings,
   diffKeybindingsDeclarativeSettings,
   generalDeclarativeSettingsSchema,
   keybindingsDeclarativeSettingsSchema,
   SETTINGS_AGENTS_MD_FILE,
   SETTINGS_GENERAL_FILE,
+  SETTINGS_GITIGNORE_FILE,
   SETTINGS_KEYBINDINGS_FILE,
   toGeneralDeclarativeSettings,
   toKeybindingsDeclarativeSettings,
@@ -23,6 +25,7 @@ import type {
   SettingsDeclarativeFileStatus,
   SettingsSyncDiagnosticsSnapshot,
   SettingsSyncIssue,
+  SettingsSyncOperationResult,
 } from '../../shared/ipc/settings'
 import {
   checkDeclarativeSettingsPrivilegeEscalation,
@@ -250,6 +253,7 @@ export class SettingsWorkspaceSyncService {
       this.workspacePath = canonicalRoot
 
       await this.materializeAgentsGuide(canonicalRoot)
+      await this.materializeGitignore(canonicalRoot)
       for (const file of this.registeredFiles()) {
         await this.initializeOrReconcileFile(canonicalRoot, file)
       }
@@ -361,8 +365,8 @@ export class SettingsWorkspaceSyncService {
   }
 
   /** 立即对账所有受管声明文件（供测试与诊断手动触发）。 */
-  async reconcileNow(): Promise<void> {
-    if (this.disposed || !this.workspacePath) return
+  async reconcileNow(): Promise<SettingsSyncDiagnosticsSnapshot> {
+    if (this.disposed || !this.workspacePath) return this.getDiagnostics()
     await this.enqueue(async () => {
       const root = this.workspacePath
       if (this.disposed || !root) return
@@ -371,6 +375,62 @@ export class SettingsWorkspaceSyncService {
       }
       this.emitDiagnostics()
     })
+    return this.getDiagnostics()
+  }
+
+  /**
+   * 仅在用户在诊断 UI 中显式确认「恢复为当前生效配置」时调用：
+   * 用主进程当前合法运行态原子重写指定受管声明文件，清除该文件的阻塞/错误诊断。
+   */
+  async restoreFileFromMemory(
+    file: DeclarativeSettingsFileName,
+  ): Promise<SettingsSyncOperationResult> {
+    if (this.disposed || !this.workspacePath) {
+      return {
+        success: false,
+        error: '设置固定空间尚未首次绑定',
+        diagnostics: this.getDiagnostics(),
+      }
+    }
+    const handler = this.handlers.get(file)
+    if (!handler) {
+      return {
+        success: false,
+        error: `声明文件 "${file}" 当前未挂载同步处理器`,
+        diagnostics: this.getDiagnostics(),
+      }
+    }
+
+    let operationError: string | undefined
+    await this.enqueue(async () => {
+      const root = this.workspacePath
+      if (this.disposed || !root) {
+        operationError = '设置固定空间不可用'
+        return
+      }
+      const activeHandler = this.handlers.get(file)
+      if (!activeHandler) {
+        operationError = `声明文件 "${file}" 同步处理器已卸载`
+        return
+      }
+      try {
+        const serialized = await activeHandler.serialize()
+        const digest = sha256(serialized)
+        await this.writeDeclarativeFileAtomically(root, file, serialized, digest)
+        this.lastMemoryProjectionDigest.set(file, digest)
+        this.setFileState(file, 'synced', digest, [])
+        this.emitDiagnostics()
+      } catch (error) {
+        operationError =
+          '恢复声明式设置文件失败：' + (error instanceof Error ? error.message : String(error))
+      }
+    })
+
+    return {
+      success: operationError === undefined,
+      ...(operationError ? { error: operationError } : {}),
+      diagnostics: this.getDiagnostics(),
+    }
   }
 
   async dispose(): Promise<void> {
@@ -453,6 +513,20 @@ export class SettingsWorkspaceSyncService {
       return
     }
     const nextContent = buildSettingsAgentsMarkdown(existingContent)
+    if (existingContent === nextContent) return
+    await this.writeSafeAtomically(root, targetPath, nextContent, 0o644)
+  }
+
+  private async materializeGitignore(root: string): Promise<void> {
+    const targetPath = join(root, SETTINGS_GITIGNORE_FILE)
+    let existingContent = ''
+    const existing = await this.readSafeFile(root, SETTINGS_GITIGNORE_FILE)
+    if (existing.kind === 'ok') {
+      existingContent = existing.content
+    } else if (existing.kind === 'unsafe') {
+      return
+    }
+    const nextContent = buildSettingsGitignoreContent(existingContent)
     if (existingContent === nextContent) return
     await this.writeSafeAtomically(root, targetPath, nextContent, 0o644)
   }

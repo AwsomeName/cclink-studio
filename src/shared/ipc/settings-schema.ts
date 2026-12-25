@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { AppSettings } from '../settings-constants'
+import { DECLARATIVE_SETTINGS_FILE_NAMES, type DeclarativeSettingsFileName } from './settings'
 import {
   APP_ZOOM_LEVEL_MAX,
   APP_ZOOM_LEVEL_MIN,
@@ -211,4 +212,10 @@ export function parseProxyCoreSubscriptionInput(value: unknown): string {
 
 export function parseProxyCoreNodeName(value: unknown): string {
   return z.string().min(1).max(512).parse(value)
+}
+
+const declarativeSettingsFileNameSchema = z.enum(DECLARATIVE_SETTINGS_FILE_NAMES)
+
+export function parseDeclarativeSettingsFileName(value: unknown): DeclarativeSettingsFileName {
+  return declarativeSettingsFileNameSchema.parse(value)
 }

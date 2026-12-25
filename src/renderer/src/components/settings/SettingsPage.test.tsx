@@ -6,6 +6,11 @@ import { useSettingsStore } from '../../stores'
 import { syncThemeFromSettings, useThemeStore } from '../../stores/theme-store'
 import { useCommandStore } from '../../stores/command-store'
 import { SettingsPage } from './SettingsPage'
+import { SettingsSyncDiagnosticsView } from './SettingsSyncDiagnosticsView'
+import { openDeclarativeSettingsFileInWorkbench } from './settings-workspace-navigation'
+import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
+import { useTabStore } from '../../stores/tab-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { resolveSettingsAgentWorkspaceLabel, SettingsAgentBanner } from './SettingsAgentBanner'
 import {
   registerSettingsLeaveGuard,
@@ -482,5 +487,97 @@ describe('统一三栏壳层模式', () => {
     expect(useSettingsStore.getState().fileSyncCounters['roles.json']).toBe(1)
     expect(useSettingsStore.getState().fileSyncCounters['remote-and-hosts.json']).toBeUndefined()
     expect(useSettingsStore.getState().fileSyncRevision).toBe(1)
+  })
+
+  it('热同步诊断视图展示打开文件修正、恢复为当前生效配置与 9 个受管声明文件状态表，且打开文件保留 settingsReturnTarget', async () => {
+    const sampleDiagnostics = {
+      workspacePath: '/Users/me/CCLink Studio/设置',
+      bound: true,
+      watching: true,
+      files: [
+        {
+          file: 'general.json',
+          status: 'blocked' as const,
+          revision: 'abcdef123456',
+          updatedAt: '2026-12-26T01:02:03.000Z',
+        },
+        {
+          file: 'roles.json',
+          status: 'synced' as const,
+          revision: '9876543210ab',
+          updatedAt: '2026-12-26T01:02:03.000Z',
+        },
+      ],
+      issues: [
+        {
+          file: 'general.json',
+          fieldPath: 'agent.permissionMode',
+          code: 'PRIVILEGE_ESCALATION_BLOCKED' as const,
+          message: '不能通过修改配置文件提高权限档位',
+          detectedAt: '2026-12-26T01:02:03.000Z',
+        },
+      ],
+    }
+
+    const bannerHtml = renderToStaticMarkup(
+      <SettingsSyncDiagnosticsView diagnostics={sampleDiagnostics} variant="banner" />,
+    )
+    expect(bannerHtml).toContain('data-settings-sync-issues="true"')
+    expect(bannerHtml).toContain('data-open-declarative-file="general.json"')
+    expect(bannerHtml).toContain('data-restore-declarative-file="general.json"')
+    expect(bannerHtml).toContain('打开文件修正')
+    expect(bannerHtml).toContain('恢复为当前生效配置')
+    expect(bannerHtml).toContain('重新检查')
+
+    const tableHtml = renderToStaticMarkup(
+      <SettingsSyncDiagnosticsView diagnostics={sampleDiagnostics} variant="table" />,
+    )
+    expect(tableHtml).toContain('设置空间声明文件（9 项）')
+    expect(tableHtml).toContain('abcdef12')
+    expect(tableHtml).toContain('安全拦截')
+    for (const fileName of [
+      'general.json',
+      'keybindings.json',
+      'models-and-providers.json',
+      'web-search.json',
+      'mcp-servers.json',
+      'bot-defaults.json',
+      'remote-and-hosts.json',
+      'data-and-cloud.json',
+      'roles.json',
+    ]) {
+      expect(tableHtml).toContain(`data-declarative-file-row="${fileName}"`)
+    }
+
+    // Verify openDeclarativeSettingsFileInWorkbench opens target JSON tab in settings workspace while preserving settingsReturnTarget
+    const settingsPath = '/Users/me/CCLink Studio/设置'
+    const originTarget = { kind: 'local' as const, path: '/Users/me/projects/business-app' }
+    useFixedSpacesStore.setState({
+      spaces: {
+        version: 1,
+        personal: null,
+        company: null,
+        legacyDefaultPath: '',
+        settings: { workspacePath: settingsPath, projectId: 'settings-fixed-id' },
+      },
+    })
+    useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: settingsPath } })
+    useSettingsStore.setState({ syncDiagnostics: sampleDiagnostics })
+    useTabStore.setState({ tabs: [], activeTabId: null })
+    useAppPageStore.setState({
+      page: 'settings',
+      settingsIntent: 'settings',
+      settingsReturnTarget: originTarget,
+    })
+
+    const opened = await openDeclarativeSettingsFileInWorkbench('general.json')
+    expect(opened).toBe(true)
+    expect(useAppPageStore.getState().page).toBe('workbench')
+    expect(useAppPageStore.getState().settingsReturnTarget).toEqual(originTarget)
+    expect(useTabStore.getState().tabs).toContainEqual(
+      expect.objectContaining({
+        filePath: `${settingsPath}/general.json`,
+      }),
+    )
   })
 })

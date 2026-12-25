@@ -493,7 +493,7 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     pickedOwnerDir = refDir
     await ownerPreferences.register('reference')
 
-    const sshHost = await hostService.create({
+    const createdHost = await hostService.create({
       name: 'lan-box',
       address: '192.168.1.50',
       port: 22,
@@ -504,6 +504,14 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
       note: '原备注',
       links: {},
     })
+    const sshHost = createdHost.allowAi
+      ? createdHost
+      : await hostService.setFlag({
+          id: createdHost.id,
+          flag: 'allowAi',
+          value: true,
+          riskAccepted: true,
+        })
     expect(sshHost.allowAi).toBe(true)
 
     const codexMachine = codexHostConnections.add({

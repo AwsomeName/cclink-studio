@@ -311,6 +311,39 @@ export function registerSettingsIpc(
     return currentDiagnostics()
   })
 
+  registerTrustedIpcContract(
+    settingsIpc.restoreDeclarativeFile,
+    trustedRendererGuard,
+    async (_event, file) => {
+      const sync = options.getWorkspaceSync?.()
+      if (!sync) {
+        return {
+          success: false,
+          error: '设置同步服务尚未初始化',
+          diagnostics: currentDiagnostics(),
+        }
+      }
+      return sync.restoreFileFromMemory(file)
+    },
+  )
+
+  registerTrustedIpcContract(
+    settingsIpc.reconcileDeclarativeFiles,
+    trustedRendererGuard,
+    async () => {
+      const sync = options.getWorkspaceSync?.()
+      if (!sync) {
+        return {
+          success: false,
+          error: '设置同步服务尚未初始化',
+          diagnostics: currentDiagnostics(),
+        }
+      }
+      const diagnostics = await sync.reconcileNow()
+      return { success: true, diagnostics }
+    },
+  )
+
   registerTrustedIpcContract(settingsIpc.getSecretStatus, trustedRendererGuard, () => {
     return settingsService.getSecretStatus()
   })

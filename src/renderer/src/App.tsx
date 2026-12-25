@@ -266,6 +266,9 @@ function MainLayout(): React.ReactElement {
   useReminderNavigation()
   const appPage = useAppPageStore((s) => s.page)
   const settingsIntent = useAppPageStore((s) => s.settingsIntent)
+  const editingSettingsWorkspaceFile = useAppPageStore((s) =>
+    Boolean(s.editingSettingsWorkspaceFile),
+  )
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const hubWorkspace = useFixedSpacesStore((s) => isHubWorkspace(activeWorkspaceRef, s.spaces))
   const settingsWorkspace = useFixedSpacesStore((s) =>
@@ -279,12 +282,20 @@ function MainLayout(): React.ReactElement {
   const ownCenter = inHub || inHosts || inSettings
   // Restore the fixed workspace's page after startup, settings, and non-strip navigation.
   useLayoutEffect(() => {
+    if (!settingsWorkspace && editingSettingsWorkspaceFile) {
+      useAppPageStore.setState({ editingSettingsWorkspaceFile: false })
+    }
     if (hubWorkspace && appPage === 'workbench') useAppPageStore.getState().openProjectHub()
     if (!hubWorkspace && appPage === 'project-hub') useAppPageStore.getState().showWorkbench()
-    if (settingsWorkspace && appPage === 'workbench' && settingsIntent === 'workbench') {
+    if (
+      settingsWorkspace &&
+      appPage === 'workbench' &&
+      settingsIntent === 'workbench' &&
+      !editingSettingsWorkspaceFile
+    ) {
       useAppPageStore.getState().enterRestoredSettingsWorkspace()
     }
-  }, [hubWorkspace, settingsWorkspace, appPage, settingsIntent])
+  }, [hubWorkspace, settingsWorkspace, appPage, settingsIntent, editingSettingsWorkspaceFile])
   const wechatEntry = useRef<HTMLButtonElement>(null)
   const workspaceReady = useWorkspaceBootstrap()
   useComponentSetupOnboarding(workspaceReady)

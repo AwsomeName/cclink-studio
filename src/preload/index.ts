@@ -158,6 +158,8 @@ const settingsApi: SettingsApiContract = {
     invokeIpcContract(settingsIpc.getActiveBrowserAutomationMode),
   getAll: () => invokeIpcContract(settingsIpc.getAll),
   getSyncDiagnostics: () => invokeIpcContract(settingsIpc.getSyncDiagnostics),
+  restoreDeclarativeFile: (file) => invokeIpcContract(settingsIpc.restoreDeclarativeFile, file),
+  reconcileDeclarativeFiles: () => invokeIpcContract(settingsIpc.reconcileDeclarativeFiles),
   onChanged: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, value: unknown): void => {
       const parsed = parseSettingsChangedEvent(value)

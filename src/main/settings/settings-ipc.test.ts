@@ -821,6 +821,75 @@ describe('activateInstalledManagedClaude', () => {
     await expect(f.activate()).resolves.toBeUndefined()
     expect(f.bridge.reconfigure).toHaveBeenCalledTimes(2)
   })
+
+  it('validates restoreDeclarativeFile whitelist and routes restoreDeclarativeFile / reconcileDeclarativeFiles through workspaceSync', async () => {
+    const emptyDiag = {
+      workspacePath: '/home/test/CCLink Studio/设置',
+      bound: true,
+      watching: true,
+      files: [{ file: 'general.json', status: 'synced' as const, revision: 'r1', updatedAt: null }],
+      issues: [],
+    }
+    const workspaceSync = {
+      getDiagnostics: vi.fn(() => emptyDiag),
+      restoreFileFromMemory: vi.fn(async () => ({ success: true, diagnostics: emptyDiag })),
+      reconcileNow: vi.fn(async () => emptyDiag),
+      syncFromMemory: vi.fn(async () => undefined),
+    }
+
+    registerSettingsIpc(
+      createSettingsService() as never,
+      createGuard('trusted') as never,
+      createPermissionManager() as never,
+      () => null,
+      () => null,
+      () => null,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => null,
+      undefined,
+      {
+        getWorkspaceSync: () => workspaceSync as never,
+      },
+    )
+
+    // Non-whitelisted or traversal filenames are rejected by IPC contract parser before reaching service
+    for (const illegalName of ['../general.json', 'AGENTS.md', 'credentials.json', 'evil.json']) {
+      await expect(
+        mockIpcMain.handlers.get('settings:restoreDeclarativeFile')!(
+          { sender: 'trusted' },
+          illegalName,
+        ),
+      ).resolves.toMatchObject({
+        success: false,
+        error: '不支持的声明式设置文件名',
+      })
+    }
+    expect(workspaceSync.restoreFileFromMemory).not.toHaveBeenCalled()
+
+    // Whitelisted managed declarative filename succeeds
+    await expect(
+      mockIpcMain.handlers.get('settings:restoreDeclarativeFile')!(
+        { sender: 'trusted' },
+        'general.json',
+      ),
+    ).resolves.toEqual({
+      success: true,
+      diagnostics: emptyDiag,
+    })
+    expect(workspaceSync.restoreFileFromMemory).toHaveBeenCalledWith('general.json')
+
+    await expect(
+      mockIpcMain.handlers.get('settings:reconcileDeclarativeFiles')!({ sender: 'trusted' }),
+    ).resolves.toEqual({
+      success: true,
+      diagnostics: emptyDiag,
+    })
+    expect(workspaceSync.reconcileNow).toHaveBeenCalledOnce()
+  })
 })
 
 function createSettingsService() {

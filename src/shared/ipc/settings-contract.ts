@@ -3,12 +3,14 @@ import {
   settingsIpc,
   type SettingsOperationResult,
   type SettingsSecretOperationResult,
+  type SettingsSyncOperationResult,
   type ClaudeRuntimeProbeOperationResult,
   type ClaudeModelConnectionTestOperationResult,
   type ProxyCoreNodesResult,
   type ProxyCoreOperationResult,
 } from './settings'
 import {
+  parseDeclarativeSettingsFileName,
   parseDownloadDirectoryArgs,
   parseSettingsKey,
   parseSettingsSecretKey,
@@ -23,6 +25,17 @@ import {
 const invalidSettingsResult = async (): Promise<SettingsOperationResult> => ({
   success: false,
   error: '设置参数无效',
+})
+const invalidSyncOperationResult = async (): Promise<SettingsSyncOperationResult> => ({
+  success: false,
+  error: '不支持的声明式设置文件名',
+  diagnostics: {
+    workspacePath: null,
+    bound: false,
+    watching: false,
+    files: [],
+    issues: [],
+  },
 })
 const invalidSecretResult = async (): Promise<SettingsSecretOperationResult> => ({
   success: false,
@@ -81,6 +94,15 @@ export const settingsIpcContracts = {
   getActiveBrowserAutomationMode: bindNoArgsIpc(settingsIpc.getActiveBrowserAutomationMode),
   getAll: bindNoArgsIpc(settingsIpc.getAll),
   getSyncDiagnostics: bindNoArgsIpc(settingsIpc.getSyncDiagnostics),
+  restoreDeclarativeFile: bindIpcParser(
+    settingsIpc.restoreDeclarativeFile,
+    (args) => {
+      requireArgs(args, 1, settingsIpc.restoreDeclarativeFile.channel)
+      return ipcArgs(parseDeclarativeSettingsFileName(args[0]))
+    },
+    invalidSyncOperationResult,
+  ),
+  reconcileDeclarativeFiles: bindNoArgsIpc(settingsIpc.reconcileDeclarativeFiles),
   getSecretStatus: bindNoArgsIpc(settingsIpc.getSecretStatus),
   set: bindIpcParser(
     settingsIpc.set,

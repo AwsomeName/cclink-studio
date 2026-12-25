@@ -78,6 +78,11 @@ import {
   resolveKnownRemoteBaseRef,
   updateCclinkStudioExcludeBlock,
 } from './cclink-studio-path-policy'
+import {
+  inspectSettingsWorkspaceIndexSecrets,
+  inspectSettingsWorkspaceOutgoingSecrets,
+  isSettingsFixedWorkspaceRepository,
+} from './settings-workspace-git-policy'
 
 const httpsFlags = [
   '-c',
@@ -1667,6 +1672,18 @@ export class GitWorkspaceService {
           `项目配置或共享任务定义格式不受支持，已停止提交：${invalidSharedTasks.join('、')}`,
         )
       }
+      if (await this.isSettingsRepository(repositoryRoot)) {
+        const settingsSecrets = await inspectSettingsWorkspaceIndexSecrets(
+          this.runner,
+          repositoryRoot,
+        )
+        if (settingsSecrets.length > 0) {
+          return operationFailure(
+            await this.getSnapshot(input.workspacePath),
+            `设置空间文件包含疑似明文密钥、Token 或敏感凭证字段，已阻断提交（请移除敏感内容并在设置界面管理凭证）：${settingsSecrets.join('、')}`,
+          )
+        }
+      }
       await this.assertGitIdentity(repositoryRoot)
       await this.runner.run(repositoryRoot, ['commit', '-m', input.message])
       snapshot = await this.getSnapshot(input.workspacePath)
@@ -1807,6 +1824,27 @@ export class GitWorkspaceService {
       if (!changed.stdout.split('\0').some(Boolean)) {
         return { success: false, message: '这些文件没有需要提交的改动', commit: null }
       }
+      const forbiddenPaths = await inspectCclinkStudioIndex(this.runner, repositoryRoot)
+      if (forbiddenPaths.length > 0) {
+        return {
+          success: false,
+          message: `发现禁止进入 Git 的 CCLink Studio 本机数据，已停止提交：${forbiddenPaths.join('、')}`,
+          commit: null,
+        }
+      }
+      if (await this.isSettingsRepository(repositoryRoot)) {
+        const settingsSecrets = await inspectSettingsWorkspaceIndexSecrets(
+          this.runner,
+          repositoryRoot,
+        )
+        if (settingsSecrets.length > 0) {
+          return {
+            success: false,
+            message: `设置空间文件包含疑似明文密钥、Token 或敏感凭证字段，已阻断提交：${settingsSecrets.join('、')}`,
+            commit: null,
+          }
+        }
+      }
       await this.assertGitIdentity(repositoryRoot)
       await this.runner.run(repositoryRoot, [
         'commit',
@@ -1925,6 +1963,26 @@ export class GitWorkspaceService {
           `当前或待推送历史中的共享任务疑似包含密码、Token 或密钥，已停止 Push：${Array.from(new Set([...sharedTaskSecrets, ...outgoingSharedTaskContent.sensitive])).join('、')}`,
         )
       }
+      if (await this.isSettingsRepository(repositoryRoot)) {
+        const [indexSettingsSecrets, historySettingsSecrets] = await Promise.all([
+          inspectSettingsWorkspaceIndexSecrets(this.runner, repositoryRoot),
+          inspectSettingsWorkspaceOutgoingSecrets(
+            this.runner,
+            repositoryRoot,
+            baseRef,
+            input.expectedHeadOid,
+          ),
+        ])
+        const settingsAffected = Array.from(
+          new Set([...indexSettingsSecrets, ...historySettingsSecrets]),
+        )
+        if (settingsAffected.length > 0) {
+          return operationFailure(
+            snapshot,
+            `设置空间当前或待推送历史包含疑似明文密钥、Token 或敏感凭证字段，已阻断 Push：${settingsAffected.join('、')}`,
+          )
+        }
+      }
       const pushArgs = syncTarget
         ? [
             ...httpsFlags,
@@ -1967,15 +2025,23 @@ export class GitWorkspaceService {
     }
   }
 
+  private async isSettingsRepository(repositoryRoot: string): Promise<boolean> {
+    const settingsPath =
+      this.workspaceStateService.getFixedSpaces?.()?.settings?.workspacePath ?? null
+    return isSettingsFixedWorkspaceRepository(repositoryRoot, settingsPath)
+  }
+
   /**
-   * A project with a journal (docs/features/project-journal.md) needs the current managed
-   * exclude block, which lets `.cclink-studio/shared/journal/<day>.md` through; older blocks hid
-   * the whole folder. Checked once per repository per run; failures only leave the journal unseen.
+   * A project with a journal (docs/features/project-journal.md) or the Settings fixed workspace
+   * needs the current managed exclude block, which excludes `.cclink-studio/state/` and temp files.
    */
   private async refreshJournalExcludes(repositoryRoot: string): Promise<void> {
     if (this.journalExcludesChecked.has(repositoryRoot)) return
-    const journal = await stat(join(repositoryRoot, PROJECT_JOURNAL_DIR)).catch(() => null)
-    if (!journal?.isDirectory()) return
+    const [journal, isSettingsRepo] = await Promise.all([
+      stat(join(repositoryRoot, PROJECT_JOURNAL_DIR)).catch(() => null),
+      this.isSettingsRepository(repositoryRoot),
+    ])
+    if (!isSettingsRepo && !journal?.isDirectory()) return
     this.journalExcludesChecked.add(repositoryRoot)
     try {
       const result = await this.runner.run(repositoryRoot, [

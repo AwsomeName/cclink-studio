@@ -23,6 +23,7 @@ import {
   normalizeGitHubUsername,
   parseRepositoryInput,
 } from './git-backup-validation'
+import { isSettingsFixedWorkspaceRepository } from '../git/settings-workspace-git-policy'
 
 interface GitBackupServiceOptions {
   projectStore?: GitBackupProjectStore
@@ -394,6 +395,10 @@ export class GitBackupService {
     }
     const repositoryRoot = await this.gitClient.repositoryRoot(workspacePath)
     await this.gitClient.ensureLocalExcludes(workspacePath)
+    const isSettingsRepo = await isSettingsFixedWorkspaceRepository(
+      repositoryRoot,
+      this.workspaceStateService.getFixedSpaces?.()?.settings?.workspacePath ?? null,
+    )
 
     const sensitiveFiles = findSensitiveFiles(
       await this.gitClient.listCandidateFiles(repositoryRoot),
@@ -434,6 +439,17 @@ export class GitBackupService {
           `共享任务定义不是合法的 v2 普通 JSON 文件，已停止备份：${invalidSharedTasks.join('、')}`,
           { sensitiveFiles: invalidSharedTasks },
         )
+      }
+      if (isSettingsRepo) {
+        const settingsSecrets =
+          await this.gitClient.inspectSettingsWorkspaceIndexSecrets(repositoryRoot)
+        if (settingsSecrets.length > 0) {
+          throw new GitBackupError(
+            'SENSITIVE_FILES',
+            `设置空间文件包含疑似明文密钥、Token 或敏感凭证字段，已阻断备份：${settingsSecrets.join('、')}`,
+            { sensitiveFiles: settingsSecrets },
+          )
+        }
       }
       await this.gitClient.commit(workspacePath, formatCommitMessage(this.now()))
     } else if (!hadHead) {
@@ -485,6 +501,20 @@ export class GitBackupService {
         `当前或待推送历史包含无效或疑似含秘密的共享任务定义：${affected.join('、')}`,
         { sensitiveFiles: affected },
       )
+    }
+    if (isSettingsRepo) {
+      const [indexSecrets, outgoingSecrets] = await Promise.all([
+        this.gitClient.inspectSettingsWorkspaceIndexSecrets(repositoryRoot),
+        this.gitClient.inspectSettingsWorkspaceOutgoingSecrets(repositoryRoot, base, head),
+      ])
+      const settingsAffected = Array.from(new Set([...indexSecrets, ...outgoingSecrets]))
+      if (settingsAffected.length > 0) {
+        throw new GitBackupError(
+          'SENSITIVE_FILES',
+          `设置空间当前或待推送历史包含疑似明文密钥、Token 或敏感凭证字段，已阻断备份：${settingsAffected.join('、')}`,
+          { sensitiveFiles: settingsAffected },
+        )
+      }
     }
     const pushResult = await this.gitClient.push(
       workspacePath,
