@@ -38,13 +38,11 @@ export type ProjectFocus = ProjectTab | 'done' | 'todo' | 'risk' | 'daily' | 're
 function useProjectFilters() {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'all' | 'todo' | 'risk' | 'archived' | 'hidden'>('all')
-  const [page, setPage] = useState(0)
   function clear() {
     setSearch('')
     setFilter('all')
-    setPage(0)
   }
-  return { search, setSearch, filter, setFilter, page, setPage, clear }
+  return { search, setSearch, filter, setFilter, clear }
 }
 
 function useHubState(active: boolean) {
@@ -119,14 +117,13 @@ function useHubState(active: boolean) {
     if (research.groups.some((g) => !category.id || g.id === category.id)) return
     const available = research.groups.length > 0
     setCategory({ kind: available ? 'product' : 'all' })
-    overview.setPage(0)
     useToastStore
       .getState()
       .show(
         available ? '所选产品已移除，已显示全部产品。' : '暂无产品档案，已显示全部类别。',
         'info',
       )
-  }, [research, category, overview.setPage])
+  }, [research, category])
   const key = 'studio.project-board.hidden.' + source
   const [revision, update] = useState(0)
   const personal = useMemo(() => readHidden(key), [key, revision])
@@ -239,7 +236,6 @@ function useHubState(active: boolean) {
     const fromOverview = path.at(-2) === 'home'
     const list = fromOverview ? overview : projects
     list.setFilter('all')
-    list.setPage(0)
     go(fromOverview ? 'home' : 'projects')
     useToastStore.getState().show(p.name + (hidden(p) ? ' 已恢复' : ' 已在本机隐藏'), 'info')
   }

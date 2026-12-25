@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import {
   IconArrowRight,
-  IconChevronRight,
   IconCircle,
   IconClock,
   IconFolder,
@@ -191,10 +190,9 @@ export function CompanyCounts({ r }: { r: Research }) {
   )
 }
 function Categories({ r }: { r: Research }) {
-  const { category, setCategory, overview } = useHub()
+  const { category, setCategory } = useHub()
   function select(next: ProjectCategory) {
     setCategory(next)
-    overview.setPage(0)
   }
   return (
     <>
@@ -248,7 +246,7 @@ function Categories({ r }: { r: Research }) {
 
 export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
   const { projects, overview, hidden, category, setCategory } = useHub()
-  const { filter, setFilter, search, setSearch, page, setPage } = home ? overview : projects
+  const { filter, setFilter, search, setSearch } = home ? overview : projects
   const [help, toggle] = useState(false)
   const groups = projectGroups(r, home ? category : { kind: 'all' }, search, hidden)
   const counts = !home && search.trim() ? projectGroups(r, { kind: 'all' }, '', hidden) : groups
@@ -258,9 +256,6 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
     setCategory({ kind: 'all' })
     overview.clear()
   }
-  const size = 4
-  const pages = Math.ceil(visible.length / size)
-  const current = Math.max(0, Math.min(page, pages - 1))
   return (
     <>
       <div className="hub-flex hub-board-head">
@@ -274,10 +269,7 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
             aria-label="搜索项目"
             placeholder="搜索产品、项目或进展"
             value={search}
-            onChange={(e) => {
-              setSearch(e.target.value)
-              setPage(0)
-            }}
+            onChange={(e) => setSearch(e.target.value)}
           />
         </label>
       </div>
@@ -286,14 +278,7 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
         {(['all', 'todo', 'risk', 'archived', 'hidden'] as const)
           .filter((key) => key !== 'hidden' || counts.hidden.length || filter === 'hidden')
           .map((key) => (
-            <button
-              key={key}
-              aria-pressed={filter === key}
-              onClick={() => {
-                setFilter(key)
-                setPage(0)
-              }}
-            >
+            <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
               {
                 {
                   all: '全部',
@@ -329,7 +314,7 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
           已验证只统计有依据且最近一次测试通过的已验证工作项。已实现待验收仍计入待办。阻塞、未解决的问题或技术债、最近一次测试失败计为风险，同一工作只计一次。跨仓变更和日记单独展示。工作项为空时显示未登记。
         </div>
       )}
-      <ProjectList items={visible.slice(current * size, current * size + size)} />
+      <ProjectList items={visible} />
       {!visible.length && (
         <div className="hub-flex hub-board-empty">
           <span>{search ? '没有匹配的项目' : '没有符合条件的项目'}</span>
@@ -342,21 +327,6 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
       )}
       <div className="hub-flex hub-pages">
         <small aria-live="polite">共 {visible.length} 项</small>
-        <span className="hub-grow" />
-        {pages > 1 && (
-          <>
-            {Array.from({ length: pages }, (_, i) => i)
-              .filter((i) => Math.abs(i - current) < 3 || i === 0 || i === pages - 1)
-              .map((i) => (
-                <button key={i} onClick={() => setPage(i)} aria-pressed={current === i}>
-                  {i + 1}
-                </button>
-              ))}
-            <button aria-label="下一页" onClick={() => setPage((current + 1) % pages)}>
-              <IconChevronRight />
-            </button>
-          </>
-        )}
       </div>
     </>
   )
