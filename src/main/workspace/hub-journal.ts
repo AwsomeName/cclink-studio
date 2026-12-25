@@ -268,6 +268,15 @@ export class HubJournal {
             undo: action.kind === 'undo',
           })
           await commit(day)
+        } else if (action.kind === 'synthesis') {
+          if (day.synthesis) {
+            day.synthesis = {
+              ...day.synthesis,
+              status: action.status,
+              ...(action.detail ? { detail: action.detail } : {}),
+            }
+            await commit(day)
+          }
         }
       }
       check()
@@ -293,7 +302,13 @@ export class HubJournal {
         },
       }
     })
-    if (action.kind === 'open' || action.kind === 'edit' || action.kind === 'undo') return view
+    if (
+      action.kind === 'open' ||
+      action.kind === 'edit' ||
+      action.kind === 'undo' ||
+      action.kind === 'synthesis'
+    )
+      return view
     const day = view.day!
     const latestTexts = () => texts(today, view.dates)
     if (action.kind === 'policy') {

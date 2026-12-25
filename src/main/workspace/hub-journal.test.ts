@@ -167,10 +167,12 @@ it('requires approval, enforces the registry, collects commits/files/docs once p
   ])
   expect(b.day?.sources[0].changedFiles?.map((f) => f.path)).toContain('firmware/sensor.c')
   expect(b.day?.sources[0].docs?.map((d) => d.path)).toEqual(['STUDIO_HOME.md', 'README.md'])
-  expect(b.day?.synthesis?.status).toBe('applied')
+  expect(b.day?.synthesis?.status).toBe('pending')
   expect(b.synthesizedMarkdown).toContain('调整零件，仍需试装。')
   expect(b.synthesizedMarkdown).toContain('周五复核')
-  await collect(b)
+  const confirmed = await run({ kind: 'synthesis', status: 'applied', ...at(b) })
+  expect(confirmed.day?.synthesis?.status).toBe('applied')
+  await collect(confirmed)
   // One GraphQL query + one REST commit/compare query for the shared repository.
   expect(api.mock.calls.filter(([, q]) => Boolean(q))).toHaveLength(1)
   expect(api.mock.calls[0][1]).toContain('STUDIO_HOME.md')
@@ -284,9 +286,10 @@ it('keeps corrected summary text across refresh and the next day, with the evide
   api.mockResolvedValueOnce(response('b', 'a'))
   api.mockResolvedValueOnce(compareResponse)
   const updated = await collect(await open())
-  expect(updated.day!.nodes[1].progress).toContain('调整零件，仍需试装。')
-  const corrected = { ...updated.day!.nodes[1], progress: '已试装，仍待确认尺寸。' }
-  const saved = await edit(updated, corrected)
+  const applied = await run({ kind: 'synthesis', status: 'applied', ...at(updated) })
+  expect(applied.day!.nodes[1].progress).toContain('调整零件，仍需试装。')
+  const corrected = { ...applied.day!.nodes[1], progress: '已试装，仍待确认尺寸。' }
+  const saved = await edit(applied, corrected)
   const callsBeforeRefresh = generate.mock.calls.length
   api.mockResolvedValueOnce(response('b', 'a'))
   api.mockResolvedValueOnce(compareResponse)
@@ -353,7 +356,7 @@ it('redacts secret commit titles, handles CRLF base docs, blocks URL credentials
   })
   api.mockResolvedValueOnce(compareResponse)
   const first = await collect(authorized)
-  expect(first.day?.synthesis?.status).toBe('applied')
+  expect(first.day?.synthesis?.status).toBe('pending')
   expect(first.day?.sources[0].commits[0].title).toBe('[已过滤敏感提交标题]')
   expect(JSON.stringify(first.day)).not.toContain('sk-secretvalue')
   expect(generate.mock.calls.at(-1)?.[0]).not.toContain('sk-secretvalue')
@@ -411,4 +414,39 @@ it('does not carry stale changedFiles across days or on REST failure, and report
   const limited = await collect(await open())
   expect(limited.day?.sources[0].status).toBe('读取失败')
   expect(limited.day?.sources[0].detail).toContain('限流')
+})
+
+it('does not falsely block Markdown tables mentioning API Key/Token/密码, handles AI preambles, and never falsifies dormant repos on manual refresh', async () => {
+  const { writeFile } = await import('node:fs/promises')
+  const opened = await open()
+  const normalTable =
+    '# 项目进度与计划\n\n## 新品\n\n参考 https://cclink.site 与 @modelcontextprotocol/sdk。\n\n' +
+    '| 事项 | 进展记录 | 计划 |\n| --- | --- | --- |\n' +
+    '| Studio 内置 Claude | 只用 Studio API Key，支持 refresh token 与重置密码 | 周五复核 |\n'
+  await writeFile(opened.markdownPath!, normalTable)
+  const authorized = await allow(opened)
+  generate.mockResolvedValueOnce(
+    '已为你整理今日文档：\n```json\n' +
+      JSON.stringify({
+        markdown: normalTable.replace('只用 Studio API Key', '2026-12-21：调整零件，只用 Studio API Key'),
+        summaries: [{ repo: 'team/device', summary: '完成零件调整与 API Key 校验说明' }],
+      }) +
+      '\n```\n以上为整理结果。',
+  )
+  const first = await collect(authorized)
+  expect(first.day?.synthesis?.status).toBe('pending')
+  expect(first.synthesizedMarkdown).toContain('只用 Studio API Key')
+  expect(first.synthesizedMarkdown).toContain('refresh token')
+  const confirmed = await run({ kind: 'synthesis', status: 'applied', ...at(first) })
+
+  // Next day with no new commits: manual refresh must NOT send old commits to AI or rewrite lastUpdate.date.
+  day++
+  const day2 = await open()
+  const callsBeforeDay2 = generate.mock.calls.length
+  api.mockResolvedValueOnce(response('a'))
+  const manualNoChange = await collect(day2, true)
+  expect(manualNoChange.day?.sources[0].status).toBe('无新提交')
+  expect(manualNoChange.day?.sources[0].lastUpdate?.date).toBe('2026-12-21')
+  expect(generate).toHaveBeenCalledTimes(callsBeforeDay2)
+  expect(confirmed.day?.synthesis?.status).toBe('applied')
 })

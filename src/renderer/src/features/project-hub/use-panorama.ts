@@ -100,6 +100,7 @@ export function usePanorama(
     source: string
     date: string
     markdown: string
+    baseContent?: string
   }>()
   const [collecting, setCollecting] = useState(false)
   const [month, setMonth] = useState('')
@@ -138,6 +139,7 @@ export function usePanorama(
               source,
               date: action.date,
               markdown: stripCclinkMarkdownMetadata(result.view.synthesizedMarkdown),
+              baseContent: stripCclinkMarkdownMetadata(result.view.markdown ?? ''),
             })
           }
         }
@@ -182,11 +184,16 @@ export function usePanorama(
         }
       }
       const snapshot = journalReadBase(v, true)
-      if (!manual && v.markdownPath && !snapshot) return
       const myCollect = ++collectSeq.current
       collectingKey.current = key
       setCollecting(true)
       setMessage('')
+      if (manual) {
+        setDeferred((prev) => (prev?.source === source && prev.date === v.today ? undefined : prev))
+        setPendingSynth((prev) =>
+          prev?.source === source && prev.date === v.today ? undefined : prev,
+        )
+      }
       try {
         const next = await request({
           kind: 'collect',
@@ -199,23 +206,42 @@ export function usePanorama(
           const current = () => id === seq.current && selection.current === v.today
           const result = await applyJournalEvidence(v, next, current, snapshot)
           if (id !== seq.current) return
-          if (result.pendingSynthesis) {
-            setPendingSynth({ source, date: v.today, markdown: result.pendingSynthesis })
-          } else if (next.synthesizedMarkdown && !result.message) {
+          let publishedView = result.view
+          if (result.synthesisApplied && next.day) {
+            setDeferred((prev) =>
+              prev?.source === source && prev.date === v.today ? undefined : prev,
+            )
             setPendingSynth((prev) =>
               prev?.source === source && prev.date === v.today ? undefined : prev,
             )
+            const confirmed = await request({
+              kind: 'synthesis',
+              date: v.today,
+              revision: next.day.revision,
+              status: 'applied',
+              detail: next.day.synthesis?.detail.replace('生成今日综合整理', '完成今日综合整理'),
+            })
+            if (id !== seq.current) return
+            if (confirmed) publishedView = { ...confirmed, markdown: result.view.markdown }
+          } else if (result.pendingSynthesis) {
+            setPendingSynth({
+              source,
+              date: v.today,
+              markdown: result.pendingSynthesis.markdown,
+              baseContent: result.pendingSynthesis.baseContent,
+            })
           }
           if (current() && result.message) setMessage(result.message)
           else if (
             manual &&
             current() &&
             !next.synthesizedMarkdown &&
-            next.day?.sources.every((s) => s.status === '无新提交' || s.status === '未授权')
+            next.day?.synthesis?.status !== 'failed' &&
+            next.day?.synthesis?.status !== 'skipped'
           ) {
             useToastStore.getState().show('已检查授权仓库，暂无新增提交', 'info')
           }
-          publish(result.view, v.today)
+          publish(publishedView, v.today)
         }
       } finally {
         if (myCollect === collectSeq.current) {
@@ -285,11 +311,11 @@ export function usePanorama(
   const previousSource = useRef(source)
   useEffect(() => {
     seq.current++
-    collectingKey.current = undefined
-    setCollecting(false)
     setSaving(false)
     if (previousSource.current !== source) {
       previousSource.current = source
+      collectingKey.current = undefined
+      setCollecting(false)
       displayed.current = ''
       selection.current = ''
       following.current = true
@@ -298,6 +324,10 @@ export function usePanorama(
       setMonth('')
       setMessage('')
       setPanel('doc')
+    } else {
+      setCollecting(
+        !!collectingKey.current && collectingKey.current.startsWith(source + ':'),
+      )
     }
     if (!active) {
       // A refresh made on another page must not suppress the first daily read here.
@@ -361,14 +391,30 @@ export function usePanorama(
   const pendingSynthesis =
     pendingSynth?.source === source && pendingSynth.date === selected ? pendingSynth : undefined
   async function applyPendingSynthesis() {
-    if (!pendingSynthesis || !view?.markdownPath || selected !== view.today) return
-    const ok = await applyPendingSynthesisDocument(view.markdownPath, pendingSynthesis.markdown)
-    if (!ok) {
-      setMessage('无法应用 AI 整理结果，请先解决编辑器中的保存或冲突提示。')
+    if (!pendingSynthesis || !view?.markdownPath || !view.day || selected !== view.today) return
+    const result = await applyPendingSynthesisDocument(
+      view.markdownPath,
+      pendingSynthesis.markdown,
+      pendingSynthesis.baseContent,
+    )
+    if (!result.ok) {
+      setMessage(result.reason)
       return
     }
     setPendingSynth(undefined)
+    setDeferred(undefined)
     setMessage('')
+    const confirmed = await request({
+      kind: 'synthesis',
+      date: view.today,
+      revision: view.day.revision,
+      status: 'applied',
+      detail: view.day.synthesis?.detail.replace('生成今日综合整理', '完成今日综合整理'),
+    })
+    if (confirmed) {
+      publish({ ...confirmed, markdown: pendingSynthesis.markdown }, view.today)
+      return
+    }
     setRecord((prev) =>
       prev && prev.source === source && prev.view.day?.date === selected
         ? {
@@ -387,6 +433,21 @@ export function usePanorama(
         : prev,
     )
   }
+  function dismissPendingSynthesis() {
+    setPendingSynth(undefined)
+    setDeferred(undefined)
+    if (view?.day && selected === view.today && view.day.synthesis?.status === 'pending') {
+      void request({
+        kind: 'synthesis',
+        date: view.today,
+        revision: view.day.revision,
+        status: 'skipped',
+        detail: '已保留原正文，暂未应用本次 AI 整理结果。',
+      }).then((next) => {
+        if (next) publish(next, view.today)
+      })
+    }
+  }
   return {
     panel,
     setPanel,
@@ -400,7 +461,7 @@ export function usePanorama(
     dismissEvidence: () => setDeferred(undefined),
     pendingSynthesis,
     applyPendingSynthesis,
-    dismissPendingSynthesis: () => setPendingSynth(undefined),
+    dismissPendingSynthesis,
     retry: () => select(following.current ? undefined : selected || undefined, false),
     setMessage,
     change,

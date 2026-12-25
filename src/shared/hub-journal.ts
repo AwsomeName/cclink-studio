@@ -80,7 +80,7 @@ const edit = z.object({
 const date = z.iso.date()
 export const journalSynthesis = z.object({
   at: z.number(),
-  status: z.enum(['applied', 'skipped', 'failed']),
+  status: z.enum(['pending', 'applied', 'skipped', 'failed']),
   detail: z.string().max(500),
   repos: z.array(hubRepo).max(100),
 })
@@ -128,6 +128,13 @@ export const journalCommand = z
       update.extend({ kind: z.literal('undo'), index: z.number().int().nonnegative() }).strict(),
       update.extend({ kind: z.literal('policy'), policy: journalPolicy }).strict(),
       update.extend({ kind: z.literal('collect'), manual: z.boolean() }).strict(),
+      update
+        .extend({
+          kind: z.literal('synthesis'),
+          status: z.enum(['applied', 'skipped']),
+          detail: z.string().max(500).optional(),
+        })
+        .strict(),
       update
         .extend({
           kind: z.literal('suggest'),

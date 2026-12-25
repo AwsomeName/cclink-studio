@@ -9,6 +9,7 @@ import {
   type JournalSource,
   type JournalSynthesis,
 } from '../../shared/hub-journal'
+import { containsBriefSecretText } from '../git/cclink-studio-path-policy'
 import { HubReadError, type HubTransport } from './project-hub-github'
 import { filterAgentEvidence, stripUrlCredentials } from './workspace-brief-ai'
 
@@ -125,9 +126,22 @@ export function pendingSources(projects: HubProject[], previous: JournalSource[]
 }
 
 function cleanExcerpt(text: string, limit: number) {
-  const truncated = text.length > limit
+  const truncated = text.length > limit * 2
   const safe = filterAgentEvidence(stripUrlCredentials(text.slice(0, limit * 2), truncated)).trim()
   return safe.slice(0, limit).trim()
+}
+
+/**
+ * Check a full Markdown document for actual secrets or embedded URL credentials without tripping
+ * on ordinary engineering words like "API Key", "refresh token" or "密码" inside Markdown tables.
+ */
+const STRICT_URL_CREDENTIAL_RE = /\b(?:[a-z][a-z0-9+.-]*:\/\/|\/\/)[^\s/?#@|<>"']+@/i
+export function hasActualDocumentSecret(text: string): boolean {
+  return (
+    text.includes('\0') ||
+    STRICT_URL_CREDENTIAL_RE.test(text) ||
+    containsBriefSecretText(text)
+  )
 }
 
 function sanitizeCommit(raw: z.infer<typeof rawCommit>): JournalSource['commits'][number] {
@@ -222,6 +236,44 @@ function stripJsonFence(text: string) {
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim()
+}
+
+/** Extract the first balanced JSON object or array, tolerating model preambles and inner fences. */
+function extractBalancedJson(text: string): string | undefined {
+  const start = text.search(/[{[]/)
+  if (start < 0) return undefined
+  const open = text[start]
+  const close = open === '{' ? '}' : ']'
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === open) depth++
+    else if (ch === close) {
+      depth--
+      if (depth === 0) return text.slice(start, i + 1)
+    }
+  }
+  return undefined
+}
+
+export function parseAiJson(text: string): unknown {
+  const stripped = stripJsonFence(text)
+  try {
+    return JSON.parse(stripped)
+  } catch {
+    const extracted = extractBalancedJson(text)
+    if (!extracted) throw new SyntaxError('No JSON value found')
+    return JSON.parse(extracted)
+  }
 }
 
 function countSectionHeadings(markdown: string) {
@@ -350,7 +402,7 @@ async function summarizeReposOnly(
           }),
         )
         .length(batch.length)
-        .parse(JSON.parse(stripJsonFence(result)))
+        .parse(parseAiJson(result))
       if (new Set(summaries.map((s) => s.index)).size !== batch.length) throw Error()
       for (const item of summaries) {
         batch[item.index].summary = filterAgentEvidence(item.summary).slice(0, 600)
@@ -479,19 +531,21 @@ export async function collectEvidence(
       (s.status === '首次读取' && ((fresh.get(s)?.length ?? 0) > 0 || (s.docs?.length ?? 0) > 0)) ||
       ((s.status === '有更新' || s.status === '部分记录') && (fresh.get(s)?.length ?? 0) > 0),
   )
-  const retryable = options.manual
-    ? wanted.filter(
-        (s) =>
-          s.status !== '读取失败' &&
-          !active.includes(s) &&
-          (!options.alreadySynthesized || !s.lastUpdate?.ai) &&
-          (s.commits.length > 0 || (recentWindow.get(s)?.length ?? 0) > 0 || (s.docs?.length ?? 0) > 0),
-      )
-    : []
+  const retryable =
+    policy.ai && options.manual
+      ? wanted.filter(
+          (s) =>
+            s.status !== '读取失败' &&
+            !active.includes(s) &&
+            (!options.alreadySynthesized || !s.lastUpdate?.ai) &&
+            (s.commits.length > 0 || s.lastUpdate?.date === date),
+        )
+      : []
   for (const s of retryable) {
     if (!fresh.get(s)?.length) {
       if (s.commits.length) fresh.set(s, s.commits)
-      else if (recentWindow.get(s)?.length) fresh.set(s, recentWindow.get(s)!)
+      else if (s.lastUpdate?.date === date && recentWindow.get(s)?.length)
+        fresh.set(s, recentWindow.get(s)!)
     }
   }
   const targets = [...active, ...retryable]
@@ -504,12 +558,9 @@ export async function collectEvidence(
     const normalizedBase = stripCclinkMarkdownMetadata(rawBase)
       .replace(/^\uFEFF/, '')
       .replace(/\r\n?/g, '\n')
-    const urlSafeBase = stripUrlCredentials(normalizedBase)
-    const safeBase = filterAgentEvidence(urlSafeBase)
     const baseHasSensitive =
-      normalizedBase.trim().length > 0 &&
-      (urlSafeBase !== normalizedBase || safeBase !== urlSafeBase)
-    const baseTooLarge = safeBase.length > MAX_SYNTHESIS_BASE_CHARS
+      normalizedBase.trim().length > 0 && hasActualDocumentSecret(normalizedBase)
+    const baseTooLarge = normalizedBase.length > MAX_SYNTHESIS_BASE_CHARS
 
     if (!normalizedBase.trim() || baseHasSensitive || baseTooLarge) {
       await summarizeReposOnly(targets, fresh, generate, signal)
@@ -531,7 +582,7 @@ export async function collectEvidence(
     } else {
       const payload = {
         date,
-        baseDocument: safeBase,
+        baseDocument: normalizedBase,
         projects: projectContext(options.nodes ?? [], options.reports ?? []),
         repositories: repoEvidencePayload(targets, fresh),
       }
@@ -550,7 +601,7 @@ export async function collectEvidence(
             '仅返回严格 JSON 对象：{"markdown":"整理后的完整 Markdown 正文","summaries":[{"repo":"owner/name","summary":"该仓库本次进展的一句话中文概括（限120字）"}]}。\n输入 ' +
             JSON.stringify(payload),
         )
-        const parsedRaw: unknown = JSON.parse(stripJsonFence(raw))
+        const parsedRaw: unknown = parseAiJson(raw)
         const fullSchema = z.object({
           markdown: z.string().trim().min(1),
           summaries: z
@@ -564,9 +615,12 @@ export async function collectEvidence(
         })
         const full = fullSchema.safeParse(parsedRaw)
         if (full.success) {
-          const cleaned = filterAgentEvidence(stripUrlCredentials(full.data.markdown)).trim()
-          if (!isValidSynthesizedMarkdown(safeBase, cleaned)) {
-            throw new Error('synthesized markdown failed integrity check')
+          const cleaned = full.data.markdown.replace(/\r\n?/g, '\n').trim()
+          if (
+            hasActualDocumentSecret(cleaned) ||
+            !isValidSynthesizedMarkdown(normalizedBase, cleaned)
+          ) {
+            throw new Error('synthesized markdown failed integrity or safety check')
           }
           synthesizedMarkdown = cleaned + '\n'
           for (const item of full.data.summaries ?? []) {
@@ -575,11 +629,11 @@ export async function collectEvidence(
           }
           synthesis = {
             at: Date.now(),
-            status: 'applied',
+            status: 'pending',
             detail:
               '已基于昨日/当前正文与 ' +
               targets.length +
-              ' 个仓库的近期提交、变更文件及文档综合整理今日文档。',
+              ' 个仓库的近期提交、变更文件及文档生成今日综合整理。',
             repos: targets.map((s) => s.repo),
           }
         } else {

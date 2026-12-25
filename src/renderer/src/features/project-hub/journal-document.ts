@@ -2,7 +2,11 @@ import { stripCclinkMarkdownMetadata } from '@shared/markdown-document'
 import type { JournalView } from '@shared/hub-journal'
 import { useEditorStore } from '../../stores/editor-store'
 import { useToastStore } from '../../components/common/Toast'
-import { normalizeMarkdownSource, scanMarkdownBlocks } from '../markdown/markdown-codec'
+import {
+  analyzeEditableMarkdown,
+  normalizeMarkdownSource,
+  scanMarkdownBlocks,
+} from '../markdown/markdown-codec'
 import { revealReadingLine } from '../markdown/markdown-reading-position'
 import { appendJournalEvidence } from './journal-increments'
 
@@ -10,10 +14,15 @@ import { appendJournalEvidence } from './journal-increments'
 export function journalReadBase(view: JournalView, manual: boolean) {
   const file =
     view.markdownPath && manual ? useEditorStore.getState().files[view.markdownPath] : undefined
-  if (
-    file &&
-    (file.dirty || file.loading || file.saving || file.error || file.externalContent !== undefined)
-  )
+  // While the editor is still hydrating from disk right after open, fall back to view.markdown
+  // with an open version so applyJournalEvidence's wait loop can proceed cleanly.
+  if (file?.loading && !file.dirty && !file.error && file.externalContent === undefined) {
+    return {
+      content: stripCclinkMarkdownMetadata(view.markdown ?? ''),
+      version: undefined,
+    }
+  }
+  if (file && (file.dirty || file.saving || file.error || file.externalContent !== undefined))
     return undefined
   return {
     content: file?.savedContent ?? stripCclinkMarkdownMetadata(view.markdown ?? ''),
@@ -27,16 +36,26 @@ export async function applyJournalEvidence(
   view: JournalView,
   current: () => boolean,
   snapshot: ReturnType<typeof journalReadBase>,
-): Promise<{ view: JournalView; message?: string; pendingSynthesis?: string }> {
+): Promise<{
+  view: JournalView
+  message?: string
+  pendingSynthesis?: { markdown: string; baseContent?: string }
+  synthesisApplied?: boolean
+}> {
   const path = before.markdownPath
-  const synthesized =
+  const rawSynthesized =
     view.synthesizedMarkdown !== undefined
       ? stripCclinkMarkdownMetadata(view.synthesizedMarkdown)
       : undefined
+  const synthesized =
+    rawSynthesized !== undefined && analyzeEditableMarkdown(rawSynthesized).safeToSave
+      ? rawSynthesized
+      : undefined
+  const baseContent = snapshot?.content ?? stripCclinkMarkdownMetadata(view.markdown ?? '')
   const unappliedView = (): JournalView => ({
     ...view,
     synthesizedMarkdown: undefined,
-    ...(synthesized && view.day?.synthesis?.status === 'applied'
+    ...(synthesized && view.day?.synthesis?.status === 'pending'
       ? {
           day: {
             ...view.day,
@@ -49,6 +68,12 @@ export async function applyJournalEvidence(
         }
       : {}),
   })
+  if (rawSynthesized !== undefined && !synthesized) {
+    return {
+      view: { ...view, synthesizedMarkdown: undefined },
+      message: 'AI 返回的 Markdown 存在结构异常，已保留原正文，请在「更新依据」中核对。',
+    }
+  }
   if (
     !current() ||
     !path ||
@@ -58,11 +83,17 @@ export async function applyJournalEvidence(
     before.day.date !== view.today ||
     view.day.date !== view.today
   )
-    return synthesized ? { view: unappliedView(), pendingSynthesis: synthesized } : { view }
+    return synthesized
+      ? { view: unappliedView(), pendingSynthesis: { markdown: synthesized, baseContent } }
+      : { view }
   try {
-    const base = snapshot?.content ?? stripCclinkMarkdownMetadata(view.markdown ?? '')
+    const base = baseContent
     const updated = synthesized ?? appendJournalEvidence(base, before.day, view.day)
-    if (base === updated) return { view: { ...view, synthesizedMarkdown: undefined } }
+    if (base === updated)
+      return {
+        view: { ...view, synthesizedMarkdown: undefined },
+        ...(synthesized ? { synthesisApplied: true } : {}),
+      }
     // The first read can finish before the shared editor has mounted.
     for (let frame = 0; current() && frame < 60; frame++) {
       const file = useEditorStore.getState().files[path]
@@ -70,7 +101,9 @@ export async function applyJournalEvidence(
       await new Promise(requestAnimationFrame)
     }
     if (!current())
-      return synthesized ? { view: unappliedView(), pendingSynthesis: synthesized } : { view }
+      return synthesized
+        ? { view: unappliedView(), pendingSynthesis: { markdown: synthesized, baseContent } }
+        : { view }
     const store = useEditorStore.getState()
     const file = store.files[path]
     if (
@@ -88,10 +121,9 @@ export async function applyJournalEvidence(
     ) {
       return {
         view: unappliedView(),
-        ...(synthesized ? { pendingSynthesis: synthesized } : {}),
-        message: synthesized
-          ? '正文正在编辑或已变化，AI 整理的更新尚未覆盖当前正文，可点击上方按钮应用或查看「更新依据」。'
-          : '正文正在编辑或已变化，新增提交只保留在「更新依据」中。',
+        ...(synthesized
+          ? { pendingSynthesis: { markdown: synthesized, baseContent } }
+          : { message: '正文正在编辑或已变化，新增提交只保留在「更新依据」中。' }),
       }
     }
     store.updateContent(path, updated)
@@ -104,6 +136,7 @@ export async function applyJournalEvidence(
           synthesizedMarkdown: undefined,
           markdown: useEditorStore.getState().files[path]?.savedContent ?? updated,
         },
+        ...(synthesized ? { synthesisApplied: true } : {}),
       }
     }
     // Never leave an unseen generated edit in the editor on a failed save.
@@ -115,8 +148,9 @@ export async function applyJournalEvidence(
   }
   return {
     view: unappliedView(),
-    ...(synthesized ? { pendingSynthesis: synthesized } : {}),
-    message: '未能自动补入进展，请在「更新依据」中核对。',
+    ...(synthesized
+      ? { pendingSynthesis: { markdown: synthesized, baseContent } }
+      : { message: '未能自动补入进展，请在「更新依据」中核对。' }),
   }
 }
 
@@ -124,20 +158,42 @@ export async function applyJournalEvidence(
 export async function applyPendingSynthesisDocument(
   path: string,
   markdown: string,
-): Promise<boolean> {
+  baseContent?: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!analyzeEditableMarkdown(markdown).safeToSave) {
+    return { ok: false, reason: 'AI 整理结果存在 Markdown 结构异常，未覆盖正文。' }
+  }
   const store = useEditorStore.getState()
   const file = store.files[path]
-  if (!file || file.loading || file.saving || file.externalContent !== undefined) return false
+  if (!file || file.loading || file.saving) {
+    return { ok: false, reason: '编辑器尚未就绪，请稍后重试。' }
+  }
+  if (file.dirty || file.error || file.externalContent !== undefined) {
+    return {
+      ok: false,
+      reason: '当前正文有未保存的编辑或外部冲突，请先保存后再应用或重新点击「AI 整理今日文档」。',
+    }
+  }
+  if (baseContent !== undefined && file.savedContent !== baseContent) {
+    return {
+      ok: false,
+      reason:
+        '正文在 AI 整理后已保存新改动，为避免覆盖你的内容，请改点「更多 → AI 整理今日文档」基于最新正文重新整理。',
+    }
+  }
+  if (file.savedContent === markdown) {
+    return { ok: true }
+  }
   const prev = file.currentContent
   store.updateContent(path, markdown)
   if (await saveJournalDocument(path)) {
     useToastStore.getState().show('已应用 AI 综合整理结果并保存', 'success')
-    return true
+    return { ok: true }
   }
   const latest = useEditorStore.getState().files[path]
   if (latest?.sessionId === file.sessionId && latest.currentContent === markdown && latest.dirty)
     store.updateContent(path, prev)
-  return false
+  return { ok: false, reason: '无法保存 AI 整理结果，请先处理编辑器中的保存提示。' }
 }
 
 /** Write the open day before leaving it. The draft and its error stay in EditorStore on failure. */
