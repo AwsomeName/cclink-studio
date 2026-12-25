@@ -453,9 +453,23 @@ it('hangs delegated sessions below their parent in the dock and the right-hand l
   expect(bySelector('.session-group-children .session-via-tag').textContent).toBe('↳ Claude')
   await click('.session-group-caret')
   expect(bySelector('.session-group-summary.waiting').textContent).toBe('1 待确认')
-  await click('.dock-filters [aria-label="待关注 1"]')
+  // Waiting sessions add no filter of their own.
+  expect(Array.from(host.querySelectorAll('.dock-filters button'), (b) => b.textContent)).toEqual([
+    '全部',
+    '归档0',
+  ])
+  // A match deep in a folded group still shows below its root.
+  await click('[aria-label="搜索项目会话"]')
+  const search = bySelector<HTMLInputElement>('.dock-search input')
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      search,
+      '孙任务',
+    )
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
   expect(titles()).toEqual(['主机会话', '孙任务'])
-  await click('.dock-filters button')
+  await click('[aria-label="退出搜索"]')
   act(() => root.render(<CodexHostSessionsList workspaceRef={hostWorkspace} />))
   expect(host.querySelectorAll('.session-sidebar-row')).toHaveLength(2)
   await click('.session-group-caret')
@@ -704,7 +718,7 @@ it.each(['cclink', 'codexhost'] as const)(
     expect(bySelector('.dock-pin')).toBeTruthy()
     await action('archive')
     expect(Array.from(host.querySelectorAll('.dock-filters button'), (b) => b.textContent)).toEqual(
-      ['全部', '待关注0', '归档1'],
+      ['全部', '归档1'],
     )
     await click('.dock-filters [aria-label="已归档 1"]')
     await click('.dock-session-open')

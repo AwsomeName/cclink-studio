@@ -165,11 +165,10 @@ try {
   for (const width of [320, 284, 273, 200, 160]) {
     await resizeSidebar(width)
     const filters = dock.locator('.dock-filters')
-    assert.equal(await filters.locator('button').count(), 3)
+    assert.equal(await filters.locator('button').count(), 2)
     const all = await filter('全部').boundingBox()
     const archived = await filter('归档').boundingBox()
-    // Three columns can differ by a layout subpixel.
-    assert(Math.abs(all.width - archived.width) < 0.1, 'equal filter widths at ' + width)
+    assert.equal(all.width, archived.width, 'equal filter widths at ' + width)
     const track = await filters.boundingBox()
     const row = await dock.locator('.dock-session-row').first().boundingBox()
     assert.equal(track.x, row.x)

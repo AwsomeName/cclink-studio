@@ -73,7 +73,6 @@
 }
 .dock-heading span,
 .dock-group,
-.dock-attention-count,
 .dock-archive-count {
   font-weight: 400;
   font-size: 11px;
@@ -101,7 +100,7 @@
 }
 .dock-filters {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   flex: none;
   gap: 3px;
   margin: 0 var(--dock-inset) 7px;
@@ -443,7 +442,6 @@
   .project-sessions-dock header:has(.dock-counts) button:not(.dock-heading) {
     width: 20px;
   }
-  .dock-attention-count,
   .dock-heading span {
     display: none;
   }

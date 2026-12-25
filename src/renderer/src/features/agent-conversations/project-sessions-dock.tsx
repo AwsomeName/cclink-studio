@@ -162,10 +162,7 @@ function CompactSessionRow({
   const commands = sessionCommands[target.kind]
   const rename = 'rename' in commands ? commands.rename : undefined
   const openId = archived && 'restore' in commands ? commands.restore : commands.open
-  const onExecuted = (
-    commandId: string,
-    workspace = captureActiveWorkspaceTarget(),
-  ) => {
+  const onExecuted = (commandId: string, workspace = captureActiveWorkspaceTarget()) => {
     if (!isWorkspaceTargetCurrent(workspace)) return
     if (commandId === commands.pin) {
       const list = row.current?.closest('.dock-session-list')
@@ -178,8 +175,7 @@ function CompactSessionRow({
     if (commandId !== openId) return
     const isSelected = () => {
       if (!isWorkspaceTargetCurrent(workspace)) return false
-      if (target.kind === 'remote-thread')
-        return useCclinkStore.getState().selectedSessionId === id
+      if (target.kind === 'remote-thread') return useCclinkStore.getState().selectedSessionId === id
       if (target.kind === 'codexhost-thread')
         return (
           workspace.ref.kind === 'remote' &&
@@ -192,8 +188,10 @@ function CompactSessionRow({
       const { page, hubSource } = useAppPageStore.getState()
       const activeSource = page === 'project-hub' ? (hubSource ?? null) : undefined
       if (activeSource !== (conversation.hubSource ?? undefined)) return false
-      return selectedProjectConversation(state, workspace.ref, conversation.hubSource ?? undefined)
-        ?.id === id
+      return (
+        selectedProjectConversation(state, workspace.ref, conversation.hubSource ?? undefined)
+          ?.id === id
+      )
     }
     if (isSelected()) afterOpen(archived, isSelected)
   }
@@ -557,8 +555,7 @@ function DockContent({
   /** Loads sessions older than the listed ones. */
   more?: React.ReactNode
 }): React.ReactElement {
-  const [view, setView] = useState<'all' | 'attention' | 'archived'>('all')
-  const showArchived = view === 'archived'
+  const [showArchived, setShowArchived] = useState(false)
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
   const projection = projectSessions(
@@ -575,7 +572,7 @@ function DockContent({
   const resetFilters = () => {
     setSearch(false)
     setQuery('')
-    setView('all')
+    setShowArchived(false)
   }
   const afterOpen = (archived: boolean, shouldFocus: () => boolean) => {
     if (archived) resetFilters()
@@ -594,13 +591,11 @@ function DockContent({
   const other = showArchived ? current : closed
   const searching = !!query.trim()
   const matching = (session: LogicalSession<DockSession>) =>
-    (view !== 'attention' || !!session.badge) &&
-    (!searching || session.segments.some((row) => row.matches(query)))
+    session.segments.some((row) => row.matches(query))
   const narrow = (groups: SessionGroup<DockSession>[]) =>
-    searching || view === 'attention' ? filterSessionGroups(groups, matching) : groups
+    searching ? filterSessionGroups(groups, matching) : groups
   const rows: DockGroup[] = expanded ? narrow(visible) : []
-  const matchesElsewhere =
-    expanded && !rows.length && searching && view !== 'attention' ? narrow(other).length : 0
+  const matchesElsewhere = expanded && !rows.length && searching ? narrow(other).length : 0
   return (
     <>
       <header>
@@ -631,27 +626,18 @@ function DockContent({
           <div className="dock-filters" role="group" aria-label="筛选项目会话">
             <button
               type="button"
-              aria-pressed={view === 'all'}
+              aria-pressed={!showArchived}
               title="全部未归档会话"
-              onClick={() => setView('all')}
+              onClick={() => setShowArchived(false)}
             >
               全部
-            </button>
-            <button
-              type="button"
-              aria-label={'待关注 ' + attention}
-              aria-pressed={view === 'attention'}
-              title={summary || '没有待关注的会话'}
-              onClick={() => setView('attention')}
-            >
-              待关注<span className="dock-attention-count">{attention}</span>
             </button>
             <button
               type="button"
               aria-label={'已归档 ' + closedCount}
               aria-pressed={showArchived}
               title={'已归档 ' + closedCount}
-              onClick={() => setView('archived')}
+              onClick={() => setShowArchived(true)}
             >
               归档<span className="dock-archive-count">{closedCount}</span>
             </button>
@@ -722,25 +708,19 @@ function DockContent({
             )}
             {!rows.length && !notice && (
               <div className="dock-empty">
-                {searching
-                  ? '没有匹配的会话'
-                  : view === 'attention'
-                    ? '暂无待关注会话'
-                    : showArchived
-                      ? '暂无已归档会话'
-                      : '暂无项目会话'}
+                {searching ? '没有匹配的会话' : showArchived ? '暂无已归档会话' : '暂无项目会话'}
                 {matchesElsewhere > 0 && (
-                  <button type="button" onClick={() => setView(showArchived ? 'all' : 'archived')}>
+                  <button type="button" onClick={() => setShowArchived(!showArchived)}>
                     查看{showArchived ? '未归档' : '已归档'}中的 {matchesElsewhere} 条匹配
                   </button>
                 )}
-                {!searching && view === 'all' && (
+                {!searching && !showArchived && (
                   <>
                     <button type="button" onClick={newConversation}>
                       + 新建项目会话
                     </button>
                     {closedCount > 0 && (
-                      <button type="button" onClick={() => setView('archived')}>
+                      <button type="button" onClick={() => setShowArchived(true)}>
                         查看已归档 ({closedCount})
                       </button>
                     )}
@@ -748,7 +728,7 @@ function DockContent({
                 )}
               </div>
             )}
-            {view === 'all' && more}
+            {!showArchived && more}
           </div>
         </div>
       )}
