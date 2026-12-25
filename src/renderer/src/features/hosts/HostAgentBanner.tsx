@@ -13,7 +13,9 @@ export function HostAgentBanner(): React.ReactElement | null {
         <span>对话按当前权限档位在这台电脑上执行。</span>
       </div>
     )
-  if (!entry.ssh && !entry.codexhost)
+  const codexhost =
+    entry.codexhost?.machine.originKind === 'loopback' ? undefined : entry.codexhost
+  if (!entry.ssh && !codexhost)
     return (
       <div className="hosts-banner">
         <strong>当前主机：{entry.name}</strong>
@@ -32,10 +34,10 @@ export function HostAgentBanner(): React.ReactElement | null {
           type="button"
           className="hosts-link"
           onClick={() =>
-            entry.codexhost
+            codexhost
               ? openHostDialog({
                   kind: 'confirm-codexhost-ai',
-                  machineId: entry.codexhost.machine.id,
+                  machineId: codexhost.machine.id,
                   name: entry.name,
                 })
               : openHostDialog({ kind: 'confirm-ai', id: entry.ssh!.id })

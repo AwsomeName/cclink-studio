@@ -715,8 +715,8 @@ export class CodexHostSessionService {
    * conflicting with the UI's `watch()` calls.
    */
   pinMachine(machineId: string): () => void {
-    if (this.disposed) return () => {}
-    this.connection(machineId)
+    // An offline or rate-limited link must stay pinned, or waiting could never see it recover.
+    if (this.disposed || !this.options.connections.get(machineId)) return () => {}
     this.pinnedMachines.set(machineId, (this.pinnedMachines.get(machineId) ?? 0) + 1)
     this.syncWatchedLinks()
     let released = false
@@ -758,6 +758,9 @@ export class CodexHostSessionService {
     if (first === 'ready') return
     if (first === 'fail') throw failError()
     await this.prepareMachine(machineId)
+    // Preparing may take seconds: never start a stream for a removed machine or a closed service.
+    this.connection(machineId)
+    if (this.disposed) throw failError()
     if (!this.links.has(machineId)) this.startLink(machineId)
     const afterPrepare = checkState()
     if (afterPrepare === 'ready') return

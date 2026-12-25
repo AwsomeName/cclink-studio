@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isLanAddress } from '../../shared/hosts'
-import { HostService, probeSshBanner, type HostServiceOptions } from './host-service'
+import { execFileSync } from 'node:child_process'
+import { HostService, probeSshBanner, REMOTE_INSTALL_KEY_CMD, type HostServiceOptions } from './host-service'
 
 const SECRET = 'p@ss word$1'
 let root: string
@@ -454,6 +455,118 @@ describe('HostService', () => {
     await reloaded.removeCodexHostPolicy(machineId)
     expect(reloaded.isCodexHostAllowedForAi(machineId)).toBe(false)
   })
+})
+
+describe('shared production mark of a linked host', () => {
+  const machineId = '11111111-1111-4111-8111-111111111111'
+  const linked = { ...input, links: { codexhost: machineId } }
+  const mark = (hosts: HostService, value: boolean) =>
+    hosts.setCodexHostFlag({ machineId, flag: 'production', value })
+
+  it('protects SSH commands when only the CodexHost side was marked', async () => {
+    const hosts = service()
+    await hosts.load()
+    await mark(hosts, true)
+    const created = await hosts.create(linked)
+    // A production machine is never handed over by default, even on the LAN.
+    expect(created).toMatchObject({ production: true, allowAi: false })
+    expect(hosts.production().match('192.168.1.8')).toBe('gpu')
+
+    // Unpairing keeps the protection; the user lifts it explicitly.
+    await hosts.removeCodexHostPolicy(machineId)
+    expect(hosts.production().match('192.168.1.8')).toBe('gpu')
+  })
+
+  it('clears the mark on both sides from the edit form, but not when linking', async () => {
+    const hosts = service()
+    await hosts.load()
+    await mark(hosts, true)
+    const created = await hosts.create(input)
+    await hosts.update({ ...linked, id: created.id })
+    expect(hosts.codexHostProduction(machineId).production).toBe(true)
+    await hosts.update({ ...linked, id: created.id })
+    expect(hosts.codexHostProduction(machineId).production).toBe(false)
+    expect(hosts.production().any).toBe(false)
+
+    await mark(hosts, true)
+    const lifted = await hosts.setFlag({ id: created.id, flag: 'production', value: false })
+    expect(lifted.production).toBe(false)
+    expect(hosts.codexHostProduction(machineId).production).toBe(false)
+  })
+
+  it('honours any production SSH host that links the same machine', async () => {
+    const hosts = service()
+    await hosts.load()
+    await hosts.create(linked)
+    await hosts.create({ ...linked, name: 'prod', production: true })
+    expect(hosts.codexHostProduction(machineId).production).toBe(true)
+  })
+
+  it('does not hand over this computer or a host whose chat cannot be enabled', async () => {
+    const allow = { machineId, flag: 'allowAi', value: true, riskAccepted: true } as const
+    const own = service({
+      codexHostMachines: () => [{ id: machineId, name: '本机', originKind: 'loopback' }],
+    })
+    await own.load()
+    await expect(own.setCodexHostFlag(allow)).rejects.toThrow('本机')
+    const failing = service({
+      onCodexHostAllowAiEnabled: () => {
+        throw new Error('无法保存')
+      },
+    })
+    await failing.load()
+    await expect(failing.setCodexHostFlag(allow)).rejects.toThrow('无法保存')
+    expect(failing.isCodexHostAllowedForAi(machineId)).toBe(false)
+  })
+})
+
+describe('passwordless setup safety', () => {
+  it.each([
+    ['ssh: connect to host 1.2.3.4 port 22: Connection refused', '拒绝连接'],
+    ['u@jump: Permission denied (publickey).\nConnection closed by UNKNOWN port 65535', '跳板机'],
+  ])('sends no password when the host was not reached: %s', async (stderr, message) => {
+    const runCommand = vi.fn(async (_file: string, _args: string[]) => ({ ok: false, stderr }))
+    const hosts = service({ runCommand })
+    await hosts.load()
+    const { id } = await hosts.create(withPassword)
+    await expect(hosts.setupPasswordless({ id })).rejects.toThrow(message)
+    expect(runCommand).toHaveBeenCalledOnce()
+    // A shared connection would succeed without proving that the key works.
+    expect(runCommand.mock.calls[0]![1]).toContain('ControlPath=none')
+    expect(secrets.size).toBe(1)
+  })
+
+  it('never overwrites a private key whose public half is missing', async () => {
+    const sshDir = join(root, '.ssh-private')
+    await mkdir(sshDir)
+    await writeFile(join(sshDir, 'id_ed25519'), 'PRIVATE')
+    tools.push('ssh-keygen')
+    const runCommand = vi.fn(async () => ({ ok: false, stderr: 'Permission denied' }))
+    const hosts = service({ sshDir, runCommand })
+    await hosts.load()
+    const { id } = await hosts.create(withPassword)
+    await expect(hosts.setupPasswordless({ id })).rejects.toThrow('缺少可用的公钥')
+    expect(runCommand).toHaveBeenCalledOnce()
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'appends the key on its own line and only once',
+    async () => {
+      const file = join(root, '.ssh', 'authorized_keys')
+      const install = () =>
+        execFileSync('/bin/sh', ['-c', REMOTE_INSTALL_KEY_CMD], {
+          env: { ...process.env, HOME: root },
+          input: 'ssh-ed25519 NEW me\n',
+        })
+      install()
+      expect(await readFile(file, 'utf8')).toBe('ssh-ed25519 NEW me\n')
+      await writeFile(file, 'ssh-rsa OLD other')
+      install()
+      install()
+      expect(await readFile(file, 'utf8')).toBe('ssh-rsa OLD other\nssh-ed25519 NEW me\n')
+      expect((await stat(file)).mode & 0o777).toBe(0o600)
+    },
+  )
 })
 
 describe('probeSshBanner', () => {

@@ -23,6 +23,8 @@ export const MAX_DELEGATE_PARALLEL_SESSIONS = 12
 const MAX_REPLY_CHARS = 24_000
 const MAX_COMMAND_OUTPUT_CHARS = 1_500
 const POLL_FALLBACK_MS = 3_000
+/** A streaming turn emits many events; never turn each one into a remote read. */
+const MIN_REFRESH_GAP_MS = 400
 const MAX_TRACKED_SESSIONS = 500
 const DELEGATION_ORIGIN_TAG = '[CCLink Studio 跨主机任务]'
 
@@ -137,10 +139,8 @@ export interface CodexHostDelegationServiceOptions {
   provider: () => CodexHostDelegationProviderPort | null
   sessions: () => CodexHostDelegationSessionsPort | null
   hosts: () => CodexHostDelegationHostPolicyPort | null
-  /** Optional local node ID for self-loop protection. */
-  localNodeId?: () => string | null
-  /** Optional machine node ID lookup for self-loop protection. */
-  remoteNodeId?: (machineId: string) => string | undefined
+  /** True when the connection's current address belongs to this computer (self-loop protection). */
+  isThisMachine?: (machineId: string) => boolean
   /** Allow targeting loopback hosts (only for controlled local integration tests). */
   allowLoopbackSelf?: boolean
   now?: () => number
@@ -152,6 +152,8 @@ interface TrackedDelegation {
   machineName: string
   workspacePath: string
   harness: string
+  /** Submitted here but not yet seen in a snapshot: an older finished turn is not its result. */
+  pendingTurnId?: string
 }
 
 function normalizeText(value: string): string {
@@ -173,6 +175,27 @@ function remoteRefFor(machineId: string, path: string): RemoteWorkspaceRef {
     endpointId: machineId,
     workspaceId: path,
     path,
+  }
+}
+
+function emptySnapshot(
+  meta: TrackedDelegation,
+  facts: Partial<DelegatedSessionSnapshot> = {},
+): DelegatedSessionSnapshot {
+  return {
+    sessionId: meta.sessionId,
+    machineId: meta.machineId,
+    machineName: meta.machineName,
+    workspacePath: meta.workspacePath,
+    harness: meta.harness,
+    status: 'unknown',
+    link: 'offline',
+    turnCount: 0,
+    reply: '',
+    recentCommands: [],
+    changedFiles: [],
+    pendingInteractions: [],
+    ...facts,
   }
 }
 
@@ -335,11 +358,29 @@ export class CodexHostDelegationService {
     if (machine.originKind === 'loopback') {
       throw new Error(`主机「${machine.name}」指向本机回环地址，已禁止自我委派以防止循环`)
     }
-    const localId = this.options.localNodeId?.()
-    const remoteId = this.options.remoteNodeId?.(machine.id)
-    if (localId && remoteId && localId === remoteId) {
-      throw new Error(`主机「${machine.name}」与本机为同一节点，已禁止自我委派以防止循环`)
+    if (this.options.isThisMachine?.(machine.id)) {
+      throw new Error(`主机「${machine.name}」的地址就是本机，已禁止自我委派以防止循环`)
     }
+  }
+
+  /** For a machine already bound to a session: never falls back to name matching. */
+  private authorizedMachineById(machineId: string): CodexHostMachine {
+    const { provider, hosts } = this.requirePorts()
+    const machine = provider.listMachines().find((item) => item.id === machineId)
+    if (!machine) throw new Error('该会话所属的远程主机已移除，请重新配对后再试')
+    this.assertNotSelfLoop(machine)
+    if (!hosts.isCodexHostAllowedForAi(machineId)) {
+      throw new Error(
+        `远程主机「${machine.name}」尚未授权给 AI 使用。请先在 Studio 左上角「主机」中选中该主机并打开「交给 AI 使用」。`,
+      )
+    }
+    return machine
+  }
+
+  /** Connecting and resolving can take long enough for the user to cancel or withdraw access. */
+  private assertMaySubmit(machineId: string, signal?: AbortSignal): void {
+    if (signal?.aborted) throw new Error('本轮已取消，内容未发送到远程主机')
+    this.authorizedMachineById(machineId)
   }
 
   /** Resolves a host by exact machineId or unambiguous name/alias match, enforcing AI authorization. */
@@ -357,6 +398,7 @@ export class CodexHostDelegationService {
       throw new Error('当前没有已配对的 CodexHost 远程主机，请先在「设置 → CodexHost」中配对')
     }
 
+    const wanted = normalizeText(query)
     const withMeta = allMachines.map((machine) => ({
       machine,
       aliases: hosts.linkedAliasesForCodexHost?.(machine.id) ?? [],
@@ -366,20 +408,18 @@ export class CodexHostDelegationService {
     let matched = withMeta.filter((item) => item.machine.id === query)
     // 2. Exact normalized name or linked alias
     if (!matched.length) {
-      const norm = normalizeText(query)
       matched = withMeta.filter(
         (item) =>
-          normalizeText(item.machine.name) === norm ||
-          item.aliases.some((alias) => normalizeText(alias) === norm),
+          normalizeText(item.machine.name) === wanted ||
+          item.aliases.some((alias) => normalizeText(alias) === wanted),
       )
     }
-    // 3. Unique substring match on name or alias
-    if (!matched.length) {
-      const norm = normalizeText(query)
+    // 3. Unique substring match on name or alias. "-" normalizes to nothing and must match nothing.
+    if (!matched.length && wanted) {
       matched = withMeta.filter(
         (item) =>
-          normalizeText(item.machine.name).includes(norm) ||
-          item.aliases.some((alias) => normalizeText(alias).includes(norm)),
+          normalizeText(item.machine.name).includes(wanted) ||
+          item.aliases.some((alias) => normalizeText(alias).includes(wanted)),
       )
     }
 
@@ -728,44 +768,29 @@ export class CodexHostDelegationService {
         }
       }
 
+      this.assertMaySubmit(machine.id, input.signal)
+      const facts = { machineId: machine.id, machineName: machine.name, workspacePath, harness }
       let submittedTurnId: string | undefined
       if (sessionId) {
-        this.rememberSession({
-          sessionId,
-          machineId: machine.id,
-          machineName: machine.name,
-          workspacePath,
-          harness,
-        })
         const receipt = await this.sendInFlightGuarded(sessionId, () =>
           sessions.sendMessage({ sessionId: sessionId!, text: prompt }),
         )
         submittedTurnId = receipt.turnId
       } else {
-        const created = await sessions.createSession({ ref, harness, text: prompt })
+        const created = await sessions
+          .createSession({ ref, harness, text: prompt })
+          .catch((error) => {
+            // The thread exists even though its first turn is unconfirmed: keep it addressable.
+            const createdId =
+              error instanceof CodexHostSessionError ? error.delivery?.createdSessionId : undefined
+            if (createdId) this.rememberSession({ sessionId: createdId, ...facts })
+            throw error
+          })
         sessionId = scopedSessionId(created.id) ? created.id : sessionKey(created)
         submittedTurnId = created.turnId
-        this.rememberSession({
-          sessionId,
-          machineId: machine.id,
-          machineName: machine.name,
-          workspacePath,
-          harness,
-        })
       }
 
-      if (input.wait === false) {
-        const view = await sessions.readSession(sessionId, false, true)
-        return this.formatSessionView(view, machine.name, false, submittedTurnId)
-      }
-
-      const [finalSnapshot] = await this.waitSessions({
-        sessionIds: [sessionId],
-        expectedTurns: submittedTurnId ? { [sessionId]: submittedTurnId } : undefined,
-        timeoutMs: input.timeoutMs,
-        signal: input.signal,
-      })
-      return finalSnapshot!
+      return await this.followSubmitted({ sessionId, ...facts }, submittedTurnId, input)
     } finally {
       release()
     }
@@ -789,7 +814,7 @@ export class CodexHostDelegationService {
       throw new Error('检测到嵌套跨主机委派任务标记，已拦截以防止循环委派')
     }
     const meta = await this.resolveAuthorizedTrackedSession(input.sessionId)
-    const { machine } = this.resolveAuthorizedMachine(meta.machineId)
+    const machine = this.authorizedMachineById(meta.machineId)
     if (!sessions.isChatEnabled(machine.id)) {
       throw new Error(`远程主机「${machine.name}」的远程对话权限已关闭，无法继续发送`)
     }
@@ -797,23 +822,60 @@ export class CodexHostDelegationService {
     const release = sessions.pinMachine(machine.id)
     try {
       await sessions.ensureMachineOnline(machine.id, { timeoutMs: 15_000, signal: input.signal })
+      this.assertMaySubmit(machine.id, input.signal)
       const receipt = await this.sendInFlightGuarded(meta.sessionId, () =>
         sessions.sendMessage({ sessionId: meta.sessionId, text: message }),
       )
-      if (input.wait === false) {
-        const view = await sessions.readSession(meta.sessionId, false, true)
-        return this.formatSessionView(view, machine.name, false, receipt.turnId)
-      }
-      const [finalSnapshot] = await this.waitSessions({
-        sessionIds: [meta.sessionId],
-        expectedTurns: receipt.turnId ? { [meta.sessionId]: receipt.turnId } : undefined,
-        timeoutMs: input.timeoutMs,
-        signal: input.signal,
-      })
-      return finalSnapshot!
+      return await this.followSubmitted(meta, receipt.turnId, input)
     } finally {
       release()
     }
+  }
+
+  /**
+   * The remote already accepted the turn. Whatever happens while reading it back, the caller must
+   * get the sessionId; an error here would make an Agent submit the same work again.
+   */
+  private async followSubmitted(
+    session: TrackedDelegation,
+    turnId: string | undefined,
+    input: { wait?: boolean; timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<DelegatedSessionSnapshot> {
+    const { sessions } = this.requirePorts()
+    const meta: TrackedDelegation = { ...session, pendingTurnId: turnId }
+    this.rememberSession(meta)
+    try {
+      if (input.wait === false) {
+        const view = await sessions.readSession(meta.sessionId, false, true)
+        return this.settlePending(meta, view, turnId)
+      }
+      const [snapshot] = await this.waitSessions({
+        sessionIds: [meta.sessionId],
+        expectedTurns: turnId ? { [meta.sessionId]: turnId } : undefined,
+        timeoutMs: input.timeoutMs,
+        signal: input.signal,
+      })
+      return snapshot!
+    } catch (error) {
+      return emptySnapshot(meta, {
+        status: 'unknown',
+        error: error instanceof Error ? error.message : String(error),
+        actionHint:
+          '任务已提交到远端，但暂时读不到进度。请用此 sessionId 调用 codexhost_delegate_wait 或 codexhost_delegate_read 核对，不要重新发起。',
+      })
+    }
+  }
+
+  /** Formats a view and forgets the pending turn once the remote has listed it. */
+  private settlePending(
+    meta: TrackedDelegation,
+    view: CodexHostSessionView,
+    expectedTurnId = this.tracked.get(meta.sessionId)?.pendingTurnId,
+  ): DelegatedSessionSnapshot {
+    const current = this.tracked.get(meta.sessionId)
+    if (current?.pendingTurnId && view.turns.some((turn) => turn.id === current.pendingTurnId))
+      current.pendingTurnId = undefined
+    return this.formatSessionView(view, meta.machineName, false, expectedTurnId)
   }
 
   /** Reads the latest authoritative snapshot of a remote session on an authorized host. */
@@ -823,11 +885,10 @@ export class CodexHostDelegationService {
   }): Promise<DelegatedSessionSnapshot> {
     const { sessions } = this.requirePorts()
     const meta = await this.resolveAuthorizedTrackedSession(input.sessionId)
-    const { machine } = this.resolveAuthorizedMachine(meta.machineId)
-    const release = sessions.pinMachine(machine.id)
+    const release = sessions.pinMachine(meta.machineId)
     try {
       const view = await sessions.readSession(meta.sessionId, false, true)
-      return this.formatSessionView(view, machine.name)
+      return this.settlePending(meta, view)
     } finally {
       release()
     }
@@ -850,15 +911,16 @@ export class CodexHostDelegationService {
       throw new Error(`单次最多同时等待 ${MAX_DELEGATE_PARALLEL_SESSIONS} 个远程会话`)
     }
 
-    const metas: Array<{ meta: TrackedDelegation; machineName: string }> = []
+    // Two spellings of one session (raw thread id and scoped key) must not be counted twice.
+    const resolved = new Map<string, TrackedDelegation>()
     for (const id of ids) {
       const meta = await this.resolveAuthorizedTrackedSession(id)
-      const { machine } = this.resolveAuthorizedMachine(meta.machineId)
-      metas.push({ meta, machineName: machine.name })
+      resolved.set(meta.sessionId, meta)
     }
+    const metas = [...resolved.values()]
 
-    const machineIds = [...new Set(metas.map((item) => item.meta.machineId))]
-    const releases = machineIds.map((machineId) => sessions.pinMachine(machineId))
+    const machineIds = [...new Set(metas.map((meta) => meta.machineId))]
+    const releases: Array<() => void> = []
     const timeoutMs = Math.min(
       Math.max(1_000, input.timeoutMs ?? DEFAULT_DELEGATE_WAIT_MS),
       MAX_DELEGATE_WAIT_MS,
@@ -868,61 +930,39 @@ export class CodexHostDelegationService {
     const latest = new Map<string, DelegatedSessionSnapshot>()
     const settledIds = new Set<string>()
 
-    const refreshOne = async (meta: TrackedDelegation, machineName: string): Promise<void> => {
-      const expectedTurnId = input.expectedTurns?.[meta.sessionId]
+    const refreshOne = async (meta: TrackedDelegation): Promise<void> => {
       try {
+        // Withdrawing "交给 AI 使用" also stops a wait that is already running.
+        this.authorizedMachineById(meta.machineId)
         const view = await sessions.readSession(meta.sessionId, false, true)
-        const snap = this.formatSessionView(view, machineName, false, expectedTurnId)
+        const snap = this.settlePending(meta, view, input.expectedTurns?.[meta.sessionId])
         latest.set(meta.sessionId, snap)
         if (isTerminalOrActionable(snap.status)) settledIds.add(meta.sessionId)
       } catch (error) {
-        if (
-          error instanceof CodexHostSessionError &&
-          ['OFFLINE', 'STALE'].includes(error.code)
-        ) {
-          // Transient drop during reconnect: keep waiting until deadline.
-          if (!latest.has(meta.sessionId)) {
-            latest.set(meta.sessionId, {
-              sessionId: meta.sessionId,
-              machineId: meta.machineId,
-              machineName,
-              workspacePath: meta.workspacePath,
-              harness: meta.harness,
-              status: 'offline',
-              link: 'reconnecting',
-              turnCount: 0,
-              reply: '',
-              recentCommands: [],
-              changedFiles: [],
-              pendingInteractions: [],
-              error: error.message,
-              actionHint: '远程连接暂时中断，正在等待自动重连。',
-            })
-          }
+        const message = error instanceof Error ? error.message : String(error)
+        const code = error instanceof CodexHostSessionError ? error.code : undefined
+        // A superseded read says nothing about the connection. The next round reads again.
+        if (code === 'STALE') return
+        if (code === 'OFFLINE') {
+          // Transient drop during reconnect: keep waiting, but never report it as still running.
+          latest.set(meta.sessionId, {
+            ...(latest.get(meta.sessionId) ?? emptySnapshot(meta)),
+            status: 'offline',
+            link: 'reconnecting',
+            error: message,
+            actionHint: '远程连接暂时中断，正在等待自动重连。',
+          })
           return
         }
-        latest.set(meta.sessionId, {
-          sessionId: meta.sessionId,
-          machineId: meta.machineId,
-          machineName,
-          workspacePath: meta.workspacePath,
-          harness: meta.harness,
-          status: 'failed',
-          link: 'offline',
-          turnCount: 0,
-          reply: '',
-          recentCommands: [],
-          changedFiles: [],
-          pendingInteractions: [],
-          error: error instanceof Error ? error.message : String(error),
-        })
+        latest.set(meta.sessionId, emptySnapshot(meta, { status: 'failed', error: message }))
         settledIds.add(meta.sessionId)
       }
     }
 
     try {
+      for (const machineId of machineIds) releases.push(sessions.pinMachine(machineId))
       // Initial authoritative read for all sessions in parallel.
-      await Promise.all(metas.map(({ meta, machineName }) => refreshOne(meta, machineName)))
+      await Promise.all(metas.map(refreshOne))
 
       while (settledIds.size < metas.length && !input.signal?.aborted) {
         const remaining = deadline - this.now()
@@ -936,31 +976,19 @@ export class CodexHostDelegationService {
         )
         if (input.signal?.aborted) break
 
-        await Promise.all(
-          metas
-            .filter(({ meta }) => !settledIds.has(meta.sessionId))
-            .map(({ meta, machineName }) => refreshOne(meta, machineName)),
-        )
+        await Promise.all(metas.filter((meta) => !settledIds.has(meta.sessionId)).map(refreshOne))
       }
 
       const timedOut = settledIds.size < metas.length && !input.signal?.aborted
-      return metas.map(({ meta, machineName }) => {
+      return metas.map((meta) => {
         const snap = latest.get(meta.sessionId)
-        if (!snap) {
+        if (!snap)
+          return emptySnapshot(meta, { actionHint: '未能读取远程会话状态，请稍后重试。' })
+        if (timedOut && snap.status === 'offline') {
           return {
-            sessionId: meta.sessionId,
-            machineId: meta.machineId,
-            machineName,
-            workspacePath: meta.workspacePath,
-            harness: meta.harness,
-            status: 'unknown',
-            link: 'offline',
-            turnCount: 0,
-            reply: '',
-            recentCommands: [],
-            changedFiles: [],
-            pendingInteractions: [],
-            actionHint: '未能读取远程会话状态，请稍后重试。',
+            ...snap,
+            actionHint:
+              '等待已超时，远程主机仍未重连，远端任务状态未知。请稍后用此 sessionId 核对，不要重新发起。',
           }
         }
         if (timedOut && snap.status === 'running') {
@@ -991,14 +1019,15 @@ export class CodexHostDelegationService {
   }): Promise<DelegatedSessionSnapshot> {
     const { sessions } = this.requirePorts()
     const meta = await this.resolveAuthorizedTrackedSession(input.sessionId)
-    const { machine } = this.resolveAuthorizedMachine(meta.machineId)
+    const machine = this.authorizedMachineById(meta.machineId)
     const release = sessions.pinMachine(machine.id)
     try {
       await sessions.ensureMachineOnline(machine.id, { timeoutMs: 15_000, signal: input.signal })
       const view = await sessions.readSession(meta.sessionId, false, true)
       if (!view.activeTurnId || !view.epoch) {
-        return this.formatSessionView(view, machine.name)
+        return this.settlePending(meta, view)
       }
+      this.assertMaySubmit(machine.id, input.signal)
       await sessions.interrupt({
         sessionId: meta.sessionId,
         ref: remoteRefFor(machine.id, view.session.workspacePath),
@@ -1006,7 +1035,7 @@ export class CodexHostDelegationService {
         epoch: view.epoch,
       })
       const after = await sessions.readSession(meta.sessionId, false, true)
-      return this.formatSessionView(after, machine.name)
+      return this.settlePending(meta, after)
     } finally {
       release()
     }
@@ -1068,7 +1097,7 @@ export class CodexHostDelegationService {
     if (!id) throw new Error('sessionId 不能为空')
     const cached = this.tracked.get(id)
     if (cached) {
-      this.resolveAuthorizedMachine(cached.machineId)
+      this.authorizedMachineById(cached.machineId)
       return cached
     }
     const { sessions, provider } = this.requirePorts()
@@ -1077,7 +1106,7 @@ export class CodexHostDelegationService {
       throw new Error('找不到该远程会话或无法核实其所属主机，请先列出已授权主机的项目会话')
     }
     // Enforce host authorization & anti-self-loop BEFORE touching the remote host over the network.
-    const { machine } = this.resolveAuthorizedMachine(knownMachineId)
+    const machine = this.authorizedMachineById(knownMachineId)
     const view = await sessions.readSession(id, false, true)
     const scopedId = scopedSessionId(view.session.id)
       ? view.session.id
@@ -1091,6 +1120,8 @@ export class CodexHostDelegationService {
       workspacePath: view.session.workspacePath,
       harness: view.session.harness,
     }
+    const existing = this.tracked.get(scopedId)
+    if (existing) return existing
     this.rememberSession(meta)
     return meta
   }
@@ -1128,9 +1159,13 @@ export class CodexHostDelegationService {
         return
       }
       signal?.addEventListener('abort', finish, { once: true })
-      const timer = setTimeout(finish, delayMs)
+      const started = Date.now()
+      let timer = setTimeout(finish, delayMs)
       const off = sessions.subscribe((event) => {
-        if (machineIds.has(event.machineId)) finish()
+        if (done || !machineIds.has(event.machineId)) return
+        clearTimeout(timer)
+        const gap = Math.min(delayMs, MIN_REFRESH_GAP_MS) - (Date.now() - started)
+        timer = setTimeout(finish, Math.max(0, gap))
       })
     })
   }

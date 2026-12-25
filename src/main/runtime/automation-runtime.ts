@@ -19,6 +19,7 @@ import { FoodPurchaseToolModule } from '../mcp/modules/food-purchase'
 import { AgyToolModule } from '../mcp/modules/agy'
 import { AgyDelegationService } from '../agent/agy-delegation-service'
 import { CodexHostDelegationService } from '../codexhost/codexhost-delegation-service'
+import { isOwnOrigin } from '../codexhost/codexhost-origin'
 import { CodexHostDelegateToolModule } from '../mcp/modules/codexhost-delegate'
 import { HardwareToolModule } from '../mcp/modules/hardware'
 import { CadToolModule } from '../mcp/modules/cad'
@@ -72,7 +73,10 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
       provider: () => runtime.codexHostRemoteProvider,
       sessions: () => runtime.codexHostSessionService,
       hosts: () => runtime.hostService,
-      remoteNodeId: (machineId) => runtime.codexHostConnections?.get(machineId)?.remoteNodeId,
+      isThisMachine: (machineId) => {
+        const origin = runtime.codexHostConnections?.get(machineId)?.origin
+        return !!origin && isOwnOrigin(origin)
+      },
     })
     runtime.toolHost.registerModule(new CodexHostDelegateToolModule(codexHostDelegation))
     runtime.cclinkRemoteService?.setToolAuthorizationHost(runtime.toolHost)

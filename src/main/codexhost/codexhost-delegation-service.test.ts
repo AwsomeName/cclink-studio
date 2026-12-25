@@ -16,7 +16,7 @@ const MAC_B = '11111111-1111-4111-8111-111111111111'
 const LINUX_C = '22222222-2222-4222-8222-222222222222'
 const LOCAL_LOOP = '33333333-3333-4333-8333-333333333333'
 
-function createHarness() {
+function createHarness(options: { isThisMachine?: (id: string) => boolean } = {}) {
   const machines: CodexHostMachine[] = [
     { id: MAC_B, name: '副Mac-Pro', originKind: 'lan' },
     { id: LINUX_C, name: '编译机 Linux', originKind: 'https' },
@@ -145,6 +145,7 @@ function createHarness() {
     provider: () => provider,
     sessions: () => sessions,
     hosts: () => hosts,
+    ...options,
   })
 
   return { service, sessions, provider, allowed, production, chatEnabled, views, pinned, emit }
@@ -382,5 +383,98 @@ describe('CodexHostDelegationService', () => {
     const { service, production } = createHarness()
     production.add(LINUX_C)
     expect(service.resolveTargetMachineId({ host: 'Linux' })).toBe(LINUX_C)
+  })
+
+  const start = (service: CodexHostDelegationService, extra: object = {}) =>
+    service.startTask({
+      host: '副Mac-Pro',
+      project: 'cclink-studio',
+      task: '检查构建',
+      wait: false,
+      ...extra,
+    })
+
+  it('does not report an older finished turn when wait is called separately after a reuse', async () => {
+    const { service, sessions, views } = createHarness()
+    const first = await start(service)
+    const view = views.get(first.sessionId)!
+    view.activeTurnId = undefined
+    view.turns = [
+      { id: 'turn-1', state: 'completed', items: [{ kind: 'assistant', id: 'a', text: '旧结果' }] },
+    ]
+    sessions.sendMessage = vi.fn(async () => ({ turnId: 'turn-2' }))
+    const again = await start(service, { reuseSession: true })
+    expect(again).toMatchObject({ sessionId: first.sessionId, status: 'running', reply: '' })
+    expect(await service.readSessionSnapshot({ sessionId: first.sessionId })).toMatchObject({
+      status: 'running',
+      reply: '',
+    })
+    setTimeout(() => {
+      view.turns.push({
+        id: 'turn-2',
+        state: 'completed',
+        items: [{ kind: 'assistant', id: 'b', text: '新结果' }],
+      })
+    }, 20)
+    const [done] = await service.waitSessions({ sessionIds: [first.sessionId], timeoutMs: 5_000 })
+    expect(done).toMatchObject({ status: 'completed', reply: '新结果' })
+  })
+
+  it('keeps the sessionId when the turn was accepted but cannot be read back', async () => {
+    const { service, sessions } = createHarness()
+    sessions.readSession = vi.fn(async () => {
+      throw new CodexHostSessionError('OFFLINE', '网络断开')
+    })
+    const result = await start(service)
+    expect(result.sessionId).toMatch(/^ch1:/)
+    expect(result).toMatchObject({ status: 'unknown', error: '网络断开' })
+    expect(result.actionHint).toContain('不要重新发起')
+  })
+
+  it('submits nothing once the run is cancelled or access is withdrawn while connecting', async () => {
+    const { service, sessions, allowed } = createHarness()
+    const controller = new AbortController()
+    sessions.ensureMachineOnline = vi.fn(async () => controller.abort())
+    await expect(start(service, { signal: controller.signal })).rejects.toThrow('已取消')
+    sessions.ensureMachineOnline = vi.fn(async () => {
+      allowed.delete(MAC_B)
+    })
+    await expect(start(service)).rejects.toThrow('尚未授权')
+    expect(sessions.createSession).not.toHaveBeenCalled()
+  })
+
+  it('stops reading a host as soon as its AI access is withdrawn during a wait', async () => {
+    const { service, sessions, allowed, emit, pinned } = createHarness()
+    const { sessionId } = await start(service)
+    vi.mocked(sessions.readSession).mockClear()
+    const waiting = service.waitSessions({ sessionIds: [sessionId], timeoutMs: 5_000 })
+    setTimeout(() => {
+      allowed.delete(MAC_B)
+      emit({ machineId: MAC_B, link: 'online', sessionIds: [sessionId] })
+    }, 20)
+    expect((await waiting)[0]).toMatchObject({ status: 'failed', reply: '' })
+    expect(sessions.readSession).toHaveBeenCalledOnce()
+    expect(pinned.size).toBe(0)
+  })
+
+  it('reports a lost connection as offline, not as still running', async () => {
+    const { service, sessions } = createHarness()
+    const { sessionId } = await start(service)
+    sessions.readSession = vi.fn(async () => {
+      throw new CodexHostSessionError('OFFLINE', '网络断开')
+    })
+    const [later] = await service.waitSessions({ sessionIds: [sessionId], timeoutMs: 1_000 })
+    expect(later).toMatchObject({ status: 'offline' })
+    expect(later!.actionHint).toContain('不要重新发起')
+  })
+
+  it('never matches a host by punctuation only, by a removed id, or on this computer', async () => {
+    const { service, provider } = createHarness({ isThisMachine: (id) => id === LINUX_C })
+    expect(() => service.resolveAuthorizedMachine('-')).toThrow('未找到')
+    expect(() => service.resolveAuthorizedMachine(LINUX_C)).toThrow('地址就是本机')
+    const { sessionId } = await start(service)
+    // A card whose name contains the removed id must not inherit its sessions.
+    provider.listMachines().splice(0, 1, { id: LINUX_C, name: MAC_B, originKind: 'lan' })
+    await expect(service.readSessionSnapshot({ sessionId })).rejects.toThrow('已移除')
   })
 })

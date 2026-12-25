@@ -259,4 +259,32 @@ describe('hosts page', () => {
       riskAccepted: true,
     })
   })
+
+  it('never offers this computer as a cross-host target', async () => {
+    const machineId = '22222222-2222-4222-8222-222222222222'
+    useHostsStore.setState({
+      snapshot: {
+        hosts: [],
+        sshpass: { available: true },
+        codexHostPolicies: { [machineId]: { allowAi: true, production: false } },
+      },
+      collab: {
+        machines: [{ id: machineId, name: '本机 CodexHost', originKind: 'loopback' }],
+        probes: {},
+        shares: [],
+        error: null,
+      },
+      selectedId: `codexhost:${machineId}`,
+    })
+    await render(
+      <>
+        <HostAgentBanner />
+        <HostOverview />
+      </>,
+    )
+    expect(container.textContent).toContain('不能跨主机委派给自己')
+    expect(container.textContent).not.toContain('已交给 AI')
+    await click(document.querySelector<HTMLElement>('[aria-label="交给 AI 使用"]')!)
+    expect(useHostsStore.getState().dialog).toBeNull()
+  })
 })

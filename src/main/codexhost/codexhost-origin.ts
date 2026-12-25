@@ -1,5 +1,6 @@
 import { readRelayRoute } from './relay-v2-link'
 import { isIP } from 'node:net'
+import { hostname, networkInterfaces } from 'node:os'
 import type { CodexHostOriginKind } from '../../shared/compute-slots'
 
 export type { CodexHostOriginKind }
@@ -74,4 +75,23 @@ function classifyHost(host: string): CodexHostOriginKind {
   }
   if (host.endsWith('.local')) return 'lan'
   return 'https'
+}
+
+/** True when an address is one of this computer's own. A relay address cannot be told apart. */
+export function isOwnOrigin(origin: string): boolean {
+  try {
+    if (parseCodexHostOrigin(origin).kind === 'loopback') return true
+    if (origin.startsWith('relay-v2:')) return false
+    const host = new URL(origin).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    if (isIP(host))
+      return Object.values(networkInterfaces()).some((items) =>
+        items?.some((item) => item.address.toLowerCase() === host),
+      )
+    const own = hostname()
+      .toLowerCase()
+      .replace(/\.local$/, '')
+    return !!own && (host === own || host === own + '.local')
+  } catch {
+    return false
+  }
 }

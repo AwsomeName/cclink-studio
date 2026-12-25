@@ -410,6 +410,7 @@ function AiProtection({
       toast(value ? '已标为生产主机，AI 执行将逐次确认' : '已取消生产主机标注', 'success')
     })
 
+  const ownCodexHost = codexhost?.machine.originKind === 'loopback'
   const production = Boolean(ssh?.production || codexhost?.policy.production)
   const needsSshpass = Boolean(ssh && ssh.auth === 'password' && ssh.hasPassword && !sshpassAvailable)
   const previewCommand = ssh
@@ -425,14 +426,15 @@ function AiProtection({
           <div>
             <strong>{ssh ? '交给 AI 使用（CodexHost 跨主机协作）' : '交给 AI 使用'}</strong>
             <p className="hosts-muted">
-              开启后，本机 Agent 会话可直接委派这台主机上的 Codex 或其他 Agent
-              执行任务并汇总结果，不依赖 SSH，凭据始终隔离在主进程。
+              {ownCodexHost
+                ? '这是本机的 CodexHost 地址，不能跨主机委派给自己。请直接在本机对话。'
+                : '开启后，本机 Agent 会话可直接委派这台主机上的 Codex 或其他 Agent 执行任务并汇总结果，不依赖 SSH，凭据始终隔离在主进程。'}
             </p>
           </div>
           <Toggle
             aria-label={ssh ? '交给 AI 使用（CodexHost）' : '交给 AI 使用'}
             checked={codexhost.policy.allowAi}
-            disabled={busy}
+            disabled={busy || ownCodexHost}
             onChange={(value) =>
               value
                 ? openHostDialog({

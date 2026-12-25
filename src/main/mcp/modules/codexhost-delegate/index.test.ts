@@ -4,6 +4,7 @@ import type { ToolExecutionContext } from '../../../agent-core/tools/types'
 import { registerHostAgentExposure } from '../../../hosts/host-agent-exposure'
 import type { PermissionMode } from '../../../../shared/settings-constants'
 import type { CodexHostDelegationService } from '../../../codexhost/codexhost-delegation-service'
+import { CodexHostSessionError } from '../../../codexhost/codexhost-session-service'
 import { CodexHostDelegateToolModule } from './index'
 
 const MAC_NORMAL = '11111111-1111-4111-8111-111111111111'
@@ -51,6 +52,8 @@ async function callMcp(
 describe('CodexHostDelegateToolModule unified authorization regression', () => {
   let mode: PermissionMode = 'full'
   let allowConfirm = true
+  let production = new Set<string>()
+  let onConfirm: (request: { summary?: Array<{ value: string }> }) => void = () => {}
   let unregisterExposure: (() => void) | undefined
   let requestConfirmation: ReturnType<typeof vi.fn>
   let service: {
@@ -64,19 +67,27 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
   beforeEach(async () => {
     mode = 'full'
     allowConfirm = true
-    requestConfirmation = vi.fn(async () => allowConfirm)
+    production = new Set([MAC_PROD])
+    onConfirm = () => {}
+    requestConfirmation = vi.fn(async (request) => {
+      onConfirm(request)
+      return allowConfirm
+    })
     const permission: ToolPermissionController = {
       getMode: () => mode,
       needsConfirmation: (_tool, annotations) => mode === 'strict' && !annotations?.readOnlyHint,
       requestConfirmation,
-      requestCommandDecision: async () => (allowConfirm ? 'approved' : 'denied'),
+      requestCommandDecision: async (request) => {
+        onConfirm(request)
+        return allowConfirm ? 'approved' : 'denied'
+      },
     }
     unregisterExposure = registerHostAgentExposure({
       inventory: () => '',
       environment: () => ({}),
       production: () => ({ known: true, any: false, match: () => null }),
       codexHostProduction: (machineId) =>
-        machineId === MAC_PROD
+        production.has(machineId)
           ? { known: true, production: true, hostName: '线上生产机' }
           : { known: true, production: false, hostName: '副Mac-Pro' },
     })
@@ -208,5 +219,58 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
       arguments: {},
     })
     expect(disabledCall.result?.isError).toBe(true)
+  })
+
+  it('shows the whole production task and refuses one too long to show', async () => {
+    let shown = ''
+    onConfirm = ({ summary = [] }) => {
+      expect(summary.length).toBeLessThanOrEqual(16)
+      expect(summary.every((row) => row.value.length <= 1024)).toBe(true)
+      shown = summary.map((row) => row.value).join('')
+    }
+    const token = host!.createToolSession(makeContext('full'))
+    const call = (task: string) =>
+      callMcp(port, token, 'tools/call', {
+        name: 'codexhost_delegate_start',
+        arguments: { host: '线上生产机', project: 'p'.repeat(3_000), task },
+      })
+    await call('检查状态 '.repeat(200) + '最后删除数据库')
+    expect(shown).toContain('最后删除数据库')
+    expect(service.startTask).toHaveBeenCalledOnce()
+
+    shown = ''
+    const refused = await call('x'.repeat(10_001))
+    expect(refused.result?.content?.[0]?.text).toContain('内容过长')
+    expect(shown).toBe('')
+    expect(service.startTask).toHaveBeenCalledOnce()
+  })
+
+  it('refuses when the host became production while an ordinary confirmation was open', async () => {
+    mode = 'strict'
+    onConfirm = () => production.add(MAC_NORMAL)
+    const token = host!.createToolSession(makeContext('strict'))
+    const res = await callMcp(port, token, 'tools/call', {
+      name: 'codexhost_delegate_start',
+      arguments: { host: '副Mac-Pro', project: 'demo', task: 'run build' },
+    })
+    expect(res.result?.content?.[0]?.text).toContain('CODEXHOST_DELEGATE_TARGET_CHANGED')
+    expect(service.startTask).not.toHaveBeenCalled()
+  })
+
+  it('returns the created session when its first turn could not be confirmed', async () => {
+    service.startTask.mockRejectedValue(
+      new CodexHostSessionError('DELIVERY_UNKNOWN', '送达待核对', { createdSessionId: 'ch1:kept' }),
+    )
+    const token = host!.createToolSession(makeContext('full'))
+    const res = await callMcp(port, token, 'tools/call', {
+      name: 'codexhost_delegate_start',
+      arguments: { host: '副Mac-Pro', project: 'demo', task: 'run build' },
+    })
+    expect(JSON.parse(res.result?.content?.[0]?.text ?? '{}')).toMatchObject({
+      ok: false,
+      reason: 'DELIVERY_UNKNOWN',
+      sessionId: 'ch1:kept',
+      actionHint: expect.stringContaining('不要直接重新发起'),
+    })
   })
 })

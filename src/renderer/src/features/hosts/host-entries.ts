@@ -82,7 +82,11 @@ export function buildHostEntries(sources: Sources): HostEntry[] {
   const policyOf = (machineId: string, linked?: SshHost): CodexHostPolicy => {
     const stored = sources.codexHostPolicies?.[machineId]
     return {
-      allowAi: Boolean(stored?.allowAi),
+      // This computer's own CodexHost is never a cross-host target, whatever was saved.
+      allowAi: Boolean(
+        stored?.allowAi &&
+          sources.machines.find((item) => item.id === machineId)?.originKind !== 'loopback',
+      ),
       production: Boolean(stored?.production || linked?.production),
       ...(stored?.note ? { note: stored.note } : linked?.note ? { note: linked.note } : {}),
     }

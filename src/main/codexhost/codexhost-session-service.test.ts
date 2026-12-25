@@ -143,6 +143,23 @@ describe('CodexHostSessionService', () => {
     rmSync(directory, { recursive: true, force: true })
   })
 
+  it('keeps a pinned stream when the UI stops watching, and closes it after the last release', async () => {
+    const first = service.pinMachine(MACHINE)
+    const second = service.pinMachine(MACHINE)
+    await vi.waitFor(() => expect(client.openEvents).toHaveBeenCalled())
+    service.watch([])
+    first()
+    first()
+    expect(service.linkDiagnostics(MACHINE).state).not.toBe('idle')
+    service.watch([MACHINE])
+    second()
+    expect(service.linkDiagnostics(MACHINE).state).not.toBe('idle')
+    service.watch([])
+    expect(service.linkDiagnostics(MACHINE).state).toBe('idle')
+    // One removed machine must not break a wait that covers several.
+    expect(() => service.pinMachine('removed')()).not.toThrow()
+  })
+
   it('binds a new session before a failed first preflight, so the same mounts work on retry', async () => {
     service.setChatEnabled(MACHINE, true)
     const terminalMounts = [crypto.randomUUID()]

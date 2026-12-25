@@ -1,3 +1,4 @@
+import { CodexHostSessionError } from '../../../codexhost/codexhost-session-service'
 import { isInteractiveRun } from '../../../agent-core/tools/run-access'
 import { productionCodexHost } from '../../../hosts/host-agent-exposure'
 import {
@@ -194,6 +195,22 @@ const TOOLS: ToolDefinition[] = [
   },
 ]
 
+/** Limits of the confirmation card; a larger row or list would be dropped before it is shown. */
+const ROW_CHARS = 1_000
+const CONTENT_ROWS = 10
+const clip = (value: string, max = ROW_CHARS): string =>
+  value.length > max ? value.slice(0, max - 1) + '…' : value
+
+const writeContent = (toolName: string, params: Record<string, unknown>): string => {
+  const content =
+    toolName === 'codexhost_delegate_start'
+      ? params.task
+      : toolName === 'codexhost_delegate_send'
+        ? params.message
+        : undefined
+  return typeof content === 'string' ? content.trim() : ''
+}
+
 function summarizeWriteCall(
   toolName: string,
   params: Record<string, unknown>,
@@ -201,29 +218,22 @@ function summarizeWriteCall(
 ): Array<{ label: string; value: string; monospace?: boolean }> {
   const rows: Array<{ label: string; value: string; monospace?: boolean }> = []
   const host = hostLabel ?? (typeof params.host === 'string' ? params.host.trim() : '')
-  if (host) rows.push({ label: '远程主机', value: host })
+  if (host) rows.push({ label: '远程主机', value: clip(host) })
   if (typeof params.project === 'string' && params.project.trim()) {
-    rows.push({ label: '远程项目', value: params.project.trim(), monospace: true })
+    rows.push({ label: '远程项目', value: clip(params.project.trim()), monospace: true })
   }
   if (typeof params.harness === 'string' && params.harness.trim()) {
-    rows.push({ label: '运行时', value: params.harness.trim() })
+    rows.push({ label: '运行时', value: clip(params.harness.trim()) })
   }
   if (typeof params.sessionId === 'string' && params.sessionId.trim()) {
-    rows.push({ label: '会话', value: params.sessionId.trim(), monospace: true })
+    rows.push({ label: '会话', value: clip(params.sessionId.trim()), monospace: true })
   }
-  const content =
-    toolName === 'codexhost_delegate_start'
-      ? params.task
-      : toolName === 'codexhost_delegate_send'
-        ? params.message
-        : undefined
-  if (typeof content === 'string' && content.trim()) {
-    const trimmed = content.trim()
+  const content = clip(writeContent(toolName, params), ROW_CHARS * CONTENT_ROWS)
+  for (let at = 0; at < content.length; at += ROW_CHARS)
     rows.push({
-      label: toolName === 'codexhost_delegate_send' ? '追问内容' : '委派任务',
-      value: trimmed.length > 400 ? `${trimmed.slice(0, 400)}…` : trimmed,
+      label: at ? '续' : toolName === 'codexhost_delegate_send' ? '追问内容' : '委派任务',
+      value: content.slice(at, at + ROW_CHARS),
     })
-  }
   if (toolName === 'codexhost_delegate_interrupt') {
     rows.push({ label: '操作', value: '中断远程正在执行的任务' })
   }
@@ -241,7 +251,18 @@ export class CodexHostDelegateToolModule implements ToolModule {
   readonly name = 'codexhost-delegate'
   readonly tools = TOOLS
 
+  /** Which production target the user was asked about, per call. Waiting for an answer takes time. */
+  private readonly asked = new WeakMap<object, string>()
+
   constructor(private readonly service: CodexHostDelegationService) {}
+
+  private target(params: Record<string, unknown>) {
+    const machineId = this.service.resolveTargetMachineId(params)
+    const prod = machineId
+      ? productionCodexHost(machineId)
+      : { known: true, production: false, hostName: undefined }
+    return { machineId, prod, needsUser: !prod.known || prod.production }
+  }
 
   isVisible(context?: ToolExecutionContext): boolean {
     return isEligibleContext(context)
@@ -262,12 +283,12 @@ export class CodexHostDelegateToolModule implements ToolModule {
     if (!WRITE_TOOLS.has(toolName)) {
       return { requireConfirmation: false, riskLevel: 'read' }
     }
-    const machineId = this.service.resolveTargetMachineId(params)
-    const prod = machineId
-      ? productionCodexHost(machineId)
-      : { known: true, production: false }
+    const { machineId, prod, needsUser } = this.target(params)
     const summary = summarizeWriteCall(toolName, params, prod.hostName)
-    if (!prod.known || prod.production) {
+    if (needsUser) {
+      if (writeContent(toolName, params).length > ROW_CHARS * CONTENT_ROWS)
+        throw new Error('生产主机的任务内容过长，无法完整展示给用户确认，请精简或拆分后重试')
+      this.asked.set(params, machineId ?? '')
       const label = prod.hostName ?? (typeof params.host === 'string' ? params.host : '生产主机')
       const reason = !prod.known
         ? '跨主机协作：主机列表无法读取，不能排除生产主机，每次操作需要本人确认'
@@ -303,6 +324,16 @@ export class CodexHostDelegateToolModule implements ToolModule {
             ? '当前会话本身位于远程主机，禁止再次跨主机委派以防止循环。'
             : 'CodexHost 跨主机协作仅在普通本地交互式会话中可用。',
       }
+    }
+
+    if (WRITE_TOOLS.has(toolName)) {
+      const { machineId, needsUser } = this.target(params)
+      if (needsUser && this.asked.get(params) !== machineId)
+        return {
+          ok: false,
+          code: 'CODEXHOST_DELEGATE_TARGET_CHANGED',
+          message: '目标主机或它的生产标注在确认期间已变化，本次操作未执行，请重新发起。',
+        }
     }
 
     const signal = context?.abortSignal
@@ -407,7 +438,9 @@ export class CodexHostDelegateToolModule implements ToolModule {
           return {
             ok: true,
             count: results.length,
-            allSettled: results.every((r) => r.status !== 'running' && r.status !== 'offline'),
+            allSettled: results.every(
+              (r) => !['running', 'offline', 'unknown'].includes(r.status),
+            ),
             sessions: results,
           }
         }
@@ -427,10 +460,19 @@ export class CodexHostDelegateToolModule implements ToolModule {
           return { ok: false, code: 'UNKNOWN_TOOL', message: `未知工具 ${toolName}` }
       }
     } catch (error) {
+      const remote = error instanceof CodexHostSessionError ? error : undefined
+      const unconfirmed = remote?.code === 'DELIVERY_UNKNOWN' || remote?.code === 'THREAD_UNKNOWN'
       return {
         ok: false,
         code: 'CODEXHOST_DELEGATE_FAILED',
+        ...(remote ? { reason: remote.code } : {}),
         message: error instanceof Error ? error.message : String(error),
+        ...(remote?.delivery?.createdSessionId
+          ? { sessionId: remote.delivery.createdSessionId }
+          : {}),
+        ...(unconfirmed
+          ? { actionHint: '远端可能已收到这次任务。先核对远端会话，不要直接重新发起。' }
+          : {}),
       }
     }
   }
