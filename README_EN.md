@@ -299,6 +299,20 @@ cclink-studio/
 | **Cross-Domain & OPC Spaces** | [Document Editor](docs/features/document-editor.md) · [Browser Automation](docs/features/browser-automation.md) · [STEP Mechanical Design](docs/features/step-product-design.md) · [KiCad Schematic](docs/features/kicad-schematic-editor.md) · [KiCad Board](docs/features/kicad-board-editor.md) · [Personal & Company Spaces](docs/features/personal-company-spaces-product-design.md) |
 | **Remote, Security & Releases** | [CodexHost Integration](docs/features/codexhost-integration.md) · [Android Device](docs/features/agent-device.md) · [Local Credentials](docs/features/local-credentials.md) · [Local Smoke Check](docs/ops/local-smoke-check.md) · [OSS Release Runbook](docs/ops/oss-release-runbook.md) |
 
+### Mobile Companion Apps (iOS / iPadOS & Android)
+
+Alongside the macOS desktop workbench, CCLink also offers companion mobile apps so you can stay connected to your workspace on the go:
+
+- **iPhone / iPad (iOS / iPadOS)**: Search for **CCLink** on the Apple App Store.
+- **Android**: Download directly from the [CCLink Official Website (cclink.woniucoder.cn)](https://cclink.woniucoder.cn/).
+
+### Contact & Community
+
+Questions, feedback, custom workflow ideas, or cross-domain OPC collaboration inquiries are always welcome:
+
+- **WeChat**: `464065503`
+- **GitHub Issues**: [Report issues or suggest features](https://github.com/AwsomeName/cclink-studio/issues)
+
 ### License
 
 Licensed under the [GNU General Public License v3.0 only (GPL-3.0-only)](LICENSE).

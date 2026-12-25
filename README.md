@@ -297,6 +297,20 @@ cclink-studio/
 | **跨领域与 OPC 空间** | [文档编辑器](docs/features/document-editor.md) · [浏览器自动化](docs/features/browser-automation.md) · [STEP 结构设计](docs/features/step-product-design.md) · [KiCad 原理图](docs/features/kicad-schematic-editor.md) · [KiCad 电路板](docs/features/kicad-board-editor.md) · [个人与公司空间](docs/features/personal-company-spaces-product-design.md) |
 | **远端、安全与发布** | [CodexHost 集成](docs/features/codexhost-integration.md) · [Android 真机](docs/features/agent-device.md) · [本地凭证边界](docs/features/local-credentials.md) · [本地冒烟检查](docs/ops/local-smoke-check.md) · [OSS 发布手册](docs/ops/oss-release-runbook.md) |
 
+### 移动端客户端（iOS / iPadOS & Android）
+
+除了 macOS 桌面工作台，CCLink 也提供配套移动端客户端，方便在外出或离开电脑时随时查看与接续任务：
+
+- **iPhone / iPad（iOS / iPadOS）**：在 Apple App Store 搜索 **CCLink** 即可下载安装。
+- **Android**：前往 [CCLink 官网（cclink.woniucoder.cn）](https://cclink.woniucoder.cn/) 下载安装。
+
+### 联系与交流
+
+如果你对全领域人机协作、一人公司（OPC）工作流、自定义能力或行业场景扩展有任何想法、建议或合作意向，欢迎直接联系：
+
+- **微信**：`464065503`
+- **GitHub Issues**：[提交问题反馈与功能建议](https://github.com/AwsomeName/cclink-studio/issues)
+
 ### 许可证
 
 本项目基于 [GNU General Public License v3.0 only (GPL-3.0-only)](LICENSE) 开源。
