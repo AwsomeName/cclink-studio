@@ -10,7 +10,6 @@ import { inspectCodexHostHarness } from './codexhost-probe'
 import type { CodexHostRoutes } from './codexhost-routes'
 import { CodexHostRetry } from './codexhost-retry'
 import { sessionKey } from './codexhost-session-key'
-import type { ParsedNewSessionAction } from '../agent-core/backends/session-open-protocol'
 import type { PermissionMode } from '../../shared/settings-constants'
 import type {
   RemoteTurnRequest,
@@ -114,12 +113,6 @@ export interface CodexHostSessionServiceOptions {
   ) => readonly { output: string }[]
   routes?: CodexHostRoutes
   promptSuggestion?: RemoteSuggestionSource
-  onNewSessionAction?: (event: {
-    workspaceKey: string
-    sourceConversationId: string
-    action: ParsedNewSessionAction
-    permissionMode: PermissionMode
-  }) => void
   permissionMode?: () => PermissionMode | undefined
   authorize?: (input: RemoteTurnRequest) => Promise<RemoteToolAuthorizationPlan>
   connections: CodexHostConnections
@@ -167,8 +160,6 @@ interface MachineLink {
 
 interface OwnedTurn {
   suggestion?: PromptSuggestionTarget
-  allowNewSession?: boolean
-  workspaceKey?: string
   id: string
   epoch?: string
   machineId: string
@@ -1720,25 +1711,6 @@ export class CodexHostSessionService {
         projected.suggestion
       )
         publishSuggestion(turn.suggestion, projected.suggestion)
-      if (
-        turn.allowNewSession &&
-        turn.workspaceKey &&
-        epoch &&
-        last?.id === turn.id &&
-        last.state === 'completed' &&
-        !last.summaryOnly &&
-        !runtime.stopping.has(turn.id) &&
-        !runtime.reasons.has(turn.id) &&
-        !projected.interactions.length &&
-        projected.newSession
-      ) {
-        this.options.onNewSessionAction?.({
-          workspaceKey: turn.workspaceKey,
-          sourceConversationId: sessionKey(session),
-          action: projected.newSession,
-          permissionMode: turn.mode,
-        })
-      }
       this.retireTurn(runtime, refreshRevision)
     }
     if (
@@ -2182,7 +2154,6 @@ export class CodexHostSessionService {
       (text) => text.length <= MAX_MESSAGE_CHARS,
       // Dedicated read-only home requests must never be asked to write files.
       !home,
-      !home,
     )
     const receipt = images.length
       ? this.images.submitted(sessionKey(session), messageId, images)
@@ -2238,8 +2209,6 @@ export class CodexHostSessionService {
     runtime.automaticTurn = {
       id,
       suggestion: prompt.target?.(id),
-      allowNewSession: prompt.allowNewSession,
-      workspaceKey: workspaceRefKey(ref) ?? undefined,
       epoch,
       mode,
       machineId: connection.id,
@@ -2343,10 +2312,14 @@ export class CodexHostSessionService {
     for (const id of ids) {
       const hadPending = pending?.has(id) ?? false
       for (const row of this.owners(id, machineId)) {
+        const key = sessionKey(row)
+        const existing = this.runtimes.get(key)
         if (!hadPending && !row.delegation && !row.handoff) continue
+        if (!hadPending && existing) continue
+        if (existing?.elsewhere) continue
         if (!this.coversFollowUps(row)) continue
         pending?.delete(id)
-        this.schedulePendingRead(sessionKey(row), undefined, true)
+        this.schedulePendingRead(key, undefined, true)
       }
     }
     if (pending && !pending.size) this.pendingFollowUpThreads.delete(machineId)
@@ -3092,39 +3065,30 @@ export class CodexHostSessionService {
     const isFollowUpEvent =
       method === 'turn/completed' || method === 'turn/started' || isApprovalEvent
     const owners = threadId ? this.owners(threadId, machineId) : []
-    // Other clients' Threads may be new here, or may have moved in the list.
-    if (!link.deferBackground) {
-      if (
-        threadId &&
-        isFollowUpEvent &&
-        !owners.length &&
-        this.options.permissionMode?.() === 'full' &&
-        this.options.store.isChatEnabled(machineId)
-      ) {
-        this.rememberPendingFollowUp(machineId, threadId)
-        this.directory.noteEvent(machineId, 'thread/started')
-      } else {
-        this.directory.noteEvent(machineId, method)
-      }
+    const fullChat =
+      this.options.permissionMode?.() === 'full' && this.options.store.isChatEnabled(machineId)
+    const wasPending = !!(threadId && this.pendingFollowUpThreads.get(machineId)?.has(threadId))
+    let noteMethod = method
+    if (threadId && isFollowUpEvent && !owners.length && fullChat) {
+      this.rememberPendingFollowUp(machineId, threadId)
+      if (!wasPending) noteMethod = 'thread/started'
     }
     if (threadId && owners.length) {
       if (method === 'turn/completed') this.options.onTurnSettled?.(machineId)
       if (isFollowUpEvent)
         for (const row of owners) {
           const covered = this.coversFollowUps(row)
-          if (
-            !covered &&
-            isApprovalEvent &&
-            !row.delegation &&
-            !row.handoff &&
-            this.options.permissionMode?.() === 'full' &&
-            this.options.store.isChatEnabled(machineId)
-          )
+          if (!covered && isApprovalEvent && !row.delegation && !row.handoff && fullChat) {
             this.rememberPendingFollowUp(machineId, threadId)
+            if (!wasPending) noteMethod = 'codexhost/thread/tree/changed'
+          }
           this.schedulePendingRead(sessionKey(row), undefined, covered)
         }
-      this.notifyChange({ machineId, link: link.state, sessionIds: [threadId] })
     }
+    // Other clients' Threads may be new here, or may have moved in the list.
+    if (!link.deferBackground) this.directory.noteEvent(machineId, noteMethod)
+    if (threadId && owners.length)
+      this.notifyChange({ machineId, link: link.state, sessionIds: [threadId] })
   }
 
   private setLinkState(

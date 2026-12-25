@@ -98,6 +98,7 @@ describe('CodexHostSessionService', () => {
   const bindTerminalMounts = vi.fn()
   const terminalContext = vi.fn()
   const promptSuggestion = vi.fn()
+  const onNewSessionAction = vi.fn()
   const authorize = vi.fn()
   const onTurnSettled = vi.fn()
   let fullAccess = false
@@ -121,10 +122,12 @@ describe('CodexHostSessionService', () => {
     fullAccess = false
     authorize.mockReset().mockResolvedValue({ behavior: 'allow' })
     promptSuggestion.mockReset()
+    onNewSessionAction.mockReset()
     service = new CodexHostSessionService({
       bindTerminalMounts: bindTerminalMounts.mockReset(),
       terminalContext: terminalContext.mockReset(),
       promptSuggestion,
+      onNewSessionAction,
       random: () => 0.5,
       authorize,
       onTurnSettled: onTurnSettled.mockClear(),
@@ -329,6 +332,88 @@ describe('CodexHostSessionService', () => {
       expect(publish.mock.calls).toEqual(status === 'completed' ? [['再检查窄屏']] : [])
     },
   )
+
+  it('triggers onNewSessionAction once only on completed turns with explicit new-session intent', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const session = await service.createSession({
+      ref,
+      harness: 'codex',
+      text: '新开一个会话，我单独讨论 claude-agent-sdk 的问题',
+    })
+    const input = client.chat.mock.calls[1]![1].input
+    expect(input[0].text).toContain('[Studio 新建会话提示]')
+    const actionPayload = JSON.stringify({
+      title: 'Claude SDK 评估',
+      prompt: '检查主进程中的 claude-agent-sdk 引用',
+      send: true,
+    })
+    client.snapshot.mockResolvedValue({
+      cursor: { epoch: 'e1', sequence: 5 },
+      turnsPage: {
+        data: [
+          {
+            id: 't1',
+            status: 'completed',
+            items: [
+              { type: 'userMessage', id: 'u1', content: input },
+              {
+                type: 'agentMessage',
+                id: 'a1',
+                text: `已为你新开会话。\n[[CCLINK_NEW_SESSION:${actionPayload}]]`,
+              },
+            ],
+          },
+        ],
+      },
+    })
+
+    const view = await service.readSession(sessionKey(session))
+    expect(view.turns[0]?.items).toEqual([
+      { kind: 'user', id: 'u1', text: '新开一个会话，我单独讨论 claude-agent-sdk 的问题' },
+      { kind: 'assistant', id: 'a1', text: '已为你新开会话。' },
+    ])
+    // Re-reading history must not trigger a second time.
+    await service.readSession(sessionKey(session))
+    expect(onNewSessionAction).toHaveBeenCalledTimes(1)
+    expect(onNewSessionAction).toHaveBeenCalledWith({
+      workspaceKey: workspaceRefKey(ref),
+      sourceConversationId: sessionKey(session),
+      permissionMode: 'auto',
+      action: {
+        title: 'Claude SDK 评估',
+        prompt: '检查主进程中的 claude-agent-sdk 引用',
+        send: true,
+      },
+    })
+
+    // Ordinary turn without new-session intent must NEVER trigger even if reply emits marker.
+    onNewSessionAction.mockClear()
+    client.chat.mockResolvedValueOnce({ turn: { id: 't2' } })
+    await service.sendMessage({ sessionId: sessionKey(session), text: '总结一下 README' })
+    const ordinaryInput = client.chat.mock.calls[2]![1].input
+    expect(ordinaryInput[0].text).not.toContain('[Studio 新建会话提示]')
+    client.snapshot.mockResolvedValue({
+      cursor: { epoch: 'e1', sequence: 6 },
+      turnsPage: {
+        data: [
+          {
+            id: 't2',
+            status: 'completed',
+            items: [
+              { type: 'userMessage', id: 'u2', content: ordinaryInput },
+              {
+                type: 'agentMessage',
+                id: 'a2',
+                text: `总结完成。\n[[CCLINK_NEW_SESSION:${actionPayload}]]`,
+              },
+            ],
+          },
+        ],
+      },
+    })
+    await service.readSession(sessionKey(session))
+    expect(onNewSessionAction).not.toHaveBeenCalled()
+  })
 
   describe('verified incremental snapshots', () => {
     const done = {
@@ -1680,6 +1765,107 @@ describe('CodexHostSessionService', () => {
         ),
       { timeout: 4000 },
     )
+  })
+
+  it('refreshes delegation tree once when an already-listed unlinked child requests approval, without polling elsewhere threads', async () => {
+    fullAccess = true
+    service.setChatEnabled(MACHINE, true)
+    store.upsert({
+      id: 'parent',
+      machineId: MACHINE,
+      workspacePath: ref.path,
+      title: '设置重构',
+      harness: 'antigravity',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    let hasEdge = false
+    client.call.mockImplementation(async (method: string) => {
+      if (method === 'codexhost/harness/plugins/list') {
+        return { plugins: [{ id: 'claude-code' }] }
+      }
+      if (method === 'thread/list') {
+        return {
+          data: [
+            { id: 'parent', cwd: ref.path, createdAt: 1, updatedAt: 1, status: { type: 'idle' } },
+            {
+              id: 'child',
+              cwd: ref.path,
+              createdAt: 2,
+              updatedAt: 2,
+              modelProvider: 'codexhost',
+              status: { type: 'active' },
+            },
+          ],
+          nextCursor: null,
+        }
+      }
+      if (method === 'codexhost/thread/tree/read') {
+        return { parents: hasEdge ? { child: 'parent' } : {}, handoffs: {} }
+      }
+      if (method === 'codexhost/thread/ownership/list') {
+        return { owners: [{ threadId: 'child', harnessId: 'claude-code' }] }
+      }
+      if (method === 'thread/read') {
+        return { thread: { id: 'child', cwd: ref.path, status: { type: 'active' } } }
+      }
+      return { status: 'ready' }
+    })
+    client.snapshot.mockResolvedValue({
+      ...followUp(),
+      thread: { id: 'child', cwd: ref.path },
+      interactions: [
+        {
+          ...followUp().interactions[0]!,
+          requestId: 'r-late-edge',
+          threadId: 'child',
+          request: {
+            ...followUp().interactions[0]!.request,
+            params: { ...followUp().interactions[0]!.request.params, threadId: 'child' },
+          },
+        },
+      ],
+    })
+    let push!: (event: unknown) => void
+    client.openEvents.mockImplementation(
+      async () =>
+        new ReadableStream({
+          start(controller) {
+            push = (event) =>
+              controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + '\n'))
+          },
+        }),
+    )
+    service.watch([MACHINE], [ref])
+    await service.listWorkspace(ref)
+    await vi.waitFor(() => expect(push).toBeTypeOf('function'))
+    push({ type: 'hello', cursor: { epoch: 'e1', sequence: 1 } })
+
+    // `child` is already listed, but its delegation edge only becomes visible on the next tree read.
+    hasEdge = true
+    push({
+      type: 'changed',
+      cursor: { epoch: 'e1', sequence: 2 },
+      threadId: 'child',
+      method: 'mcpServer/elicitation/request',
+    })
+    await vi.waitFor(
+      () =>
+        expect(client.respond).toHaveBeenCalledWith(
+          expect.objectContaining({ threadId: 'child', requestId: 'r-late-edge' }),
+        ),
+      { timeout: 4000 },
+    )
+
+    // Once runtime exists (or is marked elsewhere), non-pending directory updates must not re-read.
+    const snapshotsBefore = client.snapshot.mock.calls.length
+    ;(
+      service as unknown as {
+        scheduleDiscoveredFollowUps: (machineId: string, ids: string[] | 'all') => void
+      }
+    ).scheduleDiscoveredFollowUps(MACHINE, ['child'])
+    await new Promise((resolve) => setTimeout(resolve, 350))
+    expect(client.snapshot.mock.calls.length).toBe(snapshotsBefore)
   })
 
   it.each([
