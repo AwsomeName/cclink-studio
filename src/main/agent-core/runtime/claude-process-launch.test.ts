@@ -1,5 +1,10 @@
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
+import { promisify } from 'node:util'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { expect, it } from 'vitest'
 import {
@@ -7,14 +12,50 @@ import {
   withClaudeProbeEnvironment,
 } from './claude-process-environment'
 import {
+  claudeProcessCommand,
   macCredentialDenyRules,
+  macCredentialPaths,
   spawnOwnLoginClaudeProcess,
   spawnClaudeProcess,
 } from './claude-process-launch'
 
+const execFileAsync = promisify(execFile)
+
 it('keeps the macOS SecurityServer reachable so child HTTPS trust evaluation works', () => {
   expect(macCredentialDenyRules([]).join('\n')).not.toContain('com.apple.SecurityServer')
 })
+
+it('protects Claude desktop Application Support and ~/.claude directories in macCredentialPaths', () => {
+  const paths = macCredentialPaths({ HOME: '/tmp/studio-test-home' })
+  expect(paths).toContain('/tmp/studio-test-home/Library/Application Support/Claude')
+  expect(paths).toContain('/tmp/studio-test-home/.claude')
+  expect(paths).toContain('/tmp/studio-test-home/.claude.json')
+  expect(paths).toContain('/tmp/studio-test-home/Library/Keychains')
+  expect(paths).toContain('/Library/Keychains')
+})
+
+it.skipIf(process.platform !== 'darwin')(
+  'denies reading ~/Library/Application Support/Claude inside the studio sandbox-exec profile',
+  async () => {
+    const fakeHome = await mkdtemp(join(tmpdir(), 'cclink-claude-desktop-isolation-'))
+    try {
+      const desktopDir = join(fakeHome, 'Library', 'Application Support', 'Claude')
+      const secretFile = join(desktopDir, 'config.json')
+      await mkdir(desktopDir, { recursive: true })
+      await writeFile(secretFile, '{"desktopSecret":true}', 'utf8')
+
+      const launch = claudeProcessCommand('/bin/cat', [secretFile], { HOME: fakeHome })
+      expect(launch.command).toBe('/usr/bin/sandbox-exec')
+      await expect(
+        execFileAsync(launch.command, launch.args, {
+          env: { HOME: fakeHome, PATH: '/usr/bin:/bin' },
+        }),
+      ).rejects.toThrow()
+    } finally {
+      await rm(fakeHome, { recursive: true, force: true })
+    }
+  },
+)
 
 it.skipIf(process.platform !== 'darwin' || process.env.CCLINK_TEST_OWNER_SANDBOX !== '1')(
   'initializes the real Claude SDK subprocess with the credential guard enabled',

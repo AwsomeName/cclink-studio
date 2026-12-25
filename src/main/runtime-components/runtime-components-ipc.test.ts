@@ -34,12 +34,27 @@ describe('registerRuntimeComponentsIpc', () => {
       constrainedVersion: '2.1.211',
       installedVersions: ['2.1.211'],
     }
+    const sdkStatus = {
+      componentId: 'claude-sdk',
+      phase: 'installed',
+      constrainedVersion: '0.3.211',
+      availableVersion: '0.3.211',
+      health: 'healthy',
+      installedVersion: '0.3.211',
+      progress: null,
+      failure: null,
+    }
     const manager = {
       getManagedClaudeStatus: vi.fn(() => status),
       checkManagedClaude: vi.fn(async () => ({ success: true, status })),
       installManagedClaude: vi.fn(async () => ({ success: true, status })),
       repairManagedClaude: vi.fn(async () => ({ success: true, status })),
       uninstallManagedClaude: vi.fn(async () => ({ success: true, status })),
+      getManagedClaudeSdkStatus: vi.fn(() => sdkStatus),
+      checkManagedClaudeSdk: vi.fn(async () => ({ success: true, status: sdkStatus })),
+      installManagedClaudeSdk: vi.fn(async () => ({ success: true, status: sdkStatus })),
+      repairManagedClaudeSdk: vi.fn(async () => ({ success: true, status: sdkStatus })),
+      uninstallManagedClaudeSdk: vi.fn(async () => ({ success: true, status: sdkStatus })),
       listRuntimeResources: vi.fn(() => []),
       checkRuntimeResource: vi.fn(async () => ({ success: true, status: {} })),
       installRuntimeResource: vi.fn(async () => ({ success: true, status: {} })),
@@ -58,6 +73,11 @@ describe('registerRuntimeComponentsIpc', () => {
       'runtime-components:installManagedClaude',
       'runtime-components:repairManagedClaude',
       'runtime-components:uninstallManagedClaude',
+      'runtime-components:getManagedClaudeSdkStatus',
+      'runtime-components:checkManagedClaudeSdk',
+      'runtime-components:installManagedClaudeSdk',
+      'runtime-components:repairManagedClaudeSdk',
+      'runtime-components:uninstallManagedClaudeSdk',
       'runtime-components:listRuntimeResources',
       'runtime-components:checkRuntimeResource',
       'runtime-components:installRuntimeResource',
@@ -69,6 +89,11 @@ describe('registerRuntimeComponentsIpc', () => {
     await mockIpcMain.handlers.get('runtime-components:installManagedClaude')?.({})
     await mockIpcMain.handlers.get('runtime-components:repairManagedClaude')?.({})
     await mockIpcMain.handlers.get('runtime-components:uninstallManagedClaude')?.({})
+    await mockIpcMain.handlers.get('runtime-components:getManagedClaudeSdkStatus')?.({})
+    await mockIpcMain.handlers.get('runtime-components:checkManagedClaudeSdk')?.({})
+    await mockIpcMain.handlers.get('runtime-components:installManagedClaudeSdk')?.({})
+    await mockIpcMain.handlers.get('runtime-components:repairManagedClaudeSdk')?.({})
+    await mockIpcMain.handlers.get('runtime-components:uninstallManagedClaudeSdk')?.({})
     await mockIpcMain.handlers.get('runtime-components:listRuntimeResources')?.({})
     await mockIpcMain.handlers.get('runtime-components:checkRuntimeResource')?.({}, 'occt-runtime')
     await mockIpcMain.handlers.get('runtime-components:installRuntimeResource')?.(
@@ -80,13 +105,18 @@ describe('registerRuntimeComponentsIpc', () => {
       {},
       'occt-runtime',
     )
-    expect(trustedRendererGuard.assert).toHaveBeenCalledTimes(10)
+    expect(trustedRendererGuard.assert).toHaveBeenCalledTimes(15)
     expect(manager.getManagedClaudeStatus).toHaveBeenCalledOnce()
     expect(manager.installManagedClaude).toHaveBeenCalledOnce()
     expect(manager.repairManagedClaude).toHaveBeenCalledOnce()
     expect(activateManagedClaude).toHaveBeenCalledTimes(2)
     expect(activateManagedClaude).toHaveBeenCalledWith('2.1.211')
     expect(manager.uninstallManagedClaude).toHaveBeenCalledOnce()
+    expect(manager.getManagedClaudeSdkStatus).toHaveBeenCalledOnce()
+    expect(manager.checkManagedClaudeSdk).toHaveBeenCalledOnce()
+    expect(manager.installManagedClaudeSdk).toHaveBeenCalledOnce()
+    expect(manager.repairManagedClaudeSdk).toHaveBeenCalledOnce()
+    expect(manager.uninstallManagedClaudeSdk).toHaveBeenCalledOnce()
     expect(manager.listRuntimeResources).toHaveBeenCalledOnce()
     expect(manager.installRuntimeResource).toHaveBeenCalledWith('occt-runtime')
   })

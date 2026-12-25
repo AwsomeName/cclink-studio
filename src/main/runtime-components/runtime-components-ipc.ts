@@ -79,6 +79,31 @@ export function registerRuntimeComponentsIpc(
       }),
   )
   registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.getManagedClaudeSdkStatus,
+    trustedRendererGuard,
+    () => manager.getManagedClaudeSdkStatus(),
+  )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.checkManagedClaudeSdk,
+    trustedRendererGuard,
+    () => manager.checkManagedClaudeSdk(),
+  )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.installManagedClaudeSdk,
+    trustedRendererGuard,
+    () => manager.installManagedClaudeSdk(),
+  )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.repairManagedClaudeSdk,
+    trustedRendererGuard,
+    () => manager.repairManagedClaudeSdk(),
+  )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.uninstallManagedClaudeSdk,
+    trustedRendererGuard,
+    () => manager.uninstallManagedClaudeSdk(),
+  )
+  registerTrustedIpcContract(
     runtimeComponentsIpcContracts.listRuntimeResources,
     trustedRendererGuard,
     () => manager.listRuntimeResources(),

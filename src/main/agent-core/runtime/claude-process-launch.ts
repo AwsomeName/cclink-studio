@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import type { ClaudeSpawnedProcess, ClaudeSpawnOptions } from './claude-transport-types'
 
 export function macCredentialPaths(env: NodeJS.ProcessEnv): string[] {
   const homes = new Set(
@@ -21,6 +21,7 @@ export function macCredentialPaths(env: NodeJS.ProcessEnv): string[] {
   for (const home of homes) {
     protectedPaths.push(
       join(home, 'Library', 'Keychains'),
+      join(home, 'Library', 'Application Support', 'Claude'),
       join(home, '.claude'),
       join(home, '.claude.json'),
     )
@@ -58,17 +59,17 @@ export function claudeProcessCommand(
 }
 
 export function spawnClaudeProcess(
-  options: SpawnOptions,
+  options: ClaudeSpawnOptions,
   onStderr?: (data: string) => void,
-): SpawnedProcess {
+): ClaudeSpawnedProcess {
   const launch = claudeProcessCommand(options.command, options.args, options.env)
   return spawnOwnLoginClaudeProcess({ ...options, ...launch }, onStderr)
 }
 
 export function spawnOwnLoginClaudeProcess(
-  options: SpawnOptions,
+  options: ClaudeSpawnOptions,
   onStderr?: (data: string) => void,
-): SpawnedProcess {
+): ClaudeSpawnedProcess {
   const launch = guardAgentCommand(options.command, options.args)
   const child = spawn(launch.command, launch.args, {
     cwd: options.cwd,

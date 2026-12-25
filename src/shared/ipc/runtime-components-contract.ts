@@ -14,6 +14,11 @@ export const runtimeComponentsIpcContracts = {
   installManagedClaude: bindNoArgsIpc(runtimeComponentsIpc.installManagedClaude),
   repairManagedClaude: bindNoArgsIpc(runtimeComponentsIpc.repairManagedClaude),
   uninstallManagedClaude: bindNoArgsIpc(runtimeComponentsIpc.uninstallManagedClaude),
+  getManagedClaudeSdkStatus: bindNoArgsIpc(runtimeComponentsIpc.getManagedClaudeSdkStatus),
+  checkManagedClaudeSdk: bindNoArgsIpc(runtimeComponentsIpc.checkManagedClaudeSdk),
+  installManagedClaudeSdk: bindNoArgsIpc(runtimeComponentsIpc.installManagedClaudeSdk),
+  repairManagedClaudeSdk: bindNoArgsIpc(runtimeComponentsIpc.repairManagedClaudeSdk),
+  uninstallManagedClaudeSdk: bindNoArgsIpc(runtimeComponentsIpc.uninstallManagedClaudeSdk),
   listRuntimeResources: bindNoArgsIpc(runtimeComponentsIpc.listRuntimeResources),
   checkRuntimeResource: bindIpcParser(
     runtimeComponentsIpc.checkRuntimeResource,

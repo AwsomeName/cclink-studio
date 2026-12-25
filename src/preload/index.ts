@@ -283,6 +283,13 @@ const runtimeComponentsApi: RuntimeComponentsApiContract = {
   installManagedClaude: () => invokeIpcContract(runtimeComponentsIpc.installManagedClaude),
   repairManagedClaude: () => invokeIpcContract(runtimeComponentsIpc.repairManagedClaude),
   uninstallManagedClaude: () => invokeIpcContract(runtimeComponentsIpc.uninstallManagedClaude),
+  getManagedClaudeSdkStatus: () =>
+    invokeIpcContract(runtimeComponentsIpc.getManagedClaudeSdkStatus),
+  checkManagedClaudeSdk: () => invokeIpcContract(runtimeComponentsIpc.checkManagedClaudeSdk),
+  installManagedClaudeSdk: () => invokeIpcContract(runtimeComponentsIpc.installManagedClaudeSdk),
+  repairManagedClaudeSdk: () => invokeIpcContract(runtimeComponentsIpc.repairManagedClaudeSdk),
+  uninstallManagedClaudeSdk: () =>
+    invokeIpcContract(runtimeComponentsIpc.uninstallManagedClaudeSdk),
   listRuntimeResources: () => invokeIpcContract(runtimeComponentsIpc.listRuntimeResources),
   checkRuntimeResource: (componentId) =>
     invokeIpcContract(runtimeComponentsIpc.checkRuntimeResource, componentId),

@@ -16,6 +16,8 @@ import type {
   ManagedClaudeInstallProgress,
   ManagedClaudeRuntimeOperationResult,
   ManagedClaudeRuntimeStatus,
+  ManagedClaudeSdkOperationResult,
+  ManagedClaudeSdkStatus,
   RuntimeResourceComponentId,
   RuntimeResourceOperationResult,
   RuntimeResourceStatus,
@@ -23,7 +25,9 @@ import type {
 import {
   getManagedClaudeRuntimeCatalogEntry,
   type ManagedClaudeRuntimeCatalogEntry,
+  type ManagedClaudeSdkCatalogEntry,
 } from './claude-runtime-catalog'
+import { ClaudeSdkManager, type ResolvedManagedClaudeSdk } from './claude-sdk-manager'
 import {
   RuntimeResourceManager,
   type ResolvedRuntimeResource,
@@ -64,6 +68,8 @@ export interface ResolvedManagedClaudeRuntime {
   arch: 'arm64' | 'x64'
 }
 
+export type { ResolvedManagedClaudeSdk } from './claude-sdk-manager'
+
 import { OpenCodeManager } from './opencode-manager'
 export interface RuntimeComponentManagerDependencies {
   credentials?: import('../credentials/credential-service').CredentialService
@@ -71,16 +77,19 @@ export interface RuntimeComponentManagerDependencies {
   arch?: string
   now?: () => number
   download?: typeof downloadPackage
+  downloadSdk?: typeof downloadPackage
   verifyCodeSignature?: (path: string) => Promise<void>
   executeVersion?: (path: string) => Promise<string>
   resolveCatalogEntry?: (
     platform: NodeJS.Platform,
     arch: string,
   ) => ManagedClaudeRuntimeCatalogEntry | null
+  resolveSdkCatalogEntry?: () => ManagedClaudeSdkCatalogEntry
 }
 
 export class RuntimeComponentManager {
   readonly openCode: OpenCodeManager
+  private readonly claudeSdk: ClaudeSdkManager
   private readonly platform: NodeJS.Platform
   private readonly arch: string
   private readonly now: () => number
@@ -102,6 +111,11 @@ export class RuntimeComponentManager {
   constructor(root: string, dependencies: RuntimeComponentManagerDependencies = {}) {
     this.root = resolve(root)
     this.openCode = new OpenCodeManager(join(this.root, 'opencode'), dependencies.credentials)
+    this.claudeSdk = new ClaudeSdkManager(this.root, {
+      now: dependencies.now,
+      download: dependencies.downloadSdk ?? dependencies.download,
+      resolveCatalogEntry: dependencies.resolveSdkCatalogEntry,
+    })
     this.resourceManager = new RuntimeResourceManager(this.root, { now: dependencies.now })
     this.platform = dependencies.platform ?? process.platform
     this.arch = dependencies.arch ?? process.arch
@@ -120,6 +134,7 @@ export class RuntimeComponentManager {
       try {
         await mkdir(this.root, { recursive: true, mode: 0o700 })
         await this.resourceManager.initialize()
+        await this.claudeSdk.initialize()
         const entry = this.catalogEntry()
         if (!entry) {
           this.installedVersions = []
@@ -271,6 +286,47 @@ export class RuntimeComponentManager {
         return this.fail('INSTALL_FAILED', `Claude Runtime 卸载失败：${describeError(error)}`)
       }
     })
+  }
+
+  getManagedClaudeSdkStatus(): ManagedClaudeSdkStatus {
+    return this.claudeSdk.getStatus()
+  }
+
+  checkManagedClaudeSdk(): Promise<ManagedClaudeSdkOperationResult> {
+    return this.withInitializedClaudeSdk(() => this.claudeSdk.check())
+  }
+
+  installManagedClaudeSdk(): Promise<ManagedClaudeSdkOperationResult> {
+    return this.withInitializedClaudeSdk(() => this.claudeSdk.install())
+  }
+
+  repairManagedClaudeSdk(): Promise<ManagedClaudeSdkOperationResult> {
+    return this.withInitializedClaudeSdk(() => this.claudeSdk.repair())
+  }
+
+  uninstallManagedClaudeSdk(): Promise<ManagedClaudeSdkOperationResult> {
+    return this.withInitializedClaudeSdk(() => this.claudeSdk.uninstall())
+  }
+
+  async resolveManagedClaudeSdk(): Promise<ResolvedManagedClaudeSdk> {
+    if (!(await this.ensureInitialized())) {
+      throw new RuntimeComponentInstallError(
+        this.failure?.code ?? 'INSTALL_FAILED',
+        this.failure?.message ?? 'Runtime 组件初始化失败',
+      )
+    }
+    return this.claudeSdk.resolve()
+  }
+
+  private async withInitializedClaudeSdk(
+    operation: () => Promise<ManagedClaudeSdkOperationResult>,
+  ): Promise<ManagedClaudeSdkOperationResult> {
+    if (await this.ensureInitialized()) return operation()
+    return {
+      success: false,
+      status: this.claudeSdk.getStatus(),
+      error: `${this.failure?.code ?? 'INSTALL_FAILED'}: ${this.failure?.message ?? 'Runtime 组件初始化失败'}`,
+    }
   }
 
   private startManagedClaudeOperation(

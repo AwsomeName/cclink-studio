@@ -1,6 +1,6 @@
 # ADR 0093：按需下载并在独立子进程中运行 Claude Agent SDK
 
-- 状态：proposed
+- 状态：accepted（2026-12-26，用户确认；阶段 1–2 实现中）
 - 日期：2026-12-26
 - 负责人：CCLink Studio Maintainers
 - 修订范围：

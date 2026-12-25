@@ -58,6 +58,23 @@ export interface ManagedClaudeRuntimeOperationResult {
   error?: string
 }
 
+export interface ManagedClaudeSdkStatus {
+  componentId: 'claude-sdk'
+  constrainedVersion: string
+  availableVersion: string
+  health: RuntimeComponentHealth
+  installedVersion: string | null
+  phase: ManagedClaudeInstallPhase
+  progress: ManagedClaudeInstallProgress | null
+  failure: ManagedClaudeInstallFailure | null
+}
+
+export interface ManagedClaudeSdkOperationResult {
+  success: boolean
+  status: ManagedClaudeSdkStatus
+  error?: string
+}
+
 export type RuntimeResourceComponentId =
   | 'kokoro-tts-model'
   | 'xasr-zh-en-model'
@@ -97,6 +114,11 @@ export interface RuntimeComponentsApiContract {
   /** Repairs and enables the Studio runtime under the same Agent configuration lock. */
   repairManagedClaude(): Promise<ManagedClaudeRuntimeOperationResult>
   uninstallManagedClaude(): Promise<ManagedClaudeRuntimeOperationResult>
+  getManagedClaudeSdkStatus(): Promise<ManagedClaudeSdkStatus>
+  checkManagedClaudeSdk(): Promise<ManagedClaudeSdkOperationResult>
+  installManagedClaudeSdk(): Promise<ManagedClaudeSdkOperationResult>
+  repairManagedClaudeSdk(): Promise<ManagedClaudeSdkOperationResult>
+  uninstallManagedClaudeSdk(): Promise<ManagedClaudeSdkOperationResult>
   listRuntimeResources(): Promise<RuntimeResourceStatus[]>
   checkRuntimeResource(
     componentId: RuntimeResourceComponentId,
@@ -140,6 +162,21 @@ export const runtimeComponentsIpc = {
   ),
   uninstallManagedClaude: defineIpcCall<[], ManagedClaudeRuntimeOperationResult>(
     'runtime-components:uninstallManagedClaude',
+  ),
+  getManagedClaudeSdkStatus: defineIpcCall<[], ManagedClaudeSdkStatus>(
+    'runtime-components:getManagedClaudeSdkStatus',
+  ),
+  checkManagedClaudeSdk: defineIpcCall<[], ManagedClaudeSdkOperationResult>(
+    'runtime-components:checkManagedClaudeSdk',
+  ),
+  installManagedClaudeSdk: defineIpcCall<[], ManagedClaudeSdkOperationResult>(
+    'runtime-components:installManagedClaudeSdk',
+  ),
+  repairManagedClaudeSdk: defineIpcCall<[], ManagedClaudeSdkOperationResult>(
+    'runtime-components:repairManagedClaudeSdk',
+  ),
+  uninstallManagedClaudeSdk: defineIpcCall<[], ManagedClaudeSdkOperationResult>(
+    'runtime-components:uninstallManagedClaudeSdk',
   ),
   listRuntimeResources: defineIpcCall<[], RuntimeResourceStatus[]>(
     'runtime-components:listRuntimeResources',
