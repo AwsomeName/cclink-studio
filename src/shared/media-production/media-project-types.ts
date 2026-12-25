@@ -51,6 +51,16 @@ export interface MediaProjectAsset {
   addedAt: number
 }
 
+export interface MediaProjectVersion {
+  id?: string
+  label: string
+  platform?: MediaProjectPlatform
+  aspectRatio?: MediaAspectRatio
+  scenes: MediaProjectScene[]
+  settings?: VideoSettings
+  createdAt?: number
+}
+
 export interface MediaProject {
   schemaVersion: 1
   id: string
@@ -68,7 +78,7 @@ export interface MediaProject {
     brand: MediaProjectBrand
   }
   video?: VideoSettings
-  versions?: { label: string; scenes: MediaProjectScene[]; settings?: VideoSettings }[]
+  versions?: MediaProjectVersion[]
   scenes: MediaProjectScene[]
   narration?: NarrationScript
   assets?: MediaProjectAsset[]

@@ -196,21 +196,41 @@ export class MediaProjectService {
           }
           const original = start.kind === 'footage' ? assets[0] : undefined
           scenes = initialShots(input, duration, original?.id)
+          const platform = input.platforms[0]
+          const aspectRatio = platform === 'bilibili' || platform === 'web' ? '16:9' : '9:16'
           video = {
-            kind: start.kind,
+            kind: start.kind === 'footage' ? 'footage' : 'outline',
             ...(original ? { sourceSeconds: duration } : {}),
-            platforms: input.platforms,
+            platforms: [platform],
             mutedCopy: input.mutedCopy,
             selectedScene: 0,
-            stage: original ? 'edit' : 'storyboard',
+            stage: 'edit',
+            viewMode: start.kind === 'outline' ? 'outline' : 'video',
+            activeVersionId: `label:${
+              start.kind === 'footage'
+                ? `v1 · ${platform === 'bilibili' ? 'B站横屏' : platform === 'douyin' ? '抖音竖屏' : platform === 'wechat-video' ? '视频号竖屏' : '初版'}`
+                : 'v1 · 初版'
+            }`,
+            outline: {
+              source: start.kind === 'footage' ? 'ai-inferred' : 'user-authored',
+              goal: '',
+              chapters: scenes.map((s, idx) => ({
+                id: randomUUID(),
+                title:
+                  start.kind === 'outline'
+                    ? s.narration.slice(0, 48) || `第 ${idx + 1} 幕`
+                    : `第 ${idx + 1} 幕 · ${original ? '原片直通' : '开场'}`,
+                summary: s.narration,
+                sceneIds: [s.id],
+              })),
+            },
           }
           sourcePath =
             original?.path ?? join(await realpath(location.directory), 'script', 'narration.md')
           snapshot = start.kind === 'outline' ? start.sections.join('\n\n') : title
-          const platform = input.platforms[0]
           brief = {
             platform,
-            aspectRatio: platform === 'bilibili' || platform === 'web' ? '16:9' : '9:16',
+            aspectRatio,
             targetDurationSeconds: scenes.reduce((total, s) => total + s.durationSeconds, 0),
             brand,
           }

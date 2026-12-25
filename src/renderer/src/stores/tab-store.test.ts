@@ -1461,3 +1461,42 @@ describe('pinned tab restore', () => {
     expect(useTabStore.getState().tabs[1]).toMatchObject({ id: active, pinned: false })
   })
 })
+
+describe('media-production multi-version tabs', () => {
+  it('opens distinct tabs per versionId of the same video project and focuses existing ones', () => {
+    setWorkspaceStatePath('/workspace/video-demo')
+    const workspaceRef = { kind: 'local' as const, path: '/workspace/video-demo' }
+    useTabStore.getState().hydrateFromWorkspaceState({ tabs: [], activeTabId: null })
+
+    useTabStore.getState().openTab({
+      type: 'media-production',
+      title: 'v1 · B站横屏',
+      icon: '🎬',
+      workspaceRef,
+      mediaProject: { projectId: 'proj-1', versionId: 'current' },
+    })
+    const tab1Id = useTabStore.getState().activeTabId
+
+    useTabStore.getState().openTab({
+      type: 'media-production',
+      title: 'v2 · 抖音竖屏',
+      icon: '🎬',
+      workspaceRef,
+      mediaProject: { projectId: 'proj-1', versionId: 'ver-douyin' },
+    })
+    const tab2Id = useTabStore.getState().activeTabId
+
+    expect(tab2Id).not.toBe(tab1Id)
+    expect(useTabStore.getState().tabs).toHaveLength(2)
+
+    useTabStore.getState().openTab({
+      type: 'media-production',
+      title: 'v1 · B站横屏',
+      icon: '🎬',
+      workspaceRef,
+      mediaProject: { projectId: 'proj-1', versionId: 'current' },
+    })
+    expect(useTabStore.getState().tabs).toHaveLength(2)
+    expect(useTabStore.getState().activeTabId).toBe(tab1Id)
+  })
+})

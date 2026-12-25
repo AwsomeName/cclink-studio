@@ -349,9 +349,11 @@ export interface Tab {
     roleId: string
     version: number
   }
-  /** 宣发视频工程 Tab 只持有主进程工程引用。 */
+  /** 宣发视频工程 Tab 只持有主进程工程引用，并可指向同一工程的不同迭代版本。 */
   mediaProject?: {
     projectId: string
+    versionId?: string
+    versionLabel?: string
     draft?: {
       mode: 'home' | 'footage' | 'outline'
       title: string

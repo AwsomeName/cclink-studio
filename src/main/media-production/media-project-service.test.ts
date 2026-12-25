@@ -400,6 +400,67 @@ describe('视频创作 · 从空白大纲或素材开始', () => {
     })
     expect(await readdir(join(workspacePath, '宣发/视频'))).toEqual(['讲解'])
   })
+  it('initializes an empty project directly in default folder and persists multi-version iterations with outline', async () => {
+    const service = createService()
+    const created = await service.create({
+      workspacePath,
+      title: '新建视频',
+      parent: '视频',
+      platforms: ['bilibili'],
+      mutedCopy: true,
+      materials: [],
+      start: { kind: 'empty' },
+    })
+    expect(created.success).toBe(true)
+    if (!created.success) return
+    expect(created.location?.relativeDirectory).toBe('视频/新建视频')
+    expect(created.project.video?.viewMode).toBe('video')
+    expect(created.project.video?.outline?.chapters).toHaveLength(1)
+
+    const saved = await service.save({
+      workspacePath,
+      expectedRevision: created.project.revision,
+      project: {
+        ...created.project,
+        video: {
+          ...created.project.video!,
+          viewMode: 'outline',
+          outline: {
+            source: 'user-authored',
+            goal: '60 秒核心展示',
+            chapters: [
+              {
+                id: 'ch-1',
+                title: '开场钩子',
+                summary: '直接展示最终结果',
+                sceneIds: [created.project.scenes[0].id],
+              },
+            ],
+          },
+        },
+        versions: [
+          {
+            id: 'ver-douyin-1',
+            label: 'v2 · 抖音竖屏',
+            platform: 'douyin',
+            aspectRatio: '9:16',
+            scenes: created.project.scenes,
+            settings: { ...created.project.video!, platforms: ['douyin'] },
+            createdAt: 2000,
+          },
+        ],
+      },
+    })
+    expect(saved.success).toBe(true)
+    if (!saved.success) return
+    expect(saved.project.video?.outline?.goal).toBe('60 秒核心展示')
+    expect(saved.project.versions?.[0]).toMatchObject({
+      id: 'ver-douyin-1',
+      label: 'v2 · 抖音竖屏',
+      platform: 'douyin',
+      aspectRatio: '9:16',
+    })
+  })
 })
 
 function createInput() {

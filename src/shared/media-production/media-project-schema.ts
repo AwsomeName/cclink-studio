@@ -233,7 +233,11 @@ export function parseMediaProject(value: unknown): MediaProject {
   const history = Array.isArray(versions)
     ? versions.map((raw) => {
         const version = requireRecord(raw, '剪辑版本无效')
-        assertAllowedKeys(version, ['label', 'scenes', 'settings'], '剪辑版本包含未知字段')
+        assertAllowedKeys(
+          version,
+          ['id', 'label', 'platform', 'aspectRatio', 'scenes', 'settings', 'createdAt'],
+          '剪辑版本包含未知字段',
+        )
         if (!Array.isArray(version.scenes) || !version.scenes.length || version.scenes.length > 100)
           throw new Error('版本镜头数量无效')
         const scenes = version.scenes.map(parseScene)
@@ -243,9 +247,19 @@ export function parseMediaProject(value: unknown): MediaProject {
         )
           throw new Error('版本镜头引用无效')
         return {
+          ...(version.id === undefined
+            ? {}
+            : { id: requireString(version.id, '版本 ID 无效', 64) }),
           label: requireString(version.label, '版本名称无效', 300),
+          ...(version.platform === undefined ? {} : { platform: parsePlatform(version.platform) }),
+          ...(version.aspectRatio === undefined
+            ? {}
+            : { aspectRatio: parseAspectRatio(version.aspectRatio) }),
           scenes,
           ...(version.settings ? { settings: videoSettingsSchema.parse(version.settings) } : {}),
+          ...(version.createdAt === undefined
+            ? {}
+            : { createdAt: parsePositiveInteger(version.createdAt, '版本创建时间无效') }),
         }
       })
     : undefined

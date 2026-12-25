@@ -1023,10 +1023,12 @@ export const useTabStore = create<TabState>((set, get) => ({
           })
           if (existing) return { activeTabId: existing.id }
         } else if (type === 'media-production' && mediaProject) {
+          const targetVersion = mediaProject.versionId ?? 'current'
           const existing = scoped.find(
             (tab) =>
               tab.type === 'media-production' &&
-              tab.mediaProject?.projectId === mediaProject.projectId,
+              tab.mediaProject?.projectId === mediaProject.projectId &&
+              (tab.mediaProject?.versionId ?? 'current') === targetVersion,
           )
           if (existing) return { activeTabId: existing.id }
         }

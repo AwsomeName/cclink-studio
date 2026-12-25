@@ -100,11 +100,16 @@ export function initialShots(
   duration: number,
   assetId?: string,
 ): MediaProjectScene[] {
-  const sections = input.start.kind === 'outline' ? input.start.sections : ['']
+  const sections =
+    input.start.kind === 'outline' ? input.start.sections : input.start.kind === 'empty' ? [''] : ['']
   return sections.map((text, order) => ({
     id: randomUUID(),
     order,
-    durationSeconds: assetId ? duration : Math.max(1, Math.ceil(text.length / 4)),
+    durationSeconds: assetId
+      ? duration
+      : input.start.kind === 'empty'
+        ? 5
+        : Math.max(1, Math.ceil(text.length / 4)),
     clip: { start: 0, locked: false, focus: 0.5 },
     narration: text,
     subtitle: text,

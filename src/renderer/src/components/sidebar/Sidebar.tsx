@@ -184,16 +184,6 @@ export function Sidebar(): React.ReactElement {
           workspacePath={workspacePath}
           workspaceRef={activeWorkspaceRef}
         />
-        <details className="video-short-work">
-          <summary>视频短工作</summary>
-          <div style={{ height: 260 }}>
-            <ShortWorkSidebar
-              workspaceRef={activeWorkspaceRef}
-              mode={workMode.mode}
-              label={workMode.label}
-            />
-          </div>
-        </details>
       </div>
     )
   }

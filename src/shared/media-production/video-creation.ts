@@ -15,6 +15,7 @@ export const videoStartSchema = z
     mutedCopy: z.boolean(),
     materials: z.array(path).max(40),
     start: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('empty') }).strict(),
       z.object({ kind: z.literal('footage'), path }).strict(),
       z
         .object({
@@ -136,6 +137,25 @@ export function checkCaptions(
   )
   return { problems, missing }
 }
+export const videoOutlineChapterSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    title: z.string().trim().min(1).max(160),
+    summary: z.string().max(1200).optional(),
+    sceneIds: z.array(z.string().min(1).max(64)).max(100).optional(),
+  })
+  .strict()
+export type VideoOutlineChapter = z.infer<typeof videoOutlineChapterSchema>
+
+export const videoOutlineSchema = z
+  .object({
+    source: z.enum(['ai-inferred', 'user-authored']),
+    goal: z.string().max(600).optional(),
+    chapters: z.array(videoOutlineChapterSchema).max(50),
+  })
+  .strict()
+export type VideoOutline = z.infer<typeof videoOutlineSchema>
+
 export const videoSettingsSchema = z
   .object({
     kind: z.enum(['footage', 'outline']),
@@ -143,6 +163,7 @@ export const videoSettingsSchema = z
     mutedCopy: z.boolean(),
     frame: frameSchema.optional(),
     ambient: z.boolean().optional(),
+    audioMuted: z.boolean().optional(),
     summary: z.string().max(1200).optional(),
     readings: z.array(readingSchema).max(40).optional(),
     reviewTimes: z.array(z.number().finite().min(0).max(86400)).max(48).optional(),
@@ -150,6 +171,9 @@ export const videoSettingsSchema = z
     coverAt: z.number().min(0).max(86400).optional(),
     selectedScene: z.number().int().min(0).max(99),
     stage: z.enum(['storyboard', 'edit']),
+    activeVersionId: z.string().min(1).max(64).optional(),
+    viewMode: z.enum(['video', 'outline']).optional(),
+    outline: videoOutlineSchema.optional(),
   })
   .strict()
 export type VideoSettings = z.infer<typeof videoSettingsSchema>
@@ -160,6 +184,7 @@ export const clipSchema = z
     cues: z.array(cueSchema).max(30).optional(),
     reason: z.string().max(200).optional(),
     focus: z.number().min(0).max(1),
+    audioMuted: z.boolean().optional(),
   })
   .strict()
 
@@ -187,14 +212,14 @@ export function nextVideoFolder(parent: string, title: string, exists: (key: str
   return path
 }
 
+export function platformAspectRatio(
+  platform: VideoSettings['platforms'][number],
+): '16:9' | '9:16' {
+  return platform === 'bilibili' || platform === 'web' ? '16:9' : '9:16'
+}
+
 export function videoAspects(platforms: VideoSettings['platforms']) {
-  return [
-    ...new Set(
-      platforms.map((platform) =>
-        platform === 'bilibili' || platform === 'web' ? ('16:9' as const) : ('9:16' as const),
-      ),
-    ),
-  ]
+  return [...new Set(platforms.map((platform) => platformAspectRatio(platform)))]
 }
 
 export const previewSchema = z.discriminatedUnion('action', [

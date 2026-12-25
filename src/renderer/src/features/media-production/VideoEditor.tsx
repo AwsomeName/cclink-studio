@@ -1,28 +1,58 @@
-import { MediaWorkflowPanels } from './MediaWorkflowPanels'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
-import { ScreenPreview, FrameControls, Evidence } from './VideoFraming'
-import type { VideoCue } from '@shared/media-production/video-creation'
-import { videoAspects, checkCaptions, trimClip } from '@shared/media-production/video-creation'
-import { useEffect, useState, useRef } from 'react'
+import { ScreenPreview, Evidence } from './VideoFraming'
+import { VideoCanvasFraming } from './VideoCanvasFraming'
+import { VideoTimelineTracks } from './VideoTimelineTracks'
+import { VideoOutlineView } from './VideoOutlineView'
+import { VideoExportPreflight } from './VideoExportPreflight'
+import type {
+  VideoCue,
+  VideoOutline,
+  VideoSettings,
+} from '@shared/media-production/video-creation'
+import {
+  checkCaptions,
+  fullFrame,
+  platformAspectRatio,
+  trimClip,
+} from '@shared/media-production/video-creation'
+import {
+  activateVersionForExport,
+  CURRENT_VERSION_ID,
+  deleteProjectVersion,
+  deriveNewVersion,
+  listProjectVersions,
+  patchVersionSlice,
+  platformShortLabel,
+  resolveVersionSlice,
+  totalScenesDuration,
+  VIDEO_PLATFORMS,
+} from '@shared/media-production/video-versions'
 import type {
   MediaProject,
   MediaProjectAsset,
+  MediaProjectPlatform,
   MediaProjectScene,
 } from '@shared/media-production/media-project-types'
 import type { MediaRenderTask } from '@shared/media-production/media-render-types'
 import {
-  suggestRecordingCut,
+  askVideoAgent,
   chooseMaterial,
   citeFile,
+  closeVersionTabs,
+  openVideo,
   shortPath,
+  suggestRecordingCut,
   useVideoRail,
-  VideoTargets,
+  VideoPlatformRow,
 } from './video-navigation'
 import { useUIStore } from '../../stores/ui-store'
 import './video-studio.css'
 
 interface Props {
   project: MediaProject
+  versionId: string
+  isActiveTab: boolean
   directory: string
   missing: string[]
   dirty: boolean
@@ -30,19 +60,22 @@ interface Props {
   error: string | null
   voiceover: () => Promise<void>
   mutate: (recipe: (current: MediaProject) => MediaProject) => void
-  save: () => Promise<boolean>
+  save: (override?: MediaProject) => Promise<boolean>
   update: (next: Partial<MediaProject>, commit?: boolean) => void
 }
-const duration = (scenes: MediaProjectScene[]) =>
-  Math.round(scenes.reduce((t, s) => t + s.durationSeconds, 0) * 10) / 10
+
 const rounded = (seconds: number) => Math.round(seconds * 10) / 10
-const clipDefault = { start: 0, focus: 0.5, locked: false }
+const clipDefault: NonNullable<MediaProjectScene['clip']> = {
+  start: 0,
+  focus: 0.5,
+  locked: false,
+}
 
 function usePreview(workspacePath: string, projectId: string, asset?: MediaProjectAsset) {
   const [result, setResult] = useState<{ path: string; url?: string; error?: string }>()
-  const path = asset?.path,
-    assetId = asset?.id,
-    kind = asset?.kind
+  const path = asset?.path
+  const assetId = asset?.id
+  const kind = asset?.kind
   useEffect(() => {
     if (!path) return
     let obsolete = false
@@ -87,8 +120,27 @@ function usePreview(workspacePath: string, projectId: string, asset?: MediaProje
   return result?.path === path ? result : undefined
 }
 
+function buildEffectiveOutline(
+  settings: VideoSettings,
+  scenes: MediaProjectScene[],
+): VideoOutline {
+  if (settings.outline && settings.outline.chapters.length > 0) return settings.outline
+  return {
+    source: settings.summary ? 'ai-inferred' : 'user-authored',
+    goal: settings.summary ?? '',
+    chapters: scenes.map((s, idx) => ({
+      id: `ch-${s.id}`,
+      title: s.subtitle || s.visualDescription || `第 ${idx + 1} 幕`,
+      summary: s.narration || s.subtitle || '',
+      sceneIds: [s.id],
+    })),
+  }
+}
+
 export function VideoEditor({
   project: p,
+  versionId,
+  isActiveTab,
   directory,
   missing,
   dirty,
@@ -101,30 +153,56 @@ export function VideoEditor({
 }: Props) {
   const root = p.workspaceRef.path
   const { rail, projects } = useVideoRail(root)
-  const options = p.video!
+  const versions = useMemo(() => listProjectVersions(p), [p])
+  const slice = useMemo(() => resolveVersionSlice(p, versionId), [p, versionId])
+  const scenes = slice.scenes
+  const options = slice.settings
+  const platform = slice.platform
+  const ratio = slice.aspectRatio
+  const effectiveOutline = useMemo(
+    () => buildEffectiveOutline(options, scenes),
+    [options, scenes],
+  )
+
+  const [viewMode, setViewMode] = useState<'video' | 'outline'>(
+    options.viewMode ?? (options.stage === 'storyboard' ? 'outline' : 'video'),
+  )
+  const [controlsOpen, setControlsOpen] = useState(false)
+  const [framingMode, setFramingMode] = useState(false)
+  const [compareOriginal, setCompareOriginal] = useState(false)
+  const [showDiffBar, setShowDiffBar] = useState(false)
+  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [preflightOpen, setPreflightOpen] = useState(false)
+  const [safe, setSafe] = useState(false)
+  const [voiceTrackMuted, setVoiceTrackMuted] = useState(Boolean(options.audioMuted))
+  const [bgmTrackMuted, setBgmTrackMuted] = useState(false)
+  const [showDirectory, setShowDirectory] = useState(false)
   const [message, info] = useState('')
   const [pending, setPending] = useState(false)
   const [tasks, setTasks] = useState<MediaRenderTask[]>([])
   const [playhead, seek] = useState(0)
   const [playing, play] = useState(false)
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
-  const [safe, setSafe] = useState(false)
-  const [showDirectory, setShowDirectory] = useState(false)
   const video = useRef<HTMLVideoElement>(null)
+
   const disabled = busy || pending
   const assets = p.assets ?? []
-  const history = p.versions ?? []
-  const index = Math.min(previewIndex ?? options.selectedScene, p.scenes.length - 1)
-  const scene = p.scenes[index]
-  const clip = scene.clip ?? clipDefault
-  const asset = assets.find((a) => a.id === scene.assetId)
+  const index = Math.max(0, Math.min(previewIndex ?? options.selectedScene, scenes.length - 1))
+  const scene = scenes[index]
+  const clip = scene?.clip ?? clipDefault
+  const asset = assets.find((a) => a.id === scene?.assetId)
   const offline = asset && missing.includes(asset.id)
   const view = usePreview(root, p.id, offline ? undefined : asset)
   const voice = assets.find(
     (a) => a.kind === 'audio' && a.id === p.renderSettings?.narrationAssetId,
   )
   const speech = usePreview(root, p.id, voice)
-  const cues: VideoCue[] = scene.clip?.cues ?? []
+  const cues: VideoCue[] = scene?.clip?.cues ?? []
+  const totalSeconds = totalScenesDuration(scenes)
+  const before = totalScenesDuration(scenes.slice(0, index))
+  const cursor = scene ? Math.max(0, Math.min(scene.durationSeconds, rounded(playhead - clip.start))) : 0
+  const globalTime = rounded(before + cursor)
+
   const review = (s: MediaProjectScene) => {
     const start = s.clip?.start ?? 0
     return (options.reviewTimes ?? []).filter(
@@ -134,61 +212,105 @@ export function VideoEditor({
         s.assetId === assets.find((a) => a.path === p.source.path)?.id,
     )
   }
-  const caption = cues.filter((c) => c.at <= playhead).at(-1)?.text ?? scene.subtitle
+  const caption = cues.filter((c) => c.at <= playhead).at(-1)?.text ?? scene?.subtitle ?? ''
+
+  const commitSlice = (
+    patch: Parameters<typeof patchVersionSlice>[2],
+    persistImmediately = true,
+  ) => {
+    const nextProject = patchVersionSlice(p, versionId, patch)
+    update(nextProject, persistImmediately)
+  }
+
+  const editSceneAt = (sceneIdx: number, patch: Partial<MediaProjectScene>, commit = false) => {
+    const nextScenes = scenes.map((s, i) => (i === sceneIdx ? { ...s, ...patch } : s))
+    commitSlice(
+      { scenes: nextScenes, settings: { ...options, selectedScene: sceneIdx } },
+      commit,
+    )
+  }
+
+  const editScene = (patch: Partial<MediaProjectScene>, commit = false) => {
+    editSceneAt(index, patch, commit)
+  }
+
   const jump = (at: number) => {
     play(false)
     if (video.current) video.current.currentTime = at
     seek(at)
   }
-  const before = duration(p.scenes.slice(0, index))
-  const ratio = p.brief.aspectRatio
-  const ratios = videoAspects(options.platforms)
-  const storyboard = options.stage === 'storyboard'
-  const ready = p.scenes.every((s) => s.assetId) && !missing.length
-  const editScene = (patch: Partial<MediaProjectScene>, commit = false) => {
-    const scenes = p.scenes.map((s, i) => (i === index ? { ...s, ...patch } : s))
-    update({ scenes, video: { ...options, selectedScene: index } }, commit)
-  }
-  const remember = () =>
-    [
-      ...history,
-      {
-        label: '版本 ' + p.revision + ' · ' + duration(p.scenes) + ' 秒',
-        scenes: p.scenes,
-        settings: options,
-      },
-    ].slice(-20)
-  const replaceShots = (
-    scenes: MediaProjectScene[],
-    selected: number,
-    restore?: typeof options,
-  ) => {
+
+  const seekGlobal = (targetSeconds: number) => {
     play(false)
-    setPreviewIndex(null)
-    update({
-      versions: remember(),
-      scenes: scenes.map((s, order) => ({ ...s, order })),
-      video: {
-        ...options,
-        ...(restore
-          ? {
-              summary: restore.summary,
-              frame: options.frame?.mask
-                ? {
-                    box: { left: 0, top: 0, right: 100, bottom: 100 },
-                    ...restore.frame,
-                    mask: options.frame.mask,
-                  }
-                : restore.frame,
-              coverAt: restore.coverAt,
-              reviewTimes: restore.reviewTimes,
-              readings: restore.readings,
-            }
-          : {}),
-        selectedScene: selected,
+    let acc = 0
+    for (let i = 0; i < scenes.length; i++) {
+      const s = scenes[i]
+      if (targetSeconds <= acc + s.durationSeconds || i === scenes.length - 1) {
+        const local = Math.max(0, Math.min(s.durationSeconds, targetSeconds - acc))
+        const targetTime = rounded((s.clip?.start ?? 0) + local)
+        setPreviewIndex(i)
+        seek(targetTime)
+        if (video.current) video.current.currentTime = targetTime
+        return
+      }
+      acc += s.durationSeconds
+    }
+  }
+
+  const pickScene = (i: number) => {
+    play(false)
+    setPreviewIndex(i)
+    commitSlice({ settings: { ...options, selectedScene: i } }, false)
+  }
+
+  const handlePlatformChange = (nextPlatform: MediaProjectPlatform) => {
+    const nextAspect = platformAspectRatio(nextPlatform)
+    commitSlice(
+      {
+        platform: nextPlatform,
+        aspectRatio: nextAspect,
+        settings: { ...options, platforms: [nextPlatform] },
       },
+      true,
+    )
+  }
+
+  const handleDeriveVersion = (targetPlatform?: MediaProjectPlatform) => {
+    const nextPlatform =
+      targetPlatform ??
+      (VIDEO_PLATFORMS.find((item) => !versions.some((v) => v.platform === item.id))?.id ??
+        platform)
+    const id = crypto.randomUUID()
+    const derived = deriveNewVersion(p, {
+      fromVersionId: versionId,
+      platform: nextPlatform,
+      id,
+    })
+    update(derived.project, true)
+    void openVideo(root, { id: p.id, title: p.title }, undefined, {
+      id: derived.version.id,
+      label: derived.version.label,
     })
   }
+
+  const handleDeleteVersion = (targetVersionId: string, label: string) => {
+    if (versions.length <= 1) {
+      info('至少需要保留一个版本')
+      return
+    }
+    if (!window.confirm(`删除版本「${label}」？`)) return
+    const result = deleteProjectVersion(p, targetVersionId)
+    if (!result) return
+    update(result.project, true)
+    closeVersionTabs(root, p.id, targetVersionId)
+    if (targetVersionId === versionId) {
+      void openVideo(root, { id: p.id, title: p.title }, undefined, {
+        id: result.fallbackVersionId,
+        label: resolveVersionSlice(result.project, result.fallbackVersionId).label,
+      })
+    }
+  }
+
   const material = async (old?: MediaProjectAsset, target?: 'logo' | 'music' | 'narration') => {
     const path = await chooseMaterial(root, old?.kind === 'video', target)
     if (!path) return
@@ -213,22 +335,45 @@ export function VideoEditor({
             : target === 'music'
               ? 'musicAssetId'
               : 'narrationAssetId'
-        update(
+        const nextProject = patchVersionSlice(
           {
+            ...p,
             assets: existing ? assets : [...assets, added],
             renderSettings: { ...p.renderSettings!, [field]: existing?.id ?? added.id },
-            video: target === 'music' ? { ...options, ambient: false } : options,
           },
-          false,
+          versionId,
+          target === 'music' ? { settings: { ...options, ambient: false } } : {},
         )
+        update(nextProject, true)
         return
       }
       if (!old && assets.some((a) => a.path === added.path)) throw new Error('该素材已在工程内')
-      update({
-        assets: old
-          ? assets.map((a) => (a.id === old.id ? { ...added, id: old.id } : a))
-          : [...assets, added],
-      })
+      const nextAssets = old
+        ? assets.map((a) => (a.id === old.id ? { ...added, id: old.id } : a))
+        : [...assets, added]
+      // If current project has only 1 empty placeholder scene and user adds a first video/image, bind it immediately!
+      const shouldAutoBind =
+        !old &&
+        added.kind !== 'audio' &&
+        scenes.length === 1 &&
+        !scenes[0].assetId
+      const nextProject = shouldAutoBind
+        ? patchVersionSlice(
+            { ...p, assets: nextAssets },
+            versionId,
+            {
+              scenes: [
+                {
+                  ...scenes[0],
+                  assetId: added.id,
+                  materialKind: 'workspace',
+                  clip: { start: 0, focus: 0.5, locked: false },
+                },
+              ],
+            },
+          )
+        : { ...p, assets: nextAssets }
+      update(nextProject, true)
       info('')
     } catch (e) {
       info(e instanceof Error ? e.message : String(e))
@@ -236,6 +381,7 @@ export function VideoEditor({
       setPending(false)
     }
   }
+
   const [runtimeError, setRuntimeError] = useState('')
   const runtime = () =>
     void window.cclinkStudio.mediaRender
@@ -251,8 +397,9 @@ export function VideoEditor({
       )
       .catch(() => setRuntimeError('无法检查 FFmpeg'))
   useEffect(runtime, [])
+
   const { problems: briefCues, missing: omitted } = checkCaptions(
-    p.scenes,
+    scenes,
     options.readings ?? [],
     assets.find((a) => a.path === p.source.path)?.id,
     p.brief.brand.callToAction,
@@ -263,6 +410,7 @@ export function VideoEditor({
   ]
     .filter(Boolean)
     .join('。')
+
   const renderActive = tasks.some((t) => t.status === 'running' || t.status === 'queued')
   useEffect(() => {
     let active = true
@@ -281,6 +429,7 @@ export function VideoEditor({
       clearInterval(interval)
     }
   }, [root, p.id, renderActive])
+
   const retry = async (task: MediaRenderTask) => {
     if (!window.confirm('用当前已保存的工程重新导出到 ' + task.outputPath + '？')) return
     setPending(true)
@@ -295,54 +444,56 @@ export function VideoEditor({
       setPending(false)
     }
   }
+
   const exportPackage = async () => {
     setPending(true)
     try {
-      const unchecked = p.scenes
-        .flatMap((s) => s.clip?.cues ?? [])
-        .filter((c) => !c.checked && /\d/.test(c.text))
-      if (
-        (options.summary || warnings) &&
-        !window.confirm(
-          (warnings ? warnings + '。' : '') +
-            (p.scenes.some((s) => review(s).length)
-              ? '时间线上标有画面突变，请核对是否包含切屏或弹窗。'
-              : '') +
-            (unchecked.length ? unchecked.length + ' 条数字字幕待核对。' : '') +
-            '请检查对话、弹窗与输入区有无隐私，确认导出到本地？',
-        )
-      )
-        return
-      const stamp = Date.now()
-      for (const aspectRatio of ratios) {
-        const path =
-          directory +
-          '/成片/v' +
-          p.revision +
-          '-' +
-          aspectRatio.replace(':', 'x') +
-          '-' +
-          stamp +
-          '.mp4'
-        const result = await window.cclinkStudio.mediaRender.createTask({
-          workspacePath: root,
-          projectId: p.id,
-          projectRevision: p.revision,
-          outputPath: path,
-          aspectRatio,
-        })
-        if (!result.success) throw new Error(aspectRatio + ' ' + result.error.message)
-        setTasks((prev) => [result.task, ...prev.filter((t) => t.id !== result.task.id)])
+      let exportRevision = p.revision
+      if (versionId !== CURRENT_VERSION_ID || dirty) {
+        const synced = activateVersionForExport(p, versionId)
+        const ok = await save(synced)
+        if (!ok) return
+        exportRevision = p.revision + 1
       }
-      info('')
+      const stamp = Date.now()
+      const outputPath =
+        directory +
+        '/成片/v' +
+        exportRevision +
+        '-' +
+        ratio.replace(':', 'x') +
+        '-' +
+        stamp +
+        '.mp4'
+      const result = await window.cclinkStudio.mediaRender.createTask({
+        workspacePath: root,
+        projectId: p.id,
+        projectRevision: exportRevision,
+        outputPath,
+        aspectRatio: ratio === '16:9' ? '16:9' : '9:16',
+      })
+      if (!result.success) throw new Error(ratio + ' ' + result.error.message)
+      setTasks((prev) => [result.task, ...prev.filter((t) => t.id !== result.task.id)])
+      setPreflightOpen(false)
+      setControlsOpen(true)
+      info('已提交导出任务，进度可在左栏「编辑控制」查看')
     } catch (e) {
       info(e instanceof Error ? e.message : String(e))
     } finally {
       setPending(false)
     }
   }
+
+  const next = () => {
+    if (index + 1 < scenes.length) setPreviewIndex(index + 1)
+    else {
+      play(false)
+      video.current?.pause()
+    }
+  }
+
   useEffect(() => {
-    if (!playing || !video.current) return
+    if (!playing || !video.current || !scene) return
     const v = video.current
     let id = 0
     const step = () => {
@@ -358,25 +509,20 @@ export function VideoEditor({
     }
     id = v.requestVideoFrameCallback(step)
     return () => v.cancelVideoFrameCallback(id)
-  }, [playing, index, clip.start, scene.durationSeconds, view?.url])
-  const next = () => {
-    if (index + 1 < p.scenes.length) setPreviewIndex(index + 1)
-    else {
-      play(false)
-      video.current?.pause()
-    }
-  }
+  }, [playing, index, clip.start, scene?.durationSeconds, view?.url])
+
   useEffect(() => {
     seek(clip.start)
     const player = video.current
     if (player) player.currentTime = clip.start
   }, [index, clip.start, view?.url])
+
   useEffect(() => {
     if (!playing) {
       video.current?.pause()
       return
     }
-    if (!asset || offline || view?.error) {
+    if (!asset || offline || view?.error || !scene) {
       play(false)
       return
     }
@@ -387,628 +533,978 @@ export function VideoEditor({
     }
     const player = video.current
     if (player) {
+      player.muted = voiceTrackMuted || Boolean(clip.audioMuted)
       if (player.currentTime >= clip.start + scene.durationSeconds - 0.03)
         player.currentTime = clip.start
       void player.play().catch(() => play(false))
     }
-  }, [playing, view?.url, index, asset?.id, offline, view?.error])
-  const cursor = Math.max(0, Math.min(scene.durationSeconds, rounded(playhead - clip.start)))
+  }, [playing, view?.url, index, asset?.id, offline, view?.error, voiceTrackMuted, clip.audioMuted])
+
   const split = () => {
+    if (!scene) return
     const rest = rounded(scene.durationSeconds - cursor)
     const cut = rounded(clip.start + cursor)
     if (cursor < 0.1 || rest < 0.1) return
-    replaceShots(
-      [
-        ...p.scenes.slice(0, index),
-        {
-          ...scene,
-          durationSeconds: cursor,
-          clip: trimClip(clip, clip.start, cut),
-        },
-        {
-          ...scene,
-          id: crypto.randomUUID(),
-          durationSeconds: rest,
-          subtitle: cues.filter((c) => c.at < cut).at(-1)?.text ?? scene.subtitle,
-          clip: trimClip(clip, cut, clip.start + scene.durationSeconds),
-        },
-        ...p.scenes.slice(index + 1),
-      ],
-      index + 1,
-    )
-  }
-  const pickScene = (i: number) => {
     play(false)
-    setPreviewIndex(null)
-    update({ video: { ...options, selectedScene: i } })
+    const nextScenes: MediaProjectScene[] = [
+      ...scenes.slice(0, index),
+      {
+        ...scene,
+        durationSeconds: cursor,
+        clip: trimClip(clip, clip.start, cut),
+      },
+      {
+        ...scene,
+        id: crypto.randomUUID(),
+        durationSeconds: rest,
+        subtitle: cues.filter((c) => c.at < cut).at(-1)?.text ?? scene.subtitle,
+        clip: trimClip(clip, cut, clip.start + scene.durationSeconds),
+      },
+      ...scenes.slice(index + 1),
+    ].map((s, order) => ({ ...s, order }))
+    setPreviewIndex(index + 1)
+    commitSlice({ scenes: nextScenes, settings: { ...options, selectedScene: index + 1 } }, true)
   }
+
   const running = tasks.find((t) => t.status === 'running' || t.status === 'queued')
+  const unassignedCount = scenes.filter((s) => !s.assetId).length
+  const totalReviewTimes = scenes.reduce((sum, s) => sum + review(s).length, 0)
+  const bgmAsset = assets.find((a) => a.id === p.renderSettings?.musicAssetId)
+  const hasBgm = Boolean(options.ambient || bgmAsset)
+  const bgmLabel = options.ambient ? '轻拨弦 · 本地合成' : (bgmAsset?.fileName ?? '')
+
+  const activeControlsCount = [
+    framingMode,
+    compareOriginal,
+    safe,
+    showDiffBar,
+    hasBgm,
+  ].filter(Boolean).length
+
   return (
     <div className="video-studio">
-      {rail(
-        <fieldset disabled={disabled}>
-          <div className="video-resource">
-            <span title={directory}>{shortPath(root, directory)}</span>
-            <button onClick={() => setShowDirectory(true)}>看目录</button>
-          </div>
-          <VideoTargets
-            options={options}
-            update={(next) => {
-              const platform = next.platforms[0]
-              const available = videoAspects(next.platforms)
-              const aspectRatio = available.find((r) => r === ratio) ?? available[0]
-              update({
-                video: { ...options, ...next },
-                brief: { ...p.brief, platform, aspectRatio },
-              })
-            }}
-          />
-          <section>
-            <h4>
-              输入素材<button onClick={() => void material()}>＋ 添加</button>
-            </h4>
-            {assets.map((a) => {
-              const used =
-                [...p.scenes, ...history.flatMap((v) => v.scenes)].some(
-                  (s) => s.assetId === a.id,
-                ) ||
-                p.renderSettings?.narrationAssetId === a.id ||
-                p.renderSettings?.musicAssetId === a.id ||
-                a.path === p.source.path
-              const absent = missing.includes(a.id)
-              return (
-                <div className="video-resource" key={a.id}>
-                  <button
-                    className="video-resource-file"
-                    title={a.path}
-                    onClick={() =>
-                      absent ? void material(a) : void window.cclinkStudio.fs.openPath(a.path)
-                    }
-                  >
-                    {a.fileName}
-                    <small>
-                      {absent ? '缺失 · 重新关联' : a.storage === 'reference' ? '引用' : '已归档'} ·{' '}
-                      {shortPath(root, a.path)}
-                    </small>
-                  </button>
-                  {!absent && (
-                    <button title="引用到 Agent" onClick={() => void citeFile(root, a.path)}>
-                      @
-                    </button>
-                  )}
-                  {!used && (
-                    <button
-                      title="从工程移除，保留文件"
-                      onClick={() => update({ assets: assets.filter((item) => item.id !== a.id) })}
+      {isActiveTab &&
+        rail(
+          <fieldset disabled={disabled} className="video-rail-v2">
+            {/* 区块 1：素材 */}
+            <section className="video-rail-section">
+              <div className="video-rail-head">
+                <h4>素材 ({assets.length})</h4>
+                <button type="button" className="video-mini-btn" onClick={() => void material()}>
+                  ＋ 添加
+                </button>
+              </div>
+              {assets.length === 0 ? (
+                <small className="video-rail-empty">
+                  暂无素材，点击「＋ 添加」导入录屏、实拍视频或音频
+                </small>
+              ) : (
+                <div className="video-asset-list">
+                  {assets.map((a, idx) => {
+                    const used =
+                      versions.some((v) => v.scenes.some((s) => s.assetId === a.id)) ||
+                      p.renderSettings?.narrationAssetId === a.id ||
+                      p.renderSettings?.musicAssetId === a.id ||
+                      a.path === p.source.path
+                    const absent = missing.includes(a.id)
+                    const badge =
+                      a.kind === 'video'
+                        ? String.fromCharCode(65 + (idx % 26))
+                        : a.kind === 'audio'
+                          ? '♪'
+                          : '图'
+                    return (
+                      <div className="video-asset-row" key={a.id}>
+                        <span className={`video-asset-badge kind-${a.kind}`}>{badge}</span>
+                        <button
+                          type="button"
+                          className="video-resource-file"
+                          title={a.path}
+                          onClick={() =>
+                            absent
+                              ? void material(a)
+                              : void window.cclinkStudio.fs.openPath(a.path)
+                          }
+                        >
+                          {a.fileName}
+                          <small>
+                            {absent
+                              ? '缺失 · 点击重连'
+                              : a.storage === 'reference'
+                                ? '引用'
+                                : '已归档'}
+                          </small>
+                        </button>
+                        {!absent && (
+                          <button
+                            type="button"
+                            className="video-icon-btn"
+                            title="引用到右侧 Agent"
+                            onClick={() => void citeFile(root, a.path)}
+                          >
+                            @
+                          </button>
+                        )}
+                        {!used && (
+                          <button
+                            type="button"
+                            className="video-icon-btn"
+                            title="从工程移除（保留本地文件）"
+                            onClick={() =>
+                              update({ assets: assets.filter((item) => item.id !== a.id) })
+                            }
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* 区块 2：版本迭代（一个版本对应一个中间 Tab，可选择/删除） */}
+            <section className="video-rail-section">
+              <div className="video-rail-head">
+                <h4>版本迭代 ({versions.length})</h4>
+                <button
+                  type="button"
+                  className="video-mini-btn"
+                  title="基于当前版本派生一个新迭代 Tab"
+                  onClick={() => handleDeriveVersion(platform)}
+                >
+                  ＋ 派生
+                </button>
+              </div>
+              <div className="video-version-list">
+                {versions.map((ver) => {
+                  const isCurrentTab = ver.id === slice.id
+                  return (
+                    <div
+                      key={ver.id}
+                      className={`video-version-row ${isCurrentTab ? 'active' : ''}`}
                     >
-                      ×
+                      <button
+                        type="button"
+                        className="video-version-open"
+                        title={`在中间打开或切换到「${ver.label}」Tab`}
+                        onClick={() =>
+                          void openVideo(root, { id: p.id, title: p.title }, undefined, {
+                            id: ver.id,
+                            label: ver.label,
+                          })
+                        }
+                      >
+                        <span className="video-version-dot">{isCurrentTab ? '●' : '○'}</span>
+                        <span className="video-version-name">{ver.label}</span>
+                        <span className="video-version-meta">
+                          {ver.aspectRatio} · {ver.durationSeconds}s
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="video-icon-btn"
+                        disabled={versions.length <= 1}
+                        title={versions.length <= 1 ? '至少保留一个版本' : `删除版本「${ver.label}」`}
+                        onClick={() => handleDeleteVersion(ver.id, ver.label)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+
+            {/* 区块 3：单行单选发布平台与画幅 */}
+            <VideoPlatformRow
+              platform={platform}
+              disabled={disabled}
+              onSelect={handlePlatformChange}
+              onCreatePlatformTab={() => handleDeriveVersion()}
+            />
+
+            {/* 区块 4：可展开/收起的编辑控制区 */}
+            <section className="video-rail-section video-rail-controls-box">
+              <button
+                type="button"
+                className="video-collapse-toggle"
+                aria-expanded={controlsOpen}
+                onClick={() => setControlsOpen((v) => !v)}
+              >
+                <span>{controlsOpen ? '▾' : '▸'} 编辑控制</span>
+                <small>
+                  {activeControlsCount > 0 ? `已启用 ${activeControlsCount} 项` : '取景 / 安全区 / 配乐'}
+                </small>
+              </button>
+              {controlsOpen && (
+                <div className="video-controls-drawer">
+                  <div className="video-control-grid">
+                    <button
+                      type="button"
+                      aria-pressed={framingMode}
+                      disabled={viewMode !== 'video' || !asset || asset.kind !== 'video'}
+                      onClick={() => {
+                        if (!framingMode && !options.frame) {
+                          commitSlice({ settings: { ...options, frame: fullFrame } }, false)
+                        }
+                        setFramingMode((v) => !v)
+                      }}
+                    >
+                      画布取景遮挡
                     </button>
+                    <button
+                      type="button"
+                      aria-pressed={compareOriginal}
+                      disabled={viewMode !== 'video' || !asset}
+                      onClick={() => setCompareOriginal((v) => !v)}
+                    >
+                      原片同帧对照
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={safe}
+                      disabled={ratio !== '9:16'}
+                      onClick={() => setSafe((v) => !v)}
+                    >
+                      手机安全区
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!view?.url}
+                      onClick={() =>
+                        commitSlice({ settings: { ...options, coverAt: globalTime } }, true)
+                      }
+                    >
+                      设封面{options.coverAt !== undefined ? ` (${options.coverAt}s)` : ''}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showDiffBar}
+                      disabled={!options.summary}
+                      onClick={() => setShowDiffBar((v) => !v)}
+                    >
+                      剪辑删减说明
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabled || dirty}
+                      onClick={() => void voiceover()}
+                    >
+                      {p.renderSettings?.narrationAssetId ? '重新配音' : '本地配音'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabled || dirty || !!missing.length}
+                      onClick={() => void suggestRecordingCut(root, directory, !!options.summary)}
+                    >
+                      {options.summary ? 'AI 压缩缩短' : 'AI 自动粗剪'}
+                    </button>
+                    <button type="button" onClick={() => setPreflightOpen(true)}>
+                      交付预检
+                    </button>
+                  </div>
+
+                  <div className="video-control-row">
+                    <label>
+                      配乐
+                      <select
+                        aria-label="背景音乐"
+                        value={options.ambient ? 'ambient' : (p.renderSettings?.musicAssetId ?? '')}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          const nextProject = patchVersionSlice(
+                            {
+                              ...p,
+                              renderSettings: {
+                                ...p.renderSettings!,
+                                musicAssetId: val === 'ambient' ? null : val || null,
+                              },
+                            },
+                            versionId,
+                            { settings: { ...options, ambient: val === 'ambient' } },
+                          )
+                          update(nextProject, true)
+                        }}
+                      >
+                        <option value="">无配乐</option>
+                        <option value="ambient">轻拨弦 · 本地合成</option>
+                        {assets
+                          .filter((a) => a.kind === 'audio')
+                          .map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.fileName}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <label className="video-inline-check">
+                      <input
+                        type="checkbox"
+                        checked={options.mutedCopy}
+                        onChange={(e) =>
+                          commitSlice(
+                            { settings: { ...options, mutedCopy: e.target.checked } },
+                            true,
+                          )
+                        }
+                      />
+                      导出附带无声版
+                    </label>
+                  </div>
+
+                  <div className="video-control-footer">
+                    <button
+                      type="button"
+                      onClick={() => void citeFile(root, directory + '/video-project.json')}
+                    >
+                      @ 工程交给 Agent
+                    </button>
+                    <button type="button" onClick={() => setShowDirectory(true)}>
+                      查看目录
+                    </button>
+                  </div>
+
+                  {tasks.length > 0 && (
+                    <div className="video-control-tasks">
+                      <small>最近导出记录</small>
+                      {tasks.slice(0, 4).map((t) => (
+                        <div key={t.id} className="video-task-item">
+                          <button
+                            type="button"
+                            className="video-version-open"
+                            title={t.errorMessage ?? t.outputPath}
+                            onClick={() =>
+                              t.status === 'succeeded'
+                                ? void window.cclinkStudio.fs.openPath(t.outputPath)
+                                : info(t.errorMessage ?? '正在生成成片')
+                            }
+                          >
+                            {t.status === 'succeeded'
+                              ? '✓ ' + (t.outputPath.split('/').pop() ?? '成片')
+                              : t.status === 'failed'
+                                ? '✕ 导出失败'
+                                : `⏳ 导出中 ${t.progress}%`}
+                          </button>
+                          {t.status === 'failed' && (
+                            <button
+                              type="button"
+                              className="video-mini-btn"
+                              disabled={disabled || dirty || renderActive || !!runtimeError}
+                              onClick={() => void retry(t)}
+                            >
+                              重试
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
-              )
-            })}
-            <button onClick={() => void citeFile(root, directory + '/video-project.json')}>
-              @ 将工程交给 Agent
-            </button>
-          </section>
-          <section>
-            <h4>
-              过程版本
-              <button disabled={dirty} onClick={() => update({ versions: remember() })}>
-                保留当前版
-              </button>
-            </h4>
-            <small>
-              当前 · {p.scenes.length} 段 · {duration(p.scenes)} 秒
-            </small>
-            {[...history].reverse().map((v, i) => (
-              <button
-                key={i}
-                className="video-version"
-                disabled={dirty}
-                onClick={() => replaceShots(v.scenes, 0, v.settings)}
-              >
-                {v.label} ↶
-              </button>
-            ))}
-          </section>
-          <section>
-            <h4>成片与交付</h4>
-            {tasks.slice(0, 6).map((t) => (
-              <div key={t.id}>
-                <button
-                  className="video-version"
-                  title={t.errorMessage ?? t.outputPath}
-                  onClick={() =>
-                    t.status === 'succeeded'
-                      ? void window.cclinkStudio.fs.openPath(t.outputPath)
-                      : info(t.errorMessage ?? '正在生成成片')
-                  }
-                >
-                  {t.status === 'succeeded'
-                    ? t.outputPath.split('/').pop()
-                    : t.status === 'failed'
-                      ? '导出失败 · 查看原因'
-                      : '生成中 ' + t.progress + '%'}
-                </button>
-                {t.status === 'failed' && (
-                  <button
-                    disabled={
-                      disabled || dirty || renderActive || !ready || !!runtimeError || !!warnings
-                    }
-                    onClick={() => void retry(t)}
-                  >
-                    重试导出
-                  </button>
-                )}
-              </div>
-            ))}
-          </section>
-        </fieldset>,
-      )}
-      <header>
-        <div>
+              )}
+            </section>
+          </fieldset>,
+        )}
+
+      {/* 中间 Tab 极简 1 行顶栏：只有 [ 视频 | 大纲 ] 切换 + 简标 + 导出 */}
+      <header className="video-tab-header">
+        <div className="video-tab-header-left">
           {!projects && (
-            <button onClick={() => useUIStore.getState().showPanel('video-creation')}>
-              素材栏
+            <button
+              type="button"
+              onClick={() => useUIStore.getState().showPanel('video-creation')}
+            >
+              侧栏
             </button>
           )}
-          <strong>{p.title}</strong> <small>{duration(p.scenes)} 秒</small>
+          <div className="video-mode-switch" role="tablist" aria-label="视图模式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'video'}
+              className={viewMode === 'video' ? 'active' : ''}
+              onClick={() => {
+                setViewMode('video')
+                commitSlice({ settings: { ...options, viewMode: 'video' } }, false)
+              }}
+            >
+              ▶ 视频
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'outline'}
+              className={viewMode === 'outline' ? 'active' : ''}
+              onClick={() => {
+                play(false)
+                setFramingMode(false)
+                setViewMode('outline')
+                commitSlice({ settings: { ...options, viewMode: 'outline' } }, false)
+              }}
+            >
+              ☰ 大纲
+            </button>
+          </div>
+          <strong className="video-tab-title">{slice.label}</strong>
+          <span className="video-tab-meta">
+            {platformShortLabel(platform)} {ratio} · {totalSeconds}s ({scenes.length} 段)
+          </span>
         </div>
-        <div>
-          {options.kind === 'footage' && (
-            <button
-              disabled={disabled || dirty || !!missing.length}
-              onClick={() => void suggestRecordingCut(root, directory, !!options.summary)}
-            >
-              {options.summary ? '让 Agent 缩短' : '让 Agent 粗剪'}
-            </button>
-          )}
-          {options.kind === 'outline' && (
-            <button disabled={disabled || dirty} onClick={() => void voiceover()}>
-              {p.renderSettings?.narrationAssetId ? '重新配音' : '本地配音'}
-            </button>
-          )}
-          {options.kind === 'outline' && (
-            <button
-              disabled={disabled}
-              onClick={() =>
-                update({ video: { ...options, stage: storyboard ? 'edit' : 'storyboard' } })
-              }
-            >
-              {storyboard ? '剪辑预览 →' : '口播与画面'}
-            </button>
-          )}
-          <button disabled={!dirty || disabled} onClick={() => void save()}>
-            {busy ? '保存中…' : dirty ? '保存修改' : '已保存'}
+
+        <div className="video-tab-header-right">
+          <button
+            type="button"
+            className="video-save-btn"
+            disabled={!dirty || disabled}
+            onClick={() => void save()}
+          >
+            {busy ? '保存中…' : dirty ? '保存修改' : '✓ 已保存'}
           </button>
           <button
+            type="button"
             className="primary"
             title={runtimeError || undefined}
-            disabled={disabled || !ready || dirty || renderActive || !!runtimeError}
-            onClick={() => void exportPackage()}
+            disabled={disabled || renderActive || !!runtimeError}
+            onClick={() => setPreflightOpen(true)}
           >
-            {running ? '导出 ' + running.progress + '%' : '导出发布包'}
+            {running ? `导出 ${running.progress}%` : '导出'}
           </button>
         </div>
       </header>
+
       {runtimeError && <ExternalToolCard toolId="ffmpeg" onReady={runtime} />}
       {(error || message) && (
-        <div role="alert" onClick={() => info('')}>
+        <div className="video-banner" role="alert" onClick={() => info('')}>
           {error || message}
         </div>
       )}
       {missing.length > 0 && (
-        <div role="alert">
+        <div className="video-banner" role="alert">
           有素材缺失，已保留剪辑和字幕。
-          <button onClick={() => void material(assets.find((a) => missing.includes(a.id)))}>
+          <button
+            type="button"
+            onClick={() => void material(assets.find((a) => missing.includes(a.id)))}
+          >
             重新定位文件
           </button>
         </div>
       )}
-      <main>
-        <fieldset disabled={disabled} className="video-edit">
-          {!storyboard && (
-            <div className="video-controls">
-              {ratios.map((r) => (
-                <button
-                  key={r}
-                  aria-pressed={r === ratio}
-                  onClick={() => update({ brief: { ...p.brief, aspectRatio: r } })}
-                >
-                  {r === '16:9' ? '横屏' : '竖屏'} {r}
-                </button>
-              ))}
-              {ratio === '9:16' && (
-                <button aria-pressed={safe} onClick={() => setSafe(!safe)}>
-                  安全区
-                </button>
-              )}
-              <button
-                disabled={!view?.url}
-                onClick={() =>
-                  update({ video: { ...options, coverAt: Math.max(0, rounded(before + cursor)) } })
-                }
-              >
-                设为封面{options.coverAt !== undefined ? ' · ' + options.coverAt + 's' : ''}
-              </button>
-            </div>
-          )}
-          {!storyboard && (
-            <div className="video-view">
-              {!asset
-                ? '请为当前片段选择画面'
-                : offline
-                  ? '原素材缺失'
-                  : (view?.error ??
-                    (!view?.url ? (
-                      '加载中…'
-                    ) : (
-                      <div className={'video-frame ' + (ratio === '9:16' ? 'portrait' : '')}>
-                        {asset.kind === 'image' ? (
-                          <img
-                            src={view.url}
-                            style={{ objectPosition: clip.focus * 100 + '% center' }}
-                          />
-                        ) : (
-                          <video
-                            ref={video}
-                            className={options.frame ? 'video-source' : ''}
-                            src={view.url}
-                            playsInline
-                            style={{ objectPosition: clip.focus * 100 + '% center' }}
-                            onLoadedMetadata={(e) => {
-                              e.currentTarget.currentTime = clip.start
-                            }}
-                            onTimeUpdate={(e) => {
-                              const time = e.currentTarget.currentTime
-                              seek(time)
-                              if (playing && time >= clip.start + scene.durationSeconds) next()
-                            }}
-                            onEnded={() => {
-                              if (playing) next()
-                            }}
-                            onError={() => info('视频解码失败，请检查原文件或转码为 MP4')}
-                          />
-                        )}
-                        {options.frame && asset.kind === 'video' && (
-                          <ScreenPreview
-                            video={video}
-                            frame={options.frame}
-                            portrait={ratio === '9:16'}
-                            safe={safe}
-                          />
-                        )}
-                        {caption && (
-                          <span
-                            className={
-                              options.frame
-                                ? ratio === '9:16' && options.frame.split
-                                  ? 'middle'
-                                  : 'lower'
-                                : ''
-                            }
-                          >
-                            {caption}
-                          </span>
-                        )}
-                      </div>
-                    )))}
-            </div>
-          )}
-          {!storyboard && (
-            <div className="video-controls">
-              <button disabled={!view?.url} onClick={() => play(!playing)}>
-                {playing ? '暂停' : '播放'}
-              </button>
-              <input
-                type="range"
-                aria-label="播放位置"
-                min={0}
-                max={scene.durationSeconds}
-                step={0.1}
-                value={Math.max(0, cursor)}
-                onChange={(e) => {
-                  const time = clip.start + Number(e.target.value)
-                  if (video.current) video.current.currentTime = time
-                  seek(time)
-                }}
-              />
-              <small>
-                {Math.max(0, cursor)} / {scene.durationSeconds}s
-              </small>
-              <button
-                disabled={
-                  clip.locked ||
-                  cursor < 0.1 ||
-                  cursor >= scene.durationSeconds ||
-                  p.scenes.length >= 100
-                }
-                onClick={split}
-              >
-                分割
-              </button>
-            </div>
-          )}
-          {options.kind === 'footage' && (
-            <FrameControls
-              frame={options.frame}
-              set={(frame) => update({ video: { ...options, frame } }, false)}
-            />
-          )}
-          {warnings && <p role="alert">{warnings}</p>}
-          {options.summary && (
-            <details className="video-settings">
-              <summary>Agent 剪辑说明与删减记录</summary>
-              <p>{options.summary}</p>
-              {options.readings?.length ? (
-                <p>
-                  关键读数 ·{' '}
-                  {options.readings
-                    .map((r) => r.label + ' ' + r.value + '（' + r.at + 's）')
-                    .join('、')}
-                </p>
-              ) : null}
-              {p.scenes.map((s, i) => {
-                const prev = p.scenes[i - 1],
-                  end = prev ? (prev.clip?.start ?? 0) + prev.durationSeconds : 0
-                const start = s.clip?.start ?? 0
-                return (
-                  <p key={s.id}>
-                    {start - end > 0.05 && (
-                      <small>
-                        略去 {rounded(end)}–{start} 秒 ·{' '}
-                      </small>
-                    )}
-                    {start}–{rounded(start + s.durationSeconds)} 秒 · {s.clip?.reason}
-                  </p>
-                )
-              })}
-            </details>
-          )}
-          <div className="video-timeline">
-            {p.scenes.map((s, i) => (
-              <button key={s.id} aria-pressed={i === index} onClick={() => pickScene(i)}>
-                {review(s).length > 0 && <span title="画面突变，检查弹窗或切屏">⚠ </span>}
-                {s.clip?.locked ? '🔒 ' : ''}
-                {i + 1} · {s.durationSeconds}s
-                <small>
-                  {s.clip?.cues?.[0]?.text || s.subtitle || s.visualDescription || '片段'}
-                </small>
-              </button>
-            ))}
+
+      {/* 按需开启的剪辑删减说明条 */}
+      {showDiffBar && options.summary && (
+        <div className="video-diff-bar">
+          <div>
+            <strong>剪辑说明：</strong>
+            <span>{options.summary}</span>
           </div>
-          <div className="video-controls">
-            <b>第 {index + 1} 段</b>
-            {options.kind === 'outline' &&
-              ([-1, 1] as const).map((delta) => {
-                const to = index + delta
-                return (
-                  <button
-                    key={delta}
-                    disabled={clip.locked || !p.scenes[to] || p.scenes[to].clip?.locked}
-                    onClick={() => {
-                      const scenes = p.scenes.slice()
-                      scenes.splice(index, 1)
-                      scenes.splice(to, 0, scene)
-                      replaceShots(scenes, to)
-                    }}
-                  >
-                    {delta < 0 ? '上移' : '下移'}
-                  </button>
-                )
-              })}
-            <button
-              aria-pressed={clip.locked}
-              onClick={() => editScene({ clip: { ...clip, locked: !clip.locked } }, true)}
-            >
-              {clip.locked ? '解锁' : '锁定'}
-            </button>
-            <button
-              disabled={clip.locked || p.scenes.length === 1}
-              onClick={() =>
-                replaceShots(
-                  p.scenes.filter((s) => s.id !== scene.id),
-                  Math.max(0, index - 1),
-                )
+          <button type="button" onClick={() => setShowDiffBar(false)}>
+            收起 ×
+          </button>
+        </div>
+      )}
+
+      <main className="video-tab-body">
+        {viewMode === 'outline' ? (
+          <VideoOutlineView
+            project={p}
+            versionLabel={slice.label}
+            scenes={scenes}
+            assets={assets}
+            outline={effectiveOutline}
+            readings={options.readings ?? []}
+            dirty={dirty}
+            busy={disabled}
+            save={() => save()}
+            mutate={mutate}
+            onChangeOutline={(nextOutline) =>
+              commitSlice({ settings: { ...options, outline: nextOutline } }, false)
+            }
+            onUpdateScene={(sceneId, patch) => {
+              const targetIdx = scenes.findIndex((s) => s.id === sceneId)
+              if (targetIdx !== -1) editSceneAt(targetIdx, patch, false)
+            }}
+            onAddChapter={() => {
+              const newSceneId = crypto.randomUUID()
+              const newScene: MediaProjectScene = {
+                id: newSceneId,
+                order: scenes.length,
+                durationSeconds: 5,
+                clip: { start: 0, locked: false, focus: 0.5 },
+                narration: '',
+                subtitle: '',
+                visualDescription: `第 ${effectiveOutline.chapters.length + 1} 幕`,
+                searchTerms: [],
+                generationPrompt: '',
+                materialKind: 'unassigned',
+                assetId: null,
               }
-            >
-              移除片段
-            </button>
-          </div>
-          {review(scene).length > 0 && (
-            <div className="video-controls">
-              检查切屏或弹窗
-              {review(scene).map((t) => (
-                <button key={t} onClick={() => jump(t)}>
-                  原片 {t}s
-                </button>
-              ))}
-            </div>
-          )}
-          {scene.clip?.reason && <p>{scene.clip.reason}</p>}
-          <Evidence
-            cues={cues}
-            locked={clip.locked}
-            seek={jump}
-            change={(next) => editScene({ clip: { ...clip, cues: next } })}
-          />
-          {options.kind === 'footage' && (
-            <button
-              disabled={
-                clip.locked ||
-                cues.length >= 30 ||
-                cursor >= scene.durationSeconds ||
-                cues.some((c) => c.at === rounded(playhead))
-              }
-              onClick={() =>
-                editScene({
-                  clip: {
-                    ...clip,
-                    cues: [
-                      ...cues,
-                      {
-                        at: rounded(playhead),
-                        text: '新字幕',
-                        region: '画面' as const,
-                        checked: false,
-                      },
-                    ].sort((a, b) => a.at - b.at),
-                  },
-                })
-              }
-            >
-              在此处加字幕
-            </button>
-          )}
-          <fieldset className="video-fields" disabled={clip.locked}>
-            <label>
-              画面
-              <select
-                value={scene.assetId ?? ''}
-                onChange={(e) =>
-                  editScene(
-                    {
-                      assetId: e.target.value || null,
-                      materialKind: e.target.value ? 'workspace' : 'unassigned',
-                      clip: { ...clip, start: 0, cues: [] },
-                    },
-                    true,
-                  )
-                }
-              >
-                <option value="">选择素材</option>
-                {assets
-                  .filter((a) => a.kind !== 'audio')
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.fileName}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <button onClick={() => void material()}>添加素材</button>
-            {asset?.kind === 'video' && (
-              <label>
-                原片入点（秒）
-                <input
-                  type="number"
-                  min={0}
-                  step={0.1}
-                  value={clip.start}
-                  onChange={(e) => editScene({ clip: { ...clip, start: Number(e.target.value) } })}
-                />
-              </label>
-            )}
-            <label>
-              时长（秒）
-              <input
-                type="number"
-                step={0.1}
-                min={0.1}
-                value={scene.durationSeconds}
-                onChange={(e) => editScene({ durationSeconds: Number(e.target.value) })}
-              />
-            </label>
-            {!options.frame && (
-              <label>
-                取景位置
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={clip.focus}
-                  onChange={(e) => editScene({ clip: { ...clip, focus: Number(e.target.value) } })}
-                />
-              </label>
-            )}
-            {options.kind === 'outline' && (
-              <label className="wide">
-                口播
-                <textarea
-                  aria-label="口播"
-                  rows={3}
-                  value={scene.narration}
-                  onChange={(e) => editScene({ narration: e.target.value })}
-                />
-              </label>
-            )}
-            <label className="wide">
-              {cues.length ? '片段开头字幕（首条证据字幕前）' : '字幕'}
-              <input
-                placeholder="输入这一段的字幕"
-                value={scene.subtitle}
-                onChange={(e) => editScene({ subtitle: e.target.value })}
-              />
-            </label>
-          </fieldset>
-          {options.kind === 'outline' && (
-            <MediaWorkflowPanels
-              draft={p}
-              dirty={dirty}
-              save={save}
-              selectedScene={scene}
-              mutate={mutate}
-              importSupportingAsset={(target) => material(undefined, target)}
-              replaceScenes={(proposal) => {
-                play(false)
-                setPreviewIndex(null)
-                update(
+              const nextOutline: VideoOutline = {
+                ...effectiveOutline,
+                source: 'user-authored',
+                chapters: [
+                  ...effectiveOutline.chapters,
                   {
-                    versions: remember(),
-                    title: proposal.title,
-                    scenes: proposal.scenes.map((s) => ({ ...s, clip: { ...clipDefault } })),
-                    video: { ...options, selectedScene: 0 },
+                    id: crypto.randomUUID(),
+                    title: `第 ${effectiveOutline.chapters.length + 1} 幕 · 新章节`,
+                    summary: '',
+                    sceneIds: [newSceneId],
                   },
-                  false,
-                )
-              }}
-            />
-          )}
-          {voice && (
-            <div className="video-controls">
-              <span>旁白试听</span>
-              {speech?.url ? (
-                <audio aria-label="旁白试听" controls preload="metadata" src={speech.url} />
+                ],
+              }
+              commitSlice(
+                {
+                  scenes: [...scenes, newScene],
+                  settings: { ...options, outline: nextOutline },
+                },
+                false,
+              )
+            }}
+            onRemoveChapter={(chapterId) => {
+              const nextChapters = effectiveOutline.chapters.filter((ch) => ch.id !== chapterId)
+              if (!nextChapters.length) return
+              commitSlice(
+                {
+                  settings: {
+                    ...options,
+                    outline: { ...effectiveOutline, source: 'user-authored', chapters: nextChapters },
+                  },
+                },
+                false,
+              )
+            }}
+            onMoveChapter={(chapterIdx, delta) => {
+              const target = chapterIdx + delta
+              if (target < 0 || target >= effectiveOutline.chapters.length) return
+              const nextChapters = [...effectiveOutline.chapters]
+              ;[nextChapters[chapterIdx], nextChapters[target]] = [
+                nextChapters[target],
+                nextChapters[chapterIdx],
+              ]
+              commitSlice(
+                {
+                  settings: {
+                    ...options,
+                    outline: { ...effectiveOutline, source: 'user-authored', chapters: nextChapters },
+                  },
+                },
+                false,
+              )
+            }}
+            onPreviewScene={(sceneIdx) => {
+              setPreviewIndex(sceneIdx)
+              setViewMode('video')
+              commitSlice({ settings: { ...options, selectedScene: sceneIdx, viewMode: 'video' } }, false)
+            }}
+            onJumpReading={(at) => {
+              const matchIdx = scenes.findIndex(
+                (s) => s.clip && at >= s.clip.start && at < s.clip.start + s.durationSeconds,
+              )
+              if (matchIdx !== -1) setPreviewIndex(matchIdx)
+              setViewMode('video')
+              jump(at)
+            }}
+            onAskAgentOutline={() =>
+              void askVideoAgent({
+                root,
+                directory,
+                versionLabel: slice.label,
+                viewMode: 'outline',
+                focusHint: `${effectiveOutline.chapters.length} 幕大纲`,
+                intent: '请帮我审阅并优化当前版本的大纲结构与每幕口播节奏，保留关键事实读数。',
+              })
+            }
+            onImportAsset={(target) => material(undefined, target)}
+            onVoiceover={voiceover}
+            hasVoiceover={Boolean(p.renderSettings?.narrationAssetId)}
+          />
+        ) : (
+          <div className="video-mode-layout">
+            {/* 上方大视频舞台（极简纯净，占大部分高度） */}
+            <div className="video-stage-area">
+              {!asset ? (
+                <div className="video-stage-empty">
+                  <p>当前片段尚未绑定画面素材</p>
+                  <div className="video-stage-empty-actions">
+                    <button type="button" onClick={() => void material()}>
+                      ＋ 从本地添加视频/图片
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewMode('outline')
+                        commitSlice({ settings: { ...options, viewMode: 'outline' } }, false)
+                      }}
+                    >
+                      ☰ 切到大纲先编排主线
+                    </button>
+                  </div>
+                </div>
+              ) : offline ? (
+                <div className="video-stage-empty">
+                  <p>原素材文件缺失</p>
+                  <button type="button" onClick={() => void material(asset)}>
+                    重新关联原文件
+                  </button>
+                </div>
+              ) : view?.error ? (
+                <div className="video-stage-empty">{view.error}</div>
+              ) : !view?.url ? (
+                <div className="video-stage-empty">正在载入视频流…</div>
               ) : (
-                <small>{speech?.error ?? '载入音频…'}</small>
+                <div className={`video-frame ${ratio === '9:16' && !framingMode ? 'portrait' : ''}`}>
+                  {asset.kind === 'image' ? (
+                    <img
+                      src={view.url}
+                      style={{ objectPosition: clip.focus * 100 + '% center' }}
+                    />
+                  ) : (
+                    <video
+                      ref={video}
+                      className={
+                        options.frame && !framingMode && !compareOriginal ? 'video-source' : ''
+                      }
+                      src={view.url}
+                      playsInline
+                      style={{ objectPosition: clip.focus * 100 + '% center' }}
+                      onLoadedMetadata={(e) => {
+                        e.currentTarget.currentTime = clip.start
+                      }}
+                      onTimeUpdate={(e) => {
+                        const time = e.currentTarget.currentTime
+                        seek(time)
+                        if (playing && scene && time >= clip.start + scene.durationSeconds) next()
+                      }}
+                      onEnded={() => {
+                        if (playing) next()
+                      }}
+                      onError={() => info('视频解码失败，请检查原文件或转码为 MP4')}
+                    />
+                  )}
+                  {options.frame && !framingMode && !compareOriginal && asset.kind === 'video' && (
+                    <ScreenPreview
+                      video={video}
+                      frame={options.frame}
+                      portrait={ratio === '9:16'}
+                      safe={safe}
+                    />
+                  )}
+                  {compareOriginal && <div className="video-compare-badge">原片同帧对照</div>}
+                  {framingMode && asset.kind === 'video' && (
+                    <VideoCanvasFraming
+                      frame={options.frame}
+                      onChange={(frame) =>
+                        commitSlice({ settings: { ...options, frame } }, false)
+                      }
+                      onDone={() => {
+                        setFramingMode(false)
+                        void save()
+                      }}
+                    />
+                  )}
+                  {!framingMode && caption && (
+                    <span
+                      className={
+                        options.frame && !compareOriginal
+                          ? ratio === '9:16' && options.frame.split
+                            ? 'middle'
+                            : 'lower'
+                          : ''
+                      }
+                    >
+                      {caption}
+                    </span>
+                  )}
+                </div>
               )}
             </div>
-          )}
-          <div className="video-controls">
-            <label>
-              配乐{' '}
-              <select
-                aria-label="背景音乐"
-                value={options.ambient ? 'ambient' : (p.renderSettings?.musicAssetId ?? '')}
-                onChange={(e) =>
-                  update({
-                    video: { ...options, ambient: e.target.value === 'ambient' },
-                    renderSettings: {
-                      ...p.renderSettings!,
-                      musicAssetId: e.target.value === 'ambient' ? null : e.target.value || null,
-                    },
-                  })
-                }
-              >
-                <option value="">无</option>
-                <option value="ambient">轻拨弦 · 本地合成</option>
-                {assets
-                  .filter((a) => a.kind === 'audio')
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.fileName}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <small>
-              导出 {ratios.join('、')} · MP4、封面、字幕、配文{options.mutedCopy ? '、无声版' : ''}
-            </small>
+
+            {/* 下方完整多轨时间轴（大纲章节 + V1 视频 + T1 字幕 + A1 原声/旁白波形 + A2 配乐避让波形） */}
+            <VideoTimelineTracks
+              scenes={scenes}
+              assets={assets}
+              chapters={effectiveOutline.chapters}
+              selectedIndex={index}
+              globalTime={globalTime}
+              totalSeconds={totalSeconds}
+              playing={playing}
+              hasNarrationAudio={Boolean(voice)}
+              hasBgm={hasBgm}
+              bgmLabel={bgmLabel}
+              voiceMuted={voiceTrackMuted}
+              bgmMuted={bgmTrackMuted}
+              reviewCountForScene={(s) => review(s).length}
+              onTogglePlay={() => play(!playing)}
+              onSeekGlobal={seekGlobal}
+              onSelectScene={pickScene}
+              onToggleLock={() => editScene({ clip: { ...clip, locked: !clip.locked } }, true)}
+              onSplit={split}
+              canSplit={Boolean(
+                scene &&
+                  !clip.locked &&
+                  cursor >= 0.1 &&
+                  cursor < scene.durationSeconds &&
+                  scenes.length < 100,
+              )}
+              onToggleClipAudio={() =>
+                editScene({ clip: { ...clip, audioMuted: !clip.audioMuted } }, true)
+              }
+              onToggleVoiceTrackMute={() => {
+                const nextMuted = !voiceTrackMuted
+                setVoiceTrackMuted(nextMuted)
+                commitSlice({ settings: { ...options, audioMuted: nextMuted } }, false)
+              }}
+              onToggleBgmTrackMute={() => setBgmTrackMuted((v) => !v)}
+              onOpenOutline={() => {
+                play(false)
+                setFramingMode(false)
+                setViewMode('outline')
+                commitSlice({ settings: { ...options, viewMode: 'outline' } }, false)
+              }}
+              onOpenInspector={() => setInspectorOpen((v) => !v)}
+              inspectorOpen={inspectorOpen}
+            />
+
+            {/* 按需展开的当前片段紧凑精修条（默认收起，保持主界面零表单堆叠） */}
+            {inspectorOpen && scene && (
+              <section className="video-inspector-drawer" aria-label="当前片段精修">
+                <div className="vid-head">
+                  <strong>
+                    第 {index + 1} 段精修 {clip.locked ? '· 🔒 已锁定' : ''}
+                  </strong>
+                  <div className="vid-head-actions">
+                    <button
+                      type="button"
+                      disabled={clip.locked || index === 0 || scenes[index - 1]?.clip?.locked}
+                      onClick={() => {
+                        const nextScenes = [...scenes]
+                        ;[nextScenes[index - 1], nextScenes[index]] = [
+                          nextScenes[index],
+                          nextScenes[index - 1],
+                        ]
+                        commitSlice(
+                          {
+                            scenes: nextScenes.map((s, order) => ({ ...s, order })),
+                            settings: { ...options, selectedScene: index - 1 },
+                          },
+                          true,
+                        )
+                        setPreviewIndex(index - 1)
+                      }}
+                    >
+                      ← 前移
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        clip.locked ||
+                        index >= scenes.length - 1 ||
+                        scenes[index + 1]?.clip?.locked
+                      }
+                      onClick={() => {
+                        const nextScenes = [...scenes]
+                        ;[nextScenes[index + 1], nextScenes[index]] = [
+                          nextScenes[index],
+                          nextScenes[index + 1],
+                        ]
+                        commitSlice(
+                          {
+                            scenes: nextScenes.map((s, order) => ({ ...s, order })),
+                            settings: { ...options, selectedScene: index + 1 },
+                          },
+                          true,
+                        )
+                        setPreviewIndex(index + 1)
+                      }}
+                    >
+                      后移 →
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clip.locked || scenes.length <= 1}
+                      onClick={() => {
+                        const nextScenes = scenes
+                          .filter((s) => s.id !== scene.id)
+                          .map((s, order) => ({ ...s, order }))
+                        const nextIdx = Math.max(0, index - 1)
+                        setPreviewIndex(nextIdx)
+                        commitSlice(
+                          { scenes: nextScenes, settings: { ...options, selectedScene: nextIdx } },
+                          true,
+                        )
+                      }}
+                    >
+                      移除片段
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void askVideoAgent({
+                          root,
+                          directory,
+                          versionLabel: slice.label,
+                          viewMode: 'video',
+                          focusHint: `第 ${index + 1} 段 (${globalTime}s)`,
+                          intent: `请针对第 ${index + 1} 段（当前停在 ${globalTime}s）进行调整：`,
+                        })
+                      }
+                    >
+                      ✦ 让 Agent 改本段
+                    </button>
+                    <button type="button" onClick={() => setInspectorOpen(false)}>
+                      收起 ×
+                    </button>
+                  </div>
+                </div>
+
+                {review(scene).length > 0 && (
+                  <div className="vid-review-row">
+                    <span>⚠ 检测到画面突变/切屏：</span>
+                    {review(scene).map((t) => (
+                      <button key={t} type="button" onClick={() => jump(t)}>
+                        跳至原片 {t}s
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <fieldset className="video-fields" disabled={clip.locked}>
+                  <label>
+                    素材画面
+                    <select
+                      value={scene.assetId ?? ''}
+                      onChange={(e) =>
+                        editScene(
+                          {
+                            assetId: e.target.value || null,
+                            materialKind: e.target.value ? 'workspace' : 'unassigned',
+                            clip: { ...clip, start: 0, cues: [] },
+                          },
+                          true,
+                        )
+                      }
+                    >
+                      <option value="">待补画面…</option>
+                      {assets
+                        .filter((a) => a.kind !== 'audio')
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.fileName}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  {asset?.kind === 'video' && (
+                    <label>
+                      原片入点 (s)
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.1}
+                        value={clip.start}
+                        onChange={(e) =>
+                          editScene({ clip: { ...clip, start: Number(e.target.value) } })
+                        }
+                      />
+                    </label>
+                  )}
+                  <label>
+                    时长 (s)
+                    <input
+                      type="number"
+                      step={0.1}
+                      min={0.1}
+                      value={scene.durationSeconds}
+                      onChange={(e) => editScene({ durationSeconds: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label className="wide">
+                    {cues.length ? '片段开头字幕' : '字幕'}
+                    <input
+                      placeholder="输入这一段的字幕"
+                      value={scene.subtitle}
+                      onChange={(e) => editScene({ subtitle: e.target.value })}
+                    />
+                  </label>
+                </fieldset>
+
+                <div className="vid-cues-box">
+                  <Evidence
+                    cues={cues}
+                    locked={clip.locked}
+                    seek={jump}
+                    change={(nextCues) => editScene({ clip: { ...clip, cues: nextCues } })}
+                  />
+                  <button
+                    type="button"
+                    disabled={
+                      clip.locked ||
+                      cues.length >= 30 ||
+                      cursor >= scene.durationSeconds ||
+                      cues.some((c) => c.at === rounded(playhead))
+                    }
+                    onClick={() =>
+                      editScene({
+                        clip: {
+                          ...clip,
+                          cues: [
+                            ...cues,
+                            {
+                              at: rounded(playhead),
+                              text: '新字幕',
+                              region: '画面' as const,
+                              checked: false,
+                            },
+                          ].sort((a, b) => a.at - b.at),
+                        },
+                      })
+                    }
+                  >
+                    ＋ 在当前时间点添加证据字幕
+                  </button>
+                </div>
+
+                {voice && speech?.url && (
+                  <div className="vid-audio-preview">
+                    <span>本地旁白试听</span>
+                    <audio aria-label="旁白试听" controls preload="metadata" src={speech.url} />
+                  </div>
+                )}
+              </section>
+            )}
           </div>
-        </fieldset>
+        )}
       </main>
+
+      <VideoExportPreflight
+        open={preflightOpen}
+        versionLabel={slice.label}
+        platform={platform}
+        aspectRatio={ratio}
+        mutedCopy={options.mutedCopy}
+        coverAt={options.coverAt}
+        scenes={scenes}
+        warnings={warnings}
+        reviewTimesCount={totalReviewTimes}
+        unassignedCount={unassignedCount}
+        disabled={disabled || renderActive || !!runtimeError}
+        onJumpCue={(sceneIdx, at) => {
+          setViewMode('video')
+          setPreviewIndex(sceneIdx)
+          jump(at)
+        }}
+        onMarkCueChecked={(sceneIdx, cueIdx) => {
+          const targetScene = scenes[sceneIdx]
+          if (!targetScene?.clip?.cues) return
+          const nextCues = targetScene.clip.cues.map((c, idx) =>
+            idx === cueIdx ? { ...c, checked: !c.checked } : c,
+          )
+          editSceneAt(sceneIdx, { clip: { ...targetScene.clip, cues: nextCues } }, true)
+        }}
+        onClose={() => setPreflightOpen(false)}
+        onConfirm={() => void exportPackage()}
+      />
+
       {showDirectory && (
         <dialog
           ref={(node) => {
@@ -1018,24 +1514,15 @@ export function VideoEditor({
         >
           <h3>{shortPath(root, directory)}</h3>
           <p>video-project.json · 修订 {p.revision}</p>
-          <p>素材/</p>
-          {assets
-            .filter((a) => a.storage !== 'reference')
-            .map((a) => (
-              <p key={a.id}>{shortPath(directory, a.path)}</p>
-            ))}
-          <p>成片/ · 已导出 {tasks.filter((t) => t.status === 'succeeded').length} 个版本</p>
-          <h4>项目内引用</h4>
-          {assets
-            .filter((a) => a.storage === 'reference')
-            .map((a) => (
-              <p key={a.id}>{shortPath(root, a.path)}</p>
-            ))}
+          <p>素材/（已归档 {assets.filter((a) => a.storage !== 'reference').length} 项）</p>
+          <p>成片/ · 已导出 {tasks.filter((t) => t.status === 'succeeded').length} 个文件</p>
           <div className="video-controls">
-            <button onClick={() => void window.cclinkStudio.fs.openPath(directory)}>
-              打开文件夹
+            <button type="button" onClick={() => void window.cclinkStudio.fs.openPath(directory)}>
+              在 Finder 中打开
             </button>
-            <button onClick={() => setShowDirectory(false)}>关闭</button>
+            <button type="button" onClick={() => setShowDirectory(false)}>
+              关闭
+            </button>
           </div>
         </dialog>
       )}
