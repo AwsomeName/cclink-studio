@@ -49,6 +49,10 @@ export interface CodexHostSlotMenuProps {
   hostSupportsHandoff: boolean
   /** The Host and the current AI both can. */
   canSwitch: boolean
+  /** No completed turn yet: picking another AI starts a fresh session with the draft/prompt. */
+  canStartNew?: boolean
+  /** The current session was handed off from an earlier segment. */
+  hasPreviousSegment?: boolean
   blockReason?: string
   running: boolean
   /** The newest turn failed or was interrupted: a handoff starts from an earlier one. */
@@ -58,6 +62,7 @@ export interface CodexHostSlotMenuProps {
   /** Reads the current state on every call; `undefined` means no handoff is possible now. */
   propose(target: CodexHostHandoffInput['target']): HostHandoffProposal | undefined
   onSelect(option: CodexHostHarnessOption, acknowledged: boolean): void
+  onStartNewSession?(option: CodexHostHarnessOption, acknowledged: boolean): void
   onHandoff(proposal: HostHandoffProposal): void
   onCancelReservation(): void
   onRefresh(): void
@@ -93,10 +98,12 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
   }, [page])
 
   const inSession = mode === 'session'
+  const startNewMode = inSession && Boolean(props.canStartNew)
   const isCore = (id: string) => CORE.some((core) => core === id)
-  const extra = inSession
-    ? []
-    : options.filter((option) => option.ready && !option.verified && !isCore(option.id))
+  const extra =
+    inSession && !startNewMode
+      ? []
+      : options.filter((option) => option.ready && !option.verified && !isCore(option.id))
   // A session made by another AI, or a choice that stopped being ready, must stay visible.
   const orphan = !isCore(selected.id) && !extra.some((option) => option.id === selected.id)
   const unavailable = options
@@ -118,6 +125,13 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
     // A kept choice loses its acknowledgement when the workspace or permission mode changes.
     if (option.id === selected.id && (inSession || !props.needsAcknowledgement(option))) {
       close()
+    } else if (startNewMode) {
+      if (props.needsAcknowledgement(option)) {
+        setPage({ kind: 'unverified', option })
+      } else {
+        props.onStartNewSession?.(option, false)
+        close()
+      }
     } else if (inSession) {
       const target = CORE.find((id) => id === option.id)
       const proposal = target && props.propose(target)
@@ -141,8 +155,15 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
     const pickable =
       ready &&
       (id === 'codex' || probe !== 'loading') &&
-      (!inSession || (connected && probe !== 'loading' && props.canSwitch && !props.blockReason))
-    const unconfirmed = !inSession && ready && !!option && props.needsAcknowledgement(option)
+      (!inSession ||
+        (connected &&
+          probe !== 'loading' &&
+          (startNewMode ? !current : props.canSwitch && !props.blockReason)))
+    const unconfirmed =
+      (!inSession || (startNewMode && !current)) &&
+      ready &&
+      !!option &&
+      props.needsAcknowledgement(option)
     const meta = ready
       ? (id === 'codex' ? '原生' : unverified ? '未经验证' : '已验证') + ' · ' + capability(id)
       : known
@@ -162,11 +183,15 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
         ? '已预约'
         : known && !ready
           ? '未就绪'
-          : pickable && inSession && props.running
-            ? '本轮后切'
-            : !inSession && ready && unverified
+          : startNewMode && pickable
+            ? unverified
               ? '未验证'
-              : ''
+              : '新建'
+            : pickable && inSession && props.running
+              ? '本轮后切'
+              : !inSession && ready && unverified
+                ? '未验证'
+                : ''
     const warning = reserved || (known && !ready) || (current && unconfirmed) || badge === '未验证'
     const name = option?.name ?? fallbackName
     return (
@@ -195,7 +220,9 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
           <strong>{name}</strong>
           <em>{meta}</em>
           {badge && <small className={warning ? 'warning' : ''}>{badge}</small>}
-          {pickable && (unconfirmed || (inSession && !current)) && <IconChevronRight size={13} />}
+          {pickable && (unconfirmed || (inSession && !startNewMode && !current)) && (
+            <IconChevronRight size={13} />
+          )}
         </button>
       </div>
     )
@@ -217,7 +244,11 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
   const banner = mainBanner(props)
   const latest = page.kind === 'handoff' ? props.propose(page.proposal.input.target) : undefined
   const unverifiedProblem =
-    page.kind === 'unverified' ? optionProblem(props, page.option.id) : undefined
+    page.kind === 'unverified'
+      ? inSession && !startNewMode
+        ? { tone: 'warning' as const, text: props.blockReason ?? '会话状态已变化，请返回重新选择' }
+        : optionProblem(props, page.option.id)
+      : undefined
   const title =
     page.kind === 'main'
       ? '远端算力位'
@@ -252,7 +283,13 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
           <div className="handoff-body">
             {banner && <Notice {...banner} />}
             <section>
-              <div className="handoff-caption">{inSession ? '会话内可交接' : '已验证算力位'}</div>
+              <div className="handoff-caption">
+                {startNewMode
+                  ? '改用其他 AI 新建会话'
+                  : inSession
+                    ? '会话内可交接'
+                    : '已验证算力位'}
+              </div>
               {CORE.map((id) => row(id, CODEXHOST_HARNESS_LABEL[id]!))}
               {orphan && row(selected.id, selected.name)}
             </section>
@@ -361,7 +398,8 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
                 className="selected"
                 disabled={Boolean(unverifiedProblem)}
                 onClick={() => {
-                  props.onSelect(page.option, true)
+                  if (startNewMode) props.onStartNewSession?.(page.option, true)
+                  else props.onSelect(page.option, true)
                   close()
                 }}
               >
@@ -441,6 +479,13 @@ function mainBanner(props: CodexHostSlotMenuProps): Banner | undefined {
       return { tone: 'warning', text: '请重新确认使用 ' + option.name + '，确认前不能发送' }
     return
   }
+  if (props.canStartNew)
+    return {
+      tone: 'info',
+      text: props.hasPreviousSegment
+        ? '尚无已完成轮次；选择其他 AI 将新建独立会话，不继承前段交接历史'
+        : '尚无已完成轮次；选择其他 AI 将新建会话，不带入当前未完成内容',
+    }
   if (!props.canSwitch)
     return {
       tone: 'warning',

@@ -756,3 +756,116 @@ it('hands a session over from inside the slot menu, reserves while running, and 
     vi.unstubAllGlobals()
   }
 })
+
+it('pivots to a new session with the target AI and carries over prompt or draft when turn 1 is interrupted', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const ref: RemoteWorkspaceRef = {
+    kind: 'remote',
+    transport: 'codexhost',
+    endpointId: 'mac-n',
+    workspaceId: '/n',
+    path: '/n',
+  }
+  const session = {
+    id: 'n1',
+    machineId: 'mac-n',
+    workspacePath: '/n',
+    harness: 'codex',
+    title: 'first',
+    origin: 'studio',
+    createdAt: 1,
+    updatedAt: 1,
+  }
+  const ok = (value: unknown) => ({ success: true, value })
+  const handoff = vi.fn()
+  Object.defineProperty(window, 'cclinkStudio', {
+    configurable: true,
+    value: {
+      codexHostWorkspace: {
+        handoff,
+        listSessions: vi.fn(async () =>
+          ok({
+            machineName: 'N',
+            chatEnabled: true,
+            canHandoff: true,
+            link: 'online',
+            sessions: [session],
+            harnesses: [
+              { id: 'codex', name: 'Codex', ready: true, verified: true },
+              { id: 'claude-code', name: 'Claude Code', ready: true, verified: true },
+            ],
+          }),
+        ),
+        readSession: vi.fn(async () =>
+          ok({
+            session,
+            turns: [
+              {
+                id: 't1',
+                state: 'interrupted',
+                interruptReason: 'user',
+                items: [
+                  { kind: 'user', id: 'u1', text: '项目管理的首页，不要做成翻页', images: 1 },
+                ],
+              },
+            ],
+            interactions: [],
+            epoch: 'e',
+            link: 'online',
+          }),
+        ),
+      },
+    },
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const previousWorkspace = useWorkspaceStore.getState()
+  useWorkspaceStore.getState().commitActiveWorkspace(ref)
+  const store = useCodexHostSessionStore
+  const workspaceKey = workspaceRefKey(ref)!
+  const newDraftKey = 'new:' + workspaceKey
+  try {
+    await act(async () => root.render(<CodexHostAgentPanel workspaceRef={ref} />))
+    await act(async () => store.getState().select(ref, 'n1'))
+    await act(async () => void (await store.getState().loadSession('n1', true)))
+
+    expect(host.textContent).toContain('改用其他 AI 新建会话')
+    const claude = host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!
+    expect(claude.disabled).toBe(false)
+    await act(async () => claude.click())
+
+    expect(handoff).not.toHaveBeenCalled()
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBeNull()
+    expect(store.getState().draftHarness[workspaceKey]?.id).toBe('claude-code')
+    expect(store.getState().drafts[newDraftKey]?.text).toBe('项目管理的首页，不要做成翻页')
+
+    // When the unfinished session already has an unsent draft, prefer it unless new-session draft exists.
+    await act(async () => {
+      store.getState().updateDraft('n1', () => ({ text: '改过的草稿', images: [] }))
+      store.getState().select(ref, 'n1')
+    })
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
+    )
+    // Existing new-session draft must not be overwritten.
+    expect(store.getState().drafts[newDraftKey]?.text).toBe('项目管理的首页，不要做成翻页')
+    expect(store.getState().drafts['n1']?.text).toBe('改过的草稿')
+
+    // Clearing the new-session draft allows moving the unfinished session's draft over.
+    await act(async () => {
+      store.getState().updateDraft(newDraftKey, () => ({ text: '', images: [] }))
+      store.getState().select(ref, 'n1')
+    })
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
+    )
+    expect(store.getState().drafts[newDraftKey]?.text).toBe('改过的草稿')
+    expect(store.getState().drafts['n1']).toBeUndefined()
+  } finally {
+    await act(async () => root.unmount())
+    useWorkspaceStore.setState(previousWorkspace, true)
+    Reflect.deleteProperty(window, 'cclinkStudio')
+    vi.unstubAllGlobals()
+  }
+})

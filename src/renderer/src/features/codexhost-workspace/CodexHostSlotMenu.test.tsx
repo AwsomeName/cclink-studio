@@ -391,3 +391,39 @@ it('returns to the first page on Escape before the surface closes', async () => 
   expect(props.close).toHaveBeenCalledTimes(1)
   await act(async () => surfaceRoot.unmount())
 })
+
+it('starts a fresh session directly when no turn has completed yet', async () => {
+  const onStartNewSession = vi.fn()
+  await show({
+    canSwitch: false,
+    canStartNew: true,
+    blockReason: '尚无已完成轮次，请继续原会话或新建会话',
+    options: [...CORE, CURSOR, ...OTHERS],
+    onStartNewSession,
+  })
+  expect(banner()).toContain('选择其他 AI 将新建会话')
+  expect(container.textContent).toContain('改用其他 AI 新建会话')
+  expect(slot('claude-code')!.disabled).toBe(false)
+  expect(slot('claude-code')!.textContent).toContain('新建')
+  expect(slot('cursor-cli')!.disabled).toBe(false)
+
+  await press(slot('claude-code'))
+  expect(onStartNewSession).toHaveBeenCalledWith(CORE[1], false)
+  expect(props.onHandoff).not.toHaveBeenCalled()
+  expect(props.close).toHaveBeenCalledTimes(1)
+
+  await press(slot('cursor-cli'))
+  expect(title()).toBe('使用未验证算力位')
+  await show({ canStartNew: false, blockReason: '本轮状态未确认，暂不能切换' })
+  expect(button('继续使用').disabled).toBe(true)
+  expect(container.textContent).toContain('本轮状态未确认')
+
+  await show({ canStartNew: true, blockReason: '尚无已完成轮次，请继续原会话或新建会话' })
+  expect(button('继续使用').disabled).toBe(false)
+  await press(button('继续使用'))
+  expect(onStartNewSession).toHaveBeenLastCalledWith(CURSOR, true)
+
+  await press(button('返回'))
+  await show({ canStartNew: true, hasPreviousSegment: true })
+  expect(banner()).toContain('不继承前段交接历史')
+})

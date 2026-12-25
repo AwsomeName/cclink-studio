@@ -38,8 +38,13 @@ import {
 import type { AgentMountedResource } from '../../types'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import { create } from 'zustand'
-import { clipCodexHostText, hasCodexHostStream } from '@shared/codexhost-session'
+import {
+  CODEXHOST_IMAGE_HARNESSES,
+  clipCodexHostText,
+  hasCodexHostStream,
+} from '@shared/codexhost-session'
 import type {
+  CodexHostHarnessOption,
   CodexHostSessionHarness,
   CodexHostItemView,
   CodexHostRequestId,
@@ -1599,6 +1604,9 @@ export function cancelHostSwitch(id: string) {
   if (current?.phase === 'reserved') clearSwitch(id, current)
 }
 
+const EMPTY_TURNS_BLOCK = '请先完成一轮对话，再切换 AI'
+const NO_COMPLETED_TURN_BLOCK = '尚无已完成轮次，请继续原会话或新建会话'
+
 export function switchBlock(id: string, ref: RemoteWorkspaceRef, settling = false) {
   const s = host.getState()
   const view = s.views[id]
@@ -1629,12 +1637,103 @@ export function switchBlock(id: string, ref: RemoteWorkspaceRef, settling = fals
     ['pending', 'unknown'].includes(s.steering[id]?.status ?? '')
   )
     return '请先核对上一条操作'
-  if (!latest) return '请先完成一轮对话，再切换 AI'
+  if (!latest) return EMPTY_TURNS_BLOCK
   if (view.activeTurnId === latest.id && latest.state === 'running') return
   if (view.activeTurnId || !['completed', 'interrupted', 'failed'].includes(latest.state))
     return '本轮状态未确认，暂不能切换'
-  if (!view.turns.some((t) => t.state === 'completed'))
-    return '尚无已完成轮次，请继续原会话或新建会话'
+  if (!view.turns.some((t) => t.state === 'completed')) return NO_COMPLETED_TURN_BLOCK
+}
+
+/** True when a session has no completed turn yet and can cleanly pivot into a new session. */
+export function canStartNewHostSession(id: string, ref: RemoteWorkspaceRef): boolean {
+  const block = switchBlock(id, ref)
+  if (block === NO_COMPLETED_TURN_BLOCK) return true
+  return block === EMPTY_TURNS_BLOCK && Boolean(host.getState().views[id]?.session.handoff)
+}
+
+function lastUserItem(view?: CodexHostSessionView) {
+  if (!view) return
+  for (let i = view.turns.length - 1; i >= 0; i--) {
+    const items = view.turns[i]!.items
+    for (let j = items.length - 1; j >= 0; j--) {
+      const item = items[j]!
+      if (item.kind === 'user') return item
+    }
+  }
+  return
+}
+
+/** Pivots from an unfinished session to a new session with another AI, never auto-sending. */
+export function startNewHostSession(input: {
+  ref: RemoteWorkspaceRef
+  sessionId: string
+  option: CodexHostHarnessOption
+  acknowledgedGeneration?: number
+  openNew: () => void
+}): boolean {
+  const { ref, sessionId, option, acknowledgedGeneration, openNew } = input
+  if (!option.ready || !canStartNewHostSession(sessionId, ref)) return false
+  const workspaceKey = workspaceRefKey(ref)
+  if (!workspaceKey) return false
+
+  host.setState((state) => ({
+    draftHarness: {
+      ...state.draftHarness,
+      [workspaceKey]: {
+        id: option.id,
+        path: ref.path,
+        acknowledgedGeneration,
+      },
+    },
+  }))
+
+  const s = host.getState()
+  const newKey = codexHostDraftKey(ref, null)
+  const existingNew = s.drafts[newKey]
+  const hasExistingNew = Boolean(existingNew?.text.trim() || existingNew?.images.length)
+  const currentDraft = s.drafts[sessionId]
+  const hasCurrentDraft = Boolean(currentDraft?.text.trim() || currentDraft?.images.length)
+
+  if (hasCurrentDraft) {
+    if (hasExistingNew) {
+      useToastStore.getState().show('新会话已有草稿，原稿保留在原会话', 'info')
+    } else {
+      const supportsImages = CODEXHOST_IMAGE_HARNESSES.includes(option.id)
+      const movedImages = supportsImages ? currentDraft!.images : []
+      const keptImages = supportsImages ? [] : currentDraft!.images
+      if (currentDraft!.text || movedImages.length) {
+        s.updateDraft(newKey, () => ({ text: currentDraft!.text, images: movedImages }))
+      }
+      s.updateDraft(sessionId, () => ({ text: '', images: keptImages }))
+      if (keptImages.length) {
+        useToastStore.getState().show('图片保留在原会话，' + option.name + ' 仅支持文字', 'info')
+      }
+    }
+  } else {
+    const userItem = lastUserItem(s.views[sessionId])
+    const userText = userItem?.text ?? ''
+    const userImageCount = userItem
+      ? Math.max(userItem.images ?? 0, userItem.imageAssetIds?.length ?? 0)
+      : 0
+    if (userText) {
+      if (hasExistingNew) {
+        useToastStore.getState().show('新会话已有草稿，未带入上一轮输入', 'info')
+      } else {
+        s.updateDraft(newKey, () => ({ text: userText, images: [] }))
+      }
+    }
+    if (userImageCount > 0) {
+      useToastStore
+        .getState()
+        .show('原会话中的 ' + userImageCount + ' 张图片未带入，需要时请重新添加', 'info')
+    }
+  }
+
+  if (s.terminalMounts[sessionId]?.length) {
+    useToastStore.getState().show('终端挂载保留在原会话，需要时请重新挂载', 'info')
+  }
+  openNew()
+  return true
 }
 
 export async function requestHostSwitch(

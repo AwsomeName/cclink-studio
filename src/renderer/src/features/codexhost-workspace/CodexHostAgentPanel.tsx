@@ -54,9 +54,11 @@ import {
   hostDraftText,
   terminalInput,
   cancelHostSwitch,
+  canStartNewHostSession,
   codexHostDraftKey,
   requestHostSwitch,
   reconcileHostSwitch,
+  startNewHostSession,
   switchBlock,
   codexHostTabSession,
   codexHostWorkspaceEntry,
@@ -653,6 +655,7 @@ function CodexHostController({
   }
   const selectedAI = session?.harness ?? harness
   const switchReason = sessionId ? switchBlock(sessionId, workspaceRef) : undefined
+  const canStartNew = sessionId ? canStartNewHostSession(sessionId, workspaceRef) : false
   const allowSwitch = sessionId && supported && Object.hasOwn(CODEXHOST_HARNESS_LABEL, selectedAI)
   const selectedName =
     options.find((option) => option.id === selectedAI)?.name ??
@@ -711,6 +714,22 @@ function CodexHostController({
         },
       },
     }))
+  }
+  const startNewWithAI = (chosen: CodexHostHarnessOption, confirmed: boolean) => {
+    const option = options.find((item) => item.id === chosen.id && item.ready)
+    if (!option || !sessionId || !connected || probing || !currentSwitchView()) return
+    const started = startNewHostSession({
+      ref: workspaceRef,
+      sessionId,
+      option,
+      acknowledgedGeneration: confirmed ? generation : undefined,
+      openNew: () => {
+        if (!currentSwitchView()) return
+        if (pinnedSessionId !== undefined) openRemoteConversationInWorkbench(null, workspaceRef)
+        else select('')
+      },
+    })
+    if (!started) setError(switchBlock(sessionId, workspaceRef) ?? '会话状态已变化，请重新选择')
   }
   if (
     !sessionId &&
@@ -1286,6 +1305,8 @@ function CodexHostController({
               selected={{ id: selectedAI, name: currentName || selectedName }}
               hostSupportsHandoff={supported}
               canSwitch={Boolean(allowSwitch)}
+              canStartNew={canStartNew}
+              hasPreviousSegment={Boolean(session?.handoff)}
               blockReason={switchReason}
               running={active}
               fallback={
@@ -1297,6 +1318,7 @@ function CodexHostController({
               }
               propose={proposeHandoff}
               onSelect={selectNewSessionAI}
+              onStartNewSession={startNewWithAI}
               onHandoff={confirmHandoff}
               onCancelReservation={() => sessionId && cancelHostSwitch(sessionId)}
               onRefresh={() => setProbeRequest({ refresh: true })}
