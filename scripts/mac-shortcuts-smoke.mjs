@@ -222,7 +222,11 @@ async function checkMarkdownSelectAll() {
   // Playwright can send DOM events to a background window. Native menu
   // commands require the actual macOS key window and its focused WebContents.
   const win = await app.browserWindow(page)
-  await win.evaluate((window) => window.focus())
+  await app.evaluate(({ app: electronApp }) => electronApp.focus({ steal: true }))
+  await win.evaluate((window) => {
+    window.show()
+    window.focus()
+  })
   await page.bringToFront()
   await line('Camera').click({ position: { x: 12, y: 8 } })
   await waitFor(
