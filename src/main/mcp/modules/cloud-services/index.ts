@@ -131,16 +131,13 @@ export function cloudModule(
         !ctx.agentRunId
       )
         throw Error('仅限本地项目交互会话')
-      const projectQuery =
-        name === 'cloud_manage'
-          ? params.action === 'accounts' || params.action === 'discover'
-          : isCloudQuery(params.action)
+      const allowBackground = full && (name === 'cloud_manage' || isCloudQuery(params.action))
       const scope = captureCloudScope(
         guard,
         root,
         isProject,
         () => !ctx.abortSignal?.aborted && !ctx.sessionEndSignal?.aborted,
-        full && projectQuery ? isOpen : undefined,
+        allowBackground ? isOpen : undefined,
       )
       if (!scope) throw Error('请切回会话所属项目并核对项目目录后重试')
       await scope.checkOrigin()

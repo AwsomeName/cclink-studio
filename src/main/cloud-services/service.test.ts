@@ -555,7 +555,9 @@ it.each(['codex', 'claude-code', 'opencode'] as const)(
       expect(assertWorkspaceOrigin).toHaveBeenCalledWith(rootPath)
       expect(requestConfirmation).not.toHaveBeenCalled()
       const id = old
-      expect((await call(resumed, 'cloud_manage', { action: 'deploy', id })).isError).toBe(true)
+      const missingDeploy = await call(resumed, 'cloud_manage', { action: 'deploy', id })
+      expect(missingDeploy.isError).toBe(true)
+      expect(missingDeploy.content[0].text).not.toContain('切回')
       expect((await call(resumed, 'cloud_service', { action: 'propose_deploy', id })).isError).toBe(
         true,
       )
@@ -568,7 +570,8 @@ it.each(['codex', 'claude-code', 'opencode'] as const)(
         '未打开',
       )
       expect((await call(token, 'cloud_manage', { action: 'accounts' })).isError).toBe(true)
-      expect(workspace).toHaveBeenCalledTimes(3)
+      expect((await call(token, 'cloud_manage', { action: 'bind', target })).isError).toBe(true)
+      expect(workspace).toHaveBeenCalledTimes(4)
     } finally {
       await host.stop()
     }
@@ -584,11 +587,12 @@ it.each(['deploy', 'rollback'] as const)(
     const guard = {
       workspaceActivation: () => ({ workspacePath: active, generation: 2 }),
     } as unknown as TrustedRendererGuard
+    let open = true
     const mod = cloudModule(
       guard,
       () => service,
       () => true,
-      (path) => path === root,
+      (path) => open && path === root,
     )
     const ctx = {
       permissionMode: 'full' as const,
@@ -620,10 +624,7 @@ it.each(['deploy', 'rollback'] as const)(
       ]),
     })
     expect(JSON.stringify(found)).not.toMatch(/demoToken|gitToken/)
-    await expect(call({ action: 'bind', target })).rejects.toThrow('切回')
-    active = root
     const readOnly = (await call({ action: 'bind', target })) as { id: string }
-    active = other.root
     expect(await mod.execute('cloud_service', { action: 'list' }, ctx)).toMatchObject([
       { id: readOnly.id },
     ])
@@ -632,8 +633,6 @@ it.each(['deploy', 'rollback'] as const)(
     expect(await query('usage')).toMatchObject({ series: [] })
     expect(await query('versions')).toEqual(expect.any(Array))
     expect(await query('status')).toMatchObject({ environment: 'staging' })
-    await expect(call({ action: 'unbind', id: readOnly.id })).rejects.toThrow('切回')
-    active = root
     expect(await call({ action: 'unbind', id: readOnly.id })).toEqual({ unbound: readOnly.id })
     const { id } = (await call({ action: 'bind', target, enableDeployment: true })) as {
       id: string
@@ -645,11 +644,12 @@ it.each(['deploy', 'rollback'] as const)(
     expect(JSON.stringify(result)).not.toMatch(/ticket|demoToken|gitToken/)
     await expect(call(params)).rejects.toThrow()
     expect(posts).toBe(1)
-    active = other.root
     version = action === 'rollback' ? historic : fresh
     expect(await mod.execute('cloud_service', { action: 'status', id }, ctx)).toMatchObject({
       history: [{ phase: 'verified', version }],
     })
+    open = false
+    await expect(call({ action: 'unbind', id })).rejects.toThrow('未打开')
     expect(ok(await service.workspace(other, { action: 'list' })).items).toEqual([])
   },
 )

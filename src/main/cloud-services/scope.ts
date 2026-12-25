@@ -7,15 +7,16 @@ export function captureCloudScope(
   root: string,
   isProject: (root: string) => boolean,
   alive: () => boolean,
-  isOpenForQuery?: (root: string) => boolean,
+  isOpenInBackground?: (root: string) => boolean,
 ): CloudScope | null {
   const initial = guard.workspaceActivation?.()
   if (!initial) return null
   const available = () => {
     if (!isProject(root) || !alive()) return false
-    // Only project queries can outlive a change in foreground. Reviews and
-    // mutations retain the original activation and generation checks.
-    if (isOpenForQuery) return isOpenForQuery(root)
+    // Full-access queries and cloud_manage operations can outlive a foreground
+    // switch while the originating project stays open; UI review proposals keep
+    // the foreground activation and generation checks.
+    if (isOpenInBackground) return isOpenInBackground(root)
     const current = guard.workspaceActivation?.()
     return current?.generation === initial.generation && current.workspacePath === root
   }
