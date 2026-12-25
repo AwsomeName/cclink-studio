@@ -180,3 +180,16 @@ it('distinguishes filtered-empty state, prefills scope in create form, and style
   const replyBtn = node.querySelector('button')
   expect(replyBtn?.className).toContain('rem-btn')
 })
+
+it('keeps scope filter select in sync when notification targets an unlisted project', async () => {
+  await act(async () => {
+    useReminderFocus.setState({
+      version: 2,
+      target: { kind: 'plan', scope: '/archived-project', file: 'old.reminder.md', row: '1' },
+    })
+  })
+  const select = node.querySelector<HTMLSelectElement>('select[aria-label="按归属筛选"]')!
+  expect(select.value).toBe('/archived-project')
+  expect(select.selectedOptions[0]?.textContent).toContain('archived-project')
+  expect(node.textContent).toContain('当前归属下暂无提醒计划')
+})

@@ -159,6 +159,7 @@ export function ReminderForm({
   useEffect(() => {
     setTasks([])
     setTask('')
+    setError('')
     if (!condition || !scope) return
     let live = true
     void window.cclinkStudio.scheduledTasks
@@ -244,6 +245,11 @@ export function ReminderForm({
               }}
             >
               <option value="">Studio 个人</option>
+              {scope && !projects.includes(scope) && (
+                <option value={scope} title={scope}>
+                  {label(scope)}
+                </option>
+              )}
               {projects.map((p) => (
                 <option key={p} value={p} title={p}>
                   {label(p)}

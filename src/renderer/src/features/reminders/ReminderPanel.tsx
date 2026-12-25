@@ -39,12 +39,24 @@ function Preferences() {
   const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string } | null>(null)
   const [testing, setTesting] = useState(false)
   const [showTroubleshoot, setShowTroubleshoot] = useState(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   const togglePref = (key: NotifyKey, checked: boolean) => {
-    void update({ [key]: checked }).then((ok) => {
-      if (!ok) setNotice({ tone: 'error', text: '保存通知偏好失败' })
-      else setNotice((current) => (current?.tone === 'error' ? null : current))
-    })
+    void update({ [key]: checked })
+      .then((ok) => {
+        if (!mounted.current) return
+        if (!ok) setNotice({ tone: 'error', text: '保存通知偏好失败' })
+        else setNotice((current) => (current?.tone === 'error' ? null : current))
+      })
+      .catch(() => {
+        if (mounted.current) setNotice({ tone: 'error', text: '保存通知偏好失败' })
+      })
   }
 
   const renderToggleItem = (item: { key: NotifyKey; label: string; sub: string }) => (
@@ -81,14 +93,19 @@ function Preferences() {
               setTesting(true)
               void request({ action: 'test' })
                 .then((r) => {
+                  if (!mounted.current) return
                   const text = r.issues.join(' ').trim()
                   setNotice({
                     tone: 'info',
                     text: text || '已发送测试桌面通知，请留意系统横幅。',
                   })
                 })
-                .catch((e) => setNotice({ tone: 'error', text: String(e) }))
-                .finally(() => setTesting(false))
+                .catch((e) => {
+                  if (mounted.current) setNotice({ tone: 'error', text: String(e) })
+                })
+                .finally(() => {
+                  if (mounted.current) setTesting(false)
+                })
             }}
           >
             {testing ? '发送中…' : '发送测试通知'}
@@ -199,6 +216,10 @@ export function ReminderPanel({ project }: { project?: string }) {
   const isFilteredEmpty = isEmpty && !project && filter !== '*' && (data?.items.length ?? 0) > 0
   const showHeaderCreate = !creating && (!data || items.length > 0)
   const initialFormScope = !project && filter !== '*' ? filter : undefined
+  const extraFilterProject =
+    !project && filter !== '*' && filter !== '' && data && !data.projects.includes(filter)
+      ? filter
+      : null
 
   return (
     <div className="reminders">
@@ -231,6 +252,11 @@ export function ReminderPanel({ project }: { project?: string }) {
               >
                 <option value="*">全部归属</option>
                 <option value="">Studio 个人</option>
+                {extraFilterProject && (
+                  <option value={extraFilterProject} title={extraFilterProject}>
+                    {label(extraFilterProject)}
+                  </option>
+                )}
                 {data?.projects.map((p) => (
                   <option key={p} value={p} title={p}>
                     {label(p)}
@@ -607,6 +633,7 @@ function Plan({
             <button
               type="button"
               className="rem-btn rem-btn-sm"
+              disabled={busy}
               onClick={() => {
                 setDraft(undefined)
                 setError('')
