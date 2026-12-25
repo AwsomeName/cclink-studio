@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import type { ClaudeRuntimeSource } from '@shared/settings-constants'
 import { useSettingsStore } from '../stores/settings-store'
 import { useTabStore } from '../stores/tab-store'
 
@@ -9,12 +10,24 @@ export function shouldOpenComponentSetupPage(seenVersion: number): boolean {
   return seenVersion < COMPONENT_SETUP_PAGE_VERSION
 }
 
+export function shouldOpenComponentSetupForVersion(input: {
+  seenVersion: number
+  claudeRuntimeSource: ClaudeRuntimeSource
+  hasManagedRuntimeInstalled: boolean
+  sdkHealth: string | null | undefined
+}): boolean {
+  if (!shouldOpenComponentSetupPage(input.seenVersion)) return false
+  if (input.seenVersion < 2) return true
+  const usesManagedClaude =
+    input.claudeRuntimeSource === 'managed' || input.hasManagedRuntimeInstalled
+  return Boolean(usesManagedClaude && input.sdkHealth && input.sdkHealth !== 'healthy')
+}
+
 /** 新安装或升级缺少 Claude 适配组件时，打开一次组件管理页（不阻断工作台）。 */
 export function useComponentSetupOnboarding(workspaceReady: boolean): void {
   const loading = useSettingsStore((state) => state.loading)
   const seenVersion = useSettingsStore((state) => state.settings.componentSetupPageSeenVersion)
   const claudeRuntimeSource = useSettingsStore((state) => state.settings.claudeRuntimeSource)
-  const agentEngine = useSettingsStore((state) => state.settings.agentEngine)
   const loadSettings = useSettingsStore((state) => state.loadSettings)
   const updateSettings = useSettingsStore((state) => state.updateSettings)
   const openTab = useTabStore((state) => state.openTab)
@@ -38,11 +51,12 @@ export function useComponentSetupOnboarding(workspaceReady: boolean): void {
         const managed = await window.cclinkStudio?.runtimeComponents
           ?.getManagedClaudeStatus?.()
           .catch(() => null)
-        const usesClaude =
-          claudeRuntimeSource === 'managed' ||
-          agentEngine === 'local-claude-code' ||
-          Boolean(managed?.installedVersions?.length)
-        open = Boolean(usesClaude && sdk && sdk.health !== 'healthy')
+        open = shouldOpenComponentSetupForVersion({
+          seenVersion,
+          claudeRuntimeSource,
+          hasManagedRuntimeInstalled: Boolean(managed?.installedVersions?.length),
+          sdkHealth: sdk?.health,
+        })
       }
       if (open) {
         openTab({
@@ -54,13 +68,5 @@ export function useComponentSetupOnboarding(workspaceReady: boolean): void {
       }
       void updateSettings({ componentSetupPageSeenVersion: COMPONENT_SETUP_PAGE_VERSION })
     })()
-  }, [
-    agentEngine,
-    claudeRuntimeSource,
-    loading,
-    openTab,
-    seenVersion,
-    updateSettings,
-    workspaceReady,
-  ])
+  }, [claudeRuntimeSource, loading, openTab, seenVersion, updateSettings, workspaceReady])
 }
