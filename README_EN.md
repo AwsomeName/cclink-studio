@@ -37,7 +37,7 @@ Bring documents, live web tabs, 3D structures, circuits, video, and business led
 
 <br />
 
-![CCLink Studio single-window cross-modal loop animation: cross-checking a KiCad PCB against a PDF datasheet, fixing DRC clearance with two-way highlight, exporting Gerber files, auto-filling an embedded real browser fab order, and pausing before payment for human sign-off](docs/images/readme/workbench-hero.gif)
+![CCLink Studio single-window cross-modal loop animation: cross-checking a KiCad PCB against a PDF datasheet, fixing DRC clearance with two-way highlight, exporting Gerber files, auto-filling an embedded real browser fab order, and pausing before payment for human sign-off](docs/images/readme/workbench-hero-en.gif)
 
 <div align="center">
   <sub><strong>Single-window cross-modal closed loop (100% synthetic sample data, authentic Studio dark UI)</strong>: Cross-checking a chip PDF datasheet against a KiCad PCB, passing local KiCad DRC, exporting Gerbers, uploading & filling specs in an embedded Chromium tab, and pausing automatically before checkout for human sign-off.</sub>
@@ -75,7 +75,7 @@ For **seasoned engineers**, AI handles repetitive setup while you click 3D faces
 
 Iterate directly on real `STEP` solids, hinge axes, and cross-section calipers instead of guessing dimensions in plain text.
 
-![CCLink Studio 3D mechanical design UI: smart-glasses temple arm and curved hinge wire channel STEP overlay, section A-A wall caliper, click-surface prompting, and OpenCascade solid verification](docs/images/readme/feature-3d-cad.png)
+![CCLink Studio 3D mechanical design UI: smart-glasses temple arm and curved hinge wire channel STEP overlay, section A-A wall caliper, click-surface prompting, and OpenCascade solid verification](docs/images/readme/feature-3d-cad-en.png)
 
 - **Click-to-Prompt on 3D Surfaces**: Click any face on an enclosure or glasses temple arm (`Tell Agent Here`) to attach exact 3D coordinates and caliper reference photos; supports curved slots, straight/curved wire channels, static lid interference, hinge swing angles, and cross-hinge flex-cable envelope checks.
 - **Read-Only Originals + Overlay Section Diff**: Edits always produce candidate revisions (`V2.step`, `V3.step`) with `Before / After / Overlay / Cross-Section Caliper` views—never silently overwriting `V1`.
@@ -90,7 +90,7 @@ Iterate directly on real `STEP` solids, hinge axes, and cross-section calipers i
 
 Keep schematics, PCB copper routing, chip PDF datasheets, and hardware production checks in one place—combining AI assistance with 100% manual hardware control.
 
-![CCLink Studio KiCad PCB editor UI: QFN/LQFP pad arrays, copper routing, layer panel, two-way DRC highlight on C14, and PDF datasheet verification](docs/images/readme/feature-eda-pcb.png)
+![CCLink Studio KiCad PCB editor UI: QFN/LQFP pad arrays, copper routing, layer panel, two-way DRC highlight on C14, and PDF datasheet verification](docs/images/readme/feature-eda-pcb-en.png)
 
 - **Native KiCad Schematic & PCB Editing**: Place footprints, draw board outlines, press `X` for live walkaround/shove routing, press `V` for vias, draw copper pours and keepouts, and watch an Agent route components live (with focus view & screen recording).
 - **Pending Review Queue + Datasheet Cross-Checking**: Mount PDF datasheets so the Agent verifies pin mappings and cites exact pages; AI-routed traces stay in a pending review queue without touching disk until you accept, undo, or press `X` to fine-tune manually.
@@ -104,7 +104,7 @@ Keep schematics, PCB copper routing, chip PDF datasheets, and hardware productio
 
 Draft documents, operate real web portals, prepare video storyboards, and run observable publishing side by side—no headless black-box scripts.
 
-![CCLink Studio split-view UI: Markdown WYSIWYG editor, visible Chromium browser with isolated account profile, and complete 7-step observable publishing plan](docs/images/readme/feature-docs-web.png)
+![CCLink Studio split-view UI: Markdown WYSIWYG editor, visible Chromium browser with isolated account profile, and complete 7-step observable publishing plan](docs/images/readme/feature-docs-web-en.png)
 
 - **Dual-Mode Markdown & Local Office/PDF Previews**: Tiptap WYSIWYG + CodeMirror 6 source editing with autosave, external-edit conflict protection, local images, and AI illustrations; read-only previews for PDF, Word, Excel, and PPTX; voice input and offline Kokoro TTS.
 - **Embedded Chromium & Isolated Account Catalog**: Per-account isolated browser sessions—sign in normally and save the live session in place without relogging; detach tabs into separate windows; on-demand Playwright automation runs strictly inside visible tabs.
@@ -121,7 +121,7 @@ Draft documents, operate real web portals, prepare video storyboards, and run ob
 
 Adapt the workbench to your domain and business workflow instead of forcing your process into rigid menus:
 
-![CCLink Studio three-layer custom capabilities animation: L1 All Capabilities drawer, L2 custom Vendor Comparison work mode, and L3 local Git sandboxed business app with main-process source protection](docs/images/readme/feature-custom-capability.gif)
+![CCLink Studio three-layer custom capabilities animation: L1 All Capabilities drawer, L2 custom Vendor Comparison work mode, and L3 local Git sandboxed business app with main-process source protection](docs/images/readme/feature-custom-capability-en.gif)
 
 1. **L1 · Per-Project Capability Layout**: Open the top-left **All** drawer to pin, hide, or reorder capabilities—keeping 3D & Hardware Production front-and-center for hardware repos while surfacing Ledgers & Promotion in company spaces, without altering permissions or background tasks.
 2. **L2 · Custom Reusable Work Modes (`+ Create Capability`)**: Build structured modes from **Vendor Comparison** or **Item-by-Item Review** templates with custom fields, required rationales, lead-time/budget thresholds, and ranking rules. Runs **100% locally with zero model calls** (keeping sensitive quotes offline) or with optional AI analysis; rule updates affect only future runs while each completed run locks into its own `.work.md`.
@@ -135,7 +135,7 @@ Adapt the workbench to your domain and business workflow instead of forcing your
 
 Four pinned topbar spaces—**My Space**, **My Company**, **Project Management**, and **Hosts**—share the exact same workspace activation, session binding, and state-recovery core as your project tabs while keeping data strictly isolated.
 
-![CCLink Studio OPC Company Hub and multi-backend compute slot menu UI: real blocker overview, 4 pending monthly ledger items, Bot decision card, and isolated AI compute slots](docs/images/readme/feature-opc-slots.png)
+![CCLink Studio OPC Company Hub and multi-backend compute slot menu UI: real blocker overview, 4 pending monthly ledger items, Bot decision card, and isolated AI compute slots](docs/images/readme/feature-opc-slots-en.png)
 
 - **My Space (Personal Base)**: Notes, personal memory, diary-aggregated progress, reminders, diet logs, Tech Daily briefings, and personal sandboxed apps.
 - **My Company (OPC Operations Hub)**: Surfaces real `Needs My Action` blockers (never fabricated health scores—every item drills down to raw receipts, drafts, or affairs); covers monthly bank/receipt imports with AI category suggestions (counted only after item-by-item human confirmation), business project attribution, decision cards, publishing operations, and after-sales follow-ups.
@@ -151,7 +151,7 @@ Four pinned topbar spaces—**My Space**, **My Company**, **Project Management**
 
 All cross-machine and remote channels are strictly opt-in; offline networks or sleeping remotes never block local work.
 
-![CCLink Studio Hosts Hub UI: authentic HostsSidebar, read-only ssh config import, keep-alive SSH terminals, CodexHost read-only aggregation, and host operations assistant](docs/images/readme/feature-hosts-hub.png)
+![CCLink Studio Hosts Hub UI: authentic HostsSidebar, read-only ssh config import, keep-alive SSH terminals, CodexHost read-only aggregation, and host operations assistant](docs/images/readme/feature-hosts-hub-en.png)
 
 | Channel                       | CCLink Login Required? | Landed Capabilities & Honest Boundaries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ----------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
