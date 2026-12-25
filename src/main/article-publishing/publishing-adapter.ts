@@ -13,10 +13,12 @@ import type { Page } from 'playwright-core'
 import { CsdnPublishingAdapter } from './csdn-publishing-adapter'
 import { ZhihuPublishingAdapter, ZHIHU_MANAGEMENT_URL } from './zhihu-publishing-adapter'
 import { PublishingDocumentGenerationTracker } from './publishing-document-generation'
-import type {
-  PublishingDraftListProbe,
-  PublishingPageProbe,
-  PublishingPlatformId,
+import {
+  createUnsupportedDraftListProbe,
+  createUnsupportedPageProbe,
+  type PublishingDraftListProbe,
+  type PublishingPageProbe,
+  type PublishingPlatformId,
 } from './publishing-page-types'
 
 export type PublishingBodyVerifyResult = Awaited<ReturnType<CsdnPublishingAdapter['verifyBody']>>
@@ -28,12 +30,14 @@ export interface PublishingAdapterLike {
     fields?: ArticlePublishingState['fields'],
     draftId?: string,
     assets?: readonly BilibiliImageSource[],
+    adapterId?: PublishingPlatformId,
   ): Promise<PublishingPageProbe>
-  probeDraftList(page: Page): Promise<PublishingDraftListProbe>
+  probeDraftList(page: Page, adapterId?: PublishingPlatformId): Promise<PublishingDraftListProbe>
   verifyBody(
     page: Page,
     html: string,
     assets?: readonly BilibiliImageSource[],
+    adapterId?: PublishingPlatformId,
   ): Promise<PublishingBodyVerifyResult>
 }
 
@@ -50,6 +54,62 @@ interface RegisteredPlatformAdapter {
     html: string,
     assets?: readonly BilibiliImageSource[],
   ): Promise<PublishingBodyVerifyResult>
+}
+
+const RECOGNIZED_PLATFORM_ORIGINS: Readonly<Record<PublishingPlatformId, ReadonlySet<string>>> = {
+  bilibili: new Set(['https://t.bilibili.com']),
+  toutiao: new Set(['https://mp.toutiao.com', 'https://www.toutiao.com', 'https://toutiao.com']),
+  weibo: new Set(['https://weibo.com']),
+  jike: new Set(['https://web.okjike.com', 'https://m.okjike.com']),
+  xiaohongshu: new Set(['https://creator.xiaohongshu.com', 'https://www.xiaohongshu.com']),
+  juejin: new Set(['https://juejin.cn']),
+  zhihu: new Set(['https://www.zhihu.com', 'https://zhuanlan.zhihu.com']),
+  csdn: new Set([
+    'https://csdn.net',
+    'https://www.csdn.net',
+    'https://mp.csdn.net',
+    'https://app-blog.csdn.net',
+    'https://editor.csdn.net',
+    'https://blog.csdn.net',
+  ]),
+}
+
+const PLATFORM_IDS = Object.keys(RECOGNIZED_PLATFORM_ORIGINS) as PublishingPlatformId[]
+
+function safePageUrl(page: Page): string {
+  try {
+    return page.url()
+  } catch {
+    return ''
+  }
+}
+
+function createUnsupportedBodyVerify(): PublishingBodyVerifyResult {
+  return {
+    matches: false,
+    textMatches: false,
+    textEvidence: '当前页面不是受支持的平台页面，未核验正文',
+    expectedImages: 0,
+    actualImages: 0,
+    images: [],
+  }
+}
+
+/**
+ * Binds an adapter facade to a fixed task adapterId while still invoking the underlying
+ * adapter's probe/probeDraftList/verifyBody methods so prototype spies and injected mocks work.
+ */
+export function bindPublishingAdapter(
+  adapter: PublishingAdapterLike,
+  adapterId: PublishingPlatformId,
+): PublishingAdapterLike {
+  return {
+    documentGeneration: (page) => adapter.documentGeneration(page),
+    probe: (page, fields, draftId, assets) =>
+      adapter.probe(page, fields, draftId, assets, adapterId),
+    probeDraftList: (page) => adapter.probeDraftList(page, adapterId),
+    verifyBody: (page, html, assets) => adapter.verifyBody(page, html, assets, adapterId),
+  }
 }
 
 export class PublishingAdapterRegistry {
@@ -113,26 +173,23 @@ export class PublishingAdapterRegistry {
     return this.adapters[adapterId]
   }
 
-  /** Step 1a preserves legacy URL fallback to CSDN; Step 1b removes implicit fallback. */
-  resolvePlatformIdForPage(page: Page): PublishingPlatformId {
-    const url = new URL(page.url())
-    if (url.origin === 'https://t.bilibili.com') return 'bilibili'
-    if (
-      ['https://mp.toutiao.com', 'https://www.toutiao.com', 'https://toutiao.com'].includes(
-        url.origin,
-      )
-    )
-      return 'toutiao'
-    if (url.origin === 'https://weibo.com') return 'weibo'
-    if (url.origin === 'https://web.okjike.com') return 'jike'
-    if (['creator.xiaohongshu.com', 'www.xiaohongshu.com'].includes(url.hostname))
-      return 'xiaohongshu'
-    if (url.hostname === 'juejin.cn') return 'juejin'
-    return url.hostname.endsWith('.zhihu.com') ? 'zhihu' : 'csdn'
-  }
-
-  forPage(page: Page): RegisteredPlatformAdapter {
-    return this.get(this.resolvePlatformIdForPage(page))
+  /**
+   * Resolves a page URL only against explicitly recognized platform origins.
+   * Returns null for login redirects, blank pages, or any unknown origin (no CSDN fallback).
+   */
+  resolvePlatformIdForPage(page: Page): PublishingPlatformId | null {
+    const raw = safePageUrl(page)
+    if (!raw) return null
+    let url: URL
+    try {
+      url = new URL(raw)
+    } catch {
+      return null
+    }
+    for (const id of PLATFORM_IDS) {
+      if (RECOGNIZED_PLATFORM_ORIGINS[id].has(url.origin)) return id
+    }
+    return null
   }
 }
 
@@ -154,20 +211,55 @@ export class PublishingAdapter implements PublishingAdapterLike {
     fields?: ArticlePublishingState['fields'],
     draftId?: string,
     assets: readonly BilibiliImageSource[] = [],
+    adapterId?: PublishingPlatformId,
   ): Promise<PublishingPageProbe> {
-    return this.registry.forPage(page).probe(page, fields, draftId, assets)
+    const pagePlatform = this.registry.resolvePlatformIdForPage(page)
+    if (adapterId) {
+      if (pagePlatform === adapterId) {
+        return this.registry.get(adapterId).probe(page, fields, draftId, assets)
+      }
+      if (pagePlatform && pagePlatform !== adapterId) {
+        return Promise.resolve(createUnsupportedPageProbe(pagePlatform, safePageUrl(page)))
+      }
+      return Promise.resolve(createUnsupportedPageProbe(adapterId, safePageUrl(page)))
+    }
+    if (!pagePlatform) {
+      return Promise.resolve(createUnsupportedPageProbe('unknown', safePageUrl(page)))
+    }
+    return this.registry.get(pagePlatform).probe(page, fields, draftId, assets)
   }
 
-  probeDraftList(page: Page): Promise<PublishingDraftListProbe> {
-    return this.registry.forPage(page).probeDraftList(page)
+  probeDraftList(page: Page, adapterId?: PublishingPlatformId): Promise<PublishingDraftListProbe> {
+    const pagePlatform = this.registry.resolvePlatformIdForPage(page)
+    if (adapterId) {
+      if (pagePlatform === adapterId) {
+        return this.registry.get(adapterId).probeDraftList(page)
+      }
+      return Promise.resolve(createUnsupportedDraftListProbe(pagePlatform ?? adapterId))
+    }
+    if (!pagePlatform) {
+      return Promise.resolve(createUnsupportedDraftListProbe('unknown'))
+    }
+    return this.registry.get(pagePlatform).probeDraftList(page)
   }
 
   verifyBody(
     page: Page,
     html: string,
     assets: readonly BilibiliImageSource[] = [],
+    adapterId?: PublishingPlatformId,
   ): Promise<PublishingBodyVerifyResult> {
-    return this.registry.forPage(page).verifyBody(page, html, assets)
+    const pagePlatform = this.registry.resolvePlatformIdForPage(page)
+    if (adapterId) {
+      if (pagePlatform === adapterId) {
+        return this.registry.get(adapterId).verifyBody(page, html, assets)
+      }
+      return Promise.resolve(createUnsupportedBodyVerify())
+    }
+    if (!pagePlatform) {
+      return Promise.resolve(createUnsupportedBodyVerify())
+    }
+    return this.registry.get(pagePlatform).verifyBody(page, html, assets)
   }
 }
 

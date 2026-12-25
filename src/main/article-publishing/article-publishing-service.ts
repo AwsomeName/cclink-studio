@@ -42,6 +42,7 @@ import {
 } from './toutiao-publication-review'
 import { readXiaohongshuEditor } from './xiaohongshu-publishing-adapter'
 import {
+  bindPublishingAdapter,
   PublishingAdapter,
   publishingPlatform,
   type PublishingAdapterLike,
@@ -157,14 +158,20 @@ export class ArticlePublishingService {
   private runtimeDisposers: Array<() => void> = []
   private readonly runtimeRebindQueues = new Map<string, Promise<void>>()
 
+  private readonly draftRecoveryCoordinator: CsdnDraftRecoveryCoordinator
+
   constructor(
     private readonly fileService: FileService,
     private readonly webAffairService: WebAffairService,
     private readonly resolveRealPath: (path: string) => Promise<string> = realpath,
     private readonly runtimeDependencies?: ArticlePublishingRuntimeDependencies,
-    private readonly draftRecoveryCoordinator = new CsdnDraftRecoveryCoordinator(),
+    draftRecoveryCoordinator?: CsdnDraftRecoveryCoordinator,
     private readonly adapter: PublishingAdapterLike = new PublishingAdapter(),
-  ) {}
+  ) {
+    this.draftRecoveryCoordinator =
+      draftRecoveryCoordinator ??
+      new CsdnDraftRecoveryCoordinator(bindPublishingAdapter(this.adapter, 'csdn'))
+  }
 
   dispose(): void {
     if (this.watchdogTimer) clearInterval(this.watchdogTimer)
@@ -391,7 +398,7 @@ export class ArticlePublishingService {
         if (
           !page ||
           !isEmptyBilibiliComposer(
-            await this.adapter.probe(page),
+            await this.adapter.probe(page, undefined, undefined, [], publishing.adapterId),
             publishing.composer?.platformAccountId,
           )
         )
@@ -544,7 +551,7 @@ export class ArticlePublishingService {
               current.execution.status === 'preparing'
             )
           }
-          const adapter = this.adapter
+          const adapter = bindPublishingAdapter(this.adapter, publishing.adapterId)
           const observed = await adapter.probe(page)
           const body = await adapter.verifyBody(page, await prepareArticleBody(publishing))
           if (
@@ -665,7 +672,13 @@ export class ArticlePublishingService {
         }
         const page = recoveredWeiboPage ?? (await navigateForRecovery(receipt.url))
         await page.waitForLoadState('domcontentloaded')
-        const observed = await this.adapter.probe(page)
+        const observed = await this.adapter.probe(
+          page,
+          undefined,
+          undefined,
+          [],
+          publishing.adapterId,
+        )
         if (
           observed.pageKind !== 'published-article' ||
           (publishing.adapterId !== 'bilibili' && observed.platformAccountId !== receipt.uid) ||
@@ -682,7 +695,7 @@ export class ArticlePublishingService {
         const recoveredPublication = await (
           publishing.adapterId !== 'csdn'
             ? new CsdnDraftRecoveryCoordinator(
-                this.adapter,
+                bindPublishingAdapter(this.adapter, publishing.adapterId),
                 publishingPlatform(publishing.adapterId).managementUrl,
               )
             : this.draftRecoveryCoordinator
@@ -728,7 +741,7 @@ export class ArticlePublishingService {
         recoveredDraft = await (
           publishing.adapterId !== 'csdn'
             ? new CsdnDraftRecoveryCoordinator(
-                this.adapter,
+                bindPublishingAdapter(this.adapter, publishing.adapterId),
                 publishingPlatform(publishing.adapterId).managementUrl,
               )
             : this.draftRecoveryCoordinator
@@ -782,7 +795,13 @@ export class ArticlePublishingService {
         if (publishing.adapterId === 'jike') {
           const page = await access.acquire(tabId, 'jike_native_draft_recovery_check')
           if (!page) throw new Error('即刻原账号页面尚未连接，不能核验平台草稿恢复条件')
-          const probe = await this.adapter.probe(page)
+          const probe = await this.adapter.probe(
+            page,
+            undefined,
+            undefined,
+            [],
+            publishing.adapterId,
+          )
           const unknown = publishing.assets.filter(
             (asset) => asset.status === 'reconciling' && !asset.platformUrl,
           )
@@ -901,7 +920,13 @@ export class ArticlePublishingService {
         } else if (publishing.adapterId === 'bilibili') {
           const page = await access.acquire(tabId, 'bilibili_empty_retry_check')
           if (!page) throw new Error('B站原账号页面尚未连接，不能核验重试条件')
-          const probe = await this.adapter.probe(page, undefined, undefined, publishing.assets)
+          const probe = await this.adapter.probe(
+            page,
+            undefined,
+            undefined,
+            publishing.assets,
+            publishing.adapterId,
+          )
           const bodyMatchesFrozen =
             probe.editor.bodyTextLength > 0
               ? (
@@ -912,6 +937,8 @@ export class ArticlePublishingService {
                     )
                       ? await prepareArticleUnresolvedBody(publishing)
                       : await prepareArticleBody(publishing),
+                    [],
+                    publishing.adapterId,
                   )
                 ).textMatches
               : false
@@ -977,7 +1004,13 @@ export class ArticlePublishingService {
         } else if (publishing.adapterId === 'weibo') {
           const page = await access.acquire(tabId, 'weibo_confirmed_missing_retry_check')
           if (!page) throw new Error('微博原账号页面尚未连接，不能核验恢复条件')
-          const probe = await this.adapter.probe(page)
+          const probe = await this.adapter.probe(
+            page,
+            undefined,
+            undefined,
+            [],
+            publishing.adapterId,
+          )
           if (!canRetryConfirmedMissingWeiboComposer(publishing, probe))
             throw new Error(
               '微博上传结果尚未核清，或原账号编辑器仍有内容。请先检查原编辑器中的待确认图片；只有明确确认图片缺失且从未提交的原任务才能补传。确认帖子未发布不能代替确认图片缺失。',
@@ -1221,7 +1254,9 @@ export class ArticlePublishingService {
                 }
                 const refreshedDraft = await (
                   publishing.adapterId !== 'csdn'
-                    ? new CsdnDraftRecoveryCoordinator(this.adapter)
+                    ? new CsdnDraftRecoveryCoordinator(
+                        bindPublishingAdapter(this.adapter, publishing.adapterId),
+                      )
                     : this.draftRecoveryCoordinator
                 ).verifyExactDraftPage({
                   page,
@@ -1676,7 +1711,9 @@ export class ArticlePublishingService {
       const observedView = browserManager.getViewRuntimeIdentity(runtime.tabId)
       const verifiedDraft = await (
         publishingBeforeRebind.adapterId !== 'csdn'
-          ? new CsdnDraftRecoveryCoordinator(this.adapter)
+          ? new CsdnDraftRecoveryCoordinator(
+              bindPublishingAdapter(this.adapter, publishingBeforeRebind.adapterId),
+            )
           : this.draftRecoveryCoordinator
       ).verifyExactDraftPage({
         page,
@@ -2211,7 +2248,7 @@ export class ArticlePublishingService {
         await page.waitForLoadState('domcontentloaded')
         await page.locator('.bili-dyn-item').waitFor({ state: 'visible', timeout: 8_000 })
         const resultIsCurrent = access.evidenceGuard(tabId)
-        const adapter = this.adapter
+        const adapter = bindPublishingAdapter(this.adapter, publishing.adapterId)
         const probe = await adapter.probe(page)
         const body = await adapter.verifyBody(page, await prepareArticleBody(publishing))
         const titleMatches = probe.title.value.trim() === publicTitle
@@ -2520,7 +2557,12 @@ export class ArticlePublishingService {
           current?.documentGeneration === identity.documentGeneration
         )
       }
-      const observed = await this.adapter.verifyBody(page, await prepareArticleBody(publishing))
+      const observed = await this.adapter.verifyBody(
+        page,
+        await prepareArticleBody(publishing),
+        [],
+        publishing.adapterId,
+      )
       if (!isCurrent() || !observed.matches)
         return invalid('公开全文或逐张图片尚未通过当前页面核验；保留原完成记录，不重新发布')
       return await this.webAffairService.recordPublishedArticleImages(
@@ -2751,7 +2793,7 @@ export class ArticlePublishingService {
             !['interrupted', 'waiting-human'].includes(state.execution.status))
         )
           return invalid('必须在原账号唯一的空白编辑器核验缺图，且不能存在发布动作')
-        const adapter = this.adapter
+        const adapter = bindPublishingAdapter(this.adapter, state.adapterId)
         const documentGeneration = adapter.documentGeneration(page)
         const probe = await adapter.probe(page, undefined, undefined, state.assets)
         const empty =
@@ -2861,7 +2903,7 @@ export class ArticlePublishingService {
           return invalid(
             `请打开本任务原稿后再确认图片。页面 ${Boolean(page)}；任务 ${Boolean(attempt)}；绑定 ${Boolean(tabId)}；可见 ${Boolean(tabId && manager?.isViewVisible(tabId))}；Profile ${Boolean(tabId && manager?.getViewProfileId(tabId) === attempt?.profileId)}；账号 ${Boolean(tabId && manager?.getViewAccountId(tabId) === state.accountId)}；项目 ${Boolean(tabId && manager?.getViewWorkspaceKey(tabId) === workspacePath)}`,
           )
-        const adapter = this.adapter
+        const adapter = bindPublishingAdapter(this.adapter, state.adapterId)
         const generation = adapter.documentGeneration(page)
         const probe = await adapter.probe(page)
         const selected = state.assets.find((a) => a.id === parsed.data.assetId)

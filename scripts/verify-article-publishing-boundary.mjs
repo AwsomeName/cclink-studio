@@ -75,7 +75,6 @@ const expectedLegacyHostImports = new Set([
   'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/weibo-composer-recovery.ts',
   'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/weibo-publication.ts',
   'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/xiaohongshu-publishing-adapter.ts',
-  'src/main/article-publishing/csdn-draft-recovery-coordinator.ts -> src/main/article-publishing/csdn-publishing-adapter.ts',
   'src/main/article-publishing/csdn-draft-recovery-coordinator.ts -> src/main/article-publishing/toutiao-draft-recovery.ts',
   'src/main/article-publishing/csdn-draft-recovery-coordinator.ts -> src/main/article-publishing/xiaohongshu-draft-recovery.ts',
   'src/main/mcp/modules/browser/index.ts -> src/main/article-publishing/bilibili-upload-receipt.ts',

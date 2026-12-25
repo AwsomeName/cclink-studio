@@ -39,6 +39,7 @@ import {
   XIAOHONGSHU_PUBLISH_SELECTOR,
 } from './xiaohongshu-publish-control'
 import {
+  bindPublishingAdapter,
   PublishingAdapter,
   publishingPlatform,
   type PublishingAdapterLike,
@@ -60,6 +61,7 @@ import {
   parsePlatformDraftAnchor,
 } from '../../shared/article-publishing/platform-draft-anchor'
 import { type CsdnPageProbe } from './csdn-publishing-adapter'
+import type { PublishingPlatformId } from './publishing-page-types'
 import { observeCsdnInitialDraftSave } from './csdn-initial-draft-save'
 import { CsdnDraftRecoveryCoordinator } from './csdn-draft-recovery-coordinator'
 import type { WebAffairOperationResult } from '../../shared/web-affairs/web-affair-types'
@@ -158,7 +160,8 @@ interface ArticlePublishingExecutionScope {
   }>
 }
 
-export interface ArticlePublishingPageInspection extends CsdnPageProbe {
+export interface ArticlePublishingPageInspection extends Omit<CsdnPageProbe, 'adapterId'> {
+  adapterId: PublishingPlatformId
   /** Main-owned checkpoint the current Agent run is allowed to report. */
   currentStepId?: string
   bodyMatchesFrozen?: boolean
@@ -468,6 +471,7 @@ export class ArticlePublishingBrowserPolicy {
         scope.expectedFields,
         scope.expectedPlatformDraftId,
         scope.assets,
+        scope.adapterId,
       )
     } catch (error) {
       if (!observationIsCurrent()) return retryCurrentPage()
@@ -674,6 +678,7 @@ export class ArticlePublishingBrowserPolicy {
     }
     const inspection: ArticlePublishingPageInspection = {
       ...probe,
+      adapterId: scope.adapterId,
       currentStepId: scope.currentStepId,
       matchedAssets,
       ...(['weibo', 'bilibili', 'jike'].includes(scope.adapterId) && !scope.allowPublish
@@ -1766,7 +1771,13 @@ export class ArticlePublishingBrowserPolicy {
     ) {
       if (!this.attestationRuntimeIsCurrent(attestation))
         throw new Error('即刻恢复草稿后页面绑定已变化，必须重新核验')
-      const probe = await this.adapter.probe(page, undefined, undefined, scope.assets)
+      const probe = await this.adapter.probe(
+        page,
+        undefined,
+        undefined,
+        scope.assets,
+        scope.adapterId,
+      )
       const exactRestoredGallery =
         probe.pageKind === 'editor' &&
         probe.platformAccountId === scope.expectedPlatformAccountId &&
@@ -1872,7 +1883,13 @@ export class ArticlePublishingBrowserPolicy {
         inspection: { url } as ArticlePublishingPageInspection,
       })
     if (['weibo', 'bilibili', 'jike'].includes(scope.adapterId)) {
-      const probe = await this.adapter.probe(page, undefined, undefined, scope.assets)
+      const probe = await this.adapter.probe(
+        page,
+        undefined,
+        undefined,
+        scope.assets,
+        scope.adapterId,
+      )
       if (
         !isCurrent() ||
         probe.platformAccountId !== scope.expectedPlatformAccountId ||
@@ -1907,7 +1924,7 @@ export class ArticlePublishingBrowserPolicy {
     const deadline = Date.now() + 75_000
     while (Date.now() < deadline) {
       if (!isCurrent()) throw new Error('保存读回前页面已变化，必须重新核验原草稿')
-      const probe = await this.adapter.probe(page)
+      const probe = await this.adapter.probe(page, undefined, undefined, [], scope.adapterId)
       if (!isCurrent()) throw new Error('保存读回期间页面已变化，结果未知，禁止重复派发')
       if (mutatedField) {
         const expected =
@@ -2046,7 +2063,7 @@ export class ArticlePublishingBrowserPolicy {
       state.assets.some((asset) => asset.kind === 'local' && asset.status !== 'uploaded')
         ? await prepareArticleUnresolvedBody(state)
         : await prepareArticleBody(state)
-    const observed = await this.adapter.verifyBody(page, body, scope.assets)
+    const observed = await this.adapter.verifyBody(page, body, scope.assets, scope.adapterId)
     if (!isCurrent()) return false
     const results = state.assets
       .filter((a) => a.kind === 'local')
@@ -2108,6 +2125,7 @@ export class ArticlePublishingBrowserPolicy {
       page,
       await prepareArticleUnresolvedBody(state),
       scope.assets,
+      scope.adapterId,
     )
     return isCurrent() && observed.textMatches === true
   }
@@ -2194,7 +2212,13 @@ export class ArticlePublishingBrowserPolicy {
       : undefined
     if (effect?.kind !== 'upload-asset') return null
     const assetId = effect.targetId.replace(/:attempt-\d+$/u, '')
-    const before = await this.adapter.probe(page, undefined, undefined, scope.assets)
+    const before = await this.adapter.probe(
+      page,
+      undefined,
+      undefined,
+      scope.assets,
+      scope.adapterId,
+    )
     if (
       !before.editor.imageEnumerationComplete ||
       (['weibo', 'bilibili', 'jike'].includes(scope.adapterId)
@@ -2234,7 +2258,13 @@ export class ArticlePublishingBrowserPolicy {
           if (!isCurrent()) throw new Error('图片上传后页面已改代，只能恢复核验，禁止重复上传')
           let after: CsdnPageProbe
           try {
-            after = await this.adapter.probe(page, undefined, undefined, observedAssets)
+            after = await this.adapter.probe(
+              page,
+              undefined,
+              undefined,
+              observedAssets,
+              scope.adapterId,
+            )
           } catch (error) {
             // Image load completion can invalidate the two read-only snapshots.
             // Re-observe within this upload's deadline; never dispatch the file again.
@@ -2368,7 +2398,7 @@ export class ArticlePublishingBrowserPolicy {
         now?.documentGeneration === identity.documentGeneration
       )
     }
-    const observed = await this.adapter.probe(resultPage)
+    const observed = await this.adapter.probe(resultPage, undefined, undefined, [], scope.adapterId)
     if (
       !isCurrent() ||
       observed.pageKind !== 'published-article' ||
@@ -2860,7 +2890,9 @@ export class ArticlePublishingBrowserPolicy {
             throw new Error('首次草稿已记录，任务已停止，不再操作网页')
           }
         }
-        await new CsdnDraftRecoveryCoordinator(this.adapter).recoverExactDraft({
+        await new CsdnDraftRecoveryCoordinator(
+          bindPublishingAdapter(this.adapter, scope.adapterId),
+        ).recoverExactDraft({
           expectedDraftId: result.draftId,
           expectedPlatformAccountId: inspection.platformAccountId!,
           expectedTitle: scope.expectedTitle,

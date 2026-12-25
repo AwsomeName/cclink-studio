@@ -2,8 +2,7 @@ import { openXiaohongshuLocalDraft } from './xiaohongshu-draft-recovery'
 import { locateToutiaoDraft } from './toutiao-draft-recovery'
 import type { ArticlePublishingDetailResult } from '../../shared/article-publishing/article-publishing-types'
 import type { Page } from 'playwright-core'
-import { CSDN_ARTICLE_MANAGEMENT_URL, CsdnPublishingAdapter } from './csdn-publishing-adapter'
-import type { PublishingAdapterLike } from './publishing-adapter'
+import { publishingPlatform, type PublishingAdapterLike } from './publishing-adapter'
 
 export interface CsdnDraftRecoveryResult {
   draftId: string
@@ -46,11 +45,8 @@ interface VerifyExactDraftPageInput {
 /** Main-owned recovery. It locates the persisted draft again and only reads current page facts. */
 export class CsdnDraftRecoveryCoordinator {
   constructor(
-    private readonly adapter: Pick<
-      PublishingAdapterLike,
-      'probe' | 'probeDraftList'
-    > = new CsdnPublishingAdapter(),
-    private readonly managementUrl = CSDN_ARTICLE_MANAGEMENT_URL,
+    private readonly adapter: Pick<PublishingAdapterLike, 'probe' | 'probeDraftList'>,
+    private readonly managementUrl = publishingPlatform('csdn').managementUrl,
   ) {}
 
   async recoverExactDraft(input: RecoverExactDraftInput): Promise<CsdnDraftRecoveryResult> {

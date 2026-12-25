@@ -15,7 +15,7 @@ export interface PublishingPageImageProbe {
 }
 
 export interface PublishingPageProbe {
-  adapterId: PublishingPlatformId
+  adapterId: PublishingPlatformId | 'unknown'
   adapterVersion: 1
   observedAt: string
   url: string
@@ -99,7 +99,7 @@ export interface PublishingDraftListCandidate {
 }
 
 export interface PublishingDraftListProbe {
-  adapterId: PublishingPlatformId
+  adapterId: PublishingPlatformId | 'unknown'
   adapterVersion: 1
   observedAt: string
   platformAccountId?: string
@@ -107,4 +107,41 @@ export interface PublishingDraftListProbe {
   draftSectionUrl?: string
   draftSectionTabName?: string
   candidates: PublishingDraftListCandidate[]
+}
+
+export function createUnsupportedPageProbe(
+  adapterId: PublishingPlatformId | 'unknown',
+  url: string,
+  reason?: string,
+): PublishingPageProbe {
+  return {
+    adapterId,
+    adapterVersion: 1,
+    observedAt: new Date().toISOString(),
+    url,
+    pageKind: 'unsupported',
+    editor: {
+      recognized: false,
+      bodyTextLength: 0,
+      imageEnumerationComplete: false,
+      images: [],
+    },
+    title: { value: '' },
+    selectors: {},
+    saveState: 'unknown',
+    ...(reason ? { publicationBlocker: reason } : {}),
+    publishedLinks: [],
+  }
+}
+
+export function createUnsupportedDraftListProbe(
+  adapterId: PublishingPlatformId | 'unknown',
+): PublishingDraftListProbe {
+  return {
+    adapterId,
+    adapterVersion: 1,
+    observedAt: new Date().toISOString(),
+    pageSupported: false,
+    candidates: [],
+  }
 }
