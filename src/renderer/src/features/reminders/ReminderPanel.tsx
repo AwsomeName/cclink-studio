@@ -12,55 +12,152 @@ import { askAi } from '../workspace-open/diary-ai'
 import { ReminderForm, label, when } from './ReminderForm'
 import { openReminderWorkspace, request, useReminderFocus, visit } from './reminder-navigation'
 
-const categories = {
-  notifySchedule: '时刻提醒',
-  notifyCondition: '条件提醒',
-  notifyApproval: '等待审批',
-  notifySuccess: 'Agent 已回复',
-  notifyFailure: '运行失败',
-  notifyMessage: 'Agent / Bot 主动消息',
-  notifyPreview: '显示通知正文',
-} as const
+type NotifyKey =
+  | 'notifySchedule'
+  | 'notifyCondition'
+  | 'notifyApproval'
+  | 'notifySuccess'
+  | 'notifyFailure'
+  | 'notifyMessage'
+  | 'notifyPreview'
+
+const REMINDER_PREFS: Array<{ key: NotifyKey; label: string; sub: string }> = [
+  { key: 'notifySchedule', label: '时刻提醒', sub: '按日期、每日或工作日触发' },
+  { key: 'notifyCondition', label: '条件提醒', sub: '定时任务运行成功或失败时触发' },
+]
+
+const AGENT_PREFS: Array<{ key: NotifyKey; label: string; sub: string }> = [
+  { key: 'notifyApproval', label: '等待审批', sub: '需要你确认执行权限时' },
+  { key: 'notifySuccess', label: 'Agent 已回复', sub: '长任务完成并给出回复' },
+  { key: 'notifyFailure', label: '运行失败', sub: '任务异常中断或报错' },
+  { key: 'notifyMessage', label: 'Agent / Bot 主动消息', sub: '定时巡检或主动回报' },
+]
+
 function Preferences() {
   const settings = useSettingsStore((s) => s.settings)
   const update = useSettingsStore((s) => s.updateSettings)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string } | null>(null)
+  const [showTroubleshoot, setShowTroubleshoot] = useState(false)
+
+  const togglePref = (key: NotifyKey, checked: boolean) => {
+    void update({ [key]: checked }).then((ok) => {
+      if (!ok) setNotice({ tone: 'error', text: '保存通知偏好失败' })
+    })
+  }
+
+  const renderToggleItem = (item: { key: NotifyKey; label: string; sub: string }) => (
+    <label key={item.key} className="rem-toggle-row">
+      <span className="rem-toggle-text">
+        <span className="rem-toggle-label">{item.label}</span>
+        <span className="rem-toggle-sub">{item.sub}</span>
+      </span>
+      <span className="rem-switch">
+        <input
+          type="checkbox"
+          checked={settings[item.key] !== false}
+          onChange={(e) => togglePref(item.key, e.target.checked)}
+        />
+        <span className="rem-switch-track" aria-hidden="true" />
+        <span className="rem-switch-thumb" aria-hidden="true" />
+      </span>
+    </label>
+  )
+
   return (
-    <section className="rem-card">
-      <div className="rem-line">
-        <strong className="rem-grow">通知偏好</strong>
-        <button
-          type="button"
-          onClick={() =>
-            void request({ action: 'test' })
-              .then((r) => setNotice(r.issues.join(' ')))
-              .catch((e) => setNotice(String(e)))
-          }
-        >
-          发送测试通知
-        </button>
+    <section className="rem-section">
+      <div className="rem-section-head">
+        <div className="rem-section-title-group">
+          <strong className="rem-section-title">通知偏好</strong>
+          <span className="rem-section-desc">关闭通知不影响提醒计划本身，仍可随时在下方查看</span>
+        </div>
+        <div className="rem-section-controls">
+          <button
+            type="button"
+            className="rem-btn"
+            onClick={() =>
+              void request({ action: 'test' })
+                .then((r) => {
+                  const text = r.issues.join(' ').trim()
+                  setNotice({
+                    tone: 'info',
+                    text: text || '已发送测试桌面通知，请留意系统横幅。',
+                  })
+                })
+                .catch((e) => setNotice({ tone: 'error', text: String(e) }))
+            }
+          >
+            发送测试通知
+          </button>
+        </div>
       </div>
-      <div className="rem-options">
-        {(Object.keys(categories) as Array<keyof typeof categories>).map((k) => (
-          <label key={k}>
+
+      <div className="rem-panel-card">
+        <div className="rem-pref-groups">
+          <div className="rem-pref-col">
+            <div className="rem-pref-col-title">提醒计划触发</div>
+            <div className="rem-toggle-list">{REMINDER_PREFS.map(renderToggleItem)}</div>
+          </div>
+          <div className="rem-pref-col">
+            <div className="rem-pref-col-title">Agent 与 Bot 通知</div>
+            <div className="rem-toggle-list">{AGENT_PREFS.map(renderToggleItem)}</div>
+          </div>
+        </div>
+
+        <label className="rem-pref-privacy">
+          <span className="rem-toggle-text">
+            <span className="rem-toggle-label">显示通知正文</span>
+            <span className="rem-toggle-sub">
+              关闭后仅展示事件标题，适合共享屏幕或投屏时保护内容隐私
+            </span>
+          </span>
+          <span className="rem-switch">
             <input
               type="checkbox"
-              checked={settings[k] !== false}
-              onChange={(e) =>
-                void update({ [k]: e.target.checked }).then((ok) => {
-                  if (!ok) setNotice('保存通知偏好失败')
-                })
-              }
+              checked={settings.notifyPreview !== false}
+              onChange={(e) => togglePref('notifyPreview', e.target.checked)}
             />
-            {categories[k]}
-          </label>
-        ))}
+            <span className="rem-switch-track" aria-hidden="true" />
+            <span className="rem-switch-thumb" aria-hidden="true" />
+          </span>
+        </label>
+
+        {notice && (
+          <div
+            className={`rem-notice-bar${notice.tone === 'error' ? ' is-error' : ''}`}
+            role={notice.tone === 'error' ? 'alert' : 'status'}
+          >
+            <span>{notice.text}</span>
+            <button
+              type="button"
+              className="rem-btn rem-btn-ghost rem-btn-sm"
+              onClick={() => setNotice(null)}
+            >
+              关闭
+            </button>
+          </div>
+        )}
+
+        <div className="rem-pref-footer">
+          <div className="rem-pref-footer-row">
+            <span>桌面横幅由系统通知中心托管，专注模式、屏幕共享或镜像期间可能被系统静音。</span>
+            <button
+              type="button"
+              className="rem-link-btn"
+              onClick={() => setShowTroubleshoot((open) => !open)}
+            >
+              {showTroubleshoot ? '收起系统排查' : '收不到通知？查看排查'}
+            </button>
+          </div>
+          {showTroubleshoot && (
+            <div className="rem-troubleshoot-box">
+              1. 打开 <strong>Mac 系统设置 → 通知</strong>，找到当前运行的 CCLink
+              Studio，确认已开启「允许通知」并将提醒样式设为横幅或提醒。
+              <br />
+              2. 若当前处于专注模式、屏幕共享或外接镜像投屏，系统会默认静音横幅，可在结束后重新点击「发送测试通知」确认。
+            </div>
+          )}
+        </div>
       </div>
-      <small>
-        {notice && notice + ' · '}关闭通知后保留提醒计划。若未显示横幅，请在 Mac 系统设置 →
-        通知中检查「CCLink Studio 开源版」（开发版为「CCLink Studio
-        Dev」）的「允许通知」和桌面提醒。专注模式、屏幕共享或镜像也可能将通知静音，可在结束后重试。
-      </small>
     </section>
   )
 }
@@ -93,85 +190,137 @@ export function ReminderPanel({ project }: { project?: string }) {
   }, [project, version])
   const items =
     data?.items.filter((i) => project || filter === '*' || (i.scope ?? '') === filter) ?? []
+  const isEmpty = !creating && Boolean(data) && items.length === 0
+
   return (
     <div className="reminders">
-      <div className="rem-line">
-        <strong className="rem-grow">提醒计划</strong>
-        {!project && (
-          <select
-            aria-label="按归属筛选"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
-            <option value="*">全部归属</option>
-            <option value="">Studio 个人</option>
-            {data?.projects.map((p) => (
-              <option key={p} value={p} title={p}>
-                {label(p)}
-              </option>
-            ))}
-          </select>
-        )}
-        <button type="button" className="rem-primary" onClick={() => setCreating(true)}>
-          新建提醒
-        </button>
-      </div>
-      <small>
-        {project ? '保存到此项目的「提醒/本机」目录。' : '汇总 Studio 个人和本机已登记项目。'}Studio
-        运行期间生效，错过的时刻不补发。
-      </small>
-      {error && <p role="alert">{error}</p>}
-      {data?.issues.map((issue) => (
-        <p role="alert" key={issue}>
-          {issue}
-        </p>
-      ))}
-      {creating && (
-        <ReminderForm
-          project={project}
-          projects={data?.projects ?? []}
-          onClose={() => setCreating(false)}
-          onSave={(item) => {
-            setCreating(false)
-            setFilter(item.scope ?? '')
-            useReminderFocus.setState((s) => ({
-              version: s.version + 1,
-              target: {
-                kind: 'plan',
-                scope: item.scope,
-                file: item.file,
-                row: item.upcoming[0]?.row ?? '1',
-              },
-            }))
-          }}
-        />
-      )}
-      {!creating && data && !items.length && (
-        <div className="rem-card">
-          <small>暂无提醒。可以新建计划，或在 Agent 的时间表下选择「设为提醒」。</small>
+      {!project && (
+        <div className="rem-page-header">
+          <h2>通知与提醒</h2>
+          <span className="rem-page-subtitle">
+            管理桌面通知偏好，以及 Studio 个人与本机项目的提醒计划
+          </span>
         </div>
       )}
-      {items.map((item) => (
-        <Plan
-          key={JSON.stringify([item.scope, item.file])}
-          item={item}
-          onSaved={(result) =>
-            setData(
-              (current) =>
-                current && {
-                  ...current,
-                  items: [...current.items.filter((i) => i.scope !== item.scope), ...result.items],
-                },
-            )
-          }
-          focus={
-            target && target.scope === item.scope && target.file === item.file
-              ? target.row
-              : undefined
-          }
-        />
-      ))}
+
       {!project && <Preferences />}
+
+      <section className="rem-section">
+        <div className="rem-section-head">
+          <div className="rem-section-title-group">
+            <strong className="rem-section-title">提醒计划</strong>
+            <span className="rem-section-desc">
+              {project ? '保存到此项目的「提醒/本机」目录' : '汇总 Studio 个人和本机已登记项目'} ·
+              Studio 运行期间生效，错过的时刻不补发
+            </span>
+          </div>
+          <div className="rem-section-controls">
+            {!project && (
+              <select
+                aria-label="按归属筛选"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              >
+                <option value="*">全部归属</option>
+                <option value="">Studio 个人</option>
+                {data?.projects.map((p) => (
+                  <option key={p} value={p} title={p}>
+                    {label(p)}
+                  </option>
+                ))}
+              </select>
+            )}
+            {!isEmpty && (
+              <button
+                type="button"
+                className="rem-btn rem-btn-primary"
+                onClick={() => setCreating(true)}
+              >
+                新建提醒
+              </button>
+            )}
+          </div>
+        </div>
+
+        {error && (
+          <p className="rem-alert-banner" role="alert">
+            {error}
+          </p>
+        )}
+        {data?.issues.map((issue) => (
+          <p className="rem-alert-banner" role="alert" key={issue}>
+            {issue}
+          </p>
+        ))}
+
+        {creating && (
+          <ReminderForm
+            project={project}
+            projects={data?.projects ?? []}
+            onClose={() => setCreating(false)}
+            onSave={(item) => {
+              setCreating(false)
+              setFilter(item.scope ?? '')
+              useReminderFocus.setState((s) => ({
+                version: s.version + 1,
+                target: {
+                  kind: 'plan',
+                  scope: item.scope,
+                  file: item.file,
+                  row: item.upcoming[0]?.row ?? '1',
+                },
+              }))
+            }}
+          />
+        )}
+
+        {isEmpty && (
+          <div className="rem-empty-card">
+            <div className="rem-empty-title">暂无提醒计划</div>
+            <div className="rem-empty-desc">
+              可新建定时或条件提醒，或在 Agent 生成的时间表下方选择「设为提醒」。
+            </div>
+            <div className="rem-empty-actions">
+              <button
+                type="button"
+                className="rem-btn rem-btn-primary"
+                onClick={() => setCreating(true)}
+              >
+                新建提醒
+              </button>
+            </div>
+          </div>
+        )}
+
+        {items.length > 0 && (
+          <div className="rem-plan-list">
+            {items.map((item) => (
+              <Plan
+                key={JSON.stringify([item.scope, item.file])}
+                item={item}
+                showScopeTag={!project}
+                onSaved={(result) =>
+                  setData(
+                    (current) =>
+                      current && {
+                        ...current,
+                        items: [
+                          ...current.items.filter((i) => i.scope !== item.scope),
+                          ...result.items,
+                        ],
+                      },
+                  )
+                }
+                focus={
+                  target && target.scope === item.scope && target.file === item.file
+                    ? target.row
+                    : undefined
+                }
+              />
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   )
 }
@@ -185,10 +334,12 @@ type Removal = { revision: string; row?: ReminderRow }
 function Plan({
   item,
   focus,
+  showScopeTag,
   onSaved,
 }: {
   item: ReminderView
   focus?: string
+  showScopeTag: boolean
   onSaved: (result: List) => void
 }) {
   const { scope, file, revision, doc } = item
@@ -263,86 +414,132 @@ function Plan({
     }
     void run({ action: 'save', ...ref, raw: patchReminder(item.raw, confirm.row.id, null) })
   }
+
+  const statusTone = item.problem ? 'is-error' : item.enabled ? 'is-active' : 'is-paused'
+  const statusText = item.problem
+    ? '需检查'
+    : item.enabled
+      ? item.upcoming.length
+        ? '下次 ' + when(item.upcoming[0].at)
+        : doc?.taskId
+          ? '等待任务结果'
+          : '已结束'
+      : '已暂停'
+
   return (
-    <article className="rem-card">
-      <div className="rem-line">
-        <strong className="rem-grow">{doc?.title ?? file}</strong>
-        <span className={item.enabled && !item.problem ? 'rem-on' : ''}>
-          {item.problem
-            ? '需检查'
-            : item.enabled
-              ? item.upcoming.length
-                ? '下次 ' + when(item.upcoming[0].at)
-                : doc?.taskId
-                  ? '等待任务结果'
-                  : '已结束'
-              : '已暂停'}
-        </span>
-      </div>
-      <small title={scope ?? 'Studio 个人'}>
-        {scope ? label(scope) + ' / 提醒/本机' : 'Studio 个人 / 提醒'}/{file} · {doc?.timezone}
-      </small>
-      {item.problem && <p role="alert">{item.problem}</p>}
-      {doc?.rows.map((row) => {
-        const next = item.upcoming.find((n) => n.row === row.id)
-        return (
-          <div
-            className={'rem-line rem-row' + (focus === row.id ? ' rem-focus' : '')}
-            key={row.id}
-            ref={focus === row.id ? rowRef : null}
-          >
-            <span className="rem-grow">
-              {row.text}
-              <br />
-              <small>
-                {row.rule}
-                {next ? ' · 下次 ' + when(next.at) : ''}
-              </small>
-            </span>
-            {!editing && !confirm && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setDraft({ raw: item.raw, revision, row })}
-              >
-                编辑
-              </button>
-            )}
-            {!editing && !confirm && next && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void run({ action: 'skip', ...ref, row: row.id })}
-              >
-                跳过下次
-              </button>
-            )}
-            {!editing && !confirm && doc.rows.length > 1 && (
-              <button type="button" disabled={busy} onClick={() => setPending({ revision, row })}>
-                移除此项
-              </button>
-            )}
+    <article className="rem-plan-card">
+      <div className="rem-plan-head">
+        <div className="rem-plan-title-wrap">
+          <div className="rem-plan-title-line">
+            <strong className="rem-plan-title">{doc?.title ?? file}</strong>
+            {showScopeTag && <span className="rem-scope-tag">{label(scope)}</span>}
           </div>
-        )
-      })}
-      {item.last && <small>{item.last}</small>}
-      {error && <p role="alert">{error}</p>}
+          <span className="rem-plan-meta" title={scope ?? 'Studio 个人'}>
+            {scope ? label(scope) + ' / 提醒/本机' : 'Studio 个人 / 提醒'}/{file}
+            {doc?.timezone ? ` · ${doc.timezone}` : ''}
+          </span>
+        </div>
+        <span className={`rem-status-pill ${statusTone}`}>{statusText}</span>
+      </div>
+
+      {item.problem && (
+        <p className="rem-plan-alert" role="alert">
+          {item.problem}
+        </p>
+      )}
+
+      {doc && doc.rows.length > 0 && (
+        <div className="rem-rows">
+          {doc.rows.map((row) => {
+            const next = item.upcoming.find((n) => n.row === row.id)
+            return (
+              <div
+                className={'rem-item-row' + (focus === row.id ? ' rem-focus' : '')}
+                key={row.id}
+                ref={focus === row.id ? rowRef : null}
+              >
+                <div className="rem-item-main">
+                  <span className="rem-item-text">{row.text}</span>
+                  <span className="rem-item-rule">
+                    {row.rule}
+                    {next ? ' · 下次 ' + when(next.at) : ''}
+                  </span>
+                </div>
+                {!editing && !confirm && (
+                  <div className="rem-item-actions">
+                    <button
+                      type="button"
+                      className="rem-btn rem-btn-ghost rem-btn-sm"
+                      disabled={busy}
+                      onClick={() => setDraft({ raw: item.raw, revision, row })}
+                    >
+                      编辑
+                    </button>
+                    {next && (
+                      <button
+                        type="button"
+                        className="rem-btn rem-btn-ghost rem-btn-sm"
+                        disabled={busy}
+                        onClick={() => void run({ action: 'skip', ...ref, row: row.id })}
+                      >
+                        跳过下次
+                      </button>
+                    )}
+                    {doc.rows.length > 1 && (
+                      <button
+                        type="button"
+                        className="rem-btn rem-btn-danger-ghost rem-btn-sm"
+                        disabled={busy}
+                        onClick={() => setPending({ revision, row })}
+                      >
+                        移除此项
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {item.last && <div className="rem-plan-last">{item.last}</div>}
+      {error && (
+        <p className="rem-plan-alert" role="alert">
+          {error}
+        </p>
+      )}
+
       {confirm ? (
-        <div className="rem-line">
-          {confirm.row ? '移除「' + confirm.row.text + '」？' : '删除整份提醒文档？'}
-          <button type="button" disabled={busy} onClick={remove}>
-            确认移除
-          </button>
-          <button type="button" disabled={busy} onClick={() => setPending(undefined)}>
-            取消
-          </button>
+        <div className="rem-confirm-inline">
+          <span>
+            {confirm.row ? '移除「' + confirm.row.text + '」？' : '删除整份提醒文档？'}
+          </span>
+          <div className="rem-section-controls">
+            <button
+              type="button"
+              className="rem-btn rem-btn-primary rem-btn-sm"
+              disabled={busy}
+              onClick={remove}
+            >
+              确认移除
+            </button>
+            <button
+              type="button"
+              className="rem-btn rem-btn-sm"
+              disabled={busy}
+              onClick={() => setPending(undefined)}
+            >
+              取消
+            </button>
+          </div>
         </div>
       ) : draft ? (
-        <>
+        <div className="rem-plan-editor">
           {draft.row ? (
-            <div className="rem-line">
-              <label>
-                触发规则{' '}
+            <div className="rem-plan-editor-row">
+              <label className="rem-field">
+                <span className="rem-field-label">触发规则</span>
                 <input
                   disabled={busy}
                   aria-label="触发规则"
@@ -352,8 +549,8 @@ function Plan({
                   }
                 />
               </label>
-              <label>
-                通知内容{' '}
+              <label className="rem-field">
+                <span className="rem-field-label">通知内容</span>
                 <input
                   disabled={busy}
                   maxLength={240}
@@ -373,10 +570,10 @@ function Plan({
               onChange={(e) => setDraft({ ...draft, raw: e.target.value })}
             />
           )}
-          <div className="rem-line">
+          <div className="rem-form-actions">
             <button
               type="button"
-              className="rem-primary"
+              className="rem-btn rem-btn-primary rem-btn-sm"
               disabled={busy}
               onClick={() =>
                 void run({
@@ -391,6 +588,7 @@ function Plan({
             </button>
             <button
               type="button"
+              className="rem-btn rem-btn-sm"
               onClick={() => {
                 setDraft(undefined)
                 setError('')
@@ -399,43 +597,58 @@ function Plan({
               放弃编辑
             </button>
           </div>
-        </>
+        </div>
       ) : (
         revision && (
-          <div className="rem-line">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setDraft({ raw: item.raw, revision })}
-            >
-              打开文档
-            </button>
-            <button type="button" disabled={busy} onClick={() => void run(agent)}>
-              让 Agent 修改
-            </button>
-            <button
-              type="button"
-              disabled={busy || !doc}
-              onClick={() => void run({ action: 'enable', ...ref, value: !item.enabled })}
-            >
-              {item.enabled ? '暂停' : '启用'}
-            </button>
-            {item.conversation && (
+          <div className="rem-plan-footer">
+            <div className="rem-plan-footer-left">
               <button
                 type="button"
-                onClick={() =>
-                  void run(() =>
-                    visit(
-                      item.conversation!,
-                      item.scope ? { workspaceKey: item.scope } : undefined,
-                    ),
-                  )
-                }
+                className="rem-btn rem-btn-sm"
+                disabled={busy || !doc}
+                onClick={() => void run({ action: 'enable', ...ref, value: !item.enabled })}
               >
-                来源会话
+                {item.enabled ? '暂停' : '启用'}
               </button>
-            )}
-            <button type="button" disabled={busy} onClick={() => setPending({ revision })}>
+              <button
+                type="button"
+                className="rem-btn rem-btn-ghost rem-btn-sm"
+                disabled={busy}
+                onClick={() => setDraft({ raw: item.raw, revision })}
+              >
+                打开文档
+              </button>
+              <button
+                type="button"
+                className="rem-btn rem-btn-ghost rem-btn-sm"
+                disabled={busy}
+                onClick={() => void run(agent)}
+              >
+                让 Agent 修改
+              </button>
+              {item.conversation && (
+                <button
+                  type="button"
+                  className="rem-btn rem-btn-ghost rem-btn-sm"
+                  onClick={() =>
+                    void run(() =>
+                      visit(
+                        item.conversation!,
+                        item.scope ? { workspaceKey: item.scope } : undefined,
+                      ),
+                    )
+                  }
+                >
+                  来源会话
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              className="rem-btn rem-btn-danger-ghost rem-btn-sm"
+              disabled={busy}
+              onClick={() => setPending({ revision })}
+            >
               移除计划
             </button>
           </div>

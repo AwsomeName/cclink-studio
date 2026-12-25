@@ -199,6 +199,19 @@ describe('SettingsPage secrets', () => {
     expect(content).not.toContain('恢复所有设置')
     expect(content).not.toContain('新建 Tab')
   })
+
+  it('renders reminders section with grouped preferences and without global reset-all', () => {
+    const markup = renderToStaticMarkup(<SettingsPage initialSection="reminders" />)
+    const content = markup.slice(markup.indexOf('<main'))
+
+    expect(content).toContain('通知与提醒')
+    expect(content).toContain('通知偏好')
+    expect(content).toContain('提醒计划触发')
+    expect(content).toContain('Agent 与 Bot 通知')
+    expect(content).toContain('显示通知正文')
+    expect(content).toContain('提醒计划')
+    expect(content).not.toContain('恢复所有设置')
+  })
 })
 
 describe('download location settings', () => {

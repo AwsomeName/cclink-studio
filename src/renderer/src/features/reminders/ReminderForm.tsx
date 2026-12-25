@@ -213,16 +213,18 @@ export function ReminderForm({ project, projects, rows, conversation, onClose, o
     }
   }
   return (
-    <div className="rem-card">
-      <div className="rem-line">
+    <div className="rem-form-card">
+      <div className="rem-form-head">
         <strong>{rows ? '从时间表创建' : '新建提醒'}</strong>
         <small>{timezone}</small>
       </div>
-      <div className="rem-line">
-        <label>
-          保存到{' '}
+      <div className="rem-form-grid">
+        <label className="rem-field">
+          <span className="rem-field-label">保存到</span>
           {project && !rows ? (
-            label(project)
+            <span className="rem-field-static" title={project}>
+              {label(project)}
+            </span>
           ) : (
             <select
               value={scope}
@@ -240,8 +242,8 @@ export function ReminderForm({ project, projects, rows, conversation, onClose, o
             </select>
           )}
         </label>
-        <label>
-          规则{' '}
+        <label className="rem-field">
+          <span className="rem-field-label">规则</span>
           <select value={period} onChange={(e) => setPeriod(e.target.value)}>
             {[
               '指定日期',
@@ -255,96 +257,121 @@ export function ReminderForm({ project, projects, rows, conversation, onClose, o
           </select>
         </label>
         {condition ? (
-          <select aria-label="定时任务" value={task} onChange={(e) => setTask(e.target.value)}>
-            <option value="">{tasks.length ? '选择定时任务' : '本项目暂无定时任务'}</option>
-            {tasks.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title} · {t.id.slice(0, 6)}
-              </option>
-            ))}
-          </select>
+          <label className="rem-field">
+            <span className="rem-field-label">定时任务</span>
+            <select aria-label="定时任务" value={task} onChange={(e) => setTask(e.target.value)}>
+              <option value="">{tasks.length ? '选择定时任务' : '本项目暂无定时任务'}</option>
+              {tasks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title} · {t.id.slice(0, 6)}
+                </option>
+              ))}
+            </select>
+          </label>
         ) : (
           <>
             {['指定日期', '连续三天'].includes(period) && (
-              <input
-                aria-label="开始日期"
-                type="date"
-                value={day}
-                onChange={(e) => setDay(e.target.value)}
-              />
+              <label className="rem-field">
+                <span className="rem-field-label">开始日期</span>
+                <input
+                  aria-label="开始日期"
+                  type="date"
+                  value={day}
+                  onChange={(e) => setDay(e.target.value)}
+                />
+              </label>
             )}
             {!rows && (
-              <input
-                aria-label="时间"
-                type="time"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-              />
+              <label className="rem-field">
+                <span className="rem-field-label">时间</span>
+                <input
+                  aria-label="时间"
+                  type="time"
+                  value={time}
+                  onChange={(e) => setTime(e.target.value)}
+                />
+              </label>
             )}
-            <select
-              aria-label="提前提醒"
-              value={lead}
-              onChange={(e) => setLead(Number(e.target.value))}
-            >
-              <option value="0">准点</option>
-              <option value="5">提前 5 分钟</option>
-              <option value="10">提前 10 分钟</option>
-            </select>
+            <label className="rem-field">
+              <span className="rem-field-label">提前提醒</span>
+              <select
+                aria-label="提前提醒"
+                value={lead}
+                onChange={(e) => setLead(Number(e.target.value))}
+              >
+                <option value="0">准点</option>
+                <option value="5">提前 5 分钟</option>
+                <option value="10">提前 10 分钟</option>
+              </select>
+            </label>
           </>
         )}
-      </div>
-      <div className="rem-line">
-        <input
-          placeholder="计划名称（选填）"
-          maxLength={100}
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-        {!rows && (
+        <label className="rem-field">
+          <span className="rem-field-label">计划名称（选填）</span>
           <input
-            className="rem-grow"
-            placeholder="通知内容"
-            maxLength={240}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
+            placeholder="计划名称（选填）"
+            maxLength={100}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
           />
+        </label>
+        {!rows && (
+          <label className="rem-field span-2">
+            <span className="rem-field-label">通知内容</span>
+            <input
+              placeholder="通知内容"
+              maxLength={240}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+            />
+          </label>
         )}
       </div>
-      {prepared.map((r) => (
-        <label key={r.id} className="rem-line">
-          {rows && (
-            <input
-              type="checkbox"
-              disabled={r.at === null}
-              checked={r.at !== null && !omit.includes(r.id)}
-              onChange={(e) =>
-                setOmit(e.target.checked ? omit.filter((k) => k !== r.id) : [...omit, r.id])
-              }
-            />
-          )}
-          <span>
-            {r.rule} {r.text}
-          </span>
-          <small>
-            {condition
-              ? '每次命中提醒一次'
-              : r.at === null
-                ? '已过期或跨日，跳过'
-                : '下次 ' + when(r.at)}
-          </small>
-        </label>
-      ))}
-      {error && <p role="alert">{error}</p>}
-      <div className="rem-line">
+      {prepared.length > 0 && (
+        <div className="rem-form-preview-list">
+          {prepared.map((r) => (
+            <label key={r.id} className="rem-form-preview-item">
+              <span className="rem-form-preview-main">
+                {rows && (
+                  <input
+                    type="checkbox"
+                    disabled={r.at === null}
+                    checked={r.at !== null && !omit.includes(r.id)}
+                    onChange={(e) =>
+                      setOmit(e.target.checked ? omit.filter((k) => k !== r.id) : [...omit, r.id])
+                    }
+                  />
+                )}
+                <span>
+                  {r.rule} {r.text}
+                </span>
+              </span>
+              <small>
+                {condition
+                  ? '每次命中提醒一次'
+                  : r.at === null
+                    ? '已过期或跨日，跳过'
+                    : '下次 ' + when(r.at)}
+              </small>
+            </label>
+          ))}
+        </div>
+      )}
+      {error && (
+        <p className="rem-alert-banner" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="rem-form-actions">
         <button
           type="button"
-          className="rem-primary"
+          className="rem-btn rem-btn-primary"
           disabled={pending || !selected.length}
           onClick={() => void save()}
         >
           确认创建 {selected.length} 项
         </button>
-        <button type="button" onClick={onClose}>
+        <button type="button" className="rem-btn" onClick={onClose}>
           取消
         </button>
       </div>

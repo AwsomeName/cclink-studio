@@ -828,6 +828,7 @@ export function SettingsPage({
         'appearance',
         'editor',
         'shortcuts',
+        'reminders',
         'diagnostics',
         'components',
         'model-usage',
@@ -1694,7 +1695,11 @@ export function SettingsPage({
         </section>
       )}
 
-      {activeSection === 'reminders' && <ReminderPanel />}
+      {activeSection === 'reminders' && (
+        <section className="settings-section">
+          <ReminderPanel />
+        </section>
+      )}
       {activeSection === 'voice-input' && (
         <VoiceInputSettings
           settings={settings}

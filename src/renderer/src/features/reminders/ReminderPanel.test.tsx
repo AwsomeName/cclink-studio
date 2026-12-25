@@ -121,3 +121,38 @@ it('retains draft, revision and Agent edit guard across notification navigation 
   )
   expect(request).toHaveBeenCalledWith(expect.objectContaining({ action: 'editing', value: false }))
 })
+
+it('renders grouped preferences above plans, shows test notice bar, and toggles troubleshoot', async () => {
+  const html = node.innerHTML
+  expect(html.indexOf('通知偏好')).toBeGreaterThan(-1)
+  expect(html.indexOf('通知偏好')).toBeLessThan(html.indexOf('提醒计划'))
+  expect(node.textContent).toContain('提醒计划触发')
+  expect(node.textContent).toContain('Agent 与 Bot 通知')
+  expect(node.textContent).toContain('显示通知正文')
+  expect(node.querySelector('.rem-troubleshoot-box')).toBeNull()
+
+  vi.mocked(request).mockResolvedValueOnce({ ok: true, items: [], projects: [], issues: [] })
+  await click('发送测试通知')
+  expect(node.querySelector('.rem-notice-bar')?.textContent).toContain('已发送测试桌面通知')
+
+  await click('收不到通知？查看排查')
+  expect(node.querySelector('.rem-troubleshoot-box')?.textContent).toContain(
+    'Mac 系统设置 → 通知',
+  )
+})
+
+it('renders a single create button in empty state and hides preferences in project mode', async () => {
+  vi.mocked(request).mockResolvedValue({ ok: true, items: [], projects: ['/work'], issues: [] })
+  await act(async () => {
+    useReminderFocus.setState((s) => ({ version: s.version + 1 }))
+  })
+  const createButtons = Array.from(node.querySelectorAll('button')).filter(
+    (b) => b.textContent?.trim() === '新建提醒',
+  )
+  expect(createButtons).toHaveLength(1)
+  expect(node.querySelector('.rem-empty-card')).not.toBeNull()
+
+  await act(async () => root.render(<ReminderPanel project="/work" />))
+  expect(node.textContent).not.toContain('通知偏好')
+  expect(node.querySelector('.rem-page-header')).toBeNull()
+})

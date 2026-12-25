@@ -1,101 +1,784 @@
+/* 通知与提醒样式 — 沿用 Studio 深/浅色主题变量，兼顾 Studio 设置与项目设置复用 */
+
 .reminders {
   width: 100%;
   min-width: 0;
   color: var(--text-primary);
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.5;
   overflow-wrap: anywhere;
-  margin: 12px 0;
+  margin: 0;
   text-align: left;
 }
-.reminders .rem-line,
-.reminders .rem-options label {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 6px 0;
-}
-.reminders .rem-line strong,
-.reminders .rem-card strong {
-  font-size: 14px;
-}
-/* The longest project in the destination select must not size the whole form. */
-.reminders .rem-line > label {
-  min-width: 0;
-  max-width: 100%;
-}
-.reminders .rem-grow {
-  flex: 1 1 155px;
-  min-width: 0;
-}
-.reminders .rem-card {
-  padding: 12px 15px;
-  margin: 12px 0;
-  border-radius: 8px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-}
+
 .reminders small {
   font-size: 12px;
   color: var(--text-secondary);
 }
-.reminders .rem-row {
-  border-top: 1px solid var(--border-color);
-  padding: 8px 0 2px;
-  font-variant-numeric: tabular-nums;
+
+.reminders [role='alert'] {
+  color: var(--status-error, #f47174);
 }
-.reminders .rem-focus {
-  border-left: 3px solid var(--accent-color, #468de2);
-  padding-left: 8px;
+
+/* ===== 统一按钮与输入体系 ===== */
+.reminders .rem-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 5px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 100%;
+  transition:
+    background var(--transition-fast, 100ms),
+    border-color var(--transition-fast, 100ms),
+    color var(--transition-fast, 100ms),
+    opacity var(--transition-fast, 100ms);
 }
-.reminders button,
+
+.reminders .rem-btn:hover:not(:disabled) {
+  background: var(--bg-active);
+  border-color: color-mix(in srgb, var(--border-color) 70%, var(--text-primary));
+  color: var(--text-active);
+}
+
+.reminders .rem-btn:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.reminders .rem-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.reminders .rem-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.reminders .rem-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #ffffff;
+}
+
+.reminders .rem-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.reminders .rem-btn-ghost:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-color);
+  color: var(--text-primary);
+}
+
+.reminders .rem-btn-danger-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.reminders .rem-btn-danger-ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--status-error, #f47174) 14%, transparent);
+  border-color: color-mix(in srgb, var(--status-error, #f47174) 48%, transparent);
+  color: var(--status-error, #f47174);
+}
+
+.reminders .rem-btn-sm {
+  height: 25px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
 .reminders select,
 .reminders input:not([type='checkbox']),
 .reminders textarea {
   border: 1px solid var(--border-color);
-  background: var(--bg-tertiary);
+  background: var(--bg-sidebar);
   color: var(--text-primary);
   border-radius: 5px;
   font: inherit;
-  padding: 4px 8px;
+  font-size: 12px;
   max-width: 100%;
+  min-width: 0;
 }
-.reminders button,
+
+.reminders select,
+.reminders input:not([type='checkbox']) {
+  height: 28px;
+  padding: 0 9px;
+}
+
 .reminders select {
   cursor: pointer;
 }
-.reminders .rem-primary {
-  color: white;
-  background: #2169bb;
-  border-color: transparent;
+
+.reminders select:focus,
+.reminders input:not([type='checkbox']):focus,
+.reminders textarea:focus {
+  outline: none;
+  border-color: var(--accent);
 }
-.reminders button:hover {
-  border-color: var(--accent-color, #468de2);
-}
-.reminders button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
+
 .reminders textarea {
   box-sizing: border-box;
   width: 100%;
   margin: 8px 0;
+  padding: 8px 10px;
   resize: vertical;
-  min-height: 245px;
+  min-height: 220px;
   font:
     12px/1.65 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Monaco,
+    Consolas,
     monospace;
   user-select: text;
 }
-.reminders .rem-options {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 164px), 1fr));
+
+/* ===== Switch 开关 ===== */
+.reminders .rem-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 32px;
+  height: 18px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.reminders .rem-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+.reminders .rem-switch-track {
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border-color) 80%, var(--bg-secondary));
+  border: 1px solid var(--border-color);
+  transition:
+    background 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+.reminders .rem-switch-thumb {
+  position: absolute;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  transition:
+    transform 140ms ease-out,
+    background 140ms ease-out;
+}
+
+.reminders .rem-switch input:checked + .rem-switch-track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.reminders .rem-switch input:checked ~ .rem-switch-thumb {
+  transform: translateX(14px);
+  background: #ffffff;
+}
+
+.reminders .rem-switch input:focus-visible + .rem-switch-track {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ===== 页头（Studio 设置顶对齐） ===== */
+.rem-page-header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.rem-page-header h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rem-page-subtitle {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* ===== 统一板块结构 ===== */
+.rem-section + .rem-section {
+  margin-top: 22px;
+}
+
+.rem-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   margin-bottom: 10px;
 }
-.reminders [role='alert'] {
-  color: var(--text-error, #da7058);
+
+.rem-section-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
-.reminders .rem-on {
-  color: var(--accent-color, #488cdf);
+
+.rem-section-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rem-section-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rem-section-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ===== 板块一：通知偏好 ===== */
+.rem-panel-card {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-sidebar);
+  overflow: hidden;
+}
+
+.rem-pref-groups {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(360px, 2fr);
+}
+
+.rem-pref-col {
+  padding: 12px 16px;
+}
+
+.rem-pref-col + .rem-pref-col {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.rem-pref-col-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.rem-toggle-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 16px;
+}
+
+.rem-pref-col:first-child .rem-toggle-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.rem-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  margin: 0 -8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background var(--transition-fast, 100ms);
+}
+
+.rem-toggle-row:hover {
+  background: var(--bg-hover);
+}
+
+.rem-toggle-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rem-toggle-label {
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.rem-toggle-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.rem-pref-privacy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-workbench) 35%, transparent);
+}
+
+.rem-notice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 16px;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-sidebar));
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.rem-notice-bar.is-error {
+  border-top-color: color-mix(in srgb, var(--status-error, #f47174) 48%, transparent);
+  background: color-mix(in srgb, var(--status-error, #f47174) 12%, var(--bg-sidebar));
+  color: var(--status-error, #f47174);
+}
+
+.rem-pref-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rem-pref-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rem-link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-accent-hover, #1a8ad4);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rem-troubleshoot-box {
+  padding: 9px 12px;
+  border-radius: 5px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-workbench);
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.rem-troubleshoot-box strong {
+  color: var(--text-primary);
+}
+
+/* ===== 板块二：提醒计划（空态 / 新建表单 / 计划卡片） ===== */
+.rem-alert-banner {
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--status-error, #f47174) 45%, transparent);
+  background: color-mix(in srgb, var(--status-error, #f47174) 10%, var(--bg-sidebar));
+  font-size: 12px;
+}
+
+.rem-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 20px;
+  border: 1px dashed var(--border-color);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-sidebar) 40%, transparent);
+  text-align: center;
+}
+
+.rem-empty-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.rem-empty-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+  max-width: 540px;
+}
+
+.rem-empty-actions {
+  margin-top: 6px;
+}
+
+/* 新建提醒表单 */
+.rem-form-card {
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 52%, transparent);
+  background: var(--bg-sidebar);
+}
+
+.rem-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.rem-form-head strong {
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.rem-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.rem-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rem-field.span-2 {
+  grid-column: span 2;
+}
+
+.rem-field-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.rem-field-static {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-workbench);
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rem-field select,
+.rem-field input {
+  width: 100%;
+}
+
+.rem-form-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.rem-form-preview-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 5px;
+  background: var(--bg-workbench);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+
+.rem-form-preview-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rem-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 计划列表与卡片 */
+.rem-plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rem-plan-card {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-sidebar);
+  overflow: hidden;
+}
+
+.rem-plan-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px 10px;
+}
+
+.rem-plan-title-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rem-plan-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rem-plan-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rem-scope-tag {
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--bg-workbench) 45%, transparent);
+}
+
+.rem-plan-meta {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  opacity: 0.85;
+}
+
+.rem-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.rem-status-pill.is-active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  color: color-mix(in srgb, var(--accent) 55%, var(--text-active));
+}
+
+.rem-status-pill.is-paused {
+  background: color-mix(in srgb, var(--bg-secondary) 80%, transparent);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.rem-status-pill.is-error {
+  background: color-mix(in srgb, var(--status-error, #f47174) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-error, #f47174) 45%, transparent);
+  color: var(--status-error, #f47174);
+}
+
+.rem-plan-alert {
+  margin: 0 16px 10px;
+  font-size: 12px;
+}
+
+.rem-rows {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.rem-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-variant-numeric: tabular-nums;
+  transition: background var(--transition-fast, 100ms);
+}
+
+.rem-item-row:last-child {
+  border-bottom: 0;
+}
+
+.rem-item-row:hover {
+  background: var(--bg-hover);
+}
+
+.rem-focus {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.rem-item-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rem-item-text {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.rem-item-rule {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.rem-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.rem-plan-last {
+  padding: 6px 16px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* 卡片内联编辑 & 确认条 & 底栏 */
+.rem-plan-editor {
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-workbench) 50%, var(--bg-sidebar));
+}
+
+.rem-plan-editor-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.rem-confirm-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 16px;
+  border-top: 1px solid color-mix(in srgb, var(--status-error, #f47174) 45%, transparent);
+  background: color-mix(in srgb, var(--status-error, #f47174) 10%, var(--bg-sidebar));
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.rem-plan-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-workbench) 35%, var(--bg-sidebar));
+}
+
+.rem-plan-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* 窄容器响应（匹配 settings-content 容器查询及项目设置窄宽） */
+@container settings-content (max-width: 720px) {
+  .rem-pref-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rem-pref-col + .rem-pref-col {
+    border-left: 0;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .rem-toggle-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rem-field.span-2 {
+    grid-column: span 1;
+  }
+
+  .rem-item-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 720px) {
+  .rem-field.span-2 {
+    grid-column: span 1;
+  }
+
+  .rem-item-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
