@@ -103,6 +103,7 @@
   min-width: 0;
 }
 .hub-toolbar {
+  flex: none;
   background: var(--bg-toolbar);
   height: var(--tabbar-height);
   gap: 1px;
@@ -114,6 +115,7 @@
   flex: none;
 }
 .project-hub footer {
+  flex: none;
   padding: 2px 12px;
   font-size: 11px;
   color: var(--text-secondary);

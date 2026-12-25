@@ -354,12 +354,12 @@ function HubContent() {
   const restoreScroll = useCallback(
     (node: HTMLDivElement | null) => {
       if (!node) return
-      node.scrollTop = scrollPositions.current.get(path) ?? 0
+      node.scrollTop = scrollPositions.current.get(route) ?? 0
       return () => {
-        scrollPositions.current.set(path, node.scrollTop)
+        scrollPositions.current.set(route, node.scrollTop)
       }
     },
-    [path, scrollPositions],
+    [route, scrollPositions],
   )
   const data = r?.data
   const exit = () => void returnFromResearchBoard()

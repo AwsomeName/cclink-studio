@@ -58,7 +58,7 @@ function useHubState(active: boolean) {
   const activePath = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.hubPath)
   const lastPage = useRef(['home'])
   const path = activePath ?? lastPage.current
-  const scrollPositions = useRef(new WeakMap<string[], number>())
+  const scrollPositions = useRef(new Map<string, number>())
   useLayoutEffect(() => {
     if (activePath) lastPage.current = activePath
   }, [activePath])
@@ -271,6 +271,7 @@ function useHubState(active: boolean) {
         setCategory({ kind: 'all' })
         overview.clear()
         projects.clear()
+        scrollPositions.current.clear()
       }
       setData(next)
       if (action === 'read' && next.offline) {

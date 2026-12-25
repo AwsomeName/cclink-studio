@@ -402,8 +402,45 @@ try {
   await pages.getByText('共 7 项').waitFor()
   assert.equal(await pages.locator('button').count(), 0)
   assert.equal(await card().count(), 7)
-  assert.ok(await hub.locator('.hub-view').evaluate((el) => el.scrollHeight > el.clientHeight))
+  assert.ok(
+    await hub
+      .locator('.hub-view')
+      .evaluate((el) => el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth),
+  )
   await card().last().scrollIntoViewIfNeeded()
+  const overviewScroll = await hub.locator('.hub-view').evaluate((el) => el.scrollTop)
+  assert.ok(overviewScroll > 0)
+  await card().last().getByRole('button', { name: '查看详情', exact: true }).click()
+  await click('项目看板')
+  assert.ok(
+    await hub
+      .locator('.hub-view')
+      .evaluate(
+        (el, prev) =>
+          el.scrollTop > 0 &&
+          Math.abs(el.scrollTop - Math.min(prev, el.scrollHeight - el.clientHeight)) <= 1,
+        overviewScroll,
+      ),
+  )
+  await session.page.locator('.hub-sidebar button', { hasText: '研发项目' }).click()
+  await session.page.locator('.hub-sidebar button[data-route="projects"]').click()
+  await pages.getByText('共 7 项').waitFor()
+  assert.equal(await pages.locator('button').count(), 0)
+  assert.equal(await card().count(), 7)
+  await card().last().scrollIntoViewIfNeeded()
+  const projectsScroll = await hub.locator('.hub-view').evaluate((el) => el.scrollTop)
+  assert.ok(projectsScroll > 0)
+  await card().last().getByRole('button', { name: '查看详情', exact: true }).click()
+  await click('项目看板')
+  assert.ok(
+    await hub
+      .locator('.hub-view')
+      .evaluate(
+        (el, prev) => el.scrollTop > 0 && Math.abs(el.scrollTop - prev) <= 1,
+        projectsScroll,
+      ),
+  )
+  await session.page.locator('.hub-sidebar').getByText('研发总览', { exact: true }).click()
   await click('其他项目')
   assert.equal(await pages.locator('button').count(), 0)
   assert.equal(await card().count(), 6)
