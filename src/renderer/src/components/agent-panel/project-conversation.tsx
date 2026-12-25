@@ -93,6 +93,7 @@ type InputFacts = Pick<
   compacting?: boolean
   /** The object an idle composer is bound to, named in the input hint. */
   subject?: string
+  subjectHints?: { hint: string; prompts: string[] }
   reply?: 'pending' | 'submitting'
   directSending?: boolean
   cancellingUpload?: boolean
@@ -522,6 +523,14 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
         input.directSending,
       ),
     reviewConversationId: input.reviewConversationId,
+    subjectHints: input.subjectHints && {
+      ...input.subjectHints,
+      onPick: (prompt) => {
+        if (body.includes(prompt)) return
+        input.onChange(withPastedText(body.trim() ? body + '\n' + prompt : prompt, textFiles))
+        textareaRef.current?.focus()
+      },
+    },
     toolbar: {
       ...toolbar,
       loading: presentation.submitting,

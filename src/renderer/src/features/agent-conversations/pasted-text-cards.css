@@ -112,6 +112,9 @@
   flex: none;
 }
 .message-product-target {
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
   max-width: 100%;
   overflow: hidden;
   padding: 1px 6px;

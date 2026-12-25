@@ -189,6 +189,9 @@ export interface Tab {
   tabScope?: string
   hubPath?: string[]
   productSelection?: string
+  /** The object whose reference is being read, when the selection was not opened at its source. */
+  productVia?: string
+  productTree?: { closed: boolean; collapsed: string[] }
   title: string
   icon: string
   /** 固定标签排在前面，批量关闭时保留；随所属工作空间恢复。 */

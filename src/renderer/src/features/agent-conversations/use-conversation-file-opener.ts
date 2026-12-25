@@ -5,6 +5,7 @@ import { useToastStore } from '../../components/common/Toast'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import { openRemoteFile } from '../cclink-remote/remote-file-navigation'
+import { locateProductPath } from '../app-development/product-locate'
 import { openLocalFile } from '../local-browse/open-local-path'
 
 /** Resolve against the message owner, never a path inferred from the currently focused Tab. */
@@ -35,6 +36,8 @@ export function useConversationFileOpener(ref?: WorkspaceRef | null) {
       } else {
         const path = resolveWorkspacePath(ref, candidate)
         if (!path) return notify('文件路径不在当前工作空间内', 'error')
+        // In App 开发 a product file named by the Agent leads back to its object.
+        if (locateProductPath(path)) return
         await openLocalFile(path, { workspaceOnly: true })
       }
     },

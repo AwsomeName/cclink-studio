@@ -7,13 +7,23 @@ export type AppDevelopmentViewProps = {
   snapshot: ProductSnapshot | null
   selected: ProductNode | null
   notice: string
-  onSelect: (node: ProductNode) => void
+  /** Set when the selection is read through a reference. The source keeps ownership. */
+  via: ProductNode | null
+  onSelect: (node: ProductNode, via?: ProductNode) => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
   onOverview: () => void
   revealVersion: number
   projectName?: string
+  layout?: ProductTreeLayout
+  onLayout?: (layout: ProductTreeLayout) => void
 }
+
+export type ProductTreeLayout = { closed: boolean; collapsed: string[] }
+const OPEN_LAYOUT: ProductTreeLayout = { closed: false, collapsed: [] }
+
+/** Survives a rename or move, unlike the path. */
+const foldKey = (node: ProductNode): string => node.id ?? node.key
 
 type ProductIndex = {
   byKey: Map<string, ProductNode>
@@ -31,6 +41,7 @@ type TreeRow = {
   expanded: boolean
   heading?: string
   reference?: { name: string; tag: string; broken: boolean; title: string }
+  via?: ProductNode
 }
 
 const KIND_LABEL: Record<ProductNode['kind'], string> = {
@@ -106,6 +117,12 @@ function matchingKeys(
   return keys
 }
 
+function targetsAreScreens(owner: ProductNode, index: ProductIndex): boolean {
+  return owner.references.every((id) =>
+    (index.byId.get(id) ?? []).every((target) => target.kind === 'screen'),
+  )
+}
+
 function KindIcon({ kind }: { kind: ProductNode['kind'] }): ReactElement {
   const paths: Record<ProductNode['kind'], ReactNode> = {
     group: <path d="M2 4.5v8h12v-7H8L6.5 3.5H2z" />,
@@ -145,18 +162,21 @@ function RefreshButton({ onRefresh }: { onRefresh: () => void }): ReactElement {
 export function AppDevelopmentTree({
   snapshot,
   selected,
+  via,
   notice,
   onSelect,
   onRefresh,
   revealVersion,
   projectName,
+  layout = OPEN_LAYOUT,
+  onLayout,
 }: AppDevelopmentViewProps): ReactElement {
   const nodes = snapshot?.nodes ?? NO_NODES
   const index = useMemo(() => buildIndex(nodes), [nodes])
   const complete = snapshot?.complete ?? false
-  const [panelCollapsed, setPanelCollapsed] = useState(false)
+  const panelCollapsed = layout.closed
   const [search, setSearch] = useState('')
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set<string>())
+  const collapsed = useMemo(() => new Set(layout.collapsed), [layout.collapsed])
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [scrollTarget, setScrollTarget] = useState<{ key: string } | null>(null)
   const rowElements = useRef(new Map<string, HTMLDivElement>())
@@ -165,6 +185,7 @@ export function AppDevelopmentTree({
   const query = search.trim().toLowerCase()
   const matches = useMemo(() => matchingKeys(nodes, index, query), [nodes, index, query])
   const live = findLive(selected, index)
+  const activeKey = live && via ? `ref:${via.key}:${live.id}` : live?.key
 
   const rows = useMemo(() => {
     const result: TreeRow[] = []
@@ -180,7 +201,7 @@ export function AppDevelopmentTree({
           (index.children.get(node.key) ?? []).some(
             (child) => !matches || matches.has(child.key),
           ) || visibleReferences(node, index, query).length > 0
-        const expanded = hasChildren && (matches !== null || !collapsed.has(node.key))
+        const expanded = hasChildren && (matches !== null || !collapsed.has(foldKey(node)))
         result.push({
           key: node.key,
           node,
@@ -201,17 +222,23 @@ export function AppDevelopmentTree({
         result.push({
           key: `ref:${owner.key}:${id}`,
           node: source ?? owner,
+          via: source && owner,
           parentKey: owner.key,
           level,
           hasChildren: false,
           expanded: false,
-          heading: position === 0 ? '引用内容（只读）' : undefined,
+          heading:
+            position === 0
+              ? targetsAreScreens(owner, index)
+                ? '引用画面（只读）'
+                : '引用内容（只读）'
+              : undefined,
           reference: {
             name: source?.name ?? id,
             tag: source ? (source.bindable ? '引用' : '引用待核对') : problem,
             broken: !source?.bindable,
             title: source
-              ? `只读引用 · 点击定位来源 ${source.path}`
+              ? `只读引用 · 来源 ${source.path}`
               : `${problem} · ${id} · 点击查看使用方的诊断`,
           },
         })
@@ -242,20 +269,20 @@ export function AppDevelopmentTree({
       return
     }
     // 等节点出现在快照中再定位；普通刷新不会重新展开用户折叠的目录
-    const token = `${revealVersion}:${selected.key}`
-    if (!live || handledReveal.current === token) return
+    const token = `${revealVersion}:${activeKey}`
+    if (!live || !activeKey || handledReveal.current === token) return
     handledReveal.current = token
-    const parents = ancestorsOf(live, index)
-    setPanelCollapsed(false)
-    setCollapsed((current) => {
-      const next = new Set(current)
-      for (const parent of parents) next.delete(parent.key)
-      return next
-    })
-    if (matches && !matches.has(live.key)) setSearch('')
-    setFocusKey(live.key)
-    setScrollTarget({ key: live.key })
-  }, [selected, live, index, matches, revealVersion])
+    setFocusKey(activeKey)
+    setScrollTarget({ key: activeKey })
+    // 重新打开标签只恢复选择，保留用户收起的目录。主动定位才展开。
+    if (revealVersion === 0) return
+    const open = new Set(
+      (via ? [...ancestorsOf(via, index), via] : ancestorsOf(live, index)).map(foldKey),
+    )
+    if (layout.closed || layout.collapsed.some((key) => open.has(key)))
+      onLayout?.({ closed: false, collapsed: layout.collapsed.filter((key) => !open.has(key)) })
+    if (matches && !matches.has(via?.key ?? live.key)) setSearch('')
+  }, [selected, live, via, activeKey, index, matches, revealVersion, layout, onLayout])
 
   useEffect(() => {
     if (scrollTarget)
@@ -264,13 +291,10 @@ export function AppDevelopmentTree({
 
   const tabKey = rows.some((row) => row.key === focusKey) ? focusKey : rows[0]?.key
 
-  const setExpanded = (key: string, expanded: boolean): void => {
-    setCollapsed((current) => {
-      const next = new Set(current)
-      if (expanded) next.delete(key)
-      else next.add(key)
-      return next
-    })
+  const setExpanded = (node: ProductNode, expanded: boolean): void => {
+    const key = foldKey(node)
+    const rest = layout.collapsed.filter((item) => item !== key)
+    onLayout?.({ ...layout, collapsed: expanded ? rest : [...rest, key] })
   }
 
   const focusRow = (key: string | null | undefined): void => {
@@ -297,15 +321,15 @@ export function AppDevelopmentTree({
         break
       case 'ArrowRight':
         if (row.expanded) focusRow(rows[position + 1]?.key)
-        else if (row.hasChildren) setExpanded(row.key, true)
+        else if (row.hasChildren) setExpanded(row.node, true)
         break
       case 'ArrowLeft':
-        if (row.expanded && !matches) setExpanded(row.key, false)
+        if (row.expanded && !matches) setExpanded(row.node, false)
         else focusRow(row.parentKey)
         break
       case 'Enter':
       case ' ':
-        onSelect(row.node)
+        onSelect(row.node, row.via)
         break
       default:
         return
@@ -340,7 +364,7 @@ export function AppDevelopmentTree({
             className="appdev-collapse-button"
             title={panelCollapsed ? '展开功能目录' : '收起功能目录'}
             aria-expanded={!panelCollapsed}
-            onClick={() => setPanelCollapsed(!panelCollapsed)}
+            onClick={() => onLayout?.({ ...layout, closed: !panelCollapsed })}
           >
             <span
               className={`appdev-chevron${panelCollapsed ? '' : ' is-open'}`}
@@ -389,7 +413,7 @@ export function AppDevelopmentTree({
             <div role="tree" aria-label="产品功能树">
               {rows.map((row, position) => {
                 const { node, reference } = row
-                const active = !reference && live?.key === node.key
+                const active = row.key === activeKey
                 const indent = 6 + (row.level - 1) * 14
                 return (
                   <Fragment key={row.key}>
@@ -416,7 +440,7 @@ export function AppDevelopmentTree({
                       style={{ paddingLeft: indent }}
                       title={reference?.title ?? `${KIND_LABEL[node.kind]} · ${node.path}`}
                       onFocus={() => setFocusKey(row.key)}
-                      onClick={() => onSelect(node)}
+                      onClick={() => onSelect(node, row.via)}
                       onKeyDown={(event) => handleKeyDown(event, row, position)}
                     >
                       <span
@@ -425,7 +449,7 @@ export function AppDevelopmentTree({
                         onClick={(event) => {
                           if (!row.hasChildren || matches) return
                           event.stopPropagation()
-                          setExpanded(row.key, !row.expanded)
+                          setExpanded(row.node, !row.expanded)
                         }}
                       >
                         {row.hasChildren && (
@@ -585,6 +609,7 @@ function Overview({
 
 function NodeDetail({
   node,
+  via,
   isLive,
   snapshot,
   index,
@@ -594,15 +619,17 @@ function NodeDetail({
   onOverview,
 }: {
   node: ProductNode
+  via: ProductNode | null
   isLive: boolean
   snapshot: ProductSnapshot
   index: ProductIndex
-  onSelect: (node: ProductNode) => void
+  onSelect: (node: ProductNode, via?: ProductNode) => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
   onOverview: () => void
 }): ReactElement {
   const parents = isLive ? ancestorsOf(node, index) : []
+  const crumbs = isLive && via ? [...ancestorsOf(via, index), via] : parents
   const children = isLive ? (index.children.get(node.key) ?? []) : []
   const feature = [...parents].reverse().find((parent) => parent.kind === 'feature')
   const sameId = node.id ? (index.byId.get(node.id) ?? []) : []
@@ -639,7 +666,7 @@ function NodeDetail({
           总览
         </button>
         <nav className="appdev-breadcrumb" aria-label="对象位置">
-          {parents.map((parent) => (
+          {crumbs.map((parent) => (
             <span key={parent.key}>
               <button type="button" onClick={() => onSelect(parent)}>
                 {parent.name}
@@ -656,6 +683,14 @@ function NodeDetail({
           </span>
         )}
       </div>
+      {isLive && via && (
+        <div className="appdev-banner">
+          只读引用，由「{feature?.name ?? '来源功能'}」维护，此处不能修改。{' '}
+          <button type="button" className="appdev-link" onClick={() => onSelect(node)}>
+            去来源查看
+          </button>
+        </div>
+      )}
       <header className="appdev-detail-head">
         <div className="appdev-heading">
           <h1>
@@ -716,7 +751,7 @@ function NodeDetail({
               </dd>
             </div>
           )}
-          {usedBy.length > 0 && (
+          {!via && usedBy.length > 0 && (
             <div>
               <dt>来源</dt>
               <dd>在此处维护，使用方只读引用</dd>
@@ -759,7 +794,13 @@ function NodeDetail({
                     </span>
                   </div>
                 )}
-                {targets.length > 0 && <NodeList nodes={targets} onSelect={onSelect} showPath />}
+                {targets.length > 0 && (
+                  <NodeList
+                    nodes={targets}
+                    onSelect={(target) => onSelect(target, targets.length === 1 ? node : undefined)}
+                    showPath
+                  />
+                )}
               </div>
             )
           })}
@@ -777,6 +818,7 @@ function NodeDetail({
 export function AppDevelopmentDetail({
   snapshot,
   selected,
+  via,
   notice,
   onSelect,
   onRefresh,
@@ -817,6 +859,7 @@ export function AppDevelopmentDetail({
             )}
             <NodeDetail
               node={shown}
+              via={via}
               isLive={live !== null}
               snapshot={snapshot}
               index={index}

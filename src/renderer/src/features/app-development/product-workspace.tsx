@@ -13,13 +13,16 @@ import {
   AppDevelopmentTree,
   AppDevelopmentDetail,
   type AppDevelopmentViewProps,
+  type ProductTreeLayout,
 } from './AppDevelopmentViews'
+import { setProductLocator } from './product-locate'
 import { observeProduct } from './product-observer'
 
 type ProductView = AppDevelopmentViewProps & { conversationId: string | null; checking: boolean }
 const empty: ProductView = {
   snapshot: null,
   selected: null,
+  via: null,
   notice: '',
   revealVersion: 0,
   conversationId: null,
@@ -51,21 +54,41 @@ function startSession(root: string, tabId: string, generation: number) {
     useTabStore.getState().activeTabId === tabId
   const tab = () => useTabStore.getState().tabs.find((t) => t.id === tabId)
   let wanted = tab()?.productSelection
+  let wantedVia = tab()?.productVia
   let confirming = false
-  let deferred: { key: string; reveal: boolean } | undefined
+  let deferred: { key: string; via?: string; reveal: boolean } | undefined
   const remember = (node: ProductNode | null) => {
     const title = node ? 'App 开发 · ' + node.name : 'App 开发'
-    if (tab()?.title === title && tab()?.productSelection === wanted) return
+    if (
+      tab()?.title === title &&
+      tab()?.productSelection === wanted &&
+      tab()?.productVia === wantedVia
+    )
+      return
     useTabStore.setState((s) => ({
-      tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, title, productSelection: wanted } : t)),
+      tabs: s.tabs.map((t) =>
+        t.id === tabId ? { ...t, title, productSelection: wanted, productVia: wantedVia } : t,
+      ),
     }))
   }
-  const onSelect = (node: ProductNode) => {
+  // A reference stays open only while its user still refers to this one source.
+  const findVia = (snapshot: ProductSnapshot, node: ProductNode | null) =>
+    (wantedVia &&
+      node?.id &&
+      snapshot.nodes.find(
+        (n) => objectKey(snapshot, n) === wantedVia && n.references.includes(node.id!),
+      )) ||
+    null
+  const onSelect = (node: ProductNode, via?: ProductNode) => {
     const { snapshot, checking } = useProduct.getState()
     if (!current() || !snapshot?.nodes.includes(node)) return
     if (checking) {
       if (node.bindable) {
-        deferred = { key: objectKey(snapshot, node), reveal: false }
+        deferred = {
+          key: objectKey(snapshot, node),
+          via: via && objectKey(snapshot, via),
+          reveal: false,
+        }
         useProduct.setState({ notice: '正在核对目录，确认后切换到「' + node.name + '」' })
       }
       return
@@ -74,9 +97,11 @@ function startSession(root: string, tabId: string, generation: number) {
     // refresh navigate back to a previously selected unrelated feature.
     if (node.bindable) wanted = objectKey(snapshot, node)
     else if (objectKey(snapshot, node) !== wanted) wanted = undefined
+    wantedVia = via && node !== via ? objectKey(snapshot, via) : undefined
     remember(node)
     useProduct.setState((s) => ({
       selected: node,
+      via: findVia(snapshot, node),
       revealVersion: s.revealVersion + 1,
       conversationId: useAgentStore.getState().activeConversationId,
       notice: node.bindable ? '' : '仅供查看，当前对象未绑定会话',
@@ -102,7 +127,7 @@ function startSession(root: string, tabId: string, generation: number) {
         const selected = nodes.find((n) => n.key === prior?.key) ?? null
         deferred = undefined
         confirming = false
-        useProduct.setState({ snapshot, notice, selected, checking: false })
+        useProduct.setState({ snapshot, notice, selected, via: null, checking: false })
         return
       }
       const verified = snapshot?.nodes.find((n) => n.bindable && objectKey(snapshot, n) === wanted)
@@ -149,10 +174,15 @@ function startSession(root: string, tabId: string, generation: number) {
       const target =
         request && snapshot?.nodes.find((n) => n.bindable && objectKey(snapshot, n) === request.key)
       if (request && !target) notice = '请求的对象待核对，已取消定位。' + notice
+      const via = snapshot && findVia(snapshot, selected)
+      if (selected && !via) wantedVia = undefined
       remember(selected)
-      useProduct.setState({ snapshot, notice, selected, checking: false })
+      useProduct.setState({ snapshot, notice, selected, via, checking: false })
       if (target) {
-        onSelect(target)
+        const owner = request?.via
+          ? snapshot?.nodes.find((n) => objectKey(snapshot, n) === request.via)
+          : undefined
+        onSelect(target, owner)
         if (request?.reveal) useProduct.getState().onReveal(target)
       }
     },
@@ -169,10 +199,15 @@ function startSession(root: string, tabId: string, generation: number) {
     onOverview: () => {
       if (!current()) return
       wanted = undefined
+      wantedVia = undefined
       deferred = undefined
       confirming = false
       remember(null)
-      useProduct.setState((s) => ({ selected: null, notice: s.checking ? s.notice : '' }))
+      useProduct.setState((s) => ({
+        selected: null,
+        via: null,
+        notice: s.checking ? s.notice : '',
+      }))
     },
     onReveal: async (node) => {
       const relevant = () => {
@@ -204,9 +239,21 @@ function startSession(root: string, tabId: string, generation: number) {
       if (relevant()) await revealInFileTree(path, relevant)
     },
   })
+  setProductLocator((place) => {
+    const { snapshot } = useProduct.getState()
+    const node = snapshot?.nodes.find((n) =>
+      'path' in place
+        ? place.path === root + '/' + n.path
+        : n.bindable && objectKey(snapshot, n) === place.target,
+    )
+    if (!current() || !node) return false
+    onSelect(node)
+    return true
+  })
   window.addEventListener('focus', observer.refresh)
   showProductPanel()
   return () => {
+    setProductLocator()
     window.removeEventListener('focus', observer.refresh)
     observer.stop()
     useProduct.setState(empty)
@@ -266,45 +313,103 @@ export function useProductSession(tabId: string | null) {
 
 export function ProductSidebar() {
   const projectName = useActiveLocalRoot()?.split('/').filter(Boolean).at(-1)
-  return <AppDevelopmentTree {...useProduct()} projectName={projectName} />
+  const layout = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.productTree)
+  return (
+    <AppDevelopmentTree
+      {...useProduct()}
+      projectName={projectName}
+      layout={layout}
+      onLayout={saveTreeLayout}
+    />
+  )
+}
+function saveTreeLayout(productTree: ProductTreeLayout) {
+  useTabStore.setState((s) => ({
+    tabs: s.tabs.map((t) =>
+      t.id === s.activeTabId && t.type === 'app-development' ? { ...t, productTree } : t,
+    ),
+  }))
 }
 export function ProductDetail() {
   return <AppDevelopmentDetail {...useProduct()} />
 }
-export function ProductHeader() {
-  const { selected, onSelect, checking, snapshot, notice } = useProduct()
-  const context = useAgentStore((s) => s.conversations[s.activeConversationId]?.productContext)
-  const feature = snapshot?.nodes.find(
-    (n) => n.kind === 'feature' && n.id === selected?.featureId && n.bindable,
+function targetName({ selected, via, snapshot }: ProductView): string {
+  if (!selected) return ''
+  const feature =
+    via ?? snapshot?.nodes.find((n) => n.kind === 'feature' && n.id === selected.featureId)
+  return feature && feature !== selected ? feature.name + ' / ' + selected.name : selected.name
+}
+
+/** Hint and starters beside the composer. A starter only fills the draft, sending stays manual. */
+export function useProductComposerHints(conversationId: string) {
+  const view = useProduct()
+  const bound = useAgentStore((s) => !!s.conversations[conversationId]?.productContext)
+  const { selected, via, snapshot } = view
+  if (!bound || !selected || !snapshot) return undefined
+  const sibling = snapshot.nodes.find(
+    (n) => n.kind === 'screen' && n !== selected && n.parentKey === selected.parentKey,
   )
-  const name =
-    selected && feature && feature !== selected
-      ? feature.name + ' / ' + selected.name
-      : selected?.name
-  const label = checking
-    ? '正在核对目录'
+  const prompts = via
+    ? [`「${via.name}」用到了这个画面的哪些行为？`, '改动这个画面会影响哪些功能？']
+    : selected.kind === 'screen'
+      ? [
+          '这个画面的说明还缺什么？',
+          sibling ? `和「${sibling.name}」对照，有没有矛盾？` : '断网、出错和中断时怎么表现？',
+        ]
+      : selected.kind === 'scene'
+        ? ['触发条件、系统响应和结果写清楚了吗？', '这个场景牵涉哪些画面？']
+        : selected.kind === 'feature'
+          ? ['接下来最该补哪一项？', '画面和场景有没有遗漏？']
+          : ['这个分组里的功能划分合理吗？', '哪项功能应该先做？']
+  return {
+    hint: `当前上下文：${targetName(view)}${via ? ' · 只读引用' : ''}（${selected.roundId ?? '未分轮'}）`,
+    prompts,
+  }
+}
+
+export function ProductHeader() {
+  const view = useProduct()
+  const { selected, via, onSelect, checking, notice } = view
+  const project = useActiveLocalRoot()?.split('/').filter(Boolean).at(-1)
+  const context = useAgentStore((s) => s.conversations[s.activeConversationId]?.productContext)
+  const [status, tone] = checking
+    ? ['正在核对目录', '']
     : !selected
-      ? notice || '在左侧选择功能或画面'
-      : name + ' · ' + (selected.bindable ? (selected.roundId ?? '未分轮') : '仅查看')
-  const action =
-    !selected || checking
-      ? null
+      ? ['未选择', '']
       : !selected.bindable
-        ? '未绑定 · 定位'
-        : context
-          ? '定位 ↖'
-          : '关联当前会话'
+        ? ['待核对，仅供查看', 'is-warn']
+        : !context
+          ? ['未关联当前会话', 'is-warn']
+          : via
+            ? ['只读引用', '']
+            : ['可以讨论', 'is-ok']
+  const label = selected
+    ? targetName(view)
+    : checking
+      ? '正在核对目录'
+      : notice || '在左侧选择功能或画面'
+  const action =
+    !selected || checking ? null : !selected.bindable ? '定位' : context ? '定位 ↖' : '关联当前会话'
   return (
     <button
       type="button"
       className="appdev-context"
       disabled={!selected || checking}
-      title={selected ? label + ' · ' + selected.path : label}
-      onClick={() => selected && onSelect(selected)}
+      title={selected ? selected.path : label}
+      onClick={() => selected && onSelect(selected, via ?? undefined)}
     >
-      <span>{selected ? '当前对象' : 'App 开发'}</span>
+      <span>当前对象</span>
       <strong>{label}</strong>
-      {action && <span>{action}</span>}
+      <em>{action}</em>
+      <span>工作空间</span>
+      <b>
+        {project}
+        {selected && ` · ${selected.roundId ?? '未分轮'}`}
+      </b>
+      <span>当前状态</span>
+      <b>
+        <i className={tone}>{status}</i>
+      </b>
     </button>
   )
 }

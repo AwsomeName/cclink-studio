@@ -592,33 +592,81 @@
 }
 
 .appdev-context {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   flex: none;
+  gap: 4px 12px;
   padding: 8px 12px;
-  gap: 10px;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
   border: 0;
   border-bottom: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
   font-size: 12px;
   text-align: left;
 }
 .appdev-context:enabled {
   cursor: pointer;
 }
-.appdev-context strong {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
+.appdev-context strong,
+.appdev-context b {
   overflow: hidden;
-  text-overflow: ellipsis;
   color: var(--text-primary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.appdev-context:enabled span:last-child {
+.appdev-context strong {
+  font-weight: 600;
+}
+.appdev-context b {
+  grid-column: 2 / -1;
+}
+.appdev-context em {
   color: var(--text-accent);
+  font-style: normal;
+}
+.appdev-context i {
+  font-style: normal;
+}
+.appdev-context i.is-ok {
+  color: var(--success-color, #4ade80);
+}
+.appdev-context i.is-warn {
+  color: var(--warning-color, #fbbf24);
 }
 .appdev-context:enabled:hover {
+  background: var(--bg-hover);
+}
+
+.appdev-composer-hints {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 12px 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.appdev-composer-hints > span {
+  flex: 0 0 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.appdev-composer-hints > button {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 3px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.appdev-composer-hints > button:hover {
   background: var(--bg-hover);
 }
 

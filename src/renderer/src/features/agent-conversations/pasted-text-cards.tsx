@@ -2,6 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../../components/common/floating-surface-registry'
+import { useToastStore } from '../../components/common/Toast'
+import { locateProductTarget } from '../app-development/product-locate'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import {
   isLongPaste,
@@ -289,9 +291,17 @@ export function UserMessageText({
   if (!target) return <UserText text={value} foldLong={foldLong} />
   return (
     <div className="pasted-text-message">
-      <span className="message-product-target" title={target.path}>
+      <button
+        type="button"
+        className="message-product-target"
+        title={'定位 ' + target.path}
+        onClick={() => {
+          if (!locateProductTarget(target.target))
+            useToastStore.getState().show('当前目录中找不到这个对象，请核对功能目录', 'info')
+        }}
+      >
         {productTargetLabel(target)}
-      </span>
+      </button>
       {text && <UserText text={text} foldLong={foldLong} />}
     </div>
   )

@@ -280,6 +280,8 @@ export interface AgentPanelComposerModel {
   onDragOver?: DragEventHandler<HTMLTextAreaElement>
   onDrop?: DragEventHandler<HTMLTextAreaElement>
   enhancements?: AgentPanelComposerEnhancements
+  /** Names the bound object while typing and offers starters. Picking one only fills the draft. */
+  subjectHints?: { hint: string; prompts: string[]; onPick(prompt: string): void }
   toolbar: Omit<AgentComposerToolbarProps, 'sendButton'>
   reviewConversationId?: string
 }
@@ -1395,6 +1397,22 @@ export function ComposerFrame({
           <span>
             {awaitingApproval ? '当前请求仍需你确认。' : '如需立即结束本轮权限，请停止当前运行。'}
           </span>
+        </div>
+      )}
+      {model.subjectHints && (
+        <div className="appdev-composer-hints" role="group" aria-label="当前对象与快捷问题">
+          <span title={model.subjectHints.hint}>@ {model.subjectHints.hint}</span>
+          {model.subjectHints.prompts.map((prompt) => (
+            <button
+              type="button"
+              key={prompt}
+              title={'填入输入框：' + prompt}
+              disabled={model.disabled}
+              onClick={() => model.subjectHints?.onPick(prompt)}
+            >
+              {prompt}
+            </button>
+          ))}
         </div>
       )}
       <div

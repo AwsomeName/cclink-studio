@@ -31,6 +31,7 @@ import {
   useWorkspaceStore,
 } from '../../stores'
 import { MAX_AGENT_MESSAGE_LENGTH } from '@shared/agent-protocol'
+import { useProductComposerHints } from '../../features/app-development/product-workspace'
 import { parsePastedText } from '../../features/agent-conversations/pasted-text'
 import { useEditorFileStatus } from '../../features/agent-conversations/use-editor-file-status'
 import { isOwnerConversationId } from '../../../../shared/owner/profile'
@@ -449,6 +450,7 @@ export function LocalAgentPanelController({
     void loadSettings()
   }, [loadSettings])
 
+  const subjectHints = useProductComposerHints(activeConversationId)
   const handleSend = useCallback(async () => {
     setPicker(null)
     if (reading && (!reading.materials || reading.conversationId !== activeConversationId)) {
@@ -1294,6 +1296,7 @@ export function LocalAgentPanelController({
           ),
           textareaRef: inputRef,
           subject: activeConversation.productContext?.name,
+          subjectHints,
           value: input,
           maxLength: MAX_AGENT_MESSAGE_LENGTH,
           onChange: handleInputChange,
