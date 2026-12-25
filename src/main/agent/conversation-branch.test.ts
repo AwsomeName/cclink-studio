@@ -20,11 +20,7 @@ const source: TrustedAgentSessionRecord = {
 }
 it('rejects missing or ineligible boundaries before touching a runtime', async () => {
   await expect(forkNativeConversation(source, 'unknown', '')).rejects.toThrow()
-  for (const change of [
-    { boardDesign: true as const },
-    { runtimeBindingKey: 'acp:opencode' },
-    { workspaceKey: null },
-  ]) {
+  for (const change of [{ runtimeBindingKey: 'acp:opencode' }, { workspaceKey: null }]) {
     await expect(forkNativeConversation({ ...source, ...change }, 'r1', '')).rejects.toThrow()
   }
 })

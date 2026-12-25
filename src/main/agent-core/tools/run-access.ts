@@ -11,7 +11,6 @@ export function isScopedRun(c: ToolExecutionContext) {
     c.workTaskPolicy ||
     c.articlePublishingPolicy ||
     c.imageResearchPolicy ||
-    c.boardDesign ||
     c.webSearchSource ||
     c.conversationId?.startsWith('internal-ai-review-')
   )

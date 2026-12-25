@@ -1,5 +1,5 @@
-// This list is shared by the Codex inventory and the host's execution check.
-// The model can propose edits but never gets a general writer for the project.
+// Board design prompt hints and per-turn EDA tracking helpers.
+// Board design never restricts Agent tool access or full-access permissions.
 import { pdfTools } from '../pdf/pdf-tools'
 export function boardDesignTools(pdfMounts?: readonly unknown[]) {
   return pdfMounts?.length ? [...boardTools, ...pdfTools] : boardTools
@@ -36,6 +36,10 @@ function isInquiry(text: string): boolean {
   )
 }
 
+function isStudyClause(clause: string): boolean {
+  return /(?:学习|自学|复习|了解|看书|看教程|听课).{0,10}(?:pcb|电路板|布线|kicad)/i.test(clause)
+}
+
 // Firmware work may name the board it runs on. Keep such a clause only when the
 // firmware is a reference or the clause also names an actual layout target.
 function isFirmwareTask(clause: string): boolean {
@@ -53,21 +57,25 @@ export function requestsBoardDesign(message: string, attachedBoard = false): boo
   const clauses = text
     .split(/[、，。；,;?\n]|然后|并且|并(?![联排行])|再/)
     .map((clause) => clause.trim())
-  // A question can name the board for a following edit, but cannot supply the action.
+    .filter(Boolean)
+  // A question or study note cannot supply the board target or edit action.
   const tasks = clauses
     .map((clause) => clause.replace(/(?:和|与|及)\s*(?:BOM\b|物料清单)/gi, ''))
     .filter(
       (clause) =>
-        !isFirmwareTask(clause) && !/(?:生成|导出|更新).*(?:\bBOM\b|物料清单)/i.test(clause),
+        !isStudyClause(clause) &&
+        !isFirmwareTask(clause) &&
+        !/(?:生成|导出|更新).*(?:\bBOM\b|物料清单)/i.test(clause),
     )
-  const edits = tasks.filter((clause) => !isInquiry(clause)).join(',')
+  const editClauses = tasks.filter((clause) => !isInquiry(clause))
+  const edits = editClauses.join(',')
   if (!edits) return false
   if (
     /(?:pcb|绘板|电路板).{0,12}(?:录屏功能|查看功能|预览功能|设计说明书|编辑器|查看器)/i.test(text)
   )
     return false
   // Manufacturing data can be a read-only reference. Only explicit reconstruction
-  // requests should opt a conversation into the restricted board tools.
+  // requests should hint board design.
   if (
     /(?:Gerber|光绘|铜层|抄板).{0,14}(?:解析器|查看器|编辑器|预览功能|导入功能|转换工具|功能开发)/i.test(
       text,
@@ -84,11 +92,12 @@ export function requestsBoardDesign(message: string, attachedBoard = false): boo
     /pcb|电路板|线路板|控制板|主控板|双层板|多层板|开发板|[四六]层板|画(?:个|一块|块)?板|(?:做|画|设计)(?:个|一块|块).{0,10}(?<!黑|白|面|模|看)板|板子|整板|印制板|布[好完]?线|铺铜|覆铜|过孔|飞线|走线|板框|焊盘|原理图.{0,20}板|circuit board/i
   const action =
     /复刻|还原|重建|抄板|设计|布局|布[好完]?线|做|画|绘|生成|调整|移动|摆|放置|旋转|接[好通到线]|连[线接]|布置|铺|覆铜|添加|加[个上]|修改|修复|更改|更新|优化|建[个一板]|重排|导入|创建|完成|走线|补齐|改板|打板|(?:design|build|place|move|draw|create|route|lay ?out|edit|generate|update|finish|modify)\b/i
-  const target = tasks.join(',')
-  const mountedEdit =
-    attachedBoard &&
-    /[a-z]+\d+|元件|封装|器件|芯片|布局|铜区|换层|换面|板上|位号|footprint/i.test(target)
-  return (mountedEdit || board.test(target)) && action.test(edits)
+  const boardElement = /[a-z]+\d+|元件|封装|器件|芯片|布局|铜区|换层|换面|板上|位号|footprint/i
+  const hasBoardContext = attachedBoard || tasks.some((clause) => board.test(clause))
+  return editClauses.some(
+    (clause) =>
+      action.test(clause) && (board.test(clause) || (hasBoardContext && boardElement.test(clause))),
+  )
 }
 
 export function waitBeforeBoardEdit(goal = '') {

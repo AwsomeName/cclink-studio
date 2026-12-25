@@ -79,6 +79,12 @@ describe('PCB design intent and atomic geometry', () => {
     expect(requestsBoardDesign('帮我实现 Gerber 铜层导入功能')).toBe(false)
     expect(requestsBoardDesign('评估一下复刻这块 PCB 的难度')).toBe(false)
     expect(requestsBoardDesign('设计一个看板')).toBe(false)
+    expect(
+      requestsBoardDesign(
+        '明天只能学习PCB为主了。不过现在studio远程项目的能力基本稳定了，然后cclink的app也要更新。',
+      ),
+    ).toBe(false)
+    expect(requestsBoardDesign('今天聊一下 PCB 学习计划，顺便帮我更新今天的日记')).toBe(false)
   })
   it.each([
     '给控制板固件添加串口日志',

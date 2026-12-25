@@ -24,7 +24,6 @@ import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { ToolModule, ToolDefinition, ToolAnnotations, ToolExecutionContext } from './types.js'
 import { canUseTool } from './run-access'
-import { boardDesignTools } from '../../eda/board-design'
 import { commandReport, isWorkspaceCommand, type WorkspaceCommandResult } from './workspace-command'
 import { MIND_RECORD_FILE } from '../../../shared/personal-mind'
 import {
@@ -56,8 +55,6 @@ interface McpToolSession {
 }
 
 function runDenial(context: ToolExecutionContext, name: string): string | undefined {
-  if (context.boardDesign && !boardDesignTools(context.pdfMounts).some((tool) => tool === name))
-    return '绘板任务未获准使用该工具'
   if (
     (context.backendToolNames && !context.backendToolNames.includes(name)) ||
     (context.scheduledTaskPolicy && !context.scheduledTaskPolicy.allowedTools.includes(name)) ||
@@ -260,7 +257,6 @@ export class McpToolHost {
       workspace?.kind !== 'local' ||
       !context.conversationId ||
       !context.agentRunId ||
-      context.boardDesign ||
       context.ownerSession ||
       context.ownerExecutionId ||
       context.scheduledTaskPolicy ||

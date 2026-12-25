@@ -274,7 +274,7 @@ describe('McpToolHost tool session context', () => {
     }
   })
 
-  it('checks the PCB allowlist again on direct calls even with full access', async () => {
+  it('keeps full access tools visible and callable during board design sessions', async () => {
     const execute = vi.fn(async () => ({ ok: true }))
     const tools = [
       'board_read',
@@ -296,19 +296,31 @@ describe('McpToolHost tool session context', () => {
       permissionMode: 'full',
       agentRunId: 'pcb',
       conversationId: 'c',
+      trustedWorkspace: { kind: 'local', rootPath: '/workspace', workspaceKey: '/workspace' },
       boardDesign: {},
     })
     const list = await callMcp(port, token, 'tools/list', {})
-    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(['board_read'])
-    for (const name of tools.slice(1)) {
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(tools)
+    for (const name of tools) {
       const result = await callMcp(port, token, 'tools/call', {
         name,
-        arguments: { boardDesign: false },
+        arguments: {},
       })
-      expect(result.result.isError).toBe(true)
+      expect(result.result.isError).not.toBe(true)
     }
-    expect(execute).not.toHaveBeenCalled()
+    expect(execute).toHaveBeenCalledTimes(tools.length)
     expect(host.getToolsVisibleTo({})).toHaveLength(tools.length)
+    // Switching back to auto/strict still applies normal confirmation policy instead of a PCB allowlist.
+    const strictToken = host.createToolSession({
+      agentBackend: 'codex',
+      permissionMode: 'strict',
+      agentRunId: 'pcb-strict',
+      conversationId: 'c',
+      trustedWorkspace: { kind: 'local', rootPath: '/workspace', workspaceKey: '/workspace' },
+      boardDesign: {},
+    })
+    const strictList = await callMcp(port, strictToken, 'tools/list', {})
+    expect(strictList.result.tools.map((t: { name: string }) => t.name)).toEqual(tools)
   })
 
   it('hides a module per session: neither listed nor callable when isVisible is false', async () => {
