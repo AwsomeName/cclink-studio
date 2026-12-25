@@ -272,7 +272,7 @@ CCLink Studio 免费、免登录保留这些本地能力：
   付款、验证码、浏览器对外提交等仍由人处理（ADR 0061）。用户主动选择“完全访问”时，本机 Agent 和
   Bot 可跨项目读写、联网和执行命令，Studio 发起的远程轮次自动应答审批和提问，详见 ADR 0062。
 - Agent 产品边界由 Studio 统一拥有，不开放任意 Agent 可执行文件或外部 Agent Registry。例外只有固定
-  档案 agy：用于 Bot 的纯文本步骤（ADR 0030）和会话内委派（ADR 0047）。
+  档案 agy：用于普通本地会话的算力位（ADR 0092）、Bot 的纯文本步骤（ADR 0030）和会话内委派（ADR 0047）。
 - Bot 与交办、五种短工作和长期任务（ADR 0035、0038–0056）。
 - KiCad 原理图与电路板编辑，KiCad 只作后台引擎（ADR 0054）；Altium、Gerber 等只读预览。
 - 我的空间、我的公司、项目首页与项目日志、项目同步、科技日报、语音输入与本地朗读。
@@ -435,7 +435,7 @@ preload
 main
   Electron app lifecycle
   Browser WebContentsView
-  Agent bridge and local backends (Codex, built-in Claude, local Claude; agy for bounded Bot steps)
+  Agent bridge and local backends (Codex, built-in Claude, local Claude, OpenCode, agy; agy also runs bounded Bot steps)
   Owner runtime (Bot / affairs), work tasks, scheduled tasks
   MCP tool host
   image generation providers and Markdown illustration transaction

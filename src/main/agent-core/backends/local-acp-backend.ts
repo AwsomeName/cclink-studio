@@ -1,3 +1,4 @@
+import { AGY_MIN_VERSION, versionAtLeast } from '../../../shared/agent-runtime'
 import { guardAgentCommand } from '../tools/space-source-protection'
 import {
   PROTOCOL_VERSION,
@@ -5,6 +6,7 @@ import {
   ndJsonStream,
   type ClientConnection,
   type RequestPermissionRequest,
+  type RequestPermissionResponse,
   type SessionNotification,
   type SessionUpdate,
 } from '@agentclientprotocol/sdk'
@@ -52,7 +54,7 @@ export const AGY_PROFILE: AcpRuntimeProfile = {
   id: 'agy',
   label: 'Antigravity (agy)',
   agentName: 'Antigravity ACP Server',
-  minVersion: '1.5.0',
+  minVersion: AGY_MIN_VERSION,
   args: ['acp', '--disable-telemetry'],
   locations: () => [
     join(homedir(), '.local', 'bin', 'agy'),
@@ -104,19 +106,12 @@ export async function resolveAcpExecutable(profile: AcpRuntimeProfile): Promise<
   return null
 }
 
-const versionAtLeast = (version: string, min: string) => {
-  const a = version.split('.').map((n) => Number.parseInt(n, 10) || 0)
-  const b = min.split('.').map((n) => Number.parseInt(n, 10) || 0)
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
-  }
-  return true
-}
-
 /** Startup readiness without a model turn: executable, version and login state. */
 export async function probeAcpRuntime(
   profile: AcpRuntimeProfile,
   signal?: AbortSignal,
+  /** Listing models goes over the network and can take over 10 s; skip it for a local check. */
+  checkLogin = true,
 ): Promise<AcpReadiness> {
   const executable = await resolveAcpExecutable(profile)
   if (!executable) return { state: 'missing', message: `未找到 ${profile.executableName}` }
@@ -132,6 +127,8 @@ export async function probeAcpRuntime(
         version,
         message: `${profile.label} 版本 ${version || '未知'} 低于 ${profile.minVersion}`,
       }
+    if (!checkLogin)
+      return { state: 'ready', executable, version, message: `${profile.label} ${version}` }
     const models = await execFileAsync(executable, ['models'], {
       env,
       timeout: 10_000,
@@ -157,6 +154,92 @@ export async function probeAcpRuntime(
       executable,
       message: error instanceof Error ? error.message : String(error),
     }
+  }
+}
+
+export interface AcpConnection {
+  child: ChildProcessWithoutNullStreams
+  connection: ClientConnection
+}
+
+/** Launches a fixed profile and verifies its identity before any session exists. */
+export async function connectAcp(
+  profile: AcpRuntimeProfile,
+  executable: string,
+  cwd: string,
+  handlers: {
+    onPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse>
+    onUpdate(params: SessionNotification): void
+    onExit(error: Error): void
+  },
+  options: {
+    /** Own process group, so a cancelled turn also ends the commands it started. */
+    detached?: boolean
+    environment?: NodeJS.ProcessEnv
+  } = {},
+): Promise<AcpConnection> {
+  const launch = guardAgentCommand(executable, profile.args)
+  const child = spawn(launch.command, launch.args, {
+    cwd,
+    env: { ...buildAcpEnvironment(), ...options.environment },
+    shell: false,
+    detached: options.detached ?? false,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  let stderr = ''
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (chunk: string) => {
+    stderr = `${stderr}${chunk}`.slice(-8_192)
+  })
+  // Writes can race the exit; the exit handler reports the failure.
+  child.stdin.on('error', () => {})
+  const app = client({ name: 'cclink-studio' })
+    .onRequest('session/request_permission', ({ params }) => handlers.onPermission(params))
+    .onNotification('session/update', ({ params }) => handlers.onUpdate(params))
+  const connection = app.connect(
+    ndJsonStream(
+      Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
+      Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
+    ),
+  )
+  const exited = (error: Error) => {
+    connection.close(error)
+    handlers.onExit(error)
+  }
+  child.once('error', exited)
+  child.once('exit', (code, signal) =>
+    exited(
+      new Error(
+        `${profile.label} 已退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）${
+          stderr.trim() ? `: ${stderr.trim().slice(-400)}` : ''
+        }`,
+      ),
+    ),
+  )
+  try {
+    const initialized = await connection.agent.request('initialize', {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: {
+        fs: { readTextFile: false, writeTextFile: false },
+        terminal: false,
+        auth: { terminal: false },
+      },
+      clientInfo: { name: 'cclink-studio', title: 'CCLink Studio', version: '1' },
+    })
+    if (initialized.protocolVersion !== PROTOCOL_VERSION)
+      throw new Error(
+        `ACP 协议不兼容：需要 ${PROTOCOL_VERSION}，当前 ${initialized.protocolVersion}`,
+      )
+    if (initialized.agentInfo?.name !== profile.agentName)
+      throw new Error(`ACP 实现不匹配：${initialized.agentInfo?.name ?? '未知实现'}`)
+    const version = initialized.agentInfo?.version ?? ''
+    if (!versionAtLeast(version, profile.minVersion))
+      throw new Error(`${profile.label} 版本 ${version || '未知'} 低于 ${profile.minVersion}`)
+    return { child, connection }
+  } catch (error) {
+    connection.close(error)
+    if (!child.killed) child.kill()
+    throw error
   }
 }
 
@@ -194,7 +277,6 @@ export class LocalAcpBackend implements IAgentBackend {
   private violation: string | null = null
   private turnRevision = 0
   private destroyed = false
-  private stderr = ''
   private startPromise: Promise<void> | null = null
   private workspace: string | null = null
 
@@ -350,67 +432,13 @@ export class LocalAcpBackend implements IAgentBackend {
     )()
     if (!executable) throw new Error(`未找到 ${profile.executableName}；${profile.loginHint}`)
     const cwd = await this.workspaceDir()
-    const launch = guardAgentCommand(executable, profile.args)
-    const child = spawn(launch.command, launch.args, {
-      cwd,
-      env: buildAcpEnvironment(),
-      shell: false,
-      stdio: ['pipe', 'pipe', 'pipe'],
+    const { child, connection } = await connectAcp(profile, executable, cwd, {
+      onPermission: (params) => this.handlePermission(params),
+      onUpdate: (params) => this.handleSessionUpdate(params),
+      onExit: () => this.handleProcessExit(),
     })
     this.child = child
-    child.stderr.setEncoding('utf8')
-    child.stderr.on('data', (chunk: string) => {
-      this.stderr = `${this.stderr}${chunk}`.slice(-8_192)
-    })
-    child.once('error', (error) => this.handleProcessExit(error))
-    child.once('exit', (code, signal) => {
-      this.handleProcessExit(
-        new Error(
-          `${this.label} 已退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）${
-            this.stderr.trim() ? `: ${this.stderr.trim().slice(-400)}` : ''
-          }`,
-        ),
-      )
-    })
-
-    const app = client({ name: 'cclink-studio' })
-      .onRequest('session/request_permission', ({ params }) => this.handlePermission(params))
-      .onNotification('session/update', ({ params }) => this.handleSessionUpdate(params))
-    const stream = ndJsonStream(
-      Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
-      Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
-    )
-    const connection = app.connect(stream)
     this.connection = connection
-    try {
-      const initialized = await connection.agent.request('initialize', {
-        protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: {
-          fs: { readTextFile: false, writeTextFile: false },
-          terminal: false,
-          auth: { terminal: false },
-        },
-        clientInfo: { name: 'cclink-studio', title: 'CCLink Studio', version: '1' },
-      })
-      if (initialized.protocolVersion !== PROTOCOL_VERSION) {
-        throw new Error(
-          `ACP 协议不兼容：需要 ${PROTOCOL_VERSION}，当前 ${initialized.protocolVersion}`,
-        )
-      }
-      if (initialized.agentInfo?.name !== profile.agentName) {
-        throw new Error(`ACP 实现不匹配：${initialized.agentInfo?.name ?? '未知实现'}`)
-      }
-      const version = initialized.agentInfo?.version ?? ''
-      if (!versionAtLeast(version, profile.minVersion)) {
-        throw new Error(`${this.label} 版本 ${version || '未知'} 低于 ${profile.minVersion}`)
-      }
-    } catch (error) {
-      this.connection = null
-      this.child = null
-      connection.close(error)
-      if (!child.killed) child.kill()
-      throw error
-    }
   }
 
   private async ensureSession(): Promise<string> {
@@ -573,9 +601,8 @@ export class LocalAcpBackend implements IAgentBackend {
     })
   }
 
-  private handleProcessExit(error: Error): void {
+  private handleProcessExit(): void {
     if (this.destroyed || !this.connection) return
-    this.connection.close(error)
     this.connection = null
     this.child = null
     this.sessionAttached = false

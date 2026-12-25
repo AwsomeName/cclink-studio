@@ -6,7 +6,8 @@ import type {
   ComputeSlotRuntime,
 } from '@shared/compute-slots'
 
-import { agyPoolId } from '@shared/compute-slots'
+import { AGY_MIN_VERSION, versionAtLeast } from '@shared/agent-runtime'
+import { agyPoolId, runtimeQuotaStatus } from '@shared/compute-slots'
 import {
   isHiddenByDefault,
   isWindowStale,
@@ -664,6 +665,63 @@ export function runtimeQuotaLine(
   }
   if (!top || top.usedPercent === null) return null
   return { text: `${top.label}已用 ${top.usedPercent}%`, level: quotaLevel(top.usedPercent) }
+}
+
+export interface AgySlotStatus {
+  state: 'checking' | 'ready' | 'exhausted' | 'login' | 'missing' | 'outdated' | 'failed'
+  /** Short quota or reason, e.g. `Gemini 剩 45%`; empty when nothing was reported. */
+  text: string
+  version: string | null
+}
+
+/**
+ * agy as a chat slot. agy counts per pool and the chat follows agy's own default model, so the
+ * figure names its pool, and only exhaustion of every pool makes the slot unavailable.
+ */
+export function agySlotStatus(
+  board: ComputeSlotBoard | null,
+  checking: boolean,
+  now: number,
+): AgySlotStatus {
+  const runtime = board?.nodes
+    .find((node) => node.source === 'local')
+    ?.runtimes.find((item) => item.runtimeId === 'antigravity')
+  const version = runtime?.version ?? null
+  const result = (state: AgySlotStatus['state'], text = '') => ({ state, text, version })
+  if (!runtime || runtime.observedAt === null)
+    return result(checking ? 'checking' : 'failed', checking ? '检查中…' : '未检查')
+  if (runtime.status === 'not-installed') return result('missing', '未安装')
+  if (version && !versionAtLeast(version, AGY_MIN_VERSION))
+    return result('outdated', `${version} · 需 ≥ ${AGY_MIN_VERSION}`)
+  if (runtime.status === 'not-logged-in') return result('login', '未登录')
+  if (runtime.status === 'probe-failed') return result('failed', '额度读取失败')
+  const windows = runtime.accounts.flatMap((account) => account.windows)
+  if (runtimeQuotaStatus('antigravity', windows, now) === 'exhausted') {
+    // A pool returns when its last full window resets; the slot, when the first pool does.
+    const pools = new Map<string | null, number>()
+    for (const window of windows) {
+      if (isWindowStale(window, now) || (window.usedPercent ?? 0) < 100) continue
+      const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN
+      const pool = agyPoolId(window)
+      pools.set(pool, Math.max(pools.get(pool) ?? 0, Number.isFinite(reset) ? reset : Infinity))
+    }
+    const reset = Math.min(...pools.values())
+    const clock = Number.isFinite(reset)
+      ? formatResetParts(new Date(reset).toISOString(), now)?.clock
+      : null
+    return result('exhausted', clock ? `额度耗尽 · ${clock} 恢复` : '额度耗尽')
+  }
+  for (const pool of ['gemini', 'claude-gpt'] as const) {
+    const used = windows
+      .filter((w) => agyPoolId(w) === pool && !isWindowStale(w, now) && w.usedPercent !== null)
+      .map((w) => w.usedPercent!)
+    if (used.length && Math.max(...used) < 100)
+      return result(
+        'ready',
+        `${pool === 'gemini' ? 'Gemini' : '共用池'} 剩 ${Math.floor(100 - Math.max(...used))}%`,
+      )
+  }
+  return result('ready')
 }
 
 export interface PopoverSections {

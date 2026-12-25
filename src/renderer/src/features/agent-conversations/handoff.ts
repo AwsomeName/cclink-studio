@@ -1,6 +1,8 @@
-import { isOpenCode, OPEN_CODE_BINDING } from '@shared/agent-runtime'
+import { isOpenCode, isRetiredRuntimeBinding } from '@shared/agent-runtime'
 import {
   allowsHandoffTarget,
+  handoffBinding,
+  handoffKindOf,
   handoffKinds,
   handoffLabels,
   ordinaryAgentChat,
@@ -36,7 +38,7 @@ export function canHandoff(c?: AgentConversationState, target?: HandoffKind) {
     c.runtime.location === 'local' &&
     c.runtime.workspaceRef?.kind !== 'remote' &&
     !c.archivedAt &&
-    (c.runtimeBinding?.kind !== 'acp' || isOpenCode(c.runtimeBinding))
+    !isRetiredRuntimeBinding(c.runtimeBinding)
   )
 }
 /** One-off text review on a paired host. It never becomes the conversation's executor. */
@@ -46,7 +48,7 @@ export function canReview(c?: AgentConversationState) {
 export function nextTargets(c: AgentConversationState) {
   if (isOpenCode(c.runtimeBinding)) return []
   const order = c.handoffOrder ?? handoffKinds
-  return order.slice(order.findIndex((kind) => kind === c.runtimeBinding?.kind) + 1)
+  return order.slice(order.findIndex((kind) => kind === handoffKindOf(c.runtimeBinding)) + 1)
 }
 export function changeHandoff(id: string, update: Partial<HandoffOptions>) {
   const c = store().conversations[id]
@@ -75,10 +77,8 @@ export async function startReview(id: string, machine: CodexHostMachine, materia
 
 export async function switchAgent(id: string, targets: HandoffKind[], quotaRunId?: string) {
   const c = store().conversations[id]
-  const from = isOpenCode(c?.runtimeBinding)
-    ? 'opencode'
-    : (c?.runtimeBinding?.kind ?? 'claude-code')
-  if (!canHandoff(c) || c.remoteReview || from === 'acp' || c.handoff?.switching) return
+  if (!canHandoff(c) || c.remoteReview || c.handoff?.switching) return
+  const from = handoffKindOf(c.runtimeBinding) ?? 'claude-code'
   if (targets.some((target) => !allowsHandoffTarget(!!c.hubSource, target, !!quotaRunId))) return
   if (c.queuedMessageDispatchId || conversationBusyStatus(c, store().pendingConfirmations)) {
     store().addSystemMessage('还有任务或审批未结束，请确认后再切换。', id)
@@ -87,7 +87,7 @@ export async function switchAgent(id: string, targets: HandoffKind[], quotaRunId
   const last = c.messages.findLast((m) => m.role === 'user')
   if (quotaRunId && last?.resources?.some((r) => r.kind === 'image')) {
     // Claude CLI and API can point to custom, text-only providers. Do not assume vision support.
-    const eligible = targets.filter((kind) => kind === 'codex')
+    const eligible = targets.filter((kind) => kind === 'codex' || kind === 'agy')
     if (!eligible.length) {
       store().addSystemMessage('额度耗尽，后面没有确认支持图片的算力位。请手动切换。', id)
       return
@@ -113,7 +113,7 @@ export async function switchAgent(id: string, targets: HandoffKind[], quotaRunId
     if (!now?.handoff?.switching || now.activeRunId || now.lastRunId !== c.lastRunId) return
     if (!targets.includes(target)) throw Error('算力位选择已变化')
     store().updateHandoff(id, {
-      runtimeBinding: binding ?? (target === 'opencode' ? OPEN_CODE_BINDING : { kind: target }),
+      runtimeBinding: binding ?? handoffBinding(target),
       sessionId: null,
       sessionCompatibilityFingerprint: null,
       lastRunConfigurationReceipt: null,
@@ -194,7 +194,7 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
       !before?.handoff?.auto ||
       before.lastRunId !== record.runId ||
       before.activeRunId ||
-      before.runtimeBinding?.kind !== c.runtimeBinding?.kind
+      handoffKindOf(before.runtimeBinding) !== handoffKindOf(c.runtimeBinding)
     )
       return
     const last = before.messages
@@ -220,8 +220,8 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
     }
     const prior = before.handoff.attempts
     const exhausted = prior?.messageId === last.id ? [...prior.exhausted] : []
-    const from = before.runtimeBinding?.kind
-    if (from && from !== 'acp') exhausted.push(from)
+    const from = handoffKindOf(before.runtimeBinding)
+    if (from) exhausted.push(from)
     changeHandoff(id, { attempts: { messageId: last.id, exhausted } })
     const target = await switchAgent(
       id,
@@ -235,7 +235,7 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
       current.activeRunId ||
       current.lastRunId !== record.runId ||
       !matchesQuotaDraft(current, last) ||
-      current.runtimeBinding?.kind !== target
+      handoffKindOf(current.runtimeBinding) !== target
     )
       return
     if (current.pendingImages?.length) {

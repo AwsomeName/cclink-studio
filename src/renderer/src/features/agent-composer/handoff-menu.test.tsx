@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
 import { useAgentStore } from '../../stores/agent-store'
+import { useRuntimeQuotaStore } from '../runtime-quota/runtime-quota-store'
 import { HandoffMenu } from './HandoffMenu'
 
 const id = 'agent-default'
@@ -11,6 +12,30 @@ const state = useAgentStore.getState
 const close = vi.fn()
 const handoff = vi.fn()
 const listMachines = vi.fn()
+const refresh = vi.fn(() => new Promise(() => {}))
+const agyBoard = (runtime: Record<string, unknown>) =>
+  useRuntimeQuotaStore.setState({
+    busy: new Set(),
+    board: {
+      nodes: [
+        {
+          nodeId: 'local',
+          source: 'local',
+          runtimes: [
+            {
+              runtimeId: 'antigravity',
+              version: '1.6.4',
+              observedAt: 1,
+              accounts: [
+                { windows: [{ scope: 'Gemini Models', usedPercent: 55, resetsAt: null }] },
+              ],
+              ...runtime,
+            },
+          ],
+        },
+      ],
+    } as never,
+  })
 let root: Root
 let container: HTMLDivElement
 function button(label: string) {
@@ -36,7 +61,9 @@ beforeEach(() => {
     agent: { handoff },
     runtimeComponents: { openCode: async () => ({}) },
     codexHostWorkspace: { listMachines },
+    computeSlots: { refresh },
   })
+  agyBoard({ status: 'ready' })
   vi.clearAllMocks()
   useAgentStore.setState(useAgentStore.getInitialState(), true)
   container = document.body.appendChild(document.createElement('div'))
@@ -82,6 +109,7 @@ it('offers scheduling instead of switching a running conversation and keeps canc
 })
 it('does not wrap the local shortcut or include an unapproved API', async () => {
   state().updateHandoff(id, { handoffOrder: ['claude-local', 'codex', 'claude-code'] })
+  agyBoard({ status: 'not-installed', accounts: [] })
   await show()
   expect(button('下一个本机算力位').disabled).toBe(true)
   expect(button('本机 Claude').disabled).toBe(false)
@@ -92,7 +120,7 @@ it('keeps manual local choices but omits unsupported handoff actions for reading
   })
   await show()
   expect(button('本机 Claude').disabled).toBe(false)
-  expect(container.textContent).not.toMatch(/借用远端|CodexHost|自动接手|OpenCode/)
+  expect(container.textContent).not.toMatch(/借用远端|CodexHost|自动接手|OpenCode|agy/)
   await click('排序')
   expect(container.textContent).not.toContain('CodexHost')
   expect(listMachines).not.toHaveBeenCalled()
@@ -113,4 +141,39 @@ it('offers a paired host only for one-off text review, never as a slot', async (
   await click('借用远端')
   expect(container.querySelector('textarea')?.getAttribute('aria-label')).toBe('发送材料')
   expect(state().conversations[id].handoff).toBeUndefined()
+})
+it('switches to agy in one click, shows its quota and lets it join the order', async () => {
+  handoff.mockResolvedValue({ target: 'agy', skipped: [] })
+  await show()
+  expect(button('本机 agy').textContent).toContain('Gemini 剩 45%')
+  expect(refresh).not.toHaveBeenCalled()
+  await click('排序')
+  await click('上移 本机 agy')
+  expect(state().conversations[id].handoffOrder).toEqual([
+    'codex',
+    'agy',
+    'claude-local',
+    'claude-code',
+  ])
+  await click('完成')
+  expect(button('下一个本机算力位').textContent).toContain('本机 agy')
+  await click('本机 agy')
+  expect(handoff).toHaveBeenCalledWith(
+    id,
+    expect.objectContaining({ from: 'codex', targets: ['agy'] }),
+  )
+  expect(state().conversations[id].runtimeBinding).toEqual({ kind: 'acp', implementationId: 'agy' })
+  expect(close).toHaveBeenCalled()
+})
+it('explains why agy is unavailable and checks again on request', async () => {
+  agyBoard({ status: 'not-logged-in', accounts: [] })
+  await show()
+  await click('本机 agy')
+  expect(container.textContent).toContain('agy 还没有登录')
+  expect(handoff).not.toHaveBeenCalled()
+  await click('重新检测')
+  expect(refresh).toHaveBeenCalledWith({ scope: 'this-machine' })
+  await React.act(async () => agyBoard({ status: 'ready' }))
+  await click('切换到 agy')
+  expect(handoff).toHaveBeenCalledOnce()
 })

@@ -65,6 +65,7 @@ import {
   supportsAgentImages,
   supportsManualCompaction,
 } from '@shared/agent-runtime'
+import { handoffKindOf, ordinaryAgentChat } from '@shared/agent-handoff'
 import { followUpUnavailableReason } from '../../features/agent-conversations/follow-up-actions'
 import { isAgentConfirmationVisible } from '../../utils/workspace-resource-visibility'
 import {
@@ -537,8 +538,8 @@ export function LocalAgentPanelController({
     activeConversationId,
     activeWorkspaceRef,
     !reading &&
-      ['codex', 'claude-local', 'claude-code'].includes(
-        (activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING).kind,
+      ['codex', 'claude-local', 'claude-code', 'agy'].includes(
+        handoffKindOf(activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING) ?? '',
       ) &&
       scope.kind === 'all' &&
       !activeTabConversationTask,
@@ -900,7 +901,8 @@ export function LocalAgentPanelController({
   )
   const imageUnavailableReason = !supportsAgentImages(
     activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
-    !!reading,
+    // Bot steps on agy are text-only.
+    !!reading || (!!activeConversation && !ordinaryAgentChat(activeConversation.id)),
   )
     ? '当前运行时不支持图片，请使用 Claude Code 或 Codex 会话'
     : undefined

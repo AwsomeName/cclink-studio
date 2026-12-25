@@ -50,6 +50,12 @@ vi.mock('../agent-core/backends/backend-factory', () => ({
   },
 }))
 
+const probe = vi.hoisted(() => vi.fn(async () => ({ state: 'ready', message: '' })))
+vi.mock('../agent-core/backends/local-acp-backend', async (load) => ({
+  ...(await load<object>()),
+  probeAcpRuntime: probe,
+}))
+
 const select = vi.mocked(selectAutomaticTaskAgent)
 let bridge: AgentBridge
 let state: AgentRuntimeStateStore
@@ -450,6 +456,42 @@ describe('ordinary chat handoff', () => {
       reviewContext: 'ignored',
     })
     expect(fixture.messages[1]).toBe('only this')
+  })
+  it('runs agy as a full chat backend, resumes its session and relays onwards on its quota', async () => {
+    const agy = { kind: 'acp', implementationId: 'agy' } as const
+    await bridge.sendMessage('first', id, { workspaceRef, runtimeBinding: { kind: 'codex' } })
+    await expect(
+      bridge.handoff(id, { ...request, targets: ['agy'] }, () => true),
+    ).resolves.toMatchObject({ target: 'agy' })
+    // A manual switch does not wait for the network login check; an automatic relay does.
+    expect(probe).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), false)
+    const chat = { workspaceRef, runtimeBinding: agy, interactiveLocalMessage: true as const }
+    await bridge.sendMessage('second', id, chat)
+    expect(fixture.sends.at(-1)?.type).toBe('local-agy')
+    expect(fixture.sends.at(-1)?.options?.allowedTools).toBeUndefined()
+    expect(fixture.sends.at(-1)?.options?.disableBuiltinTools).toBeFalsy()
+
+    await state.beginRun({ conversationId: id, runId: 'spent', workspaceKey: workspaceRef.path })
+    await state.finishRun(id, 'spent', 'failed', { code: 'quota_exhausted' })
+    await expect(
+      bridge.handoff(
+        id,
+        { ...request, from: 'agy', targets: ['codex'], quotaRunId: 'spent' },
+        () => true,
+      ),
+    ).resolves.toMatchObject({ target: 'codex' })
+
+    // Bot steps keep the separate text-only runtime; neither path accepts the other's turns.
+    await expect(bridge.sendMessage('x', 'owner-desk-1', chat)).rejects.toThrow()
+    await expect(
+      bridge.sendMessage('x', 'agent-2-b', { workspaceRef, runtimeBinding: agy }),
+    ).rejects.toThrow('普通本地会话')
+    await bridge.sendMessage('x', 'owner-x', {
+      runtimeBinding: agy,
+      allowedTools: [],
+      disableBuiltinTools: true,
+    })
+    expect(fixture.sends.at(-1)?.type).toBe('local-acp')
   })
   it('refuses busy, product-owned, drifted and unapproved API switches', async () => {
     await expect(bridge.handoff('owner-desk-x', request, () => true)).rejects.toThrow()

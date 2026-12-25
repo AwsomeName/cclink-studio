@@ -1,3 +1,5 @@
+import { handoffKindOf, handoffLabels } from '@shared/agent-handoff'
+import { isInteractiveAcp } from '@shared/agent-runtime'
 import type { AgentConversationState } from '../stores/agent-store'
 export type ConversationRuntimeAdapterKind = 'local-agent'
 
@@ -70,9 +72,8 @@ export function getLocalAgentConversationMeta(
     subtitle,
     chips: [
       ...chips,
-      conversation.runtimeBinding?.kind === 'acp' &&
-      conversation.runtimeBinding.implementationId === 'opencode'
-        ? '本机 OpenCode'
+      isInteractiveAcp(conversation.runtimeBinding)
+        ? handoffLabels[handoffKindOf(conversation.runtimeBinding)!]
         : conversation.runtimeBinding?.kind === 'claude-local'
           ? '本机 Claude'
           : conversation.runtimeBinding?.kind === 'claude-code'

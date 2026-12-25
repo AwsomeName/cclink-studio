@@ -1,3 +1,5 @@
+import { ordinaryAgentChat } from '@shared/agent-handoff'
+import { supportsAgentImages } from '@shared/agent-runtime'
 import { MAX_AGENT_SOURCE_IMAGE_BYTES } from '@shared/agent-image-limits'
 import { replaceMarkdownSizedImages } from '@shared/markdown-sized-image'
 import { useAgentStore } from '../../stores/agent-store'
@@ -93,8 +95,8 @@ export async function attachMarkdownImages(input: {
     }
   }
   if (
-    conversation.runtimeBinding?.kind === 'acp' &&
-    conversation.runtimeBinding.implementationId !== 'opencode'
+    conversation.runtimeBinding &&
+    !supportsAgentImages(conversation.runtimeBinding, !ordinaryAgentChat(conversation.id))
   ) {
     return {
       ...result,

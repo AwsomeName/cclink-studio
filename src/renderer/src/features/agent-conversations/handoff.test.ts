@@ -5,7 +5,9 @@ import {
   buildAgentConversationWorkspaceSnapshot,
   normalizeConversationSnapshot,
 } from './conversation-workspace-state'
+import { AGY_BINDING } from '@shared/agent-runtime'
 import {
+  canHandoff,
   changeHandoff,
   onHandoffTerminal,
   scheduleHandoff,
@@ -68,7 +70,8 @@ it('keeps only the order on disk, carries the initial goal across several fresh 
     buildAgentConversationWorkspaceSnapshot(store(), null),
   )!.conversations[id]
   expect(restored.handoff).toBeUndefined()
-  expect(restored.handoffOrder).toEqual(['codex', 'claude-code', 'claude-local'])
+  // Saved before agy joined: it is appended, the user's own order stays.
+  expect(restored.handoffOrder).toEqual(['codex', 'claude-code', 'claude-local', 'agy'])
   const recent = buildConversationContinuity(restored, '继续')!.recentMessages
   expect(recent[0].text).toContain('保留中文')
   expect(recent.some((m) => m.text === 'change 13')).toBe(true)
@@ -248,15 +251,16 @@ function submitCard() {
   store().applyRuntimeRunStatus(run)
   return run
 }
-it('replays a failed image only on local Codex, and stops when no verified vision slot remains', async () => {
+it('replays a failed image only on slots with verified vision, and stops when no verified vision slot remains', async () => {
   changeHandoff(id, { auto: true })
+  store().updateHandoff(id, { handoffOrder: ['agy', 'codex', 'claude-local', 'claude-code'] })
   await onHandoffTerminal(submitCard())
   expect(handoff).not.toHaveBeenCalled()
   expect(chat().pendingImages).toEqual([card])
   store().clearTransientResources(id)
   store().setInput('', id)
   store().updateHandoff(id, {
-    handoffOrder: ['claude-local', 'claude-code', 'codex'],
+    handoffOrder: ['claude-local', 'claude-code', 'codex', 'agy'],
     runtimeBinding: { kind: 'claude-local' },
   })
   handoff.mockResolvedValueOnce({ target: 'codex', skipped: [] })
@@ -264,7 +268,7 @@ it('replays a failed image only on local Codex, and stops when no verified visio
     saveMessageImages: vi.fn().mockResolvedValue({ success: true, assets: [] }),
   })
   await onHandoffTerminal(submitCard())
-  expect(handoff.mock.calls[0][1].targets).toEqual(['codex'])
+  expect(handoff.mock.calls[0][1].targets).toEqual(['codex', 'agy'])
   expect(sendMessage).toHaveBeenCalledTimes(1)
   expect(sendMessage.mock.calls[0][1].images).toEqual([card])
 })
@@ -292,7 +296,7 @@ it('restores a session left on the removed CodexHost relay to its local slot, wi
   const restored = normalizeConversationSnapshot(snapshot)!
   const c = restored.conversations[id]
   expect(c.handoff).toBeUndefined()
-  expect(c.handoffOrder).toEqual(['claude-local', 'codex', 'claude-code'])
+  expect(c.handoffOrder).toEqual(['claude-local', 'codex', 'claude-code', 'agy'])
   // An unread reply can still be queried once.
   expect(c.remoteReview).toEqual(receipt)
   expect(c.messages.at(-1)?.rawText).toContain('CodexHost 接手已移除')
@@ -388,4 +392,33 @@ it('keeps the model selected by main on handoff, including a draft restored befo
     buildAgentConversationWorkspaceSnapshot(store(), null),
   )!.conversations[id]
   expect(buildAgentSendPayload('继续', restored).runtimeBinding).toEqual(binding)
+})
+
+it('relays into agy and onwards from agy when each quota runs out', async () => {
+  changeHandoff(id, { auto: true })
+  store().updateHandoff(id, { handoffOrder: ['codex', 'agy', 'claude-local', 'claude-code'] })
+  handoff.mockResolvedValueOnce({ target: 'agy', skipped: [] })
+  const first = failed(store().beginRun(id))
+  store().applyRuntimeRunStatus(first)
+  await onHandoffTerminal(first)
+  expect(handoff.mock.calls[0][1]).toMatchObject({
+    from: 'codex',
+    targets: ['agy', 'claude-local', 'claude-code'],
+  })
+  expect(sendMessage.mock.calls[0][1].runtimeBinding).toEqual(AGY_BINDING)
+  const second = failed(chat().activeRunId!)
+  store().applyRuntimeRunStatus(second)
+  await onHandoffTerminal(second)
+  expect(handoff.mock.calls[1][1]).toMatchObject({
+    from: 'agy',
+    targets: ['claude-local', 'claude-code'],
+  })
+  expect(chat().runtimeBinding?.kind).toBe('claude-local')
+  expect(sendMessage).toHaveBeenCalledTimes(2)
+})
+
+it('keeps agy out of turns that must run without tools', () => {
+  useAgentStore.setState({ conversations: { [id]: { ...chat(), hubSource: 'demo/hub' } } })
+  expect(canHandoff(chat(), 'agy')).toBe(false)
+  expect(canHandoff(chat(), 'claude-local')).toBe(true)
 })

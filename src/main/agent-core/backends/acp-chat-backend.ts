@@ -1,0 +1,224 @@
+import type { SessionNotification } from '@agentclientprotocol/sdk'
+import { ordinaryAgentChat } from '../../../shared/agent-handoff'
+import type { AgentScope } from '../runtime/scope'
+import type { McpToolHost } from '../tools/tool-host'
+import type { ToolExecutionContext } from '../tools/types'
+import { isTerminalRead, terminalToolSummary } from './terminal-tool-summary'
+import type { AgentEventHandler, AgentSendOptions, IAgentBackend } from './types'
+import { backendWorkspacePath } from './workspace-path'
+
+/** Ends a turn with a typed code the runtime records on the run (e.g. quota_exhausted). */
+export class AcpTurnFailure extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+export interface AcpTurnResult {
+  sessionId: string
+  text: string
+  stopReason: string
+  usage?: unknown
+}
+
+/**
+ * Turn lifecycle shared by the ACP agents that work in ordinary chats (OpenCode, agy): one turn at
+ * a time, cancel waits for cleanup, one host-issued tool context, one event mapping. Subclasses
+ * only launch their runtime and answer its protocol differences.
+ */
+export abstract class AcpChatBackend implements IAgentBackend {
+  protected sessionId: string | null = null
+  protected scope: AgentScope = { kind: 'all' }
+  protected conversationId?: string
+  private listener?: AgentEventHandler
+  private controller?: AbortController
+  private pending?: Promise<void>
+
+  constructor(
+    protected readonly label: string,
+    private readonly backendId: NonNullable<ToolExecutionContext['agentBackend']>,
+    protected readonly host: McpToolHost,
+  ) {}
+
+  protected abstract turn(
+    message: string,
+    options: AgentSendOptions,
+    conversationId: string,
+    signal: AbortSignal,
+  ): Promise<AcpTurnResult>
+
+  onEvent(handler: AgentEventHandler) {
+    this.listener = handler
+  }
+  setScope(scope: AgentScope) {
+    this.scope = scope
+  }
+  getStatus() {
+    return { connected: !!this.controller, sessionId: this.sessionId }
+  }
+  getSessionId() {
+    return this.sessionId
+  }
+  setSessionId(id: string | null) {
+    this.sessionId = id
+  }
+  resetSession() {
+    this.sessionId = null
+  }
+  async destroy() {
+    await this.abort()
+    this.resetSession()
+  }
+  async abort() {
+    this.controller?.abort()
+    await this.pending?.catch(() => {})
+  }
+  async waitForTerminalCleanup() {
+    await this.pending?.catch(() => {})
+  }
+
+  /** The bridge admits only ordinary chats; a policy-bound run must never reach these runtimes. */
+  protected accepts(o: AgentSendOptions): boolean {
+    return !!(
+      o.interactiveLocalMessage &&
+      o.conversationId &&
+      ordinaryAgentChat(o.conversationId) &&
+      o.runId &&
+      !o.ownerSession &&
+      !o.ownerExecutionId &&
+      !o.workTaskPolicy &&
+      !o.scheduledTaskPolicy &&
+      !o.imageResearchPolicy &&
+      !o.articlePublishingPolicy &&
+      !o.allowedTools &&
+      !o.disableBuiltinTools
+    )
+  }
+
+  async sendMessage(message: string, o: AgentSendOptions = {}) {
+    if (this.controller) throw Error(this.label + ' 正在运行')
+    if (!this.accepts(o)) throw Error(this.label + ' 仅支持普通本地会话')
+    const id = o.conversationId!
+    this.conversationId = id
+    const controller = new AbortController()
+    this.controller = controller
+    this.pending = this.turn(message, o, id, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return
+        this.controller = undefined
+        this.listener?.('complete', {
+          protocol: 'studio-agent-event-v1',
+          event: {
+            type: 'complete',
+            sessionId: result.sessionId,
+            stopReason: result.stopReason,
+            text: result.text,
+            usage: result.usage ?? null,
+          },
+          result: result.text,
+          session_id: result.sessionId,
+          is_error: false,
+        })
+      })
+      .catch((error) => {
+        // abort() waits for cleanup. The runtime owns the cancelled terminal event.
+        if (controller.signal.aborted) return
+        if (!(error instanceof AcpTurnFailure)) throw error
+        this.controller = undefined
+        this.listener?.('error', { type: 'error', code: error.code, message: error.message })
+      })
+      .finally(() => {
+        if (this.controller === controller) this.controller = undefined
+      })
+    return this.pending
+  }
+
+  protected stream(event: unknown) {
+    this.listener?.('stream', { protocol: 'studio-agent-event-v1', event })
+  }
+
+  protected announceSession(sessionId: string, resumed: boolean) {
+    this.sessionId = sessionId
+    this.listener?.('system', { type: 'system', subtype: 'init', session_id: sessionId })
+    this.stream({ type: 'session', sessionId, state: resumed ? 'resumed' : 'created' })
+  }
+
+  /** Host-issued identity of this turn. Every backend is authorized from the same facts. */
+  protected toolContext(o: AgentSendOptions, cwd: string): ToolExecutionContext {
+    const local = !!backendWorkspacePath(o)
+    const workspaceKey = o.resourceContext?.workspace.key ?? cwd
+    return {
+      agentBackend: this.backendId,
+      conversationId: o.conversationId,
+      agentRunId: o.runId,
+      pdfMounts: o.pdfMounts,
+      terminalMounts: o.terminalMounts,
+      permissionMode: o.permissionMode,
+      agentGoal: o.agentGoal,
+      workspaceKey: local ? workspaceKey : null,
+      trustedWorkspace: local
+        ? { kind: 'local', rootPath: cwd, workspaceKey, machineAccess: o.machineAccess }
+        : { kind: 'global', workspaceKey: null },
+      ownerExternalInput: o.ownerExternalInput,
+      agentScope: this.scope,
+      browserAttachment: o.browserAttachment,
+      ...(o.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
+    }
+  }
+
+  /** Maps ACP updates to Studio stream events; returns the visible text it added. */
+  protected createUpdateMapper() {
+    const terminalCalls = new Set<string>()
+    return (u: SessionNotification['update'], toolName?: string): string => {
+      if (
+        (u.sessionUpdate === 'agent_message_chunk' || u.sessionUpdate === 'agent_thought_chunk') &&
+        u.content.type === 'text'
+      ) {
+        const visible = u.sessionUpdate === 'agent_message_chunk'
+        this.stream({
+          type: visible ? 'text-delta' : 'thought-delta',
+          messageId: u.messageId ?? null,
+          text: u.content.text,
+        })
+        return visible ? u.content.text : ''
+      }
+      if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
+        if (
+          isTerminalRead(toolName ?? u.name) ||
+          isTerminalRead(u.title) ||
+          (typeof u.rawOutput === 'string' &&
+            u.rawOutput.slice(0, 240).includes('terminal_read_output'))
+        )
+          terminalCalls.add(u.toolCallId)
+        this.stream({
+          type: 'tool',
+          action: u.sessionUpdate === 'tool_call' ? 'start' : 'update',
+          toolCallId: u.toolCallId,
+          name: toolName ?? u.name ?? u.title ?? u.kind ?? 'Studio 工具',
+          title: u.title ?? null,
+          kind: u.kind ?? null,
+          status: u.status ?? null,
+          input: u.rawInput ?? null,
+          output:
+            // ACP may put only truncation metadata in rawOutput and the MCP text in content.
+            terminalCalls.has(u.toolCallId) && (u.content?.length || u.rawOutput)
+              ? terminalToolSummary(u.content?.length ? u.content : u.rawOutput)
+              : (u.rawOutput ?? null),
+        })
+      }
+      return ''
+    }
+  }
+
+  /** Image blocks in the ACP shape. */
+  protected imageBlocks(o: AgentSendOptions) {
+    return (o.images ?? []).map((image) => ({
+      type: 'image' as const,
+      data: image.data,
+      mimeType: image.mediaType,
+    }))
+  }
+}

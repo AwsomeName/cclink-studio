@@ -166,4 +166,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 
 - [0091 CodexHost 项目的交互终端](0091-codexhost-terminal.md) accepted。按已确认的原型接入原生远程终端，复用现有 Terminal 生命周期，保留只读文件和对话边界。
 
-- [0092 本机 agy 作为普通会话的手动算力位](0092-local-agy-session-slot.md) proposed。修订 0030，普通本地会话可手动切到 agy，沿用统一授权和会话交接，不参与自动接手。不设 agy 专属权限限制。待原型确认后开发。
+- [0092 本机 agy 作为普通会话的算力位](0092-local-agy-session-slot.md) accepted。修订 0030，普通本地会话可切到 agy，agy 也参与排序和自动接手。沿用统一授权和会话交接，不设 agy 专属权限限制。

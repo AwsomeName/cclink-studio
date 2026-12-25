@@ -1,33 +1,53 @@
 import { z } from 'zod'
 import { MAX_AGENT_IMAGES } from './agent-image-limits'
+import {
+  AGY_BINDING,
+  isAgy,
+  isOpenCode,
+  OPEN_CODE_BINDING,
+  type AgentRuntimeBinding,
+} from './agent-runtime'
 import type { WorkspaceRef } from './workspace-ref'
 
-const localKinds = ['codex', 'claude-local', 'claude-code'] as const
+const localKinds = ['codex', 'claude-local', 'agy', 'claude-code'] as const
 export const localHandoffKindSchema = z.enum([...localKinds, 'opencode'])
 export const handoffKinds = localKinds
 export type HandoffKind = (typeof handoffKinds)[number] | 'opencode'
 // Reading turns must retain their selected references and disabled tools. A manual
 // local switch keeps the same composer. Quota replay cannot reconstruct that scope.
+// OpenCode and agy have no mode without tools, which reading turns require.
 export function allowsHandoffTarget(reading: boolean, target: HandoffKind, automatic = false) {
-  return !reading || (!automatic && target !== 'opencode')
+  return !reading || (!automatic && target !== 'opencode' && target !== 'agy')
 }
 
 export const handoffKindSchema = z.enum([...handoffKinds, 'opencode'])
 export const handoffOrderSchema = z
-  // Orders saved before CodexHost left the relay chain may still name it.
+  // Older orders may still name CodexHost, or predate agy; agy then joins at the end.
   .array(z.enum([...localKinds, 'codexhost']))
-  .min(3)
-  .max(4)
+  .max(localKinds.length + 1)
+  .transform((order) => order.filter((kind) => kind !== 'codexhost'))
+  .transform((order) => (order.includes('agy') ? order : [...order, 'agy' as const]))
   .refine(
     (order) =>
       new Set(order).size === order.length && localKinds.every((kind) => order.includes(kind)),
   )
-  .transform((order) => order.filter((kind) => kind !== 'codexhost'))
 export const handoffLabels: Record<HandoffKind, string> = {
   opencode: '本机 OpenCode',
   codex: '本机 Codex',
   'claude-local': '本机 Claude',
+  agy: '本机 agy',
   'claude-code': 'Studio API',
+}
+/** The slot a binding occupies; undefined for a retired runtime. */
+export function handoffKindOf(binding?: AgentRuntimeBinding | null): HandoffKind | undefined {
+  if (isOpenCode(binding)) return 'opencode'
+  if (isAgy(binding)) return 'agy'
+  return binding?.kind === 'acp' ? undefined : binding?.kind
+}
+export function handoffBinding(kind: HandoffKind): AgentRuntimeBinding {
+  if (kind === 'opencode') return OPEN_CODE_BINDING
+  if (kind === 'agy') return AGY_BINDING
+  return { kind }
 }
 export interface HandoffRequest {
   from: z.infer<typeof localHandoffKindSchema>
@@ -39,7 +59,7 @@ export interface HandoffRequest {
 export interface HandoffResult {
   target: HandoffKind
   /** Pin the actual account and model for managed sessions, even before their first turn. */
-  binding?: import('./agent-runtime').AgentRuntimeBinding
+  binding?: AgentRuntimeBinding
   skipped: string[]
 }
 // Keep this in sync with scopeLegacyConversationId and the two recovery allocators.

@@ -1,6 +1,11 @@
 import { useState, useEffect } from 'react'
 import type { AgentConversationState } from '../agent-conversations/conversation-state'
-import { isOpenCode, type AgentRuntimeBinding } from '@shared/agent-runtime'
+import {
+  isAgy,
+  isOpenCode,
+  isRetiredRuntimeBinding,
+  type AgentRuntimeBinding,
+} from '@shared/agent-runtime'
 import { providerNames } from '@shared/model-connections'
 import { HandoffMenu } from './HandoffMenu'
 import { ordinaryAgentChat } from '@shared/agent-handoff'
@@ -42,7 +47,7 @@ export function describeManagedRuntime(
       ? 'Codex'
       : runtimeBinding.kind === 'acp'
         ? runtimeBinding.implementationId === 'agy'
-          ? 'Antigravity（agy）'
+          ? '本机 agy'
           : 'Codex ACP（已停用）'
         : runtimeBinding.kind === 'claude-local'
           ? '本机 Claude'
@@ -55,7 +60,7 @@ export function describeManagedRuntime(
       ? '本机 Codex'
       : runtimeBinding.kind === 'acp'
         ? runtimeBinding.implementationId === 'agy'
-          ? 'Bot 纯文本步骤'
+          ? 'Google 登录'
           : '已停用'
         : runtimeBinding.kind === 'claude-local'
           ? '我的登录'
@@ -88,7 +93,7 @@ export function ManagedRuntimeOptions({
   if (
     conversationId &&
     ordinaryAgentChat(conversationId) &&
-    (runtimeBinding.kind !== 'acp' || isOpenCode(runtimeBinding))
+    !isRetiredRuntimeBinding(runtimeBinding)
   ) {
     return (
       <HandoffMenu key={conversationId} id={conversationId} settings={settings} close={close}>
@@ -228,7 +233,7 @@ function RuntimeDetails({
               ? '使用本机 Codex 的 ChatGPT 文件登录，不回退到 API Key'
               : runtimeBinding.kind === 'acp'
                 ? runtimeBinding.implementationId === 'agy'
-                  ? '由 Bot 派出的纯文本步骤使用，登录由本机 agy 管理'
+                  ? '使用本机 agy 自己的登录和默认模型；Studio 不读取其凭证'
                   : isOpenCode(runtimeBinding)
                     ? '本机 OpenCode · 使用 Studio 已关联的模型服务'
                     : 'Codex ACP 已停用；切换到 Codex 或 Claude Code 后从新会话继续，历史保留'
@@ -262,8 +267,8 @@ function RuntimeDetails({
             <em>
               {runtimeBinding.kind === 'codex'
                 ? '自动查找本机 Codex CLI 或桌面端附带的 CLI'
-                : runtimeBinding.kind === 'acp' && runtimeBinding.implementationId === 'agy'
-                  ? '在空的独立工作区里启动 agy acp'
+                : isAgy(runtimeBinding)
+                  ? '自动查找本机 agy，每轮启动一次'
                   : runtimeBinding.kind === 'claude-local'
                     ? '自动查找本机 Claude Code 或桌面版附带的 CLI'
                     : isOpenCode(runtimeBinding)
@@ -304,6 +309,7 @@ function RuntimeDetails({
     </>
   )
   const claudeQuota = runtimeQuotaLine(board, 'claude-local', Date.now())
+  const agyQuota = runtimeQuotaLine(board, 'antigravity', Date.now())
   return (
     <>
       <button
@@ -322,6 +328,7 @@ function RuntimeDetails({
                 本机 Codex 额度：{quota?.text ?? '暂无有效记录'}
               </em>
               {claudeQuota && <em>本机 Claude 额度：{claudeQuota.text}</em>}
+              {agyQuota && <em>本机 agy 额度：{agyQuota.text}</em>}
             </>
           )}
           <em>仅显示上次检查结果</em>

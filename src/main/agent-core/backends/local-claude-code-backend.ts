@@ -1991,7 +1991,7 @@ async function deskSearchHint(
     (roots.length ? `\n可用的搜索根示例（最多 8 个）\n${roots.join('\n')}` : '')
   )
 }
-async function resolveWorkspaceToolInput(
+export async function resolveWorkspaceToolInput(
   toolName: string,
   input: unknown,
   workspaceRoot: string,

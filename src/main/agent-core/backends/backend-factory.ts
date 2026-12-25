@@ -13,6 +13,7 @@ import {
 import { LocalCodexBackend } from './local-codex-backend.js'
 import { CclinkAgentBackend } from './cclink-agent-backend.js'
 import { OpenCodeBackend } from './opencode-backend'
+import { AgyBackend } from './agy-backend'
 import { ACP_PROFILES, LocalAcpBackend } from './local-acp-backend.js'
 
 export interface BackendFactoryDeps {
@@ -62,6 +63,8 @@ export function createBackend(config: BackendConfig, deps: BackendFactoryDeps): 
 
     case 'local-opencode':
       return new OpenCodeBackend(config, deps.toolHost)
+    case 'local-agy':
+      return new AgyBackend(config, deps.toolHost)
     case 'local-acp':
       return new LocalAcpBackend({
         profile: ACP_PROFILES[config.acp.implementationId],

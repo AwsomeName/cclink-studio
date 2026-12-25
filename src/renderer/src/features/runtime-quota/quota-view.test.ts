@@ -26,6 +26,7 @@ import {
   quotaStatusSummary,
   representativeWindow,
   runtimeQuotaLine,
+  agySlotStatus,
 } from './quota-view'
 
 import { QuotaStatusItem, cancelThisMachine } from './QuotaStatusItem'
@@ -738,6 +739,47 @@ describe('runtimeQuotaLine', () => {
     expect(runtimeQuotaLine(value, 'codex', NOW)).toEqual({ text: '每周已用 86%', level: 'high' })
     expect(runtimeQuotaLine(value, 'claude-code', NOW)).toBeNull()
     expect(runtimeQuotaLine(null, 'codex', NOW)).toBeNull()
+  })
+})
+
+describe('agySlotStatus', () => {
+  const gemini = (used: number, overrides = {}) =>
+    window(used, { scope: 'Gemini Models', ...overrides })
+  const shared = (used: number, overrides = {}) =>
+    window(used, { scope: 'Claude and GPT models', ...overrides })
+  const slot = (windows: ComputeSlotQuotaWindow[], overrides = {}) =>
+    agySlotStatus(
+      board([node('local', [runtime('antigravity', 'agy', windows, overrides)])]),
+      false,
+      NOW,
+    )
+  it('显示额度池剩余量，一个池用完不算整体耗尽', () => {
+    expect(slot([gemini(20), gemini(55, { periodType: 'weekly' }), shared(100)])).toMatchObject({
+      state: 'ready',
+      text: 'Gemini 剩 45%',
+    })
+    expect(slot([gemini(100), shared(30)])).toMatchObject({ state: 'ready', text: '共用池 剩 70%' })
+  })
+  it('全部用完时给出最早恢复的池，且该池取最晚的窗口', () => {
+    const at = (hour: number) => ({ resetsAt: `2026-12-06T${hour}:00:00Z` })
+    const { state, text } = slot([
+      gemini(100, at(14)),
+      gemini(100, { ...at(20), periodType: 'weekly' }),
+      shared(100, at(16)),
+    ])
+    expect(state).toBe('exhausted')
+    const clock = new Date('2026-12-06T16:00:00Z')
+    expect(text).toContain(String(clock.getHours()).padStart(2, '0') + ':00 恢复')
+  })
+  it('区分未安装、未登录、版本过低和检查中', () => {
+    expect(slot([], { status: 'not-installed' }).state).toBe('missing')
+    expect(slot([], { status: 'not-logged-in', version: '1.6.4' }).state).toBe('login')
+    expect(slot([gemini(1)], { version: '1.4.9' })).toMatchObject({
+      state: 'outdated',
+      text: '1.4.9 · 需 ≥ 1.5.0',
+    })
+    expect(agySlotStatus(null, true, NOW).state).toBe('checking')
+    expect(agySlotStatus(null, false, NOW).text).toBe('未检查')
   })
 })
 

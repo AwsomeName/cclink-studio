@@ -1,5 +1,9 @@
+import { AGY_PROFILE, probeAcpRuntime } from '../agent-core/backends/local-acp-backend'
+import { probeLocalAgy } from '../compute-slots/local-slot-adapter'
 import {
   ordinaryAgentChat,
+  handoffBinding,
+  handoffKindOf,
   handoffLabels,
   type HandoffRequest,
   type HandoffResult,
@@ -68,8 +72,9 @@ import {
   DEFAULT_AGENT_RUNTIME_BINDING,
   NEW_LOCAL_AGENT_RUNTIME_BINDING,
   RETIRED_ACP_MESSAGE,
+  isAgy,
+  isInteractiveAcp,
   isOpenCode,
-  OPEN_CODE_BINDING,
   isRetiredRuntimeBinding,
   agentRuntimeBindingsEqual,
   normalizeAgentRuntimeBinding,
@@ -463,11 +468,12 @@ export class AgentBridge {
       throw Error('Bot 身份服务尚未就绪')
     if (isRetiredRuntimeBinding(effectiveRuntime)) throw new Error(RETIRED_ACP_MESSAGE)
     if (
-      effectiveRuntime.kind === 'acp' &&
-      effectiveRuntime.implementationId === 'agy' &&
-      !(context?.disableBuiltinTools && context.allowedTools?.length === 0)
+      isAgy(effectiveRuntime) &&
+      (ordinaryAgentChat(conversationId)
+        ? !context?.interactiveLocalMessage || context.automaticRuntime
+        : !(context?.disableBuiltinTools && context.allowedTools?.length === 0))
     )
-      throw new Error('Antigravity（agy）目前只用于 Bot 的纯文本步骤')
+      throw new Error('本机 agy 仅用于普通本地会话和 Bot 的纯文本步骤')
     if (
       isOpenCode(effectiveRuntime) &&
       (!context?.interactiveLocalMessage ||
@@ -675,7 +681,9 @@ export class AgentBridge {
         grant?.automaticProject &&
         (startedRun.permissionMode !== 'auto' ||
           settings.autoProjectAccess !== 'machine' ||
-          !['codex', 'claude-code', 'claude-local'].includes(effectiveRuntime.kind) ||
+          !['codex', 'claude-local', 'claude-code', 'agy'].includes(
+            handoffKindOf(effectiveRuntime) ?? '',
+          ) ||
           !!browserTask ||
           sendPlan.options.forceVisibleBrowser ||
           this.runtime.getScope(conversationId).kind !== 'all')
@@ -715,6 +723,7 @@ export class AgentBridge {
                   : [],
               )
           : undefined
+      const memoryAgent = handoffKindOf(effectiveRuntime)
       const personal = ordinaryAgentChat(conversationId)
         ? await this.deps.personalMemory
             ?.prepare(
@@ -726,12 +735,12 @@ export class AgentBridge {
                 (!browserTask || sendPlan.options.browserAttachment) &&
                 !sendPlan.options.forceVisibleBrowser &&
                 this.runtime.getScope(conversationId).kind === 'all' &&
-                (effectiveRuntime.kind !== 'acp' || isOpenCode(effectiveRuntime))
+                memoryAgent
                 ? {
                     conversation: conversationId,
                     run: runId,
                     root: context.workspaceRef.path,
-                    agent: effectiveRuntime.kind === 'acp' ? 'opencode' : effectiveRuntime.kind,
+                    agent: memoryAgent,
                   }
                 : undefined,
               conversationId,
@@ -1536,7 +1545,7 @@ export class AgentBridge {
         live.connected ||
         live.runId ||
         this.preparingRuns.has(id) ||
-        (source && (isOpenCode(source) ? 'opencode' : source.kind) !== request.from) ||
+        (source && handoffKindOf(source) !== request.from) ||
         (previous && previous.workspaceKey !== key) ||
         (this.conversationWorkspaceKeys.has(id) && this.conversationWorkspaceKeys.get(id) !== key)
       )
@@ -1570,6 +1579,15 @@ export class AgentBridge {
           } else if (target === 'claude-local') {
             await this.prepareLocalClaude()
             if (!this.localClaudeStatus?.installed) throw Error('未安装')
+          } else if (target === 'agy') {
+            // A manual switch stays immediate: the menu shows the login state and a send reports
+            // it. An automatic relay must know, or it would stop at an unusable slot.
+            const agy = await probeAcpRuntime(
+              AGY_PROFILE,
+              AbortSignal.timeout(16000),
+              !!request.quotaRunId,
+            )
+            if (agy.state !== 'ready') throw Error(agy.message)
           } else {
             if (target === 'claude-code') {
               const settings = this.deps.getSettingsSnapshot?.() ?? DEFAULT_SETTINGS
@@ -1603,10 +1621,7 @@ export class AgentBridge {
         this.sessionDiagnosticRefs.delete(this.runtime.getStatus(id).sessionId)
         this.trustedClaudeSessions.delete(id)
         this.runtime.resetSession(id)
-        const binding = this.bindConversationRuntime(
-          id,
-          target === 'opencode' ? OPEN_CODE_BINDING : { kind: target },
-        )
+        const binding = this.bindConversationRuntime(id, handoffBinding(target))
         this.conversationWorkspaceKeys.set(id, key)
         return {
           target,
@@ -1647,8 +1662,8 @@ export class AgentBridge {
       const bound = this.bindConversationRuntime(conversationId, runtimeBinding)
       this.bindConversationConfiguration(conversationId, configuration)
       this.bindConversationSkills(conversationId, skills)
-      // Only the interactive OpenCode profile has a trusted ACP session record.
-      if (sessionId === null || (bound.kind === 'acp' && !isOpenCode(bound))) {
+      // Only ordinary ACP chats have a trusted session record; Bot text steps never resume.
+      if (sessionId === null || !this.hasTrustedSession(conversationId, bound)) {
         this.runtime.restoreConversation(conversationId, null)
         return
       }
@@ -2572,9 +2587,15 @@ export class AgentBridge {
     )
   }
 
+  private hasTrustedSession(conversationId: string, runtime: AgentRuntimeBinding): boolean {
+    return (
+      runtime.kind !== 'acp' || (isInteractiveAcp(runtime) && ordinaryAgentChat(conversationId))
+    )
+  }
+
   private async rememberTrustedClaudeSession(conversationId: string): Promise<void> {
     const runtime = this.getConversationRuntimeBinding(conversationId)
-    if (runtime.kind === 'acp' && !isOpenCode(runtime)) return
+    if (!this.hasTrustedSession(conversationId, runtime)) return
     const sessionId = this.runtime.getStatus(conversationId).sessionId?.trim()
     const compatibilityFingerprint = this.getConversationCompatibilityFingerprint(conversationId)
     if (!sessionId || !compatibilityFingerprint) return
@@ -2705,11 +2726,16 @@ export class AgentBridge {
               manager: this.deps.openCode,
               selection: binding.selection,
             }
-          : binding.kind === 'acp' && binding.implementationId === 'agy'
-            ? {
-                type: 'local-acp',
-                acp: { implementationId: 'agy', workspaceRoot: this.acpWorkspaceRoot },
-              }
+          : isAgy(binding)
+            ? ordinaryAgentChat(conversationId)
+              ? {
+                  type: 'local-agy',
+                  agy: { workspaceRoot: this.acpWorkspaceRoot, probeQuota: probeLocalAgy },
+                }
+              : {
+                  type: 'local-acp',
+                  acp: { implementationId: 'agy', workspaceRoot: this.acpWorkspaceRoot },
+                }
             : binding.kind === 'claude-local'
               ? {
                   type: 'local-claude-code',

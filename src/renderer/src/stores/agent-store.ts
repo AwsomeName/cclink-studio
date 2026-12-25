@@ -73,8 +73,10 @@ import type {
 import {
   DEFAULT_AGENT_RUNTIME_BINDING,
   agentRuntimeBindingsEqual,
+  isInteractiveAcp,
   type AgentRuntimeBinding,
 } from '@shared/agent-runtime'
+import { ordinaryAgentChat } from '@shared/agent-handoff'
 import {
   agentRoleRefsEqual,
   agentSkillRefsEqual,
@@ -1784,8 +1786,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     const id = resolveConversationId(get(), conversationId)
     const conversation = get().conversations[id]
     if (!conversation) return false
-    // ADR 0028/0030: Codex ACP is retired, and agy is only bound by Owner when it creates a session.
-    if (binding.kind === 'acp' && binding.implementationId !== 'opencode') return false
+    // ADR 0028/0092: Codex ACP is retired; ACP runtimes are chosen only in ordinary chats.
+    if (binding.kind === 'acp' && !(isInteractiveAcp(binding) && ordinaryAgentChat(id)))
+      return false
     if (!canChangeConversationRuntime(conversation)) return false
     if (
       agentRuntimeBindingsEqual(

@@ -22,6 +22,7 @@ const labels = {
   'claude-code': '内置 Claude',
   'claude-local': '本机 Claude',
   opencode: 'OpenCode',
+  agy: '本机 agy',
 }
 const targets = ['github', 'cloudflare'] as const
 const date = (n: number) => new Date(n).toLocaleString()

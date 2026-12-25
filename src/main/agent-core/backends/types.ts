@@ -193,6 +193,18 @@ export type BackendConfig =
       }
     }
   | {
+      /** agy in an ordinary chat, with this turn's Studio authorization (ADR 0092). */
+      type: 'local-agy'
+      agy: {
+        /** Parent of the empty folder used when the chat has no project. */
+        workspaceRoot: string
+        /** Live quota check, used only to classify a failed turn. */
+        probeQuota?: (
+          signal: AbortSignal,
+        ) => Promise<import('../../../shared/compute-slots').ComputeSlotRuntime>
+      }
+    }
+  | {
       /** Fixed, text-only ACP runtime profile (ADR 0030). */
       type: 'local-acp'
       acp: {

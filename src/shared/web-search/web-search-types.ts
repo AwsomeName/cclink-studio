@@ -48,6 +48,7 @@ export type WebSearchSource =
   | 'codex'
   | 'claude-code'
   | 'opencode'
+  | 'agy'
   | 'owner'
   | 'decision'
   | 'verify'
@@ -58,6 +59,7 @@ export const WEB_SEARCH_SOURCE_LABELS: Record<WebSearchSource, string> = {
   codex: 'Codex 会话',
   'claude-code': 'Claude Code 会话',
   opencode: 'OpenCode 会话',
+  agy: 'agy 会话',
   owner: 'Bot 调研',
   decision: '公司 · 帮我想清楚',
   verify: '设置 · 验证',

@@ -1,8 +1,10 @@
 # 本机 agy 加入算力位菜单
 
-2026-12-25 · 待确认 · [交互原型](index.html) · [预览](preview.png) · [ADR 0092](../../decisions/0092-local-agy-session-slot.md) · [agy 说明](agy-notes.md) · [任务要求](brief.md)
+2026-12-25 · 已确认 · [交互原型](index.html) · [预览](preview.png) · [ADR 0092](../../decisions/0092-local-agy-session-slot.md) · [agy 说明](agy-notes.md) · [任务要求](brief.md)
 
 原型由 agy 查看当天的真实菜单截图和旧版窗口实机图后绘制，使用模拟数据，不启动 agy，不消耗额度。
+
+> 确认时用户追加要求：agy 一起加入排序和自动接手。原型的排序页和规则页仍写着“agy 仅支持手动切换”，以 [ADR 0092](../../decisions/0092-local-agy-session-slot.md) 和应用实现为准。
 
 ## 试用
 

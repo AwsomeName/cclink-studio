@@ -166,7 +166,7 @@ export interface ToolExecutionContext {
   /** Operation target selected by the user and frozen for this tool session. */
   agentScope?: import('../../../shared/agent-protocol').AgentScope
   /** 启动本次 MCP session 的本地 Agent；由宿主写入，模型不能覆盖。 */
-  agentBackend?: 'codex' | 'claude-code' | 'opencode'
+  agentBackend?: 'codex' | 'claude-code' | 'opencode' | 'agy'
   /** Native CLI MCP calls only, never populated by renderer or MCP arguments. */
   nativeMcp?: true
   /** 本轮任务绑定可视浏览器；不可见的联网搜索等工具不出现。 */

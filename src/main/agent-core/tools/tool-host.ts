@@ -268,7 +268,7 @@ export class McpToolHost {
       context.articlePublishingPolicy ||
       context.imageResearchPolicy ||
       context.forceVisibleBrowser ||
-      !['codex', 'claude-code'].includes(context.agentBackend ?? '') ||
+      !['codex', 'claude-code', 'agy'].includes(context.agentBackend ?? '') ||
       this.configuredMcp.activeProject() !== workspace.rootPath
     )
       return

@@ -16,7 +16,7 @@ export const memoryFolder = z.strictObject({
   github: z.boolean(),
   cloudflare: z.boolean(),
 })
-export const memoryAgents = ['codex', 'claude-code', 'claude-local', 'opencode'] as const
+export const memoryAgents = ['codex', 'claude-code', 'claude-local', 'opencode', 'agy'] as const
 export const memoryDraft = z.strictObject({
   title: name,
   text: z.string().trim().min(1).max(32000),

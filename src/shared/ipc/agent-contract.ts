@@ -1,4 +1,4 @@
-import { handoffKindSchema, localHandoffKindSchema } from '../agent-handoff'
+import { handoffKinds, handoffKindSchema, localHandoffKindSchema } from '../agent-handoff'
 import { z } from 'zod'
 import { categories } from '../mcp-directory'
 import type { IpcInvokeDefinition } from './contract'
@@ -86,7 +86,7 @@ export const agentIpcContracts = {
       z
         .object({
           from: localHandoffKindSchema,
-          targets: z.array(handoffKindSchema).min(1).max(3),
+          targets: z.array(handoffKindSchema).min(1).max(handoffKinds.length),
           workspaceRef: workspaceRefSchema.optional(),
           quotaRunId: boundedIdentifierSchema().optional(),
           api: z

@@ -9,7 +9,7 @@ export type AgentRuntimeBinding =
 export const RETIRED_ACP_MESSAGE =
   'Codex ACP 已停用。请在运行时菜单切换到 Codex 或 Claude Code 后继续，历史消息会保留。'
 
-/** Only the Codex ACP binding is retired; agy is a live text-only ACP runtime (ADR 0030). */
+/** Only the Codex ACP binding is retired; agy is live (ADR 0030, 0092). */
 export const isRetiredRuntimeBinding = (binding?: AgentRuntimeBinding | null) =>
   binding?.kind === 'acp' && binding.implementationId === 'codex-acp'
 
@@ -19,8 +19,26 @@ export function isOpenCode(
 ): binding is typeof OPEN_CODE_BINDING & { selection?: ModelSelection } {
   return binding?.kind === 'acp' && binding.implementationId === 'opencode'
 }
+export const AGY_BINDING = { kind: 'acp', implementationId: 'agy' } as const
+/** Oldest agy whose ACP server Studio supports. */
+export const AGY_MIN_VERSION = '1.5.0'
+export const versionAtLeast = (version: string, min: string) => {
+  const a = version.split('.').map((n) => Number.parseInt(n, 10) || 0)
+  const b = min.split('.').map((n) => Number.parseInt(n, 10) || 0)
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
+  }
+  return true
+}
+export function isAgy(binding?: AgentRuntimeBinding | null): binding is typeof AGY_BINDING {
+  return binding?.kind === 'acp' && binding.implementationId === 'agy'
+}
+/** ACP runtimes a person can chat with; agy also keeps its separate text-only Bot steps. */
+export function isInteractiveAcp(binding?: AgentRuntimeBinding | null) {
+  return isOpenCode(binding) || isAgy(binding)
+}
 export function supportsAgentImages(binding: AgentRuntimeBinding, toolsDisabled = false) {
-  return binding.kind !== 'acp' || (!toolsDisabled && isOpenCode(binding))
+  return binding.kind !== 'acp' || (!toolsDisabled && isInteractiveAcp(binding))
 }
 
 export const DEFAULT_AGENT_RUNTIME_BINDING: AgentRuntimeBinding = { kind: 'claude-code' }

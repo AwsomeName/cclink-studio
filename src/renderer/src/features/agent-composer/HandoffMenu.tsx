@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { providerNames } from '@shared/model-connections'
-import { isOpenCode } from '@shared/agent-runtime'
-import { handoffKinds, handoffLabels, type HandoffKind } from '@shared/agent-handoff'
+import { handoffKindOf, handoffKinds, handoffLabels, type HandoffKind } from '@shared/agent-handoff'
 import type { AppSettings } from '@shared/ipc/settings'
 import {
+  IconError,
   IconArrowLeft,
   IconCheck,
   IconChevronDown,
@@ -16,6 +16,8 @@ import {
 } from '../../components/common/Icons'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { useOpenCode } from '../../components/settings/opencode-settings'
+import { useRuntimeQuotaStore } from '../runtime-quota/runtime-quota-store'
+import { agySlotStatus } from '../runtime-quota/quota-view'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useAgentStore } from '../../stores/agent-store'
 import {
@@ -28,6 +30,7 @@ import {
 } from '../agent-conversations/handoff'
 import { ModelConnectionPicker } from './model-connection-picker'
 import { RemoteReview } from './RemoteReview'
+import { AgySetup } from './agy-setup'
 import './handoff.css'
 
 const titles = {
@@ -38,6 +41,7 @@ const titles = {
   review: '借用远端 Codex · 文字评审',
   connection: '用其他连接新建会话',
   details: '额度与设置',
+  agy: '本机 agy',
 }
 type Page = keyof typeof titles
 
@@ -58,6 +62,14 @@ export function HandoffMenu({
   const [drag, setDrag] = useState<HandoffKind>()
   const root = useRef<HTMLDivElement>(null)
   const { status, error } = useOpenCode()
+  const board = useRuntimeQuotaStore((s) => s.board)
+  const checking = useRuntimeQuotaStore((s) => s.busy.has('this-machine') || s.busy.has('*'))
+  const agy = agySlotStatus(board, checking, Date.now())
+  // Only when this computer was never checked; otherwise the menu shows the last result.
+  const unchecked = agy.state === 'failed' && agy.text === '未检查'
+  useEffect(() => {
+    if (unchecked) useRuntimeQuotaStore.getState().refreshIfStale('this-machine')
+  }, [unchecked])
   const runId = c?.activeRunId
   const pendingSwitch = request && request.runId === runId ? request.targets : undefined
   const view = pendingSwitch ? 'schedule' : page
@@ -79,7 +91,7 @@ export function HandoffMenu({
       ?.focus({ preventScroll: true })
   }, [view])
   if (!c) return null
-  const current = isOpenCode(c.runtimeBinding) ? 'opencode' : c.runtimeBinding?.kind
+  const current = handoffKindOf(c.runtimeBinding)
   const selection =
     c.runtimeBinding && 'selection' in c.runtimeBinding ? c.runtimeBinding.selection : undefined
   const pinned = selection ? providerNames[selection.provider] + ' · ' + selection.model : undefined
@@ -103,7 +115,11 @@ export function HandoffMenu({
     approved.provider === api.provider &&
     approved.modelName === api.modelName &&
     approved.apiBaseUrl === api.apiBaseUrl
-  const localTargets = nextTargets(c).filter((kind) => kind !== 'claude-code' || allowed)
+  // A failed quota reading is not proof that agy cannot run; the handoff checks it again.
+  const agyReady = agy.state === 'ready' || agy.state === 'failed'
+  const localTargets = nextTargets(c).filter(
+    (kind) => (kind !== 'claude-code' || allowed) && (kind !== 'agy' || agyReady),
+  )
   const lockReason = c.remoteReview
     ? '远端任务待回读'
     : c.handoff?.switching
@@ -121,6 +137,9 @@ export function HandoffMenu({
   const info: Record<HandoffKind, string> = {
     codex: 'ChatGPT 登录',
     'claude-local': '我的登录',
+    agy: ['checking', 'login', 'missing', 'outdated'].includes(agy.state)
+      ? agy.text
+      : 'Google 登录',
     'claude-code':
       current === 'claude-code' && pinned
         ? pinned
@@ -162,12 +181,14 @@ export function HandoffMenu({
   function choose(kind: HandoffKind) {
     if (kind === 'claude-code' && (!allowed || current === kind)) setPage('api')
     else if (kind === 'opencode' && !ready) openSettings()
+    else if (kind === 'agy' && !agyReady) setPage('agy')
     else pick([kind])
   }
   function slot(kind: HandoffKind, n: number) {
     const active = current === kind
     const paid = kind === 'claude-code'
     const manual = kind === 'opencode'
+    const agyBlocked = kind === 'agy' && !active && !agyReady
     const label =
       kind === 'codex'
         ? 'Codex（默认）'
@@ -184,15 +205,28 @@ export function HandoffMenu({
           : '需授权'
         : manual && !ready
           ? '去设置'
-          : ''
+          : kind === 'agy'
+            ? agy.state === 'login'
+              ? '去登录'
+              : agy.state === 'missing'
+                ? '查看说明'
+                : agy.state === 'outdated'
+                  ? '需升级'
+                  : agy.state === 'checking'
+                    ? ''
+                    : agy.text
+            : ''
     const manageApi = paid && allowed && !active
-    const disabled = locked || (active && !paid)
+    const disabled =
+      locked || (active && !paid) || (kind === 'agy' && !active && agy.state === 'checking')
     const lead = active ? (
       <IconCheck size={14} />
     ) : paid ? (
       <IconLock size={13} />
     ) : manual ? (
       <IconTool size={13} />
+    ) : agyBlocked && agy.state !== 'checking' ? (
+      <IconError size={13} />
     ) : null
     const text = (
       <>
@@ -234,7 +268,9 @@ export function HandoffMenu({
                   ? '已跳过'
                   : paid && !allowed
                     ? '需授权'
-                    : ''}
+                    : kind === 'agy' && !agyReady
+                      ? agy.text
+                      : ''}
             </small>
           )}
           <button
@@ -268,15 +304,17 @@ export function HandoffMenu({
           {badge && (
             <small
               className={
-                (paid && !allowed && !active) || (manual && !ready && !active) ? 'warning' : ''
+                (paid && !allowed && !active) || (manual && !ready && !active) || agyBlocked
+                  ? 'warning'
+                  : ''
               }
             >
               {badge}
             </small>
           )}
-          {((paid && !manageApi) || (manual && !ready && !active)) && (
-            <IconChevronRight size={13} />
-          )}
+          {((paid && !manageApi) ||
+            (manual && !ready && !active) ||
+            (agyBlocked && agy.state !== 'checking')) && <IconChevronRight size={13} />}
         </button>
         {manageApi && (
           <button
@@ -459,6 +497,15 @@ export function HandoffMenu({
             disabled={blocked}
             installed={!!status?.version}
             close={close}
+          />
+        )}
+        {view === 'agy' && (
+          <AgySetup
+            status={agy}
+            checking={checking}
+            locked={locked}
+            onBack={back}
+            onSwitch={() => pick(['agy'])}
           />
         )}
         {view === 'details' && <div className="handoff-details">{children}</div>}
