@@ -174,7 +174,7 @@
   width: 32px;
   height: 18px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--border-color) 80%, var(--bg-secondary));
+  background: color-mix(in srgb, var(--border-color) 90%, var(--text-secondary));
   border: 1px solid var(--border-color);
   transition:
     background 140ms ease-out,
@@ -187,7 +187,8 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: var(--text-primary);
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
   transition:
     transform 140ms ease-out,
     background 140ms ease-out;
@@ -346,6 +347,12 @@
   padding: 11px 16px;
   border-top: 1px solid var(--border-subtle);
   background: color-mix(in srgb, var(--bg-workbench) 35%, transparent);
+  cursor: pointer;
+  transition: background var(--transition-fast, 100ms);
+}
+
+.rem-pref-privacy:hover {
+  background: var(--bg-hover);
 }
 
 .rem-notice-bar {
@@ -448,6 +455,24 @@
 
 .rem-empty-actions {
   margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Agent 回复下方「设为提醒」入口 */
+.rem-reply-wrap {
+  margin-top: 8px;
+}
+
+.rem-reply-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
 }
 
 /* 新建提醒表单 */

@@ -8,6 +8,7 @@ import {
   type ReminderView,
 } from '@shared/scheduled-task/reminder'
 import { ReminderPanel } from './ReminderPanel'
+import { ReminderFromReply } from './ReminderForm'
 import { request, useReminderFocus } from './reminder-navigation'
 
 vi.mock('../../stores/settings-store', () => ({
@@ -155,4 +156,27 @@ it('renders a single create button in empty state and hides preferences in proje
   await act(async () => root.render(<ReminderPanel project="/work" />))
   expect(node.textContent).not.toContain('通知偏好')
   expect(node.querySelector('.rem-page-header')).toBeNull()
+})
+
+it('distinguishes filtered-empty state, prefills scope in create form, and styles reply button', async () => {
+  const select = node.querySelector<HTMLSelectElement>('select[aria-label="按归属筛选"]')!
+  await act(async () => {
+    select.value = '/other'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(node.textContent).toContain('当前归属下暂无提醒计划')
+  expect(node.textContent).toContain('查看全部归属')
+
+  await click('新建提醒')
+  // 表单展开时头部不重复展示“新建提醒”按钮，且默认归属继承当前筛选项目
+  const createButtons = Array.from(node.querySelectorAll('button')).filter(
+    (b) => b.textContent?.trim() === '新建提醒',
+  )
+  expect(createButtons).toHaveLength(0)
+  const formSelect = node.querySelector<HTMLSelectElement>('.rem-form-card select')!
+  expect(formSelect.value).toBe('/other')
+
+  await act(async () => root.render(<ReminderFromReply text={'| 09:30 | 晨会 |'} />))
+  const replyBtn = node.querySelector('button')
+  expect(replyBtn?.className).toContain('rem-btn')
 })

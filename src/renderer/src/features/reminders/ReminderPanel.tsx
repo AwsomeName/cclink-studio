@@ -37,11 +37,13 @@ function Preferences() {
   const settings = useSettingsStore((s) => s.settings)
   const update = useSettingsStore((s) => s.updateSettings)
   const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string } | null>(null)
+  const [testing, setTesting] = useState(false)
   const [showTroubleshoot, setShowTroubleshoot] = useState(false)
 
   const togglePref = (key: NotifyKey, checked: boolean) => {
     void update({ [key]: checked }).then((ok) => {
       if (!ok) setNotice({ tone: 'error', text: '保存通知偏好失败' })
+      else setNotice((current) => (current?.tone === 'error' ? null : current))
     })
   }
 
@@ -74,7 +76,9 @@ function Preferences() {
           <button
             type="button"
             className="rem-btn"
-            onClick={() =>
+            disabled={testing}
+            onClick={() => {
+              setTesting(true)
               void request({ action: 'test' })
                 .then((r) => {
                   const text = r.issues.join(' ').trim()
@@ -84,9 +88,10 @@ function Preferences() {
                   })
                 })
                 .catch((e) => setNotice({ tone: 'error', text: String(e) }))
-            }
+                .finally(() => setTesting(false))
+            }}
           >
-            发送测试通知
+            {testing ? '发送中…' : '发送测试通知'}
           </button>
         </div>
       </div>
@@ -191,6 +196,9 @@ export function ReminderPanel({ project }: { project?: string }) {
   const items =
     data?.items.filter((i) => project || filter === '*' || (i.scope ?? '') === filter) ?? []
   const isEmpty = !creating && Boolean(data) && items.length === 0
+  const isFilteredEmpty = isEmpty && !project && filter !== '*' && (data?.items.length ?? 0) > 0
+  const showHeaderCreate = !creating && (!data || items.length > 0)
+  const initialFormScope = !project && filter !== '*' ? filter : undefined
 
   return (
     <div className="reminders">
@@ -230,7 +238,7 @@ export function ReminderPanel({ project }: { project?: string }) {
                 ))}
               </select>
             )}
-            {!isEmpty && (
+            {showHeaderCreate && (
               <button
                 type="button"
                 className="rem-btn rem-btn-primary"
@@ -256,6 +264,7 @@ export function ReminderPanel({ project }: { project?: string }) {
         {creating && (
           <ReminderForm
             project={project}
+            defaultScope={initialFormScope}
             projects={data?.projects ?? []}
             onClose={() => setCreating(false)}
             onSave={(item) => {
@@ -276,9 +285,13 @@ export function ReminderPanel({ project }: { project?: string }) {
 
         {isEmpty && (
           <div className="rem-empty-card">
-            <div className="rem-empty-title">暂无提醒计划</div>
+            <div className="rem-empty-title">
+              {isFilteredEmpty ? '当前归属下暂无提醒计划' : '暂无提醒计划'}
+            </div>
             <div className="rem-empty-desc">
-              可新建定时或条件提醒，或在 Agent 生成的时间表下方选择「设为提醒」。
+              {isFilteredEmpty
+                ? '可以为此归属新建提醒，或切换回「全部归属」查看已有计划。'
+                : '可新建定时或条件提醒，或在 Agent 生成的时间表下方选择「设为提醒」。'}
             </div>
             <div className="rem-empty-actions">
               <button
@@ -288,6 +301,11 @@ export function ReminderPanel({ project }: { project?: string }) {
               >
                 新建提醒
               </button>
+              {isFilteredEmpty && (
+                <button type="button" className="rem-btn" onClick={() => setFilter('*')}>
+                  查看全部归属
+                </button>
+              )}
             </div>
           </div>
         )}

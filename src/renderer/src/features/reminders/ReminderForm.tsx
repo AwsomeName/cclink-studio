@@ -73,65 +73,75 @@ export function ReminderFromReply({
   if (!rows.length) return null
   const project = workspace?.startsWith('/') ? workspace : undefined
   return (
-    <div className="reminders">
-      <button type="button" onClick={() => setOpen(!open)}>
-        {open ? '收起提醒' : '设为提醒'}
-      </button>
-      {open && (
-        <>
-          {plans.map((p) => (
-            <div key={p.file}>
-              <button
-                type="button"
-                onClick={() =>
-                  manage({
-                    kind: 'plan',
-                    scope: p.scope,
-                    file: p.file,
-                    row: p.upcoming[0]?.row ?? '1',
-                  })
-                }
-              >
-                管理提醒 · {p.doc?.title ?? p.file} ·{' '}
-                {p.enabled
-                  ? p.upcoming[0]
-                    ? when(p.upcoming[0].at)
-                    : '等待条件或已结束'
-                  : '已暂停'}
-              </button>
-            </div>
+    <div className="reminders rem-reply-wrap">
+      <div className="rem-reply-bar">
+        <button type="button" className="rem-btn rem-btn-sm" onClick={() => setOpen(!open)}>
+          {open ? '收起提醒' : '设为提醒'}
+        </button>
+        {open &&
+          plans.map((p) => (
+            <button
+              key={p.file}
+              type="button"
+              className="rem-btn rem-btn-ghost rem-btn-sm"
+              onClick={() =>
+                manage({
+                  kind: 'plan',
+                  scope: p.scope,
+                  file: p.file,
+                  row: p.upcoming[0]?.row ?? '1',
+                })
+              }
+            >
+              管理提醒 · {p.doc?.title ?? p.file} ·{' '}
+              {p.enabled
+                ? p.upcoming[0]
+                  ? when(p.upcoming[0].at)
+                  : '等待条件或已结束'
+                : '已暂停'}
+            </button>
           ))}
-          <ReminderForm
-            rows={rows}
-            project={project}
-            projects={project ? [project] : []}
-            conversation={conversation}
-            onClose={() => setOpen(false)}
-            onSave={(item) => {
-              setOpen(false)
-              manage({
-                kind: 'plan',
-                scope: item.scope,
-                file: item.file,
-                row: item.upcoming[0]?.row ?? '1',
-              })
-            }}
-          />
-        </>
+      </div>
+      {open && (
+        <ReminderForm
+          rows={rows}
+          project={project}
+          projects={project ? [project] : []}
+          conversation={conversation}
+          onClose={() => setOpen(false)}
+          onSave={(item) => {
+            setOpen(false)
+            manage({
+              kind: 'plan',
+              scope: item.scope,
+              file: item.file,
+              row: item.upcoming[0]?.row ?? '1',
+            })
+          }}
+        />
       )}
     </div>
   )
 }
 type Props = {
   project?: string
+  defaultScope?: string
   projects: string[]
   rows?: ReminderRow[]
   conversation?: string
   onClose: () => void
   onSave: (item: ReminderView) => void
 }
-export function ReminderForm({ project, projects, rows, conversation, onClose, onSave }: Props) {
-  const [scope, setScope] = useState(project ?? '')
+export function ReminderForm({
+  project,
+  defaultScope,
+  projects,
+  rows,
+  conversation,
+  onClose,
+  onSave,
+}: Props) {
+  const [scope, setScope] = useState(project ?? defaultScope ?? '')
   const [period, setPeriod] = useState('指定日期')
   const [day, setDay] = useState(localDay())
   const [time, setTime] = useState('09:00')
