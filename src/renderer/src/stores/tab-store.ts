@@ -231,6 +231,28 @@ export function folderTitle(path: string): string {
   return name || '磁盘'
 }
 
+function normalizeMessageImage(
+  image: Tab['messageImage'],
+): Tab['messageImage'] | undefined {
+  if (!image) return undefined
+  return {
+    conversationId: image.conversationId,
+    imageKey: image.imageKey,
+    ...(image.assetId ? { assetId: image.assetId } : {}),
+    ...(image.sourceUrl ? { sourceUrl: image.sourceUrl } : {}),
+    name: image.name,
+  }
+}
+
+function isRestorableMessageImageTab(tab: Tab): boolean {
+  if (!tab.messageImage) return true
+  return Boolean(
+    tab.messageImage.conversationId &&
+      tab.messageImage.imageKey &&
+      (tab.messageImage.assetId || tab.messageImage.sourceUrl),
+  )
+}
+
 function normalizePersistedTab(tab: Tab): Tab {
   const {
     browserSaveError: _error,
@@ -243,6 +265,7 @@ function normalizePersistedTab(tab: Tab): Tab {
     ...(tab.type === 'workspace-home' ? { settingsSection: undefined } : {}),
     dirty: false,
     webResourceRef: tab.webResourceRef ? { accountId: tab.webResourceRef.accountId } : undefined,
+    messageImage: normalizeMessageImage(tab.messageImage),
   }
 }
 
@@ -299,6 +322,10 @@ function normalizeTabsSnapshot(
         tab.type !== 'article-publishing' ||
         (typeof tab.articlePublishing?.affairId === 'string' &&
           Boolean(tab.articlePublishing.affairId)),
+    )
+    .filter(isRestorableMessageImageTab)
+    .map((tab) =>
+      tab.messageImage ? { ...tab, messageImage: normalizeMessageImage(tab.messageImage) } : tab,
     )
     .map(normalizeFileTab)
     .map(normalizeDesktopIdentityTab)
@@ -362,6 +389,7 @@ function saveStoredTabs(state: TabState): void {
       .filter(
         (tab) => tab.type !== 'article-publishing' || Boolean(tab.articlePublishing?.affairId),
       )
+      .filter(isRestorableMessageImageTab)
       .filter(isRestorableBrowserTab)
       .map(normalizePersistedTab)
     const activeWorkspaceKey = getWorkspaceStateKey()
@@ -392,6 +420,8 @@ interface OpenTabOptions {
   title: string
   icon: string
   filePath?: string
+  /** 会话已发送图片预览引用 */
+  messageImage?: Tab['messageImage']
   /** ADR 0082: `filePath` is a local file outside the project. */
   localExternal?: true
   matchedLocalRoot?: string
@@ -641,6 +671,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     title,
     icon,
     filePath,
+    messageImage,
     localExternal,
     matchedLocalRoot,
     localPreviewReason,
@@ -840,6 +871,26 @@ export const useTabStore = create<TabState>((set, get) => ({
           const existing = scoped.find((tab) => tab.type === 'part' && !tab.filePath)
           if (existing) return { activeTabId: existing.id }
         }
+        // 会话已发送图片按会话与图片标识去重。
+        if (type === 'file-preview' && messageImage) {
+          const existing = scoped.find(
+            (tab) =>
+              tab.type === 'file-preview' && tab.messageImage?.imageKey === messageImage.imageKey,
+          )
+          if (existing) {
+            return {
+              activeTabId: existing.id,
+              tabs:
+                messageImage.dataUrl && !existing.messageImage?.dataUrl
+                  ? state.tabs.map((tab) =>
+                      tab.id === existing.id
+                        ? { ...tab, messageImage: { ...existing.messageImage!, ...messageImage } }
+                        : tab,
+                    )
+                  : state.tabs,
+            }
+          }
+        }
         // HTML 可同时保留浏览器预览和源码文本；其他文件仍按 filePath 去重。
         if (filePath) {
           const existing = scoped.find((tab) => {
@@ -988,6 +1039,7 @@ export const useTabStore = create<TabState>((set, get) => ({
           ? { tabScope, hubPath }
           : {}),
         filePath,
+        ...(messageImage ? { messageImage } : {}),
         ...(localExternal && filePath ? { localExternal, matchedLocalRoot } : {}),
         ...(localPreviewReason ? { localPreviewReason } : {}),
         ...(type === 'folder-browser' && folderBrowser ? { folderBrowser } : {}),

@@ -321,7 +321,7 @@ it('reopens a Host turn with a long text file and missing image without exposing
   expect(document.querySelector('.pasted-text-dialog pre')?.textContent).toBe(log)
 })
 
-it('opens the shared image preview for a synchronized CodexHost image-only message', async () => {
+it('opens the workbench image tab for a synchronized CodexHost image-only message', async () => {
   const dataUrl = 'data:image/png;base64,AQID'
   const readMessageImage = vi.fn(async () => ({ success: true, dataUrl }))
   Object.assign(window.cclinkStudio, { agent: { readMessageImage } })
@@ -352,11 +352,17 @@ it('opens the shared image preview for a synchronized CodexHost image-only messa
   expect(host.querySelector('.message-image-unavailable')?.textContent).toContain('图片 2')
   expect(host.querySelector('.agent-messages')?.textContent).toContain('1 张图片不可用')
   await act(async () => image.click())
-  expect(document.querySelector<HTMLImageElement>('.agent-image-preview img')?.src).toBe(dataUrl)
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>('[aria-label="关闭图片预览"]')!.click(),
-  )
   expect(document.querySelector('.agent-image-preview')).toBeNull()
+  const activeTab = useTabStore.getState().getActiveTab()
+  expect(activeTab?.type).toBe('file-preview')
+  expect(activeTab?.title).toBe('图片 1')
+  expect(activeTab?.messageImage).toMatchObject({
+    conversationId: 's',
+    imageKey: 's:asset',
+    assetId: 'asset',
+    dataUrl,
+    name: '图片 1',
+  })
 })
 
 const firstImage = {

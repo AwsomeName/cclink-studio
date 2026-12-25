@@ -70,6 +70,7 @@ import { WebAffairTab } from '../../features/web-affairs/WebAffairTab'
 import { WebAffairDraftTab } from '../../features/web-affairs/WebAffairDraftTab'
 import { ArticlePublishingTab } from '../../features/article-publishing/ArticlePublishingTab'
 import { FilePreview, FilePreviewSurface } from './FilePreview'
+import { MessageImageTabView } from './MessageImageTabView'
 import { AndroidDisplay } from './AndroidDisplay'
 import { GerberLayerPreview } from './GerberLayerPreview'
 import { MarkdownEditor } from './MarkdownEditor'
@@ -417,6 +418,17 @@ export function WorkbenchContent({
                   localExternal={activeTab.localExternal}
                   key={activeTab.filePath}
                   filePath={activeTab.filePath}
+                  tabId={activeTab.id}
+                  workspaceKey={workspaceRefKey(activeTab.workspaceRef ?? activeWorkspaceRef)}
+                />
+              )}
+            {activeTab.type === 'file-preview' &&
+              !activeTab.filePath &&
+              activeTab.messageImage &&
+              !activeTab.localOpenError && (
+                <MessageImageTabView
+                  key={activeTab.messageImage.imageKey}
+                  messageImage={activeTab.messageImage}
                   tabId={activeTab.id}
                   workspaceKey={workspaceRefKey(activeTab.workspaceRef ?? activeWorkspaceRef)}
                 />

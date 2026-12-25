@@ -1,22 +1,30 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useTabStore } from '../../stores/tab-store'
+import { useUIStore } from '../../stores/ui-store'
 import type { AgentMountedResource } from '../../types'
-import { AgentImagePreview } from './agent-image-preview'
 
-function rasterPreviewUrl(value: string | undefined): string | null {
-  return value && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
-    ? value
-    : null
+export function parseRasterDataUrl(
+  value: string | undefined,
+): { dataUrl: string; mimeType: string; base64: string } | null {
+  const match = value?.match(/^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]+={0,2})$/)
+  return match ? { dataUrl: match[0], mimeType: match[1], base64: match[2] } : null
 }
 
-function immediateImageSource(resource: AgentMountedResource): string | null {
-  const preview = rasterPreviewUrl(resource.previewDataUrl)
-  if (preview) return preview
+export function safeHttpsImageUrl(value: string | undefined): string | null {
+  if (!value) return null
   try {
-    const url = new URL(resource.ref.sourceUrl ?? '')
+    const url = new URL(value)
     return url.protocol === 'https:' && !url.username && !url.password ? url.href : null
   } catch {
     return null
   }
+}
+
+function immediateImageSource(resource: AgentMountedResource): string | null {
+  return (
+    parseRasterDataUrl(resource.previewDataUrl)?.dataUrl ??
+    safeHttpsImageUrl(resource.ref.sourceUrl)
+  )
 }
 
 export function MessageImagePreview({
@@ -31,8 +39,6 @@ export function MessageImagePreview({
   const key = `${conversationId}:${assetId ?? resource.id}`
   const [loaded, setLoaded] = useState<{ key: string; source: string | null } | null>(null)
   const [failedSource, setFailedSource] = useState<string | null>(null)
-  const anchorRef = useRef<HTMLButtonElement>(null)
-  const [previewKey, setPreviewKey] = useState<string | null>(null)
 
   const source = immediateSource ?? (loaded?.key === key ? loaded.source : null)
 
@@ -43,8 +49,12 @@ export function MessageImagePreview({
     let disposed = false
     void window.cclinkStudio.agent.readMessageImage(conversationId, assetId).then(
       (result) => {
-        if (!disposed)
-          setLoaded({ key, source: result.success ? rasterPreviewUrl(result.dataUrl) : null })
+        if (!disposed) {
+          setLoaded({
+            key,
+            source: result.success ? (parseRasterDataUrl(result.dataUrl)?.dataUrl ?? null) : null,
+          })
+        }
       },
       () => {
         if (!disposed) setLoaded({ key, source: null })
@@ -56,41 +66,46 @@ export function MessageImagePreview({
   }, [assetId, conversationId, source, key, resource])
 
   if (source && failedSource !== source) {
+    const openInTab = (): void => {
+      const ui = useUIStore.getState()
+      if (ui.agentPanelMode === 'center') {
+        ui.setAgentPanelMode('right', 'user')
+      }
+      const raster = parseRasterDataUrl(source)
+      const sourceUrl = safeHttpsImageUrl(resource.ref.sourceUrl)
+      useTabStore.getState().openTab({
+        type: 'file-preview',
+        title: resource.label,
+        icon: '🖼️',
+        messageImage: {
+          conversationId,
+          imageKey: key,
+          ...(assetId ? { assetId } : {}),
+          ...(sourceUrl ? { sourceUrl } : {}),
+          ...(raster ? { dataUrl: raster.dataUrl } : {}),
+          name: resource.label,
+        },
+      })
+    }
     return (
-      <>
-        <button
-          ref={anchorRef}
-          className="message-image-open"
-          type="button"
-          aria-label={`预览消息图片 ${resource.label}`}
-          aria-haspopup="dialog"
-          onClick={() => setPreviewKey(key)}
-        >
-          <img
-            className="message-image-preview"
-            src={source}
-            alt={resource.label}
-            title={`点击查看大图 · ${resource.label}`}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            referrerPolicy="no-referrer"
-            onError={() => setFailedSource(source)}
-          />
-        </button>
-        {previewKey === key && (
-          <AgentImagePreview
-            anchorRef={anchorRef}
-            source={source}
-            name={resource.label}
-            heading={resource.label}
-            onClose={() => {
-              setPreviewKey(null)
-              anchorRef.current?.focus({ preventScroll: true })
-            }}
-          />
-        )}
-      </>
+      <button
+        className="message-image-open"
+        type="button"
+        aria-label={`预览消息图片 ${resource.label}`}
+        onClick={openInTab}
+      >
+        <img
+          className="message-image-preview"
+          src={source}
+          alt={resource.label}
+          title={`点击在标签页查看大图 · ${resource.label}`}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          referrerPolicy="no-referrer"
+          onError={() => setFailedSource(source)}
+        />
+      </button>
     )
   }
   const loading = assetId && !immediateSource && loaded?.key !== key

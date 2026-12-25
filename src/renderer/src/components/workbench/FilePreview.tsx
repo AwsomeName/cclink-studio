@@ -4,17 +4,10 @@ import { GerberGeometryView } from './GerberLayerPreview'
 import { ModelViewer } from './ModelViewer'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FsOfficePreviewBlock, FsRenderResult } from '@shared/ipc/fs'
-import { useCommandStore } from '../../stores/command-store'
-import { useToastStore } from '../common/Toast'
-import { IconClipboard, IconFile, IconFolder, IconLink } from '../common/Icons'
-import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
-import { registerImagePreviewContextSurface } from '../../features/context-actions/image-preview-context-surface'
-import {
-  buildKeyboardContextMenuInput,
-  isContextMenuKeyboardEvent,
-} from '../../features/context-actions/context-menu-trigger'
+import { IconFile } from '../common/Icons'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { copyBase64ImageToClipboard } from '../../utils/image-clipboard'
+import { ImagePreviewView } from './ImagePreviewView'
 import { PptxPreview } from './PptxPreview'
 import { FilePreviewBar } from './FilePreviewBar'
 import { PdfPreview } from './PdfPreview'
@@ -197,53 +190,25 @@ export function FilePreviewSurface({
   loadMs?: number
 }) {
   const imageResult = result.kind === 'image' ? result : null
-  const [zoom, setZoom] = useState(0)
   const [invalid, setInvalid] = useState(false)
   const isRemote = Boolean(remote)
-  const executeCommand = useCommandStore((store) => store.executeCommand)
-  const showToast = useToastStore((store) => store.show)
-  const showContextMenu = useContextMenuStore((store) => store.show)
-  useEffect(() => {
+
+  const copyFileImage = useCallback(
+    () =>
+      imageResult
+        ? copyBase64ImageToClipboard(imageResult.content, imageResult.mimeType)
+        : Promise.resolve(),
+    [imageResult],
+  )
+  const copyFilePath = useCallback(async () => {
     if (!imageResult) return
-    return registerImagePreviewContextSurface(tabId, {
-      copyPath: async () => {
-        const path = isRemote
-          ? filePath
-          : (await window.cclinkStudio.fs.stat(imageResult.path)).path
-        await copyTextToClipboard(path)
-      },
-      reveal: isRemote
-        ? undefined
-        : async () => {
-            await window.cclinkStudio.fs.revealLocalPath(imageResult.path)
-          },
-      copyImage: () => copyBase64ImageToClipboard(imageResult.content, imageResult.mimeType),
-    })
-  }, [imageResult, tabId, workspaceKey, isRemote, filePath])
-
-  const imageTarget = useCallback(
-    () => ({
-      kind: 'image-preview' as const,
-      workspaceKey,
-      tabId,
-      filePath,
-    }),
-    [filePath, tabId, workspaceKey],
-  )
-
-  const imageAction = useCallback(
-    async (
-      action: 'copyImage' | 'copyPath' | 'reveal',
-      source: 'toolbar' | 'shortcut' = 'toolbar',
-    ): Promise<void> => {
-      const result = await executeCommand('imagePreview.' + action, {
-        source,
-        target: imageTarget(),
-      })
-      if (!result.ok) showToast(result.message ?? '图片操作失败', 'error')
-    },
-    [executeCommand, imageTarget, showToast],
-  )
+    const path = isRemote ? filePath : (await window.cclinkStudio.fs.stat(imageResult.path)).path
+    await copyTextToClipboard(path)
+  }, [imageResult, isRemote, filePath])
+  const revealFile = useCallback(async () => {
+    if (!imageResult) return
+    await window.cclinkStudio.fs.revealLocalPath(imageResult.path)
+  }, [imageResult])
 
   if (result.kind === 'model') {
     const data = 'content' in result ? result : undefined
@@ -319,122 +284,18 @@ export function FilePreviewSurface({
 
   if (result.kind === 'image') {
     return (
-      <div className="file-preview image">
-        <FilePreviewBar
-          title={result.path}
-          fileName={result.fileName}
-          right={
-            <>
-              <button
-                className="page-bar-button"
-                title="缩小"
-                onClick={() => setZoom(Math.max(25, (zoom || 100) - 25))}
-              >
-                −
-              </button>
-              <button className="page-bar-button" title="适应窗口" onClick={() => setZoom(0)}>
-                {zoom ? zoom + '%' : '适应窗口'}
-              </button>
-              <button
-                className="page-bar-button"
-                title="放大"
-                onClick={() => setZoom(Math.min(500, (zoom || 100) + 25))}
-              >
-                ＋
-              </button>
-              <button
-                type="button"
-                className="page-bar-button collapsible"
-                title="复制图片"
-                aria-label="复制图片"
-                onClick={() => void imageAction('copyImage')}
-              >
-                <IconClipboard size={13} />
-                <span className="page-bar-label">复制图片</span>
-              </button>
-              <button
-                type="button"
-                className="page-bar-button collapsible collapsible-early"
-                title="复制路径"
-                aria-label="复制路径"
-                onClick={() => void imageAction('copyPath')}
-              >
-                <IconLink size={13} />
-                <span className="page-bar-label">复制路径</span>
-              </button>
-              {!remote && (
-                <button
-                  type="button"
-                  className="page-bar-button collapsible collapsible-early"
-                  title="在 Finder 中显示"
-                  aria-label="在 Finder 中显示"
-                  onClick={() => void imageAction('reveal')}
-                >
-                  <IconFolder size={13} />
-                  <span className="page-bar-label">在 Finder 中显示</span>
-                </button>
-              )}
-              {openExternalButton}
-            </>
-          }
-        />
-        <div
-          className="file-preview-image-stage"
-          tabIndex={0}
-          aria-label={`图片预览：${result.fileName}`}
-          onPointerDown={(event) => event.currentTarget.focus({ preventScroll: true })}
-          onCopy={(event) => {
-            event.preventDefault()
-            void imageAction('copyImage', 'shortcut')
-          }}
-          onContextMenu={(event) => {
-            event.preventDefault()
-            event.currentTarget.focus({ preventScroll: true })
-            showContextMenu({
-              target: imageTarget(),
-              x: event.clientX,
-              y: event.clientY,
-              focusReturn: event.currentTarget,
-            })
-          }}
-          onKeyDown={(event) => {
-            if (
-              (event.metaKey || event.ctrlKey) &&
-              event.altKey &&
-              !event.shiftKey &&
-              event.code === 'KeyC'
-            ) {
-              event.preventDefault()
-              void imageAction('copyPath', 'shortcut')
-              return
-            }
-            if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
-            event.preventDefault()
-            showContextMenu(buildKeyboardContextMenuInput(imageTarget(), event.currentTarget))
-          }}
-        >
-          {invalid ? (
-            <span role="alert">图片损坏或当前解码器不支持此格式</span>
-          ) : (
-            <img
-              onError={() => setInvalid(true)}
-              style={
-                zoom
-                  ? {
-                      maxWidth: 'none',
-                      maxHeight: 'none',
-                      zoom: zoom / 100,
-                      margin: 'auto',
-                      flexShrink: 0,
-                    }
-                  : undefined
-              }
-              src={`data:${result.mimeType};base64,${result.content}`}
-              alt={result.fileName}
-            />
-          )}
-        </div>
-      </div>
+      <ImagePreviewView
+        tabId={tabId}
+        workspaceKey={workspaceKey}
+        filePath={filePath}
+        fileName={result.fileName}
+        barTitle={result.path}
+        src={`data:${result.mimeType};base64,${result.content}`}
+        copyImage={copyFileImage}
+        copyPath={copyFilePath}
+        reveal={remote ? undefined : revealFile}
+        extraRightActions={openExternalButton}
+      />
     )
   }
 

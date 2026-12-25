@@ -1360,6 +1360,53 @@ describe('useTabStore', () => {
       expect(useTabStore.getState().tabs).toEqual([expect.objectContaining({ id: 'article-task' })])
       expect(useTabStore.getState().activeTabId).toBe('article-task')
     })
+
+    it('restores asset-backed message image tabs without persisted dataUrl and skips ephemeral ones', () => {
+      useTabStore.getState().hydrateFromWorkspaceState({
+        tabs: [
+          {
+            id: 'ephemeral-img',
+            type: 'file-preview',
+            title: '临时图',
+            icon: '🖼️',
+            messageImage: {
+              conversationId: 'conv-1',
+              imageKey: 'conv-1:r1',
+              dataUrl: 'data:image/png;base64,AQID',
+              name: '临时图',
+            },
+          },
+          {
+            id: 'asset-img',
+            type: 'file-preview',
+            title: '图片 1',
+            icon: '🖼️',
+            messageImage: {
+              conversationId: 'conv-1',
+              imageKey: 'conv-1:asset-1',
+              assetId: 'asset-1',
+              dataUrl: 'data:image/png;base64,AQID',
+              name: '图片 1',
+            },
+          },
+        ],
+        activeTabId: 'ephemeral-img',
+      })
+
+      expect(useTabStore.getState().tabs).toEqual([
+        expect.objectContaining({
+          id: 'asset-img',
+          type: 'file-preview',
+          messageImage: {
+            conversationId: 'conv-1',
+            imageKey: 'conv-1:asset-1',
+            assetId: 'asset-1',
+            name: '图片 1',
+          },
+        }),
+      ])
+      expect(useTabStore.getState().activeTabId).toBe('asset-img')
+    })
   })
 })
 

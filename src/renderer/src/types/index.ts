@@ -226,6 +226,16 @@ export interface Tab {
   ownerDraft?: { text: string; ownerId: string; home: WorkspaceHome | null }
   /** 关联的文件路径（编辑器 Tab 使用） */
   filePath?: string
+  /** 会话已发送图片预览（无工作区文件路径，复用工作台图片预览器） */
+  messageImage?: {
+    conversationId: string
+    imageKey: string
+    assetId?: string
+    sourceUrl?: string
+    /** 内存中的即时预览 data URL，持久化前剥离。 */
+    dataUrl?: string
+    name: string
+  }
   /**
    * ADR 0082: `filePath` is a local file outside the project, opened from 打开文件 / 文件夹标签.
    * The Tab still belongs to the current project; only the file is outside it.
