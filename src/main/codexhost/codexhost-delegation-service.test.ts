@@ -304,4 +304,83 @@ describe('CodexHostDelegationService', () => {
     })
     expect(after).toMatchObject({ status: 'completed', reply: '重连后拿到完整结果' })
   })
+
+  it('never calls remote readSession for a session belonging to an unauthorized host', async () => {
+    const { service, sessions, views } = createHarness()
+    const summary = {
+      id: 'unauth-thread',
+      machineId: LINUX_C,
+      workspacePath: '/srv/secret',
+      title: 'secret',
+      harness: 'codex',
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    const unauthKey = sessionKey(summary)
+    views.set(unauthKey, {
+      session: summary,
+      link: 'online',
+      turns: [],
+      interactions: [],
+    })
+
+    await expect(service.readSessionSnapshot({ sessionId: unauthKey })).rejects.toThrow('尚未授权')
+    await expect(
+      service.sendFollowUp({ sessionId: unauthKey, message: 'hi' }),
+    ).rejects.toThrow('尚未授权')
+    expect(sessions.readSession).not.toHaveBeenCalled()
+  })
+
+  it('waits for expectedTurnId on follow-up instead of returning the previous completed turn from stale cache', async () => {
+    const { service, sessions, views, emit } = createHarness()
+
+    const started = await service.startTask({
+      host: '副Mac-Pro',
+      project: 'cclink-studio',
+      task: '第一轮',
+      wait: false,
+    })
+    const view = views.get(started.sessionId)!
+    view.activeTurnId = undefined
+    view.turns[0] = {
+      id: 'turn-1',
+      state: 'completed',
+      items: [{ kind: 'assistant', id: 'a1', text: '旧的回复' }],
+    }
+
+    // Override sendMessage to return turn-2 before the snapshot reflects turn-2 (simulating stale cache)
+    sessions.sendMessage = vi.fn(async () => ({ turnId: 'turn-2' }))
+    const followPromise = service.sendFollowUp({
+      sessionId: started.sessionId,
+      message: '第二轮追问',
+      wait: true,
+      timeoutMs: 5_000,
+    })
+
+    setTimeout(() => {
+      view.turns.push({
+        id: 'turn-2',
+        state: 'completed',
+        items: [{ kind: 'assistant', id: 'a2', text: '新的第二轮回复' }],
+      })
+      emit({ machineId: MAC_B, link: 'online', sessionIds: [started.sessionId] })
+    }, 50)
+
+    const result = await followPromise
+    expect(result.status).toBe('completed')
+    expect(result.reply).toBe('新的第二轮回复')
+
+    await expect(
+      service.sendFollowUp({
+        sessionId: started.sessionId,
+        message: '[CCLink Studio 跨主机任务] 嵌套追问',
+      }),
+    ).rejects.toThrow('防止循环委派')
+  })
+
+  it('resolves production host conservatively on substring match for broker policy', () => {
+    const { service, production } = createHarness()
+    production.add(LINUX_C)
+    expect(service.resolveTargetMachineId({ host: 'Linux' })).toBe(LINUX_C)
+  })
 })

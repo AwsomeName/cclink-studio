@@ -715,6 +715,7 @@ export class CodexHostSessionService {
    * conflicting with the UI's `watch()` calls.
    */
   pinMachine(machineId: string): () => void {
+    if (this.disposed) return () => {}
     this.connection(machineId)
     this.pinnedMachines.set(machineId, (this.pinnedMachines.get(machineId) ?? 0) + 1)
     this.syncWatchedLinks()
@@ -725,7 +726,7 @@ export class CodexHostSessionService {
       const next = (this.pinnedMachines.get(machineId) ?? 1) - 1
       if (next <= 0) this.pinnedMachines.delete(machineId)
       else this.pinnedMachines.set(machineId, next)
-      this.syncWatchedLinks()
+      if (!this.disposed) this.syncWatchedLinks()
     }
   }
 
@@ -794,6 +795,7 @@ export class CodexHostSessionService {
   }
 
   private syncWatchedLinks(): void {
+    if (this.disposed) return
     const wanted = new Set<string>()
     for (const id of this.watchedMachines) {
       if (this.options.connections.get(id)) wanted.add(id)
@@ -2059,6 +2061,8 @@ export class CodexHostSessionService {
 
   /** The machine was removed: close its stream and forget its sessions (never remote Threads). */
   forgetMachine(machineId: string): void {
+    this.watchedMachines.delete(machineId)
+    this.pinnedMachines.delete(machineId)
     this.permissionsChanged(machineId)
     const link = this.links.get(machineId)
     if (link) this.stopLink(machineId, link)
@@ -2069,6 +2073,9 @@ export class CodexHostSessionService {
 
   dispose(): void {
     this.disposed = true
+    this.watchedMachines.clear()
+    this.pinnedMachines.clear()
+    this.subscribers.clear()
     this.offResume?.()
     this.permissionsChanged()
     for (const [id, link] of this.links) this.stopLink(id, link)

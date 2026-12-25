@@ -23,6 +23,7 @@ export const MAX_DELEGATE_PARALLEL_SESSIONS = 12
 const MAX_REPLY_CHARS = 24_000
 const MAX_COMMAND_OUTPUT_CHARS = 1_500
 const POLL_FALLBACK_MS = 3_000
+const MAX_TRACKED_SESSIONS = 500
 const DELEGATION_ORIGIN_TAG = '[CCLink Studio 跨主机任务]'
 
 export type DelegatedSessionStatus =
@@ -185,11 +186,41 @@ function isTerminalOrActionable(status: DelegatedSessionStatus): boolean {
   )
 }
 
-function deriveStatus(view: CodexHostSessionView): DelegatedSessionStatus {
+function deriveStatus(view: CodexHostSessionView, expectedTurnId?: string): DelegatedSessionStatus {
   if (view.removed) return 'failed'
   if (view.interactions.length > 0) {
     const hasQuestion = view.interactions.some((item) => item.questions && item.questions.length > 0)
     return hasQuestion ? 'waiting_question' : 'waiting_approval'
+  }
+  if (expectedTurnId) {
+    const matched = view.turns.find((turn) => turn.id === expectedTurnId)
+    if (!matched) {
+      // Newly submitted turn has not appeared in the remote snapshot yet: never confuse it with an older completed turn.
+      return view.link === 'auth-failed' ? 'failed' : 'running'
+    }
+    if (view.activeTurnId === expectedTurnId) {
+      if (matched.state === 'waiting-question') return 'waiting_question'
+      if (matched.state === 'waiting-approval') return 'waiting_approval'
+      return 'running'
+    }
+    switch (matched.state) {
+      case 'running':
+      case 'running-elsewhere':
+      case 'stopping':
+        return 'running'
+      case 'waiting-question':
+        return 'waiting_question'
+      case 'waiting-approval':
+        return 'waiting_approval'
+      case 'completed':
+        return 'completed'
+      case 'interrupted':
+        return 'interrupted'
+      case 'failed':
+        return 'failed'
+      default:
+        return view.link === 'offline' || view.link === 'reconnecting' ? 'offline' : 'unknown'
+    }
   }
   const latest = view.turns.at(-1)
   if (view.activeTurnId) {
@@ -220,14 +251,19 @@ function deriveStatus(view: CodexHostSessionView): DelegatedSessionStatus {
   }
 }
 
-function extractLatestReply(turns: CodexHostTurnView[]): {
+function extractLatestReply(
+  turns: CodexHostTurnView[],
+  expectedTurnId?: string,
+): {
   reply: string
   replyTruncated: boolean
   recentCommands: DelegatedCommandStepSummary[]
   changedFiles: string[]
   error?: string
 } {
-  const latest = turns.at(-1)
+  const latest = expectedTurnId
+    ? turns.find((turn) => turn.id === expectedTurnId)
+    : turns.at(-1)
   if (!latest) return { reply: '', replyTruncated: false, recentCommands: [], changedFiles: [] }
 
   const assistantChunks: string[] = []
@@ -577,9 +613,10 @@ export class CodexHostDelegationService {
     view: CodexHostSessionView,
     machineName: string,
     timedOut = false,
+    expectedTurnId?: string,
   ): DelegatedSessionSnapshot {
-    const status = deriveStatus(view)
-    const extracted = extractLatestReply(view.turns)
+    const status = deriveStatus(view, expectedTurnId)
+    const extracted = extractLatestReply(view.turns, expectedTurnId)
     const pendingInteractions: DelegatedInteractionSummary[] = view.interactions.map((item) => ({
       requestId: item.requestId,
       title: item.title,
@@ -691,6 +728,7 @@ export class CodexHostDelegationService {
         }
       }
 
+      let submittedTurnId: string | undefined
       if (sessionId) {
         this.rememberSession({
           sessionId,
@@ -699,12 +737,14 @@ export class CodexHostDelegationService {
           workspacePath,
           harness,
         })
-        await this.sendInFlightGuarded(sessionId, () =>
+        const receipt = await this.sendInFlightGuarded(sessionId, () =>
           sessions.sendMessage({ sessionId: sessionId!, text: prompt }),
         )
+        submittedTurnId = receipt.turnId
       } else {
         const created = await sessions.createSession({ ref, harness, text: prompt })
         sessionId = scopedSessionId(created.id) ? created.id : sessionKey(created)
+        submittedTurnId = created.turnId
         this.rememberSession({
           sessionId,
           machineId: machine.id,
@@ -716,11 +756,12 @@ export class CodexHostDelegationService {
 
       if (input.wait === false) {
         const view = await sessions.readSession(sessionId, false, true)
-        return this.formatSessionView(view, machine.name)
+        return this.formatSessionView(view, machine.name, false, submittedTurnId)
       }
 
       const [finalSnapshot] = await this.waitSessions({
         sessionIds: [sessionId],
+        expectedTurns: submittedTurnId ? { [sessionId]: submittedTurnId } : undefined,
         timeoutMs: input.timeoutMs,
         signal: input.signal,
       })
@@ -744,7 +785,10 @@ export class CodexHostDelegationService {
     if (message.length > MAX_DELEGATE_TASK_LENGTH) {
       throw new Error(`追问内容长度不能超过 ${MAX_DELEGATE_TASK_LENGTH} 个字符`)
     }
-    const meta = await this.resolveTrackedSession(input.sessionId)
+    if (message.includes(DELEGATION_ORIGIN_TAG)) {
+      throw new Error('检测到嵌套跨主机委派任务标记，已拦截以防止循环委派')
+    }
+    const meta = await this.resolveAuthorizedTrackedSession(input.sessionId)
     const { machine } = this.resolveAuthorizedMachine(meta.machineId)
     if (!sessions.isChatEnabled(machine.id)) {
       throw new Error(`远程主机「${machine.name}」的远程对话权限已关闭，无法继续发送`)
@@ -753,15 +797,16 @@ export class CodexHostDelegationService {
     const release = sessions.pinMachine(machine.id)
     try {
       await sessions.ensureMachineOnline(machine.id, { timeoutMs: 15_000, signal: input.signal })
-      await this.sendInFlightGuarded(meta.sessionId, () =>
+      const receipt = await this.sendInFlightGuarded(meta.sessionId, () =>
         sessions.sendMessage({ sessionId: meta.sessionId, text: message }),
       )
       if (input.wait === false) {
         const view = await sessions.readSession(meta.sessionId, false, true)
-        return this.formatSessionView(view, machine.name)
+        return this.formatSessionView(view, machine.name, false, receipt.turnId)
       }
       const [finalSnapshot] = await this.waitSessions({
         sessionIds: [meta.sessionId],
+        expectedTurns: receipt.turnId ? { [meta.sessionId]: receipt.turnId } : undefined,
         timeoutMs: input.timeoutMs,
         signal: input.signal,
       })
@@ -777,7 +822,7 @@ export class CodexHostDelegationService {
     signal?: AbortSignal
   }): Promise<DelegatedSessionSnapshot> {
     const { sessions } = this.requirePorts()
-    const meta = await this.resolveTrackedSession(input.sessionId)
+    const meta = await this.resolveAuthorizedTrackedSession(input.sessionId)
     const { machine } = this.resolveAuthorizedMachine(meta.machineId)
     const release = sessions.pinMachine(machine.id)
     try {
@@ -794,6 +839,7 @@ export class CodexHostDelegationService {
    */
   async waitSessions(input: {
     sessionIds: string[]
+    expectedTurns?: Record<string, string>
     timeoutMs?: number
     signal?: AbortSignal
   }): Promise<DelegatedSessionSnapshot[]> {
@@ -806,7 +852,7 @@ export class CodexHostDelegationService {
 
     const metas: Array<{ meta: TrackedDelegation; machineName: string }> = []
     for (const id of ids) {
-      const meta = await this.resolveTrackedSession(id)
+      const meta = await this.resolveAuthorizedTrackedSession(id)
       const { machine } = this.resolveAuthorizedMachine(meta.machineId)
       metas.push({ meta, machineName: machine.name })
     }
@@ -823,9 +869,10 @@ export class CodexHostDelegationService {
     const settledIds = new Set<string>()
 
     const refreshOne = async (meta: TrackedDelegation, machineName: string): Promise<void> => {
+      const expectedTurnId = input.expectedTurns?.[meta.sessionId]
       try {
         const view = await sessions.readSession(meta.sessionId, false, true)
-        const snap = this.formatSessionView(view, machineName)
+        const snap = this.formatSessionView(view, machineName, false, expectedTurnId)
         latest.set(meta.sessionId, snap)
         if (isTerminalOrActionable(snap.status)) settledIds.add(meta.sessionId)
       } catch (error) {
@@ -943,7 +990,7 @@ export class CodexHostDelegationService {
     signal?: AbortSignal
   }): Promise<DelegatedSessionSnapshot> {
     const { sessions } = this.requirePorts()
-    const meta = await this.resolveTrackedSession(input.sessionId)
+    const meta = await this.resolveAuthorizedTrackedSession(input.sessionId)
     const { machine } = this.resolveAuthorizedMachine(meta.machineId)
     const release = sessions.pinMachine(machine.id)
     try {
@@ -972,21 +1019,25 @@ export class CodexHostDelegationService {
       try {
         return this.resolveAuthorizedMachine(hostParam).machine.id
       } catch {
-        // Fallback: try raw machine match even before authorization check so broker knows production status.
+        // Conservative fallback for broker policy: match exact id/name/alias or substring, preferring any production candidate.
         const provider = this.options.provider()
         const hosts = this.options.hosts()
         if (!provider) return null
         const all = provider.listMachines()
         const norm = normalizeText(hostParam)
-        const found = all.find(
-          (m) =>
+        const matches = all.filter((m) => {
+          const aliases = hosts?.linkedAliasesForCodexHost?.(m.id) ?? []
+          return (
             m.id === hostParam ||
             normalizeText(m.name) === norm ||
-            (hosts?.linkedAliasesForCodexHost?.(m.id) ?? []).some(
-              (a) => normalizeText(a) === norm,
-            ),
-        )
-        return found?.id ?? null
+            aliases.some((a) => normalizeText(a) === norm) ||
+            normalizeText(m.name).includes(norm) ||
+            aliases.some((a) => normalizeText(a).includes(norm))
+          )
+        })
+        if (!matches.length) return null
+        const prodMatch = matches.find((m) => hosts?.getCodexHostPolicy(m.id).production)
+        return (prodMatch ?? matches[0]!).id
       }
     }
     const sessionId = typeof params.sessionId === 'string' ? params.sessionId.trim() : ''
@@ -1000,22 +1051,39 @@ export class CodexHostDelegationService {
   }
 
   private rememberSession(info: TrackedDelegation): void {
+    if (this.tracked.has(info.sessionId)) this.tracked.delete(info.sessionId)
     this.tracked.set(info.sessionId, info)
+    if (this.tracked.size > MAX_TRACKED_SESSIONS) {
+      const oldestKey = this.tracked.keys().next().value
+      if (oldestKey !== undefined) this.tracked.delete(oldestKey)
+    }
   }
 
-  private async resolveTrackedSession(sessionId: string): Promise<TrackedDelegation> {
+  /**
+   * Resolves session ownership and enforces per-host AI authorization BEFORE issuing any remote
+   * `readSession` network call. Prevents probing unauthorized hosts by guessing a sessionId.
+   */
+  private async resolveAuthorizedTrackedSession(sessionId: string): Promise<TrackedDelegation> {
     const id = sessionId.trim()
     if (!id) throw new Error('sessionId 不能为空')
     const cached = this.tracked.get(id)
-    if (cached) return cached
+    if (cached) {
+      this.resolveAuthorizedMachine(cached.machineId)
+      return cached
+    }
     const { sessions, provider } = this.requirePorts()
+    const knownMachineId = sessions.sessionMachineId?.(id) ?? null
+    if (!knownMachineId) {
+      throw new Error('找不到该远程会话或无法核实其所属主机，请先列出已授权主机的项目会话')
+    }
+    // Enforce host authorization & anti-self-loop BEFORE touching the remote host over the network.
+    const { machine } = this.resolveAuthorizedMachine(knownMachineId)
     const view = await sessions.readSession(id, false, true)
     const scopedId = scopedSessionId(view.session.id)
       ? view.session.id
       : sessionKey(view.session)
     const machineName =
-      provider.listMachines().find((m) => m.id === view.session.machineId)?.name ??
-      view.session.machineId
+      provider.listMachines().find((m) => m.id === view.session.machineId)?.name ?? machine.name
     const meta: TrackedDelegation = {
       sessionId: scopedId,
       machineId: view.session.machineId,
