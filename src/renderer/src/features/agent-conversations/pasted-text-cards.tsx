@@ -6,8 +6,10 @@ import { copyTextToClipboard } from '../../utils/clipboard'
 import {
   isLongPaste,
   parsePastedText,
+  parseProductMessage,
   pastedTextName,
   pastedTextStats,
+  productTargetLabel,
   type PastedTextFile,
 } from './pasted-text'
 import './pasted-text-cards.css'
@@ -277,6 +279,25 @@ function excerpt(text: string): string {
 
 /** A sent user text: attachments as cards; long text without boundaries starts collapsed. */
 export function UserMessageText({
+  text: value,
+  foldLong,
+}: {
+  text: string
+  foldLong?: boolean
+}): React.ReactElement {
+  const { text, target } = useMemo(() => parseProductMessage(value), [value])
+  if (!target) return <UserText text={value} foldLong={foldLong} />
+  return (
+    <div className="pasted-text-message">
+      <span className="message-product-target" title={target.path}>
+        {productTargetLabel(target)}
+      </span>
+      {text && <UserText text={text} foldLong={foldLong} />}
+    </div>
+  )
+}
+
+function UserText({
   text,
   foldLong = true,
 }: {

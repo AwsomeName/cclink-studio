@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, type KeyboardEvent } from 'react'
+import { parseProductMessage } from '@shared/pasted-text'
 import type { AgentMessage } from '../../types'
 
 export interface ComposerHistoryNavigation {
@@ -8,7 +9,9 @@ export interface ComposerHistoryNavigation {
 
 export function collectComposerHistory(messages: AgentMessage[]): string[] {
   return messages.flatMap((message) =>
-    message.role === 'user' && message.rawText.trim() ? [message.rawText] : [],
+    message.role === 'user' && message.rawText.trim()
+      ? [parseProductMessage(message.rawText).text]
+      : [],
   )
 }
 

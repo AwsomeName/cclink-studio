@@ -1293,6 +1293,7 @@ export function LocalAgentPanelController({
             showToast(error, 'error'),
           ),
           textareaRef: inputRef,
+          subject: activeConversation.productContext?.name,
           value: input,
           maxLength: MAX_AGENT_MESSAGE_LENGTH,
           onChange: handleInputChange,

@@ -111,6 +111,16 @@
 .pasted-text-message > .pasted-text-card {
   flex: none;
 }
+.message-product-target {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .pasted-text-toggle {
   padding: 0;
   border: 0;

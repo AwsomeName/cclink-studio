@@ -27,6 +27,7 @@ const empty: ProductView = {
   onRefresh: () => {},
   onSelect: () => {},
   onReveal: () => {},
+  onOverview: () => {},
 }
 const useProduct = create<ProductView>(() => empty)
 
@@ -164,6 +165,15 @@ function startSession(root: string, tabId: string, generation: number) {
     conversationId: useAgentStore.getState().activeConversationId,
     onSelect,
     onRefresh: observer.refresh,
+    // Leaving an object also releases the Agent binding. Its draft stays with the object.
+    onOverview: () => {
+      if (!current()) return
+      wanted = undefined
+      deferred = undefined
+      confirming = false
+      remember(null)
+      useProduct.setState((s) => ({ selected: null, notice: s.checking ? s.notice : '' }))
+    },
     onReveal: async (node) => {
       const relevant = () => {
         const state = useProduct.getState()

@@ -1,5 +1,12 @@
 import { it, expect } from 'vitest'
-import { switchProductComposer, productMessage } from './product-composer'
+import { switchProductComposer, productMessage, queuedEditBlock } from './product-composer'
+import {
+  messageSummary,
+  parsePastedText,
+  parseProductMessage,
+  userCopyText,
+  withPastedText,
+} from './pasted-text'
 import { createAgentConversationState } from './conversation-state'
 import {
   buildAgentConversationWorkspaceSnapshot,
@@ -81,4 +88,45 @@ it('parks one-shot files and images with the correct draft without serializing h
     ),
   )
   expect(saved).not.toMatch(/AQID|productAttachments|once"/)
+})
+
+it('keeps the target of a sent message apart from its text, title and attachments', () => {
+  const context = {
+    key: 'k',
+    name: '阅读页',
+    path: 'product/阅读页.yaml',
+    round: 'r1',
+    target: 'a',
+  }
+  const log = { id: 1, text: 'x\n'.repeat(60) }
+  const sent = productMessage(withPastedText('看一下', [log]), context)
+  expect(sent).toContain('product/阅读页.yaml')
+  // The attachment is still an attachment, not text spilled into the message.
+  expect(parsePastedText(sent).files).toEqual([log])
+  const { text, target } = parseProductMessage(sent)
+  expect(parsePastedText(text)).toEqual({ body: '看一下', files: [log] })
+  expect(target).toEqual({ name: '阅读页', path: 'product/阅读页.yaml', round: 'r1', target: 'a' })
+  expect(messageSummary(sent)).toBe('看一下')
+  expect(userCopyText(sent)).toBe('看一下\n\n' + log.text)
+  // A recalled message is retargeted, never given a second object.
+  const again = productMessage(sent, { ...context, name: '列表', target: 'b', round: null })
+  expect(parseProductMessage(again)).toMatchObject({ text, target: { name: '列表', target: 'b' } })
+  expect(again).not.toContain('阅读页.yaml"' + ',"round":"r1"')
+  const typed = '〔App 开发 · 当前讨论对象，仅供定位〕{"name":1}'
+  expect(parseProductMessage(typed)).toEqual({ text: typed, target: null })
+  const attachmentOnly = productMessage(withPastedText('', [log]), context)
+  expect(parsePastedText(parseProductMessage(attachmentOnly).text)).toEqual({
+    body: '',
+    files: [log],
+  })
+})
+
+it('returns a waiting message only to the object and round it was written for', () => {
+  const a = { key: 'a1', name: '阅读页', path: 'product/a', round: 'r1', target: 'a' }
+  const queued = productMessage('稍后处理', a)
+  expect(queuedEditBlock(queued, { ...a, path: 'product/moved' })).toBeNull()
+  expect(queuedEditBlock(queued, { ...a, round: 'r2' })).toContain('阅读页 · r1')
+  expect(queuedEditBlock(queued)).toContain('阅读页')
+  expect(queuedEditBlock('普通消息', a)).toContain('普通会话')
+  expect(queuedEditBlock('普通消息')).toBeNull()
 })

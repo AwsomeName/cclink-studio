@@ -1,6 +1,7 @@
 import { useAgentStore } from '../../stores/agent-store'
 import type { AgentConversationState } from './conversation-state'
 import type { ConversationRunController } from './conversation-run-controller'
+import { queuedEditBlock } from './product-composer'
 import { queuedSendReason } from './follow-up-actions'
 import type { QueueFacts } from './queued-message-list'
 
@@ -25,7 +26,14 @@ export function localMessageQueueModel(
         if (result.status === 'ignored') onError('任务状态已变化，消息未发送，请核对队列')
       },
     },
-    onEdit: (id) => useAgentStore.getState().editQueuedMessage(id, conversation.id),
+    onEdit: (id) => {
+      const store = useAgentStore.getState()
+      const current = store.conversations[conversation.id]
+      const item = current?.queuedMessages?.find((entry) => entry.id === id)
+      const blocked = item && queuedEditBlock(item.content, current?.productContext)
+      if (blocked) onError(blocked)
+      return !blocked && store.editQueuedMessage(id, conversation.id)
+    },
     onRemove: (id) => useAgentStore.getState().removeQueuedMessage(id, conversation.id),
     onResume: () => useAgentStore.getState().setMessageQueuePauseReason(null, conversation.id),
     onPause: (reason) =>

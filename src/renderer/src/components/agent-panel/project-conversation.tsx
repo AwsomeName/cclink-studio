@@ -91,6 +91,8 @@ type InputFacts = Pick<
   imageDraftKey?: string
   imageContext?: () => string
   compacting?: boolean
+  /** The object an idle composer is bound to, named in the input hint. */
+  subject?: string
   reply?: 'pending' | 'submitting'
   directSending?: boolean
   cancellingUpload?: boolean
@@ -191,11 +193,13 @@ export function composerPresentation(
           ? ['Enter 加入队列', shortcut && shortcut + ' 改变方向', 'Shift+Enter 换行']
               .filter(Boolean)
               .join(' · ')
-          : toolbar.onOpenResourceMenu
-            ? '继续提问，或用 @ 引用资源…'
-            : images && !imageRestriction(input)
-              ? '继续提问，或粘贴图片…'
-              : '继续提问…')
+          : input.subject
+            ? `围绕「${input.subject}」输入问题或修改意见，可用 @ 引用资源…`
+            : toolbar.onOpenResourceMenu
+              ? '继续提问，或用 @ 引用资源…'
+              : images && !imageRestriction(input)
+                ? '继续提问，或粘贴图片…'
+                : '继续提问…')
   const hint = full
     ? QUEUE_FULL
     : reply === 'submitting'

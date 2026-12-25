@@ -1,14 +1,32 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, writeFile, readFile, readdir, rename, cp, rm } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  cp,
+  rm,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 // A real isolated Studio window. No model calls or changes to the developer's workspace.
-const directory = await mkdtemp(join(tmpdir(), 'studio-app-development-'))
+// macOS 的临时目录经过软链，项目登记只接受真实路径。
+const directory = await realpath(await mkdtemp(join(tmpdir(), 'studio-app-development-')))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43600 + Math.floor(Math.random() * 800))
-const studio = createDevelopmentSmoke(import.meta.url, { directory })
+// --send additionally sends one short message through the developer's own Codex login.
+const send = process.argv.includes('--send')
+const shots = process.argv.find((arg) => arg.startsWith('--shots='))?.slice(8)
+const studio = createDevelopmentSmoke(import.meta.url, {
+  directory,
+  ...(send ? { requires: 'agent' } : {}),
+})
+const shot = (name) => shots && page.screenshot({ path: join(shots, name + '.png') })
 const workspace = join(studio.home, 'demo')
 const root = join(workspace, 'product')
 const a = join(root, '离线收藏')
@@ -105,6 +123,7 @@ try {
   await input.fill('核对离线体验')
   await select('列表')
   assert.equal(await input.inputValue(), '')
+  assert.match(await input.getAttribute('placeholder'), /围绕「列表」/)
   await input.fill('检查列表')
   await select('阅读页')
   assert.equal(await input.inputValue(), '核对离线体验')
@@ -124,7 +143,15 @@ try {
   await page.locator('.appdev-row.is-active').filter({ hasText: '阅读页' }).waitFor()
   assert.equal(await search.inputValue(), '')
   assert.equal(await input.inputValue(), '核对离线体验')
-  console.log('PASS: tree, tab, Agent, reverse reveal and draft switch')
+  await shot('screen')
+  await page.getByRole('button', { name: '总览', exact: true }).click()
+  await page.getByRole('heading', { name: '产品总览' }).waitFor()
+  assert.equal(await page.locator('.appdev-row.is-active').count(), 0)
+  assert.equal(await input.inputValue(), '')
+  await shot('overview')
+  await select('阅读页')
+  assert.equal(await input.inputValue(), '核对离线体验')
+  console.log('PASS: tree, tab, Agent, reverse reveal, overview and draft switch')
   await page.evaluate(async () => {
     const { useAgentStore } = await import('/src/stores/agent-store.ts')
     const state = () => useAgentStore.getState()
@@ -210,13 +237,30 @@ try {
     .filter({ hasText: '离线收藏' })
     .locator('.appdev-chevron')
     .click()
-  await rename(a, moved)
+  // Build output next to product/ must neither hide the tree nor delay a real move.
+  await mkdir(join(workspace, 'build'))
+  let building = true
+  const build = (async () => {
+    for (let n = 0; building; n++) {
+      await writeFile(join(workspace, 'build', `out-${n % 50}.js`), String(n))
+      await new Promise((resolve) => setTimeout(resolve, 15))
+    }
+  })()
+  await page.waitForTimeout(1500)
+  assert.match(await page.locator('.appdev-context:enabled strong').innerText(), /阅读页/)
+  // The second move lands while the scan caused by the first is due or running.
+  await rename(a, join(root, '中转'))
+  await page.waitForTimeout(130)
+  await rename(join(root, '中转'), moved)
   await page
     .locator('.appdev-detail')
     .getByText('product/阅读体验/收藏/screens/阅读页.yaml', { exact: false })
     .first()
     .waitFor()
   assert.equal(await input.inputValue(), '核对离线体验')
+  building = false
+  await build
+  console.log('PASS: move during a scan with continuous writes outside product/')
   await page.locator('.appdev-context').click()
   await page.locator('.appdev-row.is-active').filter({ hasText: '阅读页' }).waitFor()
   await cp(moved, a, { recursive: true })
@@ -265,6 +309,20 @@ try {
   )
   assert.deepEqual(await hash(), expectedAt('阅读体验/重命名'))
   console.log('PASS: restart after offline rename, restored selection and draft')
+  if (send) {
+    const composer = page.locator('[data-agent-panel-runtime="local"] textarea:visible').first()
+    await composer.fill('不调用工具。只回复当前讨论对象的名称和它的文件路径。')
+    await composer.press('Enter')
+    // Leaving the object right after sending must not change what was sent.
+    await page.locator('.appdev-row-name').filter({ hasText: '列表' }).first().click()
+    const sent = page.locator('.agent-message.user').last()
+    await sent.locator('.message-product-target').filter({ hasText: '阅读页' }).waitFor()
+    assert.doesNotMatch(await sent.innerText(), /仅供定位|"path"/)
+    const reply = page.locator('.agent-message.assistant:not(.streaming)').last()
+    await reply.filter({ hasText: '重命名/screens/阅读页.yaml' }).waitFor({ timeout: 120000 })
+    await shot('sent')
+    console.log('PASS: real reply for the object bound at send time')
+  }
 } catch (error) {
   if (page)
     console.error(

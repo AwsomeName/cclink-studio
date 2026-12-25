@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { waitingForStop, type QueueMessage } from './conversation-queue'
-import { parsePastedText } from './pasted-text'
+import { parsePastedText, parseProductMessage, productTargetLabel } from './pasted-text'
 import { IconSend } from '../../components/common/Icons'
 import './queued-message-list.css'
 
@@ -57,7 +57,8 @@ export function QueuedMessageList({
       {model.pauseReason ? <p role="status">{model.pauseReason}</p> : null}
       <ol>
         {model.items.map((item, index) => {
-          const { body, files } = parsePastedText(item.content)
+          const { text, target } = parseProductMessage(item.content)
+          const { body, files } = parsePastedText(text)
           const reason =
             model.resumeDisabledReason ||
             (model.dispatchId ? '正在等待上一条消息确认' : model.sendNow?.reason(item.id))
@@ -67,6 +68,7 @@ export function QueuedMessageList({
               <div className="agent-message-queue-content">
                 <span title={body}>{body || (files.length ? '文本附件' : '图片消息')}</span>
                 {files.length > 0 && <small>{files.length} 个文本附件</small>}
+                {target && <small title={target.path}>{productTargetLabel(target)}</small>}
                 {item.afterCancellation ? (
                   <small>
                     {item.afterCancellation.phase === 'waiting'

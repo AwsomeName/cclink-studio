@@ -1,3 +1,4 @@
+import { parseProductMessage, withProductTarget } from '@shared/pasted-text'
 import { draftMaterial, restoreMaterial } from './composer-material'
 import type { AgentConversationState } from './conversation-state'
 
@@ -52,9 +53,15 @@ export function switchProductComposer(
 
 // Capture once before queueing. A later selection must not retarget queued text.
 export function productMessage(text: string, context?: ProductContext) {
-  if (!context || !text) return text
-  const { name, path, round, target } = context
-  const suffix =
-    '\n\n〔App 开发 · 当前讨论对象，仅供定位〕' + JSON.stringify({ name, path, round, target })
-  return text.endsWith(suffix) ? text : text + suffix
+  return context && text ? withProductTarget(text, context) : text
+}
+
+/** A waiting message may only return to the composer of the object it was written for. */
+export function queuedEditBlock(content: string, context?: ProductContext): string | null {
+  const { target } = parseProductMessage(content)
+  if (target?.target === context?.target && (target?.round ?? null) === (context?.round ?? null))
+    return null
+  return target
+    ? `这条消息属于「${target.name} · ${target.round ?? '未分轮'}」，请先定位到该对象再编辑`
+    : '这条消息属于普通会话，请先离开 App 开发标签再编辑'
 }

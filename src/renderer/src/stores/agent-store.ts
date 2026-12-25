@@ -1,6 +1,7 @@
 import {
   switchProductComposer,
   type ProductContext,
+  queuedEditBlock,
 } from '../features/agent-conversations/product-composer'
 import {
   submissionMessage,
@@ -39,7 +40,7 @@ import {
 } from '../features/agent-conversations/image-retry-draft'
 import { MAX_AGENT_IMAGES } from '@shared/agent-image-limits'
 import { create } from 'zustand'
-import { messageSummary } from '../features/agent-conversations/pasted-text'
+import { messageSummary, parseProductMessage } from '../features/agent-conversations/pasted-text'
 import { RENDERER_WORK_CONVERSATION_SNAPSHOT } from '@shared/runtime-lag'
 import { recordRendererWork } from '../features/diagnostics/renderer-work-stats'
 import type {
@@ -2100,10 +2101,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     const edit = changeLocalWaiting(current, id, 'edit')
     if (!edit) return false
     const { item } = edit
+    // The queue row keeps its target. The composer shows only what the user wrote.
+    if (queuedEditBlock(item.content, current.productContext)) return false
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
-        input: item.content,
+        input: parseProductMessage(item.content).text,
         mountedResources: item.mountedResources,
         pendingImages: item.pendingImages,
         queuedMessages: edit.items,

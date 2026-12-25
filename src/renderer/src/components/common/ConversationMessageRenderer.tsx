@@ -33,7 +33,11 @@ import {
 } from '../../features/context-actions/context-menu-trigger'
 import { ConversationMarkdown, markdownPreviewText } from './ConversationMarkdown'
 import { MessageImagePreview } from '../../features/agent-conversations/message-image-preview'
-import { parsePastedText, userCopyText } from '../../features/agent-conversations/pasted-text'
+import {
+  parsePastedText,
+  parseProductMessage,
+  userCopyText,
+} from '../../features/agent-conversations/pasted-text'
 import { UserMessageText } from '../../features/agent-conversations/pasted-text-cards'
 import { useAgentStore } from '../../stores/agent-store'
 import { useAppPageStore } from '../../stores/app-page-store'
@@ -153,7 +157,11 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
         .flatMap((block) =>
           block.type !== 'text'
             ? []
-            : [message.role === 'user' ? parsePastedText(block.text).body : block.text],
+            : [
+                message.role === 'user'
+                  ? parsePastedText(parseProductMessage(block.text).text).body
+                  : block.text,
+              ],
         )
         .join('\n\n')
   const hasAuthor = message.role === 'assistant'

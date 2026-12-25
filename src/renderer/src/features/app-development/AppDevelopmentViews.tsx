@@ -10,6 +10,7 @@ export type AppDevelopmentViewProps = {
   onSelect: (node: ProductNode) => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
+  onOverview: () => void
   revealVersion: number
 }
 
@@ -539,7 +540,7 @@ function Overview({
     <>
       <header className="appdev-detail-head">
         <div className="appdev-heading">
-          <h1>{isError ? '产品资料读取失败' : isEmpty ? '还没有功能资料' : '产品概览'}</h1>
+          <h1>{isError ? '产品资料读取失败' : isEmpty ? '还没有功能资料' : '产品总览'}</h1>
           <p>{summary}</p>
         </div>
         <RefreshButton onRefresh={onRefresh} />
@@ -586,6 +587,7 @@ function NodeDetail({
   onSelect,
   onRefresh,
   onReveal,
+  onOverview,
 }: {
   node: ProductNode
   isLive: boolean
@@ -594,6 +596,7 @@ function NodeDetail({
   onSelect: (node: ProductNode) => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
+  onOverview: () => void
 }): ReactElement {
   const parents = isLive ? ancestorsOf(node, index) : []
   const children = isLive ? (index.children.get(node.key) ?? []) : []
@@ -628,6 +631,9 @@ function NodeDetail({
   return (
     <>
       <div className="appdev-objectbar">
+        <button type="button" className="appdev-button" onClick={onOverview}>
+          总览
+        </button>
         <nav className="appdev-breadcrumb" aria-label="对象位置">
           {parents.map((parent) => (
             <span key={parent.key}>
@@ -771,6 +777,7 @@ export function AppDevelopmentDetail({
   onSelect,
   onRefresh,
   onReveal,
+  onOverview,
 }: AppDevelopmentViewProps): ReactElement {
   const nodes = snapshot?.nodes ?? NO_NODES
   const index = useMemo(() => buildIndex(nodes), [nodes])
@@ -812,6 +819,7 @@ export function AppDevelopmentDetail({
               onSelect={onSelect}
               onRefresh={onRefresh}
               onReveal={onReveal}
+              onOverview={onOverview}
             />
           </>
         ) : (
