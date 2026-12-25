@@ -1,112 +1,210 @@
+<div align="center">
+
+<img src="resources/icon.png" alt="CCLink Studio" width="88" height="88" />
+
 # CCLink Studio
 
-**以项目为中心，和 AI 在同一个本地工作台里完成工作。**
+**本地优先的开源 AI 桌面工作台——以项目为中心，让文档、网页、终端、工程工具与多后端 Agent 同台协作。**
 
-[![GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/AwsomeName/cclink-studio)
-[![Electron](https://img.shields.io/badge/Electron-43.1-47848F)](https://www.electronjs.org/)
+[![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-2563eb.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/AwsomeName/cclink-studio?label=Release&color=16a34a)](https://github.com/AwsomeName/cclink-studio/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-111827.svg)](https://github.com/AwsomeName/cclink-studio/releases/latest)
+[![Electron](https://img.shields.io/badge/Electron-43-47848F.svg)](https://www.electronjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6.svg)](https://www.typescriptlang.org/)
 
-[下载 macOS Apple Silicon 版](https://github.com/AwsomeName/cclink-studio/releases/latest) · [从源码启动](#快速开始) · [功能文档](#文档)
+<p>
+  <a href="https://github.com/AwsomeName/cclink-studio/releases/latest"><strong>下载 macOS 安装包</strong></a>
+  ·
+  <a href="#核心能力">核心能力</a>
+  ·
+  <a href="#多后端-agent-与算力位">多后端 Agent</a>
+  ·
+  <a href="#跨机与远端协同">跨机与远端</a>
+  ·
+  <a href="#快速开始">快速开始</a>
+  ·
+  <a href="#文档导航">文档导航</a>
+</p>
 
-打开本地目录，边看资料、边写文档，与 Agent 协作处理手头的工作。本地工作台免费，免 CCLink 登录；模型使用你自己的账号或 API，远程服务按需登录。
+> **本地能力永久免费且免登录** · **BYO AI（使用你自己的账号或 API）** · **远程服务按需开启**
+
+</div>
+
+<br />
 
 ![CCLink Studio：多项目工作空间、本地文件树、内嵌浏览器和右侧 Agent 会话列表](docs/images/readme/browser-workspace.jpg)
 
-*真实工作台（v0.1.134）：顶部切换项目，左侧管理文件，中央阅读网页，右侧保留会话。点击图片可查看完整界面。*
+<div align="center">
+  <sub>真实工作台（v0.1.134）：顶部切换项目，左侧管理文件与能力入口，中央并排浏览网页与文档，右侧持续协作对话。</sub>
+</div>
 
-## 在一个工作空间里完成工作
+---
 
-### 文档就在手边，Agent 共享工作上下文
+## 为什么选择 CCLink Studio
 
-从本地文件树打开 Markdown，直接编辑并保存。把当前文档、文件或任务资源提供给 Agent，让讨论围绕实际材料展开。新建本地会话默认使用 Codex，也可选择 Studio 内置 Claude（自配 API）或本机 Claude（你自己的登录）；文件访问与工具操作沿用 Studio 的授权边界。
+大多数 AI 工具只提供一个聊天框，而真实工作分散在文件树、文档、浏览器、终端、原理图与多台设备之间。CCLink Studio 把这些现场整合进同一个桌面工作台：
 
-![CCLink Studio Markdown 编辑器：本地文件、文档与 Agent 协作](promotion/assets/screenshots/studio-writing.jpg)
+| 设计支柱 | 你能得到的体验 |
+| --- | --- |
+| **以工作空间为中心** | 打开任意本地目录即成项目工作空间，内置「我的空间」「我的公司」「项目管理」三大固定入口；文件树、标签页、布局与会话状态按工作空间隔离并自动恢复。 |
+| **上下文就在手边** | 当前编辑的 Markdown、打开的网页、终端输出、PCB 图纸、数据源记录均可直接挂载给 Agent；对话里的 shell 代码块可一键送入真实本地终端运行并接管输入。 |
+| **Local-First，零厂商锁定** | 单仓库独立运行，不强绑定任何云账号；多套本机 Agent 后端自由切换，凭证仅存于本机（不依赖系统钥匙串），远程能力全部按需开启且失败不影响本地使用。 |
 
-*文档演示截图（v0.1.118）：本地 Markdown 与待发送的 Agent 指令。*
+---
 
-[文档编辑](docs/features/document-editor.md) · [Agent 系统](docs/features/agent-system.md)
+## 核心能力
 
-### 查资料与写作，不必离开工作台
+### 1. 文档、内嵌浏览器与真实终端一体化
 
-浏览器与文档作为标签页并排管理。打开参考网页、切回草稿，或把网页作为 Agent 的操作目标；需要自动化时，在用户监视与权限约束下使用 Playwright。
+把资料查阅、文档写作、代码与命令执行放在同一个窗口内完成，不必在十几个应用之间来回切屏。
 
-[浏览器自动化](docs/features/browser-automation.md)
+- **Markdown 与多格式工作区**：基于 Tiptap / ProseMirror 的所见即所得与 CodeMirror 源码编辑，支持自动保存、外部修改冲突保护、本地图片管理，以及 PDF / XLSX / PPTX 只读预览。
+- **内嵌 Chromium 与按需 Playwright 自动化**：参考网页与草稿标签页并排展示；需要自动化操作时，在可见窗口与用户权限边界内调用 Playwright，支持多账号 Session 隔离与网页截图。
+- **交互式本地终端与 Git**：内置基于 `node-pty` 的本地 Terminal，支持在会话代码块中直接运行命令并切回终端交互输入；内置左下角 Git 状态、Diff、提交推送与项目同步。
+- **语音输入与本地朗读**：内置语音转写及基于 Kokoro 的本地离线 TTS 朗读，支持 Markdown、网页选区与对话消息朗读。
 
-### 打开 PCB，图纸与讨论并排看
+<table>
+  <tr>
+    <td width="50%">
+      <img src="promotion/assets/screenshots/studio-writing.jpg" alt="Markdown 编辑器与 Agent 协作" />
+      <br />
+      <sub><strong>文档与 Agent 同屏协作</strong>（演示截图，v0.1.118）：本地文件树、Markdown 草稿与上下文挂载。</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/images/readme/conversation-terminal.png" alt="对话代码块一键运行并接入真实终端" />
+      <br />
+      <sub><strong>代码块直连本地 PTY</strong>（Electron 验收截图，v0.1.131）：支持程序等待输入时由用户在终端接管。</sub>
+    </td>
+  </tr>
+</table>
 
-直接查看 Altium 原理图、PCB 与工程引用，无需离开工作空间。支持缩放、平移和 PCB 图层切换；在同一界面里对照图纸与 Agent 的分析，梳理元件、连接和项目资料。
+相关文档：[文档编辑器](docs/features/document-editor.md) · [浏览器自动化](docs/features/browser-automation.md) · [会话代码块运行命令](docs/features/conversation-command-run.md) · [本地朗读](docs/features/local-tts.md) · [统一上下文操作](docs/features/context-action-system.md) · [可配置快捷键](docs/features/configurable-keybinding-system.md)
+
+---
+
+### 2. 多后端 Agent 与算力位
+
+CCLink Studio 不绑定单一模型厂商，也不替你代持模型服务。所有 Agent 后端在主进程走同一套权限与工具授权体系，支持算力位菜单切换、额度池观测、待发送消息队列与模型用量分析。
+
+| 后端 | 定位与凭证来源 | 隔离与说明 |
+| --- | --- | --- |
+| **本机 Codex（默认）** | 连接本机已安装的 Codex CLI，使用其自有登录与账号额度 | 新建本地会话默认后端；缺少 CLI 或认证无效时明确提示，不静默回退 |
+| **Studio 内置 Claude** | 在 `设置 > Agent` 配置 API 地址与 API Key，独立于本机 Claude 登录 | 凭证存于应用 `userData/credentials/credentials.json`；支持 `managed` / `system` / `custom` Runtime |
+| **本机 Claude** | 调用本机已安装的 `claude` 及其自身登录（含订阅） | 与内置 Claude 完全隔离，Studio 不读取、不复制其凭证 |
+| **本机 agy** | 接入本机 Antigravity CLI，支持算力位菜单切换、额度池观测与接手 | 支持常规读写与命令执行、重启后续聊 |
+| **OpenCode** | 按需配置与使用的外部 Agent 后端 | 统一纳入组件与会话管理 |
+
+除日常对话外，还提供结构化协作形态：
+
+- **Bot 与交办**：在项目内创建持续负责事务的 Bot，约定目标与完成条件后推进任务、卡住时向用户请示（当前自动执行仅支持调研类交办）。
+- **工作模式与任务文件**：内置五种短工作（`.work.md`）与长期任务（`.longterm.md`），并支持在本地项目自定义逐条评审或供应商比选模式。
+- **模型用量与诊断**：按工作空间、类别与模型维度统计已观测的调用与 Token 消耗。
+
+相关文档：[Agent 系统](docs/features/agent-system.md) · [Bot 与交办](docs/features/ai-employees.md) · [工作模式](docs/features/work-modes.md) · [自定义工作模式](docs/features/custom-work-modes.md) · [模型用量](docs/features/model-usage.md)
+
+---
+
+### 3. 硬件、EDA、3D 与真机设备
+
+不止服务软件研发，也能在同一工作台里协同处理硬件原理图、电路板、结构件与 Android 真机。
+
+- **KiCad 原理图与 PCB 编辑**：直接在 Studio 内打开并编辑 KiCad 原理图与电路板，支持布局布线、ERC / DRC 与生产文件导出（校验与导出调用本机 KiCad；未安装 KiCad 时仍可查看、编辑和保存，并标明未经校验）。
+- **Altium & Gerber 只读预览**：直接缩放、平移和切换 PCB 图层，对照板图与 Agent 梳理元件、连接关系和项目资料。
+- **STEP 结构件与 3D 建模**：支持 STEP 结构预览、曲面开槽与 AI 辅助自由建模。
+- **Android 真机连接 & 本地数据源**：通过 `@yume-chan/adb` 与 `scrcpy` 连接用户自有 USB / Wi-Fi ADB 真机（不下载 SDK、不创建模拟器）；支持只读查询用户本机配置的数据源。
 
 ![CCLink Studio Altium PCB 只读预览：板图、尺寸标注和右侧 Agent 项目解读](docs/images/readme/pcb-agent.jpg)
 
-*真实工作台（v0.1.134）：PCB 预览与 Agent 解读并排展示。图纸只读，不包含电路编辑、规则检查或制造校验。*
+<div align="center">
+  <sub>真实工作台（v0.1.134）：Altium PCB 只读预览与右侧 Agent 项目解读并排展示（不含电路编辑、规则检查或制造校验）。</sub>
+</div>
 
-KiCad 工程可以直接在 Studio 里编辑：画原理图、摆放和布线、运行 ERC/DRC、导出生产文件。ERC/DRC、保存校验和导出需要本机装有 KiCad；没装时仍可查看、编辑和保存，但会标明未经校验。
+相关文档：[Altium 图纸预览](docs/features/altium-readonly-preview.md) · [KiCad 原理图](docs/features/kicad-schematic-editor.md) · [KiCad 电路板](docs/features/kicad-board-editor.md) · [STEP 结构设计](docs/features/step-product-design.md) · [Android 真机](docs/features/agent-device.md) · [数据源](docs/features/data-sources.md)
 
-[Altium 图纸预览](docs/features/altium-readonly-preview.md) · [KiCad 原理图](docs/features/kicad-schematic-editor.md) · [KiCad 电路板](docs/features/kicad-board-editor.md)
+---
 
-### 文章发布，看得见每一步
+### 4. 三大固定空间与可观测内容运营
 
-围绕原稿、账号和目标平台组织发布任务，把执行步骤、等待原因及核验结果显示在工作台里。发布后继续检查平台页面，保留可查看的执行与结果记录。
+左侧导航支持一键收展与「全部」能力面板，并固定提供三个高频工作入口，与普通本地项目共享同一套工作空间切换、会话绑定与现场恢复机制：
+
+| 固定入口 | 核心用途 |
+| --- | --- |
+| **我的空间** | 个人笔记与记忆、日常提醒、饮食记录、科技日报 |
+| **我的公司** | 公司经营与账目、内容独立创作、分步可观测文章发布、手机真机已安装 App 投递、已发布作品的只读运营数据采集 |
+| **项目管理** | 只读查看已连接的研发总览、产品与项目详情、每日 Markdown 项目文档、GitHub 提交与发布进度 |
 
 ![CCLink Studio 文章发布：分步执行计划、公开页面图片核验及 Agent 执行记录](artifacts/article-day192-20260922/toutiao-plan-result.jpeg)
 
-*历史实测截图（v0.1.94）：一条头条发布任务的步骤与公开页面核验记录。实际发布需要对应账号和文章授权。*
+<div align="center">
+  <sub>历史实测截图（v0.1.94）：文章发布采用分步可观测执行计划，展示步骤状态、等待原因与公开页面核验结果（实际发布需用户账号与文章授权）。</sub>
+</div>
 
-[发布执行与核验](docs/features/article-publishing-observable-execution-protocol.md)
+相关文档：[个人与公司空间](docs/features/personal-company-spaces-product-design.md) · [项目管理](docs/design/project-management-2026-12-16/README.md) · [文章发布执行协议](docs/features/article-publishing-observable-execution-protocol.md) · [左侧导航](docs/features/unified-left-navigation.md) · [项目同步](docs/features/project-sync-product-design.md)
 
-### 对话里的命令，接到真实终端
+---
 
-在支持的本地会话中，直接运行代码块里的 shell 命令，再从同一代码块查看对应终端。程序需要输入时，切到 Terminal 接管，不必反复复制命令。
+### 5. 跨机与远端协同
 
-![CCLink Studio 会话命令：右侧代码块的查看终端入口与中央交互式 Terminal](docs/images/readme/conversation-terminal.png)
+所有远程与跨机能力均为**可选模块**，按需启用；未配置、离线或远端异常时，本地工作台始终完整可用。
 
-*真实 Electron 验收截图（v0.1.131）：演示程序等待输入，用户在 Terminal 输入后得到回显。会话内容使用测试夹具，命令在真实本地 PTY 中执行。*
+| 通道 | 是否需要 CCLink 登录 | 主要能力与边界 |
+| --- | --- | --- |
+| **Hosts / SSH 与远程桌面** | 不需要 | 集中管理本机与 SSH 主机、导入 SSH 配置、打开远程终端与 noVNC 远程桌面标签页 |
+| **CodexHost 远程项目** | 不需要 | 配对连接你自己的 CodexHost，打开远端项目、浏览/搜索/预览/下载文件（远程文件只读）、对话、审批、停止与只读终端挂载 |
+| **CCLink 托管远程服务** | 按需登录 | 账号登录与远程连接解耦；连接已配对的远程 Agent（开源端见 [`AwsomeName/agent`](https://github.com/AwsomeName/agent)），提供远程工作空间文件操作、远程会话与远程 PTY |
 
-[会话代码块运行命令](docs/features/conversation-command-run.md)
+相关文档：[CodexHost 远程项目与对话](docs/features/codexhost-integration.md)
 
-### 还可以做什么
+---
 
-| 场景 | 你可以做的事 |
+## 技术栈与安全架构
+
+CCLink Studio 严格启用 `contextIsolation` 并禁用 `nodeIntegration`。渲染进程不得直连 Node.js 或文件系统，所有跨进程调用均经 `preload` 白名单与 Zod 契约校验后交由主进程服务执行。
+
+```mermaid
+flowchart LR
+  subgraph Renderer["Renderer 进程 (React 19 + TypeScript + Zustand)"]
+    UI["工作台 UI · Markdown(Tiptap) · 预览 · Agent 面板 · 终端视图"]
+  end
+
+  subgraph Preload["Preload 边界 (contextBridge + 类型化契约)"]
+    Bridge["白名单 API · 不暴露 Token / UserSig"]
+  end
+
+  subgraph Main["Electron Main 进程 (唯一权限与状态裁决层)"]
+    Local["本地服务: FS · Git · Terminal(node-pty) · Browser(CDP) · ADB · TTS"]
+    Agents["Agent 宿主: Codex · 内置/本机 Claude · agy · OpenCode · MCP 授权"]
+    Remote["可选远端域: Hosts/SSH · CodexHost · CCLink Remote"]
+  end
+
+  UI <--> Bridge
+  Bridge <--> Local
+  Bridge <--> Agents
+  Bridge <--> Remote
+```
+
+| 层级 | 核心技术 |
 | --- | --- |
-| 把事情交给 Bot | 在项目里新建 Bot，约定目标和完成条件后由它持续推进，卡住时再找你；目前自动执行只支持调研类。[Bot 与交办](docs/features/ai-employees.md) |
-| 选择项目能力 | 点左上角「全部」查找并打开能力，固定常用项、调整顺序。交办和 Bot 保留直达入口。本地项目可新建逐条评审或供应商比选。[左侧导航](docs/features/unified-left-navigation.md) · [自定义工作模式](docs/features/custom-work-modes.md) |
-| 继续已有工作 | 从项目找回工作和成果。硬件生产和周期值守可从「全部」或命令面板打开。[工作模式与任务文件](docs/features/work-modes.md) |
-| 管理个人、公司和项目资料 | 从「我的空间」「我的公司」处理日常资料，从「项目管理」只读查看已连接的研发汇总。[个人与公司](docs/features/personal-company-spaces-product-design.md) · [项目管理](docs/design/project-management-2026-12-16/README.md) · [项目同步](docs/features/project-sync-product-design.md) |
-| 查看模型用量 | 查看已观测的调用与 Token 用量，按工作空间、类别和模型分析。[模型用量](docs/features/model-usage.md) |
-| 连接自己的设备与数据 | 连接 USB / Wi-Fi ADB Android 真机，或只读查询用户配置的数据源。[Android](docs/features/agent-device.md) · [数据源](docs/features/data-sources.md) |
-| 继续远程工作 | 按需登录 CCLink，连接已配对的远程 Agent，使用远程文件、会话和 Terminal；本地工作台独立可用。 |
-| 连接自己的 CodexHost | 免 CCLink 登录，打开另一台电脑上的项目，浏览文件（只读），并与那里的 Agent 对话、审批和停止。[CodexHost](docs/features/codexhost-integration.md) |
+| 桌面与构建 | Electron 43 · electron-vite · Vite · pnpm |
+| 前端框架 | React 19 · TypeScript 5（严格模式）· Zustand |
+| 编辑与可视化 | Tiptap / ProseMirror · CodeMirror 6 · xterm.js · Three.js · PDF.js |
+| 自动化与设备 | Playwright over CDP · `node-pty` · `@yume-chan/adb` + `scrcpy` + `agent-device` |
+| 协议与语音 | `@modelcontextprotocol/sdk` · Zod · `sherpa-onnx-node`（Kokoro TTS） |
 
-<details>
-<summary>项目定位与完整能力边界</summary>
-
-CCLink Studio 是 CCLink 唯一桌面 App。这个仓库承载可以从源码直接运行的本地工作台，以及可选的 CCLink 远程客户端配套。本地工作空间、Agent、浏览器、Markdown 编辑、Terminal、数据源和 Android 始终免费且不要求登录。
-
-CCLink 云服务和远程 Agent runtime 仍由各自既有部署与 NPM 发布链路承接；本仓库不内置服务秘密、支付、签名、公证或发布凭证。
-
-## 能力边界
-
-| 能力                                   | Studio 状态  | 说明                                                                        |
-| -------------------------------------- | ------------ | --------------------------------------------------------------------------- |
-| 内嵌浏览器 + Playwright 自动化         | 保留         | Electron 内嵌 Chromium，Agent 可在用户监视下操作网页。                      |
-| Markdown 编辑器                        | 保留         | Tiptap/ProseMirror，本地文件读写。                                          |
-| 本地 Agent 面板                        | 保留         | 新本地会话默认 Codex；可选内置 Claude（自配 API）或本机 Claude（自己登录）。 |
-| Bot 与交办                             | 本地能力     | Bot 归属项目并持续负责交办；当前自动执行只支持调研类交办。                  |
-| KiCad 原理图与电路板                   | 本地能力     | 在 Studio 内编辑；本机 KiCad 只作后台引擎。                                 |
-| CodexHost 远程项目                     | 可选         | 连接用户自己的 CodexHost，不需要 CCLink 登录；远程文件只读。                |
-| 本地文件和工作空间                     | 保留         | 本地目录浏览、文件读写、workspace state 恢复。                              |
-| 统一上下文操作                         | 保留         | 右键、键盘和命令入口复用同一命令事实源，按对象贡献操作并提供脱敏诊断。      |
-| Terminal                               | 本地与远程   | 本地 shell 免登录；远程 PTY 只通过绑定工作空间的 CCLink adapter 接入。      |
-| 数据源只读查询                         | 保留         | 本地配置用户自有数据源，不内置官方云。                                      |
-| Android 真机连接                       | 保留本地能力 | 通过用户自有 USB 或 Wi-Fi ADB 真机运行。                                    |
-| CCLink Account / Device / Message 网络 | 可选内置域   | 只在用户打开远程入口后登录、连接；失败不影响本地能力。                      |
-| 远程工作空间、文件和 Agent 会话        | 可选内置域   | 支持文件读写与远程 Agent；复用统一 Workspace、Tab 和 Terminal 生命周期。    |
-| 订阅、配额和付费安全边界               | 云服务负责   | 客户端只能显示提示；当前付费门禁尚未经服务端闭环验证。                      |
-| 桌面支付、WebDAV、托管设备服务         | 不迁移       | 云端部署与远程 Agent NPM 独立；签名、公证只在受保护的 Release runner 执行。 |
-
-</details>
+---
 
 ## 快速开始
+
+### 方式 A：下载安装包（macOS Apple Silicon）
+
+前往 [GitHub Releases](https://github.com/AwsomeName/cclink-studio/releases/latest) 下载最新的 `cclink-studio-<version>-arm64.dmg`。
+
+- 正式 Release 在受保护的 GitHub Actions 环境中完成 Developer ID 签名与 Apple 公证。
+- 启动后即可免登录使用全部本地能力，并在应用内检查稳定通道更新。
+
+### 方式 B：从源码运行
+
+**环境要求**：`macOS 13+` · `Node.js 20+` · `pnpm 9+`（仓库声明 `pnpm@11.5.0`）
 
 ```bash
 git clone https://github.com/AwsomeName/cclink-studio.git
@@ -115,122 +213,104 @@ pnpm install
 pnpm dev
 ```
 
-也可以使用项目脚本独立启动/重启后台开发进程：
+使用内置脚本管理后台开发进程（`pnpm studio:start` 会在缺少 `node_modules` 时自动安装依赖）：
 
 ```bash
-pnpm studio:start
-pnpm studio:status
-pnpm studio:logs
-pnpm studio:stop
+pnpm studio:start    # 启动或重启后台开发进程
+pnpm studio:status   # 查看运行状态
+pnpm studio:logs     # 查看日志
+pnpm studio:stop     # 停止进程
 ```
 
-`pnpm studio:start` 是本地实测入口，会在缺少 `node_modules` 时先安装依赖，然后重启后台开发进程并输出状态。等价脚本入口是 `bash scripts/studio.sh start`。
+### 环境配置说明
 
-本地打包入口：
+<details>
+<summary><strong>Agent 后端与 Runtime 说明</strong></summary>
+
+- **默认后端（本机 Codex）**：需本机已安装兼容版本 Codex CLI 并完成登录；缺失或未登录时会明确提示，不自动切换到其他后端。
+- **Claude 双通道隔离**：
+  - **Studio 内置 Claude**：在 `设置 > Agent` 配置模型提供商、API 地址与 API Key；API Key 由主进程 `CredentialService` 写入 `userData/credentials/credentials.json`，不进入工作空间、普通设置或诊断日志。
+  - **本机 Claude**：使用本机已安装的 `claude` 与你自己的登录，Studio 不读取或复制其凭证。
+- **薄安装包策略**：安装包不内置 Claude Runtime（[ADR 0010](docs/decisions/0010-thin-runtime-package.md)）。新安装默认指向 Studio 托管的固定版本（`managed`），首次使用需在 `设置 > 组件管理` 点击“安装并启用”（[ADR 0051](docs/decisions/0051-managed-claude-runtime-default.md)）。
+- 详见 [ADR 0022](docs/decisions/0022-codex-default-local-runtime.md)、[ADR 0050](docs/decisions/0050-two-claude-lanes-and-local-agent-credentials.md)、[Codex 验收](docs/testing/codex-default-local-agent.md) 与 [Claude 认证隔离](docs/testing/claude-auth-isolation.md)。
+
+</details>
+
+<details>
+<summary><strong>Android 真机环境说明</strong></summary>
+
+- 仅支持用户自有 USB 或 Wi-Fi ADB 真机；CCLink Studio 不下载 Android SDK、不创建 AVD、不启动模拟器，也不依赖托管设备服务。
+- 本机缺少 `adb` 时，应用照常启动，Android 能力自动降级为不可用，并提示配置本机 `ANDROID_HOME` / `ANDROID_SDK_ROOT`。
+
+</details>
+
+---
+
+## 本地打包、验证与仓库结构
 
 ```bash
+# 类型检查、代码规范、单测、边界校验与构建
+pnpm verify
+
+# 独立桌面壳冒烟检查（无登录状态下验证本地核心闭环）
+pnpm smoke:standalone
+
+# 本地生成 Apple Silicon arm64 验收包（ad-hoc 签名，产出位于 dist/）
 pnpm package:local
 ```
 
-Studio 本地打包只生成 `dist/` 下的 Apple Silicon arm64 验收产物，产品名固定为
-`CCLink Studio 开源版`。本地包使用 ad-hoc 签封，不包含 Developer ID
-签名、公证、上传或生产 API 注入，也不会修改版本号。打包前后的目标校验见
-[`docs/ops/package-target-check.md`](docs/ops/package-target-check.md)。
-
-本仓库默认启动不依赖 `cclink-dev`、`chat-cc/deploy` 或 `chat-cc/Agent`。缺少 CCLink 服务配置时，远程入口明确降级，但本地功能仍完整可用。
-
-验证本地桌面壳是否可独立使用：
-
-```bash
-pnpm smoke:local
-pnpm smoke:ui
-pnpm smoke:workflow
-pnpm smoke:restore
-pnpm smoke:standalone
-```
-
-冒烟检查会启动 Electron、连接真实 renderer，并验证无登录状态下的本地身份、设置、文件系统、浏览器、Agent 状态、Terminal、Android 降级路径、统一上下文操作、本地工作区、Markdown 保存、Terminal cwd 闭环，以及 `lastWorkspacePath` 启动自动恢复。`pnpm smoke:standalone` 会串联全部本地桌面壳冒烟。
-
-### 系统要求
-
-- macOS 13+
-- Node.js 20+
-- pnpm 9+
-
-### Android
-
-Android 能力只面向用户自有 USB 或 Wi-Fi ADB 真机。CCLink Studio 不下载 Android SDK、不创建 AVD、不启动模拟器，也不依赖托管设备服务。
-
-本地没有 `adb` 时，应用仍应正常启动；设备能力会降级为不可用，并提示连接本机已有 Android SDK/adb 或设置 `ANDROID_HOME` / `ANDROID_SDK_ROOT`。
-
-### Agent
-
-CCLink Studio 不提供模型服务。新建本地会话默认连接本机 Codex，使用 Codex 自己的
-ChatGPT 文件登录与账号额度；需要本机已安装兼容版本并完成登录。缺少 CLI 或不支持的
-认证方式会明确报错，不自动切换到其他后端。已有 Claude 会话保留原绑定。
-
-Claude 有两套，彼此独立，在首条消息前从 Agent 选择器切换，鉴权失败不会互相回退：
-
-- **Studio 内置 Claude**：需要在 `设置 > Agent` 配置模型提供商、API 地址和 API Key，不使用本机
-  Claude 的订阅登录。
-- **本机 Claude**：使用你本机已安装的 `claude` 和它自己的登录（含订阅），Studio 不读取或复制其凭证。
-
-内置 Claude 可以选择 `managed`、`system` 或 `custom` Runtime 来源。
-API Key 由主进程 `CredentialService` 保存到
-Electron `userData/credentials/credentials.json`，不会写入工作空间、普通设置或
-诊断日志。
-
-安装包不包含 Claude Runtime（[ADR 0010](docs/decisions/0010-thin-runtime-package.md)）。新安装默认使用
-Studio 管理的固定版本（`managed`），需要在 `设置 > 组件管理` 点击“安装并启用”后才能使用；
-已有安装保留原来的选择（[ADR 0051](docs/decisions/0051-managed-claude-runtime-default.md)）。
-
-当前默认后端与认证边界见 [ADR 0022](docs/decisions/0022-codex-default-local-runtime.md) 和
-[ADR 0050](docs/decisions/0050-two-claude-lanes-and-local-agent-credentials.md)；
-实测范围见 [Codex 验收](docs/testing/codex-default-local-agent.md) 与
-[Claude 认证隔离](docs/testing/claude-auth-isolation.md)。
-
-## 仓库结构
+> 本地打包产物名固定为 `CCLink Studio 开源版`，不包含 Developer ID 签名、Apple 公证或生产发布配置。详见 [`docs/ops/package-target-check.md`](docs/ops/package-target-check.md) 与 [`docs/ops/local-smoke-check.md`](docs/ops/local-smoke-check.md)。
 
 ```text
 cclink-studio/
-├── docs/                  # 当前架构、开发和功能文档
-├── scripts/               # 本地开发和本地打包脚本
+├── docs/                  # 架构宪法、ADR 决策记录、功能设计与验收文档
+├── scripts/               # 开发启动、冒烟测试、边界校验与本地/正式发布脚本
 ├── src/
-│   ├── main/              # Electron 主进程与本地服务
-│   ├── preload/           # contextBridge 白名单 API
-│   ├── renderer/          # React 工作台 UI
-│   └── shared/            # 跨进程共享 contract
-├── electron-builder.yml   # Studio 本地打包配置，不包含生产发布凭证
+│   ├── main/              # Electron 主进程、本地服务、Agent 宿主与可选远端域
+│   ├── preload/           # contextBridge 白名单 API 暴露层
+│   ├── renderer/          # React 工作台界面与前端状态管理
+│   └── shared/            # 跨进程共享 IPC 契约与 Zod Schema
+├── electron-builder.yml   # 开源本地打包配置（不含官方发布凭证）
 └── package.json
 ```
 
-## 相关实现位置
+---
 
-当前不存在额外拆分出的云端或 Agent 独立项目。
+## 能力边界与项目定位
 
-以下是维护者机器上的相关仓库，运行本仓库不需要它们：
+<details>
+<summary><strong>展开查看完整能力边界与独立组件说明</strong></summary>
 
-- `cclink-dev`：迁移期只读参考与云端/发布运维工作区，不拥有第二套桌面源码或发布入口。
-- `/Users/apple/Desktop/chat-cc/deploy`：CCLink 云函数和账号体系。
-- `/Users/apple/Desktop/chat-cc/Agent`：CCLink Agent runtime。
+CCLink Studio 是 CCLink 唯一的 GPL-3.0-only 开源桌面应用。本仓库支持单仓独立运行，不依赖任何外部私有仓库或托管服务配置；云端服务与远程 Agent（[`AwsomeName/agent`](https://github.com/AwsomeName/agent) / npm `chatcc-agent`）独立维护与发布。
 
-## 文档
+| 能力域 | 状态 | 边界说明 |
+| --- | --- | --- |
+| 本地工作空间、文件与固定入口 | 免费本地 | 目录读写、三栏布局与状态恢复、我的空间 / 我的公司 / 项目管理 |
+| 文档编辑器与多格式预览 | 免费本地 | Markdown（Tiptap + CodeMirror）、自动保存、PDF / XLSX / PPTX 预览 |
+| 内嵌浏览器与 Playwright 自动化 | 免费本地 | Electron Chromium，在用户监视与授权边界下按需接管 |
+| 多后端本地 Agent / Bot / 工作模式 | 免费本地 | 默认本机 Codex，支持两套 Claude / 本机 agy / OpenCode；Bot 自动执行目前仅支持调研类 |
+| 终端、Git 与本地朗读 | 免费本地 | 本地 PTY 免登录；Git 状态/提交/同步；Kokoro 离线 TTS |
+| KiCad / Altium / STEP / 数据源 / Android | 免费本地 | KiCad 校验导出需本机 KiCad；Altium 只读；Android 仅自有真机 |
+| Hosts / SSH / noVNC / CodexHost | 可选免登录 | 连接用户自有主机与 CodexHost（CodexHost 远程文件只读，无远程 PTY） |
+| CCLink 远程账号、文件、会话与 PTY | 可选内置域 | 仅在用户主动登录并连接时启用，故障不阻断本地工作台 |
+| 凭证与安全 | 本地文件 | 遵守 `NO_SYSTEM_KEYCHAIN`（不读写系统钥匙串），凭证仅存本机受限目录 |
+| 桌面支付、WebDAV、托管设备服务 | 不包含 | 云端计费/授权边界由云服务独立执行，签名与公证仅在受保护 Release runner 运行 |
 
-- [完整文档索引](docs/README.md)
-- [架构设计与架构宪法](docs/architecture.md)
-- [已关闭的稳定化阶段](docs/stabilization.md)
-- [开发指南](docs/development.md)
-- [本地冒烟检查](docs/ops/local-smoke-check.md)
-- [浏览器自动化](docs/features/browser-automation.md)
-- [Agent 系统](docs/features/agent-system.md)
-- [文档编辑器](docs/features/document-editor.md)
-- [统一上下文操作系统](docs/features/context-action-system.md)
-- [数据源](docs/features/data-sources.md)
-- [Android agent-device](docs/features/agent-device.md)
-- [CodexHost 远程项目与对话](docs/features/codexhost-integration.md)
-- [Runtime 组件（已交付）与能力插件（已暂停）](docs/features/runtime-components-and-capability-plugins.md)
-- [Runtime 组件与能力插件开发方案（已暂停）](docs/features/runtime-components-and-capability-plugins-development-plan.md)
+</details>
+
+---
+
+## 文档导航
+
+| 方向 | 推荐阅读 |
+| --- | --- |
+| **架构与贡献** | [完整文档索引](docs/README.md) · [架构设计与架构宪法](docs/architecture.md) · [开发指南](docs/development.md) · [ADR 决策索引](docs/decisions/README.md) · [S0–S4 稳定化记录](docs/stabilization.md) |
+| **核心工作台** | [文档编辑器](docs/features/document-editor.md) · [浏览器自动化](docs/features/browser-automation.md) · [Agent 系统](docs/features/agent-system.md) · [统一上下文操作](docs/features/context-action-system.md) · [可配置快捷键](docs/features/configurable-keybinding-system.md) |
+| **空间、硬件与远端** | [个人与公司空间](docs/features/personal-company-spaces-product-design.md) · [KiCad 原理图](docs/features/kicad-schematic-editor.md) · [Altium 预览](docs/features/altium-readonly-preview.md) · [CodexHost 集成](docs/features/codexhost-integration.md) · [Android 真机](docs/features/agent-device.md) |
+| **安全、测试与发布** | [本地凭证边界](docs/features/local-credentials.md) · [本地冒烟检查](docs/ops/local-smoke-check.md) · [本地打包检查](docs/ops/package-target-check.md) · [OSS 发布手册](docs/ops/oss-release-runbook.md) |
+
+---
 
 ## 许可证
 
-CCLink Studio 开源桌面壳使用 [GPL v3](LICENSE) 许可证。
+本项目基于 [GNU General Public License v3.0 only (GPL-3.0-only)](LICENSE) 开源。
