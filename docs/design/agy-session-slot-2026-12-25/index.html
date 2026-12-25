@@ -1277,40 +1277,7 @@
         padding-inline: 14px;
       }
 
-      /* 新增二级页内复用块：清晰列表、终端命令框、额度卡片 */
-      .handoff-points {
-        display: flex;
-        flex-direction: column;
-        gap: 7px;
-        padding: 9px 10px;
-        border-radius: 7px;
-        background: var(--bg-secondary);
-        border: 1px solid var(--handoff-line);
-      }
-
-      .handoff-point {
-        display: flex;
-        align-items: flex-start;
-        gap: 7px;
-        font-size: 12px;
-        line-height: 1.5;
-        color: var(--text-primary);
-      }
-
-      .handoff-point-num {
-        flex: none;
-        width: 16px;
-        height: 16px;
-        margin-top: 1px;
-        border-radius: 4px;
-        background: color-mix(in srgb, var(--accent) 16%, transparent);
-        color: var(--handoff-blue);
-        font-size: 11px;
-        font-weight: 600;
-        display: grid;
-        place-items: center;
-      }
-
+      /* 新增二级页内复用块：终端命令框、额度卡片 */
       .handoff-cmd-box {
         display: flex;
         align-items: center;
@@ -1472,6 +1439,7 @@
           <button class="demo-btn" data-testid="scenario-missing" data-scenario="missing">未安装</button>
           <button class="demo-btn" data-testid="scenario-outdated" data-scenario="outdated">版本过低</button>
           <button class="demo-btn" data-testid="scenario-running" data-scenario="running">正在执行</button>
+          <button class="demo-btn" data-testid="scenario-full" data-scenario="full">完全访问</button>
           <button class="demo-btn" data-testid="scenario-strict" data-scenario="strict">严格档审批</button>
         </div>
         <div class="demo-bar-utils">
@@ -1644,7 +1612,7 @@
 
                     <div class="perm-wrap">
                       <button class="composer-trigger" id="perm-trigger" aria-haspopup="menu" aria-expanded="false">
-                        <span id="perm-trigger-label">权限: 自动</span>
+                        <span id="perm-trigger-label">权限: 完全访问</span>
                         <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
                           <path
                             d="M3 6l5 5 5-5"
@@ -1779,21 +1747,20 @@
         scenario: 'ready',
         currentSlot: 'codex',
         agyState: 'ready', // 'ready' | 'checking' | 'exhausted' | 'login' | 'missing' | 'outdated'
-        agyConfirmed: false,
         agyQuotaPct: 45,
         agyResetTime: '18:38',
         agyVersion: 'v1.2.4',
         agyOutdatedVersion: 'v1.4.9',
         agyRequiredVersion: 'v1.5.0',
         menuOpen: true,
-        menuPage: 'main', // 'main' | 'sort' | 'rules' | 'details' | 'agy-confirm' | 'agy-setup' | 'api' | 'host' | 'review' | 'connection'
+        menuPage: 'main', // 'main' | 'sort' | 'rules' | 'details' | 'agy-setup' | 'api' | 'host' | 'review' | 'connection'
         pendingSwitch: null, // e.g. ['agy']
         scheduledHandoff: null, // e.g. 'agy'
         autoHandoff: false,
         apiAllowed: false,
         order: ['codex', 'claude-local', 'claude-code', 'codexhost'],
         isRunning: false,
-        permission: 'auto', // 'auto' | 'full' | 'strict'
+        permission: 'full', // 'auto' | 'full' | 'strict'
         permMenuOpen: false,
         approvalState: null, // null | 'pending' | 'approved' | 'rejected'
         messages: DEFAULT_MESSAGES.map((m) => ({ ...m })),
@@ -1891,11 +1858,6 @@
             return
           }
           // ready
-          if (!state.agyConfirmed) {
-            state.menuPage = 'agy-confirm'
-            render()
-            return
-          }
           requestSwitchTo('agy')
           return
         }
@@ -1903,20 +1865,19 @@
         requestSwitchTo(kind)
       }
 
-      function applyScenario(name, { resetConfirmed = false } = {}) {
+      function applyScenario(name) {
         state.scenario = name
         state.pendingSwitch = null
         state.scheduledHandoff = null
         state.recheckState = 'idle'
         state.copiedCmd = false
         state.permMenuOpen = false
-        if (resetConfirmed) state.agyConfirmed = false
 
         if (name === 'ready') {
           state.agyState = 'ready'
           state.currentSlot = 'codex'
           state.isRunning = false
-          state.permission = 'auto'
+          state.permission = 'full'
           state.approvalState = null
           state.menuOpen = true
           state.menuPage = 'main'
@@ -1925,7 +1886,7 @@
           state.agyState = 'checking'
           state.currentSlot = 'codex'
           state.isRunning = false
-          state.permission = 'auto'
+          state.permission = 'full'
           state.approvalState = null
           state.menuOpen = true
           state.menuPage = 'main'
@@ -1934,7 +1895,7 @@
           state.agyState = 'exhausted'
           state.currentSlot = 'codex'
           state.isRunning = false
-          state.permission = 'auto'
+          state.permission = 'full'
           state.approvalState = null
           state.menuOpen = true
           state.menuPage = 'main'
@@ -1943,7 +1904,7 @@
           state.agyState = 'login'
           state.currentSlot = 'codex'
           state.isRunning = false
-          state.permission = 'auto'
+          state.permission = 'full'
           state.approvalState = null
           state.menuOpen = true
           state.menuPage = 'main'
@@ -1952,7 +1913,7 @@
           state.agyState = 'missing'
           state.currentSlot = 'codex'
           state.isRunning = false
-          state.permission = 'auto'
+          state.permission = 'full'
           state.approvalState = null
           state.menuOpen = true
           state.menuPage = 'main'
@@ -1961,7 +1922,7 @@
           state.agyState = 'outdated'
           state.currentSlot = 'codex'
           state.isRunning = false
-          state.permission = 'auto'
+          state.permission = 'full'
           state.approvalState = null
           state.menuOpen = true
           state.menuPage = 'main'
@@ -1970,7 +1931,7 @@
           state.agyState = 'ready'
           state.currentSlot = 'codex'
           state.isRunning = true
-          state.permission = 'auto'
+          state.permission = 'full'
           state.approvalState = null
           state.menuOpen = true
           state.menuPage = 'main'
@@ -1978,9 +1939,47 @@
             ...DEFAULT_MESSAGES.map((m) => ({ ...m })),
             { type: 'user', text: '把浅色模式下的按钮悬停态对比度再检查一遍。' },
           ]
+        } else if (name === 'full') {
+          state.agyState = 'ready'
+          state.currentSlot = 'agy'
+          state.isRunning = false
+          state.permission = 'full'
+          state.approvalState = null
+          state.menuOpen = false
+          state.menuPage = 'main'
+          state.messages = [
+            ...DEFAULT_MESSAGES.map((m) => ({ ...m })),
+            {
+              type: 'handoff',
+              text: '已切换算力位：Codex → 本机 agy（已保留对话记录与输入框草稿，未自动发送消息）',
+            },
+            {
+              type: 'user',
+              text: '把 handoff.css 里浅色主题警示色改成 #885400，跑一下相关测试，并把结果写入 /tmp/handoff-test-result.txt。',
+            },
+            {
+              type: 'tool',
+              done: true,
+              text: '已完成 · 修改项目文件 src/renderer/src/features/agent-composer/handoff.css',
+            },
+            {
+              type: 'tool',
+              done: true,
+              text: '已完成 · 运行测试 pnpm test -- handoff（12 passed）',
+            },
+            {
+              type: 'tool',
+              done: true,
+              text: '已完成 · 写入项目外文件 /tmp/handoff-test-result.txt',
+            },
+            {
+              type: 'assistant',
+              runtime: '本机 agy',
+              text: '已修改 handoff.css，相关测试全部通过，测试记录已写入 /tmp/handoff-test-result.txt。',
+            },
+          ]
         } else if (name === 'strict') {
           state.agyState = 'ready'
-          state.agyConfirmed = true
           state.currentSlot = 'agy'
           state.isRunning = false
           state.permission = 'strict'
@@ -1999,7 +1998,7 @@
             },
             {
               type: 'tool',
-              text: '本机 agy 已读取项目内文件 src/renderer/src/features/agent-composer/handoff.css（项目内读取不逐次询问）',
+              text: '本机 agy 已读取 src/renderer/src/features/agent-composer/handoff.css',
             },
             {
               type: 'approval',
@@ -2035,7 +2034,7 @@
           } else if (msg.type === 'tool') {
             html.push(`
               <div class="msg-tool-note">
-                ${ICONS.terminal(13)}
+                ${msg.done ? ICONS.check(13) : ICONS.terminal(13)}
                 <span>${escapeHtml(msg.text)}</span>
               </div>
             `)
@@ -2409,18 +2408,6 @@
               </div>
               <div class="quota-bar"><div class="${agyWarn ? 'warning' : ''}" style="width: ${agyPctWidth}%"></div></div>
             </div>
-
-            <div class="handoff-points">
-              <div style="font-size: 11.5px; font-weight: 600; color: var(--text-primary)">本机 agy 使用说明</div>
-              <div class="handoff-point">
-                <span class="handoff-point-num">1</span>
-                <span>内容会发往 Google Antigravity 云端。</span>
-              </div>
-              <div class="handoff-point">
-                <span class="handoff-point-num">2</span>
-                <span>agy 读取当前项目内的文件、联网搜索时不会逐次询问，严格档也一样。改文件、运行命令、读项目外文件仍按当前权限档处理。</span>
-              </div>
-            </div>
           </div>
         `
       }
@@ -2439,7 +2426,6 @@
           sort: '算力位',
           rules: '交接规则',
           details: '额度与设置',
-          'agy-confirm': '切换到本机 agy',
           'agy-setup':
             state.agyState === 'exhausted'
               ? '本机 agy · 额度耗尽'
@@ -2487,25 +2473,6 @@
               <button data-action="schedule-after" data-target="${target}">本轮结束后换</button>
               <button class="selected" data-action="stop-and-switch" data-target="${target}">停止并交接</button>
               <button data-action="back-main">取消</button>
-            </div>
-          `
-        } else if (view === 'agy-confirm') {
-          bodyHtml = `
-            <div class="handoff-review">
-              <div class="handoff-points">
-                <div class="handoff-point">
-                  <span class="handoff-point-num">1</span>
-                  <span>内容会发往 Google Antigravity 云端。</span>
-                </div>
-                <div class="handoff-point">
-                  <span class="handoff-point-num">2</span>
-                  <span>agy 读取当前项目内的文件、联网搜索时不会逐次询问，严格档也一样。改文件、运行命令、读项目外文件仍按当前权限档处理。</span>
-                </div>
-              </div>
-              <div class="handoff-actions">
-                <button data-action="back-main">取消</button>
-                <button class="selected" data-testid="confirm-switch" data-action="confirm-agy">切换到 agy</button>
-              </div>
             </div>
           `
         } else if (view === 'agy-setup') {
@@ -2676,7 +2643,7 @@
         state.order = ['codex', 'claude-local', 'claude-code', 'codexhost']
         state.autoHandoff = false
         state.apiAllowed = false
-        applyScenario('ready', { resetConfirmed: true })
+        applyScenario('ready')
       })
 
       btnThemeEl.addEventListener('click', () => {
@@ -2810,9 +2777,6 @@
         } else if (action === 'toggle-sort') {
           state.menuPage = state.menuPage === 'sort' ? 'main' : 'sort'
           render()
-        } else if (action === 'confirm-agy') {
-          state.agyConfirmed = true
-          requestSwitchTo('agy')
         } else if (action === 'schedule-after') {
           state.scheduledHandoff = actionBtn.dataset.target
           state.pendingSwitch = null
@@ -2854,12 +2818,7 @@
           }, 360)
         } else if (action === 'switch-after-recheck') {
           state.recheckState = 'idle'
-          if (!state.agyConfirmed) {
-            state.menuPage = 'agy-confirm'
-            render()
-          } else {
-            requestSwitchTo('agy')
-          }
+          requestSwitchTo('agy')
         } else if (action === 'allow-api') {
           state.apiAllowed = true
           requestSwitchTo('claude-code')
