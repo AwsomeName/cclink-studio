@@ -16,6 +16,7 @@ export type HostDialog =
   | { kind: 'edit'; id: string }
   | { kind: 'import' }
   | { kind: 'confirm-ai'; id: string }
+  | { kind: 'setup-passwordless'; id: string }
 
 /** What CodexHost and LAN sharing report while the hosts page is open. Never edited here. */
 export interface HostCollabView {

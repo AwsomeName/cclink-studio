@@ -1,5 +1,11 @@
 import { z } from 'zod'
-import type { HostProbeResult, HostsSnapshot, SshConfigScan, SshHost } from '../hosts'
+import type {
+  HostProbeResult,
+  HostsSnapshot,
+  SetupPasswordlessResult,
+  SshConfigScan,
+  SshHost,
+} from '../hosts'
 import { HOST_NAME_LIMIT, HOST_NOTE_LIMIT, MAX_HOSTS } from '../hosts'
 import { defineIpcInvoke, defineNoArgsIpc, ipcArgs } from './contract'
 
@@ -78,6 +84,15 @@ const probeInput = z.union([
   z.object({ id }).strict(),
   z.object({ address: hostAddressSchema, port: hostPortSchema }).strict(),
 ])
+const setupPasswordlessInput = z
+  .object({
+    id,
+    /** One-time password for installing the public key. Never persisted. */
+    password: password.optional(),
+    /** Generate ~/.ssh/id_ed25519 when this computer has no public key yet. */
+    createKeyIfMissing: z.boolean().optional(),
+  })
+  .strict()
 const focusInput = z
   .object({ hostId: z.string().min(1).max(300), workspacePath: z.string().min(1).max(4096) })
   .strict()
@@ -87,6 +102,7 @@ export type CreateHostInput = z.infer<typeof createInput>
 export type UpdateHostInput = z.infer<typeof updateInput>
 export type SetHostFlagInput = z.infer<typeof flagsInput>
 export type ProbeHostInput = z.infer<typeof probeInput>
+export type SetupPasswordlessInput = z.infer<typeof setupPasswordlessInput>
 export type HostFocus = z.infer<typeof focusInput>
 
 export const hostsIpc = {
@@ -103,6 +119,10 @@ export const hostsIpc = {
   ),
   probe: defineIpcInvoke<[ProbeHostInput], HostProbeResult>('hosts:probe', (args) =>
     ipcArgs(probeInput.parse(args[0])),
+  ),
+  setupPasswordless: defineIpcInvoke<[SetupPasswordlessInput], SetupPasswordlessResult>(
+    'hosts:installPublicKey',
+    (args) => ipcArgs(setupPasswordlessInput.parse(args[0])),
   ),
   scanSshConfig: defineNoArgsIpc<SshConfigScan>('hosts:scanSshConfig'),
   importSshConfig: defineIpcInvoke<[string[]], SshHost[]>('hosts:importSshConfig', (args) =>
@@ -121,6 +141,7 @@ export interface HostsApi {
   remove(id: string): Promise<void>
   setFlag(input: SetHostFlagInput): Promise<SshHost>
   probe(input: ProbeHostInput): Promise<HostProbeResult>
+  setupPasswordless(input: SetupPasswordlessInput): Promise<SetupPasswordlessResult>
   scanSshConfig(): Promise<SshConfigScan>
   importSshConfig(aliases: string[]): Promise<SshHost[]>
   focus(input: HostFocus): Promise<void>

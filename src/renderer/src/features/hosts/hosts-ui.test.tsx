@@ -9,6 +9,7 @@ import { HostAgentBanner } from './HostAgentBanner'
 import { HostAiConfirmDialog } from './HostAiConfirmDialog'
 import { HostOverview } from './HostOverview'
 import { ImportSshConfigDialog } from './ImportSshConfigDialog'
+import { SetupPasswordlessDialog } from './SetupPasswordlessDialog'
 import { useHostsStore } from './hosts-store'
 
 const id = '11111111-1111-4111-8111-111111111111'
@@ -36,6 +37,7 @@ const api = {
   update: vi.fn(),
   setFlag: vi.fn(),
   probe: vi.fn(),
+  setupPasswordless: vi.fn(),
   scanSshConfig: vi.fn(),
   importSshConfig: vi.fn(),
 }
@@ -182,5 +184,24 @@ describe('hosts page', () => {
     await render(<ImportSshConfigDialog />)
     expect(document.body.textContent).toContain('没有 ~/.ssh/config')
     expect(button('导入所选主机').disabled).toBe(true)
+  })
+
+  it('opens passwordless setup dialog from overview and installs key', async () => {
+    await render(<HostOverview />)
+    await click(button('配置免密'))
+    expect(useHostsStore.getState().dialog).toEqual({ kind: 'setup-passwordless', id })
+
+    api.setupPasswordless.mockResolvedValue({
+      host: { ...host, auth: 'key', hasPassword: false },
+      publicKeyPath: '/Users/test/.ssh/id_ed25519.pub',
+      createdKey: false,
+      passwordCleared: true,
+      alreadyAuthorized: false,
+    })
+    api.list.mockResolvedValue(snapshot({ ...host, auth: 'key', hasPassword: false }))
+    await render(<SetupPasswordlessDialog id={id} />)
+    await click(button('开始配置免密'))
+    expect(api.setupPasswordless).toHaveBeenCalledWith({ id, createKeyIfMissing: true })
+    expect(useHostsStore.getState().dialog).toBeNull()
   })
 })

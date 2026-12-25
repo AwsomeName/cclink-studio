@@ -12,6 +12,7 @@ import {
   MAX_HOSTS,
   type HostProbeResult,
   type HostsSnapshot,
+  type SetupPasswordlessResult,
   type SshConfigScan,
   type SshHost,
 } from '../../shared/hosts'
@@ -27,6 +28,7 @@ import {
   type HostFocus,
   type ProbeHostInput,
   type SetHostFlagInput,
+  type SetupPasswordlessInput,
   type UpdateHostInput,
 } from '../../shared/ipc/hosts'
 import type { CredentialService } from '../credentials/credential-service'
@@ -73,14 +75,28 @@ type Credentials = Pick<
   'getStatus' | 'resolveCredential' | 'setCredential' | 'removeCredential'
 >
 
+export interface HostCommandResult {
+  ok: boolean
+  stderr: string
+  timedOut?: boolean
+}
+
+export type HostCommandRunner = (
+  file: string,
+  args: string[],
+  options?: { env?: NodeJS.ProcessEnv; input?: string; timeoutMs?: number },
+) => Promise<HostCommandResult>
+
 export interface HostServiceOptions {
   directory: string
   credentials: () => Credentials | null
   sshConfigPath?: string
+  sshDir?: string
   now?: () => number
   findExecutable?: (name: string) => string | null
   probeAddress?: (address: string, port: number) => Promise<HostProbeResult>
   probeAlias?: (ssh: string, alias: string) => Promise<HostProbeResult>
+  runCommand?: HostCommandRunner
 }
 
 /**
@@ -109,6 +125,10 @@ export class HostService implements HostAgentExposure {
 
   private get configPath(): string {
     return this.options.sshConfigPath ?? join(homedir(), '.ssh', 'config')
+  }
+
+  private get sshDir(): string {
+    return this.options.sshDir ?? join(homedir(), '.ssh')
   }
 
   async load(): Promise<void> {
@@ -428,6 +448,121 @@ export class HostService implements HostAgentExposure {
     return { command: sshpass, args: ['-e', ssh, ...args], env: { SSHPASS: password } }
   }
 
+  /**
+   * Installs a local SSH public key on the remote host, verifies key-based login, then switches
+   * the host to key auth and removes any saved password. One-time passwords are never persisted.
+   */
+  setupPasswordless(input: SetupPasswordlessInput): Promise<SetupPasswordlessResult> {
+    return this.serial(async () => {
+      this.assertReady()
+      const host = this.require(input.id)
+      const ssh = this.find('ssh')
+      if (!ssh) throw new Error('没有找到 ssh 命令，请先安装 OpenSSH 客户端')
+      const runner = this.options.runCommand ?? runProcess
+
+      const { keyPath, publicKey, createdKey } = await this.ensureLocalPublicKey(
+        runner,
+        input.createKeyIfMissing ?? true,
+      )
+      const args = this.sshArgs(host)
+      const verifyKeyLogin = () =>
+        runner(
+          ssh,
+          ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', ...args, 'true'],
+          { timeoutMs: 12_000 },
+        )
+
+      let alreadyAuthorized = false
+      const initial = await verifyKeyLogin()
+      if (initial.ok) {
+        alreadyAuthorized = true
+      } else {
+        if (/Host key verification failed/i.test(initial.stderr)) {
+          throw new Error('主机指纹尚未确认，请先点击「打开 SSH 终端」确认一次指纹后再配置免密')
+        }
+        const secret = input.password ?? (host.auth === 'password' ? this.password(host.id) : undefined)
+        if (!secret) {
+          throw new Error('请填写一次登录密码以写入公钥（该密码仅本次使用，不会保存）')
+        }
+        const sshpass = this.find('sshpass')
+        if (!sshpass) {
+          throw new Error('本机未安装 sshpass，无法自动推送公钥。请先安装（如 brew install sshpass），或在终端手动执行 ssh-copy-id')
+        }
+        const install = await runner(
+          sshpass,
+          [
+            '-e',
+            ssh,
+            '-o',
+            'ConnectTimeout=10',
+            '-o',
+            'NumberOfPasswordPrompts=1',
+            ...args,
+            REMOTE_INSTALL_KEY_CMD,
+          ],
+          {
+            env: { ...process.env, SSHPASS: secret },
+            input: `${publicKey}\n`,
+            timeoutMs: 20_000,
+          },
+        )
+        if (!install.ok) throw new Error(classifyPasswordlessError(install))
+
+        const verified = await verifyKeyLogin()
+        if (!verified.ok) {
+          throw new Error(
+            '公钥已写入，但免密登录验证未通过。请检查远端 sshd 是否开启 PubkeyAuthentication 或 ~/.ssh 目录权限（原配置未改动）',
+          )
+        }
+      }
+
+      const hadPassword = this.password(host.id) !== undefined
+      let next = host
+      if (host.auth !== 'key') {
+        next = { ...host, auth: 'key', updatedAt: this.now() }
+        await this.persist(this.hosts.map((item) => (item.id === host.id ? next : item)))
+      }
+      if (hadPassword) await this.removePassword(host.id)
+
+      return {
+        host: this.project(next),
+        publicKeyPath: keyPath,
+        createdKey,
+        passwordCleared: hadPassword,
+        alreadyAuthorized,
+      }
+    })
+  }
+
+  private async ensureLocalPublicKey(
+    runner: HostCommandRunner,
+    createKeyIfMissing: boolean,
+  ): Promise<{ keyPath: string; publicKey: string; createdKey: boolean }> {
+    const candidates = ['id_ed25519.pub', 'id_rsa.pub', 'id_ecdsa.pub']
+    for (const filename of candidates) {
+      const candidatePath = join(this.sshDir, filename)
+      const content = await readSingleLinePublicKey(candidatePath)
+      if (content) return { keyPath: candidatePath, publicKey: content, createdKey: false }
+    }
+    if (!createKeyIfMissing) {
+      throw new Error('本机 ~/.ssh 下尚未找到公钥文件，请先生成密钥或允许自动生成 id_ed25519')
+    }
+    const sshKeygen = this.find('ssh-keygen')
+    if (!sshKeygen) throw new Error('没有找到 ssh-keygen 命令，无法自动生成 SSH 密钥')
+    await mkdir(this.sshDir, { recursive: true, mode: 0o700 })
+    const privatePath = join(this.sshDir, 'id_ed25519')
+    const publicPath = `${privatePath}.pub`
+    const generated = await runner(
+      sshKeygen,
+      ['-t', 'ed25519', '-N', '', '-C', 'cclink-studio', '-f', privatePath],
+      { timeoutMs: 15_000 },
+    )
+    if (!generated.ok) throw new Error('自动生成本机 SSH 密钥失败，请检查 ~/.ssh 目录权限')
+    const content = await readSingleLinePublicKey(publicPath)
+    if (!content) throw new Error('已生成密钥，但无法读取 ~/.ssh/id_ed25519.pub')
+    return { keyPath: publicPath, publicKey: content, createdKey: true }
+  }
+
   setFocus(focus: HostFocus): void {
     this.focused = focus
   }
@@ -547,6 +682,56 @@ export function findExecutable(name: string): string | null {
 }
 
 const PROBE_TIMEOUT_MS = 5000
+const REMOTE_INSTALL_KEY_CMD =
+  'umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && key=$(cat) && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF -- "$key" ~/.ssh/authorized_keys || printf "%s\\n" "$key" >> ~/.ssh/authorized_keys)'
+
+async function readSingleLinePublicKey(path: string): Promise<string | null> {
+  try {
+    const raw = (await readFile(path, 'utf8')).trim()
+    if (!raw || /[\r\n\0]/.test(raw)) return null
+    return raw
+  } catch {
+    return null
+  }
+}
+
+function classifyPasswordlessError(result: HostCommandResult): string {
+  if (result.timedOut) return '连接超时，未能将公钥写入远端主机'
+  const text = result.stderr
+  if (/Host key verification failed/i.test(text))
+    return '主机指纹尚未确认，请先点击「打开 SSH 终端」确认一次指纹后再配置免密'
+  if (/Permission denied|Authentication failed/i.test(text))
+    return 'SSH 密码不正确，或远端主机未开启密码登录'
+  if (/Connection refused/i.test(text)) return '主机拒绝连接，请检查端口和 SSH 服务'
+  if (/Could not resolve hostname/i.test(text)) return '找不到这个主机名，请检查地址和网络'
+  if (/No route to host|Network is unreachable/i.test(text))
+    return '主机不可达，请检查网络或主机是否开机'
+  return '写入公钥失败，请打开 SSH 终端查看详细原因'
+}
+
+function runProcess(
+  file: string,
+  args: string[],
+  options: { env?: NodeJS.ProcessEnv; input?: string; timeoutMs?: number } = {},
+): Promise<HostCommandResult> {
+  return new Promise((settle) => {
+    const child = execFile(
+      file,
+      args,
+      {
+        env: options.env,
+        timeout: options.timeoutMs ?? 15_000,
+        maxBuffer: 64 * 1024,
+      },
+      (error, _stdout, stderr) => {
+        if (!error) return settle({ ok: true, stderr })
+        const timedOut = Boolean((error as NodeJS.ErrnoException & { killed?: boolean }).killed)
+        settle({ ok: false, stderr: stderr || error.message, timedOut })
+      },
+    )
+    if (options.input !== undefined) child.stdin?.end(options.input)
+  })
+}
 
 function failed(message: string, checkedAt = Date.now()): HostProbeResult {
   return { reachable: false, message, checkedAt }

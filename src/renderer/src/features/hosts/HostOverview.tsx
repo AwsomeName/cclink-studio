@@ -118,6 +118,14 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
               <button
                 type="button"
                 className="hosts-btn"
+                disabled={busy}
+                onClick={() => openHostDialog({ kind: 'setup-passwordless', id: ssh.id })}
+              >
+                配置免密
+              </button>
+              <button
+                type="button"
+                className="hosts-btn"
                 onClick={() =>
                   run(async () => {
                     await copyTextToClipboard(ssh.command)

@@ -67,6 +67,18 @@ export interface HostProbeResult {
   checkedAt: number
 }
 
+export interface SetupPasswordlessResult {
+  host: SshHost
+  /** Path of the local public key installed on the remote host (never a private key). */
+  publicKeyPath: string
+  /** True when a new ed25519 key pair was generated on this computer. */
+  createdKey: boolean
+  /** True when a previously saved password was removed after key login succeeded. */
+  passwordCleared: boolean
+  /** True when key login already worked before pushing a key. */
+  alreadyAuthorized: boolean
+}
+
 /** Literal private or link-local address, or a `.local` name. Never resolves DNS (ADR 0036). */
 export function isLanAddress(value: string): boolean {
   const host = value

@@ -9,6 +9,7 @@ import { isHostsWorkspace, useFixedSpacesStore } from '../workspace-open/fixed-s
 import { AddEditSshHostDialog } from './AddEditSshHostDialog'
 import { HostAiConfirmDialog } from './HostAiConfirmDialog'
 import { ImportSshConfigDialog } from './ImportSshConfigDialog'
+import { SetupPasswordlessDialog } from './SetupPasswordlessDialog'
 import { useHostEntries, type HostEntry } from './host-entries'
 import { restoreHostTerminals } from './host-terminals'
 import {
@@ -93,6 +94,9 @@ function ActiveHosts(): React.ReactElement {
       {dialog?.kind === 'edit' && <AddEditSshHostDialog key={dialog.id} id={dialog.id} />}
       {dialog?.kind === 'import' && <ImportSshConfigDialog />}
       {dialog?.kind === 'confirm-ai' && <HostAiConfirmDialog id={dialog.id} />}
+      {dialog?.kind === 'setup-passwordless' && (
+        <SetupPasswordlessDialog key={dialog.id} id={dialog.id} />
+      )}
     </>
   )
 }

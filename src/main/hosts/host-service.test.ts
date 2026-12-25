@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -299,6 +299,92 @@ describe('HostService', () => {
     await hosts.probe({ id: gate!.id })
     expect(probeAlias).toHaveBeenCalledWith('/bin/ssh', 'in')
     expect(probeAddress).toHaveBeenCalledWith('gate', 22)
+  })
+
+  it('installs public key via sshpass env, verifies key login, switches to key and clears saved password', async () => {
+    const sshDir = join(root, '.ssh')
+    await mkdir(sshDir, { recursive: true })
+    const pubPath = join(sshDir, 'id_ed25519.pub')
+    await writeFile(pubPath, 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest user@mac\n')
+
+    const calls: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv; input?: string }> = []
+    let keyInstalled = false
+    const runCommand = vi.fn(async (file: string, args: string[], options?: { env?: NodeJS.ProcessEnv; input?: string }) => {
+      calls.push({ file, args, env: options?.env, input: options?.input })
+      if (file === '/bin/ssh') return { ok: keyInstalled, stderr: keyInstalled ? '' : 'Permission denied (publickey).' }
+      if (file === '/bin/sshpass') {
+        expect(options?.env?.SSHPASS).toBe(SECRET)
+        expect(args.join(' ')).not.toContain(SECRET)
+        expect(options?.input?.trim()).toBe('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest user@mac')
+        keyInstalled = true
+        return { ok: true, stderr: '' }
+      }
+      return { ok: false, stderr: 'unexpected' }
+    })
+
+    const hosts = service({ sshDir, runCommand })
+    await hosts.load()
+    const created = await hosts.create(withPassword)
+    expect(created.auth).toBe('password')
+    expect(created.hasPassword).toBe(true)
+
+    const result = await hosts.setupPasswordless({ id: created.id })
+    expect(result).toMatchObject({
+      publicKeyPath: pubPath,
+      createdKey: false,
+      passwordCleared: true,
+      alreadyAuthorized: false,
+    })
+    expect(result.host.auth).toBe('key')
+    expect(result.host.hasPassword).toBe(false)
+    expect(secrets.has(`ssh-host:${created.id}`)).toBe(false)
+    expect(calls).toHaveLength(3)
+  })
+
+  it('generates ed25519 key when missing and uses one-time password without saving it', async () => {
+    const sshDir = join(root, '.ssh-new')
+    tools.push('ssh-keygen')
+    let keyInstalled = false
+    const runCommand = vi.fn(async (file: string, args: string[], options?: { env?: NodeJS.ProcessEnv }) => {
+      if (file === '/bin/ssh-keygen') {
+        const idx = args.indexOf('-f')
+        await writeFile(`${args[idx + 1]}.pub`, 'ssh-ed25519 AAAAC3NewKey cclink-studio\n')
+        return { ok: true, stderr: '' }
+      }
+      if (file === '/bin/ssh') return { ok: keyInstalled, stderr: keyInstalled ? '' : 'Permission denied' }
+      if (file === '/bin/sshpass') {
+        expect(options?.env?.SSHPASS).toBe('one-time-pass')
+        keyInstalled = true
+        return { ok: true, stderr: '' }
+      }
+      return { ok: false, stderr: 'unexpected' }
+    })
+
+    const hosts = service({ sshDir, runCommand })
+    await hosts.load()
+    const created = await hosts.create({ ...input, auth: 'key' })
+    const result = await hosts.setupPasswordless({ id: created.id, password: 'one-time-pass' })
+    expect(result.createdKey).toBe(true)
+    expect(result.passwordCleared).toBe(false)
+    expect(secrets.size).toBe(0)
+  })
+
+  it('keeps saved password untouched when post-install key verification fails', async () => {
+    const sshDir = join(root, '.ssh-fail')
+    await mkdir(sshDir, { recursive: true })
+    await writeFile(join(sshDir, 'id_ed25519.pub'), 'ssh-ed25519 AAAAC3Fail user@mac\n')
+
+    const runCommand = vi.fn(async (file: string) => {
+      if (file === '/bin/sshpass') return { ok: true, stderr: '' }
+      return { ok: false, stderr: 'Permission denied (publickey).' }
+    })
+
+    const hosts = service({ sshDir, runCommand })
+    await hosts.load()
+    const created = await hosts.create(withPassword)
+    await expect(hosts.setupPasswordless({ id: created.id })).rejects.toThrow('免密登录验证未通过')
+    expect(secrets.get(`ssh-host:${created.id}`)).toBe(SECRET)
+    expect(hosts.list().hosts[0]?.auth).toBe('password')
   })
 })
 

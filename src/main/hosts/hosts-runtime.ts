@@ -18,6 +18,9 @@ export function registerHostsIpc(service: HostService, guard: TrustedRendererGua
   registerTrustedIpcContract(hostsIpc.remove, guard, (_event, id) => service.remove(id))
   registerTrustedIpcContract(hostsIpc.setFlag, guard, (_event, input) => service.setFlag(input))
   registerTrustedIpcContract(hostsIpc.probe, guard, (_event, input) => service.probe(input))
+  registerTrustedIpcContract(hostsIpc.setupPasswordless, guard, (_event, input) =>
+    service.setupPasswordless(input),
+  )
   registerTrustedIpcContract(hostsIpc.scanSshConfig, guard, () => service.scanSshConfig())
   registerTrustedIpcContract(hostsIpc.importSshConfig, guard, (_event, aliases) =>
     service.importSshConfig(aliases),

@@ -30,6 +30,7 @@ const service = {
   remove: vi.fn(async () => {}),
   setFlag: vi.fn(async () => ({})),
   probe: vi.fn(async () => ({})),
+  setupPasswordless: vi.fn(async () => ({})),
   scanSshConfig: vi.fn(async () => ({})),
   importSshConfig: vi.fn(async () => []),
   setFocus: vi.fn(),
@@ -55,7 +56,7 @@ describe('hosts IPC', () => {
 
   it('rejects every channel from an untrusted renderer', async () => {
     trusted = false
-    expect(handlers.size).toBe(9)
+    expect(handlers.size).toBe(10)
     for (const channel of handlers.keys()) await expect(call(channel)).rejects.toThrow('untrusted')
     for (const method of Object.values(service)) expect(method).not.toHaveBeenCalled()
   })
@@ -91,7 +92,15 @@ describe('hosts IPC', () => {
     await expect(call('hosts:importSshConfig', [])).rejects.toThrow()
     await call('hosts:setFlag', { id, flag: 'production', value: true })
     await call('hosts:focus', null)
+    await call('hosts:installPublicKey', { id, password: 'once', createKeyIfMissing: true })
+    await expect(call('hosts:installPublicKey', { id: 'bad' })).rejects.toThrow()
+    await expect(call('hosts:installPublicKey', { id, password: 'a\nb' })).rejects.toThrow()
     expect(service.setFlag).toHaveBeenCalledOnce()
     expect(service.setFocus).toHaveBeenCalledWith(null)
+    expect(service.setupPasswordless).toHaveBeenCalledWith({
+      id,
+      password: 'once',
+      createKeyIfMissing: true,
+    })
   })
 })
