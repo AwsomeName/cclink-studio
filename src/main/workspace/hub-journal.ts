@@ -302,10 +302,10 @@ export class HubJournal {
       if (
         action.policy.repos.length &&
         !(await ctx.confirm(
-          '每个有记录日首次进入时读取以下仓库默认分支的提交编号、时间和标题。不会写回仓库。' +
+          '每个有记录日首次进入时只读获取以下仓库默认分支的近期提交、变更文件、最新发布及关键文档（STUDIO_HOME.md、README.md、CHANGELOG.md、docs/README.md），不会写回仓库。' +
             (action.policy.ai
-              ? '新增提交标题将由当前 Agent 模型处理，不发送个人笔记。'
-              : '仅在本地展示，不发给 AI。') +
+              ? '上述资料与当前项目正文（脱敏后）将交给当前 Agent 模型，用于综合整理今日项目文档。'
+              : '仅在本地展示于更新依据，不发给 AI。') +
             '\n' +
             source +
             '\n' +
@@ -359,7 +359,12 @@ export class HubJournal {
         ...s,
         before: day.sources.find((x) => x.repo === s.repo)?.before ?? s.head,
       }))
-      const collected = await collectEvidence(
+      const baseMarkdown = (await documents.read(today)) ?? ''
+      const {
+        sources: collected,
+        synthesizedMarkdown,
+        synthesis,
+      } = await collectEvidence(
         sources,
         view.policy,
         ctx.connect,
@@ -371,6 +376,13 @@ export class HubJournal {
         },
         ctx.signal,
         today,
+        {
+          baseMarkdown,
+          nodes: day.nodes,
+          reports: day.reports,
+          manual: action.manual,
+          alreadySynthesized: day.synthesis?.status === 'applied',
+        },
       )
       return await this.serial(async () => {
         check()
@@ -387,16 +399,37 @@ export class HubJournal {
               status: row.status,
               detail: row.detail + '。下方保留上次成功读取的记录。',
             }
-          if (row.status === '有更新') {
-            if (prior && prior.head === row.head)
-              return { ...row, summary: prior.summary, lastUpdate: prior.lastUpdate }
-            addProgress(latest.nodes, row.projects, journalBrief(row))
+          if (row.status === '无新提交' && !row.commits.length && prior?.commits.length) {
+            return {
+              ...row,
+              commits: prior.commits,
+              changedFiles: row.changedFiles?.length ? row.changedFiles : prior.changedFiles,
+              summary: row.summary || prior.summary,
+              lastUpdate: row.lastUpdate ?? prior.lastUpdate,
+            }
+          }
+          if (row.status === '有更新' || row.status === '首次读取') {
+            if (prior && prior.head === row.head) {
+              return {
+                ...row,
+                summary: row.summary || prior.summary,
+                lastUpdate: row.summary ? row.lastUpdate : prior.lastUpdate,
+              }
+            }
+            if (row.status === '有更新' || row.summary)
+              addProgress(latest.nodes, row.projects, journalBrief(row))
           }
           return row
         })
+        if (synthesis) latest.synthesis = synthesis
         latest.collected = this.clock().getTime()
         await commit(latest)
-        return { ...view, ...(await latestTexts()), day: latest }
+        return {
+          ...view,
+          ...(await latestTexts()),
+          day: latest,
+          ...(synthesizedMarkdown ? { synthesizedMarkdown } : {}),
+        }
       })
     } finally {
       this.jobs.delete(key)

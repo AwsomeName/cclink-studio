@@ -121,7 +121,13 @@ export function JournalChanges({
 }) {
   const [mode, setMode] = useState('正文变化')
   const previous = view.previous
-  const auto = day?.sources.filter((s) => s.status === '有更新' || s.status === '部分记录') ?? []
+  const auto =
+    day?.sources.filter(
+      (s) =>
+        s.status === '有更新' ||
+        s.status === '部分记录' ||
+        (s.status === '首次读取' && !!(s.summary || s.lastUpdate)),
+    ) ?? []
   const reports =
     day && previous
       ? day.reports.filter(
@@ -150,6 +156,11 @@ export function JournalChanges({
               : '首次记录 · '}
             {day.date} {stamp(day.saved)}
           </p>
+          {day.synthesis && (
+            <p role="status">
+              AI 综合整理（{stamp(day.synthesis.at)}）：{day.synthesis.detail}
+            </p>
+          )}
           {auto.map((s) => (
             <article key={s.repo}>
               <header>
@@ -222,19 +233,19 @@ export function JournalSources({
   return (
     <>
       {editable && (
-        <details className="pj-access">
+        <details className="pj-access" open={view.policy.repos.length === 0}>
           <summary>
             每日读取范围 · 已授权 {view.policy.repos.length} 个仓库 ·{' '}
-            {view.policy.ai ? 'AI 摘要已开启' : '使用提交标题'}
+            {view.policy.ai ? 'AI 综合整理已开启' : '仅采集提交与文档'}
           </summary>
           <p>
-            打开项目文档时读取所选仓库默认分支的提交标题、时间与编号，每天一次。新增地址需要重新选择。不会读取代码正文或写回仓库。
-            只有明确对应一个事项的新增提交才会补到进展开头。共享仓库或编辑中的内容留在这里核对。
+            每日首次进入或手动触发时，只读获取所选仓库默认分支的近期提交、变更文件、最新发布及关键文档（STUDIO_HOME.md、README.md、CHANGELOG.md、docs/README.md），不会写回仓库。
+            开启 AI 后，将基于昨日/当前正文与采集依据综合整理今日文档，保留你的总体判断与计划。
           </p>
           <div className="pj-tools">
             <button
               onClick={() =>
-                configure({ ...policy, repos: day.sources.slice(0, 100).map((s) => s.repo) })
+                configure({ repos: day.sources.slice(0, 100).map((s) => s.repo), ai: true })
               }
             >
               选择全部（最多 100）
@@ -264,7 +275,7 @@ export function JournalSources({
               checked={policy.ai}
               onChange={(e) => configure({ ...policy, ai: e.target.checked })}
             />
-            允许当前 Agent 模型处理新增提交标题并生成摘要，不发送个人判断和计划
+            允许当前 Agent 模型基于昨日/当前正文、各仓库近期提交变更与文档综合整理今日项目文档
           </label>
           <button
             disabled={p.collecting || p.saving || policy.repos.length > 100}
@@ -303,18 +314,45 @@ export function JournalSources({
             ))}
         </aside>
         <article>
+          {day.synthesis && (
+            <p role="status">
+              AI 综合整理（{stamp(day.synthesis.at)}）：{day.synthesis.detail}
+            </p>
+          )}
           {active && (
             <>
               <h3>{active.repo}</h3>
               <p>
                 {active.status} · {active.branch || '默认分支'}{' '}
                 {active.checked ? stamp(active.checked) : ''}
+                {active.release ? ` · 最新版本 ${active.release.tag}` : ''}
               </p>
               <p>
-                {active.before?.slice(0, 9) || '无基线'} → {active.head?.slice(0, 9) || '—'}
+                {active.before?.slice(0, 9) || '首次采集'} → {active.head?.slice(0, 9) || '—'}
               </p>
               {active.detail && <p role="status">{active.detail}</p>}
               {active.summary && <p>AI 摘要 · {active.summary}</p>}
+              {!!active.docs?.length && (
+                <p>
+                  已读取仓库文档：{active.docs.map((d) => d.path).join('、')}
+                </p>
+              )}
+              {!!active.changedFiles?.length && (
+                <details>
+                  <summary>近期变更文件 · {active.changedFiles.length} 个</summary>
+                  <ul>
+                    {active.changedFiles.map((f) => (
+                      <li key={f.path}>
+                        <code>{f.path}</code>（{f.status}
+                        {f.additions !== undefined || f.deletions !== undefined
+                          ? ` +${f.additions ?? 0}/-${f.deletions ?? 0}`
+                          : ''}
+                        ）
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               {active.commits.map((c) => (
                 <button
                   className="pj-commit"
@@ -325,10 +363,17 @@ export function JournalSources({
                 >
                   <code>{c.sha.slice(0, 8)}</code>
                   {c.title}
-                  <small>{new Date(c.date).toLocaleString()}</small>
+                  {c.body && <small>{c.body.slice(0, 120)}</small>}
+                  <small>
+                    {new Date(c.date).toLocaleString()}
+                    {c.changedFiles !== undefined ? ` · ${c.changedFiles} 文件` : ''}
+                    {c.additions !== undefined || c.deletions !== undefined
+                      ? ` (+${c.additions ?? 0}/-${c.deletions ?? 0})`
+                      : ''}
+                  </small>
                 </button>
               ))}
-              <small>提交记录只说明代码有变化。发布和实物验收请核对对应结果。</small>
+              <small>提交与文档记录只说明代码和资料现状。发布和实物验收请核对对应结果。</small>
             </>
           )}
           {day.reports

@@ -113,7 +113,10 @@ export function usePanorama(
           result.ok &&
           result.view.day &&
           (!current() || selection.current !== action.date) &&
-          result.view.day.sources.some((s) => s.status === '有更新' || s.status === '部分记录')
+          (result.view.synthesizedMarkdown ||
+            result.view.day.sources.some(
+              (s) => s.status === '有更新' || s.status === '首次读取' || s.status === '部分记录',
+            ))
         ) {
           setDeferred({ source, date: action.date, revision: result.view.day.revision })
         }
@@ -147,6 +150,10 @@ export function usePanorama(
     async (v: JournalView, manual: boolean) => {
       if (!v.day || !v.policy.repos.length || (!manual && v.day.collected)) return
       const id = seq.current
+      if (manual && v.markdownPath) {
+        await saveJournalDocument(v.markdownPath)
+        if (id !== seq.current) return
+      }
       const snapshot = journalReadBase(v, manual)
       setCollecting(true)
       setMessage('')

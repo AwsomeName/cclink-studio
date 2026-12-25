@@ -62,12 +62,23 @@ try {
       const original = globalThis.fetch
       globalThis.fetch = async (url, options) => {
         if (!String(url).startsWith('https://api.github.com/')) return original(url, options)
+        if (!options?.body) {
+          return Response.json({
+            files: [
+              { filename: 'firmware/standby.c', status: 'modified', additions: 12, deletions: 2 },
+            ],
+          })
+        }
         const { query } = JSON.parse(options.body)
         globalThis.panoramaCalls.push(query)
         const commit = (h) => ({
           sha: h.repeat(40),
           title: '实测记录 ' + h,
+          body: '记录待机功耗 ' + h,
           date: '2026-12-21T07:00:00Z',
+          changedFiles: 1,
+          additions: 12,
+          deletions: 2,
         })
         const nodes = later
           ? [commit('c'), commit('b'), commit('a')]
@@ -82,7 +93,14 @@ try {
         }
         return Response.json({
           data: {
-            repository: { defaultBranchRef: { name: 'main', target: { history: { nodes } } } },
+            repository: {
+              latestRelease: { tagName: 'v0.2.0', publishedAt: '2026-12-20T09:00:00Z' },
+              defaultBranchRef: { name: 'main', target: { history: { nodes } } },
+              studioHome: { isBinary: false, isTruncated: false, text: '# Device\n\n样机待机测量。' },
+              readme: { isBinary: false, isTruncated: false, text: '# Demo Device' },
+              docsReadme: null,
+              changelog: null,
+            },
           },
         })
       }
@@ -295,10 +313,13 @@ try {
   } else await click('‹ 返回正文')
   await page.locator('.pj-doc button[aria-label="更多"]').click()
   await page.getByRole('menuitem', { name: '更新依据' }).click()
-  await page.locator('.pj-access summary').click()
+  if (!(await page.locator('.pj-access').evaluate((el) => el.open))) {
+    await page.locator('.pj-access summary').click()
+  }
   await page.locator('.pj-access input').first().check()
   await click('保存读取范围')
   await page.locator('.pj-commit').filter({ hasText: '实测记录 a' }).waitFor()
+  await page.getByText('已读取仓库文档：STUDIO_HOME.md、README.md').waitFor()
   assert.equal((await calls()).length, 1)
   const amendment = '手动补充验证范围。'
   if (!shared) {

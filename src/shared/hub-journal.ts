@@ -27,6 +27,20 @@ export const journalCommit = z.object({
   sha,
   title: z.string().max(500),
   date: z.iso.datetime({ offset: true }),
+  body: z.string().max(1000).optional(),
+  changedFiles: z.number().int().nonnegative().optional(),
+  additions: z.number().int().nonnegative().optional(),
+  deletions: z.number().int().nonnegative().optional(),
+})
+export const journalChangedFile = z.object({
+  path: z.string().max(300),
+  status: z.string().max(32),
+  additions: z.number().int().nonnegative().optional(),
+  deletions: z.number().int().nonnegative().optional(),
+})
+export const journalRepoDoc = z.object({
+  path: z.string().max(120),
+  excerpt: z.string().max(1600),
 })
 const source = z.object({
   repo: hubRepo,
@@ -37,6 +51,14 @@ const source = z.object({
   status: z.enum(['首次读取', '有更新', '无新提交', '读取失败', '未授权', '部分记录']),
   detail: z.string().max(500),
   commits: z.array(journalCommit).max(50),
+  changedFiles: z.array(journalChangedFile).max(40).optional(),
+  docs: z.array(journalRepoDoc).max(6).optional(),
+  release: z
+    .object({
+      tag: z.string().max(120),
+      date: z.string().max(64),
+    })
+    .optional(),
   summary: z.string().max(600),
   projects: z.array(key).max(1000),
   lastUpdate: z
@@ -56,6 +78,13 @@ const edit = z.object({
   undo: z.boolean(),
 })
 const date = z.iso.date()
+export const journalSynthesis = z.object({
+  at: z.number(),
+  status: z.enum(['applied', 'skipped', 'failed']),
+  detail: z.string().max(500),
+  repos: z.array(hubRepo).max(100),
+})
+export type JournalSynthesis = z.infer<typeof journalSynthesis>
 export const journalDay = z.object({
   version: z.literal(1),
   date,
@@ -66,6 +95,7 @@ export const journalDay = z.object({
   history: z.array(edit),
   sources: z.array(source),
   collected: z.number().optional(),
+  synthesis: journalSynthesis.optional(),
   reports: z.array(
     z.object({
       id: key,
@@ -124,6 +154,8 @@ export interface JournalView {
   markdown?: string
   /** The same for the closest earlier recorded day. An empty string is a saved empty document. */
   previousMarkdown?: string
+  /** Full synthesized Markdown document returned by AI collection, applied safely in the editor. */
+  synthesizedMarkdown?: string
 }
 export type JournalResult = { ok: true; view: JournalView } | { ok: false; message: string }
 

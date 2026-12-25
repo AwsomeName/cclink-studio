@@ -1300,7 +1300,7 @@ export class WorkspaceStateService {
     const signal = AbortSignal.any([
       controller.signal,
       this.hubStop.signal,
-      AbortSignal.timeout(120000),
+      AbortSignal.timeout(180000),
     ])
     const check = () => {
       signal.throwIfAborted()

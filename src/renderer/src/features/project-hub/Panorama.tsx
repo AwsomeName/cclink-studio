@@ -146,7 +146,13 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
         {editable &&
           !!p.view?.policy.repos.length &&
           item(
-            p.collecting ? '正在读取提交…' : '重新读取提交',
+            p.collecting
+              ? p.view.policy.ai
+                ? '正在采集并由 AI 整理…'
+                : '正在读取提交…'
+              : p.view.policy.ai
+                ? 'AI 整理今日文档'
+                : '重新读取提交',
             () => void p.collect(p.view!, true),
             p.collecting || !day,
           )}
@@ -303,6 +309,7 @@ function JournalBody() {
   const editable = p.selected === v.today
   const text = useJournalText(v, p.selected)
   const [focus, choose] = useState('')
+  const [setupDismissed, dismissSetup] = useState(false)
   // Closing the page or changing tabs also writes the text; a failed write keeps its draft.
   useEffect(() => {
     if (!editable || !path) return
@@ -317,11 +324,25 @@ function JournalBody() {
     setPanel('sources')
   }
   const name = path?.split(/[\\/]/).at(-1) ?? p.selected + '.md'
-  // Show provenance only for today's AI-labelled progress in its matching item.
-  const aiWritten = useMemo(
-    () => (editable && day ? journalAiWrites(text, day)[0] : undefined),
-    [editable, day, text],
-  )
+  // Show provenance when AI synthesized today's document or wrote an AI-labelled progress item.
+  const aiWritten = useMemo(() => {
+    if (!editable || !day) return undefined
+    if (day.synthesis?.status === 'applied') {
+      const repo = day.synthesis.repos[0]
+      const matched = day.sources.find((s) => s.repo === repo) ?? day.sources[0]
+      return { projectId: matched?.projects[0] ?? '' }
+    }
+    const cell = journalAiWrites(text, day)[0]
+    return cell ? { projectId: cell.projects[0] ?? '' } : undefined
+  }, [editable, day, text])
+  const needsSetup =
+    editable &&
+    panel === 'doc' &&
+    !!day &&
+    day.sources.length > 0 &&
+    v.policy.repos.length === 0 &&
+    !p.collecting &&
+    !setupDismissed
   const more = (
     <>
       {aiWritten && (
@@ -329,7 +350,7 @@ function JournalBody() {
           type="button"
           className="toolbar-context-command"
           title="查看 AI 更新依据"
-          onClick={() => evidence(aiWritten.projects[0] ?? '')}
+          onClick={() => evidence(aiWritten.projectId)}
         >
           AI 更新
         </button>
@@ -340,6 +361,20 @@ function JournalBody() {
   const shown = panel === 'doc' || (!day && (panel === 'today' || panel === 'sources'))
   return (
     <>
+      {editable && p.collecting && (
+        <div className="pj pj-message" role="status">
+          {v.policy.ai
+            ? '正在读取各仓库近期提交变更与文档，并由 AI 综合整理今日文档…'
+            : '正在读取各仓库近期提交变更与文档…'}
+        </div>
+      )}
+      {needsSetup && (
+        <div className="pj pj-message" role="status">
+          当前仅展示汇总资料底稿，尚未启用各仓库近期提交变更与文档的 AI 综合整理。
+          <button onClick={() => setPanel('sources')}>配置读取范围</button>
+          <button onClick={() => dismissSetup(true)}>暂不提示</button>
+        </div>
+      )}
       <div className="diary-today-editor pj-doc" data-document={path} hidden={!shown}>
         {editable && path ? (
           <MarkdownEditor
@@ -380,7 +415,13 @@ function JournalBody() {
             <span className="hub-grow" />
             {panel === 'sources' && editable && v.policy.repos.length > 0 && (
               <button disabled={p.collecting} onClick={() => void p.collect(v, true)}>
-                {p.collecting ? '正在读取提交…' : '重新读取提交'}
+                {p.collecting
+                  ? v.policy.ai
+                    ? '正在采集并由 AI 整理…'
+                    : '正在读取提交…'
+                  : v.policy.ai
+                    ? 'AI 整理今日文档'
+                    : '重新读取提交'}
               </button>
             )}
           </div>

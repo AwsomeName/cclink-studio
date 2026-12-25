@@ -502,7 +502,7 @@ export async function bootstrapMainProcessServices(
         purpose: 'workspace-brief',
         prompt,
         signal,
-        timeoutMs: 90000,
+        timeoutMs: 150000,
       })
     },
     async (root) => {

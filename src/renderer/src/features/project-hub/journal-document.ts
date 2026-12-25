@@ -41,7 +41,11 @@ export async function applyJournalEvidence(
     return { view }
   try {
     const base = snapshot?.content ?? stripCclinkMarkdownMetadata(view.markdown ?? '')
-    const updated = appendJournalEvidence(base, before.day, view.day)
+    const synthesized =
+      view.synthesizedMarkdown !== undefined
+        ? stripCclinkMarkdownMetadata(view.synthesizedMarkdown)
+        : undefined
+    const updated = synthesized ?? appendJournalEvidence(base, before.day, view.day)
     if (base === updated) return { view }
     // The first read can finish before the shared editor has mounted.
     for (let frame = 0; current() && frame < 60; frame++) {
@@ -65,13 +69,25 @@ export async function applyJournalEvidence(
       file.currentContent !== base ||
       document.activeElement?.closest('.pj-doc .tiptap, .pj-doc textarea')
     ) {
-      return { view, message: '正文正在编辑或已变化，新增提交只保留在「更新依据」中。' }
+      return {
+        view,
+        message: synthesized
+          ? '正文正在编辑或已变化，AI 整理的更新仅保留在「更新依据」中，避免覆盖当前编辑。'
+          : '正文正在编辑或已变化，新增提交只保留在「更新依据」中。',
+      }
     }
     store.updateContent(path, updated)
-    if (await saveJournalDocument(path))
+    if (await saveJournalDocument(path)) {
+      if (synthesized)
+        useToastStore.getState().show('已基于各仓库近期提交与文档完成 AI 综合整理', 'success')
       return {
-        view: { ...view, markdown: useEditorStore.getState().files[path]?.savedContent ?? updated },
+        view: {
+          ...view,
+          synthesizedMarkdown: undefined,
+          markdown: useEditorStore.getState().files[path]?.savedContent ?? updated,
+        },
       }
+    }
     // Never leave an unseen generated edit in the editor on a failed save.
     const latest = useEditorStore.getState().files[path]
     if (latest?.sessionId === file.sessionId && latest?.currentContent === updated && latest.dirty)
