@@ -1,7 +1,7 @@
 import { selectionOf, type ModelConnection, type Consumer } from '@shared/model-connections'
 import { OPEN_CODE_BINDING } from '@shared/agent-runtime'
 import { captureActiveWorkspaceTarget } from '../../stores/workspace-store'
-import { focusAgentComposer } from '../../features/markdown/markdown-navigation'
+import { scheduleAgentComposerFocus } from '../../features/markdown/markdown-navigation'
 import { startProjectConversation } from '../agent-conversations/project-conversations'
 type Agent = Exclude<Consumer, 'search'>
 export function startModelConversation(agent: Agent, item: ModelConnection, draft = '') {
@@ -13,5 +13,5 @@ export function startModelConversation(agent: Agent, item: ModelConnection, draf
     agent === 'opencode' ? { ...OPEN_CODE_BINDING, selection } : { kind: 'claude-code', selection },
     draft,
   )
-  requestAnimationFrame(focusAgentComposer)
+  scheduleAgentComposerFocus()
 }

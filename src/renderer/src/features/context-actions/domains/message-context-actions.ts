@@ -12,7 +12,7 @@ import { useAgentStore } from '../../../stores/agent-store'
 import { useUIStore } from '../../../stores/ui-store'
 import { useToastStore } from '../../../components/common/Toast'
 import { copyTextToClipboard } from '../../../utils/clipboard'
-import { focusAgentComposer } from '../../markdown/markdown-navigation'
+import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
 import type { CommandContext } from '../context-target'
 import type { MenuContribution } from '../menu-contribution-registry'
 
@@ -142,7 +142,7 @@ export function createMessageContextCommands(): Command[] {
         store.switchConversation(resolved.conversationId)
         useUIStore.getState().setAgentPanelMode('right', 'user')
         useToastStore.getState().show('消息已引用到输入框，尚未发送', 'success')
-        requestAnimationFrame(focusAgentComposer)
+        revealAgentChatAndFocus()
       },
     },
   ]

@@ -4,7 +4,7 @@ import { useAgentStore } from '../../../stores/agent-store'
 import { useUIStore } from '../../../stores/ui-store'
 import { useToastStore } from '../../../components/common/Toast'
 import { copyTextToClipboard } from '../../../utils/clipboard'
-import { focusAgentComposer } from '../../markdown/markdown-navigation'
+import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
 import { editPastedTextBody } from '../../agent-conversations/pasted-text'
 import type { CommandContext, ContextTarget } from '../context-target'
 import type { MenuContribution } from '../menu-contribution-registry'
@@ -72,7 +72,7 @@ export function createAltiumContextCommands(): Command[] {
         useToastStore
           .getState()
           .show(`${component.designator} 已放进输入框，图纸已挂到资源栏，尚未发送`, 'success')
-        requestAnimationFrame(focusAgentComposer)
+        revealAgentChatAndFocus()
       },
     },
     {
@@ -87,7 +87,7 @@ export function createAltiumContextCommands(): Command[] {
         mountDrawing(target, useAgentStore.getState().activeConversationId)
         useUIStore.getState().setAgentPanelMode('right', 'user')
         useToastStore.getState().show(`${target.fileName} 已挂到当前会话资源栏`, 'success')
-        requestAnimationFrame(focusAgentComposer)
+        revealAgentChatAndFocus()
       },
     },
     {

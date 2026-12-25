@@ -22,7 +22,7 @@ import {
 } from '../../workspace-open/diary-record-capture'
 import { MAX_FILE_RANGE_BYTES, MAX_FILE_RANGE_LINES } from '../../agent-conversations/payload'
 import { hashMarkdownSnapshotSha256 } from '../../markdown/markdown-codec'
-import { focusAgentComposer } from '../../markdown/markdown-navigation'
+import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { copyRenderedImage } from '../../../utils/image-clipboard'
 import type { CommandContext, ContextTarget } from '../context-target'
@@ -128,7 +128,7 @@ async function mountSelection(context?: CommandContext): Promise<void> {
   if (alreadyMounted) {
     useUIStore.getState().setAgentPanelMode('right', 'user')
     useToastStore.getState().show('这段内容已在会话中', 'info')
-    requestAnimationFrame(focusAgentComposer)
+    revealAgentChatAndFocus()
     return
   }
   const resource: AgentMountedResource = {
@@ -167,7 +167,7 @@ async function mountSelection(context?: CommandContext): Promise<void> {
       : null
   const extra = images ? describeMarkdownImageAttach(images) : ''
   useToastStore.getState().show(extra ? `已添加到会话，${extra}` : '已添加到会话', 'success')
-  requestAnimationFrame(focusAgentComposer)
+  revealAgentChatAndFocus()
 }
 
 /**

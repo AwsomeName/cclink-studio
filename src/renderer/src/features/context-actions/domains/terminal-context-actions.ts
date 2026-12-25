@@ -15,7 +15,7 @@ import { useUIStore } from '../../../stores/ui-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useToastStore } from '../../../components/common/Toast'
 import { mountHostSelection } from '../../codexhost-workspace/codexhost-terminal-target'
-import { focusAgentComposer } from '../../markdown/markdown-navigation'
+import { revealAgentChatAndFocus } from '../../agent-conversations/project-conversations'
 import { editPastedTextBody } from '../../agent-conversations/pasted-text'
 import { recordTerminalLifecycleEvent } from '../../../utils/terminal-lifecycle'
 import { createTerminalId } from '../../../utils/terminal-tab'
@@ -207,7 +207,7 @@ function mountTerminalSelection(context?: CommandContext): void {
   }
   useUIStore.getState().setAgentPanelMode('right', 'user')
   useToastStore.getState().show('已将 Terminal 选区挂到 Agent，未执行任何命令', 'success')
-  requestAnimationFrame(focusAgentComposer)
+  revealAgentChatAndFocus()
 }
 
 export function createTerminalContextCommands(): Command[] {
