@@ -282,7 +282,13 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
 
       <Projects entry={entry} />
       {(ssh || codexhost) && (
-        <AiProtection entryName={entry.name} ssh={ssh} codexhost={codexhost} run={run} busy={busy} />
+        <AiProtection
+          entryName={entry.name}
+          ssh={ssh}
+          codexhost={codexhost}
+          run={run}
+          busy={busy}
+        />
       )}
     </>
   )
@@ -412,7 +418,9 @@ function AiProtection({
 
   const ownCodexHost = codexhost?.machine.originKind === 'loopback'
   const production = Boolean(ssh?.production || codexhost?.policy.production)
-  const needsSshpass = Boolean(ssh && ssh.auth === 'password' && ssh.hasPassword && !sshpassAvailable)
+  const needsSshpass = Boolean(
+    ssh && ssh.auth === 'password' && ssh.hasPassword && !sshpassAvailable,
+  )
   const previewCommand = ssh
     ? needsSshpass
       ? ssh.command.replace(/^SSHPASS="[^"]*"\s+sshpass\s+-e\s+/, '')
@@ -498,9 +506,7 @@ function AiProtection({
                 ssh.passwordVariable &&
                 !needsSshpass &&
                 `密码环境变量：${ssh.passwordVariable}`,
-              ssh?.allowAi &&
-                needsSshpass &&
-                '限制：本机未安装 sshpass，AI 无法自动使用已保存密码',
+              ssh?.allowAi && needsSshpass && '限制：本机未安装 sshpass，AI 无法自动使用已保存密码',
             ]
               .filter(Boolean)
               .join('\n')}

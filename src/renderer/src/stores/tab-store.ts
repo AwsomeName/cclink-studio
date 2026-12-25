@@ -232,12 +232,9 @@ export function folderTitle(path: string): string {
   return name || '磁盘'
 }
 
-function normalizeMessageImage(
-  image: Tab['messageImage'],
-): Tab['messageImage'] | undefined {
+function normalizeMessageImage(image: Tab['messageImage']): Tab['messageImage'] | undefined {
   if (!image || typeof image !== 'object') return undefined
-  const conversationId =
-    typeof image.conversationId === 'string' ? image.conversationId.trim() : ''
+  const conversationId = typeof image.conversationId === 'string' ? image.conversationId.trim() : ''
   const imageKey = typeof image.imageKey === 'string' ? image.imageKey.trim() : ''
   const name = typeof image.name === 'string' ? image.name.trim() : ''
   if (!conversationId || !imageKey || !name) return undefined

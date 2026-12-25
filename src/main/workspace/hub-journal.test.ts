@@ -83,7 +83,11 @@ const synthesizedDoc = (note = '调整零件，仍需试装。') =>
     summaries: [{ repo: 'team/device', summary: note }],
   })
 const api = vi.fn(async (path: string, query?: string) =>
-  query ? response('a') : path.includes('/compare/') || path.includes('/commits/') ? compareResponse : {},
+  query
+    ? response('a')
+    : path.includes('/compare/') || path.includes('/commits/')
+      ? compareResponse
+      : {},
 )
 const generate = vi.fn(async (_prompt: string) => synthesizedDoc())
 const confirm = vi.fn(async (_detail: string) => true)
@@ -204,9 +208,7 @@ it('keeps the checkpoint on failure, merges AI evidence into the newest edit and
   })
   api.mockResolvedValueOnce(compareResponse)
   const update = collect(next)
-  await vi.waitFor(() =>
-    expect(api.mock.calls.filter(([, q]) => Boolean(q))).toHaveLength(3),
-  )
+  await vi.waitFor(() => expect(api.mock.calls.filter(([, q]) => Boolean(q))).toHaveLength(3))
   await edit(next, { ...item, plan: '不允许覆盖' })
   release()
   const result = await update
@@ -381,7 +383,10 @@ it('redacts secret commit titles, handles CRLF base docs, blocks URL credentials
   // Oversized base document (> 48k chars) must skip full-doc rewrite instead of truncating.
   day++
   const day3 = await open()
-  await writeFile(day3.markdownPath!, '# 项目进度与计划\n\n## 新品\n\n' + '进度记录。'.repeat(12000))
+  await writeFile(
+    day3.markdownPath!,
+    '# 项目进度与计划\n\n## 新品\n\n' + '进度记录。'.repeat(12000),
+  )
   api.mockResolvedValueOnce(response('c', 'b', 'a'))
   api.mockResolvedValueOnce(compareResponse)
   generate.mockResolvedValueOnce('[{"index":0,"summary":"超长正文保护摘要"}]')
@@ -539,7 +544,11 @@ it('keeps the document when AI drops a plan, and accepts a fenced one with unusa
   generate.mockResolvedValueOnce(
     JSON.stringify({
       markdown: '```markdown\n' + markdown + '\n```',
-      summaries: [{ repo: 'team/device', summary: '' }, null, { repo: 'team/device', summary: '长'.repeat(900) }],
+      summaries: [
+        { repo: 'team/device', summary: '' },
+        null,
+        { repo: 'team/device', summary: '长'.repeat(900) },
+      ],
     }),
   )
   const result = await collect(dropped, true)

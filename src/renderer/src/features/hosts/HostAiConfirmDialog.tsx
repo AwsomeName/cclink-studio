@@ -10,7 +10,9 @@ export function HostAiConfirmDialog({
   id?: string
   codexHost?: { machineId: string; name: string }
 }): React.ReactElement | null {
-  const host = useHostsStore((s) => (id ? s.snapshot?.hosts.find((item) => item.id === id) : undefined))
+  const host = useHostsStore((s) =>
+    id ? s.snapshot?.hosts.find((item) => item.id === id) : undefined,
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   if (!codexHost && !host) return null
@@ -69,10 +71,12 @@ export function HostAiConfirmDialog({
               会话执行任务。
             </li>
             <li>
-              AI 读到恶意网页或外部内容时，可能被诱导在远程主机上执行非预期操作；建议对关键机器同时开启「生产主机保护」。
+              AI
+              读到恶意网页或外部内容时，可能被诱导在远程主机上执行非预期操作；建议对关键机器同时开启「生产主机保护」。
             </li>
             <li>
-              开启时会同步允许本机 Studio 与该主机对话；可随时关闭，关闭后对新调用立即生效，且凭据始终隔离在主进程。
+              开启时会同步允许本机 Studio
+              与该主机对话；可随时关闭，关闭后对新调用立即生效，且凭据始终隔离在主进程。
             </li>
           </ol>
         </>

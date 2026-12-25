@@ -6,7 +6,12 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isLanAddress } from '../../shared/hosts'
 import { execFileSync } from 'node:child_process'
-import { HostService, probeSshBanner, REMOTE_INSTALL_KEY_CMD, type HostServiceOptions } from './host-service'
+import {
+  HostService,
+  probeSshBanner,
+  REMOTE_INSTALL_KEY_CMD,
+  type HostServiceOptions,
+} from './host-service'
 
 const SECRET = 'p@ss word$1'
 let root: string
@@ -308,22 +313,30 @@ describe('HostService', () => {
     const pubPath = join(sshDir, 'id_ed25519.pub')
     await writeFile(pubPath, 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest user@mac\n')
 
-    const calls: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv; input?: string }> = []
+    const calls: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv; input?: string }> =
+      []
     let keyInstalled = false
-    const runCommand = vi.fn(async (file: string, args: string[], options?: { env?: NodeJS.ProcessEnv; input?: string }) => {
-      calls.push({ file, args, env: options?.env, input: options?.input })
-      if (file === '/bin/ssh') return { ok: keyInstalled, stderr: keyInstalled ? '' : 'Permission denied (publickey).' }
-      if (file === '/bin/sshpass') {
-        expect(options?.env?.SSHPASS).toBe(SECRET)
-        expect(args.join(' ')).not.toContain(SECRET)
-        expect(args).toContain('PubkeyAuthentication=no')
-        expect(args.at(-1)).toMatch(/^sh -c '/)
-        expect(options?.input?.trim()).toBe('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest user@mac')
-        keyInstalled = true
-        return { ok: true, stderr: '' }
-      }
-      return { ok: false, stderr: 'unexpected' }
-    })
+    const runCommand = vi.fn(
+      async (
+        file: string,
+        args: string[],
+        options?: { env?: NodeJS.ProcessEnv; input?: string },
+      ) => {
+        calls.push({ file, args, env: options?.env, input: options?.input })
+        if (file === '/bin/ssh')
+          return { ok: keyInstalled, stderr: keyInstalled ? '' : 'Permission denied (publickey).' }
+        if (file === '/bin/sshpass') {
+          expect(options?.env?.SSHPASS).toBe(SECRET)
+          expect(args.join(' ')).not.toContain(SECRET)
+          expect(args).toContain('PubkeyAuthentication=no')
+          expect(args.at(-1)).toMatch(/^sh -c '/)
+          expect(options?.input?.trim()).toBe('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest user@mac')
+          keyInstalled = true
+          return { ok: true, stderr: '' }
+        }
+        return { ok: false, stderr: 'unexpected' }
+      },
+    )
 
     const hosts = service({ sshDir, runCommand })
     await hosts.load()
@@ -348,20 +361,23 @@ describe('HostService', () => {
     const sshDir = join(root, '.ssh-new')
     tools.push('ssh-keygen')
     let keyInstalled = false
-    const runCommand = vi.fn(async (file: string, args: string[], options?: { env?: NodeJS.ProcessEnv }) => {
-      if (file === '/bin/ssh-keygen') {
-        const idx = args.indexOf('-f')
-        await writeFile(`${args[idx + 1]}.pub`, 'ssh-ed25519 AAAAC3NewKey cclink-studio\n')
-        return { ok: true, stderr: '' }
-      }
-      if (file === '/bin/ssh') return { ok: keyInstalled, stderr: keyInstalled ? '' : 'Permission denied' }
-      if (file === '/bin/sshpass') {
-        expect(options?.env?.SSHPASS).toBe('one-time-pass')
-        keyInstalled = true
-        return { ok: true, stderr: '' }
-      }
-      return { ok: false, stderr: 'unexpected' }
-    })
+    const runCommand = vi.fn(
+      async (file: string, args: string[], options?: { env?: NodeJS.ProcessEnv }) => {
+        if (file === '/bin/ssh-keygen') {
+          const idx = args.indexOf('-f')
+          await writeFile(`${args[idx + 1]}.pub`, 'ssh-ed25519 AAAAC3NewKey cclink-studio\n')
+          return { ok: true, stderr: '' }
+        }
+        if (file === '/bin/ssh')
+          return { ok: keyInstalled, stderr: keyInstalled ? '' : 'Permission denied' }
+        if (file === '/bin/sshpass') {
+          expect(options?.env?.SSHPASS).toBe('one-time-pass')
+          keyInstalled = true
+          return { ok: true, stderr: '' }
+        }
+        return { ok: false, stderr: 'unexpected' }
+      },
+    )
 
     const hosts = service({ sshDir, runCommand })
     await hosts.load()

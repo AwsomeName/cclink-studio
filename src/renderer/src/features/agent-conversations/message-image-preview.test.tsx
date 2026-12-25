@@ -127,7 +127,9 @@ describe('MessageImagePreview', () => {
         ),
       )
       expect(readMessageImage).toHaveBeenCalledWith('conv-1', 'asset-1')
-      const img = host.querySelector<HTMLImageElement>('.file-preview.image .file-preview-image-stage img')
+      const img = host.querySelector<HTMLImageElement>(
+        '.file-preview.image .file-preview-image-stage img',
+      )
       expect(img?.getAttribute('src')).toBe(gifDataUrl)
       expect(host.querySelector('[aria-label="复制图片"]')).not.toBeNull()
       expect(host.querySelector('[aria-label="复制路径"]')).toBeNull()

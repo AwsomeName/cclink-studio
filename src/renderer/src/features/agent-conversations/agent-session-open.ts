@@ -1,8 +1,4 @@
-import {
-  AGY_BINDING,
-  OPEN_CODE_BINDING,
-  type AgentRuntimeBinding,
-} from '@shared/agent-runtime'
+import { AGY_BINDING, OPEN_CODE_BINDING, type AgentRuntimeBinding } from '@shared/agent-runtime'
 import type { CodexHostSessionHarness } from '@shared/codexhost-session'
 import type {
   AgentOpenSessionHarness,
@@ -56,7 +52,9 @@ function toLocalRuntimeBinding(harness?: AgentOpenSessionHarness): AgentRuntimeB
   }
 }
 
-function toCodexHostHarness(harness?: AgentOpenSessionHarness): CodexHostSessionHarness | undefined {
+function toCodexHostHarness(
+  harness?: AgentOpenSessionHarness,
+): CodexHostSessionHarness | undefined {
   if (!harness) return undefined
   if (harness === 'claude-local') return 'claude-code'
   return CODEXHOST_HARNESSES.has(harness as CodexHostSessionHarness)
@@ -107,9 +105,7 @@ function resolveSourceCodexHostHarness(
   return 'codex'
 }
 
-async function openLocalSession(
-  request: AgentOpenSessionRequest,
-): Promise<AgentOpenSessionResult> {
+async function openLocalSession(request: AgentOpenSessionRequest): Promise<AgentOpenSessionResult> {
   const workspace = resolveLocalWorkspace(request.workspaceKey)
   if (!workspace) {
     return {
@@ -157,7 +153,10 @@ async function openLocalSession(
   } else {
     useToastStore
       .getState()
-      .show(`已在新会话中${shouldSend ? '发起' : '准备好草稿'}：${request.title || '新会话'}`, 'info')
+      .show(
+        `已在新会话中${shouldSend ? '发起' : '准备好草稿'}：${request.title || '新会话'}`,
+        'info',
+      )
   }
 
   if (shouldSend) {
@@ -250,9 +249,7 @@ async function openCodexHostSession(
           },
         })
       } else {
-        useToastStore
-          .getState()
-          .show(`已在远程新会话中发起：${request.title || '新会话'}`, 'info')
+        useToastStore.getState().show(`已在远程新会话中发起：${request.title || '新会话'}`, 'info')
       }
       void useCodexHostSessionStore.getState().loadWorkspace(ref, true)
       void useCodexHostSessionStore.getState().loadSession(createdId, true)
@@ -296,7 +293,9 @@ async function openCodexHostSession(
       }
       void liveStore.loadWorkspace(ref, true)
       void liveStore.loadSession(createdId, true)
-      useToastStore.getState().show(`远程新会话已创建但首句待核对：${result.error.message}`, 'warning')
+      useToastStore
+        .getState()
+        .show(`远程新会话已创建但首句待核对：${result.error.message}`, 'warning')
       return {
         requestId: request.requestId,
         ok: false,
@@ -351,9 +350,7 @@ async function openCodexHostSession(
     existing &&
     ((existing.text.trim() && existing.text.trim() !== promptText) || existing.images.length > 0)
   ) {
-    useToastStore
-      .getState()
-      .show('该远程项目的新会话草稿框已有未发送内容，已保留原草稿', 'warning')
+    useToastStore.getState().show('该远程项目的新会话草稿框已有未发送内容，已保留原草稿', 'warning')
     return {
       requestId: request.requestId,
       ok: false,

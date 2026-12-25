@@ -53,7 +53,8 @@ export function projectTurns(
   const timeline: AgentPanelTimelineItem[] = []
   for (const [index, turn] of turns.entries()) {
     if (turns[index - 1]?.summaryOnly && !turn.summaryOnly) timeline.push(summaryNotice(turn.id))
-    const running = ACTIVE_CODEXHOST_TURN_STATES.has(turn.state) || turn.state === 'running-elsewhere'
+    const running =
+      ACTIVE_CODEXHOST_TURN_STATES.has(turn.state) || turn.state === 'running-elsewhere'
     let reply: AgentMessage | undefined
     const push = (message: AgentMessage): AgentMessage => {
       timeline.push({

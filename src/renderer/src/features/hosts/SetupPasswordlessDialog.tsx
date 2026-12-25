@@ -101,14 +101,18 @@ export function SetupPasswordlessDialog({ id }: { id: string }): React.ReactElem
 
         {!sshpass && (
           <p className="hosts-notice warn full">
-            未检测到 <code>sshpass</code>：若这台主机已配好公钥，可直接点击验证；若需要用密码自动写入公钥，请先安装{' '}
-            <code>brew install sshpass</code>，或复制下方 <code>ssh-copy-id</code> 命令在终端手动执行。
+            未检测到 <code>sshpass</code>
+            ：若这台主机已配好公钥，可直接点击验证；若需要用密码自动写入公钥，请先安装{' '}
+            <code>brew install sshpass</code>，或复制下方 <code>ssh-copy-id</code>{' '}
+            命令在终端手动执行。
           </p>
         )}
 
         <label className="full">
           <span>
-            {needsPasswordInput ? '登录密码（仅本次使用，不保存）' : '临时密码（留空则使用已保存密码）'}
+            {needsPasswordInput
+              ? '登录密码（仅本次使用，不保存）'
+              : '临时密码（留空则使用已保存密码）'}
           </span>
           <input
             type="password"

@@ -28,8 +28,7 @@ export function MessageImageTabView({
   workspaceKey,
 }: MessageImageTabViewProps): React.ReactElement {
   const { conversationId, assetId, dataUrl, sourceUrl, name } = messageImage
-  const immediate =
-    parseRasterDataUrl(dataUrl)?.dataUrl ?? safeHttpsImageUrl(sourceUrl) ?? null
+  const immediate = parseRasterDataUrl(dataUrl)?.dataUrl ?? safeHttpsImageUrl(sourceUrl) ?? null
   const [reloadGeneration, setReloadGeneration] = useState(0)
   const [state, setState] = useState<MessageImageLoadState>(() =>
     immediate

@@ -347,7 +347,9 @@ export class HostService implements HostAgentExposure {
   linkedAliasesForCodexHost(machineId: string): string[] {
     return this.hosts
       .filter((host) => host.links.codexhost === machineId)
-      .flatMap((host) => (host.alias && host.alias !== host.name ? [host.name, host.alias] : [host.name]))
+      .flatMap((host) =>
+        host.alias && host.alias !== host.name ? [host.name, host.alias] : [host.name],
+      )
   }
 
   setCodexHostFlag(input: SetCodexHostFlagInput): Promise<CodexHostPolicy> {
@@ -633,10 +635,7 @@ export class HostService implements HostAgentExposure {
             '本机未安装 sshpass，无法自动推送公钥。请先安装（如 brew install sshpass），或在终端手动执行 ssh-copy-id',
           )
         }
-        const ensured = await this.ensureLocalPublicKey(
-          runner,
-          input.createKeyIfMissing ?? true,
-        )
+        const ensured = await this.ensureLocalPublicKey(runner, input.createKeyIfMissing ?? true)
         keyPath = ensured.keyPath
         createdKey = ensured.createdKey
         const install = await runner(
@@ -801,7 +800,10 @@ export class HostService implements HostAgentExposure {
       return '用户当前在「主机」页查看的 CodexHost 主机尚未交给 AI。需要跨主机协作时，请用户在该主机概览页打开「交给 AI 使用」。'
     }
     const host = this.hosts.find((item) => item.id === hostId)
-    if (host?.allowAi || (host?.links.codexhost && this.codexHostPolicies[host.links.codexhost]?.allowAi)) {
+    if (
+      host?.allowAi ||
+      (host?.links.codexhost && this.codexHostPolicies[host.links.codexhost]?.allowAi)
+    ) {
       return '用户当前在「主机」页查看的主机：' + JSON.stringify(host.name)
     }
     return '用户当前在「主机」页查看的主机没有交给 AI。需要操作时，请用户在该主机概览页打开「交给 AI 使用」。'

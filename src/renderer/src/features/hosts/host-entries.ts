@@ -85,7 +85,7 @@ export function buildHostEntries(sources: Sources): HostEntry[] {
       // This computer's own CodexHost is never a cross-host target, whatever was saved.
       allowAi: Boolean(
         stored?.allowAi &&
-          sources.machines.find((item) => item.id === machineId)?.originKind !== 'loopback',
+        sources.machines.find((item) => item.id === machineId)?.originKind !== 'loopback',
       ),
       production: Boolean(stored?.production || linked?.production),
       ...(stored?.note ? { note: stored.note } : linked?.note ? { note: linked.note } : {}),

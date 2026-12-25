@@ -288,7 +288,10 @@ function stripJsonFence(text: string) {
 }
 
 /** Extract one balanced JSON object or array starting at `start`. */
-function extractBalancedJsonAt(text: string, start: number): { value: string; end: number } | undefined {
+function extractBalancedJsonAt(
+  text: string,
+  start: number,
+): { value: string; end: number } | undefined {
   const open = text[start]
   if (open !== '{' && open !== '[') return undefined
   const close = open === '{' ? '}' : ']'
@@ -313,10 +316,7 @@ function extractBalancedJsonAt(text: string, start: number): { value: string; en
   return undefined
 }
 
-export function parseAiJson(
-  text: string,
-  accept?: (parsed: unknown) => boolean,
-): unknown {
+export function parseAiJson(text: string, accept?: (parsed: unknown) => boolean): unknown {
   const tryParse = (candidate: string): { ok: true; value: unknown } | { ok: false } => {
     try {
       const value: unknown = JSON.parse(candidate)
@@ -515,7 +515,10 @@ function repoEvidencePayload(
   const maxCommits = targets.length > 20 ? 5 : targets.length > 8 ? 8 : 15
   const maxFiles = targets.length > 20 ? 8 : targets.length > 8 ? 14 : 25
   const maxBody = targets.length > 15 ? 120 : 260
-  const maxDocChars = Math.min(MAX_DOC_EXCERPT_CHARS, Math.max(200, Math.floor(perRepoBudget * 0.45)))
+  const maxDocChars = Math.min(
+    MAX_DOC_EXCERPT_CHARS,
+    Math.max(200, Math.floor(perRepoBudget * 0.45)),
+  )
 
   let usedChars = 0
   return targets.map((s, index) => {
@@ -681,11 +684,7 @@ export async function collectEvidence(
         const dayOneAdvance = !s.before && !!prevHead && history[0].sha !== prevHead
         fresh.set(
           s,
-          !s.before && !dayOneAdvance
-            ? s.commits
-            : seen < 0
-              ? s.commits
-              : s.commits.slice(0, seen),
+          !s.before && !dayOneAdvance ? s.commits : seen < 0 ? s.commits : s.commits.slice(0, seen),
         )
         recentWindow.set(s, selectFirstReadCommits(history))
         s.head = history[0].sha

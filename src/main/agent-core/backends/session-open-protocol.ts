@@ -66,7 +66,10 @@ export function stripRemoteNewSessionHint(value: string): string {
 }
 
 const rawActionSchema = z.strictObject({
-  title: z.string().max(MAX_AGENT_OPEN_SESSION_TITLE_CHARS * 2).optional(),
+  title: z
+    .string()
+    .max(MAX_AGENT_OPEN_SESSION_TITLE_CHARS * 2)
+    .optional(),
   prompt: z.string().max(MAX_AGENT_OPEN_SESSION_PROMPT_CHARS).optional(),
   send: z.boolean().optional(),
   harness: z.string().max(64).optional(),
@@ -95,7 +98,10 @@ export function parseNewSessionPayload(jsonText: string): ParsedNewSessionAction
   }
 }
 
-export function projectNewSessionText(value: string, complete = true): {
+export function projectNewSessionText(
+  value: string,
+  complete = true,
+): {
   text: string
   action?: ParsedNewSessionAction
 } {

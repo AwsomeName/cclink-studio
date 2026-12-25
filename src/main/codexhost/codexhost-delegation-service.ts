@@ -92,9 +92,7 @@ export interface CodexHostDelegationSessionsPort {
     options?: { timeoutMs?: number; signal?: AbortSignal },
   ): Promise<void>
   listHarnesses(machineId: string, refresh?: boolean): Promise<CodexHostHarnessOption[]>
-  listWorkspace(
-    ref: RemoteWorkspaceRef,
-  ): Promise<{
+  listWorkspace(ref: RemoteWorkspaceRef): Promise<{
     sessions: CodexHostSessionSummary[]
     chatEnabled: boolean
     link: string
@@ -105,10 +103,7 @@ export interface CodexHostDelegationSessionsPort {
     harness: string
     text: string
   }): Promise<CodexHostSessionSummary & { turnId?: string }>
-  sendMessage(input: {
-    sessionId: string
-    text: string
-  }): Promise<{ turnId?: string }>
+  sendMessage(input: { sessionId: string; text: string }): Promise<{ turnId?: string }>
   readSession(
     sessionId: string,
     includeHistory?: boolean,
@@ -212,7 +207,9 @@ function isTerminalOrActionable(status: DelegatedSessionStatus): boolean {
 function deriveStatus(view: CodexHostSessionView, expectedTurnId?: string): DelegatedSessionStatus {
   if (view.removed) return 'failed'
   if (view.interactions.length > 0) {
-    const hasQuestion = view.interactions.some((item) => item.questions && item.questions.length > 0)
+    const hasQuestion = view.interactions.some(
+      (item) => item.questions && item.questions.length > 0,
+    )
     return hasQuestion ? 'waiting_question' : 'waiting_approval'
   }
   if (expectedTurnId) {
@@ -284,9 +281,7 @@ function extractLatestReply(
   changedFiles: string[]
   error?: string
 } {
-  const latest = expectedTurnId
-    ? turns.find((turn) => turn.id === expectedTurnId)
-    : turns.at(-1)
+  const latest = expectedTurnId ? turns.find((turn) => turn.id === expectedTurnId) : turns.at(-1)
   if (!latest) return { reply: '', replyTruncated: false, recentCommands: [], changedFiles: [] }
 
   const assistantChunks: string[] = []
@@ -460,10 +455,12 @@ export class CodexHostDelegationService {
   }
 
   /** Lists only CodexHost machines explicitly authorized by the user ("交给 AI 使用"). */
-  async listAuthorizedHosts(options: {
-    includeHarnesses?: boolean
-    signal?: AbortSignal
-  } = {}): Promise<AuthorizedCodexHostInfo[]> {
+  async listAuthorizedHosts(
+    options: {
+      includeHarnesses?: boolean
+      signal?: AbortSignal
+    } = {},
+  ): Promise<AuthorizedCodexHostInfo[]> {
     const { provider, sessions, hosts } = this.requirePorts()
     const machines = provider
       .listMachines()
@@ -620,7 +617,9 @@ export class CodexHostDelegationService {
       const names = list.projects.map((p) => `${p.name} (${p.path})`).join('、')
       throw new Error(
         `在远程主机「${machineName}」未找到名为「${raw}」的项目。` +
-          (names ? `已知项目：${names}` : '该主机暂无已登记项目，请提供完整远端路径（如 /Users/...）。'),
+          (names
+            ? `已知项目：${names}`
+            : '该主机暂无已登记项目，请提供完整远端路径（如 /Users/...）。'),
       )
     }
     if (matched.length > 1) {
@@ -636,15 +635,16 @@ export class CodexHostDelegationService {
     if (want === 'codex') return 'codex'
     const harnesses = await sessions.listHarnesses(machineId, false)
     const exact = harnesses.find(
-      (item) =>
-        item.id.toLowerCase() === want || normalizeText(item.name) === normalizeText(want),
+      (item) => item.id.toLowerCase() === want || normalizeText(item.name) === normalizeText(want),
     )
     if (!exact) {
       const available = harnesses.map((h) => `${h.id}${h.ready ? '' : '(未就绪)'}`).join('、')
       throw new Error(`远程主机不支持运行时「${requested}」。可用运行时：${available || 'codex'}`)
     }
     if (!exact.ready) {
-      throw new Error(`远程运行时 ${exact.name} 未就绪：${exact.reason ?? '请在对端主机检查登录与安装'}`)
+      throw new Error(
+        `远程运行时 ${exact.name} 未就绪：${exact.reason ?? '请在对端主机检查登录与安装'}`,
+      )
     }
     return exact.id
   }
@@ -687,9 +687,7 @@ export class CodexHostDelegationService {
       actionHint = '远程主机暂时离线或正在重连，请稍后调用 codexhost_delegate_read 核对进度。'
     }
 
-    const scopedId = scopedSessionId(view.session.id)
-      ? view.session.id
-      : sessionKey(view.session)
+    const scopedId = scopedSessionId(view.session.id) ? view.session.id : sessionKey(view.session)
 
     return {
       sessionId: scopedId,
@@ -982,8 +980,7 @@ export class CodexHostDelegationService {
       const timedOut = settledIds.size < metas.length && !input.signal?.aborted
       return metas.map((meta) => {
         const snap = latest.get(meta.sessionId)
-        if (!snap)
-          return emptySnapshot(meta, { actionHint: '未能读取远程会话状态，请稍后重试。' })
+        if (!snap) return emptySnapshot(meta, { actionHint: '未能读取远程会话状态，请稍后重试。' })
         if (timedOut && snap.status === 'offline') {
           return {
             ...snap,
@@ -1108,9 +1105,7 @@ export class CodexHostDelegationService {
     // Enforce host authorization & anti-self-loop BEFORE touching the remote host over the network.
     const machine = this.authorizedMachineById(knownMachineId)
     const view = await sessions.readSession(id, false, true)
-    const scopedId = scopedSessionId(view.session.id)
-      ? view.session.id
-      : sessionKey(view.session)
+    const scopedId = scopedSessionId(view.session.id) ? view.session.id : sessionKey(view.session)
     const machineName =
       provider.listMachines().find((m) => m.id === view.session.machineId)?.name ?? machine.name
     const meta: TrackedDelegation = {

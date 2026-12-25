@@ -78,7 +78,12 @@ afterEach(() => {
 it('writes the synthesized document when nothing changed', async () => {
   const before = view()
   const after = view({ synthesizedMarkdown: synthesized, synthesizedBase: base })
-  const result = await applyJournalEvidence(before, after, () => true, journalReadBase(before, true))
+  const result = await applyJournalEvidence(
+    before,
+    after,
+    () => true,
+    journalReadBase(before, true),
+  )
   expect(result.synthesisApplied).toBe(true)
   expect(text()).toBe(synthesized)
   expect(save).toHaveBeenCalledTimes(1)
@@ -111,7 +116,10 @@ it.each([true, false])(
 it('reports failures and new commits instead of claiming nothing is new', () => {
   const synthesis = { at: 2, status: 'failed' as const, detail: '未返回有效文档', repos: [] }
   const before = view()
-  expect(journalReadNotice(before, view())).toMatchObject({ failed: false, text: expect.stringContaining('暂无新增') })
+  expect(journalReadNotice(before, view())).toMatchObject({
+    failed: false,
+    text: expect.stringContaining('暂无新增'),
+  })
   expect(
     journalReadNotice(before, view({ day: day({ sources: [source({ head: 'b'.repeat(40) })] }) })),
   ).toMatchObject({ failed: false, text: expect.stringContaining('已读取新增提交') })

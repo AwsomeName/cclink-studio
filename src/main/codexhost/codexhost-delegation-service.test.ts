@@ -326,9 +326,9 @@ describe('CodexHostDelegationService', () => {
     })
 
     await expect(service.readSessionSnapshot({ sessionId: unauthKey })).rejects.toThrow('尚未授权')
-    await expect(
-      service.sendFollowUp({ sessionId: unauthKey, message: 'hi' }),
-    ).rejects.toThrow('尚未授权')
+    await expect(service.sendFollowUp({ sessionId: unauthKey, message: 'hi' })).rejects.toThrow(
+      '尚未授权',
+    )
     expect(sessions.readSession).not.toHaveBeenCalled()
   })
 

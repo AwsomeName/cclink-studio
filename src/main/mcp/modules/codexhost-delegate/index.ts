@@ -41,7 +41,8 @@ const TOOLS: ToolDefinition[] = [
       properties: {
         includeHarnesses: {
           type: 'boolean',
-          description: '是否同时探测每台远程主机上可用的 AI 运行时（codex / claude-code / agy 等），默认 false',
+          description:
+            '是否同时探测每台远程主机上可用的 AI 运行时（codex / claude-code / agy 等），默认 false',
         },
       },
     },
@@ -64,7 +65,8 @@ const TOOLS: ToolDefinition[] = [
         },
         includeSessions: {
           type: 'boolean',
-          description: '是否在匹配项目 ≤ 5 个时附带最近会话列表（用于复用或追问已有会话），默认 false',
+          description:
+            '是否在匹配项目 ≤ 5 个时附带最近会话列表（用于复用或追问已有会话），默认 false',
         },
       },
       required: ['host'],
@@ -94,7 +96,8 @@ const TOOLS: ToolDefinition[] = [
         },
         harness: {
           type: 'string',
-          description: '远程 AI 运行时，默认 codex；也支持该主机已就绪的 claude-code、antigravity（agy）等',
+          description:
+            '远程 AI 运行时，默认 codex；也支持该主机已就绪的 claude-code、antigravity（agy）等',
         },
         reuseSession: {
           type: 'boolean',
@@ -122,7 +125,8 @@ const TOOLS: ToolDefinition[] = [
       properties: {
         sessionId: {
           type: 'string',
-          description: '先前 codexhost_delegate_start 或 codexhost_projects_list 返回的远程 sessionId',
+          description:
+            '先前 codexhost_delegate_start 或 codexhost_projects_list 返回的远程 sessionId',
         },
         message: {
           type: 'string',
@@ -438,9 +442,7 @@ export class CodexHostDelegateToolModule implements ToolModule {
           return {
             ok: true,
             count: results.length,
-            allSettled: results.every(
-              (r) => !['running', 'offline', 'unknown'].includes(r.status),
-            ),
+            allSettled: results.every((r) => !['running', 'offline', 'unknown'].includes(r.status)),
             sessions: results,
           }
         }

@@ -406,7 +406,13 @@ describe('remote conversation command ownership', () => {
             }
           : item,
       )
-      return { success: true, status: 'accepted', risk: 'network', execution: 'started', message: 'started' }
+      return {
+        success: true,
+        status: 'accepted',
+        risk: 'network',
+        execution: 'started',
+        message: 'started',
+      }
     })
     vi.stubGlobal('window', {
       cclinkStudio: {

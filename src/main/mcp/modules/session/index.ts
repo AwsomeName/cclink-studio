@@ -74,10 +74,7 @@ export class StudioSessionToolModule implements ToolModule {
     return 'STUDIO_SESSION_NO_LOCAL_WORKSPACE: 当前会话没有绑定本地项目，无法在此处直接新建本地项目会话。'
   }
 
-  getExecutionPolicy(
-    _toolName: string,
-    params: Record<string, unknown>,
-  ): ToolExecutionPolicy {
+  getExecutionPolicy(_toolName: string, params: Record<string, unknown>): ToolExecutionPolicy {
     const prompt = typeof params['prompt'] === 'string' ? params['prompt'].trim() : ''
     const title = typeof params['title'] === 'string' ? params['title'].trim() : ''
     const send = typeof params['send'] === 'boolean' ? params['send'] : prompt.length > 0
@@ -186,8 +183,7 @@ export class StudioSessionToolModule implements ToolModule {
 
     const title = rawTitle?.trim().slice(0, MAX_AGENT_OPEN_SESSION_TITLE_CHARS) || undefined
     const prompt = rawPrompt?.trim() ? rawPrompt : undefined
-    const send =
-      typeof params['send'] === 'boolean' ? params['send'] && !!prompt : !!prompt
+    const send = typeof params['send'] === 'boolean' ? params['send'] && !!prompt : !!prompt
     const focus = typeof params['focus'] === 'boolean' ? params['focus'] : true
 
     return this.coordinator.requestOpenSession({

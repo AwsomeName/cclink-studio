@@ -1,8 +1,5 @@
 import { safeSuggestion } from '../../../shared/prompt-suggestion'
-import {
-  stripRemoteNewSessionHint,
-  withRemoteNewSessionHint,
-} from './session-open-protocol'
+import { stripRemoteNewSessionHint, withRemoteNewSessionHint } from './session-open-protocol'
 import type { AgentSendOptions } from './types'
 
 export type PromptSuggestionTarget = NonNullable<AgentSendOptions['promptSuggestion']>

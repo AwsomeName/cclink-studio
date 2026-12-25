@@ -64,7 +64,8 @@ describe('StudioSessionToolModule unified authorization regression', () => {
         if (effective === 'strict') return !annotations?.readOnlyHint
         return Boolean(annotations?.destructiveHint)
       },
-      requestConfirmation: requestConfirmation as unknown as ToolPermissionController['requestConfirmation'],
+      requestConfirmation:
+        requestConfirmation as unknown as ToolPermissionController['requestConfirmation'],
     }
     requestOpenSession = vi.fn(async (input) => ({
       requestId: 'req-1',

@@ -51,7 +51,8 @@ export function ImportSshConfigDialog(): React.ReactElement {
     }
   }
 
-  const selectable = scan?.candidates.filter((item) => !item.imported).map((item) => item.alias) ?? []
+  const selectable =
+    scan?.candidates.filter((item) => !item.imported).map((item) => item.alias) ?? []
   const allSelected = selectable.length > 0 && chosen.length === selectable.length
 
   return (

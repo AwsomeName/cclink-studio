@@ -348,9 +348,7 @@ export function JournalSources({
               {active.detail && <p role="status">{active.detail}</p>}
               {active.summary && <p>AI 摘要 · {active.summary}</p>}
               {!!active.docs?.length && (
-                <p>
-                  已读取仓库文档：{active.docs.map((d) => d.path).join('、')}
-                </p>
+                <p>已读取仓库文档：{active.docs.map((d) => d.path).join('、')}</p>
               )}
               {!!active.changedFiles?.length && (
                 <details>

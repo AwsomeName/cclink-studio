@@ -206,11 +206,7 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
     await React.act(async () =>
       root.render(
         <>
-          <ProjectSessionsDock
-            workspace={localRef}
-            defaultExpanded
-            revealChatLayout={vi.fn()}
-          />
+          <ProjectSessionsDock workspace={localRef} defaultExpanded revealChatLayout={vi.fn()} />
           <SidePanelVisibilityHarness session={side} />
         </>,
       ),
@@ -289,11 +285,7 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
     await React.act(async () =>
       root.render(
         <>
-          <ProjectSessionsDock
-            workspace={cclinkRef}
-            defaultExpanded
-            revealChatLayout={vi.fn()}
-          />
+          <ProjectSessionsDock workspace={cclinkRef} defaultExpanded revealChatLayout={vi.fn()} />
           <SidePanelVisibilityHarness session={side} />
         </>,
       ),
@@ -443,11 +435,7 @@ describe('unified session composer focus (local, CCLink remote, CodexHost remote
     await React.act(async () =>
       root.render(
         <>
-          <ProjectSessionsDock
-            workspace={localRef}
-            defaultExpanded
-            revealChatLayout={vi.fn()}
-          />
+          <ProjectSessionsDock workspace={localRef} defaultExpanded revealChatLayout={vi.fn()} />
           <SidePanelVisibilityHarness session={side} />
         </>,
       ),

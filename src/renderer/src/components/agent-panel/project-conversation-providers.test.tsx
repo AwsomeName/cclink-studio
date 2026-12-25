@@ -1495,7 +1495,13 @@ it('runs a CodexHost reply code block into a remote terminal tab and shows confi
         finishSubmit = () => {
           sessions = sessions.map((item) =>
             item.sessionId === input.terminalSessionId
-              ? { ...item, status: 'running', processId: 'codexhost:pty-1', attachable: true, updatedAt: 2 }
+              ? {
+                  ...item,
+                  status: 'running',
+                  processId: 'codexhost:pty-1',
+                  attachable: true,
+                  updatedAt: 2,
+                }
               : item,
           )
           resolve({ success: true, status: 'accepted', execution: 'started' })

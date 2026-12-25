@@ -317,6 +317,8 @@ describe('handleAgentOpenSessionRequest', () => {
       messageId: 'msg-99',
       submitted: { text: '待核对的首句', images: [] },
     })
-    expect(useCodexHostSessionStore.getState().drafts[codexHostDraftKey(remoteRef, null)]).toBeUndefined()
+    expect(
+      useCodexHostSessionStore.getState().drafts[codexHostDraftKey(remoteRef, null)],
+    ).toBeUndefined()
   })
 })
