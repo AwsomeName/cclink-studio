@@ -1702,8 +1702,9 @@ export function startNewHostSession(input: {
       const supportsImages = CODEXHOST_IMAGE_HARNESSES.includes(option.id)
       const movedImages = supportsImages ? currentDraft!.images : []
       const keptImages = supportsImages ? [] : currentDraft!.images
-      if (currentDraft!.text || movedImages.length) {
-        s.updateDraft(newKey, () => ({ text: currentDraft!.text, images: movedImages }))
+      const movedText = currentDraft!.text.trim() ? currentDraft!.text : ''
+      if (movedText || movedImages.length) {
+        s.updateDraft(newKey, () => ({ text: movedText, images: movedImages }))
       }
       s.updateDraft(sessionId, () => ({ text: '', images: keptImages }))
       if (keptImages.length) {
