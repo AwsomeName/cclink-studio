@@ -123,9 +123,11 @@ async function openLocalSession(
   const agentStore = useAgentStore.getState()
   const source = agentStore.conversations[request.sourceConversationId]
   const hubSource = source?.hubSource ?? undefined
-  const activeWorkspaceKey = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
+  const wsState = useWorkspaceStore.getState()
+  const activeWorkspaceKey = workspaceRefKey(wsState.activeWorkspaceRef)
   const shouldFocus =
     request.focus &&
+    !wsState.committing &&
     activeWorkspaceKey === request.workspaceKey &&
     agentStore.activeConversationId === request.sourceConversationId
 
@@ -207,13 +209,16 @@ async function openCodexHostSession(
     }
   }
 
-  const store = useCodexHostSessionStore.getState()
-  const activeWorkspaceKey = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
-  const entry = codexHostWorkspaceEntry(store, ref)
-  const shouldFocus =
-    request.focus &&
-    activeWorkspaceKey === request.workspaceKey &&
-    entry?.selectedSessionId === request.sourceConversationId
+  const isStillOnSource = (): boolean => {
+    if (!request.focus) return false
+    const ws = useWorkspaceStore.getState()
+    if (ws.committing) return false
+    if (workspaceRefKey(ws.activeWorkspaceRef) !== request.workspaceKey) return false
+    return (
+      codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), ref)?.selectedSessionId ===
+      request.sourceConversationId
+    )
+  }
 
   const harness =
     toCodexHostHarness(request.harness) ??
@@ -227,16 +232,22 @@ async function openCodexHostSession(
       harness,
       text: promptText,
     })
+    // Re-evaluate focus AFTER the remote RPC settles so a slow request never steals focus.
+    const shouldFocusNow = isStillOnSource()
     if (result.success) {
       const createdId = result.value.id
-      if (shouldFocus) {
-        store.select(ref, createdId, true)
+      if (shouldFocusNow) {
+        useCodexHostSessionStore.getState().select(ref, createdId, true)
         revealAgentChatAndFocus({
-          shouldFocus: () =>
-            workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) ===
-              request.workspaceKey &&
-            codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), ref)?.selectedSessionId ===
-              createdId,
+          shouldFocus: () => {
+            const ws = useWorkspaceStore.getState()
+            return (
+              !ws.committing &&
+              workspaceRefKey(ws.activeWorkspaceRef) === request.workspaceKey &&
+              codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), ref)
+                ?.selectedSessionId === createdId
+            )
+          },
         })
       } else {
         useToastStore
@@ -250,25 +261,72 @@ async function openCodexHostSession(
         ok: true,
         mode: 'started',
         sessionId: createdId,
-        focused: shouldFocus,
+        focused: shouldFocusNow,
       }
     }
 
-    // Fallback: preserve the prepared prompt in the workspace draft if empty.
+    const createdId = result.error.createdSessionId
+    if (createdId) {
+      const liveStore = useCodexHostSessionStore.getState()
+      if (result.error.pendingMessageId) {
+        liveStore.hold(createdId, {
+          messageId: result.error.pendingMessageId,
+          submitted: { text: promptText, images: [] },
+        })
+      } else {
+        const sessionDraftKey = codexHostDraftKey(ref, createdId)
+        const existingSessionDraft = liveStore.drafts[sessionDraftKey]
+        if (!existingSessionDraft?.text.trim() && !existingSessionDraft?.images.length) {
+          liveStore.updateDraft(sessionDraftKey, () => ({ text: promptText, images: [] }))
+        }
+      }
+      if (shouldFocusNow) {
+        liveStore.select(ref, createdId)
+        revealAgentChatAndFocus({
+          shouldFocus: () => {
+            const ws = useWorkspaceStore.getState()
+            return (
+              !ws.committing &&
+              workspaceRefKey(ws.activeWorkspaceRef) === request.workspaceKey &&
+              codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), ref)
+                ?.selectedSessionId === createdId
+            )
+          },
+        })
+      }
+      void liveStore.loadWorkspace(ref, true)
+      void liveStore.loadSession(createdId, true)
+      useToastStore.getState().show(`远程新会话已创建但首句待核对：${result.error.message}`, 'warning')
+      return {
+        requestId: request.requestId,
+        ok: false,
+        mode: 'draft',
+        sessionId: createdId,
+        focused: shouldFocusNow,
+        code: 'CREATE_FAILED',
+        message: result.error.message,
+      }
+    }
+
+    // Fallback when no remote thread was created: preserve the prompt in the workspace draft if empty.
     const draftKey = codexHostDraftKey(ref, null)
     const existing = useCodexHostSessionStore.getState().drafts[draftKey]
     if (!existing?.text.trim() && !existing?.images.length) {
       useCodexHostSessionStore
         .getState()
         .updateDraft(draftKey, () => ({ text: promptText, images: [] }))
-      if (shouldFocus) {
+      if (shouldFocusNow) {
         useCodexHostSessionStore.getState().select(ref, null)
         revealAgentChatAndFocus({
-          shouldFocus: () =>
-            workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) ===
-              request.workspaceKey &&
-            codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), ref)?.selectedSessionId ===
-              null,
+          shouldFocus: () => {
+            const ws = useWorkspaceStore.getState()
+            return (
+              !ws.committing &&
+              workspaceRefKey(ws.activeWorkspaceRef) === request.workspaceKey &&
+              codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), ref)
+                ?.selectedSessionId === null
+            )
+          },
         })
       }
     }
@@ -278,12 +336,14 @@ async function openCodexHostSession(
       ok: false,
       mode: 'draft',
       sessionId: null,
-      focused: shouldFocus,
+      focused: shouldFocusNow,
       code: 'CREATE_FAILED',
       message: result.error.message,
     }
   }
 
+  const store = useCodexHostSessionStore.getState()
+  const shouldFocus = isStillOnSource()
   const draftKey = codexHostDraftKey(ref, null)
   const existing = store.drafts[draftKey]
   if (

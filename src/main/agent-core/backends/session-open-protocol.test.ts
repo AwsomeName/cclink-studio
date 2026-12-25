@@ -15,6 +15,8 @@ describe('session-open-protocol', () => {
     ['帮我另起一个对话，把刚才的排查结论带过去', true],
     ['新建窗口，我想单独聊一下架构', true],
     ['开个新会话用 claude 看看这个报错', true],
+    ['帮我开一个窗口单独讨论 claude-agent-sdk', true],
+    ['换个新会话聊这个重构', true],
     ['Please open a new session to discuss the auth refactor', true],
     ['start a separate chat for this migration', true],
     ['帮我总结这个网页的内容', false],
@@ -80,6 +82,18 @@ describe('session-open-protocol', () => {
       harness: 'antigravity',
     })
 
+    // send omitted with non-empty prompt defaults to send=true (matches local MCP tool)
+    expect(parseNewSessionPayload(JSON.stringify({ prompt: '直接开聊' }))).toEqual({
+      prompt: '直接开聊',
+      send: true,
+    })
+
+    // send=false explicitly stays draft mode
+    expect(parseNewSessionPayload(JSON.stringify({ prompt: '仅填草稿', send: false }))).toEqual({
+      prompt: '仅填草稿',
+      send: false,
+    })
+
     // send=true without prompt downgrades to draft mode (send=false)
     expect(parseNewSessionPayload(JSON.stringify({ title: '空白窗口', send: true }))).toEqual({
       title: '空白窗口',
@@ -119,5 +133,11 @@ describe('session-open-protocol', () => {
     const projected = projectNewSessionText(sample, true)
     expect(projected.text).toBe(sample)
     expect(projected.action).toBeUndefined()
+
+    const withBlankLine =
+      '已为你打开新会话。\n\n[[CCLINK_NEW_SESSION:{"title":"t","prompt":"p","send":true}]]\n'
+    const stripped = projectNewSessionText(withBlankLine, true)
+    expect(stripped.text).toBe('已为你打开新会话。')
+    expect(stripped.action).toEqual({ title: 't', prompt: 'p', send: true })
   })
 })

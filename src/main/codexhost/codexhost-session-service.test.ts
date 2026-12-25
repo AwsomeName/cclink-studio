@@ -102,6 +102,7 @@ describe('CodexHostSessionService', () => {
   const authorize = vi.fn()
   const onTurnSettled = vi.fn()
   let fullAccess = false
+  let permissionModeOverride: 'strict' | 'auto' | 'full' | null = null
   let service: CodexHostSessionService
 
   beforeEach(() => {
@@ -120,6 +121,7 @@ describe('CodexHostSessionService', () => {
       openEvents: vi.fn(async () => new ReadableStream()),
     }
     fullAccess = false
+    permissionModeOverride = null
     authorize.mockReset().mockResolvedValue({ behavior: 'allow' })
     promptSuggestion.mockReset()
     onNewSessionAction.mockReset()
@@ -131,7 +133,7 @@ describe('CodexHostSessionService', () => {
       random: () => 0.5,
       authorize,
       onTurnSettled: onTurnSettled.mockClear(),
-      permissionMode: () => (fullAccess ? 'full' : 'auto'),
+      permissionMode: () => permissionModeOverride ?? (fullAccess ? 'full' : 'auto'),
       connections: {
         list: () => [],
         get: (id) => (id === MACHINE ? connection : null),
@@ -413,6 +415,43 @@ describe('CodexHostSessionService', () => {
     })
     await service.readSession(sessionKey(session))
     expect(onNewSessionAction).not.toHaveBeenCalled()
+
+    // Mid-turn switch to strict mode must report strict permissionMode on completion.
+    onNewSessionAction.mockClear()
+    client.chat.mockResolvedValueOnce({ turn: { id: 't3' } })
+    await service.sendMessage({
+      sessionId: sessionKey(session),
+      text: '帮我开一个窗口单独讨论安全边界',
+    })
+    const strictInput = client.chat.mock.calls[3]![1].input
+    expect(strictInput[0].text).toContain('[Studio 新建会话提示]')
+    permissionModeOverride = 'strict'
+    client.snapshot.mockResolvedValue({
+      cursor: { epoch: 'e1', sequence: 7 },
+      turnsPage: {
+        data: [
+          {
+            id: 't3',
+            status: 'completed',
+            items: [
+              { type: 'userMessage', id: 'u3', content: strictInput },
+              {
+                type: 'agentMessage',
+                id: 'a3',
+                text: `已准备好。\n[[CCLINK_NEW_SESSION:${actionPayload}]]`,
+              },
+            ],
+          },
+        ],
+      },
+    })
+    await service.readSession(sessionKey(session))
+    expect(onNewSessionAction).toHaveBeenCalledTimes(1)
+    expect(onNewSessionAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        permissionMode: 'strict',
+      }),
+    )
   })
 
   describe('verified incremental snapshots', () => {

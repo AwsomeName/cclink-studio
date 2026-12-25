@@ -235,4 +235,88 @@ describe('handleAgentOpenSessionRequest', () => {
     expect(conflictResult).toMatchObject({ ok: false, code: 'DRAFT_CONFLICT' })
     expect(useCodexHostSessionStore.getState().drafts[draftKey]?.text).toBe('先整理好的上下文')
   })
+
+  it('does not steal focus if user switches CodexHost session while createSession is in flight', async () => {
+    useWorkspaceStore.setState({ activeWorkspaceRef: remoteRef })
+    useCodexHostSessionStore.setState({
+      workspaces: { [remoteKey]: { selectedSessionId: 'remote-src' } },
+    })
+    let resolveCreate!: (value: unknown) => void
+    mocks.createCodexHostSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve
+        }),
+    )
+
+    const pending = handleAgentOpenSessionRequest({
+      requestId: 'req-remote-race',
+      workspaceKind: 'codexhost',
+      workspaceKey: remoteKey,
+      sourceConversationId: 'remote-src',
+      prompt: '慢网络新建会话',
+      send: true,
+      focus: true,
+    })
+
+    // User switches to another session before RPC completes.
+    useCodexHostSessionStore.setState({
+      workspaces: { [remoteKey]: { selectedSessionId: 'remote-other' } },
+    })
+    resolveCreate({ success: true, value: { id: 'remote-new', turnId: 't-1' } })
+
+    const result = await pending
+    expect(result).toMatchObject({
+      ok: true,
+      mode: 'started',
+      sessionId: 'remote-new',
+      focused: false,
+    })
+    expect(useCodexHostSessionStore.getState().workspaces[remoteKey]?.selectedSessionId).toBe(
+      'remote-other',
+    )
+  })
+
+  it('holds createdSessionId on ambiguous remote delivery instead of duplicating into blank draft', async () => {
+    useWorkspaceStore.setState({ activeWorkspaceRef: remoteRef })
+    useCodexHostSessionStore.setState({
+      workspaces: { [remoteKey]: { selectedSessionId: 'remote-src' } },
+      held: {},
+    })
+    mocks.createCodexHostSession.mockResolvedValueOnce({
+      success: false,
+      error: {
+        code: 'DELIVERY_UNKNOWN',
+        message: '送达待核对',
+        createdSessionId: 'remote-partial',
+        pendingMessageId: 'msg-99',
+      },
+    })
+
+    const result = await handleAgentOpenSessionRequest({
+      requestId: 'req-remote-partial',
+      workspaceKind: 'codexhost',
+      workspaceKey: remoteKey,
+      sourceConversationId: 'remote-src',
+      prompt: '待核对的首句',
+      send: true,
+      focus: true,
+    })
+
+    expect(result).toMatchObject({
+      ok: false,
+      mode: 'draft',
+      sessionId: 'remote-partial',
+      focused: true,
+      code: 'CREATE_FAILED',
+    })
+    expect(useCodexHostSessionStore.getState().workspaces[remoteKey]?.selectedSessionId).toBe(
+      'remote-partial',
+    )
+    expect(useCodexHostSessionStore.getState().held['remote-partial']).toMatchObject({
+      messageId: 'msg-99',
+      submitted: { text: '待核对的首句', images: [] },
+    })
+    expect(useCodexHostSessionStore.getState().drafts[codexHostDraftKey(remoteRef, null)]).toBeUndefined()
+  })
 })

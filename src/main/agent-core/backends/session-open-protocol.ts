@@ -27,9 +27,9 @@ export const NEW_SESSION_INSTRUCTION =
 const remoteNewSessionSuffix = '\n\n[Studio 新建会话提示] ' + NEW_SESSION_INSTRUCTION
 
 const zhIntentPattern =
-  /(?:新开|新建|另开|另起|另建|单开|单独开|单独建|重开|开个新|开一个新|起个新|起一个新|拆个新|拆一个新|建个新|建一个新)[^\n。！？!?]{0,12}(?:会话|窗口|对话|聊天|线程|话题|session|chat|thread|conversation)/iu
+  /(?:新开|新建|另开|另起|另建|单开|单独开|单独建|重开|换个新|切到新|开个新|开一个新|起个新|起一个新|拆个新|拆一个新|建个新|建一个新)[^\n。！？!?]{0,12}(?:会话|窗口|对话|聊天|线程|话题|session|chat|thread|conversation)/iu
 const zhDirectOpenPattern =
-  /(?:开一个|开个|起一个|起个|建一个|建个)(?:独立|单独|新的|空白|新)(?:的)?(?:会话|窗口|对话|聊天|线程|session|chat|thread)/iu
+  /(?:帮我|给我|请|直接|顺手|再|来)?(?:开一个|开个|起一个|起个|建一个|建个)(?:独立|单独|新的|空白|新)?(?:的)?(?:会话|窗口|对话|聊天|线程|session|chat|thread)/iu
 const enIntentPattern =
   /\b(?:open|start|create|spin\s+up)\s+(?:a\s+)?(?:new|separate|fresh)\s+(?:session|conversation|chat|thread|window)\b/i
 
@@ -85,7 +85,8 @@ export function parseNewSessionPayload(jsonText: string): ParsedNewSessionAction
   const title = checked.data.title?.trim().slice(0, MAX_AGENT_OPEN_SESSION_TITLE_CHARS) || undefined
   const prompt = checked.data.prompt?.trim() ? checked.data.prompt : undefined
   const harness = normalizeAgentOpenSessionHarness(checked.data.harness)
-  const send = checked.data.send === true && !!prompt
+  // Match local MCP studio_new_session default: non-empty prompt defaults to send=true unless explicitly false.
+  const send = checked.data.send !== false && !!prompt
   return {
     ...(title ? { title } : {}),
     ...(prompt ? { prompt } : {}),
@@ -99,7 +100,8 @@ export function projectNewSessionText(value: string, complete = true): {
   action?: ParsedNewSessionAction
 } {
   const line = new NewSessionActionLine()
-  const text = line.push(value) + (complete ? line.finish() : '')
+  const raw = line.push(value) + (complete ? line.finish() : '')
+  const text = line.action ? raw.replace(/\r?\n[ \t]*$/, '') : raw
   return { text, ...(line.action ? { action: line.action } : {}) }
 }
 
