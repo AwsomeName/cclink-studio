@@ -1,5 +1,7 @@
 # 普通会话算力位验证记录
 
+> 2026-12-25 起，本地会话不再支持交给 CodexHost 接手，文中相关内容仅作历史记录。见 [ADR 0066 修订](../../decisions/0066-interactive-agent-handoff.md)。
+
 2026-12-18 · [交互原型](./prototype.html) · [隔离自测脚本](../../../scripts/agent-handoff-smoke.mjs)
 
 ## 1　同一个会话切换 Agent

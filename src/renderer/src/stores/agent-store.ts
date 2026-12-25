@@ -267,8 +267,7 @@ interface AgentState {
     content: string,
     conversationId: string,
     resources: AgentMountedResource[],
-    deferHistory?: boolean,
-  ) => (accepted: boolean) => void
+  ) => void
   addUserMessage: (
     content: string,
     conversationId?: string,
@@ -1634,15 +1633,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     })
   },
   updateHandoff: (id, patch) => {
-    const prior = get().conversations[id]?.handoff
-    const grantChanged =
-      patch.handoff &&
-      (patch.handoff.remote !== prior?.remote ||
-        (patch.handoff.remote && patch.handoff.auto !== prior?.auto))
     set((state) =>
       updateConversation(state, id, (current) => ({ ...current, ...patch, updatedAt: Date.now() })),
     )
-    if (grantChanged || patch.runtimeBinding || patch.handoffOrder || 'remoteReview' in patch)
+    if (patch.runtimeBinding || patch.handoffOrder || 'remoteReview' in patch)
       void persistConversationWorkspace(id)
   },
   startOwnerDeskSegment: (id, runtimeBinding) =>
@@ -2153,43 +2147,17 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     )
   },
 
-  submitUserMessage: (content, id, resources, deferHistory = false) => {
-    const original = get().conversations[id]
-    const { preview, cleared, item } = submitConversationDraft({
+  submitUserMessage: (content, id, resources) => {
+    const { preview, cleared } = submitConversationDraft({
       text: content,
-      images: original.pendingImages ?? [],
+      images: get().conversations[id].pendingImages ?? [],
     })
     const message = submissionMessage(preview, { resources })
     set((state) =>
-      updateConversation(state, id, (conversation) => {
-        const consumed = consumeComposer(conversation, cleared)
-        return deferHistory
-          ? { ...consumed, handoff: { ...conversation.handoff, submission: preview } }
-          : appendUserMessage(consumed, message)
-      }),
+      updateConversation(state, id, (conversation) =>
+        appendUserMessage(consumeComposer(conversation, cleared), message),
+      ),
     )
-    // Only the same in-flight handoff can promote the preview or recover its draft.
-    return (accepted) =>
-      set((state) =>
-        updateConversation(state, id, (conversation) => {
-          if (conversation.handoff?.submission !== preview) return conversation
-          const settled = {
-            ...conversation,
-            handoff: { ...conversation.handoff, submission: undefined },
-          }
-          if (accepted) return appendUserMessage(settled, message)
-          return restoreFailedDraft(
-            settled,
-            original.input || content,
-            item.pendingImages,
-            original.mountedResources,
-            conversationQueueContextKey(original),
-            false,
-            original.input || content,
-            original.productContext ?? null,
-          )
-        }),
-      )
   },
 
   addUserMessage: (content, conversationId, resources) =>

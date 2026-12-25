@@ -2,8 +2,6 @@ import { productMessage } from './product-composer'
 import { MAX_CONTEXT_RESOURCES } from '@shared/agent-resource-context'
 import type { ReadingScope } from './reading-context'
 import { QUEUE_FULL, STOP_PAUSE, shouldEnqueue } from './conversation-queue'
-import { manualReturnRefs, sendRemote } from './remote-review'
-import { readHistoryImages } from './handoff-images'
 import { claudeRuntimeFailureOffersManaged } from '@shared/claude-runtime'
 import {
   DEFAULT_AGENT_RUNTIME_BINDING,
@@ -246,9 +244,7 @@ export function createConversationRunController({
       return { status: 'failed', error: RETIRED_ACP_MESSAGE }
     const resolved = resolveAgentMessageText(content, conversation.mountedResources, images)
     const text =
-      !mode && !queued && !resume && !conversation.handoff?.remote?.active
-        ? productMessage(resolved, conversation.productContext)
-        : resolved
+      !mode && !queued && !resume ? productMessage(resolved, conversation.productContext) : resolved
     if (!text) return { status: 'ignored', reason: 'empty' }
     if (conversation.archivedAt) return { status: 'ignored', reason: 'archived' }
     const files = conversation.mountedResources.filter(isMessageFile)
@@ -257,16 +253,8 @@ export function createConversationRunController({
         status: 'failed',
         error: `本条消息包含超过 ${MAX_CONTEXT_RESOURCES} 项资源，请移除部分附件或挂载后发送`,
       }
-    if (
-      files.length &&
-      (conversation.runtime.location !== 'local' || conversation.handoff?.remote?.active)
-    )
-      return { status: 'failed', error: '远端接力不支持本机文件，请移除附件后发送' }
-    if (conversation.handoff?.remote?.active) {
-      if (queued || noTools || resume || forceQueue)
-        return { status: 'failed', error: '远端接力只接受普通图文，请手动核对。' }
-      return sendRemote(conversation, text)
-    }
+    if (files.length && conversation.runtime.location !== 'local')
+      return { status: 'failed', error: '远端会话不支持本机文件，请移除附件后发送' }
     if (queued && !selected && conversation.queuedMessages?.[0]?.id !== queued.id)
       return { status: 'ignored', reason: 'missing' }
     if (
@@ -333,42 +321,10 @@ export function createConversationRunController({
         forceQueue)
     )
       return { status: 'ignored', reason: 'busy' }
-    // Historical bytes are input context only. Keep the draft, transcript and saved
-    // assets limited to the images explicitly added to this new message.
-    const grant = conversation.handoff?.remote
-    const carry =
-      !resume &&
-      !noTools &&
-      !text.startsWith('/') &&
-      grant?.localImageIds?.length &&
-      conversation.runtimeBinding?.kind === 'codex'
     const displayText = reading ? text + '\n\n〔资料 · ' + reading.label + '〕' : text
     const resources = transientMessageResources(conversation.mountedResources, images)
-    const refs = carry ? manualReturnRefs(conversation, images.length) : []
     const direct = !resume && !queued && !textOnly
-    const settle = direct
-      ? store.submitUserMessage(displayText, conversationId, resources, !!refs.length)
-      : undefined
-    let history: AgentImageAttachment[] = []
-    if (refs.length) {
-      const snapshot = getStore().conversations[conversationId]
-      try {
-        history = await readHistoryImages(conversationId, refs)
-      } catch {
-        settle?.(false)
-        const error = '无法读取交接图片，未发送。请检查原图或撤销本会话的主机授权。'
-        store.addSystemMessage(error, conversationId)
-        return { status: 'failed', error }
-      }
-      if (
-        getStore().conversations[conversationId] !== snapshot ||
-        imageImportBlockReason('local:' + conversationId)
-      ) {
-        settle?.(false)
-        return { status: 'failed', error: '会话或草稿已变化，请核对后重新发送。' }
-      }
-      settle?.(true)
-    }
+    if (direct) store.submitUserMessage(displayText, conversationId, resources)
     if (!resume && !direct) store.addUserMessage(displayText, conversationId, resources)
     // A queued item owns its resource snapshot; a later draft must not become this Run's context.
     const runId = queued
@@ -383,10 +339,6 @@ export function createConversationRunController({
       : images.length || files.length
         ? store.beginRun(conversationId, undefined, conversation.mountedResources, text)
         : store.beginRun(conversationId)
-    if (carry)
-      store.updateHandoff(conversationId, {
-        handoff: { ...conversation.handoff, localImageRunId: runId },
-      })
     // Auto-dispatch transfers the row to the transcript at launch. A manual selection
     // stays locked in its original position until the provider confirms acceptance.
     if (queued && !selected) {
@@ -533,7 +485,7 @@ export function createConversationRunController({
         {
           ...sendSnapshot,
           mountedResources: draft.mountedResources,
-          pendingImages: history.length ? [...history, ...images] : images,
+          pendingImages: images,
         },
         runId,
       )
@@ -814,7 +766,6 @@ export function createConversationRunController({
       if (
         conversation.handoff?.switching ||
         conversation.remoteReview ||
-        conversation.handoff?.remote?.active ||
         conversation.loading ||
         conversation.contextCompaction.status === 'compacting'
       ) {

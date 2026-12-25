@@ -141,11 +141,7 @@ export async function attachLocalFiles(
   const id = conversationId ?? useAgentStore.getState().activeConversationId
   const validate = () => {
     const conversation = useAgentStore.getState().conversations[id]
-    if (
-      workspace.kind === 'remote' ||
-      conversation?.runtime.location !== 'local' ||
-      conversation?.handoff?.remote?.active
-    )
+    if (workspace.kind === 'remote' || conversation?.runtime.location !== 'local')
       throw Error(REMOTE_REASON)
     if (
       !current() ||

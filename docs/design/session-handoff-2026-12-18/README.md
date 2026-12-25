@@ -1,5 +1,7 @@
 # 同一个会话里换 Agent
 
+> 2026-12-25 起，本地会话不再支持交给 CodexHost 接手，文中相关内容仅作历史记录。见 [ADR 0066 修订](../../decisions/0066-interactive-agent-handoff.md)。
+
 2026-12-18 · 可行性评估与[交互原型](./prototype.html)，前三阶段已确认实施，进展见[验证记录](./verification.md)。仅讨论普通工作空间的交互会话。
 
 ## 图文验收

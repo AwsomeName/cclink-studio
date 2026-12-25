@@ -129,8 +129,8 @@ export function queuedSendReason(
 ): string | null {
   if (!item || c.archivedAt || c.runtime.location !== 'local') return '消息或会话不可用'
   if (c.queuedMessageDispatchId) return '正在等待发送确认'
-  if (c.handoff?.pending || c.handoff?.switching || c.remoteReview || c.handoff?.remote?.active)
-    return '请先处理运行环境切换或远端接力'
+  if (c.handoff?.pending || c.handoff?.switching || c.remoteReview)
+    return '请先处理运行环境切换或远端评审'
   if (c.contextCompaction.status === 'compacting') return '上下文压缩期间暂不可用'
   if (c.queuedMessages?.some((entry) => entry.afterCancellation)) return '请先处理停止后执行的消息'
   if (item.missingImages) return '图片附件需重新添加'

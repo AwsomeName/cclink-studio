@@ -54,7 +54,6 @@ export function installConversationMessageQueue(
             conversation.handoff?.switching ||
             conversation.handoff?.pending ||
             conversation.remoteReview ||
-            conversation.handoff?.remote?.active ||
             conversation.queuedMessageDispatchId ||
             conversation.loading ||
             conversation.contextCompaction.status === 'compacting' ||

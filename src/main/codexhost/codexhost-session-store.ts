@@ -49,6 +49,7 @@ const notesSchema = z.object({
     z.object({
       title: z.string().min(1).max(200).optional(),
       hidden: z.boolean().optional(),
+      // Written by the removed local relay. Still read so those threads are never handed off.
       relayOwner: z.string().max(128).optional(),
       annotation: z.string().max(200).optional(),
       archivedAt: z.number().int().nonnegative().optional(),

@@ -397,33 +397,26 @@ describe('ordinary chat handoff', () => {
     await bridge.handoff(id, { ...request, from: 'claude-code', targets: ['codex'] }, () => true)
     expect(bridge.getStatus(id).runtimeBinding?.kind).toBe('codex')
   })
-  it('only offers a remote turn on a verified latest hard quota and leaves the local binding intact', async () => {
+  it('switches automatically only on a verified latest hard quota', async () => {
     await bridge.sendMessage('first', id, { workspaceRef, runtimeBinding: { kind: 'codex' } })
-    const remote = { ...request, targets: ['codexhost' as const] }
-    await expect(bridge.handoff(id, remote, () => true)).rejects.toThrow('额度耗尽')
     for (const code of ['quota_exhausted_review', 'quota_exhausted']) {
       await state.beginRun({ conversationId: id, runId: code, workspaceKey: workspaceRef.path })
       await state.finishRun(id, code, 'failed', { code })
-      const offer = bridge.handoff(id, { ...remote, quotaRunId: code }, () => true)
-      if (code === 'quota_exhausted_review') await expect(offer).rejects.toThrow('额度耗尽')
-      else await expect(offer).resolves.toEqual({ target: 'codexhost', skipped: [] })
+      const offer = bridge.handoff(id, { ...request, quotaRunId: code }, () => true)
+      if (code === 'quota_exhausted_review') {
+        await expect(offer).rejects.toThrow('额度耗尽')
+        expect(bridge.getStatus(id).runtimeBinding?.kind).toBe('codex')
+      } else await expect(offer).resolves.toMatchObject({ target: 'claude-code' })
     }
-    expect(bridge.getStatus(id).runtimeBinding?.kind).toBe('codex')
     await state.beginRun({ conversationId: id, runId: 'later', workspaceKey: workspaceRef.path })
     await state.finishRun(id, 'later', 'succeeded')
     await expect(
-      bridge.handoff(id, { ...remote, quotaRunId: 'quota_exhausted' }, () => true),
+      bridge.handoff(
+        id,
+        { ...request, from: 'claude-code', targets: ['codex'], quotaRunId: 'quota_exhausted' },
+        () => true,
+      ),
     ).rejects.toThrow('额度耗尽')
-  })
-  it('checks local readiness when a manually selected Host exhausts before the original local slot', async () => {
-    await bridge.sendMessage('first', id, { workspaceRef, runtimeBinding: { kind: 'codex' } })
-    const back = { ...request, targets: ['codex' as const], returningFromHost: true as const }
-    select.mockRejectedValueOnce(Error('not ready'))
-    await expect(bridge.handoff(id, back, () => true)).rejects.toThrow('not ready')
-    await expect(bridge.handoff(id, back, () => true)).resolves.toEqual({
-      target: 'codex',
-      skipped: [],
-    })
   })
   it.each([true, false])(
     'keeps image input external for tools and gates replay on additional external context (%s)',

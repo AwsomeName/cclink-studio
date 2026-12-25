@@ -6,7 +6,7 @@ import { setWorkspaceStatePath } from '../../utils/workspace-state'
 import { createConversationRunController } from './conversation-run-controller'
 import { installConversationMessageQueue } from './conversation-message-queue'
 import { EDIT_PAUSE, STOP_PAUSE } from './conversation-queue'
-import { quotaMaterial, reviewMaterial } from './remote-review'
+import { reviewMaterial } from './remote-review'
 import {
   buildAgentConversationWorkspaceSnapshot,
   normalizeConversationSnapshot,
@@ -615,9 +615,6 @@ describe('message-only local files', () => {
     store.removePendingImage(image.id, id)
     store.setInput('新请求', id)
     expect(reviewMaterial(conversation())).not.toContain('未发送的内容')
-    const material = quotaMaterial(conversation())
-    expect(material?.history).toEqual([])
-    expect(material?.text).not.toContain('未发送的内容')
     const snapshot = buildAgentConversationWorkspaceSnapshot(useAgentStore.getState(), null)
     expect(JSON.stringify(snapshot.conversations[id].messages)).not.toContain('未发送的内容')
   })

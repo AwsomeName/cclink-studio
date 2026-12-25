@@ -81,7 +81,7 @@ it('offers scheduling instead of switching a running conversation and keeps canc
   expect(state().conversations[id].handoff?.pending).toBeUndefined()
 })
 it('does not wrap the local shortcut or include an unapproved API', async () => {
-  state().updateHandoff(id, { handoffOrder: ['claude-local', 'codex', 'codexhost', 'claude-code'] })
+  state().updateHandoff(id, { handoffOrder: ['claude-local', 'codex', 'claude-code'] })
   await show()
   expect(button('下一个本机算力位').disabled).toBe(true)
   expect(button('本机 Claude').disabled).toBe(false)
@@ -97,7 +97,7 @@ it('keeps manual local choices but omits unsupported handoff actions for reading
   expect(container.textContent).not.toContain('CodexHost')
   expect(listMachines).not.toHaveBeenCalled()
 })
-it('requires fresh consent when changing a host and leaves text-only review separate', async () => {
+it('offers a paired host only for one-off text review, never as a slot', async () => {
   listMachines.mockResolvedValue({
     success: true,
     value: [
@@ -106,20 +106,11 @@ it('requires fresh consent when changing a host and leaves text-only review sepa
     ],
   })
   await show()
-  await click('CodexHost')
-  const select = container.querySelector('select')!
-  const pick = (value: string) =>
-    React.act(async () => {
-      select.value = value
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-  await pick('one')
-  await React.act(async () => container.querySelector('input')!.click())
-  expect(button('授权本会话').disabled).toBe(false)
-  await pick('two')
-  expect(button('授权本会话').disabled).toBe(true)
-  await click('返回算力位')
+  expect(container.textContent).not.toContain('CodexHost')
+  await click('排序')
+  expect(container.textContent).not.toContain('CodexHost')
+  await click('完成')
   await click('借用远端')
   expect(container.querySelector('textarea')?.getAttribute('aria-label')).toBe('发送材料')
-  expect(state().conversations[id].handoff?.remote).toBeUndefined()
+  expect(state().conversations[id].handoff).toBeUndefined()
 })

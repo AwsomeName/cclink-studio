@@ -1240,13 +1240,6 @@ export function LocalAgentPanelController({
         activities: activities,
         permissions: permissionModels,
         timeline,
-        submissions: activeConversation.handoff?.submission && {
-          conversationId: activeConversationId,
-          workspaceKey: activeConversation.runtime.workspaceRef
-            ? workspaceRefKey(activeConversation.runtime.workspaceRef)
-            : null,
-          items: [activeConversation.handoff.submission],
-        },
         cost: lastCost,
         input: {
           reviewConversationId: activeConversationId,
@@ -1269,7 +1262,6 @@ export function LocalAgentPanelController({
             JSON.stringify([
               conversationQueueContextKey(activeConversation),
               mountedResources.map((item) => item.id),
-              activeConversation.handoff?.remote?.active,
               activeTabId,
               reading,
             ]),
@@ -1302,11 +1294,7 @@ export function LocalAgentPanelController({
           onChange: handleInputChange,
           onSubmit: reading ? handleSend : handleSubmit,
           onStop: handleAbort,
-          available: Boolean(
-            activeRole &&
-            !activeConversation.handoff?.submission &&
-            (!reading || reading.materials),
-          ),
+          available: Boolean(activeRole && (!reading || reading.materials)),
           hasContent: Boolean(
             resolveAgentMessageText(input, reading ? [] : mountedResources, pendingImages),
           ),

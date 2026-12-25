@@ -1559,15 +1559,7 @@ export class AgentBridge {
       check()
       const skipped: string[] = []
       for (const target of new Set(request.targets)) {
-        // A manually selected Host may precede the still-bound local runtime.
-        // Only reconsider that local slot through its normal readiness and billing checks.
-        if (target === request.from && (!request.returningFromHost || request.quotaRunId)) continue
-        // CodexHost owns its own thread. Keep the local binding for the next local turn.
-        if (target === 'codexhost') {
-          if (!request.quotaRunId) throw Error('远端接力需要确认本轮额度耗尽')
-          check()
-          return { target, skipped }
-        }
+        if (target === request.from) continue
         try {
           if (target === 'opencode') {
             if (request.quotaRunId || request.targets.length !== 1 || workspace.kind !== 'local')

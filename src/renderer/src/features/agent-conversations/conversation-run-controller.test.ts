@@ -165,7 +165,7 @@ describe('conversation-run-controller', () => {
       invalidAffairIds: ['first'],
     })
     await expect(controller.send('讨论')).resolves.toMatchObject({ status: 'failed' })
-    expect(store.submitUserMessage).toHaveBeenCalledWith('讨论', 'agent-1', mounts, false)
+    expect(store.submitUserMessage).toHaveBeenCalledWith('讨论', 'agent-1', mounts)
     expect(store.restoreFailedMessage).toHaveBeenCalledWith(
       '讨论',
       expect.objectContaining({ mountedResources: [mounts[1]] }),
@@ -293,7 +293,7 @@ describe('conversation-run-controller', () => {
       status: 'accepted',
       runId: 'run-1',
     })
-    expect(store.submitUserMessage).toHaveBeenCalledWith('你好', 'agent-1', [], false)
+    expect(store.submitUserMessage).toHaveBeenCalledWith('你好', 'agent-1', [])
     expect(store.beginRun).toHaveBeenCalledWith('agent-1')
     expect(agentApi.sendMessage).toHaveBeenCalledWith(
       'agent-1',
@@ -348,18 +348,13 @@ describe('conversation-run-controller', () => {
       status: 'accepted',
       runId: 'run-1',
     })
-    expect(store.submitUserMessage).toHaveBeenCalledWith(
-      '请查看我发送的图片。',
-      'agent-1',
-      [
-        expect.objectContaining({
-          kind: 'image',
-          label: 'screen.png',
-          ref: { type: 'image', mediaType: 'image/png', size: 3 },
-        }),
-      ],
-      false,
-    )
+    expect(store.submitUserMessage).toHaveBeenCalledWith('请查看我发送的图片。', 'agent-1', [
+      expect.objectContaining({
+        kind: 'image',
+        label: 'screen.png',
+        ref: { type: 'image', mediaType: 'image/png', size: 3 },
+      }),
+    ])
     expect(agentApi.sendMessage).toHaveBeenCalledWith(
       'agent-1',
       expect.objectContaining({
@@ -387,12 +382,9 @@ describe('conversation-run-controller', () => {
     agentApi.saveMessageImages.mockResolvedValue({ success: false, error: '图片保存失败' })
     await expect(controller.send('看看图片')).resolves.toMatchObject({ status: 'accepted' })
     expect(store.addSystemMessage).toHaveBeenCalledWith('图片保存失败', 'agent-1')
-    expect(store.submitUserMessage).toHaveBeenCalledWith(
-      '看看图片',
-      'agent-1',
-      [expect.objectContaining({ previewDataUrl: 'data:image/png;base64,AQID' })],
-      false,
-    )
+    expect(store.submitUserMessage).toHaveBeenCalledWith('看看图片', 'agent-1', [
+      expect.objectContaining({ previewDataUrl: 'data:image/png;base64,AQID' }),
+    ])
     expect(store.setMessageImageAssets).not.toHaveBeenCalled()
     expect(agentApi.sendMessage).toHaveBeenCalledOnce()
   })
@@ -481,7 +473,6 @@ describe('conversation-run-controller', () => {
         (text || '请查看我发送的图片。') + '\n\n〔资料 · 示例〕',
         'agent-1',
         [expect.objectContaining({ kind: 'image' })],
-        false,
       )
       expect(agentApi.sendMessage).toHaveBeenCalledWith(
         'agent-1',

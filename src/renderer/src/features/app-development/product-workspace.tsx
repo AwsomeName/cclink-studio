@@ -275,7 +275,6 @@ export function useProductSession(tabId: string | null) {
       !!chat &&
       !chat.archivedAt &&
       !chat.hubSource &&
-      !chat.handoff?.remote?.active &&
       !isOwnerConversationId(chatId) &&
       ref?.kind === 'local' &&
       ref.path === root

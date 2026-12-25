@@ -1,5 +1,7 @@
 # 输入框里的算力位菜单
 
+> 2026-12-25 起，本地会话不再支持交给 CodexHost 接手，文中相关内容仅作历史记录。见 [ADR 0066 修订](../../decisions/0066-interactive-agent-handoff.md)。
+
 2026-12-20 已确认 [agy 交互原型](./index.html)，应用范围为普通本地会话。[原型首屏](./preview.png)
 
 Studio 实际截图 · [主列表](./studio.png) · [排序](./sort.png) · [自动接手](./rules.png) · [计费授权](./permission.png) · [额度与设置](./details.png)

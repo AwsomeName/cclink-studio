@@ -89,7 +89,6 @@ export const agentIpcContracts = {
           targets: z.array(handoffKindSchema).min(1).max(3),
           workspaceRef: workspaceRefSchema.optional(),
           quotaRunId: boundedIdentifierSchema().optional(),
-          returningFromHost: z.literal(true).optional(),
           api: z
             .object({
               provider: z.string().min(1).max(100),

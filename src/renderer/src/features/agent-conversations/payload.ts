@@ -164,7 +164,6 @@ function latestReviewContext(
   if (!conversation) return
   const messages = conversation.messages
   const reviews: string[] = []
-  const extended = conversation.handoff?.remote?.history
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
     if (m.role === 'system' && m.id.startsWith('workspace-binding-')) break
@@ -177,15 +176,11 @@ function latestReviewContext(
       break
     if (m.role === 'system' && m.id.startsWith('review-')) {
       reviews.push(m.rawText.trim())
-      if (!extended && reviews.length === 3) break
     }
-    if (!extended && !conversation.sessionId && i <= messages.length - 10) break
   }
   if (!reviews.length) return
   reviews.reverse()
-  if (extended) return historyExcerpt(reviews, prompt, 12000) || undefined
-  const text = reviews.join('\n\n')
-  return text.length <= 12000 ? text : '[前文已截断]\n' + text.slice(-11990)
+  return historyExcerpt(reviews, prompt, 12000) || undefined
 }
 
 function formatBytes(bytes: number): string {

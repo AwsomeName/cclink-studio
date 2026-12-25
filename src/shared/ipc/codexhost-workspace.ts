@@ -59,11 +59,6 @@ export type CodexHostSteerResult = import('../agent-protocol').AgentSupplementRe
 export interface CodexHostReviewInput {
   machineId: string
   text: string
-  relay?: {
-    conversationId: string
-    images?: TransientImageAttachment[]
-    previous?: { sessionId: string; turnId: string }
-  }
 }
 export interface CodexHostSessionUpdate {
   sessionId: string

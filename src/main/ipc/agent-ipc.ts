@@ -650,12 +650,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     )
     const reading =
       workspaceRef.kind === 'local' && workspaceRef.path === deps.getHubWorkspacePath()
-    if (
-      input.targets.some(
-        (target) =>
-          !allowsHandoffTarget(reading, target, !!input.quotaRunId || !!input.returningFromHost),
-      )
-    )
+    if (input.targets.some((target) => !allowsHandoffTarget(reading, target, !!input.quotaRunId)))
       throw Error('项目管理仅支持手动切换本机 Codex 或 Claude。')
     const generation = deps.getActiveLocalWorkspace().generation
     return bridge.handoff(

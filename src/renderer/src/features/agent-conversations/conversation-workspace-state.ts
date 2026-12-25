@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { switchProductComposer } from './product-composer'
 import { isTransientMount } from './payload'
 import { hubRepo } from '@shared/project-hub'
-import { reviewSchema, remoteGrantSchema } from '@shared/agent-handoff'
+import { reviewSchema } from '@shared/agent-handoff'
 import { handoffOrderSchema } from '@shared/agent-handoff'
 import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
 import { isOwnerConversationId, parseOwnerConversation } from '@shared/owner/profile'
@@ -172,21 +172,8 @@ export function normalizeConversationSnapshot(
       : Date.now() + index
     const createdAt = Number.isFinite(conversation.createdAt) ? conversation.createdAt : updatedAt
     const hubSource = restoredHubSource(conversation)
-    const grant = !hubSource && remoteGrantSchema.safeParse(conversation.handoff?.remote).data
     const ref = workspaceRef ?? conversation.runtime?.workspaceRef
     const origin = importedFromSchema.safeParse(conversation.importedFrom).data
-    const allowed =
-      grant &&
-      grant.conversationId === id &&
-      conversation.id === id &&
-      ref?.kind !== 'remote' &&
-      conversation.runtime?.location === 'local' &&
-      (conversation.importedFrom
-        ? !!origin &&
-          grant.imported?.source === origin.source &&
-          grant.imported.sessionId === origin.sessionId
-        : !grant.imported) &&
-      grant.workspaceKey === (ref ? workspaceRefKey(ref) : null)
     conversations[id] = {
       ...conversation,
       deskBaseDraft: undefined,
@@ -202,7 +189,7 @@ export function normalizeConversationSnapshot(
         ? undefined
         : branchPointsSchema.safeParse(conversation.branchPoints).data,
       hubSource,
-      handoff: allowed ? { remote: grant, auto: conversation.handoff?.auto === true } : undefined,
+      handoff: undefined,
       remoteReview: hubSource ? undefined : reviewSchema.safeParse(conversation.remoteReview).data,
       handoffOrder: handoffOrderSchema.safeParse(conversation.handoffOrder).data,
       importedFrom: origin,
@@ -309,6 +296,20 @@ export function normalizeConversationSnapshot(
             }
           })
         : createAgentConversationState(id).messages,
+    }
+    if (hadActiveHostRelay(conversation)) {
+      const text =
+        'CodexHost 接手已移除，本会话已切回输入框中显示的本机算力位。历史保留，下一条消息将由本机执行。'
+      conversations[id].messages = [
+        ...conversations[id].messages,
+        {
+          id: 'system-' + crypto.randomUUID(),
+          role: 'system',
+          content: [{ type: 'text', text }],
+          rawText: text,
+          timestamp: Date.now(),
+        },
+      ]
     }
     if (workspaceRef) {
       conversations[id].runtime = { ...conversations[id].runtime, workspaceRef }
@@ -434,6 +435,12 @@ function normalizeAgentConversationConfiguration(
     roleId: legacy.profileId,
     version: legacy.version,
   })
+}
+
+/** Sessions saved while a CodexHost relay was answering. The relay itself is never restored. */
+function hadActiveHostRelay(conversation: PersistedAgentConversationState) {
+  const handoff = conversation.handoff as { remote?: { active?: unknown } } | undefined
+  return !!handoff?.remote?.active
 }
 
 function hasTerminalSdkSessionFailure(messages: PersistedAgentMessage[] | undefined): boolean {
@@ -601,9 +608,7 @@ export function buildAgentConversationWorkspaceSnapshot(
       ...conversation,
       deskBaseDraft: undefined,
       productAttachments: undefined,
-      handoff: conversation.handoff?.remote
-        ? { remote: conversation.handoff.remote, auto: conversation.handoff.auto === true }
-        : undefined,
+      handoff: undefined,
       loading: false,
       backendState: conversation.loading ? 'connected' : conversation.backendState,
       streamingMessageId: null,

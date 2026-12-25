@@ -1,7 +1,6 @@
 import { codexHostRequestIdSchema } from './codexhost-client'
 import { projectSession, scopedSessionId } from './codexhost-session-key'
 import { supplementFields } from '../../shared/ipc/agent-schema'
-import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import { z } from 'zod'
 import { TERMINAL_SELECTION_LIMIT } from '../../shared/terminal'
 import type { BrowserWindow } from 'electron'
@@ -12,7 +11,7 @@ import {
   MAX_CODEXHOST_TERMINAL_MOUNTS,
 } from '../../shared/codexhost-session'
 import { bindIpcParser } from '../../shared/ipc/contract'
-import { agentImageSchema, agentImagesSchema } from '../../shared/ipc/image-attachment-schema'
+import { agentImagesSchema } from '../../shared/ipc/image-attachment-schema'
 import {
   codexHostWorkspaceIpc,
   codexHostWorkspaceIpcEvents,
@@ -150,17 +149,6 @@ export function registerCodexHostSessionIpc(
           .object({
             machineId: z.string().uuid(),
             text: z.string().trim().min(1).max(16000),
-            relay: z
-              .object({
-                conversationId: z.string().max(128).refine(ordinaryAgentChat),
-                images: agentImagesSchema.pipe(z.array(agentImageSchema.strict())).optional(),
-                previous: z
-                  .object({ sessionId: sessionIdSchema, turnId: sessionIdSchema })
-                  .strict()
-                  .optional(),
-              })
-              .strict()
-              .optional(),
           })
           .strict(),
       ),

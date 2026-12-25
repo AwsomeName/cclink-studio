@@ -116,7 +116,7 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 
 - [0065 统一浏览器入口与 Agent 页面操作](0065-unified-browser-entry.md) 用户明确要求所有入口使用同一浏览器，取消按登录状态设置的额外操作限制。
 
-- [0066 普通会话分段交接](0066-interactive-agent-handoff.md) proposed。前三阶段按确认的原型实施，保留原生会话、远程工具和凭证边界。
+- [0066 普通会话分段交接](0066-interactive-agent-handoff.md) proposed。前三阶段按确认的原型实施，保留原生会话、远程工具和凭证边界。2026-12-25 移除 CodexHost 接手。
 
 - [0067 本机 OpenCode 作为普通会话的固定运行环境](0067-local-opencode.md) 固定版本已接入，复用 Studio 权限与会话。独立远程版本目录为 proposed，真实 API 计费待核验。
 

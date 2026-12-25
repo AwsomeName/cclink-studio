@@ -4,37 +4,36 @@ import type { WorkspaceRef } from './workspace-ref'
 
 const localKinds = ['codex', 'claude-local', 'claude-code'] as const
 export const localHandoffKindSchema = z.enum([...localKinds, 'opencode'])
-export const handoffKinds = [...localKinds, 'codexhost'] as const
+export const handoffKinds = localKinds
 export type HandoffKind = (typeof handoffKinds)[number] | 'opencode'
 // Reading turns must retain their selected references and disabled tools. A manual
 // local switch keeps the same composer. Quota replay cannot reconstruct that scope.
 export function allowsHandoffTarget(reading: boolean, target: HandoffKind, automatic = false) {
-  return !reading || (!automatic && target !== 'codexhost' && target !== 'opencode')
+  return !reading || (!automatic && target !== 'opencode')
 }
 
 export const handoffKindSchema = z.enum([...handoffKinds, 'opencode'])
 export const handoffOrderSchema = z
-  .array(z.enum(handoffKinds))
+  // Orders saved before CodexHost left the relay chain may still name it.
+  .array(z.enum([...localKinds, 'codexhost']))
   .min(3)
   .max(4)
   .refine(
     (order) =>
       new Set(order).size === order.length && localKinds.every((kind) => order.includes(kind)),
   )
-  .transform((order) => (order.includes('codexhost') ? order : order.concat('codexhost')))
+  .transform((order) => order.filter((kind) => kind !== 'codexhost'))
 export const handoffLabels: Record<HandoffKind, string> = {
   opencode: '本机 OpenCode',
   codex: '本机 Codex',
   'claude-local': '本机 Claude',
   'claude-code': 'Studio API',
-  codexhost: 'CodexHost',
 }
 export interface HandoffRequest {
   from: z.infer<typeof localHandoffKindSchema>
   targets: HandoffKind[]
   workspaceRef?: WorkspaceRef
   quotaRunId?: string
-  returningFromHost?: true
   api?: { provider: string; modelName: string; apiBaseUrl: string }
 }
 export interface HandoffResult {
@@ -61,6 +60,8 @@ export const reviewSchema = z
     name: z.string().min(1).max(256),
     sessionId: z.string().min(1).max(128),
     turnId: z.string().min(1).max(128).optional(),
+    // The optional fields below only appear on receipts left by the removed CodexHost
+    // relay. Keep accepting them so an unread remote reply can still be fetched.
     imageCount: z.number().int().min(1).max(MAX_AGENT_IMAGES).optional(),
     digest: z.string().regex(/^[a-f0-9]{64}$/),
     automatic: z.literal(true).optional(),
@@ -69,43 +70,6 @@ export const reviewSchema = z
   })
   .strict()
 export type ReviewReceipt = z.infer<typeof reviewSchema>
-
-// This subset alone may survive a Studio restart. No draft, paid API approval or pending send.
-export const remoteGrantSchema = z
-  .object({
-    conversationId: z.string().max(128).refine(ordinaryAgentChat),
-    // Older grants are text-only. Never widen them on restore.
-    images: z.literal(true).optional(),
-    // Pre-existing consent is limited to the last six messages.
-    history: z.literal(true).optional(),
-    imported: z
-      .object({ source: z.enum(['codex', 'claude']), sessionId: z.string().min(1).max(200) })
-      .strict()
-      .optional(),
-    // Manual return to local Codex carries only references, never a pending send.
-    localImageIds: z.array(z.string().min(1).max(512)).max(MAX_AGENT_IMAGES).optional(),
-    workspaceKey: z.string().max(4096).nullable(),
-    machine: z
-      .object({
-        id: z.string().uuid(),
-        name: z.string().min(1).max(256),
-        originKind: z.enum(['loopback', 'lan', 'tailscale', 'https', 'relay-v2']),
-      })
-      .strict(),
-    active: z
-      .object({
-        sessionId: z.string().min(1).max(128).optional(),
-        lastTurnId: z.string().min(1).max(128).optional(),
-        blocked: z.enum(['quota', 'unknown']).optional(),
-        // Only references to user attachments actually dispatched to this Host thread.
-        imageIds: z.array(z.string().min(1).max(512)).max(MAX_AGENT_IMAGES).optional(),
-        exhausted: z.array(handoffKindSchema).max(4),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict()
-export type RemoteGrant = z.infer<typeof remoteGrantSchema>
 
 // A typed runtime failure is required. Display percentages, provider text, transport
 // errors, ordinary HTTP 429s and temporary rateLimitExceeded are not dispatch signals.

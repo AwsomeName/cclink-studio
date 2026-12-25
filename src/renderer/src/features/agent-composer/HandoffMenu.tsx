@@ -8,7 +8,6 @@ import {
   IconCheck,
   IconChevronDown,
   IconChevronRight,
-  IconGlobe,
   IconLock,
   IconMonitor,
   IconPlus,
@@ -21,6 +20,7 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { useAgentStore } from '../../stores/agent-store'
 import {
   canHandoff,
+  canReview,
   changeHandoff,
   nextTargets,
   scheduleHandoff,
@@ -35,7 +35,6 @@ const titles = {
   sort: '算力位',
   rules: '交接规则',
   api: 'Studio Key 授权',
-  host: 'CodexHost · 图文接力',
   review: '借用远端 Codex · 文字评审',
   connection: '用其他连接新建会话',
   details: '额度与设置',
@@ -80,13 +79,7 @@ export function HandoffMenu({
       ?.focus({ preventScroll: true })
   }, [view])
   if (!c) return null
-  const grant = c.handoff?.remote
-  const current =
-    grant?.active || c.remoteReview?.automatic
-      ? 'codexhost'
-      : isOpenCode(c.runtimeBinding)
-        ? 'opencode'
-        : c.runtimeBinding?.kind
+  const current = isOpenCode(c.runtimeBinding) ? 'opencode' : c.runtimeBinding?.kind
   const selection =
     c.runtimeBinding && 'selection' in c.runtimeBinding ? c.runtimeBinding.selection : undefined
   const pinned = selection ? providerNames[selection.provider] + ' · ' + selection.model : undefined
@@ -95,7 +88,7 @@ export function HandoffMenu({
     close()
     useAppPageStore.getState().openSettings('connections:opencode')
   }
-  const remoteAllowed = canHandoff(c, 'codexhost')
+  const reviewAllowed = canReview(c)
   const order: readonly HandoffKind[] = (c.handoffOrder ?? handoffKinds).filter((kind) =>
     canHandoff(c, kind),
   )
@@ -110,9 +103,7 @@ export function HandoffMenu({
     approved.provider === api.provider &&
     approved.modelName === api.modelName &&
     approved.apiBaseUrl === api.apiBaseUrl
-  const localTargets = nextTargets(c).filter(
-    (kind) => kind !== 'codexhost' && (kind !== 'claude-code' || allowed),
-  )
+  const localTargets = nextTargets(c).filter((kind) => kind !== 'claude-code' || allowed)
   const lockReason = c.remoteReview
     ? '远端任务待回读'
     : c.handoff?.switching
@@ -127,13 +118,6 @@ export function HandoffMenu({
   const sorting = view === 'sort'
   const glm = api.provider === 'glm' && !(current === 'claude-code' && pinned)
   const names = { ...handoffLabels, codex: 'Codex', 'claude-code': glm ? 'GLM' : 'Claude' }
-  const hostState = c.remoteReview?.automatic
-    ? '待回读'
-    : grant?.active?.blocked === 'quota'
-      ? '额度耗尽'
-      : grant?.active?.blocked
-        ? '待核实'
-        : undefined
   const info: Record<HandoffKind, string> = {
     codex: 'ChatGPT 登录',
     'claude-local': '我的登录',
@@ -143,9 +127,6 @@ export function HandoffMenu({
         : glm
           ? api.modelName + ' · 按量计费'
           : 'Studio Key · 按量计费',
-    codexhost: c.remoteReview?.automatic
-      ? c.remoteReview.name
-      : (grant?.machine.name ?? '图文接力'),
     opencode:
       current === 'opencode' && pinned
         ? pinned
@@ -179,15 +160,13 @@ export function HandoffMenu({
     close()
   }
   function choose(kind: HandoffKind) {
-    if (kind === 'codexhost') setPage('host')
-    else if (kind === 'claude-code' && (!allowed || current === kind)) setPage('api')
+    if (kind === 'claude-code' && (!allowed || current === kind)) setPage('api')
     else if (kind === 'opencode' && !ready) openSettings()
     else pick([kind])
   }
   function slot(kind: HandoffKind, n: number) {
     const active = current === kind
     const paid = kind === 'claude-code'
-    const remote = kind === 'codexhost'
     const manual = kind === 'opencode'
     const label =
       kind === 'codex'
@@ -197,28 +176,19 @@ export function HandoffMenu({
           : paid && !glm
             ? 'Claude（Studio Key）'
             : names[kind]
-    const badge =
-      remote && hostState
-        ? hostState
-        : active
-          ? '当前'
-          : remote
-            ? grant
-              ? '已授权'
-              : '选主机'
-            : paid
-              ? allowed
-                ? '已允许'
-                : '需授权'
-              : manual && !ready
-                ? '去设置'
-                : ''
+    const badge = active
+      ? '当前'
+      : paid
+        ? allowed
+          ? '已允许'
+          : '需授权'
+        : manual && !ready
+          ? '去设置'
+          : ''
     const manageApi = paid && allowed && !active
-    const disabled = locked || (active && !remote && !paid)
+    const disabled = locked || (active && !paid)
     const lead = active ? (
       <IconCheck size={14} />
-    ) : remote ? (
-      <IconGlobe size={13} />
     ) : paid ? (
       <IconLock size={13} />
     ) : manual ? (
@@ -262,7 +232,7 @@ export function HandoffMenu({
                 ? '当前'
                 : n < order.findIndex((item) => item === current)
                   ? '已跳过'
-                  : (paid && !allowed) || (remote && !grant)
+                  : paid && !allowed
                     ? '需授权'
                     : ''}
             </small>
@@ -298,17 +268,13 @@ export function HandoffMenu({
           {badge && (
             <small
               className={
-                (hostState && remote) ||
-                (paid && !allowed && !active) ||
-                (manual && !ready && !active)
-                  ? 'warning'
-                  : ''
+                (paid && !allowed && !active) || (manual && !ready && !active) ? 'warning' : ''
               }
             >
               {badge}
             </small>
           )}
-          {(remote || (paid && !manageApi) || (manual && !ready && !active)) && (
+          {((paid && !manageApi) || (manual && !ready && !active)) && (
             <IconChevronRight size={13} />
           )}
         </button>
@@ -402,10 +368,9 @@ export function HandoffMenu({
           <div className="handoff-note">
             只向下查找，到末尾停止。OpenCode 仅支持手动切换。执行过工具时需手动核对。
             <p>
-              本机交接包含首条需求、历史摘录、近期对话和待办，长消息会截断。仅本机 Codex
-              和已授权图文的 CodexHost 之间可带入已保存的历史图片，其他附件需重新添加。
+              交接包含首条需求、历史摘录、近期对话和待办，长消息会截断。历史图片和其他附件需重新添加。
             </p>
-            主机授权随会话保存，API 计费授权重开后关闭。
+            自动接手和 API 计费授权在重开 Studio 后关闭。
           </div>
         )}
         {view === 'main' && (
@@ -431,29 +396,27 @@ export function HandoffMenu({
                 </button>
               )}
             </section>
-            {remoteAllowed &&
+            {reviewAllowed &&
               (c.remoteReview ? (
                 <RemoteReview c={c} disabled={blocked} close={close} />
               ) : (
-                !grant?.active && (
-                  <section>
-                    <div className="handoff-caption">其他操作</div>
-                    <button disabled={blocked} onClick={() => setPage('connection')}>
-                      <i>
-                        <IconPlus size={14} />
-                      </i>
-                      用其他连接新建会话
-                      <IconChevronRight size={13} />
-                    </button>
-                    <button disabled={blocked} onClick={() => setPage('review')}>
-                      <i>
-                        <IconMonitor size={14} />
-                      </i>
-                      借用远端 Codex<em>文字问答与评审</em>
-                      <IconChevronRight size={13} />
-                    </button>
-                  </section>
-                )
+                <section>
+                  <div className="handoff-caption">其他操作</div>
+                  <button disabled={blocked} onClick={() => setPage('connection')}>
+                    <i>
+                      <IconPlus size={14} />
+                    </i>
+                    用其他连接新建会话
+                    <IconChevronRight size={13} />
+                  </button>
+                  <button disabled={blocked} onClick={() => setPage('review')}>
+                    <i>
+                      <IconMonitor size={14} />
+                    </i>
+                    借用远端 Codex<em>文字问答与评审</em>
+                    <IconChevronRight size={13} />
+                  </button>
+                </section>
               ))}
             <footer>
               {!c.hubSource && (
@@ -487,8 +450,8 @@ export function HandoffMenu({
             }}
           />
         )}
-        {remoteAllowed && (view === 'host' || view === 'review') && (
-          <RemoteReview c={c} disabled={blocked} close={close} automatic={view === 'host'} />
+        {reviewAllowed && view === 'review' && (
+          <RemoteReview c={c} disabled={blocked} close={close} />
         )}
         {view === 'connection' && (
           <ModelConnectionPicker

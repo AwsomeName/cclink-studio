@@ -54,24 +54,15 @@ it('accepts bounded Host plugin IDs on create and rejects routes, unsafe IDs and
   expect(() => parse([{ ...input, permissionModeId: 'override' }])).toThrow()
 })
 
-it('accepts images only inside a bounded relay and rejects paths and privilege overrides', () => {
+it('accepts only bounded review text and rejects images, relays, paths and privilege overrides', () => {
   registerCodexHostSessionIpc(() => null, { assert: () => {}, isTrusted: () => true })
   const parse = contracts.get(codexHostWorkspaceIpc.startReview.channel)!.parseArgs
   const input = { machineId: '0b7f6c62-55a5-4a0d-9d7e-2f5a7f0c1a11', text: 'hello' }
   expect(parse([input])).toEqual([input])
-  const image = { id: 'one', name: '1.png', mediaType: 'image/png', size: 3, data: 'AQID' }
-  const relay = { conversationId: 'agent-default', images: [image] }
-  expect(parse([{ ...input, relay }])).toEqual([{ ...input, relay }])
   for (const patch of [
-    { relay: { ...relay, images: Array(6).fill(image) } },
-    { relay: { ...relay, images: [{ ...image, data: 'file:///tmp/card.png' }] } },
-    { relay: { ...relay, images: [{ ...image, size: 1 }] } },
-    { relay: { ...relay, images: [{ ...image, path: '/tmp/card.png' }] } },
     { text: ' ' },
     { text: 'a'.repeat(16001) },
-    { relay: { conversationId: 'owner-desk-1' } },
-    { relay: { conversationId: 'agent-default', previous: { sessionId: 's' } } },
-    { relay: { conversationId: 'agent-default', approvalPolicy: 'never' } },
+    { relay: { conversationId: 'agent-default' } },
     { cwd: '/workspace' },
     { images: [] },
     { approvalPolicy: 'never' },

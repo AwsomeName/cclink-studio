@@ -344,7 +344,7 @@ describe('registerAgentIpc', () => {
         quotaRunId,
         workspaceRef: { kind: 'local', path: '/tmp/project' },
       })
-    await expect(switchTo(['claude-local', 'codexhost'])).rejects.toThrow('项目管理')
+    expect(() => switchTo(['codexhost'])).toThrow('Invalid option')
     await expect(switchTo(['opencode'])).rejects.toThrow('项目管理')
     await expect(switchTo(['claude-local'], 'run-1')).rejects.toThrow('项目管理')
     await expect(switchTo(['claude-local'])).resolves.toMatchObject({ target: 'claude-local' })

@@ -5,13 +5,10 @@ import {
   handoffLabels,
   ordinaryAgentChat,
   type HandoffKind,
-  type RemoteGrant,
-  type ReviewReceipt,
   type HandoffRequest,
 } from '@shared/agent-handoff'
 import type { CodexHostMachine } from '@shared/codexhost-workspace'
-import { workspaceRefKey } from '@shared/workspace-ref'
-import { dispatchReview, quotaMaterial, returnImageRefs } from './remote-review'
+import { dispatchReview } from './remote-review'
 import type { AgentRuntimeRunRecord } from '@shared/agent-protocol'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
 import {
@@ -19,22 +16,17 @@ import {
   waitForSendAcceptance,
 } from './conversation-run-controller'
 import { conversationBusyStatus } from './conversation-state'
-import { matchesQuotaDraft, readHistoryImages } from './handoff-images'
-import { imageImportBlockReason } from './image-import-jobs'
+import { matchesQuotaDraft } from './handoff-images'
 
 import { reserveHandoff, settleHandoff, type HandoffReservation } from './handoff-reservation'
 const store = useAgentStore.getState
 export interface HandoffOptions {
-  /** In flight only. The workspace snapshot saves the grant, never an unconfirmed send. */
-  submission?: import('./conversation-submission').SubmissionPreview
   auto?: boolean
-  remote?: RemoteGrant
   api?: HandoffRequest['api']
   pending?: HandoffReservation<HandoffKind>
   switching?: boolean
   handled?: string
-  localImageRunId?: string
-  attempts?: { messageId: string; exhausted: HandoffKind[]; withImages?: boolean }
+  attempts?: { messageId: string; exhausted: HandoffKind[] }
 }
 export function canHandoff(c?: AgentConversationState, target?: HandoffKind) {
   return (
@@ -47,11 +39,14 @@ export function canHandoff(c?: AgentConversationState, target?: HandoffKind) {
     (c.runtimeBinding?.kind !== 'acp' || isOpenCode(c.runtimeBinding))
   )
 }
+/** One-off text review on a paired host. It never becomes the conversation's executor. */
+export function canReview(c?: AgentConversationState) {
+  return canHandoff(c) && !c?.hubSource
+}
 export function nextTargets(c: AgentConversationState) {
   if (isOpenCode(c.runtimeBinding)) return []
   const order = c.handoffOrder ?? handoffKinds
-  const current = c.handoff?.remote?.active ? 'codexhost' : c.runtimeBinding?.kind
-  return order.slice(order.findIndex((kind) => kind === current) + 1)
+  return order.slice(order.findIndex((kind) => kind === c.runtimeBinding?.kind) + 1)
 }
 export function changeHandoff(id: string, update: Partial<HandoffOptions>) {
   const c = store().conversations[id]
@@ -63,9 +58,8 @@ export async function startReview(id: string, machine: CodexHostMachine, materia
   const text = material.trim()
   if (
     !text ||
-    !canHandoff(c, 'codexhost') ||
+    !canReview(c) ||
     c.remoteReview ||
-    c.handoff?.remote?.active ||
     c.handoff?.switching ||
     c.queuedMessages?.length ||
     conversationBusyStatus(c, store().pendingConfirmations)
@@ -79,82 +73,28 @@ export async function startReview(id: string, machine: CodexHostMachine, materia
   }
 }
 
-export async function switchAgent(
-  id: string,
-  targets: HandoffKind[],
-  quotaRunId?: string,
-  remoteQuota?: { imageCount: number },
-) {
+export async function switchAgent(id: string, targets: HandoffKind[], quotaRunId?: string) {
   const c = store().conversations[id]
   const from = isOpenCode(c?.runtimeBinding)
     ? 'opencode'
     : (c?.runtimeBinding?.kind ?? 'claude-code')
   if (!canHandoff(c) || c.remoteReview || from === 'acp' || c.handoff?.switching) return
-  if (
-    targets.some(
-      (target) => !allowsHandoffTarget(!!c.hubSource, target, !!quotaRunId || !!remoteQuota),
-    )
-  )
-    return
+  if (targets.some((target) => !allowsHandoffTarget(!!c.hubSource, target, !!quotaRunId))) return
   if (c.queuedMessageDispatchId || conversationBusyStatus(c, store().pendingConfirmations)) {
     store().addSystemMessage('还有任务或审批未结束，请确认后再切换。', id)
     return
   }
-  const grant = c.handoff?.remote
-  const last = c.messages
-    .slice()
-    .reverse()
-    .find((m) => m.role === 'user')
-  const authorized =
-    quotaRunId &&
-    c.handoff?.auto &&
-    grant &&
-    !grant.active &&
-    last &&
-    grant.conversationId === id &&
-    grant.workspaceKey === (c.runtime.workspaceRef ? workspaceRefKey(c.runtime.workspaceRef) : null)
-  const manualImages = !remoteQuota && grant?.images ? grant.active?.imageIds : undefined
-  if (grant?.active && targets[0] === from && !remoteQuota) {
-    const localImageIds = from === 'codex' ? manualImages : undefined
-    changeHandoff(id, { remote: { ...grant, active: undefined, localImageIds } })
-    store().addSystemMessage(
-      '手动切换 · CodexHost → ' +
-        handoffLabels[from] +
-        (localImageIds?.length ? '。下一条普通消息将带入近期图片。' : ''),
-      id,
-      {
-        origin: 'handoff',
-      },
-    )
-    return from
-  }
-  if (
-    remoteQuota?.imageCount ||
-    (quotaRunId &&
-      (c.handoff?.localImageRunId === quotaRunId ||
-        last?.resources?.some((r) => r.kind === 'image')))
-  ) {
+  const last = c.messages.findLast((m) => m.role === 'user')
+  if (quotaRunId && last?.resources?.some((r) => r.kind === 'image')) {
     // Claude CLI and API can point to custom, text-only providers. Do not assume vision support.
-    const eligible = targets.filter(
-      (kind) => kind === 'codex' || (kind === 'codexhost' && authorized && grant.images),
-    )
+    const eligible = targets.filter((kind) => kind === 'codex')
     if (!eligible.length) {
-      store().addSystemMessage(
-        '额度耗尽，后面没有已授权且可接收图片的算力位。请核对图片授权或手动切换。',
-        id,
-      )
+      store().addSystemMessage('额度耗尽，后面没有确认支持图片的算力位。请手动切换。', id)
       return
     }
     if (eligible.length !== targets.length)
-      store().addSystemMessage('带图消息已跳过未授权图片或未确认支持图片的算力位。', id)
+      store().addSystemMessage('带图消息已跳过未确认支持图片的算力位。', id)
     targets = eligible
-  }
-  if (!authorized && targets.includes('codexhost')) {
-    targets = targets.filter((kind) => kind !== 'codexhost')
-    if (quotaRunId && !targets.length) {
-      store().addSystemMessage('额度耗尽，未授权本会话 CodexHost 接力。请手动选择。', id)
-      return
-    }
   }
   if (!targets.length) {
     store().addSystemMessage('已到算力位列表末尾，请手动选择。', id)
@@ -162,104 +102,40 @@ export async function switchAgent(
   }
   changeHandoff(id, { switching: true, pending: undefined })
   try {
-    while (targets.length) {
-      const { target, skipped, binding } = await window.cclinkStudio.agent.handoff(id, {
-        from,
-        targets,
-        workspaceRef: c.runtime.workspaceRef,
-        quotaRunId,
-        ...(grant?.active ? { returningFromHost: true as const } : {}),
-        api: c.handoff?.api,
-      })
-      const now = store().conversations[id]
-      if (!now?.handoff?.switching || now.activeRunId || now.lastRunId !== c.lastRunId) return
-      if (!targets.includes(target)) throw Error('算力位选择已变化')
-      if (target === 'codexhost') {
-        if (
-          !authorized ||
-          !quotaRunId ||
-          !now.handoff.auto ||
-          now.handoff.remote !== grant ||
-          (now.runtime.workspaceRef ? workspaceRefKey(now.runtime.workspaceRef) : null) !==
-            grant.workspaceKey ||
-          !matchesQuotaDraft(now, last) ||
-          now.queuedMessages?.length ||
-          now.mountedResources.length ||
-          now.mountedSkills.length ||
-          now.scope.kind !== 'all'
-        )
-          return
-        const material = quotaMaterial(now, last.rawText, last.id)
-        if (!material) {
-          store().addSystemMessage('本次请求无法交给远端，请核对长度和附件。', id)
-          return
-        }
-        if (skipped.length) store().addSystemMessage(skipped.map((s) => '跳过 ' + s).join('\n'), id)
-        const status = await dispatchReview(id, grant.machine, material.text, {
-          grant,
-          quotaRunId,
-          prompt: last.rawText,
-          images: now.pendingImages,
-          history: material.history,
-          missing: material.missing,
-        })
-        if (status !== 'not-sent') return
-        targets = targets.slice(targets.indexOf(target) + 1)
-        const live = store().conversations[id]
-        if (
-          !live?.handoff?.auto ||
-          live.activeRunId ||
-          live.lastRunId !== quotaRunId ||
-          !matchesQuotaDraft(live, last) ||
-          live.queuedMessages?.length
-        )
-          return
-        continue
-      }
-      // Main has committed the local binding. Keep it in sync even if a new draft
-      // arrived during the readiness check, but never replay over that draft.
-      const pause =
-        remoteQuota &&
-        (!grant ||
-          !last ||
-          !canResumeRemote(now, last.id, grant) ||
-          now.handoffOrder !== c.handoffOrder)
-      const localImageIds = target === 'codex' ? manualImages : undefined
-      store().updateHandoff(id, {
-        ...((grant?.active || grant?.localImageIds) && now.handoff.remote === grant
-          ? { handoff: { ...now.handoff, remote: { ...grant, active: undefined, localImageIds } } }
-          : {}),
-        runtimeBinding: binding ?? (target === 'opencode' ? OPEN_CODE_BINDING : { kind: target }),
-        sessionId: null,
-        sessionCompatibilityFingerprint: null,
-        lastRunConfigurationReceipt: null,
-        contextUsage: null,
-        supplementSupported: false,
-        messageQueuePauseReason: now.queuedMessages?.length ? '算力位已变化，请核对队列' : null,
-      })
-      const label = target === 'claude-code' ? c.handoff?.api?.modelName : handoffLabels[target]
-      store().addSystemMessage(
-        [
-          ...skipped.map((s) => '跳过 ' + s),
-          (quotaRunId || remoteQuota ? '额度耗尽，自动交接' : '会话交接') +
-            ' · ' +
-            (grant?.active ? 'CodexHost' : handoffLabels[from]) +
-            ' → ' +
-            label +
-            '。保留历史，新会话段将参考原始需求、近期消息和待办。' +
-            (pause
-              ? '会话已变化，未自动发送。请核对后手动继续。'
-              : remoteQuota?.imageCount
-                ? '本轮带入 ' + remoteQuota.imageCount + ' 张会话图片。'
-                : localImageIds?.length
-                  ? '下一条普通消息将带入近期图片。'
-                  : '历史附件需重新添加。'),
-        ].join('\n'),
-        id,
-        { origin: 'handoff' },
-      )
-      return pause ? undefined : target
-    }
+    const { target, skipped, binding } = await window.cclinkStudio.agent.handoff(id, {
+      from,
+      targets,
+      workspaceRef: c.runtime.workspaceRef,
+      quotaRunId,
+      api: c.handoff?.api,
+    })
+    const now = store().conversations[id]
+    if (!now?.handoff?.switching || now.activeRunId || now.lastRunId !== c.lastRunId) return
+    if (!targets.includes(target)) throw Error('算力位选择已变化')
+    store().updateHandoff(id, {
+      runtimeBinding: binding ?? (target === 'opencode' ? OPEN_CODE_BINDING : { kind: target }),
+      sessionId: null,
+      sessionCompatibilityFingerprint: null,
+      lastRunConfigurationReceipt: null,
+      contextUsage: null,
+      supplementSupported: false,
+      messageQueuePauseReason: now.queuedMessages?.length ? '算力位已变化，请核对队列' : null,
+    })
+    const label = target === 'claude-code' ? c.handoff?.api?.modelName : handoffLabels[target]
+    store().addSystemMessage(
+      [
+        ...skipped.map((s) => '跳过 ' + s),
+        (quotaRunId ? '额度耗尽，自动交接' : '会话交接') +
+          ' · ' +
+          handoffLabels[from] +
+          ' → ' +
+          label +
+          '。保留历史，新会话段将参考原始需求、近期消息和待办。历史附件需重新添加。',
+      ].join('\n'),
+      id,
+      { origin: 'handoff' },
+    )
+    return target
   } catch (error) {
     store().addSystemMessage(
       '未切换算力位 · ' + (error instanceof Error ? error.message : String(error)),
@@ -294,17 +170,6 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
   const c = store().conversations[id]
   if (!canHandoff(c) || c.lastRunId !== record.runId || c.activeRunId) return
   if (c.handoff?.handled === record.runId) return
-  if (c.handoff?.remote?.active) return
-  if (
-    record.status === 'succeeded' &&
-    c.handoff?.localImageRunId === record.runId &&
-    c.handoff.remote
-  ) {
-    changeHandoff(id, {
-      localImageRunId: undefined,
-      remote: { ...c.handoff.remote, localImageIds: undefined },
-    })
-  }
   const pending = c.handoff?.pending
   if (pending?.runId === record.runId) {
     changeHandoff(id, { pending: undefined, handled: record.runId })
@@ -355,12 +220,6 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
     }
     const prior = before.handoff.attempts
     const exhausted = prior?.messageId === last.id ? [...prior.exhausted] : []
-    if (prior?.messageId === last.id && prior.withImages) {
-      // A text-only follow-up may have carried Host history into local Codex.
-      // Neither verified vision slot can handle this request a second time.
-      store().addSystemMessage('远端和本机 Codex 均已耗尽，保留图文记录，请手动切换。', id)
-      return
-    }
     const from = before.runtimeBinding?.kind
     if (from && from !== 'acp') exhausted.push(from)
     changeHandoff(id, { attempts: { messageId: last.id, exhausted } })
@@ -393,93 +252,4 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
     )
     if (result.status === 'ignored') store().addSystemMessage('现场已变化，请确认后手动继续。', id)
   }
-}
-
-function canResumeRemote(c: AgentConversationState, messageId: string, grant: RemoteGrant) {
-  return (
-    canHandoff(c, 'codexhost') &&
-    c.handoff?.auto &&
-    c.handoff.remote === grant &&
-    !c.remoteReview &&
-    !c.activeRunId &&
-    !c.input &&
-    !c.pendingImages?.length &&
-    !imageImportBlockReason('local:' + c.id) &&
-    !c.mountedResources.length &&
-    !c.mountedSkills.length &&
-    c.scope.kind === 'all' &&
-    !c.queuedMessages?.length &&
-    !c.messageQueuePauseReason &&
-    c.messages.findLast((m) => m.role === 'user')?.id === messageId &&
-    grant.workspaceKey === (c.runtime.workspaceRef ? workspaceRefKey(c.runtime.workspaceRef) : null)
-  )
-}
-
-// Called only for a live, correlated Host turn with a typed hard limit and no tool or output.
-export async function onRemoteQuota(id: string, receipt: ReviewReceipt) {
-  const messageId = receipt.messageId
-  if (!messageId) return
-  await waitForSendAcceptance(id)
-  const c = store().conversations[id]
-  const grant = c?.handoff?.remote
-  const last = c?.messages.findLast((m) => m.role === 'user')
-  if (
-    grant?.active?.blocked !== 'quota' ||
-    grant.active.sessionId !== receipt.sessionId ||
-    grant.machine.id !== receipt.machineId ||
-    (receipt.turnId && receipt.turnId !== grant.active.lastTurnId) ||
-    !last ||
-    last.resources?.some((r) => r.kind !== 'image') ||
-    !canResumeRemote(c, messageId, grant)
-  ) {
-    store().addSystemMessage('远端额度耗尽，请确认后手动切换。', id)
-    return
-  }
-  const refs = returnImageRefs(c, messageId)
-  // The first submitted turn can include older images, later turns send only new ones.
-  const expectedCount = receipt.previousTurnId ? (last.resources?.length ?? 0) : refs.length
-  if (expectedCount !== (receipt.imageCount ?? 0) || (last.resources?.length ?? 0) > refs.length) {
-    store().addSystemMessage('图片记录与远端回执不符，未自动重发。请核对后手动切换。', id)
-    return
-  }
-  const exhausted = [...new Set<HandoffKind>([...grant.active.exhausted, 'codexhost'])]
-  changeHandoff(id, { attempts: { messageId, exhausted, withImages: refs.length > 0 } })
-  const targets = nextTargets(c).filter((k) => !exhausted.includes(k))
-  if (!targets.length) {
-    store().addSystemMessage('远端额度耗尽，后面没有可用算力位。请手动选择。', id)
-    return
-  }
-  let images
-  try {
-    images = await readHistoryImages(id, refs)
-  } catch {
-    store().addSystemMessage('无法读取会话图片，未自动切换。请检查图片后手动继续。', id)
-    return
-  }
-  const ready = store().conversations[id]
-  if (!canResumeRemote(ready, messageId, grant) || ready.handoffOrder !== c.handoffOrder) {
-    store().addSystemMessage('会话或草稿已变化，未自动发送。请手动继续。', id)
-    return
-  }
-  const target = await switchAgent(id, targets, undefined, { imageCount: images.length })
-  const now = store().conversations[id]
-  if (
-    !target ||
-    !now?.handoff?.auto ||
-    now.handoff.remote?.active ||
-    now.mountedSkills.length ||
-    now.scope.kind !== 'all' ||
-    now.activeRunId ||
-    now.runtimeBinding?.kind !== target ||
-    now.messages
-      .slice()
-      .reverse()
-      .find((m) => m.role === 'user')?.id !== messageId
-  )
-    return
-  const result = await createConversationRunController({ conversationId: id }).resumeHandoff(
-    last.rawText,
-    images,
-  )
-  if (result.status === 'ignored') store().addSystemMessage('现场已变化，请确认后手动继续。', id)
 }

@@ -39,7 +39,6 @@ export function canBranchHere(c: AgentConversationState | undefined, messageId: 
     !c.hubSource &&
     c.runtime.location === 'local' &&
     c.runtime.workspaceRef?.kind === 'local' &&
-    !c.handoff?.remote?.active &&
     !c.handoff?.switching &&
     !c.remoteReview &&
     ['codex', 'claude-local', 'claude-code'].includes(c.runtimeBinding?.kind ?? '') &&

@@ -682,51 +682,21 @@ export class CodexHostSessionService {
 
   async startReview(input: CodexHostReviewInput, signal?: AbortSignal) {
     signal?.throwIfAborted()
-    const previous = input.relay?.previous
-    if (!previous) return this.sendReview(input, signal)
-    const id = this.studioSessionId(input.machineId, previous.sessionId)
-    const session = this.options.store.get(id)
-    if (
-      !session ||
-      session.machineId !== input.machineId ||
-      session.harness !== 'codex' ||
-      this.options.store.relayOwner(id) !== input.relay?.conversationId
-    )
-      throw new CodexHostSessionError('STALE', '远端会话归属已变化，未发送')
-    if (this.continuing.has(id)) throw new CodexHostSessionError('BUSY', '远端正在接收上一条消息')
-    this.continuing.add(id)
-    try {
-      return await this.sendReview(input, signal, session)
-    } finally {
-      this.continuing.delete(id)
-    }
-  }
-
-  /** Only a Studio-created, read-only thread belonging to this conversation can be resumed. */
-  private async sendReview(
-    input: CodexHostReviewInput,
-    signal?: AbortSignal,
-    existing?: CodexHostSessionSummary,
-  ) {
     const { connection, client } = this.chatClient(input.machineId)
-    const thread = existing
-      ? { id: existing.id, cwd: existing.workspacePath }
-      : record(
-          (
-            await this.remote(connection, () =>
-              client.chat('thread/start', {
-                projectlessWorkspace: {
-                  prompt: input.relay ? 'Studio 会话接力' : 'Studio 文字评审',
-                },
-                permissions: ':read-only',
-                approvalPolicy: 'never',
-              }),
-            )
-          )['thread'],
+    const thread = record(
+      (
+        await this.remote(connection, () =>
+          client.chat('thread/start', {
+            projectlessWorkspace: { prompt: 'Studio 文字评审' },
+            permissions: ':read-only',
+            approvalPolicy: 'never',
+          }),
         )
+      )['thread'],
+    )
     const id = text(thread['id'])
     const cwd = text(thread['cwd'])
-    if (!id || id.length > 128 || !cwd || (!existing && this.owners(id, connection.id).length))
+    if (!id || id.length > 128 || !cwd || this.owners(id, connection.id).length)
       throw new CodexHostSessionError('FAILED', '未取得独立远端会话，未发送材料')
     const snapshot = await this.remote(connection, () => client.snapshot(id))
     signal?.throwIfAborted()
@@ -736,7 +706,7 @@ export class CodexHostSessionService {
     if (
       (actual && actual !== id) ||
       snapshot['activeTurnId'] ||
-      (!existing && Array.isArray(turns) && turns.length)
+      (Array.isArray(turns) && turns.length)
     )
       throw new CodexHostSessionError('FAILED', '远端未确认独立的只读环境，未发送材料')
     if (mode !== ':read-only')
@@ -744,55 +714,31 @@ export class CodexHostSessionService {
         'FAILED',
         mode ? '远端权限不再是只读，未发送材料' : '远端没有报告只读配置，未发送材料',
       )
-    if (existing) {
-      const view = projectSnapshot(snapshot, { stopping: new Set(), reasons: new Map() })
-      const last = view.turns.at(-1)
-      if (
-        !last ||
-        last.id !== input.relay?.previous?.turnId ||
-        !['completed', 'failed', 'interrupted'].includes(last.state) ||
-        view.interactions.length ||
-        this.options.store.relayOwner(sessionKey(existing)) !== input.relay.conversationId
-      )
-        throw new CodexHostSessionError('STALE', '远端会话已变化或尚未结束，未发送')
-    }
     this.requireChat(connection.id)
     const current = this.connection(connection.id)
     if (current.origin !== connection.origin || current.token !== connection.token)
       throw new CodexHostSessionError('FAILED', '主机已变化，请重新确认')
     const now = this.now()
-    this.runtime(
-      sessionKey(existing ?? { id, machineId: connection.id, workspacePath: cwd }),
-    ).participated = false
-    if (existing) this.options.store.touch(sessionKey(existing))
-    else {
-      this.options.store.upsert({
-        id,
-        machineId: connection.id,
-        workspacePath: cwd,
-        title: input.relay ? 'Studio 会话接力' : 'Studio 文字评审',
-        harnessName: 'Codex',
-        harness: 'codex',
-        createdAt: now,
-        updatedAt: now,
-      })
-      if (input.relay)
-        this.options.store.annotate(
-          sessionKey({ id, machineId: connection.id, workspacePath: cwd }),
-          { relayOwner: input.relay.conversationId },
-        )
-    }
+    this.runtime(sessionKey({ id, machineId: connection.id, workspacePath: cwd })).participated =
+      false
+    this.options.store.upsert({
+      id,
+      machineId: connection.id,
+      workspacePath: cwd,
+      title: 'Studio 文字评审',
+      harnessName: 'Codex',
+      harness: 'codex',
+      createdAt: now,
+      updatedAt: now,
+    })
     try {
       const result = await this.remote(connection, () =>
         client.chat('turn/start', {
           threadId: id,
           clientUserMessageId: randomUUID(),
           approvalPolicy: 'never',
-          // A sandboxPolicy override clears the named profile on subsequent turns.
-          ...(input.relay
-            ? { permissions: ':read-only' }
-            : { sandboxPolicy: { type: 'readOnly' } }),
-          input: [{ type: 'text', text: input.text }, ...imageInputs(input.relay?.images, 'codex')],
+          sandboxPolicy: { type: 'readOnly' },
+          input: [{ type: 'text', text: input.text }],
         }),
       )
       return { sessionId: id, turnId: text(record(result['turn'])['id']) ?? text(result['turnId']) }

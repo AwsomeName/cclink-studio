@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react'
 import type { AgentConversationState } from '../agent-conversations/conversation-state'
 import { isOpenCode, type AgentRuntimeBinding } from '@shared/agent-runtime'
 import { providerNames } from '@shared/model-connections'
-import { useAgentStore } from '../../stores/agent-store'
 import { HandoffMenu } from './HandoffMenu'
 import { ordinaryAgentChat } from '@shared/agent-handoff'
 import type { AppSettings, ClaudeCodeStatus } from '@shared/ipc/settings'
@@ -32,10 +31,6 @@ export function describeManagedRuntime(
   runtimeBinding: AgentRuntimeBinding,
   settings: AppSettings,
 ) {
-  const relay = conversation.handoff?.remote
-  const remote = conversation.remoteReview
-  if (relay?.active) return { label: 'CodexHost', detail: relay.machine.name }
-  if (remote?.automatic) return { label: 'CodexHost', detail: remote.name }
   if ('selection' in runtimeBinding && runtimeBinding.selection) {
     const { provider, model } = runtimeBinding.selection
     const label = isOpenCode(runtimeBinding) ? 'OpenCode' : 'Claude Code'
@@ -187,10 +182,7 @@ function RuntimeDetails({
   close(): void
   runtimeLabel: string
 }) {
-  const { runtimeBinding, onOpenSettings, conversationId } = management
-  const remote = useAgentStore((s) =>
-    conversationId ? s.conversations[conversationId]?.handoff?.remote?.active : undefined,
-  )
+  const { runtimeBinding, onOpenSettings } = management
   const board = useRuntimeQuotaStore((s) => s.board)
   const quota = runtimeQuotaLine(board, 'codex', Date.now())
   const [claudeStatus, setClaudeStatus] = useState<ClaudeCodeStatus | null>(null)
@@ -225,9 +217,7 @@ function RuntimeDetails({
     void detectClaudeCode()
   }, [runtimeBinding.kind, claudeStatus, detectingClaude, claudeError])
 
-  const info = remote ? (
-    <div className="agent-runtime-note">当前使用 CodexHost，额度由已授权的远端主机提供。</div>
-  ) : (
+  const info = (
     <>
       <div className="agent-runtime-card">
         <IconRobot size={14} />
