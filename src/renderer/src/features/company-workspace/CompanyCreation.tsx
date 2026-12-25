@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import { useAgentStore } from '../../stores/agent-store'
+import { useUIStore } from '../../stores/ui-store'
 import {
   PLATFORM_SPECS,
   autoFillPlatform,
@@ -19,6 +21,20 @@ import {
   type PlatformFields,
 } from './company-creation-core'
 import { svgToPngBase64 } from './company-creation-card'
+import {
+  buildAdaptRequest,
+  buildCandidatesRequest,
+  dismissCreationJob,
+  isActiveJob,
+  pendingFactCount,
+  resumeCreationJob,
+  startCreationJob,
+  stopCreationJob,
+  useCreationJob,
+  type CreationJob,
+  type CreationJobKind,
+} from './company-creation-agent'
+import { emptyDraft, loadCreationDraft, saveCreationDraft } from './company-creation-draft'
 import './company-creation.css'
 
 interface Props {
@@ -32,6 +48,69 @@ interface Entry {
 }
 
 const IMAGE_RE = /\.(png|jpe?g|webp)$/iu
+
+const JOB_LABEL: Record<CreationJobKind, string> = {
+  candidates: '生成候选',
+  adapt: '适配平台',
+}
+
+function openJobConversation(conversationId: string): void {
+  useAgentStore.getState().switchConversation(conversationId)
+  useUIStore.getState().setAgentPanelMode('right', 'user')
+}
+
+function Elapsed({ since }: { since: number }): ReactElement {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <>{Math.max(0, Math.round((now - since) / 1000))} 秒</>
+}
+
+/** Agent 任务的状态、停止、打开会话和失败原因。结果本身由各区域自己展示。 */
+function JobStatus({
+  job,
+  kind,
+  root,
+  hint,
+}: {
+  job: CreationJob | undefined
+  kind: CreationJobKind
+  root: string
+  hint?: string
+}): ReactElement | null {
+  if (!job || job.kind !== kind) return null
+  const name = JOB_LABEL[kind]
+  const active = isActiveJob(job)
+  return (
+    <div className="cc-job" role="status" data-status={job.status}>
+      {active && (
+        <span>
+          {job.stopRequested ? `正在停止${name}…` : `Agent 正在${name}…`}已用{' '}
+          <Elapsed since={job.startedAt} />
+        </span>
+      )}
+      {job.status === 'failed' && (
+        <span className="cc-issue">
+          Agent {name}没有完成：{job.issue}
+          输入和工作稿都还在。{hint}
+        </span>
+      )}
+      {job.status === 'stopped' && <span>已停止{name}，输入和工作稿都还在。</span>}
+      {job.status === 'done' && <span>Agent 已完成{name}，结果只是建议，不会自动覆盖工作稿。</span>}
+      {job.notice && <span className="cc-notice">{job.notice}</span>}
+      {job.stopError && <span className="cc-issue">停止失败：{job.stopError}</span>}
+      <span className="cc-job-actions">
+        {active && !job.stopRequested && (
+          <button onClick={() => void stopCreationJob(root)}>停止</button>
+        )}
+        <button onClick={() => openJobConversation(job.conversationId)}>打开会话</button>
+        {!active && <button onClick={() => dismissCreationJob(root)}>知道了</button>}
+      </span>
+    </div>
+  )
+}
 
 async function listDir(dir: string): Promise<Entry[]> {
   try {
@@ -56,7 +135,7 @@ async function listAssetImages(materialDir: string): Promise<Entry[]> {
   }
 }
 
-/** 切换工作区时整体重挂载，标题、要点、平台等状态全部重置。 */
+/** 切换工作区时整体重挂载，各工作区恢复自己的编辑现场。 */
 export function CompanyCreation({ workspaceRef, onSelect }: Props): ReactElement {
   return (
     <CompanyCreationInner key={workspaceRef.path} workspaceRef={workspaceRef} onSelect={onSelect} />
@@ -80,18 +159,72 @@ function CompanyCreationInner({ workspaceRef, onSelect }: Props): ReactElement {
   const [sources, setSources] = useState<Entry[]>([])
   const [materials, setMaterials] = useState<Entry[]>([])
   const [finals, setFinals] = useState<Entry[]>([])
-  const [title, setTitle] = useState('')
-  const [pointsText, setPointsText] = useState('')
+  const [initial] = useState(() => loadCreationDraft(root))
+  const [title, setTitle] = useState(initial.title)
+  const [pointsText, setPointsText] = useState(initial.pointsText)
   const [source, setSource] = useState('')
-  const [sourcePath, setSourcePath] = useState('')
+  const [sourcePath, setSourcePath] = useState(initial.sourcePath)
   const sourceToken = useRef(0)
-  const [picked, setPicked] = useState<string[]>([])
-  const [candidates, setCandidates] = useState<CreationCandidate[]>([])
-  const [body, setBody] = useState('')
-  const [checked, setChecked] = useState<CreationPlatformId[]>([])
-  const [fields, setFields] = useState<Record<string, PlatformFields>>({})
+  const [picked, setPicked] = useState<string[]>(initial.picked)
+  const [body, setBody] = useState(initial.body)
+  const [checked, setChecked] = useState<CreationPlatformId[]>(initial.checked)
+  const [fields, setFields] = useState<Record<string, PlatformFields>>(initial.fields)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [candidates, setCandidates] = useState<CreationCandidate[]>(initial.candidates)
+  const [candidatesOrigin, setCandidatesOrigin] = useState(initial.candidatesOrigin)
+  const [suggestions, setSuggestions] = useState(initial.suggestions)
+  const [takenJobId, setTakenJobId] = useState(initial.takenJobId)
+  const [unsaved, setUnsaved] = useState(false)
+  const [tagText, setTagText] = useState<Record<string, string>>({})
+  const job = useCreationJob(root)
+  const jobActive = isActiveJob(job)
+  useEffect(() => {
+    resumeCreationJob(root)
+  }, [root])
+
+  // 结果一到就收进编辑现场，之后关掉提示、重新生成或改做适配都不会带走它。
+  useEffect(() => {
+    if (job?.status !== 'done' || job.id === takenJobId) return
+    setTakenJobId(job.id)
+    if (job.candidates) {
+      setCandidates(job.candidates)
+      setCandidatesOrigin('agent')
+    }
+    if (job.suggestions) setSuggestions(job.suggestions)
+  }, [job, takenJobId])
+
+  // 每次改动立即写到本机；写不进去时明确提示，不假装已保存。
+  useEffect(() => {
+    setUnsaved(
+      !saveCreationDraft(root, {
+        title,
+        pointsText,
+        sourcePath,
+        picked,
+        body,
+        checked,
+        fields,
+        candidates,
+        candidatesOrigin,
+        suggestions,
+        takenJobId,
+      }),
+    )
+  }, [
+    root,
+    title,
+    pointsText,
+    sourcePath,
+    picked,
+    body,
+    checked,
+    fields,
+    candidates,
+    candidatesOrigin,
+    suggestions,
+    takenJobId,
+  ])
 
   const refresh = useCallback(async () => {
     const r = root
@@ -119,11 +252,17 @@ function CompanyCreationInner({ workspaceRef, onSelect }: Props): ReactElement {
     void refresh()
   }, [refresh])
 
+  const confirmReplaceBody = (next: string, action: string): boolean =>
+    !body.trim() ||
+    body.trim() === next.trim() ||
+    window.confirm(`工作稿里已有内容，${action}会替换它。确定替换吗？（可以先点“存草稿”留一份）`)
+
   const loadDraft = async (path: string): Promise<void> => {
     const r = root
     try {
       const doc = await window.cclinkStudio.fs.readTextDocument(path)
       if (!stale(r)) {
+        if (!confirmReplaceBody(doc.content, '载入草稿')) return
         setPicked([])
         setBody(doc.content)
         setMessage('已载入草稿到工作稿')
@@ -156,6 +295,31 @@ function CompanyCreationInner({ workspaceRef, onSelect }: Props): ReactElement {
       if (!stale(r) && token === sourceToken.current)
         setMessage(`读取原稿失败：${(e as Error).message}`)
     }
+  }
+
+  // 只存了原稿路径，恢复现场时重新读取内容。
+  useEffect(() => {
+    if (initial.sourcePath) void loadSource(initial.sourcePath)
+  }, [])
+
+  const startOver = (): void => {
+    if (!window.confirm('清空标题、要点、候选、工作稿和平台内容？已存的草稿和定稿文件不受影响。'))
+      return
+    const next = emptyDraft()
+    sourceToken.current++
+    setTitle(next.title)
+    setPointsText(next.pointsText)
+    setSource('')
+    setSourcePath(next.sourcePath)
+    setPicked(next.picked)
+    setBody(next.body)
+    setChecked(next.checked)
+    setFields(next.fields)
+    setTagText({})
+    setCandidates(next.candidates)
+    setSuggestions(next.suggestions)
+    dismissCreationJob(root)
+    setMessage('已清空，可以写新稿')
   }
 
   const makeCard = async (): Promise<void> => {
@@ -196,10 +360,84 @@ function CompanyCreationInner({ workspaceRef, onSelect }: Props): ReactElement {
     }
   }
 
+  /** 本地模板只按输入排版，不经过 Agent。 */
   const generate = (): void => {
     const list = generateCandidates({ title, points: splitPoints(pointsText), source })
-    setCandidates(list)
+    if (list.length) {
+      setCandidates(list)
+      setCandidatesOrigin('template')
+    }
     setMessage(list.length ? '' : '请先填写标题、要点或选择原稿')
+  }
+
+  const generateWithAgent = async (): Promise<void> => {
+    const r = root
+    const points = splitPoints(pointsText)
+    if (!title.trim() && !points.length && !source.trim())
+      return setMessage('请先填写标题、要点或选择原稿')
+    const imageNames = picked.map((p) => p.split('/').pop() ?? '')
+    const error = await startCreationJob({
+      root: r,
+      kind: 'candidates',
+      label: title.trim().slice(0, 30) || '候选稿',
+      build: (ticket) => buildCandidatesRequest({ title, points, source, imageNames }, ticket),
+    })
+    if (error && !stale(r)) setMessage(error)
+  }
+
+  const adaptWithAgent = async (): Promise<void> => {
+    const r = root
+    if (!specs.length) return setMessage('请先勾选要适配的平台')
+    if (!body.trim()) return setMessage('工作稿为空，请先采纳候选或写好工作稿')
+    const error = await startCreationJob({
+      root: r,
+      kind: 'adapt',
+      label: `适配 ${title.trim().slice(0, 30) || '工作稿'}`,
+      platformIds: specs.map((s) => s.id),
+      build: (ticket) => buildAdaptRequest({ title, body, platforms: specs }, ticket),
+    })
+    if (error && !stale(r)) setMessage(error)
+  }
+
+  const adopt = (candidate: CreationCandidate): void => {
+    if (!confirmReplaceBody(candidate.body, '采纳')) return
+    setBody(candidate.body)
+    if (!title.trim()) setTitle(candidate.title)
+    const pending = pendingFactCount(candidate.body)
+    setMessage(
+      pending
+        ? `已采纳到工作稿。稿中有 ${pending} 处“（待补充：…）”，定稿前请补上。`
+        : '已采纳到工作稿',
+    )
+  }
+
+  const setPlatformFields = (id: string, next: PlatformFields): void => {
+    setFields((f) => ({ ...f, [id]: next }))
+    setTagText(({ [id]: _drop, ...rest }) => rest)
+  }
+
+  const dropSuggestion = (id: CreationPlatformId): void =>
+    setSuggestions(({ [id]: _drop, ...rest }) => rest)
+
+  const applySuggestion = (id: CreationPlatformId, next: PlatformFields): boolean => {
+    const current = fields[id]
+    const hasOwn = !!current && (current.title || current.summary || current.tags.length > 0)
+    const same =
+      !!current &&
+      current.title === next.title &&
+      current.summary === next.summary &&
+      current.tags.join('\n') === next.tags.join('\n')
+    if (
+      hasOwn &&
+      !same &&
+      !window.confirm(
+        `${PLATFORM_SPECS.find((s) => s.id === id)?.label} 平台已填了内容，采用建议会替换它。确定替换吗？`,
+      )
+    )
+      return false
+    setPlatformFields(id, next)
+    dropSuggestion(id)
+    return true
   }
 
   const imagesMarkdown = (): string =>
@@ -213,6 +451,7 @@ function CompanyCreationInner({ workspaceRef, onSelect }: Props): ReactElement {
           .join('\n\n')
       : ''
 
+  const origin = candidatesOrigin === 'agent' ? 'Agent 生成' : '本地模板'
   const specs = PLATFORM_SPECS.filter((s) => checked.includes(s.id))
   const fieldsOf = (id: string): PlatformFields =>
     fields[id] ?? { title: title.trim(), summary: '', tags: [] }
@@ -305,21 +544,41 @@ function CompanyCreationInner({ workspaceRef, onSelect }: Props): ReactElement {
               {m.name}
             </label>
           ))}
+          {picked
+            .filter((p) => !materials.some((m) => m.path === p))
+            .map((p) => (
+              <label key={p}>
+                <input type="checkbox" checked onChange={() => setPicked((l) => toggle(l, p))} />
+                {p.split('/').pop()}（没找到文件）
+              </label>
+            ))}
         </div>
         <button disabled={busy} onClick={() => void makeCard()}>
           生成素材图卡
         </button>
+        <button disabled={busy || jobActive} onClick={startOver}>
+          清空，写新稿
+        </button>
       </section>
       <section className="cc-col">
         <h3>2 候选与工作稿</h3>
-        <button disabled={busy} onClick={generate}>
+        <button disabled={busy || jobActive} onClick={() => void generateWithAgent()}>
           基于输入生成候选
         </button>
+        <button disabled={busy || jobActive} onClick={generate}>
+          用本地模板生成（不经过 Agent）
+        </button>
+        <JobStatus
+          job={job}
+          kind="candidates"
+          root={root}
+          hint="Agent 用不了时，仍可用“本地模板”。"
+        />
         {candidates.map((c) => (
           <div key={c.id} className="cc-candidate">
-            <b>{c.label}</b>
+            <b>{c.label}</b> <span className="cc-badge">{origin}</span>
             <pre>{c.body.slice(0, 300)}</pre>
-            <button onClick={() => setBody(c.body)}>采纳到工作稿</button>
+            <button onClick={() => adopt(c)}>采纳到工作稿</button>
           </div>
         ))}
         <textarea
@@ -380,18 +639,19 @@ function CompanyCreationInner({ workspaceRef, onSelect }: Props): ReactElement {
                 )}
                 <input
                   placeholder="标签（逗号分隔）"
-                  defaultValue={fieldsOf(s.id).tags.join(',')}
-                  onChange={(e) =>
+                  value={tagText[s.id] ?? fieldsOf(s.id).tags.join(',')}
+                  onChange={(e) => {
+                    const text = e.target.value
+                    setTagText((t) => ({ ...t, [s.id]: text }))
                     setFields((f) => ({
                       ...f,
-                      [s.id]: { ...fieldsOf(s.id), tags: parseTags(e.target.value) },
+                      [s.id]: { ...fieldsOf(s.id), tags: parseTags(text) },
                     }))
-                  }
+                  }}
+                  onBlur={() => setTagText(({ [s.id]: _drop, ...rest }) => rest)}
                 />
                 <button
-                  onClick={() =>
-                    setFields((f) => ({ ...f, [s.id]: autoFillPlatform(s, fieldsOf(s.id), body) }))
-                  }
+                  onClick={() => setPlatformFields(s.id, autoFillPlatform(s, fieldsOf(s.id), body))}
                 >
                   一键补齐
                 </button>
@@ -404,6 +664,30 @@ function CompanyCreationInner({ workspaceRef, onSelect }: Props): ReactElement {
             )}
           </div>
         ))}
+        <button disabled={busy || jobActive || !specs.length} onClick={() => void adaptWithAgent()}>
+          让 Agent 适配
+        </button>
+        <JobStatus job={job} kind="adapt" root={root} />
+        {specs
+          .filter((s) => suggestions[s.id])
+          .map((s) => {
+            const suggestion = suggestions[s.id]!
+            return (
+              <div key={s.id} className="cc-candidate cc-suggest">
+                <b>{s.label}</b> <span className="cc-badge">Agent 建议</span>
+                <div>标题：{suggestion.title}</div>
+                {s.needsSummary && <div>摘要：{suggestion.summary || '（无）'}</div>}
+                <div>标签：{suggestion.tags.join('，') || '（无）'}</div>
+                {validatePlatform(s, suggestion, body).map((i) => (
+                  <div key={i.message} className="cc-issue">
+                    {i.message}
+                  </div>
+                ))}
+                <button onClick={() => applySuggestion(s.id, suggestion)}>采用建议</button>
+                <button onClick={() => dropSuggestion(s.id)}>不用</button>
+              </div>
+            )
+          })}
         <button
           className="company-primary"
           disabled={busy || !body.trim()}
@@ -420,6 +704,11 @@ function CompanyCreationInner({ workspaceRef, onSelect }: Props): ReactElement {
           </div>
         ))}
       </section>
+      {unsaved && (
+        <div className="cc-message" role="alert">
+          自动保存失败，离开后内容可能丢失，请先点“存草稿”。
+        </div>
+      )}
       {message && (
         <div className="cc-message" role="status">
           {message}

@@ -1,4 +1,3 @@
-import { ownerChoiceBinding } from '@shared/ipc/owner-research'
 import {
   COMPANY_DECISION_MAX_ROUNDS,
   companyDecisionReplyProblem,
@@ -8,9 +7,7 @@ import {
   type CompanyDecisionScope,
 } from '@shared/company-workspace/company-decision'
 import type { CompanyWorkspaceSnapshot } from '@shared/company-workspace/company-workspace-types'
-import { useAgentStore } from '../../stores/agent-store'
-import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
-import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
+import { findTicketReply, readAgentRun, startAgentRun } from './company-agent-run'
 
 /** Applies one change to the decision record and returns the saved record, or an error message. */
 export type DecisionUpdate = (
@@ -121,24 +118,6 @@ export function buildDecisionPrompt(
   ].join('\n')
 }
 
-async function prepareConversation(decision: CompanyDecision): Promise<void> {
-  const id = decision.conversationId
-  const existing = useAgentStore.getState().conversations[id]
-  if (existing?.archivedAt) throw Error('这条决策的 Bot 会话已归档，请先在 Agent 面板恢复。')
-  if (existing) return
-  const choice = await window.cclinkStudio.ownerResearch.selectAgent()
-  if (!choice.ok) throw Error('没有可用的 Agent：' + choice.error)
-  const store = useAgentStore.getState()
-  if (store.conversations[id]) return
-  store.createConversation({
-    id,
-    activate: false,
-    runtime: createConversationRuntimeForWorkspace({ kind: 'global' }),
-    runtimeBinding: ownerChoiceBinding(choice.kind),
-  })
-  store.renameConversation(id, 'Bot · 经营决策 · ' + decision.question.slice(0, 40))
-}
-
 const dispatching = new Set<string>()
 /** Starts one Owner run for the decision. Never retries by itself. */
 export async function dispatchDecision(
@@ -157,18 +136,13 @@ export async function dispatchDecision(
     })
     if ('error' in started) return started.error
     try {
-      await prepareConversation(started.decision)
-      const conversation = useAgentStore.getState().conversations[decision.conversationId]
-      if (conversation?.loading || conversation?.activeRunId)
-        throw Error('这条决策的 Bot 会话还在运行，请等它结束。')
-      const result = await createConversationRunController({
+      const runId = await startAgentRun({
         conversationId: decision.conversationId,
-      }).send(buildDecisionPrompt(started.decision, ticket, materials))
-      if (result.status !== 'accepted' || !result.runId)
-        throw Error(
-          result.status === 'failed' ? result.error : 'Bot 会话没有接受这次委托：' + result.status,
-        )
-      await update(decision.id, { action: 'run', attempt: ticket, runId: result.runId })
+        title: 'Bot · 经营决策 · ' + started.decision.question.slice(0, 40),
+        subject: '这条决策',
+        prompt: buildDecisionPrompt(started.decision, ticket, materials),
+      })
+      await update(decision.id, { action: 'run', attempt: ticket, runId })
       return null
     } catch (error) {
       const issue = error instanceof Error ? error.message : String(error)
@@ -185,36 +159,13 @@ export async function dispatchDecision(
   }
 }
 
-function parseJson(text: string): unknown {
-  const trimmed = text
-    .trim()
-    .replace(/^`{3}(?:json)?\s*/i, '')
-    .replace(/\s*`{3}$/, '')
-  try {
-    return JSON.parse(trimmed)
-  } catch {
-    const start = trimmed.indexOf('{')
-    const end = trimmed.lastIndexOf('}')
-    if (start < 0 || end <= start) return null
-    try {
-      return JSON.parse(trimmed.slice(start, end + 1))
-    } catch {
-      return null
-    }
-  }
-}
-
 /** Picks the reply for this ticket from assistant texts, newest first. */
 export function findDecisionReply(
   texts: string[],
   ticket: string,
 ): { reply: unknown; problem: string | null } | null {
-  for (const text of [...texts].reverse()) {
-    const value = parseJson(text) as { ticket?: unknown } | null
-    if (!value || value.ticket !== ticket) continue
-    return { reply: value, problem: companyDecisionReplyProblem(value) }
-  }
-  return null
+  const reply = findTicketReply(texts, ticket)
+  return reply ? { reply, problem: companyDecisionReplyProblem(reply) } : null
 }
 
 const reconciling = new Set<string>()
@@ -232,46 +183,24 @@ export async function reconcileDecision(
       await failWith('上次委托没有留下运行记录，未重复派工；请点“重新思考”。')
       return
     }
-    const run = await window.cclinkStudio.agent.getRunStatus(
-      decision.conversationId,
-      decision.runId,
-    )
-    if (!run || run.runId !== decision.runId || run.conversationId !== decision.conversationId) {
-      await failWith('找不到这次思考的运行记录，未重复派工；请点“重新思考”。')
-      return
-    }
-    if (['starting', 'running', 'cancelling'].includes(run.status)) return
-    if (run.status !== 'succeeded') {
-      await failWith('Bot 这次没有完成：' + (run.errorMessage || run.status))
-      return
-    }
-    const conversation = useAgentStore.getState().conversations[decision.conversationId]
-    if (!conversation || conversation.loading) return
-    const texts = conversation.messages
-      .filter((message) => message.role === 'assistant')
-      .map((message) =>
-        message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join(''),
-      )
-    const found = findDecisionReply(texts, attempt)
-    if (!found) {
-      await failWith('Bot 的回复里没有这次委托的结果，未采用；可打开会话查看。')
-      return
-    }
-    if (found.problem) {
-      await failWith(
-        (
-          'Bot 的回复格式不符合要求（' +
-          found.problem +
-          '），未采用；可打开会话查看或重新思考。'
-        ).slice(0, 1000),
-      )
-      return
-    }
-    await update(decision.id, {
-      action: 'result',
-      attempt,
-      reply: companyDecisionReplySchema.parse(found.reply),
+    const outcome = await readAgentRun({
+      conversationId: decision.conversationId,
+      runId: decision.runId,
+      ticket: attempt,
+      labels: { action: '思考', retry: '请点“重新思考”', retryShort: '重新思考' },
+      validate: (reply) => {
+        const problem = companyDecisionReplyProblem(reply)
+        return problem
+          ? { ok: false, problem }
+          : { ok: true, value: companyDecisionReplySchema.parse(reply) }
+      },
     })
+    if (outcome.status === 'pending') return
+    if (outcome.status === 'failed') {
+      await failWith(outcome.issue)
+      return
+    }
+    await update(decision.id, { action: 'result', attempt, reply: outcome.value })
   } catch (error) {
     await failWith(String(error instanceof Error ? error.message : error).slice(0, 1000))
   } finally {
