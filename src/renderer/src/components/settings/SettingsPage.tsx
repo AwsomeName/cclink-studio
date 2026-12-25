@@ -10,7 +10,7 @@ import { RemoteDevicesSection } from './RemoteDevicesSection'
 import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSidebar'
 import { AgentRolesSidebar } from '../../features/agent-roles/AgentRolesSidebar'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AppSettings, CadBackend } from '@shared/ipc/settings'
 import type { SettingsSecretStatus } from '@shared/ipc/settings'
 import {
@@ -31,7 +31,7 @@ import type { CadBackendStatus, CadCacheStatus } from '@shared/ipc/cad'
 import type { CredentialMetadata, CredentialServiceStatus } from '@shared/ipc/credentials'
 import { useSettingsStore } from '../../stores'
 import { stepAppZoomLevel, updateAppZoomLevel } from '../../stores/settings-store'
-import { registerSettingsLeaveGuard } from '../../stores/app-page-store'
+import { registerSettingsLeaveGuard, useAppPageStore } from '../../stores/app-page-store'
 import { useThemeStore, type Theme } from '../../stores/theme-store'
 import {
   IconCloud,
@@ -219,10 +219,19 @@ function formatBytes(value: number): string {
   return `${(value / 1024 / 1024).toFixed(1)} MB`
 }
 
+export interface SettingsShellProps {
+  sidebarVisible: boolean
+  sidebarWidth: number
+  resizeHandle?: React.ReactNode
+  onClose: () => void
+}
+
 interface SettingsPageProps {
   initialSection?: string
   /** 外部再次请求定位分区时递增，即使分区与上次相同也重新定位。 */
   sectionRequest?: number
+  /** 嵌入主三栏壳层（.main-area）时提供统一左栏宽度、拖拽条与返回回调。 */
+  shell?: SettingsShellProps
 }
 
 const THEME_CHOICES: ReadonlyArray<{ value: Theme; label: string }> = [
@@ -303,6 +312,7 @@ const ignoreZoomError = (): undefined => undefined
 export function SettingsPage({
   initialSection,
   sectionRequest,
+  shell,
 }: SettingsPageProps = {}): React.ReactElement {
   const workspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const [target, setTarget] = useState<{ key?: string; preset?: string }>({})
@@ -720,1000 +730,1054 @@ export function SettingsPage({
   const navigateRef = useRef(navigateSettings)
   navigateRef.current = navigateSettings
 
-  return (
-    <div className="settings-page">
-      <aside className="settings-sidebar">
-        <div className="settings-search">
-          <IconSearch size={14} />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="搜索设置"
-          />
+  const activeSectionMeta =
+    SETTINGS_SECTIONS.find((section) => section.id === activeSection) ?? SETTINGS_SECTIONS[0]
+  const hasShell = Boolean(shell)
+  useLayoutEffect(() => {
+    if (!hasShell) return
+    useAppPageStore.getState().setSettingsActiveSection({
+      id: activeSectionMeta.id,
+      group: activeSectionMeta.group,
+      label: activeSectionMeta.label,
+    })
+    return () => useAppPageStore.getState().setSettingsActiveSection(undefined)
+  }, [hasShell, activeSectionMeta.id, activeSectionMeta.group, activeSectionMeta.label])
+
+  const sidebarBody = (
+    <>
+      {shell && (
+        <div className="studio-settings-nav-head">
+          <b>⚙ Studio 设置</b>
+          <span className="studio-settings-scope-pill">全局</span>
         </div>
+      )}
+      <div className="settings-search">
+        <IconSearch size={14} />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="搜索设置"
+        />
+      </div>
 
-        {searchResults.length > 0 ? (
-          <div className="settings-search-results">
-            {searchResults.map((result) => (
-              <button
-                key={`${result.sectionId}:${result.label}`}
-                type="button"
-                className="settings-search-result"
-                disabled={activeSection === 'connections' && connectionsBusy}
-                onClick={() => {
-                  navigateSettings(
-                    result.sectionId,
-                    result.service ?? 'claude',
-                    result.provider,
-                    result.focusHost ? 'component' : undefined,
-                    () => {
-                      setSearchQuery('')
-                      setTarget({ key: result.key })
-                    },
-                  )
-                }}
-              >
-                <span>{result.label}</span>
-                <small>{result.description}</small>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <nav className="settings-nav">
-            {SETTINGS_SECTIONS.map((section, index) => {
-              const Icon = section.icon
-              return (
-                <Fragment key={section.id}>
-                  {(index === 0 || SETTINGS_SECTIONS[index - 1].group !== section.group) && (
-                    <div className="settings-nav-group">{section.group}</div>
-                  )}
-                  <button
-                    type="button"
-                    ref={activeSection === section.id ? revealSettingsItem : undefined}
-                    className={`settings-nav-item ${activeSection === section.id ? 'active' : ''}`}
-                    disabled={activeSection === 'connections' && connectionsBusy}
-                    onClick={() => {
-                      // 重复点击当前栏目时保留已选服务和正在编辑的表单。
-                      if (section.id === activeSection) return
-                      navigateSettings(
-                        section.id,
-                        section.id === 'connections' ? 'meshy' : connectionService,
-                      )
-                    }}
-                  >
-                    <Icon size={16} />
-                    <span>{section.label}</span>
-                  </button>
-                </Fragment>
-              )
-            })}
-          </nav>
-        )}
-      </aside>
-
-      <main ref={content} className="settings-content" data-section={activeSection}>
-        {missing && <p role="alert">此设置当前不可用，请检查所在分区。</p>}
-        {![
-          'appearance',
-          'editor',
-          'diagnostics',
-          'components',
-          'model-usage',
-          'compute-slots',
-          'owner-defaults',
-          'connections',
-          'provider-keys',
-          'agent-models',
-          'search-service',
-          'data-connections',
-          'cclink',
-          'codexhost',
-          'studio-pairing',
-          'web-accounts',
-          'personal-wechat',
-          'roles',
-        ].includes(activeSection) && (
-          <div className="settings-header">
-            <h2>{SETTINGS_SECTIONS.find((section) => section.id === activeSection)?.label}</h2>
+      {searchResults.length > 0 ? (
+        <div className="settings-search-results">
+          {searchResults.map((result) => (
             <button
+              key={`${result.sectionId}:${result.label}`}
               type="button"
-              className="settings-reset-all"
-              title="把所有设置页恢复为默认值，不只是本页"
-              onClick={() => void resetAll()}
+              className="settings-search-result"
+              disabled={activeSection === 'connections' && connectionsBusy}
+              onClick={() => {
+                navigateSettings(
+                  result.sectionId,
+                  result.service ?? 'claude',
+                  result.provider,
+                  result.focusHost ? 'component' : undefined,
+                  () => {
+                    setSearchQuery('')
+                    setTarget({ key: result.key })
+                  },
+                )
+              }}
             >
-              恢复所有设置
+              <span>{result.label}</span>
+              <small>{result.description}</small>
             </button>
-          </div>
-        )}
+          ))}
+        </div>
+      ) : (
+        <nav className="settings-nav">
+          {SETTINGS_SECTIONS.map((section, index) => {
+            const Icon = section.icon
+            return (
+              <Fragment key={section.id}>
+                {(index === 0 || SETTINGS_SECTIONS[index - 1].group !== section.group) && (
+                  <div className="settings-nav-group">{section.group}</div>
+                )}
+                <button
+                  type="button"
+                  ref={activeSection === section.id ? revealSettingsItem : undefined}
+                  className={`settings-nav-item ${activeSection === section.id ? 'active' : ''}`}
+                  disabled={activeSection === 'connections' && connectionsBusy}
+                  onClick={() => {
+                    // 重复点击当前栏目时保留已选服务和正在编辑的表单。
+                    if (section.id === activeSection) return
+                    navigateSettings(
+                      section.id,
+                      section.id === 'connections' ? 'meshy' : connectionService,
+                    )
+                  }}
+                >
+                  <Icon size={16} />
+                  <span>{section.label}</span>
+                </button>
+              </Fragment>
+            )
+          })}
+        </nav>
+      )}
+    </>
+  )
 
-        {loading && <div className="settings-description">正在加载设置...</div>}
-        {error && <div className="settings-error">{error}</div>}
+  const mainContent = (
+    <main ref={content} className="settings-content" data-section={activeSection}>
+      {missing && <p role="alert">此设置当前不可用，请检查所在分区。</p>}
+      {![
+        'appearance',
+        'editor',
+        'diagnostics',
+        'components',
+        'model-usage',
+        'compute-slots',
+        'owner-defaults',
+        'connections',
+        'provider-keys',
+        'agent-models',
+        'search-service',
+        'data-connections',
+        'cclink',
+        'codexhost',
+        'studio-pairing',
+        'web-accounts',
+        'personal-wechat',
+        'roles',
+      ].includes(activeSection) && (
+        <div className="settings-header">
+          <h2>{SETTINGS_SECTIONS.find((section) => section.id === activeSection)?.label}</h2>
+          <button
+            type="button"
+            className="settings-reset-all"
+            title="把所有设置页恢复为默认值，不只是本页"
+            onClick={() => void resetAll()}
+          >
+            恢复所有设置
+          </button>
+        </div>
+      )}
 
-        {activeSection === 'web-accounts' && (
-          <section className="settings-section">
-            <h2>网站与账号</h2>
-            <p className="settings-description">
-              本机网站账号与登录状态；任务使用账号仍遵循原任务授权。
-            </p>
-            <WebResourcesSidebar
-              workspaceRef={workspaceRef}
-              workspacePath={workspaceRef.kind === 'local' ? workspaceRef.path : null}
-            />
-          </section>
-        )}
-        {activeSection === 'personal-wechat' && <WechatSettings />}
-        {activeSection === 'roles' && (
-          <section className="settings-section">
-            <h2>角色</h2>
-            <p className="settings-description">
-              复用原角色库。角色用于会话与任务，不改变当前项目类型。
-            </p>
-            <AgentRolesSidebar />
-          </section>
-        )}
-        {activeSection === 'data-connections' && (
-          <section className="settings-section">
-            <h2>数据源连接</h2>
-            <DataSourcesPanel configuration />
-          </section>
-        )}
-        {(activeSection === 'cclink' ||
-          activeSection === 'codexhost' ||
-          activeSection === 'studio-pairing') && (
-          <RemoteDevicesSection
-            key={activeSection}
-            service={activeSection}
-            initialIncoming={location.hostTarget === 'incoming'}
-            onManageHost={() => navigateSettings('components', undefined, undefined, 'component')}
-            onOpenQuota={() => navigateSettings('compute-slots')}
+      {loading && <div className="settings-description">正在加载设置...</div>}
+      {error && <div className="settings-error">{error}</div>}
+
+      {activeSection === 'web-accounts' && (
+        <section className="settings-section">
+          <h2>网站与账号</h2>
+          <p className="settings-description">
+            本机网站账号与登录状态；任务使用账号仍遵循原任务授权。
+          </p>
+          <WebResourcesSidebar
+            workspaceRef={workspaceRef}
+            workspacePath={workspaceRef.kind === 'local' ? workspaceRef.path : null}
           />
-        )}
-        {activeSection === 'diagnostics' && <DiagnosticsSettings navigate={navigateSettings} />}
-        {activeSection === 'appearance' && (
-          <div className="appearance-settings">
-            <div className="appearance-shell">
-              <h2 className="appearance-title">外观</h2>
-              <section className="appearance-section" aria-labelledby="appearance-interface">
-                <div className="appearance-section-head">
-                  <h3 id="appearance-interface">界面</h3>
-                  <span>立即生效</span>
+        </section>
+      )}
+      {activeSection === 'personal-wechat' && <WechatSettings />}
+      {activeSection === 'roles' && (
+        <section className="settings-section">
+          <h2>角色</h2>
+          <p className="settings-description">
+            复用原角色库。角色用于会话与任务，不改变当前项目类型。
+          </p>
+          <AgentRolesSidebar />
+        </section>
+      )}
+      {activeSection === 'data-connections' && (
+        <section className="settings-section">
+          <h2>数据源连接</h2>
+          <DataSourcesPanel configuration />
+        </section>
+      )}
+      {(activeSection === 'cclink' ||
+        activeSection === 'codexhost' ||
+        activeSection === 'studio-pairing') && (
+        <RemoteDevicesSection
+          key={activeSection}
+          service={activeSection}
+          initialIncoming={location.hostTarget === 'incoming'}
+          onManageHost={() => navigateSettings('components', undefined, undefined, 'component')}
+          onOpenQuota={() => navigateSettings('compute-slots')}
+        />
+      )}
+      {activeSection === 'diagnostics' && <DiagnosticsSettings navigate={navigateSettings} />}
+      {activeSection === 'appearance' && (
+        <div className="appearance-settings">
+          <div className="appearance-shell">
+            <h2 className="appearance-title">外观</h2>
+            <section className="appearance-section" aria-labelledby="appearance-interface">
+              <div className="appearance-section-head">
+                <h3 id="appearance-interface">界面</h3>
+                <span>立即生效</span>
+              </div>
+              <div className="settings-row" data-setting-key="theme" tabIndex={-1}>
+                <div className="settings-label">
+                  <span id="appearance-theme-label">主题</span>
+                  <span className="settings-description">选择界面配色方案。</span>
                 </div>
-                <div className="settings-row" data-setting-key="theme" tabIndex={-1}>
-                  <div className="settings-label">
-                    <span id="appearance-theme-label">主题</span>
-                    <span className="settings-description">选择界面配色方案。</span>
-                  </div>
-                  <div className="settings-control">
-                    <ThemeSegmented value={theme} onChange={setTheme} />
-                  </div>
+                <div className="settings-control">
+                  <ThemeSegmented value={theme} onChange={setTheme} />
                 </div>
+              </div>
 
-                <SettingsRow settingKey="appZoomLevel" settings={settings} onReset={resetOne}>
-                  <div className="settings-label">
-                    <span>应用缩放</span>
-                    <span className="settings-description">按百分比调整界面比例，默认 100%。</span>
-                  </div>
-                  <div className="settings-control appearance-buttons">
-                    <div className="appearance-stepper">
-                      <button
-                        type="button"
-                        aria-label="缩小界面"
-                        disabled={settings.appZoomLevel <= APP_ZOOM_LEVEL_MIN}
-                        onClick={() => void stepAppZoomLevel(-1).catch(ignoreZoomError)}
-                      >
-                        −
-                      </button>
-                      <output aria-live="polite">{appZoomPercent(settings.appZoomLevel)}%</output>
-                      <button
-                        type="button"
-                        aria-label="放大界面"
-                        disabled={settings.appZoomLevel >= APP_ZOOM_LEVEL_MAX}
-                        onClick={() => void stepAppZoomLevel(1).catch(ignoreZoomError)}
-                      >
-                        +
-                      </button>
-                    </div>
+              <SettingsRow settingKey="appZoomLevel" settings={settings} onReset={resetOne}>
+                <div className="settings-label">
+                  <span>应用缩放</span>
+                  <span className="settings-description">按百分比调整界面比例，默认 100%。</span>
+                </div>
+                <div className="settings-control appearance-buttons">
+                  <div className="appearance-stepper">
                     <button
                       type="button"
-                      className="appearance-btn"
-                      disabled={settings.appZoomLevel === 0}
-                      onClick={() => void updateAppZoomLevel(0).catch(ignoreZoomError)}
+                      aria-label="缩小界面"
+                      disabled={settings.appZoomLevel <= APP_ZOOM_LEVEL_MIN}
+                      onClick={() => void stepAppZoomLevel(-1).catch(ignoreZoomError)}
                     >
-                      恢复 100%
+                      −
+                    </button>
+                    <output aria-live="polite">{appZoomPercent(settings.appZoomLevel)}%</output>
+                    <button
+                      type="button"
+                      aria-label="放大界面"
+                      disabled={settings.appZoomLevel >= APP_ZOOM_LEVEL_MAX}
+                      onClick={() => void stepAppZoomLevel(1).catch(ignoreZoomError)}
+                    >
+                      +
                     </button>
                   </div>
-                </SettingsRow>
+                  <button
+                    type="button"
+                    className="appearance-btn"
+                    disabled={settings.appZoomLevel === 0}
+                    onClick={() => void updateAppZoomLevel(0).catch(ignoreZoomError)}
+                  >
+                    恢复 100%
+                  </button>
+                </div>
+              </SettingsRow>
 
-                <SettingsRow settingKey="clockTimeZone" settings={settings} onReset={resetOne}>
-                  <div className="settings-label">
-                    <label htmlFor="clock-time-zone">时区</label>
-                    <span className="settings-description">
-                      状态栏、对话消息和编辑器插入的时间戳都使用此时区。
-                    </span>
-                  </div>
-                  <div className="settings-control appearance-stack">
-                    <select
-                      id="clock-time-zone"
-                      className="settings-select appearance-field"
-                      value={settings.clockTimeZone}
-                      onChange={(event) => update({ clockTimeZone: event.target.value })}
-                    >
-                      {CLOCK_TIME_ZONES.map((zone) => (
-                        <option key={zone} value={zone}>
-                          {timeZoneLabel(zone)}
-                        </option>
-                      ))}
-                    </select>
-                    <TimeZoneSample zone={settings.clockTimeZone} />
-                  </div>
-                </SettingsRow>
-              </section>
-              <PersonalizationSettings draftRef={draftRef} />
-            </div>
-          </div>
-        )}
-
-        {activeSection === 'updates' && (
-          <section className="settings-section">
-            <div className="settings-group">
-              <SettingsRow settingKey="updateTrack" settings={settings} onReset={resetOne}>
+              <SettingsRow settingKey="clockTimeZone" settings={settings} onReset={resetOne}>
                 <div className="settings-label">
-                  <span>更新通道</span>
+                  <label htmlFor="clock-time-zone">时区</label>
                   <span className="settings-description">
-                    测试通道会接收公开的 GitHub Pre-release 和正式版；Draft 永远不会下发。
-                    切换后需重新检查更新。
+                    状态栏、对话消息和编辑器插入的时间戳都使用此时区。
+                  </span>
+                </div>
+                <div className="settings-control appearance-stack">
+                  <select
+                    id="clock-time-zone"
+                    className="settings-select appearance-field"
+                    value={settings.clockTimeZone}
+                    onChange={(event) => update({ clockTimeZone: event.target.value })}
+                  >
+                    {CLOCK_TIME_ZONES.map((zone) => (
+                      <option key={zone} value={zone}>
+                        {timeZoneLabel(zone)}
+                      </option>
+                    ))}
+                  </select>
+                  <TimeZoneSample zone={settings.clockTimeZone} />
+                </div>
+              </SettingsRow>
+            </section>
+            <PersonalizationSettings draftRef={draftRef} />
+          </div>
+        </div>
+      )}
+
+      {activeSection === 'updates' && (
+        <section className="settings-section">
+          <div className="settings-group">
+            <SettingsRow settingKey="updateTrack" settings={settings} onReset={resetOne}>
+              <div className="settings-label">
+                <span>更新通道</span>
+                <span className="settings-description">
+                  测试通道会接收公开的 GitHub Pre-release 和正式版；Draft 永远不会下发。
+                  切换后需重新检查更新。
+                </span>
+              </div>
+              <div className="settings-control">
+                <select
+                  className="settings-select"
+                  value={settings.updateTrack}
+                  onChange={(event) =>
+                    update({ updateTrack: event.target.value as AppSettings['updateTrack'] })
+                  }
+                >
+                  <option value="stable">稳定版</option>
+                  <option value="beta">测试版（包含预发布）</option>
+                </select>
+              </div>
+            </SettingsRow>
+            {settings.updateTrack === 'beta' && (
+              <div className="settings-row">
+                <div className="settings-label">
+                  <span>测试风险</span>
+                  <span className="settings-description">
+                    测试版可能存在未完成能力或兼容问题；可随时切回稳定版。
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {activeSection === 'owner-defaults' && (
+        <div className="owner-dialog own-global-defaults">
+          <OwnerSettings />
+        </div>
+      )}
+      {activeSection === 'components' && (
+        <ComponentManagementSettings
+          focusHost={location.hostTarget === 'component'}
+          onHost={() => navigateSettings('codexhost', undefined, undefined, 'incoming')}
+        />
+      )}
+      {activeSection === 'compute-slots' && (
+        <>
+          <ComputeSlotsSettings onOpenModelUsage={() => navigateSettings('model-usage')} />
+          <GoQuotaPanel
+            manage={() => {
+              navigateSettings('agent-models', 'opencode', 'opencode-go')
+            }}
+          />
+        </>
+      )}
+      {activeSection === 'model-usage' && (
+        <>
+          <ModelUsageSettings onOpenRuntimeQuota={() => navigateSettings('compute-slots')} />
+          <WebSearchUsageSection
+            onOpenSettings={() => navigateSettings('connections', 'web-search')}
+          />
+        </>
+      )}
+
+      {(activeSection === 'provider-keys' ||
+        activeSection === 'agent-models' ||
+        activeSection === 'search-service') && (
+        <ProviderSettings
+          key={formKey}
+          section={activeSection}
+          selected={focusProvider}
+          agent={connectionService === 'claude' ? 'claude' : 'opencode'}
+          onSelect={(service, provider) =>
+            setLocation({ section: activeSection, service, provider })
+          }
+          onRefresh={refreshConnections}
+          onBusy={setConnectionBusy}
+          onDirty={setConnectionDirty}
+          navigate={(section, service, provider) => {
+            navigateSettings(section, service, provider)
+          }}
+        />
+      )}
+      {activeSection === 'connections' && (
+        <ApiConnectionsSettings
+          service={connectionService}
+          busy={connectionsBusy}
+          onSelectService={(service) => navigateSettings('connections', service)}
+          onBusyChange={setConnectionBusy}
+          onDirtyChange={setConnectionDirty}
+          settings={settings}
+          metadata={credentialMetadata}
+          storageStatus={credentialStatus}
+          onRefresh={refreshConnections}
+          onComponents={() => navigateSettings('components')}
+          runtimeSettings={
+            <div className="settings-group">
+              {' '}
+              <SettingsRow settingKey="claudeRuntimeSource" settings={settings} onReset={resetOne}>
+                <div className="settings-label">
+                  <span>Claude Code 运行时</span>
+                  <span className="settings-description">
+                    所有运行时均使用 Studio 独立配置和 API Key，不读取或修改本机 Claude 登录。
                   </span>
                 </div>
                 <div className="settings-control">
                   <select
                     className="settings-select"
-                    value={settings.updateTrack}
-                    onChange={(event) =>
-                      update({ updateTrack: event.target.value as AppSettings['updateTrack'] })
-                    }
+                    value={claudeRuntimeSource}
+                    onChange={(event) => {
+                      const source = event.target.value as ClaudeRuntimeSource
+                      setClaudeRuntimeSource(source)
+                      if (source === 'managed' && !claudeManagedVersion) {
+                        setClaudeManagedVersion(MANAGED_CLAUDE_RUNTIME_VERSION)
+                      }
+                    }}
                   >
-                    <option value="stable">稳定版</option>
-                    <option value="beta">测试版（包含预发布）</option>
+                    <option value="managed">Studio 管理版本（安装后自动启用）</option>
+                    <option value="system">系统安装</option>
+                    <option value="custom">自定义路径</option>
                   </select>
+                  <button
+                    className="settings-secondary-btn"
+                    type="button"
+                    disabled={claudeRuntimeBusy}
+                    onClick={() => void probeClaudeRuntime()}
+                  >
+                    检测
+                  </button>
+                  <button
+                    className="settings-secondary-btn"
+                    type="button"
+                    disabled={claudeRuntimeBusy}
+                    onClick={() => void applyClaudeRuntime()}
+                  >
+                    应用
+                  </button>
                 </div>
               </SettingsRow>
-              {settings.updateTrack === 'beta' && (
-                <div className="settings-row">
+              {claudeRuntimeSource === 'custom' && (
+                <SettingsRow settingKey="claudeCodePath" settings={settings} onReset={resetOne}>
                   <div className="settings-label">
-                    <span>测试风险</span>
-                    <span className="settings-description">
-                      测试版可能存在未完成能力或兼容问题；可随时切回稳定版。
-                    </span>
+                    <span>自定义可执行文件</span>
+                    <span className="settings-description">必须是可执行文件的绝对路径。</span>
                   </div>
-                </div>
+                  <div className="settings-control">
+                    <input
+                      className="settings-input"
+                      value={claudeRuntimePath}
+                      onChange={(event) => {
+                        setClaudeRuntimePath(event.target.value)
+                      }}
+                    />
+                  </div>
+                </SettingsRow>
               )}
-            </div>
-          </section>
-        )}
-
-        {activeSection === 'owner-defaults' && (
-          <div className="owner-dialog own-global-defaults">
-            <OwnerSettings />
-          </div>
-        )}
-        {activeSection === 'components' && (
-          <ComponentManagementSettings
-            focusHost={location.hostTarget === 'component'}
-            onHost={() => navigateSettings('codexhost', undefined, undefined, 'incoming')}
-          />
-        )}
-        {activeSection === 'compute-slots' && (
-          <>
-            <ComputeSlotsSettings onOpenModelUsage={() => navigateSettings('model-usage')} />
-            <GoQuotaPanel
-              manage={() => {
-                navigateSettings('agent-models', 'opencode', 'opencode-go')
-              }}
-            />
-          </>
-        )}
-        {activeSection === 'model-usage' && (
-          <>
-            <ModelUsageSettings onOpenRuntimeQuota={() => navigateSettings('compute-slots')} />
-            <WebSearchUsageSection
-              onOpenSettings={() => navigateSettings('connections', 'web-search')}
-            />
-          </>
-        )}
-
-        {(activeSection === 'provider-keys' ||
-          activeSection === 'agent-models' ||
-          activeSection === 'search-service') && (
-          <ProviderSettings
-            key={formKey}
-            section={activeSection}
-            selected={focusProvider}
-            agent={connectionService === 'claude' ? 'claude' : 'opencode'}
-            onSelect={(service, provider) =>
-              setLocation({ section: activeSection, service, provider })
-            }
-            onRefresh={refreshConnections}
-            onBusy={setConnectionBusy}
-            onDirty={setConnectionDirty}
-            navigate={(section, service, provider) => {
-              navigateSettings(section, service, provider)
-            }}
-          />
-        )}
-        {activeSection === 'connections' && (
-          <ApiConnectionsSettings
-            service={connectionService}
-            busy={connectionsBusy}
-            onSelectService={(service) => navigateSettings('connections', service)}
-            onBusyChange={setConnectionBusy}
-            onDirtyChange={setConnectionDirty}
-            settings={settings}
-            metadata={credentialMetadata}
-            storageStatus={credentialStatus}
-            onRefresh={refreshConnections}
-            onComponents={() => navigateSettings('components')}
-            runtimeSettings={
-              <div className="settings-group">
-                {' '}
+              {claudeRuntimeSource === 'managed' && (
                 <SettingsRow
-                  settingKey="claudeRuntimeSource"
+                  settingKey="claudeManagedVersion"
                   settings={settings}
                   onReset={resetOne}
                 >
                   <div className="settings-label">
-                    <span>Claude Code 运行时</span>
+                    <span>Studio 管理版本</span>
                     <span className="settings-description">
-                      所有运行时均使用 Studio 独立配置和 API Key，不读取或修改本机 Claude 登录。
+                      在“组件管理”安装后自动启用，无需填写路径。配置和聊天记录保存在 Studio
+                      独立目录。
                     </span>
                   </div>
                   <div className="settings-control">
-                    <select
-                      className="settings-select"
-                      value={claudeRuntimeSource}
-                      onChange={(event) => {
-                        const source = event.target.value as ClaudeRuntimeSource
-                        setClaudeRuntimeSource(source)
-                        if (source === 'managed' && !claudeManagedVersion) {
-                          setClaudeManagedVersion(MANAGED_CLAUDE_RUNTIME_VERSION)
-                        }
-                      }}
-                    >
-                      <option value="managed">Studio 管理版本（安装后自动启用）</option>
-                      <option value="system">系统安装</option>
-                      <option value="custom">自定义路径</option>
-                    </select>
-                    <button
-                      className="settings-secondary-btn"
-                      type="button"
-                      disabled={claudeRuntimeBusy}
-                      onClick={() => void probeClaudeRuntime()}
-                    >
-                      检测
-                    </button>
-                    <button
-                      className="settings-secondary-btn"
-                      type="button"
-                      disabled={claudeRuntimeBusy}
-                      onClick={() => void applyClaudeRuntime()}
-                    >
-                      应用
-                    </button>
+                    <input
+                      className="settings-input"
+                      value={claudeManagedVersion}
+                      readOnly
+                      placeholder={MANAGED_CLAUDE_RUNTIME_VERSION}
+                    />
                   </div>
                 </SettingsRow>
-                {claudeRuntimeSource === 'custom' && (
-                  <SettingsRow settingKey="claudeCodePath" settings={settings} onReset={resetOne}>
-                    <div className="settings-label">
-                      <span>自定义可执行文件</span>
-                      <span className="settings-description">必须是可执行文件的绝对路径。</span>
-                    </div>
-                    <div className="settings-control">
-                      <input
-                        className="settings-input"
-                        value={claudeRuntimePath}
-                        onChange={(event) => {
-                          setClaudeRuntimePath(event.target.value)
-                        }}
-                      />
-                    </div>
-                  </SettingsRow>
-                )}
-                {claudeRuntimeSource === 'managed' && (
-                  <SettingsRow
-                    settingKey="claudeManagedVersion"
-                    settings={settings}
-                    onReset={resetOne}
-                  >
-                    <div className="settings-label">
-                      <span>Studio 管理版本</span>
-                      <span className="settings-description">
-                        在“组件管理”安装后自动启用，无需填写路径。配置和聊天记录保存在 Studio
-                        独立目录。
-                      </span>
-                    </div>
-                    <div className="settings-control">
-                      <input
-                        className="settings-input"
-                        value={claudeManagedVersion}
-                        readOnly
-                        placeholder={MANAGED_CLAUDE_RUNTIME_VERSION}
-                      />
-                    </div>
-                  </SettingsRow>
-                )}
-                <div className="settings-row">
-                  <div className="settings-label">
-                    <span>当前状态</span>
-                    <span className="settings-description">
-                      {claudeRuntimeStatus?.failure
-                        ? `${claudeRuntimeStatus.state} · ${claudeRuntimeStatus.failure.code}: ${claudeRuntimeStatus.failure.message}`
-                        : claudeRuntimeStatus?.active
-                          ? `${claudeRuntimeStatus.state} · ${claudeRuntimeStatus.active.source} · Claude Code ${claudeRuntimeStatus.active.claudeCodeVersion}`
-                          : '尚未激活 Claude Code 运行时'}
-                    </span>
-                  </div>
-                  {claudeRuntimeMessage && (
-                    <div className="settings-control">
-                      <span className="settings-description">{claudeRuntimeMessage}</span>
-                    </div>
-                  )}
+              )}
+              <div className="settings-row">
+                <div className="settings-label">
+                  <span>当前状态</span>
+                  <span className="settings-description">
+                    {claudeRuntimeStatus?.failure
+                      ? `${claudeRuntimeStatus.state} · ${claudeRuntimeStatus.failure.code}: ${claudeRuntimeStatus.failure.message}`
+                      : claudeRuntimeStatus?.active
+                        ? `${claudeRuntimeStatus.state} · ${claudeRuntimeStatus.active.source} · Claude Code ${claudeRuntimeStatus.active.claudeCodeVersion}`
+                        : '尚未激活 Claude Code 运行时'}
+                  </span>
                 </div>
-                {(secretStatus?.codexApiKeyConfigured || codexMessage) && (
-                  <div className="settings-row settings-secret-row" data-retired-codex-acp-key>
-                    <div className="settings-label">
-                      <span>旧版 Codex ACP 的 API Key</span>
-                      <span className="settings-description">
-                        Codex ACP 已停用，这把 Key 不再使用。Codex 现在使用本机登录，不需要它。
-                      </span>
-                    </div>
-                    <div className="settings-secret-control">
-                      {secretStatus?.codexApiKeyConfigured && (
-                        <button
-                          className="settings-danger-btn"
-                          type="button"
-                          disabled={secretBusy}
-                          onClick={() => void clearCodexApiKey()}
-                        >
-                          删除旧版 Codex ACP 的 API Key
-                        </button>
-                      )}
-                      {codexMessage && <span className="settings-description">{codexMessage}</span>}
-                    </div>
+                {claudeRuntimeMessage && (
+                  <div className="settings-control">
+                    <span className="settings-description">{claudeRuntimeMessage}</span>
                   </div>
                 )}
               </div>
-            }
-            storageSettings={
-              <section className="settings-section">
-                <h2>本地凭证</h2>
-                <div className="settings-group">
+              {(secretStatus?.codexApiKeyConfigured || codexMessage) && (
+                <div className="settings-row settings-secret-row" data-retired-codex-acp-key>
+                  <div className="settings-label">
+                    <span>旧版 Codex ACP 的 API Key</span>
+                    <span className="settings-description">
+                      Codex ACP 已停用，这把 Key 不再使用。Codex 现在使用本机登录，不需要它。
+                    </span>
+                  </div>
+                  <div className="settings-secret-control">
+                    {secretStatus?.codexApiKeyConfigured && (
+                      <button
+                        className="settings-danger-btn"
+                        type="button"
+                        disabled={secretBusy}
+                        onClick={() => void clearCodexApiKey()}
+                      >
+                        删除旧版 Codex ACP 的 API Key
+                      </button>
+                    )}
+                    {codexMessage && <span className="settings-description">{codexMessage}</span>}
+                  </div>
+                </div>
+              )}
+            </div>
+          }
+          storageSettings={
+            <section className="settings-section">
+              <h2>本地凭证</h2>
+              <div className="settings-group">
+                <div className="settings-row">
+                  <div className="settings-label">
+                    <span>凭证文件</span>
+                    <span className="settings-description">
+                      {credentialStatus?.filePath ?? '正在读取…'}
+                    </span>
+                    <span className="settings-description">
+                      状态：{credentialStatus?.status ?? 'unknown'} · 已配置{' '}
+                      {credentialStatus?.configuredCount ?? 0} 项
+                    </span>
+                    <span className="settings-description">
+                      凭证以明文保存在本机，拥有当前系统用户权限的程序可以读取。
+                    </span>
+                  </div>
+                  <div className="settings-control settings-control-inline">
+                    <button
+                      type="button"
+                      disabled={credentialBusy}
+                      onClick={() =>
+                        void runCredentialAction(
+                          () => window.cclinkStudio.credentials.openDirectory(),
+                          '已打开凭证目录',
+                        )
+                      }
+                    >
+                      打开目录
+                    </button>
+                    <button
+                      type="button"
+                      disabled={credentialBusy}
+                      onClick={() =>
+                        void runCredentialAction(
+                          () => window.cclinkStudio.credentials.reload(),
+                          '已重新加载磁盘版本',
+                        )
+                      }
+                    >
+                      重新加载
+                    </button>
+                  </div>
+                </div>
+
+                {credentialStatus?.message && (
                   <div className="settings-row">
                     <div className="settings-label">
-                      <span>凭证文件</span>
-                      <span className="settings-description">
-                        {credentialStatus?.filePath ?? '正在读取…'}
-                      </span>
-                      <span className="settings-description">
-                        状态：{credentialStatus?.status ?? 'unknown'} · 已配置{' '}
-                        {credentialStatus?.configuredCount ?? 0} 项
-                      </span>
-                      <span className="settings-description">
-                        凭证以明文保存在本机，拥有当前系统用户权限的程序可以读取。
-                      </span>
+                      <span>状态提示</span>
+                      <span className="settings-description">{credentialStatus.message}</span>
                     </div>
-                    <div className="settings-control settings-control-inline">
+                  </div>
+                )}
+
+                {credentialStatus && credentialStatus.legacyEncryptedFiles.length > 0 && (
+                  <div className="settings-row">
+                    <div className="settings-label">
+                      <span>旧版加密文件</span>
+                      <span className="settings-description">
+                        无法在不访问系统钥匙串的情况下迁移，请重新输入对应凭证。
+                      </span>
+                      {credentialStatus.legacyEncryptedFiles.map((filePath) => (
+                        <span key={filePath} className="settings-description">
+                          {filePath}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="settings-control">
                       <button
                         type="button"
                         disabled={credentialBusy}
-                        onClick={() =>
+                        onClick={() => {
+                          if (!window.confirm('确认删除检测到的全部旧版加密凭证文件？')) return
                           void runCredentialAction(
-                            () => window.cclinkStudio.credentials.openDirectory(),
-                            '已打开凭证目录',
+                            () => window.cclinkStudio.credentials.removeLegacyFiles(),
+                            '旧版加密凭证文件已删除',
                           )
-                        }
+                        }}
                       >
-                        打开目录
-                      </button>
-                      <button
-                        type="button"
-                        disabled={credentialBusy}
-                        onClick={() =>
-                          void runCredentialAction(
-                            () => window.cclinkStudio.credentials.reload(),
-                            '已重新加载磁盘版本',
-                          )
-                        }
-                      >
-                        重新加载
+                        删除旧文件
                       </button>
                     </div>
                   </div>
+                )}
 
-                  {credentialStatus?.message && (
-                    <div className="settings-row">
-                      <div className="settings-label">
-                        <span>状态提示</span>
-                        <span className="settings-description">{credentialStatus.message}</span>
-                      </div>
+                {credentialMetadata.map((credential) =>
+                  credential.id === OPEN_CODE_KEY ||
+                  credential.id.startsWith('extension:studio-search:') ||
+                  credential.id.startsWith('agent:connection:') ||
+                  credential.id === 'agent:default' ||
+                  credential.id === 'extension:deepseek-search:default' ? (
+                    <div className="settings-row" key={credential.id}>
+                      <span>
+                        {credential.id === OPEN_CODE_KEY
+                          ? 'OpenCode · OpenAI'
+                          : credential.id === 'agent:default'
+                            ? '内置 Claude Code'
+                            : credential.id === 'extension:deepseek-search:default'
+                              ? 'DeepSeek · 联网搜索'
+                              : credential.consumers.join(' · ')}{' '}
+                        · ••••••••
+                      </span>
+                      <button
+                        className="settings-secondary-btn"
+                        onClick={() =>
+                          navigateSettings(
+                            credential.id.startsWith('extension:studio-search:')
+                              ? 'search-service'
+                              : 'provider-keys',
+                          )
+                        }
+                      >
+                        管理密钥
+                      </button>
                     </div>
-                  )}
-
-                  {credentialStatus && credentialStatus.legacyEncryptedFiles.length > 0 && (
-                    <div className="settings-row">
+                  ) : (
+                    <div key={credential.id} className="settings-row">
                       <div className="settings-label">
-                        <span>旧版加密文件</span>
+                        <span>{credential.id}</span>
                         <span className="settings-description">
-                          无法在不访问系统钥匙串的情况下迁移，请重新输入对应凭证。
+                          {credential.kind} · {credential.consumers.join('、') || '暂无消费者'} ·
+                          更新于 {credential.updatedAt ?? '未知'}
                         </span>
-                        {credentialStatus.legacyEncryptedFiles.map((filePath) => (
-                          <span key={filePath} className="settings-description">
-                            {filePath}
-                          </span>
-                        ))}
+                        {credential.fieldNames.map((field) => {
+                          const key = `${credential.id}:${field}`
+                          const revealed = revealedCredentialFields[key]
+                          return (
+                            <span key={field} className="settings-description">
+                              {field}: {revealed ?? '••••••••'}
+                            </span>
+                          )
+                        })}
                       </div>
-                      <div className="settings-control">
+                      <div className="settings-control settings-control-inline">
+                        {credential.fieldNames.map((field) => {
+                          const key = `${credential.id}:${field}`
+                          return (
+                            <span key={field} className="settings-control settings-control-inline">
+                              <button
+                                type="button"
+                                disabled={credentialBusy}
+                                onClick={() => void revealCredentialField(credential.id, field)}
+                              >
+                                {revealedCredentialFields[key] === undefined ? '显示' : '隐藏'}{' '}
+                                {field}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={credentialBusy}
+                                onClick={() =>
+                                  void runCredentialAction(
+                                    () =>
+                                      window.cclinkStudio.credentials.copyField(
+                                        credential.id,
+                                        field,
+                                      ),
+                                    `已复制 ${credential.id}.${field}`,
+                                  )
+                                }
+                              >
+                                复制
+                              </button>
+                            </span>
+                          )
+                        })}
                         <button
                           type="button"
                           disabled={credentialBusy}
                           onClick={() => {
-                            if (!window.confirm('确认删除检测到的全部旧版加密凭证文件？')) return
+                            if (
+                              !window.confirm(
+                                `确认清除 ${credential.consumers.join('、') || credential.id} 的凭证？相关功能将需要重新配置。`,
+                              )
+                            )
+                              return
                             void runCredentialAction(
-                              () => window.cclinkStudio.credentials.removeLegacyFiles(),
-                              '旧版加密凭证文件已删除',
+                              () => window.cclinkStudio.credentials.remove(credential.id),
+                              `已清除 ${credential.id}`,
                             )
                           }}
                         >
-                          删除旧文件
+                          清除
                         </button>
                       </div>
                     </div>
-                  )}
+                  ),
+                )}
 
-                  {credentialMetadata.map((credential) =>
-                    credential.id === OPEN_CODE_KEY ||
-                    credential.id.startsWith('extension:studio-search:') ||
-                    credential.id.startsWith('agent:connection:') ||
-                    credential.id === 'agent:default' ||
-                    credential.id === 'extension:deepseek-search:default' ? (
-                      <div className="settings-row" key={credential.id}>
-                        <span>
-                          {credential.id === OPEN_CODE_KEY
-                            ? 'OpenCode · OpenAI'
-                            : credential.id === 'agent:default'
-                              ? '内置 Claude Code'
-                              : credential.id === 'extension:deepseek-search:default'
-                                ? 'DeepSeek · 联网搜索'
-                                : credential.consumers.join(' · ')}{' '}
-                          · ••••••••
-                        </span>
-                        <button
-                          className="settings-secondary-btn"
-                          onClick={() =>
-                            navigateSettings(
-                              credential.id.startsWith('extension:studio-search:')
-                                ? 'search-service'
-                                : 'provider-keys',
-                            )
-                          }
-                        >
-                          管理密钥
-                        </button>
-                      </div>
-                    ) : (
-                      <div key={credential.id} className="settings-row">
-                        <div className="settings-label">
-                          <span>{credential.id}</span>
-                          <span className="settings-description">
-                            {credential.kind} · {credential.consumers.join('、') || '暂无消费者'} ·
-                            更新于 {credential.updatedAt ?? '未知'}
-                          </span>
-                          {credential.fieldNames.map((field) => {
-                            const key = `${credential.id}:${field}`
-                            const revealed = revealedCredentialFields[key]
-                            return (
-                              <span key={field} className="settings-description">
-                                {field}: {revealed ?? '••••••••'}
-                              </span>
-                            )
-                          })}
-                        </div>
-                        <div className="settings-control settings-control-inline">
-                          {credential.fieldNames.map((field) => {
-                            const key = `${credential.id}:${field}`
-                            return (
-                              <span
-                                key={field}
-                                className="settings-control settings-control-inline"
-                              >
-                                <button
-                                  type="button"
-                                  disabled={credentialBusy}
-                                  onClick={() => void revealCredentialField(credential.id, field)}
-                                >
-                                  {revealedCredentialFields[key] === undefined ? '显示' : '隐藏'}{' '}
-                                  {field}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={credentialBusy}
-                                  onClick={() =>
-                                    void runCredentialAction(
-                                      () =>
-                                        window.cclinkStudio.credentials.copyField(
-                                          credential.id,
-                                          field,
-                                        ),
-                                      `已复制 ${credential.id}.${field}`,
-                                    )
-                                  }
-                                >
-                                  复制
-                                </button>
-                              </span>
-                            )
-                          })}
-                          <button
-                            type="button"
-                            disabled={credentialBusy}
-                            onClick={() => {
-                              if (
-                                !window.confirm(
-                                  `确认清除 ${credential.consumers.join('、') || credential.id} 的凭证？相关功能将需要重新配置。`,
-                                )
-                              )
-                                return
-                              void runCredentialAction(
-                                () => window.cclinkStudio.credentials.remove(credential.id),
-                                `已清除 ${credential.id}`,
-                              )
-                            }}
-                          >
-                            清除
-                          </button>
-                        </div>
-                      </div>
-                    ),
-                  )}
-
-                  {credentialMetadata.length === 0 && (
-                    <div className="settings-row">
-                      <div className="settings-label">
-                        <span>尚未保存凭证</span>
-                        <span className="settings-description">
-                          从上方选择服务并填写密钥；数据源按连接管理。
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
+                {credentialMetadata.length === 0 && (
                   <div className="settings-row">
                     <div className="settings-label">
-                      <span>清除全部</span>
+                      <span>尚未保存凭证</span>
                       <span className="settings-description">
-                        只清除 CCLink Studio 管理的第三方凭证，不删除项目配置。
+                        从上方选择服务并填写密钥；数据源按连接管理。
                       </span>
                     </div>
-                    <div className="settings-control">
-                      <button
-                        type="button"
-                        disabled={credentialBusy || credentialMetadata.length === 0}
-                        onClick={() => {
-                          if (
-                            !window.confirm(
-                              `确认清除 ${credentialMetadata.length} 项凭证？受影响功能：${credentialMetadata.flatMap((item) => item.consumers).join('、')}。此操作不可撤销。`,
-                            )
-                          )
-                            return
-                          void runCredentialAction(
-                            () => window.cclinkStudio.credentials.clearAll(),
-                            '全部本地凭证已清除',
-                          )
-                        }}
-                      >
-                        清除全部
-                      </button>
-                    </div>
                   </div>
+                )}
 
-                  {credentialMessage && (
-                    <div className="settings-description">{credentialMessage}</div>
-                  )}
+                <div className="settings-row">
+                  <div className="settings-label">
+                    <span>清除全部</span>
+                    <span className="settings-description">
+                      只清除 CCLink Studio 管理的第三方凭证，不删除项目配置。
+                    </span>
+                  </div>
+                  <div className="settings-control">
+                    <button
+                      type="button"
+                      disabled={credentialBusy || credentialMetadata.length === 0}
+                      onClick={() => {
+                        if (
+                          !window.confirm(
+                            `确认清除 ${credentialMetadata.length} 项凭证？受影响功能：${credentialMetadata.flatMap((item) => item.consumers).join('、')}。此操作不可撤销。`,
+                          )
+                        )
+                          return
+                        void runCredentialAction(
+                          () => window.cclinkStudio.credentials.clearAll(),
+                          '全部本地凭证已清除',
+                        )
+                      }}
+                    >
+                      清除全部
+                    </button>
+                  </div>
                 </div>
-              </section>
-            }
-          />
-        )}
 
-        {activeSection === 'agent-capabilities' && (
-          <AgentCapabilitiesSettings request={target} settings={settings} updateSettings={update} />
-        )}
+                {credentialMessage && (
+                  <div className="settings-description">{credentialMessage}</div>
+                )}
+              </div>
+            </section>
+          }
+        />
+      )}
 
-        {activeSection === 'browser' && <DownloadLocationSettings />}
-        {activeSection === 'browser' && (
-          <section className="settings-section">
-            <h3>网页</h3>
-            <div className="settings-group">
-              <SettingsRow settingKey="defaultZoomMode" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>默认缩放</span>
-                  <span className="settings-description">新浏览器 Tab 的默认缩放模式。</span>
-                </div>
-                <div className="settings-control">
-                  <select
-                    className="settings-select"
-                    value={settings.defaultZoomMode}
-                    onChange={(event) =>
-                      update({
-                        defaultZoomMode: event.target.value as AppSettings['defaultZoomMode'],
-                      })
-                    }
-                  >
-                    <option value="fit">适应宽度</option>
-                    <option value="manual">手动缩放</option>
-                  </select>
-                </div>
-              </SettingsRow>
+      {activeSection === 'agent-capabilities' && (
+        <AgentCapabilitiesSettings request={target} settings={settings} updateSettings={update} />
+      )}
 
-              <SettingsRow
-                settingKey="browserAddressBarAutoHide"
-                settings={settings}
-                onReset={resetOne}
-              >
-                <div className="settings-label">
-                  <span>把本页栏并入切页栏</span>
-                  <span className="settings-description">
-                    只对网页生效，适合小屏幕。开启后网址和网页按钮放进标签那一行；左右分栏时仍是两行。
-                  </span>
-                </div>
-                <div className="settings-control">
-                  <Toggle
-                    checked={settings.browserAddressBarAutoHide}
-                    onChange={(checked) => update({ browserAddressBarAutoHide: checked })}
-                  />
-                </div>
-              </SettingsRow>
-
-              <SettingsRow settingKey="browserSearchEngine" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>地址栏搜索引擎</span>
-                  <span className="settings-description">
-                    地址栏输入的不是网址时，用它搜索；开头加 ? 可强制搜索。
-                  </span>
-                </div>
-                <div className="settings-control">
-                  <select
-                    className="settings-select"
-                    value={settings.browserSearchEngine}
-                    onChange={(event) =>
-                      update({
-                        browserSearchEngine: event.target
-                          .value as AppSettings['browserSearchEngine'],
-                      })
-                    }
-                  >
-                    {BROWSER_SEARCH_ENGINES.map((engine) => (
-                      <option key={engine} value={engine}>
-                        {BROWSER_SEARCH_ENGINE_LABELS[engine]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </SettingsRow>
-
-              <SettingsRow settingKey="defaultDeviceMode" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>默认设备模式</span>
-                  <span className="settings-description">桌面或移动视口。</span>
-                </div>
-                <div className="settings-control">
-                  <select
-                    className="settings-select"
-                    value={settings.defaultDeviceMode}
-                    onChange={(event) =>
-                      update({
-                        defaultDeviceMode: event.target.value as AppSettings['defaultDeviceMode'],
-                      })
-                    }
-                  >
-                    <option value="desktop">桌面</option>
-                    <option value="mobile">移动</option>
-                  </select>
-                </div>
-              </SettingsRow>
-            </div>
-          </section>
-        )}
-
-        {activeSection === 'browser' && (
-          <section className="settings-section">
-            <h3>Agent 接管网页</h3>
-            <SettingsRow settingKey="browserAutomationMode" settings={settings} onReset={resetOne}>
-              <BrowserAutomationSettings />
+      {activeSection === 'browser' && <DownloadLocationSettings />}
+      {activeSection === 'browser' && (
+        <section className="settings-section">
+          <h3>网页</h3>
+          <div className="settings-group">
+            <SettingsRow settingKey="defaultZoomMode" settings={settings} onReset={resetOne}>
+              <div className="settings-label">
+                <span>默认缩放</span>
+                <span className="settings-description">新浏览器 Tab 的默认缩放模式。</span>
+              </div>
+              <div className="settings-control">
+                <select
+                  className="settings-select"
+                  value={settings.defaultZoomMode}
+                  onChange={(event) =>
+                    update({
+                      defaultZoomMode: event.target.value as AppSettings['defaultZoomMode'],
+                    })
+                  }
+                >
+                  <option value="fit">适应宽度</option>
+                  <option value="manual">手动缩放</option>
+                </select>
+              </div>
             </SettingsRow>
-          </section>
-        )}
 
-        {activeSection === 'network' && <NetworkProxySettings settings={settings} />}
-
-        {activeSection === 'editor' && (
-          <EditorSettings settings={settings} update={update} onReset={resetOne} />
-        )}
-
-        {activeSection === 'git-backup' && (
-          <section className="settings-section">
-            <p className="settings-description">
-              GitHub 账号与 Token 统一在“其他服务连接”管理。现有仓库绑定和备份配置保留。
-            </p>
-            <button
-              type="button"
-              className="settings-secondary-btn"
-              onClick={() => {
-                navigateSettings('connections', 'github')
-              }}
+            <SettingsRow
+              settingKey="browserAddressBarAutoHide"
+              settings={settings}
+              onReset={resetOne}
             >
-              配置 GitHub 连接
-            </button>
-          </section>
-        )}
+              <div className="settings-label">
+                <span>把本页栏并入切页栏</span>
+                <span className="settings-description">
+                  只对网页生效，适合小屏幕。开启后网址和网页按钮放进标签那一行；左右分栏时仍是两行。
+                </span>
+              </div>
+              <div className="settings-control">
+                <Toggle
+                  checked={settings.browserAddressBarAutoHide}
+                  onChange={(checked) => update({ browserAddressBarAutoHide: checked })}
+                />
+              </div>
+            </SettingsRow>
 
-        {activeSection === 'cad' && (
-          <section className="settings-section">
-            <div className="settings-group">
-              <SettingsRow settingKey="cadBackend" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>STEP/STP 预览后端</span>
-                  <span className="settings-description">
-                    开源壳只配置用户本机已有 FreeCAD，不下载 CAD 运行时。
-                  </span>
-                </div>
-                <div className="settings-control">
-                  <select
-                    className="settings-select"
-                    value={settings.cadBackend}
-                    onChange={(event) =>
-                      update({ cadBackend: event.target.value as AppSettings['cadBackend'] })
-                    }
-                  >
-                    <option value="none">未启用</option>
-                    <option value="local-freecad">本机 FreeCAD</option>
-                    <option value="managed-freecad" disabled>
-                      托管 FreeCAD（未实现）
+            <SettingsRow settingKey="browserSearchEngine" settings={settings} onReset={resetOne}>
+              <div className="settings-label">
+                <span>地址栏搜索引擎</span>
+                <span className="settings-description">
+                  地址栏输入的不是网址时，用它搜索；开头加 ? 可强制搜索。
+                </span>
+              </div>
+              <div className="settings-control">
+                <select
+                  className="settings-select"
+                  value={settings.browserSearchEngine}
+                  onChange={(event) =>
+                    update({
+                      browserSearchEngine: event.target.value as AppSettings['browserSearchEngine'],
+                    })
+                  }
+                >
+                  {BROWSER_SEARCH_ENGINES.map((engine) => (
+                    <option key={engine} value={engine}>
+                      {BROWSER_SEARCH_ENGINE_LABELS[engine]}
                     </option>
-                    <option value="occt-experimental">OpenCascade 实验后端</option>
-                  </select>
-                </div>
-              </SettingsRow>
-
-              <SettingsRow settingKey="freecadPath" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>FreeCAD 路径</span>
-                  <span className="settings-description">
-                    可填写 FreeCADCmd / FreeCAD 可执行文件路径；留空时自动查找常见安装位置和 PATH。
-                  </span>
-                </div>
-                <div className="settings-control">
-                  <input
-                    className="settings-input"
-                    value={settings.freecadPath}
-                    placeholder="/Applications/FreeCAD.app/Contents/MacOS/FreeCADCmd"
-                    onChange={(event) => update({ freecadPath: event.target.value })}
-                  />
-                </div>
-              </SettingsRow>
-
-              <div className="settings-row">
-                <div className="settings-label">
-                  <span>后端检测</span>
-                  <span className="settings-description">{cadStatusLabel(cadStatus)}</span>
-                  {cadStatus?.error?.detail && (
-                    <span className="settings-description">{cadStatus.error.detail}</span>
-                  )}
-                  {cadActionError && <span className="settings-description">{cadActionError}</span>}
-                </div>
-                <div className="settings-control settings-control-inline">
-                  <button type="button" onClick={refreshCadStatus} disabled={cadChecking}>
-                    {cadChecking ? '检测中' : '检测'}
-                  </button>
-                </div>
+                  ))}
+                </select>
               </div>
+            </SettingsRow>
 
-              <SettingsRow settingKey="cadCacheEnabled" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>启用 CAD 转换缓存</span>
-                  <span className="settings-description">
-                    缓存 STEP/STP 转换后的预览 mesh 和尺寸 metadata。
-                  </span>
-                </div>
-                <div className="settings-control">
-                  <Toggle
-                    checked={settings.cadCacheEnabled}
-                    onChange={(checked) => update({ cadCacheEnabled: checked })}
-                  />
-                </div>
-              </SettingsRow>
-
-              <SettingsRow settingKey="cadCacheLimitMb" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>CAD 缓存上限</span>
-                  <span className="settings-description">{settings.cadCacheLimitMb} MB</span>
-                </div>
-                <div className="settings-control">
-                  <input
-                    className="settings-input"
-                    type="number"
-                    min={128}
-                    step={128}
-                    value={settings.cadCacheLimitMb}
-                    onChange={(event) => update({ cadCacheLimitMb: Number(event.target.value) })}
-                  />
-                </div>
-              </SettingsRow>
-
-              <div className="settings-row">
-                <div className="settings-label">
-                  <span>转换缓存</span>
-                  <span className="settings-description">
-                    {cadCacheStatus
-                      ? `${cadCacheStatus.entryCount} 项 · ${formatBytes(cadCacheStatus.bytes)} · ${cadCacheStatus.cachePath}`
-                      : '尚未读取缓存状态'}
-                  </span>
-                </div>
-                <div className="settings-control settings-control-inline">
-                  <button type="button" onClick={refreshCadStatus} disabled={cadChecking}>
-                    刷新
-                  </button>
-                  <button type="button" onClick={clearCadCache} disabled={cadChecking}>
-                    清理缓存
-                  </button>
-                </div>
+            <SettingsRow settingKey="defaultDeviceMode" settings={settings} onReset={resetOne}>
+              <div className="settings-label">
+                <span>默认设备模式</span>
+                <span className="settings-description">桌面或移动视口。</span>
               </div>
-            </div>
-          </section>
-        )}
-
-        {activeSection === 'reminders' && <ReminderPanel />}
-        {activeSection === 'voice-input' && (
-          <VoiceInputSettings
-            settings={settings}
-            update={update}
-            renderRow={(settingKey, children) => (
-              <SettingsRow settingKey={settingKey} settings={settings} onReset={resetOne}>
-                {children}
-              </SettingsRow>
-            )}
-          />
-        )}
-
-        {activeSection === 'shortcuts' && (
-          <section className="settings-section">
-            <KeybindingsSettings />
-          </section>
-        )}
-
-        {activeSection === 'about' && (
-          <section className="settings-section">
-            <div className="settings-group">
-              <div className="settings-row">
-                <div className="settings-label">
-                  <span>CCLink Studio</span>
-                  <span className="settings-description">
-                    开源桌面工作台壳，不内置官方生产 API、账号、订阅、云同步或网络工作区服务。
-                  </span>
-                </div>
+              <div className="settings-control">
+                <select
+                  className="settings-select"
+                  value={settings.defaultDeviceMode}
+                  onChange={(event) =>
+                    update({
+                      defaultDeviceMode: event.target.value as AppSettings['defaultDeviceMode'],
+                    })
+                  }
+                >
+                  <option value="desktop">桌面</option>
+                  <option value="mobile">移动</option>
+                </select>
               </div>
-              <div className="settings-row">
-                <div className="settings-label">
-                  <span>当前阶段</span>
-                  <span className="settings-description">
-                    官方账号、同步、发布和网络运行时由 cclink-dev 与 chat-cc 承接，本仓库保留本地
-                    Agent、浏览器、编辑器、文件和终端能力。
-                  </span>
-                </div>
+            </SettingsRow>
+          </div>
+        </section>
+      )}
+
+      {activeSection === 'browser' && (
+        <section className="settings-section">
+          <h3>Agent 接管网页</h3>
+          <SettingsRow settingKey="browserAutomationMode" settings={settings} onReset={resetOne}>
+            <BrowserAutomationSettings />
+          </SettingsRow>
+        </section>
+      )}
+
+      {activeSection === 'network' && <NetworkProxySettings settings={settings} />}
+
+      {activeSection === 'editor' && (
+        <EditorSettings settings={settings} update={update} onReset={resetOne} />
+      )}
+
+      {activeSection === 'git-backup' && (
+        <section className="settings-section">
+          <p className="settings-description">
+            GitHub 账号与 Token 统一在“其他服务连接”管理。现有仓库绑定和备份配置保留。
+          </p>
+          <button
+            type="button"
+            className="settings-secondary-btn"
+            onClick={() => {
+              navigateSettings('connections', 'github')
+            }}
+          >
+            配置 GitHub 连接
+          </button>
+        </section>
+      )}
+
+      {activeSection === 'cad' && (
+        <section className="settings-section">
+          <div className="settings-group">
+            <SettingsRow settingKey="cadBackend" settings={settings} onReset={resetOne}>
+              <div className="settings-label">
+                <span>STEP/STP 预览后端</span>
+                <span className="settings-description">
+                  开源壳只配置用户本机已有 FreeCAD，不下载 CAD 运行时。
+                </span>
+              </div>
+              <div className="settings-control">
+                <select
+                  className="settings-select"
+                  value={settings.cadBackend}
+                  onChange={(event) =>
+                    update({ cadBackend: event.target.value as AppSettings['cadBackend'] })
+                  }
+                >
+                  <option value="none">未启用</option>
+                  <option value="local-freecad">本机 FreeCAD</option>
+                  <option value="managed-freecad" disabled>
+                    托管 FreeCAD（未实现）
+                  </option>
+                  <option value="occt-experimental">OpenCascade 实验后端</option>
+                </select>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow settingKey="freecadPath" settings={settings} onReset={resetOne}>
+              <div className="settings-label">
+                <span>FreeCAD 路径</span>
+                <span className="settings-description">
+                  可填写 FreeCADCmd / FreeCAD 可执行文件路径；留空时自动查找常见安装位置和 PATH。
+                </span>
+              </div>
+              <div className="settings-control">
+                <input
+                  className="settings-input"
+                  value={settings.freecadPath}
+                  placeholder="/Applications/FreeCAD.app/Contents/MacOS/FreeCADCmd"
+                  onChange={(event) => update({ freecadPath: event.target.value })}
+                />
+              </div>
+            </SettingsRow>
+
+            <div className="settings-row">
+              <div className="settings-label">
+                <span>后端检测</span>
+                <span className="settings-description">{cadStatusLabel(cadStatus)}</span>
+                {cadStatus?.error?.detail && (
+                  <span className="settings-description">{cadStatus.error.detail}</span>
+                )}
+                {cadActionError && <span className="settings-description">{cadActionError}</span>}
+              </div>
+              <div className="settings-control settings-control-inline">
+                <button type="button" onClick={refreshCadStatus} disabled={cadChecking}>
+                  {cadChecking ? '检测中' : '检测'}
+                </button>
               </div>
             </div>
-          </section>
-        )}
-      </main>
+
+            <SettingsRow settingKey="cadCacheEnabled" settings={settings} onReset={resetOne}>
+              <div className="settings-label">
+                <span>启用 CAD 转换缓存</span>
+                <span className="settings-description">
+                  缓存 STEP/STP 转换后的预览 mesh 和尺寸 metadata。
+                </span>
+              </div>
+              <div className="settings-control">
+                <Toggle
+                  checked={settings.cadCacheEnabled}
+                  onChange={(checked) => update({ cadCacheEnabled: checked })}
+                />
+              </div>
+            </SettingsRow>
+
+            <SettingsRow settingKey="cadCacheLimitMb" settings={settings} onReset={resetOne}>
+              <div className="settings-label">
+                <span>CAD 缓存上限</span>
+                <span className="settings-description">{settings.cadCacheLimitMb} MB</span>
+              </div>
+              <div className="settings-control">
+                <input
+                  className="settings-input"
+                  type="number"
+                  min={128}
+                  step={128}
+                  value={settings.cadCacheLimitMb}
+                  onChange={(event) => update({ cadCacheLimitMb: Number(event.target.value) })}
+                />
+              </div>
+            </SettingsRow>
+
+            <div className="settings-row">
+              <div className="settings-label">
+                <span>转换缓存</span>
+                <span className="settings-description">
+                  {cadCacheStatus
+                    ? `${cadCacheStatus.entryCount} 项 · ${formatBytes(cadCacheStatus.bytes)} · ${cadCacheStatus.cachePath}`
+                    : '尚未读取缓存状态'}
+                </span>
+              </div>
+              <div className="settings-control settings-control-inline">
+                <button type="button" onClick={refreshCadStatus} disabled={cadChecking}>
+                  刷新
+                </button>
+                <button type="button" onClick={clearCadCache} disabled={cadChecking}>
+                  清理缓存
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {activeSection === 'reminders' && <ReminderPanel />}
+      {activeSection === 'voice-input' && (
+        <VoiceInputSettings
+          settings={settings}
+          update={update}
+          renderRow={(settingKey, children) => (
+            <SettingsRow settingKey={settingKey} settings={settings} onReset={resetOne}>
+              {children}
+            </SettingsRow>
+          )}
+        />
+      )}
+
+      {activeSection === 'shortcuts' && (
+        <section className="settings-section">
+          <KeybindingsSettings />
+        </section>
+      )}
+
+      {activeSection === 'about' && (
+        <section className="settings-section">
+          <div className="settings-group">
+            <div className="settings-row">
+              <div className="settings-label">
+                <span>CCLink Studio</span>
+                <span className="settings-description">
+                  开源桌面工作台壳，不内置官方生产 API、账号、订阅、云同步或网络工作区服务。
+                </span>
+              </div>
+            </div>
+            <div className="settings-row">
+              <div className="settings-label">
+                <span>当前阶段</span>
+                <span className="settings-description">
+                  官方账号、同步、发布和网络运行时由 cclink-dev 与 chat-cc 承接，本仓库保留本地
+                  Agent、浏览器、编辑器、文件和终端能力。
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+    </main>
+  )
+
+  return (
+    <div className="settings-page">
+      {shell ? (
+        <>
+          <aside
+            id="workspace-sidebar"
+            className={`workspace-sidebar-shell settings-sidebar studio-settings-sidebar ${shell.sidebarVisible ? '' : 'collapsed'}`}
+            inert={!shell.sidebarVisible}
+            style={{
+              width: shell.sidebarWidth,
+              minWidth: shell.sidebarWidth,
+              opacity: shell.sidebarVisible ? 1 : 0,
+            }}
+          >
+            <div className="studio-settings-sidebar-inner">{sidebarBody}</div>
+          </aside>
+          {shell.sidebarVisible && shell.resizeHandle}
+          <div className="studio-settings-center">
+            <header className="studio-settings-center-header">
+              <div className="studio-settings-crumb">
+                <span>Studio 设置</span>
+                <span aria-hidden="true">›</span>
+                <span>{activeSectionMeta.group}</span>
+                <span aria-hidden="true">›</span>
+                <strong>{activeSectionMeta.label}</strong>
+              </div>
+              <span className="studio-settings-scope-note">全局设置，对所有项目生效</span>
+              <button type="button" onClick={shell.onClose}>
+                返回工作台
+              </button>
+            </header>
+            <div className="studio-settings-panel-body">{mainContent}</div>
+          </div>
+        </>
+      ) : (
+        <>
+          <aside className="settings-sidebar">{sidebarBody}</aside>
+          {mainContent}
+        </>
+      )}
       {pendingLeave && (
         <UnsavedChangesDialog
           onCancel={() => setPendingLeave(null)}

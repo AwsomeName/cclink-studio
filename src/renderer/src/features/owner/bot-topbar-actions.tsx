@@ -17,6 +17,11 @@ import { useProfileLocations } from './home-locations'
 
 /** 打开左栏「Bot」；Agent 占着中间时先回右栏，与左侧导航点「Bot」一致。 */
 export function showBotList(toggle: boolean): void {
+  const app = useAppPageStore.getState()
+  if (app.page === 'settings') {
+    app.showWorkbench()
+    if (useAppPageStore.getState().page === 'settings') return
+  }
   const ui = useUIStore.getState()
   if (ui.agentPanelMode === 'center') {
     ui.setAgentPanelMode('right', 'user')

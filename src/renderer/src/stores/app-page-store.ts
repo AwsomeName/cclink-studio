@@ -9,6 +9,12 @@ import { create } from 'zustand'
  */
 export type AppPage = 'workbench' | 'settings' | 'project-hub' | 'wechat'
 
+export interface ActiveSettingsSection {
+  id: string
+  group: string
+  label: string
+}
+
 interface AppPageState {
   searchAgentOpen?: boolean
   page: AppPage
@@ -17,6 +23,8 @@ interface AppPageState {
   hubSettingsRequested?: boolean
   /** 打开 Studio 设置时要定位的分区；undefined 表示保持当前分区。 */
   settingsSection?: string
+  /** 当前在设置页中展示的分组与分区，供右侧统一 Agent 栏展示作用域提示。 */
+  settingsActiveSection?: ActiveSettingsSection
   /** 每次请求打开设置时递增，让同一分区的重复请求也能重新定位。 */
   settingsRequest: number
   openWechat: () => void
@@ -24,6 +32,7 @@ interface AppPageState {
   openProjectHub: (from?: WorkspaceRef) => void
   onCloudVerified?: (account: string) => void
   openSettings: (section?: string, onCloudVerified?: (account: string) => void) => void
+  setSettingsActiveSection: (section?: ActiveSettingsSection) => void
   showWorkbench: () => void
 }
 
@@ -70,10 +79,11 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
           settingsRequest: state.settingsRequest + 1,
         }
       }),
+    setSettingsActiveSection: (settingsActiveSection) => set({ settingsActiveSection }),
     showWorkbench: () => {
       if (get().page === 'workbench') return
       if (leaveBlocked(() => get().showWorkbench())) return
-      set({ page: 'workbench', onCloudVerified: undefined })
+      set({ page: 'workbench', onCloudVerified: undefined, settingsActiveSection: undefined })
     },
   }
 })

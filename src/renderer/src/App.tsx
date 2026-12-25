@@ -100,6 +100,7 @@ import {
 } from './features/wechat-inbox/wechat-connection'
 import { WechatInbox, WechatEntry } from './features/wechat-inbox/WechatInbox'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
+import { SettingsAgentBanner } from './components/settings/SettingsAgentBanner'
 import { leaveBlocked, useAppPageStore } from './stores/app-page-store'
 import { CompanySpaceDialog } from './features/workspace-open/CompanySpaceDialog'
 import { PersonalFirstUseOverlay } from './features/workspace-open/PersonalFirstUseOverlay'
@@ -257,8 +258,9 @@ function MainLayout(): React.ReactElement {
   const hubWorkspace = useFixedSpacesStore((s) => isHubWorkspace(activeWorkspaceRef, s.spaces))
   const inHub = hubWorkspace && appPage === 'project-hub'
   const inHosts = useInHosts()
-  // Both show their own center page, so the chat stays on the right.
-  const ownCenter = inHub || inHosts
+  const inSettings = appPage === 'settings'
+  // These pages show their own center view, so the chat stays on the right.
+  const ownCenter = inHub || inHosts || inSettings
   // Restore the fixed workspace's page after startup, settings, and non-strip navigation.
   useLayoutEffect(() => {
     if (hubWorkspace && appPage === 'workbench') useAppPageStore.getState().openProjectHub()
@@ -296,9 +298,12 @@ function MainLayout(): React.ReactElement {
   const sidebarContentVisible = sidebarVisible
   const diaryWorkspaceType = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type)
   const showNavigation = isProjectNavPanel(activePanel)
-  // 顶栏「项目导览」三态：在导览时收起，在子面板时返回导览，收着时展开。
-  const projectNavLabel =
-    sidebarVisible && (inHub || appPage === 'workbench') && showNavigation
+  // 顶栏「项目导览」三态：设置页内收起/展开设置导航；工作台与项目管埋按导览/子面板切换。
+  const projectNavLabel = inSettings
+    ? sidebarVisible
+      ? '收起设置导航'
+      : '展开设置导航'
+    : sidebarVisible && (inHub || appPage === 'workbench') && showNavigation
       ? '收起项目导览'
       : (inHub || appPage === 'workbench') && sidebarVisible
         ? '返回项目导览'
@@ -334,18 +339,19 @@ function MainLayout(): React.ReactElement {
   const workspaceOpenButtonRef = useRef<HTMLButtonElement>(null)
   const tabs = useTabStore((s) => s.tabs)
   const activeTabId = useTabStore((s) => s.activeTabId)
-  const agentInCenter = !ownCenter && agentPanelMode === 'center'
-  const agentInRight = agentPanelMode === 'right' || (ownCenter && agentPanelMode === 'center')
   const searchAgentOpen = useAppPageStore((s) => s.page === 'settings' && s.searchAgentOpen)
-  const otherPage = appPage === 'settings' || inWechat
+  const agentInCenter = !ownCenter && agentPanelMode === 'center'
+  const agentInRight =
+    !searchAgentOpen && (agentPanelMode === 'right' || (ownCenter && agentPanelMode === 'center'))
+  const otherPage = inSettings || inWechat
   // Unbound spaces cover the whole project until their normal workspace transition commits.
   const fixedSetup = useFixedSpacesStore((s) => {
     if (s.setup) return 'company'
     if (s.firstUse && !otherPage) return 'personal'
   })
   const firstUseBusy = useFixedSpacesStore((s) => s.firstUseBusy)
-  const workbenchCovered = otherPage || !!fixedSetup
-  const agentPanelVisible = !workbenchCovered && agentPanelMode !== 'hidden'
+  const workbenchCovered = inWechat || !!fixedSetup
+  const agentPanelVisible = !workbenchCovered && !searchAgentOpen && agentPanelMode !== 'hidden'
   const listVisible = agentPanelVisible && agentContentMode === 'list'
   const deskSelected = useAgentStore((s) => s.activeConversationId.startsWith('owner-desk-'))
   const botSelected = activeWorkspaceRef.kind === 'local' && !hubWorkspace && deskSelected
@@ -370,6 +376,7 @@ function MainLayout(): React.ReactElement {
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const productActive =
     !inHub &&
+    !inSettings &&
     !workbenchCovered &&
     activeTab?.type === 'app-development' &&
     activeWorkspaceRef.kind === 'local' &&
@@ -453,6 +460,7 @@ function MainLayout(): React.ReactElement {
   useBrowserEvents()
   useBrowserViewLifecycle(
     workbenchCovered ||
+      inSettings ||
       ownCenter !== (activeTab?.tabScope !== undefined) ||
       agentInCenter ||
       floatingSurfaceOpen ||
@@ -540,6 +548,13 @@ function MainLayout(): React.ReactElement {
           )
             return
           if (
+            inSettings &&
+            button?.closest(
+              '.app-topbar-agent-actions,[data-project-nav-button],[data-bot-panel-button]',
+            )
+          )
+            return
+          if (
             !button ||
             button.closest(
               '[aria-controls="studio-settings-page"], [aria-controls="studio-wechat-page"], .cclink-account-trigger, .cclink-account-dialog',
@@ -585,14 +600,17 @@ function MainLayout(): React.ReactElement {
           <button
             type="button"
             data-project-nav-button
-            className={`app-topbar-icon ${projectNavLabel === '收起项目导览' ? 'active' : ''}`}
-            onClick={() => useUIStore.getState().toggleProjectNav(inHub)}
+            className={`app-topbar-icon ${(inSettings ? sidebarVisible : projectNavLabel === '收起项目导览') ? 'active' : ''}`}
+            onClick={() => {
+              if (inSettings) useUIStore.getState().toggleSidebar()
+              else useUIStore.getState().toggleProjectNav(inHub)
+            }}
             title={projectNavLabel}
             aria-label={projectNavLabel}
-            aria-pressed={projectNavLabel === '收起项目导览'}
+            aria-pressed={inSettings ? sidebarVisible : projectNavLabel === '收起项目导览'}
             aria-controls="workspace-sidebar"
           >
-            {projectNavLabel === '返回项目导览' ? (
+            {!inSettings && projectNavLabel === '返回项目导览' ? (
               <IconPanelLeftBack size={15} />
             ) : (
               <IconPanelLeft size={15} />
@@ -737,7 +755,6 @@ function MainLayout(): React.ReactElement {
       <OwnerBackground />
       <HostsRuntime />
       <WechatConnectionContext.Provider value={wechatScope === null ? null : wechat}>
-        <StudioSettingsPanel />
         {wechatScope !== null && (
           <WechatInbox
             key={wechatScope}
@@ -746,122 +763,157 @@ function MainLayout(): React.ReactElement {
             connection={wechat}
           />
         )}
-      </WechatConnectionContext.Provider>
-      <CompanySpaceDialog />
-      <PersonalFirstUseOverlay visible={fixedSetup === 'personal'} />
-      <HubProvider active={hubWorkspace}>
-        <div className="main-area" style={workbenchCovered ? { display: 'none' } : undefined}>
-          <div
-            id="workspace-sidebar"
-            className={`workspace-sidebar-shell ${inHub ? 'hub-sidebar' : ''} ${sidebarContentVisible ? '' : 'collapsed'}`}
-            inert={!sidebarContentVisible}
-            style={{
-              display: 'flex',
-              overflow: 'hidden',
-              transition: 'width 200ms ease-out, opacity 200ms ease-out',
-              width: panelLayout.sidebarWidth,
-              minWidth: panelLayout.sidebarWidth,
-              opacity: sidebarContentVisible ? 1 : 0,
-            }}
-          >
-            <ErrorBoundary
-              fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="侧栏" />}
-            >
-              <WorkspaceSidebar
-                inHub={inHub}
-                inHosts={inHosts}
-                projectSettingsActive={projectSettingsActive}
-                settingsDisabled={workspaceLoading || workspacePicking || workspaceSwitching}
+        <CompanySpaceDialog />
+        <PersonalFirstUseOverlay visible={fixedSetup === 'personal'} />
+        <HubProvider active={hubWorkspace}>
+          <div className="main-area" style={workbenchCovered ? { display: 'none' } : undefined}>
+            {inSettings ? (
+              <StudioSettingsPanel
+                sidebarVisible={sidebarContentVisible}
+                sidebarWidth={panelLayout.sidebarWidth}
+                resizeHandle={
+                  <ResizeHandle
+                    area="sidebar"
+                    onReset={() => void executeCommand('sidebar.resetWidth', { source: 'toolbar' })}
+                    side="left"
+                    onResize={previewPanelResize}
+                    onResizeStart={() => beginPanelResize('sidebar')}
+                    onResizeEnd={finishPanelResize}
+                  />
+                }
               />
-            </ErrorBoundary>
-          </div>
+            ) : (
+              <>
+                <div
+                  id="workspace-sidebar"
+                  className={`workspace-sidebar-shell ${inHub ? 'hub-sidebar' : ''} ${sidebarContentVisible ? '' : 'collapsed'}`}
+                  inert={!sidebarContentVisible}
+                  style={{
+                    display: 'flex',
+                    overflow: 'hidden',
+                    transition: 'width 200ms ease-out, opacity 200ms ease-out',
+                    width: panelLayout.sidebarWidth,
+                    minWidth: panelLayout.sidebarWidth,
+                    opacity: sidebarContentVisible ? 1 : 0,
+                  }}
+                >
+                  <ErrorBoundary
+                    fallback={(e, retry) => (
+                      <PanelErrorFallback error={e} retry={retry} title="侧栏" />
+                    )}
+                  >
+                    <WorkspaceSidebar
+                      inHub={inHub}
+                      inHosts={inHosts}
+                      projectSettingsActive={projectSettingsActive}
+                      settingsDisabled={workspaceLoading || workspacePicking || workspaceSwitching}
+                    />
+                  </ErrorBoundary>
+                </div>
 
-          {sidebarContentVisible && (
-            <ResizeHandle
-              area="sidebar"
-              onReset={() => {
-                if ((!inHub && standardProject) || planTarget?.node.childElementCount)
-                  void executeCommand('sidebar.resetWidth', { source: 'toolbar' })
+                {sidebarContentVisible && (
+                  <ResizeHandle
+                    area="sidebar"
+                    onReset={() => {
+                      if ((!inHub && standardProject) || planTarget?.node.childElementCount)
+                        void executeCommand('sidebar.resetWidth', { source: 'toolbar' })
+                    }}
+                    side="left"
+                    onResize={previewPanelResize}
+                    onResizeStart={() => beginPanelResize('sidebar')}
+                    onResizeEnd={finishPanelResize}
+                  />
+                )}
+
+                {agentInCenter ? (
+                  searchAgentOpen ? null : (
+                    <div className="agent-panel-center-shell">
+                      <ErrorBoundary
+                        fallback={(e, retry) => (
+                          <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
+                        )}
+                      >
+                        <AgentWorkspace variant="center" />
+                      </ErrorBoundary>
+                    </div>
+                  )
+                ) : (
+                  <ErrorBoundary
+                    fallback={(e, retry) => (
+                      <PanelErrorFallback error={e} retry={retry} title="主区域" />
+                    )}
+                  >
+                    <Workbench shortcutHelp={inlineShortcutHelp ? shortcutHelp : null} />
+                  </ErrorBoundary>
+                )}
+              </>
+            )}
+
+            {agentInRight && (
+              <ResizeHandle
+                area="agent"
+                side="right"
+                onResize={previewPanelResize}
+                onResizeStart={() => beginPanelResize('agent')}
+                onResizeEnd={finishPanelResize}
+              />
+            )}
+
+            <div
+              className={`agent-side-shell ${agentInRight ? '' : 'collapsed'}`}
+              inert={!agentInRight}
+              style={{
+                display: 'flex',
+                overflow: 'hidden',
+                transition: 'opacity 200ms ease-out',
+                width: panelLayout.agentPanelWidth,
+                minWidth: panelLayout.agentPanelWidth,
+                opacity: agentInRight ? 1 : 0,
               }}
-              side="left"
-              onResize={previewPanelResize}
-              onResizeStart={() => beginPanelResize('sidebar')}
-              onResizeEnd={finishPanelResize}
-            />
-          )}
-
-          {agentInCenter ? (
-            searchAgentOpen ? null : (
-              <div className="agent-panel-center-shell">
+            >
+              {agentInRight && !searchAgentOpen && (
                 <ErrorBoundary
                   fallback={(e, retry) => (
                     <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
                   )}
                 >
-                  <AgentWorkspace variant="center" />
+                  {!inSettings && !inHub && reviewOwner && activeTab?.id === reviewOwner ? (
+                    <div ref={attachRight} style={{ height: '100%', width: '100%', minWidth: 0 }} />
+                  ) : !inSettings &&
+                    !inHub &&
+                    spacePanel &&
+                    (spacePanel.custom || activeTab?.settingsSection === 'personalization') &&
+                    activeWorkspaceRef.kind === 'local' &&
+                    activeWorkspaceRef.path === spacePanel.workspacePath ? (
+                    <SpaceAgentPanel panel={spacePanel} />
+                  ) : (
+                    <HubAgent active={inHub || (hubWorkspace && inSettings)}>
+                      {(header) => (
+                        <AgentWorkspace
+                          chatHeader={
+                            inSettings ? (
+                              <>
+                                <SettingsAgentBanner />
+                                {header}
+                              </>
+                            ) : inHosts ? (
+                              <HostAgentBanner />
+                            ) : productActive ? (
+                              <ProductHeader />
+                            ) : (
+                              header
+                            )
+                          }
+                        />
+                      )}
+                    </HubAgent>
+                  )}
                 </ErrorBoundary>
-              </div>
-            )
-          ) : (
-            <ErrorBoundary
-              fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="主区域" />}
-            >
-              <Workbench shortcutHelp={inlineShortcutHelp ? shortcutHelp : null} />
-            </ErrorBoundary>
-          )}
-
-          {agentInRight && (
-            <ResizeHandle
-              area="agent"
-              side="right"
-              onResize={previewPanelResize}
-              onResizeStart={() => beginPanelResize('agent')}
-              onResizeEnd={finishPanelResize}
-            />
-          )}
-
-          <div
-            className={`agent-side-shell ${agentInRight ? '' : 'collapsed'}`}
-            inert={!agentInRight}
-            style={{
-              display: 'flex',
-              overflow: 'hidden',
-              transition: 'opacity 200ms ease-out',
-              width: panelLayout.agentPanelWidth,
-              minWidth: panelLayout.agentPanelWidth,
-              opacity: agentInRight ? 1 : 0,
-            }}
-          >
-            {agentInRight && !searchAgentOpen && (
-              <ErrorBoundary
-                fallback={(e, retry) => (
-                  <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
-                )}
-              >
-                {!inHub && reviewOwner && activeTab?.id === reviewOwner ? (
-                  <div ref={attachRight} style={{ height: '100%', width: '100%', minWidth: 0 }} />
-                ) : !inHub &&
-                  spacePanel &&
-                  (spacePanel.custom || activeTab?.settingsSection === 'personalization') &&
-                  activeWorkspaceRef.kind === 'local' &&
-                  activeWorkspaceRef.path === spacePanel.workspacePath ? (
-                  <SpaceAgentPanel panel={spacePanel} />
-                ) : (
-                  <HubAgent active={inHub}>
-                    {(header) => (
-                      <AgentWorkspace
-                        chatHeader={
-                          inHosts ? <HostAgentBanner /> : productActive ? <ProductHeader /> : header
-                        }
-                      />
-                    )}
-                  </HubAgent>
-                )}
-              </ErrorBoundary>
-            )}
+              )}
+            </div>
           </div>
-        </div>
-      </HubProvider>
+        </HubProvider>
+      </WechatConnectionContext.Provider>
       <StatusBar />
       <CommandPalette />
       <GlobalSearch />

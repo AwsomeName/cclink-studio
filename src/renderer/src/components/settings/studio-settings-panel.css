@@ -1,43 +1,134 @@
 .studio-settings-panel {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
-  flex-direction: column;
-  background: var(--bg-primary);
+  background: var(--bg-workbench);
   color: var(--text-primary);
   overflow: hidden;
 }
-.studio-settings-panel > header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 20px;
-  border-bottom: 1px solid var(--border-color);
-  flex-shrink: 0;
-}
-.studio-settings-panel > header span {
-  opacity: 0.72;
-}
-.studio-settings-panel > header button {
-  margin-left: auto;
-  padding: 4px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.studio-settings-panel > header button:hover {
-  background: var(--bg-hover, color-mix(in srgb, var(--text-primary) 8%, transparent));
-}
-.studio-settings-panel-body {
+.studio-settings-panel > .settings-page {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   overflow: hidden;
 }
-.studio-settings-panel-body > * {
+.studio-settings-panel .studio-settings-sidebar {
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-color);
+  transition:
+    width 200ms ease-out,
+    opacity 200ms ease-out;
+}
+.studio-settings-panel .studio-settings-sidebar.collapsed {
+  border-right: 0;
+}
+.studio-settings-sidebar-inner {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  overflow-y: auto;
+}
+.studio-settings-nav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 6px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+.studio-settings-scope-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: color-mix(in srgb, var(--accent) 72%, var(--text-primary));
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+.studio-settings-center {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.studio-settings-center-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px 18px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-workbench);
+  font-size: 12px;
+  flex-shrink: 0;
+  container: settings-header / inline-size;
+}
+.studio-settings-crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.studio-settings-crumb strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.studio-settings-scope-note {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+.studio-settings-center-header button {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.studio-settings-center-header button:hover {
+  background: var(--bg-hover, color-mix(in srgb, var(--text-primary) 8%, transparent));
+}
+@container settings-header (max-width: 460px) {
+  .studio-settings-scope-note {
+    display: none;
+  }
+  .studio-settings-center-header button {
+    margin-left: auto;
+  }
+}
+.studio-settings-panel-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.studio-settings-panel-body > .settings-content {
   flex: 1;
   min-width: 0;
 }
@@ -60,4 +151,24 @@
 }
 .studio-settings-panel .settings-reset-all:hover {
   background: var(--bg-hover, color-mix(in srgb, var(--text-primary) 8%, transparent));
+}
+
+/* 右栏顶部作用域提示条（与主机栏 HostAgentBanner 同款轻量形态） */
+.settings-agent-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--bg-sidebar) 75%, var(--bg-workbench));
+  font-size: 11.5px;
+  line-height: 1.45;
+  flex-shrink: 0;
+}
+.settings-agent-banner strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.settings-agent-banner span {
+  color: var(--text-secondary);
 }

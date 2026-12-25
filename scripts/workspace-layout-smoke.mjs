@@ -681,7 +681,15 @@ try {
     }
     await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
     await page.locator('#studio-settings-page').waitFor({ state: 'visible' })
+    // 三栏模式下，左栏开关在设置页内收起/展开设置导航，不退出设置。
     await page.locator('[data-project-nav-button]').click()
+    assert(
+      await page.locator('#studio-settings-page').isVisible(),
+      'Toggling sidebar inside settings must stay on settings',
+    )
+    await page.locator('[data-project-nav-button]').click()
+    await page.locator('#studio-settings-page').getByRole('button', { name: '返回工作台' }).click()
+    await page.locator('#studio-settings-page').waitFor({ state: 'detached' })
     const files = page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true })
     await page.evaluate(async () =>
       (await import('/src/stores/ui-store.ts')).useUIStore.getState().showProjectNav(),

@@ -5,6 +5,8 @@ import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
 import { useSettingsStore } from '../../stores'
 import { useCommandStore } from '../../stores/command-store'
 import { SettingsPage } from './SettingsPage'
+import { SettingsAgentBanner } from './SettingsAgentBanner'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { searchSettings, settingRoute, settingTarget } from './settings-search'
 
 beforeEach(() => {
@@ -243,3 +245,44 @@ it.each(['system', 'ask'] as const)(
     expect(html).toContain('目录不存在')
   },
 )
+
+describe('统一三栏壳层模式', () => {
+  afterEach(() => {
+    useAppPageStore.setState({
+      page: 'workbench',
+      settingsSection: undefined,
+      settingsActiveSection: undefined,
+    })
+  })
+
+  it('以统一左栏壳层 + 中栏面包屑头部 + .studio-settings-panel-body 渲染设置页', () => {
+    const markup = renderToStaticMarkup(
+      <SettingsPage
+        initialSection="editor"
+        shell={{
+          sidebarVisible: true,
+          sidebarWidth: 250,
+          onClose: vi.fn(),
+        }}
+      />,
+    )
+    expect(markup).toContain('id="workspace-sidebar"')
+    expect(markup).toContain('workspace-sidebar-shell settings-sidebar studio-settings-sidebar')
+    expect(markup).toContain('width:250px')
+    expect(markup).toContain('studio-settings-center-header')
+    expect(markup).toContain('通用')
+    expect(markup).toContain('<strong>编辑器</strong>')
+    expect(markup).toContain('返回工作台</button>')
+    expect(markup).toContain('class="studio-settings-panel-body"')
+    expect(markup).toContain('data-section="editor"')
+  })
+
+  it('右侧 SettingsAgentBanner 展示当前工作区与正在查看的设置分区', () => {
+    const section = { id: 'editor', group: '通用', label: '编辑器' }
+    useAppPageStore.getState().setSettingsActiveSection(section)
+    expect(useAppPageStore.getState().settingsActiveSection).toEqual(section)
+    const markup = renderToStaticMarkup(<SettingsAgentBanner section={section} />)
+    expect(markup).toContain('当前对话所属：')
+    expect(markup).toContain('Studio 全局设置 › 通用 › 编辑器')
+  })
+})
