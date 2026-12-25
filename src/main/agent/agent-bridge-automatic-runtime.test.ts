@@ -60,12 +60,14 @@ const select = vi.mocked(selectAutomaticTaskAgent)
 let bridge: AgentBridge
 let state: AgentRuntimeStateStore
 let send: ReturnType<typeof vi.fn>
+let permissionMode: 'auto' | 'strict' | 'full' = 'auto'
 beforeEach(() => {
   fixture.messages = []
   fixture.sends = []
   fixture.failure = false
   fixture.errorResult = false
   fixture.afterComplete = null
+  permissionMode = 'auto'
   select.mockReset().mockResolvedValue({ binding: { kind: 'codex' }, reason: 'CODEX_READY' })
   state = new AgentRuntimeStateStore()
   send = vi.fn()
@@ -73,7 +75,7 @@ beforeEach(() => {
     { isDestroyed: () => false, webContents: { send } } as never,
     null,
     { cancelToolSession: vi.fn() } as never,
-    { getMode: () => 'auto', cancelForRun: vi.fn() } as never,
+    { getMode: () => permissionMode, cancelForRun: vi.fn() } as never,
     {} as never,
     null,
     {
@@ -402,6 +404,53 @@ describe('ordinary chat handoff', () => {
     })
     await bridge.handoff(id, { ...request, from: 'claude-code', targets: ['codex'] }, () => true)
     expect(bridge.getStatus(id).runtimeBinding?.kind).toBe('codex')
+  })
+  it('applies full-access mode and subsequent mode switches across local handoffs', async () => {
+    permissionMode = 'full'
+    await bridge.sendMessage('first', id, { workspaceRef, runtimeBinding: { kind: 'codex' } })
+    expect(fixture.sends.at(-1)).toMatchObject({
+      type: 'local-codex',
+      options: { permissionMode: 'full' },
+    })
+
+    await expect(bridge.handoff(id, request, () => true)).resolves.toMatchObject({
+      target: 'claude-code',
+    })
+    await bridge.sendMessage('second', id, {
+      workspaceRef,
+      runtimeBinding: { kind: 'claude-code' },
+      sessionId: null,
+    })
+    expect(fixture.sends.at(-1)).toMatchObject({
+      type: 'local-claude-code',
+      options: { permissionMode: 'full' },
+    })
+
+    await expect(
+      bridge.handoff(id, { ...request, from: 'claude-code', targets: ['agy'] }, () => true),
+    ).resolves.toMatchObject({ target: 'agy' })
+    await bridge.sendMessage('third', id, {
+      workspaceRef,
+      interactiveLocalMessage: true,
+      runtimeBinding: { kind: 'acp', implementationId: 'agy' },
+      sessionId: null,
+    })
+    expect(fixture.sends.at(-1)).toMatchObject({
+      type: 'local-agy',
+      options: { permissionMode: 'full' },
+    })
+
+    permissionMode = 'strict'
+    await bridge.sendMessage('fourth', id, {
+      workspaceRef,
+      interactiveLocalMessage: true,
+      runtimeBinding: { kind: 'acp', implementationId: 'agy' },
+      sessionId: null,
+    })
+    expect(fixture.sends.at(-1)).toMatchObject({
+      type: 'local-agy',
+      options: { permissionMode: 'strict' },
+    })
   })
   it('switches automatically only on a verified latest hard quota', async () => {
     await bridge.sendMessage('first', id, { workspaceRef, runtimeBinding: { kind: 'codex' } })

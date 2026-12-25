@@ -1501,6 +1501,281 @@ describe('CodexHostSessionService', () => {
     await vi.waitFor(() => expect(client.respond).toHaveBeenCalledOnce(), { timeout: 3000 })
   })
 
+  it('auto-approves delegated child, nested grandchild, and handed-off sessions in full mode', async () => {
+    fullAccess = true
+    service.setChatEnabled(MACHINE, true)
+    const keyOf = (id: string, workspacePath = ref.path, machineId = MACHINE) =>
+      sessionKey({ id, machineId, workspacePath })
+    store.upsert({
+      id: 'parent',
+      machineId: MACHINE,
+      workspacePath: ref.path,
+      title: '设置重构',
+      harness: 'antigravity',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    const makeRow = (
+      id: string,
+      extra: Partial<import('../../shared/codexhost-session').CodexHostSessionSummary> = {},
+    ): import('../../shared/codexhost-session').CodexHostSessionSummary => ({
+      id,
+      machineId: MACHINE,
+      workspacePath: ref.path,
+      title: id,
+      harness: 'claude-code',
+      createdAt: 2,
+      updatedAt: 2,
+      ...extra,
+    })
+    const rows = new Map<string, import('../../shared/codexhost-session').CodexHostSessionSummary>([
+      [keyOf('child'), makeRow('child', { delegation: { parentId: keyOf('parent') } })],
+      [keyOf('grandchild'), makeRow('grandchild', { delegation: { parentId: keyOf('child') } })],
+      [
+        keyOf('handed'),
+        makeRow('handed', {
+          handoff: {
+            sourceId: keyOf('parent'),
+            sourceHarness: 'antigravity',
+            boundary: 1,
+            included: 1,
+            omitted: 0,
+            createdAt: 2,
+          },
+        }),
+      ],
+      [
+        keyOf('handed-child'),
+        makeRow('handed-child', { delegation: { parentId: keyOf('handed') } }),
+      ],
+    ])
+    const dir = (
+      service as unknown as {
+        directory: { get: (id: string) => unknown; matches: (id: string) => unknown[] }
+      }
+    ).directory
+    vi.spyOn(dir, 'get').mockImplementation((id) => rows.get(id) ?? null)
+    vi.spyOn(dir, 'matches').mockImplementation((id) =>
+      [...rows.values()].filter((r) => r.id === id || keyOf(r.id) === id),
+    )
+
+    for (const id of ['child', 'grandchild', 'handed', 'handed-child']) {
+      client.respond.mockClear()
+      client.snapshot.mockResolvedValue({
+        ...followUp(),
+        thread: { id, cwd: ref.path },
+        interactions: [
+          {
+            ...followUp().interactions[0]!,
+            requestId: 'req-' + id,
+            threadId: id,
+            request: {
+              ...followUp().interactions[0]!.request,
+              params: {
+                ...followUp().interactions[0]!.request.params,
+                threadId: id,
+              },
+            },
+          },
+        ],
+      })
+      const view = await service.readSession(keyOf(id))
+      expect(view.interactions).toEqual([])
+      expect(client.respond).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: id, requestId: 'req-' + id }),
+      )
+    }
+  })
+
+  it('auto-approves a delegated child in the background when discovery lands after its approval event', async () => {
+    fullAccess = true
+    service.setChatEnabled(MACHINE, true)
+    store.upsert({
+      id: 'parent',
+      machineId: MACHINE,
+      workspacePath: ref.path,
+      title: '设置重构',
+      harness: 'antigravity',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    let listedChild = false
+    client.call.mockImplementation(async (method: string) => {
+      if (method === 'codexhost/harness/plugins/list') {
+        return { plugins: [{ id: 'claude-code' }] }
+      }
+      if (method === 'thread/list') {
+        return {
+          data: [
+            { id: 'parent', cwd: ref.path, createdAt: 1, updatedAt: 1, status: { type: 'idle' } },
+            ...(listedChild
+              ? [
+                  {
+                    id: 'child',
+                    cwd: ref.path,
+                    createdAt: 2,
+                    updatedAt: 2,
+                    modelProvider: 'codexhost',
+                    status: { type: 'active' },
+                  },
+                ]
+              : []),
+          ],
+          nextCursor: null,
+        }
+      }
+      if (method === 'codexhost/thread/tree/read') {
+        return { parents: listedChild ? { child: 'parent' } : {}, handoffs: {} }
+      }
+      if (method === 'codexhost/thread/ownership/list') {
+        return { owners: [{ threadId: 'child', harnessId: 'claude-code' }] }
+      }
+      if (method === 'thread/read') {
+        return { thread: { id: 'child', cwd: ref.path, status: { type: 'active' } } }
+      }
+      return { status: 'ready' }
+    })
+    client.snapshot.mockResolvedValue({
+      ...followUp(),
+      thread: { id: 'child', cwd: ref.path },
+      interactions: [
+        {
+          ...followUp().interactions[0]!,
+          requestId: 'r-bg-child',
+          threadId: 'child',
+          request: {
+            ...followUp().interactions[0]!.request,
+            params: { ...followUp().interactions[0]!.request.params, threadId: 'child' },
+          },
+        },
+      ],
+    })
+    let push!: (event: unknown) => void
+    client.openEvents.mockImplementation(
+      async () =>
+        new ReadableStream({
+          start(controller) {
+            push = (event) =>
+              controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + '\n'))
+          },
+        }),
+    )
+    service.watch([MACHINE], [ref])
+    await service.listWorkspace(ref)
+    await vi.waitFor(() => expect(push).toBeTypeOf('function'))
+    push({ type: 'hello', cursor: { epoch: 'e1', sequence: 1 } })
+
+    // Approval arrives before directory knows about `child` or its parent edge.
+    listedChild = true
+    push({
+      type: 'changed',
+      cursor: { epoch: 'e1', sequence: 2 },
+      threadId: 'child',
+      method: 'mcpServer/elicitation/request',
+    })
+    await vi.waitFor(
+      () =>
+        expect(client.respond).toHaveBeenCalledWith(
+          expect.objectContaining({ threadId: 'child', requestId: 'r-bg-child' }),
+        ),
+      { timeout: 4000 },
+    )
+  })
+
+  it.each([
+    'auto',
+    'strict',
+    'chat-disabled',
+    'archived',
+    'external-lineage',
+    'review-parent',
+    'cycle',
+    'other-workspace',
+  ] as const)('does not auto-approve a delegated child when blocked by %s', async (reason) => {
+    const mode: import('../../shared/settings-constants').PermissionMode =
+      reason === 'auto' ? 'auto' : reason === 'strict' ? 'strict' : 'full'
+    service.dispose()
+    service = new CodexHostSessionService({
+      permissionMode: () => mode,
+      connections: { list: () => [], get: (id) => (id === MACHINE ? connection : null) },
+      store,
+      emit: () => {},
+      createClient: () => client as unknown as CodexHostClient,
+    })
+    service.setChatEnabled(MACHINE, reason !== 'chat-disabled')
+    const keyOf = (id: string, workspacePath = ref.path) =>
+      sessionKey({ id, machineId: MACHINE, workspacePath })
+    const parentWorkspace = reason === 'other-workspace' ? '/w/other' : ref.path
+    if (reason !== 'external-lineage' && reason !== 'cycle') {
+      store.upsert({
+        id: 'parent',
+        machineId: MACHINE,
+        workspacePath: parentWorkspace,
+        title: 'parent',
+        harness: 'codex',
+        createdAt: 1,
+        updatedAt: 1,
+      })
+    }
+    if (reason === 'review-parent') {
+      ;(
+        service as unknown as {
+          runtime: (id: string) => { participated?: boolean }
+        }
+      ).runtime(keyOf('parent')).participated = false
+    }
+    const makeRow = (
+      id: string,
+      parentId?: string,
+      workspacePath = ref.path,
+    ): import('../../shared/codexhost-session').CodexHostSessionSummary => ({
+      id,
+      machineId: MACHINE,
+      workspacePath,
+      title: id,
+      harness: 'claude-code',
+      createdAt: 2,
+      updatedAt: 2,
+      ...(parentId ? { delegation: { parentId } } : {}),
+    })
+    const rows = new Map<string, import('../../shared/codexhost-session').CodexHostSessionSummary>()
+    if (reason === 'cycle') {
+      rows.set(keyOf('child'), makeRow('child', keyOf('peer')))
+      rows.set(keyOf('peer'), makeRow('peer', keyOf('child')))
+    } else {
+      rows.set(keyOf('parent', parentWorkspace), makeRow('parent', undefined, parentWorkspace))
+      rows.set(keyOf('child'), makeRow('child', keyOf('parent', parentWorkspace)))
+    }
+    if (reason === 'archived') store.annotate(keyOf('child'), { archivedAt: 100 })
+    const dir = (
+      service as unknown as {
+        directory: { get: (id: string) => unknown; matches: (id: string) => unknown[] }
+      }
+    ).directory
+    vi.spyOn(dir, 'get').mockImplementation((id) => rows.get(id) ?? null)
+    vi.spyOn(dir, 'matches').mockImplementation((id) =>
+      [...rows.values()].filter((r) => r.id === id || keyOf(r.id, r.workspacePath) === id),
+    )
+    client.snapshot.mockResolvedValue({
+      ...followUp(),
+      thread: { id: 'child', cwd: ref.path },
+      interactions: [
+        {
+          ...followUp().interactions[0]!,
+          requestId: 'r-blocked',
+          threadId: 'child',
+          request: {
+            ...followUp().interactions[0]!.request,
+            params: { ...followUp().interactions[0]!.request.params, threadId: 'child' },
+          },
+        },
+      ],
+    })
+    const view = await service.readSession(keyOf('child'))
+    expect(view.interactions).toHaveLength(1)
+    expect(client.respond).not.toHaveBeenCalled()
+  })
+
   function pluginApproval(requestId: number | string, actionId: boolean) {
     return {
       requestId,

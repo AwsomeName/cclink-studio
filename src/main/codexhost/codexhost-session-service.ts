@@ -10,6 +10,7 @@ import { inspectCodexHostHarness } from './codexhost-probe'
 import type { CodexHostRoutes } from './codexhost-routes'
 import { CodexHostRetry } from './codexhost-retry'
 import { sessionKey } from './codexhost-session-key'
+import type { ParsedNewSessionAction } from '../agent-core/backends/session-open-protocol'
 import type { PermissionMode } from '../../shared/settings-constants'
 import type {
   RemoteTurnRequest,
@@ -113,6 +114,12 @@ export interface CodexHostSessionServiceOptions {
   ) => readonly { output: string }[]
   routes?: CodexHostRoutes
   promptSuggestion?: RemoteSuggestionSource
+  onNewSessionAction?: (event: {
+    workspaceKey: string
+    sourceConversationId: string
+    action: ParsedNewSessionAction
+    permissionMode: PermissionMode
+  }) => void
   permissionMode?: () => PermissionMode | undefined
   authorize?: (input: RemoteTurnRequest) => Promise<RemoteToolAuthorizationPlan>
   connections: CodexHostConnections
@@ -160,6 +167,8 @@ interface MachineLink {
 
 interface OwnedTurn {
   suggestion?: PromptSuggestionTarget
+  allowNewSession?: boolean
+  workspaceKey?: string
   id: string
   epoch?: string
   machineId: string
@@ -321,6 +330,8 @@ export class CodexHostSessionService {
   private readonly watchedMachines = new Set<string>()
   private readonly pinnedMachines = new Map<string, number>()
   private readonly subscribers = new Set<(event: CodexHostSessionChangedEvent) => void>()
+  /** Threads that emitted a turn or approval event before directory listed or linked them. */
+  private readonly pendingFollowUpThreads = new Map<string, Set<string>>()
 
   private notifyChange(event: CodexHostSessionChangedEvent): void {
     this.options.emit(event)
@@ -374,12 +385,14 @@ export class CodexHostSessionService {
         !['reconnecting', 'offline', 'incompatible', 'identity-mismatch', 'auth-failed'].includes(
           this.links.get(machineId)?.state ?? 'idle',
         ),
-      changed: (machineId, sessionIds) =>
+      changed: (machineId, sessionIds) => {
         this.notifyChange({
           machineId,
           link: this.links.get(machineId)?.state ?? 'idle',
           sessionIds,
-        }),
+        })
+        this.scheduleDiscoveredFollowUps(machineId, sessionIds)
+      },
       alsoPoll: (machineId) =>
         [...this.runtimes]
           .filter(([id, runtime]) => runtime.elsewhere && this.machineOf(id) === machineId)
@@ -647,6 +660,8 @@ export class CodexHostSessionService {
   }
 
   permissionsChanged(machineId?: string) {
+    if (machineId) this.pendingFollowUpThreads.delete(machineId)
+    else this.pendingFollowUpThreads.clear()
     for (const [id, runtime] of this.runtimes)
       if (!machineId || this.machineOf(id) === machineId) {
         this.invalidate(runtime)
@@ -1193,6 +1208,7 @@ export class CodexHostSessionService {
         )
           throw uncertain()
         const verified = this.ordinaryThread(sessionKey(targetRow))
+        this.runtime(sessionKey(verified)).participated = true
         runtime.unresolvedHandoff = undefined
         return verified
       } catch (error) {
@@ -1265,7 +1281,11 @@ export class CodexHostSessionService {
       this.ordinaryThread(key)
       this.requireChat(connection.id)
       if (runtime.unresolvedHandoff !== pending || this.runtimes.get(key) !== runtime) break
-      if (this.directory.attach(row, edge)) verified.push(this.ordinaryThread(sessionKey(row)))
+      if (this.directory.attach(row, edge)) {
+        const verifiedRow = this.ordinaryThread(sessionKey(row))
+        this.runtime(sessionKey(verifiedRow)).participated = true
+        verified.push(verifiedRow)
+      }
     }
     if (verified.length && runtime.unresolvedHandoff === pending)
       runtime.unresolvedHandoff = undefined
@@ -1700,6 +1720,25 @@ export class CodexHostSessionService {
         projected.suggestion
       )
         publishSuggestion(turn.suggestion, projected.suggestion)
+      if (
+        turn.allowNewSession &&
+        turn.workspaceKey &&
+        epoch &&
+        last?.id === turn.id &&
+        last.state === 'completed' &&
+        !last.summaryOnly &&
+        !runtime.stopping.has(turn.id) &&
+        !runtime.reasons.has(turn.id) &&
+        !projected.interactions.length &&
+        projected.newSession
+      ) {
+        this.options.onNewSessionAction?.({
+          workspaceKey: turn.workspaceKey,
+          sourceConversationId: sessionKey(session),
+          action: projected.newSession,
+          permissionMode: turn.mode,
+        })
+      }
       this.retireTurn(runtime, refreshRevision)
     }
     if (
@@ -2066,6 +2105,7 @@ export class CodexHostSessionService {
   forgetMachine(machineId: string): void {
     this.watchedMachines.delete(machineId)
     this.pinnedMachines.delete(machineId)
+    this.pendingFollowUpThreads.delete(machineId)
     this.permissionsChanged(machineId)
     const link = this.links.get(machineId)
     if (link) this.stopLink(machineId, link)
@@ -2078,6 +2118,7 @@ export class CodexHostSessionService {
     this.disposed = true
     this.watchedMachines.clear()
     this.pinnedMachines.clear()
+    this.pendingFollowUpThreads.clear()
     this.subscribers.clear()
     this.offResume?.()
     this.permissionsChanged()
@@ -2141,6 +2182,7 @@ export class CodexHostSessionService {
       (text) => text.length <= MAX_MESSAGE_CHARS,
       // Dedicated read-only home requests must never be asked to write files.
       !home,
+      !home,
     )
     const receipt = images.length
       ? this.images.submitted(sessionKey(session), messageId, images)
@@ -2196,6 +2238,8 @@ export class CodexHostSessionService {
     runtime.automaticTurn = {
       id,
       suggestion: prompt.target?.(id),
+      allowNewSession: prompt.allowNewSession,
+      workspaceKey: workspaceRefKey(ref) ?? undefined,
       epoch,
       mode,
       machineId: connection.id,
@@ -2209,15 +2253,103 @@ export class CodexHostSessionService {
     return id
   }
 
-  /** Sessions the user works in from Studio. One that was only opened to look at is not. */
-  private coversFollowUps(session: CodexHostSessionSummary): boolean {
+  /**
+   * Whether this session, or an ancestor it was delegated or handed off from in the same
+   * workspace, was created or worked in from Studio (ADR 0080).
+   */
+  private participatedInLineage(session: CodexHostSessionSummary): boolean {
     const key = sessionKey(session)
+    const own = this.runtimes.get(key)?.participated
+    if (own !== undefined) return own
+    if (this.options.store.get(key) !== null) return true
+    const seen = new Set([key])
+    const queue: string[] = []
+    const push = (id: string | undefined) => {
+      if (id && !seen.has(id)) {
+        seen.add(id)
+        queue.push(id)
+      }
+    }
+    push(session.delegation?.parentId)
+    push(session.handoff?.sourceId)
+    for (let steps = 0; queue.length && steps < 32; steps++) {
+      const ancestorKey = queue.shift()!
+      const ancestorRuntime = this.runtimes.get(ancestorKey)
+      // Explicit read-only review sessions never grant full-access lineage to descendants.
+      if (ancestorRuntime?.participated === false) continue
+      const ancestor = this.directory.get(ancestorKey) ?? this.options.store.get(ancestorKey)
+      if (
+        ancestor &&
+        (ancestor.machineId !== session.machineId ||
+          ancestor.workspacePath !== session.workspacePath)
+      )
+        continue
+      if (ancestorRuntime?.participated === true) return true
+      const stored = this.options.store.get(ancestorKey)
+      if (
+        stored &&
+        stored.machineId === session.machineId &&
+        stored.workspacePath === session.workspacePath
+      )
+        return true
+      if (ancestor) {
+        push(ancestor.delegation?.parentId)
+        push(ancestor.handoff?.sourceId)
+      }
+    }
+    return false
+  }
+
+  /** Sessions the user works in from Studio, plus their delegated/handed-off descendants. */
+  private coversFollowUps(session: CodexHostSessionSummary): boolean {
+    const archived = session.archivedAt ?? this.options.store.withNotes(session).archivedAt
     return (
       this.options.permissionMode?.() === 'full' &&
-      !session.archivedAt &&
+      !archived &&
       this.options.store.isChatEnabled(session.machineId) &&
-      (this.runtimes.get(key)?.participated ?? this.options.store.get(key) !== null)
+      this.participatedInLineage(session)
     )
+  }
+
+  private rememberPendingFollowUp(machineId: string, threadId: string): void {
+    let set = this.pendingFollowUpThreads.get(machineId)
+    if (!set) {
+      set = new Set()
+      this.pendingFollowUpThreads.set(machineId, set)
+    }
+    set.delete(threadId)
+    set.add(threadId)
+    if (set.size > 64) {
+      const oldest = set.values().next().value
+      if (oldest !== undefined) set.delete(oldest)
+    }
+  }
+
+  private scheduleDiscoveredFollowUps(machineId: string, sessionIds: string[] | 'all'): void {
+    if (
+      this.disposed ||
+      this.options.permissionMode?.() !== 'full' ||
+      !this.options.store.isChatEnabled(machineId) ||
+      !hasCodexHostStream(this.links.get(machineId)?.state)
+    )
+      return
+    const pending = this.pendingFollowUpThreads.get(machineId)
+    const ids =
+      sessionIds === 'all'
+        ? pending
+          ? [...pending]
+          : []
+        : [...new Set([...sessionIds, ...(pending ?? [])])]
+    for (const id of ids) {
+      const hadPending = pending?.has(id) ?? false
+      for (const row of this.owners(id, machineId)) {
+        if (!hadPending && !row.delegation && !row.handoff) continue
+        if (!this.coversFollowUps(row)) continue
+        pending?.delete(id)
+        this.schedulePendingRead(sessionKey(row), undefined, true)
+      }
+    }
+    if (pending && !pending.size) this.pendingFollowUpThreads.delete(machineId)
   }
 
   /**
@@ -2656,7 +2788,10 @@ export class CodexHostSessionService {
   }
 
   private stopLink(machineId: string, link: MachineLink, handover = false): void {
-    if (!handover) this.options.routes?.unwatch(machineId)
+    if (!handover) {
+      this.options.routes?.unwatch(machineId)
+      this.pendingFollowUpThreads.delete(machineId)
+    }
     link.controller.abort()
     clearTimeout(link.offlineTimer)
     if (link.timer) clearTimeout(link.timer)
@@ -2952,17 +3087,42 @@ export class CodexHostSessionService {
     }
     if (epoch && sequence !== undefined) link.cursor = { epoch, sequence }
     const threadId = text(event['threadId'])
+    const method = text(event['method'])
+    const isApprovalEvent = /approval|interaction|request|question/i.test(method ?? '')
+    const isFollowUpEvent =
+      method === 'turn/completed' || method === 'turn/started' || isApprovalEvent
+    const owners = threadId ? this.owners(threadId, machineId) : []
     // Other clients' Threads may be new here, or may have moved in the list.
-    if (!link.deferBackground) this.directory.noteEvent(machineId, text(event['method']))
-    if (threadId && this.owners(threadId, machineId).length) {
-      if (event.method === 'turn/completed') this.options.onTurnSettled?.(machineId)
+    if (!link.deferBackground) {
       if (
-        event.method === 'turn/completed' ||
-        event.method === 'turn/started' ||
-        /approval|interaction|request|question/i.test(text(event.method) ?? '')
-      )
-        for (const row of this.owners(threadId, machineId))
-          this.schedulePendingRead(sessionKey(row), undefined, this.coversFollowUps(row))
+        threadId &&
+        isFollowUpEvent &&
+        !owners.length &&
+        this.options.permissionMode?.() === 'full' &&
+        this.options.store.isChatEnabled(machineId)
+      ) {
+        this.rememberPendingFollowUp(machineId, threadId)
+        this.directory.noteEvent(machineId, 'thread/started')
+      } else {
+        this.directory.noteEvent(machineId, method)
+      }
+    }
+    if (threadId && owners.length) {
+      if (method === 'turn/completed') this.options.onTurnSettled?.(machineId)
+      if (isFollowUpEvent)
+        for (const row of owners) {
+          const covered = this.coversFollowUps(row)
+          if (
+            !covered &&
+            isApprovalEvent &&
+            !row.delegation &&
+            !row.handoff &&
+            this.options.permissionMode?.() === 'full' &&
+            this.options.store.isChatEnabled(machineId)
+          )
+            this.rememberPendingFollowUp(machineId, threadId)
+          this.schedulePendingRead(sessionKey(row), undefined, covered)
+        }
       this.notifyChange({ machineId, link: link.state, sessionIds: [threadId] })
     }
   }
