@@ -24,7 +24,7 @@ import {
 } from '../../components/common/Icons'
 import { FileBarContext, FilePreviewBar } from '../../components/workbench/FilePreviewBar'
 import { FilePreviewSurface, type FilePresentation } from '../../components/workbench/FilePreview'
-import { RemoteHtmlPreview } from './RemoteHtmlPreview'
+import { RemoteHtmlPreview, type HtmlRecoveryCheck } from './RemoteHtmlPreview'
 import {
   lazy,
   Suspense,
@@ -166,6 +166,8 @@ function RemoteDocumentTab({
     [],
   )
   const [revision, setRevision] = useState(0)
+  const [htmlRevision, setHtmlRevision] = useState(0)
+  const htmlNeedsReload = useRef<HtmlRecoveryCheck | null>(null)
   const [pendingMutation, setPendingMutation] = useState<RemoteFilePendingMutation | null>(null)
   const [draftError, setDraftError] = useState(false)
   const [conflict, setConflict] = useState(false)
@@ -383,11 +385,20 @@ function RemoteDocumentTab({
         if (!background) setStatus(nextStatus)
         else if (!checkPermissions(nextStatus)) return
         const result = await remoteFileSource(ref, nextStatus).read(remoteFile.path)
+        const checkHtml = htmlNeedsReload.current
+        const reloadHtml =
+          !cancelled &&
+          background &&
+          checkHtml &&
+          result.kind === 'text' &&
+          result.complete &&
+          (await checkHtml(result.text))
         if (shouldDrop()) {
           if (result.kind === 'preview') result.release?.()
           return
         }
         if (background) {
+          if (reloadHtml && checkHtml === htmlNeedsReload.current) setHtmlRevision((v) => v + 1)
           setStatus(nextStatus)
           setError('read', null)
         }
@@ -576,9 +587,7 @@ function RemoteDocumentTab({
 
   const recovering = conflict && !complete
   const format = fileFormat(remoteFile.path)
-  // HTML still reloads in full so that its static assets are refreshed too. With local work the
-  // check stops after the permissions and never replaces the document.
-  const checkInBackground = hasLocalWork || ((content !== null || !!preview) && format !== 'html')
+  const checkInBackground = hasLocalWork || content !== null || !!preview
   useEffect(() => {
     // A full read may have just started in this commit, before loading is visible.
     if (!recoveryPending || fullReadActive.current || loading || checking) return
@@ -803,6 +812,8 @@ function RemoteDocumentTab({
               <>
                 {dirty && <div role="status">仅预览已保存版本。请先处理未保存的修改。</div>}
                 <RemoteHtmlPreview
+                  key={htmlRevision}
+                  needsReload={htmlNeedsReload}
                   workspace={ref}
                   path={remoteFile.path}
                   text={savedContent}

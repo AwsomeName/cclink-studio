@@ -1025,6 +1025,90 @@ const imageReply = (content: string) => ({
 const alerts = (el: HTMLElement) =>
   Array.from(el.querySelectorAll('[role="alert"]'), (alert) => alert.textContent).join('\n')
 
+it('keeps the same interactive HTML guest across stream resets until the document changes', async () => {
+  await withStreamResets(async (reset) => {
+    await checkTextTab({ transport: 'codexhost', missing: [] }, async (el, api) => {
+      const actions = (name: string) =>
+        api.documentPreview.mock.calls.filter(([request]) => request.action === name)
+      const slot = el.querySelector('.document-preview-slot')
+      expect(slot).not.toBeNull()
+      await reset()
+      await reset()
+      expect(api.preview).toHaveBeenCalledTimes(3)
+      expect(actions('open')).toHaveLength(1)
+      expect(actions('close')).toHaveLength(0)
+      expect(el.querySelector('.document-preview-slot')).toBe(slot)
+
+      api.preview.mockRejectedValueOnce(Error('读取中断'))
+      await reset()
+      expect(alerts(el)).toContain('自动核对失败')
+      expect(actions('close')).toHaveLength(0)
+
+      api.preview.mockResolvedValue(textReply('<button>updated</button>'))
+      await reset()
+      expect(alerts(el)).toBe('')
+      expect(actions('close')).toHaveLength(1)
+      expect(actions('open').at(-1)?.[0].text).toBe('<button>updated</button>')
+      await act(async () => el.querySelector<HTMLButtonElement>('[aria-label="重新读取"]')!.click())
+      expect(actions('open')).toHaveLength(3)
+    })
+  })
+})
+
+it('reopens HTML for changed assets or a stopped guest and closes it on read revocation', async () => {
+  const options = { transport: 'codexhost' as const, missing: [], read: true }
+  await withStreamResets(async (reset) => {
+    await checkTextTab(options, async (el, api) => {
+      const openings = () =>
+        api.documentPreview.mock.calls.filter(([request]) => request.action === 'open')
+      const id = openings()[0]![0].id
+      api.documentPreview.mockResolvedValueOnce({ ok: true, assets: 'unavailable' })
+      await reset()
+      expect(api.documentPreview).toHaveBeenCalledWith({ action: 'check', id, assets: true })
+      expect(alerts(el)).toContain('网页引用文件核对失败')
+      expect(openings()).toHaveLength(1)
+
+      api.documentPreview.mockResolvedValueOnce({ ok: true, assets: 'changed' })
+      await reset()
+      expect(alerts(el)).toBe('')
+      expect(openings()).toHaveLength(2)
+      expect(api.documentPreview).toHaveBeenCalledWith({ action: 'close', id })
+
+      api.documentPreview.mockResolvedValueOnce({ ok: false, message: '预览已关闭' })
+      await reset()
+      expect(openings()).toHaveLength(3)
+      options.read = false
+      await reset()
+      expect(el.querySelector('.document-preview-slot')).toBeNull()
+      expect(api.documentPreview).toHaveBeenCalledWith({
+        action: 'close',
+        id: openings()[2]![0].id,
+      })
+    })
+  })
+})
+
+it('ignores an outdated HTML dependency check after a manual reload', async () => {
+  await withStreamResets(async (reset) => {
+    await checkTextTab({ transport: 'codexhost', missing: [] }, async (el, api) => {
+      let finish!: () => void
+      api.documentPreview.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ ok: true, assets: 'changed' })
+          }),
+      )
+      await reset()
+      await act(async () => el.querySelector<HTMLButtonElement>('[aria-label="重新读取"]')!.click())
+      const slot = el.querySelector('.document-preview-slot')
+      expect(slot).not.toBeNull()
+      await act(async () => finish())
+      expect(el.querySelector('.document-preview-slot')).toBe(slot)
+      expect(api.documentPreview.mock.calls.filter(([r]) => r.action === 'open')).toHaveLength(2)
+    })
+  })
+})
+
 it('makes progress and reports failures when every read is overtaken by a reset', async () => {
   await withStreamResets(async (reset) => {
     await checkTextTab(

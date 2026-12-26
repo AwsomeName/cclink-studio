@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { BrowserWindow, session, WebContentsView, type WebContents, type Rectangle } from 'electron'
 import {
   DOCUMENT_SCHEME,
@@ -17,6 +18,7 @@ interface Guest {
   mounted: boolean
   close: () => void
   check: () => Promise<boolean>
+  checkAssets: () => Promise<'unchanged' | 'changed'>
 }
 const policy = [
   "default-src 'none'",
@@ -127,6 +129,11 @@ export class DocumentViews {
       else if (!(await existing.check().catch(() => false))) {
         existing.close()
         return { ok: false, message: '设备离线或文件服务不可用，预览已停止' }
+      } else if (request.assets) {
+        const assets = await existing.checkAssets().catch(() => 'unavailable' as const)
+        if (this.guests.get(id) !== existing)
+          return { ok: false, message: '预览已关闭，请重新读取' }
+        return { ok: true, assets }
       }
       return { ok: true }
     }
@@ -162,6 +169,13 @@ export class DocumentViews {
         if (!active() || resolve(ref.transport) !== provider) return false
         const status = await provider.getStatus(ref)
         return active() && status.state === 'online' && status.capabilities.file.read
+      },
+      // Only recovery checks revisit dependencies. The normal heartbeat stays permission-only.
+      checkAssets: async () => {
+        const snapshot = guest.snapshot
+        if (!snapshot || (!snapshot.assets.size && !snapshot.missing.length)) return 'unchanged'
+        const next = await collectDocument(provider, ref, path, text, active)
+        return isDeepStrictEqual(snapshot, next) ? 'unchanged' : 'changed'
       },
     }
     this.guests.set(id, guest)

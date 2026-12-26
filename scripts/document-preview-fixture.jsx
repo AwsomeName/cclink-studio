@@ -12,7 +12,10 @@ import { RemoteHtmlPreview } from '../src/renderer/src/features/cclink-remote/Re
 import '../src/renderer/src/assets/main.css'
 import '../src/renderer/src/features/cclink-remote/remote-file.css'
 const root = createRoot(document.querySelector('main'))
-window.mount = (props) => root.render(props ? <RemoteHtmlPreview {...props} /> : null)
+const needsReload = { current: null }
+window.mount = (props) =>
+  root.render(props ? <RemoteHtmlPreview {...props} needsReload={needsReload} /> : null)
+window.checkRecovery = (text) => needsReload.current(text)
 
 window.checkDiagrams = async (source) => {
   const started = performance.now()

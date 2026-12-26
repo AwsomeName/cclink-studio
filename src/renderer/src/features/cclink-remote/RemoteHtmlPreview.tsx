@@ -2,16 +2,20 @@ import { useEffect, useRef, useState } from 'react'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { observeNativeSlot } from '../../components/workbench/native-slot'
 
+export type HtmlRecoveryCheck = (nextText: string) => Promise<boolean>
+
 export function RemoteHtmlPreview({
   workspace,
   path,
   text,
   onSource,
+  needsReload,
 }: {
   workspace: RemoteWorkspaceRef
   path: string
   text: string
   onSource: () => void
+  needsReload?: React.RefObject<HtmlRecoveryCheck | null>
 }) {
   const slot = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
@@ -49,7 +53,7 @@ export function RemoteHtmlPreview({
         fail('连接中断，请重新读取')
       }
     }
-    void preview({ action: 'open', id, ref: workspace, path, text })
+    const opened = preview({ action: 'open', id, ref: workspace, path, text })
       .then((result) => {
         if (!active) return
         if (!result.ok) return fail(result.message)
@@ -59,8 +63,24 @@ export function RemoteHtmlPreview({
         timer = window.setTimeout(check, 5000)
       })
       .catch(() => fail('隔离网页预览不可用，请检查文件大小和连接'))
-    return close
-  }, [workspace, path, text])
+    // Text changes already replace the guest through this effect. A closed guest
+    // (including a failed open) must be retried even when the text is identical.
+    if (needsReload) {
+      needsReload.current = async (nextText) => {
+        if (nextText !== text) return false
+        await opened
+        if (!active) return true
+        const result = await preview({ action: 'check', id, assets: true })
+        if (!active || !result.ok) return true
+        if (result.assets === 'unavailable') throw Error('网页引用文件核对失败')
+        return result.assets === 'changed'
+      }
+    }
+    return () => {
+      if (needsReload) needsReload.current = null
+      close()
+    }
+  }, [workspace, path, text, needsReload])
   return (
     <>
       {error ? (

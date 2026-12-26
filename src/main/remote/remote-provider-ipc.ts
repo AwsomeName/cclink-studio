@@ -205,7 +205,7 @@ export function registerRemoteProviderIpc(
       })
       .strict(),
     z.object({ action: z.literal('bounds'), id, rect }).strict(),
-    z.object({ action: z.literal('check'), id }).strict(),
+    z.object({ action: z.literal('check'), id, assets: z.boolean().optional() }).strict(),
     z.object({ action: z.literal('close'), id }).strict(),
   ])
   registerTrustedIpcContract(

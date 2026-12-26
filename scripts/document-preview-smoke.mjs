@@ -277,6 +277,23 @@ async function electron() {
         '交互',
       )
       await native.webContents.executeJavaScript('document.querySelector("button").click()')
+      const checkRecovery = () =>
+        owner.executeJavaScript('window.checkRecovery(' + JSON.stringify(text) + ')')
+      for (let i = 0; i < 3; i++) assert.equal(await checkRecovery(), false)
+      const css = files['/demo/base style.css']
+      files['/demo/base style.css'] = css.replace('12', '13')
+      assert.equal(await checkRecovery(), true)
+      files['/demo/base style.css'] = css
+      assert.equal(await checkRecovery(), false)
+      assert.equal(win.contentView.children.at(-1), native)
+      assert.equal(
+        await native.webContents.executeJavaScript('document.querySelector("button").textContent'),
+        '42',
+      )
+      console.log(
+        transport,
+        'Electron: recovery kept the clicked button and detected nested CSS changes',
+      )
       await owner.executeJavaScript(`{
         const menu = document.createElement('div')
         menu.className = 'floating-surface'

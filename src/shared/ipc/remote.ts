@@ -24,9 +24,10 @@ export type DocumentPreviewRequest =
       id: string
       rect: { x: number; y: number; width: number; height: number } | null
     }
-  | { action: 'close' | 'check'; id: string }
+  | { action: 'close'; id: string }
+  | { action: 'check'; id: string; assets?: boolean }
 export type DocumentPreviewResult =
-  | { ok: true; missing?: string[] }
+  | { ok: true; missing?: string[]; assets?: 'unchanged' | 'changed' | 'unavailable' }
   | { ok: false; message: string }
 
 type FileInput = { ref: RemoteWorkspaceRef; path: string }
