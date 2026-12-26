@@ -1588,6 +1588,12 @@ img.ProseMirror-separator {
   flex-wrap: wrap;
 }
 
+.markdown-conflict-banner button:hover,
+.tiptap-editor .tiptap .markdown-literal-block-actions button:hover,
+.tiptap-editor .tiptap .markdown-literal-block-diff-footer button:hover {
+  background: var(--bg-hover);
+}
+
 .markdown-conflict-banner button.markdown-conflict-primary {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 18%, var(--bg-toolbar));
@@ -1595,7 +1601,14 @@ img.ProseMirror-separator {
   font-weight: 500;
 }
 
+.markdown-conflict-banner button.markdown-conflict-primary:hover,
+.tiptap-editor .tiptap .markdown-literal-block-actions button.markdown-literal-block-primary:hover {
+  background: color-mix(in srgb, var(--accent) 28%, var(--bg-toolbar));
+}
+
 .tiptap-editor .tiptap .markdown-literal-block {
+  --markdown-recovery-accent: var(--error, #f48771);
+  --markdown-ready-accent: #58a6ff;
   margin: 0.8em 0;
   border: 1px solid var(--border-color);
   border-left: 3px solid color-mix(in srgb, var(--text-secondary) 45%, transparent);
@@ -1605,9 +1618,9 @@ img.ProseMirror-separator {
 }
 
 .tiptap-editor .tiptap .markdown-literal-block[data-literal-kind='recovery'] {
-  border-color: color-mix(in srgb, var(--error, #f48771) 45%, var(--border-color));
-  border-left: 3px solid var(--error, #f48771);
-  background: color-mix(in srgb, var(--error, #f48771) 6%, var(--bg-workbench));
+  border-color: color-mix(in srgb, var(--markdown-recovery-accent) 45%, var(--border-color));
+  border-left: 3px solid var(--markdown-recovery-accent);
+  background: color-mix(in srgb, var(--markdown-recovery-accent) 6%, var(--bg-workbench));
 }
 
 .tiptap-editor .tiptap .markdown-literal-block[data-recovery-status='ready'] {
@@ -1639,14 +1652,14 @@ img.ProseMirror-separator {
   .tiptap
   .markdown-literal-block[data-literal-kind='recovery']
   .markdown-literal-block-badge {
-  color: var(--error, #f48771);
+  color: var(--markdown-recovery-accent);
 }
 
 .tiptap-editor
   .tiptap
   .markdown-literal-block[data-recovery-status='ready']
   .markdown-literal-block-badge {
-  color: var(--accent);
+  color: var(--markdown-ready-accent);
 }
 
 .tiptap-editor .tiptap .markdown-literal-block-reason {
@@ -1687,6 +1700,11 @@ img.ProseMirror-separator {
   padding: 10px 12px;
 }
 
+.tiptap-editor .tiptap .markdown-literal-block pre.markdown-literal-block-code code {
+  background: none;
+  color: var(--text-primary);
+}
+
 .tiptap-editor .tiptap .markdown-literal-block-diff {
   border-top: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
   padding: 8px 10px;
@@ -1714,7 +1732,10 @@ img.ProseMirror-separator {
   max-height: 160px;
   overflow: auto;
   font-size: 12px;
+  color: var(--text-primary);
   background: var(--bg-toolbar);
+  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  border-radius: var(--radius-sm);
 }
 
 .tiptap-editor .tiptap .markdown-literal-block-diff-footer {
@@ -1724,6 +1745,39 @@ img.ProseMirror-separator {
   gap: 8px;
   margin-top: 8px;
   color: var(--text-secondary);
+}
+
+[data-theme='light'] .markdown-conflict-banner {
+  border-bottom-color: color-mix(in srgb, #c42b1c 40%, transparent);
+  background: color-mix(in srgb, #c42b1c 7%, var(--bg-toolbar));
+  color: var(--text-primary);
+}
+
+[data-theme='light'] .tiptap-editor .tiptap .markdown-literal-block {
+  --markdown-recovery-accent: #c42b1c;
+  --markdown-ready-accent: #006abc;
+}
+
+[data-theme='light']
+  .tiptap-editor
+  .tiptap
+  .markdown-literal-block
+  pre.markdown-literal-block-code {
+  background: transparent;
+}
+
+[data-theme='light']
+  .tiptap-editor
+  .tiptap
+  .markdown-literal-block
+  pre.markdown-literal-block-code
+  code {
+  background: none;
+  color: var(--text-primary);
+}
+
+[data-theme='light'] .tiptap-editor .tiptap .markdown-literal-block-diff-grid pre {
+  background: #f5f5f5;
 }
 
 @keyframes markdown-reveal-pulse-ring {
