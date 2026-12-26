@@ -116,6 +116,8 @@ export interface HostServiceOptions {
   codexHostMachines?: () => Array<{ id: string; name: string; originKind?: string }>
   /** Invoked when a user enables AI delegation for a CodexHost machine, so chat is also enabled. */
   onCodexHostAllowAiEnabled?: (machineId: string) => void
+  /** Read-only lookup of the currently active Android serial for focus context hints. */
+  activeAndroidSerial?: () => string | null
 }
 
 /**
@@ -905,6 +907,25 @@ export class HostService implements HostAgentExposure {
 
   private focusLine(hostId: string): string {
     if (hostId === LOCAL_HOST_ID) return '用户当前在「主机」页查看的是本机。'
+    if (hostId.startsWith('android:')) {
+      const serial = hostId.slice('android:'.length)
+      const activeSerial = this.options.activeAndroidSerial?.() ?? null
+      if (activeSerial && activeSerial === serial) {
+        return (
+          '用户当前在「主机」页查看的 Android 真机：' +
+          JSON.stringify(serial) +
+          '（已设为当前全局活跃设备，可按 Studio 统一权限调用 android_* / agent_device_* 工具协同操作）'
+        )
+      }
+      return (
+        '用户当前在「主机」页查看的 Android 真机：' +
+        JSON.stringify(serial) +
+        '（尚未设为当前活跃设备；如需操控屏幕或执行设备工具，请先提示用户在设备概览页点击「设为活跃」或「连接并打开投屏」）'
+      )
+    }
+    if (hostId.startsWith('android-known:')) {
+      return '用户当前在「主机」页查看的是一台已记忆但当前离线的 Wi-Fi Android 手机，请先提示用户在概览页重连后再操作。'
+    }
     if (hostId.startsWith('codexhost:')) {
       const machineId = hostId.slice('codexhost:'.length)
       const machine = this.options.codexHostMachines?.().find((item) => item.id === machineId)

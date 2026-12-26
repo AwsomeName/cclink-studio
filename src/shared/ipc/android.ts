@@ -8,11 +8,84 @@ export interface AndroidDeviceInfo {
   manufacturer: string
 }
 
+export type AndroidTransport = 'usb' | 'wifi'
+
+export type AndroidScreenState = 'unlocked' | 'screen-off' | 'locked' | 'unknown'
+
 export interface PhysicalDevice {
   serial: string
   state: string
   isEmulator: boolean
   model?: string
+  androidVersion?: string
+  transport?: AndroidTransport
+}
+
+/** 已知 Wi-Fi Android 设备的薄记录（不含配对码或任何凭证）。 */
+export interface KnownAndroidDevice {
+  id: string
+  name: string
+  address: string
+  note: string
+  model?: string
+  androidVersion?: string
+  lastSeenAt?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AndroidHostsSnapshot {
+  adbAvailable: boolean
+  devices: PhysicalDevice[]
+  knownDevices: KnownAndroidDevice[]
+  activeSerial: string | null
+  knownDevicesNotice?: string
+}
+
+export interface AndroidPairWifiInput {
+  address: string
+  pairingCode: string
+}
+
+export interface AndroidConnectWifiInput {
+  address: string
+  name?: string
+  note?: string
+  knownId?: string
+}
+
+export interface AndroidUpsertKnownDeviceInput {
+  id?: string
+  name: string
+  address: string
+  note?: string
+  model?: string
+  androidVersion?: string
+}
+
+export interface AndroidEnableTcpipInput {
+  serial: string
+  port?: number
+}
+
+export interface AndroidEnableTcpipResult {
+  success: boolean
+  port: number
+  ip?: string
+  address?: string
+  message: string
+}
+
+export interface AndroidWifiActionResult {
+  success: boolean
+  address: string
+  message: string
+  knownDevice?: KnownAndroidDevice
+}
+
+export interface AndroidScreenStateResult {
+  serial: string
+  state: AndroidScreenState
 }
 
 /** 框架诊断用的 adb 链路快照：逐步记录失败原因，不把"没装 adb"和"没插手机"混成空列表。 */
@@ -212,9 +285,20 @@ export interface AndroidApiContract {
   reconnect(): Promise<void>
 
   listPhysicalDevices(): Promise<PhysicalDevice[]>
+  getHostsSnapshot(): Promise<AndroidHostsSnapshot>
   getDiagnostics(): Promise<AndroidDiagnostics>
   connectPhysical(serial: string): Promise<AndroidPhysicalConnectResult>
   disconnectPhysical(): Promise<AndroidActionSuccess>
+  pairWifi(input: AndroidPairWifiInput): Promise<AndroidWifiActionResult>
+  connectWifi(input: AndroidConnectWifiInput): Promise<AndroidWifiActionResult>
+  disconnectWifi(address: string): Promise<AndroidWifiActionResult>
+  enableTcpip(input: AndroidEnableTcpipInput): Promise<AndroidEnableTcpipResult>
+  upsertKnownDevice(input: AndroidUpsertKnownDeviceInput): Promise<{
+    device: KnownAndroidDevice
+    devices: KnownAndroidDevice[]
+  }>
+  removeKnownDevice(id: string): Promise<{ devices: KnownAndroidDevice[] }>
+  getDeviceScreenState(serial: string): Promise<AndroidScreenStateResult>
 
   onStoreInstallProgress(callback: (msg: string) => void): () => void
   retryStoreInstall(): Promise<StoreInstallResult>
@@ -257,11 +341,34 @@ export interface AndroidApiContract {
 export const androidIpc = {
   reconnect: defineIpcCall<[], void>('android:reconnect'),
   listPhysicalDevices: defineIpcCall<[], PhysicalDevice[]>('android:listPhysicalDevices'),
+  getHostsSnapshot: defineIpcCall<[], AndroidHostsSnapshot>('android:getHostsSnapshot'),
   getDiagnostics: defineIpcCall<[], AndroidDiagnostics>('android:getDiagnostics'),
   connectPhysical: defineIpcCall<[serial: string], AndroidPhysicalConnectResult>(
     'android:connectPhysical',
   ),
   disconnectPhysical: defineIpcCall<[], AndroidActionSuccess>('android:disconnectPhysical'),
+  pairWifi: defineIpcCall<[input: AndroidPairWifiInput], AndroidWifiActionResult>(
+    'android:pairWifi',
+  ),
+  connectWifi: defineIpcCall<[input: AndroidConnectWifiInput], AndroidWifiActionResult>(
+    'android:connectWifi',
+  ),
+  disconnectWifi: defineIpcCall<[address: string], AndroidWifiActionResult>(
+    'android:disconnectWifi',
+  ),
+  enableTcpip: defineIpcCall<[input: AndroidEnableTcpipInput], AndroidEnableTcpipResult>(
+    'android:enableTcpip',
+  ),
+  upsertKnownDevice: defineIpcCall<
+    [input: AndroidUpsertKnownDeviceInput],
+    { device: KnownAndroidDevice; devices: KnownAndroidDevice[] }
+  >('android:upsertKnownDevice'),
+  removeKnownDevice: defineIpcCall<[id: string], { devices: KnownAndroidDevice[] }>(
+    'android:removeKnownDevice',
+  ),
+  getDeviceScreenState: defineIpcCall<[serial: string], AndroidScreenStateResult>(
+    'android:getDeviceScreenState',
+  ),
   retryStoreInstall: defineIpcCall<[], StoreInstallResult>('android:retryStoreInstall'),
   tap: defineIpcCall<[x: number, y: number], AndroidActionSuccess>('android:tap'),
   swipe: defineIpcCall<

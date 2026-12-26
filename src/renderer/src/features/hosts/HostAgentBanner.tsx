@@ -13,6 +13,28 @@ export function HostAgentBanner(): React.ReactElement | null {
         <span>对话按当前权限档位在这台电脑上执行。</span>
       </div>
     )
+  if (entry.android) {
+    if (entry.android.active) {
+      return (
+        <div className="hosts-banner">
+          <strong>当前活跃手机：{entry.name}</strong>
+          <span>已设为全局活跃真机，对话按 Studio 统一权限档位协同操控。</span>
+        </div>
+      )
+    }
+    return (
+      <div className="hosts-banner warn">
+        <strong>当前手机：{entry.name}（未设为活跃）</strong>
+        <span>
+          {entry.android.state === 'device'
+            ? '为防误踢断其他设备，请在概览页点击「设为活跃（给 AI）」或「连接并打开投屏」。'
+            : entry.android.state === 'unauthorized'
+              ? '请先在手机端允许 USB 调试后再激活使用。'
+              : '设备当前离线，请在概览页重连后再激活使用。'}
+        </span>
+      </div>
+    )
+  }
   const codexhost = entry.codexhost?.machine.originKind === 'loopback' ? undefined : entry.codexhost
   if (!entry.ssh && !codexhost)
     return (

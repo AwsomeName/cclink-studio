@@ -29,7 +29,12 @@ import {
   transferPhoneDelivery,
 } from '../android/phone-delivery'
 import type { PhoneBindingDraft, PhoneBindingStore } from '../android/phone-binding-store'
-import { isPhoneAppInstalled, listInstalledPhoneApps } from '../android/phone-shell'
+import type { KnownAndroidStore } from '../android/known-android-store'
+import {
+  isPhoneAppInstalled,
+  listInstalledPhoneApps,
+  readScreenState,
+} from '../android/phone-shell'
 import type { PhoneDeviceStepReport } from '../web-affairs/web-affair-service'
 import {
   registerTrustedIpcContract,
@@ -77,6 +82,7 @@ export function registerAndroidIpc(
   trustedRendererGuard: TrustedRendererGuard,
   fileService?: FileService | null,
   phoneDelivery?: PhoneDeliveryHost,
+  knownAndroidStore?: KnownAndroidStore,
 ): void {
   const workspaceIdFor = async (rendererId: number, workspacePath: string): Promise<string> => {
     if (!fileService?.canActivateWorkspace(rendererId, workspacePath))
@@ -471,6 +477,164 @@ export function registerAndroidIpc(
     },
   )
 
+  /** 主机管理工作台只读快照：adb 可用性 + 实时设备 + 已记忆 Wi-Fi 备注记录 + 当前活跃设备 */
+  registerTrustedIpcContract(
+    androidIpcContracts.getHostsSnapshot,
+    trustedRendererGuard,
+    async () => {
+      const known = knownAndroidStore ? await knownAndroidStore.list() : { devices: [] }
+      const adbAvailable = await physicalDeviceManager.isAdbAvailable()
+      if (!adbAvailable) {
+        return {
+          adbAvailable: false,
+          devices: [],
+          knownDevices: known.devices,
+          activeSerial: activeDeviceManager.getSerial(),
+          ...(known.notice ? { knownDevicesNotice: known.notice } : {}),
+        }
+      }
+      const devices = await physicalDeviceManager.listPhysicalDevices()
+      if (knownAndroidStore) {
+        const knownAddresses = new Set(known.devices.map((item) => item.address))
+        await Promise.all(
+          devices
+            .filter((item) => item.state === 'device' && knownAddresses.has(item.serial))
+            .map((item) =>
+              knownAndroidStore
+                .touchByAddress(item.serial, {
+                  model: item.model,
+                  androidVersion: item.androidVersion,
+                })
+                .catch(() => undefined),
+            ),
+        )
+      }
+      const latestKnown = knownAndroidStore ? await knownAndroidStore.list() : known
+      return {
+        adbAvailable: true,
+        devices,
+        knownDevices: latestKnown.devices,
+        activeSerial: activeDeviceManager.getSerial(),
+        ...(latestKnown.notice ? { knownDevicesNotice: latestKnown.notice } : {}),
+      }
+    },
+  )
+
+  /** Android 11+ 无线调试配对（配对码用完即焚、不落盘、不写日志） */
+  registerTrustedIpcContract(
+    androidIpcContracts.pairWifi,
+    trustedRendererGuard,
+    async (_event, input) => {
+      const result = await physicalDeviceManager.pairWifi(input.address, input.pairingCode)
+      return { success: result.ok, address: input.address, message: result.message }
+    },
+  )
+
+  /** 连接 Wi-Fi ADB 设备；成功时按需写入或更新已记忆 Wi-Fi 设备的备注名与地址 */
+  registerTrustedIpcContract(
+    androidIpcContracts.connectWifi,
+    trustedRendererGuard,
+    async (_event, input) => {
+      const result = await physicalDeviceManager.connectWifi(input.address)
+      if (!result.ok) {
+        return { success: false, address: input.address, message: result.message }
+      }
+      let knownDevice = undefined
+      if (knownAndroidStore) {
+        const liveDevices = await physicalDeviceManager.listPhysicalDevices().catch(() => [])
+        const matched = liveDevices.find((item) => item.serial === input.address)
+        const existingList = (await knownAndroidStore.list()).devices
+        const existing =
+          (input.knownId ? existingList.find((item) => item.id === input.knownId) : undefined) ??
+          existingList.find((item) => item.address === input.address)
+        const name =
+          input.name?.trim() ||
+          existing?.name ||
+          matched?.model?.trim() ||
+          `Android (${input.address})`
+        const saved = await knownAndroidStore.upsert({
+          ...(existing?.id ? { id: existing.id } : {}),
+          name,
+          address: input.address,
+          ...(input.note !== undefined ? { note: input.note } : {}),
+          ...(matched?.model ? { model: matched.model } : {}),
+          ...(matched?.androidVersion ? { androidVersion: matched.androidVersion } : {}),
+        })
+        await knownAndroidStore
+          .touchByAddress(input.address, {
+            model: matched?.model,
+            androidVersion: matched?.androidVersion,
+          })
+          .catch(() => undefined)
+        knownDevice = saved.device
+      }
+      return {
+        success: true,
+        address: input.address,
+        message: result.message,
+        ...(knownDevice ? { knownDevice } : {}),
+      }
+    },
+  )
+
+  /** 断开 Wi-Fi ADB 设备连接（保留已记忆备注记录，便于后续重连） */
+  registerTrustedIpcContract(
+    androidIpcContracts.disconnectWifi,
+    trustedRendererGuard,
+    async (_event, address) => {
+      const result = await physicalDeviceManager.disconnectWifi(address)
+      return { success: result.ok, address, message: result.message }
+    },
+  )
+
+  /** 将已连 USB 设备切换至 adb tcpip 固定端口 */
+  registerTrustedIpcContract(
+    androidIpcContracts.enableTcpip,
+    trustedRendererGuard,
+    async (_event, input) => {
+      const result = await physicalDeviceManager.enableTcpip(input.serial, input.port)
+      return {
+        success: result.ok,
+        port: result.port,
+        ...(result.ip ? { ip: result.ip } : {}),
+        ...(result.address ? { address: result.address } : {}),
+        message: result.message,
+      }
+    },
+  )
+
+  /** 新增或更新已知 Wi-Fi 设备备注与地址 */
+  registerTrustedIpcContract(
+    androidIpcContracts.upsertKnownDevice,
+    trustedRendererGuard,
+    async (_event, input) => {
+      if (!knownAndroidStore) throw new Error('已知设备存储服务未就绪')
+      return await knownAndroidStore.upsert(input)
+    },
+  )
+
+  /** 删除已知 Wi-Fi 设备记录 */
+  registerTrustedIpcContract(
+    androidIpcContracts.removeKnownDevice,
+    trustedRendererGuard,
+    async (_event, id) => {
+      if (!knownAndroidStore) throw new Error('已知设备存储服务未就绪')
+      return await knownAndroidStore.remove(id)
+    },
+  )
+
+  /** 读取指定在线设备的亮屏/锁屏状态（只读，不切换全局活跃设备） */
+  registerTrustedIpcContract(
+    androidIpcContracts.getDeviceScreenState,
+    trustedRendererGuard,
+    async (_event, serial) => {
+      const device = await onlineDevice(serial)
+      if (!device) return { serial, state: 'unknown' as const }
+      const state = await readScreenState(adbBridge, serial)
+      return { serial, state }
+    },
+  )
+
   /** 框架诊断：adb 链路 + 当前活跃设备，不执行任何设备操作 */
   registerTrustedIpcContract(
     androidIpcContracts.getDiagnostics,
@@ -513,7 +677,7 @@ export function registerAndroidIpc(
   registerTrustedIpcContract(androidIpcContracts.reconnect, trustedRendererGuard, async () => {
     const serial = activeDeviceManager.getSerial()
     if (!serial) {
-      throw new Error('真机未连接，请到设置页扫描并连接 USB 或 Wi-Fi ADB 设备')
+      throw new Error('真机未连接，请到顶栏「主机」工作台连接 USB 或 Wi-Fi ADB 设备')
     }
     await scrcpyBridge.connect(serial)
   })

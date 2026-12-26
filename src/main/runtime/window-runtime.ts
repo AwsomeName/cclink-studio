@@ -12,6 +12,7 @@ import { WindowRecorder } from '../recording/window-recorder'
 import { registerWindowIpc } from '../ipc/window-ipc'
 import { registerAndroidIpc, type PhoneDeliveryHost } from '../ipc/android-ipc'
 import { PhoneBindingStore } from '../android/phone-binding-store'
+import { KnownAndroidStore } from '../android/known-android-store'
 import { phonePlatformForOrigin } from '../../shared/ipc/android-phone-apps'
 import { AdbBridge } from '../android/adb-bridge'
 import { ActiveDeviceManager } from '../android/active-device-manager'
@@ -231,6 +232,7 @@ export async function destroyWindowRuntime(runtime: CclinkStudioRuntimeState): P
   runtime.scrcpyBridge = null
   runtime.activeDeviceManager = null
   runtime.physicalDeviceManager = null
+  runtime.knownAndroidStore = null
 }
 
 export function bootstrapWindowCapabilities(
@@ -401,6 +403,9 @@ function bootstrapAndroidWindowCapability(runtime: CclinkStudioRuntimeState): vo
     runtime.adbBridge,
     runtime.activeDeviceManager,
   )
+  runtime.knownAndroidStore = new KnownAndroidStore(
+    join(app.getPath('userData'), 'android', 'known-devices.json'),
+  )
   registerAndroidIpc(
     runtime.adbBridge,
     mainWindow,
@@ -410,6 +415,7 @@ function bootstrapAndroidWindowCapability(runtime: CclinkStudioRuntimeState): vo
     trustedRendererGuard,
     runtime.fileService,
     createPhoneDeliveryHost(runtime),
+    runtime.knownAndroidStore,
   )
   console.log('[CCLink Studio] Android 模块已注册（真机连接）')
 }
@@ -537,4 +543,5 @@ function resetWindowCapability(
   runtime.scrcpyBridge = null
   runtime.activeDeviceManager = null
   runtime.physicalDeviceManager = null
+  runtime.knownAndroidStore = null
 }

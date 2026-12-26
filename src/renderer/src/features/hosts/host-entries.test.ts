@@ -65,4 +65,67 @@ describe('host entries', () => {
     expect(ids('all', '8.8.8')).toEqual(['h2'])
     expect(ids('all', '训练')).toEqual(['h1', 'h2'])
   })
+
+  it('projects live Android devices and offline remembered Wi-Fi devices without duplicating online addresses', () => {
+    const withAndroid = buildHostEntries({
+      ...sources,
+      adbAvailable: true,
+      activeAndroidSerial: '192.168.31.104:41927',
+      androidDevices: [
+        {
+          serial: '192.168.31.104:41927',
+          state: 'device',
+          isEmulator: false,
+          model: 'Pixel 8',
+          androidVersion: '15',
+          transport: 'wifi',
+        },
+        {
+          serial: 'R5CX209K7LM',
+          state: 'unauthorized',
+          isEmulator: false,
+          transport: 'usb',
+        },
+      ],
+      knownAndroidDevices: [
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          name: 'Pixel 8 · 测试主力',
+          address: '192.168.31.104:41927',
+          note: '日常回归',
+          createdAt: '2026-12-27T00:00:00.000Z',
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        },
+        {
+          id: '22222222-2222-4222-8222-222222222222',
+          name: 'OnePlus 12 · 展厅机',
+          address: '192.168.31.156:38412',
+          note: '离线记忆',
+          createdAt: '2026-12-27T00:00:00.000Z',
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        },
+      ],
+    })
+
+    const androidOnly = filterHostEntries(withAndroid, 'android', '')
+    expect(androidOnly.map((e) => e.id)).toEqual([
+      'android:192.168.31.104:41927',
+      'android:R5CX209K7LM',
+      'android-known:22222222-2222-4222-8222-222222222222',
+    ])
+    expect(androidOnly[0]).toMatchObject({
+      name: 'Pixel 8 · 测试主力',
+      status: 'online',
+      android: { active: true, transport: 'wifi' },
+    })
+    expect(androidOnly[1]).toMatchObject({ status: 'unauthorized' })
+    expect(androidOnly[2]).toMatchObject({
+      name: 'OnePlus 12 · 展厅机',
+      status: 'offline',
+      statusText: '离线 · 已记忆',
+    })
+    expect(filterHostEntries(withAndroid, 'all', '日常回归').map((e) => e.id)).toEqual([
+      'android:192.168.31.104:41927',
+    ])
+  })
 })

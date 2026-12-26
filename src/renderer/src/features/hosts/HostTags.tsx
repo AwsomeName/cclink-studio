@@ -1,7 +1,21 @@
 import type { HostEntry } from './host-entries'
 
 export function HostTags({ entry }: { entry: HostEntry }): React.ReactElement {
-  const { ssh, codexhost } = entry
+  const { ssh, codexhost, android } = entry
+  if (android) {
+    return (
+      <span className="hosts-tags">
+        <span className={`hosts-tag ${android.transport === 'wifi' ? 'wifi' : 'usb'}`}>
+          {android.transport === 'wifi' ? 'Wi-Fi ADB' : 'USB ADB'}
+        </span>
+        {android.active && <span className="hosts-tag active-dev">活跃</span>}
+        {android.known && android.state === 'offline' && (
+          <span className="hosts-tag remembered">已记忆</span>
+        )}
+        {android.state === 'unauthorized' && <span className="hosts-tag warn">待授权</span>}
+      </span>
+    )
+  }
   const production = Boolean(ssh?.production || codexhost?.policy.production)
   const allowAi = Boolean(ssh?.allowAi || codexhost?.policy.allowAi)
   return (

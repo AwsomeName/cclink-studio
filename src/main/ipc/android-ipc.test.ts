@@ -4,6 +4,7 @@ import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { WebAffair } from '../../shared/web-affairs/web-affair-types'
+import { KnownAndroidStore } from '../android/known-android-store'
 import { PhoneBindingStore } from '../android/phone-binding-store'
 import { registerAndroidIpc, type PhoneDeliveryHost } from './android-ipc'
 
@@ -402,6 +403,80 @@ describe('registerAndroidIpc', () => {
     listener?.({ sender: 'trusted' }, { action: 0, x: 1, y: 1, pressure: 1 })
     expect(runtime.scrcpyBridge.injectTouch).toHaveBeenCalledWith(0, 1, 1, 1)
   })
+  it('returns silent degraded snapshot when adb is missing and persists known Wi-Fi devices on connectWifi', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'android-ipc-known-'))
+    try {
+      const store = new KnownAndroidStore(join(dir, 'known-devices.json'))
+      await store.upsert({
+        name: 'OnePlus 12 · 展厅机',
+        address: '192.168.31.156:38412',
+        note: '离线记忆',
+      })
+      const runtime = createRuntime()
+      runtime.activeDeviceManager.getSerial.mockReturnValue(null)
+      runtime.physicalDeviceManager.isAdbAvailable.mockResolvedValue(false)
+      registerAndroidIpc(
+        runtime.adbBridge as never,
+        runtime.mainWindow as never,
+        runtime.scrcpyBridge as never,
+        runtime.activeDeviceManager as never,
+        runtime.physicalDeviceManager as never,
+        createGuard('trusted') as never,
+        null,
+        undefined,
+        store,
+      )
+
+      const snapshotHandler = mockIpcMain.handlers.get('android:getHostsSnapshot')!
+      const degraded = (await snapshotHandler({ sender: 'trusted' })) as {
+        adbAvailable: boolean
+        devices: unknown[]
+        knownDevices: Array<{ name: string; address: string }>
+      }
+      expect(degraded.adbAvailable).toBe(false)
+      expect(degraded.devices).toEqual([])
+      expect(degraded.knownDevices).toHaveLength(1)
+      expect(degraded.knownDevices[0]?.name).toBe('OnePlus 12 · 展厅机')
+
+      runtime.physicalDeviceManager.isAdbAvailable.mockResolvedValue(true)
+      runtime.physicalDeviceManager.connectWifi.mockResolvedValue({
+        ok: true,
+        message: '已连接 192.168.31.88:43195',
+      })
+      runtime.physicalDeviceManager.listPhysicalDevices.mockResolvedValue([
+        {
+          serial: '192.168.31.88:43195',
+          state: 'device',
+          isEmulator: false,
+          model: 'Pixel 8',
+          androidVersion: '15',
+          transport: 'wifi',
+        },
+      ])
+
+      const connectHandler = mockIpcMain.handlers.get('android:connectWifi')!
+      const connected = (await connectHandler(
+        { sender: 'trusted' },
+        { address: '192.168.31.88:43195', name: 'Pixel 8 · 测试主力', note: '回归' },
+      )) as { success: boolean; knownDevice?: { name: string; address: string; model?: string } }
+      expect(connected.success).toBe(true)
+      expect(connected.knownDevice).toMatchObject({
+        name: 'Pixel 8 · 测试主力',
+        address: '192.168.31.88:43195',
+        model: 'Pixel 8',
+      })
+
+      const pairHandler = mockIpcMain.handlers.get('android:pairWifi')!
+      await expect(
+        pairHandler({ sender: 'trusted' }, { address: '-s evil:5555', pairingCode: '123456' }),
+      ).rejects.toThrow()
+      await expect(
+        pairHandler({ sender: 'trusted' }, { address: '192.168.31.88:37129', pairingCode: 'abc' }),
+      ).rejects.toThrow()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 function createRuntime() {
@@ -420,7 +495,16 @@ function createRuntime() {
       disconnect: vi.fn(),
     },
     activeDeviceManager: { getSerial: vi.fn() },
-    physicalDeviceManager: { listPhysicalDevices: vi.fn(), connect: vi.fn(), disconnect: vi.fn() },
+    physicalDeviceManager: {
+      listPhysicalDevices: vi.fn(),
+      isAdbAvailable: vi.fn(async () => true),
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      pairWifi: vi.fn(),
+      connectWifi: vi.fn(),
+      disconnectWifi: vi.fn(),
+      enableTcpip: vi.fn(),
+    },
   }
 }
 

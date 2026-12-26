@@ -146,6 +146,10 @@ export async function bootstrapOptionalMainServices(
       runtime.mainWindow.webContents,
       runtime.terminalSessionStore ?? undefined,
       (hostId) => {
+        if (hostId.startsWith('android:')) {
+          if (!runtime.adbBridge) throw new Error('Android ADB 服务未就绪，无法打开 ADB Shell')
+          return runtime.adbBridge.resolveAdbShellLaunch(hostId.slice('android:'.length))
+        }
         if (!runtime.hostService) throw new Error('主机服务未就绪，无法打开 SSH 终端')
         return runtime.hostService.terminalLaunch(hostId)
       },

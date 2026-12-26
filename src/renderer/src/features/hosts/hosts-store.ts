@@ -18,6 +18,23 @@ export type HostDialog =
   | { kind: 'confirm-ai'; id: string }
   | { kind: 'confirm-codexhost-ai'; machineId: string; name: string }
   | { kind: 'setup-passwordless'; id: string }
+  | { kind: 'connect-android'; tab?: 'wifi' | 'usb' }
+  | { kind: 'reconnect-android'; knownId: string }
+  | {
+      kind: 'edit-android'
+      serial: string
+      knownId?: string
+      name: string
+      address: string
+      note: string
+    }
+  | {
+      kind: 'confirm-switch-android'
+      serial: string
+      name: string
+      openMirror: boolean
+      currentName: string
+    }
 
 /** What CodexHost and LAN sharing report while the hosts page is open. Never edited here. */
 export interface HostCollabView {

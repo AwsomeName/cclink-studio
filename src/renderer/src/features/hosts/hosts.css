@@ -68,14 +68,41 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+.hosts-filters {
+  gap: 2px;
+}
 .hosts-filters button {
-  padding: 1px 8px;
+  padding: 1px 6.5px;
   border: 1px solid transparent;
   border-radius: 10px;
   color: var(--text-secondary);
   background: transparent;
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
+}
+.hosts-actions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hosts-btn-android {
+  width: 100%;
+  justify-content: center;
+  color: light-dark(#156d45, #b7f5d0);
+  background: light-dark(rgba(46, 168, 107, 0.1), rgba(46, 168, 107, 0.14));
+  border-color: light-dark(rgba(46, 168, 107, 0.35), rgba(46, 168, 107, 0.42));
+}
+.hosts-btn-android:hover:not(:disabled) {
+  background: light-dark(rgba(46, 168, 107, 0.18), rgba(46, 168, 107, 0.24));
+}
+.hosts-footer-statuses {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.hosts-adb-degraded {
+  margin: 4px 6px 8px;
+  padding: 8px 10px;
 }
 .hosts-filters button[aria-pressed='true'] {
   color: var(--text-primary);
@@ -207,7 +234,8 @@
 .hosts-dot.offline {
   background: light-dark(#c4463a, #d9695f);
 }
-.hosts-dot.checking {
+.hosts-dot.checking,
+.hosts-dot.unauthorized {
   background: #d29b2c;
 }
 .hosts-tag,
@@ -220,13 +248,27 @@
   font-size: 11px;
   line-height: 1.6;
 }
-.hosts-tag.remote {
+.hosts-tag.remote,
+.hosts-tag.usb {
   color: light-dark(#0767ab, #7bbdff);
 }
 .hosts-tag.lan,
+.hosts-tag.wifi,
 .hosts-pill.online,
 .hosts-ok {
   color: light-dark(#17734a, #6fcf97);
+}
+.hosts-tag.active-dev {
+  color: #fff;
+  background: #1f6bc0;
+  border-color: #2f80ed;
+}
+.hosts-tag.remembered {
+  border-style: dashed;
+}
+.hosts-tag.warn,
+.hosts-pill.unauthorized {
+  color: light-dark(#8a5a00, #e0b35a);
 }
 .hosts-tag.production,
 .hosts-pill.offline {
@@ -488,4 +530,39 @@
 .hosts-import .imported {
   opacity: 0.6;
   cursor: default;
+}
+.hosts-dialog-tabs {
+  display: flex;
+  gap: 6px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+.hosts-dialog-tabs button {
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.hosts-dialog-tabs button[aria-selected='true'] {
+  color: var(--text-primary);
+  border-color: var(--border-color);
+  background: var(--bg-active);
+}
+.hosts-android-steps {
+  display: grid;
+  gap: 10px;
+}
+.hosts-step-box {
+  padding: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+.hosts-step-box > .hosts-line {
+  margin-bottom: 8px;
 }

@@ -1,5 +1,7 @@
 import { LOCAL_HOST_ID } from '@shared/hosts'
 import { IconPlus } from '../../components/common/Icons'
+import { useAndroidStore } from '../../stores/android-store'
+import { androidSerialFromHostId } from './host-entries'
 import { useHostTerminalCounts } from './host-terminals'
 import { useHostsStore } from './hosts-store'
 import './hosts.css'
@@ -16,13 +18,22 @@ export function HostTabActions({
 }): React.ReactElement {
   const counts = useHostTerminalCounts()
   const ssh = useHostsStore((s) => s.snapshot?.hosts.some((host) => host.id === hostId))
+  const androidSerial = androidSerialFromHostId(hostId)
+  const androidOnline = useAndroidStore(
+    (s) =>
+      Boolean(androidSerial) &&
+      s.adbAvailable !== false &&
+      s.physicalDevices.some((item) => item.serial === androidSerial && item.state === 'device'),
+  )
   const others = Object.entries(counts).reduce(
     (sum, [id, count]) => (id === hostId ? sum : sum + count),
     0,
   )
+  const canOpenTerminal = Boolean(ssh || hostId === LOCAL_HOST_ID || androidOnline)
+  const label = androidOnline ? '新建 ADB Shell' : ssh ? '新建 SSH 终端' : '新建本机终端'
   return (
     <>
-      {(ssh || hostId === LOCAL_HOST_ID) && (
+      {canOpenTerminal && (
         <button
           type="button"
           className="hosts-btn hosts-tab-new"
@@ -31,12 +42,12 @@ export function HostTabActions({
             onNewTerminal()
           }}
         >
-          <IconPlus size={12} /> {ssh ? '新建 SSH 终端' : '新建本机终端'}
+          <IconPlus size={12} /> {label}
         </button>
       )}
       {others > 0 && (
-        <span className="hosts-tab-background" title="切回对应主机即可继续使用">
-          其他主机 {others} 个终端后台保活
+        <span className="hosts-tab-background" title="切回对应主机或设备即可继续使用">
+          其他 {others} 个终端保活
         </span>
       )}
     </>

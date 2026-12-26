@@ -14,8 +14,10 @@ import {
 } from '@shared/ipc/android-phone-apps'
 import type { WebAffair } from '@shared/web-affairs/web-affair-types'
 import { useAndroidStore } from '../../stores/android-store'
-import { useTabStore } from '../../stores/tab-store'
-import { captureWorkbenchIntent } from '../../utils/workbench-intent'
+import {
+  assertAndroidDeviceOnline,
+  openAndroidMirrorTab,
+} from '../android/android-device-controller'
 import type { CompanyWebAccountRow } from './use-company-sources'
 import {
   bindingsForAccount,
@@ -41,35 +43,8 @@ function fileName(path: string): string {
   return path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path
 }
 
-async function assertDeviceOnline(serial: string): Promise<void> {
-  const devices = await window.cclinkStudio.android.listPhysicalDevices()
-  if (!devices.some((d) => d.serial === serial && d.state === 'device' && !d.isEmulator))
-    throw new Error(`手机 ${serial} 未在线或未授权，请到手机管理中连接`)
-}
-
 async function openPhone(serial: string, workspaceRef: LocalWorkspaceRef): Promise<void> {
-  const intent = captureWorkbenchIntent(workspaceRef)
-  await assertDeviceOnline(serial)
-  intent.assertCurrent()
-  const connection = await window.cclinkStudio.android.connectPhysical(serial)
-  const diagnostics = await window.cclinkStudio.android.getDiagnostics()
-  if (
-    !connection.success ||
-    connection.serial !== serial ||
-    diagnostics.activeSerial !== serial ||
-    diagnostics.boundSerial !== serial
-  )
-    throw Error('当前真机与所选设备不一致，请重新连接')
-  const android = useAndroidStore.getState()
-  android.setDeviceInfo(connection.deviceInfo)
-  android.setDeviceMode('physical')
-  intent.assertCurrent()
-  useTabStore.getState().openTab({
-    type: 'android',
-    title: '手机 · ' + connection.deviceInfo.model,
-    icon: '📱',
-    workspaceRef,
-  })
+  await openAndroidMirrorTab(serial, workspaceRef)
 }
 
 /** 物理机列表（复用现有 PhysicalDeviceManager，只列自有真机）。 */
@@ -592,7 +567,7 @@ export function CompanyPhoneDelivery({
         throw new Error('请先核对定稿、设备与账号并确认')
       const target = binding
       const picked = materials
-      await assertDeviceOnline(target.serial)
+      await assertAndroidDeviceOnline(target.serial)
       if (token !== generation.current) return
       const created = await window.cclinkStudio.webAffairs.createAffair(
         buildPhoneDeliveryAffairInput({

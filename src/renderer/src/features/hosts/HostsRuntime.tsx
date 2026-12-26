@@ -4,10 +4,18 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import { belongsToWorkspace, currentTabWorkspace, useTabStore } from '../../stores/tab-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useAndroidStore } from '../../stores/android-store'
+import { refreshAndroidHostsSnapshot } from '../android/android-device-controller'
 import { watchCclinkHosts } from '../cclink-remote/remote-recovery'
 import { useCodexHostMachineProbes } from '../codexhost-workspace/use-codexhost-machine-probes'
 import { isHostsWorkspace, useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { AddEditSshHostDialog } from './AddEditSshHostDialog'
+import {
+  ConnectAndroidDialog,
+  EditAndroidDialog,
+  ReconnectAndroidDialog,
+  SwitchAndroidConfirmDialog,
+} from './ConnectAndroidDialog'
 import { HostAiConfirmDialog } from './HostAiConfirmDialog'
 import { ImportSshConfigDialog } from './ImportSshConfigDialog'
 import { SetupPasswordlessDialog } from './SetupPasswordlessDialog'
@@ -71,15 +79,29 @@ function ActiveHosts(): React.ReactElement {
     for (const id of ids.split(' ').filter(Boolean)) void probeHost(id)
   }, [ids])
 
+  const androidIds = useAndroidStore((s) =>
+    s.physicalDevices
+      .filter((item) => item.state === 'device')
+      .map((item) => item.serial)
+      .join(' '),
+  )
+
   useEffect(() => {
     if (!loaded) return
     const names = Object.fromEntries(
       (useHostsStore.getState().snapshot?.hosts ?? []).map((host) => [host.id, host.name]),
     )
+    const androidState = useAndroidStore.getState()
+    const knownByAddr = new Map(androidState.knownDevices.map((item) => [item.address, item]))
+    for (const device of androidState.physicalDevices) {
+      if (device.state !== 'device') continue
+      names['android:' + device.serial] =
+        knownByAddr.get(device.serial)?.name || device.model || device.serial
+    }
     void restoreHostTerminals(ref, { ...names, [LOCAL_HOST_ID]: '本机' }).catch((error) =>
       console.warn('[Hosts] 终端标签恢复失败:', error),
     )
-  }, [loaded, ref])
+  }, [loaded, ref, androidIds])
 
   // An unlisted SSH host was removed. Remote devices may only be loading, so keep those selected.
   useEffect(() => {
@@ -98,6 +120,7 @@ function ActiveHosts(): React.ReactElement {
     <>
       <CodexHostSource key={'codexhost' + revision} />
       <ShareSource key={'share' + revision} />
+      <AndroidSource key={'android' + revision} />
       {dialog?.kind === 'add' && <AddEditSshHostDialog name={dialog.name} links={dialog.links} />}
       {dialog?.kind === 'edit' && <AddEditSshHostDialog key={dialog.id} id={dialog.id} />}
       {dialog?.kind === 'import' && <ImportSshConfigDialog />}
@@ -107,6 +130,28 @@ function ActiveHosts(): React.ReactElement {
       )}
       {dialog?.kind === 'setup-passwordless' && (
         <SetupPasswordlessDialog key={dialog.id} id={dialog.id} />
+      )}
+      {dialog?.kind === 'connect-android' && <ConnectAndroidDialog initialTab={dialog.tab} />}
+      {dialog?.kind === 'reconnect-android' && (
+        <ReconnectAndroidDialog key={dialog.knownId} knownId={dialog.knownId} />
+      )}
+      {dialog?.kind === 'edit-android' && (
+        <EditAndroidDialog
+          key={dialog.knownId ?? dialog.serial}
+          serial={dialog.serial}
+          knownId={dialog.knownId}
+          name={dialog.name}
+          address={dialog.address}
+          note={dialog.note}
+        />
+      )}
+      {dialog?.kind === 'confirm-switch-android' && (
+        <SwitchAndroidConfirmDialog
+          serial={dialog.serial}
+          name={dialog.name}
+          openMirror={dialog.openMirror}
+          currentName={dialog.currentName}
+        />
       )}
     </>
   )
@@ -182,6 +227,31 @@ const ShareSource = memo(function ShareSource() {
     }
     void read()
     const timer = setInterval(() => void read(), 10_000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [])
+  return null
+})
+
+const ANDROID_POLL_INTERVAL_MS = 10_000
+
+const AndroidSource = memo(function AndroidSource() {
+  useEffect(() => {
+    let alive = true
+    const read = async (): Promise<void> => {
+      try {
+        if (!alive) return
+        await refreshAndroidHostsSnapshot()
+      } catch {
+        // adb 不可用时静默降级，不阻断主机页其他主机。
+      }
+    }
+    void read()
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void read()
+    }, ANDROID_POLL_INTERVAL_MS)
     return () => {
       alive = false
       clearInterval(timer)

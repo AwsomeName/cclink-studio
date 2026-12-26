@@ -52,7 +52,7 @@ export function registerTerminalIpc(
   terminalExecutionAdapter?: TerminalExecutionAdapter,
   webContents?: WebContents,
   terminalSessionStore?: TerminalSessionStore,
-  hostLaunch?: (hostId: string) => HostTerminalLaunch,
+  hostLaunch?: (hostId: string) => HostTerminalLaunch | Promise<HostTerminalLaunch>,
 ): () => void {
   const handle = <Args extends unknown[], Result>(
     contract: IpcInvokeContract<Args, Result>,
@@ -225,8 +225,8 @@ export function registerTerminalIpc(
 
     try {
       const { hostId } = input.runtime
-      if (hostId && !hostLaunch) throw new Error('主机服务未就绪，无法打开 SSH 终端')
-      const host = hostId ? hostLaunch?.(hostId) : undefined
+      if (hostId && !hostLaunch) throw new Error('主机服务未就绪，无法打开远程终端')
+      const host = hostId ? await hostLaunch?.(hostId) : undefined
       const result = await terminalExecutionAdapter.start({
         sessionId: input.terminalSessionId,
         runtime: input.runtime,

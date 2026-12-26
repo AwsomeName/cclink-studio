@@ -3,7 +3,13 @@ import { useSelectedHostEntry } from './host-entries'
 import { useHostTerminalCounts } from './host-terminals'
 import { useInHosts } from './HostsRuntime'
 
-const LABEL = { online: '在线', offline: '离线', checking: '检测中', unknown: '未检测' }
+const LABEL = {
+  online: '在线',
+  offline: '离线',
+  checking: '检测中',
+  unauthorized: '待授权',
+  unknown: '未检测',
+}
 
 function Item(): React.ReactElement | null {
   const entry = useSelectedHostEntry()

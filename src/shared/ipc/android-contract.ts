@@ -39,7 +39,80 @@ export const androidDeviceIdSchema = z
   .trim()
   .min(1)
   .max(512)
-  .refine((value) => !/[\0\r\n]/.test(value), '设备 ID 包含非法控制字符')
+  .refine((value) => !/[\0\r\n\s]/.test(value), '设备 ID 包含非法空白或控制字符')
+  .refine((value) => !value.startsWith('-'), '设备 ID 不能以 - 开头')
+
+export function parseHostPort(raw: string): { host: string; port: number } | null {
+  const value = raw.trim()
+  if (!value || value.length > 256 || /[\0\r\n\s]/.test(value) || value.startsWith('-')) {
+    return null
+  }
+  const match = /^(?:\[([0-9A-Fa-f:.]+)\]|([A-Za-z0-9._-]+)):(\d{1,5})$/u.exec(value)
+  if (!match) return null
+  const host = match[1] ?? match[2] ?? ''
+  const port = Number.parseInt(match[3] ?? '', 10)
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  return { host, port }
+}
+
+export const androidHostPortSchema = z
+  .string()
+  .trim()
+  .min(3)
+  .max(256)
+  .refine((value) => parseHostPort(value) !== null, '请输入有效的 IP:端口（如 192.168.31.88:43195）')
+
+export const androidPairingCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4,12}$/u, '请输入 6 位数字配对码')
+
+export const androidDeviceNameSchema = z
+  .string()
+  .trim()
+  .min(1, '设备名称不能为空')
+  .max(80, '设备名称最多 80 个字符')
+  .refine((value) => !/[\0\r\n]/.test(value), '设备名称包含非法控制字符')
+
+export const androidDeviceNoteSchema = z
+  .string()
+  .trim()
+  .max(240, '备注最多 240 个字符')
+  .refine((value) => !/[\0\r\n]/.test(value), '备注包含非法控制字符')
+
+export const androidPairWifiSchema = z
+  .object({
+    address: androidHostPortSchema,
+    pairingCode: androidPairingCodeSchema,
+  })
+  .strict()
+
+export const androidConnectWifiSchema = z
+  .object({
+    address: androidHostPortSchema,
+    name: androidDeviceNameSchema.optional(),
+    note: androidDeviceNoteSchema.optional(),
+    knownId: z.uuid().optional(),
+  })
+  .strict()
+
+export const androidUpsertKnownDeviceSchema = z
+  .object({
+    id: z.uuid().optional(),
+    name: androidDeviceNameSchema,
+    address: androidHostPortSchema,
+    note: androidDeviceNoteSchema.optional(),
+    model: z.string().trim().max(120).optional(),
+    androidVersion: z.string().trim().max(64).optional(),
+  })
+  .strict()
+
+export const androidEnableTcpipSchema = z
+  .object({
+    serial: androidDeviceIdSchema,
+    port: z.number().int().min(1024).max(65535).optional(),
+  })
+  .strict()
 export const androidApkPathSchema = z
   .string()
   .min(1)
@@ -107,11 +180,33 @@ export const scrcpyTouchSchema = z
 export const androidIpcContracts = {
   reconnect: bindLegacyNoArgs(androidIpc.reconnect),
   listPhysicalDevices: bindLegacyNoArgs(androidIpc.listPhysicalDevices),
+  getHostsSnapshot: bindLegacyNoArgs(androidIpc.getHostsSnapshot),
   getDiagnostics: bindLegacyNoArgs(androidIpc.getDiagnostics),
   connectPhysical: bindAsyncParser(androidIpc.connectPhysical, (args) =>
     ipcArgs(androidDeviceIdSchema.parse(args[0])),
   ),
   disconnectPhysical: bindLegacyNoArgs(androidIpc.disconnectPhysical),
+  pairWifi: bindAsyncParser(androidIpc.pairWifi, (args) =>
+    ipcArgs(androidPairWifiSchema.parse(args[0])),
+  ),
+  connectWifi: bindAsyncParser(androidIpc.connectWifi, (args) =>
+    ipcArgs(androidConnectWifiSchema.parse(args[0])),
+  ),
+  disconnectWifi: bindAsyncParser(androidIpc.disconnectWifi, (args) =>
+    ipcArgs(androidHostPortSchema.parse(args[0])),
+  ),
+  enableTcpip: bindAsyncParser(androidIpc.enableTcpip, (args) =>
+    ipcArgs(androidEnableTcpipSchema.parse(args[0])),
+  ),
+  upsertKnownDevice: bindAsyncParser(androidIpc.upsertKnownDevice, (args) =>
+    ipcArgs(androidUpsertKnownDeviceSchema.parse(args[0])),
+  ),
+  removeKnownDevice: bindAsyncParser(androidIpc.removeKnownDevice, (args) =>
+    ipcArgs(z.uuid().parse(args[0])),
+  ),
+  getDeviceScreenState: bindAsyncParser(androidIpc.getDeviceScreenState, (args) =>
+    ipcArgs(androidDeviceIdSchema.parse(args[0])),
+  ),
   retryStoreInstall: bindLegacyNoArgs(androidIpc.retryStoreInstall),
   tap: bindAsyncParser(androidIpc.tap, (args) =>
     ipcArgs(androidCoordinateSchema.parse(args[0]), androidCoordinateSchema.parse(args[1])),

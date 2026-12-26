@@ -249,6 +249,18 @@ export class AdbBridge {
   }
 
   /**
+   * 轻量检测本机是否存在可用的 adb 二进制（不启动 adb server、不抛错）。
+   */
+  async isAdbAvailable(): Promise<boolean> {
+    try {
+      await this.discoverAdb()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
    * 对指定 serial 执行 adb 命令（绕过 this.serial，不经过 buildArgs）
    */
   async execAdbWithSerial(
@@ -256,6 +268,9 @@ export class AdbBridge {
     args: string[],
     options?: { timeout?: number },
   ): Promise<AdbResult> {
+    if (!serial || /[\0\r\n\s]/.test(serial) || serial.startsWith('-')) {
+      throw new Error('无效的设备 serial')
+    }
     const adb = await this.discoverAdb()
     const fullArgs = ['-s', serial, ...args]
 
@@ -276,6 +291,183 @@ export class AdbBridge {
         },
       )
     })
+  }
+
+  /**
+   * 执行全局 adb 命令（不附加 -s serial），可选在错误信息中脱敏一次性敏感参数（如无线配对码）。
+   */
+  private async execGlobalAdb(
+    args: string[],
+    options?: { timeout?: number; redactValues?: string[] },
+  ): Promise<AdbResult> {
+    const adb = await this.discoverAdb()
+    const sanitize = (text: string): string => {
+      let result = text
+      for (const secret of options?.redactValues ?? []) {
+        if (secret) result = result.split(secret).join('******')
+      }
+      return result
+    }
+
+    return new Promise((resolve, reject) => {
+      execFile(
+        adb,
+        args,
+        {
+          timeout: options?.timeout ?? 15000,
+          maxBuffer: 4 * 1024 * 1024,
+        },
+        (err, stdout, stderr) => {
+          if (err) {
+            const detail = sanitize(`${stderr || ''}`.trim() || err.message)
+            reject(new Error(detail))
+          } else {
+            resolve({ stdout: stdout ?? '', stderr: stderr ?? '' })
+          }
+        },
+      )
+    })
+  }
+
+  /** Android 11+ 无线调试配对（配对码用完即焚，不写日志、不落盘）。 */
+  async pairWifi(address: string, pairingCode: string): Promise<{ ok: boolean; message: string }> {
+    await this.ensureAdbServer()
+    try {
+      const { stdout, stderr } = await this.execGlobalAdb(['pair', address, pairingCode], {
+        timeout: 20_000,
+        redactValues: [pairingCode],
+      })
+      const combined = `${stdout}\n${stderr}`.trim()
+      if (/successfully paired/iu.test(combined)) {
+        return { ok: true, message: `已配对 ${address}` }
+      }
+      return {
+        ok: false,
+        message: combined.replaceAll(pairingCode, '******') || `配对 ${address} 失败`,
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return { ok: false, message: message.replaceAll(pairingCode, '******') || '无线配对失败' }
+    }
+  }
+
+  /** 连接 Wi-Fi ADB 设备（adb connect 返回码可能为 0，需检查 stdout 判断成败）。 */
+  async connectWifi(address: string): Promise<{ ok: boolean; message: string }> {
+    await this.ensureAdbServer()
+    try {
+      const { stdout, stderr } = await this.execGlobalAdb(['connect', address], {
+        timeout: 15_000,
+      })
+      const combined = `${stdout}\n${stderr}`.trim()
+      if (/^(?:already )?connected to\b/imu.test(combined)) {
+        return { ok: true, message: `已连接 ${address}` }
+      }
+      return {
+        ok: false,
+        message: combined || `无法连接到 ${address}，请确认连接端口与局域网互通`,
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : `连接 ${address} 失败`,
+      }
+    }
+  }
+
+  /** 断开 Wi-Fi ADB 设备连接。 */
+  async disconnectWifi(address: string): Promise<{ ok: boolean; message: string }> {
+    await this.ensureAdbServer()
+    try {
+      const { stdout, stderr } = await this.execGlobalAdb(['disconnect', address], {
+        timeout: 10_000,
+      })
+      const combined = `${stdout}\n${stderr}`.trim()
+      return { ok: true, message: combined || `已断开 ${address}` }
+    } catch (error) {
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : `断开 ${address} 失败`,
+      }
+    }
+  }
+
+  /** 将已连 USB 的设备切换到 adb tcpip 固定端口，并尽量读取其局域网 IPv4 方便连接。 */
+  async enableTcpip(
+    serial: string,
+    port = 5555,
+  ): Promise<{ ok: boolean; port: number; ip?: string; address?: string; message: string }> {
+    const online = await this.isSerialOnline(serial)
+    if (!online) {
+      return { ok: false, port, message: '设备未在线或未授权，请确认 USB 调试已允许' }
+    }
+    try {
+      await this.execAdbWithSerial(serial, ['tcpip', String(port)], { timeout: 15_000 })
+      const ip = await this.detectWifiIpv4(serial)
+      const address = ip ? `${ip}:${port}` : undefined
+      return {
+        ok: true,
+        port,
+        ...(ip ? { ip } : {}),
+        ...(address ? { address } : {}),
+        message: address
+          ? `已开启端口 ${port}，检测到局域网地址 ${address}`
+          : `已开启端口 ${port}，请在手机 Wi-Fi 详情查看局域网 IP 后连接`,
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        port,
+        message: error instanceof Error ? error.message : `开启 tcpip ${port} 失败`,
+      }
+    }
+  }
+
+  /** 读取手机当前 Wi-Fi 局域网 IPv4（仅辅助展示，失败返回 undefined）。 */
+  private async detectWifiIpv4(serial: string): Promise<string | undefined> {
+    try {
+      const { stdout } = await this.execAdbWithSerial(serial, ['shell', 'ip', 'route'], {
+        timeout: 5000,
+      })
+      const match = /\bsrc\s+(\d{1,3}(?:\.\d{1,3}){3})\b/u.exec(stdout)
+      if (match?.[1] && !match[1].startsWith('127.')) return match[1]
+    } catch {
+      // 尝试回退 getprop
+    }
+    try {
+      const { stdout } = await this.execAdbWithSerial(
+        serial,
+        ['shell', 'getprop', 'dhcp.wlan0.ipaddress'],
+        { timeout: 5000 },
+      )
+      const ip = stdout.trim()
+      if (/^\d{1,3}(?:\.\d{1,3}){3}$/u.test(ip) && !ip.startsWith('127.')) return ip
+    } catch {
+      // 忽略
+    }
+    return undefined
+  }
+
+  /** 为本地 PTY 构建 `adb -s <serial> shell` 启动参数（主进程校验 serial 且在线）。 */
+  async resolveAdbShellLaunch(serial: string): Promise<{
+    command: string
+    args: string[]
+    env: Record<string, string>
+    notice: string
+  }> {
+    if (!serial || /[\0\r\n\s]/.test(serial) || serial.startsWith('-')) {
+      throw new Error('无效的 Android 设备标识')
+    }
+    const adb = await this.discoverAdb()
+    const online = await this.isSerialOnline(serial)
+    if (!online) {
+      throw new Error(`设备 ${serial} 当前未在线或未授权，无法打开 ADB Shell`)
+    }
+    return {
+      command: adb,
+      args: ['-s', serial, 'shell'],
+      env: {},
+      notice: `已启动 ADB Shell（adb -s ${serial} shell）`,
+    }
   }
 
   /**

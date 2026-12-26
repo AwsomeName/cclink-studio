@@ -45,6 +45,7 @@ export function createHostsRuntime(runtime: CclinkStudioRuntimeState): RuntimeSe
         codexHostMachines: () => runtime.codexHostRemoteProvider?.listMachines() ?? [],
         onCodexHostAllowAiEnabled: (machineId) =>
           runtime.codexHostSessionService?.setChatEnabled(machineId, true),
+        activeAndroidSerial: () => runtime.activeDeviceManager?.getSerial() ?? null,
       })
       await service.load()
       runtime.hostService = service

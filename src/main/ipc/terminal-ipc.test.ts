@@ -313,6 +313,11 @@ describe('registerTerminalIpc', () => {
     )
 
     expect(await request({ hostId: '-oProxyCommand=x' })).toMatchObject({ success: false })
+    expect(await request({ hostId: 'android:-oEvil' })).toMatchObject({ success: false })
+    expect(await request({ hostId: 'android:192.168.31.104:41927' })).toMatchObject({
+      success: true,
+    })
+    expect(hostLaunch).toHaveBeenCalledWith('android:192.168.31.104:41927')
     await request({})
     expect(start.mock.calls.at(-1)![0]).not.toHaveProperty('launch')
 

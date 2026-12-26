@@ -3,8 +3,10 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SshHost } from '@shared/hosts'
+import { useAndroidStore } from '../../stores/android-store'
 import { useToastStore } from '../../components/common/Toast'
 import { AddEditSshHostDialog } from './AddEditSshHostDialog'
+import { ConnectAndroidDialog } from './ConnectAndroidDialog'
 import { HostAgentBanner } from './HostAgentBanner'
 import { HostAiConfirmDialog } from './HostAiConfirmDialog'
 import { HostOverview } from './HostOverview'
@@ -71,6 +73,7 @@ beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset()
   api.list.mockResolvedValue(snapshot(host))
   ;(window as unknown as { cclinkStudio: unknown }).cclinkStudio = { hosts: api }
+  useAndroidStore.getState().reset()
   useHostsStore.setState({
     ...useHostsStore.getInitialState(),
     snapshot: snapshot(host),
@@ -286,5 +289,93 @@ describe('hosts page', () => {
     expect(container.textContent).not.toContain('已交给 AI')
     await click(document.querySelector<HTMLElement>('[aria-label="交给 AI 使用"]')!)
     expect(useHostsStore.getState().dialog).toBeNull()
+  })
+
+  it('renders Android device overview safely without hijacking active device and supports remembered offline Wi-Fi reconnect', async () => {
+    const androidApi = {
+      getDeviceScreenState: vi.fn(async () => ({
+        serial: '192.168.31.104:41927',
+        state: 'unlocked',
+      })),
+      getHostsSnapshot: vi.fn(async () => ({
+        adbAvailable: true,
+        devices: [],
+        knownDevices: [],
+        activeSerial: null,
+      })),
+      pairWifi: vi.fn(async () => ({
+        success: true,
+        address: '192.168.31.88:37129',
+        message: '已配对 192.168.31.88:37129',
+      })),
+      connectWifi: vi.fn(async () => ({
+        success: true,
+        address: '192.168.31.88:43195',
+        message: '已连接 192.168.31.88:43195',
+        knownDevice: {
+          id: '33333333-3333-4333-8333-333333333333',
+          name: 'Vivo X100',
+          address: '192.168.31.88:43195',
+          note: '',
+          createdAt: '2026-12-27T00:00:00.000Z',
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        },
+      })),
+    }
+    ;(window as unknown as { cclinkStudio: unknown }).cclinkStudio = {
+      hosts: api,
+      android: androidApi,
+    }
+    useAndroidStore.getState().applyHostsSnapshot({
+      adbAvailable: true,
+      activeSerial: null,
+      devices: [
+        {
+          serial: '192.168.31.104:41927',
+          state: 'device',
+          isEmulator: false,
+          model: 'Pixel 8',
+          androidVersion: '15',
+          transport: 'wifi',
+        },
+      ],
+      knownDevices: [
+        {
+          id: '22222222-2222-4222-8222-222222222222',
+          name: 'OnePlus 12 · 展厅机',
+          address: '192.168.31.156:38412',
+          note: '离线记忆',
+          createdAt: '2026-12-27T00:00:00.000Z',
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        },
+      ],
+    })
+    useHostsStore.setState({ selectedId: 'android:192.168.31.104:41927' })
+    await render(
+      <>
+        <HostAgentBanner />
+        <HostOverview />
+      </>,
+    )
+    expect(container.textContent).toContain('安全浏览模式')
+    expect(container.textContent).toContain('未设为活跃')
+    expect(container.textContent).not.toContain('这台主机上的项目')
+
+    useHostsStore.setState({ selectedId: 'android-known:22222222-2222-4222-8222-222222222222' })
+    await render(<HostOverview />)
+    expect(container.textContent).toContain('OnePlus 12 · 展厅机')
+    expect(button('一键重连')).toBeTruthy()
+    expect(button('更新端口重连')).toBeTruthy()
+
+    await render(<ConnectAndroidDialog initialTab="wifi" />)
+    await type(field('配对地址'), '192.168.31.88:37129')
+    await type(field('配对码'), '482910')
+    await click(button('执行配对 (adb pair)'))
+    expect(androidApi.pairWifi).toHaveBeenCalledWith({
+      address: '192.168.31.88:37129',
+      pairingCode: '482910',
+    })
+    // 配对后一次性配对码自动清空
+    expect(field('配对码').value).toBe('')
   })
 })

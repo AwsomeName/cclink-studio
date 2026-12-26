@@ -50,6 +50,22 @@ const terminalSizeSchema = z
     rows: z.number().int().min(2).max(200),
   })
   .strict()
+const terminalHostIdSchema = z.union([
+  z.uuid(),
+  z
+    .string()
+    .min(9)
+    .max(256)
+    .refine(
+      (value) =>
+        value.startsWith('android:') &&
+        value.length > 'android:'.length &&
+        !/[\0\r\n\s]/.test(value) &&
+        !value.slice('android:'.length).startsWith('-'),
+      '无效的主机或 Android 设备标识',
+    ),
+])
+
 const terminalRuntimeSchema = z
   .object({
     location: z.enum(['local', 'remote']),
@@ -59,7 +75,7 @@ const terminalRuntimeSchema = z
     cwd: z.string().min(1).max(32_768).optional(),
     shell: z.string().min(1).max(4_096).optional(),
     endpointId: z.string().trim().min(1).max(256).optional(),
-    hostId: z.uuid().optional(),
+    hostId: terminalHostIdSchema.optional(),
   })
   .strict()
 const terminalPtyStartSchema = z

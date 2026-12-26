@@ -11,9 +11,17 @@ import { invokeIpcContract } from './ipc-contract-client'
 export const androidApi: AndroidApiContract = {
   reconnect: () => invokeIpcContract(androidIpc.reconnect),
   listPhysicalDevices: () => invokeIpcContract(androidIpc.listPhysicalDevices),
+  getHostsSnapshot: () => invokeIpcContract(androidIpc.getHostsSnapshot),
   getDiagnostics: () => invokeIpcContract(androidIpc.getDiagnostics),
   connectPhysical: (serial) => invokeIpcContract(androidIpc.connectPhysical, serial),
   disconnectPhysical: () => invokeIpcContract(androidIpc.disconnectPhysical),
+  pairWifi: (input) => invokeIpcContract(androidIpc.pairWifi, input),
+  connectWifi: (input) => invokeIpcContract(androidIpc.connectWifi, input),
+  disconnectWifi: (address) => invokeIpcContract(androidIpc.disconnectWifi, address),
+  enableTcpip: (input) => invokeIpcContract(androidIpc.enableTcpip, input),
+  upsertKnownDevice: (input) => invokeIpcContract(androidIpc.upsertKnownDevice, input),
+  removeKnownDevice: (id) => invokeIpcContract(androidIpc.removeKnownDevice, id),
+  getDeviceScreenState: (serial) => invokeIpcContract(androidIpc.getDeviceScreenState, serial),
   onStoreInstallProgress: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
       const message = parseAndroidEventMessage(value)

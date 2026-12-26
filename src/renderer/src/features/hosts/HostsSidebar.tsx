@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { IconPlus, IconRefresh, IconSettings } from '../../components/common/Icons'
+import { useAndroidStore } from '../../stores/android-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useCclinkStore } from '../../stores/cclink-store'
+import { refreshAndroidHostsSnapshot } from '../android/android-device-controller'
 import { filterHostEntries, useHostEntries, type HostEntry, type HostFilter } from './host-entries'
 import { useHostTerminalCounts } from './host-terminals'
 import { HostTags } from './HostTags'
@@ -13,11 +15,13 @@ const FILTERS: Array<[HostFilter, string]> = [
   ['all', '全部'],
   ['ssh', 'SSH'],
   ['collab', '远程协作'],
+  ['android', 'Android'],
   ['online', '在线'],
 ]
 
 function refreshAll(): void {
   void loadHosts().then(probeAllHosts)
+  void refreshAndroidHostsSnapshot().catch(() => undefined)
   useHostsStore.setState((state) => ({ collabRevision: state.collabRevision + 1 }))
   const cclink = useCclinkStore.getState()
   if (cclink.servers.length) void cclink.refreshServers()
@@ -30,10 +34,15 @@ export function HostsSidebar(): React.ReactElement {
   const error = useHostsStore((s) => s.error)
   const collabError = useHostsStore((s) => s.collab.error)
   const sshpass = useHostsStore((s) => s.snapshot?.sshpass.available)
+  const adbAvailable = useAndroidStore((s) => s.adbAvailable)
+  const knownAndroidNotice = useAndroidStore((s) => s.knownDevicesNotice)
   const [filter, setFilter] = useState<HostFilter>('all')
   const [query, setQuery] = useState('')
   const remote = entries.filter((entry) => !entry.local)
   const shown = filterHostEntries(entries, filter, query)
+  const shownAndroid = shown.filter((entry) => Boolean(entry.android))
+  const shownRemote = shown.filter((entry) => !entry.local && !entry.android)
+  const shownLocal = shown.filter((entry) => entry.local)
 
   const group = (label: string, rows: HostEntry[]) =>
     rows.length > 0 && (
@@ -99,21 +108,30 @@ export function HostsSidebar(): React.ReactElement {
           </button>
         ))}
       </div>
-      <div className="hosts-actions">
+      <div className="hosts-actions-stack">
+        <div className="hosts-actions">
+          <button
+            type="button"
+            className="hosts-btn primary"
+            onClick={() => openHostDialog({ kind: 'add' })}
+          >
+            <IconPlus size={12} /> 添加 SSH
+          </button>
+          <button
+            type="button"
+            className="hosts-btn"
+            title="只读导入 ~/.ssh/config 中的主机"
+            onClick={() => openHostDialog({ kind: 'import' })}
+          >
+            导入 ssh config
+          </button>
+        </div>
         <button
           type="button"
-          className="hosts-btn primary"
-          onClick={() => openHostDialog({ kind: 'add' })}
+          className="hosts-btn hosts-btn-android"
+          onClick={() => openHostDialog({ kind: 'connect-android', tab: 'wifi' })}
         >
-          <IconPlus size={12} /> 添加 SSH
-        </button>
-        <button
-          type="button"
-          className="hosts-btn"
-          title="只读导入 ~/.ssh/config 中的主机"
-          onClick={() => openHostDialog({ kind: 'import' })}
-        >
-          导入 ssh config
+          <IconPlus size={12} /> 连接 Android (ADB)
         </button>
       </div>
       {error && (
@@ -125,18 +143,28 @@ export function HostsSidebar(): React.ReactElement {
         </p>
       )}
       {collabError && <p className="hosts-muted hosts-note">CodexHost 列表：{collabError}</p>}
+      {knownAndroidNotice && <p className="hosts-muted hosts-note">{knownAndroidNotice}</p>}
       <div className="hosts-list">
-        {group(
-          '远程与 SSH 主机',
-          shown.filter((entry) => !entry.local),
+        {adbAvailable === false && (filter === 'all' || filter === 'android') && (
+          <div className="hosts-notice warn hosts-adb-degraded">
+            本机未检测到 <code>adb</code>，USB / Wi-Fi 手机发现已降级（不影响 SSH 主机）。
+            <button
+              type="button"
+              className="hosts-link"
+              onClick={() => openHostDialog({ kind: 'connect-android', tab: 'wifi' })}
+            >
+              安装说明
+            </button>
+          </div>
         )}
-        {group(
-          '本机',
-          shown.filter((entry) => entry.local),
-        )}
-        {!shown.length && <p className="hosts-empty">没有匹配的主机</p>}
+        {group('Android 设备', shownAndroid)}
+        {group('远程与 SSH 主机', shownRemote)}
+        {group('本机', shownLocal)}
+        {!shown.length && <p className="hosts-empty">没有匹配的主机或设备</p>}
         {!remote.length && !query && filter === 'all' && (
-          <p className="hosts-empty">还没有主机。添加 SSH 主机，或从 ssh config 导入。</p>
+          <p className="hosts-empty">
+            还没有主机或设备。可添加 SSH 主机、导入 ssh config，或连接 Android 真机。
+          </p>
         )}
       </div>
       <footer>
@@ -147,18 +175,32 @@ export function HostsSidebar(): React.ReactElement {
         >
           <IconSettings size={14} /> 主机设置
         </button>
-        {sshpass !== undefined && (
-          <span
-            className={sshpass ? 'hosts-ok' : 'hosts-warn'}
-            title={
-              sshpass
-                ? 'PATH 中检测到 sshpass，可用已保存的密码登录'
-                : '没有检测到 sshpass。密钥登录不受影响，密码登录需在终端里手动输入'
-            }
-          >
-            sshpass {sshpass ? '就绪' : '未安装'}
-          </span>
-        )}
+        <span className="hosts-footer-statuses">
+          {sshpass !== undefined && (
+            <span
+              className={sshpass ? 'hosts-ok' : 'hosts-warn'}
+              title={
+                sshpass
+                  ? 'PATH 中检测到 sshpass，可用已保存的密码登录'
+                  : '没有检测到 sshpass。密钥登录不受影响，密码登录需在终端里手动输入'
+              }
+            >
+              sshpass {sshpass ? '就绪' : '未安装'}
+            </span>
+          )}
+          {adbAvailable !== null && (
+            <span
+              className={adbAvailable ? 'hosts-ok' : 'hosts-warn'}
+              title={
+                adbAvailable
+                  ? '已检测到本机 adb，支持 USB 与 Wi-Fi ADB 真机连接'
+                  : '本机未检测到 adb，Android 真机功能已降级'
+              }
+            >
+              adb {adbAvailable ? '就绪' : '未检测到'}
+            </span>
+          )}
+        </span>
       </footer>
     </section>
   )

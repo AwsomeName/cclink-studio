@@ -1,5 +1,10 @@
 import { create } from 'zustand'
-import type { AndroidDeviceInfo, PhysicalDevice } from '@shared/ipc/android'
+import type {
+  AndroidDeviceInfo,
+  AndroidHostsSnapshot,
+  KnownAndroidDevice,
+  PhysicalDevice,
+} from '@shared/ipc/android'
 
 /** 应用商店引导安装阶段 */
 export type StoreInstallPhase = 'idle' | 'installing' | 'done' | 'failed'
@@ -13,7 +18,7 @@ export type PhysicalDeviceInfo = PhysicalDevice
 /**
  * Android Store
  *
- * 管理 Android 设备状态。当前主流程只连接物理真机。
+ * 管理 Android 设备状态（「主机管理」与「我的公司」共用同一状态源）。
  */
 interface AndroidState {
   /** 设备信息 */
@@ -29,8 +34,16 @@ interface AndroidState {
   }
   /** 当前活跃设备类型（physical / null） */
   deviceMode: DeviceMode
+  /** 当前全局活跃真机 serial（与主进程 ActiveDeviceManager 保持同步） */
+  activeSerial: string | null
+  /** 本机是否检测到 adb（null 表示尚未检测） */
+  adbAvailable: boolean | null
   /** 发现的物理真机列表 */
   physicalDevices: PhysicalDeviceInfo[]
+  /** 已知 Wi-Fi 设备备注与上次地址 */
+  knownDevices: KnownAndroidDevice[]
+  /** 已知设备文件损坏恢复提示 */
+  knownDevicesNotice?: string
 
   // Actions
   setDeviceInfo: (info: AndroidState['deviceInfo']) => void
@@ -38,7 +51,9 @@ interface AndroidState {
   setScreenSize: (size: { width: number; height: number } | null) => void
   setStoreInstall: (state: { phase: StoreInstallPhase; message?: string }) => void
   setDeviceMode: (mode: DeviceMode) => void
+  setActiveSerial: (serial: string | null) => void
   setPhysicalDevices: (devices: PhysicalDeviceInfo[]) => void
+  applyHostsSnapshot: (snapshot: AndroidHostsSnapshot) => void
   reset: () => void
 }
 
@@ -48,7 +63,11 @@ const initialState = {
   screenSize: null,
   storeInstall: { phase: 'idle' as StoreInstallPhase },
   deviceMode: null as DeviceMode,
+  activeSerial: null as string | null,
+  adbAvailable: null as boolean | null,
   physicalDevices: [],
+  knownDevices: [],
+  knownDevicesNotice: undefined as string | undefined,
 }
 
 export const useAndroidStore = create<AndroidState>((set) => ({
@@ -59,6 +78,16 @@ export const useAndroidStore = create<AndroidState>((set) => ({
   setScreenSize: (size) => set({ screenSize: size }),
   setStoreInstall: (storeInstall) => set({ storeInstall }),
   setDeviceMode: (mode) => set({ deviceMode: mode }),
+  setActiveSerial: (activeSerial) => set({ activeSerial }),
   setPhysicalDevices: (physicalDevices) => set({ physicalDevices }),
+  applyHostsSnapshot: (snapshot) =>
+    set((current) => ({
+      adbAvailable: snapshot.adbAvailable,
+      physicalDevices: snapshot.devices.filter((item) => !item.isEmulator),
+      knownDevices: snapshot.knownDevices,
+      knownDevicesNotice: snapshot.knownDevicesNotice,
+      activeSerial: snapshot.activeSerial,
+      deviceMode: snapshot.activeSerial ? 'physical' : current.mirrorConnected ? current.deviceMode : null,
+    })),
   reset: () => set(initialState),
 }))

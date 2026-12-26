@@ -5,6 +5,7 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { useWorkspaceOpenStore } from '../workspace-open/workspace-open-store'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { AndroidHostOverview } from './AndroidHostOverview'
 import { sshTarget, useHostProjects, useSelectedHostEntry, type HostEntry } from './host-entries'
 import { closeHostTerminals, openHostTerminal, useHostTerminalCounts } from './host-terminals'
 import { hostErrorText, loadHosts, openHostDialog, probeHost, useHostsStore } from './hosts-store'
@@ -57,6 +58,9 @@ function Overview({ entry }: { entry: HostEntry }): React.ReactElement {
   const { ssh, codexhost, cclink, share } = entry
   const terminals = useHostTerminalCounts()[entry.id] ?? 0
   const [busy, run] = useAction()
+  if (entry.android) {
+    return <AndroidHostOverview entry={entry} busy={busy} run={run} />
+  }
   const terminal = () => run(() => openHostTerminal(entry.id, entry.name))
 
   async function remove(): Promise<void> {

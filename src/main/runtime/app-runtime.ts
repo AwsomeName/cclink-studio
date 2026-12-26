@@ -24,6 +24,7 @@ import type { AdbBridge } from '../android/adb-bridge'
 import type { AgentDeviceManager } from '../android/agent-device-manager'
 import type { ActiveDeviceManager } from '../android/active-device-manager'
 import type { PhysicalDeviceManager } from '../android/physical-device-manager'
+import type { KnownAndroidStore } from '../android/known-android-store'
 import type { ScrcpyBridge } from '../android/scrcpy-bridge'
 import type { SettingsService } from '../settings/settings-service'
 import type {
@@ -121,6 +122,7 @@ export interface CclinkStudioRuntimeState {
   adbBridge: AdbBridge | null
   activeDeviceManager: ActiveDeviceManager | null
   physicalDeviceManager: PhysicalDeviceManager | null
+  knownAndroidStore: KnownAndroidStore | null
   agentDeviceManager: AgentDeviceManager | null
   scrcpyBridge: ScrcpyBridge | null
   settingsService: SettingsService | null
@@ -249,6 +251,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     adbBridge: null,
     activeDeviceManager: null,
     physicalDeviceManager: null,
+    knownAndroidStore: null,
     agentDeviceManager: null,
     scrcpyBridge: null,
     settingsService: null,

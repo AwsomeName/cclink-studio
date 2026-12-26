@@ -301,7 +301,7 @@ export function AndroidDisplay(): React.JSX.Element {
       >
         <div style={{ marginBottom: '12px' }}>未连接 Android 真机</div>
         <div style={{ fontSize: '12px', color: '#888', maxWidth: '420px', lineHeight: 1.6 }}>
-          请在设置页扫描并连接自己的 USB 或 Wi-Fi ADB 真机。
+          请在顶栏「主机」工作台连接自己的 USB 或 Wi-Fi ADB 真机。
         </div>
       </CenterMessage>
     )

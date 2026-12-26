@@ -9,6 +9,12 @@ import {
   type RemoteWorkspaceRef,
 } from '@shared/workspace-ref'
 import { isFixedSpacePath } from '@shared/fixed-spaces'
+import type {
+  AndroidTransport,
+  KnownAndroidDevice,
+  PhysicalDevice,
+} from '@shared/ipc/android'
+import { useAndroidStore } from '../../stores/android-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
@@ -18,7 +24,17 @@ import {
 } from '../codexhost-workspace/codexhost-workspace-picker-model'
 import { useHostsStore } from './hosts-store'
 
-export type HostStatus = 'online' | 'offline' | 'checking' | 'unknown'
+export type HostStatus = 'online' | 'offline' | 'checking' | 'unauthorized' | 'unknown'
+
+export interface HostAndroidEntry {
+  serial: string
+  transport: AndroidTransport
+  state: 'device' | 'unauthorized' | 'offline'
+  active: boolean
+  model?: string
+  androidVersion?: string
+  known?: KnownAndroidDevice
+}
 
 /** One row of the hosts page. Every field is derived; the owners keep the facts. */
 export interface HostEntry {
@@ -32,6 +48,7 @@ export interface HostEntry {
   codexhost?: { machine: CodexHostMachine; probe?: MachineProbeState; policy: CodexHostPolicy }
   cclink?: { server: CclinkServer; stale: boolean }
   share?: PairedDevice
+  android?: HostAndroidEntry
 }
 
 type Status = Pick<HostEntry, 'status' | 'statusText'>
@@ -45,6 +62,10 @@ interface Sources {
   servers: CclinkServer[]
   serversStale: boolean
   shares: PairedDevice[]
+  androidDevices?: PhysicalDevice[]
+  knownAndroidDevices?: KnownAndroidDevice[]
+  activeAndroidSerial?: string | null
+  adbAvailable?: boolean | null
 }
 
 function sshStatus(probe: Sources['probes'][string] | undefined): Status {
@@ -70,6 +91,21 @@ function serverStatus(server: CclinkServer, stale: boolean): Status {
   return server.status === 'online'
     ? { status: 'online', statusText: '在线' }
     : { status: 'offline', statusText: '离线' }
+}
+
+function inferTransport(serial: string, transport?: AndroidTransport): AndroidTransport {
+  if (transport) return transport
+  if (serial.includes('._adb-tls-connect._tcp')) return 'wifi'
+  if (/^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+):\d{1,5}$/u.test(serial)) return 'wifi'
+  return 'usb'
+}
+
+export function isAndroidHostId(id: string): boolean {
+  return id.startsWith('android:') || id.startsWith('android-known:')
+}
+
+export function androidSerialFromHostId(id: string): string | null {
+  return id.startsWith('android:') ? id.slice('android:'.length) : null
 }
 
 export function sshTarget(host: SshHost): string {
@@ -146,6 +182,86 @@ export function buildHostEntries(sources: Sources): HostEntry[] {
       statusText: share.online ? '在线' : '离线',
       share,
     })
+
+  // Android 设备只读投影：实时在线/待授权/离线设备 + 已记忆但当前未连上的 Wi-Fi 设备
+  const knownByAddress = new Map(
+    (sources.knownAndroidDevices ?? []).map((item) => [item.address, item]),
+  )
+  const seenAddresses = new Set<string>()
+  const adbReady = sources.adbAvailable !== false
+  for (const device of sources.androidDevices ?? []) {
+    if (device.isEmulator) continue
+    const transport = inferTransport(device.serial, device.transport)
+    const known = knownByAddress.get(device.serial)
+    if (known) seenAddresses.add(known.address)
+    const state =
+      device.state === 'device'
+        ? 'device'
+        : device.state === 'unauthorized'
+          ? 'unauthorized'
+          : 'offline'
+    const status: HostStatus = !adbReady
+      ? 'offline'
+      : state === 'device'
+        ? 'online'
+        : state === 'unauthorized'
+          ? 'unauthorized'
+          : 'offline'
+    const statusText = !adbReady
+      ? 'adb 不可用'
+      : state === 'device'
+        ? transport === 'wifi'
+          ? '在线 · Wi-Fi'
+          : '在线 · USB'
+        : state === 'unauthorized'
+          ? '待授权 · USB'
+          : '离线'
+    const fallbackName =
+      device.model?.trim() ||
+      (state === 'unauthorized' ? `Android 设备（待授权）` : device.serial)
+    entries.push({
+      id: 'android:' + device.serial,
+      name: known?.name || fallbackName,
+      local: false,
+      subtitle: `${transport === 'wifi' ? 'Wi-Fi' : 'USB'} · ${device.serial}`,
+      status,
+      statusText,
+      android: {
+        serial: device.serial,
+        transport,
+        state,
+        active: Boolean(
+          adbReady && state === 'device' && sources.activeAndroidSerial === device.serial,
+        ),
+        ...(device.model || known?.model ? { model: device.model || known?.model } : {}),
+        ...(device.androidVersion || known?.androidVersion
+          ? { androidVersion: device.androidVersion || known?.androidVersion }
+          : {}),
+        ...(known ? { known } : {}),
+      },
+    })
+  }
+  for (const known of sources.knownAndroidDevices ?? []) {
+    if (seenAddresses.has(known.address)) continue
+    entries.push({
+      id: 'android-known:' + known.id,
+      name: known.name,
+      local: false,
+      subtitle: `Wi-Fi · ${known.address}`,
+      status: 'offline',
+      statusText: adbReady ? '离线 · 已记忆' : 'adb 不可用',
+      android: {
+        serial: known.address,
+        transport: 'wifi',
+        state: 'offline',
+        active: false,
+        ...(known.model ? { model: known.model } : {}),
+        ...(known.androidVersion ? { androidVersion: known.androidVersion } : {}),
+        known,
+      },
+    })
+  }
+
   entries.push({
     id: LOCAL_HOST_ID,
     name: '本机',
@@ -157,7 +273,7 @@ export function buildHostEntries(sources: Sources): HostEntry[] {
   return entries
 }
 
-export type HostFilter = 'all' | 'ssh' | 'collab' | 'online'
+export type HostFilter = 'all' | 'ssh' | 'collab' | 'android' | 'online'
 
 export function filterHostEntries(
   entries: HostEntry[],
@@ -168,12 +284,19 @@ export function filterHostEntries(
   return entries.filter((entry) => {
     if (filter === 'ssh' && !entry.ssh) return false
     if (filter === 'collab' && !entry.codexhost && !entry.cclink && !entry.share) return false
+    if (filter === 'android' && !entry.android) return false
     if (filter === 'online' && entry.status !== 'online') return false
     return (
       !text ||
-      [entry.name, entry.subtitle, entry.ssh?.alias, entry.ssh?.note].some((value) =>
-        value?.toLowerCase().includes(text),
-      )
+      [
+        entry.name,
+        entry.subtitle,
+        entry.ssh?.alias,
+        entry.ssh?.note,
+        entry.android?.serial,
+        entry.android?.model,
+        entry.android?.known?.note,
+      ].some((value) => value?.toLowerCase().includes(text))
     )
   })
 }
@@ -185,6 +308,10 @@ export function useHostEntries(): HostEntry[] {
   const collab = useHostsStore((s) => s.collab)
   const servers = useCclinkStore((s) => s.servers)
   const serversStale = useCclinkStore((s) => s.serversStale)
+  const androidDevices = useAndroidStore((s) => s.physicalDevices)
+  const knownAndroidDevices = useAndroidStore((s) => s.knownDevices)
+  const activeAndroidSerial = useAndroidStore((s) => s.activeSerial)
+  const adbAvailable = useAndroidStore((s) => s.adbAvailable)
   return useMemo(
     () =>
       buildHostEntries({
@@ -196,8 +323,23 @@ export function useHostEntries(): HostEntry[] {
         shares: collab.shares,
         servers,
         serversStale,
+        androidDevices,
+        knownAndroidDevices,
+        activeAndroidSerial,
+        adbAvailable,
       }),
-    [hosts, codexHostPolicies, probes, collab, servers, serversStale],
+    [
+      hosts,
+      codexHostPolicies,
+      probes,
+      collab,
+      servers,
+      serversStale,
+      androidDevices,
+      knownAndroidDevices,
+      activeAndroidSerial,
+      adbAvailable,
+    ],
   )
 }
 

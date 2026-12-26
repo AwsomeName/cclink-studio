@@ -4,6 +4,7 @@ import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import { isTerminalFinalStatus } from '@shared/terminal'
 import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
 import type { Tab } from '../../types'
+import { useAndroidStore } from '../../stores/android-store'
 import { useTabStore } from '../../stores/tab-store'
 import { isTerminalAccessEnded, useTerminalStore } from '../../stores/terminal-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -11,11 +12,13 @@ import { isHostsWorkspace } from '../workspace-open/fixed-spaces-store'
 import { ensureTerminalAvailable } from '../workspace-open/project-tools'
 import { buildTerminalTabDraft, buildTerminalTabDraftFromSession } from '../../utils/terminal-tab'
 import { recordTerminalLifecycleEvent } from '../../utils/terminal-lifecycle'
+import { androidSerialFromHostId } from './host-entries'
 import { currentHostId, selectHost } from './navigation'
 import { useHostsStore } from './hosts-store'
 
-function terminalTitle(name: string, tabs: Tab[], local: boolean): string {
-  const base = `${name} · ${local ? '终端' : 'SSH'}`
+function terminalTitle(name: string, tabs: Tab[], mode: 'local' | 'ssh' | 'android'): string {
+  const suffix = mode === 'local' ? '终端' : mode === 'android' ? 'ADB Shell' : 'SSH'
+  const base = `${name} · ${suffix}`
   const used = new Set(tabs.map((tab) => tab.title))
   if (!used.has(base)) return base
   let index = 2
@@ -27,17 +30,30 @@ function tabsOfHost(tabs: Tab[], id: string): Tab[] {
   return tabs.filter((tab) => tab.type === 'terminal' && tab.tabScope === hostScope(id))
 }
 
-/** Opens a Tab in the shared local terminal; main turns the host id into the ssh command. */
+/** Opens a Tab in the shared local terminal; main turns the host id into the ssh or adb shell command. */
 export async function openHostTerminal(id: string, name: string): Promise<void> {
   const local = id === LOCAL_HOST_ID
-  if (!local && !useHostsStore.getState().snapshot?.hosts.some((host) => host.id === id))
+  const androidSerial = androidSerialFromHostId(id)
+  if (androidSerial) {
+    const android = useAndroidStore.getState()
+    if (android.adbAvailable === false) throw new Error('未检测到本机 adb，无法打开 ADB Shell')
+    const online = android.physicalDevices.some(
+      (device) => device.serial === androidSerial && device.state === 'device',
+    )
+    if (!online) throw new Error('该 Android 设备未在线或未授权，无法打开 ADB Shell')
+  } else if (!local && !useHostsStore.getState().snapshot?.hosts.some((host) => host.id === id)) {
     throw new Error('这台主机还没有 SSH 信息')
+  }
   const ref = await ensureTerminalAvailable()
   if (!isHostsWorkspace(ref)) throw new Error('已离开主机页，请重试')
   selectHost(id, name)
   const draft = buildTerminalTabDraft(ref)
   if (!local) draft.terminal.runtime = { ...draft.terminal.runtime, hostId: id }
-  draft.title = terminalTitle(name, tabsOfHost(useTabStore.getState().tabs, id), local)
+  draft.title = terminalTitle(
+    name,
+    tabsOfHost(useTabStore.getState().tabs, id),
+    local ? 'local' : androidSerial ? 'android' : 'ssh',
+  )
   useTabStore.getState().openTab(draft)
   if (useTabStore.getState().getActiveTab()?.terminal?.sessionId !== draft.terminal.sessionId)
     throw new Error('终端未打开，主机或标签已切换')
@@ -47,6 +63,14 @@ export async function openHostTerminal(id: string, name: string): Promise<void> 
 export async function openCurrentHostTerminal(): Promise<void> {
   const id = currentHostId()
   if (id === undefined) throw new Error('请先选择主机')
+  const androidSerial = androidSerialFromHostId(id)
+  if (androidSerial) {
+    const android = useAndroidStore.getState()
+    const known = android.knownDevices.find((item) => item.address === androidSerial)
+    const live = android.physicalDevices.find((item) => item.serial === androidSerial)
+    await openHostTerminal(id, known?.name || live?.model || androidSerial)
+    return
+  }
   const host = useHostsStore.getState().snapshot?.hosts.find((item) => item.id === id)
   await openHostTerminal(id, id === LOCAL_HOST_ID ? '本机' : (host?.name ?? ''))
 }
@@ -116,7 +140,7 @@ export async function restoreHostTerminals(
       title: terminalTitle(
         names[id]!,
         tabsOfHost(useTabStore.getState().tabs, id),
-        id === LOCAL_HOST_ID,
+        id === LOCAL_HOST_ID ? 'local' : id.startsWith('android:') ? 'android' : 'ssh',
       ),
     })
   }
