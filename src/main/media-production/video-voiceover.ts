@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MediaProjectOperationResult } from '../../shared/media-production/media-project-types'
 import type { MediaProjectService } from './media-project-service'
 import type { MediaAssetService } from './media-asset-service'
-import type { VideoVoiceInput } from '../../shared/media-production/video-creation'
+import { trimClip, type VideoVoiceInput } from '../../shared/media-production/video-creation'
 import {
   patchVersionSlice,
   resolveVersionSlice,
@@ -81,7 +82,12 @@ export async function createVoiceover(
       if (!result.success) return result
       const audio = result.asset
       const withPatchedSlice = patchVersionSlice(project, versionId, {
-        scenes: slice.scenes.map((s, i) => ({ ...s, durationSeconds: durations[i] })),
+        scenes: slice.scenes.map((s, i) => ({
+          ...s,
+          durationSeconds: durations[i],
+          ...(s.clip ? { clip: trimClip(s.clip, s.clip.start, s.clip.start + durations[i]) } : {}),
+        })),
+        settings: { ...slice.settings, audioMuted: false },
       })
       return projects.save({
         workspacePath,
@@ -91,7 +97,11 @@ export async function createVoiceover(
           versions: [
             ...(withPatchedSlice.versions ?? []),
             {
+              id: randomUUID(),
               label: '配音前 · v' + project.revision,
+              platform: slice.platform,
+              aspectRatio: slice.aspectRatio,
+              createdAt: Date.now(),
               scenes: slice.scenes,
               settings: slice.settings,
             },

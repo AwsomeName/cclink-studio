@@ -1509,6 +1509,21 @@ export function VideoEditor({
                             },
                           )
                           update(nextProject, true)
+                        } else if (
+                          asset?.kind === 'video' &&
+                          scene &&
+                          Number.isFinite(realDuration) &&
+                          realDuration >= 0.1 &&
+                          clip.start + scene.durationSeconds > realDuration + 0.05
+                        ) {
+                          const clamped = Math.max(0.1, rounded(realDuration - clip.start))
+                          editScene(
+                            {
+                              durationSeconds: clamped,
+                              clip: trimClip(clip, clip.start, clip.start + clamped),
+                            },
+                            true,
+                          )
                         }
                       }}
                       onTimeUpdate={(e) => {
