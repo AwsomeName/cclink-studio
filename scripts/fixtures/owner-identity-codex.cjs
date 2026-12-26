@@ -21,6 +21,26 @@ const tool = (name, args) => call('tools/call', { name, arguments: args })
 async function reply(input, parts) {
   const setup = JSON.parse(readFileSync(join(process.env.CODEX_HOME, 'scenario.json')))
   if (setup.projectAffair) {
+    if (input.includes('交办代码执行者。') || input.includes('交办代码独立验收员。')) {
+      const data = JSON.parse(input.split('\n').find((x) => x.startsWith('{"goal":')))
+      appendFileSync(
+        join(process.env.CODEX_HOME, 'code-trace'),
+        JSON.stringify({ thread, evaluate: !!data.diff }) + '\n',
+      )
+      if (!data.diff) {
+        assert.equal(data.files[0].name, 'sum.js')
+        const value = data.feedback.includes('test exit 9') ? 3 : 2
+        return JSON.stringify({ edits: [{ path: 'sum.js', before: '= 1', after: '= ' + value }] })
+      }
+      assert.ok(data.diff.includes('+module.exports = 3'))
+      assert.deepEqual(
+        data.gates.map((g) => g.exitCode),
+        [0, 0],
+      )
+      return JSON.stringify({
+        checks: data.checks.map((_, index) => ({ index, pass: true, reason: '核对差异与退出码' })),
+      })
+    }
     const exec = input.includes('交办执行者。')
     if (exec || input.includes('交办独立验收员。')) {
       const data = JSON.parse(input.split('\n').find((x) => x.startsWith('{"goal":')))

@@ -210,6 +210,7 @@ export interface Tab {
       title?: string
       goal?: string
       acceptance?: string
+      codePaths?: string
       plan?: { id: string; hash: string; text: string }
     }
     recipeId?: string

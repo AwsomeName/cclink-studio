@@ -1,3 +1,4 @@
+import { codeInput, codePaths, type CodeSpec, type CodeAttempt } from './project-code'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -16,7 +17,10 @@ export interface Checkpoint {
   stalls: number
   passed: number[]
   feedback: string
-  phase: 'execute' | 'review' | 'pause' | 'decision' | 'done'
+  change?: CodeAttempt
+  awaitingReview?: boolean
+  reviewed?: boolean
+  phase: 'approval' | 'applying' | 'execute' | 'review' | 'pause' | 'decision' | 'done'
   message: string
   candidate?: Candidate
   previous?: Candidate
@@ -28,6 +32,7 @@ interface Receipt {
   hash: string
 }
 export interface Loaded extends ResearchInput {
+  code?: CodeSpec
   scope: string
   revision: string
   receipt: Receipt | null
@@ -42,6 +47,8 @@ function identity(root: string, id: string) {
 }
 export function progress(state: Checkpoint, total: number) {
   const label = {
+    approval: '待审阅',
+    applying: '核对合入结果',
     execute: '执行中',
     review: '独立验收中',
     decision: '待你决定',
@@ -62,6 +69,7 @@ export function progress(state: Checkpoint, total: number) {
         state.stalls +
         '/2',
       state.message,
+      state.change?.gates.map((g) => g.name + ' exit ' + g.exitCode).join(' · '),
       state.output ? '[打开报告](' + state.output.key + ')' : '',
       '[工作记录](记录.md)',
     ]
@@ -88,9 +96,21 @@ export class ProjectJournal {
   }
   async load(root: string, task: ProjectAffairSnapshot): Promise<Loaded> {
     const key = identity(root, task.id)
-    const sources = await this.files.sources(task)
+    const paths = codePaths(task.plan)
+    if (paths) await this.files.authorizeCode(root, paths)
+    const coding = paths ? await codeInput(root, paths) : undefined
+    const sources = coding?.sources ?? (await this.files.sources(task))
     const version = (items: typeof sources) =>
-      digest(JSON.stringify([key, task.title, task.goal, task.hash, items]))
+      digest(
+        JSON.stringify([
+          key,
+          task.title,
+          task.goal,
+          task.hash,
+          items,
+          ...(coding ? [coding.code] : []),
+        ]),
+      )
     const scope = version(sources)
     const pins: (Receipt | null)[] = await readFile(join(this.receipts, key), 'utf8').then(
       (text) => JSON.parse(text),
@@ -111,6 +131,13 @@ export class ProjectJournal {
       sources,
       scope,
       ...instructions(task.plan),
+      ...(coding
+        ? {
+            code: coding.code,
+            steps: ['隔离修改、运行门禁并独立验收'],
+            criteria: [...instructions(task.plan).steps, ...instructions(task.plan).criteria],
+          }
+        : {}),
       receipt,
       revision: digest(JSON.stringify([scope, task.history])),
     }
@@ -123,7 +150,7 @@ export class ProjectJournal {
       // Only additive scope changes may keep verified steps. Re-evaluate the complete
       // report against all sources at the final gate, including the new material.
       const original = sources.filter((s) => state.sourceNames.includes(s.name))
-      if (state.phase !== 'done' && version(original) === state.scope) {
+      if (!coding && state.phase !== 'done' && version(original) === state.scope) {
         if (
           (await this.files.artifactText(task, state.snapshot)) !==
           this.snapshot({ ...input, sources: original })

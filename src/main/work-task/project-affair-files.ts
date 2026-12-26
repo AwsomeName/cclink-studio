@@ -135,6 +135,9 @@ export class ProjectAffairFiles {
       progress: progress.content,
     }
   }
+  async authorizeCode(root: string, paths: string[]) {
+    for (const name of paths) await this.files.assertWritableTarget(join(root, name))
+  }
   async sources(task: ProjectAffairSnapshot) {
     const dir = join(dirname(task.path), '证据')
     if (!(await checkDirectory(dir))) throw Error('请恢复交办下的证据目录')
@@ -205,7 +208,17 @@ export class ProjectAffairFiles {
         '方案.md': `# ${input.title}\n\n## 目标\n\n${input.goal}\n\n## 验收清单\n\n${input.acceptance
           .split(/\r?\n/)
           .map((line) => '- [ ] ' + line)
-          .join('\n')}\n\n## 执行计划\n\n1. 整理资料与要求\n2. 准备交付物\n3. 逐项核对验收清单\n`,
+          .join('\n')}\n\n${
+          input.codePaths
+            ? '## 代码修改\n\n' +
+              input.codePaths
+                .split(/\r?\n/)
+                .filter((x) => x.trim())
+                .map((x) => '- ' + x.trim())
+                .join('\n') +
+              '\n\n## 执行计划\n\n1. 在隔离副本中修改并验证代码'
+            : '## 执行计划\n\n1. 整理资料与要求\n2. 准备交付物\n3. 逐项核对验收清单'
+        }\n`,
         '进度.md':
           '# 进度\n\n手动讨论 · 尚未启动自动执行\n\n[方案](方案.md) · [工作记录](记录.md) · [产出](产出/)\n',
         '记录.md': `# 工作记录\n\n- ${this.now().toISOString()} · 用户创建交办\n`,

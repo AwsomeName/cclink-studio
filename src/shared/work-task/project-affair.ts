@@ -29,6 +29,7 @@ export interface CreateProjectAffair {
   title: string
   goal: string
   acceptance: string
+  codePaths?: string
 }
 export interface SaveProjectPlan {
   path: string
@@ -41,11 +42,13 @@ export interface ProjectAdvance {
   path: string
   id: string
   revision: string
-  action: 'single' | 'auto' | 'pause'
+  action: 'single' | 'auto' | 'pause' | 'reviewed' | 'reject' | 'merge' | 'reconcile'
+  reason?: string
 }
 export interface ProjectExecution {
   revision: string
-  status: 'ready' | 'running' | 'stopping' | 'paused' | 'decision' | 'done'
+  code?: CodeExecution
+  status: 'approval' | 'ready' | 'running' | 'stopping' | 'paused' | 'decision' | 'done'
   message: string
   step: number
   steps: string[]
@@ -56,4 +59,19 @@ export interface ProjectExecution {
   blocked?: string
   output?: string
   report?: string
+}
+
+export interface CodeGate {
+  name: 'typecheck' | 'test'
+  exitCode: number
+  detail: string
+}
+export interface CodeExecution {
+  base: string
+  commands: string[]
+  diff?: string
+  gates?: CodeGate[]
+  reviewed: boolean
+  merging: boolean
+  sensitive: boolean
 }

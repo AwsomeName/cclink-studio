@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 // Run against an isolated electron-vite build via DIARY_BUILD. No live account or model.
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
@@ -23,6 +24,35 @@ try {
   const page = await s.launch(env)
   const project = join(s.home, '眼镜')
   await mkdir(project)
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+      cwd: project,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+    })
+  const sum = join(project, 'sum.js')
+  const other = join(project, 'notes.txt')
+  git('init', '-q')
+  await writeFile(sum, 'module.exports = 1\n')
+  await writeFile(other, 'baseline')
+  await writeFile(
+    join(project, 'package.json'),
+    JSON.stringify({ scripts: { typecheck: 'node --check sum.js', test: 'node verify.cjs' } }),
+  )
+  await writeFile(join(project, 'verify.cjs'), "if(require('./sum.js')!==3)process.exit(9)")
+  git('add', '--', 'package.json', 'sum.js', 'notes.txt', 'verify.cjs')
+  git(
+    '-c',
+    'user.email=example@example.invalid',
+    '-c',
+    'user.name=example',
+    'commit',
+    '-qm',
+    'fixture',
+  )
+  await writeFile(other, 'staged')
+  git('add', '--', 'notes.txt')
+  await writeFile(other, 'untouched')
   await s.pickDirectory(project)
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
   await button('新建或打开项目').click()
@@ -158,6 +188,40 @@ try {
     ],
   )
   console.log('✓ 重启保留两次失败，仅重试未完成步骤，验收通过后可查原文和行号')
+  const click = async (name) =>
+    reopened.getByRole('button', { name, exact: true }).first().click({ timeout: 55000 })
+  await click('交办一件新事')
+  await reopened.getByLabel('标题', { exact: true }).fill('修复求和')
+  await reopened.getByLabel('要做什么', { exact: true }).fill('将返回值改为 3')
+  await reopened.getByLabel(/隔离改代码/).fill('sum.js')
+  await click('创建交办')
+  await click('确认方案并开始')
+  await click('审阅变更 Diff')
+  assert.equal(await readFile(sum, 'utf8'), 'module.exports = 1\n')
+  const merge = reopened.getByRole('button', { name: '确认合入主目录', exact: true })
+  assert.ok(await merge.isDisabled())
+  assert.match(await reopened.locator('.affair-patch').innerText(), /\+module.exports = 3/)
+  await click('我已审阅全部差异')
+  await click('确认合入主目录')
+  await reopened
+    .locator('.affair-decision[data-status="done"]')
+    .filter({ hasText: '已核对合入结果' })
+    .waitFor({ timeout: 35000 })
+  assert.equal(await readFile(sum, 'utf8'), 'module.exports = 3\n')
+  assert.equal(await readFile(other, 'utf8'), 'untouched')
+  assert.equal(git('show', ':notes.txt'), 'staged')
+  assert.equal(git('show', ':sum.js'), 'module.exports = 1\n')
+  assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1)
+  const trace = (await readFile(join(config, 'code-trace'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map((x) => JSON.parse(x))
+  assert.deepEqual(
+    trace.map((r) => r.evaluate),
+    [false, false, true],
+  )
+  assert.equal(new Set(trace.map((r) => r.thread)).size, 3)
+  console.log('✓ 隔离改代码、真实命令失败与重试、独立验收、审阅后确认合入，原修改及暂存区完整')
 } catch (e) {
   if (s?.page && !s.page.isClosed())
     console.error((await s.page.locator('body').innerText()).slice(-1400))

@@ -1,3 +1,14 @@
+import {
+  mergedBytes,
+  checkBase,
+  codePrompt,
+  codeReview,
+  codeReply,
+  testEdits,
+  applyCode,
+  passed,
+  modified,
+} from './project-code'
 import { randomUUID } from 'node:crypto'
 import type {
   ProjectAdvance,
@@ -40,6 +51,7 @@ function fail(state: Checkpoint, reason: string, passed: number[] = []) {
   if (improved) state.passed = passed
   state.stalls = improved ? 0 : state.stalls + 1
   state.phase = state.stalls >= 2 ? 'decision' : 'execute'
+  state.awaitingReview = false
   state.feedback = reason
   state.message = (state.stalls >= 2 ? '连续两次无新增核验成果，已停止。' : '') + reason
   state.previous = state.candidate ?? state.previous
@@ -88,21 +100,34 @@ export class ProjectAffairHarness {
             : 'running'
           : error || input.added
             ? 'decision'
-            : !state
-              ? 'ready'
-              : state.phase === 'done'
-                ? 'done'
-                : state.phase === 'decision'
-                  ? 'decision'
-                  : 'paused'
+            : state?.phase === 'approval'
+              ? 'approval'
+              : state?.phase === 'applying'
+                ? 'decision'
+                : !state
+                  ? 'ready'
+                  : state.phase === 'done'
+                    ? 'done'
+                    : state.phase === 'decision'
+                      ? 'decision'
+                      : 'paused'
         const execution: ProjectExecution = {
           revision: input.revision,
+          code: input.code
+            ? {
+                ...input.code,
+                reviewed: !!state?.reviewed,
+                merging: state?.phase === 'applying',
+                diff: state?.change?.diff,
+                gates: state?.change?.gates,
+              }
+            : undefined,
           status,
           steps: input.steps,
           step: state?.step ?? 0,
           stalls: state?.stalls ?? 0,
           attempt: state?.attempt ?? 0,
-          reviewing: !!state?.candidate && state.phase !== 'done',
+          reviewing: (!!state?.candidate || !!state?.awaitingReview) && state.phase !== 'done',
           sources: input.sources.map((s) => s.name),
           output: state?.output?.key,
           report: input.report,
@@ -111,7 +136,7 @@ export class ProjectAffairHarness {
               ? '新增只读资料「' + input.added.join('、') + '」，确认后从当前步骤继续。'
               : error) ??
             (interrupted
-              ? state.candidate
+              ? state.candidate || state.awaitingReview
                 ? '上轮中断，继续时先验收已有成果。'
                 : '上轮中断，继续时从未完成步骤开始。'
               : (state?.message ??
@@ -165,6 +190,67 @@ export class ProjectAffairHarness {
       const blocked = block(input)
       if (blocked) throw Error(blocked)
       const prev = current(input)
+      if (action === 'reconcile') {
+        if (!input.code || !prev?.change || prev.phase !== 'applying' || !prev.reviewed)
+          throw Error('没有中断的合入操作')
+        const applied = await mergedBytes(root, input.code, input.sources, prev.change)
+        prev.phase = applied ? 'done' : 'approval'
+        prev.reviewed = applied
+        prev.message = applied
+          ? '已核对原目录与审阅版本完全一致。'
+          : '原目录仍为基线，未再次合入。请重新审阅。'
+        await this.journal.commit(root, input, prev)
+        return
+      }
+      if (['reviewed', 'reject', 'merge'].includes(action)) {
+        if (!input.code || !prev?.change || prev.phase !== 'approval' || !passed(prev.change))
+          throw Error('没有本版已通过验收的差异')
+        if (action === 'reviewed') {
+          prev.reviewed = true
+          prev.message = '已审阅全部代码差异和门禁结果，等待本人确认。'
+        } else {
+          if (!prev.reviewed) throw Error('请先审阅本版差异')
+          if (action === 'reject') {
+            prev.reviewed = false
+            prev.phase = 'pause'
+            prev.output = undefined
+            prev.message = '已退回修改，未写入原目录。'
+            prev.feedback = request.reason || '用户退回本版，请重新检查方案并修订。'
+          } else {
+            await checkBase(root, input.code, input.sources)
+            prev.phase = 'applying'
+            prev.message = '已确认合入，如遇中断请核对原目录，不自动重放。'
+            const revision = await this.journal.commit(root, input, prev)
+            const pinned = await this.load(root, path)
+            if (pinned.revision !== revision || this.stopped) throw Error('确认版本变化，停止合入')
+            await applyCode(root, input.code, input.sources, prev.change, async () => {
+              const live = await this.files.read(root, path)
+              if (
+                this.stopped ||
+                live.id !== pinned.task.id ||
+                live.hash !== pinned.task.hash ||
+                live.title !== pinned.task.title ||
+                live.goal !== pinned.task.goal ||
+                live.history !== pinned.task.history
+              )
+                throw Error('确认版本已变化，停止合入')
+              await this.files.authorizeCode(
+                root,
+                input.sources.map((s) => s.name),
+              )
+            })
+            prev.phase = 'done'
+            prev.message = '已核对合入结果，原目录保留未暂存的代码改动。'
+            await this.journal.commit(root, pinned, prev)
+            return
+          }
+        }
+        await this.journal.commit(root, input, prev)
+        return
+      }
+      if (prev?.phase === 'approval' || prev?.phase === 'applying')
+        throw Error('请先处理当前合入审批')
+      if (input.code) await checkBase(root, input.code, input.sources)
       if (prev?.phase === 'done') throw Error('当前版本已通过验收')
       const state: Checkpoint = prev ??
         (input.added ? input.state : undefined) ?? {
@@ -189,7 +275,7 @@ export class ProjectAffairHarness {
         state.stalls = 0
         state.reviews = 0
       }
-      state.phase = state.candidate ? 'review' : 'execute'
+      state.phase = state.candidate || state.awaitingReview ? 'review' : 'execute'
       state.message =
         (action === 'single' ? '已确认手动单步' : '已确认自动推进') +
         ' · ' +
@@ -243,14 +329,21 @@ export class ProjectAffairHarness {
         )
         this.notify(root)
       }
-      if (state.phase === 'done' || state.phase === 'decision' || state.phase === 'pause') return
-      if (job.pause || (single && attempted && !state.candidate)) {
+      if (
+        state.phase === 'approval' ||
+        state.phase === 'applying' ||
+        state.phase === 'done' ||
+        state.phase === 'decision' ||
+        state.phase === 'pause'
+      )
+        return
+      if (job.pause || (single && attempted && !state.candidate && !state.awaitingReview)) {
         state.phase = 'pause'
         state.message = (job.pause ? '已暂停，未派发下一步。' : '手动单步结束。') + state.message
         await commit()
         return
       }
-      if (!state.candidate) {
+      if (!state.candidate && !state.awaitingReview) {
         state.attempt++
         state.message = '正在执行 · ' + input.steps[state.step]
         await commit()
@@ -263,7 +356,9 @@ export class ProjectAffairHarness {
         try {
           raw = await this.generate(
             'execute',
-            workPrompt(fresh, next.step, next.previous, next.feedback),
+            fresh.code
+              ? codePrompt(fresh, next.feedback, next.change)
+              : workPrompt(fresh, next.step, next.previous, next.feedback),
             signal,
           )
         } catch {
@@ -273,27 +368,73 @@ export class ProjectAffairHarness {
         let extra: { key: string; text: string } | undefined
         try {
           if (!raw) throw Error()
-          const result = readCandidate(raw)
-          if ('decision' in result) decide(next, '需要人工处理：' + result.decision)
-          else {
-            next.candidate = result
-            const verified = verifyQuotes(result, fresh.sources)
-            if (verified.error) fail(next, verified.error)
+          if (fresh.code) {
+            const result = codeReply(raw)
+            if ('decision' in result) decide(next, '需要人工处理：' + result.decision)
+            else if (result.edits.some((e) => !fresh.sources.some((s) => s.name === e.path)))
+              decide(next, '修改范围变化，已停止，请核对方案中的文件列表。')
             else {
-              next.phase = 'review'
-              next.message = '引文逐字核对通过，等待独立验收'
-              extra = {
-                key: '中间结果/' + randomUUID() + '.md',
-                text: reportText(fresh.task.title, result, fresh.sources),
+              if (job.pause) {
+                next.phase = 'pause'
+                next.message = '已暂停，尚未派发代码门禁。'
+              } else {
+                try {
+                  modified(fresh.sources, result.edits)
+                  const latest = await this.files.write(root, () => this.load(root, path))
+                  if (latest.revision !== revision) throw Error('授权版本已变化，未运行门禁')
+                  if (signal.aborted) return
+                  if (job.pause) throw Error('暂停期间不再派发门禁')
+                  next.change = await testEdits(
+                    root,
+                    fresh.code,
+                    fresh.sources,
+                    result.edits,
+                    signal,
+                  )
+                  if (signal.aborted) return
+                  const gates = next.change.gates
+                    .map((g) => g.name + ' exit ' + g.exitCode + ' ' + g.detail)
+                    .join('\n')
+                  if (!passed(next.change))
+                    fail(next, '门禁失败，请修复源文件并重新验证。\n' + gates)
+                  else {
+                    next.awaitingReview = true
+                    next.phase = 'review'
+                    next.message = '隔离门禁通过，等待独立验收。\n' + gates
+                  }
+                } catch (e) {
+                  if (signal.aborted) return
+                  if (message(e).startsWith('替换原文') || message(e) === '没有产生代码差异')
+                    fail(next, message(e))
+                  else decide(next, '隔离或门禁无法完成：' + message(e))
+                }
               }
-              next.message += ' · ' + extra.key
+            }
+          } else {
+            const result = readCandidate(raw)
+            if ('decision' in result) decide(next, '需要人工处理：' + result.decision)
+            else {
+              next.candidate = result
+              const verified = verifyQuotes(result, fresh.sources)
+              if (verified.error) fail(next, verified.error)
+              else {
+                next.phase = 'review'
+                next.message = '引文逐字核对通过，等待独立验收'
+                extra = {
+                  key: '中间结果/' + randomUUID() + '.md',
+                  text: reportText(fresh.task.title, result, fresh.sources),
+                }
+                next.message += ' · ' + extra.key
+              }
             }
           }
         } catch {
           fail(
             next,
             raw
-              ? '执行结果格式不符，请按约定返回带逐段引文的 JSON。'
+              ? fresh.code
+                ? '请按约定返回 JSON edits 数组。'
+                : '执行结果格式不符，请按约定返回带逐段引文的 JSON。'
               : '执行请求失败，请检查算力位和连接。',
           )
         }
@@ -303,20 +444,27 @@ export class ProjectAffairHarness {
       }
       attempted = true
       const draft = state.candidate
-      const gate = verifyQuotes(draft, input.sources)
-      if (gate.error) {
-        fail(state, gate.error)
-        await commit()
-        continue
+      const checks = input.code
+        ? [...input.criteria, '符合验收约定，未绕过门禁、削弱测试或引入额外副作用']
+        : required(input, state.step)
+      let prompt: string
+      if (input.code) {
+        if (!state.change || !passed(state.change)) throw Error('本版门禁未通过')
+        prompt = codeReview(input, state.change, checks)
+      } else {
+        if (!draft) throw Error('缺少待验成果')
+        const gate = verifyQuotes(draft, input.sources)
+        if (gate.error) {
+          fail(state, gate.error)
+          await commit()
+          continue
+        }
+        prompt = reviewPrompt(input, state.step, draft)
       }
       if (job.pause || signal.aborted) continue
-      const checks = required(input, state.step)
       let verdict
       try {
-        verdict = readVerdict(
-          await this.generate('evaluate', reviewPrompt(input, state.step, draft), signal),
-          checks.length,
-        )
+        verdict = readVerdict(await this.generate('evaluate', prompt, signal), checks.length)
       } catch {
         if (signal.aborted) return
         state.reviews++
@@ -345,6 +493,26 @@ export class ProjectAffairHarness {
       state.message =
         '独立验收通过。' +
         verdict.checks.map((c) => '「' + checks[c.index] + '」' + c.reason).join('\n')
+      if (input.code) {
+        state.awaitingReview = false
+        state.reviewed = false
+        state.phase = 'approval'
+        state.message += '\n请核对完整差异后决定是否合入。'
+        if (!state.change) throw Error('缺少待审阅差异')
+        const key = '产出/' + randomUUID() + '.md'
+        const text =
+          [
+            '# 隔离代码验收记录',
+            'Git 基线 ' + input.code.base,
+            ...state.change.gates.map((g) => g.name + ' exit ' + g.exitCode),
+            state.message,
+            '~~~diff\n' + state.change.diff + '~~~',
+          ].join('\n\n') + '\n'
+        state.output = { key, hash: digest(text) }
+        await commit({ key, text })
+        return
+      }
+      if (!draft) throw Error('缺少已验成果')
       if (state.step === input.steps.length - 1) {
         const text = reportText(input.task.title, draft, input.sources)
         const key = '产出/' + randomUUID() + '.md'
