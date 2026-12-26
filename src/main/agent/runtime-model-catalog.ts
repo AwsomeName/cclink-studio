@@ -356,6 +356,30 @@ export class RuntimeModelCatalogService {
       }
     }
 
+    // Third-party Anthropic-compatible providers (e.g. GLM/DeepSeek/Qwen) cannot use
+    // Anthropic's built-in Claude model catalog returned by Claude Code CLI.
+    if (!ownLogin && cfg.provider && cfg.provider !== 'anthropic') {
+      const configured = cfg.modelName?.trim()
+      if (configured && AGENT_MODEL_ID_PATTERN.test(configured)) {
+        return {
+          runtimeKey,
+          status: 'ready',
+          models: [
+            { id: configured, displayName: configured, group: '当前配置模型', isDefault: true },
+          ],
+          defaultModelId: configured,
+          fetchedAt,
+        }
+      }
+      return {
+        runtimeKey,
+        status: 'unavailable',
+        models: [],
+        error: '当前自定义模型服务未配置模型名称，请先在设置中填写。',
+        fetchedAt,
+      }
+    }
+
     try {
       const configDir = ownLogin ? undefined : cfg.claudeConfigDir || tmpdir()
       if (!ownLogin && configDir) prepareClaudeConfigDirectory(configDir)

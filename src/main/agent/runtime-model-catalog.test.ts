@@ -126,4 +126,28 @@ describe('RuntimeModelCatalogService', () => {
     expect((await service.listModels('codex')).status).toBe('ready')
     expect(probeCodex).toHaveBeenCalledTimes(2)
   })
+
+  it('returns only the configured model for non-Anthropic Studio Key providers without probing Claude models', async () => {
+    const startQuery = vi.fn()
+    const service = new RuntimeModelCatalogService({
+      getClaudeConfig: () => ({
+        claudeCodePath: '/fake/claude',
+        apiKey: 'sk-glm-test',
+        provider: 'glm',
+        modelName: 'glm-4-flash',
+      }),
+      claudeTransport: {
+        startQuery,
+        forkSession: vi.fn(),
+      },
+      now: () => 500,
+    })
+
+    const catalog = await service.listModels('claude-code')
+    expect(catalog.status).toBe('ready')
+    expect(catalog.models).toEqual([
+      { id: 'glm-4-flash', displayName: 'glm-4-flash', group: '当前配置模型', isDefault: true },
+    ])
+    expect(startQuery).not.toHaveBeenCalled()
+  })
 })

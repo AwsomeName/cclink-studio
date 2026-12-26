@@ -1505,7 +1505,9 @@ export function LocalAgentPanelController({
                     if (modelId) next[key] = modelId
                     else delete next[key]
                     void useSettingsStore.getState().updateSettings({ defaultRuntimeModels: next })
-                    setConversationModel(undefined, activeConversationId)
+                    if (activeConversation.modelOverride === modelId) {
+                      setConversationModel(undefined, activeConversationId)
+                    }
                   },
                 },
               }

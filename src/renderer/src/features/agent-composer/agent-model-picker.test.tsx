@@ -186,4 +186,44 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     expect(trigger.textContent).toContain('下轮 · Carbon High')
     expect(trigger.classList.contains('is-next-turn')).toBe(true)
   })
+
+  it('automatically retries loading when reopened after a failed probe', async () => {
+    listModels
+      .mockResolvedValueOnce({
+        runtimeKey: 'agy',
+        status: 'failed',
+        models: [],
+        error: '未登录',
+        fetchedAt: Date.now(),
+      })
+      .mockResolvedValueOnce({
+        runtimeKey: 'agy',
+        status: 'ready',
+        models: [{ id: 'gemini-4-neon-high', displayName: 'Gemini Neon (High)' }],
+        fetchedAt: Date.now(),
+      })
+
+    await act(async () => {
+      root.render(
+        <ToolbarHarness
+          model={{
+            runtimeKey: 'agy',
+            modelOverride: undefined,
+            defaultRuntimeModels: {},
+            running: false,
+            onSelectConversationModel: vi.fn(),
+            onSetDefaultModel: vi.fn(),
+          }}
+        />,
+      )
+    })
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-agent-action="modelPicker"]')!
+    await act(async () => trigger.click())
+    expect(listModels).toHaveBeenCalledTimes(1)
+    await act(async () => trigger.click()) // close
+    await act(async () => trigger.click()) // reopen -> should auto-retry
+    expect(listModels).toHaveBeenCalledTimes(2)
+    expect(document.body.textContent).toContain('Gemini Neon (High)')
+  })
 })

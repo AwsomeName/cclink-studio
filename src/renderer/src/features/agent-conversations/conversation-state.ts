@@ -74,7 +74,7 @@ export function conversationQueueContextKey(conversation: AgentConversationState
   return JSON.stringify([
     conversation.runtime,
     conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
-    conversation.modelOverride ?? null,
+    conversation.modelOverride === undefined ? 'inherit' : conversation.modelOverride,
     conversation.scope,
     conversation.configuration,
     conversation.mountedSkills,

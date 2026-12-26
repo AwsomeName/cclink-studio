@@ -2,21 +2,37 @@
   max-width: 190px;
 }
 
-.agent-chat-compact .agent-model-picker-btn {
+.agent-chat-compact .agent-composer-toolbar .agent-model-picker-btn {
+  height: 24px;
   max-width: 146px;
+  gap: 3px;
+  padding: 0 4px;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--chat-muted, var(--text-secondary));
+}
+
+.agent-chat-compact .agent-composer-toolbar .agent-model-picker-btn:hover {
+  color: var(--text-primary);
 }
 
 .agent-model-picker-btn.is-next-turn {
   background: color-mix(in srgb, var(--warning, #f59e0b) 14%, transparent);
   border-color: color-mix(in srgb, var(--warning, #f59e0b) 35%, transparent);
+  color: var(--text-primary);
 }
 
-.agent-model-picker-dot {
+.agent-model-picker-btn .agent-model-picker-dot {
   width: 6px;
   height: 6px;
   border-radius: 999px;
   flex: none;
   background: var(--text-accent);
+}
+
+.agent-chat-compact .agent-model-picker-btn .agent-model-picker-dot {
+  width: 5px;
+  height: 5px;
 }
 
 .agent-model-picker-btn.is-follow-default .agent-model-picker-dot {
@@ -27,21 +43,21 @@
   background: var(--warning, #f59e0b);
 }
 
-.agent-model-picker-label {
+.agent-model-picker-btn .agent-model-picker-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.agent-model-picker-default-pill {
+.agent-model-picker-btn .agent-model-picker-default-pill {
   flex: none;
   padding: 0 4px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--text-primary) 9%, transparent);
   color: var(--text-muted);
-  font-size: 10px;
-  line-height: 15px;
+  font-size: 9.5px;
+  line-height: 14px;
 }
 
 .agent-composer-menu.agent-model-picker-menu {
@@ -52,7 +68,7 @@
   overflow: hidden;
 }
 
-.agent-model-picker-surface {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-surface {
   display: flex;
   flex-direction: column;
   max-height: min(500px, calc(100vh - 84px));
@@ -60,7 +76,7 @@
   color: var(--text-primary);
 }
 
-.agent-model-picker-header {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-header {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -70,12 +86,12 @@
   flex: none;
 }
 
-.agent-model-picker-header strong {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-header strong {
   font-size: 12.5px;
   font-weight: 650;
 }
 
-.agent-model-picker-slot {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-slot {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 4px;
@@ -83,7 +99,7 @@
   color: var(--text-secondary);
 }
 
-.agent-composer-menu .agent-model-picker-refresh {
+.agent-composer-menu.agent-model-picker-menu button.agent-model-picker-refresh {
   margin-left: auto;
   width: auto;
   min-height: 24px;
@@ -98,17 +114,25 @@
   font-size: 11px;
 }
 
-.agent-composer-menu .agent-model-picker-refresh:hover:not(:disabled) {
+.agent-composer-menu.agent-model-picker-menu button.agent-model-picker-refresh > span {
+  display: inline;
+  flex-direction: row;
+  gap: 0;
+}
+
+.agent-composer-menu.agent-model-picker-menu
+  button.agent-model-picker-refresh:hover:not(:disabled) {
+  border-color: transparent;
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.agent-model-picker-search {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-search {
   padding: 7px 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
 }
 
-.agent-model-picker-search input {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-search input {
   width: 100%;
   height: 28px;
   padding: 0 9px;
@@ -120,11 +144,11 @@
   outline: none;
 }
 
-.agent-model-picker-search input:focus {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-search input:focus {
   border-color: var(--text-accent);
 }
 
-.agent-model-picker-banner {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-banner {
   margin: 8px 10px 2px;
   padding: 7px 9px;
   border-radius: 7px;
@@ -132,19 +156,19 @@
   line-height: 1.45;
 }
 
-.agent-model-picker-banner.warn {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-banner.warn {
   background: color-mix(in srgb, var(--warning, #f59e0b) 13%, transparent);
   border: 1px solid color-mix(in srgb, var(--warning, #f59e0b) 32%, transparent);
   color: var(--text-primary);
 }
 
-.agent-model-picker-banner.error {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-banner.error {
   background: color-mix(in srgb, var(--danger, #ef4444) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--danger, #ef4444) 30%, transparent);
   color: var(--text-primary);
 }
 
-.agent-model-picker-body {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-body {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 6px;
@@ -153,7 +177,7 @@
   gap: 2px;
 }
 
-.agent-model-picker-group-title {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-group-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -164,11 +188,11 @@
   color: var(--text-muted);
 }
 
-.agent-model-picker-pool {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-pool {
   font-weight: 500;
 }
 
-.agent-model-picker-row {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-row {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -176,16 +200,17 @@
   padding: 1px;
 }
 
-.agent-model-picker-row:hover {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-row:hover {
   background: var(--bg-hover);
 }
 
-.agent-model-picker-row.selected {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-row.selected {
   background: color-mix(in srgb, var(--text-accent) 13%, transparent);
 }
 
-.agent-composer-menu .agent-model-picker-pick {
+.agent-composer-menu.agent-model-picker-menu button.agent-model-picker-pick {
   flex: 1;
+  width: auto;
   min-width: 0;
   min-height: 36px;
   display: flex;
@@ -198,36 +223,52 @@
   text-align: left;
 }
 
-.agent-composer-menu .agent-model-picker-pick:hover {
+.agent-composer-menu.agent-model-picker-menu button.agent-model-picker-pick:hover {
   border-color: transparent;
   background: transparent;
 }
 
-.agent-model-picker-check {
+.agent-composer-menu.agent-model-picker-menu
+  button.agent-model-picker-pick
+  span.agent-model-picker-check {
   width: 14px;
+  min-width: 14px;
   flex: none;
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
+  gap: 0;
   color: var(--text-accent);
 }
 
-.agent-model-picker-text {
+.agent-composer-menu.agent-model-picker-menu
+  button.agent-model-picker-pick
+  span.agent-model-picker-text {
   min-width: 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
 
-.agent-model-picker-name-line {
+.agent-composer-menu.agent-model-picker-menu
+  button.agent-model-picker-pick
+  span.agent-model-picker-name-line {
   display: flex;
-  flex-direction: row !important;
+  flex-direction: row;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
-.agent-model-picker-badge {
+.agent-composer-menu.agent-model-picker-menu
+  button.agent-model-picker-pick
+  span.agent-model-picker-badge {
   flex: none;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
   padding: 0 5px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--text-accent) 18%, transparent);
@@ -237,7 +278,7 @@
   font-weight: 600;
 }
 
-.agent-composer-menu .agent-model-picker-set-default {
+.agent-composer-menu.agent-model-picker-menu button.agent-model-picker-set-default {
   width: auto;
   min-height: 24px;
   flex: none;
@@ -257,31 +298,38 @@
     color 0.12s;
 }
 
-.agent-model-picker-row:hover .agent-model-picker-set-default,
-.agent-model-picker-row:focus-within .agent-model-picker-set-default,
-.agent-composer-menu .agent-model-picker-set-default.pinned {
+.agent-composer-menu.agent-model-picker-menu
+  .agent-model-picker-row:hover
+  button.agent-model-picker-set-default,
+.agent-composer-menu.agent-model-picker-menu
+  .agent-model-picker-row:focus-within
+  button.agent-model-picker-set-default,
+.agent-composer-menu.agent-model-picker-menu button.agent-model-picker-set-default.pinned {
   opacity: 1;
 }
 
-.agent-composer-menu .agent-model-picker-set-default:hover:not(:disabled) {
+.agent-composer-menu.agent-model-picker-menu
+  button.agent-model-picker-set-default:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--border-color);
   color: var(--text-primary);
 }
 
-.agent-composer-menu .agent-model-picker-set-default.pinned {
+.agent-composer-menu.agent-model-picker-menu button.agent-model-picker-set-default.pinned {
+  border-color: transparent;
+  background: transparent;
   color: var(--text-accent);
   cursor: default;
 }
 
-.agent-model-picker-empty {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-empty {
   padding: 14px 10px;
   text-align: center;
   color: var(--text-muted);
   font-size: 11.5px;
 }
 
-.agent-model-picker-footer {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -293,7 +341,7 @@
   background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
 }
 
-.agent-model-picker-footer strong {
+.agent-composer-menu.agent-model-picker-menu .agent-model-picker-footer strong {
   color: var(--text-secondary);
   font-weight: 600;
 }

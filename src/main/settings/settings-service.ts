@@ -338,6 +338,7 @@ export class SettingsService {
             apiFormat: 'anthropic' as const,
           }
         : {}),
+      defaultRuntimeModels: { ...this.store.defaultRuntimeModels },
       macShortcutBackup:
         this.store.macShortcutBackup && structuredClone(this.store.macShortcutBackup),
       keybindingOverrides: this.store.keybindingOverrides.map((override) => ({
@@ -599,7 +600,13 @@ export class SettingsService {
       return this.getAll()
     }
     return this.enqueueMutation(async () => {
-      const nextStore = { ...this.store, [key]: DEFAULT_SETTINGS[key] }
+      const nextStore = {
+        ...this.store,
+        [key]:
+          key === 'defaultRuntimeModels'
+            ? { ...DEFAULT_SETTINGS.defaultRuntimeModels }
+            : DEFAULT_SETTINGS[key],
+      }
       this.assertKeyDestination(nextStore)
       await this.saveState(nextStore)
       this.store = nextStore
