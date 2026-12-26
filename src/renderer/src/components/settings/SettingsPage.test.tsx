@@ -221,6 +221,19 @@ describe('SettingsPage secrets', () => {
     expect(content).toContain('提醒计划')
     expect(content).not.toContain('恢复所有设置')
   })
+
+  it('renders voice-input section with readiness card and without global reset-all', () => {
+    const markup = renderToStaticMarkup(<SettingsPage initialSection="voice-input" />)
+    const content = markup.slice(markup.indexOf('<main'))
+
+    expect(content).toContain('语音输入')
+    expect(content).toContain('就绪状态')
+    expect(content).toContain('麦克风与录音行为')
+    expect(content).toContain('修改快捷键')
+    expect(content).toContain('voice-input-device')
+    expect(content).toContain('voice-input-silence')
+    expect(content).not.toContain('恢复所有设置')
+  })
 })
 
 describe('download location settings', () => {

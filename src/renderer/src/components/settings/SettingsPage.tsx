@@ -874,6 +874,7 @@ export function SettingsPage({
         'editor',
         'shortcuts',
         'reminders',
+        'voice-input',
         'diagnostics',
         'components',
         'model-usage',
@@ -1751,11 +1752,9 @@ export function SettingsPage({
         <VoiceInputSettings
           settings={settings}
           update={update}
-          renderRow={(settingKey, children) => (
-            <SettingsRow settingKey={settingKey} settings={settings} onReset={resetOne}>
-              {children}
-            </SettingsRow>
-          )}
+          onReset={resetOne}
+          onOpenShortcuts={() => navigateSettings('shortcuts')}
+          onOpenComponents={() => navigateSettings('components', undefined, undefined, 'component')}
         />
       )}
 
