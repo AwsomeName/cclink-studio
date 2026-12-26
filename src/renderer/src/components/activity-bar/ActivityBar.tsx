@@ -1,3 +1,4 @@
+import { isProjectAffairPath } from '@shared/work-task/project-affair'
 import { IconCloud, IconMobile } from '../common/Icons'
 import { openVideo } from '../../features/media-production/video-navigation'
 import { ProjectSyncButton } from '../../features/project-sync/ProjectSyncButton'
@@ -182,7 +183,12 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
   const activeTab = useTabStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId))
   const lastAffair = useRef<{ path: string; tab: string } | null>(null)
   useEffect(() => {
-    if (activeRef.kind === 'local' && activeTab?.ownerAffair?.affairId)
+    if (
+      activeRef.kind === 'local' &&
+      activeTab &&
+      (activeTab.ownerAffair?.affairId ||
+        (activeTab.type === 'work-task' && isProjectAffairPath(activeTab.filePath)))
+    )
       lastAffair.current = { path: activeRef.path, tab: activeTab.id }
   }, [activeRef, activeTab])
   const activePanel = useUIStore((s) => s.activePanel)
@@ -287,12 +293,22 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       setAgentPanelMode('right', 'user')
       useUIStore.getState().showPanel(id)
     } else setActivePanel(id)
-    if (id === 'handoffs' && activeRef.kind === 'local' && !activeTab?.ownerAffair) {
+    if (
+      id === 'handoffs' &&
+      activeRef.kind === 'local' &&
+      !activeTab?.ownerAffair &&
+      !isProjectAffairPath(activeTab?.filePath)
+    ) {
       const last = lastAffair.current
       const tabs = useTabStore.getState()
       if (
         last?.path === activeRef.path &&
-        tabs.tabs.some((t) => t.id === last.tab && t.ownerAffair?.affairId)
+        tabs.tabs.some(
+          (t) =>
+            t.id === last.tab &&
+            (t.ownerAffair?.affairId ||
+              (t.type === 'work-task' && isProjectAffairPath(t.filePath))),
+        )
       )
         tabs.activateTab(last.tab)
     }

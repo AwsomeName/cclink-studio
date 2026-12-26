@@ -1664,8 +1664,14 @@ export class FileService {
     return this.withEditorSaveAs(input.saveAsId, input.filePath, () => this.saveTextSnapshot(input))
   }
 
+  /** Preserve task Markdown verbatim, with the same access, conflict and atomic-write checks. */
+  saveTaskMarkdown(filePath: string, content: string, expectedHash: string | null) {
+    return this.saveTextSnapshot({ filePath, content, expectedHash }, true)
+  }
+
   private async saveTextSnapshot(
     input: FsSaveTextDocumentInput,
+    taskMarkdown = false,
   ): Promise<FsSaveTextDocumentResult> {
     assertNotAltiumText(input.filePath)
     const callerContext = this.accessContexts.getStore()
@@ -1700,6 +1706,7 @@ export class FileService {
       // Task files (ADR 0035) start with YAML properties; the Markdown asset pipeline would put
       // its metadata comment in front of them and create an asset manifest beside the task.
       const prepared =
+        !taskMarkdown &&
         !(callerContext && this.saveCapabilities.has(callerContext)) &&
         isMarkdownDocumentPath(safe) &&
         !/\.(?:work|longterm)\.md$/i.test(safe)

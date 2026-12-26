@@ -117,11 +117,11 @@ async function ensureBot() {
   await tree.getByRole('button', { name: '刷新交办' }).click()
   return ownerId
 }
-/** 交办一件新事 from the project's 交办: the compose form with the goal and the Bot filled in. */
+/** 旧版调研 from the project's 交办: the compose form with the goal and the Bot filled in. */
 async function compose(goal) {
   const id = await ensureBot()
   const tree = await handoffs()
-  await tree.getByRole('button', { name: '交办一件新事' }).click()
+  await tree.getByRole('button', { name: '旧版调研' }).click()
   await page.getByRole('heading', { name: '交给 Bot 一件事' }).waitFor()
   if (goal) await page.getByLabel('交办一件新事务').fill(goal)
   await page.getByLabel('主负责 Bot').selectOption(id)
@@ -806,8 +806,9 @@ try {
     )
   } else {
     // No compose form offers 从已有材料做摘录 any more.
+    await ensureBot()
     const tree = await handoffs()
-    await tree.getByRole('button', { name: '交办一件新事' }).click()
+    await tree.getByRole('button', { name: '旧版调研' }).click()
     await page.getByRole('heading', { name: '交给 Bot 一件事' }).waitFor()
     assert.equal(await page.getByRole('button', { name: '从已有材料做摘录' }).count(), 0)
     const id = await start('芯片调研 · 入门资料', false)

@@ -1,3 +1,5 @@
+import { newProjectAffair, openWorkTaskTab } from '../work-task/work-task-actions'
+import { useProjectAffairs } from '../work-task/use-project-affairs'
 import { useAffairSelection, type AffairSelection } from './use-affair-selection'
 import { AffairClaim } from './affair-claim'
 import { useEffect, useState } from 'react'
@@ -8,7 +10,7 @@ import { useAffairPresentations } from './use-affair-presentations'
 import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import type { Affair } from './affair'
 import { OwnerAffairChildren } from './owner-sidebar'
-import { affairTitle, newAffairFor, openOwnerAffair } from './owner-workbench'
+import { affairTitle, openOwnerAffair, openOwnerHome } from './owner-workbench'
 import { useOwnerShared } from './owner-view-store'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -96,9 +98,7 @@ function AffairRow({
 }
 
 /**
- * 交办 (docs/design/owner-im-2026-12-04 §9): only things an AI employee is responsible for, plus
- * legacy affairs waiting to be assigned. Grouped by what they need, each row naming its employee
- * and its agreed scope. Expanding a row shows its documents.
+ * Bot filters apply only to legacy assignments. Project-native tasks never need a profile.
  */
 export function resolveContextBot(
   conversation: string | null,
@@ -174,12 +174,13 @@ export function OwnerTreeSection() {
     : projectItems.filter(
         (a) => !filter || (presentations[a.id].ownerId ?? 'unassigned') === filter,
       )
-  const create = () =>
-    newAffairFor(
-      context?.status === 'active' && !filter
-        ? context.id
-        : (projectBots.find((p) => p.id === filter && p.status === 'active')?.id ?? null),
-    )
+  const {
+    items: independent,
+    refresh,
+    listError,
+  } = useProjectAffairs(workspace.kind === 'local' ? workspace.path : null)
+  const currentPath = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.filePath)
+  const create = newProjectAffair
   const currentAffair = current?.affairId ?? null
   const usable = activeOwners(profiles)
   const renderClaim = (a: Affair) => (
@@ -219,8 +220,8 @@ export function OwnerTreeSection() {
             </>
           ) : (
             <>
-              <span>本项目交办 ({projectItems.length})</span>
-              {!!projectBots.length && (
+              <span>本项目交办 ({projectItems.length + independent.length})</span>
+              {!!projectItems.length && !!projectBots.length && (
                 <select aria-label="按 Bot" value={filter} onChange={(e) => select(e.target.value)}>
                   <option value="">按 Bot</option>
                   {projectBots.map((p) => (
@@ -246,7 +247,9 @@ export function OwnerTreeSection() {
           title="刷新"
           aria-label="刷新交办"
           onClick={() =>
-            void Promise.all([loadDirectories(), loadProfiles()]).then(() => setNotice(''))
+            void Promise.all([refresh(), loadDirectories(), loadProfiles()]).then(() =>
+              setNotice(''),
+            )
           }
         >
           ↻
@@ -263,7 +266,30 @@ export function OwnerTreeSection() {
         </small>
       )}
       <div className="own-tree-list" role="tree" aria-label="交办">
-        {!items.length && (
+        {listError && (
+          <small role="alert" className="own-side-note">
+            {listError}
+          </small>
+        )}
+        {independent.map((item) => (
+          <div key={item.path} role="treeitem" data-project-affair={item.id}>
+            <button
+              className={
+                'own-tree-row project-affair-row' + (currentPath === item.path ? ' current' : '')
+              }
+              disabled={!!item.error}
+              title={item.error ?? item.title}
+              onClick={() => openWorkTaskTab(item.path, item.title)}
+            >
+              <span className="own-tree-kind">◈</span>
+              <span className="own-tree-name">{item.title}</span>
+            </button>
+            <small className="own-tree-state" style={{ paddingLeft: 30 }}>
+              {item.error ?? '手动讨论'}
+            </small>
+          </div>
+        ))}
+        {!items.length && !independent.length && !listError && (
           <small className="own-side-note">
             {workspace.kind === 'remote' ? (
               '远程项目暂不支持运行本地交办。'
@@ -276,6 +302,11 @@ export function OwnerTreeSection() {
               </>
             )}
           </small>
+        )}
+        {workspace.kind === 'local' && projectBots.length > 0 && (
+          <button className="own-link" onClick={() => openOwnerHome('new')}>
+            旧版调研
+          </button>
         )}
         {GROUPS.map((g) => {
           const list = grouped.get(g.key) ?? []

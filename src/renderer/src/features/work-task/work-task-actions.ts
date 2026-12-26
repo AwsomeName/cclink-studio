@@ -1,3 +1,4 @@
+import { isProjectAffairPath } from '@shared/work-task/project-affair'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { WORK_TASK_SUFFIX, type WorkTaskMode } from '@shared/work-task/work-task-file'
 import { LONGTERM_SUFFIX } from '@shared/work-task/longterm-task-file'
@@ -19,7 +20,7 @@ export function openWorkTaskTab(path: string, title?: string): void {
   useTabStore.getState().openTab({
     type: 'work-task',
     title: title ?? workTaskTitleFromPath(path),
-    icon: '◎',
+    icon: isProjectAffairPath(path) ? '◈' : '◎',
     filePath: path,
   })
 }
@@ -99,7 +100,9 @@ export async function showWorkTaskConversation(
     runtimeBinding: binding?.kind === 'acp' ? undefined : binding,
     activate: false,
   })
-  useAgentStore.getState().renameConversation(id, `工作 · ${title}`)
+  useAgentStore
+    .getState()
+    .renameConversation(id, `${isProjectAffairPath(path) ? '交办' : '工作'} · ${title}`)
   const bound = await window.cclinkStudio.workTask.bindSession({ path, conversationId: id })
   if (!bound.success) throw new Error(bound.error)
   if (!current()) return null
@@ -121,4 +124,15 @@ export async function startWorkTaskRun(
   if (result.status === 'failed') throw new Error(result.error)
   if (result.status !== 'accepted' && result.status !== 'queued')
     throw new Error('Agent 没有开始，请在右侧会话中查看原因')
+}
+
+export function newProjectAffair() {
+  useUIStore.getState().showPanel('handoffs')
+  useTabStore.getState().openTab({
+    type: 'work-task',
+    title: '新建交办',
+    icon: '◈',
+    workTaskDraft: { kind: 'affair', resources: [] },
+    forceNew: true,
+  })
 }

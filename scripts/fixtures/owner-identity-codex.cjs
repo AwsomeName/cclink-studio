@@ -20,6 +20,10 @@ async function call(method, params) {
 const tool = (name, args) => call('tools/call', { name, arguments: args })
 async function reply(input, parts) {
   const setup = JSON.parse(readFileSync(join(process.env.CODEX_HOME, 'scenario.json')))
+  if (setup.projectAffair) {
+    assert.ok(input.includes('当前为交办方案讨论') && input.includes('400–700nm'))
+    return '已读到交办方案中的可见光波段'
+  }
   if (setup.boardSmoke) {
     const ticket = input.match(/ticket="([^"]+)"/)?.[1]
     if (input.includes('你是这件事务的 Bot'))

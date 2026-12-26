@@ -1,3 +1,4 @@
+import { newProjectAffair } from '../work-task/work-task-actions'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
@@ -225,6 +226,8 @@ export function openOwnerSettings(ownerId: string, group: BotSettingsGroup = 'id
 
 /** Starts the new-affair form with this Owner preselected. */
 export function newAffairFor(ownerId: string | null): void {
+  if (!ownerId && useWorkspaceStore.getState().activeWorkspaceRef.kind === 'local')
+    return newProjectAffair()
   useOwnerProfiles.getState().setPreselect(ownerId)
   openOwnerHome('new')
 }

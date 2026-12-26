@@ -1,3 +1,5 @@
+import { ProjectAffairFiles } from './project-affair-files'
+import { isProjectAffairPath } from '../../shared/work-task/project-affair'
 import {
   customReview,
   freshReview,
@@ -95,14 +97,20 @@ function isoWithOffset(date: Date): string {
 }
 
 /**
- * The single owner of short-work (短工作) definitions and status (ADR 0035). Everything it
- * knows is read from the .work.md files; it keeps no cache, so outside edits are always seen.
+ * Task documents (ADR 0035, 0097) are re-read from disk for each operation.
+ * Project affairs use the same workspace access and session binding as short work.
  */
 export class WorkTaskService {
+  readonly affairs: ProjectAffairFiles
+  async sessionTarget(path: string, root: string) {
+    return isProjectAffairPath(path) ? this.affairs.read(root, path) : this.read(path, root)
+  }
   constructor(
     private readonly files: FileService,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+  ) {
+    this.affairs = new ProjectAffairFiles(files, now)
+  }
 
   async read(path: string, root: string): Promise<WorkTaskSnapshot> {
     if (!isWorkTaskPath(path)) throw new Error('不是短工作文件（.work.md）')

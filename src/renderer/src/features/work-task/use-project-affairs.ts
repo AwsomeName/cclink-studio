@@ -1,0 +1,39 @@
+import { useEffect, useState, useCallback, useRef } from 'react'
+import type { ProjectAffairItem } from '@shared/work-task/project-affair'
+
+export function useProjectAffairs(root: string | null) {
+  const [result, setResult] = useState<{
+    root: string
+    items: ProjectAffairItem[]
+    error?: string
+  }>()
+  const request = useRef(0)
+  const refresh = useCallback(async () => {
+    if (!root) return
+    const n = ++request.current
+    try {
+      const list = await window.cclinkStudio.workTask.listProjectAffairs()
+      if (n === request.current)
+        setResult(
+          list.success ? { root, items: list.data } : { root, items: [], error: list.error },
+        )
+    } catch (e) {
+      if (n === request.current) setResult({ root, items: [], error: String(e) })
+    }
+  }, [root])
+  useEffect(() => {
+    if (!root) return
+    void refresh()
+    const off = window.cclinkStudio.workTask.onChanged((path) => {
+      if (path === root) void refresh()
+    })
+    window.addEventListener('focus', refresh)
+    return () => {
+      request.current++
+      off()
+      window.removeEventListener('focus', refresh)
+    }
+  }, [root, refresh])
+  const active = result?.root === root ? result : undefined
+  return { refresh, items: active?.items ?? [], listError: active?.error }
+}

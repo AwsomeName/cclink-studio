@@ -1,3 +1,5 @@
+import { isProjectAffairPath } from '@shared/work-task/project-affair'
+import { ProjectAffairView, NewProjectAffairForm } from './ProjectAffairView'
 import { CustomWorkbench } from './custom/CustomWorkbench'
 import { benchTag } from '@shared/cad/cable-bench'
 import { gitStep } from './git-step'
@@ -65,6 +67,10 @@ function diffBody(content: string): string[] {
 }
 
 export function WorkTaskView({ tab }: { tab: Tab }): React.ReactElement {
+  if (tab.filePath && isProjectAffairPath(tab.filePath))
+    return <ProjectAffairView tab={tab} path={tab.filePath} />
+  if (!tab.filePath && tab.workTaskDraft?.kind === 'affair')
+    return <NewProjectAffairForm tab={tab} />
   if (!tab.filePath && tab.workTaskDraft?.kind === 'custom') return <CustomWorkbench tab={tab} />
   if (!tab.filePath)
     return tab.workTaskDraft?.kind === 'longterm' ? (

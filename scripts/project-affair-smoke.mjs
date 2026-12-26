@@ -1,0 +1,118 @@
+// Run against an isolated electron-vite build via DIARY_BUILD. No live account or model.
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { makeHome } from './diary-acceptance-lib.mjs'
+const root = await mkdtemp(join(tmpdir(), 'project-affair-'))
+console.log('交办测试目录', root)
+let s
+try {
+  s = await makeHome(root, 'desktop', { browserAutomationMode: 'legacy-cdp', background: true })
+  const bin = join(root, 'bin'),
+    config = join(root, 'codex')
+  await mkdir(bin)
+  await mkdir(config)
+  const fixture = await readFile(
+    new URL('./fixtures/owner-identity-codex.cjs', import.meta.url),
+    'utf8',
+  )
+  await writeFile(join(bin, 'codex'), '#!' + process.execPath + '\n' + fixture, { mode: 0o700 })
+  await writeFile(join(config, 'scenario.json'), JSON.stringify({ projectAffair: true }))
+  const env = { CODEX_HOME: config, PATH: bin + ':' + process.env.PATH }
+  const page = await s.launch(env)
+  const project = join(s.home, '眼镜')
+  await mkdir(project)
+  await s.pickDirectory(project)
+  const button = (name) => page.getByRole('button', { name, exact: true }).first()
+  await button('新建或打开项目').click()
+  await page.getByRole('button', { name: /打开已有项目/ }).click()
+  await page
+    .locator(`.project-strip-item[data-project-path="${project}"][aria-current="page"]`)
+    .first()
+    .waitFor()
+  await button('交办').click()
+  const create = async (title) => {
+    await button('交办一件新事').click()
+    await page.getByLabel('标题', { exact: true }).fill(title)
+    await page.getByLabel('要做什么', { exact: true }).fill('比较实测值')
+    await button('创建交办').click()
+    await page.locator('.project-affair strong').filter({ hasText: title }).waitFor()
+    await page.getByLabel('方案.md', { exact: true }).waitFor()
+    await page.waitForFunction(async (title) => {
+      const api = window.cclinkStudio.workTask
+      const r = await api.listProjectAffairs()
+      const item = r.data?.find((x) => x.title === title)
+      return item && (await api.getSession({ path: item.path })).data
+    }, title)
+  }
+  await create('镜片透过率')
+  const plan = page.getByLabel('方案.md', { exact: true })
+  const file = join(project, '交办', '镜片透过率', '方案.md')
+  await plan.fill('# 只核对可见光波段 400–700nm')
+  await button('保存方案').click()
+  await page.getByText('方案已保存', { exact: true }).waitFor()
+  assert.equal(await readFile(file, 'utf8'), '# 只核对可见光波段 400–700nm')
+  console.log('✓ 无 Bot 新建、落盘')
+  const input = page
+    .locator('[data-agent-panel-runtime="local"] textarea.agent-input:visible')
+    .last()
+  await input.fill('请复述波段')
+  await input.press('Enter')
+  await page
+    .getByText('已读到交办方案中的可见光波段', { exact: true })
+    .first()
+    .waitFor({ timeout: 25000 })
+  console.log('✓ 离线 Codex 替身收到当前方案')
+  await input.fill('追问草稿')
+  await plan.fill('未保存的方案')
+  await create('镜腿温升')
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('textarea.agent-input')].some(
+      (x) => x.offsetWidth && x.value === '',
+    ),
+  )
+  await page.locator('[data-project-affair] button').filter({ hasText: '镜片透过率' }).click()
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('textarea.agent-input')].some(
+      (x) => x.offsetWidth && x.value === '追问草稿',
+    ),
+  )
+  assert.equal(await plan.inputValue(), '未保存的方案')
+  await writeFile(file, '外部保存的方案')
+  await page.locator('.project-affair header button').filter({ hasText: '刷新' }).click()
+  await page.getByText('磁盘版本', { exact: true }).waitFor()
+  assert(await button('保存方案').isDisabled())
+  assert.equal(await plan.inputValue(), '未保存的方案')
+  await button('采用磁盘版本').click()
+  assert.equal(await plan.inputValue(), '外部保存的方案')
+  console.log('✓ 对话与方案草稿隔离、冲突保留')
+  const taskPath = join(project, '交办', '镜片透过率', '事务.md')
+  const sessionId = async (p) =>
+    p.evaluate(
+      async (path) => (await window.cclinkStudio.workTask.getSession({ path })).data,
+      taskPath,
+    )
+  const original = await sessionId(page)
+  assert.ok(original)
+  await s.close()
+  const reopened = await s.launch(env)
+  await reopened
+    .locator(`.project-strip-item[data-project-path="${project}"][aria-current="page"]`)
+    .first()
+    .waitFor()
+  if (!(await reopened.locator('.own-exec-tree').isVisible()))
+    await reopened.getByRole('button', { name: '交办', exact: true }).first().click()
+  await reopened.locator('[data-project-affair] button').filter({ hasText: '镜片透过率' }).click()
+  await reopened.getByLabel('方案.md', { exact: true }).waitFor()
+  assert.equal(await reopened.getByLabel('方案.md', { exact: true }).inputValue(), '外部保存的方案')
+  assert.equal(await sessionId(reopened), original)
+  console.log('✓ 重启后仍能打开原方案并找回原会话')
+} catch (e) {
+  if (s?.page && !s.page.isClosed())
+    console.error((await s.page.locator('body').innerText()).slice(-1400))
+  throw e
+} finally {
+  await s?.close()
+  await rm(root, { recursive: true, force: true })
+}

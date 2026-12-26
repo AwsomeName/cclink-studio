@@ -96,6 +96,18 @@ export function registerWorkTaskIpc(options: {
       }),
     )
 
+  registerTrustedIpcContract(workTaskIpcContracts.listProjectAffairs, guard, (event) =>
+    inWorkspace(event, (root) => service.affairs.list(root), false),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.readProjectAffair, guard, (event, input) =>
+    inWorkspace(event, (root) => service.affairs.read(root, input.path), false),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.createProjectAffair, guard, (event, input) =>
+    inWorkspace(event, (root) => service.affairs.create(root, input)),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.saveProjectPlan, guard, (event, input) =>
+    inWorkspace(event, (root) => service.affairs.save(root, input)),
+  )
   const pendingReviews = new Set<AbortController>()
   registerTrustedIpcContract(workTaskIpcContracts.review, guard, (event, input) =>
     inWorkspace(event, (root) => service.review(root, input)),
@@ -194,7 +206,7 @@ export function registerWorkTaskIpc(options: {
   registerTrustedIpcContract(workTaskIpcContracts.getSession, guard, (event, input) =>
     inWorkspace(
       event,
-      async (root) => binding.getSession(await service.read(input.path, root)),
+      async (root) => binding.getSession(await service.sessionTarget(input.path, root)),
       false,
     ),
   )
@@ -202,7 +214,11 @@ export function registerWorkTaskIpc(options: {
     inWorkspace(
       event,
       async (root) => {
-        await binding.bindSession(await service.read(input.path, root), root, input.conversationId)
+        await binding.bindSession(
+          await service.sessionTarget(input.path, root),
+          root,
+          input.conversationId,
+        )
         return null
       },
       false,

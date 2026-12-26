@@ -65,7 +65,7 @@ try {
 
   // 2. Hand over two affairs to that Owner.
   for (const goal of ['帮我调研开源芯片项目，重点看流片记录', '梳理桌面机器人竞品的交互方式']) {
-    await tree.getByRole('button', { name: '交办一件新事' }).click()
+    await tree.getByRole('button', { name: '旧版调研' }).click()
     await page.getByLabel('交办一件新事务').fill(goal)
     await page.getByLabel('主负责 Bot').selectOption(ownerId)
     await page.getByRole('button', { name: /^交给/ }).click()

@@ -1,0 +1,105 @@
+.owner-dialog .own-tree-row.project-affair-row {
+  width: 100%;
+  padding: 5px 12px 3px 20px;
+  background: transparent;
+  border: 0;
+  color: var(--text-primary);
+  text-align: left;
+}
+.owner-dialog .project-affair-row:is(.current, :hover) {
+  background: var(--bg-active, #263649);
+}
+.project-affair {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 16px 20px;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.project-affair header,
+.project-affair-tools,
+.project-affair nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.project-affair strong {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.project-affair span,
+.project-affair small,
+.project-affair code {
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.project-affair span {
+  margin-right: auto;
+}
+.project-affair nav {
+  border-bottom: 1px solid var(--border-color);
+}
+.project-affair button {
+  border: 1px solid var(--border-color);
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 4px;
+  font: inherit;
+  padding: 4px 9px;
+}
+.project-affair button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.project-affair button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.project-affair button.primary {
+  background: var(--button-bg, #196bad);
+  color: var(--button-fg, #fff);
+}
+.project-affair nav button {
+  padding: 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+.project-affair nav button[aria-pressed='true'] {
+  border-color: var(--accent-color, #3794ff);
+}
+.project-affair textarea,
+.project-affair pre {
+  padding: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono, monospace);
+  background: var(--bg-secondary);
+  color: inherit;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  overflow: auto;
+}
+.project-affair textarea {
+  min-height: 180px;
+  flex: 1;
+  resize: none;
+  font-size: 13px;
+}
+.project-affair summary {
+  cursor: pointer;
+}
+.project-affair details pre {
+  max-height: 180px;
+}
+.project-affair [role='alert'] {
+  color: var(--warning-color, #e2a956);
+}

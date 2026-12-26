@@ -580,6 +580,7 @@ interface TabState {
    * 表单 Tab 已不在（提交期间被关闭）时返回 false，由调用方另开。
    */
   promoteOwnerDraftTab: (id: string, affairId: string, title: string) => boolean
+  setWorkTaskDraft: (id: string, draft: Tab['workTaskDraft']) => void
   /** 保存新建事务表单的草稿；null 清除。 */
   setOwnerDraft: (id: string, draft: Tab['ownerDraft'] | null) => void
   /** 从“最近关闭”恢复：补回 openTab 不接收的展示字段（远程桌面目标、布局、Owner 草稿等）。 */
@@ -1525,6 +1526,12 @@ export const useTabStore = create<TabState>((set, get) => ({
       }),
     })),
 
+  setWorkTaskDraft: (id, workTaskDraft) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id && tab.type === 'work-task' ? { ...tab, workTaskDraft } : tab,
+      ),
+    })),
   setOwnerDraft: (id, draft) =>
     set((state) => ({
       tabs: state.tabs.map((tab) => {

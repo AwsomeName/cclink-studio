@@ -64,7 +64,7 @@ try {
   step('准备：我的空间与一个 Bot')
 
   // 1. 新建事务 opens its form Tab; write a draft.
-  await page.getByRole('button', { name: '交办一件新事' }).click()
+  await page.getByRole('button', { name: '旧版调研' }).click()
   await page.getByLabel('交办一件新事务').fill(goal)
   await page.getByLabel('主负责 Bot').selectOption(ownerId)
   const form = await active()
@@ -141,11 +141,11 @@ try {
 
   // 6. The next 新建事务 starts empty.
   await openHandover()
-  await s.page.getByRole('button', { name: '交办一件新事' }).click()
+  await s.page.getByRole('button', { name: '旧版调研' }).click()
   await s.page.getByLabel('交办一件新事务').waitFor()
   assert((await s.page.getByLabel('交办一件新事务').inputValue()) === '', '新的表单带着旧草稿')
   await shot('6-next-new')
-  step('6 再点“交办一件新事”是空白表单')
+  step('6 再点“旧版调研”是空白表单')
 
   passed = true
   await writeFile(join(root, 'result.json'), JSON.stringify({ ok: true, observed }, null, 2))

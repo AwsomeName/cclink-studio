@@ -198,14 +198,20 @@ export interface Tab {
   pinned?: boolean
   /** Tab 所属工作空间；设置页等全局 Tab 可省略。 */
   workspaceRef?: WorkspaceRef
-  /** 新建工作表单的初始资源（work-task Tab 尚未写出文件时）。 */
+  /** 工作表单的初始资源和交办的未保存编辑。 */
   workTaskDraft?: {
     resources: Array<{ path: string; access: 'read' | 'write' }>
     mode?: import('@shared/work-task/work-task-file').WorkTaskMode
     /** Opened from a 工作模式 entry: the 做法 is fixed and the form does not offer others. */
     lockMode?: boolean
-    /** A new 长期任务 instead of a 短工作. */
-    kind?: 'longterm' | 'custom'
+    /** Task form or Markdown project affair. */
+    kind?: 'longterm' | 'custom' | 'affair'
+    affair?: {
+      title?: string
+      goal?: string
+      acceptance?: string
+      plan?: { id: string; hash: string; text: string }
+    }
     recipeId?: string
     newReview?: boolean
   }

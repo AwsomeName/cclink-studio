@@ -1,3 +1,9 @@
+import type {
+  ProjectAffairItem,
+  ProjectAffairSnapshot,
+  CreateProjectAffair,
+  SaveProjectPlan,
+} from '../work-task/project-affair'
 import type { ReviewPrompt, ReviewAnswer, ReviewSource, Review } from '../work-task/custom-review'
 import type { DesignAction, DesignResult } from '../cad/speaker-fit'
 import { defineIpcCall } from './contract'
@@ -99,6 +105,10 @@ export type ReviewAction =
   | { kind: 'create'; root: string; title: string; input: ReviewSource }
   | { kind: 'save'; root: string; path: string; expectedHash: string; progress: Review['progress'] }
 export interface WorkTaskApiContract {
+  listProjectAffairs(): Promise<WorkTaskResult<ProjectAffairItem[]>>
+  readProjectAffair(input: { path: string }): Promise<WorkTaskResult<ProjectAffairSnapshot>>
+  createProjectAffair(input: CreateProjectAffair): Promise<WorkTaskResult<ProjectAffairSnapshot>>
+  saveProjectPlan(input: SaveProjectPlan): Promise<WorkTaskResult<ProjectAffairSnapshot>>
   review(input: ReviewAction): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
   reviewChat(input: ReviewPrompt): Promise<WorkTaskResult<ReviewAnswer>>
   list(): Promise<WorkListResult<WorkTaskListItemDto>>
@@ -163,6 +173,18 @@ export interface WorkTaskPartBaselineDto {
 }
 
 export const workTaskIpc = {
+  listProjectAffairs: defineIpcCall<[], WorkTaskResult<ProjectAffairItem[]>>(
+    'work-task:project-affairs',
+  ),
+  readProjectAffair: defineIpcCall<[{ path: string }], WorkTaskResult<ProjectAffairSnapshot>>(
+    'work-task:read-project-affair',
+  ),
+  createProjectAffair: defineIpcCall<[CreateProjectAffair], WorkTaskResult<ProjectAffairSnapshot>>(
+    'work-task:create-project-affair',
+  ),
+  saveProjectPlan: defineIpcCall<[SaveProjectPlan], WorkTaskResult<ProjectAffairSnapshot>>(
+    'work-task:save-project-plan',
+  ),
   review: defineIpcCall<[ReviewAction], WorkTaskResult<WorkTaskSnapshotDto>>('work-task:review'),
   reviewChat: defineIpcCall<[ReviewPrompt], WorkTaskResult<ReviewAnswer>>('work-task:review-chat'),
   list: defineIpcCall<[], WorkListResult<WorkTaskListItemDto>>('work-task:list'),

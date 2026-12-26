@@ -1,3 +1,4 @@
+import { isProjectAffairPath } from '../work-task/project-affair'
 import { reviewSource, reviewProgress, reviewPrompt } from '../work-task/custom-review'
 import { designAction } from '../cad/speaker-fit'
 import { z } from 'zod'
@@ -29,6 +30,8 @@ const taskPath = absolutePathSchema.refine((path) => /\.work\.md$/i.test(path), 
 const longtermPath = absolutePathSchema.refine((path) => /\.longterm\.md$/i.test(path), {
   message: '不是长期任务文件',
 })
+const affairPath = absolutePathSchema.refine(isProjectAffairPath)
+const sessionPath = z.union([taskPath, affairPath])
 const hash = z.string().regex(/^[a-f0-9]{64}$/i)
 const resources = z
   .array(z.strictObject({ path: workTaskResourcePath, access: z.enum(['read', 'write']) }))
@@ -46,6 +49,43 @@ const requirements = z
 const onFinish = z.enum(['confirm-then-commit', 'auto-commit'])
 
 export const workTaskIpcContracts = {
+  listProjectAffairs: bind(workTaskIpc.listProjectAffairs, (args) => {
+    if (args.length) throw Error('不接受参数')
+    return [] as []
+  }),
+  readProjectAffair: bind(workTaskIpc.readProjectAffair, (args) =>
+    one(args, z.strictObject({ path: affairPath })),
+  ),
+  createProjectAffair: bind(workTaskIpc.createProjectAffair, (args) =>
+    one(
+      args,
+      z.strictObject({
+        root: absolutePathSchema,
+        title: z
+          .string()
+          .trim()
+          .min(1)
+          .max(80)
+          .regex(/^[^\r\n]+$/),
+        goal: z.string().trim().min(1).max(12000),
+        acceptance: z.string().trim().max(4000),
+      }),
+    ),
+  ),
+  saveProjectPlan: bind(workTaskIpc.saveProjectPlan, (args) =>
+    one(
+      args,
+      z.strictObject({
+        path: affairPath,
+        id: z.uuid(),
+        expectedHash: hash,
+        plan: z
+          .string()
+          .max(40000)
+          .refine((text) => !!text.trim()),
+      }),
+    ),
+  ),
   review: bind(workTaskIpc.review, (args) =>
     one(
       args,
@@ -125,12 +165,14 @@ export const workTaskIpcContracts = {
       }),
     ),
   ),
-  getSession: bind(workTaskIpc.getSession, (args) => one(args, z.strictObject({ path: taskPath }))),
+  getSession: bind(workTaskIpc.getSession, (args) =>
+    one(args, z.strictObject({ path: sessionPath })),
+  ),
   bindSession: bind(workTaskIpc.bindSession, (args) =>
     one(
       args,
       z.strictObject({
-        path: taskPath,
+        path: sessionPath,
         conversationId: boundedIdentifierSchema(),
       }),
     ),

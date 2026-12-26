@@ -50,7 +50,7 @@ try {
   await page.getByRole('button', { name: '交办', exact: true }).click()
   const tree = page.locator('.own-exec-tree')
   await tree.getByRole('button', { name: '刷新交办' }).click()
-  await tree.getByRole('button', { name: '交办一件新事' }).click()
+  await tree.getByRole('button', { name: '旧版调研' }).click()
   await page.getByLabel('交办一件新事务').fill('调研项目安装条件和版本来源，整理成有出处的简报。')
   await page.getByLabel('主负责 Bot').selectOption(bot.id)
   await page.getByRole('button', { name: /^交给/ }).click()
