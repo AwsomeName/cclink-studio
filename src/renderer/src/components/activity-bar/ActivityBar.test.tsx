@@ -509,6 +509,41 @@ describe('ActivityBar', () => {
     expect(document.activeElement).toBe(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
   })
+  it('restores old layouts without retired tiles and follows the top bar Bot list while folded', async () => {
+    const retired = ['bots', 'sync', 'conversations', 'refresh']
+    useUIStore.getState().hydrateFromWorkspaceState({
+      activePanel: 'bots',
+      sidebarVisible: true,
+      capabilities: {
+        legacy: false,
+        order: ['browser', ...retired, 'files'],
+        visible: [...retired, 'services'],
+        hidden: ['writing'],
+      },
+    })
+    await act(async () => root.render(<ActivityBar />))
+    const grid = container.querySelector('.activity-grid')!
+    expect(
+      [...grid.querySelectorAll('button')].slice(0, 3).map((b) => b.dataset.capability),
+    ).toEqual(['browser', 'app-development', 'files'])
+    expect(button('后台')).toBeTruthy()
+    expect(button('写作')).toBeNull()
+    const toggle = container.querySelector<HTMLButtonElement>('.activity-nav-toggle')!
+    click(toggle)
+    expect(toggle.textContent).toContain('Bot')
+    click(button('全部'))
+    for (const id of retired) expect(document.querySelector(`[data-capability="${id}"]`)).toBeNull()
+    const locked = [...document.querySelectorAll<HTMLButtonElement>('.cap-locked')]
+    expect(locked.map((b) => b.textContent)).toEqual(['交办顶部直达'])
+    click(locked[0])
+    expect(useUIStore.getState().activePanel).toBe('handoffs')
+    expect(toggle.textContent).toContain('交办')
+    act(() => showBotList(true))
+    expect(toggle.textContent).toContain('Bot')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(button('全部').getAttribute('aria-pressed')).toBe('false')
+  })
+
   it('collapses the sidebar when the top bar Bot list is clicked twice', () => {
     useUIStore.setState({ agentPanelMode: 'right' })
     showBotList(true)

@@ -586,12 +586,7 @@ async function main() {
           'App 开发',
           '文件',
           '进度',
-          '刷新',
-          '同步',
-          '设置',
           '交办',
-          'Bot',
-          '会话',
           '终端',
           '浏览器',
           '写作',
@@ -625,21 +620,22 @@ async function main() {
     })
     assert(width.actual === width.reserved, `panel width mismatch: ${JSON.stringify(width)}`)
     assert(
-      await bar.locator('.activity-grid button .activity-bar-label').evaluateAll((labels) =>
-        labels.length > 0 &&
-        labels.every((label) => {
-          const text = label.getBoundingClientRect()
-          const button = label.parentElement.getBoundingClientRect()
-          const icon = label.previousElementSibling.getBoundingClientRect()
-          return (
-            text.width <= button.width &&
-            text.bottom <= button.bottom &&
-            text.top >= icon.bottom &&
-            text.right <= button.right &&
-            label.scrollWidth <= label.clientWidth &&
-            Number.parseFloat(getComputedStyle(label).fontSize) === 11
-          )
-        }),
+      await bar.locator('.activity-grid button .activity-bar-label').evaluateAll(
+        (labels) =>
+          labels.length > 0 &&
+          labels.every((label) => {
+            const text = label.getBoundingClientRect()
+            const button = label.parentElement.getBoundingClientRect()
+            const icon = label.previousElementSibling.getBoundingClientRect()
+            return (
+              text.width <= button.width &&
+              text.bottom <= button.bottom &&
+              text.top >= icon.bottom &&
+              text.right <= button.right &&
+              label.scrollWidth <= label.clientWidth &&
+              Number.parseFloat(getComputedStyle(label).fontSize) === 11
+            )
+          }),
       ),
       'labels overlap icons or are clipped',
     )

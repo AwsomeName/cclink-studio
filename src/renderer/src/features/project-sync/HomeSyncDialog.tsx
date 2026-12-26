@@ -31,6 +31,7 @@ import { canCheckUpstream, homeGitStatus, matchesReview } from './home-git-statu
 
 interface Props {
   root: string
+  syncPath: string | null
   generation: number
   dirty: boolean
   busy: boolean
@@ -49,7 +50,7 @@ export function HomeSyncDialog({
   busy?: boolean
   reread?: () => void | Promise<void>
 }) {
-  const { target, root, unsaved, pending, refresh } = useProjectTools(reread, dirty, busy)
+  const { target, root, syncPath, unsaved, pending, refresh } = useProjectTools(reread, dirty, busy)
   return (
     <section className="home-sync-panel" role="dialog" aria-label="Git 同步">
       <header>
@@ -61,6 +62,7 @@ export function HomeSyncDialog({
       {root ? (
         <RepositoryActions
           root={root}
+          syncPath={syncPath}
           generation={target.generation}
           dirty={unsaved}
           busy={pending}
@@ -70,7 +72,7 @@ export function HomeSyncDialog({
       ) : (
         <GitAccess close={close} />
       )}
-      {root && (
+      {root && syncPath === root && (
         <footer>
           <button
             onClick={() => {
@@ -86,12 +88,12 @@ export function HomeSyncDialog({
   )
 }
 
-function RepositoryActions({ root, generation, dirty, busy, close, refresh }: Props) {
+function RepositoryActions({ root, syncPath, generation, dirty, busy, close, refresh }: Props) {
   const git = useGitStore((s) => (s.workspacePath === root ? s.snapshot : null))
   const loading = useGitStore((s) => s.loading)
   const error = useGitStore((s) => (s.workspacePath === root ? s.error : null))
   const remote = useGitRemoteState(root)
-  const project = useProjectSync(root)
+  const project = useProjectSync(syncPath)
   const auto = project.snapshot?.remoteUrl
   const diary = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type === 'diary')
   const account = useGitBackupStore((s) => s.accountStatus)
@@ -151,7 +153,7 @@ function RepositoryActions({ root, generation, dirty, busy, close, refresh }: Pr
       } else if (action === 'init') {
         const result = await projectRequest(root, 'projectInit')
         if (!result.git) throw Error(result.error || '初始化失败')
-        if (current()) await loadProjectSyncPreview(root).catch(() => {})
+        if (syncPath && current()) await loadProjectSyncPreview(syncPath).catch(() => {})
       } else {
         const result = await window.cclinkStudio.personalApp.workspace({
           action: 'projectRemote',

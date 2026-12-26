@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
     typeof localWorkspaceRef | typeof remoteWorkspaceRef
   >,
   generation: 1,
+  diary: false,
   projectSync: {
     loaded: true,
     busy: false,
@@ -34,6 +35,7 @@ vi.mock('./use-project-tools', () => ({
   useProjectTools: () => ({
     target: { ref: mocks.ref, generation: mocks.generation },
     root: mocks.root,
+    syncPath: mocks.diary ? null : mocks.root,
     unsaved: false,
     pending: false,
     refresh: vi.fn(async () => {}),
@@ -71,7 +73,11 @@ vi.mock('../../stores/git-store', () => ({
 vi.mock('../../stores/workspace-store', () => ({
   isWorkspaceTargetCurrent: () => true,
   useWorkspaceStore: Object.assign(
-    (sel: (s: unknown) => unknown) => sel({ settingsSnapshot: null, generation: mocks.generation }),
+    (sel: (s: unknown) => unknown) =>
+      sel({
+        settingsSnapshot: mocks.diary ? { settings: { type: 'diary' } } : null,
+        generation: mocks.generation,
+      }),
     { getState: () => ({ generation: mocks.generation }) },
   ),
 }))
@@ -101,7 +107,7 @@ vi.mock('./project-sync-view-state', () => ({
   openProjectSyncSettings: mocks.openProjectSyncSettings,
   projectSyncLabel: () => '同步已暂停',
   runProjectSync: vi.fn(async () => true),
-  useProjectSync: () => mocks.projectSync,
+  useProjectSync: (path: string | null) => (path ? mocks.projectSync : { loaded: false }),
   loadProjectSyncPreview: vi.fn(async () => {}),
 }))
 
@@ -114,6 +120,7 @@ describe('HomeSyncDialog', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     node = document.createElement('div')
     root = createRoot(node)
+    mocks.diary = false
     mocks.openProjectSyncSettings.mockReset()
   })
 
@@ -131,6 +138,21 @@ describe('HomeSyncDialog', () => {
     await act(async () => root.render(<HomeSyncDialog close={vi.fn()} />))
     expect(node.querySelector('[data-testid="git-access"]')).not.toBeNull()
     expect(node.textContent).not.toContain('同步设置与记录')
+  })
+
+  it('keeps manual Git without stale project sync actions after switching to diary mode', async () => {
+    mocks.root = '/work/demo'
+    mocks.ref = localWorkspaceRef(mocks.root)
+    mocks.projectSync.snapshot = { remoteUrl: 'https://github.com/u/r.git' }
+    const render = () => act(async () => root.render(<HomeSyncDialog close={vi.fn()} />))
+    await render()
+    expect(node.textContent).toContain('同步设置与记录')
+    expect(node.textContent).toContain('立即同步')
+    mocks.diary = true
+    await render()
+    expect(node.textContent).not.toContain('同步设置与记录')
+    expect(node.textContent).not.toContain('立即同步')
+    expect(node.textContent).toContain('打开项目终端')
   })
 
   it('provides a direct conflict action button jumping to project sync settings when paused', async () => {

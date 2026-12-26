@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Run with pnpm smoke:owner-profile-edit-real. Uses an isolated My Space and two real file writers.
+import { openBotList } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
@@ -72,11 +73,7 @@ try {
   const openBoard = async () => {
     if (await board().isVisible()) return
     const contact = page.locator('[data-owner-contact="' + ownerId + '"]')
-    if (!(await contact.isVisible())) {
-      const nav = page.locator('[data-project-nav-button]:not([aria-pressed=true])')
-      if (await nav.isVisible()) await nav.click()
-      await page.getByRole('button', { name: 'Bot', exact: true }).click()
-    }
+    await openBotList(page)
     await contact.hover()
     await contact.getByRole('button', { name: '资料测试的主页' }).click()
     await board().waitFor()
@@ -521,9 +518,7 @@ try {
       throw Error('归档丢失')
   }, ownerId)
   // Enter the restore surface even after a cold start.
-  const coldNav = page.locator('[data-project-nav-button]:not([aria-pressed=true])')
-  if (await coldNav.isVisible()) await coldNav.click()
-  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  await openBotList(page)
   const peer = page.locator('[data-owner-contact="' + other + '"]')
   await peer.click()
   await page

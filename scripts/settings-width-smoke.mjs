@@ -2,6 +2,7 @@
 // available width, and Studio 设置 keeps its left edge between sections. Simulated data only.
 //   pnpm exec electron-vite build --outDir .cache/settings-width-build && \
 //     DIARY_BUILD=.cache/settings-width-build node scripts/settings-width-smoke.mjs [screenshot-dir]
+import { openBotList } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -95,7 +96,7 @@ try {
     }),
   )
   await page.reload()
-  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  await openBotList(page)
   await page.locator(`[data-owner-contact="${bot.id}"]`).click()
   await page.locator('[data-owner-desk]').getByLabel('Bot 主聊天菜单').click()
   await page

@@ -9,6 +9,7 @@ import { useEditorStore } from '../../stores/editor-store'
 import { isWorkspaceTargetCurrent, useWorkspaceStore } from '../../stores/workspace-store'
 import { briefDrafts, subscribeBriefDraft } from '../workspace-open/workspace-brief-draft'
 import { useGitRemoteState } from './git-remote-updates'
+import { useProjectSyncPath } from './ProjectSyncCard'
 import { homeGitStatus } from './home-git-status'
 import { projectSyncLabel, useProjectSync } from './project-sync-view-state'
 import {
@@ -56,7 +57,8 @@ export function useProjectTools(reread?: () => void | Promise<void>, dirty = fal
             : '暂不支持'
   const operation = useGitStore((s) => (root && s.workspacePath === root ? s.operation : null))
   const error = useGitStore((s) => (root && s.workspacePath === root ? s.error : null))
-  const project = useProjectSync(root)
+  const syncPath = useProjectSyncPath()
+  const project = useProjectSync(syncPath)
   const remote = useGitRemoteState(root)
   const key = workspaceRefKey(ref)
   const briefDirty = useSyncExternalStore(
@@ -140,5 +142,5 @@ export function useProjectTools(reread?: () => void | Promise<void>, dirty = fal
               : remote.error
                 ? '检查失败'
                 : homeGitStatus(git)
-  return { target, root, git, unsaved, pending, refresh, label, remoteLabel }
+  return { target, root, syncPath, git, unsaved, pending, refresh, label, remoteLabel }
 }

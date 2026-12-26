@@ -19,7 +19,7 @@ import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeMatches } from './affair-home'
 import { useProfileLocations } from './home-locations'
 
-/** 打开左栏「Bot」；Agent 占着中间时先回右栏，与左侧导航点「Bot」一致。 */
+/** 打开左栏「Bot」；Agent 占着中间时先回右栏。 */
 export function showBotList(toggle: boolean): void {
   const applyPanel = (allowToggle: boolean): void => {
     const ui = useUIStore.getState()
@@ -48,7 +48,7 @@ export function showBotList(toggle: boolean): void {
 
 /**
  * 顶栏右侧 Bot 快捷入口（ADR 0048 §4 修订，2026-12-12）。
- * 「Bot 列表」只是左栏「工作 → Bot」的快捷键，不另建列表；「新建 Bot」只建在当前项目。
+ * 「Bot 列表」开合当前项目的左栏列表，「新建 Bot」只建在当前项目。
  */
 export function BotTopbarActions({
   reveal,

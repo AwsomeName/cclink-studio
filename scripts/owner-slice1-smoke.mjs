@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Owner slice 1 in a real Electron window. Bot and 交办 open from the project's left navigation;
+// Owner slice 1 in a real Electron window. Bot opens from the top bar and 交办 from project navigation;
 // the right conversation list shows project sessions. A new Bot renamed in instance settings, an affair
 // handed to it, a legacy affair claimed from 待指派, pause/resume, memory confirmation and
 // injection, reassigning, disabling, and a restart. Isolated home and profile. Owner replies themselves are not required:
 // the Owner's memory proposal is sent through the same IPC the Owner flow uses.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-slice1-smoke.mjs
+import { openBotList } from './sidebar-entry-lib.mjs'
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
@@ -16,9 +17,9 @@ const assert = (value, message) => {
 }
 const step = (name) => console.log('✓ ' + name)
 const shot = (name) => s.page.screenshot({ path: join(root, name + '.png') })
-// Both panels open from the current project's navigation.
 const openPanel = async (page, name) => {
-  const panel = page.locator(name === 'Bot' ? '.own-bot-list' : '.own-exec-tree')
+  if (name === 'Bot') return openBotList(page)
+  const panel = page.locator('.own-exec-tree')
   if (await panel.isVisible()) return
   const toNav = page.locator('[data-project-nav-button]:not([aria-pressed="true"])')
   if (await toNav.isVisible().catch(() => false)) await toNav.click()
@@ -331,7 +332,6 @@ try {
     .locator(`.project-strip-item[data-project-path="${space}"][aria-current="page"]`)
     .first()
     .waitFor()
-  await page.getByRole('button', { name: 'Bot', exact: true }).waitFor()
   await openPanel(page, 'Bot')
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).click()
   await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()

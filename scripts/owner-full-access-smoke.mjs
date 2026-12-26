@@ -2,6 +2,7 @@
 // ADR 0055 acceptance in real Electron: a full-access Bot in the default Studio mode runs
 // ordinary shell commands (pipes, network, outside paths, longer than 50 s) without a card.
 // Only the Codex app-server/model replies are a fixture; commands run for real.
+import { openBotList } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { chmod, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -48,7 +49,7 @@ try {
       void window.cclinkStudio.agent.resolveToolConfirmation(card.id, false, false)
     })
   })
-  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  await openBotList(page)
   await page.locator('[data-owner-contact="' + bot.id + '"]').click()
   const desk = page.locator('[data-owner-desk]')
   const started = Date.now()

@@ -9,6 +9,13 @@ export async function sidebarGridRows(buttons) {
   })
 }
 
+// The list can already be open after restoring a workspace. Clicking again collapses it.
+export async function openBotList(page) {
+  const toggle = page.locator('[data-bot-list-button]')
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
+  await page.locator('.own-bot-list').waitFor()
+}
+
 // Popup contents are portalled outside the navigation grid.
 export async function sidebarEntry(page, name) {
   const bar = page.locator('.activity-bar')

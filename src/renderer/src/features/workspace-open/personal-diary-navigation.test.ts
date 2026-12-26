@@ -131,6 +131,19 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
     ])
     const openDirectory = () =>
       act(async () => container!.querySelector<HTMLButtonElement>('.activity-all')!.click())
+    const toggle = container!.querySelector<HTMLButtonElement>('.activity-nav-toggle')!
+    await act(async () => toggle.click())
+    await openDirectory()
+    const sync = [...document.querySelectorAll<HTMLButtonElement>('.cap-popup .cap-locked')].find(
+      (item) => item.textContent?.startsWith('同步'),
+    )
+    expect(sync).toBeDefined()
+    await act(async () => sync!.click())
+    expect(useDiaryNavigation.getState().page).toBe('Git')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.textContent).toContain('同步')
+    expect(document.querySelector('.cap-popup')).toBeNull()
+    await act(async () => toggle.click())
     await openDirectory()
     for (const label of ['主页', '事务', '财务', '科技日报', '个性化'])
       expect(document.querySelector(`.cap-popup [aria-label="${label}"]`)).toBeTruthy()

@@ -39,11 +39,6 @@ async function relaunch() {
   await launch()
 }
 const click = (t) => page.getByRole('button', { name: t, exact: true }).click()
-const botButton = async () => {
-  const button = page.locator('.activity-bar').getByRole('button', { name: 'Bot', exact: true })
-  if (!(await button.isVisible())) await page.locator('[data-project-nav-button]').click()
-  return button
-}
 const confirmAgreement = () =>
   page.locator('[data-owner-desk] [data-desk-ask]').getByRole('button', { name: '确认方案并开始' })
 const showAgreement = () =>
@@ -245,7 +240,7 @@ try {
       .locator('[data-handoff-group="active"]')
       .locator(`[data-owner-row="${affair.id}"]`)
       .waitFor()
-    assert.equal(await (await botButton()).getByRole('status').count(), 0)
+    assert.equal(await page.locator('[data-bot-list-button]').getByRole('status').count(), 0)
     await handoffs()
     await snap('v2-02-list')
     // Force a save conflict on confirmation: no dispatch, problem card offers retry and copy.
@@ -413,7 +408,7 @@ try {
     // It waits on the user, so it counts as blocked: 等你处理 and the「Bot」red dot (ADR 0042 §3).
     await page.locator('[data-handoff-group="active"] [data-owner-row="' + id + '"]').waitFor()
     assert.match(await row.innerText(), /待恢复/)
-    assert.equal(await (await botButton()).getByRole('status').count(), 0)
+    assert.equal(await page.locator('[data-bot-list-button]').getByRole('status').count(), 0)
     await handoffs()
     console.log('重启后的恢复入口：' + how + '，已计入等你处理和「Bot」红点')
     await resume.first().click()

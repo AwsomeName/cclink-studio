@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { openBotList } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -88,7 +89,7 @@ try {
         void window.cclinkStudio.agent.resolveToolConfirmation(card.id, true, false)
     })
   })
-  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  await openBotList(page)
   await page.locator('[data-owner-contact="' + fixture.owner + '"]').click()
   const input = page.locator('[data-agent-panel-runtime="local"] textarea:visible').last()
   await input.fill(rule)

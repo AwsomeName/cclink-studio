@@ -66,6 +66,7 @@ import {
   ActivityPersonalizationIcon,
   ActivityProductionIcon,
   ActivityProjectsIcon,
+  ActivityRolesIcon,
   ActivityScheduledTasksIcon,
   ActivityTerminalIcon,
   ActivityVideoCreationIcon,
@@ -607,6 +608,9 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
         <CapabilityGrid
           key={workspaceRefKey(activeRef)}
           entries={entries}
+          currentPanel={
+            activePanel === 'bots' ? { label: 'Bot', Icon: ActivityRolesIcon } : undefined
+          }
           root={root}
           note={
             activeRef.kind === 'remote'

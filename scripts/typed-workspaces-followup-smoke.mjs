@@ -1,3 +1,4 @@
+import { openBotList } from './sidebar-entry-lib.mjs'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, realpath, unlink } from 'node:fs/promises'
@@ -159,9 +160,7 @@ async function until(fn, label) {
 // A Bot's board opens as a workbench Tab from the project Bot panel. Returns a function that goes back to the Tab that was active and to project navigation.
 async function openBotBoard(page) {
   const before = await page.locator('.tab.active').getAttribute('data-workbench-tab-id')
-  const bot = page.locator('.activity-bar').getByRole('button', { name: 'Bot', exact: true })
-  if (!(await bot.isVisible())) await page.locator('[data-project-nav-button]').click()
-  await bot.click()
+  await openBotList(page)
   const list = page.locator('.own-bot-list')
   await list.locator('button[aria-label="新建 Bot"]:enabled').waitFor()
   if (await list.getByText('本项目还没有 Bot。').isVisible()) {

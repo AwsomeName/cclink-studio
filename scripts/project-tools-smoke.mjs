@@ -21,6 +21,7 @@ try {
       encoding: 'utf8',
       env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
     }).trim()
+  await writeFile(join(path, '.gitignore'), '/.cclink-studio/\n')
   await writeFile(join(path, 'README.md'), 'local file')
   await writeFile(
     join(profile, 'settings.json'),
@@ -36,7 +37,7 @@ try {
   page.setDefaultTimeout(12000)
   const grid = page.locator('.activity-grid').first()
   const tile = (name) => grid.getByRole('button', { name, exact: true })
-  const checkGrid = async (count) => {
+  const checkGrid = async (local) => {
     const labels = await grid.evaluate((container) => {
       const buttons = Array.from(container.querySelectorAll('button'))
       return buttons.map((el) => {
@@ -45,37 +46,40 @@ try {
         return el.innerText.trim()
       })
     })
-    assert.equal(labels.length, count)
     await page.locator('.activity-bar .activity-all').waitFor()
-    const local = count === 14
-    assert.deepEqual(labels.slice(local ? 12 : 11), local ? ['写作', '视频创作'] : [])
-    assert.deepEqual(labels.slice(0, local ? 12 : 11), [
+    assert.deepEqual(labels, [
       '首页',
       ...(local ? ['App 开发'] : []),
       '文件',
       '进度',
-      '刷新',
-      '同步',
-      '设置',
       '交办',
-      'Bot',
-      '会话',
       '终端',
       '浏览器',
+      ...(local ? ['写作', '视频创作'] : []),
     ])
+    await page.locator('#project-sessions .dock-heading').waitFor()
+    await page.locator('[data-bot-list-button]').waitFor()
   }
+  const toolbar = page.getByRole('group', { name: '项目首页工具栏' })
+  const sync = toolbar.getByRole('button', { name: 'Git 同步' })
+  const refresh = toolbar.getByRole('button', { name: '刷新项目' })
+  const info = page.locator('.project-sidebar-footer button')
   const dialog = page.getByRole('dialog', { name: 'Git 同步', exact: true })
   const status = page.locator('.git-status-trigger')
   const startup = page.getByRole('button', { name: '关闭首次使用', exact: true }).first()
   if (await startup.isVisible()) await startup.click()
-  await tile('同步').waitFor()
-  await checkGrid(14)
-  await tile('同步').click()
+  await tile('项目首页').click()
+  await sync.waitFor()
+  await checkGrid(true)
+  await sync.click()
   await dialog.getByRole('button', { name: '初始化本地 Git' }).waitFor()
   await page.keyboard.press('Escape')
   await assert.rejects(stat(join(path, '.git')), { code: 'ENOENT' })
-  await tile('设置').click()
-  await page.locator('#project-sync').getByText('打开 Git 同步').click()
+  await sync.click()
+  await dialog.getByText('同步设置与记录').click()
+  await page.locator('#project-sync').waitFor()
+  await tile('项目首页').click()
+  await sync.click()
   await dialog.getByRole('button', { name: '初始化本地 Git' }).click()
   await dialog.getByText('关联已有的 GitHub 空私有仓库', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
@@ -86,15 +90,12 @@ try {
   git('config', '--local', 'user.name', 'Studio Smoke')
   git('branch', '-m', 'local-only')
   await tile('项目首页').click()
-  await tile('刷新').click()
+  await refresh.click()
   await status.filter({ hasText: 'local-only' }).waitFor()
-  console.log('PASS explicit init from project settings without commit or remote')
+  console.log('PASS explicit init from project home without commit or remote')
   assert.match(await status.innerText(), /local-only/)
-  await tile('同步').click()
-  await dialog.getByText('未设置上游', { exact: true }).waitFor()
-  await page.keyboard.press('Escape')
-  await page.locator('.home-sync-button').click()
-  await dialog.getByText('未设置上游', { exact: true }).waitFor()
+  await sync.click()
+  await dialog.getByText(/当前分支未设置上游/).waitFor()
   await dialog.getByText('仅本地提交…').click()
   const commit = page.getByRole('dialog', { name: 'Git 提交', exact: true })
   await commit.getByLabel('提交信息').fill('isolated local commit')
@@ -106,13 +107,13 @@ try {
   assert.equal(git('remote'), '')
   await commit.getByLabel('关闭 Git 窗口').click()
   await writeFile(join(path, 'README.md'), 'uncommitted')
-  await tile('刷新').click()
-  await tile('同步').click()
+  await refresh.click()
+  await sync.click()
   await dialog.getByText('打开项目终端').waitFor()
   await page.keyboard.press('Escape')
   await status.click()
   await page.locator('.git-status-popover').waitFor()
-  console.log('PASS local sidebar and toolbar share unconfigured Git')
+  console.log('PASS local status bar and toolbar share unconfigured Git')
   const ref = {
     kind: 'remote',
     transport: 'codexhost',
@@ -145,12 +146,12 @@ try {
     }),
     [null, null],
   )
-  await checkGrid(11)
+  await checkGrid(false)
   assert(await tile('终端').isDisabled())
   await tile('文件').click()
   await page.getByText('remote-1.md', { exact: true }).first().waitFor()
   await browser.fixture('scenario:change')
-  await tile('刷新').click()
+  await refresh.click()
   await page.getByText('remote-2.md', { exact: true }).first().waitFor()
   await page.locator('.studio-home').getByText('远程项目 2', { exact: true }).waitFor()
   await tile('进度').click()
@@ -162,8 +163,7 @@ try {
   await tile('项目首页').click()
   const access = dialog.getByText(/当前连接未提供 Git 接口/)
   for (const trigger of [
-    tile('同步'),
-    page.locator('.home-sync-button'),
+    sync,
     page.locator('.status-remote-git').filter({ hasText: 'Git · 暂不支持' }),
   ]) {
     await trigger.click()
@@ -176,9 +176,8 @@ try {
     await dialog.getByText('复制消息').waitFor()
     await page.keyboard.press('Escape')
   }
-  await tile('同步').click()
-  await dialog.getByText('同步设置与记录').click()
-  const settings = page.locator('#project-sync')
+  await info.click()
+  const settings = page.getByRole('region', { name: '当前项目信息' })
   await settings.getByText(/当前连接未提供 Git 接口/).waitFor()
   await tile('项目首页').click()
   const command = await page.evaluate(async () => {
@@ -195,23 +194,32 @@ try {
   await settings.getByText(/当前连接未提供 Git 接口/).waitFor()
   assert.equal(await settings.locator('.project-sync-history').count(), 0)
   await browser.fixture('scenario:disconnect')
-  await settings.getByText('重新检查').click()
+  await settings.getByText('刷新连接状态').click()
   await settings.getByText(/设备离线/).waitFor()
   assert.equal(await settings.getByText('准备检查消息').count(), 0)
   console.log(
     'PASS same path remote isolation, files, refresh, progress, all Git entries and offline state',
   )
   await browser.fixture('scenario:connect')
+  // Match the simulated device connection in the workbench's presence observer.
+  await page.evaluate(async () => {
+    const { useCclinkStore } = await import('/src/stores/cclink-store.ts')
+    await useCclinkStore.getState().initialize()
+    useCclinkStore.setState({
+      realtime: { state: 'online' },
+      servers: [{ id: 'smoke-agent', status: 'online' }],
+    })
+  })
   await activate({
     ...ref,
     transport: 'cclink',
     endpointId: 'smoke-agent',
     workspaceId: 'smoke-project',
   })
-  await tile('设置').click()
+  await info.click()
   await settings.getByText('打开远程终端').waitFor()
   assert(await tile('终端').isEnabled())
-  await tile('同步').click()
+  await page.locator('.status-remote-git').click()
   await dialog.getByText('打开远程终端').waitFor()
   await browser.fixture('scenario:files-only')
   await dialog.getByText('重新检查').click()

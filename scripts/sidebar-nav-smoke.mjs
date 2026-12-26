@@ -85,26 +85,22 @@ try {
   await chooser.click()
   await page.getByRole('button', { name: /打开已有项目/ }).click()
   await entry('写作').waitFor()
-  assert.deepEqual(await bar.locator('.activity-grid button').allInnerTexts(), [
+  const expectedTiles = [
     '首页',
     'App 开发',
     '文件',
     '进度',
-    '刷新',
-    '同步',
-    '设置',
     '交办',
-    'Bot',
-    '会话',
     '终端',
     '浏览器',
     '写作',
     '视频创作',
-  ])
+  ]
+  assert.deepEqual(await bar.locator('.activity-grid button').allInnerTexts(), expectedTiles)
   const bounds = await bar.boundingBox()
   const nav = bar.locator('.activity-nav')
   assert.equal((await nav.boundingBox()).height, 36)
-  const barHeight = (columns) => Math.min(247, Math.ceil(14 / columns) * 50 + 47)
+  const barHeight = (columns) => Math.min(247, Math.ceil(expectedTiles.length / columns) * 50 + 47)
   assert.equal(bounds.height, barHeight(Math.floor((bounds.width - 8) / 56)))
   const dock = page.locator('.dock-heading')
   if ((await dock.getAttribute('aria-expanded')) === 'false') await dock.click()
@@ -205,8 +201,8 @@ try {
       all.y >= viewport.y - 1 && all.y + all.height <= viewport.y + viewport.height + 1,
       '全部应始终可见',
     )
-    const expected = Array.from({ length: Math.ceil(14 / columns) }, (_, i) =>
-      Math.min(columns, 14 - i * columns),
+    const expected = Array.from({ length: Math.ceil(expectedTiles.length / columns) }, (_, i) =>
+      Math.min(columns, expectedTiles.length - i * columns),
     )
     assert.deepEqual(rows, expected, width + 'px')
     assert.equal((await bar.boundingBox()).height, barHeight(columns))
@@ -290,7 +286,7 @@ try {
   await entry('全部').click()
   const popup = page.locator('.activity-popup')
   await popup.getByRole('button', { name: '移出常用：结构设计' }).click()
-  assert.equal(await grid.locator('button').count(), 14)
+  assert.equal(await grid.locator('button').count(), expectedTiles.length)
   assert.equal(await entry('全部').getAttribute('aria-pressed'), 'true')
   await popup.getByRole('button', { name: '固定到常用：结构设计' }).click()
   await page.keyboard.press('Escape')
@@ -308,8 +304,11 @@ try {
   await shot('03-文章发布')
   await close.click()
   const botList = page.locator('[data-bot-list-button]')
+  await toggle.click()
   await botList.click()
   await checkPanelControls()
+  assert.match(await toggle.innerText(), /Bot/)
+  await toggle.click()
   await botList.click()
   await page.waitForFunction(() => document.querySelector('#workspace-sidebar').inert)
   await page.locator('[data-project-nav-button]').click()
@@ -340,7 +339,9 @@ try {
     assert.equal(await entry('全部').isVisible(), true)
     await toggle.click()
     const tiles = grid.locator('button')
-    for (const label of ['交办', 'Bot', '写作', '全部']) assert(await entry(label).isVisible())
+    for (const label of ['交办', '写作', '全部']) assert(await entry(label).isVisible())
+    assert(await botList.isVisible())
+    assert.equal(await entry('Bot').count(), 0)
     assert.equal(await bar.locator('.activity-tools-row').count(), 0)
     await entry('全部').click()
     await page.getByRole('button', { name: '固定到常用：结构设计' }).click()
@@ -365,7 +366,7 @@ try {
     await close.click()
     await resizeSidebar(400)
   }
-  for (const name of ['今天', '日记', '计划', '文件', '同步', '交办', 'Bot', '浏览器', '全部'])
+  for (const name of ['今天', '日记', '计划', '文件', '同步', '交办', '浏览器', '全部'])
     assert(await entry(name).isVisible(), name)
   await entry('全部').click()
   for (const name of [
@@ -438,7 +439,7 @@ try {
       !document.querySelector('.activity-grid [aria-label="公司账目"]') &&
       document.querySelector('.activity-all'),
   )
-  for (const name of ['项目首页', '交办', 'Bot', '文件', '全部'])
+  for (const name of ['项目首页', '交办', '文件', '全部'])
     assert(await entry(name).isVisible(), name)
   if ((await entry('文件').getAttribute('aria-pressed')) !== 'true') await entry('文件').click()
   await checkPanelControls()

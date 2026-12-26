@@ -95,12 +95,7 @@ const checkGrid = async (company = false) => {
     'App 开发',
     '文件',
     '进度',
-    '刷新',
-    '同步',
-    '设置',
     '交办',
-    'Bot',
-    '会话',
     '终端',
     '浏览器',
     '写作',
@@ -108,7 +103,7 @@ const checkGrid = async (company = false) => {
     '视频创作',
     ...(company ? ['项目', '推广', '客户', '账目'] : []),
   ])
-  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 4, 3] : [4, 4, 4, 2])
+  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 2] : [4, 4, 1])
   assert(
     await button('浏览器').evaluate((n) => {
       const label = n.querySelector('span'),
@@ -414,7 +409,7 @@ try {
   await sessions.waitFor()
   await dock.getByRole('button', { name: '新建项目会话' }).click()
   await page.locator('.agent-workspace[data-agent-navigation="chat"]').waitFor()
-  await button('Bot').waitFor()
+  await page.locator('[data-bot-list-button]').waitFor()
   await checkDirectory(true)
   await shot('远程项目')
   console.log('nav-entries smoke passed')

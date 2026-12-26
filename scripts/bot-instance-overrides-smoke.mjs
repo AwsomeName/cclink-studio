@@ -1,4 +1,5 @@
 // Isolated Electron. The Codex fixture requests real Studio tools through the per-run MCP URL.
+import { openBotList } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { chmod, copyFile, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -61,7 +62,7 @@ try {
   })
   await writeFile(facts, JSON.stringify({ project, affair: draft.directory.path }))
   await page.reload()
-  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  await openBotList(page)
   const contact = page.locator('[data-owner-contact="' + bot.id + '"]')
   await contact.click()
   const desk = page.locator('[data-owner-desk="' + bot.id + '"]')

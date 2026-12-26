@@ -648,7 +648,6 @@ try {
     const entries = [
       '文件',
       '交办',
-      'Bot',
       '写作',
       '文章发布',
       '视频创作',
@@ -1081,7 +1080,7 @@ try {
               'Repeated files closes only the panel',
             )
             await file.click()
-            const bot = await sidebarEntry(page, 'Bot')
+            const bot = page.locator('[data-bot-list-button]')
             await bot.hover()
             await bot.focus()
             assert(

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Project Bot navigation, single desk header and a pre-0048 title, in an isolated Electron profile.
+import { openBotList } from './sidebar-entry-lib.mjs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
@@ -22,19 +23,11 @@ try {
   const workspace = page.locator('.agent-workspace').first()
   const list = page.locator('.own-bot-list')
   const nav = page.locator('[data-project-nav-button]')
-  async function openBots() {
-    const list = page.locator('.own-bot-list')
-    const nav = page.locator('[data-project-nav-button]')
-    if (await list.isVisible()) return
-    if ((await nav.getAttribute('aria-pressed')) !== 'true') await nav.click()
-    await page.getByRole('button', { name: 'Bot', exact: true }).click()
-    await list.waitFor()
-  }
   assert(
     !(await page.locator('[data-agent-channel-button]').count()),
     '顶栏仍有会话 | Bot 频道切换',
   )
-  // ADR 0048 §4：顶栏右侧 Bot 列表只是左栏「工作 → Bot」的开关。
+  // ADR 0048 §4：顶栏右侧 Bot 列表只是左栏 Bot 列表的开关。
   const topBots = page.getByRole('group', { name: 'Bot 操作' })
   const topList = topBots.locator('[data-bot-list-button]')
   const topNew = topBots.getByRole('button', { name: '新建 Bot', exact: true })
@@ -82,7 +75,7 @@ try {
   await list.waitFor({ state: 'hidden' })
   assert((await topList.getAttribute('aria-pressed')) === 'false', '再点未收起 Bot 列表')
   step('顶栏右侧 Bot 列表按钮开合左栏同一份 Bot 列表')
-  await openBots()
+  await openBotList(page)
   await list.getByText('本项目还没有 Bot。').waitFor()
   await list.getByRole('button', { name: '新建 Bot' }).click()
   const desk = workspace.locator('[data-owner-desk]')
@@ -181,7 +174,7 @@ try {
     return profile.id
   })
   await nav.click()
-  await openBots()
+  await openBotList(page)
   await list.locator('[data-owner-contact="' + oldId + '"]').click()
   await header.getByText('历史 Bot', { exact: true }).waitFor()
   assert(!(await header.getByText('主管', { exact: true }).isVisible()), '历史标题出现在主聊天头部')
@@ -274,7 +267,7 @@ try {
   await page.getByRole('button', { name: '交办', exact: true }).click()
   await page.getByRole('button', { name: '刷新交办' }).click()
   await nav.click()
-  await openBots()
+  await openBotList(page)
   const notice = desk
     .locator('[data-agent-landmark="timeline"] .agent-timeline-status')
     .filter({ hasText: '已交付' })
@@ -317,9 +310,8 @@ try {
   await page.getByRole('button', { name: '交办', exact: true }).click()
   await page.getByRole('button', { name: '刷新交办' }).click()
   await nav.click()
-  const botEntry = page.getByRole('button', { name: 'Bot', exact: true })
-  assert(!(await botEntry.getByRole('status').count()), '导航重复提醒')
-  await botEntry.click()
+  assert(!(await topList.getByRole('status').count()), '导航重复提醒')
+  await topList.click()
   const blockedBot = list.locator('[data-owner-contact="' + oldId + '"]')
   await blockedBot.click()
   await header
@@ -342,11 +334,11 @@ try {
   await botPage.getByRole('button', { name: '停用', exact: true }).click()
   await botPage.locator('[data-bot-state=disabled]').waitFor()
   await header.locator('[data-bot-state=disabled]').waitFor()
-  await openBots()
+  await openBotList(page)
   await blockedBot.getByText('已停用', { exact: true }).waitFor()
   assert(!(await blockedBot.getByRole('status').count()), 'Bot 列表重复提醒')
   await nav.click()
-  assert(!(await botEntry.getByRole('status').count()), '导航重复提醒')
+  assert(!(await topList.getByRole('status').count()), '导航重复提醒')
   const total = page.getByRole('button', { name: /^后台工作 · 1 待决/ })
   assert(!(await total.count()), '底栏重复本项目事务')
   step('待决卡打开交办页，停用 Bot 后导航和底栏保持安静')
@@ -358,7 +350,7 @@ try {
   await page
     .locator(`.project-strip-item[data-project-path="${path}"][aria-current="page"]`)
     .waitFor()
-  await openBots()
+  await openBotList(page)
   await list.getByText('本项目还没有 Bot。').waitFor()
   await list.getByRole('button', { name: '新建 Bot' }).click()
   await desk.waitFor()
@@ -370,8 +362,8 @@ try {
   assert(!(await page.getByRole('heading', { name: '最近会话' }).count()), '项目首页仍列出最近会话')
   step('普通项目首页不重复左栏会话')
   if ((await nav.getAttribute('aria-pressed')) !== 'true') await nav.click()
-  await botEntry.waitFor()
-  assert(!(await botEntry.getByRole('status').count()), '另一个项目的交办计入了 Bot 红点')
+  await topList.waitFor()
+  assert(!(await topList.getByRole('status').count()), '另一个项目的交办计入了 Bot 红点')
   await page.getByRole('button', { name: '交办', exact: true }).click()
   const scope = page.getByRole('group', { name: '交办范围' })
   await scope.getByText('本项目交办 (0)').waitFor()
@@ -391,7 +383,7 @@ try {
     .locator(`.project-strip-item[data-project-path="${path}"][aria-current="page"]`)
     .waitFor()
   step('底栏只列其他项目待决，切回项目可打开原事务')
-  await openBots()
+  await openBotList(page)
   const offline = path + '-offline'
   await rename(path, offline)
   try {
@@ -460,7 +452,7 @@ try {
   await page
     .locator('[data-workspace-key="codexhost://offline-smoke/smoke"][aria-current="page"]')
     .waitFor()
-  await openBots()
+  await openBotList(page)
   const remotePanel = page.locator('.own-bot-list')
   await remotePanel.getByText(/远程项目暂不支持运行本地 Bot/).waitFor()
   assert(

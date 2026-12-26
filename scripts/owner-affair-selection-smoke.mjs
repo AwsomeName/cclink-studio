@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Real pointer/keyboard input, the production context menu and two independent composers.
+import { openBotList } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -55,7 +56,7 @@ try {
     return id
   })
   await page.reload()
-  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  await openBotList(page)
   const contact = page.locator(`[data-owner-contact="${ownerId}"]`)
   await contact.hover()
   await contact.getByRole('button', { name: '选择测试的主页' }).click()

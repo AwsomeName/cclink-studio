@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Real Electron, trusted IPC, OwnerRuntime, permission cards, ToolHost, editor and disk.
 // Only the Codex app-server/model replies and the native directory picker are fixtures.
+import { openBotList } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { chmod, copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -76,7 +77,7 @@ try {
   )
   await writeFile(join(dirname(a.directory.path), '保留.md'), 'keep')
   await page.reload()
-  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  await openBotList(page)
   const contact = page.locator('[data-owner-contact="' + a.ownerId + '"]')
   await contact.hover()
   await contact.getByRole('button', { name: '写作员的主页' }).click()
@@ -102,9 +103,7 @@ try {
   await asks.getByRole('button', { name: '确认方案并开始' }).click()
   // ADR 0061 routes full-access out-of-project editor writes to independent review.
   // With no reviewer in this offline profile, the write must be denied and audited.
-  const showNav = page.locator('[data-project-nav-button]:not([aria-pressed=true])')
-  if (await showNav.isVisible()) await showNav.click()
-  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  await openBotList(page)
   console.log('✓ 右栏唯一确认方案，执行会话启动')
   const deadline = Date.now() + 60000
   for (;;) {

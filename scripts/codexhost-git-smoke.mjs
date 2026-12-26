@@ -86,13 +86,9 @@ try {
   await openRemote(path)
   const bar = page.locator('.status-remote-git')
   await bar.filter({ hasText: 'fixture-git' }).waitFor()
-  assert.match(await bar.innerText(), /● 1/)
+  assert.equal(await bar.locator('.git-status-change-count').innerText(), '1')
   const dialog = page.getByRole('dialog', { name: 'Git 同步', exact: true })
-  for (const entry of [
-    page.locator('.activity-grid').first().getByRole('button', { name: '同步', exact: true }),
-    page.locator('.home-sync-button'),
-    bar,
-  ]) {
+  for (const entry of [page.locator('.home-sync-button'), bar]) {
     await entry.click()
     await dialog.getByText('fixture-git', { exact: true }).waitFor()
     assert((await dialog.innerText()).includes(path))
@@ -114,9 +110,11 @@ try {
     before[0],
   )
   await page.keyboard.press('Escape')
-  await bar.click()
-  await dialog.getByText('同步设置与记录').click()
-  await page.locator('#project-sync').getByText('fixture-git', { exact: true }).waitFor()
+  await page.locator('.project-sidebar-footer button').click()
+  await page
+    .getByRole('region', { name: '当前项目信息' })
+    .getByText('fixture-git', { exact: true })
+    .waitFor()
   for (const [root, reason] of [
     [join(path, 'nested'), '非仓库根目录'],
     [join(directory, 'unversioned'), '未建仓'],
@@ -132,7 +130,7 @@ try {
   await bar.filter({ hasText: 'fixture-git' }).waitFor()
   assert.deepEqual(fingerprint(), before)
   console.log(
-    'PASS CodexHost status, four entries, staged and unstaged diff, history, root isolation, non-repository and unchanged repository',
+    'PASS CodexHost status, three entries, staged and unstaged diff, history, root isolation, non-repository and unchanged repository',
   )
 } catch (error) {
   if (page)

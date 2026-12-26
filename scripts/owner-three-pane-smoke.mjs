@@ -98,9 +98,10 @@ try {
   const labels = await shortcuts
     .locator('button')
     .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('aria-label')))
-  const settings = labels.indexOf('设置')
-  assert.ok(settings >= 0, '缺少设置入口')
-  assert.deepEqual(labels.slice(settings + 1, settings + 3), ['交办', 'Bot'])
+  assert.ok(labels.includes('交办'))
+  assert.ok(!labels.includes('Bot'))
+  await page.locator('.project-sidebar-footer button').waitFor()
+  await page.locator('[data-bot-list-button]').waitFor()
   await button('交办').click()
   await button('交办').locator('.activity-handoff-dot').waitFor()
   await select(a)

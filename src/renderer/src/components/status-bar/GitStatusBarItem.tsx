@@ -4,6 +4,7 @@ import {
   checkRemoteUpdates,
   useGitRemoteState,
 } from '../../features/project-sync/git-remote-updates'
+import { useProjectSyncPath } from '../../features/project-sync/ProjectSyncCard'
 import { openProjectSyncSettings } from '../../features/project-sync/project-sync-view-state'
 import { copyGitSyncDiagnostic } from '../../features/diagnostics/git-sync-diagnostic-report'
 import { bigChangeWarning } from './GitCommitView'
@@ -30,6 +31,7 @@ export function GitStatusBarItem({
   workspacePath,
   contextProps,
 }: GitStatusBarItemProps): React.ReactElement | null {
+  const syncPath = useProjectSyncPath()
   const snapshot = useGitStore((state) => state.snapshot)
   const customRoot = useWorkspaceStore((s) =>
     s.settingsSnapshot?.customSpace ? s.settingsSnapshot.workspacePath : undefined,
@@ -319,15 +321,17 @@ export function GitStatusBarItem({
             )}
           </div>
           <footer>
-            <button
-              className="git-sync-link"
-              onClick={() => {
-                setOpen(false)
-                openProjectSyncSettings(workspacePath)
-              }}
-            >
-              同步设置与记录…
-            </button>
+            {syncPath === workspacePath && (
+              <button
+                className="git-sync-link"
+                onClick={() => {
+                  setOpen(false)
+                  openProjectSyncSettings(workspacePath)
+                }}
+              >
+                同步设置与记录…
+              </button>
+            )}
             <button
               className="git-sync-link"
               onClick={() => void copyGitSyncDiagnostic(workspacePath)}

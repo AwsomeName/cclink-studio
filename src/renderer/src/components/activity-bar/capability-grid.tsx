@@ -142,6 +142,8 @@ export interface Capability extends Placement {
 }
 interface Props {
   entries: Capability[]
+  /** Panels opened outside the directory can still name the folded row. */
+  currentPanel?: Pick<Capability, 'label' | 'Icon'>
   className: string
   label?: string
   root?: string
@@ -167,6 +169,7 @@ export function CapabilityGrid(props: Props) {
 }
 function Directory({
   entries,
+  currentPanel,
   className,
   label = '项目功能',
   root,
@@ -190,7 +193,8 @@ function Directory({
   const ids = movable.map((e) => e.id)
   const current = others.find((e) => e.active)
   // A panel fills the sidebar below, so it names the folded row before an active tab does.
-  const shown = entries.find((e) => e.active && e.panel) ?? entries.find((e) => e.active)
+  const shown =
+    currentPanel ?? entries.find((e) => e.active && e.panel) ?? entries.find((e) => e.active)
   const ShownIcon = shown?.Icon ?? ActivityProjectsIcon
   // Folding also hides the badges of pinned entries; count them on the directory button.
   const waiting = (folded ? entries : others).filter((e) => e.waiting)

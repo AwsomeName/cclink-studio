@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { openBotList } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
@@ -112,7 +113,7 @@ try {
   assert.match(refused.error, /当前会话所属项目/)
 
   await page.reload()
-  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  await openBotList(page)
   const contact = page.locator('[data-owner-contact="' + setup.owner + '"]')
   await contact.click()
   const input = page.locator('[data-owner-desk] textarea.agent-input')
