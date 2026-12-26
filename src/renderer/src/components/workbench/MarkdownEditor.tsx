@@ -535,6 +535,7 @@ function MarkdownEditorSession({
               modifiedAt: current?.modifiedAt,
               dirty: current?.dirty ?? false,
               reloadGeneration: reloadGenerationRef.current,
+              editorJson: editor.getJSON(),
             }),
           )
           throw new Error(
@@ -831,9 +832,11 @@ function MarkdownEditorSession({
       hydratingRef.current = false
     }
     recoveredRef.current = recovered.length > 0
-    if (recoveredRef.current && fileState.dirty) {
-      const inspection = inspectMarkdownBuffer(editor, fileState.currentContent)
-      if (!inspection.safeToSave) recovered = inspection.diagnostics
+    const hydrationInspection = recoveredRef.current
+      ? inspectMarkdownBuffer(editor, fileState.currentContent)
+      : undefined
+    if (hydrationInspection && fileState.dirty && !hydrationInspection.safeToSave) {
+      recovered = hydrationInspection.diagnostics
     }
     useEditorStore.getState().setDiagnostics(fileKey, recovered)
     setMarkdownDiagnosticLog(
@@ -843,11 +846,13 @@ function MarkdownEditorSession({
             stage: 'hydrate',
             trigger: reloadGenerationRef.current > 0 ? 'reload' : 'open',
             source: fileState.currentContent,
+            serialized: hydrationInspection?.reparsedMarkdown,
             diagnostics: recovered,
             versionHash: fileState.versionHash,
             modifiedAt: fileState.modifiedAt,
             dirty: fileState.dirty,
             reloadGeneration: reloadGenerationRef.current,
+            editorJson: editor.getJSON(),
           })
         : null,
     )
@@ -1148,17 +1153,19 @@ function MarkdownEditorSession({
     const current = useEditorStore.getState().files[fileKey]
     const currentDiagnostics = current?.diagnostics ?? []
     if (!markdownDiagnosticLog && currentDiagnostics.length === 0) return
-    let serialized: string | undefined
-    try {
-      serialized = editor
-        ? serializeMarkdownEditorDocument(editor, current?.currentContent)
-        : undefined
-    } catch {
-      serialized = undefined
-    }
-    const report =
-      markdownDiagnosticLog ??
-      createMarkdownDiagnosticReport({
+    let report = markdownDiagnosticLog
+    if (!report) {
+      let serialized: string | undefined
+      try {
+        if (editor && current?.currentContent !== undefined) {
+          serialized = inspectMarkdownBuffer(editor, current.currentContent).reparsedMarkdown
+        } else if (editor) {
+          serialized = serializeMarkdownEditorDocument(editor, undefined)
+        }
+      } catch {
+        serialized = undefined
+      }
+      report = createMarkdownDiagnosticReport({
         filePath,
         stage: serialized === undefined ? 'preflight' : 'roundtrip',
         trigger: reloadGenerationRef.current > 0 ? 'reload' : 'open',
@@ -1171,6 +1178,7 @@ function MarkdownEditorSession({
         reloadGeneration: reloadGenerationRef.current,
         editorJson: editor?.getJSON(),
       })
+    }
     try {
       await copyTextToClipboard(report)
       showToast('Markdown 诊断日志已复制', 'success')

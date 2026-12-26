@@ -1262,18 +1262,32 @@ function preserveBlockEdgeUnicodeSpaces(text: string): string {
     const start = blockProseStart(line, isAtxHeading)
     const end = blockProseEnd(line, start, isAtxHeading)
     if (start >= end) continue
-    let leadEnd = start
+    // Marked uses JS `\s` for ATX heading and task-item separators, whereas CommonMark
+    // requires ASCII space/tab. Encode non-ASCII whitespace immediately after a literal
+    // `#{1,6}` or bullet `[ ]` marker so Marked keeps it as prose rather than promoting it.
+    let markerEnd = start
+    if (!isAtxHeading) {
+      const rest = maskLine.slice(start, end)
+      const pseudoHeading = /^#{1,6}(?=[^\S \t\r\n])/.exec(rest)
+      if (pseudoHeading) {
+        markerEnd = start + pseudoHeading[0].length
+      } else if (/(?:^|>)[ \t]*[-+*][ \t]+$/.test(line.slice(0, start))) {
+        const pseudoTask = /^\[[ xX]\](?=[^\S \t\r\n])/.exec(rest)
+        if (pseudoTask) markerEnd = start + pseudoTask[0].length
+      }
+    }
+    let leadEnd = markerEnd
     while (leadEnd < end && /[^\S\r\n]/.test(maskLine[leadEnd])) leadEnd++
     let trailStart = end
     while (trailStart > leadEnd && /[^\S\r\n]/.test(maskLine[trailStart - 1])) trailStart--
-    const hasLead = leadEnd > start && /[^\S \t\r\n]/.test(maskLine.slice(start, leadEnd))
+    const hasLead = leadEnd > markerEnd && /[^\S \t\r\n]/.test(maskLine.slice(markerEnd, leadEnd))
     const hasTrail = trailStart < end && /[^\S \t\r\n]/.test(maskLine.slice(trailStart, end))
     if (!hasLead && !hasTrail) continue
     const updated =
-      line.slice(0, start) +
+      line.slice(0, markerEnd) +
       (hasLead
-        ? encodeUnicodeSpaceRun(line, maskLine, start, leadEnd)
-        : line.slice(start, leadEnd)) +
+        ? encodeUnicodeSpaceRun(line, maskLine, markerEnd, leadEnd)
+        : line.slice(markerEnd, leadEnd)) +
       line.slice(leadEnd, trailStart) +
       (hasTrail
         ? encodeUnicodeSpaceRun(line, maskLine, trailStart, end)
