@@ -53,6 +53,7 @@ const notesSchema = z.object({
       relayOwner: z.string().max(128).optional(),
       annotation: z.string().max(200).optional(),
       archivedAt: z.number().int().nonnegative().optional(),
+      seenTurnId: z.string().max(512).optional(),
     }),
   ),
 })
@@ -171,10 +172,10 @@ export class CodexHostSessionStore {
     return this.loadNotes()[this.noteKey(id)]?.hidden === true
   }
 
-  /** Studio's own title, note and archive mark laid over a session from any source. */
+  /** Studio's own title, note, archive mark and read cursor laid over a session from any source. */
   withNotes(session: CodexHostSessionSummary, sources: string[] = []): CodexHostSessionSummary {
     const notes = this.loadNotes()
-    const { archivedAt } = notes[sessionKey(session)] ?? {}
+    const { archivedAt, seenTurnId } = notes[sessionKey(session)] ?? {}
     // A handoff continues the conversation, so the name the user gave it carries over.
     const line = [sessionKey(session), ...sources].map((key) => notes[key])
     const title = line.find((note) => note?.title)?.title
@@ -184,6 +185,7 @@ export class CodexHostSessionStore {
       ...(title ? { title } : {}),
       ...(annotation ? { annotation } : {}),
       ...(archivedAt ? { archivedAt } : {}),
+      ...(seenTurnId !== undefined ? { seenTurnId } : {}),
     }
   }
 

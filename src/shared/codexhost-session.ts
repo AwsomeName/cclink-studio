@@ -102,9 +102,11 @@ export interface CodexHostSessionSummary {
   origin?: CodexHostSessionOrigin
   createdAt: number
   updatedAt: number
-  /** Studio-only note and archive mark; the Thread on that computer is untouched. */
+  /** Studio-only note, archive mark and read cursor; the Thread on that computer is untouched. */
   annotation?: string
   archivedAt?: number
+  /** Latest completed turn viewed in Studio (`''` = tracked, nothing viewed yet). */
+  seenTurnId?: string
 }
 
 export interface CodexHostWorkspaceSessions {

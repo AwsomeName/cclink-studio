@@ -721,4 +721,112 @@ describe('CodexHost session store', () => {
     await useCodexHostSessionStore.getState().loadWorkspace(ref)
     expect(useCodexHostSessionStore.getState().links['machine-1']).toBe('offline')
   })
+
+  it('persists seenTurnId baselines and restores unread badges after a restart', async () => {
+    const persisted = new Map<string, string>()
+    const updateSession = vi.fn(
+      async ({ sessionId, seenTurnId }: { sessionId: string; seenTurnId?: string }) => {
+        if (seenTurnId !== undefined) persisted.set(sessionId, seenTurnId)
+        return { success: true, value: { ...view(0).session, id: sessionId, seenTurnId } }
+      },
+    )
+    const turnsById: Record<string, { id: string; state: 'running' | 'completed' }[]> = {
+      // Pre-existing thread that later finishes a new turn.
+      th1: [{ id: 'old', state: 'completed' }],
+      // Thread observed while running (e.g. newly created or delegated child) that finishes before restart.
+      th2: [{ id: 'first', state: 'running' }],
+      // Thread whose latest turn is already viewed before restart.
+      th3: [{ id: 'done', state: 'completed' }],
+    }
+    const readSession = vi.fn(async ({ sessionId }: { sessionId: string }) => ({
+      success: true,
+      value: {
+        ...view(0),
+        session: {
+          ...view(0).session,
+          id: sessionId,
+          ...(persisted.has(sessionId) ? { seenTurnId: persisted.get(sessionId) } : {}),
+        },
+        turns: turnsById[sessionId]!.map((t) => ({ ...t, items: [] })),
+      },
+    }))
+    const listSessions = vi.fn(async () => ({
+      success: true,
+      value: {
+        machineName: 'Mac',
+        chatEnabled: true,
+        link: 'online' as const,
+        sessions: (['th1', 'th2', 'th3'] as const).map((id) => ({
+          ...view(0).session,
+          id,
+          origin: 'other' as const,
+          ...(persisted.has(id) ? { seenTurnId: persisted.get(id) } : {}),
+        })),
+      },
+    }))
+    vi.stubGlobal('window', {
+      cclinkStudio: { codexHostWorkspace: { readSession, listSessions, updateSession } },
+    })
+    const badge = (id: string) => {
+      const { activities, seenTurns } = useCodexHostSessionStore.getState()
+      return codexHostActivityBadge(activities[id], seenTurns[id], 'online')
+    }
+
+    // Initial session: establish baselines on disk.
+    await useCodexHostSessionStore.getState().refreshActivity('th1')
+    await useCodexHostSessionStore.getState().refreshActivity('th2')
+    await useCodexHostSessionStore.getState().refreshActivity('th3')
+    expect(persisted.get('th1')).toBe('old')
+    expect(persisted.get('th2')).toBe('')
+    expect(persisted.get('th3')).toBe('done')
+    expect(badge('th1')).toBeNull()
+    expect(badge('th2')).toBe('运行中')
+    expect(badge('th3')).toBeNull()
+
+    // th1 finishes a new turn, th2 finishes its first turn, neither is viewed before restart.
+    turnsById.th1 = [{ id: 'next', state: 'completed' }]
+    turnsById.th2 = [{ id: 'first', state: 'completed' }]
+    await useCodexHostSessionStore.getState().refreshActivity('th1')
+    await useCodexHostSessionStore.getState().refreshActivity('th2')
+    expect(badge('th1')).toBe('新完成')
+    expect(badge('th2')).toBe('新完成')
+
+    // Simulate app restart (wipe in-memory renderer store, keep persisted session-notes).
+    useCodexHostSessionStore.setState({
+      workspaces: {},
+      views: {},
+      activities: {},
+      seenTurns: {},
+      localSends: {},
+      links: {},
+    })
+    updateSession.mockClear()
+
+    await useCodexHostSessionStore.getState().loadWorkspace(ref)
+    await useCodexHostSessionStore.getState().refreshActivities(ref)
+    expect(badge('th1')).toBe('新完成')
+    expect(badge('th2')).toBe('新完成')
+    expect(badge('th3')).toBeNull()
+    // Hydrated baselines must not trigger redundant writes on restart.
+    expect(updateSession).not.toHaveBeenCalled()
+
+    // Viewing th1 persists the new cursor and stays read even if a stale list arrives.
+    useCodexHostSessionStore.getState().markSeen('th1', 'next')
+    expect(badge('th1')).toBeNull()
+    expect(persisted.get('th1')).toBe('next')
+
+    // Stale list response carrying the old seenTurnId must not regress in-memory seenTurns.
+    listSessions.mockResolvedValueOnce({
+      success: true,
+      value: {
+        machineName: 'Mac',
+        chatEnabled: true,
+        link: 'online' as const,
+        sessions: [{ ...view(0).session, id: 'th1', origin: 'other' as const, seenTurnId: 'old' }],
+      },
+    })
+    await useCodexHostSessionStore.getState().loadWorkspace(ref, true)
+    expect(useCodexHostSessionStore.getState().seenTurns.th1).toBe('next')
+    expect(badge('th1')).toBeNull()
+  })
 })

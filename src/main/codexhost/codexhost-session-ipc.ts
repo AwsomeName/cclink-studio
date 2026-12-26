@@ -300,6 +300,7 @@ export function registerCodexHostSessionIpc(
             title: z.string().trim().min(1).max(200).optional(),
             annotation: z.string().trim().max(200).optional(),
             archived: z.boolean().optional(),
+            seenTurnId: z.union([z.literal(''), z.string().trim().min(1).max(512)]).optional(),
           })
           .strict(),
       ),

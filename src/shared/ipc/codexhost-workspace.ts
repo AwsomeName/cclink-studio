@@ -65,6 +65,7 @@ export interface CodexHostSessionUpdate {
   title?: string
   annotation?: string
   archived?: boolean
+  seenTurnId?: string
 }
 export interface CodexHostWorkspaceApiContract {
   cloneOptions(input: { machineId: string }): Promise<CodexHostWorkspaceResult<RemoteCloneOptions>>

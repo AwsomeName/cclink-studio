@@ -1005,6 +1005,7 @@ export class CodexHostSessionService {
     await this.requireOwnCwd(session, record(started.thread))
     // Saved before the first turn: a failed send still leaves a session the user can retry in.
     this.options.store.upsert(session)
+    this.options.store.annotate(sessionKey(session), { seenTurnId: '' })
     if (command) this.runtime(sessionKey(session)).home = { command }
     try {
       // The renderer moves grants to createdSessionId even if the first turn fails preflight.
@@ -1018,7 +1019,7 @@ export class CodexHostSessionService {
         terminalMounts: input.terminalMounts,
         terminalSelections: input.terminalSelections,
       })
-      return { ...session, turnId }
+      return { ...this.options.store.withNotes(session), turnId }
     } catch (error) {
       if (!command) {
         const failure = this.mapError(error, connection)
@@ -1399,6 +1400,8 @@ export class CodexHostSessionService {
       runtime.submitting = false
     }
     this.options.store.touch(sessionKey(session))
+    if (session.seenTurnId === undefined)
+      this.options.store.annotate(sessionKey(session), { seenTurnId: '' })
     return { turnId }
   }
 
@@ -1833,6 +1836,7 @@ export class CodexHostSessionService {
     title?: string
     annotation?: string
     archived?: boolean
+    seenTurnId?: string
   }): CodexHostSessionSummary {
     const session = this.session(input.sessionId)
     if (input.archived) this.invalidate(this.runtime(sessionKey(session)))
@@ -1844,6 +1848,7 @@ export class CodexHostSessionService {
       ...(input.archived !== undefined
         ? { archivedAt: input.archived ? this.now() : undefined }
         : {}),
+      ...(input.seenTurnId !== undefined ? { seenTurnId: input.seenTurnId } : {}),
     })
     return this.session(sessionKey(session))
   }

@@ -931,6 +931,28 @@ describe('CodexHostSessionService', () => {
     expect(client.chat).not.toHaveBeenCalled()
   })
 
+  it('persists seenTurnId in session-notes across restarts without inheriting across handoff', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const session = await service.createSession({ ref, harness: 'codex', text: 'hi' })
+    expect(session.seenTurnId).toBe('')
+    expect(new CodexHostSessionStore(directory).get(session.id)?.seenTurnId).toBe('')
+
+    const updated = service.updateSession({ sessionId: session.id, seenTurnId: 'turn-1' })
+    expect(updated.seenTurnId).toBe('turn-1')
+    const reopened = new CodexHostSessionStore(directory)
+    expect(reopened.get(session.id)?.seenTurnId).toBe('turn-1')
+    expect(readFileSync(join(directory, 'codexhost', 'sessions.json'), 'utf8')).not.toContain(
+      'seenTurnId',
+    )
+
+    // Handed-off segments keep independent read cursors instead of inheriting the predecessor's turn ID.
+    const { seenTurnId: _ignored, ...base } = session
+    const handedOff = reopened.withNotes({ ...base, id: 'next-segment', title: 'Next' }, [
+      sessionKey(session),
+    ])
+    expect(handedOff.seenTurnId).toBeUndefined()
+  })
+
   it('refuses to start an AI until chat is enabled for the machine', async () => {
     await expect(service.createSession({ ref, harness: 'codex', text: 'hi' })).rejects.toThrow(
       '还没有开启对话',

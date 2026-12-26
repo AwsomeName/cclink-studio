@@ -554,25 +554,65 @@ export function codexHostActivityBadge(
   return activity.state === 'completed' && activity.turnId !== seenTurn ? '新完成' : null
 }
 
+function persistSeenTurn(sessionId: string, seenTurnId: string): void {
+  const update = window.cclinkStudio?.codexHostWorkspace?.updateSession
+  if (!update) return
+  void Promise.resolve(update({ sessionId, seenTurnId })).catch(() => undefined)
+}
+
+function hydrateSeenTurns(
+  current: Record<string, string>,
+  sessions: readonly CodexHostSessionSummary[],
+): Record<string, string> {
+  let next: Record<string, string> | null = null
+  for (const session of sessions) {
+    if (session.seenTurnId !== undefined && current[session.id] === undefined) {
+      next ??= { ...current }
+      next[session.id] = session.seenTurnId
+    }
+  }
+  return next ?? current
+}
+
 /** Reads overlap: a reply older than the one already shown is dropped. */
 function landActivity(
   state: CodexHostSessionState,
   ticket: number,
   view: CodexHostSessionView,
-): Partial<CodexHostSessionState> {
+): { patch: Partial<CodexHostSessionState>; persistSeen?: string } {
   const id = view.session.id
-  if ((activityLanded.get(id) ?? 0) > ticket) return {}
+  if ((activityLanded.get(id) ?? 0) > ticket) return { patch: {} }
   activityLanded.set(id, ticket)
   const activity = activityOf(view, state.activities[id])
-  // Ignore pre-existing history, but not our own turn that finished before the first read.
-  const seen =
-    !state.activities[id] &&
-    activity.turnId &&
-    !isRunning(activity.state) &&
-    !state.localSends[id]?.some((entry) => entry.turnId === activity.turnId)
+  const existingSeen = state.seenTurns[id] ?? view.session.seenTurnId
+  if (existingSeen !== undefined) {
+    return {
+      patch: {
+        activities: { ...state.activities, [id]: activity },
+        ...(state.seenTurns[id] === undefined
+          ? { seenTurns: { ...state.seenTurns, [id]: existingSeen } }
+          : {}),
+      },
+    }
+  }
+  const localTurn =
+    Boolean(activity.turnId) &&
+    Boolean(state.localSends[id]?.some((entry) => entry.turnId === activity.turnId))
+  let nextSeen: string | undefined
+  if (!activity.removed) {
+    // Ignore pre-existing history, but not our own turn or an active turn.
+    if (!state.activities[id] && activity.turnId && !isRunning(activity.state) && !localTurn) {
+      nextSeen = activity.turnId
+    } else if (isRunning(activity.state) || localTurn) {
+      nextSeen = ''
+    }
+  }
   return {
-    activities: { ...state.activities, [id]: activity },
-    ...(seen ? { seenTurns: { ...state.seenTurns, [id]: activity.turnId! } } : {}),
+    patch: {
+      activities: { ...state.activities, [id]: activity },
+      ...(nextSeen !== undefined ? { seenTurns: { ...state.seenTurns, [id]: nextSeen } } : {}),
+    },
+    ...(nextSeen !== undefined ? { persistSeen: nextSeen } : {}),
   }
 }
 
@@ -711,8 +751,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       turnId === viewedTurn &&
       turnState === 'completed' &&
       get().seenTurns[sessionId] !== turnId
-    )
+    ) {
       set((state) => ({ seenTurns: { ...state.seenTurns, [sessionId]: turnId } }))
+      persistSeenTurn(sessionId, turnId)
+    }
   },
   async refreshActivity(sessionId) {
     // The read under way may predate this change: look once more afterwards.
@@ -724,8 +766,15 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         sessionId,
         recent: true,
       })
-      if (result.success && result.value.session.id === sessionId)
-        set((state) => landActivity(state, ticket, result.value))
+      if (result.success && result.value.session.id === sessionId) {
+        let persistSeen: string | undefined
+        set((state) => {
+          const landed = landActivity(state, ticket, result.value)
+          persistSeen = landed.persistSeen
+          return landed.patch
+        })
+        if (persistSeen !== undefined) persistSeenTurn(sessionId, persistSeen)
+      }
     } finally {
       activityRunning.delete(sessionId)
     }
@@ -1015,6 +1064,9 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
           }
       return {
         workspaces: { ...state.workspaces, [key]: entry },
+        ...(result.success
+          ? { seenTurns: hydrateSeenTurns(state.seenTurns, result.value.sessions) }
+          : {}),
         // Change notifications own the link state; this answer may be older than the last one,
         // so it only fills in a machine no notification has reported yet.
         links:
@@ -1207,17 +1259,21 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     }
     if (get().restoring[sessionId])
       set((state) => ({ restoring: omit(state.restoring, sessionId) }))
-    set((state) =>
-      result.success
-        ? {
-            ...landActivity(state, activityTicket, result.value),
-            awaitingRead: omit(state.awaitingRead, sessionId),
-            ...syncNotice(state, result.value),
-            views: { ...state.views, [sessionId]: result.value },
-            viewErrors: omit(state.viewErrors, sessionId),
-          }
-        : { viewErrors: { ...state.viewErrors, [sessionId]: result.error.message } },
-    )
+    let persistSeen: string | undefined
+    set((state) => {
+      if (!result.success)
+        return { viewErrors: { ...state.viewErrors, [sessionId]: result.error.message } }
+      const landed = landActivity(state, activityTicket, result.value)
+      persistSeen = landed.persistSeen
+      return {
+        ...landed.patch,
+        awaitingRead: omit(state.awaitingRead, sessionId),
+        ...syncNotice(state, result.value),
+        views: { ...state.views, [sessionId]: result.value },
+        viewErrors: omit(state.viewErrors, sessionId),
+      }
+    })
+    if (persistSeen !== undefined) persistSeenTurn(sessionId, persistSeen)
     // A read can time out while events stay healthy. There may be no further events for
     // a finished turn. Retry only the selected projection, never the operation that failed.
     if (!result.success && result.error.code === 'OFFLINE') {
@@ -1274,6 +1330,7 @@ function setWorkspaceData(ref: RemoteWorkspaceRef, data: CodexHostWorkspaceSessi
         selectedSessionId: codexHostWorkspaceEntry(state, ref)?.selectedSessionId ?? null,
       },
     },
+    seenTurns: hydrateSeenTurns(state.seenTurns, data.sessions),
   }))
 }
 

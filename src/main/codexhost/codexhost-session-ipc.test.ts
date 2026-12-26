@@ -180,3 +180,16 @@ it('restricts handoff to a scoped session, explicit turn and verified runtime', 
     expect(() => parse([{ ...input, ...patch }])).toThrow()
   }
 })
+
+it('accepts bounded seenTurnId updates (including empty baseline) and rejects invalid values', () => {
+  registerCodexHostSessionIpc(() => null, { assert: () => {}, isTrusted: () => true })
+  const parse = contracts.get(codexHostWorkspaceIpc.updateSession.channel)!.parseArgs
+  const sessionId = 'ch1:' + 'a'.repeat(43)
+  expect(parse([{ sessionId, seenTurnId: '' }])).toEqual([{ sessionId, seenTurnId: '' }])
+  expect(parse([{ sessionId, seenTurnId: 'turn-1' }])).toEqual([
+    { sessionId, seenTurnId: 'turn-1' },
+  ])
+  for (const seenTurnId of ['   ', 'x'.repeat(513), 123, null]) {
+    expect(() => parse([{ sessionId, seenTurnId }])).toThrow()
+  }
+})
