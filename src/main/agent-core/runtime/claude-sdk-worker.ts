@@ -80,13 +80,13 @@ function exitCleanlyAfterFlush(): void {
   const exit = (): void => {
     process.exit(0)
   }
-  if (process.stdout.writableNeedDrain) {
-    process.stdout.once('drain', exit)
-    const fallback = setTimeout(exit, 250)
-    fallback.unref()
-  } else {
+  if (process.stdout.destroyed || process.stdout.writableEnded) {
     setImmediate(exit)
+    return
   }
+  const fallback = setTimeout(exit, 500)
+  fallback.unref()
+  process.stdout.end(exit)
 }
 
 function parseSdkPath(argv: string[]): string {
@@ -296,6 +296,7 @@ async function handleQueryStart(options: ClaudeQueryStartOptions): Promise<void>
     }
   }
 
+  let queryFailed = false
   try {
     const query = sdkModule.query({
       prompt: createPromptIterable(abortController.signal),
@@ -309,6 +310,7 @@ async function handleQueryStart(options: ClaudeQueryStartOptions): Promise<void>
     }
     send({ type: 'query.end' })
   } catch (error) {
+    queryFailed = true
     send({
       type: 'query.error',
       message: error instanceof Error ? error.message : String(error),
@@ -316,6 +318,9 @@ async function handleQueryStart(options: ClaudeQueryStartOptions): Promise<void>
   } finally {
     closeUserInput()
     rejectPendingCallbacks('查询已结束')
+    if (abortController.signal.aborted || queryFailed) {
+      killActiveChild()
+    }
     activeQuery = null
     activeAbortController = null
     activeChild = null

@@ -77,7 +77,7 @@ export function createManagedClaudeSdkBridge(
         ) {
           throw new ClaudeSdkUnavailableError(
             'CLAUDE_SDK_INTEGRITY_FAILED',
-            `Claude 适配组件损坏或校验失败，请在 设置 → 组件管理 中修复（${error.message}）`,
+            `Claude 连接组件损坏或校验失败，请在 设置 → 组件管理 中修复（${error.message}）`,
           )
         }
         throw new ClaudeSdkUnavailableError(

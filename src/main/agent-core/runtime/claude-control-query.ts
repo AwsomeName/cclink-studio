@@ -23,24 +23,30 @@ export async function withClaudeControlQuery<T>(
     cancel = () => reject(signal.reason)
     signal.addEventListener('abort', cancel, { once: true })
   })
+  let settled = false
   let probe: ClaudeActiveQuery | null = null
+  const startPromise = transport.startQuery(
+    {
+      ...queryOptions,
+      cwd: tmpdir(),
+      settingSources: [],
+      strictMcpConfig: true,
+      mcpServers: {},
+      persistSession: false,
+    },
+    onStderr ? { onStderr } : undefined,
+  )
+  void startPromise.then(
+    (started) => {
+      if (settled) started.close()
+    },
+    () => undefined,
+  )
   try {
-    probe = await Promise.race([
-      transport.startQuery(
-        {
-          ...queryOptions,
-          cwd: tmpdir(),
-          settingSources: [],
-          strictMcpConfig: true,
-          mcpServers: {},
-          persistSession: false,
-        },
-        onStderr ? { onStderr } : undefined,
-      ),
-      cancelled,
-    ])
+    probe = await Promise.race([startPromise, cancelled])
     return await Promise.race([read(probe), cancelled])
   } finally {
+    settled = true
     signal.removeEventListener('abort', cancel!)
     probe?.close()
   }
