@@ -69,6 +69,8 @@ export function ResearchInbox({ begin }: { begin: (id: string) => void }) {
     <aside className="own-start">
       <h2>Bot 主对话</h2>
       <p>告诉我你想弄清什么、最后想拿到什么。我来选项目、派会话取证，并核对结果。</p>
+      <small>保存到「我的空间 / Owner 事务」</small>
+      {error && <p role="alert">{error}</p>}
       <label>
         交办一件新事务
         <textarea
@@ -79,8 +81,6 @@ export function ResearchInbox({ begin }: { begin: (id: string) => void }) {
           placeholder="帮我调研开源芯片项目"
         />
       </label>
-      <small>保存到「我的空间 / Owner 事务」</small>
-      {error && <p role="alert">{error}</p>}
       <button className="own-primary" disabled={!text.trim() || saving} onClick={start}>
         发给 Bot
       </button>

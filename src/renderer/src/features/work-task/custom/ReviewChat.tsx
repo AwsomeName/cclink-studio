@@ -235,6 +235,11 @@ export function ReviewChat({
               </button>
             ))}
           </div>
+          <small>
+            {design
+              ? '发送给 AI 会附上模式规则与近期定制对话。'
+              : '发送给 AI 会附上本次资料、选择、备注和近期工作对话。'}
+          </small>
           <textarea
             aria-label={design ? '定制要求' : '工作要求'}
             rows={3}
@@ -256,11 +261,6 @@ export function ReviewChat({
               }
             }}
           />
-          <small>
-            {design
-              ? '发送给 AI 会附上模式规则与近期定制对话。'
-              : '发送给 AI 会附上本次资料、选择、备注和近期工作对话。'}
-          </small>
           <div className="rv-row">
             <button disabled={pending || !draft.trim()} onClick={() => void send(draft.trim())}>
               本地处理 ↵

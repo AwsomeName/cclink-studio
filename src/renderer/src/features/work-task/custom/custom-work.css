@@ -210,6 +210,9 @@
   padding: 4px 8px;
 }
 .rv-compose small {
+  margin: 4px 0 6px;
+}
+.rv-compose .rv-row {
   margin-top: 7px;
 }
 .rv-record {

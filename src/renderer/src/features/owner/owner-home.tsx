@@ -150,18 +150,16 @@ function Compose({
       <p className="own-lead">
         目前支持调研交办。Bot 先起草方案，你在右栏确认后再开始取证和交付。agy 仅用于纯文本交办。
       </p>
+      {!owners.length && (
+        <p className="own-side-note">还没有 Bot。请在「主负责 Bot」中选择新 Bot 的权限级别。</p>
+      )}
+      {error &&
+        (error === NEEDS_MY_SPACE ? (
+          <BotCreateError message={error} />
+        ) : (
+          <p role="alert">{error}</p>
+        ))}
       <div className="own-compose">
-        <textarea
-          autoFocus
-          aria-label="交办一件新事务"
-          value={text}
-          maxLength={1500}
-          onChange={(e) => set(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void start()
-          }}
-          placeholder="帮我调研开源芯片项目"
-        />
         <div className="own-compose-bar own-compose-home">
           <small>
             {home
@@ -173,6 +171,17 @@ function Compose({
               : '选择负责 Bot 后显示保存位置'}
           </small>
         </div>
+        <textarea
+          autoFocus
+          aria-label="交办一件新事务"
+          value={text}
+          maxLength={1500}
+          onChange={(e) => set(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void start()
+          }}
+          placeholder="帮我调研开源芯片项目"
+        />
         <div className="own-compose-bar">
           <span className="own-flex" />
           <select
@@ -200,15 +209,6 @@ function Compose({
             {saving ? '正在建档…' : '交给' + (owners.find((p) => p.id === ownerId)?.name ?? ' Bot')}
           </button>
         </div>
-        {!owners.length && (
-          <p className="own-side-note">还没有 Bot。请在「主负责 Bot」中选择新 Bot 的权限级别。</p>
-        )}
-        {error &&
-          (error === NEEDS_MY_SPACE ? (
-            <BotCreateError message={error} />
-          ) : (
-            <p role="alert">{error}</p>
-          ))}
       </div>
       {intro && (
         <div className="own-three">

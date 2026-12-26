@@ -92,6 +92,9 @@ export function RemoteReview({
           <button onClick={() => setText((text + '\n' + reviewMaterial(c)).trim().slice(0, 16000))}>
             带入最近对话文字
           </button>
+          <span>
+            使用所选主机的账号额度。远端会创建目录并保留会话，采用只读权限，可能读取远端资料。回复会保存到本会话。不会同步本机文件。
+          </span>
           <textarea
             aria-label="发送材料"
             value={text}
@@ -99,9 +102,6 @@ export function RemoteReview({
             placeholder="只发送这里的文字，请写明问题并移除敏感内容"
             onChange={(e) => setText(e.target.value)}
           />
-          <span>
-            使用所选主机的账号额度。远端会创建目录并保留会话，采用只读权限，可能读取远端资料。回复会保存到本会话。不会同步本机文件。
-          </span>
           <button
             className="selected"
             disabled={!selected || !text.trim() || disabled}

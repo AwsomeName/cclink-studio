@@ -220,12 +220,50 @@ describe('AgentPanelView product contract', () => {
 
   it('renders composer hints above the composer container so the input does not shift vertically', () => {
     const view = model('local', 'idle')
-    view.composer.hint = '消息过长，正文与附件合计最多 100,000 个字符。请精简后发送，草稿已保留。'
+    view.composer.hint = '⌘↵ 改变方向，部分远端 AI 会停止本轮后继续并暂停队列'
+    view.composer.subjectHints = {
+      hint: '当前上下文：登录页',
+      prompts: ['检查表单校验'],
+      onPick: vi.fn(),
+    }
+    Object.assign(view.composer.toolbar, {
+      permissionMode: 'full',
+      activePermissionMode: 'strict',
+      onPermissionModeChange: vi.fn(),
+    })
     const html = renderToStaticMarkup(<AgentPanelView model={view} />)
-    const hintIndex = html.indexOf('class="agent-composer-queue-hint"')
     const composerIndex = html.indexOf('data-agent-landmark="composer"')
-    expect(hintIndex).toBeGreaterThan(-1)
-    expect(composerIndex).toBeGreaterThan(hintIndex)
+    expect(composerIndex).toBeGreaterThan(-1)
+    for (const cls of [
+      'class="agent-composer-queue-hint"',
+      'class="agent-turn-permission"',
+      'class="appdev-composer-hints"',
+    ]) {
+      const idx = html.indexOf(cls)
+      expect(idx, cls).toBeGreaterThan(-1)
+      expect(composerIndex, cls).toBeGreaterThan(idx)
+    }
+
+    const paused = model('local', 'idle')
+    paused.composer.queue = {
+      items: [],
+      pauseReason: '已手动暂停队列',
+      canEdit: true,
+      onEdit: vi.fn(),
+      onRemove: vi.fn(),
+      onPause: vi.fn(),
+      onResume: vi.fn(),
+    }
+    const pausedHtml = renderToStaticMarkup(<AgentPanelView model={paused} />)
+    expect(pausedHtml.indexOf('data-agent-landmark="composer"')).toBeGreaterThan(
+      pausedHtml.indexOf('class="agent-composer-queue-hint"'),
+    )
+    // Nothing renders after the action bar / .agent-composer-wrap inside .agent-conversation-main.
+    const actionBarIndex = html.indexOf('data-agent-landmark="action-bar"')
+    expect(actionBarIndex).toBeGreaterThan(composerIndex)
+    expect(html.slice(actionBarIndex)).not.toContain('agent-composer-queue-hint')
+    expect(html.slice(actionBarIndex)).not.toContain('<p ')
+    expect(html.slice(actionBarIndex)).not.toContain('<p>')
   })
 
   it('retains the common toolbar when voice is disabled', () => {
