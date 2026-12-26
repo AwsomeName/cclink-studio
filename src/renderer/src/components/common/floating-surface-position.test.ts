@@ -78,6 +78,30 @@ describe('resolveFloatingSurfacePosition', () => {
     ).toBe(12)
   })
 
+  it('centers a top-center surface above the anchor and clamps to viewport edges', () => {
+    expect(
+      resolveFloatingSurfacePosition({
+        anchor: rect(340, 576, 120, 24),
+        surface: { width: 356, height: 260 },
+        viewport,
+        placement: 'top-center',
+        gap: 8,
+        viewportPadding: 8,
+      }),
+    ).toEqual({ top: 308, bottom: 32, left: 222, placement: 'top-center' })
+
+    expect(
+      resolveFloatingSurfacePosition({
+        anchor: rect(10, 576, 80, 24),
+        surface: { width: 356, height: 260 },
+        viewport,
+        placement: 'top-center',
+        gap: 8,
+        viewportPadding: 8,
+      }).left,
+    ).toBe(8)
+  })
+
   it('clamps a start-aligned surface to the right viewport edge', () => {
     expect(
       resolveFloatingSurfacePosition({

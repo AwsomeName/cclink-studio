@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { shiftMonth, useDiaryCalendar } from './diary-calendar-store'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { showWorkspaceHome } from './workspace-home-navigation'
@@ -44,21 +45,27 @@ export function MonthCalendar({
   month,
   selected,
   setMonth,
-  days,
+  days = {},
   open,
   label,
   unit,
   entry,
+  dayTitle,
+  footer,
+  onResetToday,
 }: {
   today: string
   month: string
   selected: string
   setMonth: (month: string) => void
-  days: Record<string, unknown>
+  days?: Record<string, unknown>
   open: (date: string) => void
   label: string
-  unit: string
-  entry: string
+  unit?: string
+  entry?: string
+  dayTitle?: (date: string) => string
+  footer?: ReactNode
+  onResetToday?: () => void
 }) {
   const [year, monthNumber] = month.split('-').map(Number)
   const first = new Date(Date.UTC(year, monthNumber - 1, 1))
@@ -72,13 +79,18 @@ export function MonthCalendar({
   return (
     <div className="diary-calendar" aria-label={label + '日历'}>
       <div className="diary-calendar-head">
-        <button aria-label="上个月" onClick={() => setMonth(shiftMonth(month, -1))}>
+        <button type="button" aria-label="上个月" onClick={() => setMonth(shiftMonth(month, -1))}>
           ‹
         </button>
-        <button className="diary-calendar-title" onClick={() => open(today)} title="回到今天">
+        <button
+          type="button"
+          className="diary-calendar-title"
+          onClick={() => (onResetToday ? onResetToday() : open(today))}
+          title="回到今天"
+        >
           {year} 年 {monthNumber} 月
         </button>
-        <button aria-label="下个月" onClick={() => setMonth(shiftMonth(month, 1))}>
+        <button type="button" aria-label="下个月" onClick={() => setMonth(shiftMonth(month, 1))}>
           ›
         </button>
       </div>
@@ -92,15 +104,19 @@ export function MonthCalendar({
           date ? (
             <button
               key={date}
+              type="button"
               role="gridcell"
-              aria-label={`${date}${days[date] ? ' 有' + entry : ''}`}
+              title={dayTitle ? dayTitle(date) : undefined}
+              aria-label={`${date}${entry && days[date] ? ' 有' + entry : ''}`}
               aria-selected={date === selected}
               className={[
                 'diary-calendar-day',
                 days[date] ? 'has' : '',
                 date === today ? 'today' : '',
                 date === selected ? 'selected' : '',
-              ].join(' ')}
+              ]
+                .filter(Boolean)
+                .join(' ')}
               onClick={() => open(date)}
             >
               {Number(date.slice(8))}
@@ -110,9 +126,13 @@ export function MonthCalendar({
           ),
         )}
       </div>
-      <div className="diary-calendar-foot">
-        本月 {monthCount} {unit}
-      </div>
+      {footer !== undefined ? (
+        footer
+      ) : unit ? (
+        <div className="diary-calendar-foot">
+          本月 {monthCount} {unit}
+        </div>
+      ) : null}
     </div>
   )
 }

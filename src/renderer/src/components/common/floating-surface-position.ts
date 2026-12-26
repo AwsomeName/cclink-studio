@@ -1,4 +1,10 @@
-export type FloatingSurfacePlacement = 'top-start' | 'top-end' | 'bottom-start' | 'bottom-end'
+export type FloatingSurfacePlacement =
+  | 'top-start'
+  | 'top-center'
+  | 'top-end'
+  | 'bottom-start'
+  | 'bottom-center'
+  | 'bottom-end'
 
 export interface FloatingSurfaceRect {
   top: number
@@ -44,7 +50,11 @@ export function resolveFloatingSurfacePosition({
   viewportPadding,
 }: ResolveFloatingSurfacePositionOptions): FloatingSurfacePosition {
   const preferredVertical = placement.startsWith('top') ? 'top' : 'bottom'
-  const horizontal = placement.endsWith('end') ? 'end' : 'start'
+  const horizontal: 'start' | 'center' | 'end' = placement.endsWith('end')
+    ? 'end'
+    : placement.endsWith('center')
+      ? 'center'
+      : 'start'
   const topSpace = anchor.top - viewportPadding
   const bottomSpace = viewport.height - anchor.bottom - viewportPadding
   const requiredHeight = surface.height + gap
@@ -61,7 +71,12 @@ export function resolveFloatingSurfacePosition({
   }
 
   const rawTop = vertical === 'top' ? anchor.top - surface.height - gap : anchor.bottom + gap
-  const rawLeft = horizontal === 'end' ? anchor.right - surface.width : anchor.left
+  const rawLeft =
+    horizontal === 'end'
+      ? anchor.right - surface.width
+      : horizontal === 'center'
+        ? anchor.left + (anchor.width - surface.width) / 2
+        : anchor.left
   const maxTop = Math.max(viewportPadding, viewport.height - surface.height - viewportPadding)
   const maxLeft = Math.max(viewportPadding, viewport.width - surface.width - viewportPadding)
   const bottom =

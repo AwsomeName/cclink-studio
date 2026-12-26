@@ -1,0 +1,426 @@
+.status-bar .status-bar-clock {
+  height: var(--statusbar-height);
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0.92;
+  transition: background var(--transition-fast), opacity var(--transition-fast);
+}
+
+.status-bar .status-bar-clock:hover,
+.status-bar .status-bar-clock[aria-expanded='true'] {
+  background: #ffffff24;
+  opacity: 1;
+}
+
+.status-bar .status-bar-clock:focus-visible {
+  outline: 1px solid #ffffff;
+  outline-offset: -1px;
+}
+
+.status-clock-popover {
+  width: min(356px, calc(100vw - 16px));
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  box-shadow: var(--shadow-overlay);
+  color: var(--text-primary);
+  overflow: hidden;
+  user-select: none;
+}
+
+.status-clock-dialog {
+  display: flex;
+  flex-direction: column;
+}
+
+.status-clock-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px 12px;
+}
+
+.status-clock-analog {
+  flex: none;
+  width: 72px;
+  height: 72px;
+}
+
+.status-clock-analog-svg {
+  width: 72px;
+  height: 72px;
+  display: block;
+}
+
+.status-clock-dial-bg {
+  fill: var(--bg-workbench);
+  stroke: var(--border-color);
+  stroke-width: 1.5;
+}
+
+.status-clock-tick {
+  stroke: var(--fg-muted, #5a5a5a);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+
+.status-clock-tick-major {
+  stroke: var(--text-secondary);
+  stroke-width: 1.6;
+}
+
+.status-clock-hand-hour {
+  stroke: var(--text-active);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+.status-clock-hand-min {
+  stroke: var(--text-primary);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.status-clock-hand-sec {
+  stroke: var(--text-accent-hover, #1a8ad4);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+
+.status-clock-pin-outer {
+  fill: var(--text-accent-hover, #1a8ad4);
+}
+
+.status-clock-pin-inner {
+  fill: var(--bg-workbench);
+}
+
+.status-clock-digital {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.status-clock-digital-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.status-clock-time {
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-active);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.status-clock-sec {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-left: 1px;
+}
+
+.status-clock-freeze {
+  border: 1px solid var(--border-color);
+  background: var(--bg-workbench);
+  color: var(--text-secondary);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  transition: background var(--transition-fast), color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.status-clock-freeze:hover {
+  background: var(--bg-active);
+  color: var(--text-active);
+}
+
+.status-clock-freeze.frozen {
+  background: rgba(245, 196, 81, 0.14);
+  border-color: rgba(245, 196, 81, 0.45);
+  color: #e5a922;
+}
+
+.status-clock-date {
+  font-size: 12.5px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.status-clock-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-clock-frozen-tag {
+  color: #e5a922;
+  font-weight: 500;
+}
+
+.status-clock-divider {
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.status-clock-timestamps {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.status-clock-ts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.status-clock-ts-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--transition-fast);
+}
+
+.status-clock-ts-row:hover {
+  background: var(--bg-hover);
+}
+
+.status-clock-ts-row:active {
+  background: var(--bg-active);
+}
+
+.status-clock-ts-row:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.status-clock-ts-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  flex: none;
+  width: 60px;
+}
+
+.status-clock-ts-value {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text-active);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-clock-ts-action {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-secondary);
+  opacity: 0;
+  transition: opacity var(--transition-fast), color var(--transition-fast);
+}
+
+.status-clock-ts-row:hover .status-clock-ts-action,
+.status-clock-ts-row:focus-visible .status-clock-ts-action,
+.status-clock-ts-row.copied .status-clock-ts-action {
+  opacity: 1;
+}
+
+.status-clock-ts-row.copied .status-clock-ts-action {
+  color: #3fb950;
+}
+
+/* Reused MonthCalendar inside clock popover */
+.status-clock-calendar {
+  border-top: 1px solid var(--border-subtle);
+  padding: 10px 14px 10px;
+  background: var(--bg-workbench);
+}
+
+.status-clock-calendar .diary-calendar {
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.status-clock-calendar .diary-calendar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.status-clock-calendar .diary-calendar-head button {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  border-radius: 4px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+.status-clock-calendar .diary-calendar-head button:hover {
+  background: var(--bg-active);
+  color: var(--text-active);
+}
+
+.status-clock-calendar .diary-calendar-title {
+  color: var(--text-active);
+  font-weight: 500;
+  font-size: 12.5px;
+}
+
+.status-clock-calendar .diary-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+}
+
+.status-clock-calendar .diary-calendar-weekday {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  padding: 2px 0 4px;
+}
+
+.status-clock-calendar .diary-calendar-day {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  height: 24px;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.status-clock-calendar .diary-calendar-day:hover {
+  background: var(--bg-active);
+}
+
+.status-clock-calendar .diary-calendar-day.today {
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.status-clock-calendar .diary-calendar-day.selected:not(.today) {
+  border-color: #3fb950;
+  color: #3fb950;
+  background: transparent;
+}
+
+.status-clock-calendar .diary-calendar-day.selected.today {
+  outline: 1px solid #3fb950;
+  outline-offset: 1px;
+}
+
+.status-clock-calendar-foot {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.status-clock-calendar-foot .copied {
+  color: #3fb950;
+}
+
+.status-clock-footer {
+  border-top: 1px solid var(--border-subtle);
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--bg-secondary);
+}
+
+.status-clock-tz-select {
+  background: var(--bg-workbench);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  border-radius: 5px;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  max-width: 195px;
+}
+
+.status-clock-tz-select:focus-visible {
+  outline: 1px solid var(--accent);
+}
+
+.status-clock-cal-toggle {
+  border: 0;
+  background: transparent;
+  color: var(--titlebar-accent, #76bbff);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.status-clock-cal-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.status-clock-cal-toggle:focus-visible {
+  outline: 1px solid var(--accent);
+}
