@@ -11,9 +11,17 @@ export function studioClockParts(instant: Date, clockTimeZone: string) {
     second: '2-digit',
     hourCycle: 'h23',
   })
-  const { year, month, day, weekday, hour, minute, second } = Object.fromEntries(
-    formatter.formatToParts(instant).map(({ type, value }) => [type, value]),
-  )
+  const {
+    year,
+    month,
+    day,
+    weekday,
+    hour: rawHour,
+    minute,
+    second,
+  } = Object.fromEntries(formatter.formatToParts(instant).map(({ type, value }) => [type, value]))
+  // If a formatter returns 24 despite h23, keep its local date and normalize only the hour.
+  const hour = rawHour === '24' ? '00' : rawHour
   return {
     year,
     month,
@@ -27,27 +35,19 @@ export function studioClockParts(instant: Date, clockTimeZone: string) {
   }
 }
 
-function resolveIsoOffset(instant: Date, timeZone: string): { isoOffset: string; label: string } {
-  if (timeZone === 'UTC' || timeZone === 'Etc/UTC') {
-    return { isoOffset: 'Z', label: 'UTC+00:00' }
-  }
-  try {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      timeZoneName: 'longOffset',
-    }).formatToParts(instant)
-    const raw = parts.find((part) => part.type === 'timeZoneName')?.value ?? ''
-    const match = /^GMT([+-]\d{2}:\d{2})$/.exec(raw)
-    if (match) {
-      return { isoOffset: match[1], label: `UTC${match[1]}` }
-    }
-    if (raw === 'GMT') {
-      return { isoOffset: 'Z', label: 'UTC+00:00' }
-    }
-  } catch {
-    // Fall back to local offset if longOffset is unavailable.
-  }
-  const offsetMin = -instant.getTimezoneOffset()
+function resolveIsoOffset(instant: Date, parts: ReturnType<typeof studioClockParts>) {
+  // Compare the projected wall time and the instant at equal precision. This also distinguishes
+  // repeated DST hours without parsing localized GMT labels or falling back to the host zone.
+  const wallMs = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour),
+    Number(parts.minute),
+    Number(parts.second),
+    instant.getUTCMilliseconds(),
+  )
+  const offsetMin = Math.round((wallMs - instant.getTime()) / 60_000)
   if (offsetMin === 0) return { isoOffset: 'Z', label: 'UTC+00:00' }
   const sign = offsetMin > 0 ? '+' : '-'
   const abs = Math.abs(offsetMin)
@@ -59,7 +59,7 @@ function resolveIsoOffset(instant: Date, timeZone: string): { isoOffset: string;
 /** Build formatted clock & timestamp snapshots aligned to the Studio clock time zone. */
 export function studioClockSnapshot(instant: Date, clockTimeZone: string) {
   const parts = studioClockParts(instant, clockTimeZone)
-  const { isoOffset, label: utcOffset } = resolveIsoOffset(instant, parts.timeZone)
+  const { isoOffset, label: utcOffset } = resolveIsoOffset(instant, parts)
   const ms = instant.getTime()
   const today = `${parts.year}-${parts.month}-${parts.day}`
   const monthKey = `${parts.year}-${parts.month}`

@@ -12,7 +12,9 @@
   white-space: nowrap;
   cursor: pointer;
   opacity: 0.92;
-  transition: background var(--transition-fast), opacity var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    opacity var(--transition-fast);
 }
 
 .status-bar .status-bar-clock:hover,
@@ -26,15 +28,25 @@
   outline-offset: -1px;
 }
 
-.status-clock-popover {
+.floating-surface.status-clock-popover {
+  --clock-success: #65ca73;
+  --clock-warning: #efbd4b;
+  --clock-error: #ff9189;
   width: min(356px, calc(100vw - 16px));
   background: var(--bg-sidebar);
   border: 1px solid var(--border-color);
   border-radius: 10px;
   box-shadow: var(--shadow-overlay);
   color: var(--text-primary);
-  overflow: hidden;
+  overflow: auto;
+  scroll-padding-bottom: 48px;
   user-select: none;
+}
+
+[data-theme='light'] .status-clock-popover {
+  --clock-success: #18732c;
+  --clock-warning: #805300;
+  --clock-error: #ad2820;
 }
 
 .status-clock-dialog {
@@ -148,7 +160,9 @@
   align-items: center;
   gap: 4px;
   flex: none;
-  transition: background var(--transition-fast), color var(--transition-fast),
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
     border-color var(--transition-fast);
 }
 
@@ -160,7 +174,7 @@
 .status-clock-freeze.frozen {
   background: rgba(245, 196, 81, 0.14);
   border-color: rgba(245, 196, 81, 0.45);
-  color: #e5a922;
+  color: var(--clock-warning);
 }
 
 .status-clock-date {
@@ -175,13 +189,12 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .status-clock-frozen-tag {
-  color: #e5a922;
+  color: var(--clock-warning);
   font-weight: 500;
 }
 
@@ -250,9 +263,7 @@
   font-size: 12px;
   color: var(--text-active);
   font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .status-clock-ts-action {
@@ -260,17 +271,20 @@
   font-size: 11px;
   color: var(--text-secondary);
   opacity: 0;
-  transition: opacity var(--transition-fast), color var(--transition-fast);
+  transition:
+    opacity var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .status-clock-ts-row:hover .status-clock-ts-action,
 .status-clock-ts-row:focus-visible .status-clock-ts-action,
-.status-clock-ts-row.copied .status-clock-ts-action {
+.status-clock-ts-row.copied .status-clock-ts-action,
+.status-clock-ts-row.failed .status-clock-ts-action {
   opacity: 1;
 }
 
 .status-clock-ts-row.copied .status-clock-ts-action {
-  color: #3fb950;
+  color: var(--clock-success);
 }
 
 /* Reused MonthCalendar inside clock popover */
@@ -355,13 +369,13 @@
 }
 
 .status-clock-calendar .diary-calendar-day.selected:not(.today) {
-  border-color: #3fb950;
-  color: #3fb950;
+  border-color: var(--clock-success);
+  color: var(--clock-success);
   background: transparent;
 }
 
 .status-clock-calendar .diary-calendar-day.selected.today {
-  outline: 1px solid #3fb950;
+  outline: 1px solid var(--clock-success);
   outline-offset: 1px;
 }
 
@@ -376,10 +390,17 @@
 }
 
 .status-clock-calendar-foot .copied {
-  color: #3fb950;
+  color: var(--clock-success);
+}
+
+.status-clock-ts-row.failed .status-clock-ts-action,
+.status-clock-calendar-foot .failed {
+  color: var(--clock-error);
 }
 
 .status-clock-footer {
+  position: sticky;
+  bottom: 0;
   border-top: 1px solid var(--border-subtle);
   padding: 8px 12px;
   display: flex;
@@ -398,6 +419,7 @@
   font: inherit;
   font-size: 11.5px;
   cursor: pointer;
+  min-width: 0;
   max-width: 195px;
 }
 

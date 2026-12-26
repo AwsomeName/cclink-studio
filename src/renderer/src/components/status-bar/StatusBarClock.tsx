@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { MonthCalendar } from '../../features/workspace-open/DiaryCalendar'
 import { useSettingsStore } from '../../stores/settings-store'
+import { copyTextToClipboard } from '../../utils/clipboard'
 import { studioClockSnapshot } from '../../utils/studio-clock'
 import { FloatingSurface } from '../common/FloatingSurface'
 import { useToastStore } from '../common/Toast'
@@ -31,7 +32,17 @@ const DIAL_TICKS = Array.from({ length: 12 }, (_, index) => {
   }
 })
 
+const CLOCK_GAP = 8
+const VIEWPORT_PADDING = 8
+
 type TimestampKey = 'unixSeconds' | 'unixMs' | 'iso' | 'standard'
+
+type CopyFeedback = { key: TimestampKey | 'date'; value: string; ok: boolean }
+
+// Reveal newly expanded dates even when the sticky controls are already in view.
+function revealCalendar(calendar: HTMLDivElement | null): void {
+  calendar?.scrollIntoView?.({ block: 'nearest' })
+}
 
 export function StatusBarClock(): React.ReactElement {
   const clockTimeZone = useSettingsStore((state) => state.settings.clockTimeZone)
@@ -39,22 +50,21 @@ export function StatusBarClock(): React.ReactElement {
   const toastVisible = useToastStore((state) => state.visible)
 
   const anchorRef = useRef<HTMLButtonElement>(null)
-  const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const dateCopyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const freezeRef = useRef<HTMLButtonElement>(null)
+  const copyRequest = useRef(0)
 
   const [now, setNow] = useState(() => new Date())
   const [open, setOpen] = useState(false)
   const [frozenAt, setFrozenAt] = useState<Date | null>(null)
-  const [copiedKey, setCopiedKey] = useState<TimestampKey | null>(null)
+  const [feedback, setFeedback] = useState<CopyFeedback | null>(null)
   const [calendarOpen, setCalendarOpen] = useState(false)
   const [calendarMonth, setCalendarMonth] = useState<string | null>(null)
-  const [copiedDate, setCopiedDate] = useState<string | null>(null)
 
   const closePopover = useCallback(() => {
     setOpen(false)
     setFrozenAt(null)
-    setCopiedKey(null)
-    setCopiedDate(null)
+    copyRequest.current++
+    setFeedback(null)
   }, [])
 
   const dismissWithFocus = useCallback(() => {
@@ -101,7 +111,7 @@ export function StatusBarClock(): React.ReactElement {
     if (!button) return
     const observer = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect
-      if (box && box.width === 0 && box.height === 0) closePopover()
+      if (box && (box.width === 0 || box.height === 0)) closePopover()
     })
     observer.observe(button)
     return () => observer.disconnect()
@@ -109,14 +119,21 @@ export function StatusBarClock(): React.ReactElement {
 
   useEffect(() => {
     return () => {
-      if (copyResetTimer.current) clearTimeout(copyResetTimer.current)
-      if (dateCopyResetTimer.current) clearTimeout(dateCopyResetTimer.current)
+      copyRequest.current++
     }
   }, [])
 
+  useEffect(() => {
+    if (!feedback) return
+    const timer = setTimeout(() => setFeedback(null), feedback.ok ? 1300 : 2500)
+    return () => clearTimeout(timer)
+  }, [feedback])
+
   const barSnapshot = studioClockSnapshot(now, clockTimeZone)
   const displayInstant = frozenAt ?? now
-  const popoverSnapshot = frozenAt ? studioClockSnapshot(displayInstant, clockTimeZone) : barSnapshot
+  const popoverSnapshot = frozenAt
+    ? studioClockSnapshot(displayInstant, clockTimeZone)
+    : barSnapshot
 
   const monthDay = `${barSnapshot.month}/${barSnapshot.day}`
   const full = `${barSnapshot.year}/${monthDay} ${barSnapshot.weekday} · ${barSnapshot.time}`
@@ -142,33 +159,32 @@ export function StatusBarClock(): React.ReactElement {
     return [...QUICK_TIME_ZONES, { value: clockTimeZone, label: clockTimeZone }]
   }, [clockTimeZone])
 
+  // Only a manually browsed month overrides the clock. Follow confirmed changes, including
+  // changes made in Settings and system zone changes picked up on focus.
+  useEffect(() => {
+    setCalendarMonth(null)
+  }, [clockTimeZone, popoverSnapshot.timeZone])
+
   const activeCalendarMonth = calendarMonth ?? popoverSnapshot.monthKey
+  const dateFeedback = feedback?.key === 'date' ? feedback : null
+  const copiedDate = dateFeedback?.ok ? dateFeedback.value : null
 
-  const writeClipboard = async (text: string): Promise<boolean> => {
+  const handleCopy = async (key: CopyFeedback['key'], value: string): Promise<void> => {
+    const request = ++copyRequest.current
+    setFeedback(null)
+    let ok = false
     try {
-      await navigator.clipboard?.writeText(text)
-      return true
+      if (
+        typeof navigator.clipboard?.writeText === 'function' ||
+        typeof document.execCommand === 'function'
+      ) {
+        await copyTextToClipboard(value)
+        ok = true
+      }
     } catch {
-      return false
+      // Keep the clock open so the user can retry the same value.
     }
-  }
-
-  const handleCopyTimestamp = (key: TimestampKey, value: string): void => {
-    void writeClipboard(value).then((ok) => {
-      if (!ok) return
-      setCopiedKey(key)
-      if (copyResetTimer.current) clearTimeout(copyResetTimer.current)
-      copyResetTimer.current = setTimeout(() => setCopiedKey(null), 1300)
-    })
-  }
-
-  const handleCopyDate = (date: string): void => {
-    void writeClipboard(date).then((ok) => {
-      if (!ok) return
-      setCopiedDate(date)
-      if (dateCopyResetTimer.current) clearTimeout(dateCopyResetTimer.current)
-      dateCopyResetTimer.current = setTimeout(() => setCopiedDate(null), 1300)
-    })
+    if (request === copyRequest.current) setFeedback({ key, value, ok })
   }
 
   const handleToggleOpen = (): void => {
@@ -180,7 +196,7 @@ export function StatusBarClock(): React.ReactElement {
     setNow(fresh)
     setFrozenAt(null)
     setCalendarOpen(false)
-    setCalendarMonth(studioClockSnapshot(fresh, clockTimeZone).monthKey)
+    setCalendarMonth(null)
     setOpen(true)
   }
 
@@ -219,7 +235,12 @@ export function StatusBarClock(): React.ReactElement {
         anchorRef={anchorRef}
         open={open}
         placement="top-center"
-        gap={8}
+        initialFocusRef={freezeRef}
+        gap={CLOCK_GAP}
+        viewportPadding={VIEWPORT_PADDING}
+        style={{
+          maxHeight: `calc(100vh - var(--statusbar-height) - ${CLOCK_GAP + VIEWPORT_PADDING}px)`,
+        }}
         className="status-clock-popover"
         onRequestClose={closePopover}
         onEscape={dismissWithFocus}
@@ -278,6 +299,7 @@ export function StatusBarClock(): React.ReactElement {
                 </div>
                 <button
                   type="button"
+                  ref={freezeRef}
                   className={`status-clock-freeze${frozenAt ? ' frozen' : ''}`}
                   aria-pressed={frozenAt !== null}
                   title={frozenAt ? '恢复实时走时' : '定格当前瞬间便于核对与复制'}
@@ -308,40 +330,51 @@ export function StatusBarClock(): React.ReactElement {
               <span>{frozenAt ? '已暂停走时' : '实时同步'}</span>
             </div>
             {timestampRows.map((row) => {
-              const isCopied = copiedKey === row.key
+              const result = feedback?.key === row.key ? feedback : null
               return (
                 <button
                   key={row.key}
                   type="button"
-                  className={`status-clock-ts-row${isCopied ? ' copied' : ''}`}
+                  className={`status-clock-ts-row${result ? (result.ok ? ' copied' : ' failed') : ''}`}
                   data-timestamp-key={row.key}
                   title={`点击复制 ${row.label}`}
-                  onClick={() => handleCopyTimestamp(row.key, row.value)}
+                  onClick={() => void handleCopy(row.key, row.value)}
                 >
                   <span className="status-clock-ts-label">{row.label}</span>
                   <span className="status-clock-ts-value">{row.value}</span>
-                  <span className="status-clock-ts-action">{isCopied ? '✓ 已复制' : '复制'}</span>
+                  <span className="status-clock-ts-action" role="status">
+                    {result ? (result.ok ? '✓ 已复制' : '复制失败') : '复制'}
+                  </span>
                 </button>
               )
             })}
           </div>
 
           {calendarOpen && (
-            <div className="status-clock-calendar">
+            <div ref={revealCalendar} className="status-clock-calendar">
               <MonthCalendar
                 today={popoverSnapshot.today}
                 month={activeCalendarMonth}
                 selected={copiedDate ?? ''}
-                setMonth={setCalendarMonth}
-                open={handleCopyDate}
-                onResetToday={() => setCalendarMonth(popoverSnapshot.monthKey)}
+                setMonth={(month) =>
+                  setCalendarMonth(month === popoverSnapshot.monthKey ? null : month)
+                }
+                open={(date) => void handleCopy('date', date)}
+                onResetToday={() => setCalendarMonth(null)}
                 label="状态栏"
                 dayTitle={(date) => `点击复制 ${date}`}
                 footer={
                   <div className="status-clock-calendar-foot">
                     <span>点击日期复制 YYYY-MM-DD</span>
-                    <span className={copiedDate ? 'copied' : undefined}>
-                      {copiedDate ? `✓ 已复制 ${copiedDate}` : '点标题回今天'}
+                    <span
+                      role="status"
+                      className={dateFeedback ? (copiedDate ? 'copied' : 'failed') : undefined}
+                    >
+                      {copiedDate
+                        ? `✓ 已复制 ${copiedDate}`
+                        : dateFeedback
+                          ? '复制失败，请重试'
+                          : '点标题回今天'}
                     </span>
                   </div>
                 }
@@ -356,7 +389,6 @@ export function StatusBarClock(): React.ReactElement {
               value={clockTimeZone}
               onChange={(event) => {
                 const nextZone = event.target.value
-                setCalendarMonth(studioClockSnapshot(displayInstant, nextZone).monthKey)
                 void updateSettings({ clockTimeZone: nextZone })
               }}
             >

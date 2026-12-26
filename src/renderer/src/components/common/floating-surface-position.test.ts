@@ -131,3 +131,25 @@ function rect(
     height,
   }
 }
+
+describe('centered surfaces', () => {
+  it.each([
+    ['bottom-center', 250, 40, 'bottom-center', 132, 72, null],
+    ['top-center', 750, 10, 'bottom-center', 436, 42, null],
+    ['bottom-center', 250, 568, 'top-center', 132, 340, 40],
+  ] as const)(
+    'aligns %s at (%i, %i) after flipping or clamping',
+    (placement, x, y, resolved, left, top, bottom) => {
+      expect(
+        resolveFloatingSurfacePosition({
+          anchor: rect(x, y, 120, 24),
+          surface: { width: 356, height: 220 },
+          viewport,
+          placement,
+          gap: 8,
+          viewportPadding: 8,
+        }),
+      ).toEqual({ placement: resolved, left, top, bottom })
+    },
+  )
+})
