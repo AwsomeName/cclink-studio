@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { findVerifiedZhihuImage, ZhihuPublishingAdapter } from './zhihu-publishing-adapter'
+import {
+  findVerifiedZhihuImage,
+  ZhihuPublishingAdapter,
+} from './platforms/zhihu/zhihu-publishing-adapter'
 
 describe('verified Zhihu image lookup for body writing', () => {
   const verified = 'https://picx.zhimg.com/80/v2-c6d587c64b8a1db97d1d63185171198e_1440w.png'

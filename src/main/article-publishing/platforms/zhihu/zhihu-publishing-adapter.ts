@@ -1,36 +1,14 @@
 import type { Page } from 'playwright-core'
-import type { CsdnPageProbe, CsdnDraftListProbe } from './csdn-publishing-adapter'
+import { findVerifiedZhihuImage } from '../../../../shared/article-publishing/zhihu-identity'
+import type {
+  PublishingDraftListProbe as CsdnDraftListProbe,
+  PublishingPageProbe as CsdnPageProbe,
+} from '../../publishing-page-types'
+
+export { findVerifiedZhihuImage }
 
 export const ZHIHU_MANAGEMENT_URL =
   'https://www.zhihu.com/creator/manage/creation/draft?type=article'
-
-/** Match a previously verified image across official CDN variants; ambiguity stays blocked. */
-export function findVerifiedZhihuImage(live: string[], verified: string): string | undefined {
-  const identity = (raw: string): string => {
-    try {
-      const u = new URL(raw)
-      if (
-        u.protocol !== 'https:' ||
-        u.username ||
-        u.password ||
-        u.port ||
-        !(
-          u.hostname === 'pic-private.zhihu.com' || /^pic(?:\d+|a|x)\.zhimg\.com$/u.test(u.hostname)
-        )
-      )
-        return raw
-      return (
-        /^\/(?:80\/)?(v2-[a-f0-9]{32})(?:~resize:\d+:q\d+|_\d+w)\.(?:png|jpg|webp)$/u.exec(
-          u.pathname,
-        )?.[1] ?? raw
-      )
-    } catch {
-      return raw
-    }
-  }
-  const matches = live.filter((src) => identity(src) === identity(verified))
-  return matches.length === 1 ? matches[0] : undefined
-}
 
 /** Bounded read-only observations of the signed-in article editor. No publishing state here. */
 export class ZhihuPublishingAdapter {

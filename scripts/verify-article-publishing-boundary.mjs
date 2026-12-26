@@ -28,7 +28,6 @@ const PLATFORM_IMPL_FILES = new Set([
   'src/main/article-publishing/xiaohongshu-publishing-adapter.ts',
   'src/main/article-publishing/xiaohongshu-submission.ts',
   'src/main/article-publishing/xiaohongshu-upload-reobservation.ts',
-  'src/main/article-publishing/zhihu-publishing-adapter.ts',
   'src/main/playwright/juejin-editor-mode.ts',
 ])
 
@@ -52,7 +51,6 @@ const expectedLegacyHostImports = new Set([
   'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/xiaohongshu-publish-control.ts',
   'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/xiaohongshu-publishing-adapter.ts',
   'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/xiaohongshu-submission.ts',
-  'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/zhihu-publishing-adapter.ts',
   'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/bilibili-composer-recovery.ts',
   'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/jike-publication.ts',
   'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/platforms/bilibili/bilibili-publishing-adapter.ts',

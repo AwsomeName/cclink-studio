@@ -401,7 +401,10 @@ describe('page.evaluate isolation safety net (Step 0)', () => {
   })
 
   it('bundled Zhihu adapter runs cleanly in isolated VM with keepNames:false and fails with keepNames:true', async () => {
-    const entry = resolve(ROOT_DIR, 'src/main/article-publishing/zhihu-publishing-adapter.ts')
+    const entry = resolve(
+      ROOT_DIR,
+      'src/main/article-publishing/platforms/zhihu/zhihu-publishing-adapter.ts',
+    )
 
     // 1. Production-safe bundle (keepNames: false, target: node22, minify: true) must pass
     const safeBundle = await bundleAdapterToCjs(entry, { keepNames: false, minify: true })

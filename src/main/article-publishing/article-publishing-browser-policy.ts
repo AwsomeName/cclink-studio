@@ -9,7 +9,7 @@ import {
 import { parseToutiaoPublicationUrl } from '../../shared/article-publishing/toutiao-identity'
 import { readBilibiliComposer } from './platforms/bilibili/bilibili-publishing-adapter'
 import { readWeiboComposer } from './weibo-publishing-adapter'
-import { findVerifiedZhihuImage } from './zhihu-publishing-adapter'
+import { findVerifiedZhihuImage } from '../../shared/article-publishing/zhihu-identity'
 import { readJikeComposer } from './jike-publishing-adapter'
 import {
   jikeImageIdentity,

@@ -12,7 +12,8 @@ import { JuejinPublishingAdapter } from './juejin-publishing-adapter'
 import type { ArticlePublishingState } from '../../shared/article-publishing/article-publishing-types'
 import type { Page } from 'playwright-core'
 import { CsdnPublishingAdapter } from './csdn-publishing-adapter'
-import { ZhihuPublishingAdapter, ZHIHU_MANAGEMENT_URL } from './zhihu-publishing-adapter'
+import { ZHIHU_MANAGEMENT_URL } from './platforms/zhihu/zhihu-publishing-adapter'
+import { ZhihuPlatformAdapter } from './platforms/zhihu/zhihu-adapter'
 import { PublishingDocumentGenerationTracker } from './publishing-document-generation'
 import {
   createUnsupportedDraftListProbe,
@@ -153,7 +154,7 @@ export class PublishingAdapterRegistry {
     const xiaohongshu = new XiaohongshuPublishingAdapter()
     const juejin = new JuejinPublishingAdapter()
     const csdn = new CsdnPublishingAdapter()
-    const zhihu = new ZhihuPublishingAdapter()
+    const zhihu = new ZhihuPlatformAdapter()
 
     const wrap = (
       id: PublishingPlatformId,
@@ -191,12 +192,7 @@ export class PublishingAdapterRegistry {
         probeDraftList: (page) => juejin.probeDraftList(page),
         verifyBody: (page, html) => juejin.verifyBody(page, html),
       }),
-      zhihu: wrap('zhihu', overrides?.zhihu, {
-        platformId: 'zhihu',
-        probe: (page) => zhihu.probe(page),
-        probeDraftList: (page) => zhihu.probeDraftList(page),
-        verifyBody: (page, html) => zhihu.verifyBody(page, html),
-      }),
+      zhihu: wrap('zhihu', overrides?.zhihu, zhihu),
       csdn: wrap('csdn', overrides?.csdn, {
         platformId: 'csdn',
         probe: (page) => csdn.probe(page),

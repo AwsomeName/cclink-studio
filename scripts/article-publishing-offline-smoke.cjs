@@ -64,7 +64,7 @@ async function loadModules(temporary) {
   ] = await Promise.all([
     bundleEntry(
       esbuild,
-      'src/main/article-publishing/zhihu-publishing-adapter.ts',
+      'src/main/article-publishing/platforms/zhihu/zhihu-publishing-adapter.ts',
       path.join(temporary, 'zhihu-publishing-adapter.cjs'),
     ),
     bundleEntry(
