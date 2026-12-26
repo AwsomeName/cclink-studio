@@ -104,6 +104,7 @@ import { SettingsAgentBanner } from './components/settings/SettingsAgentBanner'
 import './components/settings/settings-workspace-navigation'
 import {
   leaveBlocked,
+  reconcileSettingsWorkspacePage,
   revealSettingsAgent,
   SETTINGS_CENTER_WIDTH,
   settingsAgentYields,
@@ -280,21 +281,20 @@ function MainLayout(): React.ReactElement {
   const settingsButtonActive = inSettings || settingsIntent === 'settings'
   // These pages show their own center view, so the chat stays on the right.
   const ownCenter = inHub || inHosts || inSettings
+  const prevSettingsWorkspaceRef = useRef(false)
   // Restore the fixed workspace's page after startup, settings, and non-strip navigation.
   useLayoutEffect(() => {
-    if (!settingsWorkspace && editingSettingsWorkspaceFile) {
-      useAppPageStore.setState({ editingSettingsWorkspaceFile: false })
-    }
+    const wasSettingsWorkspace = prevSettingsWorkspaceRef.current
+    prevSettingsWorkspaceRef.current = settingsWorkspace
     if (hubWorkspace && appPage === 'workbench') useAppPageStore.getState().openProjectHub()
     if (!hubWorkspace && appPage === 'project-hub') useAppPageStore.getState().showWorkbench()
-    if (
-      settingsWorkspace &&
-      appPage === 'workbench' &&
-      settingsIntent === 'workbench' &&
-      !editingSettingsWorkspaceFile
-    ) {
-      useAppPageStore.getState().enterRestoredSettingsWorkspace()
-    }
+    reconcileSettingsWorkspacePage({
+      settingsWorkspace,
+      wasSettingsWorkspace,
+      appPage,
+      settingsIntent,
+      editingSettingsWorkspaceFile,
+    })
   }, [hubWorkspace, settingsWorkspace, appPage, settingsIntent, editingSettingsWorkspaceFile])
   const wechatEntry = useRef<HTMLButtonElement>(null)
   const workspaceReady = useWorkspaceBootstrap()
@@ -575,7 +575,9 @@ function MainLayout(): React.ReactElement {
         className="app-topbar"
         inert={fixedSetup === 'personal' && firstUseBusy}
         onClickCapture={(e) => {
-          if (appPage === 'workbench' || !(e.target instanceof Element)) return
+          const leavingSettings = inSettings || settingsIntent === 'settings'
+          if ((appPage === 'workbench' && !leavingSettings) || !(e.target instanceof Element))
+            return
           const button = e.target.closest('button')
           if (
             inHub &&
@@ -583,7 +585,7 @@ function MainLayout(): React.ReactElement {
           )
             return
           if (
-            inSettings &&
+            leavingSettings &&
             button?.closest(
               '.app-topbar-agent-actions,[data-project-nav-button],[data-bot-panel-button],.project-strip-add,.project-strip-history-button',
             )
@@ -603,7 +605,7 @@ function MainLayout(): React.ReactElement {
             return
           }
           const directProjectSwitch =
-            inSettings && Boolean(button.closest('.project-strip-item,.project-history-item'))
+            leavingSettings && Boolean(button.closest('.project-strip-item,.project-history-item'))
           useAppPageStore.getState().showWorkbench({ restoreWorkspace: !directProjectSwitch })
           // 切回工作台时原面板已经恢复。只拦截同一入口，换面板仍交给按钮处理。
           if (

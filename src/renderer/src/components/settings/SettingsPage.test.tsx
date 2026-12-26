@@ -13,6 +13,7 @@ import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { resolveSettingsAgentWorkspaceLabel, SettingsAgentBanner } from './SettingsAgentBanner'
 import {
+  reconcileSettingsWorkspacePage,
   registerSettingsLeaveGuard,
   revealSettingsAgent,
   settingsAgentYields,
@@ -579,5 +580,49 @@ describe('统一三栏壳层模式', () => {
         filePath: `${settingsPath}/general.json`,
       }),
     )
+  })
+
+  it('在设置固定空间切换项目时绝不反跳回设置页，且工作空间切离设置时强制退出设置页防串台', () => {
+    useAppPageStore.setState({
+      page: 'workbench',
+      settingsIntent: 'workbench',
+      editingSettingsWorkspaceFile: false,
+      settingsReturnTarget: undefined,
+    })
+
+    // 1. 冷启动直接落在设置固定空间（false -> true）：自动进入设置页
+    reconcileSettingsWorkspacePage({
+      settingsWorkspace: true,
+      wasSettingsWorkspace: false,
+      appPage: 'workbench',
+      settingsIntent: 'workbench',
+      editingSettingsWorkspaceFile: false,
+    })
+    expect(useAppPageStore.getState().page).toBe('settings')
+
+    // 2. 在设置页点击顶栏项目：捕获阶段先切 page='workbench'，此时 activeWorkspaceRef 仍在设置空间（true -> true）
+    //    reconcile 不得把 page 反弹回 'settings'
+    useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
+    expect(useAppPageStore.getState().page).toBe('workbench')
+    reconcileSettingsWorkspacePage({
+      settingsWorkspace: true,
+      wasSettingsWorkspace: true,
+      appPage: useAppPageStore.getState().page,
+      settingsIntent: useAppPageStore.getState().settingsIntent,
+      editingSettingsWorkspaceFile: false,
+    })
+    expect(useAppPageStore.getState().page).toBe('workbench')
+
+    // 3. 从弹窗/全局搜索等非顶栏入口直接切走工作空间（true -> false）时，即便 page 仍为 'settings' 也必须强制退出防串台
+    useAppPageStore.setState({ page: 'settings', settingsIntent: 'settings' })
+    reconcileSettingsWorkspacePage({
+      settingsWorkspace: false,
+      wasSettingsWorkspace: true,
+      appPage: 'settings',
+      settingsIntent: 'settings',
+      editingSettingsWorkspaceFile: false,
+    })
+    expect(useAppPageStore.getState().page).toBe('workbench')
+    expect(useAppPageStore.getState().settingsIntent).toBe('workbench')
   })
 })

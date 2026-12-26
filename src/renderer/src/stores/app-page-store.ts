@@ -81,6 +81,8 @@ interface AppPageState {
   onCloudVerified?: (account: string) => void
   openSettings: (section?: string, onCloudVerified?: (account: string) => void) => void
   enterRestoredSettingsWorkspace: () => void
+  /** 工作空间已切离设置固定空间时强制退出设置页投影，防止设置页与别的项目会话串台。 */
+  exitSettingsForWorkspaceSwitch: () => void
   setSettingsActiveSection: (section?: ActiveSettingsSection) => void
   showWorkbench: (options?: ShowWorkbenchOptions) => void
 }
@@ -135,6 +137,43 @@ export function revealSettingsAgent(): boolean {
   const covered = !!state.searchAgentOpen || settingsAgentYields(state, window.innerWidth)
   useAppPageStore.setState({ searchAgentOpen: false, settingsAgentShown: true })
   return covered
+}
+
+export function reconcileSettingsWorkspacePage({
+  settingsWorkspace,
+  wasSettingsWorkspace,
+  appPage,
+  settingsIntent,
+  editingSettingsWorkspaceFile,
+}: {
+  settingsWorkspace: boolean
+  wasSettingsWorkspace: boolean
+  appPage: AppPage
+  settingsIntent: 'workbench' | 'settings'
+  editingSettingsWorkspaceFile: boolean
+}): void {
+  if (!settingsWorkspace && editingSettingsWorkspaceFile) {
+    useAppPageStore.setState({ editingSettingsWorkspaceFile: false })
+  }
+  // 仅在工作空间首次落入或外部切入设置固定空间时自动恢复设置页，绝不在离开设置切换项目的异步窗口内反跳回设置页。
+  if (
+    settingsWorkspace &&
+    !wasSettingsWorkspace &&
+    appPage === 'workbench' &&
+    settingsIntent === 'workbench' &&
+    !editingSettingsWorkspaceFile
+  ) {
+    useAppPageStore.getState().enterRestoredSettingsWorkspace()
+    return
+  }
+  // 工作空间已切离设置固定空间时，无论从顶栏、历史下拉还是新建/打开弹窗触发，都必须同步退出设置页，杜绝设置页串入其他项目会话。
+  if (
+    !settingsWorkspace &&
+    wasSettingsWorkspace &&
+    (appPage === 'settings' || settingsIntent === 'settings')
+  ) {
+    useAppPageStore.getState().exitSettingsForWorkspaceSwitch()
+  }
 }
 
 export const useAppPageStore = create<AppPageState>((set, get) => {
@@ -226,6 +265,22 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
           : {
               page: 'settings',
               settingsIntent: 'settings',
+            },
+      ),
+    exitSettingsForWorkspaceSwitch: () =>
+      set((state) =>
+        state.page === 'workbench' &&
+        state.settingsIntent === 'workbench' &&
+        !state.editingSettingsWorkspaceFile &&
+        !state.settingsReturnTarget
+          ? state
+          : {
+              page: 'workbench',
+              settingsIntent: 'workbench',
+              editingSettingsWorkspaceFile: false,
+              settingsReturnTarget: undefined,
+              onCloudVerified: undefined,
+              settingsActiveSection: undefined,
             },
       ),
     setSettingsActiveSection: (settingsActiveSection) => set({ settingsActiveSection }),
