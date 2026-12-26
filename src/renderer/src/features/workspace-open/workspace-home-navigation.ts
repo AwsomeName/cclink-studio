@@ -59,7 +59,9 @@ export function showWorkspaceHome(
       section === 'personalization'
         ? '个性化设置'
         : section === 'workspace'
-          ? '项目设置'
+          ? ref.kind === 'remote'
+            ? '项目信息'
+            : '项目设置'
           : section === 'progress'
             ? '进度'
             : '项目首页',

@@ -70,16 +70,18 @@ export function HomeSyncDialog({
       ) : (
         <GitAccess close={close} />
       )}
-      <footer>
-        <button
-          onClick={() => {
-            close()
-            if (isWorkspaceTargetCurrent(target)) openProjectSyncSettings(target.ref)
-          }}
-        >
-          同步设置与记录
-        </button>
-      </footer>
+      {root && (
+        <footer>
+          <button
+            onClick={() => {
+              close()
+              if (isWorkspaceTargetCurrent(target)) openProjectSyncSettings(target.ref)
+            }}
+          >
+            同步设置与记录
+          </button>
+        </footer>
+      )}
     </section>
   )
 }
@@ -196,13 +198,31 @@ function RepositoryActions({ root, generation, dirty, busy, close, refresh }: Pr
           </button>
         </>
       )
-    if (auto)
+    if (auto) {
+      const hasConflict = Boolean(
+        project.snapshot?.conflict || project.snapshot?.conflictFiles?.length,
+      )
+      const hasDeletions = Boolean(project.snapshot?.pendingDeletions?.length)
       return (
         <>
           <strong>{projectSyncLabel(project)}</strong>
           <p>使用已有项目同步设置，立即同步会接收并上传改动。</p>
           {isProjectSyncPaused(project) && !project.error ? (
-            <p>请先在同步设置中处理冲突或删除确认。</p>
+            <>
+              <p>请先在同步设置中处理冲突或删除确认。</p>
+              <button
+                className="primary"
+                disabled={waiting}
+                onClick={() => {
+                  if (current()) {
+                    close()
+                    openProjectSyncSettings(root)
+                  }
+                }}
+              >
+                {hasConflict ? '去处理冲突' : hasDeletions ? '去确认删除' : '查看同步问题'}
+              </button>
+            </>
           ) : (
             <button className="primary" disabled={waiting} onClick={() => void run('auto')}>
               立即同步
@@ -210,6 +230,7 @@ function RepositoryActions({ root, generation, dirty, busy, close, refresh }: Pr
           )}
         </>
       )
+    }
     if (!git || error) return !error && <p>正在读取本地仓库…</p>
     if (git.availability === 'not-repository')
       return (

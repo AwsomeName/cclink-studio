@@ -191,3 +191,25 @@ it('keeps scope filter select in sync when notification targets an unlisted proj
   expect(select.selectedOptions[0]?.textContent).toContain('archived-project')
   expect(node.textContent).toContain('当前归属下暂无提醒计划')
 })
+
+it('collapses empty project reminders when collapsible and expands on create or focus', async () => {
+  vi.mocked(request).mockResolvedValue({ ok: true, items: [], projects: ['/work'], issues: [] })
+  await act(async () => root.render(<ReminderPanel project="/work" collapsible />))
+  expect(node.querySelector('details.workspace-settings-disclosure')).not.toBeNull()
+  expect(node.textContent).toContain('项目提醒')
+  expect(node.textContent).toContain('暂无本项目提醒')
+
+  await click('新建提醒')
+  expect(node.querySelector('details.workspace-settings-disclosure')).toBeNull()
+  expect(node.querySelector('.rem-form-card')).not.toBeNull()
+
+  await act(async () => root.render(<ReminderPanel key="focus" project="/work" collapsible />))
+  expect(node.querySelector('details.workspace-settings-disclosure')).not.toBeNull()
+  await act(async () => {
+    useReminderFocus.setState({
+      version: 3,
+      target: { kind: 'plan', scope: '/work', file: 'a.reminder.md', row: '1' },
+    })
+  })
+  expect(node.querySelector('details.workspace-settings-disclosure')).toBeNull()
+})

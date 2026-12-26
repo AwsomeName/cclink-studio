@@ -186,12 +186,31 @@ function Preferences() {
 }
 
 type List = Extract<ReminderReply, { ok: true }>
-export function ReminderPanel({ project }: { project?: string }) {
+export function ReminderPanel({
+  project,
+  collapsible = false,
+}: {
+  project?: string
+  collapsible?: boolean
+}) {
   const [data, setData] = useState<List>()
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [filter, setFilter] = useState('*')
   const { target, version } = useReminderFocus()
+  const hasProjectDraft = useDrafts((drafts) => {
+    if (!project) return false
+    for (const key of drafts.keys()) {
+      try {
+        const parsed = JSON.parse(key)
+        if (Array.isArray(parsed) && parsed[0] === project) return true
+      } catch {
+        // Ignore unexpected draft keys.
+      }
+    }
+    return false
+  })
   useEffect(() => {
     if (!project && target) setFilter(target.scope ?? '')
   }, [target, project])
@@ -221,8 +240,48 @@ export function ReminderPanel({ project }: { project?: string }) {
     !project && filter !== '*' && filter !== '' && data && !data.projects.includes(filter)
       ? filter
       : null
+  const shouldCollapse =
+    collapsible &&
+    Boolean(project) &&
+    !expanded &&
+    isEmpty &&
+    !error &&
+    !(data?.issues.length ?? 0) &&
+    !hasProjectDraft &&
+    target?.scope !== project
 
-  return (
+  if (shouldCollapse) {
+    return (
+      <details
+        className="workspace-settings-disclosure"
+        aria-label="提醒计划"
+        onToggle={(event) => {
+          if (event.currentTarget.open) setExpanded(true)
+        }}
+      >
+        <summary>
+          <span className="workspace-settings-disclosure-left">
+            <strong className="workspace-settings-disclosure-title">项目提醒</strong>
+            <span className="muted">暂无本项目提醒（全局通知设置中可查看全部提醒）</span>
+          </span>
+          <button
+            type="button"
+            className="rem-btn"
+            onClick={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              setExpanded(true)
+              setCreating(true)
+            }}
+          >
+            新建提醒
+          </button>
+        </summary>
+      </details>
+    )
+  }
+
+  const content = (
     <div className="reminders">
       {!project && (
         <div className="rem-page-header">
@@ -368,6 +427,14 @@ export function ReminderPanel({ project }: { project?: string }) {
       </section>
     </div>
   )
+  if (collapsible && project) {
+    return (
+      <section className="workspace-settings-group" aria-label="提醒计划">
+        {content}
+      </section>
+    )
+  }
+  return content
 }
 
 // Both settings entrances share the same in-memory draft. Filtering or following a

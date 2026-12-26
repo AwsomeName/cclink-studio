@@ -355,28 +355,44 @@ function actionLabel(action: string): string {
   )
 }
 
-/** 最近同步记录（本机最近 10 条）+ 一跳查看 / 复制排查日志。三种状态都显示。 */
-export function SyncHistory({ path }: { path: string }): React.ReactElement {
+/** 最近同步记录（本机最近 10 条）+ 一跳查看 / 复制排查日志。默认折叠，失败或暂停时自动展开。 */
+export function SyncHistory({
+  path,
+  defaultOpen = false,
+}: {
+  path: string
+  defaultOpen?: boolean
+}): React.ReactElement {
   const revision = useGitStore((s) => (s.workspacePath === path ? s.snapshot?.revision : null))
   // A project-sync round (or its failure) ends by clearing busy; reload the records then.
   const syncState = useProjectSync(path)
   const round = `${syncState.busy}|${syncState.snapshot?.checkedAt ?? ''}|${syncState.error ?? ''}`
-  return <SyncRecords key={path} path={path} revision={String(revision) + round} />
+  return (
+    <SyncRecords
+      key={path}
+      path={path}
+      revision={String(revision) + round}
+      defaultOpen={defaultOpen}
+    />
+  )
 }
 
 export function SyncRecords({
   path,
   revision,
   diary,
+  defaultOpen = false,
 }: {
   path: string
   revision: string
   diary?: { repository?: string }
+  defaultOpen?: boolean
 }) {
   const [events, setEvents] = useState<GitSyncEvent[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [reload, setReload] = useState(0)
   const [all, setAll] = useState(false)
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null)
   const load = () => setReload((n) => n + 1)
   useEffect(() => {
     let live = true
@@ -460,46 +476,75 @@ export function SyncRecords({
       </section>
     )
   }
+  const latest = recent[0]
+  const latestUnhealthy = Boolean(latest && latest.outcome !== 'succeeded')
+  const expanded = manualOpen ?? (defaultOpen || failed || latestUnhealthy)
+  const summaryHint = failed
+    ? '未能读取同步记录'
+    : events === null
+      ? '正在读取…'
+      : latest
+        ? `上次：${new Date(latest.at).toLocaleString()} · ${describeEvent(latest)}`
+        : '暂无同步记录'
   return (
-    <div className="project-sync-history" aria-label="最近同步记录">
-      <h4>
-        最近同步记录{' '}
-        <button className="project-sync-link" onClick={load}>
-          刷新
-        </button>
-      </h4>
-      {failed ? (
-        <p role="alert">未能读取同步记录</p>
-      ) : events === null ? (
-        <p role="status">正在读取…</p>
-      ) : recent.length === 0 ? (
-        <p className="muted">暂无同步记录</p>
-      ) : (
-        <ul className="project-sync-list">
-          {recent.map((event) => (
-            <li key={event.id} data-outcome={event.outcome}>
-              <time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time>{' '}
-              {describeEvent(event)}
-              {event.message && <div className="muted">{event.message}</div>}
-            </li>
-          ))}
-        </ul>
-      )}
-      <footer>
-        <button
-          onClick={() =>
-            useTabStore.getState().openTab({
-              type: 'settings',
-              title: '设置',
-              icon: '⚙️',
-              settingsSection: 'diagnostics',
-            })
-          }
-        >
-          查看排查日志
-        </button>
-        <button onClick={() => void copyGitSyncDiagnostic(path)}>复制同步诊断</button>
-      </footer>
-    </div>
+    <details
+      className="workspace-settings-disclosure project-sync-history"
+      aria-label="最近同步记录"
+      open={expanded}
+      onToggle={(event) => {
+        const next = event.currentTarget.open
+        if (next !== expanded) setManualOpen(next)
+      }}
+    >
+      <summary>
+        <span className="workspace-settings-disclosure-left">
+          <strong className="workspace-settings-disclosure-title">最近同步记录与诊断</strong>
+          <span className="muted">{summaryHint}</span>
+        </span>
+      </summary>
+      <div className="workspace-settings-disclosure-body">
+        <div className="workspace-settings-card-head">
+          <span className="muted">本机最近 10 条同步事件</span>
+          <button type="button" className="project-sync-link" onClick={load}>
+            刷新
+          </button>
+        </div>
+        {failed ? (
+          <p role="alert">未能读取同步记录</p>
+        ) : events === null ? (
+          <p role="status">正在读取…</p>
+        ) : recent.length === 0 ? (
+          <p className="muted">暂无同步记录</p>
+        ) : (
+          <ul className="project-sync-list">
+            {recent.map((event) => (
+              <li key={event.id} data-outcome={event.outcome}>
+                <time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time>{' '}
+                {describeEvent(event)}
+                {event.message && <div className="muted">{event.message}</div>}
+              </li>
+            ))}
+          </ul>
+        )}
+        <footer>
+          <button
+            type="button"
+            onClick={() =>
+              useTabStore.getState().openTab({
+                type: 'settings',
+                title: '设置',
+                icon: '⚙️',
+                settingsSection: 'diagnostics',
+              })
+            }
+          >
+            查看排查日志
+          </button>
+          <button type="button" onClick={() => void copyGitSyncDiagnostic(path)}>
+            复制同步诊断
+          </button>
+        </footer>
+      </div>
+    </details>
   )
 }

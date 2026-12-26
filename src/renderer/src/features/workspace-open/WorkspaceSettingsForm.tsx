@@ -1,5 +1,4 @@
 export { WorkspaceCreationForm } from './WorkspaceCreationForm'
-import { workspaceRefLabel } from '@shared/workspace-ref'
 import { ProjectAppControls } from '../personal-app/ProjectAppControls'
 import { useProjectSyncPath } from '../project-sync/ProjectSyncCard'
 import { ProjectSyncSettings } from '../project-sync/ProjectSyncSettings'
@@ -22,6 +21,7 @@ import { openTaskInstructionFile } from '../scheduled-tasks/open-task-instructio
 import './workspace-settings.css'
 import { ReminderPanel } from '../reminders/ReminderPanel'
 import { TechDailySettingsSection } from '../techdaily/TechDailySettingsSection'
+import { RemoteProjectInfo } from './RemoteProjectInfo'
 
 const descriptions: Record<WorkspaceType, string> = {
   general: '项目首页、文件、会话与通用工具',
@@ -37,16 +37,21 @@ export function openWorkspaceSettings(): void {
 function TypeSelector({
   value,
   onChange,
+  disabled,
 }: {
   value: WorkspaceType
   onChange: (type: WorkspaceType) => void
+  disabled?: boolean
 }): React.ReactElement {
   return (
     <label>
-      项目类型
+      <span>
+        项目类型 {disabled && <span className="diary-tag">固定</span>}
+      </span>
       <select
         aria-label="项目类型"
         value={value}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.value as WorkspaceType)}
       >
         {workspaceTypes.map((type) => (
@@ -55,7 +60,9 @@ function TypeSelector({
           </option>
         ))}
       </select>
-      <small>{descriptions[value]}</small>
+      <small>
+        {disabled ? '固定空间不可更改项目类型。' : descriptions[value]}
+      </small>
     </label>
   )
 }
@@ -64,6 +71,7 @@ export function WorkspaceSettingsForm(): React.ReactElement {
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const snapshot = useWorkspaceStore((s) => s.settingsSnapshot)
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
+  const companyPath = useFixedSpacesStore((state) => state.spaces?.company?.workspacePath)
   const syncPath = useProjectSyncPath()
   const [draft, setDraft] = useState<WorkspaceSettings | null>(null)
   const [error, setError] = useState('')
@@ -82,29 +90,25 @@ export function WorkspaceSettingsForm(): React.ReactElement {
     setError('')
     setNotice('')
   }, [snapshot])
-  const syncSection = (ref.kind === 'remote' ||
-    (ref.kind === 'local' && syncPath === ref.path)) && (
+  const syncSection = ref.kind === 'local' && syncPath === ref.path && (
     <section className="workspace-settings-group" aria-label="Git 同步设置">
       <ProjectSyncSettings path={syncPath} />
     </section>
   )
   if (ref.kind === 'global') return <p>请先打开项目。</p>
-  if (ref.kind === 'remote')
-    return (
-      <section className="workspace-settings-form" aria-label="当前项目设置">
-        <h2>项目设置 · {workspaceRefLabel(ref)}</h2>
-        {syncSection}
-      </section>
-    )
+  if (ref.kind === 'remote') return <RemoteProjectInfo workspaceRef={ref} />
   const isPersonal = ref.path === personalPath
+  const isFixedCompany = ref.path === companyPath
   if (!draft || !snapshot) return <p role="status">正在读取项目设置…</p>
   const save = async (): Promise<void> => {
     setBusy(true)
     setError('')
     setNotice('')
     const target = useWorkspaceStore.getState().generation
+    const nextType = isFixedCompany ? snapshot.settings.type : draft.type
+    const typeChanged = nextType !== snapshot.settings.type
     try {
-      const settings = { ...draft }
+      const settings = { ...draft, type: nextType }
       if (useDiary)
         settings.diary = {
           directory,
@@ -121,9 +125,15 @@ export function WorkspaceSettingsForm(): React.ReactElement {
       if (useWorkspaceStore.getState().generation !== target) return
       await useWorkspaceStore.getState().refreshSettings()
       if (useWorkspaceStore.getState().generation !== target) return
-      useDiaryNavigation.getState().setPage('今天')
-      showWorkspaceHome(ref)
-      useToastStore.getState().show('项目设置已保存；原文件与任务保持原位。', 'success')
+      if (typeChanged && nextType === 'diary') useDiaryNavigation.getState().setPage('今天')
+      useToastStore
+        .getState()
+        .show(
+          typeChanged
+            ? `项目设置已保存，首页与侧栏已切换为${workspaceTypeLabels[nextType]}类型；原文件与任务保持原位。`
+            : '项目设置已保存；原文件与任务保持原位。',
+          'success',
+        )
     } catch (e) {
       setError(String(e))
     } finally {
@@ -132,14 +142,36 @@ export function WorkspaceSettingsForm(): React.ReactElement {
   }
   return (
     <section className="workspace-settings-form" aria-label="当前项目设置">
-      <h2>项目设置 · {isPersonal ? '我的空间' : snapshot.settings.name}</h2>
-      <ProjectAppControls />
+      <header className="workspace-settings-header">
+        <div>
+          <div className="workspace-settings-title-row">
+            <h2>项目设置 · {isPersonal ? '我的空间' : snapshot.settings.name}</h2>
+            <span className="workspace-settings-badge">
+              {isPersonal
+                ? '固定空间 · 我的空间'
+                : isFixedCompany
+                  ? '固定空间 · 我的公司'
+                  : '本地项目'}
+            </span>
+          </div>
+          <p className="workspace-settings-subtitle">{ref.path}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            void window.cclinkStudio.fs
+              .revealPath({ workspacePath: ref.path, targetPath: ref.path })
+              .catch((e) => setError(String(e)))
+          }
+        >
+          在访达中显示
+        </button>
+      </header>
       <section className="workspace-settings-group" aria-label="项目基本信息">
-        <h3>项目基本信息</h3>
-        <p className="muted">
-          保存在 .cclink-studio/workspace-settings.json，点“保存项目设置”后生效；不包含下面的 Git
-          同步。
-        </p>
+        <div className="workspace-settings-card-head">
+          <h3>项目基本信息</h3>
+          <span className="muted">点“保存项目设置”后原地生效，不影响下方 Git 同步设置</span>
+        </div>
         {isPersonal ? (
           // My Space: fixed name, type and folder (mockup 23); history is only copied in.
           <dl className="diary-facts">
@@ -147,25 +179,11 @@ export function WorkspaceSettingsForm(): React.ReactElement {
             <dd>
               我的空间 <span className="diary-tag">固定</span>
             </dd>
-            <dt>目录</dt>
-            <dd>
-              {ref.path}{' '}
-              <button
-                onClick={() =>
-                  void window.cclinkStudio.fs
-                    .revealPath({ workspacePath: ref.path, targetPath: ref.path })
-                    .catch((e) => setError(String(e)))
-                }
-              >
-                在访达中显示
-              </button>
-            </dd>
             <dt>日记目录</dt>
             <dd>{directory}</dd>
           </dl>
         ) : (
-          <>
-            <p className="workspace-home-path">{ref.path}</p>
+          <div className="workspace-settings-fields">
             <label>
               显示名称
               <input
@@ -174,10 +192,14 @@ export function WorkspaceSettingsForm(): React.ReactElement {
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />
             </label>
-            <TypeSelector value={draft.type} onChange={(type) => setDraft({ ...draft, type })} />
-          </>
+            <TypeSelector
+              value={isFixedCompany ? snapshot.settings.type : draft.type}
+              disabled={isFixedCompany}
+              onChange={(type) => setDraft({ ...draft, type })}
+            />
+          </div>
         )}
-        {draft.type !== snapshot.settings.type && (
+        {!isFixedCompany && draft.type !== snapshot.settings.type && (
           <p role="status">
             保存后首页与侧栏变为{workspaceTypeLabels[draft.type]}
             类型。原文件、会话和任务继续保留，不自动运行任务。
@@ -224,83 +246,83 @@ export function WorkspaceSettingsForm(): React.ReactElement {
             )}
           </>
         )}
-        {isPersonal && (
+        {(isPersonal || draft.type === 'diary') && (
           <div className="workspace-diary-extras">
-            <button
-              onClick={() => {
-                useDiaryNavigation.getState().setPage('导入历史')
-                showWorkspaceHome(ref)
-              }}
-            >
-              从历史导入…
-            </button>
-            <button
-              onClick={() => {
-                useDiaryNavigation.getState().setPage('Git')
-                showWorkspaceHome(ref)
-              }}
-            >
-              同步设置 ›
-            </button>
+            {isPersonal && (
+              <button
+                type="button"
+                onClick={() => {
+                  useDiaryNavigation.getState().setPage('导入历史')
+                  showWorkspaceHome(ref)
+                }}
+              >
+                从历史导入…
+              </button>
+            )}
+            {draft.type === 'diary' && (
+              <button
+                type="button"
+                onClick={() => {
+                  void window.cclinkStudio.scheduledTasks
+                    .list(ref.path)
+                    .then((listed) => {
+                      const daily = findDailyDraft(listed.tasks)
+                      if (!listed.success) throw Error(listed.error?.message || '任务读取失败')
+                      if (!daily?.definition.instructionFile)
+                        throw Error('还没有「每日起草」任务，请先在定时整理里创建')
+                      openTaskInstructionFile(daily.definition)
+                    })
+                    .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+                }}
+              >
+                编辑日记模板
+              </button>
+            )}
           </div>
         )}
-        {draft.type === 'diary' && (
-          <div className="workspace-diary-extras">
-            <button
-              onClick={() => {
-                void window.cclinkStudio.scheduledTasks
-                  .list(ref.path)
-                  .then((listed) => {
-                    const daily = findDailyDraft(listed.tasks)
-                    if (!listed.success) throw Error(listed.error?.message || '任务读取失败')
-                    if (!daily?.definition.instructionFile)
-                      throw Error('还没有「每日起草」任务，请先在定时整理里创建')
-                    openTaskInstructionFile(daily.definition)
-                  })
-                  .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-              }}
-            >
-              编辑日记模板
-            </button>
-          </div>
-        )}
-        <p>
-          配置位置：.cclink-studio/workspace-settings.json{' '}
-          <button
-            onClick={() => {
-              void window.cclinkStudio.fs
-                .revealPath({
-                  workspacePath: ref.path,
-                  targetPath: ref.path + '/.cclink-studio/workspace-settings.json',
-                })
-                .catch((e) => setError(String(e)))
-            }}
-          >
-            在文件夹中显示
-          </button>
-        </p>
         {snapshot.error && <p role="alert">{snapshot.error}</p>}
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
-        <div className="workspace-form-actions">
-          <button
-            disabled={busy || !['saved', 'missing'].includes(snapshot.status)}
-            onClick={() => void save()}
-          >
-            保存项目设置
-          </button>
-          <button
-            disabled={busy}
-            onClick={() => void useWorkspaceStore.getState().refreshSettings()}
-          >
-            重新加载
-          </button>
+        <div className="workspace-settings-card-foot">
+          <div className="workspace-form-actions">
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || !['saved', 'missing'].includes(snapshot.status)}
+              onClick={() => void save()}
+            >
+              保存项目设置
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void useWorkspaceStore.getState().refreshSettings()}
+            >
+              重新加载
+            </button>
+          </div>
+          <div className="workspace-settings-foot-meta">
+            <span>配置：.cclink-studio/workspace-settings.json</span>
+            <button
+              type="button"
+              className="project-sync-link"
+              onClick={() => {
+                void window.cclinkStudio.fs
+                  .revealPath({
+                    workspacePath: ref.path,
+                    targetPath: ref.path + '/.cclink-studio/workspace-settings.json',
+                  })
+                  .catch((e) => setError(String(e)))
+              }}
+            >
+              在文件夹中显示
+            </button>
+          </div>
         </div>
       </section>
       {syncSection}
-      <section className="workspace-settings-group" aria-label="提醒计划">
-        <ReminderPanel key={ref.path} project={ref.path} />
-      </section>
+      <ProjectAppControls />
+      <ReminderPanel key={ref.path} project={ref.path} collapsible />
       {isPersonal && <TechDailySettingsSection workspaceRef={ref} />}
     </section>
   )

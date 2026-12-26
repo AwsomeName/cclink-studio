@@ -32,7 +32,6 @@ import { useGitRemoteState } from './git-remote-updates'
 import '../workspace-open/fixed-spaces.css'
 import './project-sync.css'
 import { GitAccess } from './GitAccess'
-import { ProjectSyncButton } from './ProjectSyncButton'
 
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + ' GB'
@@ -661,7 +660,6 @@ export function ProjectSyncSettings({ path }: { path: string | null }): React.Re
   }, [focus])
   return (
     <section ref={ref} id="project-sync" className="project-sync-panel" aria-label="项目同步">
-      <ProjectSyncButton>打开 Git 同步</ProjectSyncButton>
       {!path ? (
         <>
           <h3>Git 同步</h3>
@@ -681,7 +679,17 @@ export function ProjectSyncSettings({ path }: { path: string | null }): React.Re
       ) : (
         <StatusView path={path} preview={preview} previewError={previewError} />
       )}
-      {path && state.loaded && <SyncHistory path={path} />}
+      {path && state.loaded && (
+        <SyncHistory
+          path={path}
+          defaultOpen={
+            Boolean(state.error) ||
+            view === 'conflict' ||
+            view === 'deletions' ||
+            Boolean(state.snapshot?.pendingRemoteUrl || preview?.originIssue)
+          }
+        />
+      )}
     </section>
   )
 }

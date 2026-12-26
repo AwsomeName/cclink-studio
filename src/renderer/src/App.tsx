@@ -256,7 +256,10 @@ function WorkspaceSidebar({
             onClick={openWorkspaceSettings}
           >
             <IconSettings size={18} />
-            项目设置
+            {workspace.kind === 'remote' ? '项目信息' : '项目设置'}
+            {workspace.kind === 'remote' && (
+              <small className="project-sidebar-readonly-pill">仅查看</small>
+            )}
             {hubSource && <small className="hub-nav-count">{hubSource.split('/').at(-1)}</small>}
           </button>
         </footer>

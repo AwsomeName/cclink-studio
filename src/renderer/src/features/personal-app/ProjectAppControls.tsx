@@ -117,9 +117,9 @@ function Controls({ root, generation }: { root: string; generation: number }) {
       wait(false)
     }
   }
-  return (
-    <section className="workspace-settings-group project-app-choice" aria-label="项目应用">
-      <strong>项目应用</strong>
+  const hasExistingOrError = Boolean(state.exists || error || state.error)
+  const body = (
+    <>
       <span>
         {state.exists
           ? '应用/App.tsx · 预览后可在独立标签中启用。'
@@ -156,6 +156,28 @@ function Controls({ root, generation }: { root: string; generation: number }) {
             ? '新建模板会写入并保护 应用/，保留已有文件和历史。'
             : '启用后保护 应用/ 源码，停用仍保留保护。'}
       </small>
+    </>
+  )
+  if (!hasExistingOrError)
+    return (
+      <details className="workspace-settings-disclosure project-app-choice" aria-label="项目应用">
+        <summary>
+          <span className="workspace-settings-disclosure-left">
+            <strong className="workspace-settings-disclosure-title">项目应用</strong>
+            <span className="muted">未启用 · 可选在「应用/」中添加独立自定义前端</span>
+          </span>
+          <span className="workspace-settings-badge">未启用</span>
+        </summary>
+        <div className="workspace-settings-disclosure-body">{body}</div>
+      </details>
+    )
+  return (
+    <section className="workspace-settings-group project-app-choice" aria-label="项目应用">
+      <div className="workspace-settings-card-head">
+        <h3>项目应用</h3>
+        {state.exists && <span className="workspace-settings-badge ok">已存在模板</span>}
+      </div>
+      {body}
     </section>
   )
 }
