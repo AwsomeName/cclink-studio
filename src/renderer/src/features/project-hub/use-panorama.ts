@@ -547,23 +547,47 @@ export function usePanorama(
   }, [view, request, selected, publish])
 
   const openPanel = useCallback(
-    async (nextPanel: JournalPanel) => {
+    async (nextPanel: JournalPanel): Promise<boolean> => {
+      const id = seq.current
       if (panel === 'rules' && nextPanel !== 'rules' && view?.rulesPath) {
         const saved = await saveJournalDocument(view.rulesPath)
+        if (id !== seq.current) return false
         if (!saved) {
           setMessage('生成规则还有未保存的修改，请先处理保存提示后再切换。')
-          return
+          return false
         }
       }
       setPanel(nextPanel)
+      return true
     },
     [panel, view?.rulesPath],
   )
 
-  const collectFromRules = useCallback(async () => {
+  const openSourcesFromRules = useCallback(async () => {
     if (!view) return
+    const id = seq.current
     if (view.rulesPath) {
       const saved = await saveJournalDocument(view.rulesPath)
+      if (id !== seq.current) return
+      if (!saved) {
+        setMessage('生成规则还有未保存的修改或存在外部冲突，请先处理后再切换。')
+        return
+      }
+    }
+    const targetView =
+      selected === view.today && view.day?.date === view.today
+        ? view
+        : await openDate(view.today, false)
+    if (id !== seq.current || !targetView) return
+    setPanel('sources')
+  }, [view, selected, openDate])
+
+  const collectFromRules = useCallback(async () => {
+    if (!view) return
+    const id = seq.current
+    if (view.rulesPath) {
+      const saved = await saveJournalDocument(view.rulesPath)
+      if (id !== seq.current) return
       if (!saved) {
         setMessage('生成规则还有未保存的修改或存在外部冲突，请先处理后再整理。')
         return
@@ -573,16 +597,14 @@ export function usePanorama(
       selected === view.today && view.day?.date === view.today
         ? view
         : await openDate(view.today, false)
-    if (!targetView) return
+    if (id !== seq.current || !targetView) return
     setPanel('doc')
     void collect(targetView, true, true)
   }, [view, selected, openDate, collect])
 
   return {
     panel,
-    setPanel: (next: JournalPanel) => {
-      void openPanel(next)
-    },
+    setPanel: openPanel,
     view,
     selected,
     select,
@@ -602,5 +624,6 @@ export function usePanorama(
     collecting,
     collect,
     collectFromRules,
+    openSourcesFromRules,
   }
 }

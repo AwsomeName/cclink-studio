@@ -79,8 +79,10 @@ function PastDay({
         onSource={() => p.setPanel('source')}
         renderToolbar={(tools) => (
           <div className="editor-toolbar compact">
-            {lead}
-            <FileName name={title} note="历史只读" />
+            <span className="pj-toolbar-lead">
+              {lead}
+              <FileName name={title} note="历史只读" />
+            </span>
             <div className="toolbar-trailing">
               {tools}
               {extra}
@@ -457,10 +459,10 @@ function JournalBody() {
             tabId={'journal:' + path}
             compact
             toolbarLead={
-              <>
+              <span className="pj-toolbar-lead">
                 {modeSwitch}
                 <FileName name={name} />
-              </>
+              </span>
             }
             toolbarExtra={more}
           />
@@ -469,8 +471,10 @@ function JournalBody() {
         ) : (
           <>
             <div className="editor-toolbar compact">
-              {modeSwitch}
-              <FileName name={name} />
+              <span className="pj-toolbar-lead">
+                {modeSwitch}
+                <FileName name={name} />
+              </span>
               <div className="toolbar-trailing">{more}</div>
             </div>
             <p className="pj-empty">
@@ -486,18 +490,22 @@ function JournalBody() {
           </>
         )}
       </div>
-      {showingRules && v.rulesPath && (
-        <div className="diary-today-editor pj-doc pj-rules-doc" data-document={v.rulesPath}>
+      {v.rulesPath && (
+        <div
+          className="diary-today-editor pj-doc pj-rules-doc"
+          data-document={v.rulesPath}
+          hidden={!showingRules}
+        >
           <MarkdownEditor
             key={v.rulesPath}
             filePath={v.rulesPath}
             tabId={'journal-rules:' + v.rulesPath}
             compact
             toolbarLead={
-              <>
+              <span className="pj-toolbar-lead">
                 {modeSwitch}
                 <FileName name="生成规则.md" />
-              </>
+              </span>
             }
             toolbarExtra={rulesExtra}
           />
@@ -507,11 +515,13 @@ function JournalBody() {
               整理方式；仓库读取权限仍在「更新依据」单独授权。也可直接让右侧 Agent 修改。
             </span>
             <span className="pj-rules-banner-actions">
-              {day && (
-                <button type="button" onClick={() => setPanel('sources')}>
-                  仓库授权 ({v.policy.repos.length})
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={p.saving || p.collecting}
+                onClick={() => void p.openSourcesFromRules()}
+              >
+                仓库授权 ({v.policy.repos.length})
+              </button>
               <button
                 type="button"
                 disabled={p.saving || p.collecting}

@@ -11,7 +11,7 @@ import {
 
 /** The project document's sidebar: the shared month calendar and the active document's headings. */
 export function JournalSidebar() {
-  const { panorama: p, mode, go } = useHub()
+  const { panorama: p, mode, route, go } = useHub()
   const isRules = p.panel === 'rules' && Boolean(p.view?.rulesPath)
   const docText = useJournalText(p.view, p.selected)
   const rulesText = useJournalRulesText(p.view)
@@ -35,9 +35,15 @@ export function JournalSidebar() {
             entry="记录"
             unit="天有记录"
             open={(date) => {
-              go('journal')
-              p.setPanel('doc')
-              void p.select(date)
+              void (async () => {
+                if (date === p.selected) {
+                  if (!(await p.setPanel('doc'))) return
+                } else {
+                  if (!(await p.select(date))) return
+                  if (!(await p.setPanel('doc'))) return
+                }
+                if (route !== 'journal') go('journal')
+              })()
             }}
           />
         )}
@@ -49,8 +55,8 @@ export function JournalSidebar() {
               title={heading.title}
               style={{ paddingInlineStart: 14 + (heading.level - 1) * 12 }}
               onClick={() => {
-                go('journal')
-                if (!isRules) p.setPanel('doc')
+                if (route !== 'journal') go('journal')
+                if (!isRules) void p.setPanel('doc')
                 revealJournalLine(activeText, heading.line)
               }}
             >

@@ -212,7 +212,7 @@ function useHubState(active: boolean) {
       if (change) dest = 'change:' + change.id
     }
     if (dest === 'journal') {
-      panorama.setPanel('doc')
+      if (panorama.panel !== 'rules') void panorama.setPanel('doc')
       navigate(['home', dest])
       return
     }

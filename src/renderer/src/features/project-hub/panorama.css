@@ -44,6 +44,15 @@
 .pj-doc[hidden] {
   display: none;
 }
+.pj-toolbar-lead {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.pj-toolbar-lead + .toolbar-group {
+  border-left: 1px solid var(--border-color);
+  padding-left: 8px;
+}
 .pj-mode-switch {
   display: inline-flex;
   align-items: center;
@@ -144,9 +153,15 @@
   .pj-doc .editor-toolbar.compact .toolbar-save-control {
     width: auto;
   }
+  .pj-doc.diary-today-editor .editor-toolbar.compact > .pj-toolbar-lead,
   .pj-doc.diary-today-editor .editor-toolbar.compact > .diary-day-nav {
     flex-shrink: 1;
     min-width: 3em;
+  }
+  .pj-doc .pj-toolbar-lead > .diary-day-nav {
+    flex-shrink: 1;
+    min-width: 3em;
+    overflow: hidden;
   }
   .pj-doc .diary-day-nav > b {
     min-width: 3em;
