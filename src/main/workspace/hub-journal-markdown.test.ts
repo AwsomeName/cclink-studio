@@ -655,3 +655,225 @@ it('creates 生成规则.md once, feeds custom rules to AI synthesis, allows cus
   expect(reset.rulesCustomized).toBe(false)
   expect(reset.rulesMarkdown).toContain('默认使用三列表格')
 })
+
+it('keeps rulesCustomized consistent on past days and triggers rerun for legacy synthesis without rulesHash', async () => {
+  const repoSource = 'org/rules-past-hub'
+  day = 20
+  const day1Board = {
+    directory: '',
+    readAt: 1,
+    revision: 'r1',
+    repository: repoSource,
+    projects: [{ id: 'a', repo: 'org/a', scope: '结构', state: 'active' as const }],
+  }
+  const day1Seed: JournalNode[] = [section, item]
+  await service.run(
+    { source: repoSource, readAt: 1, action: { kind: 'open', seed: day1Seed, reports: [] } },
+    {
+      board: day1Board,
+      workspace,
+      check: () => {},
+      connect: async () => async () => ({}),
+      generate: async () => '',
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+
+  // Next day registers an additional project; reset rules to today's default and inspect yesterday.
+  day = 21
+  const day2Board = {
+    directory: '',
+    readAt: 2,
+    revision: 'r2',
+    repository: repoSource,
+    projects: [
+      { id: 'a', repo: 'org/a', scope: '结构', state: 'active' as const },
+      { id: 'b', repo: 'org/b', scope: '电源', state: 'active' as const },
+    ],
+  }
+  const day2Seed: JournalNode[] = [
+    ...day1Seed,
+    { ...item, id: 'battery', links: ['b'], title: '电池', rank: 2 },
+  ]
+  const day2 = await service.run(
+    { source: repoSource, readAt: 2, action: { kind: 'open', seed: day2Seed, reports: [] } },
+    {
+      board: day2Board,
+      workspace,
+      check: () => {},
+      connect: async () => async () => ({}),
+      generate: async () => '',
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  const resetOnPast = await service.run(
+    { source: repoSource, readAt: 2, action: { kind: 'reset-rules', date: '2026-12-20' } },
+    {
+      board: day2Board,
+      workspace,
+      check: () => {},
+      connect: async () => async () => ({}),
+      generate: async () => '',
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  expect(resetOnPast.rulesCustomized).toBe(false)
+
+  const openPast = await service.run(
+    { source: repoSource, readAt: 2, action: { kind: 'open', date: '2026-12-20' } },
+    {
+      board: day2Board,
+      workspace,
+      check: () => {},
+      connect: async () => async () => ({}),
+      generate: async () => '',
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  expect(openPast.rulesCustomized).toBe(false)
+
+  // Simulate legacy applied synthesis record lacking rulesHash, then customize rules and collect.
+  const policySaved = await service.run(
+    {
+      source: repoSource,
+      readAt: 2,
+      action: {
+        kind: 'policy',
+        date: '2026-12-21',
+        revision: day2.day!.revision,
+        policy: { repos: ['org/a'], ai: true },
+      },
+    },
+    {
+      board: day2Board,
+      workspace,
+      check: () => {},
+      connect: async () => async () => ({}),
+      generate: async () => '',
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  const gqlMock = async (path: string) =>
+    path === 'graphql'
+      ? {
+          data: {
+            repository: {
+              defaultBranchRef: {
+                name: 'main',
+                target: {
+                  history: {
+                    nodes: [
+                      {
+                        sha: 'b'.repeat(40),
+                        title: 'feat: 首版提交',
+                        date: '2026-12-21T01:00:00Z',
+                      },
+                    ],
+                  },
+                },
+              },
+              latestRelease: null,
+              studioHome: null,
+              readme: null,
+              docsReadme: null,
+              changelog: null,
+            },
+          },
+        }
+      : { files: [] }
+  const firstCollect = await service.run(
+    {
+      source: repoSource,
+      readAt: 2,
+      action: {
+        kind: 'collect',
+        date: '2026-12-21',
+        revision: policySaved.day!.revision,
+        manual: true,
+      },
+    },
+    {
+      board: day2Board,
+      workspace,
+      check: () => {},
+      connect: async () => gqlMock,
+      generate: async () =>
+        JSON.stringify({
+          markdown: day2.markdown!,
+          summaries: [{ repo: 'org/a', summary: '首版提交' }],
+        }),
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  const applied = await service.run(
+    {
+      source: repoSource,
+      readAt: 2,
+      action: {
+        kind: 'synthesis',
+        date: '2026-12-21',
+        revision: firstCollect.day!.revision,
+        status: 'applied',
+      },
+    },
+    {
+      board: day2Board,
+      workspace,
+      check: () => {},
+      connect: async () => async () => ({}),
+      generate: async () => '',
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  // Strip rulesHash from the persisted JSON to simulate pre-rules legacy data.
+  const { createHash } = await import('node:crypto')
+  const key = createHash('sha256')
+    .update(JSON.stringify([workspace, repoSource]))
+    .digest('hex')
+  const dayJsonPath = join(root, 'data', 'project-panorama', key, '2026-12-21.json')
+  const stored = JSON.parse(await readFile(dayJsonPath, 'utf8'))
+  delete stored.synthesis.rulesHash
+  await writeFile(dayJsonPath, JSON.stringify(stored))
+
+  await writeFile(
+    day2.rulesPath!,
+    '# 项目进度与计划 · 生成规则\n\n## 1. 分组与项目顺序\n- 改为精简列表格式\n',
+  )
+  let rerunCalled = false
+  const rerun = await service.run(
+    {
+      source: repoSource,
+      readAt: 2,
+      action: {
+        kind: 'collect',
+        date: '2026-12-21',
+        revision: applied.day!.revision,
+        manual: true,
+      },
+    },
+    {
+      board: day2Board,
+      workspace,
+      check: () => {},
+      connect: async () => gqlMock,
+      generate: async () => {
+        rerunCalled = true
+        return JSON.stringify({
+          markdown: '# 项目进度与计划\n\n## 精简列表\n- 外壳：2026-12-21 首版提交',
+          summaries: [{ repo: 'org/a', summary: '按自定义规则重新整理' }],
+        })
+      },
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  expect(rerunCalled).toBe(true)
+  expect(rerun.synthesizedMarkdown).toContain('精简列表')
+})

@@ -331,8 +331,13 @@ export class HubJournal {
       const written = await documents.dates()
       const legacyDates = dates.filter((d) => !written.length || d < written[0])
       const all = [...new Set([...legacyDates, ...written])].sort()
+      const latestRulesDate = dates.includes(today) ? today : dates.at(-1)
       const rulesNodes =
-        day?.nodes ?? (dates.includes(today) ? (await load(today)).nodes : undefined)
+        latestRulesDate === date && day
+          ? day.nodes
+          : latestRulesDate
+            ? (await load(latestRulesDate)).nodes
+            : day?.nodes
       return {
         today,
         timezone: ctx.timezone,
@@ -438,7 +443,8 @@ export class HubJournal {
         : undefined
       const rulesChanged = Boolean(
         action.reapplyRules ||
-        (rulesHash && day.synthesis?.rulesHash && rulesHash !== day.synthesis.rulesHash),
+        (rulesHash &&
+          (day.synthesis?.rulesHash ? rulesHash !== day.synthesis.rulesHash : rulesCustomized)),
       )
       const {
         sources: collected,

@@ -169,7 +169,11 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
         onRequestClose={() => setOpen(false)}
       >
         {item(titles.today, () => p.setPanel('today'), !day)}
-        {item(titles.sources + (failed ? ' · 异常' : ''), () => p.setPanel('sources'), !day)}
+        {item(
+          titles.sources + (failed ? ' · 异常' : ''),
+          () => void (p.panel === 'rules' ? p.openSourcesFromRules() : p.setPanel('sources')),
+          p.panel !== 'rules' && !day,
+        )}
         {item(titles.changes, () => p.setPanel('changes'))}
         {item(titles.source, () => p.setPanel('source'))}
         {p.view?.rulesPath &&
