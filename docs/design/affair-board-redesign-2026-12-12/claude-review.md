@@ -1,5 +1,7 @@
 # 交办架构审视：它真正解决什么，真正难在哪
 
+> **历史评审与设计**　保留本轮讨论与原型供对照。当时采纳的范围见[ADR 0056](../../decisions/0056-affairs-as-markdown-engineering.md)。
+
 > 日期：2026-12-12 · 作者：Claude · 性质：对 agy 两份稿子的审视，不是决定
 > 审视对象：第三版 [`agy/product.md`](agy/product.md)（类型注册表）与替代稿 [`agy/product-template-engine.md`](agy/product-template-engine.md)（类型即模板）
 > 前提（用户已定）：以事务为核心、不以对话上下文为核心；Markdown 为事务本体；事务是通用的，调研只是其中一种。

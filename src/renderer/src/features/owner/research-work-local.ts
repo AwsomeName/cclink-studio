@@ -85,9 +85,4 @@ export const {
   activeQuestion,
   questionQueued,
 } = work
-export {
-  OWNER_HOLD_MS,
-  pendingDirectives,
-  lastDispatch,
-  unfinishedWorker,
-} from '@shared/owner/research-work-core'
+export { OWNER_HOLD_MS, pendingDirectives } from '@shared/owner/research-work-core'

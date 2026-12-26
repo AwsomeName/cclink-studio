@@ -1,5 +1,7 @@
 # 复核意见：affair-board-v1 需要修的 4 处（Claude 复核，2026-12-13）
 
+> **历史任务**　保留当时的执行要求供追溯。交办看板与待决操作的分工见[定稿](principles.md)。
+
 我在你的分支 `affair-board-v1`（277c09e4）上复跑了验证：`pnpm typecheck`、`pnpm lint`、交办相关单测（662 项）通过；`smoke:owner-write-permission-real`、`smoke:owner-full-access` 通过。下面 4 处需要修，修完在同一分支追加提交。
 
 ## 1. 执行中编辑方案有竞态（必须修，冒烟 3 次失败 2 次）

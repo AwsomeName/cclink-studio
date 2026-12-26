@@ -1,5 +1,7 @@
 # Owner 第一刀「负责人上岗」验收
 
+> **历史验收**　下文保留当时的操作、结果和未验项。当前工作台的切换、待决与草稿恢复步骤见[三栏验收](../design/handoff-work-mode-2026-12-21/README.md)。
+
 依据：[第一刀开发计划](../features/owner-slice-1-development-plan.md)、[ADR 0038–0041](../decisions/0038-owner-as-long-lived-responsible.md)。
 
 ## 自动走查（真实 Electron，隔离的家目录与 profile）

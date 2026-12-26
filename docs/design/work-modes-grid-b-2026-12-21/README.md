@@ -1,5 +1,7 @@
 # 普通项目左栏 · 方案 B
 
+> **历史设计**　保留旧版网格的宽度与显隐验收记录。现在由“全部”统一管理入口。见[现行导航](../../features/unified-left-navigation.md)。
+
 [打开交互原型](index.html) · [完整工作台](preview.png) · [管理入口](manage-left.png) · [268px](width268.png) · [160px](width160.png)
 
 ![默认 400px 的导航](bar.png)

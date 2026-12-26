@@ -1,5 +1,7 @@
 # 工作模式展开与工具去重（2026-12-03）
 
+> **历史设计**　旧版左栏展开七项工作，现从“全部”管理能力。见[现行导航](../../features/unified-left-navigation.md)。
+
 > 状态：按 agy 方案（[agy-plan.md](./agy-plan.md)，效果图 [agy-drawn.png](./agy-drawn.png)）实现了第 1–3 步；真实 Electron 自动验收通过（`scripts/work-entry-smoke.mjs` W1–W10，截图见 `acceptance/`）。尚未在用户自己的项目里人工验收。
 
 用户决定：「短工作 / 长期任务 / 长任务」是定义，不做入口名；保留「工作模式」并展开；按 agy 方案做（2026-12-03）。

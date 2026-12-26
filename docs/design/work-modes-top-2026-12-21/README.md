@@ -1,5 +1,7 @@
 # 工作模式移到左栏顶部
 
+> **历史设计**　独立的模式菜单后来并入“全部”。见[现行导航](../../features/unified-left-navigation.md)。
+
 [打开可交互原型](index.html) · [完整工作台](preview.png) · [管理模式](menu.png) · [部分隐藏](compact.png) · [全部隐藏](minimal.png) · [160px](width160.png) · [400px](width400.png)
 
 2026-12-21，已确认并在 Studio 开发版实现。适用于普通本地项目，含电子类项目。我的空间、公司和远程项目保留原有布局。

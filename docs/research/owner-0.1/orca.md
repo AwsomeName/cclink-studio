@@ -1,5 +1,7 @@
 # Orca：把 Bot 当协调者，把 worker 放进各自的 worktree
 
+> **历史调研**　ADR 0038 和 0041 引用本次对照研究。Studio 的实际实现范围见[Bot 与交办的当前说明](../../features/ai-employees.md)。
+
 2026-12-03 · Owner 独立调研。对象是 [stablyai/orca](https://github.com/stablyai/orca)（MIT，Electron 桌面 + iOS/Android 配套 App，本次读的是 `main@dee11f87`，package 版本 1.4.214）。依据 README、`docs/site` 中的 [Orchestration 文档](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/cli/orchestration.mdx)、[orca.dev/docs/bots](https://orca.dev/docs/bots) 与 [安全说明](https://orca.dev/docs/bots/security)，以及 `src/main/bots/bot-preamble.ts`、`src/main/runtime/orchestration/` 源码。未运行上游产品。
 
 **结论（2026-12-03 修订）：** Orca 和 Owner 在“协调者派人手、人手交回、只在必要时找人”这一层高度同构，许多状态规则几乎一致；根本差异是**谁判定完成**。Orca 的 Bot 读完 worker 回报后自己关单，`done means` 只是写给模型看的文本；Owner 要按约定逐条核对证据、引用能定位到原文才算交付。

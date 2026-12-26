@@ -1,5 +1,7 @@
 # 审稿任务：按 Claude 的 5 个回答，反过来审一遍
 
+> **历史任务**　保留当时的执行要求供追溯。交办看板与待决操作的分工见[定稿](../principles.md)。
+
 用户要求你审 Claude 写的 [`../claude-review.md`](../claude-review.md)，重点是第六节“对 5 个问题的尝试回答”。前五节是 Claude 对你前两份稿子（`product.md` 第三版、`product-template-engine.md` 替代稿）的质疑，也要一起读。
 
 产出写到 `docs/design/affair-board-redesign-2026-12-12/agy/review-of-claude.md`。

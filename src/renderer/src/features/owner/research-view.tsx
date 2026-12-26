@@ -1,9 +1,8 @@
-import { useState, useRef, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import { ConversationMarkdown } from '../../components/common/ConversationMarkdown'
 import { useAgentStore } from '../../stores/agent-store'
-import { acceptDirectory } from './owner-store'
-import { converse, interrupted, subscribeWork } from './research-work'
-import { freshResearch, workerLabel } from './research-model'
+import { interrupted, subscribeWork } from './research-work'
+import { workerLabel } from './research-model'
 import { OwnerDocument } from './owner-document'
 import { CopyOwnerDiagnostics } from './owner-diagnostics-button'
 import { BlockCard, DeliveryCard, ProposalDiff, SkippedCard, WebEvidenceCard } from './owner-board'
@@ -25,68 +24,6 @@ import { discussAffair } from './owner-workbench'
 import { exportReport } from './owner-quick-actions'
 import { session } from './owner-agent'
 import type { Affair } from './affair'
-export function ResearchInbox({ begin }: { begin: (id: string) => void }) {
-  const [text, set] = useState('')
-  const [saving, setSaving] = useState(false),
-    [error, setError] = useState('')
-  const creating = useRef(false)
-  async function start() {
-    const t = text.trim()
-    if (!t || creating.current) return
-    creating.current = true
-    setSaving(true)
-    const id = crypto.randomUUID()
-    try {
-      const created = acceptDirectory(
-        await window.cclinkStudio.ownerDirectories.save(
-          {
-            id,
-            title: t.slice(0, 60),
-            goal: t.slice(0, 1500),
-            sources: [],
-            confirmed: false,
-            updated: Date.now(),
-            attempt: null,
-            run: null,
-            issue: '',
-            method: null,
-            result: null,
-            research: freshResearch(),
-          },
-          0,
-        ),
-      )
-      begin(id)
-      if (!created.directory?.error) void converse(id, t)
-    } catch (e) {
-      setError(String(e))
-    } finally {
-      creating.current = false
-      setSaving(false)
-    }
-  }
-  return (
-    <aside className="own-start">
-      <h2>Bot 主对话</h2>
-      <p>告诉我你想弄清什么、最后想拿到什么。我来选项目、派会话取证，并核对结果。</p>
-      <small>保存到「我的空间 / Owner 事务」</small>
-      {error && <p role="alert">{error}</p>}
-      <label>
-        交办一件新事务
-        <textarea
-          autoFocus
-          value={text}
-          maxLength={1500}
-          onChange={(e) => set(e.target.value)}
-          placeholder="帮我调研开源芯片项目"
-        />
-      </label>
-      <button className="own-primary" disabled={!text.trim() || saving} onClick={start}>
-        发给 Bot
-      </button>
-    </aside>
-  )
-}
 export function ResearchView({ a }: { a: Affair }) {
   const r = a.research!
   const active = useSyncExternalStore(subscribeWork, () => !interrupted(a.id))

@@ -129,7 +129,7 @@
 - `docs/features/activity-bar-text-navigation-development-plan.md`：已实施的最小导航方案；包含入口定向修复、完整手势提交、有效栏宽和精简计数夹具；验证见文字横排验收记录。
 - `docs/features/agent-role-configuration.md`：Agent 角色中心事实源；包含已实现待异机验收的会话配置、工作空间内单例配置页、运行回执和 Session 隔离，Skill / `SOUL.md` 内容扩展，以及 AI 员工暂停后的 R0-R4 角色开发里程碑。
 - [Bot 与交办（代码名 Owner）](features/ai-employees.md) 依据 ADR 0038–0056 归属项目，一个 Bot 可负责多件交办。当前入口和三栏联动见 [ADR 0079](decisions/0079-handoff-workbench.md)。
-- [Owner 工作模式、固定侧栏与存储设计](design/owner-0.1/workbench-mode.md) · [事务流程与六步效果图](design/owner-0.1/README.md)：用同一主对话和一段执行会话走通芯片调研的交办、核对、补查与交付；独立调研见 [AgentOp](research/owner-0.1/agentop.md) 和 [pi-missions](research/owner-0.1/pi-missions.md)，与 [Orca](research/owner-0.1/orca.md) 的 Bot/编排对照。固定侧栏工作台的真人验收见 [owner-workbench-sidebar.md](testing/owner-workbench-sidebar.md)。
+- **Owner 0.1 历史资料**　[Owner 工作模式、固定侧栏与存储设计](design/owner-0.1/workbench-mode.md) · [事务流程与六步效果图](design/owner-0.1/README.md)：用同一主对话和一段执行会话走通芯片调研的交办、核对、补查与交付；独立调研见 [AgentOp](research/owner-0.1/agentop.md) 和 [pi-missions](research/owner-0.1/pi-missions.md)，与 [Orca](research/owner-0.1/orca.md) 的 Bot/编排对照。固定侧栏工作台的真人验收见 [owner-workbench-sidebar.md](testing/owner-workbench-sidebar.md)。
 - `docs/features/agent-profiles.md`：v0.1.14 旧角色方案的兼容与迁移说明。
 - `docs/features/ai-web-affairs-agent.md`：AI 网页事务代理人产品事实源；网站与账号按 ADR 0014
   全局管理，事务继续属于项目，Agent 账号执行按 ADR 0016 使用明确任务、显式账号和人工接管。
@@ -172,7 +172,7 @@
 - [会话待发送消息队列](features/agent-message-queue.md) · [右栏会话列表](features/right-agent-conversation-navigation.md) · [消息中的命令运行](features/conversation-command-run.md)：已实现。
 - [上下文压缩恢复](features/agent-compaction-recovery.md) · [Studio 缺失的内容](features/codex-conversation-recovery.md) · [导入会话](features/conversation-import.md)。
 - [Agent 与工作台诊断日志](features/agent-diagnostic-log.md)：D0–D3.5 已实现。
-- [Bot 第一刀开发计划](features/owner-slice-1-development-plan.md) · [Bot 面板问题清单](features/bot-panel-gaps-2026-12-08.md)：实施记录。
+- **Bot 早期实施记录**　[Bot 第一刀开发计划](features/owner-slice-1-development-plan.md) · [Bot 面板问题清单](features/bot-panel-gaps-2026-12-08.md)。
 - [全局资源统筹](features/global-resources-discussion.md)：未实现（ADR 0036、0037 已接受）。
 
 ### 项目、个人与公司

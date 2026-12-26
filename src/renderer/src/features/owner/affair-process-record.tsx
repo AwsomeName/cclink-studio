@@ -6,9 +6,6 @@ import { session } from './owner-agent'
 import { parseOwnerConversation } from '@shared/owner/profile'
 
 const SHOW_PROCESS = 'cclink-owner-show-process'
-export function showAffairProcess(affairId: string, mode: string): void {
-  window.dispatchEvent(new CustomEvent(SHOW_PROCESS, { detail: { affairId, mode } }))
-}
 
 export function processRecordText(message: Pick<AgentMessage, 'content' | 'rawText'>): string {
   return (

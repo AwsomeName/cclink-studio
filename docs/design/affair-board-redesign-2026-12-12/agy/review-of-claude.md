@@ -1,5 +1,7 @@
 # 对 Claude 审视稿（`claude-review.md`）的反向审稿
 
+> **历史评审与设计**　保留本轮讨论与原型供对照。当时采纳的范围见[ADR 0056](../../../decisions/0056-affairs-as-markdown-engineering.md)。
+
 > 日期：2026-12-13 · 作者：agy · 审稿对象：[`../claude-review.md`](../claude-review.md)（重点为第六节 5 个回答，并核对前五节全部代码引用与判断）
 > 已定前提（不可推翻）：以事务为核心、不以对话上下文为核心；Markdown 为事务本体；事务是通用的，调研只是其中一种。
 > 审稿范围声明：本次核对基于本审稿工作区副本中的源码与文档；副本未包含的文件（如 `MarkdownEditor.tsx`、`editor-store.ts`、`owner-tool-policy.ts`、`owner-affair-write-guard.ts`）均在正文明确标注「未能核对」，不作猜测。

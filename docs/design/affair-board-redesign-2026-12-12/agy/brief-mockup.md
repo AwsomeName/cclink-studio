@@ -1,5 +1,7 @@
 # 设计任务：交办看板效果图（按 ADR 0056）
 
+> **历史任务**　保留当时的执行要求供追溯。交办看板与待决操作的分工见[定稿](../principles.md)。
+
 > 说明：你的工作目录是仓库相关文件的副本（路径结构与仓库一致）。仓库在 ~/Desktop 下你没有读取权限，所以用这份副本。
 > 产出写到本目录下的 `docs/design/affair-board-redesign-2026-12-12/agy/mockup.html`，由 Claude 拷回仓库。
 > 只写这一个 HTML 文件（可附一份同目录 `mockup-notes.md` 说明设计取舍）。不改其他文件，不改 `src/`，不 commit。

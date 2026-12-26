@@ -1,5 +1,7 @@
 # 「交办」产品从头定义：以 Markdown 为本体的通用事务工程（第三版文字稿）
 
+> **历史评审与设计**　保留本轮讨论与原型供对照。当时采纳的范围见[ADR 0056](../../../decisions/0056-affairs-as-markdown-engineering.md)。
+
 > 日期：2026-12-12 · 仓库：`/Users/apple/Desktop/cclink-dev/cclink-studio`
 > 产出范围：纯文字产品定义，不画图、不写 mockup、不改 `src/`、不改 ADR、不提交。
 > 三条不可动摇的前提（均由用户确认）：

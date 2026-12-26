@@ -1,5 +1,7 @@
 # 工作 Tab 效果图（2026-11-30）
 
+> **历史设计**　工作 Tab 和统一工作文件方案随 ADR 0034 被取代。任务文件约定见[ADR 0035](../../decisions/0035-work-modes-and-task-files.md)。
+
 设计示意，不代表已实现。方案见 [工作 Tab](../../features/work-tab.md)，决策见 [ADR 0034](../../decisions/0034-work-tab-binds-agent.md)。
 
 源文件：[mockup.html](./mockup.html)（`?screen=home|work|entry` 切换三屏）。示例数据为虚构。

@@ -17,7 +17,6 @@ vi.mock('./research-work', () => {
     grantSkip: rec('grantSkip'),
     proposeSources: rec('proposeSources'),
     research: rec('research'),
-    unfinishedWorker: () => false,
   }
 })
 vi.mock('./owner-workbench', () => ({

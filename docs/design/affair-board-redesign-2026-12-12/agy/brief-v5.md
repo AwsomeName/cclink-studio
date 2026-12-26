@@ -1,5 +1,7 @@
 # 试写一份替代稿：类型即模板，一次做通用引擎
 
+> **历史任务**　保留当时的执行要求供追溯。交办看板与待决操作的分工见[定稿](../principles.md)。
+
 **这不是用户的决定，只是用户想看看这个方向写出来是什么样。**
 所以：**不要覆盖 `product.md`**，新写到 `docs/design/affair-board-redesign-2026-12-12/agy/product-template-engine.md`。
 只写文字，不画图、不写 mockup、不改 `src/`、不改 ADR、不 commit。

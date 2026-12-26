@@ -1,5 +1,7 @@
 # 替代方案试写：类型即模板，一次做通用事务引擎（文字稿）
 
+> **历史评审与设计**　保留本轮讨论与原型供对照。当时采纳的范围见[ADR 0056](../../../decisions/0056-affairs-as-markdown-engineering.md)。
+
 > 日期：2026-12-12 · 仓库：`/Users/apple/Desktop/cclink-dev/cclink-studio`
 > 文档性质：**供用户评估对比的替代方案试写稿**（未覆盖 `product.md`），纯文字，不画图、不写 mockup、不改 `src/`、不改 ADR、不提交。
 > 继承的既定前提：

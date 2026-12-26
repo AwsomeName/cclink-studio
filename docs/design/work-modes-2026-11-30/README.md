@@ -1,5 +1,7 @@
 # 三种工作模式设计图（2026-11-30）
 
+> **历史设计**　此目录保留旧后缀和分组入口的设计过程。当前文件格式与操作见[工作模式与任务文件](../../features/work-modes.md)。
+
 > 后缀已定为 `.work.md` / `.longterm.md`；图中显示的 `.wkmd` / `.ltmd` 是旧提议，以[方案](../../features/work-modes.md)为准。
 
 设计示意，数据虚构，不代表已实现。方案记录见[项目备忘](../../project-memo.md)「2026-11-30 · 三种工作模式」。源文件：[mockup.html](./mockup.html)（`?screen=project|short|long`）。

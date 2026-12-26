@@ -10,4 +10,4 @@
 
 原型中的状态切换、演示账号和快捷键提示只供预览。Studio 复用原有命令、登录和诊断流程，运行状态由实际会话提供。截图来自隔离的 Electron 测试窗口，使用本地模拟账号。
 
-对调前的[原型](./agy.html) · [原型截图](./agy.png) · [Studio 实际截图](./studio.png) · [浅色主题](./studio-light.png) · [早期备选稿](./index.html) · [备选稿截图](./preview.png)
+**历史布局**　对调前的[原型](./agy.html) · [原型截图](./agy.png) · [Studio 实际截图](./studio.png) · [浅色主题](./studio-light.png) · [早期备选稿](./index.html) · [备选稿截图](./preview.png)

@@ -1,5 +1,7 @@
 # 交办看板重设计效果图说明（按《产品设计原则与边界》定稿重做）
 
+> **历史评审与设计**　保留本轮讨论与原型供对照。当时采纳的范围见[ADR 0056](../../../decisions/0056-affairs-as-markdown-engineering.md)。
+
 > 效果图文件：[`mockup.html`](./mockup.html)（浏览器直接打开，顶部可切换 10 个场景，支持原地改方案实时同步右栏、收起/展开右栏、多 Bot 切换、核对标红 Diff 后解锁主确认等交互）
 > 设计依据：[`principles.md`](../principles.md)（定稿）、用户两张反馈截图（[`feedback-2026-12-13-where-is-the-list.png`](../feedback-2026-12-13-where-is-the-list.png)、[`feedback-2026-12-13-everywhere-waiting.webp`](../feedback-2026-12-13-everywhere-waiting.webp)）、[`0056-affairs-as-markdown-engineering.md`](../../../decisions/0056-affairs-as-markdown-engineering.md)、[`0055-bot-full-access-unrestricted.md`](../../../decisions/0055-bot-full-access-unrestricted.md)。
 

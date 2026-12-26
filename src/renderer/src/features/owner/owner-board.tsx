@@ -1,5 +1,5 @@
 import type { Affair } from './affair'
-import { authorization, runtimeName, TIER_HINT, TIER_LABEL, type AffairStep } from './affair-plan'
+import { runtimeName } from './affair-plan'
 import { sessionStatus } from './owner-status'
 import { addedSources } from '@shared/owner/amendment'
 import {
@@ -12,83 +12,6 @@ import {
   workerLabel,
   workersOf,
 } from './research-model'
-
-/** The agreement's authorization in three tiers; derived from the plan, grants nothing itself. */
-export function AuthorizationCard({ a }: { a: Affair }) {
-  if (!a.research?.plan) return null
-  const { caps, unused } = authorization(a)
-  return (
-    <div className="own-card" data-owner-authorization>
-      <h3>
-        这件事的授权
-        <small>{a.confirmed ? '已随方案生效；变更需重新确认' : '确认方案即授权'}</small>
-      </h3>
-      <div className="own-tiers">
-        {(['direct', 'ask', 'never'] as const).map((tier) => (
-          <div key={tier} className="own-tier" data-owner-tier={tier}>
-            <span className={'own-tier-tag ' + tier}>{TIER_LABEL[tier]}</span>
-            <small>{TIER_HINT[tier]}</small>
-            {caps
-              .filter((c) => c.tier === tier)
-              .map((c, i) => (
-                <div key={i} className="own-cap">
-                  <b>
-                    {c.name}
-                    {c.locked ? ' · 锁定' : ''}
-                  </b>
-                  <span>{c.scope}</span>
-                </div>
-              ))}
-          </div>
-        ))}
-      </div>
-      <small>这件事用不到：{unused.join('、')}</small>
-    </div>
-  )
-}
-
-/** Who does each step and why; runtime routing by work type is the next increment. */
-export function RosterCard({ steps }: { steps: AffairStep[] }) {
-  const used = steps.filter((s) => s.who !== 'Studio 核验')
-  if (!used.length) return null
-  return (
-    <div className="own-card" data-owner-roster>
-      <h3>
-        步骤
-        <small>每一步由谁做、用哪个运行时</small>
-      </h3>
-      <table className="own-sess">
-        <thead>
-          <tr>
-            <th>步骤</th>
-            <th>工作类型</th>
-            <th>运行时</th>
-            <th>为什么</th>
-          </tr>
-        </thead>
-        <tbody>
-          {used.map((s) => (
-            <tr key={s.key}>
-              <td>
-                {s.title}
-                <small>{s.who}</small>
-              </td>
-              <td>{s.kind}</td>
-              <td>{s.runtime}</td>
-              <td>
-                <small>{s.why}</small>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <small>
-        运行时按 Bot 全局默认里每种工作类型的顺序选择，新开会话时生效。独立意见、复核和 Gemini CLI
-        尚未接入。
-      </small>
-    </div>
-  )
-}
 
 /** Execution sessions of this affair: what each is responsible for, why it exists, where it is. */
 export function SessionsCard({ a, running }: { a: Affair; running?: string }) {

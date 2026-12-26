@@ -6,13 +6,6 @@ import { displayedPlanVersion } from '@shared/owner/affair'
 // process (OwnerRuntime); this module sends it commands and mirrors what it is doing, keeping the
 // names the Owner views already use. Affair records arrive through owner-directory:changed.
 
-export {
-  OWNER_HOLD_MS,
-  pendingDirectives,
-  lastDispatch,
-  unfinishedWorker,
-} from '@shared/owner/research-work-core'
-
 let state: OwnerWorkSnapshot = { busy: [], queued: [], holds: [], answering: {} }
 let busy: ReadonlySet<string> = new Set()
 let working: ReadonlySet<string> = new Set()
@@ -54,11 +47,6 @@ export const subscribeWork = (listener: () => void) => {
   }
 }
 export const interrupted = (id: string) => !busy.has(id) && !state.queued.includes(id)
-/** Waiting for a free slot: at most OWNER_MAX_ACTIVE affairs advance at once. */
-export const queuedWork = (id: string) => state.queued.includes(id)
-export const holding = (decisionId?: string) => !!decisionId && state.holds.includes(decisionId)
-export const activeQuestion = (id: string) => state.answering[id]?.questionId
-export const questionQueued = (id: string) => !!state.answering[id]?.queued
 
 /** IPC rejections carry Electron's wrapper; show the runtime's own message. */
 const plain = async <T>(job: Promise<T>): Promise<T> => {

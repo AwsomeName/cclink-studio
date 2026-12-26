@@ -1,5 +1,7 @@
 # 给 agy 的设计任务：交办看板重新设计（文字稿，先不画图）
 
+> **历史任务**　保留当时的执行要求供追溯。交办看板与待决操作的分工见[定稿](../principles.md)。
+
 日期：2026-12-12 · 仓库：/Users/apple/Desktop/cclink-dev/cclink-studio
 
 ## 你要交付什么
