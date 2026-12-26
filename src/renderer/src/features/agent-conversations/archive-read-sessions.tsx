@@ -98,11 +98,18 @@ function isSessionReadArchivable<T extends ArchivableSessionNode>(
   session: LogicalSession<T>,
 ): boolean {
   if (session.archived || session.badge !== null || session.pinOrder || session.active) return false
-  if (
-    session.row.actions.target.kind === 'codexhost-thread' &&
-    !isCodexHostActivityReadyToArchive(session.row.activity)
-  )
-    return false
+  if (session.row.actions.target.kind === 'codexhost-thread') {
+    if (!isCodexHostActivityReadyToArchive(session.row.activity)) return false
+    if (
+      session.segments.some(
+        (segment) =>
+          segment.id !== session.row.id &&
+          segment.activity !== undefined &&
+          !isCodexHostActivityReadyToArchive(segment.activity),
+      )
+    )
+      return false
+  }
   return true
 }
 
@@ -226,7 +233,10 @@ async function archiveSingleReadTarget(
         (id) =>
           id === entry?.selectedSessionId ||
           Boolean(store.pendingActions[id]) ||
-          Boolean(pins[sessionPinKey(ref, id)]),
+          Boolean(pins[sessionPinKey(ref, id)]) ||
+          (id !== session.id &&
+            store.activities[id] !== undefined &&
+            !isCodexHostActivityReadyToArchive(store.activities[id])),
       )
     )
       return { status: 'skipped' }

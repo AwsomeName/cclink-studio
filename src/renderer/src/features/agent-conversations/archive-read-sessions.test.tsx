@@ -695,6 +695,21 @@ describe('archive read sessions', () => {
         delegation: { parentId: 'root-unloaded-child' },
       },
       { ...baseThread, id: 'offline-running', title: '离线前运行中', createdAt: 30 },
+      { ...baseThread, id: 'old-seg', title: '旧段离线运行中', createdAt: 35 },
+      {
+        ...baseThread,
+        id: 'new-seg',
+        title: '新段已读',
+        createdAt: 36,
+        handoff: {
+          sourceId: 'old-seg',
+          sourceHarness: 'codex',
+          boundary: 1,
+          included: 1,
+          omitted: 0,
+          createdAt: 36,
+        },
+      },
       { ...baseThread, id: 'loaded-read', title: '已确认已读', createdAt: 40 },
     ]
     const archived: string[] = []
@@ -705,10 +720,13 @@ describe('archive read sessions', () => {
       activities: {
         'root-unloaded-child': readActivity,
         'offline-running': { state: 'running', turnId: 't-run', waiting: false, preview: '' },
+        'old-seg': { state: 'waiting-approval', turnId: 't-wait', waiting: true, preview: '' },
+        'new-seg': readActivity,
         'loaded-read': readActivity,
       },
       seenTurns: {
         'root-unloaded-child': 't-read',
+        'new-seg': 't-read',
         'loaded-read': 't-read',
       },
       updateSession: vi.fn(async (input) => {
@@ -746,11 +764,15 @@ describe('archive read sessions', () => {
     await click('.dock-archive-read')
     expect(archived).toEqual(['loaded-read'])
 
-    // Direct execution also skips targets whose activity is missing or running while offline.
-    const direct = await archiveReadSessions([
-      { kind: 'codexhost-thread', workspaceKey: hostKey, sessionId: 'unloaded' },
-      { kind: 'codexhost-thread', workspaceKey: hostKey, sessionId: 'offline-running' },
-    ])
+    // Direct execution also skips targets whose activity is missing or running/waiting while offline.
+    let direct = { archived: -1, failed: -1 }
+    await act(async () => {
+      direct = await archiveReadSessions([
+        { kind: 'codexhost-thread', workspaceKey: hostKey, sessionId: 'unloaded' },
+        { kind: 'codexhost-thread', workspaceKey: hostKey, sessionId: 'offline-running' },
+        { kind: 'codexhost-thread', workspaceKey: hostKey, sessionId: 'new-seg' },
+      ])
+    })
     expect(direct).toEqual({ archived: 0, failed: 0 })
     expect(archived).toEqual(['loaded-read'])
   })
