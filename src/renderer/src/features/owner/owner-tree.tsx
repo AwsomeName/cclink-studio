@@ -1,10 +1,11 @@
+import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { newProjectAffair, openWorkTaskTab } from '../work-task/work-task-actions'
 import { useProjectAffairs } from '../work-task/use-project-affairs'
 import { useAffairSelection, type AffairSelection } from './use-affair-selection'
 import { AffairClaim } from './affair-claim'
 import { useEffect, useState } from 'react'
 import { useTabStore } from '../../stores/tab-store'
-import { useOwners, loadDirectories } from './owner-store'
+import { useOwners, loadDirectories, retireMigratedDirectory } from './owner-store'
 import { GROUPS } from './owner-status'
 import { useAffairPresentations } from './use-affair-presentations'
 import type { AffairPresentation } from '@shared/owner/affair-presentation'
@@ -23,6 +24,57 @@ import type { OwnerProfile } from '@shared/owner/profile'
 import type { Tab } from '../../types'
 import './owner.css'
 
+function TransferAffair({ a, notify }: { a: Affair; notify: (m: string) => void }) {
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const directory = a.directory
+  if (!directory || workspace.kind !== 'local' || directory.error) return null
+  async function move() {
+    if (!directory || workspace.kind !== 'local' || busy) return
+    const intent = captureWorkbenchIntent(workspace)
+    setBusy(true)
+    try {
+      const result = await window.cclinkStudio.workTask.migrateProjectAffair({
+        root: workspace.path,
+        id: a.id,
+        revision: directory.revision,
+      })
+      if (!result.success) throw Error(result.error)
+      const active = intent.current()
+      retireMigratedDirectory(a)
+      if (!intent.workspaceCurrent()) return
+      notify('已备份旧交办。原资料和交付物保留在原目录。')
+      if (active) openWorkTaskTab(result.data.path, result.data.title)
+    } catch (e) {
+      if (intent.workspaceCurrent()) notify(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="own-side-note">
+      {confirm ? (
+        <>
+          <p>
+            备份当前目录并转为项目交办，保留资料、交付物和历史。旧 Bot
+            停止接管，执行授权需重新确认。
+          </p>
+          <button className="own-link" disabled={busy} onClick={() => void move()}>
+            {busy ? '迁移中…' : '备份并迁移'}
+          </button>
+          <button className="own-link" disabled={busy} onClick={() => setConfirm(false)}>
+            取消
+          </button>
+        </>
+      ) : (
+        <button className="own-link" onClick={() => setConfirm(true)}>
+          迁为项目交办
+        </button>
+      )}
+    </div>
+  )
+}
 function AffairRow({
   a,
   depth,
@@ -81,6 +133,7 @@ function AffairRow({
       </div>
       {expanded && (
         <div style={{ paddingLeft: depth * 12 }}>
+          <TransferAffair a={a} notify={notify} />
           <OwnerAffairChildren
             a={a}
             notify={(m) => {
@@ -278,10 +331,12 @@ export function OwnerTreeSection() {
                 'own-tree-row project-affair-row' + (currentPath === item.path ? ' current' : '')
               }
               disabled={!!item.error}
-              title={item.error ?? item.title}
+              title={item.error ?? item.path}
               onClick={() => openWorkTaskTab(item.path, item.title)}
             >
-              <span className="own-tree-kind">◈</span>
+              <span className="own-tree-kind">
+                {item.kind === 'longterm' ? '◷' : item.kind === 'work' ? '◎' : '◈'}
+              </span>
               <span className="own-tree-name">{item.title}</span>
             </button>
             <small className="own-tree-state" style={{ paddingLeft: 30 }}>

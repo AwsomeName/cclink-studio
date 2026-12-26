@@ -1,3 +1,4 @@
+import { listShortWork, projectCatalog } from './project-catalog'
 import type { PeriodScheduler } from './project-period'
 import { ProjectAffairHarness } from './project-affair-harness'
 import type { GenerateAffair } from './project-research'
@@ -55,6 +56,7 @@ export async function assertPartVerified(
 }
 
 export function registerWorkTaskIpc(options: {
+  migrate?: (root: string, id: string, revision: number) => Promise<string>
   scheduler?: PeriodScheduler
   generateAffair?: GenerateAffair
   receiptDir?: string
@@ -112,13 +114,55 @@ export function registerWorkTaskIpc(options: {
       }),
     )
 
-  registerTrustedIpcContract(workTaskIpcContracts.listProjectAffairs, guard, (event) =>
-    inWorkspace(
-      event,
-      (root) => (affairs ? affairs.list(root) : service.affairs.list(root)),
-      false,
-    ),
+  registerTrustedIpcContract(workTaskIpcContracts.migrateProjectAffair, guard, (event, input) =>
+    inWorkspace(event, async (root) => {
+      if (root !== input.root || !options.migrate) throw Error('请在交办原项目中迁移')
+      const path = await service.affairs.write(root, async () => {
+        const fail = (message: string) => {
+          throw Error(message)
+        }
+        const rows = await projectCatalog(
+          fileService,
+          root,
+          await service.affairs.list(root),
+          (paths) => service.list(root, fail, paths),
+          longterm,
+          fail,
+        )
+        const duplicate = rows.find((r) => r.id === input.id)
+        if (duplicate) throw Error('项目中已有此编号，请刷新并核对原件')
+        return options.migrate!(root, input.id, input.revision)
+      })
+      return service.affairs.read(root, path)
+    }),
   )
+  registerTrustedIpcContract(workTaskIpcContracts.listProjectAffairs, guard, async (event) => {
+    const warnings = new Set<string>()
+    const warn = (message: string) => {
+      warnings.add(message)
+    }
+    const result = await inWorkspace(
+      event,
+      async (root) => {
+        const native = await (affairs ? affairs.list(root) : service.affairs.list(root))
+        try {
+          return await projectCatalog(
+            fileService,
+            root,
+            native,
+            (paths) => listShortWork(service, root, reconcile, warn, paths),
+            longterm,
+            warn,
+          )
+        } catch (e) {
+          warn(e instanceof Error ? e.message : '工作文件读取失败')
+          return native
+        }
+      },
+      false,
+    )
+    return warnings.size ? { ...result, warning: [...warnings].join('，') } : result
+  })
   registerTrustedIpcContract(workTaskIpcContracts.readProjectAffair, guard, (event, input) =>
     inWorkspace(
       event,
@@ -185,21 +229,10 @@ export function registerWorkTaskIpc(options: {
     let warning: string | undefined
     const result = await inWorkspace(
       event,
-      async (root) => {
-        const items = await service.list(root, (message) => {
+      (root) =>
+        listShortWork(service, root, reconcile, (message) => {
           warning = message
-        })
-        for (const item of items) {
-          if (
-            item.status !== 'running' &&
-            (item.mode !== 'publishing' || item.status === 'done' || item.status === 'dropped')
-          )
-            continue
-          const snapshot = await reconcile(item.path, root)
-          item.status = snapshot.document?.properties.status ?? item.status
-        }
-        return items
-      },
+        }),
       false,
     )
     return warning ? { ...result, warning } : result
@@ -271,7 +304,15 @@ export function registerWorkTaskIpc(options: {
     return warning ? { ...result, warning } : result
   })
   registerTrustedIpcContract(workTaskIpcContracts.readLongterm, guard, (event, input) =>
-    inWorkspace(event, (root) => longterm.read(input.path, root), false),
+    inWorkspace(
+      event,
+      async (root) => {
+        // A project entry can open this file without mounting the longterm sidebar.
+        await longterm.reconcile(root)
+        return longterm.read(input.path, root)
+      },
+      false,
+    ),
   )
   registerTrustedIpcContract(workTaskIpcContracts.createLongterm, guard, (event, input) =>
     inWorkspace(event, (root) => longterm.create({ root, ...input })),

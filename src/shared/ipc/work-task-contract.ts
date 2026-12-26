@@ -49,6 +49,16 @@ const requirements = z
 const onFinish = z.enum(['confirm-then-commit', 'auto-commit'])
 
 export const workTaskIpcContracts = {
+  migrateProjectAffair: bind(workTaskIpc.migrateProjectAffair, (args) =>
+    one(
+      args,
+      z.strictObject({
+        root: absolutePathSchema,
+        id: z.uuid(),
+        revision: z.number().int().positive(),
+      }),
+    ),
+  ),
   listProjectAffairs: bind(workTaskIpc.listProjectAffairs, (args) => {
     if (args.length) throw Error('不接受参数')
     return [] as []
@@ -237,6 +247,7 @@ export const workTaskIpcContracts = {
       args,
       z.strictObject({
         path: longtermPath,
+        expectedHash: hash,
         duty: z.string().trim().min(1).max(500),
         schedule: longtermSchedule,
         rules: z.array(z.string().trim().min(1).max(300)).max(30),

@@ -69,16 +69,21 @@ export const useOwners = create<State>((set, get) => {
   }
 })
 
+function unmountAffair(ownerId: string, id: string) {
+  const agent = useAgentStore.getState()
+  const desk = 'owner-desk-' + ownerId
+  for (const resource of agent.conversations[desk]?.mountedResources ?? []) {
+    if (resource.kind === 'owner-affair' && resource.ref.affairId === id)
+      agent.removeMountedResource(resource.id, desk)
+  }
+}
+export function retireMigratedDirectory(a: Affair) {
+  if (a.ownerId) unmountAffair(a.ownerId, a.id)
+  useOwners.setState((s) => ({ items: s.items.filter((item) => item.id !== a.id) }))
+}
 export function acceptDirectory(a: Affair) {
   const previous = useOwners.getState().items.find((item) => item.id === a.id)
-  if (previous?.ownerId && previous.ownerId !== a.ownerId) {
-    const agent = useAgentStore.getState()
-    const desk = 'owner-desk-' + previous.ownerId
-    for (const resource of agent.conversations[desk]?.mountedResources ?? []) {
-      if (resource.kind === 'owner-affair' && resource.ref.affairId === a.id)
-        agent.removeMountedResource(resource.id, desk)
-    }
-  }
+  if (previous?.ownerId && previous.ownerId !== a.ownerId) unmountAffair(previous.ownerId, a.id)
   useOwners.setState((s) => ({
     items: [a, ...s.items.filter((x) => x.id !== a.id)].sort((a, b) => b.updated - a.updated),
   }))

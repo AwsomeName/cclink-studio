@@ -1,4 +1,4 @@
-import { scanTaskFiles } from './task-file-scan'
+import { markConflicts, scanTaskFiles } from './task-file-scan'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join, posix, relative, sep } from 'node:path'
 import {
@@ -56,6 +56,7 @@ export interface CreateLongtermInput {
 }
 
 export interface UpdateLongtermInput {
+  expectedHash?: string
   root: string
   path: string
   duty: string
@@ -176,8 +177,12 @@ export class LongtermTaskService {
     }
   }
 
-  async list(root: string, warn?: (message: string) => void): Promise<LongtermListItem[]> {
-    const found = await scanTaskFiles(this.files, root, isLongtermPath, warn)
+  async list(
+    root: string,
+    warn?: (message: string) => void,
+    paths?: string[],
+  ): Promise<LongtermListItem[]> {
+    const found = paths ?? (await scanTaskFiles(this.files, root, isLongtermPath, warn))
     const items: LongtermListItem[] = []
     for (const path of found) {
       const snapshot = await this.read(path, root).catch(
@@ -199,6 +204,8 @@ export class LongtermTaskService {
         error: snapshot.error?.message ?? null,
       })
     }
+    markConflicts(items, (item) => item.id)
+    markConflicts(items, (item) => item.scheduledTask, '多个周期值守指向同一登记，请核对文件')
     return items
   }
 
@@ -343,6 +350,10 @@ export class LongtermTaskService {
   ): Promise<{ snapshot: LongtermSnapshot; problem: string | null }> {
     const snapshot = await this.read(input.path, input.root)
     if (!snapshot.document) throw new Error('任务文件格式有误，不能修改')
+    if (input.expectedHash !== undefined && input.expectedHash !== snapshot.hash)
+      throw Error('周期值守文件已变化，请重新打开后核对修改')
+    const linked = (await this.list(input.root)).find((row) => row.path === snapshot.path)
+    if (linked?.error) throw Error(linked.error)
     const previous = snapshot.document.properties
     const properties = longtermProperties.parse({
       ...previous,
@@ -426,7 +437,7 @@ export class LongtermTaskService {
     if (!scheduled) return
     let changed = false
     for (const item of await this.list(root)) {
-      if (!item.scheduledTask) continue
+      if (item.error || !item.scheduledTask) continue
       const runs = await scheduled.listRuns(root, item.scheduledTask)
       if (!runs.success) continue
       const finished = runs.runs
@@ -434,7 +445,12 @@ export class LongtermTaskService {
         .sort((a, b) => (a.finishedAt ?? a.createdAt) - (b.finishedAt ?? b.createdAt))
       for (const run of finished) {
         const snapshot = await this.read(item.path, root)
-        if (!snapshot.document) break
+        if (
+          !snapshot.document ||
+          snapshot.document.properties.id !== item.id ||
+          snapshot.document.properties.scheduled_task !== item.scheduledTask
+        )
+          break
         const tag = runTag(run)
         if (snapshot.document.runs.some((line) => line.text.includes(tag))) continue
         const line = await this.describeRun(run, root, snapshot.path)

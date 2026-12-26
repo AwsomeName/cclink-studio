@@ -93,6 +93,7 @@ export interface CreateLongtermRequest {
 
 /** Changes a 周期值守's 职责、计划、规则; its scheduled task follows. */
 export interface UpdateLongtermRequest {
+  expectedHash: string
   path: string
   duty: string
   schedule: LongtermSchedule
@@ -105,8 +106,14 @@ export type WorkTaskUserTransition = 'dropped'
 export type ReviewAction =
   | { kind: 'create'; root: string; title: string; input: ReviewSource }
   | { kind: 'save'; root: string; path: string; expectedHash: string; progress: Review['progress'] }
+export interface MigrateAffairRequest {
+  root: string
+  id: string
+  revision: number
+}
 export interface WorkTaskApiContract {
-  listProjectAffairs(): Promise<WorkTaskResult<ProjectAffairItem[]>>
+  migrateProjectAffair(input: MigrateAffairRequest): Promise<WorkTaskResult<ProjectAffairSnapshot>>
+  listProjectAffairs(): Promise<WorkListResult<ProjectAffairItem>>
   readProjectAffair(input: { path: string }): Promise<WorkTaskResult<ProjectAffairSnapshot>>
   createProjectAffair(input: CreateProjectAffair): Promise<WorkTaskResult<ProjectAffairSnapshot>>
   advanceProjectAffair(input: ProjectAdvance): Promise<WorkTaskResult<null>>
@@ -175,7 +182,11 @@ export interface WorkTaskPartBaselineDto {
 }
 
 export const workTaskIpc = {
-  listProjectAffairs: defineIpcCall<[], WorkTaskResult<ProjectAffairItem[]>>(
+  migrateProjectAffair: defineIpcCall<
+    [MigrateAffairRequest],
+    WorkTaskResult<ProjectAffairSnapshot>
+  >('work-task:migrate-project-affair'),
+  listProjectAffairs: defineIpcCall<[], WorkListResult<ProjectAffairItem>>(
     'work-task:project-affairs',
   ),
   readProjectAffair: defineIpcCall<[{ path: string }], WorkTaskResult<ProjectAffairSnapshot>>(

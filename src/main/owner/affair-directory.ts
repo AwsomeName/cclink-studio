@@ -1,3 +1,4 @@
+import type { LegacyAffair } from '../work-task/legacy-affair'
 import type { BotSettings } from '../../shared/owner/overrides'
 import { resolveProjectedSymlinkTarget } from '../fs/projected-realpath'
 import {
@@ -24,7 +25,7 @@ import {
   unlink,
   readdir,
 } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { z } from 'zod'
 import {
@@ -490,22 +491,98 @@ export class AffairDirectoryService {
       return false
     }
   }
+  /** A verified backup marks a pending or completed transfer. Never let an old writer
+   * reclaim the identity, including after an interrupted transfer or a renderer retry. */
+  private async checkTransfer(root: string, id: string) {
+    const names = await readdir(join(root, AFFAIR_FOLDER)).catch((e) => {
+      if (missing(e)) return []
+      throw e
+    })
+    if (
+      names.some(
+        (name) => name.startsWith('.原交办-' + id + '-r') && /^\d+$/.test(name.split('-r').at(-1)!),
+      )
+    )
+      throw Error('交办已开始迁移，请从项目交办核对或继续迁移')
+  }
+  migrateProject(
+    root: string,
+    id: string,
+    revision: number,
+    convert: (source: LegacyAffair) => Promise<string>,
+  ) {
+    return this.serial(async () => {
+      await this.scan()
+      const path = this.cache.get(id)
+      const project = await realpath(root)
+      if (
+        !path ||
+        this.duplicates.has(id) ||
+        dirname(path) !== join(project, AFFAIR_FOLDER) ||
+        (await realpath(path)) !== path
+      )
+        throw Error('交办不在本项目或编号冲突')
+      const marker = join(path, '.owner.json')
+      const journalHash = digest(await regular(marker))
+      const j = await this.load(path, id)
+      const { record } = j
+      const check = async () => {
+        if (
+          j.revision !== revision ||
+          (await realpath(root)) !== project ||
+          (await realpath(path)) !== path ||
+          digest(await regular(marker)) !== journalHash
+        )
+          throw Error('交办版本发生变化，请刷新')
+        if (j.pending || j.delivering || (await this.intent(id, path)))
+          throw Error('请先处理旧交办的待保存操作')
+        if (
+          this.deskPolicy?.workActive(id) ||
+          (record.ownerId && this.deskRuns?.active(record.ownerId))
+        )
+          throw Error('请先等待交办与负责会话停止运行')
+      }
+      await check()
+      const plan = record.research?.plan
+      const target = await convert({
+        path,
+        id,
+        revision,
+        version: j.version,
+        title: record.title,
+        goal: record.goal,
+        scope: plan?.scope,
+        output: plan?.output,
+        outcomes: plan?.outcomes,
+        hashes: j.hashes,
+        journalHash,
+        check,
+      })
+      this.cache.delete(id)
+      return join(root, AFFAIR_FOLDER, basename(dirname(target)), '事务.md')
+    })
+  }
   /** The folder of an affair: the cache when it still holds it, else a fresh scan. */
   async location(id: string) {
     await this.ready
     await this.loadCache()
     const cached = this.cache.get(id)
-    if (cached && !this.duplicates.has(id) && (await this.holds(cached, id))) return cached
+    if (cached && !this.duplicates.has(id) && (await this.holds(cached, id))) {
+      await this.checkTransfer(dirname(dirname(cached)), id)
+      return cached
+    }
     await this.scan()
     const twice = this.duplicates.get(id)
     if (twice) throw Error('同一件交办出现在两个文件夹，请移走其中一份：' + twice.join('、'))
     const path = this.cache.get(id)
     if (!path) throw Error('找不到这件交办，所在项目可能已移走或未打开')
+    await this.checkTransfer(dirname(dirname(path)), id)
     return path
   }
   private async bind(j: Journal) {
     const a = j.record
     const root = await this.projectRoot(a.workspaceHome)
+    await this.checkTransfer(root, a.id)
     const base = join(root, AFFAIR_FOLDER)
     await directory(base)
     const title = shortName(a.title.split(/[，。；！？]/u)[0])

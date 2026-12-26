@@ -8,7 +8,7 @@ import {
   type Review,
 } from '../../shared/work-task/custom-review'
 import type { ReviewAction } from '../../shared/ipc/work-task'
-import { scanTaskFiles } from './task-file-scan'
+import { markConflicts, scanTaskFiles } from './task-file-scan'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
@@ -126,8 +126,12 @@ export class WorkTaskService {
   }
 
   /** Every .work.md under the project, bounded and skipping build/VCS folders. */
-  async list(root: string, warn?: (message: string) => void): Promise<WorkTaskListItem[]> {
-    const found = await scanTaskFiles(this.files, root, isWorkTaskPath, warn)
+  async list(
+    root: string,
+    warn?: (message: string) => void,
+    paths?: string[],
+  ): Promise<WorkTaskListItem[]> {
+    const found = paths ?? (await scanTaskFiles(this.files, root, isWorkTaskPath, warn))
     const items: WorkTaskListItem[] = []
     for (const path of found) {
       const snapshot = await this.read(path, root).catch((error: unknown) => ({
@@ -158,6 +162,7 @@ export class WorkTaskService {
         error: snapshot.error?.message ?? null,
       })
     }
+    markConflicts(items, (item) => item.id)
     return items
   }
 

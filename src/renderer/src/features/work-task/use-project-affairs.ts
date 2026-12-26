@@ -15,7 +15,9 @@ export function useProjectAffairs(root: string | null) {
       const list = await window.cclinkStudio.workTask.listProjectAffairs()
       if (n === request.current)
         setResult(
-          list.success ? { root, items: list.data } : { root, items: [], error: list.error },
+          list.success
+            ? { root, items: list.data, error: list.warning }
+            : { root, items: [], error: list.error },
         )
     } catch (e) {
       if (n === request.current) setResult({ root, items: [], error: String(e) })

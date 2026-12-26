@@ -42,14 +42,14 @@ async function checkFile(path: string) {
   if (!info?.isFile() || info.nlink !== 1 || info.size > maxBytes)
     throw Error(basename(path) + ' 缺失、过大或不是独立文件')
 }
-function parseIdentity(text: string) {
+export function parseIdentity(text: string) {
   const match =
     /^# ([^\r\n]+)\r?\n\r?\n交办编号：`([\da-f-]+)`\r?\n\r?\n## 你的原话\r?\n([\s\S]+)$/i.exec(text)
   if (
     !match ||
     !z.uuid().safeParse(match[2]).success ||
     !match[1].trim() ||
-    match[1].length > 80 ||
+    match[1].length > 120 ||
     !match[3].trim() ||
     match[3].length > 12004
   )
@@ -57,6 +57,10 @@ function parseIdentity(text: string) {
   return { id: match[2].toLowerCase(), title: match[1], goal: match[3].trim() }
 }
 
+export function identityText(id: string, title: string, goal: string) {
+  return '# ' + title + '\n\n交办编号：`' + id + '`\n\n## 你的原话\n\n' + goal + '\n'
+}
+export const affairSubdirs = ['轮次', '中间结果', '证据', '产出']
 /** Directory format adapter of WorkTaskService. No secondary task index or runner. */
 export class ProjectAffairFiles {
   constructor(
@@ -143,7 +147,19 @@ export class ProjectAffairFiles {
     if (row.id !== fields.id || (await this.legacy(dir))) throw Error('交办身份已变化，请重新打开')
     if (!plan.content.trim() || plan.content.length > 40000)
       throw Error('方案.md 为空或超过 40000 字，请修正后刷新')
+    const legacyFiles: NonNullable<ProjectAffairSnapshot['legacyFiles']> = []
+    if (history.content.startsWith('# 工作记录\n\n- 迁自旧交办 ')) {
+      for (const sub of ['资料', '交付物']) {
+        const original = join(dir, sub)
+        if (!(await checkDirectory(original))) continue
+        for (const file of await readdir(original, { withFileTypes: true })) {
+          if (file.isFile() && !file.name.startsWith('.') && /\.md$/i.test(file.name))
+            legacyFiles.push({ label: sub + '/' + file.name, path: join(original, file.name) })
+        }
+      }
+    }
     return {
+      ...(legacyFiles.length ? { legacyFiles } : {}),
       ...fields,
       path,
       relativePath: relative(root, path).split(sep).join('/'),
@@ -241,7 +257,7 @@ export class ProjectAffairFiles {
       const stage = join(base, '.new-' + id)
       await this.files.mkdir(stage)
       const documents = {
-        [identityFile]: `# ${input.title}\n\n交办编号：\`${id}\`\n\n## 你的原话\n\n${input.goal}\n`,
+        [identityFile]: identityText(id, input.title, input.goal),
         '方案.md': `# ${input.title}\n\n## 目标\n\n${input.goal}\n\n## 验收清单\n\n${input.acceptance
           .split(/\r?\n/)
           .map((line) => '- [ ] ' + line)
@@ -263,8 +279,7 @@ export class ProjectAffairFiles {
           '# 进度\n\n手动讨论 · 尚未启动自动执行\n\n[方案](方案.md) · [工作记录](记录.md) · [产出](产出/)\n',
         '记录.md': `# 工作记录\n\n- ${this.now().toISOString()} · 用户创建交办\n`,
       }
-      for (const name of ['轮次', '中间结果', '证据', '产出'])
-        await this.files.mkdir(join(stage, name))
+      for (const name of affairSubdirs) await this.files.mkdir(join(stage, name))
       for (const [name, content] of Object.entries(documents)) {
         const saved = await this.files.saveTaskMarkdown(join(stage, name), content, null)
         if (saved.status !== 'saved') throw Error('创建交办时发生冲突')

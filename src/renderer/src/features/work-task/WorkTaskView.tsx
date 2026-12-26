@@ -104,7 +104,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   const [bottomCollapsed, setBottomCollapsed] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [diffs, setDiffs] = useState<ResourceDiff[] | null>(null)
-  const [goalDraft, setGoalDraft] = useState<string | null>(null)
+  const [goalDraft, setGoalDraft] = useState<{ text: string; hash: string } | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const toast = useToastStore((state) => state.show)
   const request = useRef(0)
@@ -342,8 +342,8 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
       if (!snapshot || goalDraft === null) return
       const result = await window.cclinkStudio.workTask.updateGoal({
         path,
-        expectedHash: snapshot.hash,
-        goal: goalDraft,
+        expectedHash: goalDraft.hash,
+        goal: goalDraft.text,
       })
       if (!result.success) throw new Error(result.error)
       setGoalDraft(null)
@@ -825,7 +825,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
                         <button
                           type="button"
                           className="work-task-link"
-                          onClick={() => setGoalDraft(document.goal)}
+                          onClick={() => setGoalDraft({ text: document.goal, hash: snapshot.hash })}
                         >
                           修改
                         </button>
@@ -834,13 +834,16 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
                   ) : (
                     <>
                       <textarea
-                        value={goalDraft}
+                        value={goalDraft.text}
                         rows={4}
-                        onChange={(e) => setGoalDraft(e.target.value)}
+                        onChange={(e) => setGoalDraft({ ...goalDraft, text: e.target.value })}
                       />
+                      {snapshot.hash !== goalDraft.hash && (
+                        <p role="alert">原文件已更改。请保留草稿内容，取消后重新核对。</p>
+                      )}
                       <button
                         type="button"
-                        disabled={busy !== null}
+                        disabled={busy !== null || snapshot.hash !== goalDraft.hash}
                         onClick={() => void saveGoal()}
                       >
                         保存

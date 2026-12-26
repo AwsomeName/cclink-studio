@@ -120,7 +120,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   const longterm = useLongtermOwner(workspacePath, affairId ? undefined : task?.definition.id)
   const affairs = useProjectAffairs(affairId ? workspacePath : null)
   const duty = affairId
-    ? affairs.items.find((item) => item.id === affairId && !item.error)
+    ? affairs.items.find((item) => !item.kind && item.id === affairId && !item.error)
     : longterm
   const managed = !!affairId || !!duty
   const [restored] = useState(() => readTaskEdits(tab))

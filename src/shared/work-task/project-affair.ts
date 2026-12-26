@@ -4,6 +4,8 @@ export function isProjectAffairPath(path?: string): boolean {
 }
 
 export interface ProjectAffairItem {
+  kind?: 'work' | 'longterm'
+  mode?: import('./work-task-file').WorkTaskMode
   path: string
   title: string
   id: string | null
@@ -23,6 +25,7 @@ export interface ProjectAffairSnapshot {
   progress: string
   execution?: ProjectExecution
   warning?: string
+  legacyFiles?: { label: string; path: string }[]
 }
 
 export interface CreateProjectAffair {

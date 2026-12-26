@@ -386,14 +386,17 @@ export function buildSchedule(
 
 /** 修改职责、计划、规则: the file is written first, then the scheduled task follows. */
 function LongtermEdit({
+  hash,
   path,
   properties,
   onDone,
 }: {
   path: string
+  hash: string
   properties: LongtermProperties
   onDone: () => void
 }): React.ReactElement {
+  const [expectedHash] = useState(hash)
   const schedule = properties.schedule
   const [duty, setDuty] = useState(properties.duty)
   const [kind, setKind] = useState<LongtermSchedule['kind']>(schedule.kind)
@@ -413,6 +416,7 @@ function LongtermEdit({
     setBusy(true)
     try {
       const result = await window.cclinkStudio.workTask.updateLongterm({
+        expectedHash,
         path,
         duty: duty.trim(),
         schedule: buildSchedule(kind, time, weekdays, schedule.timezone),
@@ -628,6 +632,7 @@ export function LongtermView({ tab, path }: { tab: Tab; path: string }): React.R
           </div>
           {editing ? (
             <LongtermEdit
+              hash={snapshot.hash}
               path={path}
               properties={properties}
               onDone={() => {

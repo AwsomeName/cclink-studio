@@ -1,3 +1,6 @@
+import { openLocalFile } from '../local-browse/open-local-path'
+import { workTaskModes, WORK_TASK_MODE_LABEL } from '@shared/work-task/work-task-file'
+import { openSetup } from './custom/mode-library'
 import { ScheduleFields, buildSchedule } from './Longterm'
 import { ProjectDiff } from './ProjectDiff'
 import { ProjectExecutionCard, executionLabel } from './ProjectExecutionCard'
@@ -6,7 +9,7 @@ import type { ProjectAffairSnapshot } from '@shared/work-task/project-affair'
 import { useTabStore, useWorkspaceStore, useUIStore } from '../../stores'
 import type { Tab } from '../../types'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
-import { openWorkTaskTab, showWorkTaskConversation } from './work-task-actions'
+import { openNewWorkTaskForm, openWorkTaskTab, showWorkTaskConversation } from './work-task-actions'
 import './project-affair.css'
 
 type Draft = NonNullable<Tab['workTaskDraft']>['affair']
@@ -57,6 +60,29 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
       }}
     >
       <h2>新建交办</h2>
+      <details>
+        <summary>用专业视图新建工作</summary>
+        <div className="work-task-form-actions" style={{ flexWrap: 'wrap' }}>
+          {workTaskModes.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              disabled={busy || ref.kind !== 'local'}
+              onClick={() =>
+                mode === 'custom'
+                  ? openSetup()
+                  : openNewWorkTaskForm([], mode, {
+                      lockMode: true,
+                      label: WORK_TASK_MODE_LABEL[mode],
+                    })
+              }
+            >
+              {WORK_TASK_MODE_LABEL[mode]}
+            </button>
+          ))}
+        </div>
+        <small>专业工作保留原文件、会话与验收流程，创建后也可从项目交办打开。</small>
+      </details>
       <p className="muted">
         保存在当前项目的「交办」目录。创建后可在右栏讨论方案。要推进调研，请将原文放入该交办的「证据」目录并确认方案。
       </p>
@@ -280,6 +306,25 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
             <summary>你的原话</summary>
             <pre>{task.goal}</pre>
           </details>
+          {!!task.legacyFiles?.length && (
+            <details open={section === '产出'}>
+              <summary>迁移前的资料与交付物（{task.legacyFiles.length}）</summary>
+              <div className="affair-actions">
+                {task.legacyFiles.map((file) => (
+                  <button
+                    key={file.path}
+                    onClick={() =>
+                      void openLocalFile(file.path, { workspaceOnly: true }).catch((e) =>
+                        setNote(message(e)),
+                      )
+                    }
+                  >
+                    {file.label}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
           <nav>
             {(['方案', '进度', '记录', task.execution?.code ? '变更 Diff' : '产出'] as const).map(
               (t) => (

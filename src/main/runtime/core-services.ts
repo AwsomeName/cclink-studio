@@ -1,3 +1,4 @@
+import { migrateLegacyAffair } from '../work-task/legacy-affair'
 import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { CloudService } from '../cloud-services/service'
 import { registerCloudServicesIpc } from '../cloud-services/cloud-services-ipc'
@@ -1653,7 +1654,15 @@ export async function bootstrapMainProcessServices(
     runtime.fileService,
     () => runtime.scheduledTaskService ?? null,
   )
+  const taskFiles = runtime.fileService
   runtime.workTaskCleanup = registerWorkTaskIpc({
+    migrate: async (root, id, revision) => {
+      const path = await ownerAffairs.migrateProject(root, id, revision, (source) =>
+        migrateLegacyAffair(taskFiles, source),
+      )
+      await ownerRuntime.reload()
+      return path
+    },
     scheduler: runtime.scheduledTaskService ?? undefined,
     receiptDir: join(app.getPath('userData'), 'project-affair-receipts'),
     generateAffair: (role, prompt, signal) => {
