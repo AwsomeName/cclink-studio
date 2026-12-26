@@ -223,7 +223,7 @@ export function DeletedOwners({ projectOnly = false }: { projectOnly?: boolean }
                 if (desk) {
                   if (useAgentStore.getState().conversations[desk]?.archivedAt)
                     await useAgentStore.getState().restoreArchivedConversation(desk)
-                  useAppPageStore.getState().showWorkbench()
+                  useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
                   openOwnerSettings(p.id)
                 }
               })

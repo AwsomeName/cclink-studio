@@ -326,12 +326,12 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
           set({ settingsIntent: 'settings' })
           return
         }
-        set({
-          page: 'workbench',
+        set((current) => ({
+          page: current.page === 'project-hub' ? 'project-hub' : 'workbench',
           settingsReturnTarget: undefined,
           onCloudVerified: undefined,
           settingsActiveSection: undefined,
-        })
+        }))
       })
     },
   }

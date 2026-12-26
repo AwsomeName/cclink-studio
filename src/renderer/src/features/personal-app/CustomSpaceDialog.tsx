@@ -63,7 +63,7 @@ export function CustomSpaceDialog({ disabled }: { disabled: boolean }) {
       request.assertPending()
       useCustomNavigation.setState({ first: result.root })
       const { ref } = await request.open(result.root, true)
-      useAppPageStore.getState().showWorkbench()
+      useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
       if (showWorkspaceHome(ref)) openHosting(ref.path, legacyApp)
       modal.current?.close()
       useWorkspaceOpenStore.getState().close()

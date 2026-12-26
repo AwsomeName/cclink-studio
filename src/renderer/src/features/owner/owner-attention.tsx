@@ -51,7 +51,7 @@ export async function visitOwnerAffair(a: Affair) {
     await openWorkspaceRef({ kind: 'local', path })
   const after = current()
   if (after.kind !== 'local' || after.path !== path) throw Error('项目切换已中断')
-  useAppPageStore.getState().showWorkbench()
+  useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
   openOwnerAffair(a.id)
   if (fresh.ownerId) {
     await openOwnerDesk(fresh.ownerId)
