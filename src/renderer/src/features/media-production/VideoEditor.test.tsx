@@ -452,6 +452,21 @@ describe('VideoEditor & PromotionalVideoSidebar v2 workbench DOM integration', (
     expect(douyinRadio.getAttribute('aria-checked')).toBe('true')
     expect(container.textContent).toContain('10s (1 段)')
 
+    // Toggle "手机安全区" on portrait tab even when options.frame is undefined
+    const controlsToggle2 = container.querySelector('.video-collapse-toggle') as HTMLButtonElement
+    if (controlsToggle2.getAttribute('aria-expanded') === 'false') {
+      await act(async () => {
+        controlsToggle2.click()
+      })
+    }
+    const safeBtn = Array.from(container.querySelectorAll('.video-control-grid button')).find(
+      (el) => el.textContent?.includes('手机安全区'),
+    ) as HTMLButtonElement
+    await act(async () => {
+      safeBtn.click()
+    })
+    expect(container.querySelector('.video-safe')?.textContent).toContain('平台遮挡参考')
+
     const exportBtn = Array.from(container.querySelectorAll('.video-tab-header button')).find(
       (el) => el.textContent?.trim() === '导出',
     ) as HTMLButtonElement

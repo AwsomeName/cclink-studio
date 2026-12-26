@@ -60,6 +60,8 @@ export async function recordingExecutable(studioExecutable?: string) {
     'ffmpeg',
     '/opt/homebrew/bin/ffmpeg',
     '/usr/local/bin/ffmpeg',
+    '/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg',
+    '/usr/local/opt/ffmpeg-full/bin/ffmpeg',
   ]) {
     if (
       exe &&

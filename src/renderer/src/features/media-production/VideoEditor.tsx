@@ -1531,9 +1531,12 @@ export function VideoEditor({
                         video={video}
                         frame={options.frame}
                         portrait={ratio === '9:16'}
-                        safe={safe}
+                        safe={false}
                       />
                     )}
+                  {safe && ratio === '9:16' && !framingMode && (
+                    <div className="video-safe">平台遮挡参考</div>
+                  )}
                   {!isPrimaryRecording && asset.kind === 'video' && !framingMode && (
                     <div className="video-compare-badge">副素材原生构图</div>
                   )}

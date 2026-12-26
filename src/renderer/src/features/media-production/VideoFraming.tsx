@@ -71,10 +71,14 @@ export function ScreenPreview({
       id = source.requestVideoFrameCallback(draw)
     }
     source.addEventListener('seeked', paint)
+    source.addEventListener('loadeddata', paint)
+    source.addEventListener('canplay', paint)
     draw()
     return () => {
       source.cancelVideoFrameCallback(id)
       source.removeEventListener('seeked', paint)
+      source.removeEventListener('loadeddata', paint)
+      source.removeEventListener('canplay', paint)
     }
   }, [video, w, h, portrait, frame])
   return (
@@ -177,16 +181,21 @@ export function Evidence({
     <>
       {cues.map((cue, i) => (
         <div className="video-cue" key={i}>
-          <button onClick={() => seek(cue.at)} title="定位原片证据">
+          <button type="button" onClick={() => seek(cue.at)} title="定位原片证据">
             {cue.region} · {cue.at}s
           </button>
           <input
             disabled={locked}
             aria-label="字幕证据秒"
             type="number"
+            min={0}
             step=".1"
             value={cue.at}
-            onChange={(e) => patch(i, { at: Number(e.target.value) })}
+            onChange={(e) => {
+              const raw = Number(e.target.value)
+              if (!Number.isFinite(raw) || raw < 0) return
+              patch(i, { at: Math.round(raw * 10) / 10 })
+            }}
           />
           <input
             disabled={locked}
@@ -196,13 +205,18 @@ export function Evidence({
             onChange={(e) => patch(i, { text: e.target.value })}
           />
           <button
+            type="button"
             disabled={locked}
             aria-pressed={cue.checked}
             onClick={() => patch(i, { checked: !cue.checked })}
           >
             {cue.checked ? '已核对' : '待核对'}
           </button>
-          <button disabled={locked} onClick={() => change(cues.filter((_, j) => j !== i))}>
+          <button
+            type="button"
+            disabled={locked}
+            onClick={() => change(cues.filter((_, j) => j !== i))}
+          >
             移除
           </button>
         </div>
