@@ -280,12 +280,12 @@ export class RuntimeModelCatalogService {
     const server = new CodexAppServer(
       () => {},
       () => {},
+      CODEX_PROBE_TIMEOUT_MS,
     )
-    const onAbort = () => {
-      void server.stop()
-    }
+    const onAbort = () => server.close()
     signal.addEventListener('abort', onAbort, { once: true })
     try {
+      signal.throwIfAborted()
       await server.start(tmpdir())
       const result = await server.request('model/list', { limit: 100 })
       const { models, defaultModelId } = parseCodexModelsResult(result)
