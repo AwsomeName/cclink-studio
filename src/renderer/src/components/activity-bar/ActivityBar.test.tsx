@@ -11,7 +11,7 @@ import { resume } from '../../features/work-task/custom/mode-library'
 import { useToastStore } from '../common/Toast'
 import { useUIStore, useWorkspaceStore, useTabStore } from '../../stores'
 import { ProjectSessionsDock } from '../../features/agent-conversations/project-sessions-dock'
-import { localWorkspaceRef } from '@shared/workspace-ref'
+import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 
 const workspace = localWorkspaceRef('/project')
 const container = document.createElement('div')
@@ -591,5 +591,109 @@ describe('ActivityBar', () => {
     expect(heading().getAttribute('aria-expanded')).toBe('true')
     render(true)
     expect(heading().getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('aligns disabled state and directory hints for remote workspaces', async () => {
+    const remote = remoteWorkspaceRef(
+      {
+        endpointId: 'host-1',
+        workspaceId: 'ws-1',
+        path: '/srv/project',
+        label: '远程项目',
+      },
+      'codexhost',
+    )
+    const previousWorkspace = useWorkspaceStore.getState()
+    vi.spyOn(ownerSignals, 'useProjectBlockers').mockReturnValue({ total: 2, blocked: [] })
+    useWorkspaceStore.setState({
+      activeWorkspaceRef: remote,
+      settingsSnapshot: null,
+      remoteStatus: {
+        state: 'online',
+        compatibility: 'compatible',
+        capabilities: {
+          file: {
+            tree: true,
+            read: true,
+            write: false,
+            create: false,
+            rename: false,
+            delete: false,
+          },
+          agent: { session: true, stream: true },
+          shell: { pty: false, unavailableReason: 'CodexHost 暂不提供远程终端' },
+        },
+      },
+    })
+    try {
+      await act(async () => root.render(<ActivityBar />))
+
+      const handoffs = button('交办')
+      const bots = button('Bot')
+      const terminal = button('终端')
+      expect(handoffs.disabled).toBe(true)
+      expect(handoffs.title).toBe('远程项目暂不支持运行本地交办')
+      expect(handoffs.querySelector('.activity-handoff-dot')).toBeNull()
+      expect(bots.disabled).toBe(true)
+      expect(bots.title).toBe('远程项目暂不支持运行本地 Bot')
+      expect(terminal.disabled).toBe(true)
+      expect(terminal.title).toBe('CodexHost 暂不提供远程终端')
+
+      click(handoffs)
+      click(bots)
+      expect(useUIStore.getState().activePanel).toBe('workspace-home')
+
+      click(button('全部'))
+      const note = document.querySelector('.activity-popup .remote-tools-note')?.textContent
+      expect(note).toBe(
+        '本地 Bot、交办、App 开发、应用、后台、云服务、工作模式、定时调度和周期值守需要本地项目。',
+      )
+      const createBtn = document.querySelector<HTMLButtonElement>('.activity-popup .cap-new')!
+      expect(createBtn.disabled).toBe(true)
+      expect(createBtn.title).toBe('此工作空间不支持创建能力')
+
+      const lockedButtons = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('.activity-popup .cap-locked'),
+      )
+      const popupHandoffs = lockedButtons.find((el) => el.textContent?.includes('交办'))!
+      const popupBots = lockedButtons.find((el) => el.textContent?.includes('Bot'))!
+      expect(popupHandoffs.disabled).toBe(true)
+      expect(popupHandoffs.textContent).toContain('远程项目暂不支持运行本地交办')
+      expect(popupBots.disabled).toBe(true)
+      expect(popupBots.textContent).toContain('远程项目暂不支持运行本地 Bot')
+
+      for (const name of ['App 开发', '应用', '结构设计', '后台', '云服务', '定时调度', '周期值守']) {
+        const item = popupButton(name)
+        expect(item.disabled).toBe(true)
+        expect(item.title).toBe('需要本地项目')
+        expect(pin(name).disabled).toBe(true)
+      }
+
+      // When remote PTY is available (e.g. CCLink online with shell.pty), terminal becomes enabled.
+      act(() => {
+        useWorkspaceStore.setState({
+          remoteStatus: {
+            state: 'online',
+            compatibility: 'compatible',
+            capabilities: {
+              file: {
+                tree: true,
+                read: true,
+                write: true,
+                create: true,
+                rename: true,
+                delete: true,
+              },
+              agent: { session: true, stream: true },
+              shell: { pty: true },
+            },
+          },
+        })
+      })
+      expect(button('终端').disabled).toBe(false)
+    } finally {
+      act(() => root.unmount())
+      act(() => useWorkspaceStore.setState(previousWorkspace))
+    }
   })
 })

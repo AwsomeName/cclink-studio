@@ -524,14 +524,14 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
     entries.push({
       ...panel(item),
       locked: true,
-      hint:
+      reason:
         activeRef.kind === 'remote'
           ? item.id === 'bots'
             ? '远程项目暂不支持运行本地 Bot'
             : '远程项目暂不支持运行本地交办'
           : undefined,
       badge:
-        item.id === 'handoffs' && total > 0 ? (
+        activeRef.kind !== 'remote' && item.id === 'handoffs' && total > 0 ? (
           <span className="activity-handoff-dot" aria-hidden="true" title="本项目有交办待处理" />
         ) : undefined,
     })
@@ -600,10 +600,13 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
     )
   if (activeRef.kind === 'remote') {
     for (const [id, label, Icon] of [
+      ['app-development', 'App 开发', IconMobile],
+      ['apps', '应用', ActivityProjectsIcon],
       ['product-shape', '结构设计', ActivityStructureIcon],
       ['services', '后台', ActivityServicesIcon],
       ['cloud-services', '云服务', IconCloud],
       ['scheduled-tasks', '定时调度', ActivityScheduledTasksIcon],
+      ['longterm', '周期值守', IconClock],
     ] as const)
       entries.push({
         id,
@@ -653,7 +656,9 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
           entries={entries}
           root={root}
           note={
-            activeRef.kind === 'remote' ? '应用、后台、工作模式和定时调度需要本地项目。' : undefined
+            activeRef.kind === 'remote'
+              ? '本地 Bot、交办、App 开发、应用、后台、云服务、工作模式、定时调度和周期值守需要本地项目。'
+              : undefined
           }
           className={gridClass}
           retry={jobs?.error ? () => retry((n) => n + 1) : undefined}

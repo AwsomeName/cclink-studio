@@ -234,7 +234,12 @@ export function OwnerTreeSection() {
             </>
           )}
         </div>
-        <button title="交办一件新事" aria-label="交办一件新事" onClick={create}>
+        <button
+          title={workspace.kind === 'remote' ? '远程项目暂不支持运行本地交办' : '交办一件新事'}
+          aria-label="交办一件新事"
+          disabled={workspace.kind === 'remote'}
+          onClick={create}
+        >
           ＋
         </button>
         <button
@@ -260,14 +265,16 @@ export function OwnerTreeSection() {
       <div className="own-tree-list" role="tree" aria-label="交办">
         {!items.length && (
           <small className="own-side-note">
-            {workspace.kind === 'remote'
-              ? '远程项目暂不支持运行本地 Bot。'
-              : projectItems.length
-                ? '此分类下没有交办。'
-                : '本项目还没有交办。'}
-            <button className="own-link" onClick={create}>
-              交办一件
-            </button>
+            {workspace.kind === 'remote' ? (
+              '远程项目暂不支持运行本地交办。'
+            ) : (
+              <>
+                {projectItems.length ? '此分类下没有交办。' : '本项目还没有交办。'}
+                <button className="own-link" onClick={create}>
+                  交办一件
+                </button>
+              </>
+            )}
           </small>
         )}
         {GROUPS.map((g) => {
