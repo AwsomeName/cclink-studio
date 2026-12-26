@@ -480,7 +480,7 @@ export function attachRemoteAndHostsSyncAdapter(
         const existing = currentById.get(machine.id)
         return Boolean(
           existing &&
-            (machine.origin !== existing.origin || machine.originKind !== existing.originKind),
+          (machine.origin !== existing.origin || machine.originKind !== existing.originKind),
         )
       })
 

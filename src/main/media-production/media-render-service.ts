@@ -281,7 +281,20 @@ export class MediaRenderService {
           : []
       const audioArgs = anySceneHasAudio
         ? keepThisSceneAudio
-          ? ['-map', '0:v:0', '-map', '0:a:0', '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', '192k']
+          ? [
+              '-map',
+              '0:v:0',
+              '-map',
+              '0:a:0',
+              '-c:a',
+              'aac',
+              '-ar',
+              '48000',
+              '-ac',
+              '2',
+              '-b:a',
+              '192k',
+            ]
           : [
               '-map',
               '0:v:0',

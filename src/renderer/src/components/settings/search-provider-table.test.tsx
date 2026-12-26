@@ -132,7 +132,9 @@ describe('WebSearchConnectionForm', () => {
       state: 'limit-reached',
       reason: '本月已达 3000 次上限',
       providers: baseStatus.providers.map((p) =>
-        p.id === 'deepseek' ? { ...p, enabled: true, configured: true, verifiedAt: '2027-01-01' } : p,
+        p.id === 'deepseek'
+          ? { ...p, enabled: true, configured: true, verifiedAt: '2027-01-01' }
+          : p,
       ),
     }
 
@@ -194,7 +196,9 @@ describe('WebSearchConnectionForm', () => {
       enabled: true,
       policy: { ...DEFAULT_POLICY, strategy: 'single', single: 'tavily' },
       providers: baseStatus.providers.map((p) =>
-        p.id === 'deepseek' ? { ...p, enabled: true, configured: true, verifiedAt: '2027-01-01' } : p,
+        p.id === 'deepseek'
+          ? { ...p, enabled: true, configured: true, verifiedAt: '2027-01-01' }
+          : p,
       ),
     }
 

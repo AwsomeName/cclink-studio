@@ -238,11 +238,7 @@ export function WebSearchConnectionForm({
             <strong>{status.reason || `本月联网搜索已达 ${status.monthlyLimit} 次上限`}</strong>
             <small>将于下月 1 日自动重置；如需立即恢复，可调高本月总上限或设为 0（不限）。</small>
           </div>
-          <button
-            type="button"
-            className="mc-primary mc-btn-sm"
-            onClick={focusMonthlyLimit}
-          >
+          <button type="button" className="mc-primary mc-btn-sm" onClick={focusMonthlyLimit}>
             调高上限
           </button>
         </div>

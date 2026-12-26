@@ -685,7 +685,15 @@ describe('ActivityBar', () => {
       expect(popupBots.disabled).toBe(true)
       expect(popupBots.textContent).toContain('远程项目暂不支持运行本地 Bot')
 
-      for (const name of ['App 开发', '应用', '结构设计', '后台', '云服务', '定时调度', '周期值守']) {
+      for (const name of [
+        'App 开发',
+        '应用',
+        '结构设计',
+        '后台',
+        '云服务',
+        '定时调度',
+        '周期值守',
+      ]) {
         const item = popupButton(name)
         expect(item.disabled).toBe(true)
         expect(item.title).toBe('需要本地项目')

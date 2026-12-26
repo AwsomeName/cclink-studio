@@ -43,9 +43,7 @@ function UsageCell({ row }: { row?: { search: number; fetch: number } }) {
   return (
     <td
       className={total > 0 ? 'ws-num ws-total' : 'ws-num ws-empty'}
-      title={
-        total > 0 ? `搜索 ${fmt(search)} 次 · 读取 ${fmt(fetch)} 次` : '本月暂无调用'
-      }
+      title={total > 0 ? `搜索 ${fmt(search)} 次 · 读取 ${fmt(fetch)} 次` : '本月暂无调用'}
     >
       {total > 0 ? fmt(total) : '—'}
     </td>

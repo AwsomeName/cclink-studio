@@ -497,12 +497,13 @@ export function VideoEditor({
         '-' +
         stamp +
         '.mp4'
+      const exportRatio = ratio === '16:9' || ratio === '9:16' ? ratio : undefined
       const result = await window.cclinkStudio.mediaRender.createTask({
         workspacePath: root,
         projectId: p.id,
         projectRevision: exportRevision,
         outputPath,
-        aspectRatio: ratio,
+        ...(exportRatio ? { aspectRatio: exportRatio } : {}),
         ...(versionId !== CURRENT_VERSION_ID ? { versionId } : {}),
       })
       if (!result.success) throw new Error(ratio + ' ' + result.error.message)
