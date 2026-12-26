@@ -18,7 +18,10 @@ import { CompanySpaceDialog } from '../features/workspace-open/CompanySpaceDialo
 import { useFixedSpacesStore } from '../features/workspace-open/fixed-spaces-store'
 import { WorkspaceOpenSurface } from '../features/workspace-open/WorkspaceOpenSurface'
 import { useWorkspaceOpenStore } from '../features/workspace-open/workspace-open-store'
-import { cancelScheduledAgentComposerFocus } from '../features/markdown/markdown-navigation'
+import {
+  cancelScheduledAgentComposerFocus,
+  scheduleAgentComposerFocus,
+} from '../features/markdown/markdown-navigation'
 import { useAgentStore } from '../stores/agent-store'
 import { useAppPageStore } from '../stores/app-page-store'
 import { useBrowserStore } from '../stores/browser-store'
@@ -434,6 +437,31 @@ describe('workspace switch composer focus', () => {
     await React.act(async () => {
       useFixedSpacesStore.setState({ setup: null })
     })
+    await flushFrames()
+    expect(document.activeElement).toBe(session.input.textareaRef.current)
+  })
+
+  it('cancels stale outgoing composer focus frames when deferring focus behind an open floating surface', async () => {
+    const session = makeSession(projectB)
+    const modalInput = document.body.appendChild(document.createElement('input'))
+    await React.act(async () => root.render(<AgentComposerHarness session={session} />))
+
+    // Stale scheduled focus from the outgoing workspace is still queued.
+    scheduleAgentComposerFocus()
+    const unregister = registerFloatingSurface()
+    modalInput.focus()
+    try {
+      await React.act(async () => {
+        expect(await switchWorkspace(projectB)).toBe(true)
+      })
+      await flushFrames()
+      // Stale frame was cancelled: must not steal focus from the open surface or cancel our deferred focus.
+      expect(document.activeElement).toBe(modalInput)
+    } finally {
+      modalInput.remove()
+      unregister()
+    }
+
     await flushFrames()
     expect(document.activeElement).toBe(session.input.textareaRef.current)
   })

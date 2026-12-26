@@ -22,6 +22,7 @@ import {
   subscribeFloatingSurfaces,
 } from '../components/common/floating-surface-registry'
 import {
+  cancelScheduledAgentComposerFocus,
   getScheduledComposerFocusToken,
   scheduleAgentComposerFocus,
 } from '../features/markdown/markdown-navigation'
@@ -144,6 +145,7 @@ function scheduleWorkspaceSwitchComposerFocus(target: WorkspaceTarget): void {
   // focus behind it or dropping the focus request while it is still open.
   // Any subsequent user pointer/keyboard input while the surface stays open means
   // it is an unrelated persistent surface, so cancel the deferred focus.
+  cancelScheduledAgentComposerFocus()
   const focusToken = getScheduledComposerFocusToken()
   const onChange = (): void => {
     if (!isWorkspaceTargetCurrent(target) || getScheduledComposerFocusToken() !== focusToken) {
