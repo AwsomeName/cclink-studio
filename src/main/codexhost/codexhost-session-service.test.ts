@@ -19,6 +19,7 @@ import {
 import type { CodexHostConnection } from './codexhost-connection-store'
 import { CodexHostSessionService, harnessRoute } from './codexhost-session-service'
 import { CodexHostSessionStore } from './codexhost-session-store'
+import { CodexHostThreadDirectory } from './codexhost-thread-directory'
 import { RelayFailure } from './relay-v2-transport'
 
 const MACHINE = '0b7f6c62-55a5-4a0d-9d7e-2f5a7f0c1a11'
@@ -3244,6 +3245,77 @@ describe('CodexHostSessionService', () => {
       )
       expect(events.at(-1)).toMatchObject({ link: 'online', sessionIds: 'all' })
     } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('resumes at the last processed event when a replay disconnects before its hello target', async () => {
+    vi.useFakeTimers()
+    const stream = (...lines: string[]) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(lines.join('\n') + '\n'))
+          controller.close()
+        },
+      })
+    const target = '{"type":"hello","cursor":{"epoch":"e","sequence":9}}'
+    client.openEvents
+      .mockResolvedValueOnce(stream('{"type":"hello","cursor":{"epoch":"e","sequence":2}}'))
+      .mockResolvedValueOnce(stream(target))
+      .mockResolvedValueOnce(
+        stream(target, '{"type":"changed","cursor":{"epoch":"e","sequence":3}}'),
+      )
+    try {
+      service.watch([MACHINE])
+      await vi.advanceTimersByTimeAsync(33000)
+      expect(client.openEvents.mock.calls.map(([cursor]) => cursor)).toEqual([
+        undefined,
+        { epoch: 'e', sequence: 2 },
+        { epoch: 'e', sequence: 2 },
+        { epoch: 'e', sequence: 3 },
+      ])
+    } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('defers directory work for both leading and trailing lag resyncs while flapping', async () => {
+    vi.useFakeTimers()
+    const note = vi.spyOn(CodexHostThreadDirectory.prototype, 'noteEvent')
+    const projected = vi.fn()
+    const unsubscribe = service.subscribe(projected)
+    let push!: (event: Record<string, unknown>) => void
+    let drops = 3
+    client.openEvents.mockImplementation(
+      async () =>
+        new ReadableStream({
+          start(controller) {
+            const encoder = new TextEncoder()
+            push = (event) => controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'))
+            push({ type: 'hello', cursor: { epoch: 'e', sequence: 1 } })
+            if (drops-- > 0) controller.close()
+          },
+        }),
+    )
+    try {
+      service.watch([MACHINE])
+      await vi.advanceTimersByTimeAsync(33000)
+      expect(events.at(-1)).toMatchObject({ link: 'online', deferBackground: true })
+      projected.mockClear()
+      note.mockClear()
+      push({ type: 'changed', method: 'thread/started' })
+      for (const sequence of [2, 3])
+        push({ type: 'hello', reset: true, cursor: { epoch: 'e', sequence } })
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(note).not.toHaveBeenCalled()
+      expect(projected).toHaveBeenCalledTimes(2)
+      for (const [event] of projected.mock.calls)
+        expect(event).toMatchObject({ link: 'online', sessionIds: 'all', deferBackground: true })
+    } finally {
+      unsubscribe()
+      note.mockRestore()
       service.dispose()
       vi.useRealTimers()
     }

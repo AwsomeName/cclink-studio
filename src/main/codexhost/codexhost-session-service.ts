@@ -8,6 +8,11 @@ import {
 import { handoffOf, historyPage, inspectHandoff } from './codexhost-handoff'
 import { inspectCodexHostHarness } from './codexhost-probe'
 import type { CodexHostRoutes } from './codexhost-routes'
+import {
+  decideCodexHostStreamEvent,
+  readCodexHostEventLine,
+  type CodexHostStreamDecision,
+} from './codexhost-stream-events'
 import { CodexHostRetry } from './codexhost-retry'
 import { sessionKey } from './codexhost-session-key'
 import type { ParsedNewSessionAction } from '../agent-core/backends/session-open-protocol'
@@ -95,8 +100,6 @@ import {
 
 /** Without events for this long, the stream is considered stuck and reopened. */
 const STREAM_IDLE_MS = 90_000
-/** Accommodates a JSON-escaped max-length user message echoed on the NDJSON stream. */
-const MAX_EVENT_LINE_LENGTH = 8 * 1024 * 1024
 /** Reconnecting this long without success shows the machine as offline. */
 const OFFLINE_AFTER_MS = 15_000
 const STABLE_MS = 60_000
@@ -3162,12 +3165,14 @@ export class CodexHostSessionService {
         clearTimeout(idle)
         idle = setTimeout(() => attempt.abort('stream-idle'), STREAM_IDLE_MS)
         buffer += decoder.decode(value, { stream: true })
-        if (buffer.length > MAX_EVENT_LINE_LENGTH) throw new Error('event line too long')
-        let index: number
-        while ((index = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, index).trim()
-          buffer = buffer.slice(index + 1)
-          if (line) this.handleEvent(machineId, link, line, onOnline)
+        for (;;) {
+          const frame = readCodexHostEventLine(buffer)
+          if (!frame) break
+          buffer = frame.rest
+          if (frame.line) {
+            const decision = decideCodexHostStreamEvent(frame.line, link)
+            this.applyStreamEvent(machineId, link, decision, onOnline)
+          }
         }
       }
     } finally {
@@ -3177,81 +3182,49 @@ export class CodexHostSessionService {
     }
   }
 
-  private handleEvent(
+  private applyStreamEvent(
     machineId: string,
     link: MachineLink,
-    line: string,
+    decision: CodexHostStreamDecision,
     onOnline: () => void,
   ): void {
-    let event: Record<string, unknown>
-    try {
-      event = record(JSON.parse(line))
-    } catch {
+    if (decision.kind === 'ignore') return
+    if (decision.kind === 'lag-reset') {
+      link.replayThrough = undefined
+      link.lagResets = (link.lagResets ?? 0) + 1
+      link.cursor = decision.cursor
+      onOnline()
+      this.scheduleLagResync(machineId, link)
       return
     }
-    const cursor = record(event['cursor'])
-    const epoch = text(cursor['epoch'])
-    const sequence = typeof cursor['sequence'] === 'number' ? cursor['sequence'] : undefined
-    if (event['type'] === 'hello') {
-      const opened = !hasCodexHostStream(link.state)
-      const epochChanged = Boolean(link.cursor && link.cursor.epoch !== epoch)
-      const sameEpochLag = Boolean(
-        !opened &&
-        event['reset'] === true &&
-        !epochChanged &&
-        link.cursor &&
-        epoch &&
-        sequence !== undefined &&
-        sequence > link.cursor.sequence,
-      )
-      if (sameEpochLag) {
-        link.replayThrough = undefined
-        link.lagResets = (link.lagResets ?? 0) + 1
-        link.cursor = { epoch: epoch!, sequence: sequence! }
-        onOnline()
-        this.scheduleLagResync(machineId, link)
-        return
-      }
-      const reset = event['reset'] === true || epochChanged
-      if (reset) {
+    if (decision.kind === 'reset' || decision.kind === 'hello') {
+      const { epoch, refreshSessions, refreshFiles } = decision
+      if (decision.kind === 'reset') {
         this.clearLagResync(link)
         link.replayThrough = undefined
         link.resets = (link.resets ?? 0) + 1
       }
-      const refreshFiles = Boolean(reset || (opened && link.retries > 0))
-      if (reset || opened) {
+      if (refreshSessions) {
         if (refreshFiles) this.options.invalidateFileAccess?.(machineId)
         link.recent = link.supportsKnownTurns && epoch ? new SnapshotTurns(epoch) : undefined
         for (const [id, runtime] of this.runtimes)
           if (runtime.history && this.machineOf(id) === machineId) runtime.history = undefined
       }
       onOnline()
-      // hello's cursor is the end of a replay: keep the old one until the replay was handled.
-      if ((reset || !link.cursor) && epoch && sequence !== undefined)
-        link.cursor = { epoch, sequence }
+      if (decision.cursorToSet) link.cursor = decision.cursorToSet
       this.setLinkState(
         machineId,
         link,
         link.state === 'checking' ? 'checking' : 'online',
-        reset || opened ? 'all' : [],
+        refreshSessions ? 'all' : [],
         refreshFiles,
       )
       for (const id of this.runtimes.keys()) this.schedulePendingRead(id, machineId)
       return
     }
-    if (event['type'] !== 'changed') return
-    // The old stream kept delivering while the new route was being verified.
-    // Ignore only the overlap from that same Host generation.
-    if (link.replayThrough && epoch && sequence !== undefined) {
-      if (epoch === link.replayThrough.epoch && sequence <= link.replayThrough.sequence) return
-      link.replayThrough = undefined
-    }
-    if (epoch && sequence !== undefined) link.cursor = { epoch, sequence }
-    const threadId = text(event['threadId'])
-    const method = text(event['method'])
-    const isApprovalEvent = /approval|interaction|request|question/i.test(method ?? '')
-    const isFollowUpEvent =
-      method === 'turn/completed' || method === 'turn/started' || isApprovalEvent
+    if (decision.clearReplayThrough) link.replayThrough = undefined
+    if (decision.cursorToSet) link.cursor = decision.cursorToSet
+    const { threadId, method, isApprovalEvent, isFollowUpEvent } = decision
     const owners = threadId ? this.owners(threadId, machineId) : []
     const fullChat =
       this.options.permissionMode?.() === 'full' && this.options.store.isChatEnabled(machineId)
@@ -3273,11 +3246,9 @@ export class CodexHostSessionService {
         }
     }
     // Other clients' Threads may be new here, or may have moved in the list.
-    if (!link.deferBackground) this.directory.noteEvent(machineId, noteMethod)
-    if (threadId && owners.length) {
-      const immediate = isFollowUpEvent || Boolean(method && /^(?:thread|turn)\//.test(method))
-      this.emitContentChange(machineId, link, threadId, immediate)
-    }
+    if (decision.noteDirectory) this.directory.noteEvent(machineId, noteMethod)
+    if (threadId && owners.length)
+      this.emitContentChange(machineId, link, threadId, decision.immediate)
   }
 
   private setLinkState(
