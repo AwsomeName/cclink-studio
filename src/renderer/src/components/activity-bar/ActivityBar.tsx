@@ -83,9 +83,7 @@ interface ActivityBarItem {
   hint?: string
 }
 const FILE_ENTRY: ActivityBarItem = { id: 'files', Icon: ActivityFilesIcon, label: '文件' }
-const COMMON_ENTRIES: ActivityBarItem[] = [
-  { id: 'handoffs', Icon: ActivityAffairsIcon, label: '交办' },
-]
+const HANDOFF_ENTRY: ActivityBarItem = { id: 'handoffs', Icon: ActivityAffairsIcon, label: '交办' }
 const TOOL_ENTRIES: ActivityBarItem[] = [
   { id: 'terminal', Icon: ActivityTerminalIcon, label: '终端记录' },
   { id: 'operations', Icon: ActivityWebAccountsIcon, label: '网站与账号' },
@@ -492,16 +490,15 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
         open: () => showWorkspaceHome(activeRef, 'user', 'progress'),
       })
   }
-  for (const item of COMMON_ENTRIES)
-    entries.push({
-      ...panel(item),
-      locked: true,
-      reason: activeRef.kind === 'remote' ? '远程项目暂不支持运行本地交办' : undefined,
-      badge:
-        activeRef.kind !== 'remote' && item.id === 'handoffs' && total > 0 ? (
-          <span className="activity-handoff-dot" aria-hidden="true" title="本项目有交办待处理" />
-        ) : undefined,
-    })
+  entries.push({
+    ...panel(HANDOFF_ENTRY),
+    locked: true,
+    reason: activeRef.kind === 'remote' ? '远程项目暂不支持运行本地交办' : undefined,
+    badge:
+      activeRef.kind !== 'remote' && total > 0 ? (
+        <span className="activity-handoff-dot" aria-hidden="true" title="本项目有交办待处理" />
+      ) : undefined,
+  })
   if (projectTools)
     entries.push({
       id: 'new-terminal',

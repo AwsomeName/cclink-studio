@@ -1,5 +1,4 @@
 import React, { useRef, useEffect, useId, useLayoutEffect, useState } from 'react'
-import { flushSync } from 'react-dom'
 import { FloatingSurface } from '../common/FloatingSurface'
 import {
   IconSearch,
@@ -140,7 +139,6 @@ export interface Capability extends Placement {
   waiting?: number
   pending?: { path: string; title: string; open: () => void }[]
   open: (fromMenu: boolean) => void
-  direct?: React.ReactElement
 }
 interface Props {
   entries: Capability[]
@@ -238,7 +236,6 @@ function Directory({
   }
   function tile(item: Capability, fromMenu = false, fixed = true) {
     const { id, Icon, label, short, locked, active, waiting = 0 } = item
-    if (!fromMenu && item.direct) return item.direct
     return (
       <ActivityButton
         key={id}
@@ -343,11 +340,7 @@ function Directory({
                   onClick={() => {
                     if (generation !== useWorkspaceStore.getState().generation) return
                     close()
-                    if (folded) {
-                      if (!item.direct) return item.open(true)
-                      // Its own popup needs a visible tile to anchor to.
-                      flushSync(toggle)
-                    }
+                    if (folded) return item.open(true)
                     const direct = grid.current?.querySelector<HTMLButtonElement>(
                       `[data-capability="${id}"]`,
                     )
