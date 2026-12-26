@@ -27,13 +27,13 @@ export function CclinkPairingDialog({ onClose, onBrowse }: PairingProps): React.
   const error = useCclinkStore((s) => s.error)
   const initialized = useCclinkStore((s) => s.initialized)
   const timComponent = useCclinkTimComponent()
-  const connectWithComponent = async (): Promise<void> => {
+  const ensureTimComponentReady = async (): Promise<boolean> => {
     const latest = (await timComponent.refresh()) ?? timComponent.status
-    const needsInstall = latest !== null && latest.health !== 'healthy'
-    if (needsInstall) {
-      const ok = await timComponent.install(latest.health === 'damaged')
-      if (!ok) return
-    }
+    if (!latest || latest.health === 'healthy') return true
+    return timComponent.install(latest.health === 'damaged')
+  }
+  const connectWithComponent = async (): Promise<void> => {
+    if (!(await ensureTimComponentReady())) return
     await useCclinkStore.getState().connectRealtime('register-device')
   }
   useEffect(() => {
@@ -136,11 +136,7 @@ export function CclinkPairingDialog({ onClose, onBrowse }: PairingProps): React.
             <CclinkPhoneForm
               remote
               needsComponent={timComponent.needsInstall}
-              ensureRealtimeComponent={
-                timComponent.needsInstall
-                  ? () => timComponent.install(timComponent.status?.health === 'damaged')
-                  : undefined
-              }
+              ensureRealtimeComponent={ensureTimComponentReady}
             />
           )}
         </>

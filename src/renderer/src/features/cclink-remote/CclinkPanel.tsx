@@ -42,15 +42,17 @@ export function CclinkWorkspacePicker({
     !state.serversStale &&
     state.servers.find((s) => s.id === selection && s.status === 'online')
   const [confirmConnection, setConfirmConnection] = useState(false)
+  const [dismissedRecovery, setDismissedRecovery] = useState(false)
   const [adding, setAdding] = useState(false)
 
-  const connectWithComponent = async (): Promise<void> => {
+  const ensureTimComponentReady = async (): Promise<boolean> => {
     const latest = (await timComponent.refresh()) ?? timComponent.status
-    const needsInstall = latest !== null && latest.health !== 'healthy'
-    if (needsInstall) {
-      const ok = await timComponent.install(latest.health === 'damaged')
-      if (!ok) return
-    }
+    if (!latest || latest.health === 'healthy') return true
+    return timComponent.install(latest.health === 'damaged')
+  }
+
+  const connectWithComponent = async (): Promise<void> => {
+    if (!(await ensureTimComponentReady())) return
     await state.connectRealtime('register-device')
   }
 
@@ -87,6 +89,10 @@ export function CclinkWorkspacePicker({
     void timComponent.refresh()
   }, [state.realtime.state, state.realtime.code, timComponent.refresh])
 
+  useEffect(() => {
+    if (state.realtime.code === 'TIM_COMPONENT_REQUIRED') setDismissedRecovery(false)
+  }, [state.realtime.code])
+
   if (!state.initialized || (state.loading && !state.service)) {
     return <div className="cclink-panel-state">正在检查 CCLink 远程服务…</div>
   }
@@ -119,7 +125,9 @@ export function CclinkWorkspacePicker({
               实时通信组件：
               {timComponent.status.health === 'healthy'
                 ? `已安装 v${timComponent.status.installedVersion ?? timComponent.status.constrainedVersion}（独立子进程）`
-                : '未安装（首次连接时按需下载）'}
+                : timComponent.status.health === 'damaged'
+                  ? '组件校验异常（连接时将重新下载修复）'
+                  : '未安装（首次连接时按需下载）'}
             </span>
             <button
               type="button"
@@ -149,11 +157,7 @@ export function CclinkWorkspacePicker({
         <CclinkPhoneForm
           remote
           needsComponent={timComponent.needsInstall}
-          ensureRealtimeComponent={
-            timComponent.needsInstall
-              ? () => timComponent.install(timComponent.status?.health === 'damaged')
-              : undefined
-          }
+          ensureRealtimeComponent={ensureTimComponentReady}
         />
         {configuration && (
           <button className="settings-secondary-btn" onClick={() => setConfirmConnection(false)}>
@@ -182,7 +186,7 @@ export function CclinkWorkspacePicker({
     configuration &&
     state.realtime.state !== 'online' &&
     !confirmConnection &&
-    !missingForRecovery
+    (!missingForRecovery || dismissedRecovery)
   ) {
     return (
       <>
@@ -213,7 +217,9 @@ export function CclinkWorkspacePicker({
               实时通信组件：
               {timComponent.status.health === 'healthy'
                 ? `已安装 v${timComponent.status.installedVersion ?? timComponent.status.constrainedVersion}（独立子进程）`
-                : '未安装（首次连接时按需下载）'}
+                : timComponent.status.health === 'damaged'
+                  ? '组件校验异常（连接时将重新下载修复）'
+                  : '未安装（首次连接时按需下载）'}
             </span>
             <button
               type="button"
@@ -268,7 +274,10 @@ export function CclinkWorkspacePicker({
           <button
             className="settings-secondary-btn"
             disabled={connectBusy}
-            onClick={() => setConfirmConnection(false)}
+            onClick={() => {
+              setConfirmConnection(false)
+              setDismissedRecovery(true)
+            }}
           >
             取消
           </button>
