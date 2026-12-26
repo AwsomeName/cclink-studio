@@ -1218,8 +1218,47 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       readsStarted.get(sessionId) === ticket &&
       (readsLanded.get(sessionId) ?? 0) < ticket
     )
-      result = await read(true)
-    if ((readsLanded.get(sessionId) ?? 0) > ticket) return
+      result = await read(recent)
+    if ((readsLanded.get(sessionId) ?? 0) > ticket) {
+      // A slow full-history read may finish after a newer recent-only streaming refresh landed.
+      // Keep the fresher tail/interactions intact and only prepend the missing older turns.
+      if (!recent && result.success && !result.value.historyIncomplete) {
+        const current = get().views[sessionId]
+        const incoming = result.value.session
+        if (
+          current?.historyIncomplete &&
+          !get().restoring[sessionId] &&
+          current.epoch &&
+          current.epoch === result.value.epoch &&
+          incoming.id === sessionId &&
+          current.session.machineId === incoming.machineId &&
+          current.session.workspacePath === incoming.workspacePath
+        ) {
+          const index = result.value.turns.findIndex((turn) => turn.id === current.turns[0]?.id)
+          if (index >= 0) {
+            set((state) => {
+              const latest = state.views[sessionId]
+              if (!latest?.historyIncomplete || latest.epoch !== result.value.epoch) return state
+              const latestIndex = result.value.turns.findIndex(
+                (turn) => turn.id === latest.turns[0]?.id,
+              )
+              if (latestIndex < 0) return state
+              return {
+                views: {
+                  ...state.views,
+                  [sessionId]: {
+                    ...latest,
+                    turns: [...result.value.turns.slice(0, latestIndex), ...latest.turns],
+                    historyIncomplete: undefined,
+                  },
+                },
+              }
+            })
+          }
+        }
+      }
+      return
+    }
     readsLanded.set(sessionId, ticket)
     if (result.success) {
       const incoming = result.value.session

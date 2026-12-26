@@ -992,24 +992,23 @@ function CodexHostController({
     })
   const olderHistoryLoads = useRef(new Map<string, { inFlight: boolean; cooldownUntil: number }>())
   const canLoadOlderHistory = Boolean(
-    view?.historyIncomplete && connected && !viewError && sessionId,
+    view?.historyIncomplete && connected && !awaitingRead && !viewError && sessionId,
   )
   const loadOlderHistory = useCallback(() => {
     if (!canLoadOlderHistory || !sessionId) return
+    const store = useCodexHostSessionStore.getState()
+    if (!store.views[sessionId]?.historyIncomplete || store.awaitingRead[sessionId]) return
     const current = olderHistoryLoads.current.get(sessionId)
     if (current && (current.inFlight || Date.now() < current.cooldownUntil)) return
     olderHistoryLoads.current.set(sessionId, { inFlight: true, cooldownUntil: 0 })
-    void useCodexHostSessionStore
-      .getState()
-      .loadSession(sessionId)
-      .finally(() => {
-        const stillIncomplete =
-          useCodexHostSessionStore.getState().views[sessionId]?.historyIncomplete === true
-        olderHistoryLoads.current.set(sessionId, {
-          inFlight: false,
-          cooldownUntil: stillIncomplete ? Date.now() + 2000 : 0,
-        })
+    void store.loadSession(sessionId).finally(() => {
+      const stillIncomplete =
+        useCodexHostSessionStore.getState().views[sessionId]?.historyIncomplete === true
+      olderHistoryLoads.current.set(sessionId, {
+        inFlight: false,
+        cooldownUntil: stillIncomplete ? Date.now() + 2000 : 0,
       })
+    })
   }, [canLoadOlderHistory, sessionId])
   if (lastTurn?.state === 'running-elsewhere')
     notices.push({

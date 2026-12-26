@@ -1120,4 +1120,70 @@ describe('CodexHost session store', () => {
       vi.useRealTimers()
     }
   })
+
+  it('prepends older turns from a slower full-history read onto a newer recent refresh and preserves full STALE retries', async () => {
+    const resolvers: Array<(value: unknown) => void> = []
+    const readSession = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve)
+        }),
+    )
+    vi.stubGlobal('window', {
+      cclinkStudio: { codexHostWorkspace: { readSession } },
+    })
+
+    const store = useCodexHostSessionStore.getState()
+    const full = store.loadSession('th-full')
+    const concurrentRecent = store.loadSession('th-full', true)
+    expect(readSession).toHaveBeenNthCalledWith(1, { sessionId: 'th-full' })
+    expect(readSession).toHaveBeenNthCalledWith(2, { sessionId: 'th-full', recent: true })
+
+    const base = {
+      ...view(0),
+      epoch: 'e1',
+      session: { ...view(0).session, id: 'th-full' },
+    }
+    // Newer recent-only streaming refresh lands first with fresher tail + historyIncomplete: true.
+    resolvers[1]!({
+      success: true,
+      value: {
+        ...base,
+        historyIncomplete: true,
+        turns: [
+          { id: 't2', state: 'completed', items: [{ id: 'u2', kind: 'user', text: 'second' }] },
+          { id: 't3', state: 'running', items: [{ id: 'u3', kind: 'user', text: 'streaming' }] },
+        ],
+      },
+    })
+    await concurrentRecent
+    expect(useCodexHostSessionStore.getState().views['th-full']?.historyIncomplete).toBe(true)
+
+    // Slower full-history read finishes afterwards: prepends t1 without clobbering fresher t3.
+    resolvers[0]!({
+      success: true,
+      value: {
+        ...base,
+        turns: [
+          { id: 't1', state: 'completed', items: [{ id: 'u1', kind: 'user', text: 'older' }] },
+          { id: 't2', state: 'completed', items: [{ id: 'u2', kind: 'user', text: 'second' }] },
+        ],
+      },
+    })
+    await full
+    const merged = useCodexHostSessionStore.getState().views['th-full']
+    expect(merged?.historyIncomplete).toBeUndefined()
+    expect(merged?.turns.map((turn) => turn.id)).toEqual(['t1', 't2', 't3'])
+
+    // A STALE error during a full-history read retries as a full read, not recent-only.
+    readSession.mockClear()
+    resolvers.length = 0
+    const retryFull = store.loadSession('th-full')
+    expect(readSession).toHaveBeenNthCalledWith(1, { sessionId: 'th-full' })
+    resolvers[0]!({ success: false, error: { code: 'STALE', message: 'stale' } })
+    await vi.waitFor(() => expect(readSession).toHaveBeenCalledTimes(2))
+    expect(readSession).toHaveBeenNthCalledWith(2, { sessionId: 'th-full' })
+    resolvers[1]!({ success: true, value: base })
+    await retryFull
+  })
 })
