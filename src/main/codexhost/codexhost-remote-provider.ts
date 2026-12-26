@@ -169,6 +169,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       lastDisconnect?: string
       lastSend?: string
       resets?: number
+      lagResets?: number
     },
   ) {
     return this.options.connections.list().map(({ id }, index) => {
@@ -187,6 +188,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         `officePreview=${manifest?.officePreview ?? '?'}`,
         `reconnectAttempts=${link.retries}`,
         `resets=${link.resets ?? 0}`,
+        `lagResets=${link.lagResets ?? 0}`,
         `disconnect=${link.lastDisconnect ?? '-'}`,
         `send=${link.lastSend ?? '-'}`,
       ].join(' · ')

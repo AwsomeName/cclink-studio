@@ -19,6 +19,7 @@ import {
 import type { CodexHostConnection } from './codexhost-connection-store'
 import { CodexHostSessionService, harnessRoute } from './codexhost-session-service'
 import { CodexHostSessionStore } from './codexhost-session-store'
+import { RelayFailure } from './relay-v2-transport'
 
 const MACHINE = '0b7f6c62-55a5-4a0d-9d7e-2f5a7f0c1a11'
 const connection: CodexHostConnection = {
@@ -3599,6 +3600,179 @@ describe('CodexHostSessionService', () => {
       expect(parseCodexHostSessionChangedEvent(events[0])?.urgent).toBeUndefined()
       await vi.advanceTimersByTimeAsync(200)
       expect(events).toHaveLength(5)
+    } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('coalesces in-band same-epoch lag resets without reloading files, wiping turn cache, or aborting in-flight reads', async () => {
+    vi.useFakeTimers()
+    const invalidateFileAccess = vi.fn()
+    const localEvents: CodexHostSessionChangedEvent[] = []
+    const localService = new CodexHostSessionService({
+      connections: {
+        list: () => [],
+        get: (id) => (id === MACHINE ? connection : null),
+      },
+      store,
+      emit: (event) => localEvents.push(event),
+      createClient: () => client as unknown as CodexHostClient,
+      invalidateFileAccess,
+      random: () => 0.5,
+    })
+    let push!: (event: Record<string, unknown>) => void
+    try {
+      store.upsert({
+        id: 'th1',
+        harness: 'codex',
+        workspacePath: ref.path,
+        machineId: MACHINE,
+        title: 'stream',
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      Object.assign(client, { supportsKnownTurns: true })
+      client.openEvents.mockResolvedValueOnce(
+        new ReadableStream({
+          start(controller) {
+            const encoder = new TextEncoder()
+            push = (event) => controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'))
+            push({ type: 'hello', version: 1, reset: true, cursor: { epoch: 'e1', sequence: 1 } })
+          },
+        }),
+      )
+      localService.watch([MACHINE])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(invalidateFileAccess).toHaveBeenCalledTimes(1)
+
+      const doneTurn = {
+        id: 'past',
+        status: 'completed',
+        startedAt: 0,
+        fingerprint: 'fp-1',
+        items: [{ type: 'agentMessage', id: 'a1', text: 'cached' }],
+      }
+      client.snapshot.mockResolvedValueOnce({
+        thread: { id: 'th1', cwd: ref.path },
+        cursor: { epoch: 'e1', sequence: 2 },
+        turnsPage: { data: [doneTurn] },
+      })
+      await localService.readSession('th1', false)
+      expect(client.snapshot).toHaveBeenLastCalledWith('th1', { knownTurns: [] })
+
+      let releaseRead!: (value: unknown) => void
+      client.snapshot.mockReturnValueOnce(
+        new Promise((resolve) => {
+          releaseRead = resolve
+        }),
+      )
+      const inFlight = localService.readSession('th1', false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(client.snapshot).toHaveBeenLastCalledWith('th1', {
+        knownTurns: [{ id: 'past', fingerprint: 'fp-1' }],
+      })
+
+      localEvents.length = 0
+      invalidateFileAccess.mockClear()
+
+      // Burst of 5 in-band same-epoch lag resets with advancing sequence numbers.
+      for (const sequence of [20, 45, 70, 95, 120]) {
+        push({ type: 'hello', version: 1, reset: true, cursor: { epoch: 'e1', sequence } })
+      }
+      await vi.advanceTimersByTimeAsync(0)
+
+      // Leading sync emits once without refreshFiles, does not invalidate file access, and keeps in-flight read alive.
+      expect(invalidateFileAccess).not.toHaveBeenCalled()
+      expect(localEvents).toHaveLength(1)
+      expect(localEvents[0]).toMatchObject({ link: 'online', sessionIds: 'all' })
+      expect(localEvents[0]?.refreshFiles).toBeUndefined()
+      expect(localService.linkDiagnostics(MACHINE)).toMatchObject({
+        resets: 1,
+        lagResets: 5,
+      })
+
+      releaseRead({
+        thread: { id: 'th1', cwd: ref.path },
+        cursor: { epoch: 'e1', sequence: 120 },
+        turnsPage: { data: [{ ...doneTurn, unchanged: true, items: [] }] },
+      })
+      const view = await inFlight
+      expect(view.turns[0]?.items[0]).toMatchObject({ text: 'cached' })
+
+      // Trailing coalesced sync fires once after the 1500 ms cooldown.
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(localEvents).toHaveLength(2)
+      expect(localEvents[1]?.refreshFiles).toBeUndefined()
+      expect(invalidateFileAccess).not.toHaveBeenCalled()
+
+      // SnapshotTurns cache is still warm after the same-epoch lag resets.
+      client.snapshot.mockResolvedValueOnce({
+        thread: { id: 'th1', cwd: ref.path },
+        cursor: { epoch: 'e1', sequence: 121 },
+        turnsPage: { data: [{ ...doneTurn, unchanged: true, items: [] }] },
+      })
+      await localService.readSession('th1', false)
+      expect(client.snapshot).toHaveBeenLastCalledWith('th1', {
+        knownTurns: [{ id: 'past', fingerprint: 'fp-1' }],
+      })
+
+      // A genuine epoch change still triggers full reset, file refresh, and cache clear.
+      push({ type: 'hello', version: 1, reset: true, cursor: { epoch: 'e2', sequence: 1 } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(invalidateFileAccess).toHaveBeenCalledTimes(1)
+      expect(localEvents.at(-1)).toMatchObject({
+        link: 'online',
+        sessionIds: 'all',
+        refreshFiles: true,
+      })
+      expect(localService.linkDiagnostics(MACHINE)).toMatchObject({
+        resets: 2,
+        lagResets: 5,
+      })
+      client.snapshot.mockResolvedValueOnce({
+        thread: { id: 'th1', cwd: ref.path },
+        cursor: { epoch: 'e2', sequence: 1 },
+        turnsPage: { data: [doneTurn] },
+      })
+      await localService.readSession('th1', false)
+      expect(client.snapshot).toHaveBeenLastCalledWith('th1', { knownTurns: [] })
+    } finally {
+      localService.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['relay backpressure', new RelayFailure('backpressure'), 'stream-relay-backpressure'],
+    ['relay offline', new RelayFailure('offline'), 'stream-relay-offline'],
+    ['oversized NDJSON line', new Error('event line too long'), 'stream-line-too-long'],
+    [
+      'socket reset cause code',
+      Object.assign(new TypeError('terminated'), { cause: { code: 'ECONNRESET' } }),
+      'stream-econnreset',
+    ],
+    ['terminated fetch stream', new TypeError('terminated'), 'stream-terminated'],
+  ])('classifies stream disconnect for %s as %s', async (_label, failure, expected) => {
+    vi.useFakeTimers()
+    try {
+      client.openEvents
+        .mockResolvedValueOnce(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  JSON.stringify({ type: 'hello', cursor: { epoch: 'e1', sequence: 1 } }) + '\n',
+                ),
+              )
+              controller.error(failure)
+            },
+          }),
+        )
+        .mockResolvedValue(new ReadableStream())
+      service.watch([MACHINE])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(service.linkDiagnostics(MACHINE).lastDisconnect).toBe(expected)
     } finally {
       service.dispose()
       vi.useRealTimers()

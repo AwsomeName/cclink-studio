@@ -740,10 +740,17 @@ describe('P2 workspace files', () => {
     })
     await service.listProjects(MACHINE)
     const report = service
-      .diagnosticLines(() => ({ ...injected, state: 'reconnecting', retries: 3 }))
+      .diagnosticLines(() => ({
+        ...injected,
+        state: 'reconnecting',
+        retries: 3,
+        resets: 1,
+        lagResets: 138,
+        lastDisconnect: 'stream-relay-backpressure',
+      }))
       .join()
     expect(report).toContain(
-      'state=reconnecting · version=0.37.1 · epoch=? · workspaceFiles=true · officePreview=true · reconnectAttempts=3',
+      'state=reconnecting · version=0.37.1 · epoch=? · workspaceFiles=true · officePreview=true · reconnectAttempts=3 · resets=1 · lagResets=138 · disconnect=stream-relay-backpressure',
     )
     for (const value of Object.values(injected)) expect(report.includes(value)).toBe(false)
   })

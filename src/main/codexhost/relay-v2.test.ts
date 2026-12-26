@@ -348,3 +348,51 @@ it('multiplexes a manifest, RPC and incremental NDJSON on one socket, and resets
   }
   expect(socket.terminate).toHaveBeenCalledOnce()
 })
+
+it('reports backpressure when a slow consumer fills the stream highWaterMark', async () => {
+  const a = Buffer.alloc(32, 3),
+    b = Buffer.alloc(32, 4)
+  const accept = vi
+    .spyOn(RelayHandshake.prototype, 'accept')
+    .mockReturnValue(new RelayChannel(a, b, true))
+  const peer = new RelayChannel(b, a, true)
+  const socket = {
+    readyState: 1,
+    bufferedAmount: 0,
+    terminate: vi.fn(),
+    send: vi.fn(),
+    onmessage: (_event: { data: Buffer | string }) => {},
+  }
+  const relayTransport = new RelayV2Transport(
+    origin,
+    token,
+    () => socket as unknown as WebSocket & { terminate(): void },
+  )
+  const client = new CodexHostClient({ origin, token, relayTransport })
+  try {
+    const events = client.openEvents(undefined, new AbortController().signal)
+    socket.onmessage({ data: '{"type":"paired"}' })
+    socket.onmessage({ data: Buffer.of(2) })
+    socket.onmessage({
+      data: peer.encode(19, 1, Buffer.from('{"status":200,"headers":{}}')),
+    })
+    const stream = await events
+    // Exceed the 4 MiB highWaterMark without reading from the stream.
+    const chunk = Buffer.alloc(1024 * 1024, 97)
+    for (let i = 0; i < 5; i++) socket.onmessage({ data: peer.encode(20, 1, chunk) })
+    const reader = stream.getReader()
+    let caught: unknown
+    try {
+      for (;;) {
+        const next = await reader.read()
+        if (next.done) break
+      }
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({ name: 'Error', reason: 'backpressure' })
+  } finally {
+    relayTransport.dispose()
+    accept.mockRestore()
+  }
+})

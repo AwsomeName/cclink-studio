@@ -63,11 +63,13 @@ import {
   CodexHostIdentityError,
   verifyCodexHostRpc,
   CodexHostError,
+  networkCodeOf,
   record,
   text,
   type CodexHostEventCursor,
   type CodexHostClientOptions,
 } from './codexhost-client'
+import { RelayFailure } from './relay-v2-transport'
 import type { CodexHostConnection } from './codexhost-connection-store'
 import type { CodexHostConnections } from './codexhost-remote-provider'
 import { parseCodexHostOrigin } from './codexhost-origin'
@@ -104,6 +106,8 @@ const HISTORY_TTL_MS = 5 * 60_000
 const LISTING_GRACE_MS = 120_000
 /** Coalesce high-frequency streaming deltas per machine so renderer IPC is not flooded. */
 const CONTENT_NOTIFY_MS = 100
+/** Coalesce repeated in-band same-epoch lag resets so recovery does not self-amplify. */
+const LAG_RESET_NOTIFY_MS = 1500
 /** An unfinished turn this fresh is taken for one running in another client, not a dead one. */
 const ELSEWHERE_MS = 30 * 60_000
 /** Codex modes that stay inside a sandbox; any other may act without asking. */
@@ -152,6 +156,7 @@ interface MachineLink {
   lastManual?: number
   localOffline?: boolean
   resets?: number
+  lagResets?: number
   handoffReady?: boolean
   supportsKnownTurns?: boolean
   recent?: SnapshotTurns
@@ -169,6 +174,8 @@ interface MachineLink {
   timer?: ReturnType<typeof setTimeout>
   contentNotifyTimer?: ReturnType<typeof setTimeout>
   contentNotifyIds?: Set<string>
+  lagResyncTimer?: ReturnType<typeof setTimeout>
+  lagResyncPending?: boolean
 }
 
 interface OwnedTurn {
@@ -557,6 +564,7 @@ export class CodexHostSessionService {
       lastDisconnect: link?.lastDisconnect,
       lastSend: link?.lastSend,
       resets: link?.resets ?? 0,
+      lagResets: link?.lagResets ?? 0,
     }
   }
 
@@ -2835,6 +2843,7 @@ export class CodexHostSessionService {
     clearTimeout(link.offlineTimer)
     if (link.timer) clearTimeout(link.timer)
     this.clearContentNotify(link)
+    this.clearLagResync(link)
     this.links.delete(machineId)
     this.directory.pause(machineId)
   }
@@ -2843,6 +2852,48 @@ export class CodexHostSessionService {
     if (link.contentNotifyTimer) clearTimeout(link.contentNotifyTimer)
     link.contentNotifyTimer = undefined
     link.contentNotifyIds = undefined
+  }
+
+  private clearLagResync(link: MachineLink): void {
+    if (link.lagResyncTimer) clearTimeout(link.lagResyncTimer)
+    link.lagResyncTimer = undefined
+    link.lagResyncPending = false
+  }
+
+  private flushLagResync(machineId: string, link: MachineLink): void {
+    link.contentNotifyIds = undefined
+    if (!link.deferBackground) this.directory.noteEvent(machineId, 'thread/started')
+    this.notifyChange({
+      machineId,
+      link: link.state,
+      sessionIds: 'all',
+    })
+    for (const id of this.runtimes.keys()) this.schedulePendingRead(id, machineId)
+  }
+
+  private scheduleLagResync(machineId: string, link: MachineLink): void {
+    if (link.lagResyncTimer) {
+      link.lagResyncPending = true
+      return
+    }
+    this.flushLagResync(machineId, link)
+    const arm = () => {
+      link.lagResyncTimer = setTimeout(() => {
+        link.lagResyncTimer = undefined
+        const pending = link.lagResyncPending
+        link.lagResyncPending = false
+        if (
+          !pending ||
+          this.disposed ||
+          this.links.get(machineId) !== link ||
+          !hasCodexHostStream(link.state)
+        )
+          return
+        this.flushLagResync(machineId, link)
+        arm()
+      }, LAG_RESET_NOTIFY_MS)
+    }
+    arm()
   }
 
   private armContentNotifyCooldown(machineId: string, link: MachineLink): void {
@@ -3020,13 +3071,7 @@ export class CodexHostSessionService {
         if (this.links.get(machineId) !== link || link.controller.signal.aborted) return
         const reason: unknown = attempt.signal.reason
         const error = reason instanceof CodexHostError ? reason : caught
-        link.lastDisconnect =
-          reason === 'local-offline' ||
-          reason === 'open-timeout' ||
-          reason === 'stream-idle' ||
-          reason === 'host-disconnected'
-            ? reason
-            : stage + '-' + (error instanceof CodexHostError ? error.code : 'error')
+        link.lastDisconnect = disconnectReasonOf(stage, reason, error)
         if (routes?.managed(machineId)) {
           routes.disconnected(connection, error, openedAt !== undefined && !link.steady)
         } else {
@@ -3149,12 +3194,31 @@ export class CodexHostSessionService {
     const epoch = text(cursor['epoch'])
     const sequence = typeof cursor['sequence'] === 'number' ? cursor['sequence'] : undefined
     if (event['type'] === 'hello') {
-      const reset = event['reset'] === true || (link.cursor && link.cursor.epoch !== epoch)
+      const opened = !hasCodexHostStream(link.state)
+      const epochChanged = Boolean(link.cursor && link.cursor.epoch !== epoch)
+      const sameEpochLag = Boolean(
+        !opened &&
+        event['reset'] === true &&
+        !epochChanged &&
+        link.cursor &&
+        epoch &&
+        sequence !== undefined &&
+        sequence > link.cursor.sequence,
+      )
+      if (sameEpochLag) {
+        link.replayThrough = undefined
+        link.lagResets = (link.lagResets ?? 0) + 1
+        link.cursor = { epoch: epoch!, sequence: sequence! }
+        onOnline()
+        this.scheduleLagResync(machineId, link)
+        return
+      }
+      const reset = event['reset'] === true || epochChanged
       if (reset) {
+        this.clearLagResync(link)
         link.replayThrough = undefined
         link.resets = (link.resets ?? 0) + 1
       }
-      const opened = !hasCodexHostStream(link.state)
       const refreshFiles = Boolean(reset || (opened && link.retries > 0))
       if (reset || opened) {
         if (refreshFiles) this.options.invalidateFileAccess?.(machineId)
@@ -3227,7 +3291,10 @@ export class CodexHostSessionService {
     const hadStream = hasCodexHostStream(link.state)
     const changed = link.state !== state
     link.state = state
-    if (!hasCodexHostStream(state)) this.clearContentNotify(link)
+    if (!hasCodexHostStream(state)) {
+      this.clearContentNotify(link)
+      this.clearLagResync(link)
+    }
     if (
       changed &&
       (state === 'incompatible' || state === 'identity-mismatch' || state === 'auth-failed')
@@ -3261,6 +3328,26 @@ export class CodexHostSessionService {
       })
     }
   }
+}
+
+// Bounded, credential-free disconnect label for framework diagnostics.
+function disconnectReasonOf(stage: string, reason: unknown, error: unknown): string {
+  if (
+    reason === 'local-offline' ||
+    reason === 'open-timeout' ||
+    reason === 'stream-idle' ||
+    reason === 'host-disconnected'
+  )
+    return reason
+  if (error instanceof CodexHostError) return `${stage}-${error.code}`
+  if (error instanceof RelayFailure) return `${stage}-relay-${error.reason}`
+  if (error instanceof Error && error.message === 'event line too long')
+    return `${stage}-line-too-long`
+  const code = networkCodeOf(error)
+  if (code) return `${stage}-${code.toLowerCase().replaceAll('_', '-')}`
+  if (error instanceof Error && error.name === 'TypeError' && /terminated/i.test(error.message))
+    return `${stage}-terminated`
+  return `${stage}-error`
 }
 
 // Delegate decisions without inventing a user's preferences, passwords or consent.

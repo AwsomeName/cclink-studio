@@ -833,9 +833,11 @@ function retryAfterOf(response: Response): number {
     : DEFAULT_RETRY_AFTER_SEC
 }
 
-function networkCodeOf(error: unknown): string | undefined {
+export function networkCodeOf(error: unknown): string | undefined {
+  const direct = error instanceof Error ? (error as { code?: unknown }).code : undefined
+  if (typeof direct === 'string' && /^[A-Z][A-Z0-9_]{1,31}$/.test(direct)) return direct
   const cause = error instanceof Error ? (error.cause as { code?: unknown } | undefined) : undefined
-  return cause && typeof cause.code === 'string' && /^[A-Z_]{2,32}$/.test(cause.code)
+  return cause && typeof cause.code === 'string' && /^[A-Z][A-Z0-9_]{1,31}$/.test(cause.code)
     ? cause.code
     : undefined
 }
@@ -863,6 +865,10 @@ function relayError(error: RelayFailure) {
     return new CodexHostError('protocol', 'Relay v2 主机身份或协议校验失败')
   return new CodexHostError(
     'unreachable',
-    error.reason === 'offline' ? 'Relay v2 主机离线' : 'Relay v2 连接中断',
+    error.reason === 'offline'
+      ? 'Relay v2 主机离线'
+      : error.reason === 'backpressure'
+        ? 'Relay v2 数据流积压中断'
+        : 'Relay v2 连接中断',
   )
 }

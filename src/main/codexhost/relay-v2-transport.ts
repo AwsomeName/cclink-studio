@@ -67,7 +67,9 @@ function dial(url: string, pin: string | null): Socket {
 }
 
 export class RelayFailure extends Error {
-  constructor(readonly reason: 'auth' | 'offline' | 'busy' | 'protocol' | 'closed') {
+  constructor(
+    readonly reason: 'auth' | 'offline' | 'busy' | 'protocol' | 'closed' | 'backpressure',
+  ) {
     super('Relay v2 ' + reason)
   }
 }
@@ -309,7 +311,7 @@ export class RelayV2Transport {
       stream.sink = sink
       stream.resolve(response)
     } else if (kind === frame.data && stream.sink) {
-      if ((stream.sink.desiredSize ?? 0) < body.length) return this.cancel(id)
+      if ((stream.sink.desiredSize ?? 0) < body.length) return this.cancel(id, 'backpressure')
       stream.sink.enqueue(body)
     } else if (kind === frame.end && stream.sink) this.finish(id)
     else throw new RelayFailure('protocol')
