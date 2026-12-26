@@ -205,4 +205,40 @@ describe('TimWorkerAdapter + isolated tim-worker', () => {
     expect(release).toHaveBeenCalledOnce()
     expect(forkWorker).not.toHaveBeenCalled()
   })
+
+  it('releases lease when forkWorker throws synchronously and deduplicates concurrent logout calls', async () => {
+    const releaseOnThrow = vi.fn()
+    const failingAdapter = new TimWorkerAdapter({
+      acquireSdkEntry: async () => ({ entryPath: '/verified/index.js', release: releaseOnThrow }),
+      forkWorker: () => {
+        throw new Error('fork boom')
+      },
+    })
+    await expect(
+      failingAdapter.login({ sdkAppId: 1400001, userId: 'u1', userSig: 'sig' }),
+    ).rejects.toThrow('fork boom')
+    expect(releaseOnThrow).toHaveBeenCalledOnce()
+
+    const release = vi.fn()
+    const innerLogout = vi.fn(() => new Promise<void>((resolve) => setTimeout(resolve, 25)))
+    const mockInner: TimAdapter = {
+      login: async () => undefined,
+      logout: innerLogout,
+      sendCustomMessage: async () => undefined,
+      onCustomMessage: () => () => undefined,
+      onStatus: () => () => undefined,
+    }
+    const adapter = new TimWorkerAdapter({
+      acquireSdkEntry: async () => ({ entryPath: '/verified/index.js', release }),
+      forkWorker: () => createLinkedWorkerHarness(() => mockInner),
+    })
+    const statuses: Array<'online' | 'offline'> = []
+    adapter.onStatus((status) => statuses.push(status))
+
+    await adapter.login({ sdkAppId: 1400001, userId: 'u1', userSig: 'sig' })
+    await Promise.all([adapter.logout(), adapter.logout()])
+    expect(innerLogout).toHaveBeenCalledOnce()
+    expect(release).toHaveBeenCalledOnce()
+    expect(statuses.filter((s) => s === 'offline')).toHaveLength(1)
+  })
 })

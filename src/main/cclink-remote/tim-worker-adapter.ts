@@ -81,6 +81,7 @@ export class TimWorkerAdapter implements TimAdapter {
   private readonly statusListeners = new Set<(status: 'online' | 'offline') => void>()
   private stopping = false
   private lifecycleGeneration = 0
+  private logoutPromise: Promise<void> | null = null
 
   constructor(dependencies: TimWorkerAdapterDependencies) {
     this.acquireSdkEntry = dependencies.acquireSdkEntry
@@ -102,22 +103,22 @@ export class TimWorkerAdapter implements TimAdapter {
     }
     this.lease = acquired
     this.stopping = false
-    const child = this.forkWorker(this.workerPath)
-    this.child = child
-    child.on('message', (raw) => this.handleWorkerMessage(raw))
-    child.on('exit', (code) => {
-      if (this.child !== child) return
-      const wasStopping = this.stopping
-      this.cleanupProcessState()
-      this.rejectAllPending(
-        new Error(
-          wasStopping ? '腾讯 IM 子进程已关闭' : `腾讯 IM 隔离子进程异常退出（code ${code}）`,
-        ),
-      )
-      if (!wasStopping) this.emitStatus('offline')
-    })
-
     try {
+      const child = this.forkWorker(this.workerPath)
+      this.child = child
+      child.on('message', (raw) => this.handleWorkerMessage(raw))
+      child.on('exit', (code) => {
+        if (this.child !== child) return
+        const wasStopping = this.stopping
+        this.cleanupProcessState()
+        this.rejectAllPending(
+          new Error(
+            wasStopping ? '腾讯 IM 子进程已关闭' : `腾讯 IM 隔离子进程异常退出（code ${code}）`,
+          ),
+        )
+        if (!wasStopping) this.emitStatus('offline')
+      })
+
       await this.invoke(
         {
           id: randomUUID(),
@@ -137,25 +138,34 @@ export class TimWorkerAdapter implements TimAdapter {
 
   async logout(): Promise<void> {
     this.lifecycleGeneration += 1
+    if (this.logoutPromise) return this.logoutPromise
     const child = this.child
     if (!child) {
       this.releaseLease()
       return
     }
-    this.stopping = true
+    const operation = (async () => {
+      this.stopping = true
+      try {
+        await this.invoke({ id: randomUUID(), type: 'logout' }, 3_000)
+      } catch {
+        // Force kill below if the isolated worker does not acknowledge shutdown in time.
+      }
+      try {
+        child.kill()
+      } catch {
+        // Process may have already exited.
+      }
+      this.cleanupProcessState()
+      this.rejectAllPending(new Error('腾讯 IM 连接已关闭'))
+      this.emitStatus('offline')
+    })()
+    this.logoutPromise = operation
     try {
-      await this.invoke({ id: randomUUID(), type: 'logout' }, 3_000)
-    } catch {
-      // Force kill below if the isolated worker does not acknowledge shutdown in time.
+      await operation
+    } finally {
+      if (this.logoutPromise === operation) this.logoutPromise = null
     }
-    try {
-      child.kill()
-    } catch {
-      // Process may have already exited.
-    }
-    this.cleanupProcessState()
-    this.rejectAllPending(new Error('腾讯 IM 连接已关闭'))
-    this.emitStatus('offline')
   }
 
   async sendCustomMessage(peerId: string, payload: string): Promise<void> {
