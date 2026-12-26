@@ -1,6 +1,12 @@
 import { useLayoutEffect } from 'react'
 import { create } from 'zustand'
-import type { ProductSnapshot, ProductNode, ProductScan } from '@shared/app-development'
+import type {
+  ProductDefineAction,
+  ProductDefineResult,
+  ProductNode,
+  ProductScan,
+  ProductSnapshot,
+} from '@shared/app-development'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
@@ -26,12 +32,16 @@ const empty: ProductView = {
   selectedState: null,
   via: null,
   notice: '',
+  actionBusy: false,
+  actionFeedback: null,
   revealVersion: 0,
   conversationId: null,
   checking: true,
   onRefresh: () => {},
   onSelect: () => {},
   onSelectState: () => {},
+  onDefineAction: undefined,
+  onClearFeedback: () => {},
   onReveal: () => {},
   onOverview: () => {},
 }
@@ -48,6 +58,13 @@ function showProductPanel() {
 // through a temporary disappearance so a returning object can reclaim its draft.
 function objectKey(snapshot: ProductSnapshot, node: ProductNode) {
   return JSON.stringify([snapshot.productId, node.kind, node.featureId, node.id])
+}
+
+function isEligibleLocalConversation(chatId: string | undefined, root: string): boolean {
+  if (!chatId || isOwnerConversationId(chatId)) return false
+  const chat = useAgentStore.getState().conversations[chatId]
+  const ref = chat?.runtime.workspaceRef
+  return !!chat && !chat.archivedAt && !chat.hubSource && ref?.kind === 'local' && ref.path === root
 }
 
 function startSession(root: string, tabId: string, generation: number) {
@@ -113,6 +130,7 @@ function startSession(root: string, tabId: string, generation: number) {
       selected: node,
       selectedState: defaultState,
       via: findVia(snapshot, node),
+      actionFeedback: null,
       revealVersion: s.revealVersion + 1,
       conversationId: useAgentStore.getState().activeConversationId,
       notice: node.bindable ? '' : '仅供查看，当前对象未绑定会话',
@@ -229,11 +247,66 @@ function startSession(root: string, tabId: string, generation: number) {
       if (current()) useProduct.setState({ checking: true, notice: '正在核对产品目录…' })
     },
   )
+  const onDefineAction = async (
+    payload: Omit<ProductDefineAction, 'workspacePath'>,
+  ): Promise<ProductDefineResult | null> => {
+    const state = useProduct.getState()
+    if (!current() || state.actionBusy || state.checking) return null
+    const startedKey = state.selected?.key
+    useProduct.setState({ actionBusy: true, actionFeedback: null })
+    try {
+      const result = await window.cclinkStudio.fs.productDefineAction({
+        ...payload,
+        workspacePath: root,
+      } as ProductDefineAction)
+      if (!current()) return null
+      const stillSameNode = useProduct.getState().selected?.key === startedKey
+      let feedbackText = result.message
+      if (result.action === 'redraw' && result.prompt && stillSameNode) {
+        const agent = useAgentStore.getState()
+        const chatId = agent.activeConversationId
+        if (isEligibleLocalConversation(chatId, root)) {
+          const existing = agent.conversations[chatId]?.input ?? ''
+          if (existing.trim()) {
+            agent.setInput(`${existing.trimEnd()}\n\n---\n${result.prompt}`, chatId)
+            feedbackText = `${result.message}，指令已追加到右侧对话草稿末尾`
+          } else {
+            agent.setInput(result.prompt, chatId)
+            feedbackText = `${result.message}，指令已填入右侧 Agent 对话框`
+          }
+          showProductPanel()
+        } else {
+          feedbackText = `${result.message}（仅已落盘登记，请切到当前项目的本地会话后再发送）`
+        }
+      }
+      useProduct.setState({
+        actionBusy: false,
+        ...(stillSameNode
+          ? { actionFeedback: { tone: 'ok', text: feedbackText, action: result.action } }
+          : {}),
+      })
+      observer.refresh()
+      return result
+    } catch (error) {
+      if (!current()) return null
+      const stillSameNode = useProduct.getState().selected?.key === startedKey
+      const text = error instanceof Error ? error.message : '操作失败，请刷新后重试'
+      useProduct.setState({
+        actionBusy: false,
+        ...(stillSameNode ? { actionFeedback: { tone: 'error', text } } : {}),
+      })
+      return null
+    }
+  }
   useProduct.setState({
     ...empty,
     conversationId: useAgentStore.getState().activeConversationId,
     onSelect,
     onSelectState,
+    onDefineAction,
+    onClearFeedback: () => {
+      if (current()) useProduct.setState({ actionFeedback: null })
+    },
     onRefresh: observer.refresh,
     // Leaving an object also releases the Agent binding. Its draft stays with the object.
     onOverview: () => {

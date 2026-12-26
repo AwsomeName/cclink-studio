@@ -9,6 +9,7 @@ export const fsApi: FsApiContract = {
   getHomePath: () => invokeIpcContract(fsIpc.getHomePath),
   scanProduct: (root, scanId) => invokeIpcContract(fsIpc.scanProduct, root, scanId),
   cancelProductScan: (scanId) => invokeIpcContract(fsIpc.cancelProductScan, scanId),
+  productDefineAction: (input) => invokeIpcContract(fsIpc.productDefineAction, input),
   readDir: (dirPath) => invokeIpcContract(fsIpc.readDir, dirPath),
   browseDirectory: (input) => invokeIpcContract(fsIpc.browseDirectory, input),
   externalOpenStartup: () => invokeIpcContract(fsIpc.externalOpenStartup),

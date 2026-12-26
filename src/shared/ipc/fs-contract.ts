@@ -1,6 +1,7 @@
 import type { IpcInvokeDefinition } from './contract'
 import { bindIpcParser, bindNoArgsIpc, ipcArgs } from './contract'
 import { fsIpc } from './fs'
+import { productDefineActionSchema } from '../app-development'
 import {
   fsDocumentPathPairSchema,
   fsDocumentTargetPathSchema,
@@ -51,6 +52,10 @@ export const fsIpcContracts = {
   cancelProductScan: bindIpcParser(fsIpc.cancelProductScan, (args) => {
     requireArgs(args, 1, fsIpc.cancelProductScan.channel)
     return ipcArgs(fsWatchIdSchema.parse(args[0]))
+  }),
+  productDefineAction: bindIpcParser(fsIpc.productDefineAction, (args) => {
+    requireArgs(args, 1, fsIpc.productDefineAction.channel)
+    return ipcArgs(productDefineActionSchema.parse(args[0]))
   }),
   readDir: bindPath(fsIpc.readDir),
   browseDirectory: bindIpcParser(fsIpc.browseDirectory, (args) => {

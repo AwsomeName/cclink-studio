@@ -376,6 +376,9 @@ export interface FsApiContract {
   getHomePath: () => Promise<string>
   scanProduct: (root: string, scanId: string) => Promise<import('../app-development').ProductScan>
   cancelProductScan: (scanId: string) => Promise<boolean>
+  productDefineAction: (
+    input: import('../app-development').ProductDefineAction,
+  ) => Promise<import('../app-development').ProductDefineResult>
   readDir: (dirPath: string) => Promise<FsDirEntry[]>
   browseDirectory: (input: FsBrowseDirectoryInput) => Promise<FsBrowseDirectoryResult>
   resolveLocalFile: (path: string, mode?: LocalFileCheckMode) => Promise<LocalFileInfo>
@@ -427,6 +430,10 @@ export const fsIpc = {
     'fs:scanProduct',
   ),
   cancelProductScan: defineIpcCall<[string], boolean>('fs:cancelProductScan'),
+  productDefineAction: defineIpcCall<
+    [import('../app-development').ProductDefineAction],
+    import('../app-development').ProductDefineResult
+  >('fs:productDefineAction', 'workspace'),
   readDir: defineIpcCall<[string], FsDirEntry[]>('fs:readDir'),
   browseDirectory: defineIpcCall<[FsBrowseDirectoryInput], FsBrowseDirectoryResult>(
     'fs:browseDirectory',

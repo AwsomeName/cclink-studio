@@ -732,6 +732,9 @@ class ProductScanner {
       const reviewJson = hasRuns
         ? await this.readAuxJson(`${draft.node.path}/runs/1-define/review.json`)
         : null
+      const redrawJson = hasRuns
+        ? await this.readAuxJson(`${draft.node.path}/runs/1-define/redraw.json`)
+        : null
       const devJson = hasRuns
         ? await this.readAuxJson(`${draft.node.path}/runs/2-develop/screens.json`)
         : null
@@ -780,6 +783,7 @@ class ProductScanner {
         mockupHtmlById,
         altBMockupIds,
         reviewJson,
+        redrawJson,
         devJson,
         authoringJson,
         iterateScreensJson,
@@ -978,6 +982,7 @@ interface ComputeWorkflowInput {
   mockupHtmlById: Map<string, string>
   altBMockupIds: Set<string>
   reviewJson: YamlRecord | null
+  redrawJson: YamlRecord | null
   devJson: YamlRecord | null
   authoringJson: YamlRecord | null
   iterateScreensJson: YamlRecord | null
@@ -993,6 +998,7 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     mockupHtmlById,
     altBMockupIds,
     reviewJson,
+    redrawJson,
     devJson,
     authoringJson,
     iterateScreensJson,
@@ -1111,6 +1117,28 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
 
     revisionPayload[sid] = [digest, jobId, markConfirmation]
 
+    const busy = devStatus === '开发中' || devStatus === '待审查'
+    const confirmReason = busy
+      ? '先停下本画面的开发任务'
+      : hasAlternativeB
+        ? '先挑 A/B'
+        : !digest
+          ? '缺画面说明或效果图'
+          : ''
+    const rawRedraw = isRecord(redrawJson?.[sid]) ? redrawJson[sid] : null
+    const lastRedraw =
+      rawRedraw && typeof rawRedraw.turnId === 'string' && typeof rawRedraw.state === 'string'
+        ? {
+            turnId: rawRedraw.turnId,
+            state: rawRedraw.state,
+            ...(typeof rawRedraw.engine === 'string' ? { engine: rawRedraw.engine } : {}),
+            ...(typeof rawRedraw.note === 'string' && rawRedraw.note
+              ? { note: rawRedraw.note }
+              : {}),
+            ...(typeof rawRedraw.startedAt === 'string' ? { startedAt: rawRedraw.startedAt } : {}),
+          }
+        : undefined
+
     if (screenDraft) {
       screenDraft.node.screenWorkflow = {
         design,
@@ -1119,6 +1147,9 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
         confirmed,
         hasAlternativeB,
         ...(digest ? { digest } : {}),
+        ...(busy ? { busy: true } : {}),
+        ...(confirmReason ? { confirmReason } : {}),
+        ...(lastRedraw ? { lastRedraw } : {}),
       }
     }
   }

@@ -47,6 +47,14 @@ export const productScreenSpecSchema = z.object({
   steps: z.array(productScreenRouteSchema).optional(),
 })
 
+export const productScreenRedrawSchema = z.object({
+  turnId: z.string(),
+  state: z.string(),
+  engine: z.string().optional(),
+  note: z.string().optional(),
+  startedAt: z.string().optional(),
+})
+
 export const productScreenWorkflowSchema = z.object({
   design: z.enum(['已定', '未定', '挑 A/B', '需重定']),
   development: z.string(),
@@ -54,6 +62,9 @@ export const productScreenWorkflowSchema = z.object({
   confirmed: z.boolean(),
   hasAlternativeB: z.boolean(),
   digest: z.string().optional(),
+  busy: z.boolean().optional(),
+  confirmReason: z.string().optional(),
+  lastRedraw: productScreenRedrawSchema.optional(),
 })
 
 export const productFeatureWorkflowSchema = z.object({
@@ -133,6 +144,51 @@ export const productScanSchema = productSnapshotSchema.extend({
   mockupOrigin: z.string().optional(),
 })
 
+export const productDefineActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('confirm'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screenId: z.string().min(1).max(200),
+    expectedDigest: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('withdraw'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screenId: z.string().min(1).max(200),
+    expectedDigest: z.string().optional(),
+  }),
+  z.object({
+    action: z.literal('pick'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screenId: z.string().min(1).max(200),
+    side: z.enum(['a', 'b']),
+  }),
+  z.object({
+    action: z.literal('redraw'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screenId: z.string().min(1).max(200),
+    note: z.string().max(4000).optional(),
+    engine: z.string().max(64).optional(),
+  }),
+])
+
+export const productDefineResultSchema = z.object({
+  ok: z.literal(true),
+  action: z.enum(['confirm', 'withdraw', 'pick', 'redraw']),
+  featurePath: productPathSchema,
+  screenId: z.string(),
+  digest: z.string().optional(),
+  confirmation: z.string().optional(),
+  turnId: z.string().optional(),
+  archivedPaths: z.array(z.string()).optional(),
+  prompt: z.string().optional(),
+  message: z.string(),
+})
+
 export type ProductScan = z.infer<typeof productScanSchema>
 export type ProductSnapshot = z.infer<typeof productSnapshotSchema>
 export type ProductNode = z.infer<typeof productNodeSchema>
@@ -140,3 +196,5 @@ export type ProductScreenSpec = z.infer<typeof productScreenSpecSchema>
 export type ProductScreenState = z.infer<typeof productScreenStateSchema>
 export type ProductScreenWorkflow = z.infer<typeof productScreenWorkflowSchema>
 export type ProductFeatureWorkflow = z.infer<typeof productFeatureWorkflowSchema>
+export type ProductDefineAction = z.infer<typeof productDefineActionSchema>
+export type ProductDefineResult = z.infer<typeof productDefineResultSchema>

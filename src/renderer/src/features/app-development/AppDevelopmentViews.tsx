@@ -1,8 +1,20 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
-import type { ProductFeatureWorkflow, ProductNode, ProductSnapshot } from '@shared/app-development'
+import type {
+  ProductDefineAction,
+  ProductDefineResult,
+  ProductFeatureWorkflow,
+  ProductNode,
+  ProductSnapshot,
+} from '@shared/app-development'
 import { MockupViewer } from './MockupViewer'
 import './app-development.css'
+
+export type ProductActionFeedback = {
+  tone: 'ok' | 'error'
+  text: string
+  action?: ProductDefineResult['action']
+}
 
 export type AppDevelopmentViewProps = {
   snapshot: ProductSnapshot | null
@@ -10,10 +22,17 @@ export type AppDevelopmentViewProps = {
   selected: ProductNode | null
   selectedState?: string | null
   notice: string
+  checking?: boolean
+  actionBusy?: boolean
+  actionFeedback?: ProductActionFeedback | null
   /** Set when the selection is read through a reference. The source keeps ownership. */
   via: ProductNode | null
   onSelect: (node: ProductNode, via?: ProductNode, stateName?: string | null) => void
   onSelectState?: (node: ProductNode, stateName: string, via?: ProductNode) => void
+  onDefineAction?: (
+    input: Omit<ProductDefineAction, 'workspacePath'>,
+  ) => Promise<ProductDefineResult | null>
+  onClearFeedback?: () => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
   onOverview: () => void
@@ -1155,8 +1174,12 @@ function ScreenWorkbench({
   siblingScreens,
   mockupOrigin,
   selectedState,
+  actionBusy,
+  actionFeedback,
   onSelect,
   onSelectState,
+  onDefineAction,
+  onClearFeedback,
   onReveal,
   onRefresh,
   isLive,
@@ -1167,8 +1190,12 @@ function ScreenWorkbench({
   siblingScreens: ProductNode[]
   mockupOrigin?: string
   selectedState: string | null
+  actionBusy?: boolean
+  actionFeedback?: ProductActionFeedback | null
   onSelect: (node: ProductNode, via?: ProductNode) => void
   onSelectState?: (node: ProductNode, stateName: string, via?: ProductNode) => void
+  onDefineAction?: AppDevelopmentViewProps['onDefineAction']
+  onClearFeedback?: () => void
   onReveal: (node: ProductNode) => void
   onRefresh: () => void
   isLive: boolean
@@ -1178,10 +1205,16 @@ function ScreenWorkbench({
   const [localState, setLocalState] = useState<string>(
     selectedState ?? node.screenSpec?.states[0]?.name ?? '',
   )
+  const [redrawOpen, setRedrawOpen] = useState(false)
+  const [redrawNote, setRedrawNote] = useState('')
+  const [pendingPick, setPendingPick] = useState<'a' | 'b' | null>(null)
 
   useEffect(() => {
     setVariant('a')
     setReportedStates([])
+    setRedrawOpen(false)
+    setRedrawNote('')
+    setPendingPick(null)
   }, [node.key])
 
   useEffect(() => {
@@ -1209,6 +1242,17 @@ function ScreenWorkbench({
       : null
 
   const swf = node.screenWorkflow
+  const hasB = Boolean(swf?.hasAlternativeB || node.alternativeMockupPath || node.alternativeSpec)
+  const canMutateOwn = Boolean(
+    isLive && !via && feature && node.id && node.bindable && onDefineAction,
+  )
+  const nextUndecidedScreen = useMemo(
+    () =>
+      siblingScreens.find(
+        (s) => s.key !== node.key && s.screenWorkflow && !s.screenWorkflow.confirmed,
+      ) ?? null,
+    [siblingScreens, node.key],
+  )
   const hasRichSpec = Boolean(
     node.mockupPath ||
     node.alternativeMockupPath ||
@@ -1218,6 +1262,54 @@ function ScreenWorkbench({
   const handleStateChange = (nextName: string): void => {
     setLocalState(nextName)
     onSelectState?.(node, nextName, via ?? undefined)
+  }
+
+  const handleConfirm = async (): Promise<void> => {
+    if (!canMutateOwn || !feature || !node.id || !swf?.digest) return
+    await onDefineAction?.({
+      action: 'confirm',
+      featurePath: feature.path,
+      screenId: node.id,
+      expectedDigest: swf.digest,
+    })
+  }
+
+  const handleWithdraw = async (): Promise<void> => {
+    if (!canMutateOwn || !feature || !node.id) return
+    await onDefineAction?.({
+      action: 'withdraw',
+      featurePath: feature.path,
+      screenId: node.id,
+      ...(swf?.digest ? { expectedDigest: swf.digest } : {}),
+    })
+  }
+
+  const handlePick = async (side: 'a' | 'b'): Promise<void> => {
+    if (!canMutateOwn || !feature || !node.id || actionBusy) return
+    const res = await onDefineAction?.({
+      action: 'pick',
+      featurePath: feature.path,
+      screenId: node.id,
+      side,
+    })
+    if (res?.ok) {
+      setPendingPick(null)
+      setVariant('a')
+    }
+  }
+
+  const handleRedrawSubmit = async (): Promise<void> => {
+    if (!canMutateOwn || !feature || !node.id) return
+    const res = await onDefineAction?.({
+      action: 'redraw',
+      featurePath: feature.path,
+      screenId: node.id,
+      ...(redrawNote.trim() ? { note: redrawNote.trim() } : {}),
+    })
+    if (res?.ok) {
+      setRedrawOpen(false)
+      setRedrawNote('')
+    }
   }
 
   return (
@@ -1245,6 +1337,14 @@ function ScreenWorkbench({
             </>
           )}
           {spec?.by && <span className="appdev-status-pill is-muted">作者：{spec.by}</span>}
+          {swf?.lastRedraw && (
+            <span
+              className="appdev-status-pill is-muted"
+              title={swf.lastRedraw.note || `重画批次 ${swf.lastRedraw.turnId}`}
+            >
+              最近重画：{swf.lastRedraw.state}
+            </span>
+          )}
         </div>
         <div className="appdev-actions">
           {siblingScreens.length > 1 && !via && (
@@ -1267,6 +1367,40 @@ function ScreenWorkbench({
               </button>
             </div>
           )}
+          {canMutateOwn && swf && (
+            <>
+              {swf.confirmed ? (
+                <button
+                  type="button"
+                  className="appdev-button"
+                  disabled={actionBusy || Boolean(swf.busy)}
+                  title={swf.busy ? '先停下本画面的开发任务' : '撤回本画面的设计定稿'}
+                  onClick={() => void handleWithdraw()}
+                >
+                  撤回确认
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="appdev-button is-primary"
+                  disabled={actionBusy || Boolean(swf.confirmReason) || !swf.digest}
+                  title={swf.confirmReason || '确认当前画面设计已定稿'}
+                  onClick={() => void handleConfirm()}
+                >
+                  确认设计
+                </button>
+              )}
+              <button
+                type="button"
+                className={`appdev-button${redrawOpen ? ' is-active' : ''}`}
+                disabled={actionBusy || Boolean(swf.busy)}
+                title={swf.busy ? '先停下本画面的开发任务' : '登记重画并在右侧对话生成重画指令'}
+                onClick={() => setRedrawOpen((v) => !v)}
+              >
+                重画
+              </button>
+            </>
+          )}
           {isLive && (
             <button type="button" className="appdev-button" onClick={() => onReveal(node)}>
               <KindIcon kind="group" />
@@ -1276,6 +1410,125 @@ function ScreenWorkbench({
           <RefreshButton onRefresh={onRefresh} />
         </div>
       </div>
+
+      {actionFeedback && (
+        <div
+          className={`appdev-feedback${actionFeedback.tone === 'error' ? ' is-error' : ' is-ok'}`}
+          role="status"
+        >
+          <span>{actionFeedback.text}</span>
+          <div className="appdev-feedback-actions">
+            {actionFeedback.action === 'confirm' && nextUndecidedScreen && (
+              <button
+                type="button"
+                className="appdev-link"
+                onClick={() => onSelect(nextUndecidedScreen)}
+              >
+                下一张未定：{nextUndecidedScreen.name} →
+              </button>
+            )}
+            {onClearFeedback && (
+              <button type="button" className="appdev-link" onClick={onClearFeedback}>
+                知道了
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {canMutateOwn && hasB && (
+        <div className="appdev-pick-bar" role="region" aria-label="方案 A/B 挑选">
+          <div className="appdev-pick-copy">
+            <strong>当前存在备选方案 B</strong>
+            <span>
+              请先切换预览方案 A 与方案 B，再决定采用哪一套；另一套会自动归档至{' '}
+              <code>runs/1-define/history/</code>。
+            </span>
+          </div>
+          <div className="appdev-pick-actions">
+            {pendingPick ? (
+              <>
+                <span className="appdev-pick-confirm-text">
+                  确认采用方案 {pendingPick.toUpperCase()}（另一套将归档）？
+                </span>
+                <button
+                  type="button"
+                  className="appdev-button is-primary"
+                  disabled={actionBusy}
+                  onClick={() => void handlePick(pendingPick)}
+                >
+                  确认采用方案 {pendingPick.toUpperCase()}
+                </button>
+                <button
+                  type="button"
+                  className="appdev-button"
+                  disabled={actionBusy}
+                  onClick={() => setPendingPick(null)}
+                >
+                  取消
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="appdev-button"
+                  disabled={actionBusy || Boolean(swf?.busy)}
+                  onClick={() => setPendingPick('a')}
+                >
+                  采用方案 A
+                </button>
+                <button
+                  type="button"
+                  className="appdev-button is-primary"
+                  disabled={actionBusy || Boolean(swf?.busy)}
+                  onClick={() => setPendingPick('b')}
+                >
+                  采用方案 B
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {canMutateOwn && redrawOpen && (
+        <div className="appdev-redraw-box" role="region" aria-label="发起重画">
+          <div className="appdev-redraw-head">
+            <strong>发起重画 · {node.name}</strong>
+            <span>将记录到 runs/1-define/redraw.json，并把重画指令填入右侧 Agent 对话框。</span>
+          </div>
+          <div className="appdev-redraw-form">
+            <input
+              type="text"
+              value={redrawNote}
+              placeholder="输入本次重画要求（可选，例如：调大底部按钮触控区、保留现有 9 个状态）"
+              aria-label="重画要求"
+              onChange={(e) => setRedrawNote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !actionBusy) void handleRedrawSubmit()
+                else if (e.key === 'Escape') setRedrawOpen(false)
+              }}
+            />
+            <button
+              type="button"
+              className="appdev-button is-primary"
+              disabled={actionBusy}
+              onClick={() => void handleRedrawSubmit()}
+            >
+              登记并填入右侧对话
+            </button>
+            <button
+              type="button"
+              className="appdev-button"
+              disabled={actionBusy}
+              onClick={() => setRedrawOpen(false)}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
 
       {hasRichSpec ? (
         <div className="appdev-split">
@@ -1396,9 +1649,13 @@ function NodeDetail({
   snapshot,
   mockupOrigin,
   selectedState,
+  actionBusy,
+  actionFeedback,
   index,
   onSelect,
   onSelectState,
+  onDefineAction,
+  onClearFeedback,
   onRefresh,
   onReveal,
   onOverview,
@@ -1409,9 +1666,13 @@ function NodeDetail({
   snapshot: ProductSnapshot
   mockupOrigin?: string
   selectedState: string | null
+  actionBusy?: boolean
+  actionFeedback?: ProductActionFeedback | null
   index: ProductIndex
   onSelect: (node: ProductNode, via?: ProductNode) => void
   onSelectState?: (node: ProductNode, stateName: string, via?: ProductNode) => void
+  onDefineAction?: AppDevelopmentViewProps['onDefineAction']
+  onClearFeedback?: () => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
   onOverview: () => void
@@ -1536,8 +1797,12 @@ function NodeDetail({
           siblingScreens={featureScreens}
           mockupOrigin={mockupOrigin}
           selectedState={selectedState}
+          actionBusy={actionBusy}
+          actionFeedback={actionFeedback}
           onSelect={onSelect}
           onSelectState={onSelectState}
+          onDefineAction={onDefineAction}
+          onClearFeedback={onClearFeedback}
           onReveal={onReveal}
           onRefresh={onRefresh}
           isLive={isLive}
@@ -1768,8 +2033,13 @@ export function AppDevelopmentDetail({
   selectedState,
   via,
   notice,
+  checking,
+  actionBusy,
+  actionFeedback,
   onSelect,
   onSelectState,
+  onDefineAction,
+  onClearFeedback,
   onRefresh,
   onReveal,
   onOverview,
@@ -1813,9 +2083,13 @@ export function AppDevelopmentDetail({
               snapshot={snapshot}
               mockupOrigin={mockupOrigin}
               selectedState={selectedState ?? null}
+              actionBusy={Boolean(actionBusy || checking)}
+              actionFeedback={actionFeedback}
               index={index}
               onSelect={onSelect}
               onSelectState={onSelectState}
+              onDefineAction={onDefineAction}
+              onClearFeedback={onClearFeedback}
               onRefresh={onRefresh}
               onReveal={onReveal}
               onOverview={onOverview}
