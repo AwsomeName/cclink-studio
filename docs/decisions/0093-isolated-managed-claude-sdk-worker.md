@@ -38,6 +38,8 @@
     - `package/package.json`
     - `package/sdk.mjs`（SHA-256：`a66a151410072ee506ee1e8ec0afcfe00e1d0674643e3e31650f8108c3a6af6c`，约 919KB）
     - `package/LICENSE.md`
+- npm 下载统一走 Studio 代理。Electron 主进程就绪后用 `net.fetch` 请求 `registry.npmjs.org`，官方源连接失败、15 秒内未收到响应头、HTTP 错误或传输中断时回落到 `registry.npmmirror.com`。Electron 43 的 `net.fetch` 不返回手动重定向目标，因此镜像使用同一默认会话的 `net.request`，最多跟随 3 跳，仅允许 HTTPS 下的 `registry.npmmirror.com` 和 `cdn.npmmirror.com`。
+- 全程仅允许 HTTPS 白名单地址。固定目录中的包 SHA-512、提取文件 SHA-256 和适用的 macOS 签名校验保持不变，超限或校验失败立即终止。独立更新的 `chatcc-agent` 也共用这条下载链路，其 `latest` 版本和完整性摘要来自实际响应的官方源或镜像元数据。
 - 安装位置：`<userData>/runtime-components/claude-sdk/<version>/`（不可变版本目录，App 覆盖升级时校验复用，不重下；与 `<userData>/runtime-components/claude-runtime/<version>/` 分目录存放）。
 
 ### 3. 独立子进程 Worker 隔离运行（方案 2B）
@@ -74,13 +76,13 @@
 
 ### 6. 状态所有者与权限边界
 
-| 事实 | 唯一所有者 |
-| --- | --- |
-| `claude-sdk` 与 `claude-runtime` 的允许目录、安装记录、哈希校验与进度 | 主进程 `RuntimeComponentManager` |
-| 内置 Claude 的 selection、active runtime 与可用性错误码 | 主进程 `ClaudeRuntimeManager` |
-| Worker 子进程生命周期、RPC 派发与取消强杀 | 主进程 `ClaudeSdkBridge`（经由 `ClaudeTransport`） |
+| 事实                                                                                  | 唯一所有者                                                                          |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `claude-sdk` 与 `claude-runtime` 的允许目录、安装记录、哈希校验与进度                 | 主进程 `RuntimeComponentManager`                                                    |
+| 内置 Claude 的 selection、active runtime 与可用性错误码                               | 主进程 `ClaudeRuntimeManager`                                                       |
+| Worker 子进程生命周期、RPC 派发与取消强杀                                             | 主进程 `ClaudeSdkBridge`（经由 `ClaudeTransport`）                                  |
 | 工具授权、审批决策、权限档位（完全访问/自动/严格）与 `PreToolUse` / `canUseTool` 裁决 | 现有主进程 `AgentBridge` / `McpToolHost`（Worker 只转发请求，**绝不自做权限决策**） |
-| 界面提示条与组件管理状态展示 | renderer 只做主进程状态投影并触发受校验 IPC |
+| 界面提示条与组件管理状态展示                                                          | renderer 只做主进程状态投影并触发受校验 IPC                                         |
 
 ### 7. 诊断与 CI 守卫调整
 

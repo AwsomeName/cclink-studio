@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { pack } from 'tar-stream'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentPackageStore, extractNpmArchive, placeHostComponents } from './cclink-agent-package'
 
 type Entry = { name: string; body?: string; mode?: number; type?: 'symlink'; linkname?: string }
@@ -36,7 +36,30 @@ describe('AgentPackageStore', () => {
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'agent-store-'))
   })
-  afterEach(() => rm(root, { recursive: true, force: true }))
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    return rm(root, { recursive: true, force: true })
+  })
+
+  it('resolves latest through the shared registry fallback and keeps the mirror integrity', async () => {
+    const dist = {
+      tarball: 'https://registry.npmmirror.com/chatcc-agent/-/chatcc-agent-1.2.3.tgz',
+      integrity: integrity(Buffer.from('agent')),
+    }
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(Response.json({ name: 'chatcc-agent', version: '1.2.3', dist }))
+    vi.stubGlobal('fetch', fetch)
+    await expect(new AgentPackageStore(root).latest()).resolves.toEqual({
+      version: '1.2.3',
+      ...dist,
+    })
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      'https://registry.npmjs.org/chatcc-agent/latest',
+      'https://registry.npmmirror.com/chatcc-agent/latest',
+    ])
+  })
 
   async function storeWith(lockEntry: Record<string, unknown> = {}, name = 'chatcc-agent') {
     const dependency = await tarball([{ name: 'package/package.json', body: '{"name":"ws"}' }])

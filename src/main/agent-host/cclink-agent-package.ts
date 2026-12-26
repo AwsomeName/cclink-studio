@@ -1,7 +1,10 @@
 import { extractNpmArchive } from '../runtime-components/npm-archive'
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { downloadPackage } from '../runtime-components/runtime-package-download'
+import {
+  downloadPackage,
+  fetchNpmRegistryJson,
+} from '../runtime-components/runtime-package-download'
 
 export { extractNpmArchive }
 
@@ -10,7 +13,6 @@ const REGISTRY = 'https://registry.npmjs.org'
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 const MODULE_PATH =
   /^node_modules\/(?:@[\w.-]+\/)?[\w-][\w.-]*(?:\/node_modules\/(?:@[\w.-]+\/)?[\w-][\w.-]*)*$/
-const METADATA_TIMEOUT_MS = 20_000
 const MAX_DEPENDENCIES = 200
 
 export interface AgentRelease {
@@ -46,7 +48,7 @@ export class AgentPackageStore {
     private readonly root: string,
     dependencies: AgentPackageStoreDependencies = {},
   ) {
-    this.fetchJson = dependencies.fetchJson ?? fetchJson
+    this.fetchJson = dependencies.fetchJson ?? fetchNpmRegistryJson
     this.download = dependencies.download ?? downloadPackage
   }
 
@@ -213,14 +215,4 @@ export async function placeHostComponents(
     }
   }
   return missing
-}
-
-async function fetchJson(url: string): Promise<unknown> {
-  const response = await fetch(url, {
-    redirect: 'error',
-    signal: AbortSignal.timeout(METADATA_TIMEOUT_MS),
-    headers: { 'user-agent': 'CCLink-Studio-Runtime-Installer/1' },
-  })
-  if (!response.ok) throw new Error(`无法连接 npm：HTTP ${response.status}`)
-  return response.json()
 }
