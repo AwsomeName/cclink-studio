@@ -8,7 +8,6 @@ import { ProviderSettings } from './provider-settings'
 
 vi.mock('./web-search-settings', () => ({
   WebSearchConnectionForm: () => <div data-testid="web-search-form" />,
-  useWebSearchStatus: () => ({ status: null, refresh: vi.fn(async () => undefined) }),
 }))
 vi.mock('./provider-launch', () => ({
   startModelConversation: vi.fn(),

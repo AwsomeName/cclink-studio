@@ -98,7 +98,7 @@
 }
 
 .mc .ws-more,
-.mc .ws-pop button,
+.mc .ws-pop button:not(.mc-danger-solid):not(.mc-remove),
 .mc .ws-arrow {
   color: var(--text-secondary);
   background: transparent;

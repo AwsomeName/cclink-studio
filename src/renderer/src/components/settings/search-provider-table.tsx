@@ -22,6 +22,7 @@ type TableProps = {
   move: (id: SearchProviderId, index: number) => void
   accountPicker: ReactNode
   accountActions: ReactNode
+  onAccountMenuClose?: () => void
   failed: boolean
   refresh: () => void
   mode?: 'free' | 'key'
@@ -55,10 +56,12 @@ function Details({
   label,
   children,
   title,
+  onClose,
 }: {
   label: string
   children: ReactNode
   title?: string
+  onClose?: () => void
 }) {
   const id = useId()
   return (
@@ -70,8 +73,12 @@ function Details({
         id={id}
         popover="auto"
         className="ws-pop"
+        onToggle={(e) => {
+          if ((e as unknown as { newState?: string }).newState === 'closed') onClose?.()
+        }}
         onClick={(e) => {
-          if ((e.target as Element).closest('button')) e.currentTarget.hidePopover()
+          const btn = (e.target as Element).closest('button')
+          if (btn && !btn.hasAttribute('data-keep-popover')) e.currentTarget.hidePopover?.()
         }}
       >
         {children}
@@ -86,6 +93,7 @@ export function SearchProviderTable({
   move,
   accountPicker,
   accountActions,
+  onAccountMenuClose,
   failed,
   refresh,
   mode,
@@ -135,7 +143,8 @@ export function SearchProviderTable({
           </thead>
           <tbody>
             {order.map((id, i) => {
-              const row = status.providers.find((r) => r.id === id)!
+              const row = status.providers.find((r) => r.id === id)
+              if (!row) return null
               const name = SEARCH_NAMES[id]
               const free = id === 'you' && (mode ? mode === 'free' : !row.configured)
               const key = keys[id]?.trim()
@@ -280,7 +289,10 @@ export function SearchProviderTable({
                               : '验证启用'}
                       </button>
 
-                      <Details label={name + ' 更多操作'}>
+                      <Details
+                        label={name + ' 更多操作'}
+                        onClose={id === 'deepseek' ? onAccountMenuClose : undefined}
+                      >
                         <p>
                           {name} · {hints[id]}
                         </p>

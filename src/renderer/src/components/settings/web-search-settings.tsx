@@ -34,6 +34,7 @@ export function WebSearchConnectionForm({
   status,
   accountPicker,
   accountActions,
+  onAccountMenuClose,
   searchFailed,
   managed,
   onChanged,
@@ -43,6 +44,7 @@ export function WebSearchConnectionForm({
   status: WebSearchStatus | null
   accountPicker: React.ReactNode
   accountActions: React.ReactNode
+  onAccountMenuClose?: () => void
   searchFailed: boolean
   managed: boolean
   onChanged: () => Promise<void>
@@ -57,8 +59,25 @@ export function WebSearchConnectionForm({
   const [limitFlash, setLimitFlash] = useState(false)
   const limitInputRef = useRef<HTMLInputElement>(null)
   const flashTimer = useRef<number | undefined>(undefined)
+  const mounted = useRef(true)
 
-  const dirty = Object.keys(draft).length > 0
+  const dirty = Boolean(
+    status &&
+      ((draft.monthlyLimit !== undefined && draft.monthlyLimit !== status.monthlyLimit) ||
+        (draft.resultCount !== undefined && draft.resultCount !== status.resultCount) ||
+        (draft.policy !== undefined &&
+          (draft.policy.strategy !== status.policy.strategy ||
+            draft.policy.single !== status.policy.single ||
+            draft.policy.concurrency !== status.policy.concurrency ||
+            draft.policy.order.length !== status.policy.order.length ||
+            draft.policy.order.some((id, i) => id !== status.policy.order[i]))) ||
+        (draft.backends !== undefined &&
+          BACKEND_ITEMS.some(
+            ({ key }) =>
+              webSearchBackendEnabled(draft.backends!, key) !==
+              webSearchBackendEnabled(status.backends, key),
+          ))),
+  )
   const hasInput = Object.values(keys).some(Boolean)
 
   useEffect(() => {
@@ -67,8 +86,10 @@ export function WebSearchConnectionForm({
   }, [dirty, hasInput, onDirtyChange])
 
   useEffect(() => {
+    mounted.current = true
     closeSearchAgent()
     return () => {
+      mounted.current = false
       window.clearTimeout(flashTimer.current)
       closeSearchAgent()
     }
@@ -121,6 +142,7 @@ export function WebSearchConnectionForm({
       if (input === 'save') {
         const saved = await api.saveSettings({ ...settings, policy })
         if (!saved.success) throw Error(saved.error)
+        if (!mounted.current) return
         setDraft({})
         setNotice({ text: '全局搜索设置已保存' })
       } else {
@@ -131,9 +153,12 @@ export function WebSearchConnectionForm({
         } else {
           const result = await api.provider(input)
           if (!result.success) throw Error(result.error)
-          setKeys((prev) => ({ ...prev, [input.id]: '' }))
-          if (input.id === 'you') setMode(undefined)
+          if (mounted.current) {
+            setKeys((prev) => ({ ...prev, [input.id]: '' }))
+            if (input.id === 'you') setMode(undefined)
+          }
         }
+        if (!mounted.current) return
         const verb =
           input === 'deepseek' || input.action === 'verify'
             ? '搜索和读取均通过，已启用'
@@ -147,23 +172,28 @@ export function WebSearchConnectionForm({
         })
       }
     } catch (e) {
-      setNotice({ text: e instanceof Error ? e.message : '操作失败', error: true })
+      if (mounted.current) {
+        setNotice({ text: e instanceof Error ? e.message : '操作失败', error: true })
+      }
     } finally {
-      await onChanged().catch(() =>
-        setNotice({ error: true, text: '请重新打开设置，核对保存状态' }),
-      )
-      setBusy('')
+      await onChanged().catch(() => {
+        if (mounted.current) setNotice({ error: true, text: '请重新打开设置，核对保存状态' })
+      })
+      if (mounted.current) setBusy('')
       onBusyChange(false)
     }
   }
 
   const ready = planSearch(policy, status.providers)
   const readyNames = ready.providers.map((id) => SEARCH_NAMES[id])
+  const hasReadyProvider = status.providers.some((r) => r.enabled && r.verifiedAt)
   const showConcurrency = policy.strategy === 'parallel' || policy.strategy === 'agent'
   const limitReached = status.state === 'limit-reached'
 
   const routeSummary = !readyNames.length
-    ? '当前策略没有可用服务，请先在上方验证并启用渠道。'
+    ? policy.strategy === 'single' && hasReadyProvider
+      ? `仅用服务「${SEARCH_NAMES[policy.single]}」尚未验证或已停用，请先启用该渠道或改选其他服务。`
+      : '当前策略没有可用服务，请先在上方验证并启用渠道。'
     : policy.strategy === 'single'
       ? `仅使用：${readyNames[0]}（不可用时直接停止）`
       : policy.strategy === 'priority'
@@ -190,7 +220,7 @@ export function WebSearchConnectionForm({
         </div>
       )}
 
-      {!limitReached && !readyNames.length && (
+      {!limitReached && !hasReadyProvider && (
         <div className="ws-top-alert is-warning" role="alert">
           <div className="ws-top-alert-body">
             <strong>当前没有可用的联网搜索服务</strong>
@@ -207,6 +237,7 @@ export function WebSearchConnectionForm({
         move={move}
         accountPicker={accountPicker}
         accountActions={accountActions}
+        onAccountMenuClose={onAccountMenuClose}
         failed={searchFailed}
         refresh={onChanged}
         setMode={setMode}
@@ -297,7 +328,12 @@ export function WebSearchConnectionForm({
                   max={1000000}
                   value={settings.monthlyLimit}
                   onChange={(e) =>
-                    update({ monthlyLimit: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })
+                    update({
+                      monthlyLimit: Math.min(
+                        1_000_000,
+                        Math.max(0, Math.trunc(Number(e.target.value) || 0)),
+                      ),
+                    })
                   }
                 />
               </label>
@@ -359,7 +395,14 @@ export function WebSearchConnectionForm({
             </span>
             <div className="mc-inline">
               {dirty && (
-                <button type="button" className="mc-btn-sm" onClick={() => setDraft({})}>
+                <button
+                  type="button"
+                  className="mc-btn-sm"
+                  onClick={() => {
+                    setDraft({})
+                    setNotice(undefined)
+                  }}
+                >
                   撤销修改
                 </button>
               )}
@@ -377,23 +420,4 @@ export function WebSearchConnectionForm({
       </section>
     </fieldset>
   )
-}
-
-export function useWebSearchStatus(active: boolean) {
-  const [status, setStatus] = useState<WebSearchStatus | null>(null)
-  const [failed, setFailed] = useState(false)
-  const refresh = async () => {
-    try {
-      const r = await window.cclinkStudio.webSearch.getStatus()
-      if (!r.success) throw Error(r.error)
-      setStatus(r.data)
-      setFailed(false)
-    } catch {
-      setFailed(true)
-    }
-  }
-  useEffect(() => {
-    if (active) void refresh()
-  }, [active])
-  return { status, failed, refresh }
 }

@@ -57,7 +57,7 @@ async function seedUsage(profile) {
     }),
   )
 }
-async function checkMonths(page, rows) {
+async function checkUsageAndPopovers(page, rows) {
   const footer = page.locator('.ws-rows tfoot')
   assert.match(await footer.innerText(), /剩 1,345 次/)
   const layout = await rows.evaluateAll((items) =>
@@ -118,7 +118,7 @@ try {
   assert.equal(await rows.count(), 5)
   assert.equal((await status()).state, 'disabled')
   await page.getByLabel('Exa API Key').fill('fixture-not-submitted')
-  if (offline) await checkMonths(page, rows)
+  if (offline) await checkUsageAndPopovers(page, rows)
   assert.equal((await status()).providers.find((r) => r.id === 'exa').configured, false)
   await page.getByLabel('Exa API Key').fill('')
   if (process.env.CCLINK_TEST_YOU_FREE === '1') {
@@ -194,7 +194,7 @@ try {
   }
   assert.deepEqual(errors, [])
   console.log(
-    'PASS five rows, isolated key draft, persisted policy and priority, Agent drawer, narrow layout, usage',
+    'PASS five rows, isolated key draft, persisted policy and priority, narrow layout, usage',
   )
 } catch (e) {
   if (session?.page)

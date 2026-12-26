@@ -826,6 +826,7 @@ export function ProviderSettings({
                   key={linked?.rev + ':' + binding?.generation}
                   accountPicker={accountPicker}
                   searchFailed={searchFailed}
+                  onAccountMenuClose={() => setConfirmAction(null)}
                   accountActions={
                     <>
                       <button
@@ -866,6 +867,7 @@ export function ProviderSettings({
                           <button
                             type="button"
                             className="mc-remove"
+                            data-keep-popover="true"
                             onClick={() =>
                               setConfirmAction({
                                 kind: 'unlink',

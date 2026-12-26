@@ -173,5 +173,64 @@ describe('WebSearchConnectionForm', () => {
       parallelBtn.click()
     })
     expect(host.textContent).toContain('并发上限')
+
+    // 3. 切回原策略后 dirty 自动清空（不再误锁表格验证与保存按钮）
+    const priorityBtn = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('.ws-strategies button'),
+    ).find((b) => b.textContent?.includes('按序优先'))!
+    await act(async () => {
+      priorityBtn.click()
+    })
+    const saveBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.trim() === '保存全局设置',
+    )!
+    expect(saveBtn.disabled).toBe(true)
+  })
+
+  it('does not show false no-provider warning when single strategy selects an unverified channel while another channel is ready, and keeps popover open for data-keep-popover buttons', async () => {
+    const readyStatus: WebSearchStatus = {
+      ...baseStatus,
+      state: 'ready',
+      enabled: true,
+      policy: { ...DEFAULT_POLICY, strategy: 'single', single: 'tavily' },
+      providers: baseStatus.providers.map((p) =>
+        p.id === 'deepseek' ? { ...p, enabled: true, configured: true, verifiedAt: '2027-01-01' } : p,
+      ),
+    }
+
+    await act(async () =>
+      root.render(
+        <WebSearchConnectionForm
+          status={readyStatus}
+          accountPicker={null}
+          accountActions={
+            <button type="button" data-keep-popover="true">
+              解除搜索关联
+            </button>
+          }
+          searchFailed={false}
+          managed={true}
+          onChanged={noop}
+          onBusyChange={noop}
+          onDirtyChange={noop}
+        />,
+      ),
+    )
+
+    expect(host.querySelector('.ws-top-alert')).toBeNull()
+    expect(host.querySelector('.ws-route-preview')?.textContent).toContain(
+      '仅用服务「Tavily」尚未验证或已停用',
+    )
+
+    const pop = host.querySelector('.ws-pop') as HTMLDivElement & { hidePopover?: () => void }
+    const hideSpy = vi.fn()
+    pop.hidePopover = hideSpy
+    const unlinkBtn = Array.from(pop.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.trim() === '解除搜索关联',
+    )!
+    await act(async () => {
+      unlinkBtn.click()
+    })
+    expect(hideSpy).not.toHaveBeenCalled()
   })
 })
