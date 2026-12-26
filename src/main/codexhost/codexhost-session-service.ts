@@ -1809,8 +1809,9 @@ export class CodexHostSessionService {
       }
       if (handled.size) projected = projectSnapshot(snapshot, hints, handled)
     }
+    const seenTurnId = this.options.store.withNotes(session).seenTurnId
     return {
-      session,
+      session: seenTurnId !== undefined ? { ...session, seenTurnId } : session,
       link,
       epoch,
       ...(historyIncomplete ? { historyIncomplete: true } : {}),

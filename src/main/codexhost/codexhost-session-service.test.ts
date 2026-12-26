@@ -966,6 +966,17 @@ describe('CodexHostSessionService', () => {
     })
     await service.sendMessage({ sessionId: extKey, text: 'follow-up' })
     expect(store.get(extKey)?.seenTurnId).toBe('prev-turn')
+
+    // readSession returns the latest persisted seenTurnId even if annotated while snapshot is in flight.
+    client.snapshot.mockImplementationOnce(async () => {
+      service.updateSession({ sessionId: extKey, seenTurnId: 'turn-2' })
+      return {
+        thread: { id: 'ext-1', cwd: ref.path, title: 'ext' },
+        turnsPage: { data: [] },
+      }
+    })
+    const read = await service.readSession(extKey, false, false)
+    expect(read.session.seenTurnId).toBe('turn-2')
   })
 
   it('refuses to start an AI until chat is enabled for the machine', async () => {
