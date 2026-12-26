@@ -123,6 +123,7 @@ export function useBrowserFindBridge(): void {
           !useContextMenuStore.getState().open &&
           !isAnyFloatingSurfaceOpen() &&
           useAppPageStore.getState().page !== 'settings' &&
+          useAppPageStore.getState().page !== 'memory' &&
           !document.querySelector('[role="dialog"],[aria-modal="true"]')
         )
       }

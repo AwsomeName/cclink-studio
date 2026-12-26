@@ -6,6 +6,7 @@ import type { MemoryReply, MemoryRequest, MemoryView } from '@shared/personal-me
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { isCommandBlockedBySettings } from '../shortcuts/use-shortcut-router'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { PersonalMemoryPanel } from './PersonalMemoryPanel'
 import { refreshMemoryPendingBadge, useMemoryLink } from './MemoryProposal'
@@ -211,6 +212,11 @@ describe('PersonalMemoryPanel standalone entry', () => {
         chatInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       })
       expect(useAppPageStore.getState().page).toBe('memory')
+      // Hidden workbench tab shortcuts are blocked in memory view while right-side chat shortcuts stay active
+      expect(isCommandBlockedBySettings('workbench.closeTab')).toBe(true)
+      expect(isCommandBlockedBySettings('workbench.toggleSidebar')).toBe(false)
+      expect(isCommandBlockedBySettings('workbench.toggleAgentPanel')).toBe(false)
+      expect(isCommandBlockedBySettings('agent.supplement', 'agent')).toBe(false)
     } finally {
       chatShell.remove()
     }

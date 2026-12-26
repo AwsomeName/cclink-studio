@@ -320,7 +320,7 @@ function MainLayout(): React.ReactElement {
   ])
   const wechatEntry = useRef<HTMLButtonElement>(null)
   const workspaceReady = useWorkspaceBootstrap()
-  const memoryPendingCount = usePersonalMemoryPendingBadge(workspaceReady)
+  const memoryPendingCount = usePersonalMemoryPendingBadge(workspaceReady && !inMemory)
   useComponentSetupOnboarding(workspaceReady)
   useWorkspaceStateFlush()
   const activePanel = useUIStore((s) => currentSidebarPanel(s, inHub))

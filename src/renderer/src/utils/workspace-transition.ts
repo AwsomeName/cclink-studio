@@ -125,7 +125,12 @@ function isOtherEditableElementFocused(): boolean {
 function canFocusComposerForWorkspaceSwitch(target: WorkspaceTarget): boolean {
   if (!isWorkspaceTargetCurrent(target)) return false
   const app = useAppPageStore.getState()
-  if (app.page === 'settings' || app.settingsIntent === 'settings' || app.page === 'wechat') {
+  if (
+    app.page === 'settings' ||
+    app.settingsIntent === 'settings' ||
+    app.page === 'wechat' ||
+    app.page === 'memory'
+  ) {
     return false
   }
   if (isAnyFloatingSurfaceOpen()) return false

@@ -154,7 +154,7 @@ export function shouldSuppressShortcutForUi(input: {
   return input.contextMenuOpen || input.floatingSurfaceOpen || input.dialogOpen
 }
 
-/** Studio 设置里能用的快捷键：只操作左右栏和右侧对话，不动被隐藏的工作台 Tab。 */
+/** Studio 设置与记忆页里能用的快捷键：只操作左右栏和右侧对话，不动被隐藏的工作台 Tab。 */
 const SETTINGS_PAGE_COMMANDS = new Set([
   'workbench.toggleSidebar',
   'workbench.toggleAgentPanel',
@@ -164,8 +164,9 @@ const SETTINGS_PAGE_COMMANDS = new Set([
 ])
 
 export function isCommandBlockedBySettings(commandId: string, scope?: ShortcutScope): boolean {
+  const page = useAppPageStore.getState().page
   return (
-    useAppPageStore.getState().page === 'settings' &&
+    (page === 'settings' || page === 'memory') &&
     scope !== 'agent' &&
     !SETTINGS_PAGE_COMMANDS.has(commandId)
   )
@@ -306,6 +307,7 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       canShow: () =>
         Boolean(pendingHelp) &&
         useAppPageStore.getState().page !== 'settings' &&
+        useAppPageStore.getState().page !== 'memory' &&
         (useTabStore.getState().activeTabId ?? null) === pendingHelp?.tabId &&
         !useCommandStore.getState().paletteOpen &&
         !useContextMenuStore.getState().open &&
