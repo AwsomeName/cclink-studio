@@ -3677,6 +3677,22 @@ describe('CodexHostSessionService', () => {
       invalidateFileAccess.mockClear()
 
       // Burst of 5 in-band same-epoch lag resets with advancing sequence numbers.
+      // A pending streaming delta during the same cooldown must still flush rather than be dropped.
+      push({
+        type: 'changed',
+        cursor: { epoch: 'e1', sequence: 10 },
+        threadId: 'th1',
+        method: 'item/agentMessage/delta',
+      })
+      push({
+        type: 'changed',
+        cursor: { epoch: 'e1', sequence: 11 },
+        threadId: 'th1',
+        method: 'item/agentMessage/delta',
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      localEvents.length = 0
+
       for (const sequence of [20, 45, 70, 95, 120]) {
         push({ type: 'hello', version: 1, reset: true, cursor: { epoch: 'e1', sequence } })
       }
@@ -3700,10 +3716,20 @@ describe('CodexHostSessionService', () => {
       const view = await inFlight
       expect(view.turns[0]?.items[0]).toMatchObject({ text: 'cached' })
 
-      // Trailing coalesced sync fires once after the 1500 ms cooldown.
-      await vi.advanceTimersByTimeAsync(1500)
+      // Pending contentOnly delta flushes at 100 ms without being wiped by lag resync.
+      await vi.advanceTimersByTimeAsync(100)
       expect(localEvents).toHaveLength(2)
-      expect(localEvents[1]?.refreshFiles).toBeUndefined()
+      expect(localEvents[1]).toMatchObject({
+        link: 'online',
+        sessionIds: ['th1'],
+        contentOnly: true,
+      })
+
+      // Trailing coalesced lag sync fires once after the 1500 ms cooldown.
+      await vi.advanceTimersByTimeAsync(1400)
+      expect(localEvents).toHaveLength(3)
+      expect(localEvents[2]).toMatchObject({ link: 'online', sessionIds: 'all' })
+      expect(localEvents[2]?.refreshFiles).toBeUndefined()
       expect(invalidateFileAccess).not.toHaveBeenCalled()
 
       // SnapshotTurns cache is still warm after the same-epoch lag resets.
@@ -3750,6 +3776,13 @@ describe('CodexHostSessionService', () => {
     [
       'socket reset cause code',
       Object.assign(new TypeError('terminated'), { cause: { code: 'ECONNRESET' } }),
+      'stream-econnreset',
+    ],
+    [
+      'nested undici cause code',
+      Object.assign(new TypeError('terminated'), {
+        cause: Object.assign(new Error('other side closed'), { cause: { code: 'ECONNRESET' } }),
+      }),
       'stream-econnreset',
     ],
     ['terminated fetch stream', new TypeError('terminated'), 'stream-terminated'],

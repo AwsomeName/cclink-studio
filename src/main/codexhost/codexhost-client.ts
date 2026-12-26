@@ -834,12 +834,13 @@ function retryAfterOf(response: Response): number {
 }
 
 export function networkCodeOf(error: unknown): string | undefined {
-  const direct = error instanceof Error ? (error as { code?: unknown }).code : undefined
-  if (typeof direct === 'string' && /^[A-Z][A-Z0-9_]{1,31}$/.test(direct)) return direct
-  const cause = error instanceof Error ? (error.cause as { code?: unknown } | undefined) : undefined
-  return cause && typeof cause.code === 'string' && /^[A-Z][A-Z0-9_]{1,31}$/.test(cause.code)
-    ? cause.code
-    : undefined
+  let current: unknown = error
+  for (let depth = 0; depth < 3 && current && typeof current === 'object'; depth++) {
+    const code = (current as { code?: unknown }).code
+    if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,31}$/.test(code)) return code
+    current = current instanceof Error ? current.cause : (current as { cause?: unknown }).cause
+  }
+  return undefined
 }
 
 function describeNetworkError(error: unknown): string {

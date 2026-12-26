@@ -1672,7 +1672,7 @@ export function startCodexHostSessionSync(): void {
       event.sessionIds === 'all' &&
       (!hasCodexHostStream(store.links[event.machineId]) ||
         event.refreshFiles ||
-        event.deferBackground)
+        (event.deferBackground && !store.deferBackground[event.machineId]))
     const selectedOnMachine = [...workspaceRefs.values()].flatMap((ref) =>
       ref.endpointId === event.machineId ? [...openedSessions(store, ref)] : [],
     )

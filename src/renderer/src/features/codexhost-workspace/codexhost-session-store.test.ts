@@ -1116,6 +1116,33 @@ describe('CodexHost session store', () => {
       })
       await vi.advanceTimersByTimeAsync(0)
       expect(listSessions).toHaveBeenCalledTimes(2)
+
+      // When already online in deferBackground mode, a same-epoch lag resync (sessionIds: 'all'
+      // without refreshFiles) must not re-enter recovering mode or flash restoring spinners.
+      emitChanged({
+        machineId: ref.endpointId,
+        link: 'reconnecting',
+        sessionIds: [],
+      })
+      emitChanged({
+        machineId: ref.endpointId,
+        link: 'online',
+        sessionIds: 'all',
+        deferBackground: true,
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      readSession.mockClear()
+      emitChanged({
+        machineId: ref.endpointId,
+        link: 'online',
+        sessionIds: 'all',
+        deferBackground: true,
+      })
+      expect(freshStore.getState().restoring['th1']).not.toBe(true)
+      // Uses normal debounced refresh instead of immediate recovering loadSession.
+      expect(readSession).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(150)
+      expect(readSession).toHaveBeenCalledTimes(1)
     } finally {
       vi.useRealTimers()
     }

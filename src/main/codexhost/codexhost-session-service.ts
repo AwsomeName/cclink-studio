@@ -2861,7 +2861,6 @@ export class CodexHostSessionService {
   }
 
   private flushLagResync(machineId: string, link: MachineLink): void {
-    link.contentNotifyIds = undefined
     if (!link.deferBackground) this.directory.noteEvent(machineId, 'thread/started')
     this.notifyChange({
       machineId,
