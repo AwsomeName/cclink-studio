@@ -191,7 +191,7 @@ export class RuntimeComponentManager {
     componentId: RuntimeResourceComponentId,
   ): Promise<RuntimeResourceOperationResult> {
     return this.withInitializedResource(componentId, () =>
-      Promise.resolve(this.resourceManager.cancelInstall(componentId)),
+      this.resourceManager.cancelInstall(componentId),
     )
   }
 

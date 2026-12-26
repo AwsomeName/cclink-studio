@@ -179,4 +179,30 @@ describe('TimWorkerAdapter + isolated tim-worker', () => {
     expect(release).toHaveBeenCalledOnce()
     expect(statuses).toContain('offline')
   })
+
+  it('aborts cleanly and releases lease without forking if logout races with acquireSdkEntry', async () => {
+    const release = vi.fn()
+    const forkWorker = vi.fn()
+    let resolveAcquire!: (value: { entryPath: string; release: () => void }) => void
+    const adapter = new TimWorkerAdapter({
+      acquireSdkEntry: () =>
+        new Promise((resolve) => {
+          resolveAcquire = resolve
+        }),
+      forkWorker,
+    })
+
+    const loginPromise = adapter.login({
+      sdkAppId: 1400001,
+      userId: 'studio-u1',
+      userSig: 'memory-sig',
+    })
+    await Promise.resolve()
+    await adapter.logout()
+    resolveAcquire({ entryPath: '/verified/index.js', release })
+
+    await expect(loginPromise).rejects.toThrow('已取消')
+    expect(release).toHaveBeenCalledOnce()
+    expect(forkWorker).not.toHaveBeenCalled()
+  })
 })

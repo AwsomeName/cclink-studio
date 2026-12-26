@@ -135,7 +135,10 @@ export function registerRuntimeComponentsIpc(
   registerTrustedIpcContract(
     runtimeComponentsIpcContracts.repairRuntimeResource,
     trustedRendererGuard,
-    (_event, componentId) => manager.repairRuntimeResource(componentId),
+    async (_event, componentId) => {
+      await dependencies.beforeUninstallRuntimeResource?.(componentId)
+      return manager.repairRuntimeResource(componentId)
+    },
   )
   registerTrustedIpcContract(
     runtimeComponentsIpcContracts.uninstallRuntimeResource,

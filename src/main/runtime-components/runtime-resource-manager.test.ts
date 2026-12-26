@@ -229,6 +229,39 @@ describe('RuntimeResourceManager', () => {
     expect(status.failure?.message).not.toContain('stale download failure')
   })
 
+  it('cancels an in-flight npm download cleanly and allows an immediate retry without INSTALL_BUSY', async () => {
+    const root = await temporaryRoot()
+    let attempts = 0
+    const manager = new RuntimeResourceManager(root, {
+      downloadNpm: async (_url, destination, _integrity, _onProgress, options) => {
+        attempts += 1
+        if (attempts === 1) {
+          await new Promise<void>((_resolve, reject) => {
+            options?.signal?.addEventListener('abort', () => reject(new Error('aborted')), {
+              once: true,
+            })
+          })
+          return
+        }
+        throw new Error(`retry reached cleanly at ${destination}`)
+      },
+    })
+    await manager.initialize()
+
+    const first = manager.install('cclink-tim-sdk')
+    await new Promise((r) => setTimeout(r, 20))
+    const cancelled = await manager.cancelInstall('cclink-tim-sdk')
+    expect(cancelled.success).toBe(true)
+    expect(cancelled.status.phase).toBe('idle')
+    expect(cancelled.status.health).toBe('not-installed')
+    expect((await first).success).toBe(false)
+
+    // Subsequent install must not fail with INSTALL_BUSY
+    const second = await manager.install('cclink-tim-sdk')
+    expect(second.error).not.toContain('INSTALL_BUSY')
+    expect(attempts).toBeGreaterThanOrEqual(2)
+  })
+
   const realSmoke = process.env.CCLINK_RUNTIME_RESOURCES_REAL_SMOKE === '1' ? it : it.skip
   realSmoke(
     'downloads and verifies all three real catalog resources',

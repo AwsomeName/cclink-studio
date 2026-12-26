@@ -170,11 +170,13 @@ export function CclinkWorkspacePicker({
     )
   }
 
+  const missingForRecovery =
+    state.realtime.code === 'TIM_COMPONENT_REQUIRED' && timComponent.needsInstall
   if (
     configuration &&
     state.realtime.state !== 'online' &&
     !confirmConnection &&
-    state.realtime.code !== 'TIM_COMPONENT_REQUIRED'
+    !missingForRecovery
   ) {
     return (
       <>
@@ -220,7 +222,6 @@ export function CclinkWorkspacePicker({
     )
   }
   if (state.realtime.state !== 'online') {
-    const missingForRecovery = state.realtime.code === 'TIM_COMPONENT_REQUIRED'
     const connectBusy = state.loading || timComponent.busy
     return (
       <div className="cclink-panel-state">
@@ -277,6 +278,9 @@ export function CclinkWorkspacePicker({
       {configuration ? (
         <>
           {state.error && <div className="cclink-inline-notice error">{state.error}</div>}
+          {timComponent.error && (
+            <div className="cclink-inline-notice error">{timComponent.error}</div>
+          )}
           <CclinkHostList />
           {timComponent.status && (
             <div className="rd-row cclink-tim-foot">

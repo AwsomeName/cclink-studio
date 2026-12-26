@@ -436,7 +436,9 @@ export function ComponentManagementSettings({
                   : result.status.activation === 'awaiting-host'
                     ? `${result.status.displayName} ${result.status.installedVersion ?? ''} 已下载并校验；当前宿主版本尚不能切换使用。`
                     : `${result.status.displayName} ${result.status.installedVersion ?? ''} 已安装并启用。`
-            : (result.error ?? `${result.status.displayName} ${operationLabel(operation)}失败`),
+            : result.status.failure?.code === 'DOWNLOAD_CANCELLED'
+              ? '已取消下载，未在本地写入任何第三方组件文件。'
+              : (result.error ?? `${result.status.displayName} ${operationLabel(operation)}失败`),
         )
       } catch (error) {
         setInstallMessage(error instanceof Error ? error.message : String(error))
@@ -753,6 +755,22 @@ export function ComponentManagementSettings({
                                         ? '修复并启用'
                                         : '修复'}
                                 </button>
+                                {row.managerKind === 'runtime-resource' &&
+                                  row.operationComponentId &&
+                                  resourceStatus(row.operationComponentId)?.phase ===
+                                    'downloading' && (
+                                    <button
+                                      type="button"
+                                      className="settings-secondary-btn component-row-action"
+                                      onClick={() =>
+                                        void window.cclinkStudio.runtimeComponents
+                                          .cancelRuntimeResourceInstall(row.operationComponentId!)
+                                          .then(() => refresh())
+                                      }
+                                    >
+                                      取消
+                                    </button>
+                                  )}
                               </>
                             )}
                             <button

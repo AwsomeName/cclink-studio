@@ -1,4 +1,5 @@
 import type { UseCclinkTimComponentResult } from './use-cclink-tim-component'
+import './cclink-tim-component.css'
 
 export function CclinkTimComponentNotice({
   component,

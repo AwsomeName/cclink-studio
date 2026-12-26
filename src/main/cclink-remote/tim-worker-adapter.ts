@@ -80,6 +80,7 @@ export class TimWorkerAdapter implements TimAdapter {
   private readonly listeners = new Set<(message: { from: string; payload: string }) => void>()
   private readonly statusListeners = new Set<(status: 'online' | 'offline') => void>()
   private stopping = false
+  private lifecycleGeneration = 0
 
   constructor(dependencies: TimWorkerAdapterDependencies) {
     this.acquireSdkEntry = dependencies.acquireSdkEntry
@@ -89,9 +90,15 @@ export class TimWorkerAdapter implements TimAdapter {
 
   async login(options: { sdkAppId: number; userId: string; userSig: string }): Promise<void> {
     await this.logout()
+    const generation = ++this.lifecycleGeneration
     const acquired = await this.acquireSdkEntry()
     if (!acquired?.entryPath) {
+      acquired?.release()
       throw new CclinkTimComponentMissingError()
+    }
+    if (generation !== this.lifecycleGeneration) {
+      acquired.release()
+      throw new Error('腾讯 IM 连接已取消')
     }
     this.lease = acquired
     this.stopping = false
@@ -129,6 +136,7 @@ export class TimWorkerAdapter implements TimAdapter {
   }
 
   async logout(): Promise<void> {
+    this.lifecycleGeneration += 1
     const child = this.child
     if (!child) {
       this.releaseLease()
@@ -237,7 +245,7 @@ export class TimWorkerAdapter implements TimAdapter {
       return
     }
     if (message.type === 'status') {
-      this.emitStatus(message.status)
+      if (!this.stopping) this.emitStatus(message.status)
       return
     }
     if (message.type === 'uploadProgress') {

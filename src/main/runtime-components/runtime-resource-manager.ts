@@ -127,9 +127,15 @@ export class RuntimeResourceManager {
     )
   }
 
-  cancelInstall(componentId: RuntimeResourceComponentId): RuntimeResourceOperationResult {
+  async cancelInstall(
+    componentId: RuntimeResourceComponentId,
+  ): Promise<RuntimeResourceOperationResult> {
     const controller = this.installControllers.get(componentId)
+    const inFlight = this.operations.get(componentId)
     if (controller) controller.abort()
+    if (inFlight) {
+      await inFlight.catch(() => undefined)
+    }
     return { success: true, status: this.getStatus(componentId) }
   }
 
@@ -513,9 +519,27 @@ async function retryDownload(operation: () => Promise<void>, signal?: AbortSigna
       const retryable =
         error instanceof RuntimeComponentInstallError && error.code === 'DOWNLOAD_FAILED'
       if (!retryable || attempt === DOWNLOAD_ATTEMPTS) throw error
-      await new Promise((resolveRetry) => setTimeout(resolveRetry, attempt * 250))
+      await sleepAbortable(attempt * 250, signal)
     }
   }
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
+  if (signal.aborted) {
+    return Promise.reject(new RuntimeComponentInstallError('DOWNLOAD_CANCELLED', '下载已取消'))
+  }
+  return new Promise((resolveSleep, rejectSleep) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      rejectSleep(new RuntimeComponentInstallError('DOWNLOAD_CANCELLED', '下载已取消'))
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolveSleep()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 async function extractSelectedFiles(
