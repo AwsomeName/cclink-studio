@@ -125,6 +125,13 @@ describe('agy in an ordinary chat', () => {
     expect(t.asked).toEqual([])
   })
 
+  it('applies requested modelId via session/set_config_option', async () => {
+    const t = await setup()
+    await t.send('STATE', 'full', { modelId: 'gemini-4-carbon-high' })
+    expect(t.result()).toContain('mode=default')
+    expect(t.result()).toContain('model=gemini-4-carbon-high')
+  })
+
   it('keeps auto inside the project and says why, without ending the turn', async () => {
     const t = await setup()
     await t.send(call(write(join(t.project, 'a'))), 'auto')
@@ -340,7 +347,7 @@ import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')
 const sessionId = 'fake-session'
-let opened, cwd, mode = 'auto', server, prompt, text, step = 0
+let opened, cwd, mode = 'auto', model = 'gemini-4-neon', server, prompt, text, step = 0
 const say = (t) => send({ method: 'session/update', params: { sessionId, update: {
   sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } } } })
 const end = (stopReason) => { send({ id: prompt, result: { stopReason } }); prompt = undefined }
@@ -356,7 +363,7 @@ const ask = (toolCall) => {
 }
 const options = () => [
   { id: 'mode', name: 'Mode', type: 'select', currentValue: mode, options: [{ value: mode, name: mode }] },
-  { id: 'model', name: 'Model', type: 'select', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon', name: 'Neon' }] },
+  { id: 'model', name: 'Model', type: 'select', currentValue: model, options: [{ value: model, name: model }] },
 ]
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params, result } = JSON.parse(line)
@@ -369,7 +376,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     server = params.mcpServers[0].name
     send({ id, result: { ...(opened === 'new' ? { sessionId } : {}), configOptions: options() } })
   } else if (method === 'session/set_config_option') {
-    mode = params.value
+    if (params.configId === 'model') model = params.value
+    else mode = params.value
     send({ id, result: { configOptions: options() } })
   } else if (method === 'session/prompt') {
     prompt = id
@@ -393,7 +401,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       say('done')
       end('end_turn')
     }
-    else if (text.includes('STATE')) { say(opened + ' mode=' + mode); end('end_turn') }
+    else if (text.includes('STATE')) { say(opened + ' mode=' + mode + ' model=' + model); end('end_turn') }
     else finish()
   } else if (id === 'ask') {
     if (result.outcome.optionId === 'allow') { say('allowed'); finish() } else end('end_turn')

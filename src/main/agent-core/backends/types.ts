@@ -107,6 +107,8 @@ export interface AgentSendOptions {
   permissionMode?: import('../../../shared/settings-constants').PermissionMode
   /** 当前发送对应的运行实例，由 renderer 创建并贯穿事件链。 */
   runId?: string
+  /** 当前轮次生效的模型 ID（已由主进程解析单会话覆盖或算力位默认）。 */
+  modelId?: string
   /** Transient multimodal images for this user turn. */
   images?: import('../../../shared/ipc/agent').AgentImageAttachment[]
   /** 当前会话绑定的本地工作目录；优先级高于全局当前工作区。 */

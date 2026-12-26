@@ -727,6 +727,39 @@ export function agySlotStatus(
   return result('ready')
 }
 
+export interface AgyPoolQuotaBadge {
+  text: string
+  level: 'healthy' | 'warning' | 'critical'
+}
+
+export function agyPoolSummary(
+  board: ComputeSlotBoard | null,
+  now: number,
+): { gemini: AgyPoolQuotaBadge | null; claudeGpt: AgyPoolQuotaBadge | null } {
+  const runtime = board?.nodes
+    .find((node) => node.source === 'local')
+    ?.runtimes.find((item) => item.runtimeId === 'antigravity')
+  if (!runtime || runtime.observedAt === null) return { gemini: null, claudeGpt: null }
+  const windows = runtime.accounts.flatMap((account) => account.windows)
+  const summarize = (pool: 'gemini' | 'claude-gpt', label: string): AgyPoolQuotaBadge | null => {
+    const used = windows
+      .filter((w) => agyPoolId(w) === pool && !isWindowStale(w, now) && w.usedPercent !== null)
+      .map((w) => w.usedPercent!)
+    if (!used.length) return null
+    const left = Math.max(0, Math.floor(100 - Math.max(...used)))
+    const level: AgyPoolQuotaBadge['level'] =
+      left <= 0 ? 'critical' : left <= 20 ? 'warning' : 'healthy'
+    return {
+      text: left <= 0 ? `${label} · 已用完` : `${label} · 剩 ${left}%`,
+      level,
+    }
+  }
+  return {
+    gemini: summarize('gemini', 'Gemini 池'),
+    claudeGpt: summarize('claude-gpt', '共用池'),
+  }
+}
+
 export interface PopoverSections {
   local: ComputeSlotNode | null
   /** Subscription runtimes on `local` (excludes `not-installed` and pay-as-you-go runtimes). */

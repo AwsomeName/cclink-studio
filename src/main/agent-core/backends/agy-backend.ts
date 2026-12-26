@@ -189,7 +189,19 @@ export class AgyBackend extends AcpChatBackend {
           configId: 'mode',
           value: 'default',
         })
+      const requestedModel = o.modelId?.trim() || ''
       model = String(opened.configOptions?.find((c) => c.id === 'model')?.currentValue ?? '')
+      if (requestedModel && requestedModel !== model) {
+        const updated = await agent.request<
+          { configOptions?: Array<{ id?: string; currentValue?: unknown }> } | undefined
+        >('session/set_config_option', {
+          sessionId,
+          configId: 'model',
+          value: requestedModel,
+        })
+        const updatedModel = updated?.configOptions?.find((c) => c.id === 'model')?.currentValue
+        model = String(updatedModel ?? requestedModel)
+      }
       signal.throwIfAborted()
       this.announceSession(sessionId, !!previous)
       settled = true

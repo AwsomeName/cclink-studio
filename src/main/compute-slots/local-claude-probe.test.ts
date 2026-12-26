@@ -35,6 +35,7 @@ function setup(getUsage: () => Promise<ClaudeUsageProbeResponse>) {
       closeInput: vi.fn(),
       getContextUsage: vi.fn(async () => null),
       supportedCommands: vi.fn(async () => []),
+      supportedModels: vi.fn(async () => []),
       initializationResult: vi.fn(async () => ({})),
       getUsage,
       close,

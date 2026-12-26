@@ -103,6 +103,13 @@ import {
 } from '../../shared/agent-role'
 import { SUPPORTED_AGENT_API_FORMATS } from '../../shared/settings-constants'
 import { selectAutomaticTaskAgent, type LocalTaskRuntime } from './automatic-agent-selection'
+import { RuntimeModelCatalogService } from './runtime-model-catalog'
+import {
+  localModelRuntimeKeyOf,
+  resolveEffectiveRuntimeModel,
+  type AgentRuntimeModelCatalog,
+  type LocalModelRuntimeKey,
+} from '../../shared/agent-model'
 
 interface AgentRunPreparation {
   runId: string
@@ -237,6 +244,7 @@ export class AgentBridge {
   /** Probe resources only; execution status remains owned by runtimeStateStore. */
   private readonly preparingRuns = new Map<string, AgentRunPreparation>()
   private readonly runtimeEpoch = Date.now()
+  private readonly modelCatalog: RuntimeModelCatalogService
   constructor(
     mainWindow: BrowserWindow,
     playwrightBridge: PlaywrightBridge | null,
@@ -274,6 +282,23 @@ export class AgentBridge {
     this.sessionCompatibilityFingerprint = options?.sessionCompatibilityFingerprint ?? null
     this.runtimeProvenance = options?.runtimeProvenance ?? null
     this.defaultAgentConfig = this.buildBackendConfig(options)
+    this.modelCatalog = new RuntimeModelCatalogService({
+      getClaudeConfig: () => {
+        const snapshot = this.deps.getSettingsSnapshot?.()
+        const claude =
+          this.defaultAgentConfig.type === 'local-claude-code'
+            ? this.defaultAgentConfig.claudeCode
+            : undefined
+        return {
+          claudeCodePath: claude?.claudeCodePath,
+          claudeConfigDir: claude?.claudeConfigDir ?? this.claudeConfigDir,
+          apiBaseUrl: claude?.apiBaseUrl ?? snapshot?.apiBaseUrl,
+          apiKey: claude?.apiKey,
+          modelName: claude?.modelName ?? snapshot?.modelName,
+          provider: snapshot?.provider,
+        }
+      },
+    })
     this.cclinkAgentService = options?.experimentalCclinkAgent?.service ?? null
 
     this.runtime = new AgentRuntime({
@@ -791,6 +816,14 @@ export class AgentBridge {
           ownerSession,
           ownerDeskFiles: desk?.files,
           runId,
+          ...(() => {
+            const resolvedModelId = resolveEffectiveRuntimeModel(
+              context?.modelId,
+              settings.defaultRuntimeModels,
+              localModelRuntimeKeyOf(effectiveRuntime),
+            )
+            return resolvedModelId ? { modelId: resolvedModelId } : {}
+          })(),
           images: context?.images,
           workspacePath: resourceContext.workspace.rootPath ?? undefined,
           resourceContext,
@@ -1676,6 +1709,13 @@ export class AgentBridge {
     }
   }
 
+  async listModels(
+    runtimeKey: LocalModelRuntimeKey,
+    options?: { force?: boolean },
+  ): Promise<AgentRuntimeModelCatalog> {
+    return this.modelCatalog.listModels(runtimeKey, options)
+  }
+
   /** 发送前拦截：会改变后端会话、模型、权限或配置的原生命令不得透传。 */
   private assertNativeCommandAllowed(message: string, runtime: AgentRuntimeBinding): void {
     if (runtime.kind !== 'claude-code' && runtime.kind !== 'claude-local') return
@@ -1882,6 +1922,7 @@ export class AgentBridge {
       this.sessionCompatibilityFingerprint === nextFingerprint
     this.switchBackend(config, preserveSessions)
     this.sessionCompatibilityFingerprint = nextFingerprint
+    this.modelCatalog.clearCache('claude-code')
     this.runtimeProvenance = apiSettings.runtimeProvenance ?? null
   }
 

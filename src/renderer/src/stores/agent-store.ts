@@ -40,6 +40,11 @@ import {
 } from '../features/agent-conversations/image-retry-draft'
 import { MAX_AGENT_IMAGES } from '@shared/agent-image-limits'
 import { create } from 'zustand'
+import {
+  localModelRuntimeKeyOf,
+  normalizeConversationModelOverride,
+  resolveEffectiveRuntimeModel,
+} from '@shared/agent-model'
 import { messageSummary, parseProductMessage } from '../features/agent-conversations/pasted-text'
 import { RENDERER_WORK_CONVERSATION_SNAPSHOT } from '@shared/runtime-lag'
 import { recordRendererWork } from '../features/diagnostics/renderer-work-stats'
@@ -226,6 +231,7 @@ interface AgentState {
   bindOwnerDesk: (id: string, path: string, title: string) => Promise<void>
   markAsWorkConversation: (id: string, runtime: ConversationRuntimeRef) => void
   setRuntimeBinding: (binding: AgentRuntimeBinding, conversationId?: string) => boolean
+  setConversationModel: (modelOverride: string | null | undefined, conversationId?: string) => void
   applyRunRuntimeBinding: (
     binding: AgentRuntimeBinding,
     conversationId: string,
@@ -1636,7 +1642,18 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   },
   updateHandoff: (id, patch) => {
     set((state) =>
-      updateConversation(state, id, (current) => ({ ...current, ...patch, updatedAt: Date.now() })),
+      updateConversation(state, id, (current) => ({
+        ...current,
+        ...patch,
+        ...(patch.runtimeBinding &&
+        !agentRuntimeBindingsEqual(
+          current.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
+          patch.runtimeBinding,
+        )
+          ? { modelOverride: undefined }
+          : {}),
+        updatedAt: Date.now(),
+      })),
     )
     if (patch.runtimeBinding || patch.handoffOrder || 'remoteReview' in patch)
       void persistConversationWorkspace(id)
@@ -1801,6 +1818,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       updateConversation(state, id, (current) => ({
         ...current,
         runtimeBinding: binding,
+        modelOverride: undefined,
         sessionId: null,
         sessionCompatibilityFingerprint: null,
         contextUsage: null,
@@ -1814,6 +1832,22 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     )
     void persistConversationWorkspace(id)
     return true
+  },
+
+  setConversationModel: (modelOverride, conversationId) => {
+    const id = resolveConversationId(get(), conversationId)
+    const conversation = get().conversations[id]
+    if (!conversation) return
+    const normalized = normalizeConversationModelOverride(modelOverride)
+    if (conversation.modelOverride === normalized) return
+    set((state) =>
+      updateConversation(state, id, (current) => ({
+        ...current,
+        modelOverride: normalized,
+        updatedAt: Date.now(),
+      })),
+    )
+    void persistConversationWorkspace(id)
   },
 
   applyRoleToConversation: async (roleRef, conversationId) => {
@@ -2256,6 +2290,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
               }
             : conversation.contextCompaction,
         activeRunId: runId,
+        runModel: {
+          runId,
+          modelId: resolveEffectiveRuntimeModel(
+            conversation.modelOverride,
+            useSettingsStore.getState().settings.defaultRuntimeModels,
+            localModelRuntimeKeyOf(conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING),
+          ),
+        },
         activeImageDraft:
           conversation.messages.at(-1)?.role === 'user' &&
           conversation.messages

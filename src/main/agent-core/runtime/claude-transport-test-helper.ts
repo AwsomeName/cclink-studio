@@ -3,6 +3,7 @@ import type {
   ClaudeActiveQuery,
   ClaudeForkSessionInput,
   ClaudeForkSessionResult,
+  ClaudeModelInfo,
   ClaudeNativeCommandInfo,
   ClaudeQueryCallbacks,
   ClaudeQueryStartOptions,
@@ -33,6 +34,7 @@ export interface MockRawClaudeQuery extends AsyncIterable<unknown> {
   pid?: number | null
   getContextUsage?: () => Promise<unknown>
   supportedCommands?: () => Promise<ClaudeNativeCommandInfo[]>
+  supportedModels?: () => Promise<ClaudeModelInfo[]>
   initializationResult?: () => Promise<Record<string, unknown>>
   getUsage?: () => Promise<ClaudeUsageProbeResponse>
 }
@@ -112,6 +114,7 @@ export function createMockClaudeTransport(
         },
         getContextUsage: () => raw.getContextUsage?.() ?? Promise.resolve(null),
         supportedCommands: () => raw.supportedCommands?.() ?? Promise.resolve([]),
+        supportedModels: () => raw.supportedModels?.() ?? Promise.resolve([]),
         initializationResult: () => raw.initializationResult?.() ?? Promise.resolve({}),
         getUsage: () =>
           raw.getUsage?.() ?? Promise.resolve({ supported: false, reason: 'unsupported' }),

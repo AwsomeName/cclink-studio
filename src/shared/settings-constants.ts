@@ -1,5 +1,6 @@
 import type { NetworkProxyMode } from './network-proxy'
 import { DEFAULT_AGENT_ROLE_REF, type AgentRoleRef } from './agent-role'
+import type { DefaultRuntimeModels } from './agent-model'
 import type { UpdateTrack } from './update/update-track'
 import type { KeybindingOverride } from './keybindings'
 
@@ -120,6 +121,8 @@ export interface AppSettings {
   disabledAgentToolModules: string[]
   /** 新建 Agent 会话默认使用的内置角色。 */
   defaultAgentRoleRef: AgentRoleRef
+  /** 各本机算力位的默认模型偏好（不修改外部 CLI 自身配置）。 */
+  defaultRuntimeModels: DefaultRuntimeModels
   /** Claude Code 运行时来源。 */
   claudeRuntimeSource: ClaudeRuntimeSource
   /** 自定义 Claude Code CLI 路径；仅在 claudeRuntimeSource=custom 时生效。 */
@@ -349,6 +352,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   personalSpaceFullAccess: true,
   disabledAgentToolModules: [],
   defaultAgentRoleRef: DEFAULT_AGENT_ROLE_REF,
+  defaultRuntimeModels: {},
   // 新安装默认使用 Studio 管理版本（ADR 0051）；已有安装保存的 system/custom 不改写。
   claudeRuntimeSource: 'managed',
   claudeCodePath: '',

@@ -890,7 +890,9 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         // CLI settings hooks are independent of Studio's SDK PreToolUse callback.
         ...(nativeMcp ? { disableAllHooks: true, disableClaudeAiConnectors: true } : {}),
       },
-      ...(this.modelName ? { model: this.modelName } : {}),
+      ...(options?.modelId?.trim() || this.modelName
+        ? { model: options?.modelId?.trim() || this.modelName }
+        : {}),
       ...(this.sessionId ? { resume: this.sessionId } : {}),
     }
     sdkOptions.disallowedTools = [...CLAUDE_NATIVE_SCHEDULING_TOOLS, ...CLAUDE_INTERACTIVE_TOOLS]

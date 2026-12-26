@@ -604,6 +604,7 @@ export class LocalCodexBackend implements IAgentBackend {
         // despite sandbox_workspace_write.writable_roots being explicitly empty.
         runtimeWorkspaceRoots: [this.cwd],
         modelProvider: 'openai',
+        ...(options.modelId ? { model: options.modelId } : {}),
         approvalPolicy: unrestrictedNative && !announceCommands ? 'never' : 'untrusted',
         approvalsReviewer: 'user',
         ...(desk || restricted
@@ -751,7 +752,7 @@ export class LocalCodexBackend implements IAgentBackend {
           this.externalTools.set(name, new Set(Object.keys(record(entry.tools))))
       }
       this.sessionId = establishedSessionId
-      this.model = text(response.model) || null
+      this.model = text(response.model) || options.modelId || null
       try {
         this.usage = this.usageOptions.createUsageObserver?.({
           workspace: this.cwd,
@@ -810,7 +811,11 @@ export class LocalCodexBackend implements IAgentBackend {
         ]
         for (const image of options.images ?? [])
           input.push({ type: 'image', url: `data:${image.mediaType};base64,${image.data}` })
-        const turn = await server.request('turn/start', { threadId: this.sessionId, input })
+        const turn = await server.request('turn/start', {
+          threadId: this.sessionId,
+          input,
+          ...(options.modelId ? { model: options.modelId } : {}),
+        })
         const turnId = text(record(turn.turn).id)
         if (this.turnId && this.turnId !== turnId) throw new Error('Codex 返回的任务标识不匹配')
         this.turnId = turnId

@@ -1,4 +1,5 @@
 import { handoffKinds, handoffKindSchema, localHandoffKindSchema } from '../agent-handoff'
+import { localModelRuntimeKeySchema } from '../agent-model'
 import { z } from 'zod'
 import { categories } from '../mcp-directory'
 import type { IpcInvokeDefinition } from './contract'
@@ -244,6 +245,15 @@ export const agentIpcContracts = {
   }),
   listSkills: bindNoArgsIpc(agentIpc.listSkills),
   listCommands: bindOptionalConversation(agentIpc.listCommands),
+  listModels: bindIpcParser(agentIpc.listModels, (args) => {
+    if (args.length < 1 || args.length > 2) {
+      throw new Error(`IPC ${agentIpc.listModels.channel} 需要 1 或 2 个参数`)
+    }
+    return ipcArgs(
+      localModelRuntimeKeySchema.parse(args[0]),
+      z.object({ force: z.boolean().optional() }).strict().optional().parse(args[1]),
+    )
+  }),
   closeConversation: bindConversation(agentIpc.closeConversation),
   getCapabilities: bindNoArgsIpc(agentIpc.getCapabilities),
   probeRuntime: bindNoArgsIpc(agentIpc.probeRuntime),

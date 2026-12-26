@@ -31,6 +31,7 @@ export const nullableAgentSessionCompatibilityFingerprintSchema = z
   .nullable()
 
 import { modelSelectionSchema } from '../model-connections'
+import { agentModelIdSchema } from '../agent-model'
 export const agentRuntimeBindingSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('codex') }).strict(),
   z.object({ kind: z.literal('claude-code'), selection: modelSelectionSchema.optional() }).strict(),
@@ -233,6 +234,7 @@ export const agentSendMessageInputSchema = z.union([
       inputMode: z.literal('project-reading').optional(),
       message: boundedTextSchema(MAX_MESSAGE_LENGTH).trim().min(1),
       runtimeBinding: agentRuntimeBindingSchema.optional(),
+      modelId: agentModelIdSchema.nullable().optional(),
       runId: boundedIdentifierSchema().optional(),
       resources: resourcesSchema.optional(),
       skills: skillsSchema.optional(),

@@ -101,6 +101,7 @@ function normalizeSendMessageInput(input: AgentSendMessageInput): AgentSendMessa
     toolAccess: input.toolAccess,
     inputMode: input.inputMode,
     runtimeBinding: input.runtimeBinding,
+    ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
     runId: typeof input.runId === 'string' && input.runId.trim() ? input.runId.trim() : undefined,
     resources: Array.isArray(input.resources) ? input.resources : undefined,
     skills: Array.isArray(input.skills) ? input.skills : undefined,
@@ -396,6 +397,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
           reviewUserMessages: [payload.message],
           runId: payload.runId,
           runtimeBinding: payload.runtimeBinding,
+          ...(payload.modelId !== undefined ? { modelId: payload.modelId } : {}),
           resources,
           skills: payload.skills,
           images: payload.images,
@@ -552,6 +554,21 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     const agentBridge = requireAgentBridge()
     if (!agentBridge) return []
     return agentBridge.listCommands(conversationId)
+  })
+
+  handle(agentIpc.listModels, async (_event, ...args) => {
+    const [runtimeKey, options] = args
+    const agentBridge = requireAgentBridge()
+    if (!agentBridge) {
+      return {
+        runtimeKey,
+        status: 'unavailable' as const,
+        models: [],
+        error: 'Agent 后端未就绪',
+        fetchedAt: Date.now(),
+      }
+    }
+    return agentBridge.listModels(runtimeKey, options)
   })
 
   handle(agentIpc.getContextUsage, async (_event, ...args) => {

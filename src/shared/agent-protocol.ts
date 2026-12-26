@@ -422,6 +422,11 @@ export interface AgentApiContract {
   listSkills(): Promise<import('./agent-skill').AgentSkillSummary[]>
   /** 当前会话可透传的后端原生 “/” 命令（ADR 0032）。 */
   listCommands(conversationId?: string): Promise<import('./agent-command').AgentCommandSummary[]>
+  /** 查询指定本机算力位的真实可用模型目录。 */
+  listModels(
+    runtimeKey: import('./agent-model').LocalModelRuntimeKey,
+    options?: { force?: boolean },
+  ): Promise<import('./agent-model').AgentRuntimeModelCatalog>
   closeConversation(conversationId: string): Promise<void>
   getContextUsage(conversationId?: string): Promise<AgentContextUsageSnapshot | null>
   compactConversation(

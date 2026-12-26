@@ -27,6 +27,7 @@ export interface AgentSendMessageContext {
   ownerNotes?: import('../../shared/owner/memory').MemoryInjection
   ownerSession?: import('../owner/owner-identity-context').OwnerSession
   runtimeBinding?: AgentRuntimeBinding
+  modelId?: string | null
   resources?: AgentSendResource[]
   terminalMounts?: import('../agent-core/tools/types').ToolExecutionContext['terminalMounts']
   skills?: AgentSkillRef[]

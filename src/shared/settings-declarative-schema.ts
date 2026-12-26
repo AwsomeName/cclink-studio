@@ -31,6 +31,7 @@ import {
 import { MAX_HOSTS } from './hosts'
 import { bindingSchema } from './ipc/cloud-services'
 import { agentRoleDraftSchema } from './ipc/agent-schema'
+import { defaultRuntimeModelsSchema } from './agent-model'
 
 export const SETTINGS_GENERAL_FILE = 'general.json'
 export const SETTINGS_KEYBINDINGS_FILE = 'keybindings.json'
@@ -178,6 +179,7 @@ export const generalDeclarativeSettingsSchema = z
             version: z.number().int().positive().max(1_000_000),
           })
           .strict(),
+        defaultRuntimeModels: defaultRuntimeModelsSchema.default({}),
         claudeRuntimeSource: z.enum(['bundled', 'managed', 'system', 'custom']),
         claudeCodePath: pathString,
         claudeManagedVersion: z
@@ -276,6 +278,7 @@ export function toGeneralDeclarativeSettings(settings: AppSettings): GeneralDecl
       promptSuggestions: settings.promptSuggestions,
       disabledAgentToolModules: [...settings.disabledAgentToolModules],
       defaultAgentRoleRef: { ...settings.defaultAgentRoleRef },
+      defaultRuntimeModels: { ...settings.defaultRuntimeModels },
       claudeRuntimeSource: settings.claudeRuntimeSource,
       claudeCodePath: settings.claudeCodePath,
       claudeManagedVersion: settings.claudeManagedVersion,
@@ -430,6 +433,7 @@ export const GENERAL_FIELD_PATHS: Readonly<Record<string, string>> = {
   promptSuggestions: 'agent.promptSuggestions',
   disabledAgentToolModules: 'agent.disabledAgentToolModules',
   defaultAgentRoleRef: 'agent.defaultAgentRoleRef',
+  defaultRuntimeModels: 'agent.defaultRuntimeModels',
   claudeRuntimeSource: 'agent.claudeRuntimeSource',
   claudeCodePath: 'agent.claudeCodePath',
   claudeManagedVersion: 'agent.claudeManagedVersion',

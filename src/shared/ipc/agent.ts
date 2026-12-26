@@ -45,6 +45,7 @@ import type { AgentSkillSummary } from '../agent-skill'
 import type { AgentCommandSummary } from '../agent-command'
 import type { AgentProfileRef } from '../agent-profile'
 import type { AgentRuntimeBinding } from '../agent-runtime'
+import type { AgentRuntimeModelCatalog, LocalModelRuntimeKey } from '../agent-model'
 
 export type AgentSendResourceKind =
   | 'file'
@@ -134,6 +135,8 @@ export interface AgentSendMessagePayload {
   message: string
   /** Thread 绑定的本地 runtime；旧数据缺失时必须按 Claude Code 处理。 */
   runtimeBinding?: AgentRuntimeBinding
+  /** 当前轮次显式指定的模型；null 表示跟随工具自身默认，undefined 表示继承算力位默认。 */
+  modelId?: string | null
   /** 当前发送对应的运行实例；用于跨项目流事件关联和丢弃过期事件。 */
   runId?: string
   resources?: AgentSendResource[]
@@ -283,6 +286,10 @@ export const agentIpc = {
   listCommands: defineIpcCall<[conversationId?: string], AgentCommandSummary[]>(
     'agent:listCommands',
   ),
+  listModels: defineIpcCall<
+    [runtimeKey: LocalModelRuntimeKey, options?: { force?: boolean }],
+    AgentRuntimeModelCatalog
+  >('agent:listModels'),
   closeConversation: defineIpcCall<[conversationId: string], void>('agent:closeConversation'),
   getCapabilities: defineIpcCall<[], AgentCapabilityStatus[]>('agent:getCapabilities'),
   probeRuntime: defineIpcCall<[], { ok: boolean; error?: string; elapsedMs: number }>(

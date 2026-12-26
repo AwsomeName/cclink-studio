@@ -7,6 +7,7 @@ import type {
   ClaudeForkSessionInput,
   ClaudeForkSessionResult,
   ClaudeLane,
+  ClaudeModelInfo,
   ClaudeNativeCommandInfo,
   ClaudeQueryCallbacks,
   ClaudeQueryStartOptions,
@@ -257,6 +258,10 @@ class WorkerQuerySession implements ClaudeActiveQuery {
 
   supportedCommands(): Promise<ClaudeNativeCommandInfo[]> {
     return this.sendControl('supported_commands') as Promise<ClaudeNativeCommandInfo[]>
+  }
+
+  supportedModels(): Promise<ClaudeModelInfo[]> {
+    return this.sendControl('supported_models') as Promise<ClaudeModelInfo[]>
   }
 
   initializationResult(): Promise<Record<string, unknown>> {

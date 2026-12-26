@@ -100,6 +100,7 @@ export const agentApi: AgentApiContract = {
   listSkills: () => invokeIpcContract(agentIpc.listSkills),
   listCommands: (conversationId?: string) =>
     invokeIpcContract(agentIpc.listCommands, conversationId),
+  listModels: (runtimeKey, options) => invokeIpcContract(agentIpc.listModels, runtimeKey, options),
   closeConversation: (conversationId) =>
     invokeIpcContract(agentIpc.closeConversation, conversationId),
   onStreamEvent: (callback) => {

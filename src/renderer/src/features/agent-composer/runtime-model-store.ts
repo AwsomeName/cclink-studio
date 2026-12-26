@@ -1,0 +1,54 @@
+import { create } from 'zustand'
+import type { AgentRuntimeModelCatalog, LocalModelRuntimeKey } from '@shared/agent-model'
+
+interface RuntimeModelStoreState {
+  catalogs: Partial<Record<LocalModelRuntimeKey, AgentRuntimeModelCatalog>>
+  loading: Partial<Record<LocalModelRuntimeKey, boolean>>
+  load(runtimeKey: LocalModelRuntimeKey, force?: boolean): Promise<AgentRuntimeModelCatalog | null>
+}
+
+const inflight = new Map<LocalModelRuntimeKey, Promise<AgentRuntimeModelCatalog | null>>()
+
+export const useRuntimeModelStore = create<RuntimeModelStoreState>((set, get) => ({
+  catalogs: {},
+  loading: {},
+
+  async load(runtimeKey, force = false) {
+    const existing = get().catalogs[runtimeKey]
+    if (!force && existing && existing.status === 'ready') return existing
+    const pending = inflight.get(runtimeKey)
+    if (pending && !force) return pending
+
+    const api = window.cclinkStudio?.agent?.listModels
+    if (typeof api !== 'function') return null
+
+    set((state) => ({ loading: { ...state.loading, [runtimeKey]: true } }))
+    const task = api(runtimeKey, force ? { force: true } : undefined)
+      .then((catalog) => {
+        set((state) => ({
+          catalogs: { ...state.catalogs, [runtimeKey]: catalog },
+          loading: { ...state.loading, [runtimeKey]: false },
+        }))
+        return catalog
+      })
+      .catch((error: unknown) => {
+        const failed: AgentRuntimeModelCatalog = {
+          runtimeKey,
+          status: 'failed',
+          models: [],
+          error: error instanceof Error ? error.message : String(error),
+          fetchedAt: Date.now(),
+        }
+        set((state) => ({
+          catalogs: { ...state.catalogs, [runtimeKey]: failed },
+          loading: { ...state.loading, [runtimeKey]: false },
+        }))
+        return failed
+      })
+      .finally(() => {
+        if (inflight.get(runtimeKey) === task) inflight.delete(runtimeKey)
+      })
+    inflight.set(runtimeKey, task)
+    return task
+  },
+}))

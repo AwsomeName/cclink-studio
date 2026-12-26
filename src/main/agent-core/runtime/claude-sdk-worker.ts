@@ -46,6 +46,9 @@ interface LoadedSdkQuery extends AsyncIterable<ClaudeSdkMessage> {
   supportedCommands?: () => Promise<
     Array<{ name: string; description?: string; argumentHint?: string }>
   >
+  supportedModels?: () => Promise<
+    Array<{ value: string; displayName?: string; description?: string }>
+  >
   initializationResult?: () => Promise<Record<string, unknown>>
   usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: () => Promise<unknown>
 }
@@ -347,6 +350,19 @@ async function handleControlRequest(id: string, method: ClaudeControlMethod): Pr
       }
       send({ type: 'control.response', id, result: await activeQuery.supportedCommands() })
       return
+    }
+    if (method === 'supported_models') {
+      if (typeof activeQuery.supportedModels === 'function') {
+        send({ type: 'control.response', id, result: await activeQuery.supportedModels() })
+        return
+      }
+      if (typeof activeQuery.initializationResult === 'function') {
+        const init = await activeQuery.initializationResult()
+        const models = Array.isArray(init?.models) ? init.models : []
+        send({ type: 'control.response', id, result: models })
+        return
+      }
+      throw new Error('当前 Claude SDK 不支持 supportedModels')
     }
     if (method === 'initialization_result') {
       if (typeof activeQuery.initializationResult !== 'function') {

@@ -142,6 +142,7 @@ export function buildAgentSendPayload(
   return {
     message,
     runtimeBinding: conversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
+    ...(conversation?.modelOverride !== undefined ? { modelId: conversation.modelOverride } : {}),
     ...(runId ? { runId } : {}),
     resources: toSendResources(conversation?.mountedResources ?? []),
     skills: toSendSkills(conversation?.mountedSkills ?? []),

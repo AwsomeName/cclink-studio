@@ -28,6 +28,7 @@ import type { SettingsSecretKey } from '../../shared/ipc/settings'
 import type { SettingsSecretStatus } from '../../shared/ipc/settings'
 import type { ClaudeConnectionInput } from '../../shared/ipc/settings'
 import { parseClaudeConnectionInput } from '../../shared/ipc/settings-schema'
+import { normalizeDefaultRuntimeModels } from '../../shared/agent-model'
 import { normalizeWorkbenchName, WORKBENCH_ICON_FILE_PATTERN } from '../../shared/workbench-name'
 import { CredentialService } from '../credentials/credential-service'
 import type { AgentRoleRef } from '../../shared/agent-role'
@@ -480,6 +481,10 @@ export class SettingsService {
         }
         continue
       }
+      if (key === 'defaultRuntimeModels') {
+        ;(filtered as unknown as Record<string, unknown>)[key] = normalizeDefaultRuntimeModels(val)
+        continue
+      }
       if (key === 'keybindingOverrides') {
         ;(filtered as unknown as Record<string, unknown>)[key] = normalizeKeybindingOverrides(val)
         continue
@@ -527,6 +532,10 @@ export class SettingsService {
         if (roleRef) {
           ;(filtered as unknown as Record<string, unknown>)[key] = roleRef
         }
+        continue
+      }
+      if (key === 'defaultRuntimeModels') {
+        ;(filtered as unknown as Record<string, unknown>)[key] = normalizeDefaultRuntimeModels(val)
         continue
       }
       if (key === 'keybindingOverrides') {
@@ -635,6 +644,10 @@ export class SettingsService {
       if (key === 'defaultAgentRoleRef') {
         const roleRef = normalizeAgentRoleRef(val)
         if (roleRef) this.store.defaultAgentRoleRef = roleRef
+        continue
+      }
+      if (key === 'defaultRuntimeModels') {
+        this.store.defaultRuntimeModels = normalizeDefaultRuntimeModels(val)
         continue
       }
       if (key === 'macShortcutBackup') {

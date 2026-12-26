@@ -165,6 +165,12 @@ export interface ClaudeNativeCommandInfo {
   argumentHint?: string
 }
 
+export interface ClaudeModelInfo {
+  value: string
+  displayName?: string
+  description?: string
+}
+
 export type ClaudeUsageProbeResponse =
   | { supported: true; usage: unknown }
   | { supported: false; reason: string }
@@ -175,6 +181,7 @@ export interface ClaudeActiveQuery extends AsyncIterable<ClaudeSdkMessage> {
   closeInput(): void
   getContextUsage(): Promise<unknown>
   supportedCommands(): Promise<ClaudeNativeCommandInfo[]>
+  supportedModels(): Promise<ClaudeModelInfo[]>
   initializationResult(): Promise<Record<string, unknown>>
   getUsage(): Promise<ClaudeUsageProbeResponse>
   close(): void
@@ -209,6 +216,7 @@ export interface ClaudeTransport {
 export type ClaudeControlMethod =
   | 'get_context_usage'
   | 'supported_commands'
+  | 'supported_models'
   | 'initialization_result'
   | 'get_usage'
 

@@ -23,6 +23,7 @@ import {
 } from '@shared/agent-role'
 import { DEFAULT_AGENT_PROFILE_REF, type AgentProfileRef } from '@shared/agent-profile'
 import { normalizeAgentRuntimeBinding } from '@shared/agent-runtime'
+import { normalizeConversationModelOverride } from '@shared/agent-model'
 import {
   createAgentConversationState,
   DEFAULT_CONVERSATION_ID,
@@ -202,6 +203,8 @@ export function normalizeConversationSnapshot(
         backend: 'cclink-studio-agent',
       },
       runtimeBinding: normalizeAgentRuntimeBinding(conversation.runtimeBinding),
+      modelOverride: normalizeConversationModelOverride(conversation.modelOverride),
+      runModel: undefined,
       configuration: normalizeAgentConversationConfiguration(
         conversation.configuration,
         (conversation as AgentConversationState & { profileRef?: unknown }).profileRef,

@@ -18,6 +18,7 @@ import {
 import { FloatingSurface } from '../../components/common/FloatingSurface'
 import { AgentRoleIcon } from '../agent-roles/agent-role-presentation'
 import { AgentPermissionModeMenu } from './agent-permission-mode-menu'
+import { AgentModelPicker, type AgentComposerModelControl } from './agent-model-picker'
 import type { MachineAccessControl } from './use-machine-access'
 
 export type CompactContextUsageTone =
@@ -268,6 +269,7 @@ export interface AgentComposerToolbarProps {
   permissionDisabledReason?: string
   machineAccess?: MachineAccessControl
   runtime: RuntimeOptions
+  model?: AgentComposerModelControl
   loading: boolean
   contextUsage?: AgentContextUsageSnapshot | null
   contextUsageSupported?: boolean
@@ -291,7 +293,7 @@ export const IDLE_COMPACTION: AgentContextCompactionState = {
   error: null,
   updatedAt: null,
 }
-type ComposerMenuName = 'add' | 'role' | 'permission' | 'context' | 'runtime'
+type ComposerMenuName = 'add' | 'role' | 'permission' | 'context' | 'runtime' | 'model'
 
 export function useComposerMenu(request: AgentComposerToolbarProps['menuRequest']) {
   const [openMenu, setOpenMenu] = useState<ComposerMenuName | null>(null)
@@ -303,6 +305,7 @@ export function useComposerMenu(request: AgentComposerToolbarProps['menuRequest'
 
 export function AgentComposerToolbarView({
   runtime,
+  model,
   permissionDisabledReason,
   readOnly,
   imageDisabledReason,
@@ -524,6 +527,13 @@ export function AgentComposerToolbarView({
         </div>
         {permissionMenu}
         {roleMenu}
+        {model ? (
+          <AgentModelPicker
+            control={model}
+            open={openMenu === 'model'}
+            onOpenChange={(open) => setOpenMenu(open ? 'model' : null)}
+          />
+        ) : null}
         <span className="agent-composer-send-slot">{sendButton}</span>
       </div>
     </div>

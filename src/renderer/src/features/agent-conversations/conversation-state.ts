@@ -74,6 +74,7 @@ export function conversationQueueContextKey(conversation: AgentConversationState
   return JSON.stringify([
     conversation.runtime,
     conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
+    conversation.modelOverride ?? null,
     conversation.scope,
     conversation.configuration,
     conversation.mountedSkills,
@@ -101,6 +102,10 @@ export interface AgentConversationState {
   handoffOrder?: import('@shared/agent-handoff').HandoffKind[]
   handoff?: import('./handoff').HandoffOptions
   runtimeBinding?: AgentRuntimeBinding
+  /** Per-conversation model override: undefined inherits runtime default; null explicitly follows tool default. */
+  modelOverride?: string | null
+  /** Model effective for the matching live run (for next-turn indicator). */
+  runModel?: { runId: string; modelId: string | null }
   configuration: AgentConversationConfiguration
   configurationEvents: AgentConversationConfigurationEvent[]
   lastRunConfigurationReceipt: AgentRunConfigurationReceipt | null
@@ -236,6 +241,10 @@ export function createAgentConversationState(
     hubSource?: string
     runtime?: ConversationRuntimeRef
     runtimeBinding?: AgentRuntimeBinding
+    /** Per-conversation model override: undefined inherits runtime default; null explicitly follows tool default. */
+    modelOverride?: string | null
+    /** Model effective for the matching live run (for next-turn indicator). */
+    runModel?: { runId: string; modelId: string | null }
     workspaceRef?: WorkspaceRef
     roleRef?: AgentRoleRef
     input?: string

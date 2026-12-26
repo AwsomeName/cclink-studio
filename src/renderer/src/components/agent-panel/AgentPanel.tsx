@@ -61,6 +61,7 @@ import {
 } from '../../features/agent-conversations/view-model'
 import { useClaudeComponentStatusStore } from '../../stores/claude-component-status-store'
 import { useStudioPermission } from '../../features/agent-composer/use-studio-permission'
+import { localModelRuntimeKeyOf, type LocalModelRuntimeKey } from '@shared/agent-model'
 import type { BrowserActionLog, BrowserTaskRun } from '@shared/ipc/browser'
 import type { AgentCapabilityStatus } from '@shared/agent-protocol'
 import type { AgentRoleSummary, AgentSkillRef } from '@shared/agent-role'
@@ -223,6 +224,7 @@ export function LocalAgentPanelController({
   const switchConversation = useAgentStore((s) => s.switchConversation)
   const restoreArchivedConversation = useAgentStore((s) => s.restoreArchivedConversation)
   const setRuntimeBinding = useAgentStore((s) => s.setRuntimeBinding)
+  const setConversationModel = useAgentStore((s) => s.setConversationModel)
   const tabs = useTabStore((s) => s.tabs)
   const reading = useContext(ReadingContext)
   const journalEdit = useContext(JournalEditContext)
@@ -1481,6 +1483,33 @@ export function LocalAgentPanelController({
                 onOpenSettings: handleOpenAgentSettings,
               },
             },
+            ...(() => {
+              const runtimeKey = reading ? null : localModelRuntimeKeyOf(binding)
+              if (!runtimeKey) return {}
+              return {
+                model: {
+                  runtimeKey,
+                  modelOverride: activeConversation.modelOverride,
+                  defaultRuntimeModels: settings.defaultRuntimeModels,
+                  activeRunModelId:
+                    activeConversation.runModel &&
+                    activeConversation.runModel.runId === activeConversation.activeRunId
+                      ? activeConversation.runModel.modelId
+                      : undefined,
+                  running: Boolean(activeConversation.loading || activeConversation.activeRunId),
+                  onSelectConversationModel: (modelId: string | null) => {
+                    setConversationModel(modelId, activeConversationId)
+                  },
+                  onSetDefaultModel: (key: LocalModelRuntimeKey, modelId: string | null) => {
+                    const next = { ...useSettingsStore.getState().settings.defaultRuntimeModels }
+                    if (modelId) next[key] = modelId
+                    else delete next[key]
+                    void useSettingsStore.getState().updateSettings({ defaultRuntimeModels: next })
+                    setConversationModel(undefined, activeConversationId)
+                  },
+                },
+              }
+            })(),
             roleRef: activeRoleRef,
             roles,
             onRoleChange: (role) => void handleRoleChange(role),

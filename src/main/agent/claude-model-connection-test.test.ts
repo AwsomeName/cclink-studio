@@ -201,6 +201,7 @@ function fakeQuery(events: ClaudeSdkMessage[]): ClaudeActiveQuery & {
     closeInput: vi.fn(),
     getContextUsage: vi.fn(async () => null),
     supportedCommands: vi.fn(async () => []),
+    supportedModels: vi.fn(async () => []),
     initializationResult: vi.fn(async () => ({})),
     getUsage: vi.fn(async () => ({ supported: false as const, reason: 'unused' })),
     close: vi.fn(),
