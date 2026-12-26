@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MAX_CODEXHOST_MESSAGE_LENGTH } from '@shared/codexhost-session'
 import type { TerminalStatus, TerminalTabRef } from '@shared/terminal'
 import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { remoteAgentComposerKey } from '@shared/cclink-runtime'
@@ -438,9 +439,9 @@ describe('terminal selection to remote Agent', () => {
         selectionText,
       )
       unregisterTerminalSurface()
-      const full = { selected: { text: 'x'.repeat(99_990), images: [] } }
+      const full = { selected: { text: 'x'.repeat(MAX_CODEXHOST_MESSAGE_LENGTH - 10), images: [] } }
       useCodexHostSessionStore.setState({ drafts: full })
-      expect(add).toThrow('100000 个字符')
+      expect(add).toThrow(`${MAX_CODEXHOST_MESSAGE_LENGTH} 个字符`)
       expect(useCodexHostSessionStore.getState().drafts).toBe(full)
     })
   })

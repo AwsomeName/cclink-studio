@@ -3,6 +3,7 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { MAX_CODEXHOST_MESSAGE_LENGTH } from '@shared/codexhost-session'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { deliverPromptSuggestion } from '../../features/agent-composer/use-prompt-suggestion'
 import { useTabStore } from '../../stores/tab-store'
@@ -1394,11 +1395,20 @@ it.each(['cclink', 'codexhost'] as const)(
     expect(await pasteText('🙂'.repeat(1999))).toBe(false)
     const log = '首\n' + '日志\r\n'.repeat(40) + '尾  '
     expect(await pasteText(log)).toBe(true)
-    expect(await pasteText('汉'.repeat(transport === 'cclink' ? 3000 : 100000))).toBe(true)
+    if (transport === 'codexhost') {
+      expect(await pasteText('日'.repeat(120_000))).toBe(true)
+      expect(host.querySelector('.agent-composer-queue-hint')).toBeNull()
+      await act(async () =>
+        host.querySelectorAll<HTMLButtonElement>('.pasted-text-remove')[1].click(),
+      )
+    }
+    expect(
+      await pasteText('汉'.repeat(transport === 'cclink' ? 3000 : MAX_CODEXHOST_MESSAGE_LENGTH)),
+    ).toBe(true)
     expect(host.querySelector('textarea')!.value).toBe('')
     expect(host.querySelectorAll('.agent-input-card .pasted-text-open')).toHaveLength(2)
     expect(host.querySelector('.agent-composer-queue-hint')?.textContent).toContain(
-      transport === 'cclink' ? '8 KiB' : '100,000',
+      transport === 'cclink' ? '8 KiB' : MAX_CODEXHOST_MESSAGE_LENGTH.toLocaleString('zh-CN'),
     )
     const before = read()
     await clickSend()

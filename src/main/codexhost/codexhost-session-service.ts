@@ -93,6 +93,8 @@ import {
 
 /** Without events for this long, the stream is considered stuck and reopened. */
 const STREAM_IDLE_MS = 90_000
+/** Accommodates a JSON-escaped max-length user message echoed on the NDJSON stream. */
+const MAX_EVENT_LINE_LENGTH = 8 * 1024 * 1024
 /** Reconnecting this long without success shows the machine as offline. */
 const OFFLINE_AFTER_MS = 15_000
 const STABLE_MS = 60_000
@@ -3035,7 +3037,7 @@ export class CodexHostSessionService {
         clearTimeout(idle)
         idle = setTimeout(() => attempt.abort('stream-idle'), STREAM_IDLE_MS)
         buffer += decoder.decode(value, { stream: true })
-        if (buffer.length > 1_000_000) throw new Error('event line too long')
+        if (buffer.length > MAX_EVENT_LINE_LENGTH) throw new Error('event line too long')
         let index: number
         while ((index = buffer.indexOf('\n')) >= 0) {
           const line = buffer.slice(0, index).trim()

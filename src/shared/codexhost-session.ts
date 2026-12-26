@@ -5,7 +5,9 @@
  * sessions it created, and shows projections. Never tokens, scope Threads or raw protocol bodies.
  */
 
-export const MAX_CODEXHOST_MESSAGE_LENGTH = 100_000
+import { MAX_AGENT_MESSAGE_LENGTH } from './agent-protocol'
+
+export const MAX_CODEXHOST_MESSAGE_LENGTH = MAX_AGENT_MESSAGE_LENGTH
 export const MAX_CODEXHOST_TERMINAL_MOUNTS = 8
 export const HARNESS_ID_PATTERN = /^(?=.{1,128}$)[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/u
 export type CodexHostSessionHarness = string

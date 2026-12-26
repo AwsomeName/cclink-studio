@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import type { IpcInvokeContract } from '../../shared/ipc/contract'
 import { codexHostWorkspaceIpc } from '../../shared/ipc/codexhost-workspace'
+import { MAX_CODEXHOST_MESSAGE_LENGTH } from '../../shared/codexhost-session'
 import { registerCodexHostSessionIpc } from './codexhost-session-ipc'
 const contracts = vi.hoisted(() => new Map<string, IpcInvokeContract<unknown[], unknown>>())
 vi.mock('../ipc/trusted-renderer-guard', () => ({
@@ -31,6 +32,13 @@ it('accepts bounded Host plugin IDs on create and rejects routes, unsafe IDs and
     [parse, input],
     [send, existing],
   ] as const) {
+    const longDiagnostic = { ...target, text: '日'.repeat(120_000) }
+    expect(parser([longDiagnostic])).toEqual([longDiagnostic])
+    const maxMessage = { ...target, text: 'a'.repeat(MAX_CODEXHOST_MESSAGE_LENGTH) }
+    expect(parser([maxMessage])).toEqual([maxMessage])
+    expect(() =>
+      parser([{ ...target, text: 'a'.repeat(MAX_CODEXHOST_MESSAGE_LENGTH + 1) }]),
+    ).toThrow()
     const withGrants = { ...target, terminalMounts: [grant], terminalSelections: ['selected'] }
     for (const terminalSelections of [
       ['  '],
