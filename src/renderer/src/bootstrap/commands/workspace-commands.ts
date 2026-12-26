@@ -1,5 +1,5 @@
 import { macShortcut } from '@shared/keybindings'
-import { useAppPageStore } from '../../stores/app-page-store'
+import { leaveBlocked, useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
 import type { Command } from '../../stores/command-store'
@@ -83,13 +83,19 @@ export function createWorkspaceCommands(): Command[] {
       id: 'workspace.open-default',
       label: '打开我的空间',
       category: '工作空间',
-      action: openPersonalSpace,
+      action: () => {
+        if (leaveBlocked(() => void openPersonalSpace())) return
+        return openPersonalSpace()
+      },
     },
     {
       id: 'workspace.unfiled',
       label: '进入未归档',
       category: '工作空间',
-      action: () => useFsStore.getState().closeWorkspace(),
+      action: () => {
+        if (leaveBlocked(() => void useFsStore.getState().closeWorkspace())) return
+        return useFsStore.getState().closeWorkspace()
+      },
     },
     {
       id: 'workspace.open',
