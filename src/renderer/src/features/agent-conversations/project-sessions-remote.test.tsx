@@ -575,7 +575,35 @@ it('uses the same row menu and inline editor on CodexHost, without local-only co
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
   })
+  expect(updateSession).toHaveBeenCalledTimes(1)
   expect(updateSession).toHaveBeenCalledWith({ sessionId: 'one', title: '新标题' })
+  expect(bySelector('.dock-session-row').contains(document.activeElement)).toBe(false)
+
+  // Canceling rename with Escape should never save (even if title has surrounding spaces) or re-focus the row.
+  const entry = codex.useCodexHostSessionStore.getState().workspaces[key]
+  act(() => {
+    codex.useCodexHostSessionStore.setState({
+      workspaces: {
+        [key]: {
+          ...entry,
+          data: { ...entry.data!, sessions: [{ ...hostThread, title: '  带空格标题  ' }] },
+        },
+      },
+    })
+  })
+  await click('.dock-more')
+  const renameAgain = Array.from(host.querySelectorAll<HTMLButtonElement>('[role=menuitem]')).find(
+    (item) => item.textContent === '重命名F2',
+  )!
+  await act(async () => renameAgain.click())
+  const escapeInput = bySelector<HTMLInputElement>('.dock-session-row input')
+  escapeInput.value = '不应保存'
+  await act(async () => {
+    escapeInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  })
+  expect(updateSession).toHaveBeenCalledTimes(1)
+  expect(bySelector('.dock-session-row input')).toBeNull()
   expect(bySelector('.dock-session-row').contains(document.activeElement)).toBe(false)
   await click('.dock-session-open')
   expect(codex.useCodexHostSessionStore.getState().workspaces[key].selectedSessionId).toBe('one')

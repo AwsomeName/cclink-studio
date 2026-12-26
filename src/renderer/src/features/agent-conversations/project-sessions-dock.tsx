@@ -46,6 +46,7 @@ import {
 } from './project-conversations'
 import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../../components/common/Toast'
+import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
 
 import { useSessionPins } from './session-pins'
@@ -158,6 +159,7 @@ function CompactSessionRow({
 }): React.ReactElement {
   const { id, title, actions, detail } = node
   const [editing, setEditing] = useState(false)
+  const renameHandled = useRef(false)
   const row = useRef<HTMLDivElement>(null)
   const target = { ...actions.target, surface: 'project-dock' as const }
   const commands = sessionCommands[target.kind]
@@ -197,7 +199,12 @@ function CompactSessionRow({
     if (isSelected()) afterOpen(archived, isSelected)
   }
   const { rowProps, showMore } = sessionRowActions(target, actions.rowProps.onDragStart, {
-    beginRename: rename ? () => setEditing(true) : undefined,
+    beginRename: rename
+      ? () => {
+          renameHandled.current = false
+          setEditing(true)
+        }
+      : undefined,
     onExecuted,
   })
   const menuOpen = useContextMenuStore((s) => !!s.rowAnchor && s.rowAnchor.element === row.current)
@@ -263,6 +270,21 @@ function CompactSessionRow({
     .filter(Boolean)
     .join(' · ')
   const status = badge ? BADGE_CLASS[badge] : ''
+  const cancelRename = (input?: HTMLInputElement) => {
+    if (renameHandled.current) return
+    renameHandled.current = true
+    input?.blur()
+    setEditing(false)
+  }
+  useEscapeDismiss(editing, cancelRename)
+  const commitRename = (raw: string, input?: HTMLInputElement) => {
+    if (renameHandled.current) return
+    renameHandled.current = true
+    const value = raw.trim()
+    input?.blur()
+    setEditing(false)
+    if (rename && value && value !== title) void execute(rename, value)
+  }
   return (
     <div
       ref={row}
@@ -279,22 +301,23 @@ function CompactSessionRow({
           autoFocus
           defaultValue={title}
           onFocus={(e) => e.currentTarget.select()}
-          onBlur={(e) => {
-            const value = e.currentTarget.value.trim()
-            setEditing(false)
-            if (rename && value && value !== title) void execute(rename, value)
-          }}
+          onBlur={(e) => commitRename(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return
-            if (e.key === 'Escape' || e.key === 'Enter') {
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+            if (e.key === 'Escape') {
               e.preventDefault()
               e.stopPropagation()
-              if (e.key === 'Escape') e.currentTarget.value = title
-              else if (!e.currentTarget.value.trim()) {
+              cancelRename(e.currentTarget)
+              return
+            }
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              e.stopPropagation()
+              if (!e.currentTarget.value.trim()) {
                 useToastStore.getState().show('名称不能为空', 'warning')
                 return
               }
-              e.currentTarget.blur()
+              commitRename(e.currentTarget.value, e.currentTarget)
             }
           }}
         />

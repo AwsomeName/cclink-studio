@@ -215,6 +215,10 @@
   border-radius: inherit;
   text-align: left;
 }
+.dock-session-row .dock-session-open:is(:hover, :active) {
+  background: transparent;
+  transform: none;
+}
 .dock-session-row > .session-group-caret {
   margin-left: 2px;
 }
