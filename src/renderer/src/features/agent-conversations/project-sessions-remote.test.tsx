@@ -573,8 +573,10 @@ it('uses the same row menu and inline editor on CodexHost, without local-only co
   input.value = '新标题'
   await act(async () => {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
   })
   expect(updateSession).toHaveBeenCalledWith({ sessionId: 'one', title: '新标题' })
+  expect(bySelector('.dock-session-row').contains(document.activeElement)).toBe(false)
   await click('.dock-session-open')
   expect(codex.useCodexHostSessionStore.getState().workspaces[key].selectedSessionId).toBe('one')
   expect(reveal).toHaveBeenCalledOnce()

@@ -295,7 +295,6 @@ function CompactSessionRow({
                 return
               }
               e.currentTarget.blur()
-              requestAnimationFrame(() => row.current?.querySelector('button')?.focus())
             }
           }}
         />
