@@ -47,6 +47,11 @@ export function VideoExportPreflight({
   )
   const uncheckedCount = numericCues.filter(({ cue }) => !cue.checked).length
 
+  const platformLabel = platformShortLabel(platform)
+  const subtitle = versionLabel.includes(platformLabel)
+    ? `${versionLabel} (${aspectRatio})`
+    : `${versionLabel} · ${platformLabel} (${aspectRatio})`
+
   return (
     <div className="video-modal-backdrop" role="presentation" onClick={onClose}>
       <div
@@ -59,9 +64,7 @@ export function VideoExportPreflight({
         <header className="vpf-header">
           <div>
             <h3>导出发布包 · 交付预检</h3>
-            <small>
-              {versionLabel} · {platformShortLabel(platform)} ({aspectRatio})
-            </small>
+            <small>{subtitle}</small>
           </div>
           <button type="button" onClick={onClose}>
             关闭 ×
@@ -124,7 +127,7 @@ export function VideoExportPreflight({
             <p className="vpf-muted">
               {unassignedCount > 0
                 ? '仍有未绑定画面的空槽，请先在视频轨或大纲中补齐画面后再导出。'
-                : '请确认对话区、弹窗与输入区无敏感隐私信息；如需打码可在左栏「编辑控制 → 画布取景与遮挡」添加。'}
+                : '请确认对话区、弹窗与输入区无敏感隐私信息；如需打码可在左栏「编辑控制 → 画布取景遮挡」添加。'}
             </p>
           </section>
 
