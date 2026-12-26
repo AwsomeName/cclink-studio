@@ -13,7 +13,9 @@ import {
   IconBranch,
   IconChevronRight,
 } from '../../components/common/Icons'
+import { workspaceRefKey } from '@shared/workspace-ref'
 import { useCommandStore } from '../../stores/command-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { beginWorkspaceRuntimeTransition } from '../../utils/workspace-transition'
 import { CclinkWorkspacePicker } from '../cclink-remote/CclinkPanel'
 import { CodexHostWorkspacePicker } from '../codexhost-workspace/CodexHostWorkspacePicker'
@@ -36,7 +38,10 @@ export function WorkspaceOpenSurface({
     if (!open) return
     const previous = document.activeElement
     const anchor = anchorRef.current
+    const openedWorkspaceKey = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
     return () => {
+      if (workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !== openedWorkspaceKey)
+        return
       ;(previous instanceof HTMLElement && previous.isConnected ? previous : anchor)?.focus({
         preventScroll: true,
       })

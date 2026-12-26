@@ -16,7 +16,21 @@ import { workspaceRefKey, sameWorkspaceIdentity } from '../../../shared/workspac
 import { readWorkspaceForSwitch, useAgentStore } from '../stores/agent-store'
 import { useBrowserTaskStore } from '../stores/browser-task-store'
 import { useTabStore } from '../stores/tab-store'
-import { captureActiveWorkspaceTarget, useWorkspaceStore } from '../stores/workspace-store'
+import { useAppPageStore } from '../stores/app-page-store'
+import {
+  isAnyFloatingSurfaceOpen,
+  subscribeFloatingSurfaces,
+} from '../components/common/floating-surface-registry'
+import {
+  getScheduledComposerFocusToken,
+  scheduleAgentComposerFocus,
+} from '../features/markdown/markdown-navigation'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  useWorkspaceStore,
+  type WorkspaceTarget,
+} from '../stores/workspace-store'
 import {
   flushPendingWorkspaceSectionWrites,
   getWorkspaceStateKey,
@@ -86,7 +100,67 @@ let transitionOwnerRevision = 0
 // Preparation can be superseded. Once sent, a commit must finish projecting
 // before any new preparation samples the outgoing workspace.
 let committing: Promise<void> | undefined
+let cancelPendingSwitchComposerFocus: (() => void) | null = null
+
+function clearPendingWorkspaceSwitchComposerFocus(): void {
+  cancelPendingSwitchComposerFocus?.()
+  cancelPendingSwitchComposerFocus = null
+}
+
+function isOtherEditableElementFocused(): boolean {
+  if (typeof document === 'undefined') return false
+  const active = document.activeElement
+  if (!active || active === document.body || active === document.documentElement) return false
+  if (active.matches('.agent-panel textarea.agent-input')) return false
+  return (
+    active.tagName === 'INPUT' ||
+    active.tagName === 'TEXTAREA' ||
+    active.tagName === 'SELECT' ||
+    (active instanceof HTMLElement && active.isContentEditable)
+  )
+}
+
+function canFocusComposerForWorkspaceSwitch(target: WorkspaceTarget): boolean {
+  if (!isWorkspaceTargetCurrent(target)) return false
+  const app = useAppPageStore.getState()
+  if (app.page === 'settings' || app.settingsIntent === 'settings' || app.page === 'wechat') {
+    return false
+  }
+  if (isAnyFloatingSurfaceOpen()) return false
+  return !isOtherEditableElementFocused()
+}
+
+function scheduleWorkspaceSwitchComposerFocus(target: WorkspaceTarget): void {
+  clearPendingWorkspaceSwitchComposerFocus()
+  if (typeof document === 'undefined') return
+  const shouldFocus = () => canFocusComposerForWorkspaceSwitch(target)
+  if (!isAnyFloatingSurfaceOpen()) {
+    scheduleAgentComposerFocus({ shouldFocus })
+    return
+  }
+  // Openers like WorkspaceOpenSurface and ProjectStrip history close right after
+  // openWorkspaceRef resolves. Wait for the surface to unmount instead of stealing
+  // focus behind it or dropping the focus request while it is still open.
+  const focusToken = getScheduledComposerFocusToken()
+  const onChange = (): void => {
+    if (!isWorkspaceTargetCurrent(target) || getScheduledComposerFocusToken() !== focusToken) {
+      clearPendingWorkspaceSwitchComposerFocus()
+      return
+    }
+    if (isAnyFloatingSurfaceOpen()) return
+    clearPendingWorkspaceSwitchComposerFocus()
+    scheduleAgentComposerFocus({ shouldFocus })
+  }
+  const offSurface = subscribeFloatingSurfaces(onChange)
+  const offWorkspace = useWorkspaceStore.subscribe(onChange)
+  cancelPendingSwitchComposerFocus = () => {
+    offSurface()
+    offWorkspace()
+  }
+}
+
 export function beginWorkspaceRuntimeTransition(): number {
+  clearPendingWorkspaceSwitchComposerFocus()
   cancelActivePanelResize()
   transitionOwnerRevision = getWorkspaceOwnerRevision()
   workspaceTransitionGeneration += 1
@@ -393,6 +467,8 @@ export async function applyWorkspaceRuntimeTransition(
   committing = new Promise<void>((resolve) => {
     release = resolve
   })
+  let applied = false
+  let switchedTarget: WorkspaceTarget | null = null
   const root = typeof document !== 'undefined' ? document.body : null
   const inert = root?.inert
   useWorkspaceStore.setState({ committing: true, committingConversationIds })
@@ -499,11 +575,16 @@ export async function applyWorkspaceRuntimeTransition(
         },
       )
     }
-    return true
+    if (restoreLayout) switchedTarget = captureActiveWorkspaceTarget()
+    applied = true
   } finally {
     if (root) root.inert = inert ?? false
     useWorkspaceStore.setState({ committing: false, committingConversationIds: undefined })
     committing = undefined
     release()
   }
+  if (applied && switchedTarget) {
+    scheduleWorkspaceSwitchComposerFocus(switchedTarget)
+  }
+  return applied
 }

@@ -31,6 +31,10 @@ export function isAnyFloatingSurfaceOpen(): boolean {
   return activeSurfaceCount > 0
 }
 
+export function subscribeFloatingSurfaces(listener: () => void): () => void {
+  return subscribe(listener)
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)

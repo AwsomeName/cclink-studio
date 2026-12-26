@@ -21,6 +21,7 @@ import {
 } from '../../stores/workspace-store'
 import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import { revealCurrentWorkspaceWorkbench } from '../../stores/app-page-store'
+import { cancelScheduledAgentComposerFocus } from '../markdown/markdown-navigation'
 import { isSettingsWorkspace } from '../workspace-open/fixed-spaces-store'
 import { useToastStore } from '../../components/common/Toast'
 import {
@@ -75,6 +76,7 @@ export function revealConversationTerminal(session: TerminalSessionSnapshot): vo
   revealCurrentWorkspaceWorkbench(
     isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef),
   )
+  cancelScheduledAgentComposerFocus()
   revealTabFromConversation()
   const tabs = useTabStore.getState()
   const existing = tabs.tabs.find(

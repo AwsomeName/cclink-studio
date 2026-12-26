@@ -68,6 +68,15 @@ function cancelScheduledComposerFocusFrame(): void {
   scheduledComposerFocusFrame = null
 }
 
+export function getScheduledComposerFocusToken(): number {
+  return scheduledComposerFocusToken
+}
+
+export function cancelScheduledAgentComposerFocus(): void {
+  scheduledComposerFocusToken++
+  cancelScheduledComposerFocusFrame()
+}
+
 export function focusAgentComposer(): void {
   scheduledComposerFocusToken++
   cancelScheduledComposerFocusFrame()
