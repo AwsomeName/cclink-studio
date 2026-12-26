@@ -172,24 +172,38 @@ export function VideoTimelineTracks({
     }
   })
 
-  const effectiveChapters =
-    chapters.length > 0
-      ? chapters.map((ch) => {
-          const matched = sceneSpans.filter((s) => ch.sceneIds?.includes(s.scene.id))
-          const dur = matched.reduce((acc, item) => acc + item.duration, 0)
-          return {
-            id: ch.id,
-            title: ch.title,
-            widthPct: dur > 0 ? (dur / safeTotal) * 100 : 100 / chapters.length,
-            firstSceneIdx: matched[0]?.idx ?? 0,
-          }
-        })
-      : sceneSpans.map((span, idx) => ({
-          id: span.scene.id,
-          title: `第 ${idx + 1} 段 · ${span.scene.subtitle || span.scene.visualDescription || '片段'}`,
-          widthPct: span.widthPct,
-          firstSceneIdx: idx,
-        }))
+  const effectiveChapters = (() => {
+    if (chapters.length === 0) {
+      return sceneSpans.map((span, idx) => ({
+        id: span.scene.id,
+        title: `第 ${idx + 1} 段 · ${span.scene.subtitle || span.scene.visualDescription || '片段'}`,
+        widthPct: span.widthPct,
+        firstSceneIdx: idx,
+      }))
+    }
+    const coveredSceneIds = new Set(chapters.flatMap((ch) => ch.sceneIds ?? []))
+    const orphanDuration = sceneSpans
+      .filter((s) => !coveredSceneIds.has(s.scene.id))
+      .reduce((acc, s) => acc + s.duration, 0)
+    const raw = chapters.map((ch, idx) => {
+      const matched = sceneSpans.filter((s) => ch.sceneIds?.includes(s.scene.id))
+      const baseDur = matched.reduce((acc, item) => acc + item.duration, 0)
+      const extraDur = idx === chapters.length - 1 ? orphanDuration : 0
+      return {
+        id: ch.id,
+        title: ch.title,
+        dur: baseDur + extraDur,
+        firstSceneIdx: matched[0]?.idx ?? Math.min(idx, Math.max(0, scenes.length - 1)),
+      }
+    })
+    const sumDur = raw.reduce((acc, item) => acc + item.dur, 0)
+    return raw.map((item) => ({
+      id: item.id,
+      title: item.title,
+      widthPct: sumDur > 0 ? (item.dur / sumDur) * 100 : 100 / raw.length,
+      firstSceneIdx: item.firstSceneIdx,
+    }))
+  })()
 
   const tickCount = 5
   const ticks = Array.from({ length: tickCount + 1 }, (_, i) => (safeTotal * i) / tickCount)

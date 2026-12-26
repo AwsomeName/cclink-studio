@@ -125,4 +125,19 @@ describe('video-versions', () => {
     expect(deletedHead!.project.brief.platform).toBe('wechat-video')
     expect(deletedHead!.project.brief.aspectRatio).toBe('9:16')
   })
+
+  it('generates distinct labels when deriving multiple versions on the same platform', () => {
+    const base = makeProject()
+    const first = deriveNewVersion(base, {
+      fromVersionId: CURRENT_VERSION_ID,
+      platform: 'douyin',
+      id: 'ver-1',
+    })
+    const second = deriveNewVersion(first.project, {
+      fromVersionId: CURRENT_VERSION_ID,
+      platform: 'douyin',
+      id: 'ver-2',
+    })
+    expect(first.version.label).not.toBe(second.version.label)
+  })
 })

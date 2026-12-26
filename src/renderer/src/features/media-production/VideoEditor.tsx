@@ -13,7 +13,6 @@ import {
   trimClip,
 } from '@shared/media-production/video-creation'
 import {
-  activateVersionForExport,
   CURRENT_VERSION_ID,
   deleteProjectVersion,
   deriveNewVersion,
@@ -175,12 +174,24 @@ export function VideoEditor({
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
   const video = useRef<HTMLVideoElement>(null)
 
+  useEffect(() => {
+    setVoiceTrackMuted(Boolean(options.audioMuted))
+  }, [options.audioMuted])
+
+  useEffect(() => {
+    setPreviewIndex((prev) => (prev !== null && prev >= scenes.length ? null : prev))
+  }, [scenes.length])
+
   const disabled = busy || pending
   const assets = p.assets ?? []
+  const videoAssets = assets.filter((a) => a.kind === 'video')
   const index = Math.max(0, Math.min(previewIndex ?? options.selectedScene, scenes.length - 1))
   const scene = scenes[index]
   const clip = scene?.clip ?? clipDefault
   const asset = assets.find((a) => a.id === scene?.assetId)
+  const isPrimaryRecording = Boolean(
+    asset?.kind === 'video' && (asset.path === p.source.path || videoAssets.length <= 1),
+  )
   const offline = asset && missing.includes(asset.id)
   const view = usePreview(root, p.id, offline ? undefined : asset)
   const voice = assets.find(
@@ -303,6 +314,16 @@ export function VideoEditor({
   const material = async (old?: MediaProjectAsset, target?: 'logo' | 'music' | 'narration') => {
     const path = await chooseMaterial(root, old?.kind === 'video', target)
     if (!path) return
+    if (
+      !old &&
+      !target &&
+      /(?:^|[\\/])成片[\\/]/.test(path) &&
+      !window.confirm(
+        '所选文件位于「成片/」目录，可能是已烧录字幕和裁切的导出视频。二次导入会导致双层叠字与画质受损，仍要导入吗？',
+      )
+    ) {
+      return
+    }
     setPending(true)
     try {
       const result = await window.cclinkStudio.mediaProjects.importAsset({
@@ -431,9 +452,8 @@ export function VideoEditor({
     setPending(true)
     try {
       let exportRevision = p.revision
-      if (versionId !== CURRENT_VERSION_ID || dirty) {
-        const synced = activateVersionForExport(p, versionId)
-        const ok = await save(synced)
+      if (dirty) {
+        const ok = await save()
         if (!ok) return
         exportRevision = p.revision + 1
       }
@@ -453,6 +473,7 @@ export function VideoEditor({
         projectRevision: exportRevision,
         outputPath,
         aspectRatio: ratio === '16:9' ? '16:9' : '9:16',
+        ...(versionId !== CURRENT_VERSION_ID ? { versionId } : {}),
       })
       if (!result.success) throw new Error(ratio + ' ' + result.error.message)
       setTasks((prev) => [result.task, ...prev.filter((t) => t.id !== result.task.id)])
@@ -1038,8 +1059,18 @@ export function VideoEditor({
               )
             }}
             onRemoveChapter={(chapterId) => {
+              const removeIdx = effectiveOutline.chapters.findIndex((ch) => ch.id === chapterId)
+              if (removeIdx === -1 || effectiveOutline.chapters.length <= 1) return
+              const removed = effectiveOutline.chapters[removeIdx]
               const nextChapters = effectiveOutline.chapters.filter((ch) => ch.id !== chapterId)
-              if (!nextChapters.length) return
+              const mergeIdx = Math.max(0, removeIdx - 1)
+              if (removed.sceneIds?.length) {
+                const target = nextChapters[mergeIdx]
+                nextChapters[mergeIdx] = {
+                  ...target,
+                  sceneIds: [...new Set([...(target.sceneIds ?? []), ...removed.sceneIds])],
+                }
+              }
               commitSlice(
                 {
                   settings: {
@@ -1099,7 +1130,9 @@ export function VideoEditor({
                 versionLabel: slice.label,
                 viewMode: 'outline',
                 focusHint: `${effectiveOutline.chapters.length} 幕大纲`,
-                intent: '请帮我审阅并优化当前版本的大纲结构与每幕口播节奏，保留关键事实读数。',
+                intent:
+                  `请帮我审阅并优化当前版本的大纲结构与每幕口播节奏，保留关键事实读数。当前章节：` +
+                  effectiveOutline.chapters.map((ch, idx) => `${idx + 1}. ${ch.title}`).join(' / '),
               })
             }
             onImportAsset={(target) => material(undefined, target)}
@@ -1149,13 +1182,48 @@ export function VideoEditor({
                     <video
                       ref={video}
                       className={
-                        options.frame && !framingMode && !compareOriginal ? 'video-source' : ''
+                        options.frame && isPrimaryRecording && !framingMode && !compareOriginal
+                          ? 'video-source'
+                          : ''
                       }
                       src={view.url}
                       playsInline
                       style={{ objectPosition: clip.focus * 100 + '% center' }}
                       onLoadedMetadata={(e) => {
                         e.currentTarget.currentTime = clip.start
+                        const realDuration = rounded(e.currentTarget.duration)
+                        if (
+                          asset?.kind === 'video' &&
+                          Number.isFinite(realDuration) &&
+                          realDuration >= 0.1 &&
+                          !options.sourceSeconds &&
+                          isPrimaryRecording
+                        ) {
+                          const isFreshPlaceholder =
+                            scenes.length === 1 &&
+                            scenes[0].assetId === asset.id &&
+                            (scenes[0].clip?.start ?? 0) === 0 &&
+                            Math.abs(scenes[0].durationSeconds - 5) < 0.05
+                          const calibratedScenes = isFreshPlaceholder
+                            ? [{ ...scenes[0], durationSeconds: realDuration }]
+                            : scenes
+                          const nextProject = patchVersionSlice(
+                            {
+                              ...p,
+                              source: { path: asset.path, snapshot: p.source.snapshot || p.title },
+                            },
+                            versionId,
+                            {
+                              scenes: calibratedScenes,
+                              settings: {
+                                ...options,
+                                kind: 'footage',
+                                sourceSeconds: realDuration,
+                              },
+                            },
+                          )
+                          update(nextProject, true)
+                        }
                       }}
                       onTimeUpdate={(e) => {
                         const time = e.currentTarget.currentTime
@@ -1168,13 +1236,20 @@ export function VideoEditor({
                       onError={() => info('视频解码失败，请检查原文件或转码为 MP4')}
                     />
                   )}
-                  {options.frame && !framingMode && !compareOriginal && asset.kind === 'video' && (
-                    <ScreenPreview
-                      video={video}
-                      frame={options.frame}
-                      portrait={ratio === '9:16'}
-                      safe={safe}
-                    />
+                  {options.frame &&
+                    isPrimaryRecording &&
+                    !framingMode &&
+                    !compareOriginal &&
+                    asset.kind === 'video' && (
+                      <ScreenPreview
+                        video={video}
+                        frame={options.frame}
+                        portrait={ratio === '9:16'}
+                        safe={safe}
+                      />
+                    )}
+                  {!isPrimaryRecording && asset.kind === 'video' && !framingMode && (
+                    <div className="video-compare-badge">副素材原生构图</div>
                   )}
                   {compareOriginal && <div className="video-compare-badge">原片同帧对照</div>}
                   {framingMode && asset.kind === 'video' && (
@@ -1190,7 +1265,7 @@ export function VideoEditor({
                   {!framingMode && caption && (
                     <span
                       className={
-                        options.frame && !compareOriginal
+                        options.frame && isPrimaryRecording && !compareOriginal
                           ? ratio === '9:16' && options.frame.split
                             ? 'middle'
                             : 'lower'

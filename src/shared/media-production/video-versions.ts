@@ -181,8 +181,13 @@ export function deriveNewVersion(
   const base = resolveVersionSlice(project, options.fromVersionId)
   const platform = options.platform ?? base.platform
   const aspectRatio = platformAspectRatio(platform)
-  const count = (project.versions?.length ?? 0) + 2
-  const label = options.label?.trim() || `v${count} · ${platformShortLabel(platform)}`
+  const existingLabels = new Set(listProjectVersions(project).map((v) => v.label))
+  let count = (project.versions?.length ?? 0) + 2
+  let label = options.label?.trim() || `v${count} · ${platformShortLabel(platform)}`
+  while (!options.label?.trim() && existingLabels.has(label)) {
+    count += 1
+    label = `v${count} · ${platformShortLabel(platform)}`
+  }
   const clonedScenes = base.scenes.map((scene, order) => ({
     ...scene,
     order,

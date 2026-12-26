@@ -38,6 +38,7 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
   const current = useRef<ReturnType<typeof normalizeProject> | null>(null)
   const saved = useRef<MediaProject | null>(null)
   const lock = useRef(false)
+  const pendingSave = useRef(false)
   const mounted = useRef(true)
   const updateDirty = useTabStore((s) => s.updateTabDirty)
   const updateTitle = useTabStore((s) => s.updateTabTitle)
@@ -116,7 +117,7 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
     (
       recipe: (project: ReturnType<typeof normalizeProject>) => ReturnType<typeof normalizeProject>,
     ) => {
-      if (!current.current || lock.current) return
+      if (!current.current) return
       const next = recipe(current.current)
       current.current = next
       setDraft(next)
@@ -136,7 +137,10 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
         project: snapshot,
       })
       if (!result.success) throw new Error(result.error.message)
-      accept(result.project)
+      saved.current = result.project
+      if (!pendingSave.current) {
+        accept(result.project)
+      }
       setMissing(result.missingAssetIds ?? [])
       setProjectionWarning(result.warnings?.join('；') || null)
       return result.project
@@ -146,14 +150,22 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
 
   const save = useCallback(
     async (override?: MediaProject): Promise<boolean> => {
-      if (lock.current) return false
+      if (lock.current) {
+        pendingSave.current = true
+        return false
+      }
       lock.current = true
       setBusy(true)
       try {
         await persist(override)
+        while (pendingSave.current && mounted.current) {
+          pendingSave.current = false
+          await persist()
+        }
         setError(null)
         return true
       } catch (reason) {
+        pendingSave.current = false
         setError(reason instanceof Error ? reason.message : '保存失败，当前编辑仍保留')
         return false
       } finally {
@@ -205,7 +217,7 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
       voiceover={voiceover}
       mutate={(recipe) => mutate((prev) => ({ ...recipe(prev), narration: prev.narration }))}
       update={(next, commit = true) => {
-        if (lock.current || !current.current) return
+        if (!current.current) return
         const merged = { ...current.current, ...next, narration: current.current.narration }
         mutate(() => merged)
         if (commit) void save(merged)

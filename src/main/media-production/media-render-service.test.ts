@@ -233,6 +233,86 @@ describe('MediaRenderService', () => {
       expect(result.tasks).toEqual(results[0].tasks)
     }
   })
+
+  it('renders a non-head versionId directly with its own aspect ratio without overwriting head scenes', async () => {
+    const workspacePath = await mkdtemp(join(tmpdir(), 'cclink-render-version-'))
+    const imagePath = join(workspacePath, 'asset.png')
+    const outputPath = join(workspacePath, 'douyin.mp4')
+    try {
+      await writeFile(imagePath, 'image')
+
+    const base = createProject(workspacePath, imagePath)
+    const project: MediaProject = {
+      ...base,
+      video: {
+        kind: 'outline',
+        platforms: ['bilibili'],
+        mutedCopy: false,
+        selectedScene: 0,
+        stage: 'edit',
+      },
+      versions: [
+        {
+          id: 'ver-douyin',
+          label: 'v2 · 抖音竖屏',
+          platform: 'douyin',
+          aspectRatio: '9:16',
+          scenes: [
+            {
+              ...base.scenes[0],
+              durationSeconds: 3,
+              subtitle: '竖屏版本专属字幕',
+            },
+          ],
+          settings: {
+            kind: 'outline',
+            platforms: ['douyin'],
+            mutedCopy: false,
+            selectedScene: 0,
+            stage: 'edit',
+          },
+        },
+      ],
+    }
+
+    const commands: string[][] = []
+    const service = new MediaRenderService(projectService(project), {
+      now: incrementingClock(),
+      configuredExecutable: '/usr/bin/ffmpeg',
+      run: async (_exe, args) => {
+        commands.push(args)
+        if (args.includes('-version')) return { stdout: 'ffmpeg version 7.0', stderr: '' }
+        if (args.includes('-encoders')) return { stdout: ' ... libx264 ...', stderr: '' }
+        if (args.includes('-filters')) return { stdout: ' ... subtitles ...', stderr: '' }
+        const out = args.at(-1)
+        if (out && !out.startsWith('-')) await writeFile(out, 'mp4-bytes')
+        return { stdout: '', stderr: '' }
+      },
+    })
+
+    const created = await service.createTask({
+      workspacePath,
+      projectId: PROJECT_ID,
+      projectRevision: 1,
+      outputPath,
+      aspectRatio: '9:16',
+      versionId: 'ver-douyin',
+    })
+    expect(created.success).toBe(true)
+    const done = await waitForTerminal(service, workspacePath)
+    expect(done.status).toBe('succeeded')
+    expect(done.versionId).toBe('ver-douyin')
+    // Head project remains untouched (16:9 / 5s / original subtitle).
+    expect(project.brief.aspectRatio).toBe('16:9')
+    expect(project.scenes[0].subtitle).toBe('产品已发布')
+    // Scene clip rendered using 9:16 vertical dimensions (1080x1920).
+    expect(commands.some((args) => args.some((a) => a.includes('1080') && a.includes('1920')))).toBe(
+      true,
+    )
+    } finally {
+      await rm(workspacePath, { recursive: true, force: true })
+    }
+  })
 })
 
 async function waitForTerminal(

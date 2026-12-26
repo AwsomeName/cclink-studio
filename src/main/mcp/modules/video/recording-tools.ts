@@ -11,6 +11,7 @@ import {
   extractSheet,
   readCaptureTrack,
 } from '../../../media-production/recording-analysis'
+import { footageDuration } from '../../../media-production/video-start'
 import {
   readingSchema,
   checkCaptions,
@@ -370,25 +371,42 @@ export class RecordingTools {
       .parse(JSON.parse(await this.files.readBoundedUtf8(descriptor, 16 * 1024 * 1024)).id)
     const result = await this.projects.get(root, id)
     if (!result.success) throw Error(result.error.message)
-    const p = result.project
+    let p = result.project
     if (!result.location || resolve(result.location.directory, VIDEO_PROJECT_FILE) !== descriptor)
       throw Error('工程目录与标识不匹配')
-    const source = p.assets?.find((a) => a.path === p.source.path)
-    if (
-      !p.video?.sourceSeconds ||
-      !source ||
-      source.kind !== 'video' ||
-      result.missingAssetIds?.includes(source.id)
-    )
+    const source =
+      p.assets?.find((a) => a.path === p.source.path && a.kind === 'video') ??
+      p.assets?.find((a) => a.kind === 'video')
+    if (!source || result.missingAssetIds?.includes(source.id))
       throw Error('请先打开实录工程并关联原片')
     const path = await this.files.assertReadableFile(source.path)
+    const exe = await this.projects.recordingExecutable()
+    const seconds = p.video?.sourceSeconds ?? (await footageDuration(path, exe))
+    const video = {
+      ...(p.video ?? {
+        kind: 'footage' as const,
+        platforms: [p.brief.platform],
+        mutedCopy: true,
+        selectedScene: 0,
+        stage: 'edit' as const,
+      }),
+      kind: 'footage' as const,
+      sourceSeconds: seconds,
+    }
+    if (!p.video?.sourceSeconds || p.source.path !== source.path) {
+      p = {
+        ...p,
+        source: { ...p.source, path: source.path },
+        video,
+      }
+    }
     const info = await stat(path)
     const key = JSON.stringify([
       root,
       id,
       context.conversationId,
       source.sha256,
-      p.video.frame?.mask,
+      video.frame?.mask,
       info.ino,
       info.mtimeMs,
     ])
@@ -403,7 +421,6 @@ export class RecordingTools {
       this.evidence.set(key, evidence)
       if (this.evidence.size > 64) this.evidence.delete(this.evidence.keys().next().value!)
     }
-    const seconds = p.video.sourceSeconds
     if (tool === 'video_record_readings') {
       const data = base
         .extend({
@@ -421,7 +438,7 @@ export class RecordingTools {
       const unseen = data.readings.filter((r) => !seen.has(r.at))
       if (unseen.length) throw Error('请先抽帧核对：' + unseen.map((r) => r.at).join('、'))
       const pending = mergeReadings(data.replacePending ? [] : evidence.readings, data.readings)
-      const readings = mergeReadings(p.video.readings, pending)
+      const readings = mergeReadings(video.readings, pending)
       evidence.readings = pending
       remember()
       return {
@@ -433,7 +450,7 @@ export class RecordingTools {
       await this.files.assertWritableTarget(descriptor)
       if (context.ownerDeskFiles)
         await assertVideoWriteTargets(this.files, this.projects, root, id, descriptor)
-      if (!evidence.readings && !p.video.readings)
+      if (!evidence.readings && !video.readings)
         throw Error('请先调用 video_record_readings 登记关键数字')
       const next = applyCut(p, args, seen, evidence.readings)
       if (evidence.reviewTimes) next.video!.reviewTimes = evidence.reviewTimes
@@ -452,7 +469,6 @@ export class RecordingTools {
         note: '已保存，可在视频创作预览、核对字幕和导出。',
       }
     }
-    const exe = await this.projects.recordingExecutable()
     if (tool === 'video_extract_frames') {
       const { times, box } = base
         .extend({ times: z.array(time).min(1).max(8), box: frameSchema.shape.box.optional() })
@@ -460,8 +476,8 @@ export class RecordingTools {
         .parse(args)
       if (times.some((t) => t >= seconds)) throw Error('抽帧时间超出原片')
       const screenshot = await extractSheet(exe, path, times, {
-        box: box ?? p.video.frame?.box ?? fullFrame.box,
-        mask: p.video.frame?.mask,
+        box: box ?? video.frame?.box ?? fullFrame.box,
+        mask: video.frame?.mask,
       })
       if (seen.size > 1000) {
         seen.clear()
@@ -481,7 +497,7 @@ export class RecordingTools {
         safe === (await realpath(track)) && safe === track ? readCaptureTrack(path, seconds) : [],
       )
       .catch(() => [])
-    const scan = await analyzeRecording(exe, path, seconds, p.video.frame, targetSeconds)
+    const scan = await analyzeRecording(exe, path, seconds, video.frame, targetSeconds)
     evidence.reviewTimes = scan.events.filter((e) => e.review).map((e) => e.at)
     remember()
     return {
@@ -489,8 +505,8 @@ export class RecordingTools {
       seconds,
       ...scan,
       markers,
-      previousSummary: p.video.summary,
-      readingsToKeep: p.video.readings,
+      previousSummary: video.summary,
+      readingsToKeep: video.readings,
       suggestedReadoutBox: {
         left: scan.suggestedFrame?.box.left ?? 0,
         right: scan.suggestedFrame?.split ?? 85,

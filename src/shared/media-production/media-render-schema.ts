@@ -5,7 +5,7 @@ export function parseCreateMediaRenderTaskInput(value: unknown): CreateMediaRend
   const input = requireRecord(value, '成片导出参数无效')
   assertAllowedKeys(
     input,
-    ['workspacePath', 'projectId', 'projectRevision', 'outputPath', 'aspectRatio'],
+    ['workspacePath', 'projectId', 'projectRevision', 'outputPath', 'aspectRatio', 'versionId'],
     '成片导出参数包含未知字段',
   )
   if (
@@ -17,6 +17,10 @@ export function parseCreateMediaRenderTaskInput(value: unknown): CreateMediaRend
   }
   const ratio = input.aspectRatio
   if (ratio !== undefined && ratio !== '9:16' && ratio !== '16:9') throw new Error('导出画幅无效')
+  const versionId =
+    input.versionId === undefined
+      ? undefined
+      : requireString(input.versionId, '导出版本 ID 无效', 64)
   const outputPath = requireString(input.outputPath, '导出路径无效', 4096)
   if (!outputPath.toLowerCase().endsWith('.mp4')) throw new Error('导出文件必须使用 .mp4 扩展名')
   return {
@@ -25,6 +29,7 @@ export function parseCreateMediaRenderTaskInput(value: unknown): CreateMediaRend
     projectRevision: input.projectRevision,
     outputPath,
     ...(ratio ? { aspectRatio: ratio } : {}),
+    ...(versionId ? { versionId } : {}),
   }
 }
 

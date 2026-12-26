@@ -5,6 +5,7 @@ import {
 } from '../../shared/media-production/video-creation'
 import { cropFilter } from './recording-analysis'
 import { videoAspects } from '../../shared/media-production/video-creation'
+import { activateVersionForExport } from '../../shared/media-production/video-versions'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
@@ -100,21 +101,25 @@ export class MediaRenderService {
     }
     if (projectResult.missingAssetIds?.length)
       return failure('MEDIA_PROJECT_RENDER_FAILED', '请先重新关联缺失的素材')
-    const settings = projectResult.project.video
+    const renderProject = input.versionId
+      ? activateVersionForExport(projectResult.project, input.versionId)
+      : projectResult.project
+    const settings = renderProject.video
     if (
       input.aspectRatio &&
       (!settings || !videoAspects(settings.platforms).includes(input.aspectRatio))
     )
       return failure('MEDIA_PROJECT_RENDER_FAILED', '所选发布平台不包含此画幅')
-    const validationError = await validateProjectForRender(projectResult.project)
+    const validationError = await validateProjectForRender(renderProject)
     if (validationError) return failure('MEDIA_PROJECT_RENDER_FAILED', validationError)
 
     const now = this.dependencies.now()
     const task: MediaRenderTask = {
       id: randomUUID(),
-      workspacePath: projectResult.project.workspaceRef.path,
+      workspacePath: renderProject.workspaceRef.path,
       projectId: input.projectId,
       projectRevision: input.projectRevision,
+      ...(input.versionId ? { versionId: input.versionId } : {}),
       status: 'queued',
       step: 'validating',
       progress: 0,
@@ -124,7 +129,7 @@ export class MediaRenderService {
       updatedAt: now,
     }
     await this.upsertTask(task)
-    this.startRender(task, projectResult.project, runtime.executable)
+    this.startRender(task, renderProject, runtime.executable)
     return { success: true, task }
   }
 
@@ -183,6 +188,7 @@ export class MediaRenderService {
         projectRevision: project.project.revision,
         outputPath: task.outputPath,
         ...(task.aspectRatio ? { aspectRatio: task.aspectRatio } : {}),
+        ...(task.versionId ? { versionId: task.versionId } : {}),
       })
     }
     return failure('MEDIA_PROJECT_NOT_FOUND', '待重试的成片任务不存在')
@@ -227,6 +233,10 @@ export class MediaRenderService {
       const asset = visualAssets.get(scene.assetId ?? '')!
       const clipPath = join(renderDirectory, `scene-${String(index + 1).padStart(3, '0')}.mp4`)
       const duration = scene.durationSeconds.toFixed(3)
+      const isPrimaryRecording =
+        asset.kind === 'video' &&
+        (asset.path === project.source.path ||
+          (project.assets ?? []).filter((a) => a.kind === 'video').length <= 1)
       const videoFilter = buildSceneFilter(
         dimensions.width,
         dimensions.height,
@@ -234,7 +244,7 @@ export class MediaRenderService {
         project.renderSettings?.transition ?? 'cut',
         asset.kind === 'image',
         scene.clip?.focus,
-        project.video?.frame,
+        isPrimaryRecording ? project.video?.frame : undefined,
       )
       const args =
         asset.kind === 'image'
@@ -242,14 +252,17 @@ export class MediaRenderService {
           : scene.clip
             ? ['-y', '-ss', String(scene.clip.start), '-i', asset.path, '-t', duration]
             : ['-y', '-stream_loop', '-1', '-i', asset.path, '-t', duration]
+      const keepClipAudio =
+        asset.kind === 'video' &&
+        project.video?.kind === 'footage' &&
+        !project.video?.audioMuted &&
+        !scene.clip?.audioMuted &&
+        project.scenes.every((s) => s.assetId === project.scenes[0].assetId)
       await this.dependencies.run(executable, [
         ...args,
         '-vf',
         videoFilter,
-        ...(project.video?.kind === 'footage' &&
-        project.scenes.every((s) => s.assetId === project.scenes[0].assetId)
-          ? ['-map', '0:v:0', '-map', '0:a:0?', '-c:a', 'aac']
-          : ['-an']),
+        ...(keepClipAudio ? ['-map', '0:v:0', '-map', '0:a:0?', '-c:a', 'aac'] : ['-an']),
         '-c:v',
         'libx264',
         '-preset',
@@ -704,7 +717,8 @@ function buildCompositeArgs(
           ? 'narration'
           : 'music'
     args.push('-map', `[${audioOutput}]`)
-  } else if (project.video?.kind === 'footage') args.push('-map', '0:a:0?', '-c:a', 'aac')
+  } else if (project.video?.kind === 'footage' && !project.video?.audioMuted)
+    args.push('-map', '0:a:0?', '-c:a', 'aac')
   else args.push('-an')
   args.push(
     '-t',
