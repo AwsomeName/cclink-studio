@@ -18,6 +18,7 @@ import {
   codexHostActivityBadge,
   codexHostWorkspaceEntry,
   useCodexHostSessionStore,
+  type CodexHostSessionActivity,
 } from '../codexhost-workspace/codexhost-session-store'
 import {
   currentCodexHostSessions,
@@ -44,6 +45,8 @@ import { sessionPinKey } from './session-pins'
 
 export type ArchivableSessionNode = SessionNode & {
   actions: SessionRowActions
+  /** Populated on CodexHost rows once `readSession`/`refreshActivity` has landed. */
+  activity?: CodexHostSessionActivity
 }
 
 const inFlightScopes = new Set<string>()
@@ -80,8 +83,27 @@ async function runWithScopeLock(key: string, task: () => Promise<void>): Promise
   }
 }
 
-function isSessionReadArchivable(session: LogicalSession): boolean {
-  return !session.archived && session.badge === null && !session.pinOrder && !session.active
+/**
+ * CodexHost sessions must have loaded activity and must not have a live running/waiting state
+ * (even when the link is temporarily offline) before one-click read archiving can touch them.
+ */
+function isCodexHostActivityReadyToArchive(
+  activity: CodexHostSessionActivity | undefined,
+): boolean {
+  if (!activity) return false
+  return codexHostActivityBadge(activity, activity.turnId, 'online') === null
+}
+
+function isSessionReadArchivable<T extends ArchivableSessionNode>(
+  session: LogicalSession<T>,
+): boolean {
+  if (session.archived || session.badge !== null || session.pinOrder || session.active) return false
+  if (
+    session.row.actions.target.kind === 'codexhost-thread' &&
+    !isCodexHostActivityReadyToArchive(session.row.activity)
+  )
+    return false
+  return true
 }
 
 export interface ReadArchivableGroup {
@@ -184,11 +206,9 @@ async function archiveSingleReadTarget(
     const session = entry?.data?.sessions.find((item) => item.id === target.sessionId)
     if (!session || session.archivedAt) return { status: 'skipped' }
     const link = store.links[session.machineId] ?? entry?.data?.link ?? 'idle'
-    const badge = codexHostActivityBadge(
-      store.activities[session.id],
-      store.seenTurns[session.id],
-      link,
-    )
+    const activity = store.activities[session.id]
+    if (!isCodexHostActivityReadyToArchive(activity)) return { status: 'skipped' }
+    const badge = codexHostActivityBadge(activity, store.seenTurns[session.id], link)
     const projection = currentCodexHostSessions(ref)
     const logical = projection.ownerOf(session.id)
     // Skip if another newer handoff segment has taken over this logical conversation.
@@ -397,7 +417,7 @@ export function ArchiveReadSessionsButton<T extends ArchivableSessionNode>({
     ? '正在归档已读会话…'
     : count > 0
       ? `一键归档全部已读会话（${count} 个，跳过置顶与当前会话）`
-      : '暂无可归档的已读会话（跳过置顶、当前、未读与运行中）'
+      : '暂无可归档的已读会话（跳过置顶、当前、未读、运行中与未加载）'
 
   return (
     <button

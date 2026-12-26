@@ -213,14 +213,29 @@ describe('archive read sessions', () => {
       },
       { ...baseThread, id: 'pinned-host', title: '置顶主机会话', createdAt: 30 },
     ]
+    const readActivity = {
+      state: 'completed' as const,
+      turnId: 't-read',
+      waiting: false,
+      preview: '',
+    }
     const updateOrder: Array<{ sessionId: string; archived?: boolean }> = []
     codex.useCodexHostSessionStore.setState({
       loadWorkspace: vi.fn(),
       loadSession: vi.fn(),
       activities: {
+        'root-ok': readActivity,
+        'child-ok': readActivity,
+        'root-busy-child': readActivity,
         'child-unread': { state: 'completed', turnId: 't-unread', waiting: false, preview: '' },
+        'pinned-host': readActivity,
       },
-      seenTurns: {},
+      seenTurns: {
+        'root-ok': 't-read',
+        'child-ok': 't-read',
+        'root-busy-child': 't-read',
+        'pinned-host': 't-read',
+      },
       updateSession: vi.fn(async (input) => {
         updateOrder.push({ sessionId: input.sessionId, archived: input.archived })
         codex.useCodexHostSessionStore.setState((state) => {
@@ -296,10 +311,26 @@ describe('archive read sessions', () => {
         delegation: { parentId: 'parent' },
       },
     ]
+    const readActivity = {
+      state: 'completed' as const,
+      turnId: 't-read',
+      waiting: false,
+      preview: '',
+    }
     const attempted: string[] = []
     codex.useCodexHostSessionStore.setState({
       loadWorkspace: vi.fn(),
       loadSession: vi.fn(),
+      activities: {
+        solo: readActivity,
+        parent: readActivity,
+        'failing-child': readActivity,
+      },
+      seenTurns: {
+        solo: 't-read',
+        parent: 't-read',
+        'failing-child': 't-read',
+      },
       updateSession: vi.fn(async (input) => {
         attempted.push(input.sessionId)
         if (input.sessionId === 'failing-child') throw new Error('网络中断')
@@ -476,10 +507,26 @@ describe('archive read sessions', () => {
       { ...baseThread, id: 'first', title: '第一个', createdAt: 20 },
       { ...baseThread, id: 'parent', title: '父会话', createdAt: 10 },
     ]
+    const readActivity = {
+      state: 'completed' as const,
+      turnId: 't-read',
+      waiting: false,
+      preview: '',
+    }
     const archived: string[] = []
     codex.useCodexHostSessionStore.setState({
       loadWorkspace: vi.fn(),
       loadSession: vi.fn(),
+      activities: {
+        submitting: readActivity,
+        first: readActivity,
+        parent: readActivity,
+      },
+      seenTurns: {
+        submitting: 't-read',
+        first: 't-read',
+        parent: 't-read',
+      },
       pendingActions: { submitting: { kind: 'submit' } },
       updateSession: vi.fn(async (input) => {
         archived.push(input.sessionId)
@@ -621,5 +668,90 @@ describe('archive read sessions', () => {
     })
     expect(useToastStore.getState().message).toBe('已恢复 1 个会话，1 个关联标签页未重新打开')
     expect(useToastStore.getState().type).toBe('warning')
+  })
+
+  it('skips CodexHost sessions whose activity is not loaded yet or still running while offline', async () => {
+    const baseThread = {
+      machineId: ref.endpointId,
+      workspacePath: ref.path,
+      createdAt: 1,
+      updatedAt: 2,
+      harness: 'codex',
+    }
+    const readActivity = {
+      state: 'completed' as const,
+      turnId: 't-read',
+      waiting: false,
+      preview: '',
+    }
+    const sessions = [
+      { ...baseThread, id: 'unloaded', title: '未加载活动', createdAt: 10 },
+      { ...baseThread, id: 'root-unloaded-child', title: '子项未加载父会话', createdAt: 20 },
+      {
+        ...baseThread,
+        id: 'unloaded-child',
+        title: '未加载子会话',
+        createdAt: 21,
+        delegation: { parentId: 'root-unloaded-child' },
+      },
+      { ...baseThread, id: 'offline-running', title: '离线前运行中', createdAt: 30 },
+      { ...baseThread, id: 'loaded-read', title: '已确认已读', createdAt: 40 },
+    ]
+    const archived: string[] = []
+    codex.useCodexHostSessionStore.setState({
+      loadWorkspace: vi.fn(),
+      loadSession: vi.fn(),
+      links: { [ref.endpointId]: 'offline' },
+      activities: {
+        'root-unloaded-child': readActivity,
+        'offline-running': { state: 'running', turnId: 't-run', waiting: false, preview: '' },
+        'loaded-read': readActivity,
+      },
+      seenTurns: {
+        'root-unloaded-child': 't-read',
+        'loaded-read': 't-read',
+      },
+      updateSession: vi.fn(async (input) => {
+        archived.push(input.sessionId)
+        codex.useCodexHostSessionStore.setState((state) => {
+          const entry = state.workspaces[hostKey]
+          return {
+            workspaces: {
+              ...state.workspaces,
+              [hostKey]: {
+                ...entry,
+                data: {
+                  ...entry.data!,
+                  sessions: entry.data!.sessions.map((item) =>
+                    item.id === input.sessionId ? { ...item, archivedAt: 999 } : item,
+                  ),
+                },
+              },
+            },
+          }
+        })
+      }),
+      workspaces: {
+        [hostKey]: {
+          selectedSessionId: null,
+          data: { link: 'offline', machineName: 'm', chatEnabled: true, sessions },
+        },
+      },
+    })
+    mountDock(hostWorkspace)
+
+    expect(bySelector('.dock-archive-read')!.getAttribute('aria-label')).toBe(
+      '归档全部已读会话（1 个）',
+    )
+    await click('.dock-archive-read')
+    expect(archived).toEqual(['loaded-read'])
+
+    // Direct execution also skips targets whose activity is missing or running while offline.
+    const direct = await archiveReadSessions([
+      { kind: 'codexhost-thread', workspaceKey: hostKey, sessionId: 'unloaded' },
+      { kind: 'codexhost-thread', workspaceKey: hostKey, sessionId: 'offline-running' },
+    ])
+    expect(direct).toEqual({ archived: 0, failed: 0 })
+    expect(archived).toEqual(['loaded-read'])
   })
 })
