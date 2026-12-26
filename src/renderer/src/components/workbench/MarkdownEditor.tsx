@@ -981,6 +981,7 @@ function MarkdownEditorSession({
   useEffect(() => {
     if (!editor) return
     const offRead = window.cclinkStudio.editor.onReadRequest((request) => {
+      if (editor.view.dom.closest('[hidden]')) return
       const content =
         useEditorStore.getState().files[fileKeyRef.current]?.currentContent ??
         serializeMarkdownEditorDocument(editor, undefined)

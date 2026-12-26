@@ -116,6 +116,7 @@ export function usePanorama(
   const sourceRef = useRef(source)
   sourceRef.current = source
   const navigation = useRef(0)
+  const panelMove = useRef(0)
   const selection = useRef('')
   const request = useCallback(
     async (action: JournalCommand['action'], move?: number) => {
@@ -306,7 +307,11 @@ export function usePanorama(
   const seed = useMemo(() => (r ? initialJournal(r) : { seed: [], reports: [] }), [r])
   const openDate = useCallback(
     // Undefined keeps the workday rollover pending, including when opening the next day failed.
-    async (date?: string, allowCollection = true): Promise<JournalView | undefined> => {
+    async (
+      date?: string,
+      allowCollection = true,
+      nextPanel?: JournalPanel,
+    ): Promise<JournalView | undefined> => {
       const today = localJournalDate(new Date(), zone.current)
       const target = date ?? today
       const id = seq.current
@@ -361,6 +366,10 @@ export function usePanorama(
       following.current = opened === v.today
       setSelected(opened)
       setMonth(opened.slice(0, 7))
+      if (nextPanel) {
+        panelMove.current++
+        setPanel(nextPanel)
+      }
       publish(v, opened)
       if (opened === v.today && allowCollection) void collect(v, false)
       return v
@@ -368,8 +377,8 @@ export function usePanorama(
     [seed, request, publish, collect, source],
   )
   const select = useCallback(
-    async (date?: string, allowCollection = true): Promise<boolean> =>
-      Boolean(await openDate(date, allowCollection)),
+    async (date?: string, allowCollection = true, nextPanel?: JournalPanel): Promise<boolean> =>
+      Boolean(await openDate(date, allowCollection, nextPanel)),
     [openDate],
   )
   const previousSource = useRef(source)
@@ -532,11 +541,12 @@ export function usePanorama(
     if (!next) return
     let reloaded = true
     if (next.rulesPath && useEditorStore.getState().files[next.rulesPath]) {
-      reloaded = await useEditorStore
+      const status = await useEditorStore
         .getState()
-        .reloadFile(next.rulesPath)
-        .then(() => true)
-        .catch(() => false)
+        .checkExternalChange(next.rulesPath)
+        .catch(() => 'conflict' as const)
+      if (id !== seq.current) return
+      reloaded = status !== 'conflict'
     }
     publish(next, selected || view.today)
     if (!reloaded) {
@@ -549,9 +559,10 @@ export function usePanorama(
   const openPanel = useCallback(
     async (nextPanel: JournalPanel): Promise<boolean> => {
       const id = seq.current
+      const step = ++panelMove.current
       if (panel === 'rules' && nextPanel !== 'rules' && view?.rulesPath) {
         const saved = await saveJournalDocument(view.rulesPath)
-        if (id !== seq.current) return false
+        if (id !== seq.current || step !== panelMove.current) return false
         if (!saved) {
           setMessage('生成规则还有未保存的修改，请先处理保存提示后再切换。')
           return false
@@ -566,39 +577,44 @@ export function usePanorama(
   const openSourcesFromRules = useCallback(async () => {
     if (!view) return
     const id = seq.current
+    const move = navigation.current
     if (view.rulesPath) {
       const saved = await saveJournalDocument(view.rulesPath)
-      if (id !== seq.current) return
+      if (id !== seq.current || move !== navigation.current) return
       if (!saved) {
         setMessage('生成规则还有未保存的修改或存在外部冲突，请先处理后再切换。')
         return
       }
     }
-    const targetView =
-      selected === view.today && view.day?.date === view.today
-        ? view
-        : await openDate(view.today, false)
-    if (id !== seq.current || !targetView) return
-    setPanel('sources')
+    if (selected === view.today && view.day?.date === view.today) {
+      panelMove.current++
+      setPanel('sources')
+      return
+    }
+    await openDate(view.today, false, 'sources')
   }, [view, selected, openDate])
 
   const collectFromRules = useCallback(async () => {
     if (!view) return
     const id = seq.current
+    const move = navigation.current
     if (view.rulesPath) {
       const saved = await saveJournalDocument(view.rulesPath)
-      if (id !== seq.current) return
+      if (id !== seq.current || move !== navigation.current) return
       if (!saved) {
         setMessage('生成规则还有未保存的修改或存在外部冲突，请先处理后再整理。')
         return
       }
     }
-    const targetView =
-      selected === view.today && view.day?.date === view.today
-        ? view
-        : await openDate(view.today, false)
+    let targetView: JournalView | undefined
+    if (selected === view.today && view.day?.date === view.today) {
+      targetView = view
+      panelMove.current++
+      setPanel('doc')
+    } else {
+      targetView = await openDate(view.today, false, 'doc')
+    }
     if (id !== seq.current || !targetView) return
-    setPanel('doc')
     void collect(targetView, true, true)
   }, [view, selected, openDate, collect])
 

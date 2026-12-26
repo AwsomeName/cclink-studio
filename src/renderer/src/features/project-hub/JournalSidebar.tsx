@@ -38,9 +38,8 @@ export function JournalSidebar() {
               void (async () => {
                 if (date === p.selected) {
                   if (!(await p.setPanel('doc'))) return
-                } else {
-                  if (!(await p.select(date))) return
-                  if (!(await p.setPanel('doc'))) return
+                } else if (!(await p.select(date, true, 'doc'))) {
+                  return
                 }
                 if (route !== 'journal') go('journal')
               })()
