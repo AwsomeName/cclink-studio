@@ -140,7 +140,7 @@ export function checkCaptions(
 export const videoOutlineChapterSchema = z
   .object({
     id: z.string().min(1).max(64),
-    title: z.string().trim().min(1).max(160),
+    title: z.string().max(160),
     summary: z.string().max(1200).optional(),
     sceneIds: z.array(z.string().min(1).max(64)).max(100).optional(),
   })

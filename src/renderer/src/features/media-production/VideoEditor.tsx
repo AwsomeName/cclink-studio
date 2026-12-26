@@ -289,7 +289,7 @@ export function VideoEditor({
     )
   }
 
-  const handleDeriveVersion = (targetPlatform?: MediaProjectPlatform) => {
+  const handleDeriveVersion = async (targetPlatform?: MediaProjectPlatform) => {
     const nextPlatform =
       targetPlatform ??
       VIDEO_PLATFORMS.find((item) => !versions.some((v) => v.platform === item.id))?.id ??
@@ -300,14 +300,15 @@ export function VideoEditor({
       platform: nextPlatform,
       id,
     })
-    update(derived.project, true)
+    const ok = await save(derived.project)
+    if (!ok) return
     void openVideo(root, { id: p.id, title: p.title }, undefined, {
       id: derived.version.id,
       label: derived.version.label,
     })
   }
 
-  const handleDeleteVersion = (targetVersionId: string, label: string) => {
+  const handleDeleteVersion = async (targetVersionId: string, label: string) => {
     if (versions.length <= 1) {
       info('至少需要保留一个版本')
       return
@@ -315,7 +316,8 @@ export function VideoEditor({
     if (!window.confirm(`删除版本「${label}」？`)) return
     const result = deleteProjectVersion(p, targetVersionId)
     if (!result) return
-    update(result.project, true)
+    const ok = await save(result.project)
+    if (!ok) return
     closeVersionTabs(root, p.id, targetVersionId)
     if (targetVersionId === versionId) {
       void openVideo(root, { id: p.id, title: p.title }, undefined, {
@@ -716,7 +718,7 @@ export function VideoEditor({
                   type="button"
                   className="video-mini-btn"
                   title="基于当前版本派生一个新迭代 Tab"
-                  onClick={() => handleDeriveVersion(platform)}
+                  onClick={() => void handleDeriveVersion(platform)}
                 >
                   ＋ 派生
                 </button>
@@ -753,7 +755,7 @@ export function VideoEditor({
                         title={
                           versions.length <= 1 ? '至少保留一个版本' : `删除版本「${ver.label}」`
                         }
-                        onClick={() => handleDeleteVersion(ver.id, ver.label)}
+                        onClick={() => void handleDeleteVersion(ver.id, ver.label)}
                       >
                         ×
                       </button>
@@ -768,7 +770,7 @@ export function VideoEditor({
               platform={platform}
               disabled={disabled}
               onSelect={handlePlatformChange}
-              onCreatePlatformTab={() => handleDeriveVersion()}
+              onCreatePlatformTab={() => void handleDeriveVersion()}
             />
 
             {/* 区块 4：可展开/收起的编辑控制区 */}
@@ -1110,6 +1112,29 @@ export function VideoEditor({
             onChangeOutline={(nextOutline) =>
               commitSlice({ settings: { ...options, outline: nextOutline } }, false)
             }
+            onEditChapterText={(chapterId, primarySceneId, text) => {
+              const nextOutline: VideoOutline = {
+                ...effectiveOutline,
+                source: 'user-authored',
+                chapters: effectiveOutline.chapters.map((ch) =>
+                  ch.id === chapterId ? { ...ch, summary: text } : ch,
+                ),
+              }
+              const nextScenes = primarySceneId
+                ? scenes.map((s) =>
+                    s.id === primarySceneId
+                      ? { ...s, narration: text, subtitle: text.slice(0, 120) }
+                      : s,
+                  )
+                : scenes
+              commitSlice(
+                {
+                  scenes: nextScenes,
+                  settings: { ...options, outline: nextOutline },
+                },
+                false,
+              )
+            }}
             onUpdateScene={(sceneId, patch) => {
               const targetIdx = scenes.findIndex((s) => s.id === sceneId)
               if (targetIdx !== -1) editSceneAt(targetIdx, patch, false)

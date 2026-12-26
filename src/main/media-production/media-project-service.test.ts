@@ -461,6 +461,74 @@ describe('视频创作 · 从空白大纲或素材开始', () => {
       aspectRatio: '9:16',
     })
   })
+
+  it('allows promoting an empty project to footage on first video import, then locks source.path', async () => {
+    const workspaceState = createWorkspaceStateService()
+    const assetService = new MediaAssetService(workspaceState, () => 1_000)
+    const service = new MediaProjectService(workspaceState, () => 1_000, assetService)
+    const created = await service.create({
+      workspacePath,
+      title: '空工程转录屏',
+      parent: '视频',
+      platforms: ['bilibili'],
+      mutedCopy: true,
+      materials: [],
+      start: { kind: 'empty' },
+    })
+    if (!created.success) throw new Error(created.error.message)
+
+    const videoFile = join(workspacePath, 'demo-recording.mp4')
+    await writeFile(videoFile, 'fake-mp4-bytes')
+    const imported = await assetService.importAsset({
+      workspacePath,
+      projectId: created.project.id,
+      sourcePath: videoFile,
+      storage: 'auto',
+    })
+    if (!imported.success) throw new Error(imported.error.message)
+
+    const promoted = await service.save({
+      workspacePath,
+      expectedRevision: created.project.revision,
+      project: {
+        ...created.project,
+        source: { ...created.project.source, path: imported.asset.path },
+        assets: [imported.asset],
+        scenes: [
+          {
+            ...created.project.scenes[0],
+            assetId: imported.asset.id,
+            materialKind: 'workspace',
+            durationSeconds: 120,
+          },
+        ],
+        video: {
+          ...created.project.video!,
+          kind: 'footage',
+          sourceSeconds: 120,
+        },
+      },
+    })
+    expect(promoted.success).toBe(true)
+    if (!promoted.success) return
+    expect(promoted.project.video?.kind).toBe('footage')
+    expect(promoted.project.video?.sourceSeconds).toBe(120)
+    expect(promoted.project.scenes[0].durationSeconds).toBe(120)
+
+    // Subsequent tampering with source.path must still be rejected.
+    const tampered = await service.save({
+      workspacePath,
+      expectedRevision: promoted.project.revision,
+      project: {
+        ...promoted.project,
+        source: { ...promoted.project.source, path: join(workspacePath, 'other.mp4') },
+      },
+    })
+    expect(tampered).toMatchObject({
+      success: false,
+      error: { code: 'MEDIA_PROJECT_INVALID' },
+    })
+  })
 })
 
 function createInput() {

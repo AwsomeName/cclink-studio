@@ -389,9 +389,18 @@ export class MediaProjectService {
             '重新打开工程并合并修改后再保存',
           )
         }
+        const promotingPrimaryVideo = Boolean(
+          current.video &&
+            current.video.kind === 'outline' &&
+            current.video.sourceSeconds === undefined &&
+            !current.assets?.some((a) => a.path === current.source.path && a.kind === 'video') &&
+            input.project.assets?.some(
+              (a) => a.path === input.project.source.path && a.kind === 'video',
+            ),
+        )
         if (
           input.project.workspaceRef.path !== workspacePath ||
-          input.project.source.path !== current.source.path ||
+          (!promotingPrimaryVideo && input.project.source.path !== current.source.path) ||
           input.project.source.snapshot !== current.source.snapshot ||
           input.project.createdAt !== current.createdAt
         ) {
@@ -456,7 +465,11 @@ export class MediaProjectService {
             project.renderSettings.narrationAssetId = null
         }
         if (current.video) {
-          if (!project.video || project.video.kind !== current.video.kind)
+          if (
+            !project.video ||
+            (project.video.kind !== current.video.kind &&
+              !(promotingPrimaryVideo && project.video.kind === 'footage'))
+          )
             throw new MediaProjectServiceError('MEDIA_PROJECT_INVALID', '不能变更工程来源')
           const original = current.assets?.find((a) => a.path === current.source.path)
           const replacement = original && project.assets?.find((a) => a.id === original.id)

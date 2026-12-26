@@ -23,6 +23,7 @@ export function VideoOutlineView({
   save,
   mutate,
   onChangeOutline,
+  onEditChapterText,
   onUpdateScene,
   onAddChapter,
   onRemoveChapter,
@@ -46,6 +47,7 @@ export function VideoOutlineView({
   save: () => Promise<boolean>
   mutate: (recipe: (current: MediaProject) => MediaProject) => void
   onChangeOutline: (next: VideoOutline) => void
+  onEditChapterText: (chapterId: string, primarySceneId: string | null, text: string) => void
   onUpdateScene: (sceneId: string, patch: Partial<MediaProjectScene>) => void
   onAddChapter: () => void
   onRemoveChapter: (chapterId: string) => void
@@ -177,20 +179,15 @@ export function VideoOutlineView({
                     rows={2}
                     value={
                       primaryLink
-                        ? primaryLink.scene.narration || primaryLink.scene.subtitle
+                        ? primaryLink.scene.narration ||
+                          primaryLink.scene.subtitle ||
+                          (chapter.summary ?? '')
                         : (chapter.summary ?? '')
                     }
                     placeholder="写下这一幕想讲的话或画面重点，也可直接让右侧 Agent 帮你润色与重排…"
-                    onChange={(e) => {
-                      const val = e.target.value
-                      patchChapter(chapter.id, { summary: val })
-                      if (primaryLink) {
-                        onUpdateScene(primaryLink.scene.id, {
-                          narration: val,
-                          subtitle: val.slice(0, 120),
-                        })
-                      }
-                    }}
+                    onChange={(e) =>
+                      onEditChapterText(chapter.id, primaryLink?.scene.id ?? null, e.target.value)
+                    }
                   />
                 </label>
               </div>
@@ -228,18 +225,16 @@ export function VideoOutlineView({
                           </option>
                         ))}
                     </select>
-                    {hasUnassigned && (
-                      <button
-                        type="button"
-                        className="vo-mini-btn"
-                        onClick={() => {
-                          setActiveSceneId(primaryLink.scene.id)
-                          setShowMediaTools(true)
-                        }}
-                      >
-                        搜索 / AI 生图
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="vo-mini-btn"
+                      onClick={() => {
+                        setActiveSceneId(primaryLink.scene.id)
+                        setShowMediaTools(true)
+                      }}
+                    >
+                      {hasUnassigned ? '搜索 / AI 补画面' : '搜索 / AI 替换画面'}
+                    </button>
                   </div>
                 )}
 
