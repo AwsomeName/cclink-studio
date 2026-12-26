@@ -86,7 +86,11 @@ export function VideoCanvasFraming({
 
   const startDrag = (event: React.PointerEvent, mode: DragMode) => {
     event.stopPropagation()
-    ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    try {
+      surfaceRef.current?.setPointerCapture(event.pointerId)
+    } catch {
+      // Fallback if pointer capture is unavailable in synthetic test events
+    }
     setDrag(mode)
   }
 

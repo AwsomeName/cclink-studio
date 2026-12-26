@@ -455,7 +455,7 @@ export class MediaProjectService {
         if (!current.video && project.video && project.video.kind !== 'outline')
           throw new MediaProjectServiceError('MEDIA_PROJECT_INVALID', '稿件工程只可转入大纲剪辑')
         if (
-          current.video?.kind === 'outline' &&
+          current.video &&
           project.renderSettings?.narrationAssetId &&
           project.renderSettings.narrationAssetId === current.renderSettings?.narrationAssetId
         ) {

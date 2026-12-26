@@ -121,6 +121,7 @@ describe('video-versions', () => {
 
     const deletedHead = deleteProjectVersion(twoVersions, CURRENT_VERSION_ID)
     expect(deletedHead).not.toBeNull()
+    expect(deletedHead!.promotedVersionId).toBe('ver-wx')
     expect(listProjectVersions(deletedHead!.project)).toHaveLength(1)
     expect(deletedHead!.project.brief.platform).toBe('wechat-video')
     expect(deletedHead!.project.brief.aspectRatio).toBe('9:16')

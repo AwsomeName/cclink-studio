@@ -119,6 +119,41 @@ export function closeVersionTabs(root: string, projectId: string, versionId: str
   }
 }
 
+export function rebindPromotedVersionTab(
+  root: string,
+  projectId: string,
+  promotedVersionId: string,
+  nextLabel: string,
+): boolean {
+  const { tabs } = useTabStore.getState()
+  const target = tabs.find(
+    (tab) =>
+      tab.type === 'media-production' &&
+      tab.workspaceRef?.kind === 'local' &&
+      tab.workspaceRef.path === root &&
+      tab.mediaProject?.projectId === projectId &&
+      tab.mediaProject.versionId === promotedVersionId,
+  )
+  if (!target) return false
+  useTabStore.setState((state) => ({
+    activeTabId: target.id,
+    tabs: state.tabs.map((tab) =>
+      tab.id === target.id && tab.mediaProject
+        ? {
+            ...tab,
+            title: nextLabel,
+            mediaProject: {
+              ...tab.mediaProject,
+              versionId: CURRENT_VERSION_ID,
+              versionLabel: nextLabel,
+            },
+          }
+        : tab,
+    ),
+  }))
+  return true
+}
+
 type Slot = { root: string; node: HTMLDivElement; projects: MediaProjectSummary[] }
 const useSlot = create<{ target: Slot | null }>(() => ({ target: null }))
 export function VideoResourceSlot({

@@ -227,12 +227,14 @@ export function deriveNewVersion(
 export function deleteProjectVersion(
   project: MediaProject,
   versionId: string,
-): { project: MediaProject; fallbackVersionId: string } | null {
+): { project: MediaProject; fallbackVersionId: string; promotedVersionId?: string } | null {
   const history = [...(project.versions ?? [])]
   if (!history.length) return null
 
   if (versionId === CURRENT_VERSION_ID) {
+    const promotedIndex = history.length - 1
     const promoted = history.pop()!
+    const promotedVersionId = versionIdForIndex(promoted, promotedIndex)
     const nextPlatform =
       promoted.platform ?? promoted.settings?.platforms[0] ?? project.brief.platform
     const nextAspect = promoted.aspectRatio ?? platformAspectRatio(nextPlatform)
@@ -255,6 +257,7 @@ export function deleteProjectVersion(
         versions: history,
       },
       fallbackVersionId: CURRENT_VERSION_ID,
+      promotedVersionId,
     }
   }
 

@@ -36,6 +36,7 @@ import {
   citeFile,
   closeVersionTabs,
   openVideo,
+  rebindPromotedVersionTab,
   shortPath,
   suggestRecordingCut,
   useVideoRail,
@@ -319,10 +320,14 @@ export function VideoEditor({
     const ok = await save(result.project)
     if (!ok) return
     closeVersionTabs(root, p.id, targetVersionId)
-    if (targetVersionId === versionId) {
+    const fallbackSlice = resolveVersionSlice(result.project, result.fallbackVersionId)
+    const rebound = result.promotedVersionId
+      ? rebindPromotedVersionTab(root, p.id, result.promotedVersionId, fallbackSlice.label)
+      : false
+    if (targetVersionId === versionId && !rebound) {
       void openVideo(root, { id: p.id, title: p.title }, undefined, {
         id: result.fallbackVersionId,
-        label: resolveVersionSlice(result.project, result.fallbackVersionId).label,
+        label: fallbackSlice.label,
       })
     }
   }
@@ -585,6 +590,7 @@ export function VideoEditor({
     const cut = rounded(clip.start + cursor)
     if (cursor < 0.1 || rest < 0.1) return
     play(false)
+    const newSceneId = crypto.randomUUID()
     const nextScenes: MediaProjectScene[] = [
       ...scenes.slice(0, index),
       {
@@ -594,15 +600,39 @@ export function VideoEditor({
       },
       {
         ...scene,
-        id: crypto.randomUUID(),
+        id: newSceneId,
         durationSeconds: rest,
         subtitle: cues.filter((c) => c.at < cut).at(-1)?.text ?? scene.subtitle,
         clip: trimClip(clip, cut, clip.start + scene.durationSeconds),
       },
       ...scenes.slice(index + 1),
     ].map((s, order) => ({ ...s, order }))
+    const nextOutline = options.outline
+      ? {
+          ...options.outline,
+          chapters: options.outline.chapters.map((ch) => {
+            const ids = ch.sceneIds ?? []
+            const pos = ids.indexOf(scene.id)
+            if (pos === -1) return ch
+            return {
+              ...ch,
+              sceneIds: [...ids.slice(0, pos + 1), newSceneId, ...ids.slice(pos + 1)],
+            }
+          }),
+        }
+      : undefined
     setPreviewIndex(index + 1)
-    commitSlice({ scenes: nextScenes, settings: { ...options, selectedScene: index + 1 } }, true)
+    commitSlice(
+      {
+        scenes: nextScenes,
+        settings: {
+          ...options,
+          selectedScene: index + 1,
+          ...(nextOutline ? { outline: nextOutline } : {}),
+        },
+      },
+      true,
+    )
   }
 
   const running = tasks.find((t) => t.status === 'running' || t.status === 'queued')
@@ -648,16 +678,18 @@ export function VideoEditor({
                 </small>
               ) : (
                 <div className="video-asset-list">
-                  {assets.map((a, idx) => {
+                  {assets.map((a) => {
                     const used =
                       versions.some((v) => v.scenes.some((s) => s.assetId === a.id)) ||
                       p.renderSettings?.narrationAssetId === a.id ||
                       p.renderSettings?.musicAssetId === a.id ||
                       a.path === p.source.path
                     const absent = missing.includes(a.id)
+                    const videoIdx =
+                      a.kind === 'video' ? videoAssets.findIndex((v) => v.id === a.id) : -1
                     const badge =
-                      a.kind === 'video'
-                        ? String.fromCharCode(65 + (idx % 26))
+                      videoIdx >= 0
+                        ? String.fromCharCode(65 + (videoIdx % 26))
                         : a.kind === 'audio'
                           ? '♪'
                           : '图'
@@ -1542,9 +1574,38 @@ export function VideoEditor({
                           .filter((s) => s.id !== scene.id)
                           .map((s, order) => ({ ...s, order }))
                         const nextIdx = Math.max(0, index - 1)
+                        const nextOutline = options.outline
+                          ? (() => {
+                              const cleaned = options.outline.chapters
+                                .map((ch) => ({
+                                  ...ch,
+                                  sceneIds: ch.sceneIds?.filter((id) => id !== scene.id),
+                                }))
+                                .filter((ch) => !ch.sceneIds || ch.sceneIds.length > 0)
+                              return {
+                                ...options.outline,
+                                chapters: cleaned.length
+                                  ? cleaned
+                                  : [
+                                      {
+                                        id: crypto.randomUUID(),
+                                        title: '第 1 幕',
+                                        sceneIds: nextScenes.map((s) => s.id),
+                                      },
+                                    ],
+                              }
+                            })()
+                          : undefined
                         setPreviewIndex(nextIdx)
                         commitSlice(
-                          { scenes: nextScenes, settings: { ...options, selectedScene: nextIdx } },
+                          {
+                            scenes: nextScenes,
+                            settings: {
+                              ...options,
+                              selectedScene: nextIdx,
+                              ...(nextOutline ? { outline: nextOutline } : {}),
+                            },
+                          },
                           true,
                         )
                       }}
