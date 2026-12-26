@@ -51,13 +51,13 @@ function PastDay({
   title,
   path,
   source,
-  beforeTools,
+  lead,
   extra,
 }: {
   title: string
   path?: string
   source: string
-  beforeTools?: React.ReactNode
+  lead?: React.ReactNode
   extra: React.ReactNode
 }) {
   const { panorama: p } = useHub()
@@ -79,9 +79,9 @@ function PastDay({
         onSource={() => p.setPanel('source')}
         renderToolbar={(tools) => (
           <div className="editor-toolbar compact">
+            {lead}
             <FileName name={title} note="历史只读" />
             <div className="toolbar-trailing">
-              {beforeTools}
               {tools}
               {extra}
             </div>
@@ -92,7 +92,7 @@ function PastDay({
   )
 }
 
-/** Segmented toggle fixed right before the save control: switches Content and Generation Rules. */
+/** Segmented toggle anchored at the left of the toolbar: switches Content and Generation Rules. */
 function JournalModeSwitch({
   panel,
   hasRules,
@@ -307,9 +307,6 @@ function TodayWork({
 
 export function ProjectJournal() {
   const { panorama: p, research, load, busy, setShow } = useHub()
-  const sourceKey = research?.data.repository ?? research?.data.directory ?? 'local'
-  const [dismissedSource, setDismissedSource] = useState('')
-  const setupDismissed = dismissedSource === sourceKey
   return (
     <div className="pj-page" aria-label="项目文档">
       {p.message && (
@@ -343,11 +340,7 @@ export function ProjectJournal() {
         </div>
       )}
       {p.view ? (
-        <JournalBody
-          key={p.selected}
-          setupDismissed={setupDismissed}
-          onDismissSetup={() => setDismissedSource(sourceKey)}
-        />
+        <JournalBody key={p.selected} />
       ) : (
         !p.message && <p className="pj-empty">正在打开当天文档…</p>
       )}
@@ -355,13 +348,7 @@ export function ProjectJournal() {
   )
 }
 
-function JournalBody({
-  setupDismissed,
-  onDismissSetup,
-}: {
-  setupDismissed: boolean
-  onDismissSetup: () => void
-}) {
+function JournalBody() {
   const { panorama: p } = useHub()
   const v = p.view!
   const { day, markdownPath: path } = v
@@ -416,14 +403,6 @@ function JournalBody({
     const cell = journalAiWrites(text, day)[0]
     return cell ? { projectId: cell.projects[0] ?? '' } : undefined
   }, [editable, day, text, p.pendingSynthesis])
-  const needsSetup =
-    editable &&
-    panel === 'doc' &&
-    !!day &&
-    day.sources.length > 0 &&
-    v.policy.repos.length === 0 &&
-    !p.collecting &&
-    !setupDismissed
   const more = (
     <>
       {aiWritten && (
@@ -470,13 +449,6 @@ function JournalBody({
             : '正在读取各仓库近期提交变更与文档…'}
         </div>
       )}
-      {needsSetup && (
-        <div className="pj pj-message" role="status">
-          当前仅展示汇总资料底稿，尚未启用各仓库近期提交变更与文档的 AI 综合整理。
-          <button onClick={() => setPanel('sources')}>配置读取范围</button>
-          <button onClick={onDismissSetup}>暂不提示</button>
-        </div>
-      )}
       <div className="diary-today-editor pj-doc" data-document={path} hidden={!shown}>
         {editable && path ? (
           <MarkdownEditor
@@ -484,25 +456,22 @@ function JournalBody({
             filePath={path}
             tabId={'journal:' + path}
             compact
-            toolbarLead={<FileName name={name} />}
-            toolbarBeforeSave={modeSwitch}
+            toolbarLead={
+              <>
+                {modeSwitch}
+                <FileName name={name} />
+              </>
+            }
             toolbarExtra={more}
           />
         ) : !editable && v.markdown !== undefined ? (
-          <PastDay
-            title={name}
-            path={path}
-            source={v.markdown}
-            beforeTools={modeSwitch}
-            extra={more}
-          />
+          <PastDay title={name} path={path} source={v.markdown} lead={modeSwitch} extra={more} />
         ) : (
           <>
             <div className="editor-toolbar compact">
-              <div className="toolbar-trailing">
-                {modeSwitch}
-                {more}
-              </div>
+              {modeSwitch}
+              <FileName name={name} />
+              <div className="toolbar-trailing">{more}</div>
             </div>
             <p className="pj-empty">
               {editable
@@ -524,8 +493,12 @@ function JournalBody({
             filePath={v.rulesPath}
             tabId={'journal-rules:' + v.rulesPath}
             compact
-            toolbarLead={<FileName name="生成规则.md" />}
-            toolbarBeforeSave={modeSwitch}
+            toolbarLead={
+              <>
+                {modeSwitch}
+                <FileName name="生成规则.md" />
+              </>
+            }
             toolbarExtra={rulesExtra}
           />
           <div className="pj pj-rules-banner" role="note">

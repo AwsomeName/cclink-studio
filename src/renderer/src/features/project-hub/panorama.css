@@ -48,6 +48,7 @@
   display: inline-flex;
   align-items: center;
   padding: 2px;
+  margin-right: 8px;
   border-radius: 6px;
   background: var(--bg-sidebar);
   border: 1px solid var(--border-color);
@@ -55,6 +56,7 @@
   flex: none;
 }
 .pj-mode-switch button {
+  width: auto;
   height: 22px;
   padding: 0 9px;
   border-radius: 4px;
