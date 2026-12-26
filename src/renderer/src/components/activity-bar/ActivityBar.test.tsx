@@ -10,6 +10,7 @@ import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-
 import { resume } from '../../features/work-task/custom/mode-library'
 import { useToastStore } from '../common/Toast'
 import { useUIStore, useWorkspaceStore, useTabStore } from '../../stores'
+import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { ProjectSessionsDock } from '../../features/agent-conversations/project-sessions-dock'
 import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 
@@ -643,6 +644,28 @@ describe('ActivityBar', () => {
       click(bots)
       expect(useUIStore.getState().activePanel).toBe('workspace-home')
 
+      // Disabled locked tiles do not open a context menu that could bypass disabled state.
+      useContextMenuStore.getState().hide('outside')
+      const rightClick = (el: HTMLElement) =>
+        act(() => {
+          el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+        })
+      rightClick(handoffs)
+      rightClick(bots)
+      expect(useContextMenuStore.getState().open).toBe(false)
+
+      // Disabled pinned non-locked tile (e.g. terminal without PTY) still allows unpinning, not opening a panel.
+      rightClick(terminal)
+      expect(useContextMenuStore.getState()).toMatchObject({
+        open: true,
+        target: {
+          kind: 'activity',
+          activityId: 'new-terminal',
+          capability: { pinned: true, panel: false },
+        },
+      })
+      useContextMenuStore.getState().hide('outside')
+
       click(button('全部'))
       const note = document.querySelector('.activity-popup .remote-tools-note')?.textContent
       expect(note).toBe(
@@ -667,7 +690,14 @@ describe('ActivityBar', () => {
         expect(item.disabled).toBe(true)
         expect(item.title).toBe('需要本地项目')
         expect(pin(name).disabled).toBe(true)
+        rightClick(item)
+        expect(useContextMenuStore.getState().open).toBe(false)
       }
+
+      const popupIds = Array.from(
+        document.querySelectorAll<HTMLElement>('.activity-popup [data-capability]'),
+      ).map((el) => el.dataset.capability)
+      expect(new Set(popupIds).size).toBe(popupIds.length)
 
       // When remote PTY is available (e.g. CCLink online with shell.pty), terminal becomes enabled.
       act(() => {
@@ -692,6 +722,7 @@ describe('ActivityBar', () => {
       })
       expect(button('终端').disabled).toBe(false)
     } finally {
+      useContextMenuStore.getState().hide('outside')
       act(() => root.unmount())
       act(() => useWorkspaceStore.setState(previousWorkspace))
     }

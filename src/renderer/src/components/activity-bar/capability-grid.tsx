@@ -252,15 +252,23 @@ function Directory({
         disabled={!!item.reason}
         title={item.reason || item.hint || label}
         contextTarget={
-          locked
-            ? item.panel
-              ? { kind: 'activity', activityId: id }
+          item.reason
+            ? !locked && fixed
+              ? {
+                  kind: 'activity',
+                  activityId: id,
+                  capability: { pinned: true, generation, panel: false },
+                }
               : undefined
-            : {
-                kind: 'activity',
-                activityId: id,
-                capability: { pinned: fixed, generation, panel: !!item.panel },
-              }
+            : locked
+              ? item.panel
+                ? { kind: 'activity', activityId: id }
+                : undefined
+              : {
+                  kind: 'activity',
+                  activityId: id,
+                  capability: { pinned: fixed, generation, panel: !!item.panel },
+                }
         }
         onClick={() => {
           if (generation !== useWorkspaceStore.getState().generation) return
