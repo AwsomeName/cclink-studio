@@ -257,7 +257,6 @@ describe('ActivityBar', () => {
         '进度',
         '刷新',
         '同步',
-        '设置',
         '交办',
         'Bot',
         '会话',
@@ -357,7 +356,6 @@ describe('ActivityBar', () => {
       '进度',
       '刷新',
       '同步',
-      '设置',
       '交办',
       'Bot',
       '会话',
@@ -413,7 +411,7 @@ describe('ActivityBar', () => {
     expect(document.querySelector('.activity-popup')).toBeNull()
     click(button('全部'))
     click(document.querySelector<HTMLButtonElement>('.cap-directory footer button')!)
-    expect(container.querySelectorAll('.project-grid button[data-capability]')).toHaveLength(14)
+    expect(container.querySelectorAll('.project-grid button[data-capability]')).toHaveLength(13)
     expect(container.querySelector('[data-capability="video-creation"]')).toBeTruthy()
     expect(button('全部').getAttribute('aria-pressed')).toBe('true')
     expect(pin('交办')).toBeNull()

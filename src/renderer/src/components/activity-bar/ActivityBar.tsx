@@ -39,7 +39,6 @@ import {
   IconHome,
   IconRefresh,
   IconSync,
-  IconSettings,
   IconConversation,
   IconPencil,
   IconClipboard,
@@ -451,7 +450,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
     }
   }
   const fixedCompany = workspaceType === 'company' && !hosting && activeRef.kind === 'local'
-  const { target, refresh, pending, label: syncLabel } = useProjectTools()
+  const { refresh, pending, label: syncLabel } = useProjectTools()
   const switching = useFsStore((s) => !!s.switchingPath || s.loading || s.picking)
   if (workspaceType === 'diary') {
     entries.push(...hostingEntries, ...pages.filter((p) => p.id !== '记忆').map(diaryEntry))
@@ -531,16 +530,6 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
             <span className="activity-bar-label">同步</span>
           </ProjectSyncButton>
         ),
-      },
-      {
-        id: 'settings',
-        label: '设置',
-        Icon: IconSettings,
-        locked: true,
-        hint: '项目设置',
-        active: activeTab?.type === 'settings' && activeTab.settingsSection === 'workspace',
-        reason: switching ? '正在切换项目' : undefined,
-        open: () => showWorkspaceHome(target.ref, 'user', 'workspace'),
       },
     )
   for (const item of COMMON_ENTRIES)
