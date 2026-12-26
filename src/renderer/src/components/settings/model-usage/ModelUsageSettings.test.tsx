@@ -3,6 +3,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UsageGroup, UsageScope, UsageSnapshot } from '@shared/model-usage'
+import { WebSearchUsageSection } from './web-search-usage'
 import { ModelUsageSettings } from './ModelUsageSettings'
 
 const makeGroup = (
@@ -114,6 +115,8 @@ let host: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-27T12:00:00Z'))
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('cclinkStudio', {
@@ -135,18 +138,19 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
 describe('ModelUsageSettings v2', () => {
-  it('renders 4 KPI cards with cache-read share including cacheWrite, collapses normal coverage notes, and preserves smoke selectors', async () => {
+  it('renders 4 KPI cards without an incomplete cache share, collapses normal coverage notes, and preserves smoke selectors', async () => {
     await act(async () => {
       root.render(<ModelUsageSettings />)
     })
 
-    // 4 张 KPI 卡 + 含 cacheWrite 的 96.2% 缓存读占比 + .mu-counts 兼容
+    // 不同字段缺失次数不一，不能用已知合计代替完整输入。
     expect(host.querySelectorAll('.mu-kpi-card')).toHaveLength(4)
-    expect(host.textContent).toContain('占总输入 96.2%')
+    expect(host.textContent).not.toContain('占总输入')
     expect(host.querySelector('.mu-counts')?.textContent).toBe('9,635 次调用')
 
     // 正常情况下无常驻黄色告警条，口径收进单行折叠条
@@ -223,4 +227,293 @@ describe('ModelUsageSettings v2', () => {
     })
     expect(host.querySelector('.mu-drill-banner')).toBeNull()
   })
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
+const api = () => vi.mocked(window.cclinkStudio.modelUsage, true)
+const button = (label: string) =>
+  Array.from(host.querySelectorAll('button')).find((item) => item.textContent?.trim() === label)!
+const click = async (label: string) => act(async () => button(label).click())
+const change = async (label: string, value: string) => {
+  const element = host.querySelector<HTMLInputElement | HTMLSelectElement>(
+    `[aria-label="${label}"]`,
+  )!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')!.set!.call(
+      element,
+      value,
+    )
+    element.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+const renderUsage = () => act(async () => root.render(<ModelUsageSettings />))
+const page = (total: number) => ({ success: true as const, value: { total, records: [] } })
+const fail = { success: false as const, error: { message: '写入失败', code: 'IO' } }
+
+describe('model usage filters and requests', () => {
+  it('keeps the chosen preset at coincident boundaries and rolls it at Beijing midnight', async () => {
+    vi.setSystemTime(new Date('2026-11-30T15:59:59Z'))
+    await renderUsage()
+    expect(button('近 30 天').getAttribute('aria-pressed')).toBe('true')
+    await click('本周')
+    expect(button('本周').getAttribute('aria-pressed')).toBe('true')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(api().snapshot).toHaveBeenLastCalledWith({
+      from: '2026-11-29T16:00:00.000Z',
+      to: '2026-12-01T16:00:00.000Z',
+    })
+    await click('本月')
+    expect(button('本月').getAttribute('aria-pressed')).toBe('true')
+    expect(button('今日').getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('stops all reads on empty dates, then restores a valid range', async () => {
+    await renderUsage()
+    await click('调用明细与分类')
+    await change('开始日期', '')
+    expect(host.textContent).toContain('请选择有效日期')
+    expect(host.textContent).not.toContain('正在读取')
+    expect(host.querySelector('.mu-counts')).toBeNull()
+    expect(button('导出 CSV').disabled).toBe(true)
+    expect(button('刷新').disabled).toBe(true)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16000)
+    })
+    expect(api().snapshot).toHaveBeenCalledTimes(1)
+    expect(api().calls).toHaveBeenCalledTimes(1)
+    await change('开始日期', '2026-12-25')
+    expect(api().calls).toHaveBeenLastCalledWith(
+      {
+        from: '2026-12-24T16:00:00.000Z',
+        to: '2026-12-27T16:00:00.000Z',
+      },
+      0,
+      false,
+    )
+  })
+
+  it('provides one Tab stop per chart, with arrow navigation and focus after drilldown', async () => {
+    await renderUsage()
+    for (const [selector, step] of [
+      ['.mu-calendar button', 7],
+      ['.mu-bar-hit', 1],
+    ] as const) {
+      const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>(selector))
+      expect(buttons.filter((item) => item.tabIndex === 0)).toEqual([buttons.at(-1)])
+      await act(async () => {
+        buttons.at(-1)!.focus()
+        buttons
+          .at(-1)!
+          .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+      })
+      expect(document.activeElement).toBe(buttons.at(-1 - step))
+      expect(buttons.at(-1 - step)?.tabIndex).toBe(0)
+    }
+    await act(async () => (document.activeElement as HTMLButtonElement).click())
+    expect(document.activeElement).toBe(host.querySelector('.mu-drill-banner'))
+  })
+
+  it('clears drilldown and offset in the same request as each filter change', async () => {
+    api().calls.mockResolvedValue(page(55))
+    await renderUsage()
+    await change('柱状图粒度', 'week')
+    await act(async () => host.querySelector<HTMLButtonElement>('.mu-bar-hit')!.click())
+    expect(host.querySelector('.mu-drill-banner')?.textContent).toContain(
+      '2026-11-28 至 2026-11-29',
+    )
+    expect(api().calls).toHaveBeenLastCalledWith(
+      {
+        from: '2026-11-27T16:00:00.000Z',
+        to: '2026-11-29T16:00:00.000Z',
+      },
+      0,
+      false,
+    )
+    await click('下一页')
+    expect(host.textContent).toContain('显示 51—55')
+    api().calls.mockClear()
+    await change('模型筛选', 'gpt-5.4')
+    expect(host.querySelector('.mu-drill-banner')).toBeNull()
+    expect(api().calls).toHaveBeenCalledTimes(1)
+    expect(api().calls).toHaveBeenCalledWith({ ...baseSnapshot.range, model: 'gpt-5.4' }, 0, false)
+    await click('下一页')
+    api().calls.mockClear()
+    await click('排除开发')
+    expect(api().calls).toHaveBeenCalledTimes(1)
+    expect(api().calls).toHaveBeenCalledWith({ ...baseSnapshot.range, model: 'gpt-5.4' }, 0, true)
+  })
+
+  it('recovers an out-of-range page and keeps a detail failure visible across snapshot refresh', async () => {
+    api().calls.mockResolvedValue(page(51))
+    await renderUsage()
+    await click('调用明细与分类')
+    await click('下一页')
+    api().calls.mockResolvedValue(page(50))
+    await click('刷新')
+    expect(api().calls).toHaveBeenLastCalledWith(baseSnapshot.range, 0, false)
+    expect(host.textContent).toContain('显示 1—50')
+    api().calls.mockResolvedValueOnce(fail)
+    await click('刷新')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000)
+    })
+    expect(host.querySelector('.mu-calls-wrap [role="alert"]')?.textContent).toContain('写入失败')
+    expect(host.textContent).not.toContain('正在读取明细')
+    api().calls.mockResolvedValue(page(0))
+    await click('重试')
+    expect(host.textContent).toContain('暂无调用明细')
+    expect(host.textContent).not.toContain('写入失败')
+  })
+
+  it('discards stale reads after a filter change and after unmount', async () => {
+    const late = deferred<Awaited<ReturnType<typeof window.cclinkStudio.modelUsage.snapshot>>>()
+    api().snapshot.mockReturnValueOnce(late.promise)
+    await renderUsage()
+    await click('今日')
+    await act(async () => late.resolve(fail))
+    expect(host.textContent).not.toContain('写入失败')
+    const pending =
+      deferred<Awaited<ReturnType<typeof window.cclinkStudio.modelUsage.setEnabled>>>()
+    api().setEnabled.mockReturnValueOnce(pending.promise)
+    await act(async () => host.querySelector<HTMLInputElement>('[type=checkbox]')!.click())
+    await act(async () => root.render(null))
+    await act(async () => pending.resolve({ success: true, value: null }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000)
+    })
+    expect(api().snapshot).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps optimistic recording through an old poll, rolls back on failure and retains the error', async () => {
+    await renderUsage()
+    const toggle = host.querySelector<HTMLInputElement>('[type=checkbox]')!
+    const poll = deferred<Awaited<ReturnType<typeof window.cclinkStudio.modelUsage.snapshot>>>()
+    api().snapshot.mockReturnValueOnce(poll.promise)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000)
+    })
+    const pending = deferred<typeof fail>()
+    api().setEnabled.mockReturnValueOnce(pending.promise)
+    await act(async () => toggle.click())
+    expect(toggle.disabled).toBe(true)
+    await act(async () => poll.resolve({ success: true, value: baseSnapshot }))
+    expect(toggle.checked).toBe(false)
+    await act(async () => pending.resolve(fail))
+    expect(toggle.checked).toBe(true)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000)
+    })
+    expect(host.textContent).toContain('写入失败')
+    api().snapshot.mockResolvedValueOnce({
+      success: true,
+      value: { ...baseSnapshot, enabled: false },
+    })
+    await act(async () => toggle.click())
+    expect(toggle.checked).toBe(false)
+    expect(host.textContent).toContain('采集设置已保存')
+  })
+
+  it('uses filtered groups and legends, keeps export scoped and unlocks after backfill errors', async () => {
+    const filtered = {
+      ...makeScope(0),
+      byWorkspace: [],
+      byCategory: [],
+      byModel: [],
+      byDay: [],
+      byDayModel: [],
+    }
+    api().snapshot.mockResolvedValue({
+      success: true,
+      value: { ...baseSnapshot, excludingDevelopment: filtered },
+    })
+    await renderUsage()
+    await click('按模型')
+    await click('排除开发')
+    expect(host.querySelector('.mu-bars')?.innerHTML).not.toContain('NaN')
+    expect(host.textContent).toContain('暂无工作空间记录')
+    expect(host.querySelectorAll('.mu-legend')[1].textContent).not.toContain('gpt-5.4')
+    await click('任务类别')
+    expect(host.textContent).toContain('暂无任务类别记录')
+    await click('模型')
+    expect(host.textContent).toContain('暂无模型记录')
+    await click('导出 JSON')
+    expect(api().exportFile).toHaveBeenCalledWith({
+      query: baseSnapshot.range,
+      format: 'json',
+      excludeDevelopment: true,
+    })
+    expect(host.textContent).toContain('已取消')
+    expect(api().snapshot).toHaveBeenCalledTimes(1)
+    await click('选择日志目录')
+    expect(api().snapshot).toHaveBeenCalledTimes(1)
+    api().backfill.mockRejectedValueOnce(new Error('回填失败'))
+    await click('回填 Studio 历史')
+    expect(host.textContent).toContain('回填失败')
+    expect(button('刷新').disabled).toBe(false)
+    expect(host.textContent).not.toContain('已取消')
+  })
+})
+
+it('focuses the search anchor and isolates historical, current and late month responses', async () => {
+  const usage = (month: string, search: number) => ({
+    month,
+    search,
+    fetch: 0,
+    failed: 0,
+    bySource: {},
+  })
+  const status = (month: string) => ({
+    success: true,
+    data: { enabled: false, monthlyLimit: 5000, usage: usage(month, 3655) },
+  })
+  const getStatus = vi.fn(async () => status('2026-12'))
+  const stale = deferred<unknown>()
+  const getUsage = vi
+    .fn()
+    .mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce({ success: true, data: usage('2026-10', 0) })
+    .mockResolvedValueOnce({ success: true, data: usage('2026-09', 52) })
+  vi.stubGlobal('cclinkStudio', { modelUsage: api(), webSearch: { getStatus, getUsage } })
+  const settings = vi.fn()
+  await act(async () =>
+    root.render(
+      <>
+        <ModelUsageSettings />
+        <WebSearchUsageSection onOpenSettings={settings} />
+      </>,
+    ),
+  )
+  const section = host.querySelector<HTMLElement>('.web-search-usage')!
+  section.scrollIntoView = vi.fn()
+  await click('联网搜索用量 ↓')
+  expect(document.activeElement).toBe(section)
+  expect(section.scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'start' }))
+  expect(section.textContent).toContain('本月 3,655 / 5,000 次上限')
+  await change('联网搜索月份', '2026-11')
+  expect(section.textContent).toContain('正在读取用量')
+  await change('联网搜索月份', '2026-10')
+  expect(section.textContent).toContain('所选月份暂无')
+  await change('联网搜索月份', '2026-09')
+  expect(section.querySelector('tbody')?.textContent).toContain('DeepSeek52')
+  expect(section.textContent).not.toContain('次上限')
+  await change('联网搜索月份', '2026-12')
+  await act(async () => stale.resolve({ success: true, data: usage('2026-11', 100) }))
+  expect(section.textContent).toContain('本月 3,655 / 5,000 次上限')
+  expect(getUsage).toHaveBeenCalledTimes(3)
+  getStatus.mockResolvedValue(status('2027-01'))
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30000)
+  })
+  expect(section.querySelector('input')?.value).toBe('2027-01')
+  await click('设置上限')
+  expect(settings).toHaveBeenCalledOnce()
 })

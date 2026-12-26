@@ -30,6 +30,7 @@ export function WebSearchUsageSection({
   return (
     <section
       id="web-search-usage-section"
+      tabIndex={-1}
       className="mu-card web-search-usage"
       aria-label="联网搜索用量"
     >
@@ -45,10 +46,13 @@ export function WebSearchUsageSection({
             type="month"
             value={month ?? ''}
             aria-label="联网搜索月份"
-            onChange={(event) =>
-              event.target.value &&
-              setMonth(event.target.value === status?.usage.month ? undefined : event.target.value)
-            }
+            max={status?.usage.month}
+            disabled={!status}
+            onChange={(event) => {
+              const value = event.target.value
+              if (!event.target.validity.rangeOverflow)
+                setMonth(value && value !== status?.usage.month ? value : undefined)
+            }}
           />
           <button type="button" onClick={onOpenSettings}>
             设置上限
@@ -65,7 +69,9 @@ export function WebSearchUsageSection({
           </p>
         ) : !status || !data || !providers || !usage ? (
           <p role="status">正在读取用量…</p>
-        ) : !status.enabled && !billable && !usage?.failed ? (
+        ) : month !== status.usage.month && !billable && !usage.failed ? (
+          <p className="mu-note">所选月份暂无联网搜索用量记录。</p>
+        ) : !status.enabled && !billable && !usage.failed ? (
           <p className="mu-note">联网搜索未启用。启用后这里按服务显示搜索与网页读取用量。</p>
         ) : (
           <>

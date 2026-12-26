@@ -1,7 +1,22 @@
+import { usageQuerySchema } from '@shared/ipc/model-usage-contract'
 import type { UsageGroup, UsagePeriod, UsageTotals } from '@shared/model-usage'
 export const DAY = 86400000
 export const dateAt = (time: number) => new Date(time + 8 * 3600000).toISOString().slice(0, 10)
 export const midnight = (date: string) => Date.parse(`${date}T00:00:00+08:00`)
+function validDate(date: string) {
+  const at = midnight(date)
+  return Number.isFinite(at) && dateAt(at) === date
+}
+
+export function usageRange(from: string, to: string) {
+  if (!validDate(from) || !validDate(to)) return null
+  const result = usageQuerySchema.safeParse({
+    from: new Date(midnight(from)).toISOString(),
+    to: new Date(midnight(to) + DAY).toISOString(),
+  })
+  return result.success ? result.data : null
+}
+
 export const nextDate = (date: string, days = 1) => dateAt(midnight(date) + days * DAY)
 export const compact = (n: number | null) =>
   n === null
@@ -73,13 +88,20 @@ export function activityStreak(days: UsageGroup[], endDate: string) {
  * Returns null when required fields are missing or denominator is zero.
  */
 export function cacheReadShare(tokens: UsageTotals['tokens']): number | null {
-  const input = tokens.input.value
-  const cacheRead = tokens.cacheRead.value
-  if (input === null || cacheRead === null) return null
-  const cacheWrite = tokens.cacheWrite.value ?? 0
-  const denom = input + cacheRead + cacheWrite
+  // Aggregates are summed independently. Even equal missing counts need not refer to the same calls.
+  const { input, cacheRead, cacheWrite } = tokens
+  if (
+    input.value === null ||
+    cacheRead.value === null ||
+    cacheWrite.value === null ||
+    input.missingCalls ||
+    cacheRead.missingCalls ||
+    cacheWrite.missingCalls
+  )
+    return null
+  const denom = input.value + cacheRead.value + cacheWrite.value
   if (denom <= 0) return null
-  return (cacheRead / denom) * 100
+  return (cacheRead.value / denom) * 100
 }
 
 export type DatePreset = 'today' | 'week' | 'month' | '30'
@@ -87,14 +109,12 @@ export type DatePreset = 'today' | 'week' | 'month' | '30'
 export function presetStartDate(kind: DatePreset, today: string): string {
   if (kind === 'today') return today
   if (kind === 'month') return `${today.slice(0, 7)}-01`
-  if (kind === 'week') {
-    return nextDate(today, -((new Date(`${today}T12:00:00+08:00`).getUTCDay() + 6) % 7))
-  }
+  if (kind === 'week') return periodKey(today, 'week')
   return nextDate(today, -29)
 }
 
 export function activeDatePreset(from: string, to: string, today: string): DatePreset | null {
-  if (to !== today) return null
+  if (to !== today || !validDate(today)) return null
   for (const kind of ['today', 'week', 'month', '30'] as const) {
     if (from === presetStartDate(kind, today)) return kind
   }

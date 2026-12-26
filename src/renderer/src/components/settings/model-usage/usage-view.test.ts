@@ -7,6 +7,7 @@ import {
   midnight,
   nextDate,
   periodKey,
+  usageRange,
 } from './usage-view'
 import type { UsagePeriod, UsageTotals } from '@shared/model-usage'
 it('uses Beijing boundaries across midnight and Monday weeks', () => {
@@ -63,6 +64,33 @@ describe('cacheReadShare and activeDatePreset', () => {
     expect(cacheReadShare(mkTokens(null, 100, 0))).toBeNull()
     expect(cacheReadShare(mkTokens(100, null, 0))).toBeNull()
     expect(cacheReadShare(mkTokens(0, 0, 0))).toBeNull()
+    expect(cacheReadShare(mkTokens(100, 50, null))).toBeNull()
+    expect(cacheReadShare(mkTokens(100, 0, 0))).toBe(0)
+    expect(cacheReadShare(mkTokens(0, 10, 0))).toBe(100)
+  })
+
+  it('requires complete input components but ignores unrelated missing fields', () => {
+    const tokens = mkTokens(10, 20, 10)
+    tokens.thinking.missingCalls = 1
+    tokens.output.missingCalls = 1
+    expect(cacheReadShare(tokens)).toBe(50)
+    for (const key of ['input', 'cacheRead', 'cacheWrite'] as const) {
+      expect(cacheReadShare({ ...tokens, [key]: { ...tokens[key], missingCalls: 1 } })).toBeNull()
+    }
+  })
+
+  it('validates the inclusive Beijing range before calling IPC', () => {
+    expect(usageRange('2024-02-29', '2024-02-29')).toEqual({
+      from: '2024-02-28T16:00:00.000Z',
+      to: '2024-02-29T16:00:00.000Z',
+    })
+    expect(usageRange('2026-02-29', '2026-03-02')).toBeNull()
+    expect(usageRange('', '2026-01-01')).toBeNull()
+    expect(usageRange('2026-01-02', '2026-01-01')).toBeNull()
+    expect(usageRange('2010-01-01', '2026-01-01')).toBeNull()
+    expect(usageRange('9999-12-31', '9999-12-31')?.to).toBe('9999-12-31T16:00:00.000Z')
+    expect(activeDatePreset('', '', '')).toBeNull()
+    expect(activeDatePreset('2026-02-29', '2026-02-29', '2026-02-29')).toBeNull()
   })
 
   it('detects active date preset accurately', () => {

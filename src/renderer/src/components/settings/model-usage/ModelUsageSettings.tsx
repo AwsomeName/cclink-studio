@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   usageCategories,
   usageCategoryLabels,
@@ -18,7 +18,8 @@ import {
   compact,
   dateAt,
   midnight,
-  nextDate,
+  DAY,
+  usageRange,
   presetStartDate,
   total,
   type DatePreset,
@@ -39,18 +40,29 @@ function unwrap<T>(result: UsageResult<T>): T {
   if (!result.success) throw new Error(`${result.error.message} (${result.error.code})`)
   return result.value
 }
+function presetRange(kind: DatePreset) {
+  const to = dateAt(Date.now())
+  return { from: presetStartDate(kind, to), to, preset: kind }
+}
+
 export function ModelUsageSettings({
   onOpenRuntimeQuota,
 }: { onOpenRuntimeQuota?: () => void } = {}) {
-  const today = dateAt(Date.now())
-  const [from, setFrom] = useState(nextDate(today, -29)),
-    [to, setTo] = useState(today)
+  const [{ from, to, preset }, setDates] = useState<{
+    from: string
+    to: string
+    preset: DatePreset | null
+  }>(() => presetRange('30'))
   const [workspace, setWorkspace] = useState(''),
     [model, setModel] = useState(''),
     [category, setCategory] = useState('')
   const [exclude, setExclude] = useState(false),
     [snapshot, setSnapshot] = useState<UsageSnapshot | null>(null)
-  const [error, setError] = useState(''),
+  const [snapshotError, setSnapshotError] = useState('')
+  const [callsError, setCallsError] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
+  const [pendingRecording, setPendingRecording] = useState<boolean>()
+  const [actionError, setActionError] = useState(''),
     [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false)
   const [selection, setSelection] = useState<UsageSelection | null>(null),
@@ -61,56 +73,72 @@ export function ModelUsageSettings({
   const [revision, setRevision] = useState(0)
   const generation = useRef(0)
   const mounted = useRef(true)
-  const busyRef = useRef(busy)
-  busyRef.current = busy
+  const busyRef = useRef(false)
   useEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
     }
   }, [])
-  const valid = Number.isFinite(midnight(from)) && Number.isFinite(midnight(to)) && from <= to
-  const query = useMemo<UsageQuery | null>(
-    () =>
-      valid
-        ? {
-            from: new Date(midnight(from)).toISOString(),
-            to: new Date(midnight(nextDate(to))).toISOString(),
-            ...(workspace ? { workspace } : {}),
-            ...(model ? { model } : {}),
-            ...(category ? { category: category as UsageCategory } : {}),
-          }
-        : null,
-    [valid, from, to, workspace, model, category],
-  )
-  useEffect(() => {
+  function resetDetails() {
     setSelection(null)
     setOffset(0)
-  }, [query, exclude])
+  }
+  function changeFilter<T>(update: (value: T) => void, value: T) {
+    resetDetails()
+    update(value)
+  }
+  useEffect(() => {
+    // Explicit presets roll forward at Beijing midnight. Manually entered dates stay fixed.
+    if (!preset) return
+    const timer = window.setTimeout(
+      () => {
+        resetDetails()
+        setDates(presetRange(preset))
+      },
+      Math.max(0, midnight(to) + DAY - Date.now()),
+    )
+    return () => window.clearTimeout(timer)
+  }, [preset, to])
+  const query = useMemo<UsageQuery | null>(() => {
+    const range = usageRange(from, to)
+    if (!range) return null
+    return {
+      ...range,
+      ...(workspace ? { workspace } : {}),
+      ...(model ? { model } : {}),
+      ...(category ? { category: category as UsageCategory } : {}),
+    }
+  }, [from, to, workspace, model, category])
   useEffect(() => {
     setSnapshot(null)
+    setSnapshotError('')
+    setRefreshing(false)
   }, [query])
   useEffect(() => {
     if (!query) return
     let alive = true,
       running = false
     const current = ++generation.current
-    async function refresh() {
+    async function refresh(manual = false) {
       if (running) return
       running = true
+      if (manual) setRefreshing(true)
       try {
         const value = unwrap(await api().snapshot(query!))
         if (alive && current === generation.current) {
           setSnapshot(value)
-          setError('')
+          setSnapshotError('')
         }
       } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : '统计不可用')
+        if (alive && current === generation.current)
+          setSnapshotError(e instanceof Error ? e.message : '统计不可用')
       } finally {
         running = false
+        if (alive && manual) setRefreshing(false)
       }
     }
-    void refresh()
+    void refresh(true)
     const timer = setInterval(() => {
       if (!document.hidden && !busyRef.current) void refresh()
     }, 15000)
@@ -124,67 +152,81 @@ export function ModelUsageSettings({
       query ? { ...query, ...(selection ? { from: selection.from, to: selection.to } : {}) } : null,
     [query, selection],
   )
-  const refreshCalls = useCallback(async () => {
-    if (!detailQuery) return null
-    return unwrap(await api().calls(detailQuery, offset, exclude))
-  }, [detailQuery, offset, exclude])
   useEffect(() => {
-    if (tab !== 'calls') return
-    let alive = true
+    setCallsError('')
     setCalls(null)
-    void refreshCalls()
+    if (tab !== 'calls' || !detailQuery) return
+    let alive = true
+    void api()
+      .calls(detailQuery, offset, exclude)
+      .then(unwrap)
       .then((value) => {
-        if (alive) setCalls(value)
+        if (!alive) return
+        // Classification can remove the last page from the current filter.
+        if (offset > 0 && offset >= value.total) {
+          setOffset(Math.max(0, Math.floor((value.total - 1) / 50) * 50))
+        } else setCalls(value)
       })
       .catch((e) => {
-        if (alive) setError(String(e.message ?? e))
+        if (alive) setCallsError(e instanceof Error ? e.message : '明细不可用')
       })
     return () => {
       alive = false
     }
-  }, [refreshCalls, tab, revision])
-  async function action<T>(perform: () => Promise<UsageResult<T>>, describe: (value: T) => string) {
-    if (busy) return false
+  }, [detailQuery, offset, exclude, tab, revision])
+  async function action<T>(
+    perform: () => Promise<UsageResult<T>>,
+    describe: (value: T) => string,
+    refresh: 'always' | 'import' | 'none' = 'always',
+  ) {
+    if (busyRef.current) return false
+    busyRef.current = true
     setBusy(true)
-    setError('')
+    setActionError('')
     setMessage('')
     try {
       const value = unwrap(await perform())
       if (mounted.current) {
         setMessage(describe(value))
-        setRevision((n) => n + 1)
+        if (refresh === 'always' || (refresh === 'import' && value !== null))
+          setRevision((n) => n + 1)
       }
       return true
     } catch (e) {
-      if (mounted.current) setError(e instanceof Error ? e.message : '操作失败')
+      if (mounted.current) setActionError(e instanceof Error ? e.message : '操作失败')
       return false
     } finally {
+      busyRef.current = false
       if (mounted.current) setBusy(false)
     }
   }
   async function changeRecording(enabled: boolean) {
-    if (!snapshot || busy) return
-    const previous = snapshot.enabled
-    setSnapshot((current) => (current ? { ...current, enabled } : current))
+    if (!snapshot || busyRef.current || snapshot.environmentDisabled) return
+    setPendingRecording(enabled)
     const saved = await action(
       () => api().setEnabled(enabled),
-      () => '采集设置已保存；在途任务记录到结束，新任务按新设置执行。',
+      () => '采集设置已保存。在途任务记录到结束，新任务按新设置执行。',
+      'none',
     )
-    if (!saved && mounted.current) {
-      setSnapshot((current) => (current ? { ...current, enabled: previous } : current))
+    if (!mounted.current) return
+    if (saved) {
+      generation.current++
+      setSnapshot((current) => (current ? { ...current, enabled } : current))
+      setRevision((n) => n + 1)
     }
+    setPendingRecording(undefined)
   }
+  const drillBanner = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (selection) drillBanner.current?.focus()
+  }, [selection])
   function select(value: UsageSelection) {
     setSelection(value)
     setOffset(0)
     setTab('calls')
   }
-  function preset(kind: DatePreset) {
-    const liveToday = dateAt(Date.now())
-    setTo(liveToday)
-    setFrom(presetStartDate(kind, liveToday))
-  }
-  const currentPreset = activeDatePreset(from, to, today)
+  const currentPreset = preset ?? activeDatePreset(from, to, dateAt(Date.now()))
+  const recording = pendingRecording ?? snapshot?.enabled ?? false
   const scope = snapshot ? (exclude ? snapshot.excludingDevelopment : snapshot.all) : null
   const cacheShare = scope ? cacheReadShare(scope.tokens) : null
   const importMessage = (value: UsageImportResult | null) =>
@@ -192,9 +234,14 @@ export function ModelUsageSettings({
       ? `新增 ${value.inserted} 条，重复 ${value.replayed} 条；异常行 ${value.invalidLines ?? 0}，待完成行 ${value.pendingLines ?? 0}，无法识别 ${value.unidentifiable ?? 0}。`
       : '已取消'
   const jumpToWebSearch = () => {
-    document
-      .getElementById('web-search-usage-section')
-      ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    const section = document.getElementById('web-search-usage-section')
+    section?.focus({ preventScroll: true })
+    section?.scrollIntoView?.({
+      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        ? 'instant'
+        : 'smooth',
+      block: 'start',
+    })
   }
   return (
     <section className="model-usage-settings" aria-label="模型用量">
@@ -215,7 +262,7 @@ export function ModelUsageSettings({
         </div>
         <div className="mu-actions">
           <label
-            className={`mu-rec-pill${snapshot && !snapshot.enabled ? ' is-off' : ''}`}
+            className={`mu-rec-pill${snapshot && !recording ? ' is-off' : ''}`}
             title={
               snapshot?.environmentDisabled
                 ? '环境变量已关闭采集 · 只保存元数据'
@@ -224,13 +271,17 @@ export function ModelUsageSettings({
           >
             <input
               type="checkbox"
-              checked={snapshot?.enabled ?? false}
+              checked={recording}
               disabled={!snapshot || busy || snapshot.environmentDisabled}
               onChange={(e) => void changeRecording(e.target.checked)}
             />
             <span>自动记录模型用量</span>
           </label>
-          <button type="button" disabled={busy} onClick={() => setRevision((n) => n + 1)}>
+          <button
+            type="button"
+            disabled={busy || !query || refreshing}
+            onClick={() => setRevision((n) => n + 1)}
+          >
             刷新
           </button>
           <button
@@ -241,6 +292,7 @@ export function ModelUsageSettings({
               void action(
                 () => api().exportFile({ query, format: 'csv', excludeDevelopment: exclude }),
                 (value) => (value ? `已导出 ${value.calls} 条调用：${value.path}` : '已取消'),
+                'none',
               )
             }
           >
@@ -254,6 +306,7 @@ export function ModelUsageSettings({
               void action(
                 () => api().exportFile({ query, format: 'json', excludeDevelopment: exclude }),
                 (value) => (value ? `已导出 ${value.calls} 条调用：${value.path}` : '已取消'),
+                'none',
               )
             }
           >
@@ -273,7 +326,7 @@ export function ModelUsageSettings({
           <button
             type="button"
             disabled={busy}
-            onClick={() => void action(() => api().backfill(false), importMessage)}
+            onClick={() => void action(() => api().backfill(false), importMessage, 'import')}
           >
             回填历史
           </button>
@@ -295,7 +348,7 @@ export function ModelUsageSettings({
                 key={key}
                 type="button"
                 aria-pressed={currentPreset === key}
-                onClick={() => preset(key)}
+                onClick={() => changeFilter(setDates, presetRange(key))}
               >
                 {label}
               </button>
@@ -306,14 +359,14 @@ export function ModelUsageSettings({
               aria-label="开始日期"
               type="date"
               value={from}
-              onChange={(e) => setFrom(e.target.value)}
+              onChange={(e) => changeFilter(setDates, { from: e.target.value, to, preset: null })}
             />
             <span className="mu-note">至</span>
             <input
               aria-label="结束日期（含当天）"
               type="date"
               value={to}
-              onChange={(e) => setTo(e.target.value)}
+              onChange={(e) => changeFilter(setDates, { from, to: e.target.value, preset: null })}
             />
             <span className="mu-note">北京时间</span>
           </div>
@@ -321,10 +374,18 @@ export function ModelUsageSettings({
 
         <div className="mu-filters">
           <div className="mu-segmented" role="group" aria-label="工作量范围">
-            <button type="button" aria-pressed={!exclude} onClick={() => setExclude(false)}>
+            <button
+              type="button"
+              aria-pressed={!exclude}
+              onClick={() => exclude && changeFilter(setExclude, false)}
+            >
               全部工作量
             </button>
-            <button type="button" aria-pressed={exclude} onClick={() => setExclude(true)}>
+            <button
+              type="button"
+              aria-pressed={exclude}
+              onClick={() => !exclude && changeFilter(setExclude, true)}
+            >
               排除开发
             </button>
           </div>
@@ -332,25 +393,29 @@ export function ModelUsageSettings({
             <select
               aria-label="工作空间"
               value={workspace}
-              onChange={(e) => setWorkspace(e.target.value)}
+              onChange={(e) => changeFilter(setWorkspace, e.target.value)}
             >
               <option value="">全部工作空间</option>
-              {snapshot?.workspaces.map((value) => (
+              {(snapshot?.workspaces ?? (workspace ? [workspace] : [])).map((value) => (
                 <option key={value} value={value}>
                   {value}
                 </option>
               ))}
             </select>
-            <select aria-label="模型筛选" value={model} onChange={(e) => setModel(e.target.value)}>
+            <select
+              aria-label="模型筛选"
+              value={model}
+              onChange={(e) => changeFilter(setModel, e.target.value)}
+            >
               <option value="">全部模型</option>
-              {snapshot?.models.map((value) => (
+              {(snapshot?.models ?? (model ? [model] : [])).map((value) => (
                 <option key={value}>{value}</option>
               ))}
             </select>
             <select
               aria-label="任务类别筛选"
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={(e) => changeFilter(setCategory, e.target.value)}
             >
               <option value="">全部类别</option>
               {usageCategories.map((value) => (
@@ -363,15 +428,24 @@ export function ModelUsageSettings({
         </div>
       </div>
 
-      {!valid && (
+      {!query && (
         <p role="alert" className="mu-warning">
-          请选择有效日期，结束日期不得早于开始日期。
+          请选择有效日期，结束日期不得早于开始日期，范围最多 3660 天。
         </p>
       )}
-      {error && (
+      {actionError && (
+        <p role="alert" className="mu-warning">
+          {actionError}
+        </p>
+      )}
+      {snapshotError && query && (
         <div role="alert" className="mu-warning">
-          {error}{' '}
-          <button type="button" onClick={() => setRevision((n) => n + 1)}>
+          {snapshotError}{' '}
+          <button
+            type="button"
+            disabled={busy || refreshing}
+            onClick={() => setRevision((n) => n + 1)}
+          >
             重试
           </button>
         </div>
@@ -382,12 +456,13 @@ export function ModelUsageSettings({
         </p>
       )}
       {busy && <p role="status">正在处理，请稍候…</p>}
-      {!snapshot && !error && <p role="status">正在读取本机统计…</p>}
+      {query && !snapshot && !snapshotError && <p role="status">正在读取本机统计…</p>}
+      {snapshot && refreshing && <p role="status">正在刷新统计…</p>}
 
       {snapshot && scope && (
         <>
           <div className="mu-metrics mu-kpi-grid">
-            <div className="mu-kpi-card" title={`精确值：${number(scope.tokens.input.value)}`}>
+            <div className="mu-kpi-card" title={`已知值：${number(scope.tokens.input.value)}`}>
               <div className="mu-kpi-head">
                 <span>输入 Token</span>
                 <span className="mu-badge">不含缓存</span>
@@ -397,20 +472,19 @@ export function ModelUsageSettings({
                 {number(scope.tokens.input.value)} · 缺失 {scope.tokens.input.missingCalls} 次
               </small>
             </div>
-            <div className="mu-kpi-card" title={`精确值：${number(scope.tokens.output.value)}`}>
+            <div className="mu-kpi-card" title={`已知值：${number(scope.tokens.output.value)}`}>
               <div className="mu-kpi-head">
                 <span>输出 Token</span>
                 <span className="mu-badge">含思考</span>
               </div>
               <strong>{compact(scope.tokens.output.value)}</strong>
               <small>
-                {number(scope.tokens.output.value)} · 独立思考{' '}
-                {number(scope.tokens.thinking.value)}
+                {number(scope.tokens.output.value)} · 独立思考 {number(scope.tokens.thinking.value)}
               </small>
             </div>
             <div
               className="mu-kpi-card"
-              title={`精确值：${number(scope.tokens.cacheRead.value)}${cacheShare !== null ? ` · 基于已知输入与缓存读写计算：占总输入 ${cacheShare.toFixed(1)}%` : ''}`}
+              title={`已知值：${number(scope.tokens.cacheRead.value)}${cacheShare !== null ? ` · 基于已知输入与缓存读写计算：占总输入 ${cacheShare.toFixed(1)}%` : ''}`}
             >
               <div className="mu-kpi-head">
                 <span>缓存读取 Token</span>
@@ -443,12 +517,12 @@ export function ModelUsageSettings({
                 {scope.coverage.partial.toLocaleString()} · 无 usage{' '}
                 {scope.coverage.none.toLocaleString()}
                 {snapshot.runsWithoutCalls > 0
-                  ? `｜另有 ${snapshot.runsWithoutCalls} 次执行无可识别调用（失败执行 ${snapshot.failedRuns} 次）`
+                  ? `｜同期全部工作量中有 ${snapshot.runsWithoutCalls} 次执行无可识别调用（失败执行 ${snapshot.failedRuns} 次）`
                   : ''}
                 {' · '}
                 {snapshot.environmentDisabled
                   ? '环境变量已关闭采集'
-                  : snapshot.enabled
+                  : recording
                     ? '仅统计 Studio 本机调用'
                     : '采集已关闭（仅查看历史）'}
               </span>
@@ -461,8 +535,8 @@ export function ModelUsageSettings({
                 {exclude && '仅排除显式标为“开发”的记录；未分类仍保留。'}
               </p>
               <p>
-                一次用户发起或定时触发算一次执行；无执行归属 {scope.callsWithoutTask} 次，重试情况未知{' '}
-                {scope.callsWithUnknownRetry} 次。
+                一次用户发起或定时触发算一次执行；无执行归属 {scope.callsWithoutTask}{' '}
+                次，重试情况未知 {scope.callsWithUnknownRetry} 次。
               </p>
               <p>
                 完整 usage {scope.coverage.complete} · 部分 usage {scope.coverage.partial} · 无
@@ -470,7 +544,7 @@ export function ModelUsageSettings({
               </p>
               {snapshot.runsWithoutCalls > 0 && (
                 <p>
-                  该时段有 {snapshot.runsWithoutCalls}{' '}
+                  该时段全部工作量中有 {snapshot.runsWithoutCalls}{' '}
                   次执行没有可识别调用，无法判断是否产生费用；失败执行共 {snapshot.failedRuns} 次。
                 </p>
               )}
@@ -479,7 +553,11 @@ export function ModelUsageSettings({
 
           <div className="mu-between mu-tab-row">
             <div className="mu-segmented" role="group" aria-label="模型用量视图">
-              <button type="button" aria-pressed={tab === 'overview'} onClick={() => setTab('overview')}>
+              <button
+                type="button"
+                aria-pressed={tab === 'overview'}
+                onClick={() => setTab('overview')}
+              >
                 用量概览
               </button>
               <button type="button" aria-pressed={tab === 'calls'} onClick={() => setTab('calls')}>
@@ -563,7 +641,7 @@ export function ModelUsageSettings({
                   </div>
                   <p className="mu-note">
                     分析窗口不等于套餐刷新窗口，只包含所选范围内的记录。调用时间按首次观测归属；不代表服务商实际计费时刻。
-                    该时段尚未结束运行 {snapshot.unfinishedRuns} · 主调用汇总对账不一致{' '}
+                    该时段全部工作量中尚未结束运行 {snapshot.unfinishedRuns} · 主调用汇总对账不一致{' '}
                     {snapshot.mismatchedRuns}
                   </p>
                   <div className="mu-table-wrap">
@@ -602,18 +680,12 @@ export function ModelUsageSettings({
           ) : (
             <section className="mu-calls-wrap">
               {selection && (
-                <div className="mu-drill-banner" role="status">
+                <div className="mu-drill-banner" role="status" ref={drillBanner} tabIndex={-1}>
                   <span>
-                    当前仅查看下钻时段 <strong>{selection.label}</strong> 的调用明细（上方筛选与
-                    KPI 仍为 {from} 至 {to} 全范围汇总）
+                    当前仅查看下钻时段 <strong>{selection.label}</strong> 的调用明细（上方 KPI
+                    和导出仍为 {from} 至 {to} 全范围汇总）
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelection(null)
-                      setOffset(0)
-                    }}
-                  >
+                  <button type="button" onClick={resetDetails}>
                     返回整个范围
                   </button>
                 </div>
@@ -646,13 +718,25 @@ export function ModelUsageSettings({
                   )}
                 </div>
                 <div className="mu-card-body">
-                  {!calls ? (
+                  {callsError ? (
+                    <div role="alert" className="mu-warning">
+                      {callsError}{' '}
+                      <button
+                        type="button"
+                        disabled={busy || refreshing}
+                        onClick={() => setRevision((n) => n + 1)}
+                      >
+                        重试
+                      </button>
+                    </div>
+                  ) : !calls ? (
                     <p role="status">正在读取明细…</p>
+                  ) : !calls.total ? (
+                    <p className="mu-note">当前范围内暂无调用明细。</p>
                   ) : (
                     <>
                       <p className="mu-note">
-                        共 {calls.total} 条 · 显示 {calls.total ? offset + 1 : 0}—
-                        {Math.min(offset + 50, calls.total)}
+                        共 {calls.total} 条 · 显示 {offset + 1}—{Math.min(offset + 50, calls.total)}
                       </p>
                       <div className="mu-call-list">
                         {calls.records.map((row) => (
@@ -690,29 +774,29 @@ export function ModelUsageSettings({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void action(() => api().backfill(false), importMessage)}
+                  onClick={() => void action(() => api().backfill(false), importMessage, 'import')}
                 >
                   回填 Studio 历史
                 </button>
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void action(() => api().backfill(true), importMessage)}
+                  onClick={() => void action(() => api().backfill(true), importMessage, 'import')}
                 >
                   选择日志目录
                 </button>
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void action(() => api().importFile(), importMessage)}
+                  onClick={() => void action(() => api().importFile(), importMessage, 'import')}
                 >
                   导入其他来源 JSON
                 </button>
               </div>
               <p className="mu-note">
                 回填包括子代理，以及 Studio 发起的 Codex 会话（只读取 Studio 来源的日志，Codex
-                桌面版／CLI 会话不读取）。重复导入不会重复累计。其他机器使用 JSON 交换；来源保留。CSV
-                空值表示缺失，不用于回导。
+                桌面版／CLI 会话不读取）。重复导入不会重复累计。其他机器使用 JSON
+                交换；来源保留。CSV 空值表示缺失，不用于回导。
               </p>
               <p className="mu-path">
                 数据位置：{snapshot.database}

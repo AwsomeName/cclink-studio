@@ -2,6 +2,7 @@
 
 .model-usage-settings,
 .web-search-usage {
+  color-scheme: dark;
   --mu-series-0: #4387f5;
   --mu-series-1: #a28ae3;
   --mu-series-2: #9abff7;
@@ -19,6 +20,13 @@
 
 [data-theme='light'] .model-usage-settings,
 [data-theme='light'] .web-search-usage {
+  color-scheme: light;
+  --mu-series-0: #2362bd;
+  --mu-series-1: #8052b4;
+  --mu-series-2: #4681aa;
+  --mu-series-3: #be4079;
+  --mu-series-4: #237c62;
+  --mu-series-5: #996714;
   --mu-heat-empty: #eef0f4;
   --mu-heat-stripe: rgba(0, 0, 0, 0.14);
 }
@@ -92,12 +100,17 @@
   color: var(--text-active);
 }
 
+.model-usage-settings summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .model-usage-settings button:focus-visible,
 .web-search-usage button:focus-visible,
 .model-usage-settings select:focus-visible,
 .model-usage-settings input:focus-visible,
 .web-search-usage input:focus-visible {
-  outline: 1.5px solid var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
@@ -108,7 +121,7 @@
 }
 
 .model-usage-settings select {
-  max-width: 220px;
+  max-width: min(100%, 220px);
 }
 
 .model-usage-settings input[type='checkbox'] {
@@ -200,6 +213,7 @@
 }
 
 .mu-actions {
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -292,6 +306,7 @@
 }
 
 .mu-kpi-card small {
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
   font-size: 11.5px;
 }
@@ -314,7 +329,7 @@
 }
 
 [data-theme='light'] .mu-badge.is-ok {
-  color: #1d7a42;
+  color: #146434;
 }
 
 /* 单行可展开口径条 */
@@ -384,6 +399,10 @@
 .mu-error-banner strong {
   display: block;
   color: var(--status-error, #f47174);
+}
+
+[data-theme='light'] .mu-error-banner strong {
+  color: #a32028;
 }
 
 .mu-error-banner small {
@@ -513,7 +532,7 @@
   min-width: 0;
 }
 
-.model-usage-settings .mu-day:hover {
+.model-usage-settings .mu-day:hover:not(:disabled) {
   outline: 1px solid var(--accent);
 }
 
@@ -613,7 +632,7 @@
   background: transparent;
 }
 
-.model-usage-settings .mu-bar-hit:hover {
+.model-usage-settings .mu-bar-hit:hover:not(:disabled) {
   background: var(--bg-hover);
 }
 
@@ -726,6 +745,7 @@
 }
 
 .mu-call > summary {
+  overflow-wrap: anywhere;
   list-style: none;
   cursor: pointer;
   padding: 9px 0;
@@ -794,6 +814,12 @@
   .mu-metrics.mu-kpi-grid {
     grid-template-columns: 1fr;
   }
+  .mu-bar-column:not(:first-child, :last-child) .mu-xlabel {
+    visibility: hidden;
+  }
+  .mu-months span {
+    white-space: nowrap;
+  }
   .mu-calendar,
   .mu-months {
     gap: 2px;
@@ -808,12 +834,8 @@
   .mu-months {
     gap: 1px;
   }
-  .mu-months span:nth-child(even),
-  .mu-bar-column:not(:first-child, :last-child) .mu-xlabel {
+  .mu-months span:nth-child(even) {
     display: none;
-  }
-  .mu-months span {
-    white-space: nowrap;
   }
 }
 

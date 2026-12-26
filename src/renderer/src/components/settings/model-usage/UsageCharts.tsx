@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type KeyboardEvent } from 'react'
 import type { UsageScope, UsageSnapshot } from '@shared/model-usage'
 import {
   activityStreak,
@@ -17,6 +17,35 @@ export interface UsageSelection {
   to: string
   label: string
 }
+
+// One Tab stop per chart. Calendar columns are weeks, with days ordered vertically.
+function useChartNavigation(count: number, rows: number) {
+  const [active, setActive] = useState(count - 1)
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const buttons = event.currentTarget.querySelectorAll('button')
+    const current = Array.from(buttons).findIndex((button) => button === event.target)
+    if (current < 0) return
+    const target = {
+      ArrowLeft: current - rows,
+      ArrowRight: current + rows,
+      ArrowUp: current - 1,
+      ArrowDown: current + 1,
+      Home: 0,
+      End: count - 1,
+    }[event.key]
+    if (target === undefined) return
+    event.preventDefault()
+    buttons[target]?.focus()
+  }
+  return {
+    onKeyDown,
+    item: (index: number) => ({
+      tabIndex: index === Math.min(active, count - 1) ? 0 : -1,
+      onFocus: () => setActive(index),
+    }),
+  }
+}
+
 export function UsageActivity({
   snapshot,
   exclude,
@@ -30,11 +59,9 @@ export function UsageActivity({
   const rows = exclude ? snapshot.activity.excludingDevelopment : snapshot.activity.all
   const end = dateAt(Date.parse(snapshot.activity.to) - 1)
   const calendar = dates(nextDate(end, -364), end)
+  const navigation = useChartNavigation(calendar.length, 7)
   const lookup = new Map(rows.map((row) => [row.name, row]))
-  const ceiling = Math.max(
-    1,
-    ...snapshot.activity.all.map((row) => (metric === 'calls' ? row.calls : total(row))),
-  )
+  const ceiling = Math.max(1, ...rows.map((row) => (metric === 'calls' ? row.calls : total(row))))
   const leading = (new Date(midnight(calendar[0]) + 8 * 3600000).getUTCDay() + 6) % 7
   const active = rows.filter((row) => row.calls > 0).length
   const columns = Math.ceil((calendar.length + leading) / 7)
@@ -79,21 +106,27 @@ export function UsageActivity({
             ),
           )}
         </div>
-        <div className="mu-calendar" aria-label="按北京时间统计的每日活跃热力图">
+        <div
+          className="mu-calendar"
+          role="group"
+          aria-label="按北京时间统计的每日活跃热力图"
+          onKeyDown={navigation.onKeyDown}
+        >
           {Array.from({ length: leading }, (_, i) => (
             <span key={`empty-${i}`} />
           ))}
-          {calendar.map((date) => {
+          {calendar.map((date, index) => {
             const row = lookup.get(date),
               value = metric === 'calls' ? (row?.calls ?? 0) : total(row)
             const coverage = dayCoverage(date, snapshot.periods, snapshot.originId)
             const level = value > 0 ? Math.min(4, 1 + Math.floor((value / ceiling) * 3)) : 0
-            const unknown = !row && coverage !== 'observed'
+            const unknown = !row?.calls && coverage !== 'observed'
             const description = `${date} · ${row ? `${row.calls} 次调用 · ${compact(total(row))} 已知 Token · 无 usage ${row.coverage.none} 次` : coverage === 'observed' ? '本机已记录，无调用' : coverage === 'partial' ? '采集覆盖不完整，无已知调用' : '未记录'}；${coverage === 'observed' ? '本机全天已观测' : '无法证明全天完整覆盖'}`
             return (
               <button
                 type="button"
                 key={date}
+                {...navigation.item(index)}
                 className={`mu-day mu-level-${level}${unknown ? ' mu-unrecorded' : ''}`}
                 title={description}
                 aria-label={description}
@@ -137,10 +170,7 @@ export function UsageTrend({
   const [grain, setGrain] = useState<'day' | 'week' | 'month'>('day')
   const duration = (Date.parse(snapshot.range.to) - Date.parse(snapshot.range.from)) / DAY
   const granularity = duration > 370 ? 'month' : duration > 90 && grain === 'day' ? 'week' : grain
-  const modelNames = useMemo(
-    () => snapshot.all.byModel.map((row) => row.name).sort(),
-    [snapshot.all.byModel],
-  )
+  const modelNames = useMemo(() => scope.byModel.map((row) => row.name).sort(), [scope.byModel])
   const displayedModels = modelNames.slice(0, 5)
   const names =
     stack === 'tokens'
@@ -169,6 +199,7 @@ export function UsageTrend({
   const peak =
     Math.max(1, ...[...buckets.values()].map((values) => values.reduce((a, b) => a + b, 0))) * 1.1
   const entries = [...buckets.entries()]
+  const navigation = useChartNavigation(entries.length, 1)
   // Leave room for the final date, which is aligned to the chart's right edge.
   const tickStep = Math.max(1, Math.ceil(entries.length / 7))
   return (
@@ -184,18 +215,30 @@ export function UsageTrend({
         <div className="mu-actions">
           <select
             aria-label="柱状图粒度"
-            value={grain}
+            value={granularity}
             onChange={(e) => setGrain(e.target.value as typeof grain)}
           >
-            <option value="day">每日</option>
-            <option value="week">每周</option>
+            <option value="day" disabled={duration > 90}>
+              每日
+            </option>
+            <option value="week" disabled={duration > 370}>
+              每周
+            </option>
             <option value="month">每月</option>
           </select>
           <div className="mu-segmented" role="group" aria-label="堆叠维度">
-            <button type="button" aria-pressed={stack === 'tokens'} onClick={() => setStack('tokens')}>
+            <button
+              type="button"
+              aria-pressed={stack === 'tokens'}
+              onClick={() => setStack('tokens')}
+            >
               按 Token 类型
             </button>
-            <button type="button" aria-pressed={stack === 'model'} onClick={() => setStack('model')}>
+            <button
+              type="button"
+              aria-pressed={stack === 'model'}
+              onClick={() => setStack('model')}
+            >
               按模型
             </button>
           </div>
@@ -216,32 +259,33 @@ export function UsageTrend({
             <span>{compact(peak / 2)}</span>
             <span>0</span>
           </div>
-          <div className="mu-bars">
+          <div className="mu-bars" onKeyDown={navigation.onKeyDown}>
             {entries.map(([key, values], index) => {
               const value = values.reduce((a, b) => a + b, 0)
               const first = granularity === 'month' ? `${key}-01` : key
+              const start = first < fromDate ? fromDate : first
               const next = entries[index + 1]?.[0]
-              const endDate = next
-                ? granularity === 'month'
-                  ? `${next}-01`
-                  : next
-                : nextDate(toDate)
+              const last = next
+                ? nextDate(granularity === 'month' ? `${next}-01` : next, -1)
+                : toDate
+              const label = start === last ? start : `${start} 至 ${last}`
               return (
                 <div className="mu-bar-column" key={key}>
                   <button
                     type="button"
                     className="mu-bar-hit"
-                    aria-label={`${key} · ${compact(value)} 已知 Token；查看调用`}
-                    title={`${key}\n${names.map((name, i) => `${name}：${values[i].toLocaleString()} Token`).join('\n')}\n缺失字段未计入柱高`}
+                    {...navigation.item(index)}
+                    aria-label={`${label} · ${compact(value)} 已知 Token；查看调用`}
+                    title={`${label}\n${names.map((name, i) => `${name}：${values[i].toLocaleString()} Token`).join('\n')}\n缺失字段未计入柱高`}
                     onClick={() =>
                       onSelect({
                         from: new Date(
-                          Math.max(midnight(first), Date.parse(snapshot.range.from)),
+                          Math.max(midnight(start), Date.parse(snapshot.range.from)),
                         ).toISOString(),
                         to: new Date(
-                          Math.min(midnight(endDate), Date.parse(snapshot.range.to)),
+                          Math.min(midnight(last) + DAY, Date.parse(snapshot.range.to)),
                         ).toISOString(),
-                        label: key,
+                        label,
                       })
                     }
                   >
@@ -260,7 +304,9 @@ export function UsageTrend({
                     {index === 0 ||
                     index === entries.length - 1 ||
                     (index % tickStep === 0 && entries.length - index >= 2 * tickStep)
-                      ? key.slice(5)
+                      ? granularity === 'month'
+                        ? key
+                        : start.slice(5)
                       : ''}
                   </span>
                 </div>
