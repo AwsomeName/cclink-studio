@@ -4,8 +4,21 @@ import { BilibiliPublishingAdapter } from './bilibili-publishing-adapter'
 import { WeiboPublishingAdapter } from './weibo-publishing-adapter'
 import { JikePublishingAdapter } from './jike-publishing-adapter'
 import { CsdnPublishingAdapter } from './csdn-publishing-adapter'
+import { JuejinPublishingAdapter } from './juejin-publishing-adapter'
 import { TOUTIAO_DISABLE_MUSIC_SELECTOR } from './toutiao-publishing-adapter'
-vi.mock('./article-body', () => ({ prepareArticleBody: vi.fn(async () => '<p>Article</p>') }))
+import { JUEJIN_SETTINGS_ENTRY } from './juejin-settings-entry'
+vi.mock('./article-body', () => ({
+  prepareArticleBody: vi.fn(async () => '<p>Article</p>'),
+  prepareArticleMarkdown: vi.fn(async () => 'Article'),
+}))
+vi.spyOn(JuejinPublishingAdapter.prototype, 'verifyBody').mockResolvedValue({
+  matches: true,
+  textMatches: true,
+  textEvidence: '正文一致',
+  expectedImages: 0,
+  actualImages: 0,
+  images: [],
+})
 vi.spyOn(CsdnPublishingAdapter.prototype, 'verifyBody').mockResolvedValue({
   matches: true,
   textMatches: true,
@@ -38,7 +51,7 @@ import {
 const DRAFT_URL = 'https://mp.csdn.net/mp_blog/creation/editor/164148817'
 
 function createPolicy(options?: {
-  adapterId?: 'csdn' | 'weibo' | 'toutiao' | 'bilibili' | 'jike'
+  adapterId?: 'csdn' | 'weibo' | 'toutiao' | 'bilibili' | 'jike' | 'juejin'
   csdnRetry?: boolean
   musicChecked?: boolean | null
   weiboUid?: string
@@ -314,6 +327,12 @@ function createPolicy(options?: {
       inspectionPage = {
         isClosed: () => false,
         url: () => url,
+        locator: (sel = '') => ({
+          count: async () => (sel.includes('.bytemd-preview img') ? 0 : 1),
+          isVisible: async () => true,
+          getAttribute: async () => 'tab-active',
+          evaluate: async () => ({ label: '普通控件', type: 'button', role: 'button' }),
+        }),
         evaluate: async () => {
           options?.duringProbe?.()
           return {
@@ -364,6 +383,24 @@ function createPolicy(options?: {
                   restoreDraftSelector: selectors.restoreDraft,
                   pendingDraftRestore: options.pendingDraftRestore,
                   observedAt: new Date().toISOString(),
+                }
+              : {}),
+            ...(options?.adapterId === 'juejin'
+              ? {
+                  adapterId: 'juejin',
+                  adapterVersion: 1,
+                  observedAt: new Date().toISOString(),
+                  platformAccountId: 'csdn:test-user',
+                  draftId: '164148817',
+                  editor: {
+                    recognized: true,
+                    bodySelector: '.CodeMirror textarea',
+                    bodyTextLength: 100,
+                    imageEnumerationComplete: true,
+                    images: [],
+                  },
+                  title: { selector: 'input.title-input', value: options.titleValue ?? 'Article' },
+                  saveState: 'saved',
                 }
               : {}),
             url,
@@ -1022,7 +1059,15 @@ describe('ArticlePublishingBrowserPolicy', () => {
       fieldValues: { tags: '' },
     })
     await harness.inspect({ tags: '#tag-query', title: '#title' })
-    const page = { url: () => DRAFT_URL, locator: () => ({ inputValue: async () => '软件测试' }) }
+    const page = {
+      url: () => DRAFT_URL,
+      locator: () => ({
+        count: async () => 1,
+        isVisible: async () => true,
+        evaluate: async () => ({ label: '', type: 'text', role: 'textbox' }),
+        inputValue: async () => '软件测试',
+      }),
+    }
     expect(
       await harness.policy.classifyAction(
         task as never,
@@ -1097,7 +1142,15 @@ describe('ArticlePublishingBrowserPolicy', () => {
       })
       await harness.inspect({ category: '#category-buffer', title: '#title' })
       let live = '人工智能'
-      const page = { url: () => DRAFT_URL, locator: () => ({ innerText: async () => live }) }
+      const page = {
+        url: () => DRAFT_URL,
+        locator: () => ({
+          count: async () => 1,
+          isVisible: async () => true,
+          evaluate: async () => ({ label: '', type: 'text', role: 'textbox' }),
+          innerText: async () => live,
+        }),
+      }
       const act = (action: string, params: Record<string, unknown>) =>
         harness.policy.classifyAction(task as never, action, params, page as never, context)
       if (retry) {
@@ -2299,3 +2352,87 @@ it.each(['same', 'wrong-id', 'wrong-owner'])(
     expect(result).toBe(scenario === 'same' ? url : null)
   },
 )
+
+describe('ArticlePublishingBrowserPolicy host publish-control guard (Step 2a)', () => {
+  it('blocks mislabeled dismissOutline/openPublishSettings pointing to a real final publish button before early-allow', async () => {
+    const { policy, inspect } = createPolicy({ stepId: 'fill-fields' })
+    const page = await inspect({ dismissOutline: '#disguised-publish' })
+    Object.assign(page as Record<string, unknown>, {
+      locator: () => ({
+        count: async () => 1,
+        isVisible: async () => true,
+        evaluate: async () => ({ label: '发布文章', type: 'button', role: 'button' }),
+      }),
+    })
+
+    const decision = await policy.classifyAction(
+      task as never,
+      'click',
+      { selector: '#disguised-publish' },
+      page as never,
+      context,
+    )
+    expect(decision).toMatchObject({ kind: 'unknown' })
+    if (decision && 'reason' in decision) expect(decision.reason).toContain('宿主独立复核拦截')
+  })
+
+  it('allows Juejin settings entry only when host verifies live entry, and blocks disguised confirm or pre-dispatch mutation', async () => {
+    const juejinUrl = 'https://juejin.cn/editor/drafts/164148817'
+    const { policy, inspect } = createPolicy({
+      adapterId: 'juejin',
+      stepId: 'fill-fields',
+      draftUrl: juejinUrl,
+    })
+    const page = await inspect({ openPublishSettings: JUEJIN_SETTINGS_ENTRY }, juejinUrl)
+    let panelAlreadyOpen = false
+    Object.assign(page as Record<string, unknown>, {
+      locator: () => ({
+        count: async () => 1,
+        isVisible: async () => true,
+        evaluate: async (fn: (el: unknown) => unknown) => {
+          const src = fn.toString()
+          if (src.includes('.CodeMirror') && src.includes('确定并发布')) {
+            return !panelAlreadyOpen
+          }
+          return {
+            label: panelAlreadyOpen ? '确定并发布' : '发布',
+            type: 'button',
+            role: 'button',
+          }
+        },
+      }),
+    })
+
+    // Valid Juejin settings entry passes both classifyAction and pre-dispatch re-check
+    expect(
+      await policy.classifyAction(
+        task as never,
+        'click',
+        { selector: JUEJIN_SETTINGS_ENTRY },
+        page as never,
+        context,
+      ),
+    ).toMatchObject({ kind: 'allow' })
+    await expect(
+      policy.assertNonSideEffectDispatchAllowed(
+        task as never,
+        'click',
+        { selector: JUEJIN_SETTINGS_ENTRY },
+        page as never,
+        context,
+      ),
+    ).resolves.toBeUndefined()
+
+    // If page mutates so the final panel opens before dispatch, pre-dispatch re-check rejects
+    panelAlreadyOpen = true
+    await expect(
+      policy.assertNonSideEffectDispatchAllowed(
+        task as never,
+        'click',
+        { selector: JUEJIN_SETTINGS_ENTRY },
+        page as never,
+        context,
+      ),
+    ).rejects.toThrow(/宿主独立复核拦截/u)
+  })
+})

@@ -1178,6 +1178,15 @@ export class BrowserToolModule implements ToolModule {
       }
       assertOwned()
       if (switching) await this.browserManager!.prepareAgentSwitch(targetId)
+      if (activeTask && !sideEffectCapability) {
+        await this.articlePublishingBrowserPolicy?.assertNonSideEffectDispatchAllowed?.(
+          activeTask,
+          actionType,
+          params,
+          page,
+          context,
+        )
+      }
       const result = await this.executeVisibleBrowserAction(
         actionType,
         params,
@@ -1193,6 +1202,8 @@ export class BrowserToolModule implements ToolModule {
                   sideEffectCapability.sideEffectKey,
                   context,
                   page,
+                  actionType,
+                  params,
                 )
             }
           : undefined,

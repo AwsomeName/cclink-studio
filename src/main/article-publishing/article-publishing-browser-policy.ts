@@ -60,6 +60,12 @@ import {
   isSamePlatformDraft,
   parsePlatformDraftAnchor,
 } from '../../shared/article-publishing/platform-draft-anchor'
+import {
+  isControlActivationAction,
+  verifyHostPublishControl,
+  type LiveActivationControl,
+} from './host-publish-control-guard'
+import { JUEJIN_SETTINGS_ENTRY } from './juejin-settings-entry'
 import { type CsdnPageProbe } from './csdn-publishing-adapter'
 import type { PublishingPlatformId } from './publishing-page-types'
 import { observeCsdnInitialDraftSave } from './csdn-initial-draft-save'
@@ -1309,6 +1315,31 @@ export class ArticlePublishingBrowserPolicy {
         pageUrl,
       )
     }
+    const selector = String(params.selector ?? '').trim()
+    const xiaohongshuOverride: LiveActivationControl | undefined =
+      scope.adapterId === 'xiaohongshu' &&
+      actionType === 'click' &&
+      [XIAOHONGSHU_SAVE_SELECTOR, XIAOHONGSHU_PUBLISH_SELECTOR].includes(selector)
+        ? {
+            label: selector === XIAOHONGSHU_SAVE_SELECTOR ? '暂存离开' : '发布',
+            type: 'button',
+            role: 'button',
+          }
+        : undefined
+    const preVerifiedControl = isControlActivationAction(actionType, params)
+      ? await verifyHostPublishControl({
+          adapterId: scope.adapterId,
+          currentStepId: scope.currentStepId,
+          semanticControl: this.attestedSemanticControl(context, selector),
+          actionType,
+          params,
+          page,
+          overrideControl: xiaohongshuOverride,
+        })
+      : ({ kind: 'not-applicable' } as const)
+    if (preVerifiedControl.kind === 'reject') {
+      return this.stopDecision(scope, actionType, 'unknown', preVerifiedControl.reason, pageUrl)
+    }
     const dismissSelectors = this.attestations.get(this.attestationKey(context))?.inspection
       .selectors
     if (
@@ -1395,7 +1426,9 @@ export class ArticlePublishingBrowserPolicy {
       scope.adapterId === 'juejin' &&
       actionType === 'click' &&
       fieldPanel &&
-      params.selector === fieldPanel
+      params.selector === fieldPanel &&
+      params.selector === JUEJIN_SETTINGS_ENTRY &&
+      preVerifiedControl.kind === 'host-exception'
     )
       return { kind: 'allow' }
     const categoryEditor = this.attestations.get(this.attestationKey(context))?.inspection
@@ -1607,67 +1640,11 @@ export class ArticlePublishingBrowserPolicy {
     }
     if (!CONTROL_ACTIVATION_ACTIONS.has(actionType)) return { kind: 'allow' }
 
-    const selector = String(params.selector ?? '').trim()
-    let control: { label: string; type: string; role: string } | null = null
-    try {
-      if (actionType === 'pressKey') {
-        control = await page.evaluate(() => {
-          const target = document.activeElement
-          if (!(target instanceof Element)) return null
-          return {
-            label: String(
-              target.getAttribute('value') ||
-                target.getAttribute('aria-label') ||
-                target.textContent ||
-                '',
-            ).trim(),
-            type: String(target.getAttribute('type') || '').toLowerCase(),
-            role: String(target.getAttribute('role') || '').toLowerCase(),
-          }
-        })
-      } else {
-        if (!selector) {
-          return this.stopDecision(
-            scope,
-            actionType,
-            'unknown',
-            '文章发布动作缺少明确控件选择器',
-            pageUrl,
-          )
-        }
-        const locator = page.locator(selector)
-        if ((await locator.count()) !== 1 || !(await locator.isVisible())) {
-          return this.stopDecision(
-            scope,
-            actionType,
-            'unknown',
-            '文章发布动作的目标控件不是唯一可见元素',
-            pageUrl,
-          )
-        }
-        control =
-          scope.adapterId === 'xiaohongshu' &&
-          [XIAOHONGSHU_SAVE_SELECTOR, XIAOHONGSHU_PUBLISH_SELECTOR].includes(selector)
-            ? {
-                label: selector === XIAOHONGSHU_SAVE_SELECTOR ? '暂存离开' : '发布',
-                type: 'button',
-                role: 'button',
-              }
-            : await locator.evaluate((element) => {
-                const target = element.closest('button, input, a, [role="button"]') ?? element
-                return {
-                  label: String(
-                    target.getAttribute('value') ||
-                      target.getAttribute('aria-label') ||
-                      target.textContent ||
-                      '',
-                  ).trim(),
-                  type: String(target.getAttribute('type') || '').toLowerCase(),
-                  role: String(target.getAttribute('role') || '').toLowerCase(),
-                }
-              })
-      }
-    } catch {
+    const control: LiveActivationControl | null =
+      preVerifiedControl.kind === 'pass' || preVerifiedControl.kind === 'host-exception'
+        ? preVerifiedControl.control
+        : null
+    if (!control) {
       return this.stopDecision(
         scope,
         actionType,
@@ -2937,11 +2914,50 @@ export class ArticlePublishingBrowserPolicy {
     if (!consumed.success) throw new Error(consumed.error.message)
   }
 
+  async assertNonSideEffectDispatchAllowed(
+    task: BrowserTaskRun,
+    actionType: string,
+    params: Record<string, unknown>,
+    dispatchPage: ReturnType<PlaywrightBridge['getPageById']>,
+    context?: ToolExecutionContext,
+  ): Promise<void> {
+    if (!dispatchPage || !isControlActivationAction(actionType, params)) return
+    const currentTask = this.browserTaskRuntime?.getTask(task.id)
+    if (!currentTask || currentTask.status !== 'running') return
+    const scope = await this.resolveTaskScope(currentTask, context)
+    if (!scope) return
+    const selector = String(params.selector ?? '').trim()
+    const xiaohongshuOverride: LiveActivationControl | undefined =
+      scope.adapterId === 'xiaohongshu' &&
+      actionType === 'click' &&
+      [XIAOHONGSHU_SAVE_SELECTOR, XIAOHONGSHU_PUBLISH_SELECTOR].includes(selector)
+        ? {
+            label: selector === XIAOHONGSHU_SAVE_SELECTOR ? '暂存离开' : '发布',
+            type: 'button',
+            role: 'button',
+          }
+        : undefined
+    const check = await verifyHostPublishControl({
+      adapterId: scope.adapterId,
+      currentStepId: scope.currentStepId,
+      semanticControl: this.attestedSemanticControl(context, selector),
+      actionType,
+      params,
+      page: dispatchPage,
+      overrideControl: xiaohongshuOverride,
+    })
+    if (check.kind === 'reject') {
+      throw new Error(check.reason)
+    }
+  }
+
   async assertSideEffectDispatchAllowed(
     task: BrowserTaskRun,
     sideEffectKey: string,
     context?: ToolExecutionContext,
     dispatchPage?: ReturnType<PlaywrightBridge['getPageById']>,
+    actionType?: string,
+    params?: Record<string, unknown>,
   ): Promise<() => void> {
     const currentTask = this.browserTaskRuntime?.getTask(task.id)
     if (!currentTask || currentTask.status !== 'running') {
@@ -2970,6 +2986,32 @@ export class ArticlePublishingBrowserPolicy {
     const attestation = this.attestations.get(this.attestationKey(context))
     if (!attestation || !this.attestationRuntimeIsCurrent(attestation)) {
       throw new Error('网页副作用派发前页面证明已经失效')
+    }
+    if (dispatchPage && actionType && params && isControlActivationAction(actionType, params)) {
+      const selector = String(params.selector ?? '').trim()
+      const xiaohongshuOverride: LiveActivationControl | undefined =
+        scope.adapterId === 'xiaohongshu' &&
+        actionType === 'click' &&
+        [XIAOHONGSHU_SAVE_SELECTOR, XIAOHONGSHU_PUBLISH_SELECTOR].includes(selector)
+          ? {
+              label: selector === XIAOHONGSHU_SAVE_SELECTOR ? '暂存离开' : '发布',
+              type: 'button',
+              role: 'button',
+            }
+          : undefined
+      const check = await verifyHostPublishControl({
+        adapterId: scope.adapterId,
+        currentStepId: scope.currentStepId,
+        semanticControl:
+          effect.kind === 'publish' ? 'publish' : this.attestedSemanticControl(context, selector),
+        actionType,
+        params,
+        page: dispatchPage,
+        overrideControl: xiaohongshuOverride,
+      })
+      if (check.kind === 'reject') {
+        throw new Error(check.reason)
+      }
     }
     const dispatched = await this.webAffairService.dispatchArticlePublishingSideEffect(
       scope.affairId,
