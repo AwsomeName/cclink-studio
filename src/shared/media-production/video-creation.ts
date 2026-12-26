@@ -164,6 +164,7 @@ export const videoSettingsSchema = z
     frame: frameSchema.optional(),
     ambient: z.boolean().optional(),
     audioMuted: z.boolean().optional(),
+    bgmMuted: z.boolean().optional(),
     summary: z.string().max(1200).optional(),
     readings: z.array(readingSchema).max(40).optional(),
     reviewTimes: z.array(z.number().finite().min(0).max(86400)).max(48).optional(),

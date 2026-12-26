@@ -632,12 +632,14 @@ function buildCompositeArgs(
   const logo = project.renderSettings?.logoAssetId
     ? assets.get(project.renderSettings.logoAssetId)
     : undefined
-  const music = project.renderSettings?.musicAssetId
-    ? assets.get(project.renderSettings.musicAssetId)
-    : undefined
-  const narration = project.renderSettings?.narrationAssetId
-    ? assets.get(project.renderSettings.narrationAssetId)
-    : undefined
+  const music =
+    project.renderSettings?.musicAssetId && !project.video?.bgmMuted
+      ? assets.get(project.renderSettings.musicAssetId)
+      : undefined
+  const narration =
+    project.renderSettings?.narrationAssetId && !project.video?.audioMuted
+      ? assets.get(project.renderSettings.narrationAssetId)
+      : undefined
   const totalDuration = project.scenes.reduce((sum, scene) => sum + scene.durationSeconds, 0)
   const args = ['-y', '-i', inputPath]
   let nextInput = 1
@@ -652,7 +654,7 @@ function buildCompositeArgs(
     musicInput = nextInput++
     args.push('-stream_loop', '-1', '-i', music.path)
   }
-  if (!music && project.video?.ambient) {
+  if (!music && project.video?.ambient && !project.video?.bgmMuted) {
     musicInput = nextInput++
     // Original four-bar plucked chord cycle.
     const notes = [

@@ -30,55 +30,64 @@ function WaveformCanvas({
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const width = Math.max(240, Math.round(canvas.clientWidth || 640))
-    const height = Math.max(24, Math.round(canvas.clientHeight || 28))
-    const dpr = window.devicePixelRatio || 1
-    canvas.width = width * dpr
-    canvas.height = height * dpr
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    ctx.scale(dpr, dpr)
-    ctx.clearRect(0, 0, width, height)
+    const draw = () => {
+      const width = Math.max(240, Math.round(canvas.clientWidth || 640))
+      const height = Math.max(24, Math.round(canvas.clientHeight || 28))
+      const dpr = window.devicePixelRatio || 1
+      canvas.width = width * dpr
+      canvas.height = height * dpr
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.clearRect(0, 0, width, height)
 
-    const mid = height / 2
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)'
-    ctx.beginPath()
-    ctx.moveTo(0, mid)
-    ctx.lineTo(width, mid)
-    ctx.stroke()
+      const mid = height / 2
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)'
+      ctx.beginPath()
+      ctx.moveTo(0, mid)
+      ctx.lineTo(width, mid)
+      ctx.stroke()
 
-    if (totalSeconds <= 0 || muted) {
-      ctx.fillStyle = 'rgba(154,160,166,0.45)'
-      ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif'
-      ctx.fillText(muted ? '已静音' : '空音轨', 8, mid + 3)
-      return
-    }
+      if (totalSeconds <= 0 || muted) {
+        ctx.fillStyle = 'rgba(154,160,166,0.45)'
+        ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif'
+        ctx.fillText(muted ? '已静音' : '空音轨', 8, mid + 3)
+        return
+      }
 
-    const barWidth = 3
-    const gap = 2
-    const step = barWidth + gap
-    const bars = Math.floor(width / step)
+      const barWidth = 3
+      const gap = 2
+      const step = barWidth + gap
+      const bars = Math.floor(width / step)
 
-    for (let i = 0; i < bars; i++) {
-      const ratio = (i + 0.5) / bars
-      const at = ratio * totalSeconds
-      const seg = segments.find((s) => at >= s.start && at <= s.start + s.duration)
-      const seed = Math.abs(Math.sin(i * 12.9898 + (variant === 'voice' ? 1.7 : 4.3)) * 43758.5453)
-      const energy = seed - Math.floor(seed)
+      for (let i = 0; i < bars; i++) {
+        const ratio = (i + 0.5) / bars
+        const at = ratio * totalSeconds
+        const seg = segments.find((s) => at >= s.start && at <= s.start + s.duration)
+        const seed = Math.abs(
+          Math.sin(i * 12.9898 + (variant === 'voice' ? 1.7 : 4.3)) * 43758.5453,
+        )
+        const energy = seed - Math.floor(seed)
 
-      if (variant === 'voice') {
-        if (!seg || seg.kind === 'silent') continue
-        const amp = (0.28 + energy * 0.65) * (height * 0.44)
-        ctx.fillStyle = seg.kind === 'original' ? '#34d399' : '#38bdf8'
-        ctx.fillRect(i * step, mid - amp, barWidth, amp * 2)
-      } else {
-        const duck = hasVoiceDucking && seg && seg.kind !== 'silent' ? 0.35 : 0.85
-        const fade = totalSeconds - at < 2 ? Math.max(0.15, (totalSeconds - at) / 2) : 1
-        const amp = (0.2 + energy * 0.65) * (height * 0.42) * duck * fade
-        ctx.fillStyle = duck < 0.5 ? 'rgba(139, 92, 246, 0.55)' : 'rgba(139, 92, 246, 0.9)'
-        ctx.fillRect(i * step, mid - amp, barWidth, amp * 2)
+        if (variant === 'voice') {
+          if (!seg || seg.kind === 'silent') continue
+          const amp = (0.28 + energy * 0.65) * (height * 0.44)
+          ctx.fillStyle = seg.kind === 'original' ? '#34d399' : '#38bdf8'
+          ctx.fillRect(i * step, mid - amp, barWidth, amp * 2)
+        } else {
+          const duck = hasVoiceDucking && seg && seg.kind !== 'silent' ? 0.35 : 0.85
+          const fade = totalSeconds - at < 2 ? Math.max(0.15, (totalSeconds - at) / 2) : 1
+          const amp = (0.2 + energy * 0.65) * (height * 0.42) * duck * fade
+          ctx.fillStyle = duck < 0.5 ? 'rgba(139, 92, 246, 0.55)' : 'rgba(139, 92, 246, 0.9)'
+          ctx.fillRect(i * step, mid - amp, barWidth, amp * 2)
+        }
       }
     }
+    draw()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => draw())
+    observer.observe(canvas)
+    return () => observer.disconnect()
   }, [variant, segments, totalSeconds, muted, hasVoiceDucking])
 
   return <canvas ref={canvasRef} className="vtl-waveform" />
@@ -308,7 +317,7 @@ export function VideoTimelineTracks({
                   key={ch.id}
                   type="button"
                   className="vtl-chapter-pill"
-                  style={{ width: `${Math.max(10, ch.widthPct)}%` }}
+                  style={{ flex: `${Math.max(0.1, ch.widthPct)} 0 0%` }}
                   title={ch.title}
                   onClick={() => onSelectScene(ch.firstSceneIdx)}
                 >
@@ -337,7 +346,7 @@ export function VideoTimelineTracks({
                     className={`vtl-clip-card ${idx === selectedIndex ? 'selected' : ''} ${
                       empty ? 'empty-slot' : ''
                     }`}
-                    style={{ width: `${Math.max(12, widthPct)}%` }}
+                    style={{ flex: `${Math.max(0.1, widthPct)} 0 0%` }}
                     onClick={() => onSelectScene(idx)}
                   >
                     <div className="vtl-clip-top">
@@ -379,7 +388,7 @@ export function VideoTimelineTracks({
                     key={scene.id}
                     type="button"
                     className={`vtl-caption-pill ${idx === selectedIndex ? 'selected' : ''}`}
-                    style={{ width: `${Math.max(10, widthPct)}%` }}
+                    style={{ flex: `${Math.max(0.1, widthPct)} 0 0%` }}
                     title={text || '无字幕'}
                     onClick={() => onSelectScene(idx)}
                   >

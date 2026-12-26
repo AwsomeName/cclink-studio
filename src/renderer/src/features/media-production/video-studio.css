@@ -864,8 +864,9 @@
   position: relative;
   display: flex;
   align-items: stretch;
-  gap: 3px;
-  padding: 2px 8px;
+  gap: 2px;
+  padding: 2px 0;
+  margin: 0 8px;
 }
 
 .vtl-ruler-lane {

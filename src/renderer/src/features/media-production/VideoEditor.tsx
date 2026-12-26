@@ -164,7 +164,7 @@ export function VideoEditor({
   const [preflightOpen, setPreflightOpen] = useState(false)
   const [safe, setSafe] = useState(false)
   const [voiceTrackMuted, setVoiceTrackMuted] = useState(Boolean(options.audioMuted))
-  const [bgmTrackMuted, setBgmTrackMuted] = useState(false)
+  const [bgmTrackMuted, setBgmTrackMuted] = useState(Boolean(options.bgmMuted))
   const [showDirectory, setShowDirectory] = useState(false)
   const [message, info] = useState('')
   const [pending, setPending] = useState(false)
@@ -173,10 +173,16 @@ export function VideoEditor({
   const [playing, play] = useState(false)
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
   const video = useRef<HTMLVideoElement>(null)
+  const voiceAudioRef = useRef<HTMLAudioElement>(null)
+  const pendingSeekRef = useRef<number | null>(null)
 
   useEffect(() => {
     setVoiceTrackMuted(Boolean(options.audioMuted))
   }, [options.audioMuted])
+
+  useEffect(() => {
+    setBgmTrackMuted(Boolean(options.bgmMuted))
+  }, [options.bgmMuted])
 
   useEffect(() => {
     setPreviewIndex((prev) => (prev !== null && prev >= scenes.length ? null : prev))
@@ -234,9 +240,16 @@ export function VideoEditor({
     editSceneAt(index, patch, commit)
   }
 
-  const jump = (at: number) => {
+  const jump = (at: number, targetSceneIdx?: number) => {
     play(false)
-    if (video.current) video.current.currentTime = at
+    pendingSeekRef.current = at
+    if (targetSceneIdx !== undefined && targetSceneIdx !== index) {
+      setPreviewIndex(targetSceneIdx)
+    }
+    if (video.current && (targetSceneIdx === undefined || targetSceneIdx === index)) {
+      video.current.currentTime = at
+      pendingSeekRef.current = null
+    }
     seek(at)
   }
 
@@ -248,9 +261,8 @@ export function VideoEditor({
       if (targetSeconds <= acc + s.durationSeconds || i === scenes.length - 1) {
         const local = Math.max(0, Math.min(s.durationSeconds, targetSeconds - acc))
         const targetTime = rounded((s.clip?.start ?? 0) + local)
-        setPreviewIndex(i)
-        seek(targetTime)
-        if (video.current) video.current.currentTime = targetTime
+        if (voiceAudioRef.current) voiceAudioRef.current.currentTime = Math.max(0, targetSeconds)
+        jump(targetTime, i)
         return
       }
       acc += s.durationSeconds
@@ -259,6 +271,7 @@ export function VideoEditor({
 
   const pickScene = (i: number) => {
     play(false)
+    pendingSeekRef.current = null
     setPreviewIndex(i)
     commitSlice({ settings: { ...options, selectedScene: i } }, false)
   }
@@ -515,10 +528,30 @@ export function VideoEditor({
   }, [playing, index, clip.start, scene?.durationSeconds, view?.url])
 
   useEffect(() => {
-    seek(clip.start)
+    const target = pendingSeekRef.current ?? clip.start
+    seek(target)
     const player = video.current
-    if (player) player.currentTime = clip.start
-  }, [index, clip.start, view?.url])
+    if (player && player.readyState >= 1) {
+      player.currentTime = target
+      pendingSeekRef.current = null
+    } else if (!player || asset?.kind === 'image') {
+      pendingSeekRef.current = null
+    }
+  }, [index, clip.start, view?.url, asset?.kind])
+
+  useEffect(() => {
+    const audioEl = voiceAudioRef.current
+    if (!audioEl) return
+    audioEl.muted = voiceTrackMuted
+    if (!playing) {
+      audioEl.pause()
+      return
+    }
+    if (Math.abs(audioEl.currentTime - globalTime) > 0.35) {
+      audioEl.currentTime = Math.max(0, globalTime)
+    }
+    void audioEl.play().catch(() => undefined)
+  }, [playing, voiceTrackMuted, speech?.url])
 
   useEffect(() => {
     if (!playing) {
@@ -581,7 +614,20 @@ export function VideoEditor({
   ).length
 
   return (
-    <div className="video-studio">
+    <div
+      className="video-studio"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.code !== 'Space' || viewMode !== 'video') return
+        const tag = (e.target as HTMLElement | null)?.tagName
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return
+        e.preventDefault()
+        play((prev) => !prev)
+      }}
+    >
+      {speech?.url && (
+        <audio ref={voiceAudioRef} src={speech.url} preload="auto" style={{ display: 'none' }} />
+      )}
       {isActiveTab &&
         rail(
           <fieldset disabled={disabled} className="video-rail-v2">
@@ -745,7 +791,14 @@ export function VideoEditor({
                     <button
                       type="button"
                       aria-pressed={framingMode}
-                      disabled={viewMode !== 'video' || !asset || asset.kind !== 'video'}
+                      disabled={
+                        viewMode !== 'video' || !asset || asset.kind !== 'video' || !isPrimaryRecording
+                      }
+                      title={
+                        !isPrimaryRecording && asset?.kind === 'video'
+                          ? '桌面取景分屏仅作用于主录屏，副素材自动采用原生构图'
+                          : undefined
+                      }
                       onClick={() => {
                         if (!framingMode && !options.frame) {
                           commitSlice({ settings: { ...options, frame: fullFrame } }, false)
@@ -1119,9 +1172,8 @@ export function VideoEditor({
               const matchIdx = scenes.findIndex(
                 (s) => s.clip && at >= s.clip.start && at < s.clip.start + s.durationSeconds,
               )
-              if (matchIdx !== -1) setPreviewIndex(matchIdx)
               setViewMode('video')
-              jump(at)
+              jump(at, matchIdx !== -1 ? matchIdx : undefined)
             }}
             onAskAgentOutline={() =>
               void askVideoAgent({
@@ -1190,7 +1242,9 @@ export function VideoEditor({
                       playsInline
                       style={{ objectPosition: clip.focus * 100 + '% center' }}
                       onLoadedMetadata={(e) => {
-                        e.currentTarget.currentTime = clip.start
+                        const target = pendingSeekRef.current ?? clip.start
+                        e.currentTarget.currentTime = target
+                        pendingSeekRef.current = null
                         const realDuration = rounded(e.currentTarget.duration)
                         if (
                           asset?.kind === 'video' &&
@@ -1314,7 +1368,11 @@ export function VideoEditor({
                 setVoiceTrackMuted(nextMuted)
                 commitSlice({ settings: { ...options, audioMuted: nextMuted } }, false)
               }}
-              onToggleBgmTrackMute={() => setBgmTrackMuted((v) => !v)}
+              onToggleBgmTrackMute={() => {
+                const nextMuted = !bgmTrackMuted
+                setBgmTrackMuted(nextMuted)
+                commitSlice({ settings: { ...options, bgmMuted: nextMuted } }, false)
+              }}
               onOpenOutline={() => {
                 play(false)
                 setFramingMode(false)
@@ -1548,8 +1606,7 @@ export function VideoEditor({
         disabled={disabled || renderActive || !!runtimeError}
         onJumpCue={(sceneIdx, at) => {
           setViewMode('video')
-          setPreviewIndex(sceneIdx)
-          jump(at)
+          jump(at, sceneIdx)
         }}
         onMarkCueChecked={(sceneIdx, cueIdx) => {
           const targetScene = scenes[sceneIdx]

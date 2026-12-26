@@ -55,8 +55,8 @@ export async function createVoiceover(
   const current = await projects.get(workspacePath, projectId)
   if (!current.success) return current
   const project = current.project
-  if (project.revision !== expectedRevision || project.video?.kind !== 'outline')
-    throw Error('请重新打开最新大纲工程')
+  if (project.revision !== expectedRevision || !project.video)
+    throw Error('请重新打开最新视频工程')
   const texts = project.scenes.map((s) => s.narration.trim())
   if (texts.some((t) => !t) || texts.join('').length > 12000)
     throw Error('请补全口播，全文不超过 12000 字')

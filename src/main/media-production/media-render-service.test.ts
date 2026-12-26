@@ -313,6 +313,79 @@ describe('MediaRenderService', () => {
       await rm(workspacePath, { recursive: true, force: true })
     }
   })
+
+  it('omits narration and ambient BGM from FFmpeg composite when A1/A2 track mutes are persisted', async () => {
+    const workspacePath = await mkdtemp(join(tmpdir(), 'cclink-render-muted-'))
+    const imagePath = join(workspacePath, 'asset.png')
+    const audioPath = join(workspacePath, 'voice.wav')
+    const outputPath = join(workspacePath, 'muted-tracks.mp4')
+    try {
+      await writeFile(imagePath, 'image')
+      await writeFile(audioPath, 'RIFF')
+      const base = createProject(workspacePath, imagePath)
+      const voiceId = '44444444-4444-4444-8444-444444444444'
+      const project: MediaProject = {
+        ...base,
+        assets: [
+          ...base.assets!,
+          {
+            id: voiceId,
+            kind: 'audio',
+            source: 'local-import',
+            fileName: 'voice.wav',
+            path: audioPath,
+            mimeType: 'audio/wav',
+            sizeBytes: 4,
+            sha256: 'b'.repeat(64),
+            provenance: {},
+            addedAt: 2,
+          },
+        ],
+        renderSettings: { ...base.renderSettings!, narrationAssetId: voiceId },
+        video: {
+          kind: 'outline',
+          platforms: ['bilibili'],
+          mutedCopy: false,
+          ambient: true,
+          audioMuted: true,
+          bgmMuted: true,
+          selectedScene: 0,
+          stage: 'edit',
+        },
+      }
+      const commands: string[][] = []
+      const service = new MediaRenderService(projectService(project), {
+        now: incrementingClock(),
+        configuredExecutable: '/test/ffmpeg',
+        run: async (_exe, args) => {
+          commands.push(args)
+          if (args.includes('-version')) return { stdout: 'ffmpeg version 7.0', stderr: '' }
+          if (args.includes('-encoders')) return { stdout: ' ... libx264 ...', stderr: '' }
+          if (args.includes('-filters')) return { stdout: ' ... subtitles ...', stderr: '' }
+          const out = args.at(-1)
+          if (out && !out.startsWith('-')) await writeFile(out, 'mp4-bytes')
+          return { stdout: '', stderr: '' }
+        },
+      })
+      const created = await service.createTask({
+        workspacePath,
+        projectId: PROJECT_ID,
+        projectRevision: 1,
+        outputPath,
+        aspectRatio: '16:9',
+      })
+      expect(created.success).toBe(true)
+      const done = await waitForTerminal(service, workspacePath)
+      expect(done.status).toBe('succeeded')
+      const compositeCall = commands.find((args) => args.includes('-filter_complex'))
+      expect(compositeCall).toBeDefined()
+      expect(compositeCall!.includes('-an')).toBe(true)
+      expect(compositeCall!.some((a) => a.includes('aevalsrc'))).toBe(false)
+      expect(compositeCall!.includes(audioPath)).toBe(false)
+    } finally {
+      await rm(workspacePath, { recursive: true, force: true })
+    }
+  })
 })
 
 async function waitForTerminal(
