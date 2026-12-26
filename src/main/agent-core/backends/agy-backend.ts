@@ -75,7 +75,8 @@ export class AgyBackend extends AcpChatBackend {
       abortSignal: signal,
       ...(canInheritNativeMcp(o, this.scope, 'message') ? { nativeMcp: true as const } : {}),
     }
-    const map = this.createUpdateMapper()
+    let model = ''
+    const map = this.createUpdateMapper(() => model || null)
     const denials: { reason: string; byUser: boolean }[] = []
     const hidden = new Set<string>()
     const names = new Map<string, string>()
@@ -188,7 +189,7 @@ export class AgyBackend extends AcpChatBackend {
           configId: 'mode',
           value: 'default',
         })
-      const model = String(opened.configOptions?.find((c) => c.id === 'model')?.currentValue ?? '')
+      model = String(opened.configOptions?.find((c) => c.id === 'model')?.currentValue ?? '')
       signal.throwIfAborted()
       this.announceSession(sessionId, !!previous)
       settled = true

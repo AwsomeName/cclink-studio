@@ -270,6 +270,7 @@ export interface AgentComposerToolbarProps {
   runtime: RuntimeOptions
   loading: boolean
   contextUsage?: AgentContextUsageSnapshot | null
+  contextUsageSupported?: boolean
   contextCompaction?: AgentContextCompactionState
   canCompact?: boolean
   onPermissionModeChange?: (mode: PermissionMode) => void

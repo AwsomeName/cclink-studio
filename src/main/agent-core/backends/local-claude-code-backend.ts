@@ -1292,6 +1292,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
             })
             continue
           }
+          await this.captureContextUsage(sdkQuery, true)
           if (this.unstartedSupplementIds.size) {
             this.pendingSupplement?.finish({
               status: 'unknown',
@@ -1300,7 +1301,6 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
             // Never let a late queued input become an untracked follow-up turn.
             sdkQuery.close()
           }
-          await this.captureContextUsage(sdkQuery, true)
         }
         if (this.currentQuery !== sdkQuery) break
         const visible = inline
@@ -1493,7 +1493,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       .getContextUsage()
       .then((usage) => {
         if (sdkQuery !== this.currentQuery) return this.lastContextUsage
-        const snapshot = normalizeContextUsage(usage as Parameters<typeof normalizeContextUsage>[0])
+        const snapshot = normalizeContextUsage(usage)
+        if (!snapshot) return this.lastContextUsage
         this.lastContextUsage = snapshot
         this.lastContextUsageCapturedAt = snapshot.capturedAt
         this.emit('system', {
@@ -1505,7 +1506,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         })
         return snapshot
       })
-      .catch(() => this.lastContextUsage)
+      .catch((error: unknown) => {
+        console.warn(
+          '[ClaudeCodeBackend] getContextUsage failed:',
+          error instanceof Error ? error.message : String(error),
+        )
+        return this.lastContextUsage
+      })
       .finally(() => {
         if (this.contextUsageRequest === request) {
           this.contextUsageRequest = null
@@ -2255,36 +2262,79 @@ function isMissingFileError(error: unknown): boolean {
   )
 }
 
-function normalizeContextUsage(usage: {
-  totalTokens: number
-  maxTokens: number
-  rawMaxTokens: number
-  percentage: number
-  model: string
-  categories: Array<{
-    name: string
-    tokens: number
-    color: string
-    isDeferred?: boolean
-  }>
-  autoCompactThreshold?: number
-  isAutoCompactEnabled: boolean
-}): AgentContextUsageSnapshot {
+function normalizeContextUsage(raw: unknown): AgentContextUsageSnapshot | null {
+  if (!raw || typeof raw !== 'object') return null
+  const usage = raw as {
+    totalTokens?: unknown
+    maxTokens?: unknown
+    rawMaxTokens?: unknown
+    percentage?: unknown
+    model?: unknown
+    categories?: unknown
+    autoCompactThreshold?: unknown
+    isAutoCompactEnabled?: unknown
+  }
+  const totalTokens =
+    typeof usage.totalTokens === 'number' && Number.isFinite(usage.totalTokens)
+      ? Math.max(0, usage.totalTokens)
+      : null
+  const maxTokens =
+    typeof usage.maxTokens === 'number' && Number.isFinite(usage.maxTokens) && usage.maxTokens > 0
+      ? usage.maxTokens
+      : null
+  if (totalTokens === null || maxTokens === null) return null
+  const rawMaxTokens =
+    typeof usage.rawMaxTokens === 'number' &&
+    Number.isFinite(usage.rawMaxTokens) &&
+    usage.rawMaxTokens > 0
+      ? usage.rawMaxTokens
+      : maxTokens
+  const percentage =
+    typeof usage.percentage === 'number' && Number.isFinite(usage.percentage)
+      ? Math.min(100, Math.max(0, usage.percentage))
+      : Math.min(100, Math.round((totalTokens / maxTokens) * 1000) / 10)
+  const categories = Array.isArray(usage.categories)
+    ? usage.categories.flatMap((item) => {
+        if (!item || typeof item !== 'object') return []
+        const category = item as {
+          name?: unknown
+          tokens?: unknown
+          color?: unknown
+          isDeferred?: unknown
+        }
+        if (
+          typeof category.name !== 'string' ||
+          typeof category.tokens !== 'number' ||
+          !Number.isFinite(category.tokens)
+        ) {
+          return []
+        }
+        return [
+          {
+            name: category.name,
+            tokens: Math.max(0, category.tokens),
+            ...(typeof category.color === 'string' && category.color
+              ? { color: category.color }
+              : {}),
+            ...(typeof category.isDeferred === 'boolean'
+              ? { isDeferred: category.isDeferred }
+              : {}),
+          },
+        ]
+      })
+    : []
   return {
-    totalTokens: Math.max(0, usage.totalTokens),
-    maxTokens: Math.max(0, usage.maxTokens),
-    rawMaxTokens: Math.max(0, usage.rawMaxTokens),
-    percentage: Math.min(100, Math.max(0, usage.percentage)),
-    model: usage.model,
-    categories: usage.categories.map((category) => ({
-      name: category.name,
-      tokens: Math.max(0, category.tokens),
-      ...(category.color ? { color: category.color } : {}),
-      ...(category.isDeferred !== undefined ? { isDeferred: category.isDeferred } : {}),
-    })),
+    totalTokens,
+    maxTokens,
+    rawMaxTokens,
+    percentage,
+    model: typeof usage.model === 'string' ? usage.model : '',
+    categories,
     autoCompactThreshold:
-      typeof usage.autoCompactThreshold === 'number' ? usage.autoCompactThreshold : null,
-    isAutoCompactEnabled: usage.isAutoCompactEnabled,
+      typeof usage.autoCompactThreshold === 'number' && Number.isFinite(usage.autoCompactThreshold)
+        ? usage.autoCompactThreshold
+        : null,
+    isAutoCompactEnabled: Boolean(usage.isAutoCompactEnabled),
     capturedAt: Date.now(),
   }
 }

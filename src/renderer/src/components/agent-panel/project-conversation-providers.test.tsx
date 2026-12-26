@@ -280,14 +280,13 @@ it.each(['cclink', 'codexhost'] as const)(
     expect(host.querySelector('.agent-context-bar')).toBeNull()
     expect(
       host.querySelector('.agent-input-card .agent-input-top-slot .agent-chat-usage'),
-    ).toBeTruthy()
+    ).toBeNull()
     expect(
       Array.from(host.querySelectorAll('[data-agent-action]'), (el) =>
         el.getAttribute('data-agent-action'),
       ),
     ).toEqual([
       'diagnostics',
-      'contextUsage',
       'addContext',
       'runtime',
       'permissionMode',

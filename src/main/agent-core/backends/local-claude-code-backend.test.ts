@@ -2590,6 +2590,87 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     })
   })
 
+  it('captures context usage before closing sdkQuery when an unstarted supplement exists, and tolerates partial fields', async () => {
+    const backend = createBackend()
+    const events: Array<{ type: string; data: unknown }> = []
+    backend.onEvent((type, data) => events.push({ type, data }))
+
+    let closed = false
+    let releaseResult!: () => void
+    const resultGate = new Promise<void>((resolve) => {
+      releaseResult = resolve
+    })
+    const sdkQuery = {
+      async *[Symbol.asyncIterator]() {
+        yield {
+          type: 'system',
+          subtype: 'init',
+          session_id: '123e4567-e89b-12d3-a456-426614174000',
+          capabilities: ['msg_lifecycle_v1'],
+        }
+        await resultGate
+        yield {
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          session_id: '123e4567-e89b-12d3-a456-426614174000',
+          total_cost_usd: 0.01,
+        }
+      },
+      interrupt: vi.fn(async () => undefined),
+      close: vi.fn(() => {
+        closed = true
+      }),
+      getContextUsage: vi.fn(async () => {
+        if (closed) throw new Error('Claude SDK Worker 已关闭')
+        return {
+          totalTokens: 40_000,
+          maxTokens: 200_000,
+          model: 'claude-sonnet-4-6',
+          isAutoCompactEnabled: true,
+        }
+      }),
+    }
+    queryMock.mockImplementationOnce(() => sdkQuery)
+
+    const sendPromise = backend.sendMessage('继续', { runId: 'run-supplement-usage' })
+    await vi.waitFor(() =>
+      expect(
+        events.some(
+          (event) =>
+            event.type === 'system' && (event.data as { subtype?: string }).subtype === 'init',
+        ),
+      ).toBe(true),
+    )
+    const supplementPromise = backend.supplement({
+      runId: 'run-supplement-usage',
+      messageId: 'sup-1',
+      content: '补充一句',
+    })
+    releaseResult()
+    await sendPromise
+    await expect(supplementPromise).resolves.toMatchObject({ status: 'unknown' })
+
+    const usageEvent = events
+      .filter(
+        (event) =>
+          event.type === 'system' &&
+          (event.data as { subtype?: string }).subtype === 'context_usage',
+      )
+      .at(-1)
+    expect(sdkQuery.close).toHaveBeenCalled()
+    expect(usageEvent?.data).toMatchObject({
+      subtype: 'context_usage',
+      contextUsage: {
+        totalTokens: 40_000,
+        maxTokens: 200_000,
+        rawMaxTokens: 200_000,
+        percentage: 20,
+        categories: [],
+      },
+    })
+  })
+
   it('runs manual compaction on the resumed SDK session', async () => {
     const backend = createBackend()
     backend.setSessionId('123e4567-e89b-12d3-a456-426614174000')

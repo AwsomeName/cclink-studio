@@ -1,6 +1,6 @@
 import { deskRuntimeBinding } from '@shared/owner/overrides'
 import { useState } from 'react'
-import { supportsManualCompaction } from '@shared/agent-runtime'
+import { supportsContextUsageReporting, supportsManualCompaction } from '@shared/agent-runtime'
 import { ownerDeskConversation } from '@shared/owner/profile'
 import { useAgentStore } from '../../stores/agent-store'
 import { conversationBusyStatus } from '../agent-conversations/conversation-state'
@@ -84,7 +84,9 @@ export function OwnerDeskContext({ ownerId }: { ownerId: string }) {
             usage.maxTokens +
             ' tokens'
           : chat.sessionId
-            ? '上下文用量尚未上报'
+            ? supportsContextUsageReporting(chat.runtimeBinding)
+              ? '上下文用量尚未上报'
+              : '当前运行环境暂不支持上下文统计'
             : '暂无原生会话上下文'}
       </small>
       <button

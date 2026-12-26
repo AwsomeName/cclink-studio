@@ -1,11 +1,41 @@
 import type { SessionNotification } from '@agentclientprotocol/sdk'
 import { ordinaryAgentChat } from '../../../shared/agent-handoff'
+import type { AgentContextUsageSnapshot } from '../../../shared/agent-protocol'
 import type { AgentScope } from '../runtime/scope'
 import type { McpToolHost } from '../tools/tool-host'
 import type { ToolExecutionContext } from '../tools/types'
 import { isTerminalRead, terminalToolSummary } from './terminal-tool-summary'
 import type { AgentEventHandler, AgentSendOptions, IAgentBackend } from './types'
 import { backendWorkspacePath } from './workspace-path'
+
+function nonNegativeFinite(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+}
+
+/**
+ * ACP `usage_update` (`used` / `size`) → Studio context window snapshot.
+ * Without a positive window `size` there is no honest percentage, so return null.
+ */
+export function acpContextUsageSnapshot(
+  update: { used?: unknown; size?: unknown },
+  model: string | null = null,
+  now = Date.now(),
+): AgentContextUsageSnapshot | null {
+  const used = nonNegativeFinite(update.used)
+  const size = nonNegativeFinite(update.size)
+  if (used === null || !size) return null
+  return {
+    totalTokens: used,
+    maxTokens: size,
+    rawMaxTokens: size,
+    percentage: Math.min(100, Math.round((used / size) * 1000) / 10),
+    model: model ?? '',
+    categories: [],
+    autoCompactThreshold: null,
+    isAutoCompactEnabled: false,
+    capturedAt: now,
+  }
+}
 
 /** Ends a turn with a typed code the runtime records on the run (e.g. quota_exhausted). */
 export class AcpTurnFailure extends Error {
@@ -146,6 +176,15 @@ export abstract class AcpChatBackend implements IAgentBackend {
     this.stream({ type: 'session', sessionId, state: resumed ? 'resumed' : 'created' })
   }
 
+  protected emitContextUsage(snapshot: AgentContextUsageSnapshot) {
+    this.listener?.('system', {
+      type: 'system',
+      subtype: 'context_usage',
+      session_id: this.sessionId ?? undefined,
+      contextUsage: snapshot,
+    })
+  }
+
   /** Host-issued identity of this turn. Every backend is authorized from the same facts. */
   protected toolContext(o: AgentSendOptions, cwd: string): ToolExecutionContext {
     const local = !!backendWorkspacePath(o)
@@ -170,9 +209,14 @@ export abstract class AcpChatBackend implements IAgentBackend {
   }
 
   /** Maps ACP updates to Studio stream events; returns the visible text it added. */
-  protected createUpdateMapper() {
+  protected createUpdateMapper(getModel?: () => string | null) {
     const terminalCalls = new Set<string>()
     return (u: SessionNotification['update'], toolName?: string): string => {
+      if (u.sessionUpdate === 'usage_update') {
+        const snapshot = acpContextUsageSnapshot(u, getModel?.() ?? null)
+        if (snapshot) this.emitContextUsage(snapshot)
+        return ''
+      }
       if (
         (u.sessionUpdate === 'agent_message_chunk' || u.sessionUpdate === 'agent_thought_chunk') &&
         u.content.type === 'text'

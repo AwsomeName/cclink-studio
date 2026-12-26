@@ -260,6 +260,25 @@ describe('agy in an ordinary chat', () => {
       '仅支持普通本地会话',
     )
   })
+
+  it('emits context_usage snapshot from ACP usage_update and ignores invalid window sizes', async () => {
+    const t = await setup()
+    await t.send('USAGE', 'auto')
+    const usageEvents = t.events.filter(
+      (event) => event.type === 'system' && event.data?.subtype === 'context_usage',
+    )
+    expect(usageEvents).toHaveLength(1)
+    expect(usageEvents[0].data.contextUsage).toMatchObject({
+      totalTokens: 25_000,
+      maxTokens: 100_000,
+      rawMaxTokens: 100_000,
+      percentage: 25,
+      model: 'gemini-4-neon',
+      categories: [],
+      autoCompactThreshold: null,
+      isAutoCompactEnabled: false,
+    })
+  })
 })
 
 // Opt-in: the installed, signed-in agy and real model requests, in a temporary directory only.
@@ -368,6 +387,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     if (call) ask(JSON.parse(call[1]))
     else if (studio) ask({ rawInput: { ServerName: server, ToolName: studio[1], Arguments: {} } })
     else if (text === 'CWD') { say(cwd); end('end_turn') }
+    else if (text === 'USAGE') {
+      send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'usage_update', used: 10, size: 0 } } })
+      send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'usage_update', used: 25000, size: 100000 } } })
+      say('done')
+      end('end_turn')
+    }
     else if (text.includes('STATE')) { say(opened + ' mode=' + mode); end('end_turn') }
     else finish()
   } else if (id === 'ask') {

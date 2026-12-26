@@ -1353,6 +1353,11 @@ export function ComposerFrame({
   const attachments = mounts?.items.filter(isMessageFile) ?? []
   const toolbar = model.toolbar
   const toolbarMenu = useComposerMenu(toolbar.menuRequest)
+  const showContextUsage = Boolean(
+    toolbar.contextUsage ||
+    (toolbar.contextCompaction && toolbar.contextCompaction.status !== 'idle') ||
+    toolbar.contextUsageSupported,
+  )
   const compactContextTone = resolveCompactContextUsageTone(
     toolbar.contextUsage ?? null,
     toolbar.contextCompaction ?? IDLE_COMPACTION,
@@ -1479,15 +1484,17 @@ export function ComposerFrame({
               onOpenResourceMenu={handleOpenResourceMenuFromSlot}
             />
 
-            <AgentContextUsageControl
-              contextUsage={toolbar.contextUsage ?? null}
-              contextCompaction={toolbar.contextCompaction ?? IDLE_COMPACTION}
-              canCompact={toolbar.canCompact ?? false}
-              runtimeBinding={toolbar.runtime.management?.runtimeBinding}
-              onCompactContext={toolbar.onCompactContext}
-              open={toolbarMenu.openMenu === 'context'}
-              onOpenChange={(open) => toolbarMenu.setOpenMenu(open ? 'context' : null)}
-            />
+            {showContextUsage ? (
+              <AgentContextUsageControl
+                contextUsage={toolbar.contextUsage ?? null}
+                contextCompaction={toolbar.contextCompaction ?? IDLE_COMPACTION}
+                canCompact={toolbar.canCompact ?? false}
+                runtimeBinding={toolbar.runtime.management?.runtimeBinding}
+                onCompactContext={toolbar.onCompactContext}
+                open={toolbarMenu.openMenu === 'context'}
+                onOpenChange={(open) => toolbarMenu.setOpenMenu(open ? 'context' : null)}
+              />
+            ) : null}
           </div>
           <ComposerAttachments
             files={attachments}

@@ -18,6 +18,7 @@ import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { promisify } from 'node:util'
+import { acpContextUsageSnapshot } from './acp-chat-backend.js'
 import {
   decideAcpDelegationPermission,
   type AcpPermissionDecision,
@@ -536,6 +537,18 @@ export class LocalAcpBackend implements IAgentBackend {
   private handleSessionUpdate(notification: SessionNotification): void {
     if (notification.sessionId !== this.sessionId) return
     const update = notification.update
+    if (update.sessionUpdate === 'usage_update') {
+      const snapshot = acpContextUsageSnapshot(update, null)
+      if (snapshot) {
+        this.emit('system', {
+          type: 'system',
+          subtype: 'context_usage',
+          session_id: this.sessionId ?? undefined,
+          contextUsage: snapshot,
+        })
+      }
+      return
+    }
     if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
       if (this.violation) return
       this.currentText += update.content.text

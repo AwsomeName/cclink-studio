@@ -67,6 +67,7 @@ import type { AgentRoleSummary, AgentSkillRef } from '@shared/agent-role'
 import {
   DEFAULT_AGENT_RUNTIME_BINDING,
   supportsAgentImages,
+  supportsContextUsageReporting,
   supportsManualCompaction,
 } from '@shared/agent-runtime'
 import { handoffKindOf, ordinaryAgentChat } from '@shared/agent-handoff'
@@ -1492,6 +1493,7 @@ export function LocalAgentPanelController({
             machineAccess,
 
             contextUsage,
+            contextUsageSupported: !reading && supportsContextUsageReporting(binding),
             contextCompaction,
             canCompact: canCompactConversation,
             onCompactContext: handleCompactContext,

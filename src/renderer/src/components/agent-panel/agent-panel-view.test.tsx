@@ -177,7 +177,6 @@ describe('AgentPanelView product contract', () => {
       expect(landmarks(local)).toEqual(landmarks(remote))
       expect(actions(remote)).toEqual([
         'diagnostics',
-        'contextUsage',
         'addContext',
         'runtime',
         'permissionMode',
@@ -462,6 +461,37 @@ describe('AgentPanelView product contract', () => {
     expect(centerHtml).not.toContain('agent-skill-strip-label')
     expect(centerHtml).not.toContain('@ LCD.PcbDoc')
     expect(centerHtml).toContain('agent-chat-usage-button critical')
+  })
+
+  it('hides unreported context usage when unsupported, shows placeholder when supported, and shows actual snapshot regardless', () => {
+    const unsupported = model('remote', 'idle')
+    const unsupportedHtml = renderToStaticMarkup(<AgentPanelView model={unsupported} />)
+    expect(unsupportedHtml).not.toContain('data-agent-action="contextUsage"')
+    expect(unsupportedHtml).not.toContain('上下文待上报')
+
+    const supported = model('local', 'idle')
+    supported.composer.toolbar.contextUsageSupported = true
+    const supportedHtml = renderToStaticMarkup(<AgentPanelView model={supported} />)
+    expect(supportedHtml).toContain('data-agent-action="contextUsage"')
+    expect(supportedHtml).toContain('上下文待上报')
+
+    const reported = model('remote', 'idle')
+    reported.composer.toolbar.contextUsageSupported = false
+    reported.composer.toolbar.contextUsage = {
+      model: 'gemini-4-neon',
+      totalTokens: 50_000,
+      maxTokens: 200_000,
+      rawMaxTokens: 200_000,
+      percentage: 25,
+      categories: [],
+      isAutoCompactEnabled: false,
+      autoCompactThreshold: null,
+      capturedAt: 1,
+    }
+    const reportedHtml = renderToStaticMarkup(<AgentPanelView model={reported} />)
+    expect(reportedHtml).toContain('data-agent-action="contextUsage"')
+    expect(reportedHtml).toContain('>25%<')
+    expect(reportedHtml).not.toContain('上下文待上报')
   })
 })
 

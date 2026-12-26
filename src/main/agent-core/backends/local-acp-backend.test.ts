@@ -93,6 +93,24 @@ describe('text-only ACP runtime (agy)', () => {
     await expect(backend.sendMessage('hello', textOnly)).rejects.toThrow('ACP 实现不匹配')
     await backend.destroy()
   })
+
+  it('emits context_usage when the ACP server sends usage_update', async () => {
+    const { backend, events } = await fakeBackend()
+    await backend.sendMessage('USAGE', textOnly)
+    const usageEvent = events.find(
+      (e) => e.type === 'system' && (e.data as { subtype?: string })?.subtype === 'context_usage',
+    )
+    expect(usageEvent?.data).toMatchObject({
+      subtype: 'context_usage',
+      session_id: 'fake-session-1',
+      contextUsage: {
+        totalTokens: 16_000,
+        maxTokens: 200_000,
+        percentage: 8,
+      },
+    })
+    await backend.destroy()
+  })
 })
 
 const FAKE_AGY = `#!/usr/bin/env node
@@ -133,6 +151,9 @@ lines.on('line', (line) => {
         ]
       } })
       return
+    }
+    if (text.includes('USAGE')) {
+      update(sid, { sessionUpdate: 'usage_update', used: 16000, size: 200000 })
     }
     update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'cwd=' + process.cwd() } })
     send({ jsonrpc: '2.0', id: pendingPromptId, result: { stopReason: 'end_turn' } })

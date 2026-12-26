@@ -39,7 +39,7 @@ export class OpenCodeBackend extends AcpChatBackend {
     let usage: import('../../../shared/model-usage').ModelUsageObserver | undefined
     let complete = false
     let text = ''
-    const map = this.createUpdateMapper()
+    const map = this.createUpdateMapper(() => lease.model)
     const update = ({ sessionId, update: u }: SessionNotification) => {
       if (!session || sessionId !== session.sessionId || signal.aborted) return
       text += map(u)

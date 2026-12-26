@@ -52,6 +52,18 @@ export function supportsManualCompaction(binding?: AgentRuntimeBinding | null): 
   )
 }
 
+/**
+ * Runtimes whose Studio-owned backend reliably reports context window usage
+ * (Claude SDK getContextUsage, Codex thread/tokenUsage/updated).
+ * Other runtimes (e.g. ACP backends whose CLI may not emit usage_update) only show
+ * the context usage indicator once an actual snapshot arrives.
+ */
+export function supportsContextUsageReporting(binding?: AgentRuntimeBinding | null): boolean {
+  return (
+    binding?.kind === 'claude-local' || binding?.kind === 'claude-code' || binding?.kind === 'codex'
+  )
+}
+
 export function normalizeAgentRuntimeBinding(value: unknown): AgentRuntimeBinding {
   if (!value || typeof value !== 'object') return DEFAULT_AGENT_RUNTIME_BINDING
   const candidate = value as { kind?: unknown; implementationId?: unknown; selection?: unknown }
