@@ -23,6 +23,51 @@ function emptyParagraph(node: JSONContent) {
   return node.type === 'paragraph' && !node.content?.length
 }
 
+const EMPHASIS_MARK_TYPES = new Set(['bold', 'italic', 'strike'])
+
+function shouldProtectSerializedUnicodeSpace(node: JSONContent): boolean {
+  if (!node.text || !/[^\S \t\r\n]/.test(node.text)) return false
+  const marks = node.marks ?? []
+  if (!marks.length) return true
+  if (marks.some((mark) => mark.type === 'code')) return true
+  return !marks.some((mark) => EMPHASIS_MARK_TYPES.has(mark.type))
+}
+
+function serializeWithProtectedUnicodeSpaces(
+  editor: Editor,
+  json: JSONContent,
+  reference?: string,
+): string {
+  const unicodeSpaces: string[] = []
+  let prefix: string | undefined
+  function maskUnicodeSpaces(node: JSONContent): JSONContent {
+    if (editor.schema.nodes[node.type ?? '']?.spec.code) return node
+    if (shouldProtectSerializedUnicodeSpace(node)) {
+      if (!prefix) {
+        prefix = 'CCLINKUSPACE'
+        const serialized = JSON.stringify(json)
+        while (serialized.includes(prefix) || reference?.includes(prefix)) prefix += 'X'
+      }
+      const next = node.text!.replace(/[^\S \t\r\n]/g, (space) => {
+        const index = unicodeSpaces.length
+        unicodeSpaces.push(space)
+        return `${prefix}${index}E`
+      })
+      return next === node.text ? node : { ...node, text: next }
+    }
+    if (!node.content) return node
+    const content = node.content.map(maskUnicodeSpaces)
+    return content.some((child, i) => child !== node.content![i]) ? { ...node, content } : node
+  }
+  const masked = maskUnicodeSpaces(json)
+  const source = editor.markdown!.serialize(masked)
+  if (!prefix || !unicodeSpaces.length) return source
+  return source.replace(
+    new RegExp(`${prefix}(\\d+)E`, 'g'),
+    (_, index: string) => unicodeSpaces[Number(index)] ?? _,
+  )
+}
+
 /** Serialize literal dollars as text and TeX as TeX, including after an unrelated edit.
  * Tiptap's Markdown writer escapes inline Markdown punctuation but does not escape dollars. */
 export function serializeMarkdownEditorDocument(
@@ -77,8 +122,8 @@ export function serializeMarkdownEditorDocument(
     }
     return result
   }
-  if (!editor.markdown || !nativeMath)
-    return normalize(editor.markdown ? editor.markdown.serialize(json) : editor.getMarkdown())
+  if (!editor.markdown) return normalize(editor.getMarkdown())
+  if (!nativeMath) return normalize(serializeWithProtectedUnicodeSpaces(editor, json, reference))
   let placeholder: string | undefined
   function maskDollars(node: JSONContent): JSONContent {
     if (
@@ -101,7 +146,7 @@ export function serializeMarkdownEditorDocument(
     const content = node.content.map(maskDollars)
     return content.some((child, i) => child !== node.content![i]) ? { ...node, content } : node
   }
-  const source = editor.markdown.serialize(maskDollars(json))
+  const source = serializeWithProtectedUnicodeSpaces(editor, maskDollars(json), reference)
   return normalize(placeholder ? source.replaceAll(placeholder, '\\$') : source)
 }
 

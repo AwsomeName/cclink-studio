@@ -92,9 +92,9 @@ export interface MarkdownSourceRange {
 }
 
 const FENCE_START = /^ {0,3}(`{3,}|~{3,})\s*([^`]*)$/
-const HEADING = /^ {0,3}#{1,6}\s+/
+const HEADING = /^ {0,3}#{1,6}[ \t]+/
 const HORIZONTAL_RULE = /^ {0,3}((\*\s*){3,}|(-\s*){3,}|(_\s*){3,})$/
-const LIST_ITEM = /^(\s*)([-+*]|\d+[.)])\s+/
+const LIST_ITEM = /^([ \t]*)([-+*]|\d+[.)])[ \t]+/
 const TABLE_DELIMITER = /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/
 const BLOCKQUOTE = /^ {0,3}>/
 const BLOCK_HTML = /^\s*<(?:!--|\/?[A-Za-z][A-Za-z0-9:-]*(?:\s|>|\/))/
@@ -380,7 +380,7 @@ interface MarkdownCriticalStructureSignature {
   taskItems: string[]
   images: Array<{ source: string; alt: string; title: string }>
   imageWidths: number[]
-  links: Array<{ destination: string; title: string }>
+  links: Array<{ destination: string; title: string; text: string }>
   mathExpressions: Array<{ display: boolean; content: string }>
   inlineMarks: string[]
   textContent: string[]
@@ -515,13 +515,17 @@ function criticalStructureSignature(source: string): MarkdownCriticalStructureSi
  * punctuation, which previously made an unchanged email address look like a
  * newly inserted link and forced the document into read-only protection.
  */
-function extractMarkdownLinks(source: string): Array<{ destination: string; title: string }> {
-  const links: Array<{ destination: string; title: string }> = []
+function extractMarkdownLinks(
+  source: string,
+): Array<{ destination: string; title: string; text: string }> {
+  const links: Array<{ destination: string; title: string; text: string }> = []
   marked.walkTokens(marked.lexer(source), (token) => {
     if (token.type !== 'link') return
+    const inline = markdownStructureParser.parseInline(token.text ?? '', {})[0]
     links.push({
       destination: normalizeMarkdownDestination(token.href),
       title: token.title ?? '',
+      text: inline ? markdownInlineText(inline.children ?? []) : (token.text ?? ''),
     })
   })
   return links
@@ -579,17 +583,23 @@ function markdownInlineMarks(tokens: Array<{ type: string; content: string }>): 
     }
   }
   return runs
-    .map(([key, text]) => [key, text.replace(/\s+/g, ' ').trim()] as const)
+    .map(([key, text]) => {
+      if (key === 'code') return [key, text] as const
+      return [
+        key,
+        text.replace(/[ \t\r\n]+/g, ' ').replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''),
+      ] as const
+    })
     .filter(([, text]) => text.length > 0)
     .map(([key, text]) => `${key}:${text}`)
 }
 
 function stripTaskMarkerFromInlineText(value: string): string {
-  return value.replace(/^\[[ xX]\](?:\s+|$)/, '')
+  return value.replace(/^\[[ xX]\](?:[ \t]+|$)/, '')
 }
 
 function markdownTaskItemState(line: string): string | undefined {
-  return /^((?:(?: {0,3}>)[ \t]?)*)([ \t]*)[-+*]\s+\[([ xX])\](?:\s+|$)/
+  return /^((?:(?: {0,3}>)[ \t]?)*)([ \t]*)[-+*][ \t]+\[([ xX])\](?:[ \t]+|$)/
     .exec(line)?.[3]
     ?.toLowerCase()
 }
@@ -793,7 +803,7 @@ function normalizeMarkdownTaskListIndentation(source: string): string {
     const ordered = token.markup === '.' || token.markup === ')'
     const sourceMarker = match[3]
     const marker = ordered ? sourceMarker.replace(/\)$/, '.') : '-'
-    const taskItem = !ordered && /^\[[ xX]\](?:\s+|$)/.test(match[5])
+    const taskItem = !ordered && /^\[[ xX]\](?:[ \t]+|$)/.test(match[5])
     if (taskItem) {
       // Tiptap's task tokenizer uses two literal spaces per logical list level.
       // Its ordered-list tokenizer removes two spaces rather than the marker's
@@ -841,7 +851,7 @@ function promoteOneSpaceNestedTaskItems(source: string): string {
           indent === ' ' &&
           hasTopLevelBulletParent &&
           quotePrefix === activeQuotePrefix &&
-          /^\[[ xX]\](?:\s+|$)/.test(content)
+          /^\[[ xX]\](?:[ \t]+|$)/.test(content)
         ) {
           return `${quotePrefix}  ${marker}${separator}${content}`
         }
@@ -874,7 +884,7 @@ function normalizeEmptyTaskListItems(source: string): string {
   return lines
     .map((line, index) => {
       if (codeLines.has(index)) return line
-      return /^(\s*[-+*]\s+\[[ xX]\])$/.test(line) ? `${line} ` : line
+      return /^([ \t]*[-+*][ \t]+\[[ xX]\])$/.test(line) ? `${line} ` : line
     })
     .join('\n')
 }
@@ -899,7 +909,7 @@ function expandSameLineListHeadings(source: string): string {
         return line
       }
 
-      const match = /^(\s*)([-+*]|\d+[.)])(\s+)(#{1,6})(\s+)(.*)$/.exec(line)
+      const match = /^([ \t]*)([-+*]|\d+[.)])([ \t]+)(#{1,6})([ \t]+)(.*)$/.exec(line)
       if (!match) return line
       const [, indent, marker, separator, heading, headingSeparator, content] = match
       const continuationIndent = indent + ' '.repeat(marker.length + separator.length)
@@ -1145,11 +1155,146 @@ function compactFlatList(text: string): string {
     : text
 }
 
+function maskMathExpressions(source: string, masked: string): string {
+  const expressions = scanMathExpressions(masked)
+  if (!expressions.length) return masked
+  let result = ''
+  let cursor = 0
+  for (const { start, end } of expressions) {
+    result += masked.slice(cursor, start)
+    result += source.slice(start, end).replace(/[^\n]/g, ' ')
+    cursor = end
+  }
+  return result + masked.slice(cursor)
+}
+
+function encodeUnicodeSpaceRun(line: string, maskLine: string, start: number, end: number): string {
+  let out = ''
+  for (let i = start; i < end; i++) {
+    const ch = line[i]
+    if (/[^\S \t\r\n]/.test(ch) && /[^\S \t\r\n]/.test(maskLine[i])) {
+      // A literal backslash right before a non-ASCII space would escape `&` once encoded.
+      if (isEscapedAt(line, i)) out += '\\'
+      out += `&#${ch.charCodeAt(0)};`
+    } else {
+      out += ch
+    }
+  }
+  return out
+}
+
+function blockProseStart(line: string, isAtxHeading: boolean): number {
+  let pos = 0
+  while (pos < line.length) {
+    const rest = line.slice(pos)
+    const quote = /^ {0,3}>[ \t]?/.exec(rest)
+    if (quote) {
+      pos += quote[0].length
+      continue
+    }
+    const list = /^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\](?:[ \t]+|$))?/.exec(rest)
+    if (list) {
+      pos += list[0].length
+      continue
+    }
+    if (isAtxHeading) {
+      const heading = /^ {0,3}#{1,6}[ \t]+/.exec(rest)
+      if (heading) {
+        pos += heading[0].length
+        break
+      }
+    }
+    break
+  }
+  while (pos < line.length && (line[pos] === ' ' || line[pos] === '\t')) pos++
+  return pos
+}
+
+function blockProseEnd(line: string, start: number, isAtxHeading: boolean): number {
+  let end = line.length
+  if (isAtxHeading) {
+    const closing = /[ \t]+#+[ \t]*$/.exec(line.slice(start))
+    if (closing) end = start + closing.index
+  }
+  while (end > start && (line[end - 1] === ' ' || line[end - 1] === '\t')) end--
+  return end
+}
+
+/**
+ * Marked trims heading edges with JS `.trim()` and splits list tails on Unicode `\s`,
+ * while CommonMark (and markdown-it) keeps non-ASCII spaces such as NBSP and U+3000.
+ * Encode only non-ASCII spaces at prose boundaries of non-code, non-table inline lines
+ * so `MarkdownEntity` decodes them back without disturbing code, math, URLs or escapes.
+ */
+function preserveBlockEdgeUnicodeSpaces(text: string): string {
+  if (!/[^\S \t\r\n]/.test(text)) return text
+  const tokens = markdownStructureParser.parse(text, {})
+  const inlineLines = new Set<number>()
+  const atxHeadingLines = new Set<number>()
+  let tableDepth = 0
+  for (const token of tokens) {
+    if (token.type === 'table_open') {
+      tableDepth++
+      continue
+    }
+    if (token.type === 'table_close') {
+      tableDepth = Math.max(0, tableDepth - 1)
+      continue
+    }
+    if (tableDepth > 0) continue
+    if (token.type === 'heading_open' && token.markup.startsWith('#') && token.map) {
+      atxHeadingLines.add(token.map[0])
+    } else if (token.type === 'inline' && token.map) {
+      for (let line = token.map[0]; line < token.map[1]; line++) inlineLines.add(line)
+    }
+  }
+  if (!inlineLines.size) return text
+  const codeMasked = maskInlineCode(maskFencedBlocks(text, scanMarkdownBlocks(text)))
+  const safeMask = maskMathExpressions(text, codeMasked)
+  const lines = text.split('\n')
+  const maskLines = safeMask.split('\n')
+  let changed = false
+  for (const index of inlineLines) {
+    const line = lines[index]
+    const maskLine = maskLines[index]
+    if (!line || !maskLine || !/[^\S \t\r\n]/.test(maskLine)) continue
+    const isAtxHeading = atxHeadingLines.has(index)
+    const start = blockProseStart(line, isAtxHeading)
+    const end = blockProseEnd(line, start, isAtxHeading)
+    if (start >= end) continue
+    let leadEnd = start
+    while (leadEnd < end && /[^\S\r\n]/.test(maskLine[leadEnd])) leadEnd++
+    let trailStart = end
+    while (trailStart > leadEnd && /[^\S\r\n]/.test(maskLine[trailStart - 1])) trailStart--
+    const hasLead = leadEnd > start && /[^\S \t\r\n]/.test(maskLine.slice(start, leadEnd))
+    const hasTrail = trailStart < end && /[^\S \t\r\n]/.test(maskLine.slice(trailStart, end))
+    if (!hasLead && !hasTrail) continue
+    const updated =
+      line.slice(0, start) +
+      (hasLead
+        ? encodeUnicodeSpaceRun(line, maskLine, start, leadEnd)
+        : line.slice(start, leadEnd)) +
+      line.slice(leadEnd, trailStart) +
+      (hasTrail
+        ? encodeUnicodeSpaceRun(line, maskLine, trailStart, end)
+        : line.slice(trailStart, end)) +
+      line.slice(end)
+    if (updated !== line) {
+      lines[index] = updated
+      changed = true
+    }
+  }
+  return changed ? lines.join('\n') : text
+}
+
 export function prepareMarkdownEditorBlock(text: string, supportsEntities: boolean): string {
   // Whitespace such as NBSP is paragraph content. Tiptap trims it unless encoded.
   if (supportsEntities && /^[^\S\r\n]+$/.test(text)) return encodeCellEdges(text)
+  const protectedText = supportsEntities ? preserveBlockEdgeUnicodeSpaces(text) : text
   // Keep editable paragraphs wherever Tiptap can represent them without artifacts.
-  return /^[-+*] /.test(text) && /\n(?:[ \t]*\n){4}/.test(text) ? compactFlatList(text) : text
+  return /^[-+*] /.test(protectedText) && /\n(?:[ \t]*\n){4}/.test(protectedText)
+    ? compactFlatList(protectedText)
+    : protectedText
 }
 
 /** Compare rendered markup without discarding edits to whitespace (memoized on every edit). */
@@ -1612,7 +1757,7 @@ function consumeList(lines: string[], start: number): number {
   let index = start + 1
   while (index < lines.length) {
     const line = lines[index]
-    if (LIST_ITEM.test(line) || isBlank(line) || /^\s{2,}\S/.test(line)) {
+    if (LIST_ITEM.test(line) || isBlank(line) || /^[ \t]{2,}\S/.test(line)) {
       index += 1
       continue
     }
@@ -1653,7 +1798,7 @@ function offsetToLineColumn(source: string, offset: number): { line: number; col
 }
 
 function isBlank(line: string): boolean {
-  return line.trim() === ''
+  return /^[ \t]*$/.test(line)
 }
 
 function clamp(value: number, min: number, max: number): number {
