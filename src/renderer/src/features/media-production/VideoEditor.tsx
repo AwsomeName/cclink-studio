@@ -1531,10 +1531,30 @@ export function VideoEditor({
                           nextScenes[index],
                           nextScenes[index - 1],
                         ]
+                        const ordered = nextScenes.map((s, order) => ({ ...s, order }))
+                        const orderOf = new Map(ordered.map((s) => [s.id, s.order]))
+                        const nextOutline = options.outline
+                          ? {
+                              ...options.outline,
+                              chapters: [...options.outline.chapters].sort((a, b) => {
+                                const minA = Math.min(
+                                  ...(a.sceneIds?.map((id) => orderOf.get(id) ?? 999) ?? [999]),
+                                )
+                                const minB = Math.min(
+                                  ...(b.sceneIds?.map((id) => orderOf.get(id) ?? 999) ?? [999]),
+                                )
+                                return minA - minB
+                              }),
+                            }
+                          : undefined
                         commitSlice(
                           {
-                            scenes: nextScenes.map((s, order) => ({ ...s, order })),
-                            settings: { ...options, selectedScene: index - 1 },
+                            scenes: ordered,
+                            settings: {
+                              ...options,
+                              selectedScene: index - 1,
+                              ...(nextOutline ? { outline: nextOutline } : {}),
+                            },
                           },
                           true,
                         )
@@ -1554,10 +1574,30 @@ export function VideoEditor({
                           nextScenes[index],
                           nextScenes[index + 1],
                         ]
+                        const ordered = nextScenes.map((s, order) => ({ ...s, order }))
+                        const orderOf = new Map(ordered.map((s) => [s.id, s.order]))
+                        const nextOutline = options.outline
+                          ? {
+                              ...options.outline,
+                              chapters: [...options.outline.chapters].sort((a, b) => {
+                                const minA = Math.min(
+                                  ...(a.sceneIds?.map((id) => orderOf.get(id) ?? 999) ?? [999]),
+                                )
+                                const minB = Math.min(
+                                  ...(b.sceneIds?.map((id) => orderOf.get(id) ?? 999) ?? [999]),
+                                )
+                                return minA - minB
+                              }),
+                            }
+                          : undefined
                         commitSlice(
                           {
-                            scenes: nextScenes.map((s, order) => ({ ...s, order })),
-                            settings: { ...options, selectedScene: index + 1 },
+                            scenes: ordered,
+                            settings: {
+                              ...options,
+                              selectedScene: index + 1,
+                              ...(nextOutline ? { outline: nextOutline } : {}),
+                            },
                           },
                           true,
                         )
@@ -1678,9 +1718,14 @@ export function VideoEditor({
                         min={0}
                         step={0.1}
                         value={clip.start}
-                        onChange={(e) =>
-                          editScene({ clip: { ...clip, start: Number(e.target.value) } })
-                        }
+                        onChange={(e) => {
+                          const raw = Number(e.target.value)
+                          if (!Number.isFinite(raw)) return
+                          const nextStart = Math.max(0, rounded(raw))
+                          editScene({
+                            clip: trimClip(clip, nextStart, nextStart + scene.durationSeconds),
+                          })
+                        }}
                       />
                     </label>
                   )}
@@ -1691,7 +1736,15 @@ export function VideoEditor({
                       step={0.1}
                       min={0.1}
                       value={scene.durationSeconds}
-                      onChange={(e) => editScene({ durationSeconds: Number(e.target.value) })}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value)
+                        if (!Number.isFinite(raw)) return
+                        const nextDuration = Math.max(0.1, rounded(raw))
+                        editScene({
+                          durationSeconds: nextDuration,
+                          clip: trimClip(clip, clip.start, clip.start + nextDuration),
+                        })
+                      }}
                     />
                   </label>
                   <label className="wide">
@@ -1719,14 +1772,20 @@ export function VideoEditor({
                       cursor >= scene.durationSeconds ||
                       cues.some((c) => c.at === rounded(playhead))
                     }
-                    onClick={() =>
+                    onClick={() => {
+                      const maxAt = Math.max(
+                        clip.start,
+                        rounded(clip.start + scene.durationSeconds - 0.1),
+                      )
+                      const safeAt = Math.max(clip.start, Math.min(maxAt, rounded(playhead)))
+                      if (cues.some((c) => c.at === safeAt)) return
                       editScene({
                         clip: {
                           ...clip,
                           cues: [
                             ...cues,
                             {
-                              at: rounded(playhead),
+                              at: safeAt,
                               text: '新字幕',
                               region: '画面' as const,
                               checked: false,
@@ -1734,7 +1793,7 @@ export function VideoEditor({
                           ].sort((a, b) => a.at - b.at),
                         },
                       })
-                    }
+                    }}
                   >
                     ＋ 在当前时间点添加证据字幕
                   </button>
