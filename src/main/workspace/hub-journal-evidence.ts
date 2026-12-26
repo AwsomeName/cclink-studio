@@ -890,7 +890,9 @@ export async function collectEvidence(
               const item = repoSummary.safeParse(entry).data
               const match =
                 item && targets.find((s) => s.repo.toLowerCase() === item.repo.toLowerCase())
-              if (match) match.summary = cleanLine(item.summary, 600)
+              if (match && !(match.status === '无新提交' && match.lastUpdate?.date !== date)) {
+                match.summary = cleanLine(item.summary, 600)
+              }
             }
             synthesis = {
               at: Date.now(),

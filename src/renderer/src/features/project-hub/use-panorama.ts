@@ -517,17 +517,32 @@ export function usePanorama(
     const id = seq.current
     setSaving(true)
     setMessage('')
+    if (view.rulesPath) {
+      const saved = await saveJournalDocument(view.rulesPath)
+      if (id !== seq.current) return
+      if (!saved) {
+        setSaving(false)
+        setMessage('生成规则存在未处理的保存错误或外部冲突，请先处理后再恢复默认。')
+        return
+      }
+    }
     const next = await request({ kind: 'reset-rules', date: selected || view.today })
     if (id !== seq.current) return
     setSaving(false)
     if (!next) return
-    if (next.rulesPath) {
-      await useEditorStore
+    let reloaded = true
+    if (next.rulesPath && useEditorStore.getState().files[next.rulesPath]) {
+      reloaded = await useEditorStore
         .getState()
         .reloadFile(next.rulesPath)
-        .catch(() => {})
+        .then(() => true)
+        .catch(() => false)
     }
     publish(next, selected || view.today)
+    if (!reloaded) {
+      setMessage('已恢复磁盘默认规则，但编辑器检测到新输入，请确认是否重新载入磁盘版本。')
+      return
+    }
     useToastStore.getState().show('已恢复默认生成规则', 'success')
   }, [view, request, selected, publish])
 

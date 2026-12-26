@@ -441,7 +441,7 @@ function JournalBody({
   )
   const rulesExtra = (
     <>
-      {!!day && v.policy.repos.length > 0 && (
+      {v.policy.repos.length > 0 && (
         <button
           type="button"
           className="toolbar-context-command pj-rules-run"

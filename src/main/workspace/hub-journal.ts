@@ -489,7 +489,7 @@ export class HubJournal {
               commits: prior.commits,
               changedFiles: row.changedFiles?.length ? row.changedFiles : prior.changedFiles,
               summary: row.summary || prior.summary,
-              lastUpdate: row.summary ? row.lastUpdate : prior.lastUpdate,
+              lastUpdate: prior.lastUpdate ?? row.lastUpdate,
             }
           }
           if (row.status === '有更新' || row.status === '首次读取' || row.status === '部分记录') {
