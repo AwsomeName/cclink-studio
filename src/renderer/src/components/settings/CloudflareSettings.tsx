@@ -106,7 +106,7 @@ export function CloudflareSettings({
     void run({ action: 'save', alias, account, token: token.trim() || undefined, verify })
   const disabled = busy || !loaded || !writable
   return (
-    <div className="connections-detail">
+    <div className="connections-detail mc-card connections-card">
       <div className="connections-detail-heading">
         <h2>Cloudflare</h2>
         <span className={'connections-status ' + (current?.verified ? 'success' : '')}>
@@ -121,142 +121,158 @@ export function CloudflareSettings({
                   : '未配置'}
         </span>
       </div>
-      <p className="connections-description">
-        在本机管理连接。在项目的「全部 → 云服务」中关联资源、查看状态和部署。
-      </p>
-      <fieldset className="connections-form" disabled={disabled || confirm}>
-        {accounts.length > 0 && (
-          <label>
-            连接
-            <select
-              disabled={dirty}
-              value={selected}
-              onChange={(e) => choose(accounts.find((a) => a.account === e.target.value))}
-            >
-              {accounts.map((a) => (
-                <option key={a.account} value={a.account}>
-                  {a.alias} · {a.account.slice(-8)}
-                </option>
-              ))}
-              <option value="">＋ 添加账户</option>
-            </select>
-          </label>
-        )}
-        <label>
-          连接别名
-          <input
-            maxLength={80}
-            placeholder="例如，星河团队"
-            value={alias}
-            onChange={(e) => setAlias(e.target.value)}
-          />
-        </label>
-        <label>
-          Cloudflare 账户 ID
-          <input
-            disabled={!!selected}
-            maxLength={32}
-            autoComplete="off"
-            placeholder="控制台中的 32 位 Account ID"
-            value={account}
-            onChange={(e) => setAccount(e.target.value.trim().toLowerCase())}
-          />
-        </label>
-        {!selected && accounts.some((a) => a.account === account) && (
-          <p role="alert">该账户已存在，请撤销输入后选择已有连接。</p>
-        )}
-        <label>
-          API Token
-          <input
-            type="password"
-            autoComplete="off"
-            maxLength={512}
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder={
-              current?.configured ? '已保存 · 填写新 Token 可更换' : '输入 Cloudflare API Token'
-            }
-          />
-        </label>
-      </fieldset>
-      <p className="connections-usage">
-        按需授予 Workers Scripts、Pages 或 D1 读取权限。验证只读取资源列表。部署使用项目 GitHub
-        Actions，云端写入密钥由项目流水线管理。
-      </p>
-      {current && (
+      <div className="connections-card-body">
         <p className="connections-description">
-          {current.projects} 个项目使用
-          {current.verified &&
-            ' · 可读取 ' +
-              current.access.join('、') +
-              ' · 上次验证 ' +
-              new Date(current.verified).toLocaleString()}
+          在本机管理连接。在项目的「全部 → 云服务」中关联资源、查看状态和部署。
         </p>
-      )}
-      {!writable && <p role="alert">本机凭证存储暂不可写</p>}
-      {message && (
-        <p role="status" className="connections-feedback">
-          {message}
+        <fieldset className="connections-form" disabled={disabled || confirm}>
+          {accounts.length > 0 && (
+            <label>
+              连接
+              <select
+                disabled={dirty}
+                value={selected}
+                onChange={(e) => choose(accounts.find((a) => a.account === e.target.value))}
+              >
+                {accounts.map((a) => (
+                  <option key={a.account} value={a.account}>
+                    {a.alias} · {a.account.slice(-8)}
+                  </option>
+                ))}
+                <option value="">＋ 添加账户</option>
+              </select>
+            </label>
+          )}
+          <label>
+            连接别名
+            <input
+              maxLength={80}
+              placeholder="例如，星河团队"
+              value={alias}
+              onChange={(e) => setAlias(e.target.value)}
+            />
+          </label>
+          <label>
+            Cloudflare 账户 ID
+            <input
+              disabled={!!selected}
+              maxLength={32}
+              autoComplete="off"
+              placeholder="控制台中的 32 位 Account ID"
+              value={account}
+              onChange={(e) => setAccount(e.target.value.trim().toLowerCase())}
+            />
+          </label>
+          {!selected && accounts.some((a) => a.account === account) && (
+            <p role="alert">该账户已存在，请撤销输入后选择已有连接。</p>
+          )}
+          <label>
+            API Token
+            <input
+              type="password"
+              autoComplete="off"
+              maxLength={512}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder={
+                current?.configured ? '已保存 · 填写新 Token 可更换' : '输入 Cloudflare API Token'
+              }
+            />
+          </label>
+        </fieldset>
+        <p className="connections-usage">
+          按需授予 Workers Scripts、Pages 或 D1 读取权限。验证只读取资源列表。部署使用项目 GitHub
+          Actions，云端写入密钥由项目流水线管理。
         </p>
-      )}
-      {confirm ? (
-        <>
-          <p>
-            删除密钥将暂停 {current?.projects}{' '}
-            个项目的访问。保留项目关联和云端资源。若已同步记忆，请先在「我的空间 →
-            记忆」撤回。删除密钥后旧副本仍可能可读。
+        {current && (
+          <p className="connections-description">
+            {current.projects} 个项目使用
+            {current.verified &&
+              ' · 可读取 ' +
+                current.access.join('、') +
+                ' · 上次验证 ' +
+                new Date(current.verified).toLocaleString()}
           </p>
-          <div className="connections-actions">
-            <button className="settings-secondary-btn" disabled={busy} onClick={() => ask(false)}>
-              取消
-            </button>
+        )}
+        {!writable && <p role="alert">本机凭证存储暂不可写</p>}
+        {message && (
+          <p role="status" className="connections-feedback">
+            {message}
+          </p>
+        )}
+      </div>
+      {confirm && (
+        <div className="mc-confirm-bar" role="alert">
+          <div className="mc-confirm-text">
+            <strong>确认删除 Cloudflare 密钥？</strong>
+            <small>
+              将暂停 {current?.projects} 个项目的访问，保留项目关联和云端资源。若已同步记忆，请先在「我的空间 → 记忆」撤回。
+            </small>
+          </div>
+          <div className="mc-inline">
             <button
+              type="button"
               disabled={disabled}
-              className="connections-delete"
+              className="mc-danger-solid mc-btn-sm"
               onClick={() => void run({ action: 'disconnect', account })}
             >
               确认删除密钥
             </button>
-          </div>
-        </>
-      ) : (
-        <div className="connections-actions">
-          <button
-            className="connections-primary"
-            disabled={disabled || !valid}
-            onClick={() => save(true)}
-          >
-            {current?.configured && !dirty ? '验证连接' : '保存并验证'}
-          </button>
-          {!current?.verified && (
             <button
-              className="settings-secondary-btn"
-              disabled={disabled || !valid || !dirty}
-              onClick={() => save(false)}
-            >
-              仅保存
-            </button>
-          )}
-          {dirty && (
-            <button
-              className="settings-secondary-btn"
+              type="button"
+              className="mc-btn-sm"
               disabled={busy}
-              onClick={() => choose(current)}
+              onClick={() => ask(false)}
             >
-              撤销输入
+              取消
             </button>
-          )}
+          </div>
+        </div>
+      )}
+      <div className="connections-card-foot">
+        <div>
           {current?.configured && (
             <button
-              disabled={disabled || dirty}
-              className="connections-delete"
+              type="button"
+              disabled={disabled || dirty || confirm}
+              className="mc-remove mc-btn-sm"
               onClick={() => ask(true)}
             >
               删除密钥
             </button>
           )}
         </div>
-      )}
+        <div className="mc-inline">
+          {dirty && (
+            <button
+              type="button"
+              className="mc-btn-sm"
+              disabled={busy || confirm}
+              onClick={() => choose(current)}
+            >
+              撤销输入
+            </button>
+          )}
+          {!current?.verified && (
+            <button
+              type="button"
+              className="mc-btn-sm"
+              disabled={disabled || !valid || !dirty || confirm}
+              onClick={() => save(false)}
+            >
+              仅保存
+            </button>
+          )}
+          <button
+            type="button"
+            className="mc-primary mc-btn-sm"
+            disabled={disabled || !valid || confirm}
+            onClick={() => save(true)}
+          >
+            {current?.configured && !dirty ? '验证连接' : '保存并验证'}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

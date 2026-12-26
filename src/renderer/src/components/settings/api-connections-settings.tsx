@@ -10,15 +10,13 @@ import {
 import { SUPPORTED_AGENT_PROVIDERS } from '@shared/settings-constants'
 import type { CredentialMetadata, CredentialServiceStatus } from '@shared/ipc/credentials'
 import type { ClaudeRuntimeSelection } from '@shared/claude-runtime'
-import { CODEX_DIAGNOSTIC_LABELS } from '@shared/codex-runtime'
 import { useAgentStore } from '../../stores/agent-store'
-import { useUIStore } from '../../stores/ui-store'
 import { captureActiveWorkspaceTarget } from '../../stores/workspace-store'
 import { createConversationRuntimeForWorkspace } from '../../features/agent-conversations/view-model'
 import { resumeDiarySyncAfterAccountChange } from '../../features/workspace-open/DiarySyncStatus'
 import { resumeProjectSyncAfterAccountChange } from '../../features/project-sync/project-sync-view-state'
 import { revealAgentChatAndFocus } from '../../features/agent-conversations/project-conversations'
-import { IconDatabase, IconRobot } from '../common/Icons'
+import { IconDatabase } from '../common/Icons'
 import { WEB_SEARCH_OWN_CREDENTIAL_ID } from '@shared/web-search/web-search-types'
 import { OPEN_CODE_KEY } from '@shared/opencode'
 
@@ -101,7 +99,7 @@ const SERVICES = [
   {
     id: 'cloudflare',
     name: 'Cloudflare',
-    group: '开发服务',
+    group: '云服务',
     credential: '',
     description: '配置 Cloudflare 账户和 API Token。',
     usage: '在项目中添加云服务。',
@@ -117,14 +115,22 @@ const SERVICES = [
 ] as const
 export type ConnectionServiceId = (typeof SERVICES)[number]['id']
 
+export const MEDIA_CLOUD_SERVICE_IDS = ['meshy', 'jimeng', 'pexels', 'cloudflare'] as const
+export type MediaCloudServiceId = (typeof MEDIA_CLOUD_SERVICE_IDS)[number]
+
+export function isMediaCloudService(value: unknown): value is MediaCloudServiceId {
+  return MEDIA_CLOUD_SERVICE_IDS.some((item) => item === value)
+}
+
 export function isConnectionService(value: unknown): value is ConnectionServiceId {
   return SERVICES.some((item) => item.id === value)
 }
 
 export function connectionServiceFromSection(section?: string): ConnectionServiceId {
   if (section === 'image-generation') return 'meshy'
+  if (section === 'connections:claude-advanced') return 'claude'
   const service = section?.split(':')[1]
-  return isConnectionService(service) ? service : 'claude'
+  return isConnectionService(service) ? service : 'meshy'
 }
 
 function connectionIdentity(
@@ -159,7 +165,7 @@ function runtimeSelection(settings: AppSettings): ClaudeRuntimeSelection {
 interface Props {
   service: ConnectionServiceId
   busy: boolean
-  onSelectService: (service: ConnectionServiceId) => void
+  onSelectService: (service: MediaCloudServiceId) => void
   onBusyChange: (busy: boolean) => void
   onDirtyChange: (dirty: boolean) => void
   settings: AppSettings
@@ -167,16 +173,16 @@ interface Props {
   storageStatus: CredentialServiceStatus | null
   onRefresh: () => Promise<void>
   onComponents: () => void
-  runtimeSettings: ReactNode
-  storageSettings: ReactNode
+  runtimeSettings?: ReactNode
 }
 
 export function ApiConnectionsSettings(props: Props): React.ReactElement {
-  const { service, busy } = props
-  const [codexBusy, setCodexBusy] = useState(false)
-  const [codexMessage, setCodexMessage] = useState(
-    '使用本机 Codex 的 ChatGPT 登录；无需填写 API Key。',
-  )
+  const { busy } = props
+  const activeService: MediaCloudServiceId = isMediaCloudService(props.service)
+    ? props.service
+    : 'meshy'
+  const visibleServices = SERVICES.filter((item) => isMediaCloudService(item.id))
+
   useEffect(() => {
     const refresh = (): void => {
       if (!busy) void props.onRefresh()
@@ -186,114 +192,88 @@ export function ApiConnectionsSettings(props: Props): React.ReactElement {
   }, [busy, props.onRefresh])
 
   return (
-    <section className="api-connections" aria-label="API Key 与连接">
-      <header className="connections-header">
+    <section className="api-connections mc" aria-label="素材与云服务">
+      <header className="mc-row mc-header">
         <div>
-          <h1>其他服务连接</h1>
-          <p>选择要用的服务，填入密钥，再验证是否可用。</p>
+          <h1>素材与云服务</h1>
+          <small>配置图像、3D、素材检索及云服务密钥，与 Agent 大模型密钥相互独立。</small>
         </div>
-        <span>本机全局</span>
+        <span className="connections-scope-badge">本机全局</span>
       </header>
-      <div className="connections-account">
-        <IconRobot size={24} />
-        <div>
-          <div className="connections-title-line">
-            <strong>Codex</strong>
-            <span className="connections-badge">默认 Agent</span>
-            <span className="connections-badge">账号登录</span>
-          </div>
-          <p role="status">{codexMessage}</p>
-        </div>
-        <button
-          type="button"
-          className="settings-secondary-btn"
-          disabled={codexBusy}
-          onClick={async () => {
-            setCodexBusy(true)
-            try {
-              const result = await window.cclinkStudio.diagnostics.probeCodex()
-              setCodexMessage(`${CODEX_DIAGNOSTIC_LABELS[result.state]} · ${result.message}`)
-            } catch {
-              setCodexMessage('本机登录检查失败，请稍后重试或查看诊断日志。')
-            } finally {
-              setCodexBusy(false)
-            }
-          }}
-        >
-          {codexBusy ? '检查中…' : '检查登录'}
-        </button>
-      </div>
-      <div className="connections-layout">
-        <nav className="connections-services" aria-label="选择服务">
-          {SERVICES.map((item, index) =>
-            item.id === 'opencode' || item.id === 'web-search' ? null : (
+      <div className="mc-layout connections-layout">
+        <nav className="mc-nav connections-services" aria-label="选择服务">
+          {visibleServices.map((item, index) => {
+            const configured =
+              item.id === 'cloudflare'
+                ? props.metadata.some((m) => m.id.startsWith('extension:cloudflare:'))
+                : props.storageStatus?.status === 'ready' &&
+                  props.metadata.some(
+                    (record) => record.id === item.credential && record.configured,
+                  )
+            const statusText =
+              item.id === 'cloudflare'
+                ? configured
+                  ? '已保存'
+                  : '未配置'
+                : props.storageStatus === null
+                  ? '正在读取…'
+                  : props.storageStatus.status !== 'ready'
+                    ? '凭证不可用'
+                    : configured
+                      ? '已保存'
+                      : '未配置'
+            return (
               <div key={item.id}>
-                {(index === 0 || SERVICES[index - 1].group !== item.group) && (
+                {(index === 0 || visibleServices[index - 1].group !== item.group) && (
                   <div className="connections-service-group">{item.group}</div>
                 )}
                 <button
                   type="button"
                   disabled={busy}
-                  ref={service === item.id ? revealSettingsItem : undefined}
-                  aria-pressed={service === item.id}
-                  className={service === item.id ? 'active' : ''}
-                  onClick={() => props.onSelectService(item.id)}
+                  ref={activeService === item.id ? revealSettingsItem : undefined}
+                  aria-pressed={activeService === item.id}
+                  className={activeService === item.id ? 'active' : ''}
+                  onClick={() => props.onSelectService(item.id as MediaCloudServiceId)}
                 >
-                  {item.name}
-                  <small>
-                    {item.id === 'cloudflare'
-                      ? props.metadata.some((m) => m.id.startsWith('extension:cloudflare:'))
-                        ? '已保存'
-                        : '未配置'
-                      : item.id === 'datasource'
-                        ? '按连接管理'
-                        : props.storageStatus === null
-                          ? '正在读取…'
-                          : props.storageStatus.status !== 'ready'
-                            ? '凭证不可用'
-                            : props.metadata.some(
-                                  (record) => record.id === item.credential && record.configured,
-                                )
-                              ? '已保存'
-                              : '未配置'}
+                  <b>{item.name}</b>
+                  <small className="mc-nav-sub">
+                    {configured && <span className="mc-dot-ok" aria-hidden="true" />}
+                    {statusText}
                   </small>
                 </button>
               </div>
-            ),
-          )}
+            )
+          })}
         </nav>
-        {service === 'cloudflare' ? (
-          <CloudflareSettings
-            busy={busy}
-            writable={props.storageStatus?.status === 'ready'}
-            setBusy={props.onBusyChange}
-            setDirty={props.onDirtyChange}
-            refresh={props.onRefresh}
-          />
-        ) : service === 'opencode' || service === 'web-search' ? (
-          <button type="button" onClick={() => props.onSelectService(service)}>
-            打开{service === 'opencode' ? 'Agent 与模型' : '联网搜索'}
-          </button>
-        ) : (
-          <ConnectionForm
-            key={service}
-            {...props}
-            service={service}
-            setBusy={props.onBusyChange}
-            setDirty={props.onDirtyChange}
-          />
-        )}
+        <div className="mc-detail">
+          {activeService === 'cloudflare' ? (
+            <CloudflareSettings
+              busy={busy}
+              writable={props.storageStatus?.status === 'ready'}
+              setBusy={props.onBusyChange}
+              setDirty={props.onDirtyChange}
+              refresh={props.onRefresh}
+            />
+          ) : (
+            <ServiceConnectionForm
+              key={activeService}
+              service={activeService}
+              busy={busy}
+              settings={props.settings}
+              metadata={props.metadata}
+              storageStatus={props.storageStatus}
+              onRefresh={props.onRefresh}
+              onComponents={props.onComponents}
+              setBusy={props.onBusyChange}
+              setDirty={props.onDirtyChange}
+            />
+          )}
+          <p className="connections-storage-note">
+            <IconDatabase size={14} />
+            密钥以明文保存在本机，不随工作空间同步。配置服务不需要登录 CCLink。
+          </p>
+        </div>
       </div>
-      <p className="connections-storage-note">
-        <IconDatabase size={14} />
-        密钥以明文保存在本机，不随工作空间同步。配置服务不需要登录 CCLink。
-      </p>
-      <details className="connections-advanced">
-        <summary>存储与高级管理</summary>
-        <fieldset className="connections-storage-controls" disabled={busy}>
-          {props.storageSettings}
-        </fieldset>
-      </details>
     </section>
   )
 }
@@ -305,7 +285,22 @@ type Feedback = {
   runtimeMissing?: boolean
 }
 
-function ConnectionForm({
+export interface ServiceConnectionFormProps {
+  service: Exclude<ConnectionServiceId, 'opencode' | 'web-search' | 'cloudflare' | 'datasource'>
+  busy: boolean
+  settings: AppSettings
+  metadata: CredentialMetadata[]
+  storageStatus: CredentialServiceStatus | null
+  onRefresh: () => Promise<void>
+  onComponents: () => void
+  runtimeSettings?: ReactNode
+  hideHeading?: boolean
+  hideRuntimeDetails?: boolean
+  setBusy: (busy: boolean) => void
+  setDirty: (dirty: boolean) => void
+}
+
+export function ServiceConnectionForm({
   service,
   busy: controlsBusy,
   settings,
@@ -314,13 +309,11 @@ function ConnectionForm({
   onRefresh,
   onComponents,
   runtimeSettings,
+  hideHeading = false,
+  hideRuntimeDetails = false,
   setBusy: reportBusy,
   setDirty: reportDirty,
-}: Props & {
-  service: ConnectionServiceId
-  setBusy: (busy: boolean) => void
-  setDirty: (dirty: boolean) => void
-}): React.ReactElement {
+}: ServiceConnectionFormProps): React.ReactElement {
   const item = SERVICES.find((entry) => entry.id === service)!
   const [provider, setProvider] = useState(settings.provider)
   const [url, setUrl] = useState(
@@ -597,31 +590,19 @@ function ConnectionForm({
   }
 
   return (
-    <div className="connections-detail">
-      <div className="connections-detail-heading">
-        <h2>{item.name}</h2>
-        {service !== 'datasource' && (
+    <div className="connections-detail mc-card connections-card">
+      {!hideHeading && (
+        <div className="connections-detail-heading">
+          <h2>{item.name}</h2>
           <span className={`connections-status ${verified ? 'success' : ''}`} role="status">
             {verified ? '✓ ' : ''}
             {busy ? '处理中…' : status}
           </span>
-        )}
-      </div>
-      <p className="connections-description">{item.description}</p>
-      {service === 'datasource' ? (
-        <>
-          <p className="connections-description">{item.usage}</p>
-          <button
-            type="button"
-            className="settings-secondary-btn"
-            onClick={() => useUIStore.getState().showPanel('data-sources')}
-          >
-            管理数据源连接
-          </button>
-        </>
-      ) : (
-        <>
-          <fieldset className="connections-form" disabled={busy || controlsBusy || !writable}>
+        </div>
+      )}
+      <div className="connections-card-body">
+        <p className="connections-description">{item.description}</p>
+        <fieldset className="connections-form" disabled={busy || controlsBusy || !writable}>
             {service === 'claude' && (
               <label>
                 模型服务商
@@ -801,50 +782,13 @@ function ConnectionForm({
           {!writable && (
             <p className="connections-feedback error" role="alert">
               {storageStatus?.status === 'conflict'
-                ? '凭证文件已被外部修改。请在“存储与高级管理”重新加载后再保存。'
+                ? '凭证文件已被外部修改。请在「服务商与密钥 → 本地凭证存储与高级维护」重新加载后再保存。'
                 : storageStatus?.message ||
                   (storageStatus
                     ? '本地凭证存储不可写，请检查存储状态。'
                     : '正在读取本地凭证状态…')}
             </p>
           )}
-          <div className="connections-actions">
-            {canTest && (
-              <button
-                type="button"
-                className="connections-primary"
-                disabled={busy || controlsBusy || !writable || !valid}
-                onClick={() => void perform(true)}
-              >
-                {busy ? '处理中…' : dirty || !configured ? '保存并验证' : '验证连接'}
-              </button>
-            )}
-            <button
-              type="button"
-              className={canTest ? 'settings-secondary-btn' : 'connections-primary'}
-              disabled={busy || controlsBusy || !writable || !valid || !dirty}
-              onClick={() => void perform(false)}
-            >
-              {canTest ? '仅保存' : '保存密钥'}
-            </button>
-            {configured && (
-              <button
-                type="button"
-                className="connections-delete"
-                disabled={busy || controlsBusy || !writable}
-                onClick={() => setConfirmRemove(true)}
-              >
-                删除密钥
-              </button>
-            )}
-          </div>
-          <p className="connections-field-note">
-            {service === 'claude'
-              ? '验证使用当前运行环境和模型发送一次最小请求，可能产生少量费用。'
-              : canTest
-                ? '验证只检查账号认证，不创建或修改远端仓库。'
-                : '当前无独立连接测试。保存只代表密钥已记录，请到对应功能实际使用。'}
-          </p>
           {feedback && (
             <div
               className={`connections-feedback ${feedback.kind === 'error' ? 'error' : verified ? 'success' : ''}`}
@@ -878,31 +822,14 @@ function ConnectionForm({
               )}
             </div>
           )}
-          {confirmRemove && (
-            <div className="connections-remove-confirm" role="alert">
-              <strong>删除 {item.name} 的密钥？</strong>
-              <p>{item.name} 后续调用将需要重新配置；其他服务和已有文件保留。</p>
-              <div className="connections-actions">
-                <button
-                  type="button"
-                  className="settings-danger-btn"
-                  disabled={busy || controlsBusy}
-                  onClick={() => void remove()}
-                >
-                  确认删除
-                </button>
-                <button
-                  type="button"
-                  className="settings-secondary-btn"
-                  disabled={busy || controlsBusy}
-                  onClick={() => setConfirmRemove(false)}
-                >
-                  取消
-                </button>
-              </div>
-            </div>
-          )}
-          {service === 'claude' && (
+          <p className="connections-field-note">
+            {service === 'claude'
+              ? '验证使用当前运行环境和模型发送一次最小请求，可能产生少量费用。'
+              : canTest
+                ? '验证只检查账号认证，不创建或修改远端仓库。'
+                : '当前无独立连接测试。保存只代表密钥已记录，请到对应功能实际使用。'}
+          </p>
+          {service === 'claude' && !hideRuntimeDetails && runtimeSettings && (
             <details className="connections-advanced">
               <summary>运行环境与兼容设置</summary>
               <fieldset className="connections-storage-controls" disabled={busy || controlsBusy}>
@@ -913,8 +840,67 @@ function ConnectionForm({
               </button>
             </details>
           )}
-        </>
+      </div>
+      {confirmRemove && (
+        <div className="mc-confirm-bar" role="alert">
+          <div className="mc-confirm-text">
+            <strong>删除 {item.name} 的密钥？</strong>
+            <small>{item.name} 后续调用将需要重新配置；其他服务和已有文件保留。</small>
+          </div>
+          <div className="mc-inline">
+            <button
+              type="button"
+              className="mc-danger-solid mc-btn-sm"
+              disabled={busy || controlsBusy}
+              onClick={() => void remove()}
+            >
+              确认删除
+            </button>
+            <button
+              type="button"
+              className="mc-btn-sm"
+              disabled={busy || controlsBusy}
+              onClick={() => setConfirmRemove(false)}
+            >
+              取消
+            </button>
+          </div>
+        </div>
       )}
+      <div className="connections-card-foot">
+        <div>
+          {configured && (
+            <button
+              type="button"
+              className="mc-remove mc-btn-sm"
+              disabled={busy || controlsBusy || !writable}
+              onClick={() => setConfirmRemove(true)}
+            >
+              删除密钥
+            </button>
+          )}
+        </div>
+        <div className="mc-inline">
+          <button
+            type="button"
+            className={canTest ? 'mc-btn-sm' : 'mc-primary mc-btn-sm'}
+            disabled={busy || controlsBusy || !writable || !valid || !dirty}
+            onClick={() => void perform(false)}
+          >
+            {canTest ? '仅保存' : '保存密钥'}
+          </button>
+          {canTest && (
+            <button
+              type="button"
+              className="mc-primary mc-btn-sm"
+              disabled={busy || controlsBusy || !writable || !valid}
+              onClick={() => void perform(true)}
+            >
+              {busy ? '处理中…' : dirty || !configured ? '保存并验证' : '验证连接'}
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   )
 }

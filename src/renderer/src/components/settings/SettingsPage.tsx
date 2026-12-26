@@ -75,8 +75,9 @@ import { ComputeSlotsSettings } from './compute-slots/ComputeSlotsSettings'
 import { OPEN_CODE_KEY } from '@shared/opencode'
 import {
   ApiConnectionsSettings,
+  ServiceConnectionForm,
   connectionServiceFromSection,
-  isConnectionService,
+  isMediaCloudService,
 } from './api-connections-settings'
 import type { ConnectionServiceId } from './api-connections-settings'
 import './api-connections-settings.css'
@@ -100,7 +101,7 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'voice-input', label: '语音输入', group: '通用', icon: IconMic },
   { id: 'provider-keys', label: '服务商与密钥', group: '模型与服务', icon: IconLink },
   { id: 'search-service', label: '联网搜索', group: '模型与服务', icon: IconGlobe },
-  { id: 'connections', label: '其他服务连接', group: '模型与服务', icon: IconLink },
+  { id: 'connections', label: '素材与云服务', group: '模型与服务', icon: IconLink },
   { id: 'compute-slots', label: '运行时额度', group: '模型与服务', icon: IconMonitor },
   { id: 'model-usage', label: '模型用量', group: '模型与服务', icon: IconDatabase },
   { id: 'roles', label: '角色', group: 'Agent', icon: IconRobot },
@@ -127,8 +128,15 @@ function normalizeSection(section?: string): SettingsSectionId {
   if (section?.startsWith('codexhost:')) return 'codexhost'
   if (section?.startsWith('cclink:')) return 'cclink'
   if (section === 'remote-devices') return 'cclink'
-  if (section === 'connections:opencode' || section === 'connections:claude' || section === 'agent')
+  if (
+    section === 'connections:opencode' ||
+    section === 'connections:claude' ||
+    section === 'connections:claude-advanced' ||
+    section === 'agent'
+  )
     return 'agent-models'
+  if (section === 'connections:github') return 'git-backup'
+  if (section === 'connections:datasource') return 'data-connections'
   if (section === 'connections:web-search') return 'search-service'
   if (!section || section === 'connections' || section === 'credentials') return 'provider-keys'
   if (section === 'image-generation' || section.startsWith('connections:')) return 'connections'
@@ -171,8 +179,10 @@ function lastLocation(): SettingsLocation | undefined {
     if (!section) return
     if (section === 'connections') {
       const service = saved.service
-      if (!isConnectionService(service) || service === 'opencode' || service === 'web-search')
-        return
+      if (service === 'github') return { section: 'git-backup', service: 'claude' }
+      if (service === 'claude') return { section: 'agent-models', service: 'claude' }
+      if (service === 'datasource') return { section: 'data-connections', service: 'claude' }
+      if (!isMediaCloudService(service)) return
       return { section, service }
     }
     if (section === 'agent-models' || section === 'provider-keys') {
@@ -443,13 +453,18 @@ export function SettingsPage({
   }, [initialSection, sectionRequest])
 
   useEffect(() => {
-    if (activeSection === 'connections') {
+    if (activeSection === 'agent-models') {
       void refreshSecretStatus()
     }
   }, [activeSection, refreshSecretStatus])
 
   useEffect(() => {
-    if (activeSection === 'connections') {
+    if (
+      activeSection === 'connections' ||
+      activeSection === 'provider-keys' ||
+      activeSection === 'agent-models' ||
+      activeSection === 'git-backup'
+    ) {
       void refreshCredentialStatus()
     } else {
       setRevealedCredentialFields({})
@@ -468,7 +483,7 @@ export function SettingsPage({
   }, [settings.claudeCodePath, settings.claudeManagedVersion, settings.claudeRuntimeSource])
 
   useEffect(() => {
-    if (activeSection === 'connections') void refreshClaudeRuntimeStatus()
+    if (activeSection === 'agent-models') void refreshClaudeRuntimeStatus()
   }, [activeSection, refreshClaudeRuntimeStatus])
 
   const connectionsBusy = connectionBusy || credentialBusy || secretBusy || claudeRuntimeBusy
@@ -493,8 +508,14 @@ export function SettingsPage({
   useEffect(() => {
     if (connectionsFileRevision === 0 || connectionDirty || connectionsBusy) return
     setConnectionsSyncRev(connectionsFileRevision)
-    if (activeSection === 'connections') {
+    if (
+      activeSection === 'connections' ||
+      activeSection === 'git-backup' ||
+      activeSection === 'agent-models'
+    ) {
       void refreshConnections()
+    }
+    if (activeSection === 'agent-models') {
       void refreshClaudeRuntimeStatus()
     }
   }, [
@@ -738,6 +759,9 @@ export function SettingsPage({
     onNavigated?: () => void,
   ): boolean => {
     if (section === 'connections' && service === 'opencode') section = 'agent-models'
+    if (section === 'connections' && service === 'claude') section = 'agent-models'
+    if (section === 'connections' && service === 'github') section = 'git-backup'
+    if (section === 'connections' && service === 'datasource') section = 'data-connections'
     if (section === 'connections' && service === 'web-search') section = 'search-service'
     if (
       section === activeSection &&
@@ -754,7 +778,9 @@ export function SettingsPage({
     )
       return false
     if (
-      ['connections', 'agent-models', 'provider-keys', 'search-service'].includes(activeSection)
+      ['connections', 'agent-models', 'provider-keys', 'search-service', 'git-backup'].includes(
+        activeSection,
+      )
     ) {
       if (connectionsBusy) return false
       if (
@@ -813,7 +839,10 @@ export function SettingsPage({
               key={`${result.sectionId}:${result.label}`}
               type="button"
               className="settings-search-result"
-              disabled={activeSection === 'connections' && connectionsBusy}
+              disabled={
+                (activeSection === 'connections' || activeSection === 'git-backup') &&
+                connectionsBusy
+              }
               onClick={() => {
                 navigateSettings(
                   result.sectionId,
@@ -845,7 +874,10 @@ export function SettingsPage({
                   type="button"
                   ref={activeSection === section.id ? revealSettingsItem : undefined}
                   className={`settings-nav-item ${activeSection === section.id ? 'active' : ''}`}
-                  disabled={activeSection === 'connections' && connectionsBusy}
+                  disabled={
+                (activeSection === 'connections' || activeSection === 'git-backup') &&
+                connectionsBusy
+              }
                   onClick={() => {
                     // 重复点击当前栏目时保留已选服务和正在编辑的表单。
                     if (section.id === activeSection) return
@@ -1118,6 +1150,467 @@ export function SettingsPage({
           navigate={(section, service, provider) => {
             navigateSettings(section, service, provider)
           }}
+          claudeAdvanced={
+            <div className="mc-detail">
+              <details className="mc-adv-box">
+                <summary>
+                  <span>Claude Code 运行时</span>
+                  <span
+                    className={`connections-status ${claudeRuntimeStatus?.active ? 'success' : ''}`}
+                  >
+                    {claudeRuntimeStatus?.active
+                      ? `${claudeRuntimeStatus.state} · ${claudeRuntimeStatus.active.source}`
+                      : claudeRuntimeStatus?.state ?? '未检测'}
+                  </span>
+                </summary>
+                <div className="mc-adv-box-body">
+                  <fieldset className="connections-storage-controls" disabled={connectionsBusy}>
+                    <div className="settings-group">
+                      <SettingsRow
+                        settingKey="claudeRuntimeSource"
+                        settings={settings}
+                        onReset={resetOne}
+                      >
+                        <div className="settings-label">
+                          <span>Claude Code 运行时</span>
+                          <span className="settings-description">
+                            所有运行时均使用 Studio 独立配置和 API Key，不读取或修改本机 Claude 登录。
+                          </span>
+                        </div>
+                        <div className="settings-control">
+                          <select
+                            className="settings-select"
+                            value={claudeRuntimeSource}
+                            onChange={(event) => {
+                              const source = event.target.value as ClaudeRuntimeSource
+                              setClaudeRuntimeSource(source)
+                              if (source === 'managed' && !claudeManagedVersion) {
+                                setClaudeManagedVersion(MANAGED_CLAUDE_RUNTIME_VERSION)
+                              }
+                            }}
+                          >
+                            <option value="managed">Studio 管理版本（安装后自动启用）</option>
+                            <option value="system">系统安装</option>
+                            <option value="custom">自定义路径</option>
+                          </select>
+                          <button
+                            className="settings-secondary-btn"
+                            type="button"
+                            disabled={claudeRuntimeBusy}
+                            onClick={() => void probeClaudeRuntime()}
+                          >
+                            检测
+                          </button>
+                          <button
+                            className="settings-secondary-btn"
+                            type="button"
+                            disabled={claudeRuntimeBusy}
+                            onClick={() => void applyClaudeRuntime()}
+                          >
+                            应用
+                          </button>
+                        </div>
+                      </SettingsRow>
+                      {claudeRuntimeSource === 'custom' && (
+                        <SettingsRow
+                          settingKey="claudeCodePath"
+                          settings={settings}
+                          onReset={resetOne}
+                        >
+                          <div className="settings-label">
+                            <span>自定义可执行文件</span>
+                            <span className="settings-description">必须是可执行文件的绝对路径。</span>
+                          </div>
+                          <div className="settings-control">
+                            <input
+                              className="settings-input"
+                              value={claudeRuntimePath}
+                              onChange={(event) => {
+                                setClaudeRuntimePath(event.target.value)
+                              }}
+                            />
+                          </div>
+                        </SettingsRow>
+                      )}
+                      {claudeRuntimeSource === 'managed' && (
+                        <SettingsRow
+                          settingKey="claudeManagedVersion"
+                          settings={settings}
+                          onReset={resetOne}
+                        >
+                          <div className="settings-label">
+                            <span>Studio 管理版本</span>
+                            <span className="settings-description">
+                              在“组件管理”安装后自动启用，无需填写路径。配置和聊天记录保存在 Studio
+                              独立目录。
+                            </span>
+                          </div>
+                          <div className="settings-control">
+                            <input
+                              className="settings-input"
+                              value={claudeManagedVersion}
+                              readOnly
+                              placeholder={MANAGED_CLAUDE_RUNTIME_VERSION}
+                            />
+                          </div>
+                        </SettingsRow>
+                      )}
+                      <div className="settings-row">
+                        <div className="settings-label">
+                          <span>当前状态</span>
+                          <span className="settings-description">
+                            {claudeRuntimeStatus?.failure
+                              ? `${claudeRuntimeStatus.state} · ${claudeRuntimeStatus.failure.code}: ${claudeRuntimeStatus.failure.message}`
+                              : claudeRuntimeStatus?.active
+                                ? `${claudeRuntimeStatus.state} · ${claudeRuntimeStatus.active.source} · Claude Code ${claudeRuntimeStatus.active.claudeCodeVersion}`
+                                : '尚未激活 Claude Code 运行时'}
+                          </span>
+                        </div>
+                        {claudeRuntimeMessage && (
+                          <div className="settings-control">
+                            <span className="settings-description">{claudeRuntimeMessage}</span>
+                          </div>
+                        )}
+                      </div>
+                      {(secretStatus?.codexApiKeyConfigured || codexMessage) && (
+                        <div className="settings-row settings-secret-row" data-retired-codex-acp-key>
+                          <div className="settings-label">
+                            <span>旧版 Codex ACP 的 API Key</span>
+                            <span className="settings-description">
+                              Codex ACP 已停用，这把 Key 不再使用。Codex 现在使用本机登录，不需要它。
+                            </span>
+                          </div>
+                          <div className="settings-secret-control">
+                            {secretStatus?.codexApiKeyConfigured && (
+                              <button
+                                className="settings-danger-btn"
+                                type="button"
+                                disabled={secretBusy}
+                                onClick={() => void clearCodexApiKey()}
+                              >
+                                删除旧版 Codex ACP 的 API Key
+                              </button>
+                            )}
+                            {codexMessage && (
+                              <span className="settings-description">{codexMessage}</span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </fieldset>
+                  <div className="mc-inline">
+                    <button
+                      type="button"
+                      className="mc-btn-sm"
+                      onClick={() => navigateSettings('components')}
+                    >
+                      安装或管理运行组件
+                    </button>
+                  </div>
+                </div>
+              </details>
+
+              <details
+                className="mc-adv-box"
+                open={initialSection === 'connections:claude-advanced'}
+              >
+                <summary>
+                  <span>其他预设与自定义接口（智谱 / 通义 / Kimi / 自定义 Base URL）</span>
+                  <span
+                    className={`connections-status ${
+                      credentialMetadata.some(
+                        (record) => record.id === 'agent:default' && record.configured,
+                      )
+                        ? 'success'
+                        : ''
+                    }`}
+                  >
+                    {credentialMetadata.some(
+                      (record) => record.id === 'agent:default' && record.configured,
+                    )
+                      ? '已保存'
+                      : '未配置'}
+                  </span>
+                </summary>
+                <ServiceConnectionForm
+                  key={`claude:${connectionsSyncRev}`}
+                  service="claude"
+                  busy={connectionsBusy}
+                  settings={settings}
+                  metadata={credentialMetadata}
+                  storageStatus={credentialStatus}
+                  onRefresh={refreshConnections}
+                  onComponents={() => navigateSettings('components')}
+                  hideHeading
+                  hideRuntimeDetails
+                  setBusy={setConnectionBusy}
+                  setDirty={setConnectionDirty}
+                />
+              </details>
+            </div>
+          }
+          storageSettings={
+            <details className="mc-adv-box">
+              <summary>
+                <span>本地凭证存储与高级维护</span>
+                <span
+                  className={`connections-status ${
+                    credentialStatus?.status === 'ready' ? 'success' : ''
+                  }`}
+                >
+                  {credentialStatus
+                    ? `${credentialStatus.status} · ${credentialStatus.configuredCount} 项凭证`
+                    : '正在读取…'}
+                </span>
+              </summary>
+              <div className="mc-adv-box-body">
+                <fieldset className="connections-storage-controls" disabled={connectionsBusy}>
+                  <section className="settings-section">
+                    <h2>本地凭证</h2>
+                    <div className="settings-group">
+                      <div className="settings-row">
+                        <div className="settings-label">
+                          <span>凭证文件</span>
+                          <span className="settings-description">
+                            {credentialStatus?.filePath ?? '正在读取…'}
+                          </span>
+                          <span className="settings-description">
+                            状态：{credentialStatus?.status ?? 'unknown'} · 已配置{' '}
+                            {credentialStatus?.configuredCount ?? 0} 项
+                          </span>
+                          <span className="settings-description">
+                            凭证以明文保存在本机，拥有当前系统用户权限的程序可以读取。
+                          </span>
+                        </div>
+                        <div className="settings-control settings-control-inline">
+                          <button
+                            type="button"
+                            disabled={credentialBusy}
+                            onClick={() =>
+                              void runCredentialAction(
+                                () => window.cclinkStudio.credentials.openDirectory(),
+                                '已打开凭证目录',
+                              )
+                            }
+                          >
+                            打开目录
+                          </button>
+                          <button
+                            type="button"
+                            disabled={credentialBusy}
+                            onClick={() =>
+                              void runCredentialAction(
+                                () => window.cclinkStudio.credentials.reload(),
+                                '已重新加载磁盘版本',
+                              )
+                            }
+                          >
+                            重新加载
+                          </button>
+                        </div>
+                      </div>
+
+                      {credentialStatus?.message && (
+                        <div className="settings-row">
+                          <div className="settings-label">
+                            <span>状态提示</span>
+                            <span className="settings-description">{credentialStatus.message}</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {credentialStatus && credentialStatus.legacyEncryptedFiles.length > 0 && (
+                        <div className="settings-row">
+                          <div className="settings-label">
+                            <span>旧版加密文件</span>
+                            <span className="settings-description">
+                              无法在不访问系统钥匙串的情况下迁移，请重新输入对应凭证。
+                            </span>
+                            {credentialStatus.legacyEncryptedFiles.map((filePath) => (
+                              <span key={filePath} className="settings-description">
+                                {filePath}
+                              </span>
+                            ))}
+                          </div>
+                          <div className="settings-control">
+                            <button
+                              type="button"
+                              disabled={credentialBusy}
+                              onClick={() => {
+                                if (!window.confirm('确认删除检测到的全部旧版加密凭证文件？'))
+                                  return
+                                void runCredentialAction(
+                                  () => window.cclinkStudio.credentials.removeLegacyFiles(),
+                                  '旧版加密凭证文件已删除',
+                                )
+                              }}
+                            >
+                              删除旧文件
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {credentialMetadata.map((credential) =>
+                        credential.id === OPEN_CODE_KEY ||
+                        credential.id.startsWith('extension:studio-search:') ||
+                        credential.id.startsWith('agent:connection:') ||
+                        credential.id === 'agent:default' ||
+                        credential.id === 'extension:deepseek-search:default' ? (
+                          <div className="settings-row" key={credential.id}>
+                            <span>
+                              {credential.id === OPEN_CODE_KEY
+                                ? 'OpenCode · OpenAI'
+                                : credential.id === 'agent:default'
+                                  ? '内置 Claude Code'
+                                  : credential.id === 'extension:deepseek-search:default'
+                                    ? 'DeepSeek · 联网搜索'
+                                    : credential.consumers.join(' · ')}{' '}
+                              · ••••••••
+                            </span>
+                            <button
+                              type="button"
+                              className="settings-secondary-btn"
+                              onClick={() =>
+                                navigateSettings(
+                                  credential.id.startsWith('extension:studio-search:')
+                                    ? 'search-service'
+                                    : credential.id === 'agent:default'
+                                      ? 'agent-models'
+                                      : 'provider-keys',
+                                  credential.id === 'agent:default' ? 'claude' : undefined,
+                                )
+                              }
+                            >
+                              管理密钥
+                            </button>
+                          </div>
+                        ) : (
+                          <div key={credential.id} className="settings-row">
+                            <div className="settings-label">
+                              <span>{credential.id}</span>
+                              <span className="settings-description">
+                                {credential.kind} · {credential.consumers.join('、') || '暂无消费者'}{' '}
+                                · 更新于 {credential.updatedAt ?? '未知'}
+                              </span>
+                              {credential.fieldNames.map((field) => {
+                                const key = `${credential.id}:${field}`
+                                const revealed = revealedCredentialFields[key]
+                                return (
+                                  <span key={field} className="settings-description">
+                                    {field}: {revealed ?? '••••••••'}
+                                  </span>
+                                )
+                              })}
+                            </div>
+                            <div className="settings-control settings-control-inline">
+                              {credential.fieldNames.map((field) => {
+                                const key = `${credential.id}:${field}`
+                                return (
+                                  <span
+                                    key={field}
+                                    className="settings-control settings-control-inline"
+                                  >
+                                    <button
+                                      type="button"
+                                      disabled={credentialBusy}
+                                      onClick={() => void revealCredentialField(credential.id, field)}
+                                    >
+                                      {revealedCredentialFields[key] === undefined ? '显示' : '隐藏'}{' '}
+                                      {field}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={credentialBusy}
+                                      onClick={() =>
+                                        void runCredentialAction(
+                                          () =>
+                                            window.cclinkStudio.credentials.copyField(
+                                              credential.id,
+                                              field,
+                                            ),
+                                          `已复制 ${credential.id}.${field}`,
+                                        )
+                                      }
+                                    >
+                                      复制
+                                    </button>
+                                  </span>
+                                )
+                              })}
+                              <button
+                                type="button"
+                                disabled={credentialBusy}
+                                onClick={() => {
+                                  if (
+                                    !window.confirm(
+                                      `确认清除 ${credential.consumers.join('、') || credential.id} 的凭证？相关功能将需要重新配置。`,
+                                    )
+                                  )
+                                    return
+                                  void runCredentialAction(
+                                    () => window.cclinkStudio.credentials.remove(credential.id),
+                                    `已清除 ${credential.id}`,
+                                  )
+                                }}
+                              >
+                                清除
+                              </button>
+                            </div>
+                          </div>
+                        ),
+                      )}
+
+                      {credentialMetadata.length === 0 && (
+                        <div className="settings-row">
+                          <div className="settings-label">
+                            <span>尚未保存凭证</span>
+                            <span className="settings-description">
+                              从上方添加模型密钥，或前往「素材与云服务」「Git 备份」配置对应服务。
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="settings-row">
+                        <div className="settings-label">
+                          <span>清除全部</span>
+                          <span className="settings-description">
+                            只清除 CCLink Studio 管理的第三方凭证，不删除项目配置。
+                          </span>
+                        </div>
+                        <div className="settings-control">
+                          <button
+                            type="button"
+                            disabled={credentialBusy || credentialMetadata.length === 0}
+                            onClick={() => {
+                              if (
+                                !window.confirm(
+                                  `确认清除 ${credentialMetadata.length} 项凭证？受影响功能：${credentialMetadata.flatMap((item) => item.consumers).join('、')}。此操作不可撤销。`,
+                                )
+                              )
+                                return
+                              void runCredentialAction(
+                                () => window.cclinkStudio.credentials.clearAll(),
+                                '全部本地凭证已清除',
+                              )
+                            }}
+                          >
+                            清除全部
+                          </button>
+                        </div>
+                      </div>
+
+                      {credentialMessage && (
+                        <div className="settings-description">{credentialMessage}</div>
+                      )}
+                    </div>
+                  </section>
+                </fieldset>
+              </div>
+            </details>
+          }
         />
       )}
       {activeSection === 'connections' && (
@@ -1133,367 +1626,6 @@ export function SettingsPage({
           storageStatus={credentialStatus}
           onRefresh={refreshConnections}
           onComponents={() => navigateSettings('components')}
-          runtimeSettings={
-            <div className="settings-group">
-              {' '}
-              <SettingsRow settingKey="claudeRuntimeSource" settings={settings} onReset={resetOne}>
-                <div className="settings-label">
-                  <span>Claude Code 运行时</span>
-                  <span className="settings-description">
-                    所有运行时均使用 Studio 独立配置和 API Key，不读取或修改本机 Claude 登录。
-                  </span>
-                </div>
-                <div className="settings-control">
-                  <select
-                    className="settings-select"
-                    value={claudeRuntimeSource}
-                    onChange={(event) => {
-                      const source = event.target.value as ClaudeRuntimeSource
-                      setClaudeRuntimeSource(source)
-                      if (source === 'managed' && !claudeManagedVersion) {
-                        setClaudeManagedVersion(MANAGED_CLAUDE_RUNTIME_VERSION)
-                      }
-                    }}
-                  >
-                    <option value="managed">Studio 管理版本（安装后自动启用）</option>
-                    <option value="system">系统安装</option>
-                    <option value="custom">自定义路径</option>
-                  </select>
-                  <button
-                    className="settings-secondary-btn"
-                    type="button"
-                    disabled={claudeRuntimeBusy}
-                    onClick={() => void probeClaudeRuntime()}
-                  >
-                    检测
-                  </button>
-                  <button
-                    className="settings-secondary-btn"
-                    type="button"
-                    disabled={claudeRuntimeBusy}
-                    onClick={() => void applyClaudeRuntime()}
-                  >
-                    应用
-                  </button>
-                </div>
-              </SettingsRow>
-              {claudeRuntimeSource === 'custom' && (
-                <SettingsRow settingKey="claudeCodePath" settings={settings} onReset={resetOne}>
-                  <div className="settings-label">
-                    <span>自定义可执行文件</span>
-                    <span className="settings-description">必须是可执行文件的绝对路径。</span>
-                  </div>
-                  <div className="settings-control">
-                    <input
-                      className="settings-input"
-                      value={claudeRuntimePath}
-                      onChange={(event) => {
-                        setClaudeRuntimePath(event.target.value)
-                      }}
-                    />
-                  </div>
-                </SettingsRow>
-              )}
-              {claudeRuntimeSource === 'managed' && (
-                <SettingsRow
-                  settingKey="claudeManagedVersion"
-                  settings={settings}
-                  onReset={resetOne}
-                >
-                  <div className="settings-label">
-                    <span>Studio 管理版本</span>
-                    <span className="settings-description">
-                      在“组件管理”安装后自动启用，无需填写路径。配置和聊天记录保存在 Studio
-                      独立目录。
-                    </span>
-                  </div>
-                  <div className="settings-control">
-                    <input
-                      className="settings-input"
-                      value={claudeManagedVersion}
-                      readOnly
-                      placeholder={MANAGED_CLAUDE_RUNTIME_VERSION}
-                    />
-                  </div>
-                </SettingsRow>
-              )}
-              <div className="settings-row">
-                <div className="settings-label">
-                  <span>当前状态</span>
-                  <span className="settings-description">
-                    {claudeRuntimeStatus?.failure
-                      ? `${claudeRuntimeStatus.state} · ${claudeRuntimeStatus.failure.code}: ${claudeRuntimeStatus.failure.message}`
-                      : claudeRuntimeStatus?.active
-                        ? `${claudeRuntimeStatus.state} · ${claudeRuntimeStatus.active.source} · Claude Code ${claudeRuntimeStatus.active.claudeCodeVersion}`
-                        : '尚未激活 Claude Code 运行时'}
-                  </span>
-                </div>
-                {claudeRuntimeMessage && (
-                  <div className="settings-control">
-                    <span className="settings-description">{claudeRuntimeMessage}</span>
-                  </div>
-                )}
-              </div>
-              {(secretStatus?.codexApiKeyConfigured || codexMessage) && (
-                <div className="settings-row settings-secret-row" data-retired-codex-acp-key>
-                  <div className="settings-label">
-                    <span>旧版 Codex ACP 的 API Key</span>
-                    <span className="settings-description">
-                      Codex ACP 已停用，这把 Key 不再使用。Codex 现在使用本机登录，不需要它。
-                    </span>
-                  </div>
-                  <div className="settings-secret-control">
-                    {secretStatus?.codexApiKeyConfigured && (
-                      <button
-                        className="settings-danger-btn"
-                        type="button"
-                        disabled={secretBusy}
-                        onClick={() => void clearCodexApiKey()}
-                      >
-                        删除旧版 Codex ACP 的 API Key
-                      </button>
-                    )}
-                    {codexMessage && <span className="settings-description">{codexMessage}</span>}
-                  </div>
-                </div>
-              )}
-            </div>
-          }
-          storageSettings={
-            <section className="settings-section">
-              <h2>本地凭证</h2>
-              <div className="settings-group">
-                <div className="settings-row">
-                  <div className="settings-label">
-                    <span>凭证文件</span>
-                    <span className="settings-description">
-                      {credentialStatus?.filePath ?? '正在读取…'}
-                    </span>
-                    <span className="settings-description">
-                      状态：{credentialStatus?.status ?? 'unknown'} · 已配置{' '}
-                      {credentialStatus?.configuredCount ?? 0} 项
-                    </span>
-                    <span className="settings-description">
-                      凭证以明文保存在本机，拥有当前系统用户权限的程序可以读取。
-                    </span>
-                  </div>
-                  <div className="settings-control settings-control-inline">
-                    <button
-                      type="button"
-                      disabled={credentialBusy}
-                      onClick={() =>
-                        void runCredentialAction(
-                          () => window.cclinkStudio.credentials.openDirectory(),
-                          '已打开凭证目录',
-                        )
-                      }
-                    >
-                      打开目录
-                    </button>
-                    <button
-                      type="button"
-                      disabled={credentialBusy}
-                      onClick={() =>
-                        void runCredentialAction(
-                          () => window.cclinkStudio.credentials.reload(),
-                          '已重新加载磁盘版本',
-                        )
-                      }
-                    >
-                      重新加载
-                    </button>
-                  </div>
-                </div>
-
-                {credentialStatus?.message && (
-                  <div className="settings-row">
-                    <div className="settings-label">
-                      <span>状态提示</span>
-                      <span className="settings-description">{credentialStatus.message}</span>
-                    </div>
-                  </div>
-                )}
-
-                {credentialStatus && credentialStatus.legacyEncryptedFiles.length > 0 && (
-                  <div className="settings-row">
-                    <div className="settings-label">
-                      <span>旧版加密文件</span>
-                      <span className="settings-description">
-                        无法在不访问系统钥匙串的情况下迁移，请重新输入对应凭证。
-                      </span>
-                      {credentialStatus.legacyEncryptedFiles.map((filePath) => (
-                        <span key={filePath} className="settings-description">
-                          {filePath}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="settings-control">
-                      <button
-                        type="button"
-                        disabled={credentialBusy}
-                        onClick={() => {
-                          if (!window.confirm('确认删除检测到的全部旧版加密凭证文件？')) return
-                          void runCredentialAction(
-                            () => window.cclinkStudio.credentials.removeLegacyFiles(),
-                            '旧版加密凭证文件已删除',
-                          )
-                        }}
-                      >
-                        删除旧文件
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {credentialMetadata.map((credential) =>
-                  credential.id === OPEN_CODE_KEY ||
-                  credential.id.startsWith('extension:studio-search:') ||
-                  credential.id.startsWith('agent:connection:') ||
-                  credential.id === 'agent:default' ||
-                  credential.id === 'extension:deepseek-search:default' ? (
-                    <div className="settings-row" key={credential.id}>
-                      <span>
-                        {credential.id === OPEN_CODE_KEY
-                          ? 'OpenCode · OpenAI'
-                          : credential.id === 'agent:default'
-                            ? '内置 Claude Code'
-                            : credential.id === 'extension:deepseek-search:default'
-                              ? 'DeepSeek · 联网搜索'
-                              : credential.consumers.join(' · ')}{' '}
-                        · ••••••••
-                      </span>
-                      <button
-                        className="settings-secondary-btn"
-                        onClick={() =>
-                          navigateSettings(
-                            credential.id.startsWith('extension:studio-search:')
-                              ? 'search-service'
-                              : 'provider-keys',
-                          )
-                        }
-                      >
-                        管理密钥
-                      </button>
-                    </div>
-                  ) : (
-                    <div key={credential.id} className="settings-row">
-                      <div className="settings-label">
-                        <span>{credential.id}</span>
-                        <span className="settings-description">
-                          {credential.kind} · {credential.consumers.join('、') || '暂无消费者'} ·
-                          更新于 {credential.updatedAt ?? '未知'}
-                        </span>
-                        {credential.fieldNames.map((field) => {
-                          const key = `${credential.id}:${field}`
-                          const revealed = revealedCredentialFields[key]
-                          return (
-                            <span key={field} className="settings-description">
-                              {field}: {revealed ?? '••••••••'}
-                            </span>
-                          )
-                        })}
-                      </div>
-                      <div className="settings-control settings-control-inline">
-                        {credential.fieldNames.map((field) => {
-                          const key = `${credential.id}:${field}`
-                          return (
-                            <span key={field} className="settings-control settings-control-inline">
-                              <button
-                                type="button"
-                                disabled={credentialBusy}
-                                onClick={() => void revealCredentialField(credential.id, field)}
-                              >
-                                {revealedCredentialFields[key] === undefined ? '显示' : '隐藏'}{' '}
-                                {field}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={credentialBusy}
-                                onClick={() =>
-                                  void runCredentialAction(
-                                    () =>
-                                      window.cclinkStudio.credentials.copyField(
-                                        credential.id,
-                                        field,
-                                      ),
-                                    `已复制 ${credential.id}.${field}`,
-                                  )
-                                }
-                              >
-                                复制
-                              </button>
-                            </span>
-                          )
-                        })}
-                        <button
-                          type="button"
-                          disabled={credentialBusy}
-                          onClick={() => {
-                            if (
-                              !window.confirm(
-                                `确认清除 ${credential.consumers.join('、') || credential.id} 的凭证？相关功能将需要重新配置。`,
-                              )
-                            )
-                              return
-                            void runCredentialAction(
-                              () => window.cclinkStudio.credentials.remove(credential.id),
-                              `已清除 ${credential.id}`,
-                            )
-                          }}
-                        >
-                          清除
-                        </button>
-                      </div>
-                    </div>
-                  ),
-                )}
-
-                {credentialMetadata.length === 0 && (
-                  <div className="settings-row">
-                    <div className="settings-label">
-                      <span>尚未保存凭证</span>
-                      <span className="settings-description">
-                        从上方选择服务并填写密钥；数据源按连接管理。
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                <div className="settings-row">
-                  <div className="settings-label">
-                    <span>清除全部</span>
-                    <span className="settings-description">
-                      只清除 CCLink Studio 管理的第三方凭证，不删除项目配置。
-                    </span>
-                  </div>
-                  <div className="settings-control">
-                    <button
-                      type="button"
-                      disabled={credentialBusy || credentialMetadata.length === 0}
-                      onClick={() => {
-                        if (
-                          !window.confirm(
-                            `确认清除 ${credentialMetadata.length} 项凭证？受影响功能：${credentialMetadata.flatMap((item) => item.consumers).join('、')}。此操作不可撤销。`,
-                          )
-                        )
-                          return
-                        void runCredentialAction(
-                          () => window.cclinkStudio.credentials.clearAll(),
-                          '全部本地凭证已清除',
-                        )
-                      }}
-                    >
-                      清除全部
-                    </button>
-                  </div>
-                </div>
-
-                {credentialMessage && (
-                  <div className="settings-description">{credentialMessage}</div>
-                )}
-              </div>
-            </section>
-          }
         />
       )}
 
@@ -1612,19 +1744,28 @@ export function SettingsPage({
       )}
 
       {activeSection === 'git-backup' && (
-        <section className="settings-section">
-          <p className="settings-description">
-            GitHub 账号与 Token 统一在“其他服务连接”管理。现有仓库绑定和备份配置保留。
-          </p>
-          <button
-            type="button"
-            className="settings-secondary-btn"
-            onClick={() => {
-              navigateSettings('connections', 'github')
-            }}
-          >
-            配置 GitHub 连接
-          </button>
+        <section className="api-connections mc" aria-label="Git 备份">
+          <header className="mc-row mc-header">
+            <div>
+              <h1>Git 备份</h1>
+              <small>
+                配置 GitHub 账号与 Personal Access Token，供 Git 备份、Bot 调研和项目管理使用。
+              </small>
+            </div>
+            <span className="connections-scope-badge">本机全局</span>
+          </header>
+          <ServiceConnectionForm
+            key={`github:${connectionsSyncRev}`}
+            service="github"
+            busy={connectionsBusy}
+            settings={settings}
+            metadata={credentialMetadata}
+            storageStatus={credentialStatus}
+            onRefresh={refreshConnections}
+            onComponents={() => navigateSettings('components')}
+            setBusy={setConnectionBusy}
+            setDirty={setConnectionDirty}
+          />
         </section>
       )}
 

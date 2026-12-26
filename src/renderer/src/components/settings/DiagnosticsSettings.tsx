@@ -10,7 +10,7 @@ import { SettingsSyncDiagnosticsView } from './SettingsSyncDiagnosticsView'
 export function DiagnosticsSettings({
   navigate,
 }: {
-  navigate: (section: 'components' | 'model-usage' | 'connections') => void
+  navigate: (section: 'components' | 'model-usage' | 'provider-keys' | 'connections') => void
 }): React.ReactElement {
   const storeSyncDiagnostics = useSettingsStore((state) => state.syncDiagnostics)
   const [fetchedSyncDiagnostics, setFetchedSyncDiagnostics] =
@@ -91,7 +91,7 @@ export function DiagnosticsSettings({
       </p>
       <div className="diagnostics-actions">
         <button onClick={() => navigate('components')}>组件状态与修复</button>{' '}
-        <button onClick={() => navigate('connections')}>管理模型与服务连接</button>{' '}
+        <button onClick={() => navigate('provider-keys')}>管理服务商与密钥</button>{' '}
         <button onClick={() => navigate('model-usage')}>查看模型用量</button>
       </div>
       <div className="diagnostics-actions">

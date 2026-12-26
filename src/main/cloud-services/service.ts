@@ -245,7 +245,7 @@ export class CloudService {
     if (!token)
       throw new CloudError(
         'github',
-        '请先在其他服务连接中配置 GitHub，部署需目标仓库 Actions 写入和内容读取权限',
+        '请先在「Git 备份」中配置 GitHub，部署需目标仓库 Actions 写入和内容读取权限',
       )
     return new Actions(repository, token)
   }

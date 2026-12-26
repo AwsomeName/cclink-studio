@@ -1,5 +1,5 @@
 import { revealSettingsItem } from './settings-navigation'
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState, useRef, type ReactNode } from 'react'
 import {
   type ConnectionAction,
   type ConnectionState,
@@ -42,6 +42,8 @@ type Props = {
   onRefresh: () => Promise<void>
   onBusy: (busy: boolean) => void
   onDirty: (dirty: boolean) => void
+  claudeAdvanced?: ReactNode
+  storageSettings?: ReactNode
 }
 const effortNames = {
   default: '模型默认',
@@ -70,6 +72,8 @@ export function ProviderSettings({
   onRefresh,
   onBusy,
   onDirty,
+  claudeAdvanced,
+  storageSettings,
 }: Props) {
   const [state, setState] = useState<ConnectionState>()
   const {
@@ -303,9 +307,10 @@ export function ProviderSettings({
   )
   if (!state)
     return (
-      <section className="mc">
+      <section className="mc api-connections">
         {header}
         <p role="status">{error || '正在读取本机连接…'}</p>
+        {!editingKeys && !web && agent === 'claude' && claudeAdvanced}
       </section>
     )
   const quotaPanel = provider === 'opencode-go' && item && (
@@ -437,9 +442,6 @@ export function ProviderSettings({
               ) : (
                 <div className="mc-row">
                   <h2>内置 Claude Code</h2>
-                  <button onClick={() => navigate('connections', 'claude')}>
-                    运行时及其他预设 →
-                  </button>
                 </div>
               )}
               <div className="mc-inline">
@@ -974,6 +976,8 @@ export function ProviderSettings({
               )}
             </>
           )}
+          {editingKeys && !editor && !pending && storageSettings}
+          {!editingKeys && !web && agent === 'claude' && !editor && !pending && claudeAdvanced}
         </div>
       </fieldset>
     </section>

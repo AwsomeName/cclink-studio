@@ -38,7 +38,7 @@ afterEach(() => {
 })
 
 describe('Studio 设置位置', () => {
-  it('恢复实际分区，明确指定的旧入口优先且保持原语义', () => {
+  it('恢复实际分区，旧版 connections:github 位置平滑迁到 git-backup，明确指定旧入口优先', () => {
     const getItem = vi.fn(() => JSON.stringify({ section: 'connections', service: 'github' }))
     vi.stubGlobal('localStorage', { getItem })
     expect(renderToStaticMarkup(<SettingsPage initialSection="connections" />)).toContain(
@@ -46,8 +46,8 @@ describe('Studio 设置位置', () => {
     )
     expect(getItem).not.toHaveBeenCalled()
     const restored = renderToStaticMarkup(<SettingsPage />)
-    expect(restored).toContain('data-section="connections"')
-    expect(restored).toContain('GitHub 账号')
+    expect(restored).toContain('data-section="git-backup"')
+    expect(restored).toContain('GitHub 用户名')
   })
 
   it.each([
@@ -165,16 +165,30 @@ describe('SettingsPage secrets', () => {
     expect(markup).not.toContain('OpenAI Compatible</option>')
   })
 
-  it('routes legacy image settings into the same service-specific connection form', () => {
+  it('routes legacy image settings into slimmed media-cloud page with only 4 services and redirects migrated entries', () => {
     useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS }, loading: false })
     const markup = renderToStaticMarkup(<SettingsPage initialSection="image-generation" />)
-    expect(markup).toContain('API Key 与连接')
+    expect(markup).toContain('素材与云服务')
     expect(markup).toContain('Meshy')
+    expect(markup).toContain('即梦')
+    expect(markup).toContain('Pexels')
+    expect(markup).toContain('Cloudflare')
     expect(markup).toContain('当前无独立连接测试')
     expect(markup).not.toContain('保存并验证')
+    expect(markup).not.toContain('检查登录')
+    expect(markup).not.toContain('Claude Code 专用配置')
     const jimeng = renderToStaticMarkup(<SettingsPage initialSection="connections:jimeng" />)
     expect(jimeng).toContain('Access Key ID')
     expect(jimeng).toContain('Secret Access Key')
+
+    const github = renderToStaticMarkup(<SettingsPage initialSection="connections:github" />)
+    expect(github).toContain('data-section="git-backup"')
+    expect(github).toContain('GitHub 用户名')
+
+    const datasource = renderToStaticMarkup(
+      <SettingsPage initialSection="connections:datasource" />,
+    )
+    expect(datasource).toContain('data-section="data-connections"')
   })
 
   it('renders the component inventory with installation and update columns', () => {

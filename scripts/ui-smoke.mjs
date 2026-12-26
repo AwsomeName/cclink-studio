@@ -3823,9 +3823,7 @@ async function main() {
     await agentSearchResult.click()
     await page.getByRole('heading', { name: 'Agent 与模型', exact: true }).waitFor()
     await page.getByRole('heading', { name: '内置 Claude Code', exact: true }).waitFor()
-    await page.getByRole('button', { name: '运行时及其他预设 →', exact: true }).click()
-    await page.getByRole('heading', { name: '其他服务连接', exact: true }).waitFor()
-    await page.getByRole('heading', { name: 'Claude Code 专用配置', exact: true }).waitFor()
+    await page.locator('details.mc-adv-box summary', { hasText: '其他预设与自定义接口' }).click()
     assert(
       await page
         .getByText('当前 Claude Code 仅支持 Anthropic 兼容接口。', { exact: true })

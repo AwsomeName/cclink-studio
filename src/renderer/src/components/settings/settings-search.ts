@@ -371,11 +371,10 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
     keywords: ['cloudflare', '云服务', 'worker', 'pages', 'd1'],
   },
   {
-    sectionId: 'connections',
-    service: 'github',
+    sectionId: 'git-backup',
     label: 'GitHub 账号与 Token',
-    description: '保存并验证 GitHub 认证。',
-    keywords: ['github', 'token', 'git', '账号'],
+    description: '在 Git 备份中保存并验证 GitHub 认证。',
+    keywords: ['github', 'token', 'git', '账号', '备份'],
   },
   {
     sectionId: 'browser',
@@ -448,8 +447,8 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
     sectionId: 'provider-keys',
     label: '服务商与密钥',
     provider: 'deepseek',
-    description: 'DeepSeek 密钥可用于内置 Claude Code、本机 OpenCode 和联网搜索。',
-    keywords: ['deepseek', '密钥', '服务商', 'key', 'api key 与连接'],
+    description: 'DeepSeek 密钥可用于内置 Claude Code、本机 OpenCode 和联网搜索；含本地凭证存储维护。',
+    keywords: ['deepseek', '密钥', '服务商', 'key', 'api key 与连接', '凭证', '存储与高级管理'],
   },
   {
     sectionId: 'provider-keys',
@@ -473,9 +472,9 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
   },
   {
     sectionId: 'connections',
-    label: '其他服务连接',
-    description: '管理 Agent、Git、数据源和扩展使用的本机凭证文件。',
-    keywords: ['credential', 'secret', 'token', 'key', '凭证', '密钥'],
+    label: '素材与云服务',
+    description: '配置 Meshy、即梦、Pexels 与 Cloudflare 连接密钥。',
+    keywords: ['credential', 'secret', 'token', 'key', '素材', '云服务', '其他服务连接'],
   },
   {
     sectionId: 'git-backup',
