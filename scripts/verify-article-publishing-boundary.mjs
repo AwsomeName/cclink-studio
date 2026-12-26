@@ -9,9 +9,6 @@ const sourceDir = resolve(rootDir, 'src/main')
 const PLATFORM_IMPL_FILES = new Set([
   'src/main/article-publishing/bilibili-composer-recovery.ts',
   'src/main/article-publishing/bilibili-independent-draft.ts',
-  'src/main/article-publishing/csdn-initial-draft-save.ts',
-  'src/main/article-publishing/csdn-publishing-adapter.ts',
-  'src/main/article-publishing/juejin-publishing-adapter.ts',
   'src/main/article-publishing/toutiao-draft-recovery.ts',
   'src/main/article-publishing/toutiao-unsubmitted-upload.ts',
   'src/main/article-publishing/weibo-composer-recovery.ts',
@@ -24,7 +21,6 @@ const PLATFORM_IMPL_FILES = new Set([
   'src/main/article-publishing/xiaohongshu-publishing-adapter.ts',
   'src/main/article-publishing/xiaohongshu-submission.ts',
   'src/main/article-publishing/xiaohongshu-upload-reobservation.ts',
-  'src/main/playwright/juejin-editor-mode.ts',
 ])
 
 /**
@@ -35,8 +31,6 @@ const PLATFORM_IMPL_FILES = new Set([
  * entries must only shrink (removing an entry here when the import is removed).
  */
 const expectedLegacyHostImports = new Set([
-  'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/csdn-initial-draft-save.ts',
-  'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/csdn-publishing-adapter.ts',
   'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/platforms/bilibili/bilibili-publishing-adapter.ts',
   'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/platforms/jike/jike-publishing-adapter.ts',
   'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/platforms/toutiao/toutiao-publication-review.ts',
@@ -58,7 +52,6 @@ const expectedLegacyHostImports = new Set([
   'src/main/mcp/modules/browser/index.ts -> src/main/article-publishing/xiaohongshu-publish-control.ts',
   'src/main/playwright/playwright-actions.ts -> src/main/article-publishing/xiaohongshu-draft-discovery.ts',
   'src/main/playwright/playwright-actions.ts -> src/main/article-publishing/xiaohongshu-publish-control.ts',
-  'src/main/playwright/playwright-actions.ts -> src/main/playwright/juejin-editor-mode.ts',
   'src/main/web-affairs/web-affair-service.ts -> src/main/article-publishing/bilibili-independent-draft.ts',
   'src/main/web-affairs/web-affair-service.ts -> src/main/article-publishing/toutiao-unsubmitted-upload.ts',
   'src/main/web-affairs/web-affair-service.ts -> src/main/article-publishing/weibo-unsubmitted-task.ts',

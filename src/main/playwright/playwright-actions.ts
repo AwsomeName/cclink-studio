@@ -1,5 +1,4 @@
 import { getDefaultPublishingAdapterRegistry } from '../article-publishing/publishing-adapter'
-import { ensureJuejinEditorMode } from './juejin-editor-mode'
 import { readBrowserControls } from './browser-controls'
 import { discoverXiaohongshuDraft } from '../article-publishing/xiaohongshu-draft-discovery'
 import {
@@ -124,31 +123,12 @@ export async function executePlaywrightAction(
         trustedArticleBodyHtml !== undefined &&
         new URL(page!.url()).origin === 'https://juejin.cn'
       ) {
-        if (
-          !/^\/editor\/drafts\/\d+$/u.test(new URL(page!.url()).pathname) ||
-          action.selector !== '.CodeMirror textarea'
+        const juejin = getDefaultPublishingAdapterRegistry().get('juejin')
+        return await juejin.writeBody!(
+          page!,
+          { selector: action.selector, text: trustedArticleBodyHtml },
+          () => assertDispatchStillCurrent?.(),
         )
-          throw new Error('正文目标不是掘金原稿 Markdown 编辑器')
-        await ensureJuejinEditorMode(page!, 'edit', assertDispatchStillCurrent)
-        assertDispatchStillCurrent?.()
-        const input = page!.locator('.CodeMirror textarea')
-        await input.press('ControlOrMeta+a')
-        assertDispatchStillCurrent?.()
-        await input.press('Backspace')
-        const empty = await page!.evaluate(
-          () =>
-            (
-              document.querySelector('.CodeMirror') as
-                | (HTMLElement & { CodeMirror?: { getValue(): string } })
-                | null
-            )?.CodeMirror?.getValue() === '',
-        )
-        if (!empty) throw new Error('掘金正文未清空，停止写入')
-        assertDispatchStillCurrent?.()
-        await input.fill(trustedArticleBodyHtml)
-        assertDispatchStillCurrent?.()
-        await ensureJuejinEditorMode(page!, 'preview', assertDispatchStillCurrent)
-        return { filled: action.selector }
       }
       if (trustedArticleBodyHtml !== undefined) {
         const zhihu = getDefaultPublishingAdapterRegistry().get('zhihu')
@@ -304,42 +284,10 @@ export async function executePlaywrightAction(
         )
       }
       if (new URL(page!.url()).origin === 'https://juejin.cn' && selector === '.CodeMirror') {
-        if (!/^\/editor\/drafts\/\d+$/u.test(new URL(page!.url()).pathname) || paths.length !== 1)
-          throw new Error('掘金图片粘贴只允许原稿中的单张冻结图片')
-        const mime = /\.png$/iu.test(paths[0])
-          ? 'image/png'
-          : /\.jpe?g$/iu.test(paths[0])
-            ? 'image/jpeg'
-            : /\.webp$/iu.test(paths[0])
-              ? 'image/webp'
-              : null
-        if (!mime) throw new Error('不支持的正文图片类型')
-        const { readFile } = await import('node:fs/promises')
-        const bytes = await readFile(paths[0])
-        assertDispatchStillCurrent?.()
-        await ensureJuejinEditorMode(page!, 'edit', assertDispatchStillCurrent)
-        assertDispatchStillCurrent?.()
-        await page!.locator('.CodeMirror textarea').focus()
-        assertDispatchStillCurrent?.()
-        await page!.locator('.CodeMirror').evaluate(
-          (element, payload) => {
-            const data = new DataTransfer()
-            const bytes = Uint8Array.from(atob(payload.base64), (c) => c.charCodeAt(0))
-            data.items.add(new File([bytes], payload.name, { type: payload.mime }))
-            const input = element.querySelector('textarea')
-            if (!input) throw new Error('掘金图片粘贴输入区已消失')
-            input.dispatchEvent(
-              new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }),
-            )
-          },
-          { base64: bytes.toString('base64'), mime, name: paths[0].split('/').pop()! },
+        const juejin = getDefaultPublishingAdapterRegistry().get('juejin')
+        return await juejin.uploadImage!(page!, { selector, paths }, () =>
+          assertDispatchStillCurrent?.(),
         )
-        return {
-          dispatched: 'paste',
-          files: [paths[0].split('/').pop()],
-          uploadVerified: false,
-          next: '核验平台新增图片及加载结果；粘贴事件派发不等于上传成功',
-        }
       }
       const locator = page!.locator(selector)
       await locator.setInputFiles(paths)
@@ -659,47 +607,17 @@ export async function executePlaywrightAction(
             action.frameSelector === 'iframe.cke_wysiwyg_frame' &&
             selector === 'body.cke_editable[contenteditable="true"]'
           ) {
-            const body = await frameLocator.locator(selector).elementHandle()
-            if (!body) throw new Error('CSDN 正文编辑区域已经失效')
-            try {
-              assertDispatchStillCurrent()
-              if (trustedArticleBodyHtml !== undefined) {
-                await page!.evaluate(async (html) => {
-                  const editor = (
-                    window as unknown as {
-                      CKEDITOR?: {
-                        instances?: {
-                          editor?: {
-                            status: string
-                            setData(html: string, done: () => void): void
-                            fire(name: string): void
-                          }
-                        }
-                      }
-                    }
-                  ).CKEDITOR?.instances?.editor
-                  if (editor?.status !== 'ready') throw new Error('CSDN 正文编辑器未就绪')
-                  await new Promise<void>((resolve) => editor.setData(html, resolve))
-                }, trustedArticleBodyHtml)
-                assertDispatchStillCurrent()
-                await page!.evaluate(() => {
-                  const editor = (
-                    window as unknown as {
-                      CKEDITOR?: { instances?: { editor?: { fire(name: string): void } } }
-                    }
-                  ).CKEDITOR?.instances?.editor
-                  if (!editor) throw new Error('正文编辑器已失效')
-                  editor.fire('change')
-                })
-              } else {
-                await body.fill(action.value as string)
-                assertDispatchStillCurrent()
-                await body.press('ArrowRight')
-              }
-              return { filled: selector, frame: action.frameSelector }
-            } finally {
-              await body.dispose()
-            }
+            const csdn = getDefaultPublishingAdapterRegistry().get('csdn')
+            return await csdn.writeFrameBody!(
+              page!,
+              {
+                frameSelector: action.frameSelector as string,
+                selector,
+                value: action.value as string | undefined,
+                trustedHtml: trustedArticleBodyHtml,
+              },
+              assertDispatchStillCurrent,
+            )
           }
           await frameLocator.locator(selector).fill(action.value as string)
           return { filled: selector, frame: action.frameSelector }

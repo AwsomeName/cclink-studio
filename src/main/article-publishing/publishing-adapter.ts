@@ -9,10 +9,10 @@ import { WeiboPlatformAdapter } from './platforms/weibo/weibo-adapter'
 import { JIKE_EDITOR_URL } from './platforms/jike/jike-publishing-adapter'
 import { JikePlatformAdapter } from './platforms/jike/jike-adapter'
 import { XiaohongshuPublishingAdapter } from './xiaohongshu-publishing-adapter'
-import { JuejinPublishingAdapter } from './juejin-publishing-adapter'
+import { JuejinPlatformAdapter } from './platforms/juejin/juejin-adapter'
 import type { ArticlePublishingState } from '../../shared/article-publishing/article-publishing-types'
 import type { Page } from 'playwright-core'
-import { CsdnPublishingAdapter } from './csdn-publishing-adapter'
+import { CsdnPlatformAdapter } from './platforms/csdn/csdn-adapter'
 import { ZHIHU_MANAGEMENT_URL } from './platforms/zhihu/zhihu-publishing-adapter'
 import { ZhihuPlatformAdapter } from './platforms/zhihu/zhihu-adapter'
 import { PublishingDocumentGenerationTracker } from './publishing-document-generation'
@@ -25,11 +25,15 @@ import {
 } from './publishing-page-types'
 import {
   wrapSingleArmImageUploadSession,
+  wrapSingleArmInitialDraftSaveSession,
   wrapSingleArmPublicationSession,
   type DispatchPermit,
   type FrozenPublicationInput,
   type ImageUploadSession,
+  type InitialDraftSaveSession,
+  type PlatformBodyVerifyResult,
   type PlatformBodyWriteInput,
+  type PlatformFrameBodyWriteInput,
   type PlatformImageUploadInput,
   type PlatformPublishingAdapter,
   type PublicationHost,
@@ -37,7 +41,7 @@ import {
   type PublicationSession,
 } from './publishing-platform-contract'
 
-export type PublishingBodyVerifyResult = Awaited<ReturnType<CsdnPublishingAdapter['verifyBody']>>
+export type PublishingBodyVerifyResult = PlatformBodyVerifyResult
 
 export interface PublishingAdapterLike {
   documentGeneration(page: Page): number
@@ -65,10 +69,21 @@ export interface PublishingAdapterLike {
     adapterId: PublishingPlatformId,
     page: Page,
   ): Promise<ImageUploadSession | null>
+  openInitialDraftSaveSession?(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    expectedTitle: string,
+  ): Promise<InitialDraftSaveSession | null>
   writeBody?(
     adapterId: PublishingPlatformId,
     page: Page,
     input: PlatformBodyWriteInput,
+    permit: DispatchPermit,
+  ): Promise<Record<string, unknown> | null>
+  writeFrameBody?(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    input: PlatformFrameBodyWriteInput,
     permit: DispatchPermit,
   ): Promise<Record<string, unknown> | null>
   uploadImage?(
@@ -153,8 +168,8 @@ export class PublishingAdapterRegistry {
     const weibo = new WeiboPlatformAdapter()
     const jike = new JikePlatformAdapter()
     const xiaohongshu = new XiaohongshuPublishingAdapter()
-    const juejin = new JuejinPublishingAdapter()
-    const csdn = new CsdnPublishingAdapter()
+    const juejin = new JuejinPlatformAdapter()
+    const csdn = new CsdnPlatformAdapter()
     const zhihu = new ZhihuPlatformAdapter()
 
     const wrap = (
@@ -177,19 +192,9 @@ export class PublishingAdapterRegistry {
         probeDraftList: (page) => xiaohongshu.probeDraftList(page),
         verifyBody: (page, html) => xiaohongshu.verifyBody(page, html),
       }),
-      juejin: wrap('juejin', overrides?.juejin, {
-        platformId: 'juejin',
-        probe: (page, fields, draftId) => juejin.probe(page, fields, draftId),
-        probeDraftList: (page) => juejin.probeDraftList(page),
-        verifyBody: (page, html) => juejin.verifyBody(page, html),
-      }),
+      juejin: wrap('juejin', overrides?.juejin, juejin),
       zhihu: wrap('zhihu', overrides?.zhihu, zhihu),
-      csdn: wrap('csdn', overrides?.csdn, {
-        platformId: 'csdn',
-        probe: (page) => csdn.probe(page),
-        probeDraftList: (page) => csdn.probeDraftList(page),
-        verifyBody: (page, html) => csdn.verifyBody(page, html),
-      }),
+      csdn: wrap('csdn', overrides?.csdn, csdn),
     }
   }
 
@@ -315,6 +320,17 @@ export class PublishingAdapter implements PublishingAdapterLike {
     return wrapSingleArmImageUploadSession(session)
   }
 
+  async openInitialDraftSaveSession(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    expectedTitle: string,
+  ): Promise<InitialDraftSaveSession | null> {
+    const adapter = this.registry.get(adapterId)
+    if (!adapter.openInitialDraftSaveSession) return null
+    const session = await adapter.openInitialDraftSaveSession(page, expectedTitle)
+    return wrapSingleArmInitialDraftSaveSession(session)
+  }
+
   async writeBody(
     adapterId: PublishingPlatformId,
     page: Page,
@@ -324,6 +340,17 @@ export class PublishingAdapter implements PublishingAdapterLike {
     const adapter = this.registry.get(adapterId)
     if (!adapter.writeBody) return null
     return await adapter.writeBody(page, input, permit)
+  }
+
+  async writeFrameBody(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    input: PlatformFrameBodyWriteInput,
+    permit: DispatchPermit,
+  ): Promise<Record<string, unknown> | null> {
+    const adapter = this.registry.get(adapterId)
+    if (!adapter.writeFrameBody) return null
+    return await adapter.writeFrameBody(page, input, permit)
   }
 
   async uploadImage(

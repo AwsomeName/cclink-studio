@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
-import { observeCsdnInitialDraftSave } from './csdn-initial-draft-save'
+import { observeCsdnInitialDraftSave } from './platforms/csdn/csdn-initial-draft-save'
 
 function fixture() {
   const frame = {}

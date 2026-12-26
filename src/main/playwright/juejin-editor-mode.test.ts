@@ -1,6 +1,6 @@
 import type { Page } from 'playwright-core'
 import { describe, expect, it, vi } from 'vitest'
-import { ensureJuejinEditorMode } from './juejin-editor-mode'
+import { ensureJuejinEditorMode } from '../article-publishing/platforms/juejin/juejin-editor-mode'
 
 function fixture(visible: boolean, tabs = 0) {
   const click = vi.fn(async () => {

@@ -1,12 +1,11 @@
 import type { Page } from 'playwright-core'
-import { parseCsdnDraftAnchor } from '../../shared/article-publishing/csdn-draft-anchor'
-import { PublishingDocumentGenerationTracker } from './publishing-document-generation'
+import { parseCsdnDraftAnchor } from '../../../../shared/article-publishing/csdn-draft-anchor'
 import type {
   PublishingDraftListCandidate,
   PublishingDraftListProbe,
   PublishingPageImageProbe,
   PublishingPageProbe,
-} from './publishing-page-types'
+} from '../../publishing-page-types'
 
 export const CSDN_ARTICLE_MANAGEMENT_URL = 'https://mp.csdn.net/mp_blog/manage/article'
 export const CSDN_ACCOUNT_EVIDENCE_REGION_SELECTOR =
@@ -61,12 +60,6 @@ interface RawCsdnDraftListProbe {
 export class CsdnPublishingAdapter {
   readonly id = 'csdn' as const
   readonly version = 1 as const
-  private readonly documentTracker = new PublishingDocumentGenerationTracker()
-
-  /** Ephemeral invalidation only; publishing progress remains in WebAffair. */
-  documentGeneration(page: Page): number {
-    return this.documentTracker.getGeneration(page)
-  }
 
   async verifyBody(page: Page, expectedHtml: string) {
     return page.evaluate((html) => {

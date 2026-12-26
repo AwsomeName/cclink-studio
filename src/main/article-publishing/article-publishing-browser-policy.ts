@@ -64,9 +64,10 @@ import {
   type LiveActivationControl,
 } from './host-publish-control-guard'
 import { JUEJIN_SETTINGS_ENTRY } from './juejin-settings-entry'
-import { type CsdnPageProbe } from './csdn-publishing-adapter'
-import type { PublishingPlatformId } from './publishing-page-types'
-import { observeCsdnInitialDraftSave } from './csdn-initial-draft-save'
+import type {
+  PublishingPageProbe as CsdnPageProbe,
+  PublishingPlatformId,
+} from './publishing-page-types'
 import { CsdnDraftRecoveryCoordinator } from './csdn-draft-recovery-coordinator'
 import type { WebAffairOperationResult } from '../../shared/web-affairs/web-affair-types'
 import type { ArticlePublishingAgentReporter } from '../web-affairs/web-affair-service'
@@ -2889,7 +2890,12 @@ export class ArticlePublishingBrowserPolicy {
     if (!inspection.selectors.save) throw new Error('首次草稿缺少唯一保存控件')
     await page.locator(inspection.selectors.save).click({ trial: true, timeout: 3_000 })
     const currentReceipt = this.receiptGuard(task, page, context)
-    const observer = observeCsdnInitialDraftSave(page, scope.expectedTitle)
+    const observer = await this.adapter.openInitialDraftSaveSession?.(
+      scope.adapterId,
+      page,
+      scope.expectedTitle,
+    )
+    if (!observer) throw new Error('当前平台未提供首次草稿保存观察能力')
     let recorded = false
     return {
       arm: observer.arm,

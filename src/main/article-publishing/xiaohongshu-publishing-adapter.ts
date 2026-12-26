@@ -1,5 +1,8 @@
 import { readXiaohongshuPublication } from './xiaohongshu-publication'
-import type { CsdnPageProbe, CsdnDraftListProbe } from './csdn-publishing-adapter'
+import type {
+  PublishingDraftListProbe as CsdnDraftListProbe,
+  PublishingPageProbe as CsdnPageProbe,
+} from './publishing-page-types'
 import {
   XIAOHONGSHU_SAVE_SELECTOR,
   XIAOHONGSHU_PUBLISH_SELECTOR,

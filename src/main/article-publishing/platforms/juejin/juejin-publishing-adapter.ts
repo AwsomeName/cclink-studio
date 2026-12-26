@@ -1,7 +1,10 @@
 import type { Page } from 'playwright-core'
 import MarkdownIt from 'markdown-it'
-import type { ArticlePublishingState } from '../../shared/article-publishing/article-publishing-types'
-import type { CsdnPageProbe, CsdnDraftListProbe } from './csdn-publishing-adapter'
+import type { ArticlePublishingState } from '../../../../shared/article-publishing/article-publishing-types'
+import type {
+  PublishingDraftListProbe as CsdnDraftListProbe,
+  PublishingPageProbe as CsdnPageProbe,
+} from '../../publishing-page-types'
 
 /** Reads the visible editor and its own read-only draft endpoint. Owns no task state. */
 export class JuejinPublishingAdapter {

@@ -5,7 +5,8 @@ import {
   CsdnPublishingAdapter,
   classifyCsdnSaveStatus,
   resolveCsdnPlatformAccountId,
-} from './csdn-publishing-adapter'
+} from './platforms/csdn/csdn-publishing-adapter'
+import { PublishingDocumentGenerationTracker } from './publishing-document-generation'
 
 describe('CsdnPublishingAdapter recovery evidence', () => {
   it.each([true, false])(
@@ -52,14 +53,14 @@ describe('CsdnPublishingAdapter recovery evidence', () => {
         listeners[name] = fn
       },
     }
-    const adapter = new CsdnPublishingAdapter()
-    expect(adapter.documentGeneration(page as never)).toBe(0)
+    const tracker = new PublishingDocumentGenerationTracker()
+    expect(tracker.getGeneration(page as never)).toBe(0)
     listeners.framenavigated(ai)
-    expect(adapter.documentGeneration(page as never)).toBe(0)
+    expect(tracker.getGeneration(page as never)).toBe(0)
     listeners.framenavigated(editor)
-    expect(adapter.documentGeneration(page as never)).toBe(1)
+    expect(tracker.getGeneration(page as never)).toBe(1)
     listeners.framedetached(editor)
-    expect(adapter.documentGeneration(page as never)).toBe(2)
+    expect(tracker.getGeneration(page as never)).toBe(2)
   })
 
   it('does not treat article-body profile links or saved-looking prose as account/save evidence', () => {

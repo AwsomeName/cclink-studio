@@ -1,5 +1,5 @@
 import type { ArticlePublishingState } from '../../shared/article-publishing/article-publishing-types'
-import type { CsdnPageProbe } from './csdn-publishing-adapter'
+import type { PublishingPageProbe as CsdnPageProbe } from './publishing-page-types'
 import { bilibiliPublishingTitle } from '../../shared/article-publishing/bilibili-identity'
 
 export function isEmptyBilibiliComposer(probe: CsdnPageProbe, uid: string | undefined): boolean {

@@ -87,6 +87,13 @@ export interface ImageUploadSession {
   dispose(): void | Promise<void>
 }
 
+/** Initial draft save session (e.g. CSDN first save observing server draftId assignment). */
+export interface InitialDraftSaveSession {
+  arm(): void
+  readonly result: Promise<{ draftId?: string; error?: string }>
+  dispose(): void | Promise<void>
+}
+
 export interface FrozenPublicationInput {
   readonly uid: string
   readonly title: string
@@ -99,6 +106,13 @@ export interface FrozenPublicationInput {
 export interface PlatformBodyWriteInput {
   readonly selector: string
   readonly text: string
+}
+
+export interface PlatformFrameBodyWriteInput {
+  readonly frameSelector: string
+  readonly selector: string
+  readonly value?: string
+  readonly trustedHtml?: string
 }
 
 export interface PlatformImageUploadInput {
@@ -146,6 +160,11 @@ export interface PlatformPublishingAdapter<R = PublicationReceipt> {
     input: PlatformBodyWriteInput,
     permit: DispatchPermit,
   ): Promise<Record<string, unknown>>
+  writeFrameBody?(
+    page: Page,
+    input: PlatformFrameBodyWriteInput,
+    permit: DispatchPermit,
+  ): Promise<Record<string, unknown>>
   uploadImage?(
     page: Page,
     input: PlatformImageUploadInput,
@@ -157,6 +176,10 @@ export interface PlatformPublishingAdapter<R = PublicationReceipt> {
     host: PublicationHost,
   ): Promise<PublicationSession<R>>
   openImageUploadSession?(page: Page): ImageUploadSession | Promise<ImageUploadSession>
+  openInitialDraftSaveSession?(
+    page: Page,
+    expectedTitle: string,
+  ): InitialDraftSaveSession | Promise<InitialDraftSaveSession>
 }
 
 /**
@@ -196,6 +219,27 @@ export function wrapSingleArmImageUploadSession(session: ImageUploadSession): Im
     },
     receiptAfterSuccess: () => session.receiptAfterSuccess(),
     assertUnique: () => session.assertUnique(),
+    dispose: () => {
+      if (!disposePromise) {
+        disposePromise = Promise.resolve(session.dispose())
+      }
+      return disposePromise
+    },
+  }
+}
+
+export function wrapSingleArmInitialDraftSaveSession(
+  session: InitialDraftSaveSession,
+): InitialDraftSaveSession {
+  let armed = false
+  let disposePromise: Promise<void> | undefined
+  return {
+    arm: () => {
+      if (armed) return
+      armed = true
+      session.arm()
+    },
+    result: session.result,
     dispose: () => {
       if (!disposePromise) {
         disposePromise = Promise.resolve(session.dispose())

@@ -8,7 +8,6 @@ import { describe, expect, it } from 'vitest'
 const ROOT_DIR = resolve(import.meta.dirname, '../../..')
 const SCAN_TARGETS = [
   resolve(ROOT_DIR, 'src/main/article-publishing'),
-  resolve(ROOT_DIR, 'src/main/playwright/juejin-editor-mode.ts'),
   resolve(ROOT_DIR, 'src/main/playwright/playwright-actions.ts'),
 ]
 

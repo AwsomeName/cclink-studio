@@ -1,5 +1,5 @@
 import type { ArticlePublishingState } from '../../shared/article-publishing/article-publishing-types'
-import type { CsdnPageProbe } from './csdn-publishing-adapter'
+import type { PublishingPageProbe as CsdnPageProbe } from './publishing-page-types'
 
 export function isEmptyWeiboComposer(probe: CsdnPageProbe, uid: string | undefined): boolean {
   return Boolean(

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Page } from 'playwright-core'
-import { JuejinPublishingAdapter } from './juejin-publishing-adapter'
+import { JuejinPublishingAdapter } from './platforms/juejin/juejin-publishing-adapter'
 function fixture(panel?: { summary: string; category: string; pendingTag?: string }) {
   const draft = {
     id: '7683025447916847150',
