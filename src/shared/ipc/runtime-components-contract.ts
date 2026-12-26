@@ -28,6 +28,10 @@ export const runtimeComponentsIpcContracts = {
     runtimeComponentsIpc.installRuntimeResource,
     parseRuntimeResourceId,
   ),
+  cancelRuntimeResourceInstall: bindIpcParser(
+    runtimeComponentsIpc.cancelRuntimeResourceInstall,
+    parseRuntimeResourceId,
+  ),
   repairRuntimeResource: bindIpcParser(
     runtimeComponentsIpc.repairRuntimeResource,
     parseRuntimeResourceId,
@@ -72,7 +76,8 @@ function parseRuntimeResourceId(args: unknown[]): [componentId: RuntimeResourceC
     componentId !== 'xasr-zh-en-model' &&
     componentId !== 'agent-device-android-helpers' &&
     componentId !== 'wechat-readonly' &&
-    componentId !== 'proxy-core-mihomo'
+    componentId !== 'proxy-core-mihomo' &&
+    componentId !== 'cclink-tim-sdk'
   ) {
     throw new Error('Runtime 资源组件 ID 不在允许目录')
   }

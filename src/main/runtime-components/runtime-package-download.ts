@@ -18,6 +18,7 @@ type RegistryNet = Pick<Electron.Net, 'fetch' | 'request'>
 interface RegistryOptions {
   electron?: { app: Pick<Electron.App, 'isReady'>; net: RegistryNet }
   headerTimeoutMs?: number
+  signal?: AbortSignal
 }
 
 interface RegistryResponse {
@@ -181,11 +182,17 @@ async function readRegistry<T>(
 ): Promise<T> {
   const net = await registryNet(options)
   for (;;) {
+    if (options.signal?.aborted) {
+      throw new RuntimeComponentInstallError('DOWNLOAD_CANCELLED', '下载已取消')
+    }
+    const signal = options.signal
+      ? AbortSignal.any([AbortSignal.timeout(timeoutMs), options.signal])
+      : AbortSignal.timeout(timeoutMs)
     try {
       const { body, totalBytes } = await registryBody(
         url,
         net,
-        AbortSignal.timeout(timeoutMs),
+        signal,
         options.headerTimeoutMs ?? HEADER_TIMEOUT_MS,
       )
       try {
@@ -195,6 +202,9 @@ async function readRegistry<T>(
         body.destroy()
       }
     } catch (error) {
+      if (options.signal?.aborted) {
+        throw new RuntimeComponentInstallError('DOWNLOAD_CANCELLED', '下载已取消')
+      }
       if (
         url.host !== OFFICIAL ||
         !(error instanceof RuntimeComponentInstallError) ||

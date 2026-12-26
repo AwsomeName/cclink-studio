@@ -434,3 +434,22 @@ test('standalone checks no longer require a Studio debugging endpoint', () => {
   assert.deepEqual(driverGroups.reviewPortReferences ?? [], [])
   assert.deepEqual(portCommands, [])
 })
+
+test('non-GPL Tencent IM SDK is excluded from package dependencies and source imports', () => {
+  for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+    assert.equal(
+      packageJson[field]?.['@tencentcloud/chat'],
+      undefined,
+      `@tencentcloud/chat must not be declared in package.json ${field}`,
+    )
+  }
+  const importOrRequire =
+    /(?:from\s+|import\s*\(|require(?:\.resolve)?\s*\()\s*['"]@tencentcloud\/chat['"]/u
+  for (const file of collectSourceFiles(join(projectRoot, 'src'))) {
+    assert.doesNotMatch(
+      readFileSync(file, 'utf8'),
+      importOrRequire,
+      `${file} must not directly import or require @tencentcloud/chat`,
+    )
+  }
+})

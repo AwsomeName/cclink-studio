@@ -1,3 +1,4 @@
+import type { RuntimeResourceComponentId } from '../../shared/ipc/runtime-components'
 import { runtimeComponentsIpcContracts } from '../../shared/ipc/runtime-components-contract'
 import {
   registerTrustedIpcContract,
@@ -11,6 +12,8 @@ export interface RuntimeComponentsIpcDependencies {
   isManagedClaudeSelected?: () => boolean
   /** Runs under the same configuration lock as installation. */
   activateManagedClaude?: (version: string) => Promise<void>
+  /** Releases active runtime leases before uninstalling a domain-managed resource. */
+  beforeUninstallRuntimeResource?: (componentId: RuntimeResourceComponentId) => Promise<void>
   /** Detection of third-party programs Studio uses but does not ship. */
   externalTools?: ExternalToolService
 }
@@ -125,6 +128,11 @@ export function registerRuntimeComponentsIpc(
     (_event, componentId) => manager.installRuntimeResource(componentId),
   )
   registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.cancelRuntimeResourceInstall,
+    trustedRendererGuard,
+    (_event, componentId) => manager.cancelRuntimeResourceInstall(componentId),
+  )
+  registerTrustedIpcContract(
     runtimeComponentsIpcContracts.repairRuntimeResource,
     trustedRendererGuard,
     (_event, componentId) => manager.repairRuntimeResource(componentId),
@@ -132,7 +140,10 @@ export function registerRuntimeComponentsIpc(
   registerTrustedIpcContract(
     runtimeComponentsIpcContracts.uninstallRuntimeResource,
     trustedRendererGuard,
-    (_event, componentId) => manager.uninstallRuntimeResource(componentId),
+    async (_event, componentId) => {
+      await dependencies.beforeUninstallRuntimeResource?.(componentId)
+      return manager.uninstallRuntimeResource(componentId)
+    },
   )
   const externalTools = dependencies.externalTools
   if (!externalTools) return

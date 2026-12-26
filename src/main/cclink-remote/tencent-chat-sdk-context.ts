@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { createContext, runInContext } from 'node:vm'
 import XMLHttpRequest from 'xhr2'
 import WebSocket from 'ws'
@@ -10,10 +9,14 @@ export interface TencentChatSdkStatic {
   TYPES: { CONV_C2C: string }
 }
 
-/** Loads the Web SDK inside its own VM realm so browser shims never touch Electron main globals. */
-export async function loadIsolatedTencentChatSdk(): Promise<TencentChatSdkStatic> {
-  const require = createRequire(import.meta.url)
-  const entryPath = require.resolve('@tencentcloud/chat')
+/**
+ * Loads the user-downloaded Web SDK from an explicit, hash-verified file path
+ * inside its own VM realm so browser shims never pollute the worker globals.
+ */
+export async function loadIsolatedTencentChatSdk(entryPath: string): Promise<TencentChatSdkStatic> {
+  if (!entryPath || !entryPath.trim()) {
+    throw new Error('缺少已校验的腾讯 IM 组件路径')
+  }
   const source = await readFile(entryPath, 'utf8')
   const module = { exports: {} as unknown }
   const navigator = Object.freeze({

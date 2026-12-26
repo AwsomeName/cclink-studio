@@ -278,6 +278,8 @@ flowchart LR
 
 CCLink Studio is the sole GPL-3.0-only open-source desktop app for CCLink and runs standalone from this repository. Cloud business services and the remote Agent runtime ([`AwsomeName/agent`](https://github.com/AwsomeName/agent) / npm `chatcc-agent`) are maintained and released separately. This repo excludes desktop payment UI, WebDAV sync, local Pro paywalls, open third-party plugin marketplaces, and hosted device farms; remote service entitlements are enforced server-side, and Developer ID signing / Apple notarization run exclusively on ephemeral protected release runners.
 
+> **Optional Third-Party Realtime Component Notice**: The Tencent IM SDK (`@tencentcloud/chat`, a non-GPL-3.0 third-party package) used by the opt-in CCLink Managed Remote channel is **not bundled in this repository or its installers**. Only after explicit user confirmation when connecting to CCLink Managed Remote does Studio download a pinned version on demand from npm (with automatic `npmmirror` fallback), verify its SHA-512 / SHA-256 integrity, and execute it inside an isolated child process. Users can uninstall it anytime from `Settings > Component Management`, and all local features as well as SSH / CodexHost remain fully functional without it.
+
 </details>
 
 ### Local Verification, Packaging & Repo Layout

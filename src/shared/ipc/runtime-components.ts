@@ -14,6 +14,7 @@ export type ManagedClaudeInstallPhase =
 export type ManagedClaudeInstallErrorCode =
   | 'PLATFORM_UNSUPPORTED'
   | 'DOWNLOAD_FAILED'
+  | 'DOWNLOAD_CANCELLED'
   | 'DOWNLOAD_TOO_LARGE'
   | 'PACKAGE_INTEGRITY_FAILED'
   | 'PACKAGE_CONTENT_INVALID'
@@ -83,6 +84,7 @@ export type RuntimeResourceComponentId =
   | 'agent-device-android-helpers'
   | 'proxy-core-mihomo'
   | 'wechat-readonly'
+  | 'cclink-tim-sdk'
 
 export interface RuntimeResourceStatus {
   componentId: RuntimeResourceComponentId
@@ -124,6 +126,9 @@ export interface RuntimeComponentsApiContract {
     componentId: RuntimeResourceComponentId,
   ): Promise<RuntimeResourceOperationResult>
   installRuntimeResource(
+    componentId: RuntimeResourceComponentId,
+  ): Promise<RuntimeResourceOperationResult>
+  cancelRuntimeResourceInstall(
     componentId: RuntimeResourceComponentId,
   ): Promise<RuntimeResourceOperationResult>
   repairRuntimeResource(
@@ -185,6 +190,10 @@ export const runtimeComponentsIpc = {
     [componentId: RuntimeResourceComponentId],
     RuntimeResourceOperationResult
   >('runtime-components:installRuntimeResource'),
+  cancelRuntimeResourceInstall: defineIpcCall<
+    [componentId: RuntimeResourceComponentId],
+    RuntimeResourceOperationResult
+  >('runtime-components:cancelRuntimeResourceInstall'),
   checkRuntimeResource: defineIpcCall<
     [componentId: RuntimeResourceComponentId],
     RuntimeResourceOperationResult

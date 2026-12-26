@@ -15,6 +15,10 @@ import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { ExternalToolsSection } from '../external-tools/ExternalToolsSection'
 import { WECHAT_RISK_CONFIRM } from '../../features/wechat-inbox/wechat-connection'
+import {
+  CCLINK_TIM_INSTALL_CONFIRM,
+  CCLINK_TIM_UNINSTALL_CONFIRM,
+} from '../../features/cclink-remote/use-cclink-tim-component'
 
 type CapabilityKind = 'Runtime' | '能力插件' | '内容包'
 type InstallationState = 'installed' | 'not-installed' | 'checking' | 'unavailable'
@@ -228,6 +232,7 @@ function runtimeResourceRow(
     'agent-device-android-helpers': 'agent-device Android Helper',
     'proxy-core-mihomo': 'mihomo 代理内核',
     'wechat-readonly': '个人微信只读组件',
+    'cclink-tim-sdk': 'CCLink 实时通信组件（腾讯 IM SDK）',
   }
   return {
     id: componentId,
@@ -381,7 +386,9 @@ export function ComponentManagementSettings({
       if (
         operation === 'uninstall' &&
         !window.confirm(
-          `卸载 Studio 管理的 ${current?.displayName ?? componentId}？随 App 提供的回退资源不会删除。`,
+          componentId === 'cclink-tim-sdk'
+            ? CCLINK_TIM_UNINSTALL_CONFIRM
+            : `卸载 Studio 管理的 ${current?.displayName ?? componentId}？随 App 提供的回退资源不会删除。`,
         )
       ) {
         return
@@ -391,6 +398,14 @@ export function ComponentManagementSettings({
         componentId === 'wechat-readonly' &&
         (operation === 'install' || operation === 'repair') &&
         !window.confirm(WECHAT_RISK_CONFIRM)
+      ) {
+        return
+      }
+      // CCLink 实时通信组件为第三方非 GPL 开源组件，下载前必须经用户明确确认。
+      if (
+        componentId === 'cclink-tim-sdk' &&
+        (operation === 'install' || operation === 'repair') &&
+        !window.confirm(CCLINK_TIM_INSTALL_CONFIRM)
       ) {
         return
       }
@@ -413,7 +428,9 @@ export function ComponentManagementSettings({
                 ? `${result.status.displayName} 可更新到 ${result.status.availableVersion}。`
                 : `${result.status.displayName} 检查完成：当前可信目录没有更新。`
               : operation === 'uninstall'
-                ? `${result.status.displayName} 的管理版本已卸载，随 App 回退资源不受影响。`
+                ? componentId === 'cclink-tim-sdk'
+                  ? `${result.status.displayName} 已卸载，本地缓存已清理。`
+                  : `${result.status.displayName} 的管理版本已卸载，随 App 回退资源不受影响。`
                 : operation === 'repair'
                   ? `${result.status.displayName} ${result.status.installedVersion ?? ''} 已重新下载并校验。`
                   : result.status.activation === 'awaiting-host'
@@ -479,6 +496,13 @@ export function ComponentManagementSettings({
         resourceStatus('agent-device-android-helpers'),
         '0.17.2',
         'Android 语义快照与多点触控辅助 APK',
+      ),
+      runtimeResourceRow(
+        'cclink-tim-sdk',
+        resourceStatus('cclink-tim-sdk'),
+        '3.6.6',
+        'CCLink 托管远程通道专用 · 第三方非 GPL 组件 · 独立子进程运行 · 约 1 MB',
+        false,
       ),
       runtimeResourceRow(
         'kokoro-tts-model',
@@ -638,24 +662,44 @@ export function ComponentManagementSettings({
                             : '检查'}
                         </button>
                         {!row.managedInstalled ? (
-                          <button
-                            type="button"
-                            className="settings-secondary-btn component-row-action"
-                            disabled={Boolean(currentBusy)}
-                            onClick={() =>
-                              void (row.managerKind === 'claude'
-                                ? runClaudeOperation('install')
-                                : runRuntimeResourceOperation(row.operationComponentId!, 'install'))
-                            }
-                          >
-                            {busyOperation?.id === row.id &&
-                            progress !== null &&
-                            progress !== undefined
-                              ? `${progress}%`
-                              : row.managerKind === 'claude'
-                                ? '安装并启用'
-                                : '安装'}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="settings-secondary-btn component-row-action"
+                              disabled={Boolean(currentBusy)}
+                              onClick={() =>
+                                void (row.managerKind === 'claude'
+                                  ? runClaudeOperation('install')
+                                  : runRuntimeResourceOperation(
+                                      row.operationComponentId!,
+                                      'install',
+                                    ))
+                              }
+                            >
+                              {busyOperation?.id === row.id &&
+                              progress !== null &&
+                              progress !== undefined
+                                ? `${progress}%`
+                                : row.managerKind === 'claude'
+                                  ? '安装并启用'
+                                  : '安装'}
+                            </button>
+                            {row.managerKind === 'runtime-resource' &&
+                              row.operationComponentId &&
+                              resourceStatus(row.operationComponentId)?.phase === 'downloading' && (
+                                <button
+                                  type="button"
+                                  className="settings-secondary-btn component-row-action"
+                                  onClick={() =>
+                                    void window.cclinkStudio.runtimeComponents
+                                      .cancelRuntimeResourceInstall(row.operationComponentId!)
+                                      .then(() => refresh())
+                                  }
+                                >
+                                  取消
+                                </button>
+                              )}
+                          </>
                         ) : (
                           <>
                             {needsSdkOnly ? (

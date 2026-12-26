@@ -1,10 +1,13 @@
 import { CclinkPairingDialog } from './CclinkPairingDialog'
 import { CclinkPhoneForm } from './CclinkPhoneForm'
+import { CclinkTimComponentNotice } from './CclinkTimComponentNotice'
+import { CCLINK_TIM_UNINSTALL_CONFIRM, useCclinkTimComponent } from './use-cclink-tim-component'
 import { useLocalAgentId } from './cclink-agent-host-status'
 import { CclinkHostList } from './CclinkHostList'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CclinkServer, CclinkTreeNode } from '@shared/cclink'
 import { useCclinkStore } from '../../stores'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { IconChevronRight, IconCloud, IconFolder, IconRefresh } from '../../components/common/Icons'
 import {
   beginWorkspaceRuntimeTransition,
@@ -31,6 +34,7 @@ export function CclinkWorkspacePicker({
   onWorkspaceOpened?: () => void
 }): React.ReactElement {
   const state = useCclinkStore()
+  const timComponent = useCclinkTimComponent()
   const [selection, setSelection] = useState<string | null>(initialServerId)
   const localId = useLocalAgentId()
   const selectedServer =
@@ -39,6 +43,19 @@ export function CclinkWorkspacePicker({
     state.servers.find((s) => s.id === selection && s.status === 'online')
   const [confirmConnection, setConfirmConnection] = useState(false)
   const [adding, setAdding] = useState(false)
+
+  const connectWithComponent = async (): Promise<void> => {
+    if (timComponent.needsInstall) {
+      const ok = await timComponent.install(timComponent.status?.health === 'damaged')
+      if (!ok) return
+    }
+    await state.connectRealtime('register-device')
+  }
+
+  const uninstallTimComponent = async (): Promise<void> => {
+    if (!window.confirm(CCLINK_TIM_UNINSTALL_CONFIRM)) return
+    await timComponent.uninstall()
+  }
   const addHost = !configuration && (
     <>
       <button type="button" className="cclink-primary cc-add-host" onClick={() => setAdding(true)}>
@@ -78,17 +95,36 @@ export function CclinkWorkspacePicker({
   }
   if (configuration && !state.session.loggedIn && !confirmConnection) {
     return (
-      <div className="rd-row rd-account">
-        <strong>CCLink 账号</strong>
-        <span className="rd-grow">未登录。仅使用 CCLink 远程服务时需要登录。</span>
-        <button
-          type="button"
-          className="settings-secondary-btn"
-          onClick={() => setConfirmConnection(true)}
-        >
-          登录并连接…
-        </button>
-      </div>
+      <>
+        <div className="rd-row rd-account">
+          <strong>CCLink 账号</strong>
+          <span className="rd-grow">未登录。仅使用 CCLink 远程服务时需要登录。</span>
+          <button
+            type="button"
+            className="settings-secondary-btn"
+            onClick={() => setConfirmConnection(true)}
+          >
+            登录并连接…
+          </button>
+        </div>
+        {timComponent.status && (
+          <div className="rd-row cclink-tim-foot">
+            <span className="rd-grow">
+              实时通信组件：
+              {timComponent.status.health === 'healthy'
+                ? `已安装 v${timComponent.status.installedVersion ?? timComponent.status.constrainedVersion}（独立子进程）`
+                : '未安装（首次连接时按需下载）'}
+            </span>
+            <button
+              type="button"
+              className="settings-secondary-btn"
+              onClick={() => useAppPageStore.getState().openSettings('components')}
+            >
+              组件管理 →
+            </button>
+          </div>
+        )}
+      </>
     )
   }
   if (!state.session.loggedIn) {
@@ -103,7 +139,16 @@ export function CclinkWorkspacePicker({
             </span>
           </div>
         </div>
-        <CclinkPhoneForm remote />
+        <CclinkTimComponentNotice component={timComponent} compact={!configuration} />
+        <CclinkPhoneForm
+          remote
+          needsComponent={timComponent.needsInstall}
+          ensureRealtimeComponent={
+            timComponent.needsInstall
+              ? () => timComponent.install(timComponent.status?.health === 'damaged')
+              : undefined
+          }
+        />
         {configuration && (
           <button className="settings-secondary-btn" onClick={() => setConfirmConnection(false)}>
             取消
@@ -125,52 +170,97 @@ export function CclinkWorkspacePicker({
     )
   }
 
-  if (configuration && state.realtime.state !== 'online' && !confirmConnection) {
+  if (
+    configuration &&
+    state.realtime.state !== 'online' &&
+    !confirmConnection &&
+    state.realtime.code !== 'TIM_COMPONENT_REQUIRED'
+  ) {
     return (
-      <div className="rd-row rd-account">
-        <strong>CCLink 账号</strong>
-        <span className="rd-grow">
-          {state.session.accountOnly ? '已登录，远程服务未连接' : '控制端未连接，请先恢复远程服务'}
-          {!state.session.accountOnly && state.serversCheckedAt && (
-            <p>
-              上次核对 {new Date(state.serversCheckedAt).toLocaleString()} · {state.servers.length}{' '}
-              台主机，当前状态待核实。
-            </p>
-          )}
-        </span>
-        <button
-          type="button"
-          className="settings-secondary-btn"
-          onClick={() => setConfirmConnection(true)}
-        >
-          连接 CCLink 远程服务
-        </button>
-      </div>
+      <>
+        <div className="rd-row rd-account">
+          <strong>CCLink 账号</strong>
+          <span className="rd-grow">
+            {state.session.accountOnly
+              ? '已登录，远程服务未连接'
+              : '控制端未连接，请先恢复远程服务'}
+            {!state.session.accountOnly && state.serversCheckedAt && (
+              <p>
+                上次核对 {new Date(state.serversCheckedAt).toLocaleString()} ·{' '}
+                {state.servers.length} 台主机，当前状态待核实。
+              </p>
+            )}
+          </span>
+          <button
+            type="button"
+            className="settings-secondary-btn"
+            onClick={() => setConfirmConnection(true)}
+          >
+            连接 CCLink 远程服务
+          </button>
+        </div>
+        {timComponent.status && (
+          <div className="rd-row cclink-tim-foot">
+            <span className="rd-grow">
+              实时通信组件：
+              {timComponent.status.health === 'healthy'
+                ? `已安装 v${timComponent.status.installedVersion ?? timComponent.status.constrainedVersion}（独立子进程）`
+                : '未安装（首次连接时按需下载）'}
+            </span>
+            <button
+              type="button"
+              className="settings-secondary-btn"
+              onClick={() => useAppPageStore.getState().openSettings('components')}
+            >
+              组件管理 →
+            </button>
+          </div>
+        )}
+      </>
     )
   }
   if (state.realtime.state !== 'online') {
+    const missingForRecovery = state.realtime.code === 'TIM_COMPONENT_REQUIRED'
+    const connectBusy = state.loading || timComponent.busy
     return (
       <div className="cclink-panel-state">
         <IconCloud size={26} />
-        <strong>CCLink 远程连接未启动</strong>
+        <strong>{missingForRecovery ? '缺少 CCLink 实时通信组件' : 'CCLink 远程连接未启动'}</strong>
         <span>
-          {state.session.accountOnly
-            ? '连接将登记本机并占用远程设备名额，可能获得同账号已有主机的访问权限。名额已满时，其他设备的远程连接可能会断开。'
-            : '明确连接，或存在已打开的远程工作区时，才会启动远程实时通道。'}
+          {missingForRecovery
+            ? 'Studio 不会在启动时静默下载第三方闭源组件；确认下载后将恢复远程主机连接。'
+            : state.session.accountOnly
+              ? '连接将登记本机并占用远程设备名额，可能获得同账号已有主机的访问权限。名额已满时，其他设备的远程连接可能会断开。'
+              : '明确连接，或存在已打开的远程工作区时，才会启动远程实时通道。'}
         </span>
-        {state.error && <span>{state.error}</span>}
+        <CclinkTimComponentNotice
+          component={timComponent}
+          compact={!configuration}
+          onRetry={() => void connectWithComponent()}
+        />
+        {state.error && !missingForRecovery && <span>{state.error}</span>}
         <button
           className="cclink-primary"
           type="button"
-          disabled={state.loading}
-          onClick={() => void state.connectRealtime('register-device')}
+          disabled={connectBusy}
+          onClick={() => void connectWithComponent()}
         >
-          {state.loading ? '连接中…' : configuration ? '确认连接' : '连接 CCLink 远程服务'}
+          {timComponent.downloading
+            ? '下载组件中…'
+            : state.loading
+              ? '连接中…'
+              : timComponent.needsInstall
+                ? missingForRecovery
+                  ? '下载并恢复连接'
+                  : '同意并下载连接（1 MB）'
+                : configuration
+                  ? '确认连接'
+                  : '连接 CCLink 远程服务'}
         </button>
         {configuration && (
           <button
             className="settings-secondary-btn"
-            disabled={state.loading}
+            disabled={connectBusy}
             onClick={() => setConfirmConnection(false)}
           >
             取消
@@ -188,6 +278,30 @@ export function CclinkWorkspacePicker({
         <>
           {state.error && <div className="cclink-inline-notice error">{state.error}</div>}
           <CclinkHostList />
+          {timComponent.status && (
+            <div className="rd-row cclink-tim-foot">
+              <span className="rd-grow">
+                实时通信组件：腾讯 IM SDK v
+                {timComponent.status.installedVersion ?? timComponent.status.constrainedVersion} ·
+                独立子进程运行中
+              </span>
+              <button
+                type="button"
+                className="settings-secondary-btn"
+                onClick={() => useAppPageStore.getState().openSettings('components')}
+              >
+                组件管理 →
+              </button>
+              <button
+                type="button"
+                className="settings-secondary-btn component-row-action-danger"
+                disabled={timComponent.busy}
+                onClick={() => void uninstallTimComponent()}
+              >
+                卸载组件
+              </button>
+            </div>
+          )}
         </>
       ) : (
         <>

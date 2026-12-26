@@ -4,10 +4,14 @@ import './cclink-account.css'
 
 export function CclinkPhoneForm({
   remote = false,
+  needsComponent = false,
+  ensureRealtimeComponent,
   onSuccess,
   onSubmitting,
 }: {
   remote?: boolean
+  needsComponent?: boolean
+  ensureRealtimeComponent?: () => Promise<boolean>
   onSuccess?: () => void
   onSubmitting?: (value: boolean) => void
 }): React.ReactElement {
@@ -55,7 +59,12 @@ export function CclinkPhoneForm({
     onSubmitting?.(true)
     const success = await useCclinkStore
       .getState()
-      .login(phone, code, remote ? undefined : 'account')
+      .login(
+        phone,
+        code,
+        remote ? undefined : 'account',
+        remote && ensureRealtimeComponent ? { ensureRealtimeComponent } : undefined,
+      )
     onSubmitting?.(false)
     if (success) onSuccess?.()
     else setError(useCclinkStore.getState().error || '登录失败，请重试')
@@ -120,7 +129,13 @@ export function CclinkPhoneForm({
         {error || (sent && '验证码已发送，请查看短信')}
       </div>
       <button className="cclink-primary" type="submit" disabled={!canSubmit}>
-        {busy ? '登录中…' : remote ? '登录并连接远程服务' : '登录 / 注册'}
+        {busy
+          ? '登录中…'
+          : remote
+            ? needsComponent
+              ? '登录、下载组件并连接'
+              : '登录并连接远程服务'
+            : '登录 / 注册'}
       </button>
     </form>
   )

@@ -82,7 +82,7 @@ import type { TransientImageAttachment } from '../../shared/image-attachment'
 import { callCclinkCloud, CclinkCloudError, isTerminalAuthError } from './cloud-function-client'
 import { CclinkAuthService } from './auth-service'
 import { CclinkRequestError, CclinkRequestRouter } from './request-router'
-import { TencentChatAdapter } from './tencent-chat-adapter'
+import { CclinkTimComponentMissingError, TimWorkerAdapter } from './tim-worker-adapter'
 import { TimTransport } from './tim-transport'
 import { CclinkRuntimeStateStore } from './runtime-state-store'
 import {
@@ -218,7 +218,11 @@ export class CclinkRemoteService implements RemoteProvider {
     private readonly baseUrl: string | null,
     private readonly runtimeStateStore?: CclinkRuntimeStateStore,
     private readonly createTimTransport: () => TimTransport = () =>
-      new TimTransport(new TencentChatAdapter()),
+      new TimTransport(
+        new TimWorkerAdapter({
+          acquireSdkEntry: async () => null,
+        }),
+      ),
     private readonly promptSuggestion?: RemoteSuggestionSource,
   ) {
     this.requestRouter.onProtocolEvent((event) => {
@@ -2198,6 +2202,9 @@ export class CclinkRemoteService implements RemoteProvider {
       if (this.timTransport === transport) this.timTransport = null
       this.updateStatus({
         state: 'error',
+        ...(error instanceof CclinkTimComponentMissingError
+          ? { code: 'TIM_COMPONENT_REQUIRED' as const }
+          : {}),
         error: thrownMessage(error, 'CCLink 连接失败'),
       })
     }

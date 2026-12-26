@@ -75,6 +75,7 @@ export class RuntimeResourceManager {
   >()
   private readonly activeLeases = new Map<RuntimeResourceComponentId, number>()
   private readonly mutatingComponents = new Set<RuntimeResourceComponentId>()
+  private readonly installControllers = new Map<RuntimeResourceComponentId, AbortController>()
 
   constructor(root: string, dependencies: RuntimeResourceManagerDependencies = {}) {
     this.root = resolve(root)
@@ -124,6 +125,12 @@ export class RuntimeResourceManager {
       () => this.performInstall(getRuntimeResourceCatalogEntry(componentId), false),
       true,
     )
+  }
+
+  cancelInstall(componentId: RuntimeResourceComponentId): RuntimeResourceOperationResult {
+    const controller = this.installControllers.get(componentId)
+    if (controller) controller.abort()
+    return { success: true, status: this.getStatus(componentId) }
   }
 
   check(componentId: RuntimeResourceComponentId): Promise<RuntimeResourceOperationResult> {
@@ -282,16 +289,29 @@ export class RuntimeResourceManager {
       await mkdir(componentRoot, { recursive: true, mode: 0o700 })
       const stagingRoot = join(componentRoot, `.install-${entry.version}-${randomUUID()}`)
       await mkdir(stagingRoot, { mode: 0o700 })
+      const controller = new AbortController()
+      this.installControllers.set(entry.componentId, controller)
       try {
         state.phase = 'downloading'
         if (entry.source.kind === 'npm') {
           const source = entry.source
           const packagePath = join(stagingRoot, 'package.tgz')
-          await retryDownload(() =>
-            this.downloadNpm(source.url, packagePath, source.integrity, (progress) => {
-              state.progress = progress
-            }),
+          await retryDownload(
+            () =>
+              this.downloadNpm(
+                source.url,
+                packagePath,
+                source.integrity,
+                (progress) => {
+                  state.progress = progress
+                },
+                { signal: controller.signal },
+              ),
+            controller.signal,
           )
+          if (controller.signal.aborted) {
+            throw new RuntimeComponentInstallError('DOWNLOAD_CANCELLED', '下载已取消')
+          }
           state.phase = 'verifying'
           await extractSelectedFiles(packagePath, stagingRoot, entry)
           await rm(packagePath, { force: true })
@@ -336,6 +356,10 @@ export class RuntimeResourceManager {
       } catch (error) {
         await rm(stagingRoot, { recursive: true, force: true })
         throw error
+      } finally {
+        if (this.installControllers.get(entry.componentId) === controller) {
+          this.installControllers.delete(entry.componentId)
+        }
       }
 
       state.installedVersion = entry.version
@@ -345,6 +369,14 @@ export class RuntimeResourceManager {
       return { success: true, status: this.getStatus(entry.componentId) }
     } catch (error) {
       const failure = failureFrom(error)
+      if (failure.code === 'DOWNLOAD_CANCELLED') {
+        await this.refreshStatus(entry, false)
+        return {
+          success: false,
+          status: this.getStatus(entry.componentId),
+          error: `${failure.code}: ${failure.message}`,
+        }
+      }
       if (force) {
         await this.refreshStatus(entry, false)
         if (state.health === 'healthy') {
@@ -466,12 +498,18 @@ function emptyState(): RuntimeResourceState {
   }
 }
 
-async function retryDownload(operation: () => Promise<void>): Promise<void> {
+async function retryDownload(operation: () => Promise<void>, signal?: AbortSignal): Promise<void> {
   for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
+    if (signal?.aborted) {
+      throw new RuntimeComponentInstallError('DOWNLOAD_CANCELLED', '下载已取消')
+    }
     try {
       await operation()
       return
     } catch (error) {
+      if (signal?.aborted) {
+        throw new RuntimeComponentInstallError('DOWNLOAD_CANCELLED', '下载已取消')
+      }
       const retryable =
         error instanceof RuntimeComponentInstallError && error.code === 'DOWNLOAD_FAILED'
       if (!retryable || attempt === DOWNLOAD_ATTEMPTS) throw error

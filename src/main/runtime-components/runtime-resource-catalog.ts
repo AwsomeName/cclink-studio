@@ -271,12 +271,41 @@ const WECHAT_READONLY: RuntimeResourceCatalogEntry | null = (() => {
   }
 })()
 
+/**
+ * CCLink 托管远程实时通信组件（第三方腾讯 IM SDK，非 GPL-3.0 开源）。
+ * 不随安装包分发；仅在用户明确同意连接 CCLink 远程服务时按需下载，
+ * 通过固定 SHA-512 / SHA-256 校验后在独立 utilityProcess 子进程中隔离运行。
+ */
+const CCLINK_TIM_SDK: RuntimeResourceCatalogEntry = {
+  componentId: 'cclink-tim-sdk',
+  displayName: 'CCLink 实时通信组件（腾讯 IM SDK）',
+  version: '3.6.6',
+  activation: 'domain-managed',
+  source: {
+    kind: 'npm',
+    packageName: '@tencentcloud/chat',
+    packageVersion: '3.6.6',
+    url: 'https://registry.npmjs.org/@tencentcloud/chat/-/chat-3.6.6.tgz',
+    integrity:
+      'sha512-PYPGUoZHw3GjDgM0N72qr0K/Wjp28HAoGaND077sbUQEwYFaMjZ1tuBQZugFG6v8OS8Ihx71yqNshR3xDHvYaA==',
+  },
+  files: [
+    {
+      archivePath: 'package/index.js',
+      installedPath: 'index.js',
+      sha256: '10b8a3f863401f70157c17e10fb5b55f1c0c05115678ab4ad7df4140fe5d68a5',
+      size: 725_628,
+    },
+  ],
+}
+
 const ENTRIES: readonly RuntimeResourceCatalogEntry[] = [
   OCCT_RUNTIME,
   SCRCPY_SERVER,
   AGENT_DEVICE_HELPERS,
   KOKORO_MODEL,
   XASR_MODEL,
+  CCLINK_TIM_SDK,
   ...(MIHOMO_PROXY_CORE ? [MIHOMO_PROXY_CORE] : []),
   ...(WECHAT_READONLY ? [WECHAT_READONLY] : []),
 ]

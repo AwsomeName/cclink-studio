@@ -8,6 +8,8 @@ import { useLocalAgentId } from './cclink-agent-host-status'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { CclinkPhoneForm } from './CclinkPhoneForm'
+import { CclinkTimComponentNotice } from './CclinkTimComponentNotice'
+import { useCclinkTimComponent } from './use-cclink-tim-component'
 import './cclink-pairing.css'
 
 interface PairingProps {
@@ -23,6 +25,14 @@ export function CclinkPairingDialog({ onClose, onBrowse }: PairingProps): React.
   const service = useCclinkStore((s) => s.service)
   const error = useCclinkStore((s) => s.error)
   const initialized = useCclinkStore((s) => s.initialized)
+  const timComponent = useCclinkTimComponent()
+  const connectWithComponent = async (): Promise<void> => {
+    if (timComponent.needsInstall) {
+      const ok = await timComponent.install(timComponent.status?.health === 'damaged')
+      if (!ok) return
+    }
+    await useCclinkStore.getState().connectRealtime('register-device')
+  }
   useFloatingSurfaceRegistration(true)
   useEscapeDismiss(true, onClose)
   useLayoutEffect(() => {
@@ -88,25 +98,44 @@ export function CclinkPairingDialog({ onClose, onBrowse }: PairingProps): React.
           <p className="cc-pair-note">
             连接将登记本机并占用远程设备名额，可能同时获得账号下已有主机的访问权限。名额已满时，其他设备的远程连接可能断开。
           </p>
+          <CclinkTimComponentNotice
+            component={timComponent}
+            compact
+            onRetry={() => void connectWithComponent()}
+          />
           {session.loggedIn ? (
             <>
               {error && <p role="alert">{error}</p>}
               <footer>
-                <button type="button" onClick={onClose}>
+                <button type="button" disabled={loading || timComponent.busy} onClick={onClose}>
                   取消
                 </button>
                 <button
                   type="button"
                   className="cclink-primary"
-                  disabled={loading}
-                  onClick={() => void useCclinkStore.getState().connectRealtime('register-device')}
+                  disabled={loading || timComponent.busy}
+                  onClick={() => void connectWithComponent()}
                 >
-                  {loading ? '连接中…' : '确认连接'}
+                  {timComponent.downloading
+                    ? '下载组件中…'
+                    : loading
+                      ? '连接中…'
+                      : timComponent.needsInstall
+                        ? '同意并下载连接（1 MB）'
+                        : '确认连接'}
                 </button>
               </footer>
             </>
           ) : (
-            <CclinkPhoneForm remote />
+            <CclinkPhoneForm
+              remote
+              needsComponent={timComponent.needsInstall}
+              ensureRealtimeComponent={
+                timComponent.needsInstall
+                  ? () => timComponent.install(timComponent.status?.health === 'damaged')
+                  : undefined
+              }
+            />
           )}
         </>
       )}

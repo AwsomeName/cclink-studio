@@ -29,9 +29,6 @@ importers:
       '@peculiar/utils':
         specifier: 2.0.3
         version: 2.0.3
-      '@tencentcloud/chat':
-        specifier: 3.6.6
-        version: 3.6.6
       '@yume-chan/adb':
         specifier: ^2.6.0
         version: 2.6.0
@@ -1181,9 +1178,6 @@ packages:
   '@szmarczak/http-timer@4.0.6':
     resolution: {integrity: sha512-4BAffykYOgO+5nzBWYwE3W90sBgLJoUPRWWcL8wlyiM8IB8ipJz3UMJ9KXQd1RKQXpKp8Tutn80HZtWsu2u76w==}
     engines: {node: '>=10'}
-
-  '@tencentcloud/chat@3.6.6':
-    resolution: {integrity: sha512-PYPGUoZHw3GjDgM0N72qr0K/Wjp28HAoGaND077sbUQEwYFaMjZ1tuBQZugFG6v8OS8Ihx71yqNshR3xDHvYaA==}
 
   '@tiptap/core@3.25.0':
     resolution: {integrity: sha512-I9edH6vUXgbjUl5GPICYYYQeql8hC77VZnHLvWg8wc7FwaOw242Uy4Y89c/eX7LGmKwVxz28JFvAsZ8tIdDVvg==}
@@ -5155,8 +5149,6 @@ snapshots:
   '@szmarczak/http-timer@4.0.6':
     dependencies:
       defer-to-connect: 2.0.1
-
-  '@tencentcloud/chat@3.6.6': {}
 
   '@tiptap/core@3.25.0(@tiptap/pm@3.25.0)':
     dependencies:

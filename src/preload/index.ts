@@ -311,6 +311,8 @@ const runtimeComponentsApi: RuntimeComponentsApiContract = {
     invokeIpcContract(runtimeComponentsIpc.checkRuntimeResource, componentId),
   installRuntimeResource: (componentId) =>
     invokeIpcContract(runtimeComponentsIpc.installRuntimeResource, componentId),
+  cancelRuntimeResourceInstall: (componentId) =>
+    invokeIpcContract(runtimeComponentsIpc.cancelRuntimeResourceInstall, componentId),
   repairRuntimeResource: (componentId) =>
     invokeIpcContract(runtimeComponentsIpc.repairRuntimeResource, componentId),
   uninstallRuntimeResource: (componentId) =>

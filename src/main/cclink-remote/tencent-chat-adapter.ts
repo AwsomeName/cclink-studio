@@ -1,7 +1,7 @@
 import type { TimAdapter } from './tim-transport'
 import type { TransientImageAttachment } from '../../shared/image-attachment'
 import { SafeTimUploadPlugin, TIM_UPLOAD_ABORT_SIGNAL } from './safe-tim-upload-plugin'
-import { loadIsolatedTencentChatSdk, type TencentChatSdkStatic } from './tencent-chat-sdk-context'
+import type { TencentChatSdkStatic } from './tencent-chat-sdk-context'
 
 process.env.WS_NO_BUFFER_UTIL ??= '1'
 process.env.WS_NO_UTF_8_VALIDATE ??= '1'
@@ -41,10 +41,7 @@ export class TencentChatAdapter implements TimAdapter {
   private readonly readyStatus = (): void => this.emitStatus('online')
   private readonly notReadyStatus = (): void => this.emitStatus('offline')
 
-  constructor(
-    private readonly sdkLoader: () => Promise<ChatStatic> = async () =>
-      (await loadIsolatedTencentChatSdk()) as ChatStatic,
-  ) {}
+  constructor(private readonly sdkLoader: () => Promise<ChatStatic>) {}
   private readonly receive = (event: { data?: unknown }): void => {
     const messages = Array.isArray(event.data) ? event.data : []
     for (const raw of messages) {

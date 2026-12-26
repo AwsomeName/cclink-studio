@@ -278,6 +278,8 @@ flowchart LR
 
 CCLink Studio 是 CCLink 唯一的 GPL-3.0-only 开源桌面应用，单仓即可完整构建与运行。CCLink 业务云与远程 Agent（[`AwsomeName/agent`](https://github.com/AwsomeName/agent) / npm `chatcc-agent`）独立维护发布。本仓库不包含桌面支付、WebDAV 同步、本地能力付费墙、开放第三方插件市场或托管设备农场；远程服务权益由云端强制校验，Developer ID 签名与 Apple 公证仅在受保护的 Release runner 临时环境中执行。
 
+> **第三方可选实时通信组件说明**：CCLink 托管远程通道使用的腾讯 IM SDK（`@tencentcloud/chat`，非 GPL-3.0 开源组件）**不纳入本仓库依赖，也不随安装包分发**。仅当用户主动开启并确认连接 CCLink 托管远程服务时，Studio 才从 npm 官方源（超时自动回退 npmmirror 镜像）按需下载固定版本，经 SHA-512 / SHA-256 完整性校验后在独立子进程中隔离运行；用户可随时在 `设置 > 组件管理` 一键卸载。未安装该组件时，全部本地能力以及 SSH / CodexHost 远程能力均完整可用。
+
 </details>
 
 ### 本地验证、打包与仓库结构

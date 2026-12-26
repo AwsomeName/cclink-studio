@@ -50,7 +50,12 @@ export interface CclinkState
   smsRetryAt: number
   sendingCode: boolean
   sendCode(phone: string): Promise<{ success: boolean; error?: string }>
-  login(phone: string, code: string, mode?: 'account'): Promise<boolean>
+  login(
+    phone: string,
+    code: string,
+    mode?: 'account',
+    options?: { ensureRealtimeComponent?: () => Promise<boolean> },
+  ): Promise<boolean>
   logout(): Promise<void>
   refreshServers(background?: boolean): Promise<CclinkServer[] | null>
   loadSessions(ref: RemoteWorkspaceRef): Promise<void>
@@ -307,7 +312,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     }
   },
 
-  login: async (phone, code, mode) => {
+  login: async (phone, code, mode, options) => {
     set({ loading: true, error: null })
     try {
       const result = await (mode
@@ -319,6 +324,10 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       }
       set({ session: { loggedIn: true, user: result.user, accountOnly: mode === 'account' } })
       if (mode === 'account') return true
+      if (options?.ensureRealtimeComponent) {
+        const ready = await options.ensureRealtimeComponent()
+        if (!ready) return false
+      }
       return await get().connectRealtime()
     } catch (error) {
       set({ error: message(error) })

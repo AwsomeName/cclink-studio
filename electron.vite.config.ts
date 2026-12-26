@@ -188,6 +188,7 @@ export default defineConfig({
             __dirname,
             'src/main/agent-core/runtime/claude-sdk-worker.ts',
           ),
+          'cclink-tim-worker': resolve(__dirname, 'src/main/cclink-remote/tim-worker.ts'),
         },
         external: [
           'playwright-core',

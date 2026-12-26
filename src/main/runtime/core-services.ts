@@ -151,6 +151,8 @@ import {
 } from '../agent-host/cclink-agent-host-runtime'
 import { CclinkAuthService } from '../cclink-remote/auth-service'
 import { CclinkRemoteService } from '../cclink-remote/cclink-remote-service'
+import { TimTransport } from '../cclink-remote/tim-transport'
+import { TimWorkerAdapter } from '../cclink-remote/tim-worker-adapter'
 import { CclinkRuntimeStateStore } from '../cclink-remote/runtime-state-store'
 import { registerCclinkRemoteIpc } from '../cclink-remote/cclink-remote-ipc'
 import { getCclinkServiceUrl } from '../cclink-remote/service-config'
@@ -1480,6 +1482,11 @@ export async function bootstrapMainProcessServices(
           await bootstrapAgentRuntime(runtime)
         },
       ),
+    beforeUninstallRuntimeResource: async (componentId) => {
+      if (componentId === 'cclink-tim-sdk') {
+        await runtime.cclinkRemoteService?.disconnect()
+      }
+    },
     externalTools: createStudioExternalToolService({
       files: runtime.fileService,
       workspace: () => {
@@ -1508,6 +1515,7 @@ export async function bootstrapMainProcessServices(
     const cclinkStateRoot = join(app.getPath('userData'), 'cclink-remote')
     runtime.cclinkAuthService = new CclinkAuthService(getCclinkServiceUrl(), cclinkStateRoot)
     runtime.cclinkAuthService.initialize()
+    const runtimeComponents = runtime.runtimeComponentManager
     runtime.cclinkRemoteService = new CclinkRemoteService(
       runtime.cclinkAuthService,
       getCclinkServiceUrl(),
@@ -1518,7 +1526,20 @@ export async function bootstrapMainProcessServices(
           'cclink-state.json',
         ),
       ]),
-      undefined,
+      () =>
+        new TimTransport(
+          new TimWorkerAdapter({
+            acquireSdkEntry: async () => {
+              const lease = await runtimeComponents?.acquireRuntimeResource('cclink-tim-sdk')
+              const entryPath = lease?.files['index.js']
+              if (!lease || !entryPath) {
+                lease?.release()
+                return null
+              }
+              return { entryPath, release: lease.release }
+            },
+          }),
+        ),
       (id, key) => runtime.agentBridge?.remotePromptSuggestion(id, key),
     )
     await runtime.cclinkRemoteService.initialize()

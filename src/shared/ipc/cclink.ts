@@ -8,6 +8,7 @@ import { isBoundedIpcEventPayload, isBoundedIpcEventString } from './event-paylo
 
 export interface CclinkRealtimeStatus {
   state: 'idle' | 'connecting' | 'online' | 'offline' | 'error'
+  code?: 'TIM_COMPONENT_REQUIRED'
   error?: string
 }
 
@@ -148,6 +149,7 @@ const REMOTE_ERROR_LAYERS = new Set([
 export function parseCclinkRealtimeStatusEvent(value: unknown): CclinkRealtimeStatus | null {
   if (!isEventRecord(value) || !isBoundedIpcEventPayload(value)) return null
   if (typeof value.state !== 'string' || !REALTIME_STATES.has(value.state as never)) return null
+  if (value.code !== undefined && value.code !== 'TIM_COMPONENT_REQUIRED') return null
   if (
     value.error !== undefined &&
     !isBoundedIpcEventString(value.error, 32_768, { allowEmpty: true })

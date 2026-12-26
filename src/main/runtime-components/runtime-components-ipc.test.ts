@@ -58,12 +58,15 @@ describe('registerRuntimeComponentsIpc', () => {
       listRuntimeResources: vi.fn(() => []),
       checkRuntimeResource: vi.fn(async () => ({ success: true, status: {} })),
       installRuntimeResource: vi.fn(async () => ({ success: true, status: {} })),
+      cancelRuntimeResourceInstall: vi.fn(async () => ({ success: true, status: {} })),
       repairRuntimeResource: vi.fn(async () => ({ success: true, status: {} })),
       uninstallRuntimeResource: vi.fn(async () => ({ success: true, status: {} })),
     }
     const activateManagedClaude = vi.fn(async () => undefined)
+    const beforeUninstallRuntimeResource = vi.fn(async () => undefined)
     registerRuntimeComponentsIpc(manager as never, trustedRendererGuard as never, {
       activateManagedClaude,
+      beforeUninstallRuntimeResource,
     })
 
     expect([...mockIpcMain.handlers.keys()]).toEqual([
@@ -81,6 +84,7 @@ describe('registerRuntimeComponentsIpc', () => {
       'runtime-components:listRuntimeResources',
       'runtime-components:checkRuntimeResource',
       'runtime-components:installRuntimeResource',
+      'runtime-components:cancelRuntimeResourceInstall',
       'runtime-components:repairRuntimeResource',
       'runtime-components:uninstallRuntimeResource',
     ])
@@ -100,12 +104,18 @@ describe('registerRuntimeComponentsIpc', () => {
       {},
       'occt-runtime',
     )
+    await mockIpcMain.handlers.get('runtime-components:cancelRuntimeResourceInstall')?.(
+      {},
+      'cclink-tim-sdk',
+    )
     await mockIpcMain.handlers.get('runtime-components:repairRuntimeResource')?.({}, 'occt-runtime')
     await mockIpcMain.handlers.get('runtime-components:uninstallRuntimeResource')?.(
       {},
-      'occt-runtime',
+      'cclink-tim-sdk',
     )
-    expect(trustedRendererGuard.assert).toHaveBeenCalledTimes(15)
+    expect(trustedRendererGuard.assert).toHaveBeenCalledTimes(16)
+    expect(beforeUninstallRuntimeResource).toHaveBeenCalledWith('cclink-tim-sdk')
+    expect(manager.cancelRuntimeResourceInstall).toHaveBeenCalledWith('cclink-tim-sdk')
     expect(manager.getManagedClaudeStatus).toHaveBeenCalledOnce()
     expect(manager.installManagedClaude).toHaveBeenCalledOnce()
     expect(manager.repairManagedClaude).toHaveBeenCalledOnce()
