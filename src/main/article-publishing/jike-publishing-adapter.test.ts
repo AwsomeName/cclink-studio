@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { JikePublishingAdapter } from './jike-publishing-adapter'
+import { JikePublishingAdapter } from './platforms/jike/jike-publishing-adapter'
 
 describe('Jike native composer facts', () => {
   afterEach(() => vi.unstubAllGlobals())

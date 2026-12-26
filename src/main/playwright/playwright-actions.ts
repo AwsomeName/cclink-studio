@@ -86,41 +86,25 @@ export async function executePlaywrightAction(
         trustedArticleBodyHtml !== undefined &&
         new URL(page!.url()).origin === 'https://weibo.com'
       ) {
-        if (new URL(page!.url()).pathname !== '/' || !assertDispatchStillCurrent)
-          throw new Error('微博正文需要当前编辑器的主进程派发许可')
-        const body = page!.locator(action.selector)
-        if (
-          !(await body.evaluate(
-            (element) =>
-              element instanceof HTMLTextAreaElement &&
-              element.getAttribute('placeholder') === '有什么新鲜事想分享给大家？',
-          ))
+        if (!assertDispatchStillCurrent) throw new Error('微博正文需要当前编辑器的主进程派发许可')
+        const weibo = getDefaultPublishingAdapterRegistry().get('weibo')
+        return await weibo.writeBody!(
+          page!,
+          { selector: action.selector, text: trustedArticleBodyHtml },
+          assertDispatchStillCurrent,
         )
-          throw new Error('微博正文目标不是当前图文编辑器')
-        assertDispatchStillCurrent()
-        await body.fill(trustedArticleBodyHtml)
-        return { filled: action.selector }
       }
       if (
         trustedArticleBodyHtml !== undefined &&
         new URL(page!.url()).origin === 'https://web.okjike.com'
       ) {
-        if (new URL(page!.url()).pathname !== '/following' || !assertDispatchStillCurrent)
-          throw new Error('即刻正文需要当前编辑器的主进程派发许可')
-        const body = page!.locator(action.selector)
-        if (
-          (await body.count()) !== 1 ||
-          !(await body.evaluate(
-            (element) =>
-              element instanceof HTMLElement &&
-              element.isContentEditable &&
-              element.getAttribute('role') === 'textbox',
-          ))
+        if (!assertDispatchStillCurrent) throw new Error('即刻正文需要当前编辑器的主进程派发许可')
+        const jike = getDefaultPublishingAdapterRegistry().get('jike')
+        return await jike.writeBody!(
+          page!,
+          { selector: action.selector, text: trustedArticleBodyHtml },
+          assertDispatchStillCurrent,
         )
-          throw new Error('即刻正文目标不是当前图文编辑器')
-        assertDispatchStillCurrent()
-        await body.fill(trustedArticleBodyHtml)
-        return { filled: action.selector }
       }
       if (
         trustedArticleBodyHtml !== undefined &&

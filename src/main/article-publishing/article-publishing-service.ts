@@ -25,10 +25,10 @@ import {
 import { prepareArticleBody, prepareArticleUnresolvedBody } from './article-body'
 import { findGitRelocatedArticleSource } from './git-relocated-article-source'
 import {
-  findWeiboPublicationCandidate,
   parseWeiboPublicationUrl,
   weiboImageIdentity,
-} from './weibo-publication'
+} from '../../shared/article-publishing/weibo-identity'
+import { findWeiboPublicationCandidate } from './platforms/weibo/weibo-publication'
 import {
   canRetryConfirmedMissingWeiboComposer,
   isEmptyWeiboComposer,
@@ -36,8 +36,8 @@ import {
 import {
   jikeImageIdentity,
   parseJikePublicationUrl,
-  readExactJikeFeedPublication,
-} from './jike-publication'
+} from '../../shared/article-publishing/jike-identity'
+import { readExactJikeFeedPublication } from './platforms/jike/jike-publication'
 import {
   readToutiaoPublicationReview,
   openToutiaoPublicationResult,

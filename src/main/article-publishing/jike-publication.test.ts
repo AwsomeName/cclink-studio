@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readExactJikeFeedPublication, readJikePublication } from './jike-publication'
+import {
+  readExactJikeFeedPublication,
+  readJikePublication,
+} from './platforms/jike/jike-publication'
 
 describe('Jike publication recovery', () => {
   afterEach(() => vi.unstubAllGlobals())

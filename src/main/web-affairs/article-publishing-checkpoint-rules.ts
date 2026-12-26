@@ -7,9 +7,9 @@ import type {
   WebAffairOperationResult,
 } from '../../shared/web-affairs/web-affair-types'
 import { parseBilibiliPublicationUrl } from '../../shared/article-publishing/bilibili-identity'
-import { parseJikePublicationUrl } from '../article-publishing/jike-publication'
+import { parseJikePublicationUrl } from '../../shared/article-publishing/jike-identity'
 import { parseToutiaoPublicationUrl } from '../../shared/article-publishing/toutiao-identity'
-import { parseWeiboPublicationUrl } from '../article-publishing/weibo-publication'
+import { parseWeiboPublicationUrl } from '../../shared/article-publishing/weibo-identity'
 
 export interface ArticlePublishingPageEvidence {
   /** Main-only live guard; never persisted or accepted from IPC. */

@@ -5,8 +5,9 @@ import {
   type BilibiliImageSource,
 } from './platforms/bilibili/bilibili-publishing-adapter'
 import { BilibiliPlatformAdapter } from './platforms/bilibili/bilibili-adapter'
-import { WeiboPublishingAdapter } from './weibo-publishing-adapter'
-import { JikePublishingAdapter, JIKE_EDITOR_URL } from './jike-publishing-adapter'
+import { WeiboPlatformAdapter } from './platforms/weibo/weibo-adapter'
+import { JIKE_EDITOR_URL } from './platforms/jike/jike-publishing-adapter'
+import { JikePlatformAdapter } from './platforms/jike/jike-adapter'
 import { XiaohongshuPublishingAdapter } from './xiaohongshu-publishing-adapter'
 import { JuejinPublishingAdapter } from './juejin-publishing-adapter'
 import type { ArticlePublishingState } from '../../shared/article-publishing/article-publishing-types'
@@ -149,8 +150,8 @@ export class PublishingAdapterRegistry {
   ) {
     const bilibili = new BilibiliPlatformAdapter()
     const toutiao = new ToutiaoPlatformAdapter()
-    const weibo = new WeiboPublishingAdapter()
-    const jike = new JikePublishingAdapter()
+    const weibo = new WeiboPlatformAdapter()
+    const jike = new JikePlatformAdapter()
     const xiaohongshu = new XiaohongshuPublishingAdapter()
     const juejin = new JuejinPublishingAdapter()
     const csdn = new CsdnPublishingAdapter()
@@ -168,18 +169,8 @@ export class PublishingAdapterRegistry {
     this.adapters = {
       bilibili: wrap('bilibili', overrides?.bilibili, bilibili),
       toutiao: wrap('toutiao', overrides?.toutiao, toutiao),
-      weibo: wrap('weibo', overrides?.weibo, {
-        platformId: 'weibo',
-        probe: (page) => weibo.probe(page),
-        probeDraftList: (page) => weibo.probeDraftList(page),
-        verifyBody: (page, html) => weibo.verifyBody(page, html),
-      }),
-      jike: wrap('jike', overrides?.jike, {
-        platformId: 'jike',
-        probe: (page) => jike.probe(page),
-        probeDraftList: (page) => jike.probeDraftList(page),
-        verifyBody: (page, html) => jike.verifyBody(page, html),
-      }),
+      weibo: wrap('weibo', overrides?.weibo, weibo),
+      jike: wrap('jike', overrides?.jike, jike),
       xiaohongshu: wrap('xiaohongshu', overrides?.xiaohongshu, {
         platformId: 'xiaohongshu',
         probe: (page) => xiaohongshu.probe(page),

@@ -8,15 +8,18 @@ import {
 } from '../../shared/article-publishing/bilibili-identity'
 import { parseToutiaoPublicationUrl } from '../../shared/article-publishing/toutiao-identity'
 import { readBilibiliComposer } from './platforms/bilibili/bilibili-publishing-adapter'
-import { readWeiboComposer } from './weibo-publishing-adapter'
-import { findVerifiedZhihuImage } from '../../shared/article-publishing/zhihu-identity'
-import { readJikeComposer } from './jike-publishing-adapter'
 import {
-  jikeImageIdentity,
   isJikeSubmissionUrl,
-  observeJikeSubmission,
+  jikeImageIdentity,
   parseJikePublicationUrl,
-} from './jike-publication'
+} from '../../shared/article-publishing/jike-identity'
+import {
+  parseWeiboPublicationUrl,
+  weiboImageIdentity,
+} from '../../shared/article-publishing/weibo-identity'
+import { readWeiboComposer } from './platforms/weibo/weibo-publishing-adapter'
+import { findVerifiedZhihuImage } from '../../shared/article-publishing/zhihu-identity'
+import { readJikeComposer } from './platforms/jike/jike-publishing-adapter'
 import {
   readToutiaoPublicationReview,
   openToutiaoPublicationResult,
@@ -26,13 +29,7 @@ import {
   TOUTIAO_DISABLE_MUSIC_SELECTOR,
 } from './platforms/toutiao/toutiao-publishing-adapter'
 import { createSingleFollowupAuthorizer } from './publishing-platform-contract'
-import {
-  observeWeiboSubmission,
-  parseWeiboPublicationUrl,
-  weiboImageIdentity,
-  findWeiboPublicationCandidate,
-  WeiboReceiptTimeoutError,
-} from './weibo-publication'
+import { findWeiboPublicationCandidate } from './platforms/weibo/weibo-publication'
 import { observeXiaohongshuSubmission } from './xiaohongshu-submission'
 import { readXiaohongshuEditor } from './xiaohongshu-publishing-adapter'
 import {
@@ -2680,24 +2677,39 @@ export class ArticlePublishingBrowserPolicy {
       )
         throw new Error('微博提交前账号、冻结正文、逐图或公开设置未同时核验通过')
       if (!isCurrent()) throw new Error('微博提交前页面已改代，禁止派发')
-      const observer = observeWeiboSubmission(page, {
-        uid: live.uid!,
-        text: live.text,
-        imageIds: imageIds as string[],
-      })
+      const session = await this.adapter.openPublicationSession?.(
+        'weibo',
+        page,
+        {
+          uid: live.uid!,
+          title: scope.expectedTitle,
+          text: live.text,
+          images: live.images.map((image) => image.src),
+        },
+        {
+          isCurrent,
+          isReceiptCurrent: currentReceipt,
+          recordProgress: async () => undefined,
+          authorizeFollowupDispatch: createSingleFollowupAuthorizer(() => {
+            if (!isCurrent()) throw new Error('微博提交前页面已改代，禁止派发')
+          }),
+        },
+      )
+      if (!session) throw new Error('微博发布会话适配器不可用')
       let completion: Promise<void> | undefined
       return {
-        arm: observer.arm,
-        dispose: observer.dispose,
+        arm: () => session.arm(),
+        dispose: () => session.dispose(),
         finish: (continueAfterSubmit = true) =>
           (completion ??= (async () => {
-            let receipt: Awaited<ReturnType<typeof observer.finish>>
-            try {
-              receipt = await observer.finish()
-            } catch (error) {
-              if (!(error instanceof WeiboReceiptTimeoutError) || !continueAfterSubmit) throw error
+            const settled = await session.settle(continueAfterSubmit ? 'continue' : 'receipt-only')
+            if (settled.kind === 'unknown') {
+              if (!continueAfterSubmit) throw new Error(settled.message)
               await this.recoverSubmittedPublication(task, scope, page, context)
               return
+            }
+            if (settled.kind !== 'receipt') {
+              throw new Error('微博提交回执结构异常，禁止重复发布')
             }
             const saved = await this.webAffairService.recordWeiboSubmissionReceipt(
               {
@@ -2706,8 +2718,8 @@ export class ArticlePublishingBrowserPolicy {
                 executionGeneration: scope.executionGeneration,
                 browserTaskRunId: task.id,
                 sideEffectKey,
-                uid: receipt.uid,
-                postId: receipt.id,
+                uid: settled.receipt.uid,
+                postId: settled.receipt.id,
               },
               scope.workspaceId,
               ...(this.playwrightBridge?.onDemand ? ([currentReceipt] as const) : []),
@@ -2749,16 +2761,35 @@ export class ArticlePublishingBrowserPolicy {
       )
         throw new Error('即刻提交前账号、冻结正文与逐图未同时核验通过')
       if (!isCurrent()) throw new Error('即刻提交前页面已改代，禁止派发')
-      const observer = observeJikeSubmission(page, {
-        accountId: live.accountId!,
-        text: live.text,
-        imageKeys: imageKeys as string[],
-      })
+      const session = await this.adapter.openPublicationSession?.(
+        'jike',
+        page,
+        {
+          uid: live.accountId!,
+          title: scope.expectedTitle,
+          text: live.text,
+          images: live.images.map((image) => image.src),
+        },
+        {
+          isCurrent,
+          isReceiptCurrent: currentReceipt,
+          recordProgress: async () => undefined,
+          authorizeFollowupDispatch: createSingleFollowupAuthorizer(() => {
+            if (!isCurrent()) throw new Error('即刻提交前页面已改代，禁止派发')
+          }),
+        },
+      )
+      if (!session) throw new Error('即刻发布会话适配器不可用')
       return {
-        arm: observer.arm,
-        dispose: observer.dispose,
+        arm: () => session.arm(),
+        dispose: () => session.dispose(),
         finish: async () => {
-          const receipt = await observer.finish()
+          const settled = await session.settle('continue')
+          if (settled.kind !== 'receipt') {
+            throw new Error(
+              settled.kind === 'unknown' ? settled.message : '即刻提交回执结构异常，禁止重复发布',
+            )
+          }
           const saved = await this.webAffairService.recordJikeSubmissionReceipt(
             {
               affairId: scope.affairId,
@@ -2766,9 +2797,9 @@ export class ArticlePublishingBrowserPolicy {
               executionGeneration: scope.executionGeneration,
               browserTaskRunId: task.id,
               sideEffectKey,
-              accountId: receipt.accountId,
-              postId: receipt.id,
-              url: receipt.url,
+              accountId: settled.receipt.uid,
+              postId: settled.receipt.id,
+              url: settled.receipt.url,
             },
             scope.workspaceId,
             ...(this.playwrightBridge?.onDemand ? ([currentReceipt] as const) : []),

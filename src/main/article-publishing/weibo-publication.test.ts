@@ -6,7 +6,7 @@ import {
   findWeiboPublicationCandidate,
   parseWeiboPublicationUrl,
   weiboImageIdentity,
-} from './weibo-publication'
+} from './platforms/weibo/weibo-publication'
 
 const target = { uid: '5961101548', text: 'Frozen article\n正文', imageIds: ['imageA', 'imageB'] }
 function fixture() {

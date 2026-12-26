@@ -1,5 +1,8 @@
 import type { Page } from 'playwright-core'
-import type { CsdnDraftListProbe, CsdnPageProbe } from './csdn-publishing-adapter'
+import type {
+  PublishingDraftListProbe as CsdnDraftListProbe,
+  PublishingPageProbe as CsdnPageProbe,
+} from '../../publishing-page-types'
 import {
   parseWeiboPublicationUrl,
   readWeiboPublication,

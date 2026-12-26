@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { WeiboPublishingAdapter } from './weibo-publishing-adapter'
-import { readWeiboPublication } from './weibo-publication'
+import { WeiboPublishingAdapter } from './platforms/weibo/weibo-publishing-adapter'
+import { readWeiboPublication } from './platforms/weibo/weibo-publication'
 
 afterEach(() => vi.unstubAllGlobals())
 

@@ -32,8 +32,11 @@ import { TOUTIAO_ARTICLE_PUBLISHING_PLAN } from '../../shared/article-publishing
 import {
   parseWeiboPublicationUrl,
   weiboImageIdentity,
-} from '../article-publishing/weibo-publication'
-import { jikeImageIdentity, parseJikePublicationUrl } from '../article-publishing/jike-publication'
+} from '../../shared/article-publishing/weibo-identity'
+import {
+  jikeImageIdentity,
+  parseJikePublicationUrl,
+} from '../../shared/article-publishing/jike-identity'
 import {
   foldArticlePublishingPlanResults,
   setArticlePublishingPlanResult,

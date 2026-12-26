@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArticlePublishingBrowserPolicy } from './article-publishing-browser-policy'
-import * as weibo from './weibo-publication'
+import * as weibo from './platforms/weibo/weibo-publication'
 import * as toutiao from './platforms/toutiao/toutiao-publication-review'
 
 afterEach(() => vi.restoreAllMocks())
