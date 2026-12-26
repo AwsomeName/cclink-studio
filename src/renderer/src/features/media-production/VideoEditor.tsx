@@ -588,9 +588,13 @@ export function VideoEditor({
     const player = video.current
     if (player) {
       player.muted = voiceTrackMuted || Boolean(clip.audioMuted) || Boolean(speech?.url)
-      if (player.currentTime >= clip.start + scene.durationSeconds - 0.03)
-        player.currentTime = clip.start
-      void player.play().catch(() => play(false))
+      if (player.readyState >= 1) {
+        if (player.currentTime >= clip.start + scene.durationSeconds - 0.03)
+          player.currentTime = clip.start
+        void player.play().catch((err: unknown) => {
+          if (!(err instanceof DOMException && err.name === 'AbortError')) play(false)
+        })
+      }
     }
   }, [
     playing,
@@ -1484,6 +1488,14 @@ export function VideoEditor({
                         const target = pendingSeekRef.current ?? clip.start
                         e.currentTarget.currentTime = target
                         pendingSeekRef.current = null
+                        if (playing) {
+                          e.currentTarget.muted =
+                            voiceTrackMuted || Boolean(clip.audioMuted) || Boolean(speech?.url)
+                          void e.currentTarget.play().catch((err: unknown) => {
+                            if (!(err instanceof DOMException && err.name === 'AbortError'))
+                              play(false)
+                          })
+                        }
                         const realDuration = rounded(e.currentTarget.duration)
                         if (
                           asset?.kind === 'video' &&
