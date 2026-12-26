@@ -174,7 +174,7 @@ export class DocumentViews {
       checkAssets: async () => {
         const snapshot = guest.snapshot
         if (!snapshot || (!snapshot.assets.size && !snapshot.missing.length)) return 'unchanged'
-        const next = await collectDocument(provider, ref, path, text, active)
+        const next = await collectDocument(provider, ref, path, text, active, snapshot.assets)
         return isDeepStrictEqual(snapshot, next) ? 'unchanged' : 'changed'
       },
     }

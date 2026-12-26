@@ -449,7 +449,10 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       statScope = current
       return client.workspaceFiles('workspaceFiles/stat', current.threadId, { path: relative })
     })
-    if (!stat.ok) throw new Error('无法读取文件信息')
+    if (!stat.ok) {
+      if (stat.code === 'workspace-file/not-found') throw fileFailure(stat)
+      throw new Error('无法读取文件信息')
+    }
     const current = await this.insideScope(ref, statScope, stat.value.absolutePath)
     const bytes = stat.value.bytes
     if (
@@ -511,7 +514,15 @@ export class CodexHostRemoteProvider implements RemoteProvider {
   }
 
   async readDocumentAsset(ref: RemoteWorkspaceRef, path: string, limit: number) {
-    const file = await this.checkedFile(ref, path)
+    const file = await this.checkedFile(ref, path).catch((error: unknown) => {
+      if (
+        error instanceof ProviderFailure &&
+        error.remoteError.code === REMOTE_ERROR_CODE.FILE_NOT_FOUND
+      )
+        return null
+      throw error
+    })
+    if (!file) return null
     if (file.bytes > Math.min(limit, MAX_DOWNLOAD_BYTES)) throw new Error('附件超过读取限制')
     return file.readPrefix(file.bytes)
   }

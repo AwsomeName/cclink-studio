@@ -205,6 +205,7 @@ async function checkTextTab(
       preview: ReturnType<typeof vi.fn>
       closeMedia: ReturnType<typeof vi.fn>
       download: ReturnType<typeof vi.fn>
+      restoreTab: (rootPath: string) => Promise<void>
       navigate: (line: number, mode?: Tab['editorPresentation']) => Promise<void>
     },
   ) => void,
@@ -305,6 +306,23 @@ async function checkTextTab(
       preview,
       closeMedia,
       download,
+      restoreTab: async (rootPath) => {
+        await act(async () =>
+          root.render(
+            <RemoteFileViewer
+              tab={{
+                ...tab,
+                workspaceRef: {
+                  ...workspace,
+                  transport: options.transport ?? workspace.transport,
+                  path: rootPath,
+                },
+                remoteFile: { ...tab.remoteFile!, workspacePath: rootPath },
+              }}
+            />,
+          ),
+        )
+      },
       navigate: async (line, editorPresentation) => {
         await act(async () =>
           root.render(
@@ -1024,6 +1042,41 @@ const imageReply = (content: string) => ({
 })
 const alerts = (el: HTMLElement) =>
   Array.from(el.querySelectorAll('[role="alert"]'), (alert) => alert.textContent).join('\n')
+
+it('keeps HTML for an equivalent workspace reference but resets when the root changes', async () => {
+  await checkTextTab(
+    { transport: 'codexhost', missing: [], path: '/repo/sub/index.html' },
+    async (el, api) => {
+      const slot = el.querySelector('.document-preview-slot')
+      expect(slot).not.toBeNull()
+      await api.restoreTab('/repo')
+      expect(api.preview).toHaveBeenCalledTimes(1)
+      expect(el.querySelector('.document-preview-slot')).toBe(slot)
+      await api.restoreTab('/repo/sub')
+      expect(api.preview).toHaveBeenCalledTimes(2)
+      expect(el.querySelector('.document-preview-slot')).not.toBe(slot)
+      expect(api.preview.mock.calls.at(-1)?.[0].ref.path).toBe('/repo/sub')
+    },
+  )
+})
+
+it('withdraws HTML immediately on confirmed offline and reopens only after a successful read', async () => {
+  const options = { transport: 'codexhost' as const, missing: [], offline: false }
+  await withStreamResets(async (reset) => {
+    await checkTextTab(options, async (el, api) => {
+      options.offline = true
+      await reset()
+      expect(el.querySelector('.document-preview-slot')).toBeNull()
+      expect(api.documentPreview).toHaveBeenCalledWith(expect.objectContaining({ action: 'close' }))
+      options.offline = false
+      api.preview.mockRejectedValueOnce(Error('读取中断'))
+      await reset()
+      expect(el.querySelector('.document-preview-slot')).toBeNull()
+      await reset()
+      expect(el.querySelector('.document-preview-slot')).not.toBeNull()
+    })
+  })
+})
 
 it('keeps the same interactive HTML guest across stream resets until the document changes', async () => {
   await withStreamResets(async (reset) => {

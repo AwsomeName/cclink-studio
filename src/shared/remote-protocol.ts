@@ -191,7 +191,12 @@ export interface RemoteProvider {
     path: string,
     choose: () => Promise<string | undefined>,
   ): Promise<boolean>
-  readDocumentAsset?(ref: RemoteWorkspaceRef, path: string, limit: number): Promise<Uint8Array>
+  /** null means the provider confirmed absence. Other read failures reject. */
+  readDocumentAsset?(
+    ref: RemoteWorkspaceRef,
+    path: string,
+    limit: number,
+  ): Promise<Uint8Array | null>
   getStatus(ref: RemoteWorkspaceRef): Promise<RemoteStatus>
   diagnose(ref: RemoteWorkspaceRef, sessionId?: string): Promise<RemoteDiagnosticReport>
   listFileTree(request: RemoteFileTreeRequest): Promise<RemoteFileTreeResult>

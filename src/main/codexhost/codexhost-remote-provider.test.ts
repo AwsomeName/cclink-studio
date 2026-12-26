@@ -115,12 +115,14 @@ describe('CodexHostRemoteProvider', () => {
         },
       },
     })
-    await expect(
-      provider(client).readFile({ ref, path: '/w/proj/missing' }),
-    ).resolves.toMatchObject({
+    const files = provider(client)
+    await expect(files.readFile({ ref, path: '/w/proj/missing' })).resolves.toMatchObject({
       success: false,
       remoteError: { code: 'REMOTE_FILE_NOT_FOUND' },
     })
+    await expect(files.readDocumentAsset(ref, '/w/proj/missing', 1024)).resolves.toBeNull()
+    client.workspaceFiles.mockRejectedValueOnce(new CodexHostError('timeout', 'timeout'))
+    await expect(files.readDocumentAsset(ref, '/w/proj/missing', 1024)).rejects.toThrow('timeout')
   })
 
   it('does not create a file scope on disconnect and can borrow the same Thread after recovery', async () => {

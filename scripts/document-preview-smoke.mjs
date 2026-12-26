@@ -234,17 +234,23 @@ async function electron() {
         '<!DOCTYPE html><meta charset="utf-8"><link rel="stylesheet" href="app.css"><body><button onclick="this.textContent=42">交互</button><script src="./app+main.js"></script><img src="../pic.svg"><script>document.body.dataset.inline="ok"</script>'
       const path = '/demo/doc/index.html'
       files[path] = text
+      const asset = (path) => {
+        if (files[path] instanceof Error) throw files[path]
+        return files[path]
+      }
       const provider = {
         getStatus: async () => ({
           state: online ? 'online' : 'offline',
           capabilities: { file: { read: true } },
         }),
-        readFile: async ({ path }) => ({
-          success: true,
-          file: { content: files[path], complete: true },
-        }),
+        readFile: async ({ path }) =>
+          asset(path) === null
+            ? { success: false, remoteError: { code: 'REMOTE_FILE_NOT_FOUND' } }
+            : { success: true, file: { content: files[path], complete: true } },
         readDocumentAsset:
-          transport === 'codexhost' ? async (_ref, path) => Buffer.from(files[path]) : undefined,
+          transport === 'codexhost'
+            ? async (_ref, path) => (asset(path) === null ? null : Buffer.from(files[path]))
+            : undefined,
       }
       if (transport === 'codexhost')
         provider.preview = async () => ({ kind: 'text', text, complete: true })
@@ -281,6 +287,10 @@ async function electron() {
         owner.executeJavaScript('window.checkRecovery(' + JSON.stringify(text) + ')')
       for (let i = 0; i < 3; i++) assert.equal(await checkRecovery(), false)
       const css = files['/demo/base style.css']
+      files['/demo/base style.css'] = Error('simulated connection reset')
+      await assert.rejects(checkRecovery(), /网页引用文件核对失败/)
+      files['/demo/base style.css'] = null
+      assert.equal(await checkRecovery(), true)
       files['/demo/base style.css'] = css.replace('12', '13')
       assert.equal(await checkRecovery(), true)
       files['/demo/base style.css'] = css
@@ -292,7 +302,7 @@ async function electron() {
       )
       console.log(
         transport,
-        'Electron: recovery kept the clicked button and detected nested CSS changes',
+        'Electron: recovery kept the clicked button and distinguished CSS read failure, removal and change',
       )
       await owner.executeJavaScript(`{
         const menu = document.createElement('div')

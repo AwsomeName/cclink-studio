@@ -5,6 +5,7 @@ import {
   resolveRemoteWorkspaceFilePath,
 } from '../../shared/remote-file-path'
 import type { RemoteProvider } from '../../shared/remote-protocol'
+import { REMOTE_ERROR_CODE } from '../../shared/remote-error'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 
 const MB = 1024 * 1024
@@ -68,6 +69,7 @@ export async function collectDocument(
   path: string,
   text: string,
   active: () => boolean,
+  previousAssets?: ReadonlyMap<string, DocumentAsset>,
 ) {
   if (
     fileFormat(path) !== 'html' ||
@@ -88,20 +90,24 @@ export async function collectDocument(
     check()
     const size = Math.min(remaining, type.startsWith('text/') ? 2 * MB : 10 * MB)
     if (size <= 0) throw Error('资源超过上限')
-    let data: Uint8Array
+    let data: Uint8Array | null
     if (provider.readDocumentAsset) data = await provider.readDocumentAsset(ref, target, size)
     else {
       if (!type.startsWith('text/') && type !== 'image/svg+xml') throw Error('设备仅支持文本')
       const res = await provider.readFile({ ref, path: target })
+      if (!res.success && res.remoteError?.code === REMOTE_ERROR_CODE.FILE_NOT_FOUND) return null
       if (!res.success || !res.file?.complete) throw Error('文件未读完')
       data = Buffer.from(res.file.content)
     }
     check()
+    if (data === null) return null
     if (data.byteLength > size) throw Error('资源超过上限')
     remaining -= data.byteLength
     return data
   }
-  const root = decoder.decode(await read(path, 'text/html'))
+  const bytes = await read(path, 'text/html')
+  if (!bytes) throw Error('网页文件不存在')
+  const root = decoder.decode(bytes)
   if (root !== text) throw Error('文件已变化，重新读取后再预览')
   async function collect(parent: string, body: string, type: string, depth: number) {
     for (const raw of dependencies(body, type)) {
@@ -125,16 +131,24 @@ export async function collectDocument(
         missing.add(name)
         continue
       }
-      let data: Uint8Array
+      const route = documentRoute(ref, target)
+      const data = await read(target, mime).catch((error: unknown) => {
+        // A failed read cannot prove a previously loaded dependency disappeared.
+        if (previousAssets?.has(route)) throw error
+        return null
+      })
+      if (data === null) {
+        missing.add(name)
+        continue
+      }
       let nested: string | undefined
       try {
-        data = await read(target, mime)
         if (mime.startsWith('text/')) nested = decoder.decode(data)
       } catch {
         missing.add(name)
         continue
       }
-      assets.set(documentRoute(ref, target), { type: mime, data })
+      assets.set(route, { type: mime, data })
       if (nested) await collect(target, nested, mime, depth + 1)
     }
   }

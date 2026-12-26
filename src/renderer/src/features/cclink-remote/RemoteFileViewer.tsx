@@ -130,7 +130,7 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
     return <div role="alert">远程项目身份已失效，请从原项目重新打开文件</div>
   return (
     <RemoteDocumentTab
-      key={[tab.id, workspaceRefKey(ref), file.path].join('\n')}
+      key={JSON.stringify([tab.id, workspaceRefKey(ref), ref.path, file.path])}
       tab={tab}
       workspace={ref}
       remoteFile={file}
@@ -143,13 +143,16 @@ type ErrorSource = (typeof errorSources)[number]
 
 function RemoteDocumentTab({
   tab,
-  workspace: ref,
+  workspace,
   remoteFile,
 }: {
   tab: Tab
   workspace: RemoteWorkspaceRef
   remoteFile: NonNullable<Tab['remoteFile']>
 }) {
+  // The component key covers the full workspace identity, including a rebound
+  // root. Restoring the same tab with a fresh object must not restart its reads.
+  const [ref] = useState(workspace)
   const [preview, setPreview] = useState<FilePresentation>()
   const [prefix, setPrefix] = useState<{ shown: number; total: number }>()
   const [downloading, setDownloading] = useState(false)
@@ -351,7 +354,15 @@ function RemoteDocumentTab({
         return false
       }
       const held = localWork.current
-      if (next.state === 'online') {
+      if (next.state !== 'online' && htmlNeedsReload.current) {
+        // Stop executable HTML immediately instead of waiting for its next heartbeat.
+        setStatus(next)
+        if (!held) {
+          revoked = true
+          clearPresentation()
+          clearText()
+        }
+      } else if (next.state === 'online') {
         const file = next.capabilities.file
         // Newly granted editing waits for the text it applies to.
         setStatus((current) => {
@@ -618,7 +629,7 @@ function RemoteDocumentTab({
         setPendingMutation(null)
       }
     : undefined
-  const htmlPreview = mode === 'html' && savedContent !== null
+  const htmlPreview = mode === 'html' && savedContent !== null && status?.state === 'online'
   const drawingPreview = mode === 'preview' && kicad
   const standaloneBar = (content === null && !showPreview) || htmlPreview
   const location = [status?.endpointName, remoteFile.path].filter(Boolean).join(' · ')
