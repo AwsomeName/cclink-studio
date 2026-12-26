@@ -14,6 +14,8 @@ import {
   type ProjectSession,
 } from '../components/agent-panel/project-conversation'
 import { registerFloatingSurface } from '../components/common/floating-surface-registry'
+import { CompanySpaceDialog } from '../features/workspace-open/CompanySpaceDialog'
+import { useFixedSpacesStore } from '../features/workspace-open/fixed-spaces-store'
 import { WorkspaceOpenSurface } from '../features/workspace-open/WorkspaceOpenSurface'
 import { useWorkspaceOpenStore } from '../features/workspace-open/workspace-open-store'
 import { cancelScheduledAgentComposerFocus } from '../features/markdown/markdown-navigation'
@@ -166,6 +168,7 @@ beforeEach(() => {
         }),
         setSection: vi.fn().mockResolvedValue({ success: true }),
         getSettings: vi.fn().mockResolvedValue(null),
+        listCompanySpaces: vi.fn().mockResolvedValue([]),
       },
       browser: { reconcileViews: vi.fn().mockResolvedValue(undefined) },
       terminal: { listSessions: vi.fn().mockResolvedValue([]) },
@@ -186,6 +189,7 @@ beforeEach(() => {
     true,
   )
   useWorkspaceOpenStore.setState(useWorkspaceOpenStore.getInitialState(), true)
+  useFixedSpacesStore.setState(useFixedSpacesStore.getInitialState(), true)
   useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
   setWorkspaceStateOwnerKey('local:owner-1')
   useWorkspaceStore.getState().commitActiveWorkspace(projectA, 1)
@@ -364,5 +368,73 @@ describe('workspace switch composer focus', () => {
     })
     await flushFrames()
     expect(document.activeElement).toBe(terminalInput)
+
+    // A contenteditable editor focused before the frame keeps focus.
+    const richEditor = document.body.appendChild(document.createElement('div'))
+    richEditor.setAttribute('contenteditable', 'true')
+    richEditor.tabIndex = 0
+    await React.act(async () => {
+      expect(await switchWorkspace(projectB)).toBe(true)
+      richEditor.focus()
+    })
+    await flushFrames()
+    expect(document.activeElement).toBe(richEditor)
+  })
+
+  it('cancels deferred floating-surface focus if the user interacts before an unrelated surface closes', async () => {
+    const session = makeSession(projectB)
+    await React.act(async () => root.render(<AgentComposerHarness session={session} />))
+
+    const unregister = registerFloatingSurface()
+    try {
+      await React.act(async () => {
+        expect(await switchWorkspace(projectB)).toBe(true)
+      })
+      // User clicks or presses a key while the unrelated surface is still open.
+      window.dispatchEvent(new Event('pointerdown'))
+    } finally {
+      unregister()
+    }
+
+    await flushFrames()
+    expect(document.activeElement).not.toBe(session.input.textareaRef.current)
+  })
+
+  it('does not let CompanySpaceDialog restore previous focus after switching projects, but still restores on cancel', async () => {
+    const session = makeSession(projectB)
+    const trigger = document.body.appendChild(document.createElement('button'))
+
+    await React.act(async () =>
+      root.render(
+        <>
+          <AgentComposerHarness session={session} />
+          <CompanySpaceDialog />
+        </>,
+      ),
+    )
+
+    // Cancel without switching -> restores focus to trigger.
+    trigger.focus()
+    await React.act(async () => {
+      useFixedSpacesStore.setState({ setup: { section: 'overview', generation: 1 } })
+    })
+    await React.act(async () => {
+      useFixedSpacesStore.setState({ setup: null })
+    })
+    expect(document.activeElement).toBe(trigger)
+
+    // Switch project while dialog is open, then close -> focuses composer instead of trigger.
+    trigger.focus()
+    await React.act(async () => {
+      useFixedSpacesStore.setState({ setup: { section: 'overview', generation: 2 } })
+    })
+    await React.act(async () => {
+      expect(await switchWorkspace(projectB)).toBe(true)
+    })
+    await React.act(async () => {
+      useFixedSpacesStore.setState({ setup: null })
+    })
+    await flushFrames()
+    expect(document.activeElement).toBe(session.input.textareaRef.current)
   })
 })

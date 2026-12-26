@@ -116,7 +116,8 @@ function isOtherEditableElementFocused(): boolean {
     active.tagName === 'INPUT' ||
     active.tagName === 'TEXTAREA' ||
     active.tagName === 'SELECT' ||
-    (active instanceof HTMLElement && active.isContentEditable)
+    (active instanceof HTMLElement && active.isContentEditable) ||
+    Boolean(active.closest('[contenteditable="true"],[contenteditable=""]'))
   )
 }
 
@@ -141,6 +142,8 @@ function scheduleWorkspaceSwitchComposerFocus(target: WorkspaceTarget): void {
   // Openers like WorkspaceOpenSurface and ProjectStrip history close right after
   // openWorkspaceRef resolves. Wait for the surface to unmount instead of stealing
   // focus behind it or dropping the focus request while it is still open.
+  // Any subsequent user pointer/keyboard input while the surface stays open means
+  // it is an unrelated persistent surface, so cancel the deferred focus.
   const focusToken = getScheduledComposerFocusToken()
   const onChange = (): void => {
     if (!isWorkspaceTargetCurrent(target) || getScheduledComposerFocusToken() !== focusToken) {
@@ -151,11 +154,26 @@ function scheduleWorkspaceSwitchComposerFocus(target: WorkspaceTarget): void {
     clearPendingWorkspaceSwitchComposerFocus()
     scheduleAgentComposerFocus({ shouldFocus })
   }
+  const onUserInput = (): void => {
+    clearPendingWorkspaceSwitchComposerFocus()
+  }
   const offSurface = subscribeFloatingSurfaces(onChange)
   const offWorkspace = useWorkspaceStore.subscribe(onChange)
+  const hasWindowListeners =
+    typeof window !== 'undefined' &&
+    typeof window.addEventListener === 'function' &&
+    typeof window.removeEventListener === 'function'
+  if (hasWindowListeners) {
+    window.addEventListener('pointerdown', onUserInput, true)
+    window.addEventListener('keydown', onUserInput, true)
+  }
   cancelPendingSwitchComposerFocus = () => {
     offSurface()
     offWorkspace()
+    if (hasWindowListeners) {
+      window.removeEventListener('pointerdown', onUserInput, true)
+      window.removeEventListener('keydown', onUserInput, true)
+    }
   }
 }
 

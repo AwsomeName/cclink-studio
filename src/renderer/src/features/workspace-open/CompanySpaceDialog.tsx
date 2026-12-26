@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CompanySpaceCandidate } from '@shared/ipc/workspace-state'
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore, openPersonalSpace, openBoundCompany } from './fixed-spaces-store'
 import { openCompanyWorkspace } from '../company-workspace/company-workspace-commands'
 import { isWorkspaceRuntimeTransitionCurrent } from '../../utils/workspace-transition'
@@ -29,6 +31,7 @@ export function CompanySpaceDialog(): React.ReactElement | null {
     if (!request) return
     let disposed = false
     const previousFocus = document.activeElement as HTMLElement | null
+    const openedWorkspaceKey = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
     setError(request.error || '')
     setSelected('')
     setCandidates([])
@@ -54,7 +57,9 @@ export function CompanySpaceDialog(): React.ReactElement | null {
     dialogRef.current?.focus()
     return () => {
       disposed = true
-      previousFocus?.focus()
+      if (workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) === openedWorkspaceKey) {
+        previousFocus?.focus()
+      }
     }
   }, [request])
   if (!request) return null

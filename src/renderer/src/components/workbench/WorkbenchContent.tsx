@@ -1049,7 +1049,11 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
             queuedInput = ''
             writeInput(pendingInput)
           }
-          if (useTabStore.getState().activeTabId === tab.id) xterm.focus()
+          const activeElement = document.activeElement
+          const focusInComposer =
+            activeElement instanceof Element &&
+            Boolean(activeElement.closest('[data-agent-landmark="composer"]'))
+          if (useTabStore.getState().activeTabId === tab.id && !focusInComposer) xterm.focus()
         })
     })
 
