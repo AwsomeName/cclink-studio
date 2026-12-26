@@ -6,7 +6,6 @@ import { CodexHostSlotMenu, sameProposal, type HostHandoffProposal } from './Cod
 import { openRemoteConversationInWorkbench } from '../agent-conversations/conversation-workbench'
 import type { CodexHostHandoffInput } from '@shared/ipc/codexhost-workspace'
 import { ChatConsentDialog } from './ChatConsentDialog'
-import { refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
 import {
   ACTIVE_CODEXHOST_TURN_STATES as ACTIVE_STATES,
   projectTurns,
@@ -991,19 +990,27 @@ function CodexHostController({
         },
       ],
     })
-  if (view?.historyIncomplete && connected && !viewError && sessionId)
-    notices.push({
-      id: 'history',
-      tone: 'info',
-      title: '已显示最近的消息。',
-      actions: [
-        {
-          id: 'older',
-          label: '加载更早的历史',
-          onInvoke: () => void useCodexHostSessionStore.getState().loadSession(sessionId),
-        },
-      ],
-    })
+  const olderHistoryLoads = useRef(new Map<string, { inFlight: boolean; cooldownUntil: number }>())
+  const canLoadOlderHistory = Boolean(
+    view?.historyIncomplete && connected && !viewError && sessionId,
+  )
+  const loadOlderHistory = useCallback(() => {
+    if (!canLoadOlderHistory || !sessionId) return
+    const current = olderHistoryLoads.current.get(sessionId)
+    if (current && (current.inFlight || Date.now() < current.cooldownUntil)) return
+    olderHistoryLoads.current.set(sessionId, { inFlight: true, cooldownUntil: 0 })
+    void useCodexHostSessionStore
+      .getState()
+      .loadSession(sessionId)
+      .finally(() => {
+        const stillIncomplete =
+          useCodexHostSessionStore.getState().views[sessionId]?.historyIncomplete === true
+        olderHistoryLoads.current.set(sessionId, {
+          inFlight: false,
+          cooldownUntil: stillIncomplete ? Date.now() + 2000 : 0,
+        })
+      })
+  }, [canLoadOlderHistory, sessionId])
   if (lastTurn?.state === 'running-elsewhere')
     notices.push({
       id: 'elsewhere',
@@ -1101,19 +1108,6 @@ function CodexHostController({
               select('')
             await store.loadWorkspace(workspaceRef)
           },
-        },
-      ],
-    })
-  if (view?.turns.some((turn) => turn.state === 'unknown'))
-    notices.push({
-      id: 'unknown',
-      tone: 'warning',
-      title: '结果未知，请核对项目文件。',
-      actions: [
-        {
-          id: 'tree',
-          label: '刷新文件树',
-          onInvoke: () => refreshRemoteTree(workspaceRef),
         },
       ],
     })
@@ -1219,6 +1213,7 @@ function CodexHostController({
       projected.length
         ? markViewed
         : undefined,
+    onReachTop: canLoadOlderHistory ? loadOlderHistory : undefined,
     title: session?.title ?? '新会话',
     relations: sessionId && (
       <CodexHostSessionRelations

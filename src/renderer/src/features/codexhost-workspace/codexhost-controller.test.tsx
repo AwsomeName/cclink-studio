@@ -1124,3 +1124,115 @@ it('keeps consecutive AI switches in the same conversation instead of turning in
     vi.unstubAllGlobals()
   }
 })
+
+it('auto-loads older history on reach-top without history or unknown-turn notices', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const ref: RemoteWorkspaceRef = {
+    kind: 'remote',
+    transport: 'codexhost',
+    endpointId: 'mac-history',
+    workspaceId: '/w-history',
+    path: '/w-history',
+  }
+  const session = {
+    id: 's-hist',
+    machineId: 'mac-history',
+    workspacePath: '/w-history',
+    harness: 'codex' as const,
+    harnessName: 'Codex',
+    title: 'history test',
+    origin: 'studio' as const,
+    createdAt: 1,
+    updatedAt: 1,
+  }
+  const ok = (value: unknown) => ({ success: true, value })
+  let finishFullRead!: () => void
+  const readSession = vi.fn(({ recent }: { sessionId: string; recent?: boolean }) => {
+    if (recent) {
+      return Promise.resolve(
+        ok({
+          session,
+          turns: [
+            { id: 't2', state: 'unknown', items: [{ kind: 'user', id: 'u2', text: 'latest' }] },
+          ],
+          interactions: [],
+          epoch: 'e1',
+          link: 'online',
+          historyIncomplete: true,
+        }),
+      )
+    }
+    return new Promise((resolve) => {
+      finishFullRead = () =>
+        resolve(
+          ok({
+            session,
+            turns: [
+              { id: 't1', state: 'completed', items: [{ kind: 'user', id: 'u1', text: 'older' }] },
+              { id: 't2', state: 'unknown', items: [{ kind: 'user', id: 'u2', text: 'latest' }] },
+            ],
+            interactions: [],
+            epoch: 'e1',
+            link: 'online',
+          }),
+        )
+    })
+  })
+  Object.defineProperty(window, 'cclinkStudio', {
+    configurable: true,
+    value: {
+      codexHostWorkspace: {
+        handoffHistory: vi.fn(async () => ok({ turns: [] })),
+        listSessions: vi.fn(async () =>
+          ok({
+            machineName: 'Mac',
+            chatEnabled: true,
+            canHandoff: false,
+            link: 'online',
+            sessions: [session],
+            harnesses: [{ id: 'codex', name: 'Codex', ready: true, verified: true }],
+          }),
+        ),
+        readSession,
+      },
+    },
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const previousWorkspace = useWorkspaceStore.getState()
+  useWorkspaceStore.getState().commitActiveWorkspace(ref)
+  const store = useCodexHostSessionStore
+  try {
+    await act(async () => root.render(<CodexHostAgentPanel workspaceRef={ref} />))
+    await act(async () => store.getState().select(ref, 's-hist', true))
+    await act(async () => void (await store.getState().loadSession('s-hist', true)))
+
+    // Neither the history banner nor the unknown-outcome banner should appear in notices.
+    expect(model.notices.map((notice) => notice.id)).not.toContain('history')
+    expect(model.notices.map((notice) => notice.id)).not.toContain('unknown')
+    expect(model.onReachTop).toBeDefined()
+
+    // Triggering reach-top twice while in flight only issues one full history read.
+    readSession.mockClear()
+    await act(async () => {
+      model.onReachTop?.()
+      model.onReachTop?.()
+    })
+    expect(readSession).toHaveBeenCalledTimes(1)
+    expect(readSession).toHaveBeenCalledWith({ sessionId: 's-hist' })
+
+    // Once full history lands, historyIncomplete clears and onReachTop detaches.
+    await act(async () => {
+      finishFullRead()
+      await Promise.resolve()
+    })
+    expect(model.onReachTop).toBeUndefined()
+    expect(model.notices.map((notice) => notice.id)).not.toContain('unknown')
+  } finally {
+    await act(async () => root.unmount())
+    useWorkspaceStore.setState(previousWorkspace, true)
+    Reflect.deleteProperty(window, 'cclinkStudio')
+    vi.unstubAllGlobals()
+  }
+})

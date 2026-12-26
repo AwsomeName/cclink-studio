@@ -10,6 +10,7 @@ import {
 } from 'react'
 
 const BOTTOM_THRESHOLD = 48
+const TOP_THRESHOLD = 120
 const WHEEL_LINE_HEIGHT = 16
 const scrollPositions = new Map<string, ConversationScrollPosition>()
 
@@ -132,11 +133,15 @@ export interface ConversationScrollController {
 export function useConversationScroll(
   conversationKey: string,
   contentRevision: unknown,
+  onReachTop?: () => void,
 ): ConversationScrollController {
   const listRef = useRef<HTMLDivElement>(null)
+  const onReachTopRef = useRef(onReachTop)
+  onReachTopRef.current = onReachTop
   const viewportRef = useRef<{ width: number; height: number; scrollHeight: number } | null>(null)
   // Where layout handling last left the list, to recognize scroll events it caused.
   const settledTopRef = useRef<number | null>(null)
+  const lastScrollTopRef = useRef<number | null>(null)
   const followsLatestRef = useRef(true)
   const restoredKeyRef = useRef<string | null>(null)
   const restoringRef = useRef(false)
@@ -155,6 +160,7 @@ export function useConversationScroll(
   const moveTo = useCallback((element: HTMLDivElement, top: number) => {
     element.scrollTop = top
     settledTopRef.current = element.scrollTop
+    lastScrollTopRef.current = element.scrollTop
   }, [])
 
   const rememberPosition = useCallback(
@@ -184,6 +190,8 @@ export function useConversationScroll(
       )
         return
       const atBottom = isConversationNearBottom(element)
+      const previousTop = lastScrollTopRef.current ?? element.scrollTop
+      lastScrollTopRef.current = element.scrollTop
       settledTopRef.current = null
       pendingRestoreTopRef.current = null
       scrollPositions.set(conversationKey, {
@@ -192,6 +200,9 @@ export function useConversationScroll(
         anchor: atBottom ? undefined : readingAnchor(element),
       })
       followsLatestRef.current = atBottom
+      if (element.scrollTop <= TOP_THRESHOLD && element.scrollTop < previousTop) {
+        onReachTopRef.current?.()
+      }
       if (!intended) return
       if (userScrollTimerRef.current !== null) window.clearTimeout(userScrollTimerRef.current)
       userScrollTimerRef.current = window.setTimeout(() => {
@@ -224,6 +235,9 @@ export function useConversationScroll(
       )
       if (deltaY === 0) return
       beginUserScroll()
+      if (deltaY < 0 && element.scrollTop <= TOP_THRESHOLD) {
+        onReachTopRef.current?.()
+      }
 
       const pending = pendingWheelFallbackRef.current
       if (pending && pending.element === element && pending.startScrollTop === element.scrollTop) {

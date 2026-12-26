@@ -294,6 +294,7 @@ export interface AgentPanelViewModel {
   variant: AgentPanelVariant
   timelineKey: string
   onCompletionViewed?: () => void
+  onReachTop?: () => void
   header: AgentPanelHeaderModel
   /** Where the conversation came from and what it delegated; right below the header. */
   relations?: ReactNode
@@ -442,6 +443,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
   const conversationScroll = useConversationScroll(
     `${model.variant}:${model.timelineKey}`,
     timelineRevision,
+    model.onReachTop,
   )
   useCompletionViewed(
     conversationScroll.listRef,

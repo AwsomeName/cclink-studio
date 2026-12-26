@@ -120,6 +120,7 @@ export interface ProjectSession extends Pick<
   | 'relations'
   | 'restoreArchived'
   | 'onCompletionViewed'
+  | 'onReachTop'
 > {
   fileWorkspace?: WorkspaceRef | null
   pinned?: boolean
@@ -637,6 +638,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
           timelineKey,
           timeline,
           onCompletionViewed: session.onCompletionViewed,
+          onReachTop: session.onReachTop,
           composer,
           header: {
             title: session.title,
