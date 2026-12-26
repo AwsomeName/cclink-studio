@@ -1,6 +1,6 @@
 import { MAX_AGENT_IMAGES, MAX_AGENT_SOURCE_IMAGE_MB } from '@shared/agent-image-limits'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
-import React, { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import React, { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { IconClose } from '../../components/common/Icons'
 import type { AgentMountedResource } from '../../types'
 import { AgentImagePreview } from './agent-image-preview'
@@ -104,7 +104,7 @@ export function FileAttachmentCard({
           title={'移除 ' + file.label}
           onClick={() => onRemove(file.id)}
         >
-          ×
+          <IconClose size={10} />
         </button>
       )}
     </div>
@@ -130,9 +130,14 @@ export function ComposerAttachments({
   const textFiles = pastedText?.files ?? []
   const imageItems = images?.items ?? []
   const preparation = images?.preparation
+  const scopeKey = preparation?.scope ?? pastedText?.key ?? ''
   const totalCount = files.length + textFiles.length + imageItems.length
   const hasPreparation = Boolean(preparation?.busy || preparation?.error)
   const preview = imageItems.find((image) => image.id === previewId)
+
+  useEffect(() => {
+    setPreviewId(null)
+  }, [scopeKey])
 
   useLayoutEffect(() => {
     const el = trayRef.current
@@ -148,7 +153,7 @@ export function ComposerAttachments({
     const observer = new ResizeObserver(update)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [totalCount])
+  }, [files.length, textFiles.length, imageItems.length, totalCount])
 
   if (totalCount === 0 && !hasPreparation) return null
 
@@ -221,9 +226,12 @@ export function ComposerAttachments({
                   type="button"
                   title={`移除 ${image.name}`}
                   aria-label={`移除 ${image.name}`}
-                  onClick={() => images.onRemove(image.id)}
+                  onClick={() => {
+                    if (previewId === image.id) setPreviewId(null)
+                    images.onRemove(image.id)
+                  }}
                 >
-                  <IconClose size={11} />
+                  <IconClose size={10} />
                 </button>
               </div>
             ))}

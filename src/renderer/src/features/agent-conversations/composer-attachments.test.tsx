@@ -15,6 +15,14 @@ let host: HTMLDivElement | null = null
 beforeEach(() => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
 })
 
 async function render(node: React.ReactElement): Promise<HTMLDivElement> {
@@ -31,6 +39,7 @@ afterEach(async () => {
   root = null
   host = null
   document.body.innerHTML = ''
+  vi.unstubAllGlobals()
 })
 
 function sampleImage(id = 'img-1', name = 'screen.png'): AgentImageAttachment {
@@ -164,5 +173,50 @@ describe('ComposerAttachments unified tray', () => {
       row.querySelector<HTMLButtonElement>('.sent-file-attachment-card')!.click(),
     )
     expect(onOpen).toHaveBeenCalledWith(file)
+  })
+
+  it('resets image preview state when switching conversation scope', async () => {
+    const img = sampleImage('img-1', 'board.png')
+    await render(
+      <ComposerAttachments
+        images={{
+          items: [img],
+          onRemove: vi.fn(),
+          preparation: { scope: 'conv-a', busy: false, cancel: vi.fn() },
+        }}
+      />,
+    )
+
+    await act(async () =>
+      host!.querySelector<HTMLButtonElement>('.agent-image-preview-button')!.click(),
+    )
+    expect(document.querySelector('.agent-image-preview')).toBeTruthy()
+
+    await act(async () =>
+      root!.render(
+        <ComposerAttachments
+          images={{
+            items: [],
+            onRemove: vi.fn(),
+            preparation: { scope: 'conv-b', busy: false, cancel: vi.fn() },
+          }}
+        />,
+      ),
+    )
+    expect(document.querySelector('.agent-image-preview')).toBeNull()
+
+    // Switching back to conv-a must not unexpectedly reopen the old preview.
+    await act(async () =>
+      root!.render(
+        <ComposerAttachments
+          images={{
+            items: [img],
+            onRemove: vi.fn(),
+            preparation: { scope: 'conv-a', busy: false, cancel: vi.fn() },
+          }}
+        />,
+      ),
+    )
+    expect(document.querySelector('.agent-image-preview')).toBeNull()
   })
 })

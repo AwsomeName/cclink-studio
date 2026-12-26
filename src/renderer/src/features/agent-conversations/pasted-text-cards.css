@@ -102,8 +102,11 @@
   min-width: 0;
   max-width: 100%;
 }
-.pasted-text-message .pasted-text-card {
+.pasted-text-message > .pasted-text-card {
   flex: none;
+  height: 46px;
+}
+.pasted-text-message .pasted-text-cards > .pasted-text-card {
   height: 46px;
 }
 .message-product-target {
