@@ -89,16 +89,20 @@ export class PersonalAppRuntime {
       runtime,
     )
     registerTrustedIpcContract(personalAppIpcContracts.memory, guard, (event, input) => {
+      if (this.disposed || win.isDestroyed() || event.sender !== win.webContents)
+        return { error: '记忆窗口已关闭' }
       const ref = guard.workspaceActivation?.().ref
-      if (
-        this.disposed ||
-        win.isDestroyed() ||
-        event.sender !== win.webContents ||
-        ref?.kind !== 'local'
+      const review = input.op === 'review' || input.op === 'decide'
+      if (review) {
+        if (ref?.kind !== 'local') return { error: '仅支持本地工作空间' }
+        const current = captureForegroundWorkspace(guard, event)
+        return this.memory.handle(input, ref.path, () => !this.disposed && current(ref))
+      }
+      return this.memory.handle(
+        input,
+        ref?.kind === 'local' ? ref.path : '',
+        () => !this.disposed && !win.isDestroyed(),
       )
-        return { error: '仅支持本地工作空间' }
-      const current = captureForegroundWorkspace(guard, event)
-      return this.memory.handle(input, ref.path, () => !this.disposed && current(ref))
     })
     this.custom = new CustomRuntime(
       win,

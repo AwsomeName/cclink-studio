@@ -35,6 +35,7 @@ import { AgentWorkspace } from './components/agent-panel/agent-workspace'
 import { StatusBar } from './components/status-bar/StatusBar'
 import { ResizeHandle, type PanelResizeEnd } from './components/common/ResizeHandle'
 import {
+  IconBookmark,
   IconClose,
   IconConversation,
   IconList,
@@ -80,6 +81,10 @@ import { useComponentSetupOnboarding } from './bootstrap/use-component-setup-onb
 import { OwnerBackground } from './features/owner/owner-panel'
 import './features/owner/owner-desk-surface'
 import { CclinkAccountEntry } from './features/cclink-remote/CclinkAccountEntry'
+import {
+  PersonalMemoryPanel,
+  usePersonalMemoryPendingBadge,
+} from './features/personal-memory/PersonalMemoryPanel'
 import { BotTopbarActions, showBotList } from './features/owner/bot-topbar-actions'
 import { cancelPendingDeskSelection } from './features/owner/owner-workbench'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
@@ -278,9 +283,10 @@ function MainLayout(): React.ReactElement {
   const inHub = hubWorkspace && appPage === 'project-hub'
   const inHosts = useInHosts()
   const inSettings = appPage === 'settings'
+  const inMemory = appPage === 'memory'
   const settingsButtonActive = inSettings || settingsIntent === 'settings'
   // These pages show their own center view, so the chat stays on the right.
-  const ownCenter = inHub || inHosts || inSettings
+  const ownCenter = inHub || inHosts || inSettings || inMemory
   const prevSettingsWorkspaceRef = useRef(false)
   // Restore the fixed workspace's page after startup, settings, and non-strip navigation.
   useLayoutEffect(() => {
@@ -299,6 +305,7 @@ function MainLayout(): React.ReactElement {
   }, [hubWorkspace, settingsWorkspace, appPage, settingsIntent, editingSettingsWorkspaceFile])
   const wechatEntry = useRef<HTMLButtonElement>(null)
   const workspaceReady = useWorkspaceBootstrap()
+  const memoryPendingCount = usePersonalMemoryPendingBadge(workspaceReady)
   useComponentSetupOnboarding(workspaceReady)
   useWorkspaceStateFlush()
   const activePanel = useUIStore((s) => currentSidebarPanel(s, inHub))
@@ -497,6 +504,7 @@ function MainLayout(): React.ReactElement {
   useBrowserViewLifecycle(
     workbenchCovered ||
       inSettings ||
+      inMemory ||
       ownCenter !== (activeTab?.tabScope !== undefined) ||
       agentInCenter ||
       floatingSurfaceOpen ||
@@ -586,7 +594,7 @@ function MainLayout(): React.ReactElement {
           )
             return
           if (
-            leavingSettings &&
+            (leavingSettings || inMemory) &&
             button?.closest(
               '.app-topbar-agent-actions,[data-project-nav-button],[data-bot-panel-button],.project-strip-add,.project-strip-history-button',
             )
@@ -595,7 +603,7 @@ function MainLayout(): React.ReactElement {
           if (
             !button ||
             button.closest(
-              '[aria-controls="studio-settings-page"], [aria-controls="studio-wechat-page"], .cclink-account-trigger, .cclink-account-dialog',
+              '[aria-controls="studio-settings-page"], [aria-controls="studio-memory-page"], [aria-controls="studio-wechat-page"], .cclink-account-trigger, .cclink-account-dialog',
             )
           )
             return
@@ -640,17 +648,19 @@ function MainLayout(): React.ReactElement {
           <button
             type="button"
             data-project-nav-button
-            className={`app-topbar-icon ${(inSettings ? sidebarVisible : projectNavLabel === '收起项目导览') ? 'active' : ''}`}
+            className={`app-topbar-icon ${(inSettings || inMemory ? sidebarVisible : projectNavLabel === '收起项目导览') ? 'active' : ''}`}
             onClick={() => {
-              if (inSettings) useUIStore.getState().toggleSidebar()
+              if (inSettings || inMemory) useUIStore.getState().toggleSidebar()
               else useUIStore.getState().toggleProjectNav(inHub)
             }}
             title={projectNavLabel}
             aria-label={projectNavLabel}
-            aria-pressed={inSettings ? sidebarVisible : projectNavLabel === '收起项目导览'}
+            aria-pressed={
+              inSettings || inMemory ? sidebarVisible : projectNavLabel === '收起项目导览'
+            }
             aria-controls="workspace-sidebar"
           >
-            {!inSettings && projectNavLabel === '返回项目导览' ? (
+            {!inSettings && !inMemory && projectNavLabel === '返回项目导览' ? (
               <IconPanelLeftBack size={15} />
             ) : (
               <IconPanelLeft size={15} />
@@ -686,43 +696,70 @@ function MainLayout(): React.ReactElement {
           {activeWorkspaceRef.kind === 'local' && (
             <WechatEntry entryRef={wechatEntry} status={wechatStatus} />
           )}
-          <button
-            type="button"
-            className={`app-topbar-settings ${settingsButtonActive ? 'active' : ''}`}
-            title="Studio 设置"
-            aria-label="Studio 设置"
-            aria-expanded={settingsButtonActive}
-            aria-controls="studio-settings-page"
-            onContextMenu={(event) => {
-              event.preventDefault()
-              useContextMenuStore.getState().show({
-                target: { kind: 'activity', activityId: 'settings' },
-                x: event.clientX,
-                y: event.clientY,
-                focusReturn: event.currentTarget,
-              })
-            }}
-            onKeyDown={(event) => {
-              if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
-              event.preventDefault()
-              useContextMenuStore
-                .getState()
-                .show(
-                  buildKeyboardContextMenuInput(
-                    { kind: 'activity', activityId: 'settings' },
-                    event.currentTarget,
-                  ),
-                )
-            }}
-            onClick={() => {
-              if (settingsButtonActive) useAppPageStore.getState().showWorkbench()
-              else void executeCommand('settings.open', { source: 'toolbar' })
-            }}
-          >
-            <IconStudioSettings size={14} />
-            <span className="app-topbar-settings-label">设置</span>
-          </button>
-          <CclinkAccountEntry />
+          <div className="app-topbar-global-group" role="group" aria-label="记忆、设置与账号">
+            <button
+              type="button"
+              className={`app-topbar-memory ${inMemory ? 'active' : ''}`}
+              title="个人记忆"
+              aria-label="个人记忆"
+              aria-expanded={inMemory}
+              aria-controls="studio-memory-page"
+              onClick={() => {
+                if (inMemory) useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
+                else useAppPageStore.getState().openMemory()
+              }}
+            >
+              <IconBookmark size={14} />
+              <span className="app-topbar-memory-label">记忆</span>
+              {memoryPendingCount > 0 && (
+                <span
+                  className="app-topbar-memory-badge"
+                  aria-label={`${memoryPendingCount} 条待同步或待撤回`}
+                >
+                  {memoryPendingCount > 99 ? '99+' : memoryPendingCount}
+                </span>
+              )}
+            </button>
+            <span className="app-topbar-global-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className={`app-topbar-settings ${settingsButtonActive ? 'active' : ''}`}
+              title="Studio 设置"
+              aria-label="Studio 设置"
+              aria-expanded={settingsButtonActive}
+              aria-controls="studio-settings-page"
+              onContextMenu={(event) => {
+                event.preventDefault()
+                useContextMenuStore.getState().show({
+                  target: { kind: 'activity', activityId: 'settings' },
+                  x: event.clientX,
+                  y: event.clientY,
+                  focusReturn: event.currentTarget,
+                })
+              }}
+              onKeyDown={(event) => {
+                if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
+                event.preventDefault()
+                useContextMenuStore
+                  .getState()
+                  .show(
+                    buildKeyboardContextMenuInput(
+                      { kind: 'activity', activityId: 'settings' },
+                      event.currentTarget,
+                    ),
+                  )
+              }}
+              onClick={() => {
+                if (settingsButtonActive) useAppPageStore.getState().showWorkbench()
+                else void executeCommand('settings.open', { source: 'toolbar' })
+              }}
+            >
+              <IconStudioSettings size={14} />
+              <span className="app-topbar-settings-label">设置</span>
+            </button>
+            <span className="app-topbar-global-sep" aria-hidden="true" />
+            <CclinkAccountEntry />
+          </div>
           <BotTopbarActions
             reveal={() => {
               revealSettingsAgent()
@@ -829,10 +866,26 @@ function MainLayout(): React.ReactElement {
                 }
               />
             ) : null}
-            {/* 设置页只隐藏工作台，不能卸载：编辑、终端和未保存的表单要在返回后原样保留。 */}
-            <div style={{ display: inSettings ? 'none' : 'contents' }}>
+            {inMemory ? (
+              <PersonalMemoryPanel
+                sidebarVisible={sidebarContentVisible}
+                sidebarWidth={panelLayout.sidebarWidth}
+                resizeHandle={
+                  <ResizeHandle
+                    area="sidebar"
+                    onReset={() => void executeCommand('sidebar.resetWidth', { source: 'toolbar' })}
+                    side="left"
+                    onResize={previewPanelResize}
+                    onResizeStart={() => beginPanelResize('sidebar')}
+                    onResizeEnd={finishPanelResize}
+                  />
+                }
+              />
+            ) : null}
+            {/* 设置与记忆页只隐藏工作台，不能卸载：编辑、终端和未保存的表单要在返回后原样保留。 */}
+            <div style={{ display: inSettings || inMemory ? 'none' : 'contents' }}>
               <div
-                id={inSettings ? undefined : 'workspace-sidebar'}
+                id={inSettings || inMemory ? undefined : 'workspace-sidebar'}
                 className={`workspace-sidebar-shell ${inHub ? 'hub-sidebar' : ''} ${sidebarContentVisible ? '' : 'collapsed'}`}
                 inert={!sidebarContentVisible}
                 style={{

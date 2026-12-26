@@ -22,7 +22,6 @@ export const diaryPages = [
   '健康',
   '饮食',
   '心理',
-  '记忆',
   '导入历史',
   'Git',
   '个性化',

@@ -444,6 +444,7 @@ input:focus {
   gap: 2px;
 }
 
+.app-topbar-global-group,
 .app-topbar-bot-actions,
 .app-topbar-agent-actions {
   display: flex;
@@ -455,6 +456,19 @@ input:focus {
   background: var(--titlebar-well);
   border: 1px solid var(--topbar-edge);
   -webkit-app-region: no-drag;
+}
+
+.app-topbar-global-group {
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.app-topbar-global-sep {
+  width: 1px;
+  height: 13px;
+  background: var(--topbar-hover);
+  margin: 0 2px;
+  flex-shrink: 0;
 }
 
 .app-topbar-bot-actions {
@@ -767,6 +781,7 @@ input:focus {
 }
 
 .app-topbar-right .app-topbar-icon,
+.app-topbar-memory,
 .app-topbar-settings {
   gap: 5px;
   color: var(--titlebar-icon);
@@ -811,6 +826,7 @@ input:focus {
   right: -4px;
 }
 
+.app-topbar-memory,
 .app-topbar-settings,
 .app-topbar-right .wx-entry {
   display: inline-flex;
@@ -827,14 +843,47 @@ input:focus {
   -webkit-app-region: no-drag;
 }
 
+.app-topbar-global-group .app-topbar-memory,
+.app-topbar-global-group .app-topbar-settings {
+  height: 24px;
+  border-radius: 6px;
+}
+
+.app-topbar-memory-badge {
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--warning-color, #c88719);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+}
+
+.app-topbar-memory:not(:hover, .active) > svg,
 .app-topbar-settings:not(:hover, .active) > svg {
   color: var(--titlebar-icon);
 }
 
-.app-topbar-right :is(.app-topbar-icon, .app-topbar-settings):is(:hover, .active):not(:disabled) {
+.app-topbar-right
+  :is(.app-topbar-icon, .app-topbar-memory, .app-topbar-settings):is(:hover, .active):not(
+    :disabled
+  ) {
   background: var(--topbar-hover);
   border-color: var(--topbar-edge);
   color: var(--text-active);
+}
+
+.app-topbar-memory.active:not(:disabled) {
+  background: linear-gradient(#5498f538, #3872cc26);
+  border-color: #72b2ff29;
+  color: var(--text-active);
+}
+
+.app-topbar-memory.active > svg {
+  color: var(--titlebar-accent);
 }
 
 .app-topbar-right .app-topbar-icon[aria-pressed='true']:not(:disabled) {
@@ -1253,12 +1302,21 @@ input:focus {
 }
 
 @media (max-width: 1100px) {
+  .app-topbar-memory,
   .app-topbar-settings,
   .app-topbar-right .wx-entry {
     width: 30px;
     padding: 0;
   }
 
+  .app-topbar-global-group .app-topbar-memory,
+  .app-topbar-global-group .app-topbar-settings {
+    width: auto;
+    min-width: 26px;
+    padding: 0 5px;
+  }
+
+  .app-topbar-memory-label,
   .app-topbar-settings-label,
   .app-topbar-right .wx-entry > span {
     display: none;

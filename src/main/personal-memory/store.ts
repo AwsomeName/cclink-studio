@@ -114,6 +114,37 @@ export function saveNote(data: Library, draft: Draft, source: string, id?: strin
   if (prior) Object.assign(prior, note)
   else data.entries.unshift(note)
 }
+export function normalizeGithubRepository(raw: string): string {
+  let value = raw.trim()
+  if (/^https?:\/\//i.test(value)) {
+    let url: URL
+    try {
+      url = new URL(value)
+    } catch {
+      throw new MemoryError(
+        '请输入 GitHub 私有仓库（如 owner/repo 或 https://github.com/owner/repo）',
+      )
+    }
+    check(
+      url.protocol === 'https:' &&
+        url.hostname.toLowerCase() === 'github.com' &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash,
+      '请使用不带凭证的 GitHub HTTPS 仓库地址或 owner/repo',
+    )
+    value = url.pathname.replace(/^\/+/, '')
+  }
+  value = value.replace(/\/+$/, '').replace(/\.git$/i, '')
+  const parts = value.split('/')
+  check(
+    parts.length === 2 &&
+      parts.every((p) => /^[A-Za-z0-9_.-]+$/.test(p) && p !== '.' && p !== '..'),
+    '请输入 GitHub 私有仓库（如 owner/repo 或 https://github.com/owner/repo）',
+  )
+  return parts[0] + '/' + parts[1]
+}
 export function editLibrary(
   data: Library,
   input: MemoryRequest,
@@ -121,7 +152,20 @@ export function editLibrary(
   source?: string,
 ) {
   check('revision' in input && input.revision === data.revision, '记忆已变化，请重新核对后保存')
-  if (input.op === 'folder') {
+  if (input.op === 'githubRepo') {
+    const next = input.repository ? normalizeGithubRepository(input.repository) : undefined
+    const effective = next ?? repository
+    if (data.github.destination && data.github.destination !== effective) {
+      check(
+        !data.github.copies.length &&
+          !data.github.pending.length &&
+          !data.folders.some((f) => f.github),
+        '请先取消并撤回原仓库的已选文件夹，再更换目标仓库',
+      )
+      data.github = { copies: [], pending: [], attempts: [] }
+    }
+    data.githubRepository = next
+  } else if (input.op === 'folder') {
     const f = input.folder
     const prior = data.folders.find((p) => p.id === f.id)
     validate(f.name)

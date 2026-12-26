@@ -206,7 +206,8 @@ export function CloudflareSettings({
           <div className="mc-confirm-text">
             <strong>确认删除 Cloudflare 密钥？</strong>
             <small>
-              将暂停 {current?.projects} 个项目的访问，保留项目关联和云端资源。若已同步记忆，请先在「我的空间 → 记忆」撤回。
+              将暂停 {current?.projects}{' '}
+              个项目的访问，保留项目关联和云端资源。若已同步记忆，请先在顶栏「记忆」中撤回。
             </small>
           </div>
           <div className="mc-inline">
@@ -218,12 +219,7 @@ export function CloudflareSettings({
             >
               确认删除密钥
             </button>
-            <button
-              type="button"
-              className="mc-btn-sm"
-              disabled={busy}
-              onClick={() => ask(false)}
-            >
+            <button type="button" className="mc-btn-sm" disabled={busy} onClick={() => ask(false)}>
               取消
             </button>
           </div>

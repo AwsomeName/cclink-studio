@@ -10,7 +10,8 @@ import {
   type Target,
   type MemoryRequest,
 } from '@shared/personal-memory'
-import { DiaryPlanSidebar, usePlanSidebarTarget } from '../space-host/plan-sidebar'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { openDiarySync } from '../workspace-open/open-diary-sync'
 import { useMemoryLink, scope } from './MemoryProposal'
 import { DeploymentPanel, type Run } from './DeploymentPanel'
@@ -375,11 +376,81 @@ function Editor({
   )
 }
 
+function GithubRepoForm({
+  data,
+  run,
+  personalRoot,
+  close,
+}: {
+  data: MemoryView
+  run: Run
+  personalRoot?: string
+  close: () => void
+}) {
+  const [repoInput, setRepoInput] = useState(data.githubRepository ?? data.repository ?? '')
+  useEffect(() => {
+    setRepoInput(data.githubRepository ?? data.repository ?? '')
+  }, [data.githubRepository, data.repository])
+  const saveRepo = (repository: string | null) =>
+    void run({ op: 'githubRepo', revision: data.revision, repository })
+  return (
+    <div className="pm-github-repo">
+      <p>
+        独立绑定任意 GitHub 私有仓库（无需初始化「我的空间」），单向备份至本机专用分支{' '}
+        <code>{data.branch}</code>。仓库读者可见，移除后历史仍可能保留。
+      </p>
+      <div className="pm-row">
+        <input
+          aria-label="GitHub 私有仓库"
+          placeholder="owner/repo 或 https://github.com/owner/repo"
+          value={repoInput}
+          onChange={(e) => setRepoInput(e.target.value)}
+        />
+        <button
+          className="primary"
+          disabled={!repoInput.trim()}
+          onClick={() => saveRepo(repoInput.trim())}
+        >
+          保存仓库
+        </button>
+      </div>
+      <div className="pm-row">
+        {data.personalRepository && data.githubRepository && (
+          <button onClick={() => saveRepo(null)}>
+            沿用我的空间仓库（{data.personalRepository}）
+          </button>
+        )}
+        {data.githubRepository && !data.personalRepository && (
+          <button onClick={() => saveRepo(null)}>清除独立仓库</button>
+        )}
+        {personalRoot && (
+          <button
+            onClick={() => {
+              close()
+              useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
+              openDiarySync({ kind: 'local', path: personalRoot })
+            }}
+          >
+            打开我的空间同步设置
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export interface MemoryPageShell {
+  sidebarVisible: boolean
+  sidebarWidth: number
+  resizeHandle?: ReactNode
+  onClose?: () => void
+}
+
 type Panel =
   | { type: 'folder'; folder: Folder }
   | { type: 'editor'; note?: Note; text?: string; file?: string }
   | { type: 'sync'; target: Target }
-export function MemoryPage({ root }: { root: string }) {
+export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   const [data, display] = useState<MemoryView>()
   const [error, notify] = useState('')
   const [folder, select] = useState('')
@@ -388,8 +459,9 @@ export function MemoryPage({ root }: { root: string }) {
   const [panel, open] = useState<Panel>()
   const [id, pick] = useState('')
   const link = useMemoryLink((s) => s.id)
+  const focusNoteId = useAppPageStore((s) => s.memoryFocusNoteId)
+  const personalSpace = useFixedSpacesStore((s) => s.spaces?.personal)
   const file = useRef<HTMLInputElement>(null)
-  const side = usePlanSidebarTarget()
   const epoch = useRef(0)
   const run: Run = async (input) => {
     const seq = ++epoch.current
@@ -399,7 +471,16 @@ export function MemoryPage({ root }: { root: string }) {
         notify(result.error)
         return false
       }
-      if ('view' in result && seq === epoch.current) display(result.view)
+      if ('view' in result && seq === epoch.current) {
+        display(result.view)
+        const pendingIds = new Set(
+          targets.flatMap((t) => {
+            const diff = remaining(result.view, t)
+            return [...diff.remove, ...diff.send.map((e) => e.id)]
+          }),
+        )
+        useMemoryLink.setState({ pendingCount: pendingIds.size })
+      }
       if (input.op !== 'list') notify('')
       return true
     } catch {
@@ -408,20 +489,29 @@ export function MemoryPage({ root }: { root: string }) {
     }
   }
   useEffect(() => {
-    if (link) {
-      pick(link)
+    const targetId = focusNoteId ?? link
+    if (targetId) {
+      pick(targetId)
       select('')
       find('')
       toggle('全部')
-      useMemoryLink.setState({ id: undefined })
+      if (link) useMemoryLink.setState({ id: undefined })
+      if (focusNoteId) useAppPageStore.getState().clearMemoryFocusNote()
     }
-  }, [link])
+  }, [link, focusNoteId])
   useEffect(() => {
     void run({ op: 'list' })
     const timer = setInterval(() => void run({ op: 'list' }), 2500)
     return () => clearInterval(timer)
   }, [])
-  if (!data) return <div className="pm">{error || '正在读取本机记忆…'}</div>
+  if (!data) {
+    return (
+      <div className="pm pm-loading">
+        <span>{error || '正在读取本机记忆…'}</span>
+        {shell?.onClose && <button onClick={shell.onClose}>返回工作台</button>}
+      </div>
+    )
+  }
   const close = () => {
     open(undefined)
     notify('')
@@ -444,9 +534,9 @@ export function MemoryPage({ root }: { root: string }) {
   )
   const note = list.find((e) => e.id === id) ?? list[0]
   const parent = data.folders.find((f) => f.id === note?.folder) ?? data.folders[0]
-  const folders = (
+  const sidebarBody = (
     <nav className="pm pm-folders" aria-label="记忆文件夹">
-      <div className="pm-row">
+      <div className="pm-row pm-folders-head">
         <b>记忆文件夹</b>
         <span className="spacer" />
         <button
@@ -482,154 +572,174 @@ export function MemoryPage({ root }: { root: string }) {
         </button>
       ))}
       {current && <button onClick={() => edit(current)}>文件夹设置</button>}
+      <p className="pm-folders-note">
+        个人记忆保存在本机受保护区，跨所有项目生效，不依赖「我的空间」；「私人」夹默认仅本机可见。
+      </p>
     </nav>
   )
+  const sidebarVisible = shell?.sidebarVisible ?? true
   return (
-    <div className="pm pm-page">
-      {side?.workspace === root ? (
-        <DiaryPlanSidebar workspace={root}>{folders}</DiaryPlanSidebar>
-      ) : (
-        <details>
-          <summary>记忆文件夹</summary>
-          {folders}
-        </details>
-      )}
-      <div className="pm-row">
-        <b>我的空间 / 记忆 / {current?.name ?? '全部记忆'}</b>
-        <span className="spacer" />
-        <button className="primary" onClick={() => open({ type: 'editor' })}>
-          ＋ 新建记忆
-        </button>
-        <button onClick={() => file.current?.click()}>导入</button>
-        <input
-          type="file"
-          ref={file}
-          hidden
-          accept=".md,.txt"
-          onChange={async (e) => {
-            const f = e.target.files?.[0]
-            e.target.value = ''
-            if (!f) return
-            if (!/\.(md|txt)$/i.test(f.name) || f.size > 128000) {
-              notify('请选择 32000 字以内的 Markdown 或纯文本文件')
-              return
-            }
-            try {
-              const text = await f.text()
-              if (text.length > 32000 || text.includes('\0')) throw Error()
-              open({ type: 'editor', text, file: f.name })
-            } catch {
-              notify('无法读取，请使用 32000 字以内的 UTF-8 文本')
-            }
-          }}
-        />
-        <button onClick={() => manage('github')}>同步管理 {pending.size || ''}</button>
-        {data.deploy?.step === 5 && (
-          <button onClick={() => void run({ op: 'open' })}>手机只读预览</button>
-        )}
+    <div className="pm pm-shell">
+      <div
+        className={`workspace-sidebar-shell studio-memory-sidebar ${sidebarVisible ? '' : 'collapsed'}`}
+        inert={!sidebarVisible}
+        style={
+          shell
+            ? {
+                width: shell.sidebarWidth,
+                minWidth: shell.sidebarWidth,
+                opacity: sidebarVisible ? 1 : 0,
+              }
+            : undefined
+        }
+      >
+        <div className="studio-memory-sidebar-inner">{sidebarBody}</div>
       </div>
-      <small>
-        {data.entries.length} 条本机 · GitHub {data.github.copies.length} · Cloudflare{' '}
-        {data.cloudflare.copies.length} · 同步与 Agent 授权相互独立
-      </small>
-      {error && !panel && <p role="alert">{error}</p>}
-      <div className="pm-grid">
-        <aside>
+      {sidebarVisible ? shell?.resizeHandle : null}
+      <div className="pm-page">
+        <div className="pm-row pm-header">
+          <b>个人记忆 / {current?.name ?? '全部记忆'}</b>
+          <span className="spacer" />
+          <button className="primary" onClick={() => open({ type: 'editor' })}>
+            ＋ 新建记忆
+          </button>
+          <button onClick={() => file.current?.click()}>导入</button>
           <input
-            type="search"
-            placeholder="搜索标题、正文、来源…"
-            value={query}
-            onChange={(e) => find(e.target.value)}
+            type="file"
+            ref={file}
+            hidden
+            accept=".md,.txt"
+            onChange={async (e) => {
+              const f = e.target.files?.[0]
+              e.target.value = ''
+              if (!f) return
+              if (!/\.(md|txt)$/i.test(f.name) || f.size > 128000) {
+                notify('请选择 32000 字以内的 Markdown 或纯文本文件')
+                return
+              }
+              try {
+                const text = await f.text()
+                if (text.length > 32000 || text.includes('\0')) throw Error()
+                open({ type: 'editor', text, file: f.name })
+              } catch {
+                notify('无法读取，请使用 32000 字以内的 UTF-8 文本')
+              }
+            }}
           />
-          <div className="pm-row">
-            {['全部', '已启用', '全局注入', '待处理'].map((s) => (
-              <button key={s} aria-pressed={s === filter} onClick={() => toggle(s)}>
-                {s}
+          <button onClick={() => manage('github')}>同步管理 {pending.size || ''}</button>
+          {data.deploy?.step === 5 && (
+            <button onClick={() => void run({ op: 'open' })}>手机只读预览</button>
+          )}
+          {shell?.onClose && (
+            <button className="pm-return" onClick={shell.onClose}>
+              返回工作台
+            </button>
+          )}
+        </div>
+        <small>
+          {data.entries.length} 条本机 · GitHub {data.github.copies.length} · Cloudflare{' '}
+          {data.cloudflare.copies.length} · 同步与 Agent 授权相互独立
+        </small>
+        {error && !panel && <p role="alert">{error}</p>}
+        <div className="pm-grid">
+          <aside>
+            <input
+              type="search"
+              placeholder="搜索标题、正文、来源…"
+              value={query}
+              onChange={(e) => find(e.target.value)}
+            />
+            <div className="pm-row">
+              {['全部', '已启用', '全局注入', '待处理'].map((s) => (
+                <button key={s} aria-pressed={s === filter} onClick={() => toggle(s)}>
+                  {s}
+                </button>
+              ))}
+            </div>
+            {list.map((e) => (
+              <button
+                className="pm-item"
+                key={e.id}
+                aria-pressed={e === note}
+                onClick={() => pick(e.id)}
+              >
+                <strong>{e.title}</strong>
+                <span>{e.text}</span>
+                <small>
+                  {data.folders.find((f) => f.id === e.folder)?.name} · v{e.version}{' '}
+                  {e.inject ? ' · 注入' : ''}
+                  {pending.has(e.id) ? ' · 待处理' : ''}
+                </small>
               </button>
             ))}
-          </div>
-          {list.map((e) => (
-            <button
-              className="pm-item"
-              key={e.id}
-              aria-pressed={e === note}
-              onClick={() => pick(e.id)}
-            >
-              <strong>{e.title}</strong>
-              <span>{e.text}</span>
-              <small>
-                {data.folders.find((f) => f.id === e.folder)?.name} · v{e.version}{' '}
-                {e.inject ? ' · 注入' : ''}
-                {pending.has(e.id) ? ' · 待处理' : ''}
-              </small>
-            </button>
-          ))}
-        </aside>
-        <article>
-          {note ? (
-            <>
-              <small>
-                v{note.version} · 来源 {note.source} · 创建 {date(note.createdAt)} · 修改{' '}
-                {date(note.updatedAt)}
-              </small>
-              <h2>{note.title}</h2>
-              <pre>{note.text}</pre>
-              <button onClick={() => open({ type: 'editor', note })}>编辑、移动或删除</button>
-              <section>
-                <div className="pm-row">
-                  <strong>{parent.name}</strong>
-                  <button onClick={() => edit(parent)}>文件夹设置</button>
-                </div>
-                {scope(parent)}
-              </section>
-              {targets.map((t) => (
-                <TargetRow
-                  key={t}
-                  run={run}
-                  note={note}
-                  data={data}
-                  target={t}
-                  manage={() => manage(t)}
-                />
-              ))}
-              <section>
-                <h3>Agent 检索范围与全局注入</h3>
+          </aside>
+          <article>
+            {note ? (
+              <>
+                <small>
+                  v{note.version} · 来源 {note.source} · 创建 {date(note.createdAt)} · 修改{' '}
+                  {date(note.updatedAt)}
+                </small>
+                <h2>{note.title}</h2>
+                <pre>{note.text}</pre>
+                <button onClick={() => open({ type: 'editor', note })}>编辑、移动或删除</button>
+                <section>
+                  <div className="pm-row">
+                    <strong>{parent.name}</strong>
+                    <button onClick={() => edit(parent)}>文件夹设置</button>
+                  </div>
+                  {scope(parent)}
+                </section>
+                {targets.map((t) => (
+                  <TargetRow
+                    key={t}
+                    run={run}
+                    note={note}
+                    data={data}
+                    target={t}
+                    manage={() => manage(t)}
+                  />
+                ))}
+                <section>
+                  <h3>Agent 检索范围与全局注入</h3>
+                  <p>
+                    {!note.enabled
+                      ? '已停用'
+                      : !parent.search
+                        ? '文件夹未授权'
+                        : note.inject
+                          ? '已开启全局注入'
+                          : '仅按需搜索'}{' '}
+                    ·{' '}
+                    {note.workspace
+                      ? (data.workspaces.find((w) => w.id === note.workspace)?.path ??
+                        '原项目不可用')
+                      : '全部本地项目'}{' '}
+                    · {note.agent ? labels[note.agent] : '全部本地 Agent'}
+                  </p>
+                  <button onClick={() => open({ type: 'editor', note })}>调整范围与注入</button>
+                  <details>
+                    <summary>引用记录</summary>
+                    {data.uses
+                      .filter((u) => u.id === note.id)
+                      .map((u, i) => (
+                        <p key={i}>
+                          {u.mode} v{u.version} · {date(u.at)} · {u.agent} · {u.conversation}
+                        </p>
+                      ))}
+                  </details>
+                </section>
+              </>
+            ) : (
+              <>
+                <h2>{query || filter !== '全部' ? '没有匹配的记忆' : '先记下一条'}</h2>
                 <p>
-                  {!note.enabled
-                    ? '已停用'
-                    : !parent.search
-                      ? '文件夹未授权'
-                      : note.inject
-                        ? '已开启全局注入'
-                        : '仅按需搜索'}{' '}
-                  ·{' '}
-                  {note.workspace
-                    ? (data.workspaces.find((w) => w.id === note.workspace)?.path ?? '原项目不可用')
-                    : '全部本地项目'}{' '}
-                  · {note.agent ? labels[note.agent] : '全部本地 Agent'}
+                  手写、导入 Markdown 或在项目里说「记住，周报先写结论」。新文件夹默认仅本机可见。
                 </p>
-                <button onClick={() => open({ type: 'editor', note })}>调整范围与注入</button>
-                <details>
-                  <summary>引用记录</summary>
-                  {data.uses
-                    .filter((u) => u.id === note.id)
-                    .map((u, i) => (
-                      <p key={i}>
-                        {u.mode} v{u.version} · {date(u.at)} · {u.agent} · {u.conversation}
-                      </p>
-                    ))}
-                </details>
-              </section>
-            </>
-          ) : (
-            <>
-              <h2>{query || filter !== '全部' ? '没有匹配的记忆' : '先记下一条'}</h2>
-              <p>
-                手写、导入 Markdown 或在项目里说「记住，周报先写结论」。新文件夹默认仅本机可见。
-              </p>
-            </>
-          )}
-        </article>
+              </>
+            )}
+          </article>
+        </div>
       </div>
       {panel && (
         <Modal close={close} error={error}>
@@ -665,19 +775,14 @@ export function MemoryPage({ root }: { root: string }) {
               {panel.target === 'cloudflare' ? (
                 <DeploymentPanel data={data} run={run} />
               ) : (
-                <>
-                  <p>
-                    沿用我的空间的私有仓库，单向备份至本机专用分支。仓库读者可见，移除后历史仍可能保留。
-                  </p>
-                  <button
-                    onClick={() => {
-                      close()
-                      openDiarySync({ kind: 'local', path: root })
-                    }}
-                  >
-                    配置我的空间同步
-                  </button>
-                </>
+                <GithubRepoForm
+                  data={data}
+                  run={run}
+                  personalRoot={
+                    personalSpace?.diaryRootConfirmed ? personalSpace.workspacePath : undefined
+                  }
+                  close={close}
+                />
               )}
               <h3>选择文件夹</h3>
               {data.folders.map((f) => (

@@ -6,6 +6,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { MemoryStore, editLibrary, saveNote } from './store'
 import { MemoryAgent } from './agent'
 import { MemorySync } from './sync'
+import { PersonalMemory } from './service'
 import { syncMemoryBranch, digest } from '../git/memory-branch'
 import { GitExecutor } from '../git-backup/git-executor'
 import {
@@ -263,4 +264,98 @@ it('uses one store for direct saves and proposals without granting search or syn
   ])
   agent.end('c', 'r')
   await expect(save('结束后')).rejects.toThrow()
+})
+
+it('works without initializing personal space and supports independent GitHub repository binding', async () => {
+  const exportMemory = vi.fn(async () => 'b'.repeat(40))
+  const memoryRepository = vi.fn(async (custom?: string) =>
+    custom
+      ? {
+          root: 'personal-memory:' + custom,
+          url: 'https://github.com/' + custom + '.git',
+          repository: custom,
+        }
+      : undefined,
+  )
+  const service = new PersonalMemory(
+    file,
+    {
+      getFixedSpaces: () => ({}),
+      listLocalWorkspaces: () => [{ projectId: 'p-air', workspacePath: '/work/air-app' }],
+      verifyLocalIdentity: async () => {},
+    } as never,
+    {
+      gitWorkspaceService: { memoryRepository, exportMemory },
+      agentBridge: null,
+    },
+  )
+  try {
+    const listed = await service.handle({ op: 'list' }, '', () => true)
+    expect('view' in listed && listed.view.repository).toBeUndefined()
+    if (!('view' in listed)) throw Error('expected view')
+
+    // Reject URL with embedded credentials
+    const bad = await service.handle(
+      {
+        op: 'githubRepo',
+        revision: listed.view.revision,
+        repository: 'https://tok@github.com/a/b',
+      },
+      '',
+      () => true,
+    )
+    expect('error' in bad).toBe(true)
+
+    // Bind independent repo via HTTPS URL
+    const bound = await service.handle(
+      {
+        op: 'githubRepo',
+        revision: listed.view.revision,
+        repository: 'https://github.com/alice/my-memory.git',
+      },
+      '',
+      () => true,
+    )
+    expect('view' in bound && bound.view.repository).toBe('alice/my-memory')
+    expect('view' in bound && bound.view.githubRepository).toBe('alice/my-memory')
+    if (!('view' in bound)) throw Error('expected view')
+
+    // Save note and enable GitHub sync on folder without personal space
+    const saved = await service.handle(
+      { op: 'save', revision: bound.view.revision, draft: draft(bound.view.folders[0].id) },
+      '',
+      () => true,
+    )
+    if (!('view' in saved)) throw Error('expected view')
+    const enabled = await service.handle(
+      {
+        op: 'folder',
+        revision: saved.view.revision,
+        folder: { ...saved.view.folders[0], github: true },
+        github: 'alice/my-memory',
+      },
+      '',
+      () => true,
+    )
+    expect('view' in enabled).toBe(true)
+    await service.sync.drain()
+    expect(exportMemory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repository: 'alice/my-memory',
+        customRepository: 'alice/my-memory',
+      }),
+    )
+
+    // Cannot switch repo while folder/copies are still bound to old repo
+    const latest = await service.handle({ op: 'list' }, '', () => true)
+    if (!('view' in latest)) throw Error('expected view')
+    const blocked = await service.handle(
+      { op: 'githubRepo', revision: latest.view.revision, repository: 'alice/other-memory' },
+      '',
+      () => true,
+    )
+    expect('error' in blocked && blocked.error).toContain('撤回原仓库')
+  } finally {
+    service.sync.stop()
+  }
 })

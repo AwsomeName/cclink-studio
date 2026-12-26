@@ -35,18 +35,12 @@ export class PersonalMemory {
     await this.spaces.verifyLocalIdentity(root, id)
     return id
   }
-  private async repository() {
+  private async personalRepository() {
     return (await this.host.gitWorkspaceService?.memoryRepository().catch(() => undefined))
       ?.repository
   }
   async handle(input: MemoryRequest, root: string, current: () => boolean): Promise<MemoryReply> {
     try {
-      const review = input.op === 'review' || input.op === 'decide'
-      const space = this.spaces.getFixedSpaces().personal
-      check(
-        review || (space?.workspacePath === root && space.diaryRootConfirmed),
-        '请从我的空间打开记忆',
-      )
       if (input.op === 'review' || input.op === 'decide') {
         const proposal = this.agent.review(input.conversation, input.run, root)
         const state = await this.store.read()
@@ -80,7 +74,7 @@ export class PersonalMemory {
         if (input.draft) {
           check(
             !input.draft.workspace || input.draft.workspace === workspace,
-            '请在我的空间调整项目范围',
+            '请在记忆管理中调整项目范围',
           )
           await this.store.update((data) => {
             check(
@@ -99,8 +93,8 @@ export class PersonalMemory {
         this.agent.dismiss(input.conversation)
         return { empty: true }
       }
-      const repository = await this.repository()
-      check(current(), '工作空间已切换')
+      const personalRepository = await this.personalRepository()
+      check(current(), '记忆视图已关闭')
       if (input.op === 'deploy' || input.op === 'retry') await this.sync.deploy(input, current)
       else if (input.op === 'sync') this.sync.sync(input.target)
       else if (input.op === 'open') {
@@ -112,23 +106,30 @@ export class PersonalMemory {
         await shell.openExternal(address(d) + (d.challenge ? '/verify?id=' + d.challenge : '/'))
       } else if (input.op !== 'list') {
         await this.store.update((data) => {
-          check(current(), '工作空间已切换')
-          editLibrary(data, input, repository)
+          check(current(), '记忆视图已关闭')
+          const effectiveRepo =
+            input.op === 'githubRepo'
+              ? personalRepository
+              : (data.githubRepository ?? personalRepository)
+          editLibrary(data, input, effectiveRepo)
         })
         this.sync.sync()
       }
       const data = await this.store.read()
-      check(current(), '工作空间已切换')
+      check(current(), '记忆视图已关闭')
+      const repository = data.githubRepository ?? personalRepository
       const view: MemoryView = {
         revision: data.revision,
         format: data.format,
         folders: data.folders,
         entries: data.entries,
         uses: data.uses,
+        githubRepository: data.githubRepository,
         github: data.github,
         cloudflare: data.cloudflare,
         deploy: data.deploy,
         repository,
+        personalRepository,
         branch: branch(data),
         running: this.sync.running.filter((x) => x !== 'check'),
         workspaces: this.spaces

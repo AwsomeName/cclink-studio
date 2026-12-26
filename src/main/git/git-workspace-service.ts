@@ -944,7 +944,17 @@ export class GitWorkspaceService {
     await prepareSyncOrigin(root, run, branch, input.url, input, saved ?? undefined)
   }
 
-  async memoryRepository() {
+  async memoryRepository(customRepository?: string) {
+    if (customRepository) {
+      const repo = parseGitHubHttpsRepository(
+        customRepository.includes('://')
+          ? customRepository
+          : 'https://github.com/' + customRepository,
+      )
+      if (!repo) return
+      const fullName = repo.owner + '/' + repo.name
+      return { root: 'personal-memory:' + fullName, url: repo.url, repository: fullName }
+    }
     const space = this.workspaceStateService.getFixedSpaces().personal
     if (!space?.diaryRootConfirmed) return
     const saved = (await this.workspaceStateService.getSnapshot(space.workspacePath)).sections[
@@ -957,7 +967,7 @@ export class GitWorkspaceService {
   }
 
   async exportMemory(input: MemoryExport) {
-    const current = await this.memoryRepository()
+    const current = await this.memoryRepository(input.customRepository)
     if (
       !current ||
       current.repository !== input.repository ||
@@ -976,7 +986,7 @@ export class GitWorkspaceService {
         if (
           !fullName ||
           fullName.toLowerCase() !== input.repository.toLowerCase() ||
-          (await this.memoryRepository())?.url !== current.url ||
+          (await this.memoryRepository(input.customRepository))?.url !== current.url ||
           !input.valid()
         )
           throw Error('请重新核对记忆目标')

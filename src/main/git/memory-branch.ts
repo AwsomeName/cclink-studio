@@ -7,6 +7,7 @@ import { syncScoped } from './sync-diary'
 
 export type MemoryExport = {
   repository: string
+  customRepository?: string
   branch: string
   body: string
   head?: string

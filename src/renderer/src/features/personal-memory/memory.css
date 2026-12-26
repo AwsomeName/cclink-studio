@@ -1,17 +1,75 @@
+.studio-memory-panel {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  background: var(--bg-workbench);
+  color: var(--text-primary);
+  overflow: hidden;
+}
 .pm {
   font-size: 13px;
   line-height: 1.6;
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
+.pm-shell {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.pm-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+}
+.studio-memory-sidebar {
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-color);
+  transition:
+    width 200ms ease-out,
+    opacity 200ms ease-out;
+}
+.studio-memory-sidebar.collapsed {
+  border-right: 0;
+}
+.studio-memory-sidebar-inner {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  overflow-y: auto;
+}
 .pm-page {
+  flex: 1;
   height: 100%;
   min-width: 0;
-  width: 100%;
-  padding: 10px 14px;
+  padding: 10px 16px;
   box-sizing: border-box;
   overflow: auto;
   container-type: inline-size;
+}
+.pm-header {
+  margin-top: 2px;
+}
+.pm-return {
+  background: var(--bg-secondary);
+}
+.pm-github-repo input {
+  flex: 1;
+  min-width: 200px;
+  margin: 0;
 }
 .pm-grid {
   display: grid;
@@ -135,9 +193,24 @@
   justify-content: space-between;
 }
 .pm-folders {
-  padding: 6px;
-  max-height: 45vh;
-  overflow: auto;
+  padding: 4px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pm-folders-head {
+  margin-top: 0;
+}
+.pm-folders-note {
+  margin-top: auto;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg-workbench);
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 .pm button.pm-item {
   flex-direction: column;

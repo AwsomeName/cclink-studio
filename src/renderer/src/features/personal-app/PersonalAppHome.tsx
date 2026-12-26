@@ -4,6 +4,7 @@ import { useEditorStore } from '../../stores/editor-store'
 import { showCustomizer, hideCustomizer, useSpacePanel } from './SpaceAgentPanel'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PersonalAppRequest, PersonalAppStatus } from '@shared/ipc/personal-app'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useFsStore } from '../../stores/fs-store'
@@ -19,7 +20,6 @@ import {
   defaultBuiltInChoice,
 } from '../workspace-open/diary-builtin-tasks'
 import { importDiaryTasks } from '../space-views/DiaryTasksView'
-import { MemoryPage } from '../personal-memory/MemoryPage'
 import { PersonalDiaryHome } from '../space-views/PersonalDiaryHome'
 import { Space } from '../../../../../resources/personal-app/template/App'
 import { SpaceElements } from '../space-host/space-elements'
@@ -178,6 +178,10 @@ export function PersonalAppHome({
               },
             })
           } else if (req.op === 'navigate') {
+            if (req.page === '记忆') {
+              useAppPageStore.getState().openMemory()
+              return
+            }
             if (!result.pages?.includes(req.page)) return
             if (req.date)
               (req.page === '科技日报' ? useTechDailyCalendar : useDiaryCalendar)
@@ -245,11 +249,9 @@ export function PersonalAppHome({
           if (
             action === 'apply' ||
             nav.page === '今天' ||
-            (nav.page !== '记忆' &&
-              nav.page !== '个性化' &&
-              !layout.pages.some((item) => item.id === nav.page))
+            (nav.page !== '个性化' && !layout.pages.some((item) => item.id === nav.page))
           )
-            nav.setPage(layout.home === '文件' ? '今天' : layout.home)
+            nav.setPage(layout.home === '文件' || layout.home === '记忆' ? '今天' : layout.home)
         } else if (result.mode === 'default' || !result.enabled) {
           useDiaryNavigation.setState({ personal: undefined })
           if (nav.page === '应用' || nav.page.startsWith('custom:')) nav.setPage('今天')
@@ -294,8 +296,8 @@ export function PersonalAppHome({
   const patch = state?.mode === 'live' ? state.componentPages?.[page] : undefined
   const toolbarPages = actionPages.filter((id) => !state?.componentPages?.[id]?.part)
   const routed = preview ? !!state.pages?.length : isolated.length + actionPages.length > 0
-  const actionOnly = !preview && page !== '记忆' && actionPages.includes(page)
-  const customPage = !preview && page !== '记忆' && isolated.includes(page)
+  const actionOnly = !preview && actionPages.includes(page)
+  const customPage = !preview && isolated.includes(page)
   const guest = loaded && (!state.layout || (routed && preview))
   const route = preview
     ? state?.pages?.includes(sample)
@@ -351,7 +353,6 @@ export function PersonalAppHome({
           .filter(Boolean)
           .join('。')
   if (!settings) {
-    if (page === '记忆') return <MemoryPage key={workspacePath} root={workspacePath} />
     if (state.mode === 'live' && !state.layout && page === '应用')
       return (
         <div className="personal-app-panel">

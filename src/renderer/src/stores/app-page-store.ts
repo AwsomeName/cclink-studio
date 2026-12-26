@@ -7,7 +7,7 @@ import { create } from 'zustand'
  * 工作台、个人微信和 Studio 设置互斥地占据主区域；Owner 在工作台里（侧栏、Tab、Agent 面板）；
  * Studio 设置对应第 5 个固定能力空间 `~/CCLink Studio/设置`（ADR 0094），项目设置仍是项目 Tab。
  */
-export type AppPage = 'workbench' | 'settings' | 'project-hub' | 'wechat'
+export type AppPage = 'workbench' | 'settings' | 'project-hub' | 'wechat' | 'memory'
 
 export interface ActiveSettingsSection {
   id: string
@@ -76,6 +76,10 @@ interface AppPageState {
   /** 用户在设置空间内主动切到工作台编辑器修正声明文件时为 true，避免布局恢复钩子自动弹回设置表单。 */
   editingSettingsWorkspaceFile?: boolean
   openWechat: () => void
+  memoryFocusNoteId?: string
+  memoryRequest: number
+  openMemory: (noteId?: string) => void
+  clearMemoryFocusNote: () => void
   hubReturnTarget?: WorkspaceRef
   openProjectHub: (from?: WorkspaceRef) => void
   onCloudVerified?: (account: string) => void
@@ -194,6 +198,34 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
     settingsIntent: 'workbench',
     settingsSection: undefined,
     settingsRequest: 0,
+    memoryFocusNoteId: undefined,
+    memoryRequest: 0,
+    openMemory: (noteId) => {
+      if (leaveBlocked(() => get().openMemory(noteId))) return
+      const driver = workspaceDriver
+      const wasInSettings = get().page === 'settings' || get().settingsIntent === 'settings'
+      const focusUpdate = noteId
+        ? { memoryFocusNoteId: noteId, memoryRequest: get().memoryRequest + 1 }
+        : {}
+      if (wasInSettings && driver?.canDriveWorkspace()) {
+        const target = get().settingsReturnTarget
+        set({
+          settingsIntent: 'workbench',
+          onCloudVerified: undefined,
+          settingsActiveSection: undefined,
+          ...focusUpdate,
+        })
+        void enqueueSettingsNavigation(async () => {
+          if (get().settingsIntent !== 'workbench') return
+          await driver.restoreReturnWorkspace(target)
+          if (get().settingsIntent !== 'workbench') return
+          set({ page: 'memory', settingsReturnTarget: undefined })
+        })
+        return
+      }
+      set({ page: 'memory', settingsIntent: 'workbench', ...focusUpdate })
+    },
+    clearMemoryFocusNote: () => set({ memoryFocusNoteId: undefined }),
     openWechat: () => {
       if (leaveBlocked(() => get().openWechat())) return
       const driver = workspaceDriver

@@ -89,7 +89,7 @@ export class MemorySync {
   ) {
     check(!this.jobs.has('deploy') && !this.jobs.has('cloudflare'), '已有任务正在运行')
     const d = await this.store.update((data) => {
-      check(current() && !this.stopped, '请在我的空间发起部署')
+      check(current() && !this.stopped, '请在记忆管理中发起部署')
       const old = data.deploy
       if (input.op === 'retry') {
         check(old && old.step !== 5, '无需重试')
@@ -204,6 +204,7 @@ export class MemorySync {
       next = await git.exportMemory({
         branch: branch(data),
         repository: dest,
+        customRepository: data.githubRepository,
         body,
         head,
         attempts,

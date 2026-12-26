@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import type { MemoryReview, Folder } from '@shared/personal-memory'
 import { useAgentStore } from '../../stores/agent-store'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { openPersonalSpace } from '../workspace-open/fixed-spaces-store'
-import { useDiaryNavigation } from '../workspace-open/personal-diary-navigation'
 import './memory.css'
 
-export const useMemoryLink = create<{ id?: string }>(() => ({}))
+export const useMemoryLink = create<{ id?: string; pendingCount: number }>(() => ({
+  pendingCount: 0,
+}))
 export function scope(f: Folder) {
   return [
     f.search ? 'Agent 可搜索，可能发送给模型' : 'Agent 不可搜',
@@ -51,11 +52,9 @@ export function MemoryProposal({ conversation }: { conversation: string }) {
       {review.uses.map((u, i) => (
         <button
           key={i}
-          onClick={async () => {
-            if (await openPersonalSpace()) {
-              useMemoryLink.setState({ id: u.id })
-              useDiaryNavigation.getState().setPage('记忆')
-            }
+          onClick={() => {
+            useMemoryLink.setState({ id: u.id })
+            useAppPageStore.getState().openMemory(u.id)
           }}
         >
           {u.mode} · {u.title} v{u.version}

@@ -57,7 +57,7 @@ export async function openPersonalSpace(): Promise<LocalWorkspaceRef | null> {
   if (!ref) return null
   const nav = useDiaryNavigation.getState()
   const home = nav.personal?.path === ref.path ? nav.personal.layout.home : undefined
-  nav.setPage(home && home !== '文件' ? home : '今天')
+  nav.setPage(home && home !== '文件' && home !== '记忆' ? home : '今天')
   return showWorkspaceHome(ref) ? ref : null
 }
 

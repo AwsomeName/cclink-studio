@@ -49,13 +49,13 @@ import {
   IconHeart,
   IconDiet,
   IconMind,
-  IconBookmark,
   IconHistory,
   IconNewspaper,
   IconList,
   IconUser,
   IconSend,
 } from '../common/Icons'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { isProjectNavPanel, isViewingProjectNav } from '../../stores/ui-store'
 import { isStandardProject } from '../../stores/workspace-store'
 import type { ActivityPanel } from '../../types'
@@ -412,7 +412,6 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       健康: IconHeart,
       饮食: IconDiet,
       心理: IconMind,
-      记忆: IconBookmark,
       Git: IconRefresh,
       个性化: ActivityPersonalizationIcon,
       应用: ActivityProjectsIcon,
@@ -438,10 +437,11 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
         !isPersonal ||
         customPages ||
         page === layout.home ||
-        ['今天', '日记', '计划', '记忆'].includes(page),
+        ['今天', '日记', '计划'].includes(page),
       hint: hint ? syncIndicator.label : label,
       badge: hint ? <span className="ds-dot" aria-hidden="true" /> : undefined,
       open: () => {
+        if (page === '记忆') return useAppPageStore.getState().openMemory()
         if (page === '个性化') return showWorkspaceHome(activeRef, 'user', 'personalization')
         if (page === 'Git' && isPersonal) return openDiarySync(activeRef)
         useDiaryNavigation.getState().setPage(page)
@@ -454,8 +454,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
   const { target, refresh, pending, label: syncLabel } = useProjectTools()
   const switching = useFsStore((s) => !!s.switchingPath || s.loading || s.picking)
   if (workspaceType === 'diary') {
-    entries.push(...hostingEntries, ...pages.map(diaryEntry))
-    if (isPersonal && !pages.some((p) => p.id === '记忆')) entries.push(diaryEntry({ id: '记忆' }))
+    entries.push(...hostingEntries, ...pages.filter((p) => p.id !== '记忆').map(diaryEntry))
   } else {
     entries.push({
       id: 'workspace-home',
@@ -668,10 +667,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       recommended: false,
     })
   const showPlans =
-    workspaceType === 'diary' &&
-    (diaryPage === '计划' || (isPersonal && diaryPage === '记忆')) &&
-    homeSelected &&
-    sidebarVisible
+    workspaceType === 'diary' && diaryPage === '计划' && homeSelected && sidebarVisible
   return (
     <>
       <div className="activity-bar-main">

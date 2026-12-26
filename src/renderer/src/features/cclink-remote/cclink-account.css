@@ -28,6 +28,20 @@
   width: 1px;
   background: var(--topbar-hover);
 }
+.app-topbar-global-group .cclink-account-trigger {
+  margin-left: 0;
+  height: 24px;
+  border-radius: 6px;
+  border-color: transparent;
+  background: transparent;
+}
+.app-topbar-global-group .cclink-account-trigger::before {
+  display: none;
+}
+.app-topbar-global-group .cclink-account-trigger:is(:hover, [aria-expanded='true']) {
+  background: var(--topbar-hover);
+  border-color: var(--topbar-edge);
+}
 .cclink-account-trigger:is(:hover, [aria-expanded='true']) {
   background-color: var(--topbar-hover);
 }

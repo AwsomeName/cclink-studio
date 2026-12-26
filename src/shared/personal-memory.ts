@@ -87,6 +87,10 @@ export const library = z.strictObject({
   revision: version,
   folders: z.array(memoryFolder).min(1).max(200),
   entries: z.array(personalEntry).max(2000),
+  githubRepository: z
+    .string()
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)
+    .optional(),
   github: memoryTarget,
   cloudflare: memoryTarget,
   deploy: deployment.optional(),
@@ -96,6 +100,11 @@ export const library = z.strictObject({
 const revision = { revision: version }
 export const memoryRequest = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('list') }),
+  z.strictObject({
+    op: z.literal('githubRepo'),
+    ...revision,
+    repository: z.string().trim().max(200).nullable(),
+  }),
   z.strictObject({
     op: z.literal('folder'),
     ...revision,
@@ -141,6 +150,7 @@ export type Agent = (typeof memoryAgents)[number]
 export type Projection = Pick<Note, 'id' | 'title' | 'text' | 'version' | 'folder'>
 export type MemoryView = Omit<Library, 'sessions' | 'installation'> & {
   repository?: string
+  personalRepository?: string
   branch: string
   running: string[]
   workspaces: { id: string; path: string }[]
