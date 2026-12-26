@@ -4,7 +4,7 @@ import {
   BilibiliImageUploadRejectedError,
   observeBilibiliImageUpload,
   bilibiliUploadReceiptFailure,
-} from './bilibili-upload-receipt'
+} from './platforms/bilibili/bilibili-upload-receipt'
 
 describe('B站 native single-file upload receipt', () => {
   it('explains a rejected receipt without exposing response secrets', () => {

@@ -1,22 +1,7 @@
 import type { Page } from 'playwright-core'
+import { parseToutiaoPublicationUrl } from '../../../../shared/article-publishing/toutiao-identity'
 
-export function parseToutiaoPublicationUrl(raw: string) {
-  try {
-    const u = new URL(raw)
-    const id = /^\/w\/(\d{1,24})\/?$/u.exec(u.pathname)?.[1]
-    return ['https://www.toutiao.com', 'https://toutiao.com'].includes(u.origin) &&
-      !u.username &&
-      !u.password &&
-      !u.port &&
-      !u.search &&
-      !u.hash &&
-      id
-      ? { id, url: u.origin + u.pathname }
-      : null
-  } catch {
-    return null
-  }
-}
+export { parseToutiaoPublicationUrl }
 
 /** Public body/gallery only. Numeric author identity is verified separately by
  * the original account's management card; opaque profile tokens are never read. */

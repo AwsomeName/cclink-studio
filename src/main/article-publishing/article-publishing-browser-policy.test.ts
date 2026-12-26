@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { BilibiliPublishingAdapter } from './bilibili-publishing-adapter'
+import { BilibiliPublishingAdapter } from './platforms/bilibili/bilibili-publishing-adapter'
 import { WeiboPublishingAdapter } from './weibo-publishing-adapter'
 import { JikePublishingAdapter } from './jike-publishing-adapter'
 import { CsdnPublishingAdapter } from './csdn-publishing-adapter'
 import { JuejinPublishingAdapter } from './juejin-publishing-adapter'
-import { TOUTIAO_DISABLE_MUSIC_SELECTOR } from './toutiao-publishing-adapter'
+import { TOUTIAO_DISABLE_MUSIC_SELECTOR } from './platforms/toutiao/toutiao-publishing-adapter'
 import { JUEJIN_SETTINGS_ENTRY } from './juejin-settings-entry'
 vi.mock('./article-body', () => ({
   prepareArticleBody: vi.fn(async () => '<p>Article</p>'),

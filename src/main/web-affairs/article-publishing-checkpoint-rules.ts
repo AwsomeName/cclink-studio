@@ -6,9 +6,9 @@ import type {
   WebAffairAttempt,
   WebAffairOperationResult,
 } from '../../shared/web-affairs/web-affair-types'
-import { parseBilibiliPublicationUrl } from '../article-publishing/bilibili-publication'
+import { parseBilibiliPublicationUrl } from '../../shared/article-publishing/bilibili-identity'
 import { parseJikePublicationUrl } from '../article-publishing/jike-publication'
-import { parseToutiaoPublicationUrl } from '../article-publishing/toutiao-publication'
+import { parseToutiaoPublicationUrl } from '../../shared/article-publishing/toutiao-identity'
 import { parseWeiboPublicationUrl } from '../article-publishing/weibo-publication'
 
 export interface ArticlePublishingPageEvidence {

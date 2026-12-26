@@ -1,7 +1,10 @@
 import { parseToutiaoPublicationUrl, readToutiaoPublication } from './toutiao-publication'
 import type { Page } from 'playwright-core'
-import type { CsdnDraftListProbe, CsdnPageProbe } from './csdn-publishing-adapter'
-import { parsePlatformDraftAnchor } from '../../shared/article-publishing/platform-draft-anchor'
+import type {
+  PublishingDraftListProbe as CsdnDraftListProbe,
+  PublishingPageProbe as CsdnPageProbe,
+} from '../../publishing-page-types'
+import { parsePlatformDraftAnchor } from '../../../../shared/article-publishing/platform-draft-anchor'
 
 export const TOUTIAO_BODY_SELECTOR = 'div.ProseMirror[contenteditable="true"]'
 export const TOUTIAO_IMAGE_OPEN_SELECTOR = 'button.syl-toolbar-button:has-text("图片"):visible'

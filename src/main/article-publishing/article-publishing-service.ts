@@ -5,13 +5,16 @@ import {
   publishingTaskPage,
 } from './publishing-page-access'
 import { hasCsdnRetryAuthorization } from '../../shared/article-publishing/csdn-retry'
-import { BILIBILI_BODY, bilibiliPublishingTitle } from './bilibili-publishing-adapter'
+import {
+  bilibiliPublishingTitle,
+  parseBilibiliPublicationUrl,
+} from '../../shared/article-publishing/bilibili-identity'
+import { BILIBILI_BODY } from './platforms/bilibili/bilibili-publishing-adapter'
 import { toutiaoRecoveryPage } from '../../shared/article-publishing/toutiao-recovery-page'
 import {
   eligibleBilibiliRetryEffect,
   hasBilibiliRetryAuthorization,
 } from '../../shared/article-publishing/bilibili-retry'
-import { parseBilibiliPublicationUrl } from './bilibili-publication'
 import {
   canRebuildLostBilibiliComposer,
   canResumeRebuiltBilibiliComposer,
@@ -39,7 +42,7 @@ import {
   readToutiaoPublicationReview,
   openToutiaoPublicationResult,
   TOUTIAO_PUBLICATION_MANAGEMENT_URL,
-} from './toutiao-publication-review'
+} from './platforms/toutiao/toutiao-publication-review'
 import { readXiaohongshuEditor } from './xiaohongshu-publishing-adapter'
 import {
   bindPublishingAdapter,

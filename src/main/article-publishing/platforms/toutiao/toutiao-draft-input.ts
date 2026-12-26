@@ -3,7 +3,7 @@ import {
   readToutiaoPage,
   TOUTIAO_BODY_SELECTOR,
   TOUTIAO_FILE_SELECTOR,
-} from '../article-publishing/toutiao-publishing-adapter'
+} from './toutiao-publishing-adapter'
 
 function assertDraft(page: Page, permit: (() => void) | undefined): asserts permit is () => void {
   const url = new URL(page.url())

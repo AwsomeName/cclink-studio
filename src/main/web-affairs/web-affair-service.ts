@@ -20,12 +20,14 @@ import {
   eligibleBilibiliRetryEffect,
   hasBilibiliRetryAuthorization,
 } from '../../shared/article-publishing/bilibili-retry'
-import { parseBilibiliPublicationUrl } from '../article-publishing/bilibili-publication'
-import { bilibiliPublishingTitle } from '../article-publishing/bilibili-publishing-adapter'
+import {
+  bilibiliPublishingTitle,
+  parseBilibiliPublicationUrl,
+} from '../../shared/article-publishing/bilibili-identity'
 import { isIndependentBilibiliDraft } from '../article-publishing/bilibili-independent-draft'
 import { findGitRelocatedArticleSource } from '../article-publishing/git-relocated-article-source'
 import { canStartAfterUnsubmittedWeiboTask } from '../article-publishing/weibo-unsubmitted-task'
-import { parseToutiaoPublicationUrl } from '../article-publishing/toutiao-publication'
+import { parseToutiaoPublicationUrl } from '../../shared/article-publishing/toutiao-identity'
 import { TOUTIAO_ARTICLE_PUBLISHING_PLAN } from '../../shared/article-publishing/article-publishing-plan'
 import {
   parseWeiboPublicationUrl,

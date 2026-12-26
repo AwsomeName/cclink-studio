@@ -1,11 +1,14 @@
 import { EventEmitter } from 'node:events'
-import { readToutiaoPublicationReview } from './toutiao-publication-review'
-vi.mock('./toutiao-publication-review', () => ({
+import { readToutiaoPublicationReview } from './platforms/toutiao/toutiao-publication-review'
+vi.mock('./platforms/toutiao/toutiao-publication-review', () => ({
   TOUTIAO_PUBLICATION_MANAGEMENT_URL: 'https://mp.toutiao.com/profile_v4/weitoutiao',
   readToutiaoPublicationReview: vi.fn(),
 }))
 import { describe, expect, it, vi } from 'vitest'
-import { toutiaoResponseShape, observeToutiaoSubmission } from './toutiao-submission'
+import {
+  toutiaoResponseShape,
+  observeToutiaoSubmission,
+} from './platforms/toutiao/toutiao-submission'
 
 describe('Toutiao bounded submit diagnostics', () => {
   it('retains platform result code and exact string IDs without content or secrets', () => {

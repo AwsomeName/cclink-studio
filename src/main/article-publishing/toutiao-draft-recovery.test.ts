@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { locateToutiaoDraft } from './toutiao-draft-recovery'
-import { TOUTIAO_MANAGEMENT_URL } from './toutiao-publishing-adapter'
+import { TOUTIAO_MANAGEMENT_URL } from './platforms/toutiao/toutiao-publishing-adapter'
 import { CsdnDraftRecoveryCoordinator } from './csdn-draft-recovery-coordinator'
 
 function fixture(draftId = '1876018407641100') {

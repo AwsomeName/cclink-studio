@@ -1,6 +1,9 @@
 import type { Page } from 'playwright-core'
 import { parsePlatformDraftAnchor } from '../../shared/article-publishing/platform-draft-anchor'
-import { readToutiaoPage, TOUTIAO_MANAGEMENT_URL } from './toutiao-publishing-adapter'
+import {
+  readToutiaoPage,
+  TOUTIAO_MANAGEMENT_URL,
+} from './platforms/toutiao/toutiao-publishing-adapter'
 
 /** The observed management row has no href. Follow its one real editor popup,
  * then compare the exact ID before navigating the original task Tab. */

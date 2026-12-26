@@ -1,23 +1,26 @@
 import type { Page } from 'playwright-core'
 import { readFile } from 'node:fs/promises'
-import type { CsdnDraftListProbe, CsdnPageProbe } from './csdn-publishing-adapter'
+import type {
+  PublishingDraftListProbe as CsdnDraftListProbe,
+  PublishingPageProbe as CsdnPageProbe,
+} from '../../publishing-page-types'
 import {
   bilibiliImageUrl,
   parseBilibiliPublicationUrl,
   readBilibiliPublication,
 } from './bilibili-publication'
 
+import {
+  BILIBILI_TITLE_MAX_CODE_POINTS,
+  bilibiliPublishingTitle,
+} from '../../../../shared/article-publishing/bilibili-identity'
+
+export { BILIBILI_TITLE_MAX_CODE_POINTS, bilibiliPublishingTitle }
 export const BILIBILI_EDITOR_URL = 'https://t.bilibili.com/'
 export const BILIBILI_TITLE = 'input[placeholder="好的标题更容易获得支持，选填20字"]'
 export const BILIBILI_BODY = 'div[placeholder="有什么想和大家分享的？"]'
 export const BILIBILI_IMAGE_OPEN = 'div.bili-dyn-publishing__tools__item.pic'
 export const BILIBILI_IMAGE_ADD = 'div.bili-pics-uploader__add'
-export const BILIBILI_TITLE_MAX_CODE_POINTS = 20
-
-/** B站动态标题输入框只保留前 20 个 Unicode 字符。 */
-export function bilibiliPublishingTitle(title: string): string {
-  return Array.from(title.trim()).slice(0, BILIBILI_TITLE_MAX_CODE_POINTS).join('')
-}
 export interface BilibiliImageSource {
   sourcePath: string
   platformUrl?: string

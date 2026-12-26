@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   openToutiaoPublicationResult,
   TOUTIAO_PUBLICATION_MANAGEMENT_URL,
-} from './toutiao-publication-review'
+} from './platforms/toutiao/toutiao-publication-review'
 
 describe('Toutiao published entry navigation', () => {
   it.each(['adopted', 'existing', 'ambiguous', 'foreign', 'unknown-query', 'cancelled'] as const)(

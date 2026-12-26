@@ -5,7 +5,7 @@ import {
   finishBilibiliSubmission,
   observeBilibiliSubmission,
   parseBilibiliPublicationUrl,
-} from './bilibili-publication'
+} from './platforms/bilibili/bilibili-publication'
 const url = 'https://t.bilibili.com/1246694229973925912'
 const img = 'https://i0.hdslb.com/bfs/new_dyn/example.png'
 describe('B站 single native submission evidence', () => {

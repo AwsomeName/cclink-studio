@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   readToutiaoPublicationReview,
   TOUTIAO_PUBLICATION_MANAGEMENT_URL,
-} from './toutiao-publication-review'
+} from './platforms/toutiao/toutiao-publication-review'
 
 describe('Toutiao management result identity', () => {
   it.each([

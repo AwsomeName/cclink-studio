@@ -5,7 +5,7 @@ import {
   BILIBILI_TITLE,
   BILIBILI_IMAGE_OPEN,
   bilibiliPublishingTitle,
-} from './bilibili-publishing-adapter'
+} from './platforms/bilibili/bilibili-publishing-adapter'
 vi.mock('node:fs/promises', () => ({
   readFile: vi.fn(async () => Buffer.from('frozen-image-bytes')),
 }))

@@ -1,44 +1,12 @@
 import type { Page, Request, Response, Route } from 'playwright-core'
-import type { BilibiliSubmissionObservation } from '../../shared/article-publishing/article-publishing-types'
+import type { BilibiliSubmissionObservation } from '../../../../shared/article-publishing/article-publishing-types'
+import {
+  bilibiliImageUrl,
+  parseBilibiliPublicationUrl,
+} from '../../../../shared/article-publishing/bilibili-identity'
+import type { PublicationHost } from '../../publishing-platform-contract'
 
-/** Observed native dynamic URLs; keep the long platform ID as text. */
-export function parseBilibiliPublicationUrl(raw: string) {
-  try {
-    const u = new URL(raw)
-    const id = /^\/(\d{10,22})\/?$/u.exec(u.pathname)?.[1]
-    if (u.origin !== 'https://t.bilibili.com' || u.username || u.password || !id) return null
-    if ([...u.searchParams.keys()].some((k) => k !== 'spm_id_from')) return null
-    return { id, url: `https://t.bilibili.com/${id}` }
-  } catch {
-    return null
-  }
-}
-
-/** Normalize B站's interchangeable native CDN shards and rendition suffix. */
-export function bilibiliImageUrl(raw: string): string | null {
-  try {
-    const u = new URL(raw)
-    if (
-      !['https:', 'http:'].includes(u.protocol) ||
-      u.port ||
-      u.username ||
-      u.password ||
-      u.search ||
-      u.hash ||
-      !/^i[012]\.hdslb\.com$/u.test(u.hostname)
-    )
-      return null
-    const path = /^(\/bfs\/new_dyn\/[^/@]+\.(?:png|jpe?g|webp))(?:@[\w_!.]+)?$/iu.exec(
-      u.pathname,
-    )?.[1]
-    // Upload receipts and the public page can use different i0/i1/i2 shards for
-    // the same immutable BFS path. Canonicalize that bounded native host set so
-    // public verification compares image identity instead of CDN routing.
-    return path ? `https://i0.hdslb.com${path}` : null
-  } catch {
-    return null
-  }
-}
+export { bilibiliImageUrl, parseBilibiliPublicationUrl }
 
 export async function readBilibiliPublication(page: Page) {
   const anchor = parseBilibiliPublicationUrl(page.url())
@@ -358,6 +326,7 @@ export async function finishBilibiliSubmission(
     isCurrent: () => boolean
     revalidate: () => Promise<void>
     record: (result: BilibiliConfirmationProgress) => Promise<void>
+    authorizeFollowup?: PublicationHost['authorizeFollowupDispatch']
   },
 ) {
   const confirm = page.getByRole('button', { name: '确认并发送', exact: true })
@@ -472,16 +441,42 @@ export async function finishBilibiliSubmission(
   }
   assertAllowed()
   await checkDialog()
-  await guard.revalidate()
-  await guard.record({
-    id: 'bilibili.agreement.confirm',
-    status: 'running',
-    evidence: '同账号、冻结正文、标题和逐图复核通过；准备确认本次已授权发送',
-  })
-  await checkDialog()
-  assertAllowed()
+  let permit: (() => void) | undefined
+  if (guard.authorizeFollowup) {
+    permit = await guard.authorizeFollowup({
+      id: 'bilibili.confirm-terms',
+      revalidate: async () => {
+        await guard.revalidate()
+        await guard.record({
+          id: 'bilibili.agreement.confirm',
+          status: 'running',
+          evidence: '同账号、冻结正文、标题和逐图复核通过；准备确认本次已授权发送',
+        })
+      },
+      recheck: async () => {
+        await checkDialog()
+        assertAllowed()
+      },
+      markAttempted: async () => {
+        await observer.markConfirmationAttempted()
+      },
+    })
+  } else {
+    await guard.revalidate()
+    await guard.record({
+      id: 'bilibili.agreement.confirm',
+      status: 'running',
+      evidence: '同账号、冻结正文、标题和逐图复核通过；准备确认本次已授权发送',
+    })
+    await checkDialog()
+    assertAllowed()
+  }
   try {
-    await observer.markConfirmationAttempted()
+    if (permit) {
+      permit()
+    } else {
+      await observer.markConfirmationAttempted()
+    }
     assertAllowed()
     await confirm.click({ timeout: 5_000 })
     await guard

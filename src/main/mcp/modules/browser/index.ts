@@ -39,7 +39,7 @@ import { localFileWorkspace } from '../../../agent-core/tools/run-access'
 import { XIAOHONGSHU_PUBLISH_SELECTOR } from '../../../article-publishing/xiaohongshu-publish-control'
 import { isJuejinSettingsEntry } from '../../../article-publishing/juejin-settings-entry'
 import { isZhihuCreatorEntry } from '../../../article-publishing/zhihu-creator-entry'
-import { BilibiliImageUploadRejectedError } from '../../../article-publishing/bilibili-upload-receipt'
+import { isDefinitelyRejectedUploadError } from '../../../article-publishing/publishing-platform-contract'
 
 const UNSAFE_PAGE_ACTIONS = new Set([
   'evaluate',
@@ -1271,7 +1271,7 @@ export class BrowserToolModule implements ToolModule {
         return { tabId, url: redactBrowserActionUrl(this.browserManager!.getCurrentURL(tabId)) }
       return activeTask?.correlation ? this.sanitizePageActionResult(result) : result
     } catch (error) {
-      const knownUploadFailure = error instanceof BilibiliImageUploadRejectedError
+      const knownUploadFailure = isDefinitelyRejectedUploadError(error)
       // A click can throw after the server accepted the save. Preserve its exact ID even on
       // cancellation, but never navigate, advance progress or dispatch another save from catch.
       if (dispatched && publicationSubmit)

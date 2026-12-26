@@ -1,9 +1,10 @@
-import { ToutiaoPublishingAdapter, TOUTIAO_MANAGEMENT_URL } from './toutiao-publishing-adapter'
+import { TOUTIAO_MANAGEMENT_URL } from './platforms/toutiao/toutiao-publishing-adapter'
+import { ToutiaoPlatformAdapter } from './platforms/toutiao/toutiao-adapter'
 import {
-  BilibiliPublishingAdapter,
   BILIBILI_EDITOR_URL,
   type BilibiliImageSource,
-} from './bilibili-publishing-adapter'
+} from './platforms/bilibili/bilibili-publishing-adapter'
+import { BilibiliPlatformAdapter } from './platforms/bilibili/bilibili-adapter'
 import { WeiboPublishingAdapter } from './weibo-publishing-adapter'
 import { JikePublishingAdapter, JIKE_EDITOR_URL } from './jike-publishing-adapter'
 import { XiaohongshuPublishingAdapter } from './xiaohongshu-publishing-adapter'
@@ -20,6 +21,19 @@ import {
   type PublishingPageProbe,
   type PublishingPlatformId,
 } from './publishing-page-types'
+import {
+  wrapSingleArmImageUploadSession,
+  wrapSingleArmPublicationSession,
+  type DispatchPermit,
+  type FrozenPublicationInput,
+  type ImageUploadSession,
+  type PlatformBodyWriteInput,
+  type PlatformImageUploadInput,
+  type PlatformPublishingAdapter,
+  type PublicationHost,
+  type PublicationReceipt,
+  type PublicationSession,
+} from './publishing-platform-contract'
 
 export type PublishingBodyVerifyResult = Awaited<ReturnType<CsdnPublishingAdapter['verifyBody']>>
 
@@ -39,22 +53,31 @@ export interface PublishingAdapterLike {
     assets?: readonly BilibiliImageSource[],
     adapterId?: PublishingPlatformId,
   ): Promise<PublishingBodyVerifyResult>
+  openPublicationSession?(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    frozen: FrozenPublicationInput,
+    host: PublicationHost,
+  ): Promise<PublicationSession<PublicationReceipt> | null>
+  openImageUploadSession?(
+    adapterId: PublishingPlatformId,
+    page: Page,
+  ): Promise<ImageUploadSession | null>
+  writeBody?(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    input: PlatformBodyWriteInput,
+    permit: DispatchPermit,
+  ): Promise<Record<string, unknown> | null>
+  uploadImage?(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    input: PlatformImageUploadInput,
+    permit: DispatchPermit,
+  ): Promise<Record<string, unknown> | null>
 }
 
-interface RegisteredPlatformAdapter {
-  probe(
-    page: Page,
-    fields?: ArticlePublishingState['fields'],
-    draftId?: string,
-    assets?: readonly BilibiliImageSource[],
-  ): Promise<PublishingPageProbe>
-  probeDraftList(page: Page): Promise<PublishingDraftListProbe>
-  verifyBody(
-    page: Page,
-    html: string,
-    assets?: readonly BilibiliImageSource[],
-  ): Promise<PublishingBodyVerifyResult>
-}
+type RegisteredPlatformAdapter = PlatformPublishingAdapter<PublicationReceipt>
 
 const RECOGNIZED_PLATFORM_ORIGINS: Readonly<Record<PublishingPlatformId, ReadonlySet<string>>> = {
   bilibili: new Set(['https://t.bilibili.com']),
@@ -115,9 +138,16 @@ export function bindPublishingAdapter(
 export class PublishingAdapterRegistry {
   private readonly adapters: Readonly<Record<PublishingPlatformId, RegisteredPlatformAdapter>>
 
-  constructor(overrides?: Partial<Record<PublishingPlatformId, RegisteredPlatformAdapter>>) {
-    const bilibili = new BilibiliPublishingAdapter()
-    const toutiao = new ToutiaoPublishingAdapter()
+  constructor(
+    overrides?: Partial<
+      Record<
+        PublishingPlatformId,
+        Omit<RegisteredPlatformAdapter, 'platformId'> & { platformId?: PublishingPlatformId }
+      >
+    >,
+  ) {
+    const bilibili = new BilibiliPlatformAdapter()
+    const toutiao = new ToutiaoPlatformAdapter()
     const weibo = new WeiboPublishingAdapter()
     const jike = new JikePublishingAdapter()
     const xiaohongshu = new XiaohongshuPublishingAdapter()
@@ -125,47 +155,54 @@ export class PublishingAdapterRegistry {
     const csdn = new CsdnPublishingAdapter()
     const zhihu = new ZhihuPublishingAdapter()
 
+    const wrap = (
+      id: PublishingPlatformId,
+      override:
+        | (Omit<RegisteredPlatformAdapter, 'platformId'> & { platformId?: PublishingPlatformId })
+        | undefined,
+      fallback: RegisteredPlatformAdapter,
+    ): RegisteredPlatformAdapter =>
+      override ? { ...override, platformId: override.platformId ?? id } : fallback
+
     this.adapters = {
-      bilibili: overrides?.bilibili ?? {
-        probe: (page, _fields, _draftId, assets = []) => bilibili.probe(page, assets),
-        probeDraftList: (page) => bilibili.probeDraftList(page),
-        verifyBody: (page, html, assets = []) => bilibili.verifyBody(page, html, assets),
-      },
-      toutiao: overrides?.toutiao ?? {
-        probe: (page, fields) => toutiao.probe(page, fields),
-        probeDraftList: (page) => toutiao.probeDraftList(page),
-        verifyBody: (page, html) => toutiao.verifyBody(page, html),
-      },
-      weibo: overrides?.weibo ?? {
+      bilibili: wrap('bilibili', overrides?.bilibili, bilibili),
+      toutiao: wrap('toutiao', overrides?.toutiao, toutiao),
+      weibo: wrap('weibo', overrides?.weibo, {
+        platformId: 'weibo',
         probe: (page) => weibo.probe(page),
         probeDraftList: (page) => weibo.probeDraftList(page),
         verifyBody: (page, html) => weibo.verifyBody(page, html),
-      },
-      jike: overrides?.jike ?? {
+      }),
+      jike: wrap('jike', overrides?.jike, {
+        platformId: 'jike',
         probe: (page) => jike.probe(page),
         probeDraftList: (page) => jike.probeDraftList(page),
         verifyBody: (page, html) => jike.verifyBody(page, html),
-      },
-      xiaohongshu: overrides?.xiaohongshu ?? {
+      }),
+      xiaohongshu: wrap('xiaohongshu', overrides?.xiaohongshu, {
+        platformId: 'xiaohongshu',
         probe: (page) => xiaohongshu.probe(page),
         probeDraftList: (page) => xiaohongshu.probeDraftList(page),
         verifyBody: (page, html) => xiaohongshu.verifyBody(page, html),
-      },
-      juejin: overrides?.juejin ?? {
+      }),
+      juejin: wrap('juejin', overrides?.juejin, {
+        platformId: 'juejin',
         probe: (page, fields, draftId) => juejin.probe(page, fields, draftId),
         probeDraftList: (page) => juejin.probeDraftList(page),
         verifyBody: (page, html) => juejin.verifyBody(page, html),
-      },
-      zhihu: overrides?.zhihu ?? {
+      }),
+      zhihu: wrap('zhihu', overrides?.zhihu, {
+        platformId: 'zhihu',
         probe: (page) => zhihu.probe(page),
         probeDraftList: (page) => zhihu.probeDraftList(page),
         verifyBody: (page, html) => zhihu.verifyBody(page, html),
-      },
-      csdn: overrides?.csdn ?? {
+      }),
+      csdn: wrap('csdn', overrides?.csdn, {
+        platformId: 'csdn',
         probe: (page) => csdn.probe(page),
         probeDraftList: (page) => csdn.probeDraftList(page),
         verifyBody: (page, html) => csdn.verifyBody(page, html),
-      },
+      }),
     }
   }
 
@@ -191,6 +228,13 @@ export class PublishingAdapterRegistry {
     }
     return null
   }
+}
+
+let defaultRegistrySingleton: PublishingAdapterRegistry | null = null
+
+export function getDefaultPublishingAdapterRegistry(): PublishingAdapterRegistry {
+  defaultRegistrySingleton ??= new PublishingAdapterRegistry()
+  return defaultRegistrySingleton
 }
 
 export class PublishingAdapter implements PublishingAdapterLike {
@@ -260,6 +304,50 @@ export class PublishingAdapter implements PublishingAdapterLike {
       return Promise.resolve(createUnsupportedBodyVerify())
     }
     return this.registry.get(pagePlatform).verifyBody(page, html, assets)
+  }
+
+  async openPublicationSession(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    frozen: FrozenPublicationInput,
+    host: PublicationHost,
+  ): Promise<PublicationSession<PublicationReceipt> | null> {
+    const adapter = this.registry.get(adapterId)
+    if (!adapter.openPublicationSession) return null
+    const session = await adapter.openPublicationSession(page, frozen, host)
+    return wrapSingleArmPublicationSession(session)
+  }
+
+  async openImageUploadSession(
+    adapterId: PublishingPlatformId,
+    page: Page,
+  ): Promise<ImageUploadSession | null> {
+    const adapter = this.registry.get(adapterId)
+    if (!adapter.openImageUploadSession) return null
+    const session = await adapter.openImageUploadSession(page)
+    return wrapSingleArmImageUploadSession(session)
+  }
+
+  async writeBody(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    input: PlatformBodyWriteInput,
+    permit: DispatchPermit,
+  ): Promise<Record<string, unknown> | null> {
+    const adapter = this.registry.get(adapterId)
+    if (!adapter.writeBody) return null
+    return await adapter.writeBody(page, input, permit)
+  }
+
+  async uploadImage(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    input: PlatformImageUploadInput,
+    permit: DispatchPermit,
+  ): Promise<Record<string, unknown> | null> {
+    const adapter = this.registry.get(adapterId)
+    if (!adapter.uploadImage) return null
+    return await adapter.uploadImage(page, input, permit)
   }
 }
 

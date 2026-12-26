@@ -1,9 +1,7 @@
-import { fillToutiaoDraft, uploadToutiaoDraftImage } from './toutiao-draft-input'
+import { getDefaultPublishingAdapterRegistry } from '../article-publishing/publishing-adapter'
 import { ensureJuejinEditorMode } from './juejin-editor-mode'
 import { readBrowserControls } from './browser-controls'
 import { discoverXiaohongshuDraft } from '../article-publishing/xiaohongshu-draft-discovery'
-import { uploadBilibiliImage } from './bilibili-image-upload'
-import { pasteBilibiliBody } from './bilibili-body-input'
 import {
   clickXiaohongshuControl,
   XIAOHONGSHU_SAVE_SELECTOR,
@@ -64,30 +62,25 @@ export async function executePlaywrightAction(
         trustedArticleBodyHtml !== undefined &&
         new URL(page!.url()).origin === 'https://mp.toutiao.com'
       ) {
-        await fillToutiaoDraft(
+        if (!assertDispatchStillCurrent) throw new Error('头条写入必须绑定原草稿和主进程派发许可')
+        const toutiao = getDefaultPublishingAdapterRegistry().get('toutiao')
+        return await toutiao.writeBody!(
           page!,
-          action.selector,
-          trustedArticleBodyHtml,
+          { selector: action.selector, text: trustedArticleBodyHtml },
           assertDispatchStillCurrent,
         )
-        return { filled: action.selector, saveControlActivated: true }
       }
       if (
         trustedArticleBodyHtml !== undefined &&
         new URL(page!.url()).origin === 'https://t.bilibili.com'
       ) {
-        if (
-          new URL(page!.url()).pathname !== '/' ||
-          action.selector !== 'div[placeholder="有什么想和大家分享的？"]' ||
-          !assertDispatchStillCurrent
+        if (!assertDispatchStillCurrent) throw new Error('B站正文目标或派发许可不匹配')
+        const bilibili = getDefaultPublishingAdapterRegistry().get('bilibili')
+        return await bilibili.writeBody!(
+          page!,
+          { selector: action.selector, text: trustedArticleBodyHtml },
+          assertDispatchStillCurrent,
         )
-          throw new Error('B站正文目标或派发许可不匹配')
-        const body = page!.locator(action.selector)
-        // Native B站 input tracks text nodes. Chromium fill() creates plain DIVs
-        // for multiline input, which its _backspace parser treats as JSON-backed
-        // rich nodes. Use the site's paste handler to update its own model.
-        await pasteBilibiliBody(body, trustedArticleBodyHtml, assertDispatchStillCurrent)
-        return { filled: action.selector }
       }
       if (
         trustedArticleBodyHtml !== undefined &&
@@ -342,17 +335,15 @@ export async function executePlaywrightAction(
         throw new Error('必须提供至少一个文件路径')
       }
       if (new URL(page!.url()).origin === 'https://mp.toutiao.com') {
-        await uploadToutiaoDraftImage(page!, selector, paths, assertDispatchStillCurrent)
-        return { files: paths.map((p) => p.split('/').pop()), saveControlActivated: true }
+        if (!assertDispatchStillCurrent) throw new Error('头条写入必须绑定原草稿和主进程派发许可')
+        const toutiao = getDefaultPublishingAdapterRegistry().get('toutiao')
+        return await toutiao.uploadImage!(page!, { selector, paths }, assertDispatchStillCurrent)
       }
       if (new URL(page!.url()).origin === 'https://t.bilibili.com') {
-        await uploadBilibiliImage(page!, selector, paths, () => assertDispatchStillCurrent?.())
-        return {
-          dispatched: 'file-selection',
-          files: paths.map((p) => p.split('/').pop()),
-          uploadVerified: false,
-          next: '核验本次唯一新增图片、上传结果及加载；结果未知禁止重复上传',
-        }
+        const bilibili = getDefaultPublishingAdapterRegistry().get('bilibili')
+        return await bilibili.uploadImage!(page!, { selector, paths }, () =>
+          assertDispatchStillCurrent?.(),
+        )
       }
       if (new URL(page!.url()).origin === 'https://juejin.cn' && selector === '.CodeMirror') {
         if (!/^\/editor\/drafts\/\d+$/u.test(new URL(page!.url()).pathname) || paths.length !== 1)

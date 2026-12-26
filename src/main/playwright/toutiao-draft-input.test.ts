@@ -1,14 +1,19 @@
 import type { Page } from 'playwright-core'
 import { describe, expect, it, vi } from 'vitest'
-import { fillToutiaoDraft, uploadToutiaoDraftImage } from './toutiao-draft-input'
+import {
+  fillToutiaoDraft,
+  uploadToutiaoDraftImage,
+} from '../article-publishing/platforms/toutiao/toutiao-draft-input'
 import {
   readToutiaoPage,
   TOUTIAO_BODY_SELECTOR,
   TOUTIAO_FILE_SELECTOR,
-} from '../article-publishing/toutiao-publishing-adapter'
+} from '../article-publishing/platforms/toutiao/toutiao-publishing-adapter'
 
-vi.mock('../article-publishing/toutiao-publishing-adapter', async (original) => ({
-  ...(await original<typeof import('../article-publishing/toutiao-publishing-adapter')>()),
+vi.mock('../article-publishing/platforms/toutiao/toutiao-publishing-adapter', async (original) => ({
+  ...(await original<
+    typeof import('../article-publishing/platforms/toutiao/toutiao-publishing-adapter')
+  >()),
   readToutiaoPage: vi.fn(),
 }))
 function fixture(url = 'https://mp.toutiao.com/profile_v4/weitoutiao/publish?draft_id=123') {

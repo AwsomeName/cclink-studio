@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { uploadBilibiliImage } from './bilibili-image-upload'
+import { uploadBilibiliImage } from '../article-publishing/platforms/bilibili/bilibili-image-upload'
 
 describe('B站 single image chooser', () => {
   it.each(['current', 'cancelled', 'wrong-page', 'click-failed'] as const)('%s', async (mode) => {

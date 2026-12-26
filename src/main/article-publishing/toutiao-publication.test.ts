@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { parseToutiaoPublicationUrl, readToutiaoPublication } from './toutiao-publication'
+import {
+  parseToutiaoPublicationUrl,
+  readToutiaoPublication,
+} from './platforms/toutiao/toutiao-publication'
 
 describe('Toutiao public result evidence', () => {
   it('keeps exact digit IDs and rejects lookalike origins, credentials and non-result routes', () => {

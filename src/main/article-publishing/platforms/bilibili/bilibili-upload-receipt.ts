@@ -1,7 +1,9 @@
 import type { Page, Request, Response } from 'playwright-core'
 import { bilibiliImageUrl } from './bilibili-publication'
+import type { CodedPlatformActionError } from '../../publishing-platform-contract'
 
-export class BilibiliImageUploadRejectedError extends Error {
+export class BilibiliImageUploadRejectedError extends Error implements CodedPlatformActionError {
+  readonly code = 'definitely-rejected' as const
   constructor(message: string) {
     super(message)
     this.name = 'BilibiliImageUploadRejectedError'

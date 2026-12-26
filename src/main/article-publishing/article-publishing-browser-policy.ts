@@ -3,13 +3,11 @@ import { publishingTaskBinding, publishingTaskPage } from './publishing-page-acc
 import { hasCsdnRetryAuthorization } from '../../shared/article-publishing/csdn-retry'
 import { hasBilibiliRetryAuthorization } from '../../shared/article-publishing/bilibili-retry'
 import {
+  bilibiliPublishingTitle,
   parseBilibiliPublicationUrl,
-  observeBilibiliSubmission,
-  finishBilibiliSubmission,
-} from './bilibili-publication'
-import { bilibiliPublishingTitle, readBilibiliComposer } from './bilibili-publishing-adapter'
-import { observeBilibiliImageUpload } from './bilibili-upload-receipt'
-import { parseToutiaoPublicationUrl } from './toutiao-publication'
+} from '../../shared/article-publishing/bilibili-identity'
+import { parseToutiaoPublicationUrl } from '../../shared/article-publishing/toutiao-identity'
+import { readBilibiliComposer } from './platforms/bilibili/bilibili-publishing-adapter'
 import { readWeiboComposer } from './weibo-publishing-adapter'
 import { findVerifiedZhihuImage } from './zhihu-publishing-adapter'
 import { readJikeComposer } from './jike-publishing-adapter'
@@ -19,12 +17,15 @@ import {
   observeJikeSubmission,
   parseJikePublicationUrl,
 } from './jike-publication'
-import { observeToutiaoSubmission } from './toutiao-submission'
 import {
   readToutiaoPublicationReview,
   openToutiaoPublicationResult,
-} from './toutiao-publication-review'
-import { readToutiaoPage, TOUTIAO_DISABLE_MUSIC_SELECTOR } from './toutiao-publishing-adapter'
+} from './platforms/toutiao/toutiao-publication-review'
+import {
+  readToutiaoPage,
+  TOUTIAO_DISABLE_MUSIC_SELECTOR,
+} from './platforms/toutiao/toutiao-publishing-adapter'
+import { createSingleFollowupAuthorizer } from './publishing-platform-contract'
 import {
   observeWeiboSubmission,
   parseWeiboPublicationUrl,
@@ -2221,12 +2222,15 @@ export class ArticlePublishingBrowserPolicy {
         editorDocumentGeneration,
         inspection: { url: before.url } as ArticlePublishingPageInspection,
       })
-    const uploadReceipt = scope.adapterId === 'bilibili' ? observeBilibiliImageUpload(page) : null
+    const uploadReceipt =
+      scope.adapterId === 'bilibili'
+        ? ((await this.adapter.openImageUploadSession?.(scope.adapterId, page)) ?? null)
+        : null
     return {
       arm: () => uploadReceipt?.arm(),
       dispose: () => uploadReceipt?.dispose(),
       finish: async () => {
-        const receivedUrl = await uploadReceipt?.finish()
+        const receivedUrl = (await uploadReceipt?.receiptAfterSuccess())?.platformUrl
         const observedAssets = receivedUrl
           ? scope.assets.map((a) => (a.id === assetId ? { ...a, platformUrl: receivedUrl } : a))
           : scope.assets
@@ -2455,25 +2459,40 @@ export class ArticlePublishingBrowserPolicy {
         isCurrent,
       )
       if (!recorded.success || !isCurrent()) throw new Error('头条提交前证据已变化，禁止派发')
-      const observer = observeToutiaoSubmission(
+      const session = await this.adapter.openPublicationSession?.(
+        'toutiao',
         page,
         {
           uid: live.uid!,
           title: scope.expectedTitle,
+          text: live.text,
           images: scope.assets.map((a) => a.platformUrl ?? ''),
         },
-        () =>
-          currentReceipt() &&
-          !context?.abortSignal?.aborted &&
-          this.browserTaskRuntime?.getTask(task.id)?.status === 'running',
+        {
+          isCurrent,
+          isReceiptCurrent: () =>
+            currentReceipt() &&
+            !context?.abortSignal?.aborted &&
+            this.browserTaskRuntime?.getTask(task.id)?.status === 'running',
+          recordProgress: async () => undefined,
+          authorizeFollowupDispatch: createSingleFollowupAuthorizer(() => {
+            if (!isCurrent()) throw new Error('头条提交前页面已变化')
+          }),
+        },
       )
+      if (!session) throw new Error('头条发布会话适配器不可用')
       let completion: Promise<void> | undefined
       return {
-        arm: observer.arm,
-        dispose: observer.dispose,
+        arm: () => session.arm(),
+        dispose: () => session.dispose(),
         finish: (continueAfterSubmit = true) =>
           (completion ??= (async () => {
-            const result = await observer.finish()
+            const settled = await session.settle(continueAfterSubmit ? 'continue' : 'receipt-only')
+            if (settled.kind !== 'accepted') {
+              throw new Error(
+                settled.kind === 'unknown' ? settled.message : '头条提交回执结构异常，禁止重复发布',
+              )
+            }
             const recorded = await this.webAffairService.recordArticlePublishingPlanResults(
               {
                 ...scope,
@@ -2481,7 +2500,7 @@ export class ArticlePublishingBrowserPolicy {
                   {
                     id: 'publication.verify',
                     status: 'waiting',
-                    evidence: `平台提交返回成功，同账号、标题和逐张原图的管理页状态：${result.status}`,
+                    evidence: `平台提交返回成功，同账号、标题和逐张原图的管理页状态：${settled.platformStatus}`,
                     reason: '提交已接收；下一步只核验公开正文与配图，禁止再次提交',
                   },
                 ],
@@ -2522,72 +2541,87 @@ export class ArticlePublishingBrowserPolicy {
       )
         throw new Error('B站提交前账号、冻结正文、独立标题、公开设置或逐图证据未同时通过')
       if (!isCurrent()) throw new Error('B站提交前页面已改代')
-      const observer = await observeBilibiliSubmission(
+      const session = await this.adapter.openPublicationSession?.(
+        'bilibili',
         page,
         {
           uid: live.uid!,
+          title: scope.expectedTitle,
           text: live.text,
           images: scope.assets.map((a) => a.platformUrl ?? ''),
+          revalidate: async () => {
+            const current = await readBilibiliComposer(page, scope.assets)
+            if (
+              !isCurrent() ||
+              !current.recognized ||
+              !current.bodyStructureValid ||
+              current.uid !== live.uid ||
+              current.visibility !== 'public' ||
+              !current.immediatePublishPresent ||
+              normalizeText(current.title) !== normalizeText(scope.expectedTitle) ||
+              normalizeText(current.text) !== normalizeText(live.text) ||
+              !current.imageEnumerationComplete ||
+              current.images.length !== scope.assets.length ||
+              current.images.some(
+                (image, i) => !image.loaded || image.src !== scope.assets[i].platformUrl,
+              ) ||
+              !(await this.verifyFrozenBody(scope, page, isCurrent))
+            )
+              throw new Error('B站首次确认前账号、冻结正文、标题或逐图证据变化；停止发送')
+          },
         },
-        async (observation) => {
-          const recorded = await this.webAffairService.recordBilibiliSubmissionObservation(
-            {
-              affairId: scope.affairId,
-              attemptId: scope.attemptId,
-              executionGeneration: scope.executionGeneration,
-              browserTaskRunId: task.id,
-              sideEffectKey,
-              uid: live.uid!,
-              observation,
-            },
-            scope.workspaceId,
-            ...(this.playwrightBridge?.onDemand ? ([currentReceipt] as const) : []),
-          )
-          if (!recorded.success) throw new Error(recorded.error.message)
+        {
+          isCurrent,
+          isReceiptCurrent: currentReceipt,
+          recordProgress: async (event) => {
+            if (event.type === 'submission-facts') {
+              const recorded = await this.webAffairService.recordBilibiliSubmissionObservation(
+                {
+                  affairId: scope.affairId,
+                  attemptId: scope.attemptId,
+                  executionGeneration: scope.executionGeneration,
+                  browserTaskRunId: task.id,
+                  sideEffectKey,
+                  uid: live.uid!,
+                  observation: event.facts,
+                },
+                scope.workspaceId,
+                ...(this.playwrightBridge?.onDemand ? ([currentReceipt] as const) : []),
+              )
+              if (!recorded.success) throw new Error(recorded.error.message)
+              return
+            }
+            const recorded = await this.webAffairService.recordArticlePublishingPlanResults(
+              { ...scope, results: [event.result] },
+              isCurrent,
+            )
+            if (!recorded.success) throw new Error(recorded.error.message)
+          },
+          authorizeFollowupDispatch: createSingleFollowupAuthorizer(() => {
+            if (!isCurrent())
+              throw new Error(
+                'B站确认前 Runtime 或回执观察已失效，或已经出现提交请求；只核验，不再发送',
+              )
+          }),
         },
       )
+      if (!session) throw new Error('B站发布会话适配器不可用')
       let finishing: Promise<void> | undefined
       let savingReceipt: Promise<void> | undefined
       return {
-        arm: observer.arm,
-        dispose: observer.dispose,
+        arm: () => session.arm(),
+        dispose: () => session.dispose(),
         finish: (allowConfirmation = true) => {
           const finish = async () => {
-            const receipt = allowConfirmation
-              ? await finishBilibiliSubmission(page, observer, {
-                  isCurrent,
-                  revalidate: async () => {
-                    const current = await readBilibiliComposer(page, scope.assets)
-                    if (
-                      !isCurrent() ||
-                      !current.recognized ||
-                      !current.bodyStructureValid ||
-                      current.uid !== live.uid ||
-                      current.visibility !== 'public' ||
-                      // The native specification modal disables the consumed
-                      // entry. Keep immediate-mode identity here; the enabled
-                      // confirmation control is checked by finishBilibiliSubmission.
-                      !current.immediatePublishPresent ||
-                      normalizeText(current.title) !== normalizeText(scope.expectedTitle) ||
-                      normalizeText(current.text) !== normalizeText(live.text) ||
-                      !current.imageEnumerationComplete ||
-                      current.images.length !== scope.assets.length ||
-                      current.images.some(
-                        (image, i) => !image.loaded || image.src !== scope.assets[i].platformUrl,
-                      ) ||
-                      !(await this.verifyFrozenBody(scope, page, isCurrent))
-                    )
-                      throw new Error('B站首次确认前账号、冻结正文、标题或逐图证据变化；停止发送')
-                  },
-                  record: async (result) => {
-                    const recorded = await this.webAffairService.recordArticlePublishingPlanResults(
-                      { ...scope, results: [result] },
-                      isCurrent,
-                    )
-                    if (!recorded.success) throw new Error(recorded.error.message)
-                  },
-                })
-              : await observer.finish()
+            const settled = await session.settle(allowConfirmation ? 'continue' : 'receipt-only')
+            if (settled.kind !== 'receipt') {
+              throw new Error(
+                settled.kind === 'unknown'
+                  ? settled.message
+                  : 'B站提交回执未能证明动态 ID；只核验，不重发',
+              )
+            }
+            const receipt = settled.receipt
             await (savingReceipt ??= (async () => {
               const saved = await this.webAffairService.recordBilibiliSubmissionReceipt(
                 {

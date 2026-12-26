@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { readToutiaoPage } from './toutiao-publishing-adapter'
+import { readToutiaoPage } from './platforms/toutiao/toutiao-publishing-adapter'
 import { PublishingAdapter } from './publishing-adapter'
 
 describe('Toutiao current-page evidence', () => {

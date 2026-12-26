@@ -2,48 +2,50 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- CommonJS harness loads the transpiled production CommonJS module. */
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
+const { createRequire } = require('node:module')
 const os = require('node:os')
 const path = require('node:path')
 const { _electron } = require('playwright-core')
-const ts = require('typescript')
+
+function loadEsbuild() {
+  const viteEntry = require.resolve('vite')
+  return createRequire(viteEntry)('esbuild')
+}
+
+async function bundleCjs(esbuild, entryPoint, outfile) {
+  await esbuild.build({
+    entryPoints: [path.resolve(entryPoint)],
+    outfile,
+    bundle: true,
+    format: 'cjs',
+    platform: 'node',
+    target: 'node22',
+    keepNames: false,
+    external: ['playwright-core', 'electron'],
+  })
+  return require(outfile)
+}
 
 async function main() {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'bilibili-confirmation-smoke-'))
   let electron
   try {
-    const source = await fs.readFile(
-      path.resolve('src/main/article-publishing/bilibili-publication.ts'),
-      'utf8',
+    const esbuild = loadEsbuild()
+    const { observeBilibiliSubmission, finishBilibiliSubmission } = await bundleCjs(
+      esbuild,
+      'src/main/article-publishing/platforms/bilibili/bilibili-publication.ts',
+      path.join(temporary, 'bilibili-publication.cjs'),
     )
-    const modulePath = path.join(temporary, 'bilibili-publication.js')
-    await fs.writeFile(
-      modulePath,
-      ts.transpileModule(source, {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-      }).outputText,
+    const { readBilibiliComposer } = await bundleCjs(
+      esbuild,
+      'src/main/article-publishing/platforms/bilibili/bilibili-publishing-adapter.ts',
+      path.join(temporary, 'adapter.cjs'),
     )
-    const { observeBilibiliSubmission, finishBilibiliSubmission } = require(modulePath)
-    const adapterPath = path.join(temporary, 'adapter.cjs')
-    await fs.writeFile(
-      adapterPath,
-      ts.transpileModule(
-        await fs.readFile(
-          path.resolve('src/main/article-publishing/bilibili-publishing-adapter.ts'),
-          'utf8',
-        ),
-        { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } },
-      ).outputText,
+    const { pasteBilibiliBody } = await bundleCjs(
+      esbuild,
+      'src/main/article-publishing/platforms/bilibili/bilibili-body-input.ts',
+      path.join(temporary, 'body-input.cjs'),
     )
-    const { readBilibiliComposer } = require(adapterPath)
-    const bodyInputPath = path.join(temporary, 'body-input.cjs')
-    await fs.writeFile(
-      bodyInputPath,
-      ts.transpileModule(
-        await fs.readFile(path.resolve('src/main/playwright/bilibili-body-input.ts'), 'utf8'),
-        { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } },
-      ).outputText,
-    )
-    const { pasteBilibiliBody } = require(bodyInputPath)
     const entry = path.join(temporary, 'main.cjs')
     await fs.writeFile(
       entry,

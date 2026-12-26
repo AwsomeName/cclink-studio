@@ -8,12 +8,19 @@ import { describe, expect, it } from 'vitest'
 const ROOT_DIR = resolve(import.meta.dirname, '../../..')
 const SCAN_TARGETS = [
   resolve(ROOT_DIR, 'src/main/article-publishing'),
-  resolve(ROOT_DIR, 'src/main/playwright/bilibili-body-input.ts'),
-  resolve(ROOT_DIR, 'src/main/playwright/bilibili-image-upload.ts'),
   resolve(ROOT_DIR, 'src/main/playwright/juejin-editor-mode.ts'),
-  resolve(ROOT_DIR, 'src/main/playwright/toutiao-draft-input.ts'),
   resolve(ROOT_DIR, 'src/main/playwright/playwright-actions.ts'),
 ]
+
+function collectFilesRecursively(dir: string, out: string[]): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = resolve(dir, entry.name)
+    if (entry.isDirectory()) collectFilesRecursively(full, out)
+    else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
+      out.push(full)
+    }
+  }
+}
 
 function collectTargetFiles(): string[] {
   const files: string[] = []
@@ -22,11 +29,7 @@ function collectTargetFiles(): string[] {
       files.push(target)
       continue
     }
-    for (const entry of readdirSync(target, { withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
-        files.push(resolve(target, entry.name))
-      }
-    }
+    collectFilesRecursively(target, files)
   }
   return files.sort()
 }

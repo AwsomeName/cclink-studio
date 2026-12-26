@@ -74,27 +74,27 @@ async function loadModules(temporary) {
     ),
     bundleEntry(
       esbuild,
-      'src/main/playwright/toutiao-draft-input.ts',
+      'src/main/article-publishing/platforms/toutiao/toutiao-draft-input.ts',
       path.join(temporary, 'toutiao-draft-input.cjs'),
     ),
     bundleEntry(
       esbuild,
-      'src/main/article-publishing/toutiao-submission.ts',
+      'src/main/article-publishing/platforms/toutiao/toutiao-submission.ts',
       path.join(temporary, 'toutiao-submission.cjs'),
     ),
     bundleEntry(
       esbuild,
-      'src/main/article-publishing/bilibili-publication.ts',
+      'src/main/article-publishing/platforms/bilibili/bilibili-publication.ts',
       path.join(temporary, 'bilibili-publication.cjs'),
     ),
     bundleEntry(
       esbuild,
-      'src/main/article-publishing/bilibili-publishing-adapter.ts',
+      'src/main/article-publishing/platforms/bilibili/bilibili-publishing-adapter.ts',
       path.join(temporary, 'bilibili-publishing-adapter.cjs'),
     ),
     bundleEntry(
       esbuild,
-      'src/main/playwright/bilibili-body-input.ts',
+      'src/main/article-publishing/platforms/bilibili/bilibili-body-input.ts',
       path.join(temporary, 'bilibili-body-input.cjs'),
     ),
   ])
