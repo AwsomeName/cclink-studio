@@ -241,10 +241,7 @@ export function createAgentConversationState(
     hubSource?: string
     runtime?: ConversationRuntimeRef
     runtimeBinding?: AgentRuntimeBinding
-    /** Per-conversation model override: undefined inherits runtime default; null explicitly follows tool default. */
     modelOverride?: string | null
-    /** Model effective for the matching live run (for next-turn indicator). */
-    runModel?: { runId: string; modelId: string | null }
     workspaceRef?: WorkspaceRef
     roleRef?: AgentRoleRef
     input?: string
@@ -270,6 +267,7 @@ export function createAgentConversationState(
       (runtime.location === 'local'
         ? NEW_LOCAL_AGENT_RUNTIME_BINDING
         : DEFAULT_AGENT_RUNTIME_BINDING),
+    ...(options.modelOverride !== undefined ? { modelOverride: options.modelOverride } : {}),
     configuration: createDefaultAgentConversationConfiguration(now, options.roleRef),
     configurationEvents: [],
     lastRunConfigurationReceipt: null,

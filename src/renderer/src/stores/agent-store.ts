@@ -195,6 +195,7 @@ interface AgentState {
     hubSource?: string
     runtime?: ConversationRuntimeRef
     runtimeBinding?: AgentRuntimeBinding
+    modelOverride?: string | null
     activate?: boolean
     roleRef?: AgentRoleRef
     input?: string

@@ -19,6 +19,8 @@ export interface AgentComposerModelControl {
   /** undefined = inherit defaultRuntimeModels[runtimeKey]; null = explicitly follow tool default; string = explicit model ID. */
   modelOverride?: string | null
   defaultRuntimeModels: DefaultRuntimeModels
+  /** Optional fingerprint (e.g. Studio Key provider/model) whose change invalidates cached models. */
+  catalogVersion?: string
   /** Effective model currently running in this conversation, when active. */
   activeRunModelId?: string | null
   running: boolean
@@ -41,6 +43,7 @@ export function AgentModelPicker({
     runtimeKey,
     modelOverride,
     defaultRuntimeModels,
+    catalogVersion,
     activeRunModelId,
     running,
     disabled,
@@ -55,7 +58,16 @@ export function AgentModelPicker({
   const catalog = useRuntimeModelStore((state) => state.catalogs[runtimeKey])
   const loading = useRuntimeModelStore((state) => Boolean(state.loading[runtimeKey]))
   const loadCatalog = useRuntimeModelStore((state) => state.load)
+  const invalidateCatalog = useRuntimeModelStore((state) => state.invalidate)
   const quotaBoard = useRuntimeQuotaStore((state) => state.board)
+
+  const prevCatalogVersionRef = useRef<string | undefined>(catalogVersion)
+  useEffect(() => {
+    if (prevCatalogVersionRef.current !== catalogVersion) {
+      prevCatalogVersionRef.current = catalogVersion
+      invalidateCatalog(runtimeKey)
+    }
+  }, [catalogVersion, invalidateCatalog, runtimeKey])
 
   const defaultModelId = defaultRuntimeModels[runtimeKey] ?? null
   const effectiveModelId = resolveEffectiveRuntimeModel(
@@ -265,6 +277,29 @@ export function AgentModelPicker({
                 </button>
               ) : null}
             </div>
+
+            {effectiveModelId && catalog?.status === 'ready' && !selectedOption ? (
+              <div className="agent-model-picker-row selected">
+                <button
+                  type="button"
+                  className="agent-model-picker-pick"
+                  onClick={() => onOpenChange(false)}
+                >
+                  <span className="agent-model-picker-check">
+                    <IconCheck size={12} />
+                  </span>
+                  <span className="agent-model-picker-text">
+                    <span className="agent-model-picker-name-line">
+                      <strong>{effectiveModelId}</strong>
+                      {defaultModelId === effectiveModelId ? (
+                        <span className="agent-model-picker-badge">默认</span>
+                      ) : null}
+                    </span>
+                    <em>不在当前可用目录中，建议改选下方模型或恢复“跟随工具默认”</em>
+                  </span>
+                </button>
+              </div>
+            ) : null}
 
             {loading && !catalog?.models.length ? (
               <div className="agent-model-picker-empty">正在读取 {runtimeLabel} 可用模型…</div>

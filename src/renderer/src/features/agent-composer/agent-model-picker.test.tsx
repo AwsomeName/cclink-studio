@@ -226,4 +226,37 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     expect(listModels).toHaveBeenCalledTimes(2)
     expect(document.body.textContent).toContain('Gemini Neon (High)')
   })
+
+  it('displays an explicit selected row when the active model is absent from the live catalog', async () => {
+    useRuntimeModelStore.setState({
+      catalogs: {
+        agy: {
+          runtimeKey: 'agy',
+          status: 'ready',
+          fetchedAt: Date.now(),
+          models: [{ id: 'gemini-4-neon-high', displayName: 'Gemini Neon (High)' }],
+        },
+      },
+    })
+
+    await act(async () => {
+      root.render(
+        <ToolbarHarness
+          model={{
+            runtimeKey: 'agy',
+            modelOverride: 'retired-model-v1',
+            defaultRuntimeModels: {},
+            running: false,
+            onSelectConversationModel: vi.fn(),
+            onSetDefaultModel: vi.fn(),
+          }}
+        />,
+      )
+    })
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-agent-action="modelPicker"]')!
+    await act(async () => trigger.click())
+    expect(document.body.textContent).toContain('retired-model-v1')
+    expect(document.body.textContent).toContain('不在当前可用目录中')
+  })
 })

@@ -356,18 +356,9 @@ export class RuntimeModelCatalogService {
       }
     }
 
-    if (!ownLogin && !cfg.apiKey?.trim()) {
-      return {
-        runtimeKey,
-        status: 'unavailable',
-        models: [],
-        error: '请先在设置中配置 Studio Claude API Key。',
-        fetchedAt,
-      }
-    }
-
     // Third-party Anthropic-compatible providers (e.g. GLM/DeepSeek/Qwen) cannot use
-    // Anthropic's built-in Claude model catalog returned by Claude Code CLI.
+    // Anthropic's built-in Claude model catalog returned by Claude Code CLI, and may be
+    // backed by a ModelConnection without a legacy Studio apiKey.
     if (!ownLogin && cfg.provider && cfg.provider !== 'anthropic') {
       const configured = cfg.modelName?.trim()
       if (configured && AGENT_MODEL_ID_PATTERN.test(configured)) {
@@ -386,6 +377,16 @@ export class RuntimeModelCatalogService {
         status: 'unavailable',
         models: [],
         error: '当前自定义模型服务未配置模型名称，请先在设置中填写。',
+        fetchedAt,
+      }
+    }
+
+    if (!ownLogin && !cfg.apiKey?.trim()) {
+      return {
+        runtimeKey,
+        status: 'unavailable',
+        models: [],
+        error: '请先在设置中配置 Studio Claude API Key。',
         fetchedAt,
       }
     }

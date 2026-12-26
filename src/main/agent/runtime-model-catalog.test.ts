@@ -132,9 +132,8 @@ describe('RuntimeModelCatalogService', () => {
     const service = new RuntimeModelCatalogService({
       getClaudeConfig: () => ({
         claudeCodePath: '/fake/claude',
-        apiKey: 'sk-glm-test',
-        provider: 'glm',
-        modelName: 'glm-4-flash',
+        provider: 'deepseek',
+        modelName: 'deepseek-chat',
       }),
       claudeTransport: {
         startQuery,
@@ -146,7 +145,7 @@ describe('RuntimeModelCatalogService', () => {
     const catalog = await service.listModels('claude-code')
     expect(catalog.status).toBe('ready')
     expect(catalog.models).toEqual([
-      { id: 'glm-4-flash', displayName: 'glm-4-flash', group: '当前配置模型', isDefault: true },
+      { id: 'deepseek-chat', displayName: 'deepseek-chat', group: '当前配置模型', isDefault: true },
     ])
     expect(startQuery).not.toHaveBeenCalled()
   })

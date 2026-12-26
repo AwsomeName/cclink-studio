@@ -173,6 +173,7 @@ export async function createBranch(id: string, messageId: string, surface: Surfa
       activate: false,
       runtime: { ...c.runtime },
       runtimeBinding: c.runtimeBinding,
+      ...(c.modelOverride !== undefined ? { modelOverride: c.modelOverride } : {}),
       mountedSkills: structuredClone(c.mountedSkills),
       branchSeed: {
         title,

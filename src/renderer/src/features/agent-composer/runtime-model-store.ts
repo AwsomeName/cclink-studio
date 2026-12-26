@@ -5,6 +5,7 @@ interface RuntimeModelStoreState {
   catalogs: Partial<Record<LocalModelRuntimeKey, AgentRuntimeModelCatalog>>
   loading: Partial<Record<LocalModelRuntimeKey, boolean>>
   load(runtimeKey: LocalModelRuntimeKey, force?: boolean): Promise<AgentRuntimeModelCatalog | null>
+  invalidate(runtimeKey?: LocalModelRuntimeKey): void
 }
 
 const inflight = new Map<LocalModelRuntimeKey, Promise<AgentRuntimeModelCatalog | null>>()
@@ -57,5 +58,23 @@ export const useRuntimeModelStore = create<RuntimeModelStoreState>((set, get) =>
       })
     inflight.set(runtimeKey, task)
     return task
+  },
+
+  invalidate(runtimeKey) {
+    if (runtimeKey) {
+      requestSeqs.set(runtimeKey, (requestSeqs.get(runtimeKey) ?? 0) + 1)
+      inflight.delete(runtimeKey)
+      set((state) => {
+        const catalogs = { ...state.catalogs }
+        const loading = { ...state.loading }
+        delete catalogs[runtimeKey]
+        delete loading[runtimeKey]
+        return { catalogs, loading }
+      })
+      return
+    }
+    for (const key of requestSeqs.keys()) requestSeqs.set(key, (requestSeqs.get(key) ?? 0) + 1)
+    inflight.clear()
+    set({ catalogs: {}, loading: {} })
   },
 }))

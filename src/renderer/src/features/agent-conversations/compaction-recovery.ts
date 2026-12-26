@@ -29,6 +29,7 @@ export function createCompactionRecoveryConversation(
     hubSource: source.hubSource ?? undefined,
     runtime: { ...source.runtime },
     runtimeBinding: source.runtimeBinding,
+    ...(source.modelOverride !== undefined ? { modelOverride: source.modelOverride } : {}),
     roleRef: { ...source.configuration.roleRef },
     mountedSkills: source.mountedSkills.map((skill) => ({ ...skill })),
   })

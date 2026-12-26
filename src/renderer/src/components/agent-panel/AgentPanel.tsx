@@ -1491,6 +1491,10 @@ export function LocalAgentPanelController({
                   runtimeKey,
                   modelOverride: activeConversation.modelOverride,
                   defaultRuntimeModels: settings.defaultRuntimeModels,
+                  catalogVersion:
+                    runtimeKey === 'claude-code'
+                      ? `${settings.provider}\0${settings.modelName}\0${settings.apiBaseUrl}`
+                      : undefined,
                   activeRunModelId:
                     activeConversation.runModel &&
                     activeConversation.runModel.runId === activeConversation.activeRunId
