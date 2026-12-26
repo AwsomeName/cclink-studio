@@ -83,7 +83,12 @@ function status(data: MemoryView, target: Target, note?: Note) {
   )
 }
 function destination(data: MemoryView, t: Target) {
-  return t === 'github' ? (data.github.destination ?? data.repository) : address(data.deploy)
+  if (t !== 'github') return address(data.deploy)
+  const active =
+    data.github.copies.length > 0 ||
+    data.github.pending.length > 0 ||
+    data.folders.some((f) => f.github)
+  return active ? (data.github.destination ?? data.repository) : data.repository
 }
 function TargetRow({
   data,
@@ -424,6 +429,14 @@ function GithubRepoForm({
         {data.githubRepository && !data.personalRepository && (
           <button onClick={() => saveRepo(null)}>清除独立仓库</button>
         )}
+        <button
+          onClick={() => {
+            close()
+            useAppPageStore.getState().openSettings('connections:github')
+          }}
+        >
+          配置 GitHub 连接
+        </button>
         {personalRoot && (
           <button
             onClick={() => {

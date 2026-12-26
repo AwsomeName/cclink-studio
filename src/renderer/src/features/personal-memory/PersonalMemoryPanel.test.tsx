@@ -156,4 +156,33 @@ describe('PersonalMemoryPanel standalone entry', () => {
     })
     expect(useMemoryLink.getState().pendingCount).toBe(1)
   })
+
+  it('hides stale github destination when unconfigured and routes to GitHub connection settings', async () => {
+    memoryMock.mockResolvedValue({
+      view: sampleView({
+        repository: undefined,
+        github: { destination: 'alice/stale-repo', copies: [], pending: [], attempts: [] },
+      }),
+    })
+    useAppPageStore.getState().openMemory()
+
+    await act(async () => {
+      root!.render(createElement(PersonalMemoryPanel, { sidebarVisible: true, sidebarWidth: 240 }))
+    })
+
+    expect(container!.textContent).not.toContain('alice/stale-repo')
+
+    const syncBtn = Array.from(container!.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('同步管理'),
+    )!
+    await act(async () => syncBtn.click())
+
+    const connectBtn = Array.from(container!.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('配置 GitHub 连接'),
+    )!
+    await act(async () => connectBtn.click())
+
+    expect(useAppPageStore.getState().page).toBe('settings')
+    expect(useAppPageStore.getState().settingsSection).toBe('connections:github')
+  })
 })

@@ -224,4 +224,7 @@
     gap: 4px;
     margin-left: 12px;
   }
+  .app-topbar-global-group .cclink-account-trigger {
+    margin-left: 0;
+  }
 }

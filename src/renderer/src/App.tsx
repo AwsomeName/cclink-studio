@@ -288,10 +288,18 @@ function MainLayout(): React.ReactElement {
   // These pages show their own center view, so the chat stays on the right.
   const ownCenter = inHub || inHosts || inSettings || inMemory
   const prevSettingsWorkspaceRef = useRef(false)
+  const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
+  const prevWorkspaceKeyRef = useRef(activeWorkspaceKey)
   // Restore the fixed workspace's page after startup, settings, and non-strip navigation.
   useLayoutEffect(() => {
     const wasSettingsWorkspace = prevSettingsWorkspaceRef.current
     prevSettingsWorkspaceRef.current = settingsWorkspace
+    const prevWorkspaceKey = prevWorkspaceKeyRef.current
+    prevWorkspaceKeyRef.current = activeWorkspaceKey
+    if (prevWorkspaceKey !== activeWorkspaceKey && appPage === 'memory') {
+      useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
+      return
+    }
     if (hubWorkspace && appPage === 'workbench') useAppPageStore.getState().openProjectHub()
     if (!hubWorkspace && appPage === 'project-hub')
       useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
@@ -302,7 +310,14 @@ function MainLayout(): React.ReactElement {
       settingsIntent,
       editingSettingsWorkspaceFile,
     })
-  }, [hubWorkspace, settingsWorkspace, appPage, settingsIntent, editingSettingsWorkspaceFile])
+  }, [
+    activeWorkspaceKey,
+    hubWorkspace,
+    settingsWorkspace,
+    appPage,
+    settingsIntent,
+    editingSettingsWorkspaceFile,
+  ])
   const wechatEntry = useRef<HTMLButtonElement>(null)
   const workspaceReady = useWorkspaceBootstrap()
   const memoryPendingCount = usePersonalMemoryPendingBadge(workspaceReady)
