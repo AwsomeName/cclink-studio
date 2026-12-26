@@ -211,7 +211,13 @@ describe('Official article-publishing adapter pack loader & idle-switch manager'
 
   it('blocks restricted Node/Electron requires inside the verified pack VM loader', async () => {
     const { privateKeyPem, publicKeyPem } = createKeyPair()
-    for (const forbidden of ['electron', 'node:child_process', 'child_process']) {
+    for (const forbidden of [
+      'electron',
+      'node:child_process',
+      'child_process',
+      'fs/promises',
+      'node:fs/promises',
+    ]) {
       const dir = await createTempPackDir()
       await writeSignedPack(dir, `require(${JSON.stringify(forbidden)});`, privateKeyPem)
       const result = await verifyAndLoadOfficialPackFromDir(dir, {

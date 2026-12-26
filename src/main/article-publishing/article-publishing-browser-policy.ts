@@ -2187,6 +2187,7 @@ export class ArticlePublishingBrowserPolicy {
       : undefined
     if (effect?.kind !== 'upload-asset') return null
     const assetId = effect.targetId.replace(/:attempt-\d+$/u, '')
+    const targetAsset = scope.assets.find((a) => a.id === assetId)
     const before = await this.adapter.probe(
       page,
       undefined,
@@ -2224,6 +2225,13 @@ export class ArticlePublishingBrowserPolicy {
         ? ((await this.adapter.openImageUploadSession?.(scope.adapterId, page)) ?? null)
         : null
     return {
+      frozenAsset: targetAsset
+        ? {
+            sourcePath: targetAsset.sourcePath,
+            size: targetAsset.size,
+            modifiedAt: targetAsset.modifiedAt,
+          }
+        : undefined,
       arm: () => uploadReceipt?.arm(),
       dispose: () => uploadReceipt?.dispose(),
       finish: async () => {

@@ -1,3 +1,4 @@
+import { MAX_IMAGE_BYTES, SUPPORTED_IMAGE_TYPES } from './publishing-media'
 import { finalDraftBody, readFinalDraftFields } from '../../shared/article-publishing/final-draft'
 import {
   PublishingPageAccess,
@@ -94,18 +95,11 @@ import {
 } from './csdn-draft-recovery-coordinator'
 
 const MAX_SOURCE_BYTES = 10 * 1024 * 1024
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024
 const RUNTIME_BIND_TIMEOUT_MS = 15_000
 const OWNER_LEASE_MS = 60_000
 const PROGRESS_LEASE_MS = 10 * 60_000
 const RUNTIME_PROBE_MS = 60_000
 const WATCHDOG_INTERVAL_MS = 10_000
-const SUPPORTED_IMAGE_TYPES = new Map([
-  ['.png', 'image/png'],
-  ['.jpg', 'image/jpeg'],
-  ['.jpeg', 'image/jpeg'],
-  ['.webp', 'image/webp'],
-])
 
 interface ImageReference {
   destination: string
@@ -154,23 +148,46 @@ export class ArticlePublishingService {
   private runtimeDisposers: Array<() => void> = []
   private readonly runtimeRebindQueues = new Map<string, Promise<void>>()
 
-  private readonly draftRecoveryCoordinator: CsdnDraftRecoveryCoordinator
+  private adapterLeases = 0
+  private adapterSnapshot?: PublishingAdapterLike
+  private lifecycleGeneration = 0
 
   constructor(
     private readonly fileService: FileService,
     private readonly webAffairService: WebAffairService,
     private readonly resolveRealPath: (path: string) => Promise<string> = realpath,
     private readonly runtimeDependencies?: ArticlePublishingRuntimeDependencies,
-    draftRecoveryCoordinator?: CsdnDraftRecoveryCoordinator,
-    private readonly adapter: PublishingAdapterLike = new PublishingAdapter(),
-  ) {
-    this.draftRecoveryCoordinator =
-      draftRecoveryCoordinator ??
-      new CsdnDraftRecoveryCoordinator(bindPublishingAdapter(this.adapter, 'csdn'))
+    private readonly draftRecoveryCoordinator?: CsdnDraftRecoveryCoordinator,
+    private readonly adapterSource: PublishingAdapterLike = new PublishingAdapter(),
+  ) {}
+
+  // Pack manager's busy predicate also covers review operations and pre-registration recovery.
+  hasActiveRuntimes(): boolean {
+    return this.adapterLeases > 0 || this.activeRuntimes.size > 0
   }
 
-  hasActiveRuntimes(): boolean {
-    return this.activeRuntimes.size > 0
+  private async withAdapterLease<T>(
+    operation: (adapter: PublishingAdapterLike) => Promise<T>,
+  ): Promise<T> {
+    this.adapterLeases++
+    try {
+      this.adapterSnapshot ??= this.adapterSource.snapshot?.() ?? this.adapterSource
+      return await operation(this.adapterSnapshot)
+    } finally {
+      this.adapterLeases--
+      this.notifyIfIdle()
+    }
+  }
+
+  private recoveryCoordinator(
+    adapters: PublishingAdapterLike,
+    id: ArticlePublishingState['adapterId'],
+  ) {
+    if (id === 'csdn' && this.draftRecoveryCoordinator) return this.draftRecoveryCoordinator
+    return new CsdnDraftRecoveryCoordinator(
+      bindPublishingAdapter(adapters, id),
+      publishingPlatform(id).managementUrl,
+    )
   }
 
   onIdle(listener: () => void): () => void {
@@ -181,8 +198,12 @@ export class ArticlePublishingService {
   }
 
   private removeActiveRuntime(attemptId: string): void {
-    const existed = this.activeRuntimes.delete(attemptId)
-    if (!existed || this.activeRuntimes.size > 0) return
+    if (this.activeRuntimes.delete(attemptId)) this.notifyIfIdle()
+  }
+
+  private notifyIfIdle(): void {
+    if (this.hasActiveRuntimes()) return
+    this.adapterSnapshot = undefined
     for (const listener of [...this.idleListeners]) {
       try {
         listener()
@@ -193,11 +214,13 @@ export class ArticlePublishingService {
   }
 
   dispose(): void {
+    this.lifecycleGeneration++
     if (this.watchdogTimer) clearInterval(this.watchdogTimer)
     this.watchdogTimer = null
     for (const dispose of this.runtimeDisposers.splice(0)) dispose()
     this.runtimeObserversInstalled = false
     this.activeRuntimes.clear()
+    if (!this.adapterLeases) this.adapterSnapshot = undefined
     this.idleListeners.clear()
     this.latestPageRuntimeIdentities.clear()
     this.runtimeRebindQueues.clear()
@@ -250,15 +273,23 @@ export class ArticlePublishingService {
     }
   }
 
-  private async launchRuntime(input: {
-    affair: WebAffair
-    attemptId: string
-    resumed: boolean
-    preferredBrowserTabId?: string
-    prompt: string
-    workspaceId: string
-    workspacePath: string
-  }): Promise<WebAffairOperationResult<StartArticlePublishingTaskResult>> {
+  private async launchRuntime(
+    adapters: PublishingAdapterLike,
+    input: {
+      affair: WebAffair
+      attemptId: string
+      resumed: boolean
+      preferredBrowserTabId?: string
+      prompt: string
+      workspaceId: string
+      workspacePath: string
+      launchGeneration: number
+    },
+  ): Promise<WebAffairOperationResult<StartArticlePublishingTaskResult>> {
+    const { launchGeneration } = input
+    if (this.lifecycleGeneration !== launchGeneration) {
+      throw new Error('发布服务已关闭，取消启动 Runtime')
+    }
     const dependencies = this.runtimeDependencies
     const agentBridge = dependencies?.getAgentBridge()
     const browserManager = dependencies?.getBrowserManager()
@@ -414,14 +445,14 @@ export class ArticlePublishingService {
         // A restart loses the native temporary composer. This explicit retry may
         // rebuild only an observed empty composer; never overwrite a surviving one.
         const page = await access.acquire(tabId, 'bilibili_authorized_retry')
-        const bodyReadySelector = this.adapter.selectors?.('bilibili')?.bodyReady
+        const bodyReadySelector = adapters.selectors?.('bilibili')?.bodyReady
         if (bodyReadySelector) {
           await page?.locator(bodyReadySelector).waitFor({ state: 'visible', timeout: 8000 })
         }
         if (
           !page ||
           !isEmptyBilibiliComposer(
-            await this.adapter.probe(page, undefined, undefined, [], publishing.adapterId),
+            await adapters.probe(page, undefined, undefined, [], publishing.adapterId),
             publishing.composer?.platformAccountId,
           )
         )
@@ -438,7 +469,7 @@ export class ArticlePublishingService {
           publishingPlatform('toutiao').publicationManagementUrl ??
           'https://mp.toutiao.com/profile_v4/weitoutiao'
         const page = await navigateForRecovery(toutiaoPubUrl)
-        const review = await this.adapter.readPublicationReview?.('toutiao', page, {
+        const review = await adapters.readPublicationReview?.('toutiao', page, {
           uid: publishing.draft?.platformAccountId ?? '',
           title: publishing.fields.title,
           images: publishing.assets.map((asset) => asset.platformUrl ?? ''),
@@ -450,7 +481,7 @@ export class ArticlePublishingService {
           )
         const actual = review.candidates[0]
         if (actual.status === '已发布' && !actual.urls.length) {
-          const openedUrl = await this.adapter.openPublicationResult?.(
+          const openedUrl = await adapters.openPublicationResult?.(
             'toutiao',
             page,
             {
@@ -537,7 +568,7 @@ export class ArticlePublishingService {
             )
             if (imageIds.every((id): id is string => id !== null)) {
               candidate =
-                (await this.adapter.findPublicationCandidate?.('weibo', page, {
+                (await adapters.findPublicationCandidate?.('weibo', page, {
                   uid: publishing.composer?.platformAccountId ?? '',
                   imageIds,
                 })) ?? null
@@ -578,7 +609,7 @@ export class ArticlePublishingService {
               current.execution.status === 'preparing'
             )
           }
-          const adapter = bindPublishingAdapter(this.adapter, publishing.adapterId)
+          const adapter = bindPublishingAdapter(adapters, publishing.adapterId)
           const observed = await adapter.probe(page)
           const body = await adapter.verifyBody(page, await prepareArticleBody(publishing))
           if (
@@ -626,7 +657,7 @@ export class ArticlePublishingService {
             .locator('[data-clickable-feedback="true"]')
             .first()
             .waitFor({ state: 'visible', timeout: 8_000 })
-          const candidate = await this.adapter.findPublicationCandidate?.('jike', page, {
+          const candidate = await adapters.findPublicationCandidate?.('jike', page, {
             uid: publishing.composer?.platformAccountId ?? '',
             articleHtml: await prepareArticleBody(publishing),
             imageIds: imageKeys as string[],
@@ -700,13 +731,7 @@ export class ArticlePublishingService {
         }
         const page = recoveredWeiboPage ?? (await navigateForRecovery(receipt.url))
         await page.waitForLoadState('domcontentloaded')
-        const observed = await this.adapter.probe(
-          page,
-          undefined,
-          undefined,
-          [],
-          publishing.adapterId,
-        )
+        const observed = await adapters.probe(page, undefined, undefined, [], publishing.adapterId)
         if (
           observed.pageKind !== 'published-article' ||
           (publishing.adapterId !== 'bilibili' && observed.platformAccountId !== receipt.uid) ||
@@ -720,13 +745,9 @@ export class ArticlePublishingService {
         if (!expectedPlatformAccountId) {
           throw new Error('发布结果未知，但任务缺少原 CSDN 账号；已停止自动核查')
         }
-        const recoveredPublication = await (
-          publishing.adapterId !== 'csdn'
-            ? new CsdnDraftRecoveryCoordinator(
-                bindPublishingAdapter(this.adapter, publishing.adapterId),
-                publishingPlatform(publishing.adapterId).managementUrl,
-              )
-            : this.draftRecoveryCoordinator
+        const recoveredPublication = await this.recoveryCoordinator(
+          adapters,
+          publishing.adapterId,
         ).recoverExactPublication({
           ...((publishing.adapterId === 'juejin' &&
             /^https:\/\/juejin\.cn\/post\/\d+\/?$/u.test(visibleUrl)) ||
@@ -766,13 +787,9 @@ export class ArticlePublishingService {
         if (!expectedPlatformAccountId) {
           throw new Error('任务缺少原 CSDN 账号；已在启动 Agent 前停止恢复')
         }
-        recoveredDraft = await (
-          publishing.adapterId !== 'csdn'
-            ? new CsdnDraftRecoveryCoordinator(
-                bindPublishingAdapter(this.adapter, publishing.adapterId),
-                publishingPlatform(publishing.adapterId).managementUrl,
-              )
-            : this.draftRecoveryCoordinator
+        recoveredDraft = await this.recoveryCoordinator(
+          adapters,
+          publishing.adapterId,
         ).recoverExactDraft({
           observe: recordPlan,
           assertActive: assertRecoveryActive,
@@ -823,13 +840,7 @@ export class ArticlePublishingService {
         if (publishing.adapterId === 'jike') {
           const page = await access.acquire(tabId, 'jike_native_draft_recovery_check')
           if (!page) throw new Error('即刻原账号页面尚未连接，不能核验平台草稿恢复条件')
-          const probe = await this.adapter.probe(
-            page,
-            undefined,
-            undefined,
-            [],
-            publishing.adapterId,
-          )
+          const probe = await adapters.probe(page, undefined, undefined, [], publishing.adapterId)
           const unknown = publishing.assets.filter(
             (asset) => asset.status === 'reconciling' && !asset.platformUrl,
           )
@@ -948,7 +959,7 @@ export class ArticlePublishingService {
         } else if (publishing.adapterId === 'bilibili') {
           const page = await access.acquire(tabId, 'bilibili_empty_retry_check')
           if (!page) throw new Error('B站原账号页面尚未连接，不能核验重试条件')
-          const probe = await this.adapter.probe(
+          const probe = await adapters.probe(
             page,
             undefined,
             undefined,
@@ -958,7 +969,7 @@ export class ArticlePublishingService {
           const bodyMatchesFrozen =
             probe.editor.bodyTextLength > 0
               ? (
-                  await this.adapter.verifyBody(
+                  await adapters.verifyBody(
                     page,
                     publishing.assets.some(
                       (asset) => asset.kind === 'local' && asset.status !== 'uploaded',
@@ -1032,13 +1043,7 @@ export class ArticlePublishingService {
         } else if (publishing.adapterId === 'weibo') {
           const page = await access.acquire(tabId, 'weibo_confirmed_missing_retry_check')
           if (!page) throw new Error('微博原账号页面尚未连接，不能核验恢复条件')
-          const probe = await this.adapter.probe(
-            page,
-            undefined,
-            undefined,
-            [],
-            publishing.adapterId,
-          )
+          const probe = await adapters.probe(page, undefined, undefined, [], publishing.adapterId)
           if (!canRetryConfirmedMissingWeiboComposer(publishing, probe))
             throw new Error(
               '微博上传结果尚未核清，或原账号编辑器仍有内容。请先检查原编辑器中的待确认图片；只有明确确认图片缺失且从未提交的原任务才能补传。确认帖子未发布不能代替确认图片缺失。',
@@ -1280,18 +1285,18 @@ export class ArticlePublishingService {
                 if (!page || page.isClosed()) {
                   throw new Error('BrowserTask 创建后恢复草稿页面不可用')
                 }
-                const refreshedDraft = await (
-                  publishing.adapterId !== 'csdn'
-                    ? new CsdnDraftRecoveryCoordinator(
-                        bindPublishingAdapter(this.adapter, publishing.adapterId),
-                      )
-                    : this.draftRecoveryCoordinator
-                ).verifyExactDraftPage({
-                  page,
-                  expectedDraftId: recoveredDraft.draftId,
-                  expectedPlatformAccountId: recoveredDraft.platformAccountId,
-                  expectedTitle: recoveredDraft.normalizedTitle,
-                })
+                // onRunPrepared can outlive the launch timeout while the probe is in flight.
+                if (disposed) throw new Error('文章发布启动已经超时或取消')
+                const draft = recoveredDraft
+                const refreshedDraft = await this.withAdapterLease((snapshot) =>
+                  this.recoveryCoordinator(snapshot, publishing.adapterId).verifyExactDraftPage({
+                    page,
+                    expectedDraftId: draft.draftId,
+                    expectedPlatformAccountId: draft.platformAccountId,
+                    expectedTitle: draft.normalizedTitle,
+                  }),
+                )
+                if (disposed) throw new Error('文章发布启动已经超时或取消')
                 const verifiedView = browserManager.getViewRuntimeIdentity(tabId)
                 const verifiedPage = access.binding(tabId)
                 if (!verifiedView || !verifiedPage) {
@@ -1389,8 +1394,9 @@ export class ArticlePublishingService {
                 playwrightPageBindingGeneration: currentPageBinding.generation,
               },
             ]
+            const isLaunchCurrent = () => !disposed && this.lifecycleGeneration === launchGeneration
             const bindingIsCurrent = () =>
-              !disposed &&
+              isLaunchCurrent() &&
               access.binding(tabId)?.page === currentPageBinding.page &&
               browserManager.getViewRuntimeIdentity(tabId)?.documentGeneration ===
                 currentViewIdentity.documentGeneration
@@ -1406,6 +1412,8 @@ export class ArticlePublishingService {
                 : []),
               ...(playwrightBridge.onDemand ? ([bindingIsCurrent] as const) : []),
             )
+            if (!isLaunchCurrent())
+              throw new Error('发布服务已关闭或启动已取消，拒绝登记活动 Runtime')
             if (!boundResult.success) throw new Error(boundResult.error.message)
             boundAffair = boundResult.data
             bound = true
@@ -1622,7 +1630,11 @@ export class ArticlePublishingService {
       const previous = this.runtimeRebindQueues.get(runtime.attemptId) ?? Promise.resolve()
       const queued = previous
         .catch(() => undefined)
-        .then(() => this.rebindBrowserRuntime(runtime, identity))
+        .then(() =>
+          this.withAdapterLease((adapters) =>
+            this.rebindBrowserRuntime(adapters, runtime, identity),
+          ),
+        )
         .catch(async (error) => {
           await this.recordRuntimeRebindFailure(runtime, identity, error)
           throw error
@@ -1689,6 +1701,7 @@ export class ArticlePublishingService {
   }
 
   private async rebindBrowserRuntime(
+    adapters: PublishingAdapterLike,
     runtime: ActivePublishingRuntime,
     identity: BrowserPageRuntimeBindingIdentity,
   ): Promise<void> {
@@ -1737,12 +1750,9 @@ export class ArticlePublishingService {
       )
       if (!page || page.isClosed()) throw new Error('Page Runtime 重绑定后恢复草稿页面不可用')
       const observedView = browserManager.getViewRuntimeIdentity(runtime.tabId)
-      const verifiedDraft = await (
-        publishingBeforeRebind.adapterId !== 'csdn'
-          ? new CsdnDraftRecoveryCoordinator(
-              bindPublishingAdapter(this.adapter, publishingBeforeRebind.adapterId),
-            )
-          : this.draftRecoveryCoordinator
+      const verifiedDraft = await this.recoveryCoordinator(
+        adapters,
+        publishingBeforeRebind.adapterId,
       ).verifyExactDraftPage({
         page,
         expectedDraftId: publishingBeforeRebind.draft.platformDraftId,
@@ -2165,6 +2175,7 @@ export class ArticlePublishingService {
   }
 
   private async reconcileBilibiliPublicFeed(
+    adapters: PublishingAdapterLike,
     affair: WebAffair,
     attempt: WebAffair['attempts'][number],
     workspaceId: string,
@@ -2276,7 +2287,7 @@ export class ArticlePublishingService {
         await page.waitForLoadState('domcontentloaded')
         await page.locator('.bili-dyn-item').waitFor({ state: 'visible', timeout: 8_000 })
         const resultIsCurrent = access.evidenceGuard(tabId)
-        const adapter = bindPublishingAdapter(this.adapter, publishing.adapterId)
+        const adapter = bindPublishingAdapter(adapters, publishing.adapterId)
         const probe = await adapter.probe(page)
         const body = await adapter.verifyBody(page, await prepareArticleBody(publishing))
         const titleMatches = probe.title.value.trim() === publicTitle
@@ -2342,6 +2353,18 @@ export class ArticlePublishingService {
     rawInput: StartArticlePublishingTaskInput,
     workspaceId: string,
   ): Promise<WebAffairOperationResult<StartArticlePublishingTaskResult>> {
+    const launchGeneration = this.lifecycleGeneration
+    return this.withAdapterLease((adapters) =>
+      this.startTaskWithAdapter(adapters, rawInput, workspaceId, launchGeneration),
+    )
+  }
+
+  private async startTaskWithAdapter(
+    adapters: PublishingAdapterLike,
+    rawInput: StartArticlePublishingTaskInput,
+    workspaceId: string,
+    launchGeneration: number,
+  ): Promise<WebAffairOperationResult<StartArticlePublishingTaskResult>> {
     const parsed = startArticlePublishingTaskInputSchema.safeParse(rawInput)
     if (!parsed.success || parsed.data.workspaceRef.kind !== 'local') {
       return invalid('启动文章发布参数无效')
@@ -2356,7 +2379,7 @@ export class ArticlePublishingService {
     if (publishing.adapterId === 'xiaohongshu') {
       return invalid('小红书禁止自动化投稿；Studio 已停用该平台任务的启动与续接')
     }
-    if (this.adapter.isPlatformAvailable?.(publishing.adapterId ?? 'csdn') === false) {
+    if (adapters.isPlatformAvailable?.(publishing.adapterId ?? 'csdn') === false) {
       return {
         success: false,
         error: {
@@ -2465,6 +2488,7 @@ export class ArticlePublishingService {
             effects[0].bilibiliSubmission.platformCode === 0))
       if (reconcilableEffect) {
         const reconciled = await this.reconcileBilibiliPublicFeed(
+          adapters,
           affair,
           currentAttempt,
           workspaceId,
@@ -2502,7 +2526,10 @@ export class ArticlePublishingService {
         ? '\n本次用户另行接受可能重复，授权同一 CSDN 原草稿续发一次。旧提交保持未知，不可声称失败。准备步骤重新核验，禁止重写正文或重传图片；仅分类为空时可用最新 categoryEditor 恢复冻结分类并保存回读，其他冻结内容不匹配则停止。当前代次到 publish 时才按 main 最新 selector 提交一次，失败不得自动再发。'
         : '')
     try {
-      return await this.launchRuntime({
+      if (this.lifecycleGeneration !== launchGeneration) {
+        throw new Error('发布服务已关闭，取消启动 Runtime')
+      }
+      return await this.launchRuntime(adapters, {
         affair: result.data,
         attemptId: attempt.id,
         resumed,
@@ -2510,6 +2537,7 @@ export class ArticlePublishingService {
         prompt,
         workspaceId,
         workspacePath: parsed.data.workspaceRef.path,
+        launchGeneration,
       })
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
@@ -2540,11 +2568,21 @@ export class ArticlePublishingService {
     rawInput: ManageArticlePublishingRuntimeInput,
     workspaceId: string,
   ): Promise<WebAffairOperationResult<WebAffair>> {
+    return this.withAdapterLease((adapters) =>
+      this.verifyPublishedResultWithAdapter(adapters, rawInput, workspaceId),
+    )
+  }
+
+  private async verifyPublishedResultWithAdapter(
+    adapters: PublishingAdapterLike,
+    rawInput: ManageArticlePublishingRuntimeInput,
+    workspaceId: string,
+  ): Promise<WebAffairOperationResult<WebAffair>> {
     const validated = this.resolveRuntimeCommand(rawInput, workspaceId)
     if (!validated.success) return validated
     const { affair, attempt } = validated.data
     const publishing = affair.articlePublishing!
-    if (this.adapter.isPlatformAvailable?.(publishing.adapterId ?? 'csdn') === false) {
+    if (adapters.isPlatformAvailable?.(publishing.adapterId ?? 'csdn') === false) {
       return {
         success: false,
         error: {
@@ -2605,7 +2643,7 @@ export class ArticlePublishingService {
           current?.documentGeneration === identity.documentGeneration
         )
       }
-      const observed = await this.adapter.verifyBody(
+      const observed = await adapters.verifyBody(
         page,
         await prepareArticleBody(publishing),
         [],
@@ -2758,6 +2796,16 @@ export class ArticlePublishingService {
     rawInput: ResolveArticlePublishingAssetInput,
     workspaceId: string,
   ): Promise<WebAffairOperationResult<WebAffair>> {
+    return this.withAdapterLease((adapters) =>
+      this.resolveAssetWithAdapter(adapters, rawInput, workspaceId),
+    )
+  }
+
+  private async resolveAssetWithAdapter(
+    adapters: PublishingAdapterLike,
+    rawInput: ResolveArticlePublishingAssetInput,
+    workspaceId: string,
+  ): Promise<WebAffairOperationResult<WebAffair>> {
     const parsed = resolveArticlePublishingAssetInputSchema.safeParse(rawInput)
     if (!parsed.success || parsed.data.workspaceRef.kind !== 'local') {
       return invalid('图片人工确认参数无效')
@@ -2841,7 +2889,7 @@ export class ArticlePublishingService {
             !['interrupted', 'waiting-human'].includes(state.execution.status))
         )
           return invalid('必须在原账号唯一的空白编辑器核验缺图，且不能存在发布动作')
-        const adapter = bindPublishingAdapter(this.adapter, state.adapterId)
+        const adapter = bindPublishingAdapter(adapters, state.adapterId)
         const documentGeneration = adapter.documentGeneration(page)
         const probe = await adapter.probe(page, undefined, undefined, state.assets)
         const empty =
@@ -2951,7 +2999,7 @@ export class ArticlePublishingService {
           return invalid(
             `请打开本任务原稿后再确认图片。页面 ${Boolean(page)}；任务 ${Boolean(attempt)}；绑定 ${Boolean(tabId)}；可见 ${Boolean(tabId && manager?.isViewVisible(tabId))}；Profile ${Boolean(tabId && manager?.getViewProfileId(tabId) === attempt?.profileId)}；账号 ${Boolean(tabId && manager?.getViewAccountId(tabId) === state.accountId)}；项目 ${Boolean(tabId && manager?.getViewWorkspaceKey(tabId) === workspacePath)}`,
           )
-        const adapter = bindPublishingAdapter(this.adapter, state.adapterId)
+        const adapter = bindPublishingAdapter(adapters, state.adapterId)
         const generation = adapter.documentGeneration(page)
         const probe = await adapter.probe(page)
         const selected = state.assets.find((a) => a.id === parsed.data.assetId)

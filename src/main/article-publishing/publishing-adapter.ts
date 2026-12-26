@@ -1,10 +1,8 @@
 import { TOUTIAO_MANAGEMENT_URL } from './platforms/toutiao/toutiao-publishing-adapter'
 import { TOUTIAO_PUBLICATION_MANAGEMENT_URL } from './platforms/toutiao/toutiao-publication-review'
 import { ToutiaoPlatformAdapter } from './platforms/toutiao/toutiao-adapter'
-import {
-  BILIBILI_EDITOR_URL,
-  type BilibiliImageSource,
-} from './platforms/bilibili/bilibili-publishing-adapter'
+import { BILIBILI_EDITOR_URL } from './platforms/bilibili/bilibili-publishing-adapter'
+import { withImageReaders } from './publishing-media'
 import { BilibiliPlatformAdapter } from './platforms/bilibili/bilibili-adapter'
 import { WeiboPlatformAdapter } from './platforms/weibo/weibo-adapter'
 import { JIKE_EDITOR_URL } from './platforms/jike/jike-publishing-adapter'
@@ -39,6 +37,7 @@ import {
   type PlatformBodyWriteInput,
   type PlatformControlSelectors,
   type PlatformFrameBodyWriteInput,
+  type PlatformImageSource,
   type PlatformImageUploadInput,
   type PlatformPublishingAdapter,
   type PublicationCandidate,
@@ -52,27 +51,28 @@ import {
 export type PublishingBodyVerifyResult = PlatformBodyVerifyResult
 
 export interface PublishingAdapterLike {
+  snapshot?(): PublishingAdapterLike
   documentGeneration(page: Page): number
   isPlatformAvailable?(adapterId: PublishingPlatformId): boolean
   probe(
     page: Page,
     fields?: ArticlePublishingState['fields'],
     draftId?: string,
-    assets?: readonly BilibiliImageSource[],
+    assets?: readonly PlatformImageSource[],
     adapterId?: PublishingPlatformId,
   ): Promise<PublishingPageProbe>
   probeDraftList(page: Page, adapterId?: PublishingPlatformId): Promise<PublishingDraftListProbe>
   verifyBody(
     page: Page,
     html: string,
-    assets?: readonly BilibiliImageSource[],
+    assets?: readonly PlatformImageSource[],
     adapterId?: PublishingPlatformId,
   ): Promise<PublishingBodyVerifyResult>
   selectors?(adapterId: PublishingPlatformId): PlatformControlSelectors | undefined
   readComposerSnapshot?(
     adapterId: PublishingPlatformId,
     page: Page,
-    assets?: readonly BilibiliImageSource[],
+    assets?: readonly PlatformImageSource[],
   ): Promise<ComposerPreflightSnapshot | null>
   findPublicationCandidate?(
     adapterId: PublishingPlatformId,
@@ -133,6 +133,46 @@ export interface PublishingAdapterLike {
 }
 
 type RegisteredPlatformAdapter = PlatformPublishingAdapter<PublicationReceipt>
+
+// Playwright dispatches uploads directly through registry.get(), bypassing the facade.
+// Bind the path already checked by the browser policy before giving the pack control.
+function withPasteImage(adapter: RegisteredPlatformAdapter): RegisteredPlatformAdapter {
+  const upload = adapter.uploadImage
+  if (!upload) return adapter
+  const uploadImage: typeof upload = async (
+    page,
+    { selector, paths, size, modifiedAt },
+    permit,
+  ) => {
+    const frozen = [...paths]
+    if (frozen.length !== 1) throw new Error('每次只能粘贴一张冻结图片')
+    return withImageReaders([{ sourcePath: frozen[0], size, modifiedAt }], ([image]) =>
+      upload.call(
+        adapter,
+        page,
+        { selector, paths: frozen, readImageBytes: image.readImageBytes },
+        permit,
+      ),
+    )
+  }
+  // Keep the original receiver for pack methods. Never expose the host wrapper as their "this".
+  // A pack can freeze its own adapter. Interpose on a host-owned object instead.
+  return new Proxy(Object.create(adapter) as RegisteredPlatformAdapter, {
+    get(_target, key) {
+      if (key === 'uploadImage') return uploadImage
+      const value = Reflect.get(adapter, key)
+      return typeof value === 'function' ? value.bind(adapter) : value
+    },
+  })
+}
+
+function withPreviewSources<T>(
+  id: PublishingPlatformId,
+  assets: readonly PlatformImageSource[],
+  use: (sources: readonly PlatformImageSource[]) => Promise<T>,
+) {
+  return id === 'bilibili' && assets.length ? withImageReaders(assets, use) : use(assets)
+}
 
 const RECOGNIZED_PLATFORM_ORIGINS: Readonly<Record<PublishingPlatformId, ReadonlySet<string>>> = {
   bilibili: new Set(['https://t.bilibili.com']),
@@ -277,7 +317,7 @@ export class PublishingAdapterRegistry {
           probeDraftList: (page) => xiaohongshu.probeDraftList(page),
           verifyBody: (page, html) => xiaohongshu.verifyBody(page, html),
         },
-        juejin,
+        juejin: withPasteImage(juejin),
         zhihu,
         csdn,
       }
@@ -290,7 +330,8 @@ export class PublishingAdapterRegistry {
       for (const id of PLATFORM_IDS) {
         const override = overrides[id]
         if (override) {
-          mappedOverrides[id] = { ...override, platformId: override.platformId ?? id }
+          const adapter = { ...override, platformId: override.platformId ?? id }
+          mappedOverrides[id] = id === 'juejin' ? withPasteImage(adapter) : adapter
         }
       }
     }
@@ -317,7 +358,10 @@ export class PublishingAdapterRegistry {
   setExternalPackAdapters(
     adapters: Readonly<Partial<Record<PublishingPlatformId, RegisteredPlatformAdapter>>>,
   ): void {
-    this.externalPackAdapters = { ...adapters }
+    this.externalPackAdapters = {
+      ...adapters,
+      ...(adapters.juejin ? { juejin: withPasteImage(adapters.juejin) } : {}),
+    }
   }
 
   /** Clears external pack adapters, falling back to built-in adapters when enabled. */
@@ -362,9 +406,27 @@ export function getDefaultPublishingAdapterRegistry(): PublishingAdapterRegistry
 }
 
 export class PublishingAdapter implements PublishingAdapterLike {
-  private readonly documentTracker = new PublishingDocumentGenerationTracker()
+  constructor(
+    private readonly registry: Pick<
+      PublishingAdapterRegistry,
+      'get' | 'isPlatformAvailable' | 'resolvePlatformIdForPage'
+    > = new PublishingAdapterRegistry(),
+    private readonly documentTracker = new PublishingDocumentGenerationTracker(),
+  ) {}
 
-  constructor(private readonly registry = new PublishingAdapterRegistry()) {}
+  /** Pin the resolved instances, including unavailable platforms, without resetting page generations. */
+  snapshot(): PublishingAdapter {
+    const adapters = new Map(PLATFORM_IDS.map((id) => [id, this.registry.get(id)] as const))
+    const available = new Set(PLATFORM_IDS.filter((id) => this.registry.isPlatformAvailable(id)))
+    return new PublishingAdapter(
+      {
+        get: (id) => adapters.get(id)!,
+        isPlatformAvailable: (id) => available.has(id),
+        resolvePlatformIdForPage: (page) => this.registry.resolvePlatformIdForPage(page),
+      },
+      this.documentTracker,
+    )
+  }
 
   get(adapterId: PublishingPlatformId): RegisteredPlatformAdapter {
     return this.registry.get(adapterId)
@@ -382,23 +444,19 @@ export class PublishingAdapter implements PublishingAdapterLike {
     page: Page,
     fields?: ArticlePublishingState['fields'],
     draftId?: string,
-    assets: readonly BilibiliImageSource[] = [],
+    assets: readonly PlatformImageSource[] = [],
     adapterId?: PublishingPlatformId,
   ): Promise<PublishingPageProbe> {
     const pagePlatform = this.registry.resolvePlatformIdForPage(page)
-    if (adapterId) {
-      if (pagePlatform === adapterId) {
-        return this.registry.get(adapterId).probe(page, fields, draftId, assets)
-      }
-      if (pagePlatform && pagePlatform !== adapterId) {
-        return Promise.resolve(createUnsupportedPageProbe(pagePlatform, safePageUrl(page)))
-      }
-      return Promise.resolve(createUnsupportedPageProbe(adapterId, safePageUrl(page)))
+    if (!pagePlatform || (adapterId && pagePlatform !== adapterId)) {
+      return Promise.resolve(
+        createUnsupportedPageProbe(pagePlatform ?? adapterId ?? 'unknown', safePageUrl(page)),
+      )
     }
-    if (!pagePlatform) {
-      return Promise.resolve(createUnsupportedPageProbe('unknown', safePageUrl(page)))
-    }
-    return this.registry.get(pagePlatform).probe(page, fields, draftId, assets)
+    const adapter = this.registry.get(pagePlatform)
+    return withPreviewSources(pagePlatform, assets, (sources) =>
+      adapter.probe(page, fields, draftId, sources),
+    )
   }
 
   probeDraftList(page: Page, adapterId?: PublishingPlatformId): Promise<PublishingDraftListProbe> {
@@ -418,20 +476,17 @@ export class PublishingAdapter implements PublishingAdapterLike {
   verifyBody(
     page: Page,
     html: string,
-    assets: readonly BilibiliImageSource[] = [],
+    assets: readonly PlatformImageSource[] = [],
     adapterId?: PublishingPlatformId,
   ): Promise<PublishingBodyVerifyResult> {
     const pagePlatform = this.registry.resolvePlatformIdForPage(page)
-    if (adapterId) {
-      if (pagePlatform === adapterId) {
-        return this.registry.get(adapterId).verifyBody(page, html, assets)
-      }
+    if (!pagePlatform || (adapterId && pagePlatform !== adapterId)) {
       return Promise.resolve(createUnsupportedBodyVerify())
     }
-    if (!pagePlatform) {
-      return Promise.resolve(createUnsupportedBodyVerify())
-    }
-    return this.registry.get(pagePlatform).verifyBody(page, html, assets)
+    const adapter = this.registry.get(pagePlatform)
+    return withPreviewSources(pagePlatform, assets, (sources) =>
+      adapter.verifyBody(page, html, sources),
+    )
   }
 
   selectors(adapterId: PublishingPlatformId): PlatformControlSelectors | undefined {
@@ -441,11 +496,13 @@ export class PublishingAdapter implements PublishingAdapterLike {
   async readComposerSnapshot(
     adapterId: PublishingPlatformId,
     page: Page,
-    assets: readonly BilibiliImageSource[] = [],
+    assets: readonly PlatformImageSource[] = [],
   ): Promise<ComposerPreflightSnapshot | null> {
     const adapter = this.registry.get(adapterId)
     if (!adapter.readComposerSnapshot) return null
-    return await adapter.readComposerSnapshot(page, assets)
+    return await withPreviewSources(adapterId, assets, (sources) =>
+      adapter.readComposerSnapshot!(page, sources),
+    )
   }
 
   async findPublicationCandidate(

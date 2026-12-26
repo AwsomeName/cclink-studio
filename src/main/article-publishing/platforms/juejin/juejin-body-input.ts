@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import type { Page } from 'playwright-core'
 import type {
   DispatchPermit,
@@ -66,7 +65,8 @@ export async function uploadJuejinImage(
         ? 'image/webp'
         : null
   if (!mime) throw new Error('不支持的正文图片类型')
-  const bytes = await readFile(filePath)
+  if (!input.readImageBytes) throw new Error('缺少宿主冻结图片读取许可')
+  const bytes = Buffer.from(await input.readImageBytes())
   permit()
   await ensureJuejinEditorMode(page, 'edit', permit)
   permit()

@@ -1228,6 +1228,7 @@ export class BrowserToolModule implements ToolModule {
         trustedBodyHtml,
         grant ? acquire : undefined,
         grant?.signal,
+        imageUpload?.frozenAsset,
       )
       if (actionType !== 'closeTab' || targetId !== tabId) assertCurrent()
       if (switching && activeTask) {
@@ -2098,6 +2099,7 @@ export class BrowserToolModule implements ToolModule {
     trustedBodyHtml?: string,
     reacquire?: () => Promise<void>,
     signal?: AbortSignal,
+    frozenUploadAsset?: { sourcePath: string; size?: number; modifiedAt?: number },
   ): Promise<unknown> {
     if (
       this.browserManager &&
@@ -2225,6 +2227,7 @@ export class BrowserToolModule implements ToolModule {
         this.playwrightBridge,
         onDispatch,
         trustedBodyHtml,
+        frozenUploadAsset,
       )
     } finally {
       releaseFrames?.()

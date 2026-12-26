@@ -1,12 +1,197 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ArticlePublishingService,
   PUBLISH_HOLD_PROMPT,
   buildAgentPrompt,
 } from './article-publishing-service'
 import { ArticlePublishingBrowserPolicy } from './article-publishing-browser-policy'
+import * as articleBody from './article-body'
+import * as packLoader from './pack/pack-loader'
+import { OfficialPublishingPackManager } from './pack/pack-manager'
+import { PublishingAdapter, PublishingAdapterRegistry } from './publishing-adapter'
 
 const WORKSPACE_REF = { kind: 'local' as const, path: '/workspace' }
+
+describe('adapter leases and the idle pack switch', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  function setup(visibleUrl = 'https://mp.csdn.net/') {
+    const registry = new PublishingAdapterRegistry()
+    const harness = createResumeHarness({
+      registry,
+      draftUrl: 'https://mp.csdn.net/mp_blog/creation/editor/164148817',
+      visibleUrl,
+    })
+    const { service } = harness
+    const manager = new OfficialPublishingPackManager({
+      registry,
+      verifyOptions: { trustedPublicKeys: {} },
+      isBusy: () => service.hasActiveRuntimes(),
+    })
+    const idle = vi.fn(() => manager.applyPendingIfIdle())
+    service.onIdle(idle)
+    const next = new PublishingAdapterRegistry().get('toutiao')
+    vi.spyOn(packLoader, 'verifyAndLoadOfficialPackFromDir').mockResolvedValue({
+      ok: true,
+      pack: {
+        manifest: {
+          schemaVersion: 1,
+          apiVersion: 1,
+          version: '2.0.0',
+          packId: 'cclink-article-publishing-official-pack',
+          platforms: ['toutiao'],
+          entry: 'pack.cjs',
+          entrySha256: '0'.repeat(64),
+          builtAt: new Date().toISOString(),
+          keyId: 'test',
+        },
+        adapters: { toutiao: next },
+        sourceDir: 'verified',
+        verifiedAt: new Date().toISOString(),
+      },
+    })
+    const input = { workspaceRef: WORKSPACE_REF, affairId: harness.affairId }
+    const command = {
+      ...input,
+      attemptId: '44444444-4444-4444-8444-444444444444',
+      executionGeneration: 2,
+      launchOperationId: 'launch-b',
+    }
+    return { ...harness, registry, manager, idle, input, command, next }
+  }
+
+  it.each([false, true])(
+    'defers a swap during pre-runtime recovery and releases on failure=%s',
+    async (fail) => {
+      const { service, manager, registry, next, idle, input, command, draftRecoveryCoordinator } =
+        setup()
+      const recover = draftRecoveryCoordinator.recoverExactDraft.getMockImplementation()!
+      let staged
+      draftRecoveryCoordinator.recoverExactDraft.mockImplementationOnce(async (request) => {
+        staged = await manager.loadOrStageFromDir('verified')
+        if (fail) throw new Error('recovery failed')
+        return recover(request)
+      })
+      try {
+        const started = service.startTask(input, 'workspace-a')
+        expect(service.hasActiveRuntimes()).toBe(true)
+        const result = await started
+        expect(staged).toMatchObject({ ok: true, applied: false })
+        expect(result.success).toBe(!fail)
+        if (!fail) {
+          expect(idle).not.toHaveBeenCalled()
+          expect(manager.applyPendingIfIdle()).toBe(false)
+          expect(registry.get('toutiao')).not.toBe(next)
+          await service.terminateRuntime(command, 'workspace-a')
+        } else {
+          expect(result).toMatchObject({
+            error: { message: expect.stringContaining('recovery failed') },
+          })
+        }
+        expect(service.hasActiveRuntimes()).toBe(false)
+        expect(idle).toHaveBeenCalledOnce()
+        expect(registry.get('toutiao')).toBe(next)
+      } finally {
+        service.dispose()
+      }
+    },
+  )
+
+  it('releases a staged pack even when startup rejects outside the runtime catch', async () => {
+    const { service, manager, registry, next, input, webAffairService, idle } = setup()
+    webAffairService.acquireArticlePublishingAttempt.mockImplementationOnce(async () => {
+      const staged = await manager.loadOrStageFromDir('verified')
+      expect(staged).toMatchObject({ ok: true, applied: false })
+      throw new Error('attempt storage unavailable')
+    })
+    try {
+      await expect(service.startTask(input, 'workspace-a')).rejects.toThrow(
+        'attempt storage unavailable',
+      )
+      expect(service.hasActiveRuntimes()).toBe(false)
+      expect(idle).toHaveBeenCalledOnce()
+      expect(registry.get('toutiao')).toBe(next)
+    } finally {
+      service.dispose()
+    }
+  })
+
+  it('keeps manual image review leased until the page probe rejects', async () => {
+    const { service, registry, manager, next, input, webAffairService, browserManager, idle } =
+      setup('https://t.bilibili.com/')
+    const affair = webAffairService.getProjectSnapshot().data.affairs[0]
+    affair.articlePublishing.adapterId = 'bilibili'
+    Object.assign(browserManager, {
+      getViewProfileId: () => affair.attempts[0].profileId,
+      getViewAccountId: () => affair.articlePublishing.accountId,
+      getViewWorkspaceKey: () => WORKSPACE_REF.path,
+    })
+    let staged
+    vi.spyOn(registry.get('bilibili'), 'probe').mockImplementation(async () => {
+      staged = await manager.loadOrStageFromDir('verified')
+      throw new Error('review interrupted')
+    })
+    try {
+      const review = service.resolveAsset(
+        { ...input, assetId: 'image', resolution: 'missing' },
+        'workspace-a',
+      )
+      await expect(review).resolves.toMatchObject({
+        error: { message: expect.stringContaining('review interrupted') },
+      })
+      expect(staged).toMatchObject({ ok: true, applied: false })
+      expect(idle).toHaveBeenCalledOnce()
+      expect(registry.get('toutiao')).toBe(next)
+    } finally {
+      service.dispose()
+    }
+  })
+
+  it('keeps the pack busy through public verification even when another lease finishes', async () => {
+    const url = 'https://www.toutiao.com/w/123456789/'
+    const { service, manager, registry, next, idle, command, webAffairService } = setup(url)
+    const affair = webAffairService.getProjectSnapshot().data.affairs[0]
+    Object.assign(affair.articlePublishing, {
+      adapterId: 'toutiao',
+      publication: { status: 'published', url },
+    })
+    Object.assign(affair.attempts[0], { status: 'succeeded', tabId: 'tab-a' })
+    vi.spyOn(articleBody, 'prepareArticleBody').mockResolvedValue('<p>Frozen</p>')
+    let staged
+    let appliedDuringReview
+    const verify = vi.spyOn(registry.get('toutiao'), 'verifyBody').mockImplementation(async () => {
+      staged = await manager.loadOrStageFromDir('verified')
+      await service.verifyPublishedResult(command, 'workspace-a')
+      appliedDuringReview = manager.getStatus().activeManifest
+      return {
+        matches: false,
+        textMatches: false,
+        textEvidence: '',
+        expectedImages: 0,
+        actualImages: 0,
+        images: [],
+      }
+    })
+    try {
+      const review = service.verifyPublishedResult(
+        { ...command, executionGeneration: 1, launchOperationId: 'launch-a' },
+        'workspace-a',
+      )
+      expect(service.hasActiveRuntimes()).toBe(true)
+      await expect(review).resolves.toMatchObject({
+        error: { message: expect.stringContaining('公开全文') },
+      })
+      expect(verify).toHaveBeenCalledOnce()
+      expect(staged).toMatchObject({ ok: true, applied: false })
+      expect(appliedDuringReview).toBeNull()
+      expect(idle).toHaveBeenCalledOnce()
+      expect(service.hasActiveRuntimes()).toBe(false)
+      expect(registry.get('toutiao')).toBe(next)
+    } finally {
+      service.dispose()
+    }
+  })
+})
 
 describe('ArticlePublishingService', () => {
   it.each([
@@ -1349,9 +1534,58 @@ describe('ArticlePublishingService', () => {
       ]),
     )
   })
+
+  it('does not register an active runtime when dispose() runs while bindArticlePublishingRuntime is in flight', async () => {
+    const draftUrl = 'https://mp.csdn.net/mp_blog/creation/editor/164148817'
+    const harness = createResumeHarness({
+      draftUrl,
+      visibleUrl: 'https://mp.csdn.net/',
+    })
+    const originalBind = harness.webAffairService.bindArticlePublishingRuntime
+    harness.webAffairService.bindArticlePublishingRuntime = vi.fn(async (...args: unknown[]) => {
+      const bound = await originalBind(...args)
+      // Simulate service disposal arriving while bindArticlePublishingRuntime is in flight.
+      harness.service.dispose()
+      return bound
+    })
+
+    const result = await harness.service.startTask(
+      { workspaceRef: WORKSPACE_REF, affairId: harness.affairId },
+      '11111111-1111-4111-8111-111111111111',
+    )
+
+    expect(result.success).toBe(false)
+    expect(harness.service.hasActiveRuntimes()).toBe(false)
+    expect(harness.browserTaskRuntime.cancelTask).toHaveBeenCalled()
+    expect(harness.agentBridge.abort).toHaveBeenCalled()
+  })
+
+  it('does not launch runtime or install observers when dispose() runs while acquireArticlePublishingAttempt is in flight', async () => {
+    const draftUrl = 'https://mp.csdn.net/mp_blog/creation/editor/164148817'
+    const harness = createResumeHarness({
+      draftUrl,
+      visibleUrl: 'https://mp.csdn.net/',
+    })
+    const originalAcquire = harness.webAffairService.acquireArticlePublishingAttempt
+    harness.webAffairService.acquireArticlePublishingAttempt = vi.fn(async () => {
+      const acquired = await originalAcquire()
+      harness.service.dispose()
+      return acquired
+    })
+
+    const result = await harness.service.startTask(
+      { workspaceRef: WORKSPACE_REF, affairId: harness.affairId },
+      '11111111-1111-4111-8111-111111111111',
+    )
+
+    expect(result.success).toBe(false)
+    expect(harness.service.hasActiveRuntimes()).toBe(false)
+    expect(harness.agentBridge.sendMessage).not.toHaveBeenCalled()
+  })
 })
 
 function createResumeHarness(options: {
+  registry?: PublishingAdapterRegistry
   draftUrl?: string
   visibleUrl: string
   publicationStatus?: 'dispatched' | 'verifying' | 'result-unknown'
@@ -1620,6 +1854,7 @@ function createResumeHarness(options: {
   let currentUrl = options.visibleUrl
   const browserManager = {
     waitForAccountView: vi.fn(async () => 'tab-a'),
+    isViewVisible: vi.fn(() => true),
     getCurrentURL: vi.fn(() => currentUrl),
     navigate: vi.fn(async (_tabId: string, url: string) => {
       currentUrl = url
@@ -1715,6 +1950,7 @@ function createResumeHarness(options: {
       getPlaywrightBridge: () => playwrightBridge as never,
     },
     draftRecoveryCoordinator as never,
+    new PublishingAdapter(options.registry),
   )
   const emitPageRuntime = (identity: {
     tabId: string

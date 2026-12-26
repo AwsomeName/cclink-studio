@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Frame, Page } from 'playwright-core'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -5,6 +8,7 @@ import {
   PublishingAdapter,
   PublishingAdapterRegistry,
 } from './publishing-adapter'
+import type { PlatformPublishingAdapter } from './publishing-platform-contract'
 import { PublishingDocumentGenerationTracker } from './publishing-document-generation'
 
 function createFakePage(url: string) {
@@ -175,5 +179,162 @@ describe('PublishingDocumentGenerationTracker & PublishingAdapterRegistry (Step 
     expect(probe.pageKind).toBe('unsupported')
     expect(csdnProbe).not.toHaveBeenCalled()
     expect(zhihuProbe).not.toHaveBeenCalled()
+  })
+})
+
+describe('host adapter snapshots and image access', () => {
+  it('pins resolved adapters and availability without resetting document generations', () => {
+    const registry = new PublishingAdapterRegistry(undefined, { builtinFallback: false })
+    const builtin = new PublishingAdapterRegistry()
+    const original = builtin.get('toutiao')
+    const live = new PublishingAdapter(registry)
+    const { page, emitFrameNavigated } = createFakePage('https://www.toutiao.com/w/123')
+    registry.setExternalPackAdapters({ toutiao: original })
+    const snapshot = live.snapshot()
+    expect(snapshot.documentGeneration(page)).toBe(0)
+    emitFrameNavigated()
+    registry.setExternalPackAdapters({ csdn: builtin.get('csdn') })
+    expect(snapshot.get('toutiao')).toBe(original)
+    expect(snapshot.isPlatformAvailable('toutiao')).toBe(true)
+    expect(snapshot.isPlatformAvailable('csdn')).toBe(false)
+    expect(live.get('toutiao')).not.toBe(original)
+    expect(live.isPlatformAvailable('csdn')).toBe(true)
+    expect(live.documentGeneration(page)).toBe(1)
+  })
+
+  it('binds one host-approved path for a direct registry upload, even for external adapters', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'publishing-paste-'))
+    try {
+      const file = join(dir, 'cover.png')
+      await writeFile(file, 'authorized')
+      const registry = new PublishingAdapterRegistry()
+      registry.setExternalPackAdapters({
+        juejin: Object.freeze<PlatformPublishingAdapter>({
+          platformId: 'juejin',
+          probe: vi.fn(),
+          probeDraftList: vi.fn(),
+          verifyBody: vi.fn(),
+          async uploadImage(_page, input, permit) {
+            const read = input.readImageBytes!
+            ;(input.paths as string[])[0] = join(dir, 'other.png')
+            expect(Buffer.from(await read()).toString()).toBe('authorized')
+            await expect(read()).rejects.toThrow('已使用')
+            permit()
+            return { dispatched: 'paste', uploadVerified: false }
+          },
+        }),
+      })
+      const permit = vi.fn()
+      const paths = [file]
+      const { page } = createFakePage('https://juejin.cn/editor/drafts/123')
+      const result = await registry.get('juejin').uploadImage!(
+        page,
+        { selector: '.CodeMirror', paths },
+        permit,
+      )
+      expect(paths).toEqual([file])
+      expect(result).toEqual({ dispatched: 'paste', uploadVerified: false })
+      expect(permit).toHaveBeenCalledOnce()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects changed Bilibili sources and expires unused readers when the probe returns', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'publishing-preview-'))
+    try {
+      const sourcePath = join(dir, 'cover.png')
+      await writeFile(sourcePath, 'authorized')
+      const { page } = createFakePage('https://t.bilibili.com/')
+      const registry = new PublishingAdapterRegistry()
+      let unused!: () => Promise<Uint8Array>
+      vi.spyOn(registry.get('bilibili'), 'probe').mockImplementation(
+        async (_page, _fields, _draft, assets) => {
+          const [local, changed, remote, pending] = assets!
+          expect(Buffer.from(await local.readImageBytes!()).toString()).toBe('authorized')
+          await expect(changed.readImageBytes!()).rejects.toThrow('已变化')
+          expect(remote.readImageBytes).toBeUndefined()
+          unused = pending.readImageBytes!
+          throw new Error('probe interrupted')
+        },
+      )
+      await expect(
+        new PublishingAdapter(registry).probe(
+          page,
+          undefined,
+          undefined,
+          [{ sourcePath }, { sourcePath, size: 1 }, { sourcePath, kind: 'remote' }, { sourcePath }],
+          'bilibili',
+        ),
+      ).rejects.toThrow('probe interrupted')
+      await expect(unused()).rejects.toThrow('已过期')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects Juejin upload when frozen size or modifiedAt mismatches replaced file and expires read racing with scope exit', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'publishing-frozen-check-'))
+    try {
+      const file = join(dir, 'diagram.png')
+      await writeFile(file, 'original-content')
+      const registry = new PublishingAdapterRegistry()
+      const permit = vi.fn()
+      const { page } = createFakePage('https://juejin.cn/editor/drafts/456')
+
+      registry.setExternalPackAdapters({
+        juejin: Object.freeze<PlatformPublishingAdapter>({
+          platformId: 'juejin',
+          probe: vi.fn(),
+          probeDraftList: vi.fn(),
+          verifyBody: vi.fn(),
+          async uploadImage(_page, input) {
+            await input.readImageBytes!()
+            return { dispatched: 'paste', uploadVerified: false }
+          },
+        }),
+      })
+
+      // Frozen metadata says size=5, actual file is 16 bytes -> must reject before paste.
+      await expect(
+        registry.get('juejin').uploadImage!(
+          page,
+          { selector: '.CodeMirror', paths: [file], size: 5, modifiedAt: 1 },
+          permit,
+        ),
+      ).rejects.toThrow('冻结图片不可用或已变化')
+      // Same size (16 bytes) but mismatched modifiedAt -> must also reject before paste.
+      await expect(
+        registry.get('juejin').uploadImage!(
+          page,
+          { selector: '.CodeMirror', paths: [file], size: 16, modifiedAt: 1 },
+          permit,
+        ),
+      ).rejects.toThrow('冻结图片不可用或已变化')
+      expect(permit).not.toHaveBeenCalled()
+
+      // Expiration check after close: firing read without awaiting inside outer scope must reject once outer scope ends.
+      let leakedRead: Promise<Uint8Array> | undefined
+      registry.setExternalPackAdapters({
+        juejin: Object.freeze<PlatformPublishingAdapter>({
+          platformId: 'juejin',
+          probe: vi.fn(),
+          probeDraftList: vi.fn(),
+          verifyBody: vi.fn(),
+          async uploadImage(_page, input) {
+            leakedRead = input.readImageBytes!()
+            return { dispatched: 'paste', uploadVerified: false }
+          },
+        }),
+      })
+      await registry.get('juejin').uploadImage!(
+        page,
+        { selector: '.CodeMirror', paths: [file] },
+        permit,
+      )
+      await expect(leakedRead!).rejects.toThrow('已过期')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

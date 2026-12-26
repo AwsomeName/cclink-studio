@@ -118,11 +118,20 @@ export interface PlatformFrameBodyWriteInput {
 export interface PlatformImageUploadInput {
   readonly selector: string
   readonly paths: readonly string[]
+  readonly size?: number
+  readonly modifiedAt?: number
+  /** One-shot read of the single host-authorized paste image. No path argument. */
+  readonly readImageBytes?: () => Promise<Uint8Array>
 }
 
 export interface PlatformImageSource {
   readonly sourcePath: string
   readonly platformUrl?: string
+  readonly kind?: 'local' | 'remote'
+  readonly size?: number
+  readonly modifiedAt?: number
+  /** Only supplied for native preview matching, bound to this specific frozen asset. */
+  readonly readImageBytes?: () => Promise<Uint8Array>
 }
 
 export interface PlatformControlSelectors {

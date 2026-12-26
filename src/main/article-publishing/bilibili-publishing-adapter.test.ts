@@ -6,9 +6,6 @@ import {
   BILIBILI_IMAGE_OPEN,
   bilibiliPublishingTitle,
 } from './platforms/bilibili/bilibili-publishing-adapter'
-vi.mock('node:fs/promises', () => ({
-  readFile: vi.fn(async () => Buffer.from('frozen-image-bytes')),
-}))
 
 describe('B站 visible dynamic facts', () => {
   it('derives the deterministic 20-character platform title', () => {
@@ -149,6 +146,7 @@ describe('B站 visible dynamic facts', () => {
       }
       const source = {
         sourcePath: '/authorized/cover.png',
+        readImageBytes: async () => Buffer.from('frozen-image-bytes'),
         platformUrl:
           mode === 'missing-receipt' ? undefined : 'https://i0.hdslb.com/bfs/new_dyn/cover.png',
       }

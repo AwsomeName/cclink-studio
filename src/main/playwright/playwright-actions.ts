@@ -29,6 +29,7 @@ export async function executePlaywrightAction(
   bridge?: PlaywrightBridge,
   assertDispatchStillCurrent?: () => void,
   trustedArticleBodyHtml?: string,
+  frozenUploadAsset?: { sourcePath: string; size?: number; modifiedAt?: number },
 ): Promise<any> {
   const controls = () => (bridge!.onDemand ? bridge!.getViewActions(page) : bridge!)
   if (bridge?.onDemand && ['getCookies', 'setCookie', 'clearCookies'].includes(action.type))
@@ -285,8 +286,18 @@ export async function executePlaywrightAction(
       }
       if (new URL(page!.url()).origin === 'https://juejin.cn' && selector === '.CodeMirror') {
         const juejin = getDefaultPublishingAdapterRegistry().get('juejin')
-        return await juejin.uploadImage!(page!, { selector, paths }, () =>
-          assertDispatchStillCurrent?.(),
+        if (frozenUploadAsset && frozenUploadAsset.sourcePath !== paths[0]) {
+          throw new Error('上传图片路径与冻结资产不一致')
+        }
+        return await juejin.uploadImage!(
+          page!,
+          {
+            selector,
+            paths,
+            size: frozenUploadAsset?.size,
+            modifiedAt: frozenUploadAsset?.modifiedAt,
+          },
+          () => assertDispatchStillCurrent?.(),
         )
       }
       const locator = page!.locator(selector)

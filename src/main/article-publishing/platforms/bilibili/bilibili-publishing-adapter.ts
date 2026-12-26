@@ -1,5 +1,5 @@
 import type { Page } from 'playwright-core'
-import { readFile } from 'node:fs/promises'
+import type { PlatformImageSource } from '../../publishing-platform-contract'
 import type {
   PublishingDraftListProbe as CsdnDraftListProbe,
   PublishingPageProbe as CsdnPageProbe,
@@ -21,10 +21,7 @@ export const BILIBILI_TITLE = 'input[placeholder="好的标题更容易获得支
 export const BILIBILI_BODY = 'div[placeholder="有什么想和大家分享的？"]'
 export const BILIBILI_IMAGE_OPEN = 'div.bili-dyn-publishing__tools__item.pic'
 export const BILIBILI_IMAGE_ADD = 'div.bili-pics-uploader__add'
-export interface BilibiliImageSource {
-  sourcePath: string
-  platformUrl?: string
-}
+export type BilibiliImageSource = PlatformImageSource
 
 /** Only the native, visible dynamic composer. A temporary editor is not a saved draft. */
 export async function readBilibiliComposer(
@@ -194,7 +191,14 @@ export async function readBilibiliComposer(
   // guessed CDN address or Agent report can establish this correspondence.
   const { previews = [], ...facts } = live
   const sources = previews.length
-    ? await Promise.all(assets.map(async (a) => ({ ...a, bytes: await readFile(a.sourcePath) })))
+    ? await Promise.all(
+        assets
+          .filter((asset) => asset.kind !== 'remote')
+          .map(async (asset) => {
+            if (!asset.readImageBytes) throw new Error('缺少宿主冻结图片读取许可')
+            return { ...asset, bytes: Buffer.from(await asset.readImageBytes()) }
+          }),
+      )
     : []
   const images = previews.length
     ? previews.map((preview) => {

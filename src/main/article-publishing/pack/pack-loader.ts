@@ -23,10 +23,8 @@ import {
 const ALLOWED_PACK_BUILTIN_MODULES = new Set([
   'buffer',
   'crypto',
-  'fs/promises',
   'node:buffer',
   'node:crypto',
-  'node:fs/promises',
   'node:path',
   'node:url',
   'node:util',
