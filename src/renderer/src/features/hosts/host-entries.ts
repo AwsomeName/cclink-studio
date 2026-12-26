@@ -9,11 +9,7 @@ import {
   type RemoteWorkspaceRef,
 } from '@shared/workspace-ref'
 import { isFixedSpacePath } from '@shared/fixed-spaces'
-import type {
-  AndroidTransport,
-  KnownAndroidDevice,
-  PhysicalDevice,
-} from '@shared/ipc/android'
+import type { AndroidTransport, KnownAndroidDevice, PhysicalDevice } from '@shared/ipc/android'
 import { useAndroidStore } from '../../stores/android-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
@@ -217,8 +213,7 @@ export function buildHostEntries(sources: Sources): HostEntry[] {
           ? '待授权 · USB'
           : '离线'
     const fallbackName =
-      device.model?.trim() ||
-      (state === 'unauthorized' ? `Android 设备（待授权）` : device.serial)
+      device.model?.trim() || (state === 'unauthorized' ? `Android 设备（待授权）` : device.serial)
     entries.push({
       id: 'android:' + device.serial,
       name: known?.name || fallbackName,

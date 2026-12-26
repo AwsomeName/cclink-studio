@@ -2,6 +2,7 @@ import { useLayoutEffect } from 'react'
 import { create } from 'zustand'
 import type {
   ProductDefineAction,
+  ProductDefineActionInput,
   ProductDefineResult,
   ProductNode,
   ProductScan,
@@ -248,7 +249,7 @@ function startSession(root: string, tabId: string, generation: number) {
     },
   )
   const onDefineAction = async (
-    payload: Omit<ProductDefineAction, 'workspacePath'>,
+    payload: ProductDefineActionInput,
   ): Promise<ProductDefineResult | null> => {
     const state = useProduct.getState()
     if (!current() || state.actionBusy || state.checking) return null

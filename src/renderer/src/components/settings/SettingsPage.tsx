@@ -885,14 +885,14 @@ export function SettingsPage({
                   ref={activeSection === section.id ? revealSettingsItem : undefined}
                   className={`settings-nav-item ${activeSection === section.id ? 'active' : ''}`}
                   disabled={
-                [
-                  'connections',
-                  'git-backup',
-                  'provider-keys',
-                  'agent-models',
-                  'search-service',
-                ].includes(activeSection) && connectionsBusy
-              }
+                    [
+                      'connections',
+                      'git-backup',
+                      'provider-keys',
+                      'agent-models',
+                      'search-service',
+                    ].includes(activeSection) && connectionsBusy
+                  }
                   onClick={() => {
                     // 重复点击当前栏目时保留已选服务和正在编辑的表单。
                     if (section.id === activeSection) return
@@ -1174,7 +1174,7 @@ export function SettingsPage({
                   >
                     {claudeRuntimeStatus?.active
                       ? `${claudeRuntimeStatus.state} · ${claudeRuntimeStatus.active.source}`
-                      : claudeRuntimeStatus?.state ?? '未检测'}
+                      : (claudeRuntimeStatus?.state ?? '未检测')}
                   </span>
                 </summary>
                 <div className="mc-adv-box-body">
@@ -1188,7 +1188,8 @@ export function SettingsPage({
                         <div className="settings-label">
                           <span>Claude Code 运行时</span>
                           <span className="settings-description">
-                            所有运行时均使用 Studio 独立配置和 API Key，不读取或修改本机 Claude 登录。
+                            所有运行时均使用 Studio 独立配置和 API Key，不读取或修改本机 Claude
+                            登录。
                           </span>
                         </div>
                         <div className="settings-control">
@@ -1233,7 +1234,9 @@ export function SettingsPage({
                         >
                           <div className="settings-label">
                             <span>自定义可执行文件</span>
-                            <span className="settings-description">必须是可执行文件的绝对路径。</span>
+                            <span className="settings-description">
+                              必须是可执行文件的绝对路径。
+                            </span>
                           </div>
                           <div className="settings-control">
                             <input
@@ -1287,11 +1290,15 @@ export function SettingsPage({
                         )}
                       </div>
                       {(secretStatus?.codexApiKeyConfigured || codexMessage) && (
-                        <div className="settings-row settings-secret-row" data-retired-codex-acp-key>
+                        <div
+                          className="settings-row settings-secret-row"
+                          data-retired-codex-acp-key
+                        >
                           <div className="settings-label">
                             <span>旧版 Codex ACP 的 API Key</span>
                             <span className="settings-description">
-                              Codex ACP 已停用，这把 Key 不再使用。Codex 现在使用本机登录，不需要它。
+                              Codex ACP 已停用，这把 Key 不再使用。Codex
+                              现在使用本机登录，不需要它。
                             </span>
                           </div>
                           <div className="settings-secret-control">
@@ -1505,8 +1512,9 @@ export function SettingsPage({
                             <div className="settings-label">
                               <span>{credential.id}</span>
                               <span className="settings-description">
-                                {credential.kind} · {credential.consumers.join('、') || '暂无消费者'}{' '}
-                                · 更新于 {credential.updatedAt ?? '未知'}
+                                {credential.kind} ·{' '}
+                                {credential.consumers.join('、') || '暂无消费者'} · 更新于{' '}
+                                {credential.updatedAt ?? '未知'}
                               </span>
                               {credential.fieldNames.map((field) => {
                                 const key = `${credential.id}:${field}`
@@ -1529,9 +1537,13 @@ export function SettingsPage({
                                     <button
                                       type="button"
                                       disabled={credentialBusy}
-                                      onClick={() => void revealCredentialField(credential.id, field)}
+                                      onClick={() =>
+                                        void revealCredentialField(credential.id, field)
+                                      }
                                     >
-                                      {revealedCredentialFields[key] === undefined ? '显示' : '隐藏'}{' '}
+                                      {revealedCredentialFields[key] === undefined
+                                        ? '显示'
+                                        : '隐藏'}{' '}
                                       {field}
                                     </button>
                                     <button

@@ -164,8 +164,8 @@ export function ConnectAndroidDialog({
     >
       {disabledByAdb && (
         <div className="hosts-notice warn" role="alert">
-          <strong>未检测到本机 adb</strong>：Studio 不会自动下载 Android SDK。请先在本机安装
-          Android Platform-Tools（macOS 可运行 <code>brew install --cask android-platform-tools</code>
+          <strong>未检测到本机 adb</strong>：Studio 不会自动下载 Android SDK。请先在本机安装 Android
+          Platform-Tools（macOS 可运行 <code>brew install --cask android-platform-tools</code>
           ），或设置 <code>ANDROID_HOME</code> 后点左侧刷新。
         </div>
       )}
@@ -292,8 +292,8 @@ export function ConnectAndroidDialog({
             </div>
             <p className="hosts-muted" style={{ margin: '6px 0 8px' }}>
               <code>tcpip 5555</code> 为无 TLS 的局域网明文端口，公共网络请优先用 Android 11+
-              无线调试。部分国产 ROM（小米 / 华为 /
-              OPPO）需开启“仅充电模式下允许 ADB 调试”，否则拔线会立即关闭 adbd。
+              无线调试。部分国产 ROM（小米 / 华为 / OPPO）需开启“仅充电模式下允许 ADB
+              调试”，否则拔线会立即关闭 adbd。
             </p>
             {usbOnline.length > 0 ? (
               <div className="hosts-form">

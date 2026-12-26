@@ -42,9 +42,7 @@ export class PhysicalDeviceManager {
   async listPhysicalDevices(): Promise<PhysicalDevice[]> {
     const devices = await this.adbBridge.listAllDevices()
     const physical = devices.filter((d) => !d.isEmulator)
-    const onlineSerials = new Set(
-      physical.filter((d) => d.state === 'device').map((d) => d.serial),
-    )
+    const onlineSerials = new Set(physical.filter((d) => d.state === 'device').map((d) => d.serial))
     for (const cachedSerial of this.metaCache.keys()) {
       if (!onlineSerials.has(cachedSerial)) this.metaCache.delete(cachedSerial)
     }

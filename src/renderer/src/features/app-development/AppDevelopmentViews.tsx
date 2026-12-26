@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
 import type {
-  ProductDefineAction,
+  ProductDefineActionInput,
   ProductDefineResult,
   ProductFeatureWorkflow,
   ProductNode,
@@ -29,9 +29,7 @@ export type AppDevelopmentViewProps = {
   via: ProductNode | null
   onSelect: (node: ProductNode, via?: ProductNode, stateName?: string | null) => void
   onSelectState?: (node: ProductNode, stateName: string, via?: ProductNode) => void
-  onDefineAction?: (
-    input: Omit<ProductDefineAction, 'workspacePath'>,
-  ) => Promise<ProductDefineResult | null>
+  onDefineAction?: (input: ProductDefineActionInput) => Promise<ProductDefineResult | null>
   onClearFeedback?: () => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void

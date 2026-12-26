@@ -197,4 +197,6 @@ export type ProductScreenState = z.infer<typeof productScreenStateSchema>
 export type ProductScreenWorkflow = z.infer<typeof productScreenWorkflowSchema>
 export type ProductFeatureWorkflow = z.infer<typeof productFeatureWorkflowSchema>
 export type ProductDefineAction = z.infer<typeof productDefineActionSchema>
+type OmitWorkspacePath<T> = T extends unknown ? Omit<T, 'workspacePath'> : never
+export type ProductDefineActionInput = OmitWorkspacePath<ProductDefineAction>
 export type ProductDefineResult = z.infer<typeof productDefineResultSchema>

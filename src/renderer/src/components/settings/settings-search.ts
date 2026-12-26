@@ -447,7 +447,8 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
     sectionId: 'provider-keys',
     label: '服务商与密钥',
     provider: 'deepseek',
-    description: 'DeepSeek 密钥可用于内置 Claude Code、本机 OpenCode 和联网搜索；含本地凭证存储维护。',
+    description:
+      'DeepSeek 密钥可用于内置 Claude Code、本机 OpenCode 和联网搜索；含本地凭证存储维护。',
     keywords: ['deepseek', '密钥', '服务商', 'key', 'api key 与连接', '凭证', '存储与高级管理'],
   },
   {

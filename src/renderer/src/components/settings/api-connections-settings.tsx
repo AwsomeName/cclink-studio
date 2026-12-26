@@ -619,243 +619,239 @@ export function ServiceConnectionForm({
           className="connections-form"
           disabled={busy || controlsBusy || !writable || confirmRemove}
         >
-            {service === 'claude' && (
-              <label>
-                模型服务商
-                <select
-                  value={provider}
-                  onChange={(event) =>
-                    change(() => {
-                      const next = event.target.value as Provider
-                      setProvider(next)
-                      setUrl(getPresetBaseUrl(next, 'anthropic'))
-                      setModel(next === 'custom' ? '' : PROVIDER_PRESETS[next].defaultModel)
-                      setManualModel(false)
-                      setSecret('')
-                    })
-                  }
-                >
-                  {SUPPORTED_AGENT_PROVIDERS.map((key) => (
-                    <option key={key} value={key}>
-                      {PROVIDER_PRESETS[key].label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {service === 'github' && (
-              <label>
-                GitHub 用户名
-                <input
-                  value={username}
-                  maxLength={39}
-                  autoComplete="off"
-                  onChange={(event) => change(() => setUsername(event.target.value))}
-                />
-              </label>
-            )}
+          {service === 'claude' && (
             <label>
-              {service === 'jimeng'
-                ? 'Access Key ID'
-                : service === 'github'
-                  ? '访问 Token'
-                  : 'API Key'}
-              <span className="connections-secret-input">
-                <input
-                  type={visible ? 'text' : 'password'}
-                  value={secret}
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={8192}
-                  placeholder={configured ? '已保存 · 输入新密钥以替换' : '输入服务商提供的密钥'}
-                  onChange={(event) => change(() => setSecret(event.target.value))}
-                />
-                <button
-                  type="button"
-                  className="settings-secondary-btn"
-                  aria-label={visible ? '隐藏输入的密钥' : '显示输入的密钥'}
-                  onClick={() => setVisible(!visible)}
-                >
-                  {visible ? '隐藏' : '显示'}
-                </button>
-              </span>
+              模型服务商
+              <select
+                value={provider}
+                onChange={(event) =>
+                  change(() => {
+                    const next = event.target.value as Provider
+                    setProvider(next)
+                    setUrl(getPresetBaseUrl(next, 'anthropic'))
+                    setModel(next === 'custom' ? '' : PROVIDER_PRESETS[next].defaultModel)
+                    setManualModel(false)
+                    setSecret('')
+                  })
+                }
+              >
+                {SUPPORTED_AGENT_PROVIDERS.map((key) => (
+                  <option key={key} value={key}>
+                    {PROVIDER_PRESETS[key].label}
+                  </option>
+                ))}
+              </select>
             </label>
-            {service === 'jimeng' && (
-              <label>
-                Secret Access Key
-                <input
-                  type={visible ? 'text' : 'password'}
-                  value={secondSecret}
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={8192}
-                  placeholder="与 Access Key ID 一起填写"
-                  onChange={(event) => change(() => setSecondSecret(event.target.value))}
-                />
-              </label>
-            )}
-            <p className="connections-field-note">
-              {targetChanged
-                ? '服务商或地址已变更，请重新填写对应的 Key。保存成功前保留原配置。'
-                : githubAccountChanged
-                  ? 'GitHub 用户名已变更，请同时填写该账号的 Token。'
-                  : '只用于当前服务；保存成功后清空明文输入。'}
-            </p>
-            {service === 'claude' && (
-              <>
-                <label>
-                  API 地址
-                  <input
-                    value={url}
-                    type="url"
-                    maxLength={2048}
-                    spellCheck={false}
-                    placeholder="服务商提供的 Anthropic 兼容地址"
-                    onChange={(event) => change(() => setUrl(event.target.value))}
-                  />
-                </label>
-                <p className="connections-field-note">
-                  当前 Claude Code 仅支持 Anthropic 兼容接口。
-                </p>
-                {provider === 'deepseek' && !manualModel ? (
-                  <div className="deepseek-models">
-                    <span>模型</span>
-                    <div
-                      className="deepseek-model-choice"
-                      role="radiogroup"
-                      aria-label="DeepSeek 模型"
-                    >
-                      {DEEPSEEK_MODELS.map((option) => (
-                        <button
-                          key={option.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={model === option.id}
-                          className={model === option.id ? 'active' : ''}
-                          onClick={() => change(() => setModel(option.id))}
-                        >
-                          <strong>
-                            {option.id}
-                            {option.recommended && <em>推荐</em>}
-                          </strong>
-                          <ul>
-                            {option.points.map((point) => (
-                              <li key={point}>{point}</li>
-                            ))}
-                          </ul>
-                        </button>
-                      ))}
-                    </div>
-                    <p className="connections-field-note">
-                      也可以填其他 DeepSeek 支持的模型 ID。
-                      <button
-                        type="button"
-                        className="connections-inline-link"
-                        onClick={() => setManualModel(true)}
-                      >
-                        手动填写
-                      </button>
-                    </p>
-                  </div>
-                ) : (
-                  <label>
-                    模型名称
-                    <input
-                      value={model}
-                      maxLength={256}
-                      spellCheck={false}
-                      placeholder="服务商支持的模型 ID"
-                      onChange={(event) => change(() => setModel(event.target.value))}
-                    />
-                  </label>
-                )}
-                {provider === 'deepseek' &&
-                  settings.provider === 'deepseek' &&
-                  LEGACY_DEEPSEEK_MODELS.has(settings.modelName) &&
-                  model === settings.modelName && (
-                    <div className="deepseek-legacy" role="status">
-                      你之前保存的模型是 <code>{settings.modelName}</code>
-                      ，DeepSeek 当前文档已不再列出它。建议改为 <code>deepseek-flash</code>
-                      ，保存后重新验证。
-                      <button
-                        type="button"
-                        className="settings-secondary-btn"
-                        onClick={() =>
-                          change(() => {
-                            setModel('deepseek-flash')
-                            setManualModel(false)
-                          })
-                        }
-                      >
-                        改为 deepseek-flash
-                      </button>
-                    </div>
-                  )}
-              </>
-            )}
-          </fieldset>
-          <p className="connections-usage">{item.usage}</p>
-          {!writable && (
-            <p className="connections-feedback error" role="alert">
-              {storageStatus?.status === 'conflict'
-                ? '凭证文件已被外部修改。请在「服务商与密钥 → 本地凭证存储与高级维护」重新加载后再保存。'
-                : storageStatus?.message ||
-                  (storageStatus
-                    ? '本地凭证存储不可写，请检查存储状态。'
-                    : '正在读取本地凭证状态…')}
-            </p>
           )}
-          {feedback && (
-            <div
-              className={`connections-feedback ${feedback.kind === 'error' ? 'error' : verified ? 'success' : ''}`}
-              role={feedback.kind === 'error' ? 'alert' : 'status'}
-            >
-              <strong>
-                {verified
-                  ? '验证通过'
-                  : feedback.kind === 'verified'
-                    ? '配置已变更，请重新验证'
-                    : feedback.kind === 'error'
-                      ? '操作未完成'
-                      : feedback.kind === 'deleted'
-                        ? '已删除'
-                        : '已保存'}
-              </strong>
-              <p>
-                {feedback.kind !== 'verified' || verified
-                  ? feedback.message
-                  : '之前的验证结果不适用于当前配置。'}
-              </p>
-              {verified && service === 'claude' && (
-                <button type="button" className="settings-secondary-btn" onClick={startClaude}>
-                  新建 Claude Code 会话
-                </button>
-              )}
-              {feedback.runtimeMissing && (
-                <button type="button" className="settings-secondary-btn" onClick={onComponents}>
-                  前往组件管理
-                </button>
-              )}
-            </div>
+          {service === 'github' && (
+            <label>
+              GitHub 用户名
+              <input
+                value={username}
+                maxLength={39}
+                autoComplete="off"
+                onChange={(event) => change(() => setUsername(event.target.value))}
+              />
+            </label>
+          )}
+          <label>
+            {service === 'jimeng'
+              ? 'Access Key ID'
+              : service === 'github'
+                ? '访问 Token'
+                : 'API Key'}
+            <span className="connections-secret-input">
+              <input
+                type={visible ? 'text' : 'password'}
+                value={secret}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={8192}
+                placeholder={configured ? '已保存 · 输入新密钥以替换' : '输入服务商提供的密钥'}
+                onChange={(event) => change(() => setSecret(event.target.value))}
+              />
+              <button
+                type="button"
+                className="settings-secondary-btn"
+                aria-label={visible ? '隐藏输入的密钥' : '显示输入的密钥'}
+                onClick={() => setVisible(!visible)}
+              >
+                {visible ? '隐藏' : '显示'}
+              </button>
+            </span>
+          </label>
+          {service === 'jimeng' && (
+            <label>
+              Secret Access Key
+              <input
+                type={visible ? 'text' : 'password'}
+                value={secondSecret}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={8192}
+                placeholder="与 Access Key ID 一起填写"
+                onChange={(event) => change(() => setSecondSecret(event.target.value))}
+              />
+            </label>
           )}
           <p className="connections-field-note">
-            {service === 'claude'
-              ? '验证使用当前运行环境和模型发送一次最小请求，可能产生少量费用。'
-              : canTest
-                ? '验证只检查账号认证，不创建或修改远端仓库。'
-                : '当前无独立连接测试。保存只代表密钥已记录，请到对应功能实际使用。'}
+            {targetChanged
+              ? '服务商或地址已变更，请重新填写对应的 Key。保存成功前保留原配置。'
+              : githubAccountChanged
+                ? 'GitHub 用户名已变更，请同时填写该账号的 Token。'
+                : '只用于当前服务；保存成功后清空明文输入。'}
           </p>
-          {service === 'claude' && !hideRuntimeDetails && runtimeSettings && (
-            <details className="connections-advanced">
-              <summary>运行环境与兼容设置</summary>
-              <fieldset className="connections-storage-controls" disabled={busy || controlsBusy}>
-                {runtimeSettings}
-              </fieldset>
-              <button type="button" className="settings-secondary-btn" onClick={onComponents}>
-                安装或管理运行组件
-              </button>
-            </details>
+          {service === 'claude' && (
+            <>
+              <label>
+                API 地址
+                <input
+                  value={url}
+                  type="url"
+                  maxLength={2048}
+                  spellCheck={false}
+                  placeholder="服务商提供的 Anthropic 兼容地址"
+                  onChange={(event) => change(() => setUrl(event.target.value))}
+                />
+              </label>
+              <p className="connections-field-note">当前 Claude Code 仅支持 Anthropic 兼容接口。</p>
+              {provider === 'deepseek' && !manualModel ? (
+                <div className="deepseek-models">
+                  <span>模型</span>
+                  <div
+                    className="deepseek-model-choice"
+                    role="radiogroup"
+                    aria-label="DeepSeek 模型"
+                  >
+                    {DEEPSEEK_MODELS.map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={model === option.id}
+                        className={model === option.id ? 'active' : ''}
+                        onClick={() => change(() => setModel(option.id))}
+                      >
+                        <strong>
+                          {option.id}
+                          {option.recommended && <em>推荐</em>}
+                        </strong>
+                        <ul>
+                          {option.points.map((point) => (
+                            <li key={point}>{point}</li>
+                          ))}
+                        </ul>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="connections-field-note">
+                    也可以填其他 DeepSeek 支持的模型 ID。
+                    <button
+                      type="button"
+                      className="connections-inline-link"
+                      onClick={() => setManualModel(true)}
+                    >
+                      手动填写
+                    </button>
+                  </p>
+                </div>
+              ) : (
+                <label>
+                  模型名称
+                  <input
+                    value={model}
+                    maxLength={256}
+                    spellCheck={false}
+                    placeholder="服务商支持的模型 ID"
+                    onChange={(event) => change(() => setModel(event.target.value))}
+                  />
+                </label>
+              )}
+              {provider === 'deepseek' &&
+                settings.provider === 'deepseek' &&
+                LEGACY_DEEPSEEK_MODELS.has(settings.modelName) &&
+                model === settings.modelName && (
+                  <div className="deepseek-legacy" role="status">
+                    你之前保存的模型是 <code>{settings.modelName}</code>
+                    ，DeepSeek 当前文档已不再列出它。建议改为 <code>deepseek-flash</code>
+                    ，保存后重新验证。
+                    <button
+                      type="button"
+                      className="settings-secondary-btn"
+                      onClick={() =>
+                        change(() => {
+                          setModel('deepseek-flash')
+                          setManualModel(false)
+                        })
+                      }
+                    >
+                      改为 deepseek-flash
+                    </button>
+                  </div>
+                )}
+            </>
           )}
+        </fieldset>
+        <p className="connections-usage">{item.usage}</p>
+        {!writable && (
+          <p className="connections-feedback error" role="alert">
+            {storageStatus?.status === 'conflict'
+              ? '凭证文件已被外部修改。请在「服务商与密钥 → 本地凭证存储与高级维护」重新加载后再保存。'
+              : storageStatus?.message ||
+                (storageStatus ? '本地凭证存储不可写，请检查存储状态。' : '正在读取本地凭证状态…')}
+          </p>
+        )}
+        {feedback && (
+          <div
+            className={`connections-feedback ${feedback.kind === 'error' ? 'error' : verified ? 'success' : ''}`}
+            role={feedback.kind === 'error' ? 'alert' : 'status'}
+          >
+            <strong>
+              {verified
+                ? '验证通过'
+                : feedback.kind === 'verified'
+                  ? '配置已变更，请重新验证'
+                  : feedback.kind === 'error'
+                    ? '操作未完成'
+                    : feedback.kind === 'deleted'
+                      ? '已删除'
+                      : '已保存'}
+            </strong>
+            <p>
+              {feedback.kind !== 'verified' || verified
+                ? feedback.message
+                : '之前的验证结果不适用于当前配置。'}
+            </p>
+            {verified && service === 'claude' && (
+              <button type="button" className="settings-secondary-btn" onClick={startClaude}>
+                新建 Claude Code 会话
+              </button>
+            )}
+            {feedback.runtimeMissing && (
+              <button type="button" className="settings-secondary-btn" onClick={onComponents}>
+                前往组件管理
+              </button>
+            )}
+          </div>
+        )}
+        <p className="connections-field-note">
+          {service === 'claude'
+            ? '验证使用当前运行环境和模型发送一次最小请求，可能产生少量费用。'
+            : canTest
+              ? '验证只检查账号认证，不创建或修改远端仓库。'
+              : '当前无独立连接测试。保存只代表密钥已记录，请到对应功能实际使用。'}
+        </p>
+        {service === 'claude' && !hideRuntimeDetails && runtimeSettings && (
+          <details className="connections-advanced">
+            <summary>运行环境与兼容设置</summary>
+            <fieldset className="connections-storage-controls" disabled={busy || controlsBusy}>
+              {runtimeSettings}
+            </fieldset>
+            <button type="button" className="settings-secondary-btn" onClick={onComponents}>
+              安装或管理运行组件
+            </button>
+          </details>
+        )}
       </div>
       {confirmRemove && (
         <div className="mc-confirm-bar" role="alert">

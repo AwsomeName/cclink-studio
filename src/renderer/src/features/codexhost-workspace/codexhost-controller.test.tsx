@@ -483,7 +483,7 @@ it('lists sessions like a local project: status, archive, rename and opening one
       useUIStore.setState({ agentContentMode: 'list', agentArchivedOnly: true }),
     )
     await act(async () => row('s-old')!.click())
-    expect(updateSession).toHaveBeenLastCalledWith({ sessionId: 's-old', archived: false })
+    expect(updateSession).toHaveBeenCalledWith({ sessionId: 's-old', archived: false })
     expect(selected()).toBe('s-old')
     expect(useUIStore.getState().agentContentMode).toBe('chat')
   } finally {

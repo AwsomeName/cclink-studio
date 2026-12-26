@@ -334,8 +334,8 @@ export function AndroidHostOverview({
 
       {adbAvailable === false && (
         <div className="hosts-notice warn" role="alert">
-          <strong>未检测到本机 adb</strong>：SSH 与远程协作主机不受影响。安装 Android
-          Platform-Tools 后刷新即可恢复连接与投屏。
+          <strong>未检测到本机 adb</strong>：SSH 与远程协作主机不受影响。安装 Android Platform-Tools
+          后刷新即可恢复连接与投屏。
         </div>
       )}
 
@@ -421,7 +421,8 @@ export function AndroidHostOverview({
             : '当前未激活为全局活跃设备。设为活跃后右侧对话即可直接协同操作，不新增模块私有权限白名单。'}
         </p>
         <p className="hosts-muted" style={{ marginBottom: 0 }}>
-          设备列表与活跃投屏状态与「我的公司 → 手机管理」实时共用；业务 App 与全局账号的绑定仍保留在「我的公司」，不混入主机目录。
+          设备列表与活跃投屏状态与「我的公司 → 手机管理」实时共用；业务 App
+          与全局账号的绑定仍保留在「我的公司」，不混入主机目录。
         </p>
       </section>
 

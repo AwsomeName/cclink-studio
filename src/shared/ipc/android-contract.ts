@@ -60,7 +60,10 @@ export const androidHostPortSchema = z
   .trim()
   .min(3)
   .max(256)
-  .refine((value) => parseHostPort(value) !== null, '请输入有效的 IP:端口（如 192.168.31.88:43195）')
+  .refine(
+    (value) => parseHostPort(value) !== null,
+    '请输入有效的 IP:端口（如 192.168.31.88:43195）',
+  )
 
 export const androidPairingCodeSchema = z
   .string()

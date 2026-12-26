@@ -87,7 +87,11 @@ export const useAndroidStore = create<AndroidState>((set) => ({
       knownDevices: snapshot.knownDevices,
       knownDevicesNotice: snapshot.knownDevicesNotice,
       activeSerial: snapshot.activeSerial,
-      deviceMode: snapshot.activeSerial ? 'physical' : current.mirrorConnected ? current.deviceMode : null,
+      deviceMode: snapshot.activeSerial
+        ? 'physical'
+        : current.mirrorConnected
+          ? current.deviceMode
+          : null,
     })),
   reset: () => set(initialState),
 }))

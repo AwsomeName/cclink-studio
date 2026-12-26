@@ -908,6 +908,7 @@ describe('CodexHost session store', () => {
         sessionIds: string[] | 'all'
         contentOnly?: boolean
         urgent?: boolean
+        deferBackground?: boolean
       }) => void
       const listResolvers: Array<
         (value: {

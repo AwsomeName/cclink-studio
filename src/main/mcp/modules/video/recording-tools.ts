@@ -317,7 +317,7 @@ export function applyCut(
           .join('、'),
     )
   if ((cut.coverAt ?? 0) >= total) throw Error('封面超出成片范围')
-  const headPlatform = video.platforms[0] ?? project.brief.platform
+  const headPlatform = video.platforms?.[0] ?? project.brief.platform
   const existingVersions = project.versions ?? []
   const nextVersionIndex = existingVersions.length + 2
   const currentHeadLabel = video.activeVersionId?.startsWith('label:')

@@ -2,10 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 import { z } from 'zod'
-import type {
-  AndroidUpsertKnownDeviceInput,
-  KnownAndroidDevice,
-} from '../../shared/ipc/android'
+import type { AndroidUpsertKnownDeviceInput, KnownAndroidDevice } from '../../shared/ipc/android'
 import {
   androidDeviceNameSchema,
   androidDeviceNoteSchema,
