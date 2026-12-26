@@ -172,7 +172,7 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
         {item(titles.source, () => p.setPanel('source'))}
         {p.view?.rulesPath &&
           item('恢复默认生成规则', () => void p.resetRules(), p.saving || p.collecting)}
-        {p.view?.markdownPath &&
+        {(p.panel === 'rules' ? p.view?.rulesPath : p.view?.markdownPath) &&
           item('显示文件位置', () => {
             const target =
               p.panel === 'rules' && p.view?.rulesPath ? p.view.rulesPath : p.view!.markdownPath!
@@ -183,7 +183,7 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
               )
           })}
         <div className="page-bar-menu-divider" role="separator" />
-        {editable &&
+        {(editable || p.panel === 'rules') &&
           !!p.view?.policy.repos.length &&
           item(
             p.collecting
@@ -193,8 +193,9 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
               : p.view.policy.ai
                 ? 'AI 整理今日文档'
                 : '重新读取提交',
-            () => void p.collect(p.view!, true),
-            p.collecting || !day,
+            () =>
+              void (p.panel === 'rules' ? p.collectFromRules() : p.collect(p.view!, true)),
+            p.collecting || (p.panel !== 'rules' && !day),
           )}
         {item('刷新汇总资料', () => void load('refresh'), busy)}
         {item('数据来源', () => setShow(true))}
