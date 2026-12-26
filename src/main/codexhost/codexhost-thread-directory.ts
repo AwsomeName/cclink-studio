@@ -535,15 +535,19 @@ export class CodexHostThreadDirectory {
     for (const [id, row] of page.rows) {
       const previous = entry.rows.get(id)
       if (
+        !row.session.handoff &&
+        previous?.session.handoff &&
+        previous.session.harness === row.session.harness
+      ) {
+        row.session.handoff = previous.session.handoff
+        row.inspected = true
+      }
+      if (
         previous?.signature === row.signature &&
         previous.session.harness === row.session.harness &&
         previous.session.handoff === row.session.handoff
       )
         continue
-      if (previous?.session.handoff && previous.session.harness === row.session.harness) {
-        row.session.handoff = previous.session.handoff
-        row.inspected = true
-      }
       changed.push(id)
       this.setRow(entry, id, row)
     }

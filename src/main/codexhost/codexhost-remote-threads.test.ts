@@ -13,7 +13,11 @@ import type { CodexHostConnection } from './codexhost-connection-store'
 import { CodexHostSessionService } from './codexhost-session-service'
 import { CodexHostSessionStore } from './codexhost-session-store'
 import { projectSession, sessionKey } from './codexhost-session-key'
-import { isUserThread, managedWorktree } from './codexhost-thread-directory'
+import {
+  CodexHostThreadDirectory,
+  isUserThread,
+  managedWorktree,
+} from './codexhost-thread-directory'
 
 /** ADR 0058, against a Host that answers like CodexHost 0.41.0 was measured to. */
 
@@ -689,6 +693,50 @@ describe('CodexHost remote Threads', () => {
       expect(managedWorktree(tree, '/w/other')).toBeUndefined()
       expect(managedWorktree(tree + '/../../x', '/w/proj')).toBeUndefined()
       expect(managedWorktree('/w/worktrees/proj-0123456789ab/x', '/w/proj')).toBeUndefined()
+    })
+
+    it('does not re-emit spurious changes on every refresh for rows carrying an attached handoff', async () => {
+      const changed = vi.fn()
+      const call = vi.fn(async (method: string) => {
+        if (method === 'thread/list') {
+          return {
+            data: [
+              {
+                id: 'th1',
+                cwd: '/w/proj',
+                preview: 'hello',
+                createdAt: 100,
+                updatedAt: 200,
+                status: { type: 'idle' },
+              },
+            ],
+            nextCursor: null,
+          }
+        }
+        throw new CodexHostError('incompatible', 'no tree')
+      })
+      const dir = new CodexHostThreadDirectory({
+        client: () => ({ call }) as unknown as CodexHostClient,
+        reachable: () => true,
+        changed,
+        describeError: () => 'err',
+      })
+      const initial = await dir.list(MACHINE, '/w/proj')
+      expect(initial.sessions).toHaveLength(1)
+      const edge = {
+        sourceId: scoped('prev'),
+        sourceHarness: 'claude-code',
+        boundary: 1,
+        included: 1,
+        omitted: 0,
+        createdAt: 150,
+      }
+      expect(dir.attach(initial.sessions[0]!, edge)).toBe(true)
+      changed.mockClear()
+
+      const refreshed = await dir.refresh(MACHINE, '/w/proj')
+      expect(refreshed.sessions[0]?.handoff).toEqual(edge)
+      expect(changed).not.toHaveBeenCalled()
     })
   })
 })
