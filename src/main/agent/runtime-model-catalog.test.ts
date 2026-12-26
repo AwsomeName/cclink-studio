@@ -150,4 +150,38 @@ describe('RuntimeModelCatalogService', () => {
     ])
     expect(startQuery).not.toHaveBeenCalled()
   })
+
+  it('prevents an older slow probe from overwriting cache after a newer force refresh completes', async () => {
+    let resolveSlow!: (v: Awaited<ReturnType<RuntimeModelCatalogService['listModels']>>) => void
+    const probeAgy = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSlow = resolve
+          }),
+      )
+      .mockResolvedValueOnce({
+        runtimeKey: 'agy' as const,
+        status: 'ready' as const,
+        models: [{ id: 'gemini-4-carbon-high', displayName: 'Gemini Carbon (High)' }],
+        fetchedAt: 2_000,
+      })
+    const service = new RuntimeModelCatalogService({ probeAgy, now: () => 2_000 })
+
+    const slowPromise = service.listModels('agy')
+    const fresh = await service.listModels('agy', { force: true })
+    expect(fresh.models[0]?.id).toBe('gemini-4-carbon-high')
+
+    resolveSlow({
+      runtimeKey: 'agy',
+      status: 'ready',
+      models: [{ id: 'stale-model', displayName: 'Stale' }],
+      fetchedAt: 1_000,
+    })
+    await slowPromise
+
+    const cached = await service.listModels('agy')
+    expect(cached.models[0]?.id).toBe('gemini-4-carbon-high')
+  })
 })

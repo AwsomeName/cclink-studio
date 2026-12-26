@@ -336,6 +336,9 @@ export function AgentComposerToolbarView({
   const toggleMenu = (menu: ComposerMenuName): void => {
     setOpenMenu((current) => (current === menu ? null : menu))
   }
+  useEffect(() => {
+    if (!model && openMenu === 'model') setOpenMenu(null)
+  }, [model, openMenu, setOpenMenu])
 
   const roleMenu = (
     <div className="agent-composer-menu-wrap" ref={roleRefElement}>

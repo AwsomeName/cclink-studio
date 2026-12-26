@@ -8,6 +8,7 @@ interface RuntimeModelStoreState {
 }
 
 const inflight = new Map<LocalModelRuntimeKey, Promise<AgentRuntimeModelCatalog | null>>()
+const requestSeqs = new Map<LocalModelRuntimeKey, number>()
 
 export const useRuntimeModelStore = create<RuntimeModelStoreState>((set, get) => ({
   catalogs: {},
@@ -22,13 +23,17 @@ export const useRuntimeModelStore = create<RuntimeModelStoreState>((set, get) =>
     const api = window.cclinkStudio?.agent?.listModels
     if (typeof api !== 'function') return null
 
+    const seq = (requestSeqs.get(runtimeKey) ?? 0) + 1
+    requestSeqs.set(runtimeKey, seq)
     set((state) => ({ loading: { ...state.loading, [runtimeKey]: true } }))
     const task = api(runtimeKey, force ? { force: true } : undefined)
       .then((catalog) => {
-        set((state) => ({
-          catalogs: { ...state.catalogs, [runtimeKey]: catalog },
-          loading: { ...state.loading, [runtimeKey]: false },
-        }))
+        if (requestSeqs.get(runtimeKey) === seq) {
+          set((state) => ({
+            catalogs: { ...state.catalogs, [runtimeKey]: catalog },
+            loading: { ...state.loading, [runtimeKey]: false },
+          }))
+        }
         return catalog
       })
       .catch((error: unknown) => {
@@ -39,10 +44,12 @@ export const useRuntimeModelStore = create<RuntimeModelStoreState>((set, get) =>
           error: error instanceof Error ? error.message : String(error),
           fetchedAt: Date.now(),
         }
-        set((state) => ({
-          catalogs: { ...state.catalogs, [runtimeKey]: failed },
-          loading: { ...state.loading, [runtimeKey]: false },
-        }))
+        if (requestSeqs.get(runtimeKey) === seq) {
+          set((state) => ({
+            catalogs: { ...state.catalogs, [runtimeKey]: failed },
+            loading: { ...state.loading, [runtimeKey]: false },
+          }))
+        }
         return failed
       })
       .finally(() => {

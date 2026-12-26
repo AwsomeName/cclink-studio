@@ -192,14 +192,31 @@ export class AgyBackend extends AcpChatBackend {
       const requestedModel = o.modelId?.trim() || ''
       model = String(opened.configOptions?.find((c) => c.id === 'model')?.currentValue ?? '')
       if (requestedModel && requestedModel !== model) {
-        const updated = await agent.request<
-          { configOptions?: Array<{ id?: string; currentValue?: unknown }> } | undefined
-        >('session/set_config_option', {
-          sessionId,
-          configId: 'model',
-          value: requestedModel,
-        })
+        const updated = await agent
+          .request<{ configOptions?: Array<{ id?: string; currentValue?: unknown }> } | undefined>(
+            'session/set_config_option',
+            {
+              sessionId,
+              configId: 'model',
+              value: requestedModel,
+            },
+          )
+          .catch((error: unknown) => {
+            const reason = error instanceof Error ? error.message : String(error)
+            throw Error(
+              `切换 agy 模型失败（${requestedModel}）：${reason}。可在输入框模型选择器中改选其他模型或恢复“跟随工具默认”。`,
+            )
+          })
         const updatedModel = updated?.configOptions?.find((c) => c.id === 'model')?.currentValue
+        if (
+          typeof updatedModel === 'string' &&
+          updatedModel.trim() &&
+          updatedModel.trim() !== requestedModel
+        ) {
+          throw Error(
+            `agy 未接受所选模型（${requestedModel}），当前仍为 ${updatedModel}。可在输入框模型选择器中改选其他模型或恢复“跟随工具默认”。`,
+          )
+        }
         model = String(updatedModel ?? requestedModel)
       }
       signal.throwIfAborted()

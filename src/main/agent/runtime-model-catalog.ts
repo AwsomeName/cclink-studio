@@ -155,6 +155,7 @@ export function parseClaudeModelsResult(
 export class RuntimeModelCatalogService {
   private readonly cache = new Map<LocalModelRuntimeKey, AgentRuntimeModelCatalog>()
   private readonly inflight = new Map<LocalModelRuntimeKey, Promise<AgentRuntimeModelCatalog>>()
+  private readonly seq = new Map<LocalModelRuntimeKey, number>()
   private readonly now: () => number
 
   constructor(private readonly deps: RuntimeModelCatalogDeps = {}) {
@@ -178,9 +179,13 @@ export class RuntimeModelCatalogService {
     const existing = this.inflight.get(runtimeKey)
     if (existing && !force) return existing
 
+    const requestSeq = (this.seq.get(runtimeKey) ?? 0) + 1
+    this.seq.set(runtimeKey, requestSeq)
     const task = this.probe(runtimeKey)
       .then((catalog) => {
-        if (catalog.status === 'ready') this.cache.set(runtimeKey, catalog)
+        if (catalog.status === 'ready' && this.seq.get(runtimeKey) === requestSeq) {
+          this.cache.set(runtimeKey, catalog)
+        }
         return catalog
       })
       .finally(() => {
@@ -191,8 +196,13 @@ export class RuntimeModelCatalogService {
   }
 
   clearCache(runtimeKey?: LocalModelRuntimeKey): void {
-    if (runtimeKey) this.cache.delete(runtimeKey)
-    else this.cache.clear()
+    if (runtimeKey) {
+      this.cache.delete(runtimeKey)
+      this.seq.set(runtimeKey, (this.seq.get(runtimeKey) ?? 0) + 1)
+    } else {
+      this.cache.clear()
+      for (const key of this.seq.keys()) this.seq.set(key, (this.seq.get(key) ?? 0) + 1)
+    }
   }
 
   private async probe(runtimeKey: LocalModelRuntimeKey): Promise<AgentRuntimeModelCatalog> {

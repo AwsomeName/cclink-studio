@@ -64,12 +64,13 @@ export function AgentModelPicker({
     runtimeKey,
   )
 
-  const prevOpenRef = useRef(false)
-  // Fetch lazily when menu opens (auto-retrying after earlier failures), or when an ID needs its display name.
+  const prevActiveKeyRef = useRef<LocalModelRuntimeKey | null>(null)
+  // Fetch lazily when menu opens (or runtime changes while open), auto-retrying after earlier failures.
   useEffect(() => {
-    const justOpened = open && !prevOpenRef.current
-    prevOpenRef.current = open
-    if (justOpened && catalog?.status !== 'ready' && !loading) {
+    const activeKey = open ? runtimeKey : null
+    const justEntered = activeKey !== null && prevActiveKeyRef.current !== activeKey
+    prevActiveKeyRef.current = activeKey
+    if (justEntered && catalog?.status !== 'ready' && !loading) {
       void loadCatalog(runtimeKey)
       return
     }

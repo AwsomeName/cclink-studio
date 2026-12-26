@@ -132,6 +132,13 @@ describe('agy in an ordinary chat', () => {
     expect(t.result()).toContain('model=gemini-4-carbon-high')
   })
 
+  it('reports an actionable error when agy rejects a requested modelId', async () => {
+    const t = await setup()
+    await expect(t.send('STATE', 'full', { modelId: 'retired-model-x' })).rejects.toThrow(
+      /切换 agy 模型失败（retired-model-x）.*跟随工具默认/,
+    )
+  })
+
   it('keeps auto inside the project and says why, without ending the turn', async () => {
     const t = await setup()
     await t.send(call(write(join(t.project, 'a'))), 'auto')
@@ -376,8 +383,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     server = params.mcpServers[0].name
     send({ id, result: { ...(opened === 'new' ? { sessionId } : {}), configOptions: options() } })
   } else if (method === 'session/set_config_option') {
-    if (params.configId === 'model') model = params.value
-    else mode = params.value
+    if (params.configId === 'model') {
+      if (params.value === 'retired-model-x') {
+        send({ id, error: { code: -32602, message: 'unknown model' } })
+        return
+      }
+      model = params.value
+    } else mode = params.value
     send({ id, result: { configOptions: options() } })
   } else if (method === 'session/prompt') {
     prompt = id
