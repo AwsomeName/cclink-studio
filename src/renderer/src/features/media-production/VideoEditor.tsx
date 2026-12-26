@@ -325,7 +325,12 @@ export function VideoEditor({
     closeVersionTabs(root, p.id, targetVersionId)
     const fallbackSlice = resolveVersionSlice(result.project, result.fallbackVersionId)
     const rebound = result.promotedVersionId
-      ? rebindPromotedVersionTab(root, p.id, result.promotedVersionId, fallbackSlice.label)
+      ? rebindPromotedVersionTab(
+          root,
+          p.id,
+          result.promotedVersionId,
+          `${p.title} · ${fallbackSlice.label}`,
+        )
       : false
     if (targetVersionId === versionId && !rebound) {
       void openVideo(root, { id: p.id, title: p.title }, undefined, {
@@ -581,12 +586,22 @@ export function VideoEditor({
     }
     const player = video.current
     if (player) {
-      player.muted = voiceTrackMuted || Boolean(clip.audioMuted)
+      player.muted = voiceTrackMuted || Boolean(clip.audioMuted) || Boolean(speech?.url)
       if (player.currentTime >= clip.start + scene.durationSeconds - 0.03)
         player.currentTime = clip.start
       void player.play().catch(() => play(false))
     }
-  }, [playing, view?.url, index, asset?.id, offline, view?.error, voiceTrackMuted, clip.audioMuted])
+  }, [
+    playing,
+    view?.url,
+    index,
+    asset?.id,
+    offline,
+    view?.error,
+    voiceTrackMuted,
+    clip.audioMuted,
+    speech?.url,
+  ])
 
   const split = () => {
     if (!scene) return
@@ -717,6 +732,58 @@ export function VideoEditor({
                                 : '已归档'}
                           </small>
                         </button>
+                        {!absent && a.kind !== 'audio' && scenes.length < 100 && (
+                          <button
+                            type="button"
+                            className="video-icon-btn"
+                            title="追加为新片段到时间轴"
+                            onClick={() => {
+                              const newSceneId = crypto.randomUUID()
+                              const nextIndex = scenes.length
+                              const newScene: MediaProjectScene = {
+                                id: newSceneId,
+                                order: nextIndex,
+                                durationSeconds: 5,
+                                clip: { start: 0, locked: false, focus: 0.5 },
+                                narration: '',
+                                subtitle: '',
+                                visualDescription: a.fileName.replace(/\.[^.]+$/, ''),
+                                searchTerms: [],
+                                generationPrompt: '',
+                                materialKind: 'workspace',
+                                assetId: a.id,
+                              }
+                              const nextOutline = options.outline
+                                ? {
+                                    ...options.outline,
+                                    chapters: [
+                                      ...options.outline.chapters,
+                                      {
+                                        id: crypto.randomUUID(),
+                                        title: a.fileName.replace(/\.[^.]+$/, '').slice(0, 160),
+                                        summary: '',
+                                        sceneIds: [newSceneId],
+                                      },
+                                    ].slice(0, 50),
+                                  }
+                                : undefined
+                              setPreviewIndex(nextIndex)
+                              commitSlice(
+                                {
+                                  scenes: [...scenes, newScene],
+                                  settings: {
+                                    ...options,
+                                    selectedScene: nextIndex,
+                                    ...(nextOutline ? { outline: nextOutline } : {}),
+                                  },
+                                },
+                                true,
+                              )
+                            }}
+                          >
+                            +
+                          </button>
+                        )}
                         {!absent && (
                           <button
                             type="button"
@@ -1137,6 +1204,8 @@ export function VideoEditor({
           <VideoOutlineView
             project={p}
             versionLabel={slice.label}
+            platform={platform}
+            aspectRatio={ratio}
             scenes={scenes}
             assets={assets}
             outline={effectiveOutline}

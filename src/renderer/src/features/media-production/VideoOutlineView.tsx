@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import type {
+  MediaAspectRatio,
   MediaProject,
   MediaProjectAsset,
+  MediaProjectPlatform,
   MediaProjectScene,
 } from '@shared/media-production/media-project-types'
 import type {
@@ -14,6 +16,8 @@ import { MediaWorkflowPanels } from './MediaWorkflowPanels'
 export function VideoOutlineView({
   project,
   versionLabel,
+  platform,
+  aspectRatio,
   scenes,
   assets,
   outline,
@@ -38,6 +42,8 @@ export function VideoOutlineView({
 }: {
   project: MediaProject
   versionLabel: string
+  platform: MediaProjectPlatform
+  aspectRatio: MediaAspectRatio
   scenes: MediaProjectScene[]
   assets: MediaProjectAsset[]
   outline: VideoOutline
@@ -121,7 +127,11 @@ export function VideoOutlineView({
           const linked = scenes
             .map((scene, sIdx) => ({ scene, sIdx }))
             .filter(({ scene }) => chapter.sceneIds?.includes(scene.id))
-          const primaryLink = linked[0] ?? (scenes[idx] ? { scene: scenes[idx], sIdx: idx } : null)
+          const primaryLink =
+            linked[0] ??
+            (chapter.sceneIds === undefined && scenes[idx]
+              ? { scene: scenes[idx], sIdx: idx }
+              : null)
           const totalDuration =
             Math.round(linked.reduce((sum, item) => sum + item.scene.durationSeconds, 0) * 10) / 10
           const chapterReadings = readings.filter((r) =>
@@ -278,7 +288,11 @@ export function VideoOutlineView({
             </button>
           </div>
           <MediaWorkflowPanels
-            draft={{ ...project, scenes }}
+            draft={{
+              ...project,
+              scenes,
+              brief: { ...project.brief, platform, aspectRatio },
+            }}
             dirty={dirty}
             save={save}
             selectedScene={selectedScene}

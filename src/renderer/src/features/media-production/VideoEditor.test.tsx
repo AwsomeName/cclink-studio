@@ -471,4 +471,84 @@ describe('VideoEditor & PromotionalVideoSidebar v2 workbench DOM integration', (
       }),
     )
   })
+
+  it('appends a second video asset to timeline via sidebar + button and keeps empty outline chapters isolated', async () => {
+    const project = createFixtureProject()
+    const [scene1, scene2] = project.scenes
+    const secondAssetId = project.assets![1].id
+    project.video!.outline = {
+      source: 'user-authored',
+      goal: '多素材演示',
+      chapters: [
+        { id: 'ch-1', title: '第 1 幕', summary: '包含两段', sceneIds: [scene1.id, scene2.id] },
+        { id: 'ch-2', title: '第 2 幕（空章节）', summary: '', sceneIds: [] },
+      ],
+    }
+    const updateMock = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <div>
+          <PromotionalVideoSidebar
+            workspacePath={WORKSPACE}
+            workspaceRef={{ kind: 'local', path: WORKSPACE }}
+          />
+          <VideoEditor
+            project={project}
+            versionId={CURRENT_VERSION_ID}
+            isActiveTab={true}
+            directory={`${WORKSPACE}/视频/蓝牙戒指`}
+            missing={[]}
+            dirty={false}
+            busy={false}
+            error={null}
+            save={vi.fn().mockResolvedValue(true)}
+            voiceover={vi.fn().mockResolvedValue(undefined)}
+            mutate={vi.fn()}
+            update={updateMock}
+          />
+        </div>,
+      )
+    })
+
+    // 1. Click "+" button on second video asset (camera.mp4) to append a new clip directly to V1 timeline
+    const appendButtons = Array.from(
+      container.querySelectorAll('button[title="追加为新片段到时间轴"]'),
+    ) as HTMLButtonElement[]
+    expect(appendButtons).toHaveLength(2)
+    await act(async () => {
+      appendButtons[1].click()
+    })
+    expect(updateMock).toHaveBeenCalledTimes(1)
+    const [appendedProject, appendedCommit] = updateMock.mock.calls[0]
+    expect(appendedCommit).toBe(true)
+    expect(appendedProject.scenes).toHaveLength(3)
+    expect(appendedProject.scenes[2].assetId).toBe(secondAssetId)
+    expect(appendedProject.video.outline.chapters).toHaveLength(3)
+    expect(appendedProject.video.outline.chapters[2].sceneIds).toEqual([
+      appendedProject.scenes[2].id,
+    ])
+
+    // 2. Switch to Outline mode and edit the empty 2nd chapter: must NOT clobber scene-2 owned by chapter 1
+    updateMock.mockClear()
+    const outlineTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes('大纲'),
+    ) as HTMLButtonElement
+    await act(async () => {
+      outlineTab.click()
+    })
+    const textareas = Array.from(
+      container.querySelectorAll('.vo-chapter-field textarea'),
+    ) as HTMLTextAreaElement[]
+    expect(textareas).toHaveLength(2)
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    await act(async () => {
+      setter.call(textareas[1], '空章节说明')
+      textareas[1].dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(updateMock).toHaveBeenCalledTimes(1)
+    const [editedProject] = updateMock.mock.calls[0]
+    expect(editedProject.video.outline.chapters[1].summary).toBe('空章节说明')
+    expect(editedProject.scenes[1].narration).toBe(scene2.narration)
+  })
 })

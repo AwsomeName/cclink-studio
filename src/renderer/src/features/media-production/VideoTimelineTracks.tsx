@@ -170,11 +170,13 @@ export function VideoTimelineTracks({
       start,
       duration: scene.durationSeconds,
       widthPct: (scene.durationSeconds / safeTotal) * 100,
-      audioKind: hasOriginalAudio
-        ? ('original' as const)
-        : hasVoice
-          ? ('tts' as const)
-          : ('silent' as const),
+      audioKind: hasNarrationAudio
+        ? ('tts' as const)
+        : hasOriginalAudio
+          ? ('original' as const)
+          : hasVoice
+            ? ('tts' as const)
+            : ('silent' as const),
     }
   })
 
@@ -427,7 +429,7 @@ export function VideoTimelineTracks({
                 {voiceMuted
                   ? '原声/旁白已静音'
                   : hasNarrationAudio
-                    ? 'Kokoro 旁白 + 片段原声'
+                    ? 'Kokoro 本地旁白'
                     : '视频原声轨'}
               </span>
               <div className="vtl-playhead-line" style={{ left: `${playheadPercent}%` }} />
