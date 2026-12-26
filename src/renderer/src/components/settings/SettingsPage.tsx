@@ -80,8 +80,8 @@ import {
   isMediaCloudService,
 } from './api-connections-settings'
 import type { ConnectionServiceId } from './api-connections-settings'
-import './api-connections-settings.css'
 import { ProviderSettings, GoQuotaPanel } from './provider-settings'
+import './api-connections-settings.css'
 import { modelProviders, providerConsumers, type ModelProvider } from '@shared/model-connections'
 import './settings-layout.css'
 import { WebSearchUsageSection } from './model-usage/web-search-usage'
@@ -341,7 +341,10 @@ export function SettingsPage({
   const [formKey, setFormKey] = useState(0)
   useEffect(() => rememberLocation(location), [location])
   const [connectionBusy, setConnectionBusy] = useState(false)
-  const [connectionDirty, setConnectionDirty] = useState(false)
+  const [serviceFormBusy, setServiceFormBusy] = useState(false)
+  const [providerDirty, setProviderDirty] = useState(false)
+  const [serviceFormDirty, setServiceFormDirty] = useState(false)
+  const connectionDirty = providerDirty || serviceFormDirty
   const [searchQuery, setSearchQuery] = useState('')
   const [codexMessage, setCodexMessage] = useState<string | null>(null)
   const [secretStatus, setSecretStatus] = useState<SettingsSecretStatus | null>(null)
@@ -486,7 +489,8 @@ export function SettingsPage({
     if (activeSection === 'agent-models') void refreshClaudeRuntimeStatus()
   }, [activeSection, refreshClaudeRuntimeStatus])
 
-  const connectionsBusy = connectionBusy || credentialBusy || secretBusy || claudeRuntimeBusy
+  const connectionsBusy =
+    connectionBusy || serviceFormBusy || credentialBusy || secretBusy || claudeRuntimeBusy
   const [providerSyncRev, setProviderSyncRev] = useState(0)
   const [connectionsSyncRev, setConnectionsSyncRev] = useState(0)
 
@@ -789,7 +793,8 @@ export function SettingsPage({
       )
         return false
     }
-    setConnectionDirty(false)
+    setProviderDirty(false)
+    setServiceFormDirty(false)
     if (section === 'agent-models' && service !== 'claude') service = 'opencode'
     setTarget({})
     setLocation({ section, service, provider, hostTarget })
@@ -840,8 +845,13 @@ export function SettingsPage({
               type="button"
               className="settings-search-result"
               disabled={
-                (activeSection === 'connections' || activeSection === 'git-backup') &&
-                connectionsBusy
+                [
+                  'connections',
+                  'git-backup',
+                  'provider-keys',
+                  'agent-models',
+                  'search-service',
+                ].includes(activeSection) && connectionsBusy
               }
               onClick={() => {
                 navigateSettings(
@@ -875,8 +885,13 @@ export function SettingsPage({
                   ref={activeSection === section.id ? revealSettingsItem : undefined}
                   className={`settings-nav-item ${activeSection === section.id ? 'active' : ''}`}
                   disabled={
-                (activeSection === 'connections' || activeSection === 'git-backup') &&
-                connectionsBusy
+                [
+                  'connections',
+                  'git-backup',
+                  'provider-keys',
+                  'agent-models',
+                  'search-service',
+                ].includes(activeSection) && connectionsBusy
               }
                   onClick={() => {
                     // 重复点击当前栏目时保留已选服务和正在编辑的表单。
@@ -1146,7 +1161,8 @@ export function SettingsPage({
           }
           onRefresh={refreshConnections}
           onBusy={setConnectionBusy}
-          onDirty={setConnectionDirty}
+          onDirty={setProviderDirty}
+          externalDirty={serviceFormDirty}
           navigate={(section, service, provider) => {
             navigateSettings(section, service, provider)
           }}
@@ -1344,8 +1360,8 @@ export function SettingsPage({
                   onComponents={() => navigateSettings('components')}
                   hideHeading
                   hideRuntimeDetails
-                  setBusy={setConnectionBusy}
-                  setDirty={setConnectionDirty}
+                  setBusy={setServiceFormBusy}
+                  setDirty={setServiceFormDirty}
                 />
               </details>
             </div>
@@ -1619,8 +1635,8 @@ export function SettingsPage({
           service={connectionService}
           busy={connectionsBusy}
           onSelectService={(service) => navigateSettings('connections', service)}
-          onBusyChange={setConnectionBusy}
-          onDirtyChange={setConnectionDirty}
+          onBusyChange={setServiceFormBusy}
+          onDirtyChange={setServiceFormDirty}
           settings={settings}
           metadata={credentialMetadata}
           storageStatus={credentialStatus}
@@ -1763,8 +1779,9 @@ export function SettingsPage({
             storageStatus={credentialStatus}
             onRefresh={refreshConnections}
             onComponents={() => navigateSettings('components')}
-            setBusy={setConnectionBusy}
-            setDirty={setConnectionDirty}
+            refreshOnFocus
+            setBusy={setServiceFormBusy}
+            setDirty={setServiceFormDirty}
           />
         </section>
       )}

@@ -42,6 +42,7 @@ type Props = {
   onRefresh: () => Promise<void>
   onBusy: (busy: boolean) => void
   onDirty: (dirty: boolean) => void
+  externalDirty?: boolean
   claudeAdvanced?: ReactNode
   storageSettings?: ReactNode
 }
@@ -72,6 +73,7 @@ export function ProviderSettings({
   onRefresh,
   onBusy,
   onDirty,
+  externalDirty = false,
   claudeAdvanced,
   storageSettings,
 }: Props) {
@@ -401,7 +403,8 @@ export function ProviderSettings({
                     ref={f === agent ? revealSettingsItem : undefined}
                     aria-pressed={f === agent}
                     onClick={() => {
-                      if (pending && !window.confirm('放弃未确认的关联？')) return
+                      if ((pending || externalDirty) && !window.confirm('放弃未提交的输入？'))
+                        return
                       clean()
                       onSelect(f)
                     }}

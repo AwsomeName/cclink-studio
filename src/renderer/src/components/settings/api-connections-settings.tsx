@@ -296,6 +296,7 @@ export interface ServiceConnectionFormProps {
   runtimeSettings?: ReactNode
   hideHeading?: boolean
   hideRuntimeDetails?: boolean
+  refreshOnFocus?: boolean
   setBusy: (busy: boolean) => void
   setDirty: (dirty: boolean) => void
 }
@@ -311,6 +312,7 @@ export function ServiceConnectionForm({
   runtimeSettings,
   hideHeading = false,
   hideRuntimeDetails = false,
+  refreshOnFocus = false,
   setBusy: reportBusy,
   setDirty: reportDirty,
 }: ServiceConnectionFormProps): React.ReactElement {
@@ -405,8 +407,18 @@ export function ServiceConnectionForm({
     // Deliberately keyed to authoritative settings, not every edit in the draft.
   }, [settings.provider, settings.apiBaseUrl, settings.modelName, settings.gitBackupUsername])
 
+  useEffect(() => {
+    if (!refreshOnFocus) return
+    const refresh = (): void => {
+      if (!busy && !controlsBusy) void onRefresh()
+    }
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [refreshOnFocus, busy, controlsBusy, onRefresh])
+
   const change = (action: () => void): void => {
     edited.current = true
+    setConfirmRemove(false)
     action()
     setFeedback(null)
   }
@@ -423,6 +435,7 @@ export function ServiceConnectionForm({
   }
 
   const perform = async (verify: boolean): Promise<void> => {
+    setConfirmRemove(false)
     busyState(true)
     setFeedback(null)
     let saved = false
@@ -602,7 +615,10 @@ export function ServiceConnectionForm({
       )}
       <div className="connections-card-body">
         <p className="connections-description">{item.description}</p>
-        <fieldset className="connections-form" disabled={busy || controlsBusy || !writable}>
+        <fieldset
+          className="connections-form"
+          disabled={busy || controlsBusy || !writable || confirmRemove}
+        >
             {service === 'claude' && (
               <label>
                 模型服务商
@@ -873,7 +889,7 @@ export function ServiceConnectionForm({
             <button
               type="button"
               className="mc-remove mc-btn-sm"
-              disabled={busy || controlsBusy || !writable}
+              disabled={busy || controlsBusy || !writable || confirmRemove}
               onClick={() => setConfirmRemove(true)}
             >
               删除密钥
@@ -884,7 +900,7 @@ export function ServiceConnectionForm({
           <button
             type="button"
             className={canTest ? 'mc-btn-sm' : 'mc-primary mc-btn-sm'}
-            disabled={busy || controlsBusy || !writable || !valid || !dirty}
+            disabled={busy || controlsBusy || !writable || !valid || !dirty || confirmRemove}
             onClick={() => void perform(false)}
           >
             {canTest ? '仅保存' : '保存密钥'}
@@ -893,7 +909,7 @@ export function ServiceConnectionForm({
             <button
               type="button"
               className="mc-primary mc-btn-sm"
-              disabled={busy || controlsBusy || !writable || !valid}
+              disabled={busy || controlsBusy || !writable || !valid || confirmRemove}
               onClick={() => void perform(true)}
             >
               {busy ? '处理中…' : dirty || !configured ? '保存并验证' : '验证连接'}
