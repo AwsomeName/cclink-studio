@@ -1,12 +1,19 @@
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { parseDocument } from 'yaml'
-import type { ProductNode, ProductSnapshot } from '../../shared/app-development'
+import type {
+  ProductFeatureWorkflow,
+  ProductNode,
+  ProductScreenSpec,
+  ProductScreenWorkflow,
+  ProductSnapshot,
+} from '../../shared/app-development'
 import type { FileService } from './file-service'
+import { fingerprint, mockupDigest, sha256Text } from './product-digest'
 
 type ProductFiles = Pick<FileService, 'readDir' | 'readFile' | 'stat'>
 type Entry = Awaited<ReturnType<ProductFiles['readDir']>>[number]
 type YamlRecord = Record<string, unknown>
-type YamlResult = { ok: true; data: YamlRecord } | { ok: false; reason: string }
+type YamlResult = { ok: true; data: YamlRecord; raw: string } | { ok: false; reason: string }
 type IdField = { state: 'valid'; value: string } | { state: 'missing' } | { state: 'invalid' }
 type Round = { id: string; previousId: string | null }
 
@@ -15,6 +22,18 @@ interface Draft {
   node: ProductNode
   children: Draft[]
   order: string[]
+  /** 节点自声明数字排序（产品书格式常见），优先于名称排序。 */
+  numericOrder?: number
+  /** node.yaml 中声明的自有画面顺序列表。 */
+  declaredScreens?: string[]
+  /** node.yaml 中的 asks 关联映射（画面 ID -> ask 下标列表）。 */
+  askLinks?: Record<string, number[]>
+  /** 屏幕 YAML 原始内容（用于 specDigest）。 */
+  rawYaml?: string
+  /** 屏幕文件名（不含扩展名），产品书模式下可用于回退为 id。 */
+  fileStem?: string
+  /** 是否在扫描阶段因缺少 id 被暂记阻塞（若确认为产品书模式可由文件名补齐）。 */
+  missingIdInScreen?: boolean
   /** 最近的所属功能，功能节点指向自身。 */
   feature: Draft | null
   /** 身份不可靠，影响自身和全部后代。 */
@@ -23,12 +42,17 @@ interface Draft {
   roundBlocked: boolean
   /** 影响自身和引用方，例如断引用，不影响后代。 */
   selfBlocked: boolean
+  /** 该功能目录下的直接目录条目缓存，用于解析 mockups/runs/cases。 */
+  dirEntries?: Entry[]
 }
 
 const ROOT = 'product'
 const NODE_FILE = 'node.yaml'
 const PRODUCT_FILE = 'product.yaml'
 const YAML_EXT = '.yaml'
+const ALT_B_YAML_EXT = '.b.yaml'
+const SHARED_DIR = '_shared'
+
 const RESERVED = new Set([
   'screens',
   'scenes',
@@ -40,6 +64,8 @@ const RESERVED = new Set([
   'decisions',
   'batches',
   'signoffs',
+  'runs',
+  'stations',
 ])
 
 const MAX_DEPTH = 16
@@ -47,10 +73,16 @@ const MAX_ENTRIES = 10_000
 const MAX_YAML_FILES = 3_000
 const MAX_YAML_BYTES = 256 * 1024
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024
+const MAX_AUX_FILE_BYTES = 2 * 1024 * 1024
+const MAX_AUX_TOTAL_BYTES = 64 * 1024 * 1024
 const MAX_GLOBAL_ISSUES = 100
 const MAX_ID_LENGTH = 200
 const MAX_DESCRIPTION_LENGTH = 300
 const MAX_LISTED_PATHS = 10
+
+const EXISTING_DONE = '已完成（原有实现）'
+const DEV_DONE = new Set(['已完成', EXISTING_DONE])
+const DEV_PAUSED = new Set(['执行失败', '需你定'])
 
 const collator = new Intl.Collator('zh-Hans-CN', { numeric: true })
 
@@ -70,12 +102,18 @@ class ProductScanner {
   private readonly roots: Draft[] = []
   private rootOrder: string[] = []
   private productId: string | null = null
+  private productName: string | undefined
+  private hasProductYaml = false
+  private hasSharedDir = false
+  private sawBookSignals = false
+  private sawSchemaVersion = false
   private legacyLocalIds = false
   private complete = true
   private stopped = false
   private entryCount = 0
   private yamlCount = 0
   private byteCount = 0
+  private auxByteCount = 0
 
   constructor(
     private readonly files: ProductFiles,
@@ -98,7 +136,19 @@ class ProductScanner {
     const entries = await this.list(ROOT)
     if (!entries) return this.failure('无法读取 product/ 目录')
 
-    await this.readProduct(entries.find((entry) => entry.name === PRODUCT_FILE))
+    const productEntry = entries.find((entry) => entry.name === PRODUCT_FILE)
+    this.hasProductYaml = Boolean(productEntry)
+    const sharedEntry = entries.find(
+      (entry) => entry.name === SHARED_DIR && entry.type === 'directory' && !entry.symbolicLink,
+    )
+    this.hasSharedDir = Boolean(sharedEntry)
+    if (this.hasSharedDir) {
+      await this.readSharedIndex()
+    }
+
+    if (productEntry) {
+      await this.readProduct(productEntry)
+    }
     if (entries.some((entry) => entry.name === NODE_FILE)) {
       this.incomplete('product/node.yaml 位置无效，产品标识应写在 product.yaml')
     }
@@ -106,16 +156,26 @@ class ProductScanner {
     return this.finish()
   }
 
-  private async readProduct(entry: Entry | undefined): Promise<void> {
-    if (!entry) {
-      this.report('缺少 product/product.yaml，仅供临时查看')
-      return
+  private async readSharedIndex(): Promise<void> {
+    const text = await this.readAuxText(`${ROOT}/${SHARED_DIR}/index.md`)
+    if (!text) return
+    const heading = text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.startsWith('# '))
+    if (heading) {
+      const title = heading.slice(2).trim()
+      if (title) this.productName = title
     }
+  }
+
+  private async readProduct(entry: Entry): Promise<void> {
     const result = await this.readYaml(`${ROOT}/${PRODUCT_FILE}`, entry)
     if (!result.ok) {
       this.incomplete(`product/product.yaml ${result.reason}`)
       return
     }
+    if (result.data.schemaVersion !== undefined) this.sawSchemaVersion = true
     const primary = readId(result.data.id)
     const legacy = readId(result.data.productId)
     if (primary.state === 'invalid' || legacy.state === 'invalid') {
@@ -133,6 +193,11 @@ class ProductScanner {
       this.legacyLocalIds = result.data.schemaVersion === undefined
     } else {
       this.report('product/product.yaml 缺少产品标识')
+    }
+    if (typeof result.data.title === 'string' && result.data.title.trim()) {
+      this.productName = result.data.title.trim()
+    } else if (typeof result.data.name === 'string' && result.data.name.trim()) {
+      this.productName = result.data.name.trim()
     }
     const order = readOrder(result.data.order)
     if (order) this.rootOrder = order
@@ -156,18 +221,23 @@ class ProductScanner {
       const reserved = RESERVED.has(entry.name)
 
       if (entry.symbolicLink) {
-        // node.yaml 和产品根的 product.yaml 已单独诊断。
         if (entry.name === NODE_FILE || (!owner && entry.name === PRODUCT_FILE)) continue
         const message = `${childPath} 是符号链接，未扫描`
-        // 保留目录可能藏有对象或轮次身份，普通链接按约定不属于产品树。
         if (reserved) this.blockOwner(owner, message)
         else this.report(message)
         continue
       }
       if (entry.type !== 'directory') continue
-      if (entry.name.startsWith('.')) this.report(`已排除隐藏目录 ${childPath}`)
-      else if (reserved) await this.scanReserved(childPath, entry.name, owner)
-      else await this.scanDirectory(childPath, entry.name, owner, depth)
+      if (entry.name.startsWith('.')) {
+        this.report(`已排除隐藏目录 ${childPath}`)
+      } else if (!owner && entry.name === SHARED_DIR) {
+        // 共享目录（如 _shared/mockup-kit、_shared/index.md）不属于功能分组节点。
+        continue
+      } else if (reserved) {
+        await this.scanReserved(childPath, entry.name, owner)
+      } else {
+        await this.scanDirectory(childPath, entry.name, owner, depth)
+      }
     }
   }
 
@@ -188,14 +258,14 @@ class ProductScanner {
     }
 
     const draft = createDraft('group', name, path, parent)
+    draft.dirEntries = entries
     const nodeEntry = entries.find((entry) => entry.name === NODE_FILE)
     if (nodeEntry) {
-      // 类型不可读时，用功能专属目录决定显示方式，此时节点不可绑定。
       const looksLikeFeature = entries.some((entry) =>
         ['screens', 'scenes', 'rounds'].includes(entry.name),
       )
       if (looksLikeFeature) draft.node.kind = 'feature'
-      const data = await this.readIdentity(`${path}/${NODE_FILE}`, nodeEntry, draft)
+      const data = await this.readIdentity(`${path}/${NODE_FILE}`, nodeEntry, draft, false)
       if (data) {
         if (data.kind === 'group' || data.kind === 'feature') draft.node.kind = data.kind
         else blockIdentity(draft, '节点类型缺失或无效')
@@ -207,7 +277,6 @@ class ProductScanner {
     if (nodeEntry) {
       this.attach(draft, parent)
     } else if (draft.children.length > 0 || draft.node.issues.length > 0) {
-      // 下层节点有自己的标识，不因分组未登记而失去绑定。
       blockSelf(draft, '缺少 node.yaml，按下层内容推断为分组')
       this.attach(draft, parent)
     }
@@ -226,10 +295,16 @@ class ProductScanner {
     if (!structured) return
 
     const records: Entry[] = []
+    const altBRecords = new Map<string, Entry>()
     let skippedYaml = false
     for (const entry of entries) {
       if (entry.name.startsWith('.') || entry.name === NODE_FILE) continue
       const yamlLike = /\.ya?ml$/i.test(entry.name)
+      if (name === 'screens' && entry.name.endsWith(ALT_B_YAML_EXT)) {
+        const stem = entry.name.slice(0, -ALT_B_YAML_EXT.length)
+        if (stem) altBRecords.set(stem, entry)
+        continue
+      }
       if (entry.name.endsWith(YAML_EXT)) records.push(entry)
       else if (entry.symbolicLink || entry.type === 'directory' || yamlLike) {
         this.report(`${path}/${entry.name} 不是受支持的 .yaml 文件，未读取`)
@@ -243,7 +318,10 @@ class ProductScanner {
     }
     for (const entry of records) {
       if (this.stopped) return
-      await this.scanObject(path, entry, name === 'screens' ? 'screen' : 'scene', owner)
+      const kind = name === 'screens' ? 'screen' : 'scene'
+      const stem = entry.name.slice(0, -YAML_EXT.length)
+      const altBEntry = kind === 'screen' ? altBRecords.get(stem) : undefined
+      await this.scanObject(path, entry, kind, owner, altBEntry)
     }
   }
 
@@ -252,29 +330,74 @@ class ProductScanner {
     entry: Entry,
     kind: 'screen' | 'scene',
     owner: Draft | null,
+    altBEntry?: Entry,
   ): Promise<void> {
     const path = `${directory}/${entry.name}`
-    const draft = createDraft(kind, entry.name.slice(0, -YAML_EXT.length), path, owner)
-    const data = await this.readIdentity(path, entry, draft)
+    const stem = entry.name.slice(0, -YAML_EXT.length)
+    const draft = createDraft(kind, stem, path, owner)
+    draft.fileStem = stem
+    const data = await this.readIdentity(path, entry, draft, kind === 'screen')
     if (data && data.kind !== undefined && data.kind !== kind) {
       blockIdentity(draft, '节点类型与所在目录不一致')
     }
     if (owner?.node.kind !== 'feature') blockIdentity(draft, '不直接属于任何功能')
+
+    if (kind === 'screen' && data) {
+      const spec = readScreenSpec(data)
+      if (spec) draft.node.screenSpec = spec
+      if (altBEntry) {
+        const altRes = await this.readYaml(`${directory}/${altBEntry.name}`, altBEntry)
+        if (altRes.ok) {
+          const altSpec = readScreenSpec(altRes.data)
+          if (altSpec) draft.node.alternativeSpec = altSpec
+        }
+      }
+    }
     this.attach(draft, owner)
   }
 
   /** 读取节点公共字段。身份无法判定时，整个产品根的唯一性也无法证明。 */
-  private async readIdentity(path: string, entry: Entry, draft: Draft): Promise<YamlRecord | null> {
+  private async readIdentity(
+    path: string,
+    entry: Entry,
+    draft: Draft,
+    isScreen: boolean,
+  ): Promise<YamlRecord | null> {
     const result = await this.readYaml(path, entry)
     if (!result.ok) {
       this.complete = false
       blockIdentity(draft, `${entry.name} ${result.reason}`)
       return null
     }
+    draft.rawYaml = result.raw
     const { data } = result
+    if (data.schemaVersion !== undefined) this.sawSchemaVersion = true
+
+    const hasBookMeta =
+      data.schemaVersion === undefined &&
+      (typeof data.title === 'string' ||
+        typeof data.oneline === 'string' ||
+        typeof data.role === 'string' ||
+        Array.isArray(data.screens) ||
+        Array.isArray(data.refs) ||
+        typeof data.order === 'number' ||
+        Array.isArray(data.happen) ||
+        Array.isArray(data.states))
+    if (hasBookMeta) this.sawBookSignals = true
+
+    // 中文显示名优先取 title（node.yaml）或 name（screen.yaml）
+    if (typeof data.title === 'string' && data.title.trim()) {
+      draft.node.name = data.title.trim()
+    } else if (typeof data.name === 'string' && data.name.trim()) {
+      draft.node.name = data.name.trim()
+    }
+
     const id = readId(data.id)
     if (id.state === 'valid') {
       draft.node.id = id.value
+    } else if (id.state === 'missing' && isScreen) {
+      // 产品书格式的画面文件不含 id 字段，先暂记，待 finish() 判断是否由文件名推导。
+      draft.missingIdInScreen = true
     } else {
       if (id.state === 'invalid') this.complete = false
       blockIdentity(draft, id.state === 'missing' ? '缺少标识' : '标识无效')
@@ -284,13 +407,86 @@ class ProductScanner {
       blockSelf(draft, '说明正文格式无效')
     }
     draft.node.description = readDescription(data)
-    const order = readOrder(data.order)
-    if (order) draft.order = order
-    else draft.node.issues.push('order 格式无效，已按名称排序')
 
-    const references = readReferences(data.references)
+    // 兼容两种 order：字符串数组（父排子）或有限数字（子自排）
+    if (typeof data.order === 'number' && Number.isFinite(data.order)) {
+      draft.numericOrder = data.order
+    } else {
+      const order = readOrder(data.order)
+      if (order) draft.order = order
+      else draft.node.issues.push('order 格式无效，已按名称排序')
+    }
+
+    // 兼容 references（Studio 规范）与 refs（产品书格式）
+    const refSource = data.references !== undefined ? data.references : data.refs
+    const references = readReferences(refSource)
     draft.node.references = references.ids
     if (!references.valid) blockSelf(draft, '引用格式无效')
+
+    // 产品书扩展元数据（有值时才挂载，避免破坏既有严格单测的 toEqual 契约）
+    if (typeof data.oneline === 'string' && data.oneline.trim()) {
+      draft.node.oneline = data.oneline.trim()
+    }
+    if (typeof data.role === 'string' && data.role.trim()) {
+      draft.node.role = data.role.trim()
+    }
+    if (typeof data.form === 'string' && data.form.trim()) {
+      draft.node.form = data.form.trim()
+    }
+    if (Array.isArray(data.tags)) {
+      const tags = data.tags.filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+      if (tags.length > 0) draft.node.tags = tags
+    }
+    if (Array.isArray(data.principles)) {
+      const principles = data.principles
+        .filter((p): p is YamlRecord => isRecord(p))
+        .map((p) => ({
+          name: typeof p.name === 'string' ? p.name.trim() : '',
+          says: typeof p.says === 'string' ? p.says.trim() : '',
+        }))
+        .filter((p) => p.name || p.says)
+      if (principles.length > 0) draft.node.principles = principles
+    }
+    if (Array.isArray(data.asks)) {
+      const asks = data.asks
+        .map((item) => {
+          if (typeof item === 'string') return item.trim()
+          if (isRecord(item) && typeof item.text === 'string') return item.text.trim()
+          if (isRecord(item) && typeof item.q === 'string') return item.q.trim()
+          return ''
+        })
+        .filter(Boolean)
+      if (asks.length > 0) draft.node.asks = asks
+    }
+    if (Array.isArray(data.issues)) {
+      const nodeIssues = data.issues
+        .map((item) => {
+          if (typeof item === 'string' && item.trim()) return { text: item.trim() }
+          if (isRecord(item) && typeof item.text === 'string' && item.text.trim()) {
+            const at = typeof item.at === 'string' && item.at.trim() ? item.at.trim() : undefined
+            return at ? { text: item.text.trim(), at } : { text: item.text.trim() }
+          }
+          return null
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+      if (nodeIssues.length > 0) draft.node.nodeIssues = nodeIssues
+    }
+    if (Array.isArray(data.screens)) {
+      const declared = data.screens.filter(
+        (s): s is string => typeof s === 'string' && s.trim() !== '',
+      )
+      if (declared.length > 0) draft.declaredScreens = declared
+    }
+    if (isRecord(data.askLinks)) {
+      const askLinks: Record<string, number[]> = {}
+      for (const [k, v] of Object.entries(data.askLinks)) {
+        if (Array.isArray(v)) {
+          askLinks[k] = v.filter((n): n is number => typeof n === 'number' && Number.isInteger(n))
+        }
+      }
+      draft.askLinks = askLinks
+    }
+
     return data
   }
 
@@ -351,40 +547,114 @@ class ProductScanner {
     }
   }
 
-  private finish(): ProductSnapshot {
+  private async finish(): Promise<ProductSnapshot> {
     const drafts = flatten(this.roots)
+    const isBookMode =
+      !this.hasProductYaml && (this.hasSharedDir || (this.sawBookSignals && !this.sawSchemaVersion))
+
+    if (isBookMode) {
+      this.productId = `book:${basename(this.workspacePath) || 'product'}`
+      this.legacyLocalIds = true
+    } else if (!this.hasProductYaml) {
+      this.report('缺少 product/product.yaml，仅供临时查看')
+    }
+
+    // 处理未写 id 字段的画面文件：在 book 模式或所属功能已于 node.screens 显式登记时，以文件名作为 id。
+    for (const draft of drafts) {
+      if (!draft.missingIdInScreen) continue
+      const stem = draft.fileStem
+      const declared = draft.feature?.declaredScreens
+      if (stem && (isBookMode || (declared && declared.includes(stem)))) {
+        draft.node.id = stem
+      } else {
+        blockIdentity(draft, '缺少标识')
+      }
+    }
+
+    // 若功能在 node.yaml 中声明了 screens 顺序，同步到排序列表
+    for (const draft of drafts) {
+      if (draft.node.kind === 'feature' && draft.declaredScreens && draft.order.length === 0) {
+        draft.order = [...draft.declaredScreens]
+      }
+    }
+
+    // 解析各功能的 mockups HTML 与四站只读状态（仅当存在 mockups/runs/cases 目录时触发）
+    await this.enrichFeatures(drafts, isBookMode)
+
     const byId = new Map<string, Draft[]>()
+    const byScopedId = new Map<string, Draft[]>()
     for (const draft of drafts) {
       const { id } = draft.node
       if (id === null) continue
       const matches = byId.get(id)
       if (matches) matches.push(draft)
       else byId.set(id, [draft])
+
+      const fid = draft.feature?.node.id
+      if (fid && (draft.node.kind === 'screen' || draft.node.kind === 'scene')) {
+        const scoped = `${fid}/${id}`
+        const scopedMatches = byScopedId.get(scoped)
+        if (scopedMatches) scopedMatches.push(draft)
+        else byScopedId.set(scoped, [draft])
+      }
     }
 
     for (const [id, matches] of byId) {
       if (matches.length < 2) continue
-      // Only the legacy productId-only format has feature-local screen and scene IDs.
-      // A bare reference to two sources remains ambiguous in either format.
+      // 产品书模式或旧版 productId 模式下，画面/场景 ID 在所属功能内唯一即可。
+      const allLocalObjects = matches.every(
+        (m) =>
+          (m.node.kind === 'screen' || m.node.kind === 'scene') &&
+          m.feature?.node.id &&
+          byId.get(m.feature.node.id)?.length === 1,
+      )
       if (
         this.legacyLocalIds &&
-        matches.every(
-          (m) =>
-            (m.node.kind === 'screen' || m.node.kind === 'scene') &&
-            m.feature?.node.id &&
-            byId.get(m.feature.node.id)?.length === 1,
-        ) &&
+        allLocalObjects &&
         new Set(matches.map((m) => m.feature?.node.id)).size === matches.length
-      )
+      ) {
         continue
+      }
+      // 产品书模式下允许某个画面 ID 与其所属功能 ID 同名（例如 home/screens/home.yaml、workbench/screens/workbench.yaml）。
+      if (
+        isBookMode &&
+        matches.length === 2 &&
+        matches.some((m) => m.node.kind === 'feature') &&
+        matches.some(
+          (m) => (m.node.kind === 'screen' || m.node.kind === 'scene') && m.feature?.node.id === id,
+        )
+      ) {
+        continue
+      }
+      // 产品书模式下允许一个功能与不同功能的画面同名（按 featureId/screenId 区分）。
+      if (
+        isBookMode &&
+        matches.filter((m) => m.node.kind === 'feature' || m.node.kind === 'group').length <= 1 &&
+        new Set(
+          matches
+            .filter((m) => m.node.kind === 'screen' || m.node.kind === 'scene')
+            .map((m) => m.feature?.node.id),
+        ).size === matches.filter((m) => m.node.kind === 'screen' || m.node.kind === 'scene').length
+      ) {
+        continue
+      }
       const paths = matches.slice(0, MAX_LISTED_PATHS).map((draft) => draft.node.path)
       const suffix = matches.length > paths.length ? `等 ${matches.length} 处` : ''
       const message = `标识 ${id} 重复：${paths.join('、')}${suffix}`
       for (const draft of matches) blockIdentity(draft, message)
     }
+
+    const resolveReference = (target: string): Draft[] => {
+      if (target.includes('/')) {
+        return byScopedId.get(target) ?? []
+      }
+      return byId.get(target) ?? []
+    }
+
     for (const draft of drafts) {
       for (const target of draft.node.references) {
-        const count = byId.get(target)?.length ?? 0
+        const matches = resolveReference(target)
+        const count = matches.length
         if (count === 0) {
           const reason = this.complete ? '不存在' : '未找到，扫描不完整'
           blockSelf(draft, `引用目标 ${target} ${reason}`)
@@ -396,13 +666,129 @@ class ProductScanner {
 
     const blocked = new Set<Draft>()
     collectBlocked(this.roots, false, blocked)
-    blockDependents(drafts, blocked)
+    blockDependents(drafts, blocked, resolveReference)
 
     const nodes: ProductNode[] = []
-    this.emit(this.roots, this.rootOrder, blocked, nodes)
-    if (nodes.length === 0 && this.complete) return this.snapshot('empty', nodes)
+    this.emit(this.roots, this.rootOrder, blocked, nodes, '', isBookMode)
+    if (nodes.length === 0 && this.complete) return this.snapshot('empty', nodes, isBookMode)
     const ready = this.complete && this.productId !== null && blocked.size === 0
-    return this.snapshot(ready ? 'ready' : 'partial', nodes)
+    return this.snapshot(ready ? 'ready' : 'partial', nodes, isBookMode)
+  }
+
+  /** 为具备 mockups/runs/cases 的功能补充效果图路径和四站进度信息。 */
+  private async enrichFeatures(drafts: Draft[], isBookMode: boolean): Promise<void> {
+    for (const draft of drafts) {
+      if (this.stopped) return
+      if (draft.node.kind !== 'feature') continue
+      const dirEntries = draft.dirEntries ?? []
+      const hasMockups = dirEntries.some((e) => e.name === 'mockups' && e.type === 'directory')
+      const hasRuns = dirEntries.some((e) => e.name === 'runs' && e.type === 'directory')
+      const hasCases = dirEntries.some((e) => e.name === 'cases' && e.type === 'directory')
+      if (!hasMockups && !hasRuns && !hasCases && !isBookMode) continue
+
+      const screens = draft.children.filter((c) => c.node.kind === 'screen')
+      const mockupHtmlById = new Map<string, string>()
+      const altBMockupIds = new Set<string>()
+
+      if (hasMockups) {
+        const mockupEntries = await this.list(`${draft.node.path}/mockups`, false)
+        if (mockupEntries) {
+          const bDir = mockupEntries.find(
+            (e) => e.name === 'b' && e.type === 'directory' && !e.symbolicLink,
+          )
+          const bEntries = bDir ? await this.list(`${draft.node.path}/mockups/b`, false) : null
+          const bHtmlNames = new Set(
+            (bEntries ?? [])
+              .filter((e) => e.type === 'file' && !e.symbolicLink && e.name.endsWith('.html'))
+              .map((e) => e.name.slice(0, -5)),
+          )
+          const aHtmlNames = new Set(
+            mockupEntries
+              .filter((e) => e.type === 'file' && !e.symbolicLink && e.name.endsWith('.html'))
+              .map((e) => e.name.slice(0, -5)),
+          )
+
+          for (const screen of screens) {
+            const sid = screen.node.id
+            if (!sid) continue
+            if (aHtmlNames.has(sid)) {
+              const rel = `${draft.node.path}/mockups/${sid}.html`
+              screen.node.mockupPath = rel
+              if (hasRuns || isBookMode) {
+                const html = await this.readAuxText(rel)
+                if (html !== null) mockupHtmlById.set(sid, html)
+              }
+            }
+            if (bHtmlNames.has(sid)) {
+              screen.node.alternativeMockupPath = `${draft.node.path}/mockups/b/${sid}.html`
+              altBMockupIds.add(sid)
+            }
+          }
+        }
+      }
+
+      if (!isBookMode && !hasRuns && !hasCases) continue
+
+      const reviewJson = hasRuns
+        ? await this.readAuxJson(`${draft.node.path}/runs/1-define/review.json`)
+        : null
+      const devJson = hasRuns
+        ? await this.readAuxJson(`${draft.node.path}/runs/2-develop/screens.json`)
+        : null
+      const authoringJson = hasRuns
+        ? await this.readAuxJson(`${draft.node.path}/runs/3-cases/authoring.json`)
+        : null
+      const iterateScreensJson = hasRuns
+        ? await this.readAuxJson(`${draft.node.path}/runs/4-iterate/screens.json`)
+        : null
+      const iterateStationJson = hasRuns
+        ? await this.readAuxJson(`${draft.node.path}/runs/4-iterate/station.json`)
+        : null
+
+      let casesCount = 0
+      let gapsCount = 0
+      if (hasCases) {
+        const caseEntries = await this.list(`${draft.node.path}/cases`, false)
+        if (caseEntries) {
+          for (const ce of caseEntries) {
+            if (
+              ce.type === 'directory' &&
+              !ce.symbolicLink &&
+              !ce.name.startsWith('.') &&
+              ce.name !== 'materials'
+            ) {
+              casesCount += 1
+            }
+          }
+          if (caseEntries.some((ce) => ce.name === 'index.yaml' && ce.type === 'file')) {
+            const idxText = await this.readAuxText(`${draft.node.path}/cases/index.yaml`)
+            if (idxText) {
+              const parsed = parseYaml(idxText)
+              if (parsed.ok && isRecord(parsed.data.gaps)) {
+                gapsCount = Object.keys(parsed.data.gaps).length
+              } else if (parsed.ok && Array.isArray(parsed.data.gaps)) {
+                gapsCount = parsed.data.gaps.length
+              }
+            }
+          }
+        }
+      }
+
+      const featureWorkflow = computeWorkflow({
+        draft,
+        screens,
+        mockupHtmlById,
+        altBMockupIds,
+        reviewJson,
+        devJson,
+        authoringJson,
+        iterateScreensJson,
+        iterateStationJson,
+        casesCount,
+        gapsCount,
+      })
+      draft.node.featureWorkflow = featureWorkflow
+    }
   }
 
   /** 按前序输出，父节点先于子节点。 */
@@ -411,15 +797,34 @@ class ProductScanner {
     order: string[],
     blocked: Set<Draft>,
     output: ProductNode[],
+    prefixNumber: string,
+    isBookMode: boolean,
   ): void {
-    for (const draft of sortSiblings(siblings, order)) {
+    const sorted = sortSiblings(siblings, order)
+    let groupOrFeatureSeq = 0
+    let screenSeq = 0
+    for (const draft of sorted) {
       const { node, feature } = draft
       node.featureId = feature?.node.id ?? null
       node.roundId = feature?.node.roundId ?? null
       node.bindable =
         this.complete && this.productId !== null && node.id !== null && !blocked.has(draft)
+
+      let nextPrefix = prefixNumber
+      if (isBookMode) {
+        if (node.kind === 'group' || node.kind === 'feature') {
+          groupOrFeatureSeq += 1
+          const num = prefixNumber ? `${prefixNumber}.${groupOrFeatureSeq}` : `${groupOrFeatureSeq}`
+          node.number = num
+          nextPrefix = num
+        } else if (node.kind === 'screen') {
+          screenSeq += 1
+          node.screenIndex = screenSeq
+        }
+      }
+
       output.push(node)
-      this.emit(draft.children, draft.order, blocked, output)
+      this.emit(draft.children, draft.order, blocked, output, nextPrefix, isBookMode)
     }
   }
 
@@ -461,7 +866,6 @@ class ProductScanner {
 
     const file = await this.attempt(() => this.files.readFile(absolute))
     if (!file || file.encoding !== 'utf-8') return { ok: false, reason: '无法读取' }
-    // stat 之后文件可能变大，解析前按实际内容再核对。
     const bytes = Buffer.byteLength(file.content, 'utf8')
     this.byteCount += bytes
     if (this.byteCount > MAX_TOTAL_BYTES) {
@@ -470,6 +874,33 @@ class ProductScanner {
     }
     if (bytes > MAX_YAML_BYTES) return { ok: false, reason: '超过文件体积上限' }
     return parseYaml(file.content)
+  }
+
+  /** 只读读取效果图 HTML 或站内状态 JSON/Markdown，受独立限额保护，缺失返回 null。 */
+  private async readAuxText(path: string): Promise<string | null> {
+    if (this.stopped) return null
+    if (this.auxByteCount >= MAX_AUX_TOTAL_BYTES) return null
+    const absolute = this.absolute(path)
+    const info = await this.attempt(() => this.files.stat(absolute))
+    if (!info || info.type !== 'file' || info.size > MAX_AUX_FILE_BYTES) return null
+    if (this.auxByteCount + info.size > MAX_AUX_TOTAL_BYTES) return null
+    const file = await this.attempt(() => this.files.readFile(absolute))
+    if (!file || file.encoding !== 'utf-8') return null
+    const bytes = Buffer.byteLength(file.content, 'utf8')
+    if (bytes > MAX_AUX_FILE_BYTES || this.auxByteCount + bytes > MAX_AUX_TOTAL_BYTES) return null
+    this.auxByteCount += bytes
+    return file.content
+  }
+
+  private async readAuxJson(path: string): Promise<YamlRecord | null> {
+    const text = await this.readAuxText(path)
+    if (!text) return null
+    try {
+      const data: unknown = JSON.parse(text)
+      return isRecord(data) ? data : null
+    } catch {
+      return null
+    }
   }
 
   /** 普通读取失败返回 null，取消始终向外抛出。 */
@@ -520,18 +951,321 @@ class ProductScanner {
 
   private failure(message: string): ProductSnapshot {
     this.incomplete(message)
-    return this.snapshot('error', [])
+    return this.snapshot('error', [], false)
   }
 
-  private snapshot(status: ProductSnapshot['status'], nodes: ProductNode[]): ProductSnapshot {
-    return {
+  private snapshot(
+    status: ProductSnapshot['status'],
+    nodes: ProductNode[],
+    isBookMode = false,
+  ): ProductSnapshot {
+    const result: ProductSnapshot = {
       productId: this.productId,
       status,
       complete: this.complete,
       nodes,
       issues: [...this.failures, ...this.notices],
     }
+    if (isBookMode) result.format = 'book'
+    if (this.productName) result.productName = this.productName
+    return result
   }
+}
+
+interface ComputeWorkflowInput {
+  draft: Draft
+  screens: Draft[]
+  mockupHtmlById: Map<string, string>
+  altBMockupIds: Set<string>
+  reviewJson: YamlRecord | null
+  devJson: YamlRecord | null
+  authoringJson: YamlRecord | null
+  iterateScreensJson: YamlRecord | null
+  iterateStationJson: YamlRecord | null
+  casesCount: number
+  gapsCount: number
+}
+
+function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
+  const {
+    draft,
+    screens,
+    mockupHtmlById,
+    altBMockupIds,
+    reviewJson,
+    devJson,
+    authoringJson,
+    iterateScreensJson,
+    iterateStationJson,
+    casesCount,
+    gapsCount,
+  } = input
+
+  const screenById = new Map<string, Draft>()
+  for (const s of screens) {
+    if (s.node.id) screenById.set(s.node.id, s)
+  }
+
+  // 分母只计自有画面：优先按 node.yaml 的 screens 数组，未声明时取实际扫描到的自有画面。
+  const screenIds =
+    draft.declaredScreens && draft.declaredScreens.length > 0
+      ? [...new Set(draft.declaredScreens)]
+      : screens.map((s) => s.node.id).filter((id): id is string => Boolean(id))
+
+  const asks = draft.node.asks ?? []
+  const reviewAsks = isRecord(reviewJson?.asks) ? reviewJson.asks : {}
+  const pendingAskIndices = new Set<number>()
+  for (let i = 0; i < asks.length; i += 1) {
+    if (!reviewAsks[String(i)]) pendingAskIndices.add(i)
+  }
+
+  const reviewScreens = isRecord(reviewJson?.screens) ? reviewJson.screens : {}
+  const jobsRecord = isRecord(devJson?.jobs) ? devJson.jobs : {}
+  const sortedJobs = Object.entries(jobsRecord)
+    .filter((entry): entry is [string, YamlRecord] => isRecord(entry[1]))
+    .sort((a, b) => {
+      const ao = typeof a[1].order === 'number' ? a[1].order : 0
+      const bo = typeof b[1].order === 'number' ? b[1].order : 0
+      return ao - bo
+    })
+
+  const latestJobByScreen = new Map<string, { jobId: string; job: YamlRecord; baseline: string }>()
+  for (const [jobId, job] of sortedJobs) {
+    const jobScreens = isRecord(job.screens) ? job.screens : {}
+    for (const [sid, baseline] of Object.entries(jobScreens)) {
+      if (typeof baseline === 'string') {
+        latestJobByScreen.set(sid, { jobId, job, baseline })
+      }
+    }
+  }
+
+  let confirmedCount = 0
+  let completedCount = 0
+  let hasPausedDev = false
+  const revisionPayload: Record<string, [string, string, string | null]> = {}
+
+  for (const sid of screenIds) {
+    const screenDraft = screenById.get(sid)
+    const html = mockupHtmlById.get(sid)
+    const digest = screenDraft?.rawYaml && html ? mockupDigest(html) : ''
+    const mark = isRecord(reviewScreens[sid]) ? reviewScreens[sid] : {}
+    const markDigest = typeof mark.digest === 'string' ? mark.digest : ''
+    const markConfirmation = typeof mark.confirmation === 'string' ? mark.confirmation : null
+    const hasAlternativeB = Boolean(screenDraft?.node.alternativeSpec) || altBMockupIds.has(sid)
+    const confirmed = Boolean(digest && markDigest === digest && !hasAlternativeB)
+
+    const latest = latestJobByScreen.get(sid)
+    let devStatus = '未开始'
+    const jobId = latest?.jobId ?? ''
+    if (latest) {
+      const rawStatus = typeof latest.job.status === 'string' ? latest.job.status : '未开始'
+      const detail = typeof latest.job.detail === 'string' ? latest.job.detail : ''
+      devStatus =
+        rawStatus === '需你定' &&
+        !('canResumeDraft' in latest.job) &&
+        detail.includes('命令执行失败')
+          ? '执行失败'
+          : rawStatus
+      if (DEV_DONE.has(devStatus)) {
+        const outcomes = isRecord(latest.job.outcomes) ? latest.job.outcomes : {}
+        if (typeof outcomes[sid] === 'string') devStatus = outcomes[sid]
+      }
+      if (DEV_DONE.has(devStatus)) {
+        const jobSpecs = isRecord(latest.job.specs) ? latest.job.specs : {}
+        const jobConfs = isRecord(latest.job.confirmations) ? latest.job.confirmations : {}
+        const currentSpecDigest = screenDraft?.rawYaml ? sha256Text(screenDraft.rawYaml) : ''
+        const specMismatch =
+          typeof jobSpecs[sid] === 'string' && jobSpecs[sid] !== currentSpecDigest
+        const confMismatch = typeof jobConfs[sid] === 'string' && jobConfs[sid] !== markConfirmation
+        if (digest !== latest.baseline || !confirmed || specMismatch || confMismatch) {
+          devStatus = '需重开发'
+        }
+      }
+    }
+
+    const stale = Boolean(markDigest && !confirmed)
+    const design: ProductScreenWorkflow['design'] = hasAlternativeB
+      ? '挑 A/B'
+      : confirmed
+        ? '已定'
+        : stale || devStatus === '需重开发'
+          ? '需重定'
+          : '未定'
+
+    const badgeMap: Record<string, string> = {
+      排队中: '排队',
+      开发中: '开发中',
+      待审查: '待审',
+      需你定: '需你定',
+      执行失败: '执行失败',
+      已取消: '已取消',
+      已完成: '✓ 已开发',
+      [EXISTING_DONE]: '✓ 原有实现',
+    }
+    let badge = badgeMap[devStatus] ?? design
+    if (confirmed && devStatus === '需重开发') badge = '需重开发'
+
+    if (confirmed) confirmedCount += 1
+    if (DEV_DONE.has(devStatus)) completedCount += 1
+    if (DEV_PAUSED.has(devStatus)) hasPausedDev = true
+
+    revisionPayload[sid] = [digest, jobId, markConfirmation]
+
+    if (screenDraft) {
+      screenDraft.node.screenWorkflow = {
+        design,
+        development: devStatus,
+        badge,
+        confirmed,
+        hasAlternativeB,
+        ...(digest ? { digest } : {}),
+      }
+    }
+  }
+
+  const total = screenIds.length
+  const pendingAsks = pendingAskIndices.size
+  const designDone = total > 0 && confirmedCount === total && pendingAsks === 0
+  const revision = fingerprint(revisionPayload)
+  const verifiedRevision =
+    typeof devJson?.verifiedRevision === 'string' ? devJson.verifiedRevision : ''
+  const developmentDone = designDone && completedCount === total && verifiedRevision === revision
+
+  // 用例确认与最终签收
+  const iterateConfirmed = isRecord(iterateScreensJson?.confirmed)
+    ? iterateScreensJson.confirmed
+    : null
+  const casesConfirmed =
+    developmentDone &&
+    casesCount > 0 &&
+    gapsCount === 0 &&
+    Boolean(iterateConfirmed && Object.keys(iterateConfirmed).length > 0)
+  const casesStatus = typeof authoringJson?.status === 'string' ? authoringJson.status : undefined
+  const iterateStatus =
+    typeof iterateStationJson?.status === 'string' ? iterateStationJson.status : undefined
+  const finalSigned = Boolean(iterateScreensJson?.final && isRecord(iterateScreensJson.final))
+
+  let badgeText: string
+  let badgeTone: ProductFeatureWorkflow['badgeTone']
+  if (pendingAsks > 0) {
+    badgeText = `待你定 ${pendingAsks}`
+    badgeTone = 'warn'
+  } else if (total === 0) {
+    badgeText = '缺画面'
+    badgeTone = 'muted'
+  } else {
+    const numerator = designDone ? completedCount : confirmedCount
+    badgeText = `${numerator}/${total}`
+    badgeTone = hasPausedDev ? 'warn' : developmentDone ? 'done' : 'muted'
+  }
+
+  return {
+    total,
+    confirmed: confirmedCount,
+    completed: completedCount,
+    pendingAsks,
+    designDone,
+    developmentDone,
+    casesCount,
+    gapsCount,
+    casesConfirmed,
+    ...(casesStatus ? { casesStatus } : {}),
+    ...(iterateStatus ? { iterateStatus } : {}),
+    finalSigned,
+    badgeText,
+    badgeTone,
+  }
+}
+
+function readScreenSpec(data: YamlRecord): ProductScreenSpec | undefined {
+  const by = typeof data.by === 'string' && data.by.trim() ? data.by.trim() : undefined
+  const happen = readScreenItems(data.happen)
+  const look = readScreenItems(data.look)
+  const states = readScreenStates(data.states)
+  const steps = readScreenRoutes(data.steps)
+  if (!by && happen.length === 0 && look.length === 0 && states.length === 0 && !steps) {
+    return undefined
+  }
+  return {
+    ...(by ? { by } : {}),
+    happen,
+    look,
+    states,
+    ...(steps ? { steps } : {}),
+  }
+}
+
+function readScreenItems(value: unknown): ProductScreenSpec['happen'] {
+  if (!Array.isArray(value)) return []
+  const items: ProductScreenSpec['happen'] = []
+  for (const entry of value) {
+    if (typeof entry === 'string' && entry.trim()) {
+      items.push({ text: entry.trim() })
+    } else if (isRecord(entry) && typeof entry.text === 'string' && entry.text.trim()) {
+      items.push({
+        ...(typeof entry.id === 'string' && entry.id.trim() ? { id: entry.id.trim() } : {}),
+        text: entry.text.trim(),
+        ...(entry.new === true ? { isNew: true } : {}),
+      })
+    }
+  }
+  return items
+}
+
+function readScreenStates(value: unknown): ProductScreenSpec['states'] {
+  if (!Array.isArray(value)) return []
+  const states: ProductScreenSpec['states'] = []
+  for (const entry of value) {
+    if (typeof entry === 'string' && entry.trim()) {
+      states.push({ name: entry.trim() })
+    } else if (isRecord(entry) && typeof entry.name === 'string' && entry.name.trim()) {
+      const desc =
+        typeof entry.desc === 'string' && entry.desc.trim() ? entry.desc.trim() : undefined
+      states.push(desc ? { name: entry.name.trim(), desc } : { name: entry.name.trim() })
+    }
+  }
+  return states
+}
+
+function readScreenRoutes(value: unknown): ProductScreenSpec['steps'] {
+  if (!Array.isArray(value)) return undefined
+  const routes: NonNullable<ProductScreenSpec['steps']> = []
+  for (const entry of value) {
+    if (!isRecord(entry)) continue
+    const id = typeof entry.id === 'string' ? entry.id.trim() : ''
+    const title = typeof entry.title === 'string' ? entry.title.trim() : ''
+    if (!id && !title) continue
+    const rawItems = Array.isArray(entry.items) ? entry.items : []
+    const items = rawItems
+      .filter((it): it is YamlRecord => isRecord(it))
+      .map((it, idx) => ({
+        id: typeof it.id === 'string' && it.id.trim() ? it.id.trim() : `step-${idx + 1}`,
+        ...(typeof it.state === 'string' && it.state.trim() ? { state: it.state.trim() } : {}),
+        ...(typeof it.target === 'string' && it.target.trim() ? { target: it.target.trim() } : {}),
+        ...(typeof it.action === 'string' && it.action.trim() ? { action: it.action.trim() } : {}),
+        ...(typeof it.caption === 'string' && it.caption.trim()
+          ? { caption: it.caption.trim() }
+          : {}),
+        ...(typeof it.expect === 'string' && it.expect.trim() ? { expect: it.expect.trim() } : {}),
+        ...(Array.isArray(it.happen)
+          ? { happen: it.happen.filter((h): h is string => typeof h === 'string') }
+          : {}),
+        ...(Array.isArray(it.look)
+          ? { look: it.look.filter((l): l is string => typeof l === 'string') }
+          : {}),
+        ...(typeof it.goto === 'string' && it.goto.trim() ? { goto: it.goto.trim() } : {}),
+      }))
+    routes.push({
+      id: id || title,
+      title: title || id,
+      ...(typeof entry.kind === 'string' && entry.kind.trim() ? { kind: entry.kind.trim() } : {}),
+      ...(typeof entry.preset === 'string' && entry.preset.trim()
+        ? { preset: entry.preset.trim() }
+        : {}),
+      items,
+    })
+  }
+  return routes.length > 0 ? routes : undefined
 }
 
 function createDraft(
@@ -584,21 +1318,27 @@ function collectBlocked(drafts: Draft[], ancestorBlocked: boolean, blocked: Set<
 }
 
 /** 沿引用逐级限制使用方。每个节点最多入队一次，循环引用也会终止。 */
-function blockDependents(drafts: Draft[], blocked: Set<Draft>): void {
-  const usersByTarget = new Map<string, Draft[]>()
+function blockDependents(
+  drafts: Draft[],
+  blocked: Set<Draft>,
+  resolveReference: (target: string) => Draft[],
+): void {
+  const usersByTarget = new Map<Draft, Draft[]>()
   for (const draft of drafts) {
     for (const target of draft.node.references) {
-      const users = usersByTarget.get(target)
+      const targets = resolveReference(target)
+      if (targets.length !== 1) continue
+      const targetDraft = targets[0]
+      const users = usersByTarget.get(targetDraft)
       if (users) users.push(draft)
-      else usersByTarget.set(target, [draft])
+      else usersByTarget.set(targetDraft, [draft])
     }
   }
-  // Set 迭代会继续访问循环中新加入的节点。
-  for (const { node } of blocked) {
-    if (node.id === null) continue
-    for (const user of usersByTarget.get(node.id) ?? []) {
+  for (const source of blocked) {
+    if (source.node.id === null) continue
+    for (const user of usersByTarget.get(source) ?? []) {
       if (blocked.has(user)) continue
-      blockSelf(user, `引用目标 ${node.id} 待核对`)
+      blockSelf(user, `引用目标 ${source.node.id} 待核对`)
       blocked.add(user)
     }
   }
@@ -614,11 +1354,10 @@ function parseYaml(content: string): YamlResult {
     if (document.errors.length > 0) return { ok: false, reason: '格式损坏' }
     const data: unknown = document.toJS({ maxAliasCount: 20 })
     if (!isRecord(data)) return { ok: false, reason: '内容不是字段集合' }
-    // 旧资料可能没有版本字段，按版本 1 读取。
     if (data.schemaVersion !== undefined && data.schemaVersion !== 1) {
       return { ok: false, reason: '使用了不支持的格式版本' }
     }
-    return { ok: true, data }
+    return { ok: true, data, raw: content }
   } catch {
     return { ok: false, reason: '格式损坏' }
   }
@@ -664,7 +1403,7 @@ function readReferences(value: unknown): { ids: string[]; valid: boolean } {
 }
 
 function readDescription(data: YamlRecord): string {
-  const value = [data.description, data.summary].find(
+  const value = [data.description, data.summary, data.oneline, data.role].find(
     (item): item is string => typeof item === 'string' && item.trim() !== '',
   )
   if (!value) return ''
@@ -688,7 +1427,6 @@ function resolveCurrentRound(rounds: Round[]): { id: string | null; issue: strin
     nextByPrevious.set(previousId, id)
   }
 
-  // 每项最多一个后继且标识唯一，从首轮出发不会重复访问。
   let current: string | null = null
   let visited = 0
   for (let next = nextByPrevious.get(null); next !== undefined; next = nextByPrevious.get(next)) {
@@ -705,11 +1443,13 @@ function sortSiblings(siblings: Draft[], order: string[]): Draft[] {
   order.forEach((id, index) => {
     if (!positions.has(id)) positions.set(id, index)
   })
-  const position = ({ node }: Draft): number =>
+  const listPosition = ({ node }: Draft): number =>
     (node.id === null ? undefined : positions.get(node.id)) ?? order.length
+  const numPosition = (draft: Draft): number => draft.numericOrder ?? Number.POSITIVE_INFINITY
   return [...siblings].sort(
     (a, b) =>
-      position(a) - position(b) ||
+      listPosition(a) - listPosition(b) ||
+      numPosition(a) - numPosition(b) ||
       collator.compare(a.node.name, b.node.name) ||
       compareText(a.node.path, b.node.path),
   )

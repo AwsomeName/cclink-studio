@@ -1,4 +1,5 @@
 import { scanProduct } from './product-scan'
+import { productMockupProtocol } from './product-mockup-protocol'
 import { productScanSchema } from '../../shared/app-development'
 import { externalOpenQueue } from './external-open-queue'
 import { BrowserWindow, dialog, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
@@ -59,6 +60,7 @@ export function registerFsIpc(
 
   let scanSequence = 0
   const scans = new WeakMap<WebContents, { controller: AbortController; scanId: string }>()
+  trustedRendererGuard.onWorkspaceChanged?.(() => productMockupProtocol.reset())
   handle(fsIpc.cancelProductScan, ({ sender }, scanId) => {
     const active = scans.get(sender)
     if (!active || active.scanId !== scanId) return false
@@ -85,12 +87,17 @@ export function registerFsIpc(
       const snapshot = await scanProduct(fs, root, controller.signal)
       controller.signal.throwIfAborted()
       if (!current()) throw Error('工作空间已切换')
+      const mockupOrigin =
+        snapshot.status !== 'error'
+          ? productMockupProtocol.grant(sender.id, root, () => !sender.isDestroyed() && current())
+          : undefined
       return productScanSchema.parse({
         ...snapshot,
         workspacePath: root,
         activationGeneration: activation?.generation ?? 0,
         productRoot: 'product',
         scanSequence: sequence,
+        ...(mockupOrigin ? { mockupOrigin } : {}),
       })
     } finally {
       if (scans.get(sender)?.controller === controller) scans.delete(sender)

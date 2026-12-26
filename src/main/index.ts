@@ -4,6 +4,7 @@ import { app, BrowserWindow, protocol, dialog } from 'electron'
 import { initializeBrowserAutomationMode } from './playwright/browser-automation-mode'
 import { DOCUMENT_SCHEME } from '../shared/ipc/remote'
 import { MEDIA_SCHEME, projectMedia } from './fs/media-streams'
+import { PRODUCT_MOCKUP_SCHEME, productMockupProtocol } from './fs/product-mockup-protocol'
 import { join } from 'path'
 import { createRequire } from 'node:module'
 import {
@@ -87,6 +88,7 @@ function startMainApplication(): void {
     },
     { scheme: DOCUMENT_SCHEME, privileges: { standard: true, secure: true, corsEnabled: true } },
     { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true } },
+    { scheme: PRODUCT_MOCKUP_SCHEME, privileges: { standard: true, secure: true } },
   ])
   let check: ReturnType<typeof preparePackagedCheck>
   try {
@@ -191,6 +193,7 @@ function startMainApplication(): void {
         : (runtime.codexHostRemoteProvider?.media.respond(request) ??
           new Response(null, { status: 404 })),
     )
+    protocol.handle(PRODUCT_MOCKUP_SCHEME, (request) => productMockupProtocol.respond(request))
     if (check) await seedCheck(check)
     await bootstrapRuntime(runtime, windowOptions)
     if (check) {

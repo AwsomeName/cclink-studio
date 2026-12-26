@@ -460,3 +460,139 @@ it('only scopes legacy screen IDs by feature, never guesses ambiguous references
   })
   expect(nodeAt(old, 'product/使用方').bindable).toBe(false)
 })
+
+describe('scanProduct 产品书目录原生兼容', () => {
+  it('无 product.yaml 时识别中文 title、数字排序、编号、多状态规格、B 方案与 scoped refs', async () => {
+    const htmlA =
+      '<!doctype html><html><body><section data-state="首次进入"><p>标题一</p></section><section data-state="本轮问答"><p>内容</p></section></body></html>'
+    const htmlACopyEdit =
+      '<!doctype html><html><body><section data-state="首次进入"><p>换一句中文文案</p></section><section data-state="本轮问答"><p>新内容</p></section></body></html>'
+    const { fingerprint, mockupDigest } = await import('./product-digest')
+    const digestA = mockupDigest(htmlA)
+    expect(mockupDigest(htmlACopyEdit)).toBe(digestA)
+    const homeVerifiedRevision = fingerprint({ home: [digestA, 'j1', 'c1'] })
+
+    const snapshot = await scan({
+      'product/_shared/index.md': '# 示例移动产品\n定位说明',
+      'product/1-基础界面/node.yaml': 'id: frame\nkind: group\ntitle: 基础界面\norder: 1\n',
+      'product/1-基础界面/home/node.yaml':
+        'id: home\nkind: feature\ntitle: 首页\norder: 2\nscreens: [home]\n',
+      'product/1-基础界面/home/screens/home.yaml':
+        'name: 竖屏首页\nhappen:\n  - {id: h1, text: 打开即对话, new: true}\nstates:\n  - {name: 默认, desc: 默认状态说明}\n',
+      'product/1-基础界面/home/mockups/home.html': htmlA,
+      'product/1-基础界面/home/runs/1-define/review.json': JSON.stringify({
+        screens: { home: { digest: digestA, confirmation: 'c1' } },
+      }),
+      'product/1-基础界面/home/runs/2-develop/screens.json': JSON.stringify({
+        jobs: {
+          j1: {
+            order: 1,
+            status: '已完成',
+            screens: { home: digestA },
+            confirmations: { home: 'c1' },
+            outcomes: { home: '已完成' },
+          },
+        },
+        verifiedRevision: homeVerifiedRevision,
+      }),
+      'product/1-基础界面/workbench/node.yaml':
+        'id: workbench\nkind: feature\ntitle: 横屏工作台\norder: 1\nscreens: [workbench, mode-default]\nrefs: [home/home]\n',
+      'product/1-基础界面/workbench/screens/workbench.yaml':
+        'name: 横屏工作台\nby: gemini\nhappen:\n  - {id: h1, text: 横屏进入}\nlook:\n  - {id: l1, text: 暗底护眼}\nstates:\n  - {name: 首次进入, desc: 首次进入说明}\n  - {name: 本轮问答, desc: 问答态说明}\n',
+      'product/1-基础界面/workbench/screens/workbench.b.yaml':
+        'name: 横屏工作台B\nhappen:\n  - {id: h1, text: 方案B}\nstates:\n  - {name: 首次进入}\n',
+      'product/1-基础界面/workbench/mockups/workbench.html': htmlA,
+      'product/1-基础界面/workbench/mockups/b/workbench.html': htmlA,
+      'product/1-基础界面/workbench/screens/mode-default.yaml':
+        'name: 默认模式工作台\nstates:\n  - {name: 默认}\n',
+      'product/1-基础界面/workbench/cases/WB-01/case.yaml': 'id: WB-01\n',
+    })
+
+    expect(snapshot).toMatchObject({
+      format: 'book',
+      productName: '示例移动产品',
+      status: 'ready',
+      complete: true,
+      issues: [],
+    })
+    expect(snapshot.productId).toBe('book:workspace')
+
+    // 数字排序：workbench(order:1) 在 home(order:2) 之前
+    const group = nodeAt(snapshot, 'product/1-基础界面')
+    const wb = nodeAt(snapshot, 'product/1-基础界面/workbench')
+    const home = nodeAt(snapshot, 'product/1-基础界面/home')
+    expect(group).toMatchObject({ name: '基础界面', number: '1', bindable: true })
+    expect(wb).toMatchObject({
+      name: '横屏工作台',
+      number: '1.1',
+      bindable: true,
+      references: ['home/home'],
+    })
+    expect(home).toMatchObject({ name: '首页', number: '1.2', bindable: true })
+
+    // 确认 B 方案未独立建节点，且挂到了 workbench 画面
+    expect(snapshot.nodes.some((n) => n.path.endsWith('.b.yaml'))).toBe(false)
+    const wbScreen = nodeAt(snapshot, 'product/1-基础界面/workbench/screens/workbench.yaml')
+    expect(wbScreen).toMatchObject({
+      id: 'workbench',
+      name: '横屏工作台',
+      screenIndex: 1,
+      bindable: true,
+      mockupPath: 'product/1-基础界面/workbench/mockups/workbench.html',
+      alternativeMockupPath: 'product/1-基础界面/workbench/mockups/b/workbench.html',
+    })
+    expect(wbScreen.screenSpec?.states.map((s) => s.name)).toEqual(['首次进入', '本轮问答'])
+    expect(wbScreen.screenWorkflow).toMatchObject({
+      design: '挑 A/B',
+      confirmed: false,
+      hasAlternativeB: true,
+    })
+
+    // 首页已定稿且已开发完成：左树计数 1/1 且 tone 为 done
+    expect(home.featureWorkflow).toMatchObject({
+      total: 1,
+      confirmed: 1,
+      completed: 1,
+      designDone: true,
+      developmentDone: true,
+      badgeText: '1/1',
+      badgeTone: 'done',
+    })
+    // 过期 verifiedRevision 不得误判为 developmentDone
+    const staleRevSnapshot = await scan({
+      'product/_shared/index.md': '# 示例',
+      'product/home/node.yaml': 'id: home\nkind: feature\ntitle: 首页\nscreens: [home]\n',
+      'product/home/screens/home.yaml': 'name: 竖屏首页\nstates:\n  - {name: 默认}\n',
+      'product/home/mockups/home.html': htmlA,
+      'product/home/runs/1-define/review.json': JSON.stringify({
+        screens: { home: { digest: digestA, confirmation: 'c1' } },
+      }),
+      'product/home/runs/2-develop/screens.json': JSON.stringify({
+        jobs: {
+          j1: {
+            order: 1,
+            status: '已完成',
+            screens: { home: digestA },
+            confirmations: { home: 'c1' },
+            outcomes: { home: '已完成' },
+          },
+        },
+        verifiedRevision: 'stale-revision',
+      }),
+    })
+    expect(nodeAt(staleRevSnapshot, 'product/home').featureWorkflow).toMatchObject({
+      designDone: true,
+      developmentDone: false,
+      badgeText: '1/1',
+      badgeTone: 'muted',
+    })
+    // 横屏工作台 0/2 且识别到 1 条用例
+    expect(wb.featureWorkflow).toMatchObject({
+      total: 2,
+      confirmed: 0,
+      completed: 0,
+      casesCount: 1,
+      badgeText: '0/2',
+    })
+  })
+})

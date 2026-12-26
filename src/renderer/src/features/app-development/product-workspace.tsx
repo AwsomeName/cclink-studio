@@ -1,6 +1,6 @@
 import { useLayoutEffect } from 'react'
 import { create } from 'zustand'
-import type { ProductSnapshot, ProductNode } from '@shared/app-development'
+import type { ProductSnapshot, ProductNode, ProductScan } from '@shared/app-development'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
@@ -21,7 +21,9 @@ import { observeProduct } from './product-observer'
 type ProductView = AppDevelopmentViewProps & { conversationId: string | null; checking: boolean }
 const empty: ProductView = {
   snapshot: null,
+  mockupOrigin: undefined,
   selected: null,
+  selectedState: null,
   via: null,
   notice: '',
   revealVersion: 0,
@@ -29,6 +31,7 @@ const empty: ProductView = {
   checking: true,
   onRefresh: () => {},
   onSelect: () => {},
+  onSelectState: () => {},
   onReveal: () => {},
   onOverview: () => {},
 }
@@ -72,14 +75,19 @@ function startSession(root: string, tabId: string, generation: number) {
     }))
   }
   // A reference stays open only while its user still refers to this one source.
+  const matchesReference = (refs: string[], target: ProductNode) => {
+    if (!target.id) return false
+    const scoped = target.featureId ? `${target.featureId}/${target.id}` : null
+    return refs.includes(target.id) || (scoped !== null && refs.includes(scoped))
+  }
   const findVia = (snapshot: ProductSnapshot, node: ProductNode | null) =>
     (wantedVia &&
       node?.id &&
       snapshot.nodes.find(
-        (n) => objectKey(snapshot, n) === wantedVia && n.references.includes(node.id!),
+        (n) => objectKey(snapshot, n) === wantedVia && matchesReference(n.references, node),
       )) ||
     null
-  const onSelect = (node: ProductNode, via?: ProductNode) => {
+  const onSelect = (node: ProductNode, via?: ProductNode, stateName?: string | null) => {
     const { snapshot, checking } = useProduct.getState()
     if (!current() || !snapshot?.nodes.includes(node)) return
     if (checking) {
@@ -99,14 +107,25 @@ function startSession(root: string, tabId: string, generation: number) {
     else if (objectKey(snapshot, node) !== wanted) wanted = undefined
     wantedVia = via && node !== via ? objectKey(snapshot, via) : undefined
     remember(node)
+    const defaultState =
+      stateName !== undefined ? stateName : (node.screenSpec?.states[0]?.name ?? null)
     useProduct.setState((s) => ({
       selected: node,
+      selectedState: defaultState,
       via: findVia(snapshot, node),
       revealVersion: s.revealVersion + 1,
       conversationId: useAgentStore.getState().activeConversationId,
       notice: node.bindable ? '' : '仅供查看，当前对象未绑定会话',
     }))
     showProductPanel()
+  }
+  const onSelectState = (node: ProductNode, stateName: string, via?: ProductNode) => {
+    const currentSelected = useProduct.getState().selected
+    if (currentSelected === node && (via ?? null) === useProduct.getState().via) {
+      useProduct.setState({ selectedState: stateName })
+      return
+    }
+    onSelect(node, via, stateName)
   }
   const observer = observeProduct(
     window.cclinkStudio.fs,
@@ -177,7 +196,27 @@ function startSession(root: string, tabId: string, generation: number) {
       const via = snapshot && findVia(snapshot, selected)
       if (selected && !via) wantedVia = undefined
       remember(selected)
-      useProduct.setState({ snapshot, notice, selected, via, checking: false })
+      const mockupOrigin =
+        snapshot && 'mockupOrigin' in snapshot
+          ? (snapshot as ProductScan).mockupOrigin
+          : useProduct.getState().mockupOrigin
+      const prevState = useProduct.getState().selectedState
+      const nextStates = selected?.screenSpec?.states.map((s) => s.name) ?? []
+      const selectedState =
+        selected?.key === prior?.key &&
+        prevState &&
+        (nextStates.length === 0 || nextStates.includes(prevState))
+          ? prevState
+          : (nextStates[0] ?? null)
+      useProduct.setState({
+        snapshot,
+        mockupOrigin,
+        notice,
+        selected,
+        selectedState,
+        via,
+        checking: false,
+      })
       if (target) {
         const owner = request?.via
           ? snapshot?.nodes.find((n) => objectKey(snapshot, n) === request.via)
@@ -194,6 +233,7 @@ function startSession(root: string, tabId: string, generation: number) {
     ...empty,
     conversationId: useAgentStore.getState().activeConversationId,
     onSelect,
+    onSelectState,
     onRefresh: observer.refresh,
     // Leaving an object also releases the Agent binding. Its draft stays with the object.
     onOverview: () => {
@@ -205,6 +245,7 @@ function startSession(root: string, tabId: string, generation: number) {
       remember(null)
       useProduct.setState((s) => ({
         selected: null,
+        selectedState: null,
         via: null,
         notice: s.checking ? s.notice : '',
       }))

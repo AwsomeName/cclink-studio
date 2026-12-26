@@ -77,7 +77,7 @@ export function buildMainRendererCsp(rendererEntryUrl: string, isDev: boolean): 
     "font-src 'self' data:",
     `connect-src 'self'${developmentSources}`,
     "worker-src 'self' blob:",
-    "frame-src 'self' data: blob:",
+    "frame-src 'self' data: blob: studio-product-mockup:",
     'object-src data:',
     "base-uri 'none'",
     "form-action 'none'",

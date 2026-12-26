@@ -1,17 +1,94 @@
 import { z } from 'zod'
 
+const productPathSchema = z
+  .string()
+  .refine(
+    (path) =>
+      path.startsWith('product/') &&
+      path.split('/').every((part) => part && part !== '.' && part !== '..'),
+  )
+
+export const productScreenItemSchema = z.object({
+  id: z.string().optional(),
+  text: z.string(),
+  isNew: z.boolean().optional(),
+})
+
+export const productScreenStateSchema = z.object({
+  name: z.string(),
+  desc: z.string().optional(),
+})
+
+export const productScreenRouteStepSchema = z.object({
+  id: z.string(),
+  state: z.string().optional(),
+  target: z.string().optional(),
+  action: z.string().optional(),
+  caption: z.string().optional(),
+  expect: z.string().optional(),
+  happen: z.array(z.string()).optional(),
+  look: z.array(z.string()).optional(),
+  goto: z.string().optional(),
+})
+
+export const productScreenRouteSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  kind: z.string().optional(),
+  preset: z.string().optional(),
+  items: z.array(productScreenRouteStepSchema),
+})
+
+export const productScreenSpecSchema = z.object({
+  by: z.string().optional(),
+  happen: z.array(productScreenItemSchema),
+  look: z.array(productScreenItemSchema),
+  states: z.array(productScreenStateSchema),
+  steps: z.array(productScreenRouteSchema).optional(),
+})
+
+export const productScreenWorkflowSchema = z.object({
+  design: z.enum(['已定', '未定', '挑 A/B', '需重定']),
+  development: z.string(),
+  badge: z.string(),
+  confirmed: z.boolean(),
+  hasAlternativeB: z.boolean(),
+  digest: z.string().optional(),
+})
+
+export const productFeatureWorkflowSchema = z.object({
+  total: z.number().int().nonnegative(),
+  confirmed: z.number().int().nonnegative(),
+  completed: z.number().int().nonnegative(),
+  pendingAsks: z.number().int().nonnegative(),
+  designDone: z.boolean(),
+  developmentDone: z.boolean(),
+  casesCount: z.number().int().nonnegative(),
+  gapsCount: z.number().int().nonnegative(),
+  casesConfirmed: z.boolean(),
+  casesStatus: z.string().optional(),
+  iterateStatus: z.string().optional(),
+  finalSigned: z.boolean(),
+  badgeText: z.string(),
+  badgeTone: z.enum(['done', 'warn', 'muted']),
+})
+
+export const productPrincipleSchema = z.object({
+  name: z.string(),
+  says: z.string(),
+})
+
+export const productNodeIssueItemSchema = z.object({
+  text: z.string(),
+  at: z.string().optional(),
+})
+
 const productNodeSchema = z.object({
   key: z.string(),
   id: z.string().nullable(),
   kind: z.enum(['group', 'feature', 'screen', 'scene']),
   name: z.string(),
-  path: z
-    .string()
-    .refine(
-      (path) =>
-        path.startsWith('product/') &&
-        path.split('/').every((part) => part && part !== '.' && part !== '..'),
-    ),
+  path: productPathSchema,
   parentKey: z.string().nullable(),
   featureId: z.string().nullable(),
   roundId: z.string().nullable(),
@@ -19,21 +96,47 @@ const productNodeSchema = z.object({
   bindable: z.boolean(),
   description: z.string(),
   references: z.array(z.string()),
+  // 以下为可选扩展字段，仅在产品书/效果图资料存在对应信息时附带，兼容既有严格契约。
+  number: z.string().optional(),
+  screenIndex: z.number().int().positive().optional(),
+  form: z.string().optional(),
+  role: z.string().optional(),
+  oneline: z.string().optional(),
+  tags: z.array(z.string()).optional(),
+  principles: z.array(productPrincipleSchema).optional(),
+  asks: z.array(z.string()).optional(),
+  nodeIssues: z.array(productNodeIssueItemSchema).optional(),
+  mockupPath: productPathSchema.optional(),
+  alternativeMockupPath: productPathSchema.optional(),
+  screenSpec: productScreenSpecSchema.optional(),
+  alternativeSpec: productScreenSpecSchema.optional(),
+  screenWorkflow: productScreenWorkflowSchema.optional(),
+  featureWorkflow: productFeatureWorkflowSchema.optional(),
 })
+
 export const productSnapshotSchema = z.object({
   productId: z.string().nullable(),
   status: z.enum(['ready', 'partial', 'empty', 'error']),
   complete: z.boolean(),
   nodes: z.array(productNodeSchema),
   issues: z.array(z.string()),
+  format: z.enum(['studio', 'book']).optional(),
+  productName: z.string().optional(),
 })
+
 // Filled by the active workspace host only, never by project YAML.
 export const productScanSchema = productSnapshotSchema.extend({
   workspacePath: z.string().min(1),
   activationGeneration: z.number().int().nonnegative(),
   productRoot: z.literal('product'),
   scanSequence: z.number().int().positive(),
+  mockupOrigin: z.string().optional(),
 })
+
 export type ProductScan = z.infer<typeof productScanSchema>
 export type ProductSnapshot = z.infer<typeof productSnapshotSchema>
 export type ProductNode = z.infer<typeof productNodeSchema>
+export type ProductScreenSpec = z.infer<typeof productScreenSpecSchema>
+export type ProductScreenState = z.infer<typeof productScreenStateSchema>
+export type ProductScreenWorkflow = z.infer<typeof productScreenWorkflowSchema>
+export type ProductFeatureWorkflow = z.infer<typeof productFeatureWorkflowSchema>

@@ -119,12 +119,15 @@
 }
 
 .appdev-search {
+  display: flex;
   flex: none;
+  gap: 5px;
   padding: 0 8px 6px;
 }
 
 .appdev-search input {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 26px;
   padding: 0 8px;
   border: 1px solid var(--border-color);
@@ -133,6 +136,18 @@
   color: var(--text-primary);
   font: inherit;
   font-size: 12px;
+}
+
+.appdev-filter-select {
+  flex: none;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-workbench);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11px;
 }
 
 .appdev-search input::placeholder {
@@ -675,4 +690,712 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 左树扩展：分组加粗、进度徽章、画面状态圆点、引用箭头 */
+.appdev-row.is-group-row > .appdev-row-name {
+  font-weight: 600;
+}
+
+.appdev-row.is-state-row {
+  height: 24px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.appdev-row.is-state-row.is-active {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.appdev-state-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0 4px 0 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-secondary) 70%, transparent);
+}
+
+.appdev-row.is-state-row.is-active .appdev-state-dot {
+  background: var(--text-accent);
+}
+
+.appdev-ref-arrow {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.appdev-progress-badge {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+}
+
+.appdev-progress-badge.is-done {
+  background: color-mix(in srgb, #22c55e 18%, transparent);
+  color: #4ade80;
+}
+
+.appdev-progress-badge.is-warn {
+  background: color-mix(in srgb, #f59e0b 20%, transparent);
+  color: #fbbf24;
+}
+
+.appdev-progress-badge.is-muted {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.appdev-screen-badge {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.appdev-screen-badge.is-done {
+  background: color-mix(in srgb, #22c55e 16%, transparent);
+  color: #4ade80;
+}
+
+.appdev-screen-badge.is-warn {
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #fbbf24;
+}
+
+/* 顶栏四站进度条（对齐图 2） */
+.appdev-stations {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.appdev-station-sep {
+  color: var(--text-secondary);
+  opacity: 0.45;
+  font-size: 12px;
+}
+
+.appdev-detail .appdev-station-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.appdev-detail .appdev-station-pill:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.appdev-detail .appdev-station-pill.is-active {
+  border-color: color-mix(in srgb, var(--text-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--text-accent) 16%, transparent);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.appdev-detail .appdev-station-pill.is-done .appdev-station-num {
+  color: #4ade80;
+}
+
+.appdev-detail .appdev-station-pill.is-locked {
+  opacity: 0.65;
+}
+
+.appdev-station-meta {
+  font-style: normal;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.appdev-station-lock {
+  font-size: 10px;
+}
+
+/* 画面工作台：标题行 + 左右双栏（左效果图、右状态说明） */
+.appdev-screen-workbench {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.appdev-screen-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.appdev-screen-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.appdev-screen-title-group h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.appdev-status-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.appdev-status-pill.is-done {
+  border-color: color-mix(in srgb, #22c55e 40%, transparent);
+  background: color-mix(in srgb, #22c55e 14%, transparent);
+  color: #4ade80;
+}
+
+.appdev-status-pill.is-warn {
+  border-color: color-mix(in srgb, #f59e0b 40%, transparent);
+  background: color-mix(in srgb, #f59e0b 14%, transparent);
+  color: #fbbf24;
+}
+
+.appdev-status-pill.is-muted {
+  color: var(--text-secondary);
+}
+
+.appdev-pager {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.appdev-detail .appdev-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.appdev-split {
+  display: grid;
+  grid-template-columns: minmax(380px, 1.35fr) minmax(280px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+@container (max-width: 780px) {
+  .appdev-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.appdev-split-left {
+  min-width: 0;
+}
+
+.appdev-split-right {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* 效果图预览卡片与工具栏 */
+.appdev-mockup-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  overflow: hidden;
+}
+
+.appdev-mockup-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--bg-secondary) 80%, var(--bg-workbench));
+}
+
+.appdev-state-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.appdev-state-select {
+  max-width: 220px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-workbench);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+}
+
+.appdev-state-single {
+  padding: 0 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.appdev-zoom-tools {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.appdev-detail .appdev-tool-btn,
+.appdev-fullscreen-backdrop .appdev-tool-btn {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-workbench);
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
+.appdev-detail .appdev-tool-btn:hover:not(:disabled),
+.appdev-fullscreen-backdrop .appdev-tool-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.appdev-detail .appdev-tool-btn:disabled,
+.appdev-fullscreen-backdrop .appdev-tool-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.appdev-zoom-label {
+  min-width: 38px;
+  text-align: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.appdev-detail .appdev-tool-pill {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-workbench);
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.appdev-detail .appdev-tool-pill:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.appdev-detail .appdev-tool-pill.is-active {
+  border-color: color-mix(in srgb, var(--text-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--text-accent) 16%, transparent);
+  color: var(--text-primary);
+}
+
+.appdev-ab-switch {
+  display: inline-flex;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.appdev-detail .appdev-ab-switch button {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-workbench);
+}
+
+.appdev-detail .appdev-ab-switch button.is-active {
+  background: color-mix(in srgb, var(--text-accent) 22%, transparent);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.appdev-mockup-stage {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 220px;
+  max-height: 76vh;
+  padding: 16px;
+  overflow: auto;
+  background:
+    radial-gradient(
+        circle at 1px 1px,
+        color-mix(in srgb, var(--border-color) 55%, transparent) 1px,
+        transparent 0
+      )
+      0 0 / 16px 16px,
+    color-mix(in srgb, var(--bg-workbench) 88%, #000);
+}
+
+.appdev-mockup-stage.is-drag {
+  cursor: grab;
+  user-select: none;
+}
+
+.appdev-mockup-stage.is-drag:active {
+  cursor: grabbing;
+}
+
+.appdev-mockup-frame-wrap {
+  position: relative;
+  flex: none;
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.appdev-mockup-iframe {
+  display: block;
+  border: 0;
+  transform-origin: top left;
+  background: transparent;
+}
+
+.appdev-mockup-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 240px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.appdev-mockup-empty strong {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.appdev-mockup-empty p {
+  margin: 0;
+  max-width: 38ch;
+  font-size: 12px;
+}
+
+/* 全屏预览浮层 */
+.appdev-fullscreen-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.appdev-fullscreen-modal {
+  display: flex;
+  flex-direction: column;
+  max-width: 94vw;
+  max-height: 92vh;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-workbench);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+.appdev-fullscreen-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+
+.appdev-fullscreen-body {
+  flex: 1;
+  overflow: auto;
+  padding: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 右侧当前状态高亮卡与行为/视觉说明（对齐图 2） */
+.appdev-current-state-card {
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--text-accent) 48%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-accent) 10%, var(--bg-secondary));
+}
+
+.appdev-current-state-title {
+  margin-bottom: 6px;
+  color: var(--text-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.appdev-current-state-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  user-select: text;
+}
+
+.appdev-current-state-card p.is-muted {
+  color: var(--text-secondary);
+}
+
+.appdev-spec-block h2 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.appdev-spec-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  user-select: text;
+}
+
+.appdev-spec-list li {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.appdev-new-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-accent) 18%, transparent);
+  color: var(--text-accent);
+  font-style: normal;
+  font-size: 10.5px;
+  line-height: 17px;
+  vertical-align: middle;
+}
+
+.appdev-issue-at {
+  margin-left: 8px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+/* 交互路线折叠区 */
+.appdev-routes-details {
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: var(--bg-secondary);
+}
+
+.appdev-routes-details > summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.appdev-routes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.appdev-route-card {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+}
+
+.appdev-route-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.appdev-route-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.appdev-detail .appdev-route-step-btn {
+  display: inline-flex;
+  gap: 6px;
+  text-align: left;
+  color: var(--text-primary);
+}
+
+.appdev-detail .appdev-route-step-btn:hover {
+  color: var(--text-accent);
+}
+
+.appdev-route-step-btn em {
+  font-style: normal;
+  color: var(--text-accent);
+}
+
+.appdev-route-steps p {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+/* 功能总览：标签、画面卡片网格、设计原则、四站只读视图 */
+.appdev-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.appdev-screen-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.appdev-detail .appdev-screen-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: var(--bg-secondary);
+  text-align: left;
+}
+
+.appdev-detail .appdev-screen-card:hover {
+  border-color: color-mix(in srgb, var(--text-accent) 55%, transparent);
+  background: var(--bg-hover);
+}
+
+.appdev-screen-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.appdev-screen-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.appdev-principle-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.appdev-principle-list li {
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+
+.appdev-principle-list strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 12.5px;
+}
+
+.appdev-principle-list span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.appdev-group-oneline {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.appdev-station-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.appdev-station-banner {
+  padding: 9px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.appdev-station-banner code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
 }
