@@ -487,5 +487,12 @@ describe('video_update_storyboard', () => {
       title: '结果核验',
       sceneIds: [cut.scenes[1].id],
     })
+    expect(cut.video?.activeVersionId).toBe('label:v2 · AI 剪辑')
+    expect(cut.versions).toHaveLength(1)
+    expect(cut.versions?.[0]).toMatchObject({
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      platform: 'bilibili',
+      aspectRatio: '16:9',
+    })
   })
 })

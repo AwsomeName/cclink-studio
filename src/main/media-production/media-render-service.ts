@@ -229,6 +229,24 @@ export class MediaRenderService {
     let currentTask = await this.setProgress(task, 'preparing', 4)
     const clips: string[] = []
 
+    const wantOriginalAudio =
+      project.video?.kind === 'footage' &&
+      !project.video?.audioMuted &&
+      !project.renderSettings?.narrationAssetId
+    const audioProbeCache = new Map<string, boolean>()
+    let anySceneHasAudio = false
+    if (wantOriginalAudio) {
+      for (const scene of project.scenes) {
+        if (scene.clip?.audioMuted) continue
+        const asset = visualAssets.get(scene.assetId ?? '')
+        if (!asset || asset.kind !== 'video') continue
+        if (!audioProbeCache.has(asset.path)) {
+          audioProbeCache.set(asset.path, await this.probeHasAudio(executable, asset.path))
+        }
+        if (audioProbeCache.get(asset.path)) anySceneHasAudio = true
+      }
+    }
+
     for (const [index, scene] of project.scenes.entries()) {
       const asset = visualAssets.get(scene.assetId ?? '')!
       const clipPath = join(renderDirectory, `scene-${String(index + 1).padStart(3, '0')}.mp4`)
@@ -246,23 +264,46 @@ export class MediaRenderService {
         scene.clip?.focus,
         isPrimaryRecording ? project.video?.frame : undefined,
       )
-      const args =
+      const baseArgs =
         asset.kind === 'image'
           ? ['-y', '-loop', '1', '-framerate', '30', '-i', asset.path, '-t', duration]
           : scene.clip
             ? ['-y', '-ss', String(scene.clip.start), '-i', asset.path, '-t', duration]
             : ['-y', '-stream_loop', '-1', '-i', asset.path, '-t', duration]
-      const keepClipAudio =
+      const keepThisSceneAudio =
+        anySceneHasAudio &&
         asset.kind === 'video' &&
-        project.video?.kind === 'footage' &&
-        !project.video?.audioMuted &&
         !scene.clip?.audioMuted &&
-        project.scenes.every((s) => s.assetId === project.scenes[0].assetId)
+        Boolean(audioProbeCache.get(asset.path))
+      const audioInputs =
+        anySceneHasAudio && !keepThisSceneAudio
+          ? ['-f', 'lavfi', '-t', duration, '-i', 'anullsrc=r=48000:cl=stereo']
+          : []
+      const audioArgs = anySceneHasAudio
+        ? keepThisSceneAudio
+          ? ['-map', '0:v:0', '-map', '0:a:0', '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', '192k']
+          : [
+              '-map',
+              '0:v:0',
+              '-map',
+              '1:a:0',
+              '-c:a',
+              'aac',
+              '-ar',
+              '48000',
+              '-ac',
+              '2',
+              '-b:a',
+              '192k',
+              '-shortest',
+            ]
+        : ['-an']
       await this.dependencies.run(executable, [
-        ...args,
+        ...baseArgs,
+        ...audioInputs,
         '-vf',
         videoFilter,
-        ...(keepClipAudio ? ['-map', '0:v:0', '-map', '0:a:0?', '-c:a', 'aac'] : ['-an']),
+        ...audioArgs,
         '-c:v',
         'libx264',
         '-preset',
@@ -320,6 +361,7 @@ export class MediaRenderService {
         companion.subtitle,
         temporaryOutput,
         dimensions.width < dimensions.height,
+        anySceneHasAudio,
       ),
     )
     currentTask = await this.setProgress(currentTask, 'exporting', 96)
@@ -394,6 +436,25 @@ export class MediaRenderService {
       sourcesPath: companion.sources,
       updatedAt: this.dependencies.now(),
     })
+  }
+
+  private async probeHasAudio(executable: string, mediaPath: string): Promise<boolean> {
+    try {
+      const result = await this.dependencies.run(executable, [
+        '-hide_banner',
+        '-i',
+        mediaPath,
+        '-t',
+        '0.01',
+        '-f',
+        'null',
+        '-',
+      ])
+      return /Stream\s+#\d+:\d+[^:\n]*:\s*Audio:/i.test(result.stderr || result.stdout)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return /Stream\s+#\d+:\d+[^:\n]*:\s*Audio:/i.test(message)
+    }
   }
 
   private async setProgress(
@@ -627,6 +688,7 @@ function buildCompositeArgs(
   subtitlePath: string,
   outputPath: string,
   portrait = false,
+  hasOriginalAudio = false,
 ): string[] {
   const assets = new Map((project.assets ?? []).map((asset) => [asset.id, asset]))
   const logo = project.renderSettings?.logoAssetId
@@ -706,21 +768,23 @@ function buildCompositeArgs(
   if (narrationInput !== null) {
     filters.push(`[${narrationInput}:a]apad,atrim=duration=${totalDuration}[narration]`)
   }
+  const useOriginalAudio = hasOriginalAudio && narrationInput === null && !project.video?.audioMuted
   if (musicInput !== null && narrationInput !== null) {
     filters.push('[music][narration]amix=inputs=2:duration=longest:normalize=0[aout]')
+  } else if (musicInput !== null && useOriginalAudio) {
+    filters.push('[0:a][music]amix=inputs=2:duration=first:normalize=0[aout]')
   }
   args.push('-filter_complex', filters.join(';'), '-map', `[${videoOutput}]`)
   const hasAudio = musicInput !== null || narrationInput !== null
   if (hasAudio) {
     const audioOutput =
-      musicInput !== null && narrationInput !== null
+      musicInput !== null && (narrationInput !== null || useOriginalAudio)
         ? 'aout'
         : narrationInput !== null
           ? 'narration'
           : 'music'
     args.push('-map', `[${audioOutput}]`)
-  } else if (project.video?.kind === 'footage' && !project.video?.audioMuted)
-    args.push('-map', '0:a:0?', '-c:a', 'aac')
+  } else if (useOriginalAudio) args.push('-map', '0:a:0?', '-c:a', 'aac', '-b:a', '192k')
   else args.push('-an')
   args.push(
     '-t',

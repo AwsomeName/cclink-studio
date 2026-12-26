@@ -479,7 +479,8 @@ export function VideoEditor({
       if (dirty) {
         const ok = await save()
         if (!ok) return
-        exportRevision = p.revision + 1
+        const latest = await window.cclinkStudio.mediaProjects.get(root, p.id).catch(() => null)
+        exportRevision = latest?.success ? latest.project.revision : p.revision + 1
       }
       const stamp = Date.now()
       const outputPath =
@@ -496,7 +497,7 @@ export function VideoEditor({
         projectId: p.id,
         projectRevision: exportRevision,
         outputPath,
-        aspectRatio: ratio === '16:9' ? '16:9' : '9:16',
+        aspectRatio: ratio,
         ...(versionId !== CURRENT_VERSION_ID ? { versionId } : {}),
       })
       if (!result.success) throw new Error(ratio + ' ' + result.error.message)

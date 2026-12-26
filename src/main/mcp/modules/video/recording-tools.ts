@@ -19,6 +19,7 @@ import {
   cueSchema,
   frameSchema,
   fullFrame,
+  platformAspectRatio,
 } from '../../../../shared/media-production/video-creation'
 import type {
   MediaProject,
@@ -316,23 +317,36 @@ export function applyCut(
           .join('、'),
     )
   if ((cut.coverAt ?? 0) >= total) throw Error('封面超出成片范围')
+  const headPlatform = video.platforms[0] ?? project.brief.platform
+  const existingVersions = project.versions ?? []
+  const nextVersionIndex = existingVersions.length + 2
+  const currentHeadLabel = video.activeVersionId?.startsWith('label:')
+    ? video.activeVersionId.slice('label:'.length)
+    : undefined
+  const archivedLabel =
+    currentHeadLabel ||
+    '剪辑前 · ' +
+      project.scenes.reduce((s, c) => s + c.durationSeconds, 0).toFixed(1) +
+      ' 秒 · v' +
+      project.revision
   return {
     ...project,
     scenes,
     versions: [
-      ...(project.versions ?? []),
+      ...existingVersions,
       {
-        label:
-          '剪辑前 · ' +
-          project.scenes.reduce((s, c) => s + c.durationSeconds, 0).toFixed(1) +
-          ' 秒 · v' +
-          project.revision,
+        id: randomUUID(),
+        label: archivedLabel,
+        platform: headPlatform,
+        aspectRatio: platformAspectRatio(headPlatform),
+        createdAt: Date.now(),
         scenes: project.scenes,
         settings: video,
       },
     ].slice(-20),
     video: {
       ...video,
+      activeVersionId: `label:v${nextVersionIndex} · AI 剪辑`,
       stage: 'edit',
       readings: required,
       selectedScene: 0,

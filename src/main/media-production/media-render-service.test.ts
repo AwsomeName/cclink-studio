@@ -386,6 +386,106 @@ describe('MediaRenderService', () => {
       await rm(workspacePath, { recursive: true, force: true })
     }
   })
+
+  it('keeps multi-video clip audio with silent padding and mixes original audio with ambient BGM', async () => {
+    const workspacePath = await mkdtemp(join(tmpdir(), 'cclink-render-multivideo-'))
+    const videoA = join(workspacePath, 'clip-a.mp4')
+    const videoB = join(workspacePath, 'clip-b.mp4')
+    const outputPath = join(workspacePath, 'multi-bgm.mp4')
+    try {
+      await writeFile(videoA, 'mp4-a')
+      await writeFile(videoB, 'mp4-b')
+      const base = createProject(workspacePath, videoA)
+      const videoBId = '66666666-6666-4666-8666-666666666666'
+      const sceneBId = '77777777-7777-4777-8777-777777777777'
+      const project: MediaProject = {
+        ...base,
+        source: { path: videoA, snapshot: '' },
+        assets: [
+          {
+            ...base.assets![0],
+            kind: 'video',
+            fileName: 'clip-a.mp4',
+            path: videoA,
+            mimeType: 'video/mp4',
+          },
+          {
+            ...base.assets![0],
+            id: videoBId,
+            kind: 'video',
+            fileName: 'clip-b.mp4',
+            path: videoB,
+            mimeType: 'video/mp4',
+            sha256: 'c'.repeat(64),
+          },
+        ],
+        scenes: [
+          {
+            ...base.scenes[0],
+            durationSeconds: 3,
+            clip: { start: 0, focus: 0.5, locked: false },
+          },
+          {
+            ...base.scenes[0],
+            id: sceneBId,
+            order: 1,
+            assetId: videoBId,
+            durationSeconds: 2,
+            clip: { start: 0, focus: 0.5, locked: false, audioMuted: true },
+          },
+        ],
+        video: {
+          kind: 'footage',
+          platforms: ['bilibili'],
+          mutedCopy: false,
+          ambient: true,
+          audioMuted: false,
+          bgmMuted: false,
+          selectedScene: 0,
+          stage: 'edit',
+        },
+      }
+      const commands: string[][] = []
+      const service = new MediaRenderService(projectService(project), {
+        now: incrementingClock(),
+        configuredExecutable: '/test/ffmpeg',
+        run: async (_exe, args) => {
+          commands.push(args)
+          if (args.includes('-version')) return { stdout: 'ffmpeg version 7.0', stderr: '' }
+          if (args.includes('-encoders')) return { stdout: ' ... libx264 ...', stderr: '' }
+          if (args.includes('-filters')) return { stdout: ' ... subtitles ...', stderr: '' }
+          if (args.includes('-f') && args.includes('null') && args.includes(videoA)) {
+            return { stdout: '', stderr: '  Stream #0:1(und): Audio: aac (LC), 48000 Hz, stereo' }
+          }
+          const out = args.at(-1)
+          if (out && !out.startsWith('-')) await writeFile(out, 'mp4-bytes')
+          return { stdout: '', stderr: '' }
+        },
+      })
+      const created = await service.createTask({
+        workspacePath,
+        projectId: PROJECT_ID,
+        projectRevision: 1,
+        outputPath,
+        aspectRatio: '16:9',
+      })
+      expect(created.success).toBe(true)
+      const done = await waitForTerminal(service, workspacePath)
+      expect(done.status).toBe('succeeded')
+      // Clip 1 maps its own original audio stream; Clip 2 (muted) uses anullsrc padding for clean concat.
+      const scene1Cmd = commands.find((args) => args.at(-1)?.endsWith('scene-001.mp4'))
+      const scene2Cmd = commands.find((args) => args.at(-1)?.endsWith('scene-002.mp4'))
+      expect(scene1Cmd?.includes('0:a:0')).toBe(true)
+      expect(scene2Cmd?.some((a) => a.includes('anullsrc'))).toBe(true)
+      // Composite mixes original audio [0:a] with ambient [music] instead of dropping original audio.
+      const compositeCall = commands.find((args) => args.includes('-filter_complex'))
+      expect(compositeCall).toBeDefined()
+      const filterGraph = compositeCall![compositeCall!.indexOf('-filter_complex') + 1]
+      expect(filterGraph).toContain('[0:a][music]amix=inputs=2:duration=first:normalize=0[aout]')
+    } finally {
+      await rm(workspacePath, { recursive: true, force: true })
+    }
+  })
 })
 
 async function waitForTerminal(

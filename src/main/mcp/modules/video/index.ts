@@ -4,7 +4,7 @@ import {
   RecordingTools,
   recordingTools,
 } from './recording-tools'
-import { trimClip } from '../../../../shared/media-production/video-creation'
+import { platformAspectRatio, trimClip } from '../../../../shared/media-production/video-creation'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { FileService } from '../../../fs/file-service'
@@ -231,6 +231,7 @@ export class VideoToolModule implements ToolModule {
     const scenes = project.scenes.map((scene) => ({ ...scene }))
     const assets = [...(project.assets ?? [])]
     const changes: string[] = []
+    const replacedSceneIds = new Map<string, string[]>()
     for (const patch of patches) {
       const scene = scenes.find((item) => item.id === patch.sceneId)
       if (!scene)
@@ -277,6 +278,10 @@ export class VideoToolModule implements ToolModule {
         if (scenes.length - 1 + replacements.length > 100)
           throw new Error('剪辑版本最多 100 个片段')
         scenes.splice(scenes.indexOf(scene), 1, ...replacements)
+        replacedSceneIds.set(
+          scene.id,
+          replacements.map((item) => item.id),
+        )
         changes.push(label + '保留 ' + replacements.length + ' 个区间')
         continue
       }
@@ -326,6 +331,17 @@ export class VideoToolModule implements ToolModule {
     }
     if (project.video?.kind === 'footage')
       assertCutCaptions(project, scenes, project.video.readings ?? [])
+    const updatedOutline =
+      project.video?.outline && replacedSceneIds.size > 0
+        ? {
+            ...project.video.outline,
+            chapters: project.video.outline.chapters.map((chapter) => ({
+              ...chapter,
+              sceneIds: (chapter.sceneIds ?? []).flatMap((id) => replacedSceneIds.get(id) ?? [id]),
+            })),
+          }
+        : project.video?.outline
+    const headPlatform = project.video?.platforms[0] ?? project.brief.platform
     const saved = await this.projects.save({
       workspacePath: root,
       expectedRevision: project.revision,
@@ -335,10 +351,18 @@ export class VideoToolModule implements ToolModule {
         assets,
         ...(project.video
           ? {
+              video: {
+                ...project.video,
+                ...(updatedOutline ? { outline: updatedOutline } : {}),
+              },
               versions: [
                 ...(project.versions ?? []),
                 {
+                  id: randomUUID(),
                   label: '修改前 · ' + brief.slice(0, 200),
+                  platform: headPlatform,
+                  aspectRatio: platformAspectRatio(headPlatform),
+                  createdAt: Date.now(),
                   scenes: project.scenes,
                   settings: project.video,
                 },
