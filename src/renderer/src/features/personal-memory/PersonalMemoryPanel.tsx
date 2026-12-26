@@ -35,9 +35,16 @@ export function PersonalMemoryPanel({
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      const panel = document.getElementById('studio-memory-page')
-      if (panel?.querySelector('dialog[open]')) return
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        event.keyCode === 229
+      )
+        return
+      if (document.querySelector('dialog[open]')) return
+      if (event.target instanceof Element && event.target.closest('.agent-side-shell')) return
       event.preventDefault()
       useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
     }

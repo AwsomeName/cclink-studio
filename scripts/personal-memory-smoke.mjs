@@ -1,4 +1,4 @@
-import { makeHome, firstUse } from './diary-acceptance-lib.mjs'
+import { makeHome } from './diary-acceptance-lib.mjs'
 import { mkdtemp, rm, realpath, stat, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,15 +24,16 @@ try {
   let page = await start()
   const click = async (name) => page.getByRole('button', { name, exact: true }).first().click()
   const enter = async () => {
-    const memory = page.locator('.workspace-sidebar-shell [aria-label="记忆"]').first()
-    if (!(await memory.isVisible())) await page.locator('.activity-all').first().click()
-    await page.locator('[aria-label="记忆"]').filter({ visible: true }).first().click()
-    await page.locator('.pm-page').waitFor()
+    await page.locator('.app-topbar-global-group .app-topbar-memory').waitFor()
+    await page.locator('.app-topbar-global-group .app-topbar-memory').click()
+    await page.locator('#studio-memory-page .pm-page').waitFor()
   }
-  await firstUse(session)
+  await page.locator('.main-window').waitFor()
   await enter()
-  if (!(await page.locator('.pm-folders').isVisible()))
-    await page.locator('.pm-page summary').first().click()
+  // Symmetric toggle back to workbench and re-enter without initializing 我的空间
+  await page.locator('.app-topbar-global-group .app-topbar-memory').click()
+  await page.locator('#studio-memory-page').waitFor({ state: 'detached' })
+  await enter()
   await page.locator('.pm-folders .pm-row button').click()
   await page.getByLabel('文件夹名称').fill('写作')
   await click('确认保存范围')
@@ -68,6 +69,7 @@ try {
     .locator('.pm-page')
     .getByRole('button', { name: /同步管理/ })
     .click()
+  await page.locator('dialog.pm input[aria-label="GitHub 私有仓库"]').waitFor()
   await page.locator('dialog.pm').getByRole('button', { name: 'Cloudflare', exact: true }).click()
   assert.ok(await page.locator('dialog.pm').getByText('一键部署私人阅读服务').isDisabled())
   await click('关闭')
@@ -77,8 +79,6 @@ try {
   assert.equal(JSON.parse(await readFile(file, 'utf8')).entries.length, 2)
   page = await start()
   await page.locator('.main-window').waitFor()
-  await click('我的空间')
-  await page.locator('.personal-diary-home').first().waitFor()
   await enter()
   await page.locator('.pm-item').filter({ hasText: '周报' }).click()
   await page

@@ -1,6 +1,6 @@
-# 我的空间 · 个人记忆
+# 个人记忆
 
-在「我的空间 → 记忆」管理本机原文。若自定义了常用入口，可在「全部」找到记忆。无需 CCLink 登录。个人记忆独立于日记、项目首页摘要和 Bot 记忆。[ADR 0088](../decisions/0088-personal-memory.md) 记录范围与完整验收动作。
+点击顶栏右侧「记忆」（与「设置」「登录」同组）管理本机原文，再次点击或按 `Esc` 无损返回原项目。无需 CCLink 登录，也不以初始化「我的空间」为前置条件。个人记忆独立于日记、项目首页摘要和 Bot 记忆。[ADR 0088](../decisions/0088-personal-memory.md) 记录范围与完整验收动作。
 
 ## 先在本机试用
 
@@ -13,7 +13,7 @@
 
 ## 独立配置同步
 
-- **GitHub**。先在「我的空间 → 同步」连接并成功同步 GitHub HTTPS 私有仓库。在「记忆 → 同步管理」预览文件夹清单并确认。Studio 核对仓库身份、私有性和写入权限，在显示的本机专用分支更新 `memory.json`。仓库读者能看到内容。移除当前副本不清除 Git 历史。更换仓库前先取消原仓库的记忆范围，等撤回成功。
+- **GitHub**。在「记忆 → 同步管理 → GitHub」直接输入并保存 GitHub HTTPS 私有仓库（或 `owner/repo`），无需先配置「我的空间」；若已配置「我的空间 → 同步」仓库也可一键沿用。未连接 GitHub 账号时可点「配置 GitHub 连接」前往设置授权。勾选文件夹前先预览清单并确认。Studio 核对仓库身份、私有性和写入权限，在显示的本机专用分支更新 `memory.json`。仓库读者能看到内容。移除当前副本不清除 Git 历史。更换仓库前先取消原仓库的记忆范围，等撤回成功。
 - **Cloudflare**。在「同步管理 → Cloudflare → 配置账号与权限」添加并验证连接。先由本人完成 [Cloudflare One 开通](https://developers.cloudflare.com/cloudflare-one/setup/) 并确保本人邮箱能登录。API Token 限目标账户，需要 Workers Scripts 和 D1 编辑、Access 组织读取及 Access 应用与策略编辑权限。检查目标账户与本人邮箱，点击「一键部署私人阅读服务」。资源和请求可能产生费用。
 - Studio 核实或注册 workers.dev 子域，创建专用 D1、Access 应用和本人策略，发布绑定 D1 的 Worker。若部署中断，回到同一面板继续，先核对已有资源。浏览器打开验证页后用本人邮箱登录。关闭面板时可重新进入并点「登录验证本人身份」。验证仅使用十分钟有效的测试记录，完成后自动删除并回读确认。需要复用时只接受同版本 Studio 创建、已清空的专用服务，输入原服务名重新核实。
 - 打开私人地址，确认首次为空。另选文件夹并确认后，在手机登录、搜索，退出登录后应被拦截。桌面经 [D1 管理接口](https://developers.cloudflare.com/api/d1/methods/query/) 写入并回读版本。网页按 [Access 身份验证](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) 限制本人，不能编辑记忆。管理令牌不发给阅读页。

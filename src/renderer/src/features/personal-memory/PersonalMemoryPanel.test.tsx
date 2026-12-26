@@ -185,4 +185,34 @@ describe('PersonalMemoryPanel standalone entry', () => {
     expect(useAppPageStore.getState().page).toBe('settings')
     expect(useAppPageStore.getState().settingsSection).toBe('connections:github')
   })
+
+  it('ignores Escape during IME composition or inside the right-side agent chat shell', async () => {
+    useAppPageStore.getState().openMemory()
+    await act(async () => {
+      root!.render(createElement(PersonalMemoryPanel, { sidebarVisible: true, sidebarWidth: 240 }))
+    })
+
+    // IME composition Escape must not close memory view
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }),
+      )
+    })
+    expect(useAppPageStore.getState().page).toBe('memory')
+
+    // Escape dispatched inside right-side agent chat shell must not close memory view
+    const chatShell = document.createElement('div')
+    chatShell.className = 'agent-side-shell'
+    const chatInput = document.createElement('textarea')
+    chatShell.appendChild(chatInput)
+    document.body.appendChild(chatShell)
+    try {
+      await act(async () => {
+        chatInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      expect(useAppPageStore.getState().page).toBe('memory')
+    } finally {
+      chatShell.remove()
+    }
+  })
 })
