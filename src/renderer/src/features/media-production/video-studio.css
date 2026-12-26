@@ -434,6 +434,28 @@
   font-size: 12px;
 }
 
+.video-title-inline {
+  border-color: transparent !important;
+  background: transparent !important;
+  font-weight: 600;
+  font-size: 12px;
+  padding: 3px 6px !important;
+  width: clamp(90px, 14cqw, 180px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.video-title-inline:hover {
+  border-color: var(--border-color) !important;
+  background: var(--bg-secondary) !important;
+}
+
+.video-title-inline:focus {
+  border-color: var(--v-accent) !important;
+  background: var(--bg-secondary) !important;
+  outline: none;
+}
+
 .video-tab-meta {
   font-size: 11px;
   color: var(--text-secondary);

@@ -157,6 +157,10 @@ export function VideoEditor({
   const [viewMode, setViewMode] = useState<'video' | 'outline'>(
     options.viewMode ?? (options.stage === 'storyboard' ? 'outline' : 'video'),
   )
+  const [titleInput, setTitleInput] = useState(p.title)
+  useEffect(() => {
+    setTitleInput(p.title)
+  }, [p.title])
   const [controlsOpen, setControlsOpen] = useState(false)
   const [framingMode, setFramingMode] = useState(false)
   const [compareOriginal, setCompareOriginal] = useState(false)
@@ -275,7 +279,6 @@ export function VideoEditor({
     play(false)
     pendingSeekRef.current = null
     setPreviewIndex(i)
-    commitSlice({ settings: { ...options, selectedScene: i } }, false)
   }
 
   const handlePlatformChange = (nextPlatform: MediaProjectPlatform) => {
@@ -908,6 +911,7 @@ export function VideoEditor({
                         value={options.ambient ? 'ambient' : (p.renderSettings?.musicAssetId ?? '')}
                         onChange={(e) => {
                           const val = e.target.value
+                          if (val) setBgmTrackMuted(false)
                           const nextProject = patchVersionSlice(
                             {
                               ...p,
@@ -917,7 +921,13 @@ export function VideoEditor({
                               },
                             },
                             versionId,
-                            { settings: { ...options, ambient: val === 'ambient' } },
+                            {
+                              settings: {
+                                ...options,
+                                ambient: val === 'ambient',
+                                ...(val ? { bgmMuted: false } : {}),
+                              },
+                            },
                           )
                           update(nextProject, true)
                         }}
@@ -1015,10 +1025,7 @@ export function VideoEditor({
               role="tab"
               aria-selected={viewMode === 'video'}
               className={viewMode === 'video' ? 'active' : ''}
-              onClick={() => {
-                setViewMode('video')
-                commitSlice({ settings: { ...options, viewMode: 'video' } }, false)
-              }}
+              onClick={() => setViewMode('video')}
             >
               ▶ 视频
             </button>
@@ -1031,15 +1038,38 @@ export function VideoEditor({
                 play(false)
                 setFramingMode(false)
                 setViewMode('outline')
-                commitSlice({ settings: { ...options, viewMode: 'outline' } }, false)
               }}
             >
               ☰ 大纲
             </button>
           </div>
-          <strong className="video-tab-title">{slice.label}</strong>
+          <input
+            type="text"
+            className="video-title-inline"
+            aria-label="工程标题"
+            title="点击修改工程名称"
+            maxLength={120}
+            value={titleInput}
+            onChange={(e) => setTitleInput(e.target.value)}
+            onBlur={() => {
+              const trimmed = titleInput.trim()
+              if (!trimmed) {
+                setTitleInput(p.title)
+                return
+              }
+              if (trimmed !== p.title) update({ title: trimmed }, true)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur()
+              if (e.key === 'Escape') {
+                setTitleInput(p.title)
+                ;(e.currentTarget as HTMLInputElement).blur()
+              }
+            }}
+          />
           <span className="video-tab-meta">
-            {platformShortLabel(platform)} {ratio} · {totalSeconds}s ({scenes.length} 段)
+            {slice.label} · {platformShortLabel(platform)} {ratio} · {totalSeconds}s ({scenes.length}{' '}
+            段)
           </span>
         </div>
 
@@ -1282,10 +1312,6 @@ export function VideoEditor({
             onPreviewScene={(sceneIdx) => {
               setPreviewIndex(sceneIdx)
               setViewMode('video')
-              commitSlice(
-                { settings: { ...options, selectedScene: sceneIdx, viewMode: 'video' } },
-                false,
-              )
             }}
             onJumpReading={(at) => {
               const matchIdx = scenes.findIndex(
@@ -1325,7 +1351,6 @@ export function VideoEditor({
                       type="button"
                       onClick={() => {
                         setViewMode('outline')
-                        commitSlice({ settings: { ...options, viewMode: 'outline' } }, false)
                       }}
                     >
                       ☰ 切到大纲先编排主线
@@ -1497,18 +1522,17 @@ export function VideoEditor({
               onToggleVoiceTrackMute={() => {
                 const nextMuted = !voiceTrackMuted
                 setVoiceTrackMuted(nextMuted)
-                commitSlice({ settings: { ...options, audioMuted: nextMuted } }, false)
+                commitSlice({ settings: { ...options, audioMuted: nextMuted } }, true)
               }}
               onToggleBgmTrackMute={() => {
                 const nextMuted = !bgmTrackMuted
                 setBgmTrackMuted(nextMuted)
-                commitSlice({ settings: { ...options, bgmMuted: nextMuted } }, false)
+                commitSlice({ settings: { ...options, bgmMuted: nextMuted } }, true)
               }}
               onOpenOutline={() => {
                 play(false)
                 setFramingMode(false)
                 setViewMode('outline')
-                commitSlice({ settings: { ...options, viewMode: 'outline' } }, false)
               }}
               onOpenInspector={() => setInspectorOpen((v) => !v)}
               inspectorOpen={inspectorOpen}
