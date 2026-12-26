@@ -138,28 +138,30 @@ export function WebSearchUsageSection({
                 </tbody>
               </table>
             </div>
-            <p className="mu-note">下表按调用来源汇总。</p>
             {sources.length > 0 && (
-              <div className="mu-table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>来源</th>
-                      <th>搜索</th>
-                      <th>读取</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sources.map(([source, row]) => (
-                      <tr key={source}>
-                        <td>{WEB_SEARCH_SOURCE_LABELS[source] ?? source}</td>
-                        <td>{row.search}</td>
-                        <td>{row.fetch}</td>
+              <>
+                <p className="mu-note">下表按调用来源汇总。</p>
+                <div className="mu-table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>来源</th>
+                        <th>搜索</th>
+                        <th>读取</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {sources.map(([source, row]) => (
+                        <tr key={source}>
+                          <td>{WEB_SEARCH_SOURCE_LABELS[source] ?? source}</td>
+                          <td>{row.search}</td>
+                          <td>{row.fetch}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </>
         )}

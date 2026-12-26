@@ -60,8 +60,15 @@ export function ModelUsageSettings({
   const [groupTab, setGroupTab] = useState<'workspace' | 'category' | 'model'>('workspace')
   const [revision, setRevision] = useState(0)
   const generation = useRef(0)
+  const mounted = useRef(true)
   const busyRef = useRef(busy)
   busyRef.current = busy
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const valid = Number.isFinite(midnight(from)) && Number.isFinite(midnight(to)) && from <= to
   const query = useMemo<UsageQuery | null>(
     () =>
@@ -143,14 +150,16 @@ export function ModelUsageSettings({
     setMessage('')
     try {
       const value = unwrap(await perform())
-      setMessage(describe(value))
-      setRevision((n) => n + 1)
+      if (mounted.current) {
+        setMessage(describe(value))
+        setRevision((n) => n + 1)
+      }
       return true
     } catch (e) {
-      setError(e instanceof Error ? e.message : '操作失败')
+      if (mounted.current) setError(e instanceof Error ? e.message : '操作失败')
       return false
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
   async function changeRecording(enabled: boolean) {
@@ -161,7 +170,9 @@ export function ModelUsageSettings({
       () => api().setEnabled(enabled),
       () => '采集设置已保存；在途任务记录到结束，新任务按新设置执行。',
     )
-    if (!saved) setSnapshot((current) => (current ? { ...current, enabled: previous } : current))
+    if (!saved && mounted.current) {
+      setSnapshot((current) => (current ? { ...current, enabled: previous } : current))
+    }
   }
   function select(value: UsageSelection) {
     setSelection(value)
@@ -169,8 +180,9 @@ export function ModelUsageSettings({
     setTab('calls')
   }
   function preset(kind: DatePreset) {
-    setTo(today)
-    setFrom(presetStartDate(kind, today))
+    const liveToday = dateAt(Date.now())
+    setTo(liveToday)
+    setFrom(presetStartDate(kind, liveToday))
   }
   const currentPreset = activeDatePreset(from, to, today)
   const scope = snapshot ? (exclude ? snapshot.excludingDevelopment : snapshot.all) : null
@@ -398,12 +410,14 @@ export function ModelUsageSettings({
             </div>
             <div
               className="mu-kpi-card"
-              title={`精确值：${number(scope.tokens.cacheRead.value)}${cacheShare !== null ? ` · 占总输入 ${cacheShare.toFixed(1)}%` : ''}`}
+              title={`精确值：${number(scope.tokens.cacheRead.value)}${cacheShare !== null ? ` · 基于已知输入与缓存读写计算：占总输入 ${cacheShare.toFixed(1)}%` : ''}`}
             >
               <div className="mu-kpi-head">
                 <span>缓存读取 Token</span>
                 {cacheShare !== null && (
-                  <span className="mu-badge is-ok">占总输入 {cacheShare.toFixed(1)}%</span>
+                  <span className={`mu-badge${cacheShare >= 20 ? ' is-ok' : ''}`}>
+                    占总输入 {cacheShare.toFixed(1)}%
+                  </span>
                 )}
               </div>
               <strong>{compact(scope.tokens.cacheRead.value)}</strong>
@@ -726,6 +740,9 @@ export function ModelUsageSettings({
   )
 }
 function GroupTable({ title, rows }: { title: string; rows: UsageGroup[] }) {
+  if (rows.length === 0) {
+    return <p className="mu-note">当前范围内暂无{title}记录。</p>
+  }
   return (
     <div className="mu-table-wrap">
       <h4>{title}</h4>

@@ -151,6 +151,15 @@
   user-select: none;
 }
 
+.mu-rec-pill:hover {
+  background: var(--bg-hover);
+}
+
+.mu-rec-pill:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .mu-rec-pill.is-off {
   color: var(--text-secondary);
 }
@@ -257,6 +266,10 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+
+.mu-card .mu-kpi-card {
+  background: var(--bg-workbench);
 }
 
 .mu-kpi-head {
