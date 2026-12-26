@@ -444,7 +444,10 @@ function JournalBody() {
       <MoreMenu day={day} editable={editable} />
     </>
   )
-  const shown = panel === 'doc' || (!day && (panel === 'today' || panel === 'sources'))
+  const shown =
+    panel === 'doc' ||
+    (!day && (panel === 'today' || panel === 'sources')) ||
+    (panel === 'rules' && !v.rulesPath)
   const showingRules = panel === 'rules' && Boolean(v.rulesPath)
   return (
     <>
@@ -542,7 +545,7 @@ function JournalBody() {
           <div className="pj-bar pj-tools">
             <button onClick={() => setPanel('doc')}>‹ 返回正文</button>
             <b>
-              {panel !== 'rules' ? titles[panel] : '生成规则'} · {p.selected}
+              {titles[panel as Exclude<typeof panel, 'doc' | 'rules'>]} · {p.selected}
             </b>
             <span className="hub-grow" />
             {panel === 'sources' && editable && v.policy.repos.length > 0 && (
