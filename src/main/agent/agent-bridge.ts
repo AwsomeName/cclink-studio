@@ -40,7 +40,6 @@ import {
   DEFAULT_CONVERSATION_ID,
   type AgentRuntimeEvent,
 } from '../agent-core/runtime/agent-runtime'
-import { WEB_SEARCH_TOOL_NAMES } from '../../shared/web-search/web-search-types'
 import type { ScheduledSearchAccess } from '../mcp/types'
 import type { McpToolHost } from '../mcp/tool-host'
 import type { McpClientManager } from '../mcp/client-manager'
@@ -55,6 +54,24 @@ import { browserTaskGoal } from '../browser/browser-task-goal'
 import { browserEvidenceSatisfied, browserRequirement } from '../browser/browser-task-completion'
 import { buildAgentMessageWithContext, type AgentSendMessageContext } from './message-context'
 import { buildAgentResourceContext } from './resource-context'
+import {
+  continuityFor,
+  hasExternalInput,
+  hasOnlyImageAttachments,
+  isInteractiveChat,
+  isInteractiveRequest,
+  isTextOnlyTurn,
+  planPdfMounts,
+  planPersonalMemory,
+  planScheduledTaskTools,
+  planSendOptions,
+  planTerminalMounts,
+  promptSuggestionWorkspaceKey,
+  reviewContextFor,
+  syncAddressPath,
+  usesAutomaticMessageContext,
+  usesOrdinaryLocalTools,
+} from './agent-run-plan'
 import { isOwnerConversationId } from '../../shared/owner/profile'
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import type {
@@ -513,17 +530,8 @@ export class AgentBridge {
     const resolvedSkills = this.bindConversationSkills(conversationId, context?.skills ?? [])
     const runId = context?.runId?.trim() || `run-${randomUUID()}`
     const workspaceKey = context?.workspaceRef ? workspaceRefKey(context.workspaceRef) : null
-    const interactiveChat =
-      context?.interactiveLocalMessage &&
-      ordinaryAgentChat(conversationId) &&
-      !context.automaticRuntime &&
-      !context.ownerSession &&
-      !context.ownerExecutionId &&
-      !context.allowedTools &&
-      !context.disableBuiltinTools &&
-      !context.articlePublishingPolicy &&
-      !context.imageResearchPolicy
-    const ordinaryLocalTools = interactiveChat && context?.workspaceRef?.kind === 'local'
+    const interactiveChat = isInteractiveChat(conversationId, context)
+    const ordinaryLocalTools = usesOrdinaryLocalTools(conversationId, context)
     const boardDesign = !!(
       ordinaryLocalTools &&
       this.runtime.getScope(conversationId).kind === 'all' &&
@@ -535,18 +543,9 @@ export class AgentBridge {
     )
     const pdfMounts =
       ordinaryLocalTools && this.runtime.getScope(conversationId).kind === 'all' && workspaceKey
-        ? context?.resources
-            ?.slice(0, 20)
-            .flatMap((r, i) =>
-              r.kind === 'file' &&
-              r.ref.type === 'file' &&
-              r.ref.path &&
-              /\.pdf$/i.test(r.ref.path) &&
-              this.deps.toolHost.isModuleEnabled('pdf') &&
-              (!r.ref.workspaceKey || r.ref.workspaceKey === workspaceKey)
-                ? [{ ref: 'pdf' + (i + 1), path: r.ref.path, workspaceKey }]
-                : [],
-            )
+        ? planPdfMounts(context?.resources, workspaceKey)?.filter(() =>
+            this.deps.toolHost.isModuleEnabled('pdf'),
+          )
         : undefined
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
     let runtimeSessionMode: AgentRunConfigurationReceipt['runtimeSessionMode'] = 'new'
@@ -614,9 +613,7 @@ export class AgentBridge {
         context,
         workTask ? undefined : startedRun.permissionMode,
       )
-      const noTools =
-        context?.disableBuiltinTools &&
-        (context.allowedTools?.length === 0 || ownerSession?.affairId)
+      const noTools = isTextOnlyTurn(context, ownerSession)
       if (sendPlan.browserTabId && noTools)
         throw new Error('纯文本回合不能绑定浏览器操作目标，请先移除该目标。')
       if (sendPlan.browserTabId) {
@@ -645,23 +642,17 @@ export class AgentBridge {
         sendPlan.browserTabId,
         sendPlan.workspaceKey,
         runId,
-        !!interactiveChat && !workTask && !ownerSession,
+        interactiveChat && !workTask && !ownerSession,
       )
+      const syncPath = syncAddressPath(conversationId, context, {
+        getScopeKind: () => this.runtime.getScope(conversationId).kind,
+        hasWorkTask: !!workTask,
+        hasBrowserTask: !!browserTask,
+        ownerSession,
+      })
       const syncAddress =
-        context?.interactiveLocalMessage &&
-        context.workspaceRef?.kind === 'local' &&
-        ordinaryAgentChat(conversationId) &&
-        !workTask &&
-        !ownerSession &&
-        !context.automaticRuntime &&
-        !context.disableBuiltinTools &&
-        !context.articlePublishingPolicy &&
-        !context.imageResearchPolicy &&
-        !browserTask &&
-        this.runtime.getScope(conversationId).kind === 'all' &&
-        !context.resources?.length &&
-        asksForSyncAddress(message)
-          ? await this.deps.syncAddressContext?.(context.workspaceRef.path).catch(() => undefined)
+        syncPath !== undefined && asksForSyncAddress(message)
+          ? await this.deps.syncAddressContext?.(syncPath).catch(() => undefined)
           : undefined
       const studioContext =
         workTask?.contextText ??
@@ -701,59 +692,45 @@ export class AgentBridge {
       if (context?.ownerSession?.affairId) this.permissionManager.reviews?.forget(conversationId)
       for (const original of context?.reviewUserMessages ?? [])
         this.permissionManager.reviews?.remember(conversationId, original)
-      const terminalMounts =
-        this.runtime.getScope(conversationId).kind === 'all' &&
-        context?.interactiveLocalMessage &&
-        ordinaryAgentChat(conversationId) &&
-        !ownerSession &&
-        !workTask &&
-        !context.automaticRuntime &&
-        !context.allowedTools &&
-        !context.disableBuiltinTools &&
-        !context.ownerExecutionId &&
-        !context.articlePublishingPolicy &&
-        !context.imageResearchPolicy
-          ? context.resources
-              ?.slice(0, 20)
-              .flatMap((r, i) =>
-                r.kind === 'terminal' &&
-                r.ref.type === 'terminal' &&
-                r.ref.terminalMount &&
-                r.ref.tabId &&
-                r.ref.selectedText === undefined
-                  ? [{ ref: 't' + (i + 1), tabId: r.ref.tabId, key: r.ref.terminalMount }]
-                  : [],
+      const terminalMounts = planTerminalMounts(conversationId, context, {
+        getScopeKind: () => this.runtime.getScope(conversationId).kind,
+        hasWorkTask: !!workTask,
+        ownerSession,
+      })
+      const personal =
+        ordinaryAgentChat(conversationId) && this.deps.personalMemory
+          ? await (() => {
+              const memoryTarget = planPersonalMemory(context, {
+                ordinaryLocalTools,
+                getScopeKind: () => this.runtime.getScope(conversationId).kind,
+                hasWorkTask: !!workTask,
+                hasBrowserTask: !!browserTask,
+                ownerSession,
+                runtime: effectiveRuntime,
+                sendOptions: sendPlan.options,
+              })
+              return this.deps.personalMemory!.prepare(
+                memoryTarget
+                  ? { conversation: conversationId, run: runId, ...memoryTarget }
+                  : undefined,
+                conversationId,
+                message,
               )
+            })().catch(() => ({ reset: true, prompt: '' }))
           : undefined
-      const memoryAgent = handoffKindOf(effectiveRuntime)
-      const personal = ordinaryAgentChat(conversationId)
-        ? await this.deps.personalMemory
-            ?.prepare(
-              ordinaryLocalTools &&
-                context?.workspaceRef?.kind === 'local' &&
-                !workTask &&
-                !ownerSession &&
-                (!browserTask || sendPlan.options.browserAttachment) &&
-                !sendPlan.options.forceVisibleBrowser &&
-                this.runtime.getScope(conversationId).kind === 'all' &&
-                memoryAgent
-                ? {
-                    conversation: conversationId,
-                    run: runId,
-                    root: context.workspaceRef.path,
-                    agent: memoryAgent,
-                  }
-                : undefined,
-              conversationId,
-              message,
-            )
-            .catch(() => ({ reset: true, prompt: '' }))
-        : undefined
       if (personal?.reset) {
         this.resetSession(conversationId)
         runtimeSessionMode = 'new'
       }
       const prefix = [studioContext, personal?.prompt].filter(Boolean).join('\n')
+      const suggestionKey = promptSuggestionWorkspaceKey(conversationId, context, {
+        workspaceKey,
+        hasWorkTask: !!workTask,
+        hasBrowserTask: !!browserTask,
+        ownerSession,
+        runtime: effectiveRuntime,
+        enabled: settings.promptSuggestions,
+      })
       await this.runtime.sendMessage(
         buildAgentMessageWithContext(prefix ? prefix + '\n' + message : message, {
           boardDesign,
@@ -761,22 +738,14 @@ export class AgentBridge {
           resources: context?.resources,
           terminalMounts,
           workspaceRef: context?.workspaceRef,
-          automaticRuntime:
-            context?.automaticRuntime || !!workTask || !ordinaryAgentChat(conversationId),
+          automaticRuntime: usesAutomaticMessageContext(conversationId, context, !!workTask),
           disableBuiltinTools: context?.disableBuiltinTools,
           allowedTools: context?.allowedTools,
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
           ownerExecutionId: context?.ownerExecutionId,
           ownerSession,
-          reviewContext:
-            context?.interactiveLocalMessage &&
-            ordinaryAgentChat(conversationId) &&
-            !context.automaticRuntime &&
-            !context.ownerSession &&
-            !workTask
-              ? context.reviewContext
-              : undefined,
+          reviewContext: reviewContextFor(conversationId, context, !!workTask),
           skills: resolvedSkills.map((skill) => ({
             skillId: skill.skillId,
             version: skill.version,
@@ -794,23 +763,9 @@ export class AgentBridge {
           ...(pdfMounts?.length ? { pdfMounts } : {}),
           ...(terminalMounts?.length ? { terminalMounts } : {}),
           permissionMode: startedRun.permissionMode,
-          ...(context?.interactiveLocalMessage && !context.automaticRuntime
-            ? { interactiveLocalMessage: true }
-            : {}),
-          ...(context?.interactiveLocalMessage &&
-          !context.automaticRuntime &&
-          context.workspaceRef?.kind === 'local' &&
-          workspaceKey &&
-          ordinaryAgentChat(conversationId) &&
-          !workTask &&
-          !ownerSession &&
-          !context.articlePublishingPolicy &&
-          !context.imageResearchPolicy &&
-          !context.disableBuiltinTools &&
-          !browserTask &&
-          ['codex', 'claude-code', 'claude-local'].includes(effectiveRuntime.kind) &&
-          settings.promptSuggestions !== false
-            ? { promptSuggestion: this.promptSuggestionFor(conversationId, runId, workspaceKey) }
+          ...(isInteractiveRequest(context) ? { interactiveLocalMessage: true } : {}),
+          ...(suggestionKey
+            ? { promptSuggestion: this.promptSuggestionFor(conversationId, runId, suggestionKey) }
             : {}),
           agentGoal: message,
           ownerSession,
@@ -830,27 +785,14 @@ export class AgentBridge {
           resourceContext,
           // Bot history stays visible in Studio. Only the trusted native session may carry it
           // into a turn, otherwise the renderer snapshot can replay a revoked rule or role.
-          continuity:
-            personal?.reset || isOwnerConversationId(conversationId)
-              ? undefined
-              : context?.continuity,
+          continuity: continuityFor(conversationId, context, !!personal?.reset),
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
           ownerExecutionId: context?.ownerExecutionId,
-          ...(context?.interactiveLocalMessage &&
-          ordinaryAgentChat(conversationId) &&
-          context.images?.length &&
-          !context.ownerExternalInput &&
-          !resourceContext.mountedResourceIds.length &&
-          !resourceContext.activeBrowser?.title
+          ...(hasOnlyImageAttachments(conversationId, context, resourceContext)
             ? { onlyImageAttachments: true as const }
             : {}),
-          ownerExternalInput: !!(
-            context?.ownerExternalInput ||
-            resourceContext.mountedResourceIds.length ||
-            context?.images?.length ||
-            resourceContext.activeBrowser?.title
-          ),
+          ownerExternalInput: hasExternalInput(context, resourceContext),
           ...(workTask ? { workTaskPolicy: workTask.policy } : {}),
           ...(machineAccess ? { machineAccess } : {}),
           agentProfile: this.toAgentRoleContext(binding.role),
@@ -924,13 +866,12 @@ export class AgentBridge {
       this.forwardRunStatus(startedRun)
       await this.prepareTaskRuntime(input.conversationId, preparation, input.workspacePath)
       this.finishRunPreparation(input.conversationId, preparation, true)
-      const allowedTools = ['editor_read', 'editor_list']
-      if (input.webSearch?.isGranted()) allowedTools.push(...WEB_SEARCH_TOOL_NAMES)
+      const tools = planScheduledTaskTools(!!input.webSearch?.isGranted())
       await this.runtime.sendMessage(input.message, input.conversationId, {
         permissionMode: startedRun.permissionMode,
         runId: input.runId,
         workspacePath: input.workspacePath,
-        allowedTools: allowedTools.map((name) => 'mcp__cclink_studio__' + name),
+        allowedTools: tools.allowedTools,
         disableBuiltinTools: true,
         scheduledTaskPolicy: {
           origin: 'scheduled-task',
@@ -939,7 +880,7 @@ export class AgentBridge {
           runId: input.runId,
           workspaceRoot: input.workspacePath,
           readRoots: input.readRoots,
-          allowedTools,
+          allowedTools: tools.policyTools,
           ...(input.webSearch ? { webSearch: input.webSearch } : {}),
         },
       })
@@ -1150,28 +1091,14 @@ export class AgentBridge {
     const scopedBrowserTabId = scope.kind === 'browser' ? scope.instanceId : null
     this.assertBrowserWorkspace(scopedBrowserTabId, workspaceKey)
     const browserTabId = explicitBrowserTabId ?? scopedBrowserTabId
-    // A page pins browser actions. Only an unrestricted full turn can also run non-web tools.
-    const attachment =
-      explicitBrowserTabId &&
-      scope.kind === 'all' &&
-      mode === 'full' &&
-      context?.interactiveLocalMessage &&
-      !context.automaticRuntime &&
-      (context.workspaceRef?.kind === 'local' || context.workspaceRef?.kind === 'global') &&
-      !context.allowedTools &&
-      !context.disableBuiltinTools &&
-      !context.articlePublishingPolicy &&
-      !context.imageResearchPolicy &&
-      !context.ownerExecutionId &&
-      !context.ownerSession?.affairId
-
     return {
-      options: {
-        forceVisibleBrowser: !!browserTabId && !attachment,
-        ...(attachment ? { browserAttachment: true as const } : {}),
-        allowedTools: context?.allowedTools,
-        disableBuiltinTools: context?.disableBuiltinTools,
-      },
+      options: planSendOptions({
+        context,
+        scopeKind: scope.kind,
+        explicitBrowserTabId,
+        browserTabId,
+        permissionMode: mode,
+      }),
       browserTabId,
       workspaceKey,
     }

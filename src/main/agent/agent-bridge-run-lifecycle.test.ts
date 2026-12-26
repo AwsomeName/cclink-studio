@@ -129,6 +129,43 @@ function createBridge(
 describe('AgentBridge run lifecycle', () => {
   beforeEach(() => queryMock.mockReset())
 
+  it.each(['all', 'browser'] as const)(
+    're-reads scope after async preparation before mounting terminals (%s)',
+    async (scopeAfterPreparation) => {
+      const { bridge } = createBridge({ cancelForRun: vi.fn() })
+      const runtime = (
+        bridge as unknown as {
+          runtime: { getScope(id: string): unknown; sendMessage(...args: unknown[]): Promise<void> }
+        }
+      ).runtime
+      const sent = vi.spyOn(runtime, 'sendMessage').mockResolvedValue(undefined)
+      await bridge.sendMessage('看下报错', 'agent-default', {
+        interactiveLocalMessage: true,
+        runtimeBinding: { kind: 'claude-code' },
+        workspaceRef: { kind: 'local', path: tmpdir() },
+        resources: [
+          {
+            id: 'terminal:t',
+            kind: 'terminal',
+            label: 't',
+            ref: { type: 'terminal', tabId: 'tab-t', terminalMount: 'key-t' },
+          },
+        ],
+        onRunPrepared: async () => {
+          vi.spyOn(runtime, 'getScope').mockReturnValue(
+            scopeAfterPreparation === 'all'
+              ? { kind: 'all' }
+              : { kind: 'browser', instanceId: 'browser-a' },
+          )
+        },
+      })
+      expect(sent).toHaveBeenCalledOnce()
+      expect((sent.mock.calls[0]![2] as { terminalMounts?: unknown }).terminalMounts).toEqual(
+        scopeAfterPreparation === 'all' ? [{ ref: 't1', tabId: 'tab-t', key: 'key-t' }] : undefined,
+      )
+    },
+  )
+
   it('only injects personal references in the selected interactive runtime and workspace', async () => {
     const workspace = await realpath(claudeConfigDir)
     const store = new MemoryStore(join(workspace, 'memory.json'))
