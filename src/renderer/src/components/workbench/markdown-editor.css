@@ -1583,3 +1583,160 @@ img.ProseMirror-separator {
   margin-right: 0.4em;
   color: var(--accent);
 }
+
+.markdown-conflict-banner {
+  flex-wrap: wrap;
+}
+
+.markdown-conflict-banner button.markdown-conflict-primary {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-toolbar));
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.tiptap-editor .tiptap .markdown-literal-block {
+  margin: 0.8em 0;
+  border: 1px solid var(--border-color);
+  border-left: 3px solid color-mix(in srgb, var(--text-secondary) 45%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-toolbar) 75%, var(--bg-workbench));
+  overflow: hidden;
+}
+
+.tiptap-editor .tiptap .markdown-literal-block[data-literal-kind='recovery'] {
+  border-color: color-mix(in srgb, var(--error, #f48771) 45%, var(--border-color));
+  border-left: 3px solid var(--error, #f48771);
+  background: color-mix(in srgb, var(--error, #f48771) 6%, var(--bg-workbench));
+}
+
+.tiptap-editor .tiptap .markdown-literal-block[data-recovery-status='ready'] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-color));
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-workbench));
+}
+
+.tiptap-editor .tiptap .markdown-literal-block-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  background: color-mix(in srgb, var(--bg-toolbar) 85%, transparent);
+  font-family: var(--font-sans, sans-serif);
+  font-size: 11px;
+  line-height: 1.4;
+  user-select: none;
+}
+
+.tiptap-editor .tiptap .markdown-literal-block-badge {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.tiptap-editor
+  .tiptap
+  .markdown-literal-block[data-literal-kind='recovery']
+  .markdown-literal-block-badge {
+  color: var(--error, #f48771);
+}
+
+.tiptap-editor
+  .tiptap
+  .markdown-literal-block[data-recovery-status='ready']
+  .markdown-literal-block-badge {
+  color: var(--accent);
+}
+
+.tiptap-editor .tiptap .markdown-literal-block-reason {
+  flex: 1;
+  min-width: 140px;
+  color: var(--text-secondary);
+}
+
+.tiptap-editor .tiptap .markdown-literal-block-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tiptap-editor .tiptap .markdown-literal-block-actions button,
+.tiptap-editor .tiptap .markdown-literal-block-diff-footer button {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-toolbar);
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.tiptap-editor .tiptap .markdown-literal-block-actions button.markdown-literal-block-primary {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-toolbar));
+  font-weight: 500;
+}
+
+.tiptap-editor .tiptap .markdown-literal-block pre.markdown-literal-block-code {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 10px 12px;
+}
+
+.tiptap-editor .tiptap .markdown-literal-block-diff {
+  border-top: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--bg-workbench) 92%, var(--bg-toolbar));
+  font-family: var(--font-sans, sans-serif);
+  font-size: 11px;
+}
+
+.tiptap-editor .tiptap .markdown-literal-block-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tiptap-editor .tiptap .markdown-literal-block-diff-grid strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.tiptap-editor .tiptap .markdown-literal-block-diff-grid pre {
+  margin: 0;
+  padding: 6px 8px;
+  max-height: 160px;
+  overflow: auto;
+  font-size: 12px;
+  background: var(--bg-toolbar);
+}
+
+.tiptap-editor .tiptap .markdown-literal-block-diff-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--text-secondary);
+}
+
+@keyframes markdown-reveal-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 85%, transparent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+
+.tiptap-editor .tiptap .markdown-reveal-pulse {
+  border-radius: var(--radius-sm);
+  animation: markdown-reveal-pulse-ring 1.5s ease-out;
+}

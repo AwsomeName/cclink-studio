@@ -113,11 +113,18 @@ import { isMarkdownDocumentPath } from '@shared/markdown-document'
 
 import { MarkdownOutline } from '../../features/markdown/markdown-outline'
 import {
+  leaveMarkdownView,
   trackMarkdownModeSwitch,
   restoreMarkdownLine,
   richReadingLine,
   revealReadingLine,
 } from '../../features/markdown/markdown-reading-position'
+import {
+  collectRecoveryBlocks,
+  repairAllFixableRecoveryBlocks,
+} from '../../features/markdown/markdown-recovery-repair'
+import { openAs } from './ContentPresentationBar'
+import { contentPresentation } from '../../utils/content-presentation'
 import { MarkdownClipboard, pasteFromMarkdownMenu } from '../../features/markdown/markdown-paste'
 import { MarkdownInput } from '../../features/markdown/markdown-input'
 import { MarkdownRecordDates } from '../../features/markdown/markdown-record-dates'
@@ -489,6 +496,13 @@ function MarkdownEditorSession({
         const analysis = recoveredRef.current
           ? inspectMarkdownBuffer(currentEditor, markdown)
           : analyzeEditableMarkdown(markdown)
+        if (
+          recoveredRef.current &&
+          analysis.safeToSave &&
+          collectRecoveryBlocks(currentEditor).length === 0
+        ) {
+          recoveredRef.current = false
+        }
         useEditorStore.getState().setDiagnostics(fileKeyRef.current, analysis.diagnostics)
       },
       onSelectionUpdate: () => {
@@ -978,9 +992,39 @@ function MarkdownEditorSession({
   }, [editor])
 
   const handleSaveAs = useCallback(() => saveEditorAs({ tabId, filePath }), [filePath, tabId])
-  const ownsTab = useTabStore((state) =>
-    state.tabs.some((tab) => tab.id === tabId && tab.type === 'editor'),
+  const ownerTab = useTabStore((state) => state.tabs.find((tab) => tab.id === tabId))
+  const ownsTab = ownerTab?.type === 'editor'
+  const canOpenSource = Boolean(
+    filePath &&
+    ownerTab &&
+    contentPresentation(ownerTab)?.options.some((option) => option.id === 'source'),
   )
+
+  const handleOpenSourceAtProblemLine = useCallback(
+    (line?: number) => {
+      if (!ownerTab || !filePath) return
+      openAs(ownerTab, 'source')
+      if (line) {
+        leaveMarkdownView(JSON.stringify([tabId, filePath]), 'rich', line)
+      }
+    },
+    [filePath, ownerTab, tabId],
+  )
+
+  const handleRepairRecoveryBlocks = useCallback(() => {
+    if (!editor) return
+    const { fixedCount, remainingCount } = repairAllFixableRecoveryBlocks(editor)
+    if (fixedCount === 0) {
+      showToast('当前异常块无法自动安全修复，请查看差异或切到源码处理', 'info')
+      return
+    }
+    showToast(
+      remainingCount > 0
+        ? `已修复 ${fixedCount} 处异常原文块（⌘Z 可撤销），仍有 ${remainingCount} 处需手动核对`
+        : `已修复 ${fixedCount} 处异常原文块（⌘Z 可撤销）`,
+      'success',
+    )
+  }, [editor, showToast])
 
   const handleSave = useCallback(async () => {
     try {
@@ -1441,10 +1485,36 @@ function MarkdownEditorSession({
                   editor.view.dom,
                   fileState.currentContent,
                   saveProblem.startLine!,
+                  { highlight: true },
                 )
               }
             >
               定位到第 {saveProblem.startLine} 行
+            </button>
+          )}
+          {editor &&
+            !hydrationPending &&
+            (() => {
+              const fixableCount = collectRecoveryBlocks(editor).filter(
+                (item) => item.state.status !== 'manual',
+              ).length
+              if (fixableCount === 0) return null
+              return (
+                <button
+                  type="button"
+                  className="markdown-conflict-primary"
+                  onClick={handleRepairRecoveryBlocks}
+                >
+                  {fixableCount > 1 ? `一键修复（${fixableCount} 处）` : '一键修复并还原'}
+                </button>
+              )
+            })()}
+          {canOpenSource && (
+            <button
+              type="button"
+              onClick={() => handleOpenSourceAtProblemLine(saveProblem.startLine)}
+            >
+              {saveProblem.startLine ? `源码编辑第 ${saveProblem.startLine} 行` : '切到源码'}
             </button>
           )}
           <button type="button" onClick={() => void handleCopyDiagnosticLog()}>

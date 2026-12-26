@@ -73,6 +73,7 @@ export function revealReadingLine(
   content: HTMLElement,
   source: string,
   line: number,
+  options?: { highlight?: boolean },
 ): void {
   const blocks = markdownEditorBlocks(normalizeMarkdownSource(source))
   const index = blocks.findIndex((block) => line <= block.endLine)
@@ -89,4 +90,10 @@ export function revealReadingLine(
       )
     : 0
   container.scrollTop += rect.top - container.getBoundingClientRect().top + fraction * rect.height
+  if (options?.highlight && element instanceof HTMLElement) {
+    element.classList.remove('markdown-reveal-pulse')
+    void element.offsetWidth
+    element.classList.add('markdown-reveal-pulse')
+    window.setTimeout(() => element.classList.remove('markdown-reveal-pulse'), 1600)
+  }
 }

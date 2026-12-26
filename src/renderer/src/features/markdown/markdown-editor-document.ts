@@ -185,7 +185,11 @@ export function editableMarkdownDocument(editor: Editor, source: string) {
     } catch {
       threw = true
     }
-    content.push({ type: 'markdownLiteralBlock', content: [{ type: 'text', text: block.raw }] })
+    content.push({
+      type: 'markdownLiteralBlock',
+      attrs: { kind: 'recovery' },
+      content: [{ type: 'text', text: block.raw }],
+    })
     diagnostics.push({
       code: threw ? 'parser-runtime-error' : 'structural-roundtrip-mismatch',
       severity: 'warning',
