@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CsdnDraftRecoveryCoordinator } from './csdn-draft-recovery-coordinator'
-import { CSDN_ARTICLE_MANAGEMENT_URL } from './platforms/csdn/csdn-publishing-adapter'
+import { publishingPlatform } from './publishing-adapter'
+
+const CSDN_ARTICLE_MANAGEMENT_URL = publishingPlatform('csdn').managementUrl
 
 const DRAFT_ID = '164148817'
 const DRAFT_URL = `https://mp.csdn.net/mp_blog/creation/editor/${DRAFT_ID}`

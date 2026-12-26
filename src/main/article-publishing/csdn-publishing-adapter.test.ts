@@ -6,7 +6,6 @@ import {
   classifyCsdnSaveStatus,
   resolveCsdnPlatformAccountId,
 } from './platforms/csdn/csdn-publishing-adapter'
-import { PublishingDocumentGenerationTracker } from './publishing-document-generation'
 
 describe('CsdnPublishingAdapter recovery evidence', () => {
   it.each([true, false])(
@@ -40,28 +39,6 @@ describe('CsdnPublishingAdapter recovery evidence', () => {
       })
     },
   )
-
-  it('invalidates observations on CKEditor reload/detach, but not AI Chat navigation', () => {
-    const url = 'https://mp.csdn.net/mp_blog/creation/editor/164148817'
-    const editor = { url: () => url }
-    const ai = { url: () => 'https://app-blog.csdn.net/csdn/aiChatNew' }
-    const listeners: Record<string, (frame: unknown) => void> = {}
-    const page = {
-      url: () => url,
-      frames: () => [editor, ai],
-      on: (name: string, fn: (frame: unknown) => void) => {
-        listeners[name] = fn
-      },
-    }
-    const tracker = new PublishingDocumentGenerationTracker()
-    expect(tracker.getGeneration(page as never)).toBe(0)
-    listeners.framenavigated(ai)
-    expect(tracker.getGeneration(page as never)).toBe(0)
-    listeners.framenavigated(editor)
-    expect(tracker.getGeneration(page as never)).toBe(1)
-    listeners.framedetached(editor)
-    expect(tracker.getGeneration(page as never)).toBe(2)
-  })
 
   it('does not treat article-body profile links or saved-looking prose as account/save evidence', () => {
     expect(CSDN_ACCOUNT_EVIDENCE_REGION_SELECTOR).not.toMatch(/body|article|main/iu)

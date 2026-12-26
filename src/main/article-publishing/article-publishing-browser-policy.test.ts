@@ -1,44 +1,18 @@
 import { describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { BilibiliPublishingAdapter } from './platforms/bilibili/bilibili-publishing-adapter'
-import { WeiboPublishingAdapter } from './platforms/weibo/weibo-publishing-adapter'
-import { JikePublishingAdapter } from './platforms/jike/jike-publishing-adapter'
-import { CsdnPublishingAdapter } from './platforms/csdn/csdn-publishing-adapter'
-import { JuejinPublishingAdapter } from './platforms/juejin/juejin-publishing-adapter'
-import { TOUTIAO_DISABLE_MUSIC_SELECTOR } from './platforms/toutiao/toutiao-publishing-adapter'
 import { JUEJIN_SETTINGS_ENTRY } from './juejin-settings-entry'
+import { PublishingAdapter } from './publishing-adapter'
+
+const TOUTIAO_DISABLE_MUSIC_SELECTOR = new PublishingAdapter().selectors('toutiao')!.disableMusic!
+
 vi.mock('./article-body', () => ({
   prepareArticleBody: vi.fn(async () => '<p>Article</p>'),
   prepareArticleMarkdown: vi.fn(async () => 'Article'),
 }))
-vi.spyOn(JuejinPublishingAdapter.prototype, 'verifyBody').mockResolvedValue({
+const verifyBodySpy = vi.spyOn(PublishingAdapter.prototype, 'verifyBody').mockResolvedValue({
   matches: true,
   textMatches: true,
   textEvidence: '正文一致',
-  expectedImages: 0,
-  actualImages: 0,
-  images: [],
-})
-vi.spyOn(CsdnPublishingAdapter.prototype, 'verifyBody').mockResolvedValue({
-  matches: true,
-  textMatches: true,
-  textEvidence: '正文一致',
-  expectedImages: 0,
-  actualImages: 0,
-  images: [],
-})
-vi.spyOn(WeiboPublishingAdapter.prototype, 'verifyBody').mockResolvedValue({
-  matches: true,
-  textMatches: true,
-  textEvidence: 'current composer',
-  expectedImages: 0,
-  actualImages: 0,
-  images: [],
-})
-vi.spyOn(JikePublishingAdapter.prototype, 'verifyBody').mockResolvedValue({
-  matches: true,
-  textMatches: true,
-  textEvidence: 'current composer',
   expectedImages: 0,
   actualImages: 0,
   images: [],
@@ -489,16 +463,6 @@ describe('ArticlePublishingBrowserPolicy', () => {
     'changed-image',
   ])('revalidates the confirmation phase with a disabled original entry (%s)', async (mode) => {
     const image = 'https://i0.hdslb.com/bfs/new_dyn/fixture.png'
-    const verification = vi
-      .spyOn(BilibiliPublishingAdapter.prototype, 'verifyBody')
-      .mockResolvedValue({
-        matches: true,
-        textMatches: true,
-        textEvidence: 'frozen',
-        expectedImages: 1,
-        actualImages: 1,
-        images: [{ src: image, actualSrc: image, matches: true, alt: '' }],
-      } as never)
     const { policy, inspect, webAffairService } = createPolicy({
       adapterId: 'bilibili',
       stepId: 'publish',
@@ -508,6 +472,14 @@ describe('ArticlePublishingBrowserPolicy', () => {
       imageEnumerationComplete: true,
       images: [{ src: image, alt: '', loaded: true }],
     })
+    const verification = vi.spyOn(Reflect.get(policy, 'adapter'), 'verifyBody').mockResolvedValue({
+      matches: true,
+      textMatches: true,
+      textEvidence: 'frozen',
+      expectedImages: 1,
+      actualImages: 1,
+      images: [{ src: image, actualSrc: image, matches: true, alt: '' }],
+    } as never)
     const page = await inspect({ publish: '#publish' }, 'https://t.bilibili.com/')
     const events = new EventEmitter()
     Object.assign(page, { on: events.on.bind(events), off: events.off.bind(events) })
@@ -594,16 +566,6 @@ describe('ArticlePublishingBrowserPolicy', () => {
 
   it('keeps receipt-only recovery independent of a failed B站 confirmation and persists it once', async () => {
     const image = 'https://i0.hdslb.com/bfs/new_dyn/fixture.png'
-    const verification = vi
-      .spyOn(BilibiliPublishingAdapter.prototype, 'verifyBody')
-      .mockResolvedValue({
-        matches: true,
-        textMatches: true,
-        textEvidence: 'same frozen text',
-        expectedImages: 1,
-        actualImages: 1,
-        images: [{ src: image, actualSrc: image, matches: true, alt: '' }],
-      } as never)
     const { policy, inspect, webAffairService } = createPolicy({
       adapterId: 'bilibili',
       stepId: 'publish',
@@ -613,6 +575,14 @@ describe('ArticlePublishingBrowserPolicy', () => {
       imageEnumerationComplete: true,
       images: [{ src: image, alt: '', loaded: true }],
     })
+    const verification = vi.spyOn(Reflect.get(policy, 'adapter'), 'verifyBody').mockResolvedValue({
+      matches: true,
+      textMatches: true,
+      textEvidence: 'same frozen text',
+      expectedImages: 1,
+      actualImages: 1,
+      images: [{ src: image, actualSrc: image, matches: true, alt: '' }],
+    } as never)
     const page = await inspect({ publish: '#publish' }, 'https://t.bilibili.com/')
     const events = new EventEmitter()
     Object.assign(page, { on: events.on.bind(events), off: events.off.bind(events) })
@@ -1554,7 +1524,7 @@ describe('ArticlePublishingBrowserPolicy', () => {
   })
 
   it('refuses publication completion when the public body or images do not match', async () => {
-    vi.mocked(CsdnPublishingAdapter.prototype.verifyBody).mockResolvedValueOnce({
+    verifyBodySpy.mockResolvedValueOnce({
       matches: false,
       textMatches: true,
       textEvidence: 'text matches but image missing',

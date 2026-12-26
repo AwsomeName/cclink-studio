@@ -44,6 +44,28 @@ describe('PublishingDocumentGenerationTracker & PublishingAdapterRegistry (Step 
     expect(tracker.getGeneration(page)).toBe(1)
   })
 
+  it('invalidates observations on editor frame reload/detach, but ignores unrelated AI Chat iframe navigation', () => {
+    const url = 'https://mp.csdn.net/mp_blog/creation/editor/164148817'
+    const editor = { url: () => url }
+    const ai = { url: () => 'https://app-blog.csdn.net/csdn/aiChatNew' }
+    const listeners: Record<string, (frame: unknown) => void> = {}
+    const page = {
+      url: () => url,
+      frames: () => [editor, ai],
+      on: (name: string, fn: (frame: unknown) => void) => {
+        listeners[name] = fn
+      },
+    }
+    const tracker = new PublishingDocumentGenerationTracker()
+    expect(tracker.getGeneration(page as never)).toBe(0)
+    listeners.framenavigated(ai)
+    expect(tracker.getGeneration(page as never)).toBe(0)
+    listeners.framenavigated(editor)
+    expect(tracker.getGeneration(page as never)).toBe(1)
+    listeners.framedetached(editor)
+    expect(tracker.getGeneration(page as never)).toBe(2)
+  })
+
   it('allows injecting platform overrides into PublishingAdapterRegistry without prototype spies', async () => {
     const fakeProbe = vi.fn(async () => ({
       adapterId: 'zhihu' as const,

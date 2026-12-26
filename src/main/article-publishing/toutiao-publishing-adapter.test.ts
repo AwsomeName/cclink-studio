@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { readToutiaoPage } from './platforms/toutiao/toutiao-publishing-adapter'
-import { PublishingAdapter } from './publishing-adapter'
+import {
+  readToutiaoPage,
+  ToutiaoPublishingAdapter,
+} from './platforms/toutiao/toutiao-publishing-adapter'
 
 describe('Toutiao current-page evidence', () => {
   it.each(['ready', 'music', 'exclusive', 'unsaved', 'unreadable'] as const)(
@@ -38,7 +40,7 @@ describe('Toutiao current-page evidence', () => {
           observedAt: new Date().toISOString(),
         }),
       }
-      const probe = await new PublishingAdapter().probe(page as never)
+      const probe = await new ToutiaoPublishingAdapter().probe(page as never)
       expect(Boolean(probe.selectors.publish)).toBe(mode === 'ready')
       expect(Boolean(probe.selectors.disableMusic)).toBe(mode === 'music')
       expect(probe.publishedLinks).toEqual([])
@@ -60,7 +62,7 @@ describe('Toutiao current-page evidence', () => {
         hasPublishControl: true,
       }),
     }
-    const probe = await new PublishingAdapter().probe(page as never)
+    const probe = await new ToutiaoPublishingAdapter().probe(page as never)
     expect(probe).toMatchObject({
       adapterId: 'toutiao',
       draftId: '1876018407641100',

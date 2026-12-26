@@ -1,8 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArticlePublishingBrowserPolicy } from './article-publishing-browser-policy'
-import { PublishingAdapter } from './publishing-adapter'
-import * as weibo from './platforms/weibo/weibo-publication'
-import * as toutiao from './platforms/toutiao/toutiao-publication-review'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -67,16 +64,20 @@ describe('same-Run read-only publication recovery', () => {
     const candidate = {
       status: mode === 'under-review' ? '审核中' : '已发布',
       urls: [mode === 'wrong-draft' ? 'https://www.toutiao.com/w/999/' : url],
+      images: [],
+      region: 'card',
+      titleSelector: '',
     }
-    vi.spyOn(weibo, 'findWeiboPublicationCandidate').mockResolvedValue(
+    const findPublicationCandidate = vi.fn(async () =>
       mode === 'no-candidate'
         ? null
         : { uid: scope.expectedPlatformAccountId, id: 'RhAKon2wi', url },
     )
-    vi.spyOn(toutiao, 'readToutiaoPublicationReview').mockResolvedValue({
+    const readPublicationReview = vi.fn(async () => ({
       current: true,
       candidates: mode === 'multiple-candidates' ? [candidate, candidate] : [candidate],
-    } as never)
+      diagnostics: [],
+    }))
     const receiver = {
       browserTaskRuntime: { getTask: () => task },
       webAffairService: {
@@ -100,30 +101,20 @@ describe('same-Run read-only publication recovery', () => {
       },
       playwrightBridge: { getPageById: () => page },
       awaitRuntimeConvergence: vi.fn(),
-      adapter: (() => {
-        const real = new PublishingAdapter()
-        return {
-          findPublicationCandidate: (
-            ...args: Parameters<PublishingAdapter['findPublicationCandidate']>
-          ) => real.findPublicationCandidate(...args),
-          readPublicationReview: (
-            ...args: Parameters<PublishingAdapter['readPublicationReview']>
-          ) => real.readPublicationReview(...args),
-          openPublicationResult: (
-            ...args: Parameters<PublishingAdapter['openPublicationResult']>
-          ) => real.openPublicationResult(...args),
-          probe: async () => {
-            if (mode === 'document-changed') generation++
-            return {
-              pageKind: 'published-article',
-              platformAccountId:
-                mode === 'wrong-account' ? 'other' : scope.expectedPlatformAccountId,
-              publicationBlocker: mode === 'private' ? '仅自己可见' : undefined,
-              editor: { images: [{ src: scope.assets[0].platformUrl }] },
-            }
-          },
-        }
-      })(),
+      adapter: {
+        findPublicationCandidate,
+        readPublicationReview,
+        openPublicationResult: vi.fn(),
+        probe: async () => {
+          if (mode === 'document-changed') generation++
+          return {
+            pageKind: 'published-article',
+            platformAccountId: mode === 'wrong-account' ? 'other' : scope.expectedPlatformAccountId,
+            publicationBlocker: mode === 'private' ? '仅自己可见' : undefined,
+            editor: { images: [{ src: scope.assets[0].platformUrl }] },
+          }
+        },
+      },
       verifyFrozenBody: vi.fn(
         async (_scope, _page, current) => mode !== 'body-mismatch' && current(),
       ),
