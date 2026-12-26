@@ -125,7 +125,6 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
       '文件',
       '同步',
       '交办',
-      'Bot',
       '浏览器',
       '写作',
       '视频创作',

@@ -353,14 +353,12 @@ function Directory({
                     )
                     if (!direct) return
                     direct.focus()
-                    if (id !== 'bots' && id !== 'handoffs') direct.click()
+                    if (id !== 'handoffs') direct.click()
                   }}
                 >
                   <Icon size={16} />
                   {label}
-                  <small>
-                    {item.reason || (id === 'bots' || id === 'handoffs' ? '顶部直达' : '常驻')}
-                  </small>
+                  <small>{item.reason || (id === 'handoffs' ? '顶部直达' : '常驻')}</small>
                 </button>
               ) : (
                 tile(item, true, fixed)

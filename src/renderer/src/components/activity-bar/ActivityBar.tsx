@@ -1,9 +1,7 @@
 import { isProjectAffairPath } from '@shared/work-task/project-affair'
 import { IconCloud, IconMobile } from '../common/Icons'
 import { openVideo } from '../../features/media-production/video-navigation'
-import { ProjectSyncButton } from '../../features/project-sync/ProjectSyncButton'
 import { runProjectCommand, useTerminalReason } from '../../features/workspace-open/project-tools'
-import { useProjectTools } from '../../features/project-sync/use-project-tools'
 import { isRegisteredSite } from '@shared/registered-application'
 import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { useProjectBlockers } from '../../features/owner/owner-signals'
@@ -38,8 +36,6 @@ import {
   IconChevronRight,
   IconHome,
   IconRefresh,
-  IconSync,
-  IconConversation,
   IconPencil,
   IconClipboard,
   IconCube,
@@ -70,7 +66,6 @@ import {
   ActivityPersonalizationIcon,
   ActivityProductionIcon,
   ActivityProjectsIcon,
-  ActivityRolesIcon,
   ActivityScheduledTasksIcon,
   ActivityTerminalIcon,
   ActivityVideoCreationIcon,
@@ -90,7 +85,6 @@ interface ActivityBarItem {
 const FILE_ENTRY: ActivityBarItem = { id: 'files', Icon: ActivityFilesIcon, label: '文件' }
 const COMMON_ENTRIES: ActivityBarItem[] = [
   { id: 'handoffs', Icon: ActivityAffairsIcon, label: '交办' },
-  { id: 'bots', Icon: ActivityRolesIcon, label: 'Bot' },
 ]
 const TOOL_ENTRIES: ActivityBarItem[] = [
   { id: 'terminal', Icon: ActivityTerminalIcon, label: '终端记录' },
@@ -450,8 +444,6 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
     }
   }
   const fixedCompany = workspaceType === 'company' && !hosting && activeRef.kind === 'local'
-  const { refresh, pending, label: syncLabel } = useProjectTools()
-  const switching = useFsStore((s) => !!s.switchingPath || s.loading || s.picking)
   if (workspaceType === 'diary') {
     entries.push(...hostingEntries, ...pages.filter((p) => p.id !== '记忆').map(diaryEntry))
   } else {
@@ -500,70 +492,25 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
         open: () => showWorkspaceHome(activeRef, 'user', 'progress'),
       })
   }
-  if (projectTools)
-    entries.push(
-      {
-        id: 'refresh',
-        label: '刷新',
-        Icon: IconRefresh,
-        locked: true,
-        hint: '重新读取项目，不拉取或推送',
-        reason: pending || switching ? '项目正在处理' : undefined,
-        open: () => void refresh(),
-      },
-      {
-        id: 'sync',
-        label: '同步',
-        Icon: IconSync,
-        locked: true,
-        open: () => {},
-        direct: (
-          <ProjectSyncButton
-            key="sync"
-            data-capability="sync"
-            className="activity-bar-icon"
-            aria-label="同步"
-            title={'Git 同步 · ' + syncLabel}
-            disabled={switching}
-          >
-            <IconSync size={18} />
-            <span className="activity-bar-label">同步</span>
-          </ProjectSyncButton>
-        ),
-      },
-    )
   for (const item of COMMON_ENTRIES)
     entries.push({
       ...panel(item),
       locked: true,
-      reason:
-        activeRef.kind === 'remote'
-          ? item.id === 'bots'
-            ? '远程项目暂不支持运行本地 Bot'
-            : '远程项目暂不支持运行本地交办'
-          : undefined,
+      reason: activeRef.kind === 'remote' ? '远程项目暂不支持运行本地交办' : undefined,
       badge:
         activeRef.kind !== 'remote' && item.id === 'handoffs' && total > 0 ? (
           <span className="activity-handoff-dot" aria-hidden="true" title="本项目有交办待处理" />
         ) : undefined,
     })
   if (projectTools)
-    entries.push(
-      {
-        id: 'conversations',
-        label: '会话',
-        Icon: IconConversation,
-        open: () => void runProjectCommand('agent.showConversations'),
-      },
-      {
-        id: 'new-terminal',
-        label: '终端',
-        Icon: ActivityTerminalIcon,
-        hint: '新建项目终端',
-        reason: terminalReason,
-        open: () => void runProjectCommand('terminal.newTab'),
-      },
-    )
+    entries.push({
+      id: 'new-terminal',
+      label: '终端',
+      Icon: ActivityTerminalIcon,
+      hint: '新建项目终端',
+      reason: terminalReason,
+      open: () => void runProjectCommand('terminal.newTab'),
+    })
   if (!projectTools && workspaceType !== 'diary' && !(fixedCompany && !legacy))
     entries.push(panel(FILE_ENTRY))
   entries.push({
@@ -666,7 +613,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
           root={root}
           note={
             activeRef.kind === 'remote'
-              ? '本地 Bot、交办、App 开发、应用、后台、云服务、工作模式、定时调度和周期值守需要本地项目。'
+              ? '本地交办、App 开发、应用、后台、云服务、工作模式、定时调度和周期值守需要本地项目。'
               : undefined
           }
           className={gridClass}

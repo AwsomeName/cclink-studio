@@ -255,11 +255,7 @@ describe('ActivityBar', () => {
         'App 开发',
         '文件',
         '进度',
-        '刷新',
-        '同步',
         '交办',
-        'Bot',
-        '会话',
         '终端',
         '浏览器',
         '应用',
@@ -354,11 +350,7 @@ describe('ActivityBar', () => {
       'App 开发',
       '文件',
       '进度',
-      '刷新',
-      '同步',
       '交办',
-      'Bot',
-      '会话',
       '终端',
       '浏览器',
       '应用',
@@ -411,11 +403,14 @@ describe('ActivityBar', () => {
     expect(document.querySelector('.activity-popup')).toBeNull()
     click(button('全部'))
     click(document.querySelector<HTMLButtonElement>('.cap-directory footer button')!)
-    expect(container.querySelectorAll('.project-grid button[data-capability]')).toHaveLength(13)
+    expect(container.querySelectorAll('.project-grid button[data-capability]')).toHaveLength(9)
     expect(container.querySelector('[data-capability="video-creation"]')).toBeTruthy()
     expect(button('全部').getAttribute('aria-pressed')).toBe('true')
     expect(pin('交办')).toBeNull()
-    expect(pin('Bot')).toBeNull()
+    for (const removed of ['刷新', '同步', 'Bot', '会话']) {
+      expect(button(removed)).toBeNull()
+      expect(popupButton(removed)).toBeNull()
+    }
     click(pin('文章发布'))
     expect(button('文章发布').getAttribute('aria-pressed')).toBe('true')
   })
@@ -628,18 +623,15 @@ describe('ActivityBar', () => {
       await act(async () => root.render(<ActivityBar />))
 
       const handoffs = button('交办')
-      const bots = button('Bot')
       const terminal = button('终端')
       expect(handoffs.disabled).toBe(true)
       expect(handoffs.title).toBe('远程项目暂不支持运行本地交办')
       expect(handoffs.querySelector('.activity-handoff-dot')).toBeNull()
-      expect(bots.disabled).toBe(true)
-      expect(bots.title).toBe('远程项目暂不支持运行本地 Bot')
+      for (const removed of ['刷新', '同步', 'Bot', '会话']) expect(button(removed)).toBeNull()
       expect(terminal.disabled).toBe(true)
       expect(terminal.title).toBe('CodexHost 暂不提供远程终端')
 
       click(handoffs)
-      click(bots)
       expect(useUIStore.getState().activePanel).toBe('workspace-home')
 
       // Disabled locked tiles do not open a context menu that could bypass disabled state.
@@ -649,7 +641,6 @@ describe('ActivityBar', () => {
           el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
         })
       rightClick(handoffs)
-      rightClick(bots)
       expect(useContextMenuStore.getState().open).toBe(false)
 
       // Disabled pinned non-locked tile (e.g. terminal without PTY) still allows unpinning, not opening a panel.
@@ -667,7 +658,7 @@ describe('ActivityBar', () => {
       click(button('全部'))
       const note = document.querySelector('.activity-popup .remote-tools-note')?.textContent
       expect(note).toBe(
-        '本地 Bot、交办、App 开发、应用、后台、云服务、工作模式、定时调度和周期值守需要本地项目。',
+        '本地交办、App 开发、应用、后台、云服务、工作模式、定时调度和周期值守需要本地项目。',
       )
       const createBtn = document.querySelector<HTMLButtonElement>('.activity-popup .cap-new')!
       expect(createBtn.disabled).toBe(true)
@@ -677,11 +668,9 @@ describe('ActivityBar', () => {
         document.querySelectorAll<HTMLButtonElement>('.activity-popup .cap-locked'),
       )
       const popupHandoffs = lockedButtons.find((el) => el.textContent?.includes('交办'))!
-      const popupBots = lockedButtons.find((el) => el.textContent?.includes('Bot'))!
       expect(popupHandoffs.disabled).toBe(true)
       expect(popupHandoffs.textContent).toContain('远程项目暂不支持运行本地交办')
-      expect(popupBots.disabled).toBe(true)
-      expect(popupBots.textContent).toContain('远程项目暂不支持运行本地 Bot')
+      expect(lockedButtons.find((el) => el.textContent?.includes('Bot'))).toBeUndefined()
 
       for (const name of [
         'App 开发',
