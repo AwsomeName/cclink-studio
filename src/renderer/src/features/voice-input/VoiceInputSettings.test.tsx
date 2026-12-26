@@ -197,4 +197,107 @@ describe('VoiceInputSettings', () => {
     expect(stopTrack).toHaveBeenCalledTimes(1)
     expect(host!.textContent).toContain('开始测试')
   })
+
+  it('refreshes microphone permission on window focus and preserves non-standard silence timeout', async () => {
+    statusFn
+      .mockResolvedValueOnce({
+        resource: null,
+        microphone: 'denied',
+        activeSessionId: null,
+      })
+      .mockResolvedValueOnce({
+        resource: null,
+        microphone: 'granted',
+        activeSessionId: null,
+      })
+
+    await act(async () => {
+      root!.render(
+        <VoiceInputSettings
+          settings={{ ...DEFAULT_SETTINGS, voiceInputSilenceTimeoutSec: 90 }}
+          update={vi.fn()}
+        />,
+      )
+    })
+
+    expect(host!.textContent).toContain('已拒绝')
+    const silenceSelect = host!.querySelector<HTMLSelectElement>('#voice-input-silence')!
+    expect(silenceSelect.value).toBe('90')
+    expect(silenceSelect.selectedOptions[0]?.textContent).toBe('90 秒')
+
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(host!.textContent).toContain('已允许')
+  })
+
+  it('releases mic stream when AudioContext construction throws and times out stuck install', async () => {
+    vi.useFakeTimers()
+    const origAudioContext = globalThis.AudioContext
+    try {
+      statusFn.mockResolvedValue({
+        resource: {
+          componentId: 'xasr-zh-en-model',
+          displayName: 'X-ASR',
+          constrainedVersion: '1',
+          availableVersion: '1',
+          updateAvailable: false,
+          health: 'not-installed',
+          installedVersion: null,
+          phase: 'idle',
+          activation: 'domain-managed',
+          progress: null,
+          failure: null,
+        },
+        microphone: 'granted',
+        activeSessionId: null,
+      })
+      installFn.mockResolvedValue({ ok: true })
+      const stopTrack = vi.fn()
+      mockOpenMicStream.mockResolvedValue({
+        stream: { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream,
+        fellBack: false,
+      })
+      vi.stubGlobal(
+        'AudioContext',
+        class BrokenAudioContext {
+          constructor() {
+            throw new Error('audio init failed')
+          }
+        },
+      )
+
+      await act(async () => {
+        root!.render(<VoiceInputSettings settings={{ ...DEFAULT_SETTINGS }} update={vi.fn()} />)
+      })
+
+      // 1. AudioContext 异常时立即释放麦克风并展示错误
+      const startBtn = Array.from(host!.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === '开始测试',
+      )!
+      await act(async () => {
+        startBtn.click()
+      })
+      expect(stopTrack).toHaveBeenCalledTimes(1)
+      expect(host!.textContent).toContain('无法初始化音频检测')
+
+      // 2. 点击下载但后台始终停在 idle 时，超时后退出下载态并给出提示
+      const downloadBtn = Array.from(host!.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('下载模型'),
+      )!
+      await act(async () => {
+        downloadBtn.click()
+      })
+      expect(host!.textContent).toContain('下载中…')
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(7_000)
+      })
+      expect(host!.textContent).not.toContain('下载中…')
+      expect(host!.textContent).toContain('未能启动模型下载')
+    } finally {
+      vi.useRealTimers()
+      if (origAudioContext) vi.stubGlobal('AudioContext', origAudioContext)
+    }
+  })
 })

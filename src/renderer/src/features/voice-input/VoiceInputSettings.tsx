@@ -12,6 +12,7 @@ type RowKey = 'voiceInputDeviceId' | 'voiceInputSilenceTimeoutSec'
 const TEST_SECONDS = 5
 const HEARD_LEVEL = 0.08
 const INSTALL_POLL_MS = 800
+const INSTALL_START_TIMEOUT_MS = 6_000
 const INSTALLING_PHASES = new Set(['downloading', 'verifying', 'installing', 'checking'])
 const SILENCE_OPTIONS = [
   { value: 0, label: '不自动结束' },
@@ -108,6 +109,8 @@ export function VoiceInputSettings({
   const stopTest = useRef<(() => void) | null>(null)
   const testToken = useRef(0)
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null)
+  const installStartedAt = useRef<number | null>(null)
+  const sawInstallingPhase = useRef(false)
   const recording = useVoiceInputStore((state) => state.phase !== 'idle')
   const shortcut = useCommandShortcutLabel(VOICE_INPUT_TOGGLE_COMMAND)
   const mounted = useRef(true)
@@ -121,8 +124,28 @@ export function VoiceInputSettings({
     setDevices(nextDevices)
     setStatus(nextStatus)
     const resource = nextStatus?.resource
-    if (resource?.health === 'healthy' || resource?.phase === 'failed') {
+    const inProgress = Boolean(resource && INSTALLING_PHASES.has(resource.phase))
+    if (inProgress) {
+      sawInstallingPhase.current = true
+      return
+    }
+    if (installStartedAt.current === null) return
+    const finished =
+      resource?.health === 'healthy' ||
+      resource?.phase === 'failed' ||
+      sawInstallingPhase.current ||
+      Date.now() - installStartedAt.current >= INSTALL_START_TIMEOUT_MS
+    if (finished) {
+      const timedOutWithoutStart =
+        !sawInstallingPhase.current &&
+        resource?.health !== 'healthy' &&
+        resource?.phase !== 'failed'
+      installStartedAt.current = null
+      sawInstallingPhase.current = false
       setStartingInstall(false)
+      if (timedOutWithoutStart) {
+        setInstallError('未能启动模型下载，请检查网络或前往「组件管理」重试。')
+      }
     }
   }, [])
 
@@ -138,8 +161,10 @@ export function VoiceInputSettings({
     void refresh()
     const onChange = (): void => void refresh()
     navigator.mediaDevices?.addEventListener?.('devicechange', onChange)
+    window.addEventListener('focus', onChange)
     return () => {
       navigator.mediaDevices?.removeEventListener?.('devicechange', onChange)
+      window.removeEventListener('focus', onChange)
       mounted.current = false
       testToken.current += 1
       stopTest.current?.()
@@ -166,17 +191,23 @@ export function VoiceInputSettings({
   const startInstall = async (): Promise<void> => {
     if (isModelInstalling) return
     setInstallError(null)
+    installStartedAt.current = Date.now()
+    sawInstallingPhase.current = false
     setStartingInstall(true)
     try {
       const result = await window.cclinkStudio.voiceInput.install()
       if (!mounted.current) return
       if (!result.ok) {
+        installStartedAt.current = null
+        sawInstallingPhase.current = false
         setStartingInstall(false)
         setInstallError(result.error.message)
       }
       await refresh()
     } catch (error) {
       if (!mounted.current) return
+      installStartedAt.current = null
+      sawInstallingPhase.current = false
       setStartingInstall(false)
       setInstallError(error instanceof Error ? error.message : '启动下载失败，请稍后重试')
     }
@@ -216,10 +247,22 @@ export function VoiceInputSettings({
     }
     // 授权之后设备名才拿得到。
     void refresh()
-    const context = new AudioContext()
-    const analyser = context.createAnalyser()
-    analyser.fftSize = 2048
-    context.createMediaStreamSource(stream).connect(analyser)
+    let context: AudioContext | null = null
+    let analyser: AnalyserNode
+    try {
+      context = new AudioContext()
+      analyser = context.createAnalyser()
+      analyser.fftSize = 2048
+      context.createMediaStreamSource(stream).connect(analyser)
+    } catch {
+      stream.getTracks().forEach((track) => track.stop())
+      void context?.close().catch(() => undefined)
+      if (mounted.current && token === testToken.current) {
+        setTest({ phase: 'error', message: '无法初始化音频检测，请重试。', denied: false })
+      }
+      return
+    }
+    const activeContext = context
     const buffer = new Float32Array(analyser.fftSize)
     const started = performance.now()
     let heard = false
@@ -227,7 +270,7 @@ export function VoiceInputSettings({
     const stop = (): void => {
       cancelAnimationFrame(frame)
       stream.getTracks().forEach((track) => track.stop())
-      void context.close().catch(() => undefined)
+      void activeContext.close().catch(() => undefined)
       stopTest.current = null
     }
     stopTest.current = stop
@@ -393,7 +436,7 @@ export function VoiceInputSettings({
                   }`}
                 >
                   <span className="vs-status-dot" aria-hidden="true" />
-                  {micGranted ? '已允许' : micDenied ? '已拒绝' : '尚未询问'}
+                  {!status ? '正在读取…' : micGranted ? '已允许' : micDenied ? '已拒绝' : '尚未询问'}
                 </span>
               </div>
               <span className={`voice-settings-row-desc${micDenied ? ' is-error' : ''}`}>
@@ -569,6 +612,13 @@ export function VoiceInputSettings({
                     {option.label}
                   </option>
                 ))}
+                {!SILENCE_OPTIONS.some(
+                  (option) => option.value === settings.voiceInputSilenceTimeoutSec,
+                ) && (
+                  <option value={settings.voiceInputSilenceTimeoutSec}>
+                    {settings.voiceInputSilenceTimeoutSec} 秒
+                  </option>
+                )}
               </select>
             </div>
           </div>
