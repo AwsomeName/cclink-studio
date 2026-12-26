@@ -191,9 +191,12 @@ describe('VideoEditor & PromotionalVideoSidebar v2 workbench DOM integration', (
     createProjectMock.mockReset().mockResolvedValue({
       success: true,
       project: createFixtureProject(),
-      location: { directory: `${WORKSPACE}/视频/新建视频`, relativeDirectory: '视频/新建视频', legacy: false },
+      location: {
+        directory: `${WORKSPACE}/视频/新建视频`,
+        relativeDirectory: '视频/新建视频',
+        legacy: false,
+      },
     })
-
     ;(window as unknown as { cclinkStudio: unknown }).cclinkStudio = {
       mediaProjects: {
         list: vi.fn().mockResolvedValue({ success: true, projects: [] }),

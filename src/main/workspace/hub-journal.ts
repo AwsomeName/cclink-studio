@@ -279,9 +279,11 @@ export class HubJournal {
         if (pending && day) await commit(day)
         if (date === today && day && (await documents.readRules()) === undefined) {
           const defaultNodes = day.nodes.length ? day.nodes : (action.seed ?? [])
-          await documents.createRules(renderDefaultJournalRules(defaultNodes), check).catch((err) => {
-            if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
-          })
+          await documents
+            .createRules(renderDefaultJournalRules(defaultNodes), check)
+            .catch((err) => {
+              if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+            })
         }
       } else if (action.kind === 'reset-rules') {
         const fallbackDate = dates.includes(today) ? today : dates.at(-1)
@@ -427,7 +429,8 @@ export class HubJournal {
       const baseMarkdown = (await documents.read(today)) ?? ''
       const rulesMarkdown = await documents.readRules()
       const defaultRules = renderDefaultJournalRules(day.nodes)
-      const normalizedRules = rulesMarkdown !== undefined ? normalizeJournalRules(rulesMarkdown) : ''
+      const normalizedRules =
+        rulesMarkdown !== undefined ? normalizeJournalRules(rulesMarkdown) : ''
       const rulesCustomized =
         rulesMarkdown !== undefined && normalizedRules !== normalizeJournalRules(defaultRules)
       const rulesHash = normalizedRules
@@ -435,7 +438,7 @@ export class HubJournal {
         : undefined
       const rulesChanged = Boolean(
         action.reapplyRules ||
-          (rulesHash && day.synthesis?.rulesHash && rulesHash !== day.synthesis.rulesHash),
+        (rulesHash && day.synthesis?.rulesHash && rulesHash !== day.synthesis.rulesHash),
       )
       const {
         sources: collected,

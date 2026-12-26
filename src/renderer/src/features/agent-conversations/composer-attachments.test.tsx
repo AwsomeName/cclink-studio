@@ -149,7 +149,9 @@ describe('ComposerAttachments unified tray', () => {
     expect(shell.children[0].className).toBe('agent-image-preparation')
     expect(shell.children[1].className).toBe('composer-attachments')
 
-    await act(async () => el.querySelector<HTMLButtonElement>('.agent-image-preparation button')!.click())
+    await act(async () =>
+      el.querySelector<HTMLButtonElement>('.agent-image-preparation button')!.click(),
+    )
     expect(cancel).toHaveBeenCalledTimes(1)
   })
 

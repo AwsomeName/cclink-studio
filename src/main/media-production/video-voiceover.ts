@@ -5,7 +5,10 @@ import type { MediaProjectOperationResult } from '../../shared/media-production/
 import type { MediaProjectService } from './media-project-service'
 import type { MediaAssetService } from './media-asset-service'
 import type { VideoVoiceInput } from '../../shared/media-production/video-creation'
-import { patchVersionSlice, resolveVersionSlice } from '../../shared/media-production/video-versions'
+import {
+  patchVersionSlice,
+  resolveVersionSlice,
+} from '../../shared/media-production/video-versions'
 
 export type VideoVoiceFactory = () => Promise<{
   speak: (text: string) => Promise<Buffer[]>
@@ -56,8 +59,7 @@ export async function createVoiceover(
   const current = await projects.get(workspacePath, projectId)
   if (!current.success) return current
   const project = current.project
-  if (project.revision !== expectedRevision || !project.video)
-    throw Error('请重新打开最新视频工程')
+  if (project.revision !== expectedRevision || !project.video) throw Error('请重新打开最新视频工程')
   const slice = resolveVersionSlice(project, versionId)
   const texts = slice.scenes.map((s) => s.narration.trim())
   if (texts.some((t) => !t) || texts.join('').length > 12000)

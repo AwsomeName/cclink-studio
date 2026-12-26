@@ -830,7 +830,10 @@ export function VideoEditor({
                       type="button"
                       aria-pressed={framingMode}
                       disabled={
-                        viewMode !== 'video' || !asset || asset.kind !== 'video' || !isPrimaryRecording
+                        viewMode !== 'video' ||
+                        !asset ||
+                        asset.kind !== 'video' ||
+                        !isPrimaryRecording
                       }
                       title={
                         !isPrimaryRecording && asset?.kind === 'video'
@@ -1068,8 +1071,8 @@ export function VideoEditor({
             }}
           />
           <span className="video-tab-meta">
-            {slice.label} · {platformShortLabel(platform)} {ratio} · {totalSeconds}s ({scenes.length}{' '}
-            段)
+            {slice.label} · {platformShortLabel(platform)} {ratio} · {totalSeconds}s (
+            {scenes.length} 段)
           </span>
         </div>
 

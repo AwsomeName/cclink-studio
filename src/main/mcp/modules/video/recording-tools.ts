@@ -344,11 +344,10 @@ export function applyCut(
         goal: video.outline?.goal || cut.summary.slice(0, 600),
         chapters: scenes.slice(0, 50).map((scene, idx) => ({
           id: `ch-${scene.id}`,
-          title:
-            (scene.clip?.reason || scene.clip?.cues?.[0]?.text || `第 ${idx + 1} 幕`).slice(
-              0,
-              160,
-            ),
+          title: (scene.clip?.reason || scene.clip?.cues?.[0]?.text || `第 ${idx + 1} 幕`).slice(
+            0,
+            160,
+          ),
           summary: scene.clip?.cues?.map((c) => c.text).join('；') || scene.clip?.reason || '',
           sceneIds: [scene.id],
         })),

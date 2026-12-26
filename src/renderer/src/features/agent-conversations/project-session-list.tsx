@@ -94,9 +94,7 @@ export function ProjectSessionList<T extends ProjectSessionRow>({
   const counts = countBadges(sessions.filter((session) => !session.archived && !session.active))
   const unarchivedGroups = groups.filter((group) => !group.root.archived)
   const archivedCount = groups.length - unarchivedGroups.length
-  const listed = archivedOnly
-    ? groups.filter((group) => group.root.archived)
-    : unarchivedGroups
+  const listed = archivedOnly ? groups.filter((group) => group.root.archived) : unarchivedGroups
   const visible =
     activityFilter || query.trim()
       ? filterSessionGroups(

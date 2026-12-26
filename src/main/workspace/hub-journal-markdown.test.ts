@@ -512,10 +512,7 @@ it('creates 生成规则.md once, feeds custom rules to AI synthesis, allows cus
       signal: AbortSignal.timeout(5000),
     },
   )
-  await writeFile(
-    first.rulesPath!,
-    customRules + '\n- 每次整理在开头补充一句风险提醒。',
-  )
+  await writeFile(first.rulesPath!, customRules + '\n- 每次整理在开头补充一句风险提醒。')
   let rerunPrompt = ''
   const rerun = await service.run(
     {
@@ -565,7 +562,8 @@ it('creates 生成规则.md once, feeds custom rules to AI synthesis, allows cus
       generate: async (prompt) => {
         rerunPrompt = prompt
         return JSON.stringify({
-          markdown: '# 项目进度与计划\n\n> 风险提醒：核对交期\n\n## 供应链优先\n\n### 外壳\n- 进展：2026-12-21 完成首轮验证',
+          markdown:
+            '# 项目进度与计划\n\n> 风险提醒：核对交期\n\n## 供应链优先\n\n### 外壳\n- 进展：2026-12-21 完成首轮验证',
           summaries: [{ repo: 'org/a', summary: '无新提交，已按新规则重排' }],
         })
       },

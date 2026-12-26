@@ -339,5 +339,8 @@ export function renderDefaultJournalRules(nodes: JournalNode[] = []) {
 }
 
 export function normalizeJournalRules(text: string) {
-  return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim()
+  return text
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .trim()
 }

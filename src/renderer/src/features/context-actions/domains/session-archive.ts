@@ -113,7 +113,9 @@ export function offerBatchArchiveUndo(
       }
     }
     if (restoreFailed > 0 && restored > 0) {
-      useToastStore.getState().show(`已恢复 ${restored} 个会话，${restoreFailed} 个恢复失败`, 'warning')
+      useToastStore
+        .getState()
+        .show(`已恢复 ${restored} 个会话，${restoreFailed} 个恢复失败`, 'warning')
     } else if (restoreFailed > 0) {
       useToastStore
         .getState()

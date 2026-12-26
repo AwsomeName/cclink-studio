@@ -391,12 +391,12 @@ export class MediaProjectService {
         }
         const promotingPrimaryVideo = Boolean(
           current.video &&
-            current.video.kind === 'outline' &&
-            current.video.sourceSeconds === undefined &&
-            !current.assets?.some((a) => a.path === current.source.path && a.kind === 'video') &&
-            input.project.assets?.some(
-              (a) => a.path === input.project.source.path && a.kind === 'video',
-            ),
+          current.video.kind === 'outline' &&
+          current.video.sourceSeconds === undefined &&
+          !current.assets?.some((a) => a.path === current.source.path && a.kind === 'video') &&
+          input.project.assets?.some(
+            (a) => a.path === input.project.source.path && a.kind === 'video',
+          ),
         )
         if (
           input.project.workspaceRef.path !== workspacePath ||

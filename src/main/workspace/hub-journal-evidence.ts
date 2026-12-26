@@ -368,11 +368,7 @@ function countSectionHeadings(markdown: string) {
   return markdown.split(/\r\n|\r|\n/).filter((line) => /^ {0,3}##\s+\S/.test(line)).length
 }
 
-export function isValidSynthesizedMarkdown(
-  base: string,
-  candidate: string,
-  customRules = false,
-) {
+export function isValidSynthesizedMarkdown(base: string, candidate: string, customRules = false) {
   const trimmed = candidate.trim()
   if (!trimmed || Buffer.byteLength(trimmed) > 20 * 1024 * 1024) return false
   if (customRules) return trimmed.length >= 20
@@ -808,7 +804,8 @@ export async function collectEvidence(
         synthesis = {
           at: Date.now(),
           status: 'skipped',
-          detail: '生成规则包含疑似敏感信息或链接凭证，已跳过整篇 AI 整理，仅更新各仓库摘要与依据。',
+          detail:
+            '生成规则包含疑似敏感信息或链接凭证，已跳过整篇 AI 整理，仅更新各仓库摘要与依据。',
           repos: targets.map((s) => s.repo),
         }
       } else {

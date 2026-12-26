@@ -63,7 +63,12 @@ function resolveModelState(
     }
   }
   if (!resource) {
-    return { tone: 'pending', badge: status ? '未安装' : '正在读取…', percent: null, failureMessage: null }
+    return {
+      tone: 'pending',
+      badge: status ? '未安装' : '正在读取…',
+      percent: null,
+      failureMessage: null,
+    }
   }
   if (resource.health === 'healthy') {
     return { tone: 'ready', badge: '已安装 · 可离线使用', percent: null, failureMessage: null }
@@ -335,11 +340,7 @@ export function VoiceInputSettings({
           </span>
         </div>
         {onOpenShortcuts && (
-          <button
-            type="button"
-            className="vs-btn vs-btn-ghost vs-btn-sm"
-            onClick={onOpenShortcuts}
-          >
+          <button type="button" className="vs-btn vs-btn-ghost vs-btn-sm" onClick={onOpenShortcuts}>
             修改快捷键
           </button>
         )}
@@ -386,7 +387,9 @@ export function VoiceInputSettings({
                 <div className="voice-settings-progress-wrap">
                   {modelState.percent != null && (
                     <span className="voice-settings-progress-bar" aria-hidden="true">
-                      <span style={{ width: `${Math.min(100, Math.max(0, modelState.percent))}%` }} />
+                      <span
+                        style={{ width: `${Math.min(100, Math.max(0, modelState.percent))}%` }}
+                      />
                     </span>
                   )}
                   <button type="button" className="vs-btn vs-btn-sm" disabled>
@@ -404,11 +407,7 @@ export function VoiceInputSettings({
                     重试下载
                   </button>
                   {onOpenComponents && (
-                    <button
-                      type="button"
-                      className="vs-btn vs-btn-sm"
-                      onClick={onOpenComponents}
-                    >
+                    <button type="button" className="vs-btn vs-btn-sm" onClick={onOpenComponents}>
                       前往组件管理
                     </button>
                   )}
@@ -436,7 +435,13 @@ export function VoiceInputSettings({
                   }`}
                 >
                   <span className="vs-status-dot" aria-hidden="true" />
-                  {!status ? '正在读取…' : micGranted ? '已允许' : micDenied ? '已拒绝' : '尚未询问'}
+                  {!status
+                    ? '正在读取…'
+                    : micGranted
+                      ? '已允许'
+                      : micDenied
+                        ? '已拒绝'
+                        : '尚未询问'}
                 </span>
               </div>
               <span className={`voice-settings-row-desc${micDenied ? ' is-error' : ''}`}>

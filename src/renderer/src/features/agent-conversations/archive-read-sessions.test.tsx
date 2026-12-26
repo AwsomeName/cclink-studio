@@ -351,7 +351,9 @@ describe('archive read sessions', () => {
     const setSessionArchived = vi.fn(async (id: string, archived: boolean) => {
       useCclinkStore.setState((state) => ({
         sessions: state.sessions.map((item) =>
-          item.id === id ? { ...item, status: archived ? 'archived' : 'idle', updatedAt: 100 } : item,
+          item.id === id
+            ? { ...item, status: archived ? 'archived' : 'idle', updatedAt: 100 }
+            : item,
         ),
       }))
       return true

@@ -108,11 +108,7 @@ function JournalModeSwitch({
   const isRules = panel === 'rules'
   return (
     <div className="pj-mode-switch" role="group" aria-label="切换内容与生成规则">
-      <button
-        type="button"
-        aria-pressed={!isRules}
-        onClick={() => onSelect('doc')}
-      >
+      <button type="button" aria-pressed={!isRules} onClick={() => onSelect('doc')}>
         内容
       </button>
       <button
@@ -178,7 +174,8 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
           item('恢复默认生成规则', () => void p.resetRules(), p.saving || p.collecting)}
         {p.view?.markdownPath &&
           item('显示文件位置', () => {
-            const target = p.panel === 'rules' && p.view?.rulesPath ? p.view.rulesPath : p.view!.markdownPath!
+            const target =
+              p.panel === 'rules' && p.view?.rulesPath ? p.view.rulesPath : p.view!.markdownPath!
             void window.cclinkStudio.fs
               .revealLocalPath(target)
               .catch(() =>
@@ -391,7 +388,11 @@ function JournalBody({
     setPanel('sources')
   }
   const name = path?.split(/[\\/]/).at(-1) ?? p.selected + '.md'
-  const normalizeRules = (raw: string) => raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim()
+  const normalizeRules = (raw: string) =>
+    raw
+      .replace(/^\uFEFF/, '')
+      .replace(/\r\n?/g, '\n')
+      .trim()
   const rulesCustomized =
     v.defaultRulesMarkdown !== undefined
       ? normalizeRules(rulesText) !== normalizeRules(v.defaultRulesMarkdown)
@@ -488,7 +489,13 @@ function JournalBody({
             toolbarExtra={more}
           />
         ) : !editable && v.markdown !== undefined ? (
-          <PastDay title={name} path={path} source={v.markdown} beforeTools={modeSwitch} extra={more} />
+          <PastDay
+            title={name}
+            path={path}
+            source={v.markdown}
+            beforeTools={modeSwitch}
+            extra={more}
+          />
         ) : (
           <>
             <div className="editor-toolbar compact">
@@ -523,8 +530,8 @@ function JournalBody({
           />
           <div className="pj pj-rules-banner" role="note">
             <span>
-              控制项目文档的分组顺序、结构模板与 AI 整理方式；仓库读取权限仍在「更新依据」单独授权。也可直接让右侧
-              Agent 修改。
+              控制项目文档的分组顺序、结构模板与 AI
+              整理方式；仓库读取权限仍在「更新依据」单独授权。也可直接让右侧 Agent 修改。
             </span>
             <span className="pj-rules-banner-actions">
               {day && (

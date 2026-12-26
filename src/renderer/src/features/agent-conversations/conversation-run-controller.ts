@@ -206,8 +206,7 @@ export function createConversationRunController({
     if (conversation.handoff?.switching) return { status: 'ignored', reason: 'busy' }
     const journalEdit =
       typeof mode === 'object' && 'kind' in mode && mode.kind === 'journal-edit' ? mode : undefined
-    const reading =
-      typeof mode === 'object' && !('kind' in mode) ? mode : undefined
+    const reading = typeof mode === 'object' && !('kind' in mode) ? mode : undefined
     const noTools = mode === 'text-only-now' || Boolean(reading)
     const textOnly = mode === 'text-only-now'
     if (

@@ -56,10 +56,7 @@ function JournalEditPanel({
         <span style={{ flex: 1, fontSize: 12, color: 'var(--text-secondary)' }}>
           可按当前权限修改 <code>生成规则.md</code> 与今日文档
         </span>
-        <button
-          type="button"
-          onClick={() => p.setPanel(viewing === 'rules' ? 'doc' : 'rules')}
-        >
+        <button type="button" onClick={() => p.setPanel(viewing === 'rules' ? 'doc' : 'rules')}>
           {viewing === 'rules' ? '查看内容' : '查看规则'}
         </button>
         {canSwitchReading && (

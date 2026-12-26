@@ -165,9 +165,10 @@ async function archiveSingleReadTarget(
       return { status: 'skipped' }
 
     const archivedIds = await setCodexHostSessionArchived(ref, session.id, true)
-    const latest = codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), ref)?.data?.sessions.find(
-      (item) => item.id === session.id,
-    )
+    const latest = codexHostWorkspaceEntry(
+      useCodexHostSessionStore.getState(),
+      ref,
+    )?.data?.sessions.find((item) => item.id === session.id)
     const stamp = latest?.archivedAt
     if (!stamp || !archivedIds.length) return { status: 'skipped' }
     return {
@@ -234,7 +235,9 @@ async function archiveSingleReadTarget(
         if (!(await latestState.setSessionArchived(session.id, false)))
           throw new Error(useCclinkStore.getState().error || '恢复失败')
       },
-      reopen: reopen ? () => reopen(() => openRemoteConversationInWorkbench(session.id, ref)) : undefined,
+      reopen: reopen
+        ? () => reopen(() => openRemoteConversationInWorkbench(session.id, ref))
+        : undefined,
     },
   }
 }

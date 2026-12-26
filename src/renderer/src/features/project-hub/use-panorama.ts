@@ -522,7 +522,10 @@ export function usePanorama(
     setSaving(false)
     if (!next) return
     if (next.rulesPath) {
-      await useEditorStore.getState().reloadFile(next.rulesPath).catch(() => {})
+      await useEditorStore
+        .getState()
+        .reloadFile(next.rulesPath)
+        .catch(() => {})
     }
     publish(next, selected || view.today)
     useToastStore.getState().show('已恢复默认生成规则', 'success')
