@@ -1555,7 +1555,11 @@ function scheduleSessionRefresh(sessionId: string, urgent = false): void {
       pending.delete(sessionId)
       pendingDelay.delete(sessionId)
       const store = useCodexHostSessionStore.getState()
-      const machine = store.views[sessionId]?.session.machineId
+      const machine =
+        store.views[sessionId]?.session.machineId ??
+        Object.values(store.workspaces)
+          .find((entry) => entry.data?.sessions.some((item) => item.id === sessionId))
+          ?.data?.sessions.find((item) => item.id === sessionId)?.machineId
       if (machine && !hasCodexHostStream(store.links[machine])) return
       refreshing.add(sessionId)
       void (
@@ -1645,6 +1649,9 @@ export function startCodexHostSessionSync(): void {
           workspaceListInFlight.delete(key)
           workspaceListDirty.delete(key)
           listTicket(key)
+          for (const item of store.workspaces[key]?.data?.sessions ?? []) {
+            clearPendingRefresh(item.id, true)
+          }
         }
       for (const id of selectedOnMachine) {
         clearPendingRefresh(id, true)
