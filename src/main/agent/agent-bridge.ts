@@ -817,6 +817,7 @@ export class AgentBridge {
           ownerDeskFiles: desk?.files,
           runId,
           ...(() => {
+            if (this.defaultAgentConfig.type === 'cclink-agent') return {}
             const resolvedModelId = resolveEffectiveRuntimeModel(
               context?.modelId,
               settings.defaultRuntimeModels,

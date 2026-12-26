@@ -1484,7 +1484,10 @@ export function LocalAgentPanelController({
               },
             },
             ...(() => {
-              const runtimeKey = reading ? null : localModelRuntimeKeyOf(binding)
+              const runtimeKey =
+                reading || activeConversation.runtime.location !== 'local'
+                  ? null
+                  : localModelRuntimeKeyOf(binding)
               if (!runtimeKey) return {}
               return {
                 model: {

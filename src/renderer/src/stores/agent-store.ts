@@ -2293,11 +2293,16 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         activeRunId: runId,
         runModel: {
           runId,
-          modelId: resolveEffectiveRuntimeModel(
-            conversation.modelOverride,
-            useSettingsStore.getState().settings.defaultRuntimeModels,
-            localModelRuntimeKeyOf(conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING),
-          ),
+          modelId:
+            conversation.runtime.location === 'local'
+              ? resolveEffectiveRuntimeModel(
+                  conversation.modelOverride,
+                  useSettingsStore.getState().settings.defaultRuntimeModels,
+                  localModelRuntimeKeyOf(
+                    conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
+                  ),
+                )
+              : null,
         },
         activeImageDraft:
           conversation.messages.at(-1)?.role === 'user' &&

@@ -61,7 +61,7 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
-    useRuntimeModelStore.setState({ catalogs: {}, loading: {} })
+    useRuntimeModelStore.getState().invalidate()
     listModels.mockReset()
     ;(window as unknown as { cclinkStudio?: unknown }).cclinkStudio = {
       agent: { listModels },
@@ -258,5 +258,78 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     await act(async () => trigger.click())
     expect(document.body.textContent).toContain('retired-model-v1')
     expect(document.body.textContent).toContain('不在当前可用目录中')
+  })
+
+  it('preserves agy cache when switching from claude-code and only invalidates claude-code when its catalogVersion changes', async () => {
+    useRuntimeModelStore.setState({
+      catalogs: {
+        agy: {
+          runtimeKey: 'agy',
+          status: 'ready',
+          fetchedAt: Date.now(),
+          models: [{ id: 'gemini-4-neon-high', displayName: 'Gemini Neon (High)' }],
+        },
+        'claude-code': {
+          runtimeKey: 'claude-code',
+          status: 'ready',
+          fetchedAt: Date.now(),
+          models: [{ id: 'claude-sonnet-4-6', displayName: 'Claude Sonnet 4.6' }],
+        },
+      },
+    })
+
+    await act(async () => {
+      root.render(
+        <ToolbarHarness
+          model={{
+            runtimeKey: 'claude-code',
+            catalogVersion: 'anthropic\0claude-sonnet-4-6\0https://api.anthropic.com',
+            modelOverride: undefined,
+            defaultRuntimeModels: {},
+            running: false,
+            onSelectConversationModel: vi.fn(),
+            onSetDefaultModel: vi.fn(),
+          }}
+        />,
+      )
+    })
+
+    // Switching to agy (catalogVersion: undefined) must NOT invalidate agy's cached catalog.
+    await act(async () => {
+      root.render(
+        <ToolbarHarness
+          model={{
+            runtimeKey: 'agy',
+            catalogVersion: undefined,
+            modelOverride: undefined,
+            defaultRuntimeModels: {},
+            running: false,
+            onSelectConversationModel: vi.fn(),
+            onSetDefaultModel: vi.fn(),
+          }}
+        />,
+      )
+    })
+    expect(useRuntimeModelStore.getState().catalogs.agy?.status).toBe('ready')
+    expect(listModels).not.toHaveBeenCalled()
+
+    // Switching back to claude-code with a changed catalogVersion invalidates only claude-code.
+    await act(async () => {
+      root.render(
+        <ToolbarHarness
+          model={{
+            runtimeKey: 'claude-code',
+            catalogVersion: 'glm\0glm-4-flash\0https://open.bigmodel.cn',
+            modelOverride: undefined,
+            defaultRuntimeModels: {},
+            running: false,
+            onSelectConversationModel: vi.fn(),
+            onSetDefaultModel: vi.fn(),
+          }}
+        />,
+      )
+    })
+    expect(useRuntimeModelStore.getState().catalogs['claude-code']).toBeUndefined()
+    expect(useRuntimeModelStore.getState().catalogs.agy?.status).toBe('ready')
   })
 })

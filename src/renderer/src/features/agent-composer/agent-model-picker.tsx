@@ -58,16 +58,12 @@ export function AgentModelPicker({
   const catalog = useRuntimeModelStore((state) => state.catalogs[runtimeKey])
   const loading = useRuntimeModelStore((state) => Boolean(state.loading[runtimeKey]))
   const loadCatalog = useRuntimeModelStore((state) => state.load)
-  const invalidateCatalog = useRuntimeModelStore((state) => state.invalidate)
+  const syncCatalogVersion = useRuntimeModelStore((state) => state.syncCatalogVersion)
   const quotaBoard = useRuntimeQuotaStore((state) => state.board)
 
-  const prevCatalogVersionRef = useRef<string | undefined>(catalogVersion)
   useEffect(() => {
-    if (prevCatalogVersionRef.current !== catalogVersion) {
-      prevCatalogVersionRef.current = catalogVersion
-      invalidateCatalog(runtimeKey)
-    }
-  }, [catalogVersion, invalidateCatalog, runtimeKey])
+    syncCatalogVersion(runtimeKey, catalogVersion)
+  }, [runtimeKey, catalogVersion, syncCatalogVersion])
 
   const defaultModelId = defaultRuntimeModels[runtimeKey] ?? null
   const effectiveModelId = resolveEffectiveRuntimeModel(

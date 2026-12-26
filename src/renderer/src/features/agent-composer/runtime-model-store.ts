@@ -6,10 +6,12 @@ interface RuntimeModelStoreState {
   loading: Partial<Record<LocalModelRuntimeKey, boolean>>
   load(runtimeKey: LocalModelRuntimeKey, force?: boolean): Promise<AgentRuntimeModelCatalog | null>
   invalidate(runtimeKey?: LocalModelRuntimeKey): void
+  syncCatalogVersion(runtimeKey: LocalModelRuntimeKey, version: string | undefined): void
 }
 
 const inflight = new Map<LocalModelRuntimeKey, Promise<AgentRuntimeModelCatalog | null>>()
 const requestSeqs = new Map<LocalModelRuntimeKey, number>()
+const catalogVersions = new Map<LocalModelRuntimeKey, string>()
 
 export const useRuntimeModelStore = create<RuntimeModelStoreState>((set, get) => ({
   catalogs: {},
@@ -75,6 +77,16 @@ export const useRuntimeModelStore = create<RuntimeModelStoreState>((set, get) =>
     }
     for (const key of requestSeqs.keys()) requestSeqs.set(key, (requestSeqs.get(key) ?? 0) + 1)
     inflight.clear()
+    catalogVersions.clear()
     set({ catalogs: {}, loading: {} })
+  },
+
+  syncCatalogVersion(runtimeKey, version) {
+    if (version === undefined) return
+    const previous = catalogVersions.get(runtimeKey)
+    catalogVersions.set(runtimeKey, version)
+    if (previous !== undefined && previous !== version) {
+      get().invalidate(runtimeKey)
+    }
   },
 }))
