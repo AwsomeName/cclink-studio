@@ -997,7 +997,13 @@ function CodexHostController({
   const loadOlderHistory = useCallback(() => {
     if (!canLoadOlderHistory || !sessionId) return
     const store = useCodexHostSessionStore.getState()
-    if (!store.views[sessionId]?.historyIncomplete || store.awaitingRead[sessionId]) return
+    if (
+      !store.views[sessionId]?.historyIncomplete ||
+      store.awaitingRead[sessionId] ||
+      store.restoring[sessionId] ||
+      store.links[workspaceRef.endpointId] !== 'online'
+    )
+      return
     const current = olderHistoryLoads.current.get(sessionId)
     if (current && (current.inFlight || Date.now() < current.cooldownUntil)) return
     olderHistoryLoads.current.set(sessionId, { inFlight: true, cooldownUntil: 0 })
@@ -1009,7 +1015,7 @@ function CodexHostController({
         cooldownUntil: stillIncomplete ? Date.now() + 2000 : 0,
       })
     })
-  }, [canLoadOlderHistory, sessionId])
+  }, [canLoadOlderHistory, sessionId, workspaceRef.endpointId])
   if (lastTurn?.state === 'running-elsewhere')
     notices.push({
       id: 'elsewhere',

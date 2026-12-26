@@ -177,6 +177,22 @@ it('calls onReachTop when scrolling up near the top or wheeling up at the top, n
     short.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -60 }))
     vi.advanceTimersByTime(20)
     expect(onReachTop).toHaveBeenCalledTimes(2)
+
+    // Wheeling upward inside a nested scrollable container that still has scrollTop > 0 must not trigger.
+    const nested = document.createElement('div')
+    Object.defineProperties(nested, {
+      scrollTop: { configurable: true, writable: true, value: 80 },
+      scrollHeight: { configurable: true, value: 300 },
+      clientHeight: { configurable: true, value: 100 },
+    })
+    short.firstElementChild!.appendChild(nested)
+    nested.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 }))
+    vi.advanceTimersByTime(20)
+    expect(onReachTop).toHaveBeenCalledTimes(2)
+    ;(nested as { scrollTop: number }).scrollTop = 0
+    nested.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 }))
+    vi.advanceTimersByTime(20)
+    expect(onReachTop).toHaveBeenCalledTimes(3)
   } finally {
     act(() => root.unmount())
     host.remove()

@@ -14,6 +14,16 @@ const TOP_THRESHOLD = 120
 const WHEEL_LINE_HEIGHT = 16
 const scrollPositions = new Map<string, ConversationScrollPosition>()
 
+function hasScrollableAncestorUp(target: EventTarget | null, boundary: HTMLElement): boolean {
+  let node =
+    target instanceof Element ? target : target instanceof Node ? target.parentElement : null
+  while (node && node !== boundary) {
+    if (node.scrollTop > 0 && node.scrollHeight > node.clientHeight) return true
+    node = node.parentElement
+  }
+  return false
+}
+
 // A status line below the answers can still move the row under the pointer
 // if following the bottom scrolls by the height of the new line.
 function isAnswering(element: HTMLDivElement): boolean {
@@ -235,7 +245,11 @@ export function useConversationScroll(
       )
       if (deltaY === 0) return
       beginUserScroll()
-      if (deltaY < 0 && element.scrollTop <= TOP_THRESHOLD) {
+      if (
+        deltaY < 0 &&
+        element.scrollTop <= TOP_THRESHOLD &&
+        !hasScrollableAncestorUp(event.target, element)
+      ) {
         onReachTopRef.current?.()
       }
 
