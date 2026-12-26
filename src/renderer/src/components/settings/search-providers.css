@@ -41,10 +41,15 @@
   min-height: 24px;
   padding: 2px 5px;
   white-space: nowrap;
+  background: transparent;
+  border-color: transparent;
 }
 .mc .ws-months button,
-.mc .ws-more {
+.mc .ws-more,
+.mc .ws-pop button {
   color: var(--text-secondary);
+  background: transparent;
+  border-color: transparent;
 }
 .mc .ws-months button {
   padding-inline: 9px;

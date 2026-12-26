@@ -177,4 +177,65 @@ describe('ProviderSettings (provider-keys)', () => {
     )
     confirmSpy.mockRestore()
   })
+
+  it('keeps single primary button in empty state and clears transient confirm across section switches', async () => {
+    await act(async () => {
+      root!.render(
+        <ProviderSettings
+          section="provider-keys"
+          agent="claude"
+          selected="openai"
+          onSelect={vi.fn()}
+          navigate={vi.fn()}
+          onRefresh={vi.fn(async () => undefined)}
+          onBusy={vi.fn()}
+          onDirty={vi.fn()}
+        />,
+      )
+    })
+
+    // OpenAI 未配置空态：仅空态卡片内一个主按钮，右上角不重复显示“＋ 添加密钥”
+    const primaryInEmpty = Array.from(host!.querySelectorAll('button.mc-primary'))
+    expect(primaryInEmpty).toHaveLength(1)
+    expect(primaryInEmpty[0].textContent?.trim()).toBe('添加 OpenAI 密钥')
+
+    // 切回 DeepSeek 并打开移除确认条，随后切换 section 到 search-service：瞬态确认条必须清空
+    await act(async () => {
+      root!.render(
+        <ProviderSettings
+          section="provider-keys"
+          agent="claude"
+          selected="deepseek"
+          onSelect={vi.fn()}
+          navigate={vi.fn()}
+          onRefresh={vi.fn(async () => undefined)}
+          onBusy={vi.fn()}
+          onDirty={vi.fn()}
+        />,
+      )
+    })
+    const removeBtn = Array.from(host!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '移除',
+    )!
+    await act(async () => {
+      removeBtn.click()
+    })
+    expect(host!.querySelector('.mc-confirm-bar')).not.toBeNull()
+
+    await act(async () => {
+      root!.render(
+        <ProviderSettings
+          section="search-service"
+          agent="claude"
+          selected="deepseek"
+          onSelect={vi.fn()}
+          navigate={vi.fn()}
+          onRefresh={vi.fn(async () => undefined)}
+          onBusy={vi.fn()}
+          onDirty={vi.fn()}
+        />,
+      )
+    })
+    expect(host!.querySelector('.mc-confirm-bar')).toBeNull()
+  })
 })

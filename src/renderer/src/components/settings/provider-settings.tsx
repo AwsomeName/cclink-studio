@@ -134,6 +134,16 @@ export function ProviderSettings({
     }
   }, [])
   useEffect(() => {
+    window.clearTimeout(copyTimer.current)
+    setCopiedId('')
+    setSecret('')
+    setEditor(undefined)
+    setPending(undefined)
+    setConfirmAction(null)
+    setError('')
+    setNotice('')
+  }, [section])
+  useEffect(() => {
     onDirty(Boolean(editor || pending))
     return () => onDirty(false)
   }, [editor, pending, onDirty])
@@ -173,10 +183,12 @@ export function ProviderSettings({
       setNotice(message)
       await Promise.all([onRefresh(), refreshSearch(), component.run({ action: 'status' })])
     } catch (e) {
+      if (!mounted.current) return
       setError(e instanceof Error ? e.message : '连接更新失败')
       const fresh = await window.cclinkStudio.credentials
         .connections({ action: 'status' })
         .catch(() => null)
+      if (!mounted.current) return
       if (fresh?.success) {
         if (fresh.state.version !== version) {
           setEditor(undefined)
@@ -186,7 +198,7 @@ export function ProviderSettings({
         setState(fresh.state)
       }
     } finally {
-      setRunning(undefined)
+      if (mounted.current) setRunning(undefined)
       onBusy(false)
     }
   }
@@ -272,9 +284,11 @@ export function ProviderSettings({
         </small>
       </div>
       {editingKeys ? (
-        <button type="button" disabled={busy} className="mc-primary" onClick={() => edit('add')}>
-          ＋ 添加密钥
-        </button>
+        Boolean(item) && editor !== 'add' && (
+          <button type="button" disabled={busy} className="mc-primary" onClick={() => edit('add')}>
+            ＋ 添加密钥
+          </button>
+        )
       ) : (
         <button
           type="button"
