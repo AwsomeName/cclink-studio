@@ -194,7 +194,15 @@ export function bindPublishingAdapter(
 }
 
 export class PublishingAdapterRegistry {
-  private readonly adapters: Readonly<Record<PublishingPlatformId, RegisteredPlatformAdapter>>
+  private readonly builtinAdapters: Readonly<
+    Record<PublishingPlatformId, RegisteredPlatformAdapter>
+  >
+  private readonly overrideAdapters: Readonly<
+    Partial<Record<PublishingPlatformId, RegisteredPlatformAdapter>>
+  >
+  private externalPackAdapters: Readonly<
+    Partial<Record<PublishingPlatformId, RegisteredPlatformAdapter>>
+  > = {}
 
   constructor(
     overrides?: Partial<
@@ -213,34 +221,52 @@ export class PublishingAdapterRegistry {
     const csdn = new CsdnPlatformAdapter()
     const zhihu = new ZhihuPlatformAdapter()
 
-    const wrap = (
-      id: PublishingPlatformId,
-      override:
-        | (Omit<RegisteredPlatformAdapter, 'platformId'> & { platformId?: PublishingPlatformId })
-        | undefined,
-      fallback: RegisteredPlatformAdapter,
-    ): RegisteredPlatformAdapter =>
-      override ? { ...override, platformId: override.platformId ?? id } : fallback
-
-    this.adapters = {
-      bilibili: wrap('bilibili', overrides?.bilibili, bilibili),
-      toutiao: wrap('toutiao', overrides?.toutiao, toutiao),
-      weibo: wrap('weibo', overrides?.weibo, weibo),
-      jike: wrap('jike', overrides?.jike, jike),
-      xiaohongshu: wrap('xiaohongshu', overrides?.xiaohongshu, {
+    this.builtinAdapters = {
+      bilibili,
+      toutiao,
+      weibo,
+      jike,
+      xiaohongshu: {
         platformId: 'xiaohongshu',
         probe: (page) => xiaohongshu.probe(page),
         probeDraftList: (page) => xiaohongshu.probeDraftList(page),
         verifyBody: (page, html) => xiaohongshu.verifyBody(page, html),
-      }),
-      juejin: wrap('juejin', overrides?.juejin, juejin),
-      zhihu: wrap('zhihu', overrides?.zhihu, zhihu),
-      csdn: wrap('csdn', overrides?.csdn, csdn),
+      },
+      juejin,
+      zhihu,
+      csdn,
     }
+
+    const mappedOverrides: Partial<Record<PublishingPlatformId, RegisteredPlatformAdapter>> = {}
+    if (overrides) {
+      for (const id of PLATFORM_IDS) {
+        const override = overrides[id]
+        if (override) {
+          mappedOverrides[id] = { ...override, platformId: override.platformId ?? id }
+        }
+      }
+    }
+    this.overrideAdapters = mappedOverrides
+  }
+
+  /** Atomically swaps in verified external official pack adapters (called only when idle). */
+  setExternalPackAdapters(
+    adapters: Readonly<Partial<Record<PublishingPlatformId, RegisteredPlatformAdapter>>>,
+  ): void {
+    this.externalPackAdapters = { ...adapters }
+  }
+
+  /** Clears external pack adapters, falling back to built-in adapters. */
+  clearExternalPackAdapters(): void {
+    this.externalPackAdapters = {}
   }
 
   get(adapterId: PublishingPlatformId): RegisteredPlatformAdapter {
-    return this.adapters[adapterId]
+    return (
+      this.overrideAdapters[adapterId] ??
+      this.externalPackAdapters[adapterId] ??
+      this.builtinAdapters[adapterId]
+    )
   }
 
   /**

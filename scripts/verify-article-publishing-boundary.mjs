@@ -62,13 +62,22 @@ function resolveImportPath(fromFile, specifier) {
 }
 
 function checkPlatformSandboxImport(fromRel, specifier, targetRel, failures) {
+  if (fromRel.startsWith('src/main/article-publishing/pack/')) {
+    if (targetRel && targetRel.startsWith('src/main/article-publishing/platforms/')) {
+      failures.push(`适配包加载器禁止静态依赖 platforms/：${fromRel} -> ${targetRel}`)
+    }
+    return
+  }
   if (!fromRel.startsWith('src/main/article-publishing/platforms/')) return
   if (specifier === 'electron' || specifier.startsWith('electron/')) {
     failures.push(`平台目录禁止依赖 Electron：${fromRel} -> ${specifier}`)
     return
   }
   if (!targetRel) return
-  const platformFolder = fromRel.split('/').slice(0, 5).join('/') + '/'
+  const isPackEntry = fromRel === 'src/main/article-publishing/platforms/index.ts'
+  const platformFolder = isPackEntry
+    ? 'src/main/article-publishing/platforms/'
+    : fromRel.split('/').slice(0, 5).join('/') + '/'
   const allowed =
     targetRel.startsWith(platformFolder) ||
     targetRel.startsWith('src/shared/') ||

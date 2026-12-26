@@ -1,6 +1,6 @@
 # ADR 0095: 官方文章发布闭源适配包与主进程受控加载边界
 
-- 状态：`proposed`
+- 状态：`accepted`（2026-12-26 用户确认接受）
 - 日期：2026-12-26
 - 关联文档：[docs/architecture.md](../architecture.md)、[ADR 0009](0009-single-studio-remote-service-boundary.md)、[ADR 0093](0093-isolated-managed-claude-sdk-worker.md)
 
@@ -39,7 +39,7 @@
 
 ### 4. 分阶段门禁
 - **Step 0～3（仓内解耦与离线安全网）**：纯内部架构重构，不改变现有产品行为与免费能力，可与本 `proposed` ADR 并行推进并提交本地 `main`。
-- **Step 4（外部闭源包加载器合入 `main` 前）**：本 ADR 必须经用户确认转为 `accepted`。
+- **Step 4（外部闭源包加载器合入 `main` 前）**：本 ADR 已于 2026-12-26 经用户确认转为 `accepted`。
 - 实际平台可用性仍须按各平台真实账号公开发布与公开页核验分别验收，离线解耦通过不得宣称文章发布闭环完成。
 
 ## 后果
