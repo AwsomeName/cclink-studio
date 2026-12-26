@@ -78,6 +78,8 @@
 
 .diagnostics-sync-banner-issues {
   flex: 1 1 280px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .diagnostics-sync-file-actions {
