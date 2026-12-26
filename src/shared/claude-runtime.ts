@@ -70,7 +70,7 @@ export const MANAGED_CLAUDE_RUNTIME_MISSING_MESSAGE =
   'Studio 管理的 Claude Code 尚未安装，请到 设置 → 组件管理 点击“安装并启用”。'
 
 export const MANAGED_CLAUDE_SDK_MISSING_MESSAGE =
-  '缺少 Claude 适配组件（约 1MB），请点击安装后重试。'
+  '缺少 Claude 连接组件（约 1 MB），请先补充下载后重试。'
 
 const MANAGED_REMEDY_CODES: ReadonlySet<ClaudeRuntimeErrorCode> = new Set([
   'BUNDLED_RUNTIME_MISSING',

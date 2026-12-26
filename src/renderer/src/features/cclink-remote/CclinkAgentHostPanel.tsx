@@ -119,10 +119,9 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
       {claudeSdk && claudeSdk.health !== 'healthy' && (
         <div className="rd-sdk-notice" role="status">
           <div className="rd-sdk-notice-body">
-            <strong>远程 Claude 能力缺少适配组件（约 1 MB）</strong>
+            <strong>远程使用 Claude 需补充 1 MB 组件</strong>
             <span>
-              不影响远程文件浏览与终端；补装约 1 MB 适配组件后即可在远程任务中使用 Claude（无需下载
-              240 MB 托管运行时）。
+              不影响远程文件浏览和终端；补充下载约 1 MB 连接组件后即可在远程任务中使用 Claude。
             </span>
           </div>
           <button
@@ -136,8 +135,8 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
                   setNotice({
                     error: false,
                     text: status.enabled
-                      ? '已补装 Claude 适配组件（0.3.211）。请在下方「管理 Agent」中重启 Agent 后生效。'
-                      : '已补装 Claude 适配组件（0.3.211），开启远程访问后将自动启用远程 Claude。',
+                      ? '已补充下载 Claude 连接组件。请在下方「管理 Agent」中重启 Agent 后生效。'
+                      : '已补充下载 Claude 连接组件，开启远程访问后将自动启用远程 Claude。',
                   })
                 } else if (result.error) {
                   setNotice({ error: true, text: result.error })
@@ -147,9 +146,9 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
           >
             {sdkBusy
               ? claudeSdk.progress?.percent != null
-                ? `安装中 ${claudeSdk.progress.percent}%`
-                : '安装中…'
-              : '一键补装 (1MB)'}
+                ? `下载中 ${claudeSdk.progress.percent}%`
+                : '下载中…'
+              : '补充下载 (1MB)'}
           </button>
         </div>
       )}

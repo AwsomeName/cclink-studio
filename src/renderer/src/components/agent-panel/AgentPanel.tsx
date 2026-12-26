@@ -1255,28 +1255,30 @@ export function LocalAgentPanelController({
                 const title =
                   activeRuntimeForClaude === 'claude-local'
                     ? sdkDamaged
-                      ? 'Claude 适配组件损坏（约 1 MB）'
-                      : '缺少 Claude 适配组件（约 1 MB）'
+                      ? 'Claude 连接组件已损坏，需重新下载（约 1 MB）'
+                      : '使用本机 Claude 前需下载 1 MB 组件'
                     : needsBundle
-                      ? '内置 Claude 尚未安装（约 241 MB）'
-                      : '内置 Claude 需补装适配组件（仅补 1 MB）'
+                      ? '内置 Claude 尚未安装'
+                      : runtimeReady
+                        ? '需补充下载 1 MB Claude 组件'
+                        : '使用 Claude 前需下载 1 MB 组件'
                 const detail =
                   activeRuntimeForClaude === 'claude-local'
-                    ? '本机 Claude 需要该隔离适配组件运行；无需下载 240 MB 托管运行时，点击一次即可完成。'
+                    ? '用于连接你电脑上的 Claude Code，不会下载 240 MB 内置主程序。'
                     : needsBundle
-                      ? '将一次安装并启用 Claude 适配组件（1 MB）与独立托管运行时（240 MB），与 Claude 桌面版目录完全隔离。'
+                      ? '将下载并启用独立版 Claude Code（约 241 MB），与 Claude 桌面版完全隔离。'
                       : runtimeReady
-                        ? '检测到已安装托管运行时，只需补装约 1 MB 适配组件即可恢复使用，不重复下载 240 MB。'
-                        : '当前配置的 Claude Code 需要约 1 MB 隔离适配组件运行，无需下载 240 MB 托管运行时。'
+                        ? '已有 Claude 主程序，只需补充约 1 MB 连接组件，无需重新下载 240 MB。'
+                        : '用于连接当前配置的 Claude Code，不会下载 240 MB 内置主程序。'
                 const actionLabel = busy
                   ? percent !== null && percent !== undefined
-                    ? `正在安装 ${percent}%`
-                    : '正在安装…'
+                    ? `正在下载 ${percent}%`
+                    : '正在下载…'
                   : needsBundle
-                    ? '一键安装并启用'
-                    : activeRuntimeForClaude === 'claude-local'
-                      ? '一键安装（约 1 MB）'
-                      : '一键补装（约 1 MB）'
+                    ? '安装并启用'
+                    : runtimeReady
+                      ? '补充下载 (1MB)'
+                      : '立即下载 (1MB)'
                 return [
                   {
                     id: 'claude-component-missing',

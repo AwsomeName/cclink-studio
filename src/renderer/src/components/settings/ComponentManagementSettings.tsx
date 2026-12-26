@@ -179,16 +179,16 @@ function claudeRow(
       ? '已损坏 · 可修复'
       : managedVersion
         ? !sdkHealthy
-          ? '需补装适配组件'
+          ? '需补充组件'
           : isManagedClaudeEnabled(status)
             ? '已启用 · Studio 管理'
             : '已安装 · 待启用'
         : active
           ? !sdkHealthy
-            ? '需补装适配组件'
+            ? '需补充组件'
             : `已安装 · ${active.source}`
           : sdk?.health === 'healthy'
-            ? '适配组件已就绪'
+            ? '仅支持本机 Claude'
             : failed
               ? '不可用'
               : '未安装',
@@ -446,8 +446,8 @@ export function ComponentManagementSettings({
         if (result) {
           setInstallMessage(
             result.success
-              ? `Claude 适配组件 ${result.status.installedVersion ?? ''} 已安装并通过校验（独立 Worker 隔离运行）。`
-              : (result.error ?? 'Claude 适配组件安装失败'),
+              ? 'Claude 连接组件已补充下载，现在可以直接使用 Claude。'
+              : (result.error ?? 'Claude 连接组件下载失败'),
           )
         }
       } finally {
@@ -570,46 +570,31 @@ export function ComponentManagementSettings({
                     <strong>{row.name}</strong>
                     <small>{row.description}</small>
                     {row.id === 'claude-code-runtime' && claudeSdkStatus && (
-                      <div className="component-sub-status-list">
-                        <div
-                          className={`component-sub-status-item ${
-                            claudeSdkStatus.health === 'healthy' ? 'ok' : 'warn'
-                          }`}
-                        >
-                          <span className="component-sub-dot" />
-                          <span>
-                            适配组件 {claudeSdkStatus.constrainedVersion}{' '}
-                            <span className="component-sub-muted">
-                              ·{' '}
-                              {claudeSdkStatus.health === 'healthy'
-                                ? '已就绪'
-                                : claudeSdkStatus.health === 'damaged'
-                                  ? '已损坏（约 1 MB）'
-                                  : '缺失（约 1 MB）'}
-                            </span>
-                          </span>
-                        </div>
-                        <div
-                          className={`component-sub-status-item ${
-                            managedClaudeStatus?.health === 'healthy' ? 'ok' : ''
-                          }`}
-                        >
-                          <span className="component-sub-dot" />
-                          <span>
-                            托管运行时{' '}
-                            {managedClaudeStatus?.constrainedVersion ??
-                              MANAGED_CLAUDE_RUNTIME_VERSION}{' '}
-                            <span className="component-sub-muted">
-                              ·{' '}
-                              {managedClaudeStatus?.health === 'healthy'
-                                ? '已就绪'
-                                : managedClaudeStatus?.health === 'damaged'
-                                  ? '已损坏'
-                                  : '未安装（240 MB）'}
-                            </span>
-                          </span>
-                        </div>
-                      </div>
+                      <>
+                        {needsSdkOnly && (
+                          <div className="component-sub-status-list">
+                            <div className="component-sub-status-item warn">
+                              <span className="component-sub-dot" />
+                              <span>
+                                {claudeSdkStatus.health === 'damaged'
+                                  ? 'Claude 连接组件已损坏，需重新下载（约 1 MB），无需重下主程序'
+                                  : '缺少 Claude 连接组件（约 1 MB），无需重新下载主程序'}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                        {!managedClaudeStatus?.installedVersions?.length &&
+                          claudeSdkStatus.health === 'healthy' && (
+                            <div className="component-sub-status-list">
+                              <div className="component-sub-status-item ok">
+                                <span className="component-sub-dot" />
+                                <span>
+                                  本机 Claude 已就绪；如需使用内置 Claude，请点击「安装并启用」
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                      </>
                     )}
                   </td>
                   <td>
@@ -672,7 +657,7 @@ export function ComponentManagementSettings({
                           </button>
                         ) : (
                           <>
-                            {needsSdkOnly && (
+                            {needsSdkOnly ? (
                               <button
                                 type="button"
                                 className="settings-secondary-btn component-row-action"
@@ -684,45 +669,47 @@ export function ComponentManagementSettings({
                                 {currentBusy
                                   ? progress !== null && progress !== undefined
                                     ? `${progress}%`
-                                    : '补装中'
-                                  : '补装适配组件 (1MB)'}
+                                    : '下载中'
+                                  : '补充下载 (1MB)'}
                               </button>
-                            )}
-                            {row.managerKind === 'claude' &&
-                              !needsSdkOnly &&
-                              !isManagedClaudeEnabled(claudeStatus) && (
+                            ) : (
+                              <>
+                                {row.managerKind === 'claude' &&
+                                  !isManagedClaudeEnabled(claudeStatus) && (
+                                    <button
+                                      type="button"
+                                      className="settings-secondary-btn component-row-action"
+                                      disabled={Boolean(currentBusy)}
+                                      onClick={() => void runClaudeOperation('install')}
+                                    >
+                                      {currentBusy ? '启用中' : '启用 Studio 版本'}
+                                    </button>
+                                  )}
                                 <button
                                   type="button"
                                   className="settings-secondary-btn component-row-action"
                                   disabled={Boolean(currentBusy)}
-                                  onClick={() => void runClaudeOperation('install')}
+                                  onClick={() =>
+                                    void (row.managerKind === 'claude'
+                                      ? runClaudeOperation('repair')
+                                      : runRuntimeResourceOperation(
+                                          row.operationComponentId!,
+                                          'repair',
+                                        ))
+                                  }
                                 >
-                                  {currentBusy ? '启用中' : '启用 Studio 版本'}
+                                  {busyOperation?.id === row.id &&
+                                  progress !== null &&
+                                  progress !== undefined
+                                    ? `${progress}%`
+                                    : row.updateAvailable
+                                      ? '更新'
+                                      : row.managerKind === 'claude'
+                                        ? '修复并启用'
+                                        : '修复'}
                                 </button>
-                              )}
-                            <button
-                              type="button"
-                              className="settings-secondary-btn component-row-action"
-                              disabled={Boolean(currentBusy)}
-                              onClick={() =>
-                                void (row.managerKind === 'claude'
-                                  ? runClaudeOperation('repair')
-                                  : runRuntimeResourceOperation(
-                                      row.operationComponentId!,
-                                      'repair',
-                                    ))
-                              }
-                            >
-                              {busyOperation?.id === row.id &&
-                              progress !== null &&
-                              progress !== undefined
-                                ? `${progress}%`
-                                : row.updateAvailable
-                                  ? '更新'
-                                  : row.managerKind === 'claude'
-                                    ? '修复并启用'
-                                    : '修复'}
-                            </button>
+                              </>
+                            )}
                             <button
                               type="button"
                               className="settings-secondary-btn component-row-action component-row-action-danger"
