@@ -98,11 +98,23 @@
 }
 
 .mc .ws-more,
-.mc .ws-pop button:not(.mc-danger-solid):not(.mc-remove),
+.mc .ws-pop button:where(:not(.mc-danger-solid, .mc-remove)),
 .mc .ws-arrow {
   color: var(--text-secondary);
   background: transparent;
   border-color: transparent;
+}
+
+.mc .ws-more:hover:not(:disabled),
+.mc .ws-pop button:where(:not(.mc-danger-solid, .mc-remove)):hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: transparent;
+  color: var(--text-primary);
+}
+
+.mc .ws-pop .mc-danger-solid {
+  margin-top: 4px;
+  justify-content: center;
 }
 
 .mc .ws-arrow {

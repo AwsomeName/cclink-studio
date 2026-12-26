@@ -881,7 +881,7 @@ export function ProviderSettings({
                         )
                       ) : (
                         accounts.length > 0 && (
-                          <button onClick={() => begin(accounts[0], feature)}>
+                          <button type="button" onClick={() => begin(accounts[0], feature)}>
                             关联「{accounts[0].label}」
                           </button>
                         )

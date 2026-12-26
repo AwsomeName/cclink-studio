@@ -233,4 +233,83 @@ describe('WebSearchConnectionForm', () => {
     })
     expect(hideSpy).not.toHaveBeenCalled()
   })
+
+  it('prunes draft cleanly when reverted so background status refreshes do not re-dirty, and ignores whitespace-only API key input', async () => {
+    const onDirtyChange = vi.fn()
+    const onAccountMenuClose = vi.fn()
+
+    await act(async () =>
+      root.render(
+        <WebSearchConnectionForm
+          status={baseStatus}
+          accountPicker={null}
+          accountActions={null}
+          onAccountMenuClose={onAccountMenuClose}
+          searchFailed={false}
+          managed={true}
+          onChanged={noop}
+          onBusyChange={noop}
+          onDirtyChange={onDirtyChange}
+        />,
+      ),
+    )
+
+    // 切到并发搜索再切回按序优先 -> draft 应被清空
+    const parallelBtn = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('.ws-strategies button'),
+    ).find((b) => b.textContent?.includes('并发搜索'))!
+    const priorityBtn = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('.ws-strategies button'),
+    ).find((b) => b.textContent?.includes('按序优先'))!
+    await act(async () => {
+      parallelBtn.click()
+    })
+    await act(async () => {
+      priorityBtn.click()
+    })
+
+    // 模拟后台刷新带来新策略：不应与残留 draft 冲突而误变脏
+    const refreshedStatus: WebSearchStatus = {
+      ...baseStatus,
+      policy: { ...DEFAULT_POLICY, strategy: 'agent' },
+    }
+    await act(async () =>
+      root.render(
+        <WebSearchConnectionForm
+          status={refreshedStatus}
+          accountPicker={null}
+          accountActions={null}
+          onAccountMenuClose={onAccountMenuClose}
+          searchFailed={false}
+          managed={true}
+          onChanged={noop}
+          onBusyChange={noop}
+          onDirtyChange={onDirtyChange}
+        />,
+      ),
+    )
+    const saveBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.trim() === '保存全局设置',
+    )!
+    expect(saveBtn.disabled).toBe(true)
+
+    // 仅输入空格到 Exa API Key 不应触发脏态
+    onDirtyChange.mockClear()
+    const exaInput = host.querySelector<HTMLInputElement>('input[aria-label="Exa API Key"]')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      setter.call(exaInput, '   ')
+      exaInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true)
+
+    // Popover 原生 toggle closed 事件触发 onAccountMenuClose
+    const pop = host.querySelector('.ws-pop')!
+    const toggleEv = new Event('toggle')
+    Object.defineProperty(toggleEv, 'newState', { value: 'closed' })
+    await act(async () => {
+      pop.dispatchEvent(toggleEv)
+    })
+    expect(onAccountMenuClose).toHaveBeenCalledTimes(1)
+  })
 })

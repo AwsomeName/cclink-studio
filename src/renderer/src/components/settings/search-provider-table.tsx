@@ -5,7 +5,7 @@ import {
   type SearchProviderId,
   type WebSearchStatus,
 } from '@shared/web-search/web-search-types'
-import { adjacentMonth, countingNote, useWebSearchUsage } from './use-web-search-usage'
+import { adjacentMonth, countingNote, summarizeUsage } from './use-web-search-usage'
 
 const hints: Record<SearchProviderId, string> = {
   deepseek: '按字数或 token 计费，可共用已保存密钥',
@@ -74,7 +74,10 @@ function Details({
         popover="auto"
         className="ws-pop"
         onToggle={(e) => {
-          if ((e as unknown as { newState?: string }).newState === 'closed') onClose?.()
+          const nativeState = (e.nativeEvent as unknown as { newState?: string } | undefined)
+            ?.newState
+          const state = nativeState ?? (e as unknown as { newState?: string }).newState
+          if (state === 'closed') onClose?.()
         }}
         onClick={(e) => {
           const btn = (e.target as Element).closest('button')
@@ -108,9 +111,8 @@ export function SearchProviderTable({
 }: TableProps) {
   const [drag, setDrag] = useState<SearchProviderId>()
   const current = status.usage.month
-  const selection = useWebSearchUsage(status, current)
-  const data = failed ? null : selection.data
-  const blocked = dirty || Object.values(keys).some(Boolean)
+  const data = failed ? null : summarizeUsage(status.usage, status)
+  const blocked = dirty || Object.values(keys).some((v) => Boolean(v?.trim()))
   const readyCount = status.providers.filter((r) => r.enabled && r.verifiedAt).length
 
   return (

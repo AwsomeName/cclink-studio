@@ -61,24 +61,27 @@ export function WebSearchConnectionForm({
   const flashTimer = useRef<number | undefined>(undefined)
   const mounted = useRef(true)
 
-  const dirty = Boolean(
-    status &&
-      ((draft.monthlyLimit !== undefined && draft.monthlyLimit !== status.monthlyLimit) ||
-        (draft.resultCount !== undefined && draft.resultCount !== status.resultCount) ||
-        (draft.policy !== undefined &&
-          (draft.policy.strategy !== status.policy.strategy ||
-            draft.policy.single !== status.policy.single ||
-            draft.policy.concurrency !== status.policy.concurrency ||
-            draft.policy.order.length !== status.policy.order.length ||
-            draft.policy.order.some((id, i) => id !== status.policy.order[i]))) ||
-        (draft.backends !== undefined &&
-          BACKEND_ITEMS.some(
-            ({ key }) =>
-              webSearchBackendEnabled(draft.backends!, key) !==
-              webSearchBackendEnabled(status.backends, key),
-          ))),
-  )
-  const hasInput = Object.values(keys).some(Boolean)
+  const isDraftDirty = (next: Partial<WebSearchSettingsInput>, base: WebSearchStatus | null) =>
+    Boolean(
+      base &&
+        ((next.monthlyLimit !== undefined && next.monthlyLimit !== base.monthlyLimit) ||
+          (next.resultCount !== undefined && next.resultCount !== base.resultCount) ||
+          (next.policy !== undefined &&
+            (next.policy.strategy !== base.policy.strategy ||
+              next.policy.single !== base.policy.single ||
+              next.policy.concurrency !== base.policy.concurrency ||
+              next.policy.order.length !== base.policy.order.length ||
+              next.policy.order.some((id, i) => id !== base.policy.order[i]))) ||
+          (next.backends !== undefined &&
+            BACKEND_ITEMS.some(
+              ({ key }) =>
+                webSearchBackendEnabled(next.backends!, key) !==
+                webSearchBackendEnabled(base.backends, key),
+            ))),
+    )
+
+  const dirty = isDraftDirty(draft, status)
+  const hasInput = Object.values(keys).some((v) => Boolean(v?.trim()))
 
   useEffect(() => {
     onDirtyChange(dirty || hasInput)
@@ -110,7 +113,8 @@ export function WebSearchConnectionForm({
   const policy = draft.policy ?? status.policy
   const settings = { enabled, keySource, monthlyLimit, resultCount, backends, policy, ...draft }
   const update = (patch: Partial<WebSearchSettingsInput>) => {
-    setDraft({ ...draft, ...patch })
+    const next = { ...draft, ...patch }
+    setDraft(isDraftDirty(next, status) ? next : {})
     setNotice(undefined)
   }
   const configure = (patch: Partial<SearchPolicy>) => update({ policy: { ...policy, ...patch } })
