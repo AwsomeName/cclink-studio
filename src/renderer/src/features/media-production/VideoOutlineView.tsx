@@ -33,6 +33,7 @@ export function VideoOutlineView({
   onImportAsset,
   onVoiceover,
   hasVoiceover,
+  onReplaceScenes,
 }: {
   project: MediaProject
   versionLabel: string
@@ -55,6 +56,7 @@ export function VideoOutlineView({
   onImportAsset: (target?: 'logo' | 'music' | 'narration') => Promise<void>
   onVoiceover: () => Promise<void>
   hasVoiceover: boolean
+  onReplaceScenes: (title: string, nextScenes: MediaProjectScene[]) => void
 }): React.ReactElement {
   const [showMediaTools, setShowMediaTools] = useState(false)
   const [activeSceneId, setActiveSceneId] = useState<string>(scenes[0]?.id ?? '')
@@ -281,21 +283,20 @@ export function VideoOutlineView({
             </button>
           </div>
           <MediaWorkflowPanels
-            draft={project}
+            draft={{ ...project, scenes }}
             dirty={dirty}
             save={save}
             selectedScene={selectedScene}
             mutate={mutate}
             importSupportingAsset={(target) => onImportAsset(target)}
             replaceScenes={(proposal) => {
-              mutate((prev) => ({
-                ...prev,
-                title: proposal.title,
-                scenes: proposal.scenes.map((s) => ({
+              onReplaceScenes(
+                proposal.title,
+                proposal.scenes.map((s) => ({
                   ...s,
                   clip: { start: 0, focus: 0.5, locked: false },
                 })),
-              }))
+              )
             }}
           />
         </div>

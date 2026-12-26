@@ -9,6 +9,8 @@ import { MediaProjectService } from '../../../media-production/media-project-ser
 import { workTaskDenialFor } from '../../../agent-core/tools/work-task-write-policy'
 import { FileService } from '../../../fs/file-service'
 import { VideoToolModule } from '.'
+import { applyCut } from './recording-tools'
+import type { MediaProject } from '../../../../shared/media-production/media-project-types'
 
 let root = ''
 let workspace = ''
@@ -379,5 +381,111 @@ describe('video_update_storyboard', () => {
     expect(
       workTaskDenialFor(context, 'Write', { file_path: '/p/视频/样机/video-project.json' }),
     ).toContain('不在可写资源里')
+  })
+
+  it('auto-syncs ai-inferred outline chapters to newly cut scene IDs in applyCut', () => {
+    const assetId = '33333333-3333-4333-8333-333333333333'
+    const base: MediaProject = {
+      schemaVersion: 1,
+      id: '11111111-1111-4111-8111-111111111111',
+      workspaceRef: { kind: 'local', path: workspace },
+      revision: 1,
+      title: '录屏演示',
+      source: { path: join(workspace, 'rec.mp4'), snapshot: '录屏演示' },
+      brief: {
+        platform: 'bilibili',
+        aspectRatio: '16:9',
+        targetDurationSeconds: 20,
+        brand: { primaryColor: '#3B82F6', callToAction: '' },
+      },
+      video: {
+        kind: 'footage',
+        platforms: ['bilibili'],
+        mutedCopy: true,
+        sourceSeconds: 20,
+        selectedScene: 0,
+        stage: 'edit',
+        outline: {
+          source: 'user-authored',
+          goal: '展示核心闭环',
+          chapters: [{ id: 'old-ch', title: '旧章节', sceneIds: ['dead-scene-id'] }],
+        },
+      },
+      versions: [],
+      scenes: [
+        {
+          id: '22222222-2222-4222-8222-222222222222',
+          order: 0,
+          durationSeconds: 20,
+          clip: { start: 0, locked: false, focus: 0.5 },
+          narration: '',
+          subtitle: '',
+          visualDescription: '原片',
+          searchTerms: [],
+          generationPrompt: '',
+          materialKind: 'workspace',
+          assetId,
+        },
+      ],
+      assets: [
+        {
+          id: assetId,
+          kind: 'video',
+          source: 'local-import',
+          fileName: 'rec.mp4',
+          path: join(workspace, 'rec.mp4'),
+          mimeType: 'video/mp4',
+          sizeBytes: 100,
+          sha256: 'a'.repeat(64),
+          provenance: {},
+          addedAt: 1,
+        },
+      ],
+      renderSettings: {
+        logoAssetId: null,
+        musicAssetId: null,
+        musicVolume: 0.18,
+        transition: 'cut',
+      },
+      createdAt: 1,
+      updatedAt: 1,
+    }
+
+    const cut = applyCut(
+      base,
+      {
+        projectDir: '视频/录屏演示',
+        revision: 1,
+        summary: '保留落板与走线结果两段',
+        segments: [
+          {
+            start: 1,
+            end: 6,
+            reason: '落板演示',
+            cues: [{ at: 2, text: '落板成功', region: '工作区' }],
+          },
+          {
+            start: 10,
+            end: 15,
+            reason: '结果核验',
+            cues: [{ at: 11, text: '核验完成', region: '检查栏' }],
+          },
+        ],
+      },
+      new Set([2, 11]),
+      [],
+    )
+
+    expect(cut.video?.outline?.source).toBe('ai-inferred')
+    expect(cut.video?.outline?.goal).toBe('展示核心闭环')
+    expect(cut.video?.outline?.chapters).toHaveLength(2)
+    expect(cut.video?.outline?.chapters[0]).toMatchObject({
+      title: '落板演示',
+      sceneIds: [cut.scenes[0].id],
+    })
+    expect(cut.video?.outline?.chapters[1]).toMatchObject({
+      title: '结果核验',
+      sceneIds: [cut.scenes[1].id],
+    })
   })
 })

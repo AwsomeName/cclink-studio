@@ -172,6 +172,7 @@ export function VideoEditor({
   const [playhead, seek] = useState(0)
   const [playing, play] = useState(false)
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+  const [nativeVideoAspect, setNativeVideoAspect] = useState<number | null>(null)
   const video = useRef<HTMLVideoElement>(null)
   const voiceAudioRef = useRef<HTMLAudioElement>(null)
   const pendingSeekRef = useRef<number | null>(null)
@@ -851,7 +852,12 @@ export function VideoEditor({
                     <button
                       type="button"
                       disabled={disabled || dirty || !!missing.length}
-                      onClick={() => void suggestRecordingCut(root, directory, !!options.summary)}
+                      onClick={() =>
+                        void suggestRecordingCut(root, directory, !!options.summary, {
+                          versionLabel: slice.label,
+                          focusHint: `${platformShortLabel(platform)} ${ratio}`,
+                        })
+                      }
                     >
                       {options.summary ? 'AI 压缩缩短' : 'AI 自动粗剪'}
                     </button>
@@ -1067,7 +1073,40 @@ export function VideoEditor({
             dirty={dirty}
             busy={disabled}
             save={() => save()}
-            mutate={mutate}
+            mutate={(recipe) =>
+              mutate((prev) => {
+                const scopedPrev = { ...prev, scenes: resolveVersionSlice(prev, versionId).scenes }
+                const nextScoped = recipe(scopedPrev)
+                const base = {
+                  ...prev,
+                  title: nextScoped.title,
+                  assets: nextScoped.assets,
+                  renderSettings: nextScoped.renderSettings,
+                  brief: nextScoped.brief,
+                }
+                return patchVersionSlice(base, versionId, { scenes: nextScoped.scenes })
+              })
+            }
+            onReplaceScenes={(title, nextScenes) => {
+              const nextProject = patchVersionSlice({ ...p, title }, versionId, {
+                scenes: nextScenes,
+                settings: {
+                  ...options,
+                  selectedScene: 0,
+                  outline: {
+                    source: 'user-authored',
+                    goal: effectiveOutline.goal,
+                    chapters: nextScenes.map((s, idx) => ({
+                      id: `ch-${s.id}`,
+                      title: s.subtitle || s.visualDescription || `第 ${idx + 1} 幕`,
+                      summary: s.narration || s.subtitle || '',
+                      sceneIds: [s.id],
+                    })),
+                  },
+                },
+              })
+              update(nextProject, false)
+            }}
             onChangeOutline={(nextOutline) =>
               commitSlice({ settings: { ...options, outline: nextOutline } }, false)
             }
@@ -1141,13 +1180,36 @@ export function VideoEditor({
             onMoveChapter={(chapterIdx, delta) => {
               const target = chapterIdx + delta
               if (target < 0 || target >= effectiveOutline.chapters.length) return
+              const movingA = effectiveOutline.chapters[chapterIdx]
+              const movingB = effectiveOutline.chapters[target]
+              const touchedIds = new Set([...(movingA.sceneIds ?? []), ...(movingB.sceneIds ?? [])])
+              if (scenes.some((s) => touchedIds.has(s.id) && s.clip?.locked)) {
+                info('所移动的章节包含已锁定片段，请先解锁后再调整顺序')
+                return
+              }
               const nextChapters = [...effectiveOutline.chapters]
               ;[nextChapters[chapterIdx], nextChapters[target]] = [
                 nextChapters[target],
                 nextChapters[chapterIdx],
               ]
+              const byId = new Map(scenes.map((s) => [s.id, s]))
+              const ordered: MediaProjectScene[] = []
+              const used = new Set<string>()
+              for (const ch of nextChapters) {
+                for (const id of ch.sceneIds ?? []) {
+                  const found = byId.get(id)
+                  if (found && !used.has(id)) {
+                    used.add(id)
+                    ordered.push(found)
+                  }
+                }
+              }
+              for (const s of scenes) {
+                if (!used.has(s.id)) ordered.push(s)
+              }
               commitSlice(
                 {
+                  scenes: ordered.map((s, order) => ({ ...s, order })),
                   settings: {
                     ...options,
                     outline: {
@@ -1226,7 +1288,14 @@ export function VideoEditor({
                 <div className="video-stage-empty">正在载入视频流…</div>
               ) : (
                 <div
-                  className={`video-frame ${ratio === '9:16' && !framingMode ? 'portrait' : ''}`}
+                  className={`video-frame ${
+                    framingMode ? 'framing-native' : ratio === '9:16' ? 'portrait' : ''
+                  }`}
+                  style={
+                    framingMode && nativeVideoAspect
+                      ? { aspectRatio: String(nativeVideoAspect) }
+                      : undefined
+                  }
                 >
                   {asset.kind === 'image' ? (
                     <img src={view.url} style={{ objectPosition: clip.focus * 100 + '% center' }} />
@@ -1242,6 +1311,11 @@ export function VideoEditor({
                       playsInline
                       style={{ objectPosition: clip.focus * 100 + '% center' }}
                       onLoadedMetadata={(e) => {
+                        if (e.currentTarget.videoWidth > 0 && e.currentTarget.videoHeight > 0) {
+                          setNativeVideoAspect(
+                            e.currentTarget.videoWidth / e.currentTarget.videoHeight,
+                          )
+                        }
                         const target = pendingSeekRef.current ?? clip.start
                         e.currentTarget.currentTime = target
                         pendingSeekRef.current = null

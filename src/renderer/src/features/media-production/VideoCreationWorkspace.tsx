@@ -187,6 +187,7 @@ export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElemen
         workspacePath,
         projectId,
         expectedRevision: draft.revision,
+        ...(versionId !== CURRENT_VERSION_ID ? { versionId } : {}),
       })
       if (!result.success) throw Error(result.error.message)
       accept(result.project)

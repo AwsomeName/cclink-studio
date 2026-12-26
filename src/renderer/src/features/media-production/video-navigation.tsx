@@ -268,12 +268,18 @@ export async function askVideoAgent(options: {
   useToastStore.getState().show('已将当前版本上下文填至右侧会话，确认后发送即可。', 'info')
 }
 
-export async function suggestRecordingCut(root: string, directory: string, shorten: boolean) {
+export async function suggestRecordingCut(
+  root: string,
+  directory: string,
+  shorten: boolean,
+  context?: { versionLabel?: string; focusHint?: string },
+) {
   await askVideoAgent({
     root,
     directory,
-    versionLabel: '当前版本',
+    versionLabel: context?.versionLabel ?? '当前版本',
     viewMode: 'video',
+    focusHint: context?.focusHint,
     intent: shorten
       ? '请将当前版本再压缩精简一些，保留锁定段与关键操作，剪掉等待和重复，核对画面数字后派生新版本。'
       : '请分析工程里的录屏素材，剪掉等待和无关切换，保留关键操作与检查结果，配上简短准确字幕并生成新版本。',

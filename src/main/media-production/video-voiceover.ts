@@ -5,6 +5,7 @@ import type { MediaProjectOperationResult } from '../../shared/media-production/
 import type { MediaProjectService } from './media-project-service'
 import type { MediaAssetService } from './media-asset-service'
 import type { VideoVoiceInput } from '../../shared/media-production/video-creation'
+import { patchVersionSlice, resolveVersionSlice } from '../../shared/media-production/video-versions'
 
 export type VideoVoiceFactory = () => Promise<{
   speak: (text: string) => Promise<Buffer[]>
@@ -51,16 +52,17 @@ export async function createVoiceover(
   input: VideoVoiceInput,
   factory: VideoVoiceFactory,
 ): Promise<MediaProjectOperationResult> {
-  const { workspacePath, projectId, expectedRevision } = input
+  const { workspacePath, projectId, expectedRevision, versionId } = input
   const current = await projects.get(workspacePath, projectId)
   if (!current.success) return current
   const project = current.project
   if (project.revision !== expectedRevision || !project.video)
     throw Error('请重新打开最新视频工程')
-  const texts = project.scenes.map((s) => s.narration.trim())
+  const slice = resolveVersionSlice(project, versionId)
+  const texts = slice.scenes.map((s) => s.narration.trim())
   if (texts.some((t) => !t) || texts.join('').length > 12000)
     throw Error('请补全口播，全文不超过 12000 字')
-  if (project.scenes.some((s) => s.clip?.locked)) throw Error('配音会对齐片段时长，请先解锁')
+  if (slice.scenes.some((s) => s.clip?.locked)) throw Error('配音会对齐片段时长，请先解锁')
   const engine = await factory()
   try {
     const { wav, durations } = await assembleVoice(texts, engine.speak)
@@ -76,18 +78,20 @@ export async function createVoiceover(
       })
       if (!result.success) return result
       const audio = result.asset
+      const withPatchedSlice = patchVersionSlice(project, versionId, {
+        scenes: slice.scenes.map((s, i) => ({ ...s, durationSeconds: durations[i] })),
+      })
       return projects.save({
         workspacePath,
         expectedRevision,
         project: {
-          ...project,
-          scenes: project.scenes.map((s, i) => ({ ...s, durationSeconds: durations[i] })),
+          ...withPatchedSlice,
           versions: [
-            ...(project.versions ?? []),
+            ...(withPatchedSlice.versions ?? []),
             {
               label: '配音前 · v' + project.revision,
-              scenes: project.scenes,
-              settings: project.video,
+              scenes: slice.scenes,
+              settings: slice.settings,
             },
           ].slice(-20),
           assets: [...(project.assets ?? []).filter((a) => a.id !== audio.id), audio],

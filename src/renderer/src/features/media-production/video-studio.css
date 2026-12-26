@@ -532,6 +532,16 @@
   height: 100%;
 }
 
+.video-frame.framing-native {
+  width: auto;
+  height: 100%;
+  max-width: 100%;
+}
+
+.video-frame.framing-native video {
+  object-fit: fill;
+}
+
 .video-frame :is(video, img) {
   width: 100%;
   height: 100%;

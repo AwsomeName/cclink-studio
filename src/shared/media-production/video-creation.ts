@@ -240,6 +240,7 @@ export const videoVoiceSchema = z
     workspacePath: path,
     projectId: z.string().uuid(),
     expectedRevision: z.number().int().positive(),
+    versionId: z.string().min(1).max(64).optional(),
   })
   .strict()
 export type VideoVoiceInput = z.infer<typeof videoVoiceSchema>
