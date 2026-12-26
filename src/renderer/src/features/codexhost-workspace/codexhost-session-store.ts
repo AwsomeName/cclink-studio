@@ -1105,6 +1105,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       },
     }))
     if (sessionId) {
+      clearPendingRefresh(sessionId)
       if (afterSend) void get().readAfterSend(sessionId)
       else void get().loadSession(sessionId)
     }
@@ -1172,8 +1173,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     for (const entry of get().localSends[sessionId] ?? []) clearTimeout(entry.timer)
     for (const mount of terminalMountKeys(get().terminalMounts[sessionId]))
       void window.cclinkStudio.terminal.access({ action: 'revoke', mount }).catch(() => undefined)
-    clearTimeout(pending.get(sessionId))
-    pending.delete(sessionId)
+    clearPendingRefresh(sessionId)
     const ticket = (readsStarted.get(sessionId) ?? 0) + 1
     readsStarted.set(sessionId, ticket)
     readsLanded.set(sessionId, ticket)
@@ -1432,9 +1432,10 @@ function withOutbox(outboxes: Record<string, Outbox>, id: string, box: Outbox) {
 
 let started = false
 const pending = new Map<string, ReturnType<typeof setTimeout>>()
+const pendingDelay = new Map<string, number>()
 const refreshing = new Set<string>()
 const dirty = new Set<string>()
-const workspaceListInFlight = new Set<string>()
+const workspaceListInFlight = new Map<string, () => boolean>()
 const workspaceListDirty = new Set<string>()
 
 const FOREGROUND_REFRESH_MS = 150
@@ -1442,10 +1443,15 @@ const BACKGROUND_OPENED_REFRESH_MS = 2000
 const LISTED_ACTIVITY_REFRESH_MS = 1000
 const BACKGROUND_ACTIVITY_REFRESH_MS = 3000
 
+function clearPendingRefresh(sessionId: string): void {
+  clearTimeout(pending.get(sessionId))
+  pending.delete(sessionId)
+  pendingDelay.delete(sessionId)
+}
+
 function isForegroundCodexHostSession(state: CodexHostSessionState, sessionId: string): boolean {
-  const activeTab = useTabStore
-    .getState()
-    .tabs.find((tab) => tab.id === useTabStore.getState().activeTabId)
+  const { tabs, activeTabId } = useTabStore.getState()
+  const activeTab = tabs.find((tab) => tab.id === activeTabId)
   if (
     activeTab?.type === 'remote-conversation' &&
     activeTab.remoteConversation?.sessionId === sessionId
@@ -1453,12 +1459,18 @@ function isForegroundCodexHostSession(state: CodexHostSessionState, sessionId: s
     return true
   const active = useWorkspaceStore.getState().activeWorkspaceRef
   if (active?.kind === 'remote' && active.transport === 'codexhost') {
-    return openedSessions(state, active).has(sessionId)
+    return codexHostWorkspaceEntry(state, active)?.selectedSessionId === sessionId
   }
   if (!active) {
     return Object.values(state.workspaces).some((entry) => entry.selectedSessionId === sessionId)
   }
   return false
+}
+
+function needsPromptBackgroundRefresh(state: CodexHostSessionState, sessionId: string): boolean {
+  return Boolean(
+    state.outboxes[sessionId]?.items.length || state.views[sessionId]?.interactions.length,
+  )
 }
 
 function isInActiveCodexHostWorkspace(state: CodexHostSessionState, sessionId: string): boolean {
@@ -1474,8 +1486,8 @@ function scheduleWorkspaceListRefresh(key: string, ref: RemoteWorkspaceRef): voi
     workspaceListDirty.add(key)
     return
   }
-  workspaceListInFlight.add(key)
   const current = listTicket(key)
+  workspaceListInFlight.set(key, current)
   void window.cclinkStudio.codexHostWorkspace
     .listSessions({ ref })
     .then((result) => {
@@ -1494,6 +1506,7 @@ function scheduleWorkspaceListRefresh(key: string, ref: RemoteWorkspaceRef): voi
       /* Keep the prior projection until the next refresh. */
     })
     .finally(() => {
+      if (workspaceListInFlight.get(key) !== current) return
       workspaceListInFlight.delete(key)
       if (!workspaceListDirty.delete(key)) return
       const nextRef = workspaceRefs.get(key)
@@ -1504,31 +1517,41 @@ function scheduleWorkspaceListRefresh(key: string, ref: RemoteWorkspaceRef): voi
 }
 
 /**
- * Re-reads a foreground session at most every 150 ms, background opened sessions every 2 s,
- * and listed-only sessions every 1–3 s; CodexHost notifications are invalidations only.
+ * Re-reads a foreground session (or one with queued follow-ups / active approvals) at most every
+ * 150 ms, background opened sessions every 2 s, and listed-only sessions every 1–3 s;
+ * CodexHost notifications are invalidations only.
  */
-function scheduleSessionRefresh(sessionId: string): void {
+function scheduleSessionRefresh(sessionId: string, urgent = false): void {
   if (refreshing.has(sessionId)) {
     dirty.add(sessionId)
     return
   }
-  if (pending.has(sessionId)) return
   const opened = (state: CodexHostSessionState): boolean =>
     Boolean(state.views[sessionId]) ||
     Object.values(state.workspaces).some((entry) => entry.selectedSessionId === sessionId)
   const initialState = useCodexHostSessionStore.getState()
   const isOpened = opened(initialState)
-  const delay = isForegroundCodexHostSession(initialState, sessionId)
-    ? FOREGROUND_REFRESH_MS
-    : isOpened
-      ? BACKGROUND_OPENED_REFRESH_MS
-      : isInActiveCodexHostWorkspace(initialState, sessionId)
-        ? LISTED_ACTIVITY_REFRESH_MS
-        : BACKGROUND_ACTIVITY_REFRESH_MS
+  const delay =
+    urgent ||
+    isForegroundCodexHostSession(initialState, sessionId) ||
+    needsPromptBackgroundRefresh(initialState, sessionId)
+      ? FOREGROUND_REFRESH_MS
+      : isOpened
+        ? BACKGROUND_OPENED_REFRESH_MS
+        : isInActiveCodexHostWorkspace(initialState, sessionId)
+          ? LISTED_ACTIVITY_REFRESH_MS
+          : BACKGROUND_ACTIVITY_REFRESH_MS
+  if (pending.has(sessionId)) {
+    // Promote an already-scheduled slow background timer when an urgent/foreground event arrives.
+    if ((pendingDelay.get(sessionId) ?? delay) <= delay) return
+    clearPendingRefresh(sessionId)
+  }
+  pendingDelay.set(sessionId, delay)
   pending.set(
     sessionId,
     setTimeout(() => {
       pending.delete(sessionId)
+      pendingDelay.delete(sessionId)
       const store = useCodexHostSessionStore.getState()
       const machine = store.views[sessionId]?.session.machineId
       if (machine && !hasCodexHostStream(store.links[machine])) return
@@ -1577,14 +1600,16 @@ export function startCodexHostSessionSync(): void {
       ref.transport === 'codexhost' &&
       hasCodexHostStream(store.links[ref.endpointId])
     ) {
-      for (const id of openedSessions(store, ref)) {
-        const timer = pending.get(id)
-        if (!timer) continue
-        clearTimeout(timer)
-        pending.delete(id)
-        scheduleSessionRefresh(id)
-      }
+      const selectedId = codexHostWorkspaceEntry(store, ref)?.selectedSessionId
+      if (selectedId && pending.has(selectedId)) scheduleSessionRefresh(selectedId, true)
     }
+  })
+  useTabStore.subscribe((state, previous) => {
+    if (state.activeTabId === previous.activeTabId) return
+    const tab = state.tabs.find((item) => item.id === state.activeTabId)
+    const sessionId =
+      tab?.type === 'remote-conversation' ? tab.remoteConversation?.sessionId : undefined
+    if (sessionId && pending.has(sessionId)) scheduleSessionRefresh(sessionId, true)
   })
   window.cclinkStudio.codexHostWorkspace.onSessionChanged((event) => {
     const store = useCodexHostSessionStore.getState()
@@ -1604,10 +1629,14 @@ export function startCodexHostSessionSync(): void {
     }
     if (!hasCodexHostStream(event.link)) {
       for (const [key, ref] of workspaceRefs)
-        if (ref.endpointId === event.machineId) activityPasses.delete(key)
+        if (ref.endpointId === event.machineId) {
+          activityPasses.delete(key)
+          workspaceListInFlight.delete(key)
+          workspaceListDirty.delete(key)
+          listTicket(key)
+        }
       for (const id of selectedOnMachine) {
-        clearTimeout(pending.get(id))
-        pending.delete(id)
+        clearPendingRefresh(id)
         readsLanded.set(id, (readsStarted.get(id) ?? 0) + 1)
       }
     }
@@ -1651,13 +1680,19 @@ export function startCodexHostSessionSync(): void {
       }
     if (!hasCodexHostStream(event.link)) return
     const shown = new Set(selectedOnMachine)
-    if (recovering)
+    if (recovering) {
+      for (const [key, ref] of workspaceRefs) {
+        if (ref.endpointId === event.machineId) {
+          workspaceListInFlight.delete(key)
+          workspaceListDirty.delete(key)
+        }
+      }
       for (const id of selectedOnMachine) {
-        clearTimeout(pending.get(id))
-        pending.delete(id)
+        clearPendingRefresh(id)
         readsLanded.set(id, (readsStarted.get(id) ?? 0) + 1)
         void store.loadSession(id, true)
       }
+    }
     const ids =
       event.sessionIds === 'all'
         ? Object.values(store.views)
@@ -1678,7 +1713,8 @@ export function startCodexHostSessionSync(): void {
       ),
     )
     for (const id of ids)
-      if (shown.has(id) || store.views[id] || listed.has(id)) scheduleSessionRefresh(id)
+      if (shown.has(id) || store.views[id] || listed.has(id))
+        scheduleSessionRefresh(id, !event.contentOnly)
     if (
       event.contentOnly ||
       event.deferBackground ||
@@ -1697,6 +1733,7 @@ export function startCodexHostSessionSync(): void {
     for (const key of workspaceRefs.keys()) {
       if (!keys.has(key)) {
         workspaceRefs.delete(key)
+        workspaceListInFlight.delete(key)
         workspaceListDirty.delete(key)
         listTicket(key)
       }

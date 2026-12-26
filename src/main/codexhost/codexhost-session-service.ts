@@ -2845,6 +2845,31 @@ export class CodexHostSessionService {
     link.contentNotifyIds = undefined
   }
 
+  private armContentNotifyCooldown(machineId: string, link: MachineLink): void {
+    link.contentNotifyTimer = setTimeout(() => {
+      link.contentNotifyTimer = undefined
+      const pending = link.contentNotifyIds
+      link.contentNotifyIds = undefined
+      if (
+        !pending?.size ||
+        this.disposed ||
+        this.links.get(machineId) !== link ||
+        !hasCodexHostStream(link.state)
+      )
+        return
+      this.notifyChange({
+        machineId,
+        link: link.state,
+        sessionIds: [...pending],
+        contentOnly: true,
+      })
+      // Keep cooling down after a trailing flush so continuous streams emit at most once per window.
+      if (!this.disposed && this.links.get(machineId) === link && hasCodexHostStream(link.state)) {
+        this.armContentNotifyCooldown(machineId, link)
+      }
+    }, CONTENT_NOTIFY_MS)
+  }
+
   private emitContentChange(
     machineId: string,
     link: MachineLink,
@@ -2863,24 +2888,7 @@ export class CodexHostSessionService {
       return
     }
     this.notifyChange({ machineId, link: link.state, sessionIds: [threadId], contentOnly: true })
-    link.contentNotifyTimer = setTimeout(() => {
-      link.contentNotifyTimer = undefined
-      const pending = link.contentNotifyIds
-      link.contentNotifyIds = undefined
-      if (
-        !pending?.size ||
-        this.disposed ||
-        this.links.get(machineId) !== link ||
-        !hasCodexHostStream(link.state)
-      )
-        return
-      this.notifyChange({
-        machineId,
-        link: link.state,
-        sessionIds: [...pending],
-        contentOnly: true,
-      })
-    }, CONTENT_NOTIFY_MS)
+    this.armContentNotifyCooldown(machineId, link)
   }
 
   private async runLink(machineId: string, link: MachineLink): Promise<void> {

@@ -3558,13 +3558,21 @@ describe('CodexHostSessionService', () => {
       expect(events).toHaveLength(2)
       expect(events[1]).toMatchObject({ sessionIds: ['th1'], contentOnly: true })
 
-      // Another delta during cooldown followed by turn/completed flushes immediately without waiting 100 ms.
+      // A delta arriving right after a trailing flush stays in cooldown instead of double-firing.
       push({
         type: 'changed',
         cursor: { epoch: 'e1', sequence: 12 },
         threadId: 'th1',
         method: 'item/agentMessage/delta',
       })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(events).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(events).toHaveLength(3)
+      // Once idle for a full cooldown window, the next delta fires immediately again.
+      await vi.advanceTimersByTimeAsync(100)
+
+      // Another delta during cooldown followed by turn/completed flushes immediately without waiting 100 ms.
       push({
         type: 'changed',
         cursor: { epoch: 'e1', sequence: 13 },
@@ -3575,14 +3583,20 @@ describe('CodexHostSessionService', () => {
         type: 'changed',
         cursor: { epoch: 'e1', sequence: 14 },
         threadId: 'th1',
+        method: 'item/agentMessage/delta',
+      })
+      push({
+        type: 'changed',
+        cursor: { epoch: 'e1', sequence: 15 },
+        threadId: 'th1',
         method: 'turn/completed',
       })
       await vi.advanceTimersByTimeAsync(0)
-      // Seq 12 leading + seq 14 immediate flush (absorbing seq 13).
-      expect(events).toHaveLength(4)
-      expect(events[3]).toMatchObject({ sessionIds: ['th1'], contentOnly: true })
+      // Seq 13 leading + seq 15 immediate flush (absorbing seq 14).
+      expect(events).toHaveLength(5)
+      expect(events[4]).toMatchObject({ sessionIds: ['th1'], contentOnly: true })
       await vi.advanceTimersByTimeAsync(200)
-      expect(events).toHaveLength(4)
+      expect(events).toHaveLength(5)
     } finally {
       service.dispose()
       vi.useRealTimers()

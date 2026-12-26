@@ -904,19 +904,21 @@ describe('CodexHost session store', () => {
     try {
       let emitChanged!: (event: {
         machineId: string
-        link: 'online'
+        link: 'online' | 'reconnecting'
         sessionIds: string[] | 'all'
         contentOnly?: boolean
       }) => void
-      let resolveList!: (value: {
-        success: true
-        value: {
-          machineName: string
-          chatEnabled: boolean
-          link: 'online'
-          sessions: Array<ReturnType<typeof view>['session']>
-        }
-      }) => void
+      const listResolvers: Array<
+        (value: {
+          success: true
+          value: {
+            machineName: string
+            chatEnabled: boolean
+            link: 'online'
+            sessions: Array<ReturnType<typeof view>['session']>
+          }
+        }) => void
+      > = []
       const listSessions = vi.fn(
         () =>
           new Promise<{
@@ -928,10 +930,19 @@ describe('CodexHost session store', () => {
               sessions: Array<ReturnType<typeof view>['session']>
             }
           }>((resolve) => {
-            resolveList = resolve
+            listResolvers.push(resolve)
           }),
       )
-      const readSession = vi.fn(async () => ({ success: true as const, value: view(1) }))
+      const resolveList = (value: {
+        success: true
+        value: {
+          machineName: string
+          chatEnabled: boolean
+          link: 'online'
+          sessions: Array<ReturnType<typeof view>['session']>
+        }
+      }) => listResolvers.shift()?.(value)
+      const readSession = vi.fn(async () => ({ success: true as const, value: view(0) }))
       const watch = vi.fn(async () => ({ success: true as const, value: null }))
       vi.stubGlobal('window', {
         cclinkStudio: {
@@ -954,7 +965,7 @@ describe('CodexHost session store', () => {
           import('../../stores/open-projects-store'),
         ])
       const key = workspaceRefKey(ref)!
-      const session = view(1).session
+      const session = view(0).session
       freshStore.setState({
         links: { [ref.endpointId]: 'online' },
         workspaces: {
@@ -968,7 +979,7 @@ describe('CodexHost session store', () => {
             selectedSessionId: 'th1',
           },
         },
-        views: { th1: view(1) },
+        views: { th1: view(0) },
       })
       openMod.useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [ref] })
       // Active workspace is a local project -> th1 is in background.
@@ -999,6 +1010,19 @@ describe('CodexHost session store', () => {
       await vi.advanceTimersByTimeAsync(1800)
       expect(readSession).toHaveBeenCalledTimes(1)
 
+      // A background session with a pending approval still refreshes promptly (150ms).
+      readSession.mockClear()
+      freshStore.setState({ views: { th1: view(1) } })
+      emitChanged({
+        machineId: ref.endpointId,
+        link: 'online',
+        sessionIds: ['th1'],
+        contentOnly: true,
+      })
+      await vi.advanceTimersByTimeAsync(150)
+      expect(readSession).toHaveBeenCalledTimes(1)
+      freshStore.setState({ views: { th1: view(0) } })
+
       // Returning to the CodexHost workspace promotes a pending background refresh to foreground 150ms.
       readSession.mockClear()
       emitChanged({
@@ -1024,6 +1048,25 @@ describe('CodexHost session store', () => {
       })
       await vi.advanceTimersByTimeAsync(0)
       expect(listSessions).toHaveBeenCalledTimes(2)
+      resolveList({
+        success: true,
+        value: { machineName: 'Mac', chatEnabled: true, link: 'online', sessions: [session] },
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(listSessions).toHaveBeenCalledTimes(2)
+
+      // A hung listSessions from before a disconnect must not block the fresh listSessions after reconnect.
+      listSessions.mockClear()
+      emitChanged({ machineId: ref.endpointId, link: 'online', sessionIds: ['th1'] })
+      expect(listSessions).toHaveBeenCalledTimes(1)
+      emitChanged({ machineId: ref.endpointId, link: 'reconnecting', sessionIds: [] })
+      emitChanged({ machineId: ref.endpointId, link: 'online', sessionIds: 'all' })
+      expect(listSessions).toHaveBeenCalledTimes(2)
+      // Late resolution of the stale pre-disconnect request does not re-trigger another list refresh.
+      resolveList({
+        success: true,
+        value: { machineName: 'Mac', chatEnabled: true, link: 'online', sessions: [session] },
+      })
       resolveList({
         success: true,
         value: { machineName: 'Mac', chatEnabled: true, link: 'online', sessions: [session] },
