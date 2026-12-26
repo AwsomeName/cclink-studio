@@ -58,6 +58,7 @@ import {
   type SessionNode,
 } from './session-groups'
 import { BADGE_CLASS, SessionGroupView, type SessionRowSlots } from './session-group-view'
+import { ArchiveReadSessionsButton } from './archive-read-sessions'
 import './project-sessions-dock.css'
 
 /** One dock row, whichever store the session lives in. */
@@ -597,6 +598,7 @@ function DockContent({
         {heading(current.length)}
         {!expanded && <span className="dock-counts">{count}</span>}
         <span className="dock-spacer" />
+        {expanded && <ArchiveReadSessionsButton groups={current} className="dock-archive-read" />}
         <button
           type="button"
           title="搜索项目会话"

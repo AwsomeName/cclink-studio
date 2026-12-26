@@ -1,0 +1,458 @@
+// @vitest-environment jsdom
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  localWorkspaceRef,
+  remoteWorkspaceRef,
+  workspaceRefKey,
+  type WorkspaceRef,
+} from '@shared/workspace-ref'
+import { useAgentStore } from '../../stores/agent-store'
+import { useCclinkStore } from '../../stores/cclink-store'
+import { useTabStore } from '../../stores/tab-store'
+import { useUIStore } from '../../stores/ui-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useToastStore } from '../../components/common/Toast'
+import * as codex from '../codexhost-workspace/codexhost-session-store'
+import { CodexHostSessionsList } from '../codexhost-workspace/codexhost-session-list'
+import { CclinkSessionsList } from '../cclink-remote/cclink-session-list'
+import { LocalSessionsList } from './local-session-sidebar'
+import { ProjectSessionsDock } from './project-sessions-dock'
+import { sessionPinKey } from './session-pins'
+import { archiveReadSessions } from './archive-read-sessions'
+
+const ref = { endpointId: 'machine', workspaceId: 'project', path: '/project' }
+const localWorkspace = localWorkspaceRef('/workspace')
+const hostWorkspace = remoteWorkspaceRef(ref, 'codexhost')
+const cclinkWorkspace = remoteWorkspaceRef(ref, 'cclink')
+const hostKey = workspaceRefKey(hostWorkspace)!
+
+type LocalConversation = ReturnType<typeof useAgentStore.getState>['conversations'][string]
+
+let root: Root
+let host: HTMLDivElement
+
+const bySelector = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
+  host.querySelector<T>(selector)
+
+const click = async (selector: string) =>
+  act(async () => {
+    bySelector(selector)!.click()
+  })
+
+function seedLocal(
+  activeConversationId: string,
+  ...items: (Partial<LocalConversation> & { id: string })[]
+) {
+  const { conversations, activeConversationId: initialId } = useAgentStore.getInitialState()
+  const base = conversations[initialId]
+  const runtime = { ...base.runtime, workspaceRef: localWorkspace }
+  useAgentStore.setState({
+    activeConversationId,
+    conversationOrder: items.map((item) => item.id),
+    conversations: Object.fromEntries(
+      items.map((item) => [item.id, { ...base, messages: [], runtime, ...item }]),
+    ),
+  })
+}
+
+function mountDock(workspace: WorkspaceRef, defaultExpanded = true) {
+  useWorkspaceStore.getState().commitActiveWorkspace(workspace)
+  act(() => {
+    root.render(
+      <ProjectSessionsDock
+        workspace={workspace}
+        defaultExpanded={defaultExpanded}
+        revealChatLayout={vi.fn()}
+      />,
+    )
+  })
+}
+
+beforeEach(() => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.spyOn(codex, 'startCodexHostSessionSync').mockImplementation(() => {})
+  useUIStore.setState({ leftSessionsExpanded: true })
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  useAgentStore.setState(useAgentStore.getInitialState(), true)
+  useCclinkStore.setState(useCclinkStore.getInitialState(), true)
+  useTabStore.setState(useTabStore.getInitialState(), true)
+  useUIStore.setState(useUIStore.getInitialState(), true)
+  useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
+  codex.useCodexHostSessionStore.setState(codex.useCodexHostSessionStore.getInitialState(), true)
+  useToastStore.getState().dismiss()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('archive read sessions', () => {
+  it('places the archive-read button before search, archives only read unpinned inactive local sessions, and supports batch undo', async () => {
+    const archivedIds: string[] = []
+    const restoredIds: string[] = []
+    seedLocal(
+      'active-read',
+      { id: 'active-read', title: '当前已读', createdAt: 10, updatedAt: 10 },
+      { id: 'read-1', title: '已读一', createdAt: 20, updatedAt: 20 },
+      { id: 'read-2', title: '已读二', createdAt: 30, updatedAt: 30 },
+      { id: 'pinned-read', title: '置顶已读', updatedAt: 40 },
+      {
+        id: 'unread',
+        title: '未读完成',
+        updatedAt: 50,
+        runStatus: 'completed',
+        lastRunEventAt: 50,
+        viewedCompletionAt: 0,
+      },
+      { id: 'running', title: '运行中', updatedAt: 60, loading: true, activeRunId: 'run-1' },
+      { id: 'waiting', title: '待确认', updatedAt: 70 },
+      { id: 'already-archived', title: '早归档', updatedAt: 80, archivedAt: 80 },
+    )
+    useAgentStore.setState({
+      pendingConfirmations: [
+        {
+          id: 'req-1',
+          conversationId: 'waiting',
+          toolName: 'edit',
+          summary: [],
+          riskLevel: 'write',
+        },
+      ],
+      archiveConversation: vi.fn(async (id: string) => {
+        archivedIds.push(id)
+        useAgentStore.setState((state) => ({
+          conversations: {
+            ...state.conversations,
+            [id]: { ...state.conversations[id], archivedAt: 999 },
+          },
+        }))
+      }),
+      restoreArchivedConversation: vi.fn(async (id: string) => {
+        restoredIds.push(id)
+        useAgentStore.setState((state) => ({
+          conversations: {
+            ...state.conversations,
+            [id]: { ...state.conversations[id], archivedAt: null },
+          },
+        }))
+      }),
+    })
+    useUIStore.setState({
+      sessionPins: { [sessionPinKey(localWorkspace, 'pinned-read')]: 1 },
+    })
+    mountDock(localWorkspace)
+
+    const headerButtons = Array.from(host.querySelectorAll('header > button'))
+    const archiveIdx = headerButtons.findIndex((btn) => btn.classList.contains('dock-archive-read'))
+    const searchIdx = headerButtons.findIndex(
+      (btn) => btn.getAttribute('aria-label') === '搜索项目会话',
+    )
+    expect(archiveIdx).toBeGreaterThan(0)
+    expect(archiveIdx).toBe(searchIdx - 1)
+
+    const btn = bySelector('.dock-archive-read')!
+    expect(btn.disabled).toBe(false)
+    expect(btn.getAttribute('aria-label')).toBe('归档全部已读会话（2 个）')
+
+    await click('.dock-archive-read')
+    expect(archivedIds).toEqual(['read-2', 'read-1'])
+    expect(useToastStore.getState().message).toBe('已归档 2 个已读会话')
+    expect(useToastStore.getState().action?.label).toBe('撤销')
+    expect(bySelector('.dock-archive-read')!.disabled).toBe(true)
+
+    await act(async () => {
+      useToastStore.getState().action!.run()
+      await Promise.resolve()
+    })
+    expect(restoredIds).toEqual(['read-1', 'read-2'])
+    expect(bySelector('.dock-archive-read')!.disabled).toBe(false)
+  })
+
+  it('hides the button when the dock is collapsed', () => {
+    seedLocal('', { id: 'read-1', title: '已读一', updatedAt: 20 })
+    useUIStore.setState({ leftSessionsExpanded: false })
+    mountDock(localWorkspace, false)
+    expect(bySelector('.dock-archive-read')).toBeNull()
+  })
+
+  it('archives CodexHost delegated groups children-first, skips groups with busy/unread/pinned children, and restores root-first on undo', async () => {
+    const baseThread = {
+      machineId: ref.endpointId,
+      workspacePath: ref.path,
+      createdAt: 1,
+      updatedAt: 2,
+      harness: 'codex',
+    }
+    const sessions = [
+      { ...baseThread, id: 'root-ok', title: '已读父会话', createdAt: 10 },
+      {
+        ...baseThread,
+        id: 'child-ok',
+        title: '已读子会话',
+        createdAt: 11,
+        delegation: { parentId: 'root-ok' },
+      },
+      { ...baseThread, id: 'root-busy-child', title: '含未读子的父会话', createdAt: 20 },
+      {
+        ...baseThread,
+        id: 'child-unread',
+        title: '未读子会话',
+        createdAt: 21,
+        delegation: { parentId: 'root-busy-child' },
+      },
+      { ...baseThread, id: 'pinned-host', title: '置顶主机会话', createdAt: 30 },
+    ]
+    const updateOrder: Array<{ sessionId: string; archived?: boolean }> = []
+    codex.useCodexHostSessionStore.setState({
+      loadWorkspace: vi.fn(),
+      loadSession: vi.fn(),
+      activities: {
+        'child-unread': { state: 'completed', turnId: 't-unread', waiting: false, preview: '' },
+      },
+      seenTurns: {},
+      updateSession: vi.fn(async (input) => {
+        updateOrder.push({ sessionId: input.sessionId, archived: input.archived })
+        codex.useCodexHostSessionStore.setState((state) => {
+          const entry = state.workspaces[hostKey]
+          return {
+            workspaces: {
+              ...state.workspaces,
+              [hostKey]: {
+                ...entry,
+                data: {
+                  ...entry.data!,
+                  sessions: entry.data!.sessions.map((item) =>
+                    item.id === input.sessionId
+                      ? { ...item, archivedAt: input.archived ? 555 : undefined }
+                      : item,
+                  ),
+                },
+              },
+            },
+          }
+        })
+      }),
+      workspaces: {
+        [hostKey]: {
+          selectedSessionId: null,
+          data: { link: 'online', machineName: 'm', chatEnabled: true, sessions },
+        },
+      },
+    })
+    useUIStore.setState({
+      sessionPins: { [sessionPinKey(hostWorkspace, 'pinned-host')]: 1 },
+    })
+    mountDock(hostWorkspace)
+
+    expect(bySelector('.dock-archive-read')!.getAttribute('aria-label')).toBe(
+      '归档全部已读会话（2 个）',
+    )
+    await click('.dock-archive-read')
+    // Child archived before root so it is never orphaned.
+    expect(updateOrder).toEqual([
+      { sessionId: 'child-ok', archived: true },
+      { sessionId: 'root-ok', archived: true },
+    ])
+    expect(useToastStore.getState().message).toBe('已归档 2 个已读会话')
+
+    await act(async () => {
+      useToastStore.getState().action!.run()
+      await Promise.resolve()
+    })
+    // Root restored before child.
+    expect(updateOrder.slice(2)).toEqual([
+      { sessionId: 'root-ok', archived: false },
+      { sessionId: 'child-ok', archived: false },
+    ])
+  })
+
+  it('does not archive a CodexHost root when archiving its child fails, and reports partial failure cleanly', async () => {
+    const baseThread = {
+      machineId: ref.endpointId,
+      workspacePath: ref.path,
+      createdAt: 1,
+      updatedAt: 2,
+      harness: 'codex',
+    }
+    const sessions = [
+      { ...baseThread, id: 'solo', title: '单独已读', createdAt: 30 },
+      { ...baseThread, id: 'parent', title: '父会话', createdAt: 10 },
+      {
+        ...baseThread,
+        id: 'failing-child',
+        title: '失败子会话',
+        createdAt: 11,
+        delegation: { parentId: 'parent' },
+      },
+    ]
+    const attempted: string[] = []
+    codex.useCodexHostSessionStore.setState({
+      loadWorkspace: vi.fn(),
+      loadSession: vi.fn(),
+      updateSession: vi.fn(async (input) => {
+        attempted.push(input.sessionId)
+        if (input.sessionId === 'failing-child') throw new Error('网络中断')
+        codex.useCodexHostSessionStore.setState((state) => {
+          const entry = state.workspaces[hostKey]
+          return {
+            workspaces: {
+              ...state.workspaces,
+              [hostKey]: {
+                ...entry,
+                data: {
+                  ...entry.data!,
+                  sessions: entry.data!.sessions.map((item) =>
+                    item.id === input.sessionId
+                      ? { ...item, archivedAt: input.archived ? 777 : undefined }
+                      : item,
+                  ),
+                },
+              },
+            },
+          }
+        })
+      }),
+      workspaces: {
+        [hostKey]: {
+          selectedSessionId: null,
+          data: { link: 'online', machineName: 'm', chatEnabled: true, sessions },
+        },
+      },
+    })
+    mountDock(hostWorkspace)
+    await click('.dock-archive-read')
+
+    expect(attempted).toEqual(['solo', 'failing-child'])
+    expect(useToastStore.getState().message).toBe('已归档 1 个已读会话，1 个归档失败')
+    expect(useToastStore.getState().type).toBe('warning')
+  })
+
+  it('archives idle read CCLink sessions in both dock and right-hand list and supports undo', async () => {
+    const makeRemote = (id: string, status: 'idle' | 'active' | 'archived' = 'idle') => ({
+      id,
+      name: id,
+      workspaceId: ref.workspaceId,
+      workspacePath: ref.path,
+      serverId: ref.endpointId,
+      status,
+      createdAt: 1,
+      updatedAt: 2,
+      messageCount: 1,
+      contextUsage: 0,
+    })
+    const setSessionArchived = vi.fn(async (id: string, archived: boolean) => {
+      useCclinkStore.setState((state) => ({
+        sessions: state.sessions.map((item) =>
+          item.id === id ? { ...item, status: archived ? 'archived' : 'idle', updatedAt: 100 } : item,
+        ),
+      }))
+      return true
+    })
+    useCclinkStore.setState({
+      selectedSessionId: 'selected',
+      setSessionArchived,
+      sessions: [
+        makeRemote('selected'),
+        makeRemote('idle-read'),
+        makeRemote('pinned-remote'),
+        makeRemote('running-remote', 'active'),
+        makeRemote('archived-remote', 'archived'),
+      ],
+    })
+    useUIStore.setState({
+      sessionPins: { [sessionPinKey(cclinkWorkspace, 'pinned-remote')]: 1 },
+    })
+    useWorkspaceStore.getState().commitActiveWorkspace(cclinkWorkspace)
+
+    act(() => {
+      root.render(<CclinkSessionsList workspaceRef={cclinkWorkspace} />)
+    })
+    const rightBtn = bySelector('.agent-list-archive-read')!
+    expect(rightBtn.disabled).toBe(false)
+    expect(rightBtn.getAttribute('aria-label')).toBe('归档全部已读会话（1 个）')
+
+    await click('.agent-list-archive-read')
+    expect(setSessionArchived).toHaveBeenCalledWith('idle-read', true)
+    expect(useToastStore.getState().message).toBe('已归档 1 个已读会话')
+
+    await act(async () => {
+      useToastStore.getState().action!.run()
+      await Promise.resolve()
+    })
+    expect(setSessionArchived).toHaveBeenCalledWith('idle-read', false)
+  })
+
+  it('stops archiving remaining sessions if the workspace switches mid-batch', async () => {
+    const archived: string[] = []
+    seedLocal(
+      '',
+      { id: 'first', title: '一', updatedAt: 10 },
+      { id: 'second', title: '二', updatedAt: 20 },
+    )
+    useWorkspaceStore.getState().commitActiveWorkspace(localWorkspace)
+    useAgentStore.setState({
+      archiveConversation: vi.fn(async (id: string) => {
+        archived.push(id)
+        useAgentStore.setState((state) => ({
+          conversations: {
+            ...state.conversations,
+            [id]: { ...state.conversations[id], archivedAt: 123 },
+          },
+        }))
+        // Switch away after the first archive completes.
+        useWorkspaceStore.getState().commitActiveWorkspace(localWorkspaceRef('/other'))
+      }),
+    })
+    const key = workspaceRefKey(localWorkspace)!
+    const result = await archiveReadSessions([
+      { kind: 'thread', workspaceKey: key, conversationId: 'first' },
+      { kind: 'thread', workspaceKey: key, conversationId: 'second' },
+    ])
+    expect(archived).toEqual(['first'])
+    expect(result).toEqual({ archived: 1, failed: 0 })
+  })
+
+  it('renders the shared archive-read button in LocalSessionsList and CodexHostSessionsList', () => {
+    seedLocal('', { id: 'read-a', title: '甲', updatedAt: 10 })
+    useWorkspaceStore.getState().commitActiveWorkspace(localWorkspace)
+    act(() => root.render(<LocalSessionsList workspaceRef={localWorkspace} />))
+    expect(bySelector('.agent-list-archive-read')!.disabled).toBe(false)
+
+    codex.useCodexHostSessionStore.setState({
+      loadWorkspace: vi.fn(),
+      loadSession: vi.fn(),
+      workspaces: {
+        [hostKey]: {
+          selectedSessionId: 'h1',
+          data: {
+            link: 'online',
+            machineName: 'm',
+            chatEnabled: true,
+            sessions: [
+              {
+                id: 'h1',
+                title: '当前',
+                machineId: ref.endpointId,
+                workspacePath: ref.path,
+                createdAt: 1,
+                updatedAt: 2,
+                harness: 'codex',
+              },
+            ],
+          },
+        },
+      },
+    })
+    useWorkspaceStore.getState().commitActiveWorkspace(hostWorkspace)
+    act(() => root.render(<CodexHostSessionsList workspaceRef={hostWorkspace} />))
+    expect(bySelector('.agent-list-archive-read')!.disabled).toBe(true)
+  })
+})

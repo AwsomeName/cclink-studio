@@ -44,6 +44,11 @@ export function closeSessionTabs(target: SessionTarget) {
   }
 }
 
+export interface BatchArchiveUndoEntry {
+  restore: () => Promise<void>
+  reopen?: () => void
+}
+
 export function offerArchiveUndo(
   workspace: WorkspaceTarget,
   restore: () => Promise<void>,
@@ -68,6 +73,61 @@ export function offerArchiveUndo(
             .getState()
             .show(error instanceof Error ? error.message : '恢复会话失败', 'error'),
         ),
+    },
+  })
+}
+
+export function offerBatchArchiveUndo(
+  workspace: WorkspaceTarget,
+  entries: readonly BatchArchiveUndoEntry[],
+  options: { failed?: number; closedTabs?: boolean } = {},
+) {
+  if (!entries.length || !isWorkspaceTargetCurrent(workspace)) return
+  const { failed = 0, closedTabs = false } = options
+  const count = entries.length
+  const message =
+    failed > 0
+      ? `已归档 ${count} 个已读会话，${failed} 个归档失败`
+      : closedTabs
+        ? `已归档 ${count} 个已读会话并关闭关联标签页`
+        : `已归档 ${count} 个已读会话`
+
+  const undo = async () => {
+    if (!isWorkspaceTargetCurrent(workspace)) {
+      useToastStore.getState().show('项目已切换，请在原项目的已归档列表中恢复', 'error')
+      return
+    }
+    let restored = 0
+    let restoreFailed = 0
+    let lastError: unknown
+    // Restore in reverse order so parent sessions return before their delegated children.
+    for (const entry of [...entries].reverse()) {
+      if (!isWorkspaceTargetCurrent(workspace)) break
+      try {
+        await entry.restore()
+        restored += 1
+        if (isWorkspaceTargetCurrent(workspace)) entry.reopen?.()
+      } catch (error) {
+        restoreFailed += 1
+        lastError = error
+      }
+    }
+    if (restoreFailed > 0 && restored > 0) {
+      useToastStore.getState().show(`已恢复 ${restored} 个会话，${restoreFailed} 个恢复失败`, 'warning')
+    } else if (restoreFailed > 0) {
+      useToastStore
+        .getState()
+        .show(lastError instanceof Error ? lastError.message : '恢复会话失败', 'error')
+    } else if (restored > 0) {
+      useToastStore.getState().show(`已恢复 ${restored} 个会话`, 'info')
+    }
+  }
+
+  useToastStore.getState().show(message, failed > 0 ? 'warning' : 'info', {
+    durationMs: 6000,
+    action: {
+      label: '撤销',
+      run: () => void undo(),
     },
   })
 }

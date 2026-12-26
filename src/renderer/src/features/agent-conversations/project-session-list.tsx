@@ -13,6 +13,7 @@ import {
   type SessionNode,
 } from './session-groups'
 import { SessionGroupView, SessionListRow, type SessionRowSlots } from './session-group-view'
+import { ArchiveReadSessionsButton } from './archive-read-sessions'
 import { useSessionPins } from './session-pins'
 import {
   formatRelativeSessionTime,
@@ -91,8 +92,11 @@ export function ProjectSessionList<T extends ProjectSessionRow>({
   )
   // The session on screen needs no reminder, so neither the count nor the filter includes it.
   const counts = countBadges(sessions.filter((session) => !session.archived && !session.active))
-  const archivedCount = groups.filter((group) => group.root.archived).length
-  const listed = groups.filter((group) => group.root.archived === archivedOnly)
+  const unarchivedGroups = groups.filter((group) => !group.root.archived)
+  const archivedCount = groups.length - unarchivedGroups.length
+  const listed = archivedOnly
+    ? groups.filter((group) => group.root.archived)
+    : unarchivedGroups
   const visible =
     activityFilter || query.trim()
       ? filterSessionGroups(
@@ -121,13 +125,19 @@ export function ProjectSessionList<T extends ProjectSessionRow>({
             </button>
           </>
         ) : (
-          <div className="agent-list-filters" role="group" aria-label="会话范围">
-            <button type="button" aria-pressed={!archivedOnly} onClick={() => show(null)}>
-              全部
-            </button>
-            <button type="button" aria-pressed={archivedOnly} onClick={() => show(null, true)}>
-              已归档 <span>{archivedCount}</span>
-            </button>
+          <div className="agent-list-heading-actions">
+            <ArchiveReadSessionsButton
+              groups={unarchivedGroups}
+              className="agent-list-archive-read"
+            />
+            <div className="agent-list-filters" role="group" aria-label="会话范围">
+              <button type="button" aria-pressed={!archivedOnly} onClick={() => show(null)}>
+                全部
+              </button>
+              <button type="button" aria-pressed={archivedOnly} onClick={() => show(null, true)}>
+                已归档 <span>{archivedCount}</span>
+              </button>
+            </div>
           </div>
         )}
       </div>

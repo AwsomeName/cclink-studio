@@ -39,10 +39,14 @@
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
-.project-sessions-dock button:not(.dock-session-open):is(:hover, [aria-expanded='true'].dock-more),
+.project-sessions-dock button:not(.dock-session-open):not(:disabled):is(:hover, [aria-expanded='true'].dock-more),
 .project-sessions-dock header button[aria-pressed='true'] {
   background: var(--bg-active);
   color: var(--text-active);
+}
+.project-sessions-dock header button:disabled {
+  opacity: 0.38;
+  cursor: default;
 }
 .project-sessions-dock header {
   flex: 0 0 41px;
