@@ -571,7 +571,11 @@ describe('archive read sessions', () => {
     act(() => {
       root.render(
         <>
-          <ProjectSessionsDock workspace={localWorkspace} defaultExpanded revealChatLayout={vi.fn()} />
+          <ProjectSessionsDock
+            workspace={localWorkspace}
+            defaultExpanded
+            revealChatLayout={vi.fn()}
+          />
           <LocalSessionsList workspaceRef={localWorkspace} />
         </>,
       )

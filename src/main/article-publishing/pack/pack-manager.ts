@@ -53,9 +53,7 @@ export class OfficialPublishingPackManager {
    * - If busy: stages the verified pack in memory until applyPendingIfIdle() is called.
    * - If verification fails: preserves current active adapters and records lastError.
    */
-  async loadOrStageFromDir(
-    packDir: string,
-  ): Promise<
+  async loadOrStageFromDir(packDir: string): Promise<
     | { readonly ok: true; readonly applied: boolean; readonly version: string }
     | {
         readonly ok: false

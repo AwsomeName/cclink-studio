@@ -193,8 +193,7 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
               : p.view.policy.ai
                 ? 'AI 整理今日文档'
                 : '重新读取提交',
-            () =>
-              void (p.panel === 'rules' ? p.collectFromRules() : p.collect(p.view!, true)),
+            () => void (p.panel === 'rules' ? p.collectFromRules() : p.collect(p.view!, true)),
             p.collecting || (p.panel !== 'rules' && !day),
           )}
         {item('刷新汇总资料', () => void load('refresh'), busy)}

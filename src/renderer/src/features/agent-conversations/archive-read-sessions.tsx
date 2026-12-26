@@ -378,7 +378,8 @@ export function ArchiveReadSessionsButton<T extends ArchivableSessionNode>({
   const activeRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const page = useAppPageStore((state) => state.page)
   const hubSource = useAppPageStore((state) => state.hubSource)
-  const hubScope = page === 'project-hub' ? (hubSource ?? null) : page === 'settings' ? hubSource : undefined
+  const hubScope =
+    page === 'project-hub' ? (hubSource ?? null) : page === 'settings' ? hubSource : undefined
   const lockKey = JSON.stringify([workspaceRefKey(activeRef) ?? 'global', hubScope ?? null])
   const archiving = useSyncExternalStore(
     subscribeInFlight,
