@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArticlePublishingBrowserPolicy } from './article-publishing-browser-policy'
+import { PublishingAdapter } from './publishing-adapter'
 import * as weibo from './platforms/weibo/weibo-publication'
 import * as toutiao from './platforms/toutiao/toutiao-publication-review'
 
@@ -99,17 +100,30 @@ describe('same-Run read-only publication recovery', () => {
       },
       playwrightBridge: { getPageById: () => page },
       awaitRuntimeConvergence: vi.fn(),
-      adapter: {
-        probe: async () => {
-          if (mode === 'document-changed') generation++
-          return {
-            pageKind: 'published-article',
-            platformAccountId: mode === 'wrong-account' ? 'other' : scope.expectedPlatformAccountId,
-            publicationBlocker: mode === 'private' ? '仅自己可见' : undefined,
-            editor: { images: [{ src: scope.assets[0].platformUrl }] },
-          }
-        },
-      },
+      adapter: (() => {
+        const real = new PublishingAdapter()
+        return {
+          findPublicationCandidate: (
+            ...args: Parameters<PublishingAdapter['findPublicationCandidate']>
+          ) => real.findPublicationCandidate(...args),
+          readPublicationReview: (
+            ...args: Parameters<PublishingAdapter['readPublicationReview']>
+          ) => real.readPublicationReview(...args),
+          openPublicationResult: (
+            ...args: Parameters<PublishingAdapter['openPublicationResult']>
+          ) => real.openPublicationResult(...args),
+          probe: async () => {
+            if (mode === 'document-changed') generation++
+            return {
+              pageKind: 'published-article',
+              platformAccountId:
+                mode === 'wrong-account' ? 'other' : scope.expectedPlatformAccountId,
+              publicationBlocker: mode === 'private' ? '仅自己可见' : undefined,
+              editor: { images: [{ src: scope.assets[0].platformUrl }] },
+            }
+          },
+        }
+      })(),
       verifyFrozenBody: vi.fn(
         async (_scope, _page, current) => mode !== 'body-mismatch' && current(),
       ),

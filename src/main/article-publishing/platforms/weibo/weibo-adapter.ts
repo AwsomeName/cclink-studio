@@ -1,17 +1,24 @@
 import type { Page } from 'playwright-core'
 import { weiboImageIdentity } from '../../../../shared/article-publishing/weibo-identity'
 import type {
+  ComposerPreflightSnapshot,
   DispatchPermit,
+  FindPublicationCandidateInput,
   FrozenPublicationInput,
   PlatformBodyWriteInput,
   PlatformPublishingAdapter,
+  PublicationCandidate,
   PublicationReceipt,
   PublicationSession,
   SettleResult,
 } from '../../publishing-platform-contract'
 import { fillWeiboBody } from './weibo-body-input'
-import { observeWeiboSubmission, WeiboReceiptTimeoutError } from './weibo-publication'
-import { WeiboPublishingAdapter } from './weibo-publishing-adapter'
+import {
+  findWeiboPublicationCandidate,
+  observeWeiboSubmission,
+  WeiboReceiptTimeoutError,
+} from './weibo-publication'
+import { readWeiboComposer, WeiboPublishingAdapter } from './weibo-publishing-adapter'
 
 export class WeiboPlatformAdapter implements PlatformPublishingAdapter<PublicationReceipt> {
   readonly platformId = 'weibo' as const
@@ -27,6 +34,30 @@ export class WeiboPlatformAdapter implements PlatformPublishingAdapter<Publicati
 
   verifyBody(page: Page, html: string) {
     return this.inner.verifyBody(page, html)
+  }
+
+  async readComposerSnapshot(page: Page): Promise<ComposerPreflightSnapshot> {
+    const live = await readWeiboComposer(page)
+    return {
+      recognized: live.recognized,
+      url: live.url,
+      uid: live.uid,
+      title: '',
+      text: live.text,
+      visibilityPublic: Boolean(live.privacy),
+      imageEnumerationComplete: live.imageEnumerationComplete,
+      images: live.images,
+    }
+  }
+
+  findPublicationCandidate(
+    page: Page,
+    input: FindPublicationCandidateInput,
+  ): Promise<PublicationCandidate | null> {
+    return findWeiboPublicationCandidate(page, {
+      uid: input.uid,
+      imageIds: [...input.imageIds],
+    })
   }
 
   writeBody(page: Page, input: PlatformBodyWriteInput, permit: DispatchPermit) {

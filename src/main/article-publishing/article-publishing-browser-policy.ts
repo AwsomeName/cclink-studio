@@ -7,7 +7,6 @@ import {
   parseBilibiliPublicationUrl,
 } from '../../shared/article-publishing/bilibili-identity'
 import { parseToutiaoPublicationUrl } from '../../shared/article-publishing/toutiao-identity'
-import { readBilibiliComposer } from './platforms/bilibili/bilibili-publishing-adapter'
 import {
   isJikeSubmissionUrl,
   jikeImageIdentity,
@@ -17,19 +16,8 @@ import {
   parseWeiboPublicationUrl,
   weiboImageIdentity,
 } from '../../shared/article-publishing/weibo-identity'
-import { readWeiboComposer } from './platforms/weibo/weibo-publishing-adapter'
 import { findVerifiedZhihuImage } from '../../shared/article-publishing/zhihu-identity'
-import { readJikeComposer } from './platforms/jike/jike-publishing-adapter'
-import {
-  readToutiaoPublicationReview,
-  openToutiaoPublicationResult,
-} from './platforms/toutiao/toutiao-publication-review'
-import {
-  readToutiaoPage,
-  TOUTIAO_DISABLE_MUSIC_SELECTOR,
-} from './platforms/toutiao/toutiao-publishing-adapter'
 import { createSingleFollowupAuthorizer } from './publishing-platform-contract'
-import { findWeiboPublicationCandidate } from './platforms/weibo/weibo-publication'
 import { observeXiaohongshuSubmission } from './xiaohongshu-submission'
 import { readXiaohongshuEditor } from './xiaohongshu-publishing-adapter'
 import {
@@ -1115,8 +1103,11 @@ export class ArticlePublishingBrowserPolicy {
       scope.currentStepId === 'upload-assets' && selectors?.imageOpen === params.selector
         ? scope.assets.find((a) => a.kind === 'local' && a.status !== 'uploaded')
         : undefined
+    const toutiaoDisableMusicSelector = this.adapter.selectors?.('toutiao')?.disableMusic
     const id =
-      scope.adapterId === 'toutiao' && params.selector === TOUTIAO_DISABLE_MUSIC_SELECTOR
+      scope.adapterId === 'toutiao' &&
+      toutiaoDisableMusicSelector &&
+      params.selector === toutiaoDisableMusicSelector
         ? `toutiao.music.${dispatched ? 'verify' : 'dispatch'}`
         : openingAsset
           ? `asset.${openingAsset.id}.open`
@@ -1396,22 +1387,28 @@ export class ArticlePublishingBrowserPolicy {
       context,
     )
     if (selectorDecision) return selectorDecision
-    if (scope.adapterId === 'toutiao' && params.selector === TOUTIAO_DISABLE_MUSIC_SELECTOR) {
+    const toutiaoDisableMusicSelector = this.adapter.selectors?.('toutiao')?.disableMusic
+    if (
+      scope.adapterId === 'toutiao' &&
+      toutiaoDisableMusicSelector &&
+      params.selector === toutiaoDisableMusicSelector
+    ) {
       const attestation = this.attestations.get(this.attestationKey(context))
-      const live = await readToutiaoPage(page)
+      const live = await this.adapter.readComposerSnapshot?.('toutiao', page)
       if (
+        !live ||
         actionType !== 'click' ||
         scope.currentStepId !== 'publish' ||
         scope.publicationStatus !== 'not-started' ||
         !attestation ||
         !this.attestationRuntimeIsCurrent(attestation) ||
         context?.abortSignal?.aborted ||
-        !live.editorRecognized ||
+        !live.recognized ||
         live.url !== pageUrl ||
         live.uid !== scope.expectedPlatformAccountId ||
         !isSamePlatformDraft(scope.draftUrl ?? '', live.url, scope.expectedPlatformDraftId) ||
         normalizeText(live.title) !== normalizeText(scope.expectedTitle) ||
-        live.options.find((o) => o.label === '开启配乐')?.checked !== true
+        live.options?.find((o) => o.label === '开启配乐')?.checked !== true
       )
         return {
           kind: 'runtime-error',
@@ -1771,11 +1768,13 @@ export class ArticlePublishingBrowserPolicy {
       if (!exactRestoredGallery) throw new Error('即刻原生草稿恢复后未读回冻结三图，停止继续写入')
       return
     }
+    const toutiaoDisableMusicSelector = this.adapter.selectors?.('toutiao')?.disableMusic
     if (
       scope.adapterId === 'toutiao' &&
       scope.currentStepId === 'publish' &&
       actionType === 'click' &&
-      mutationSelector === TOUTIAO_DISABLE_MUSIC_SELECTOR
+      toutiaoDisableMusicSelector &&
+      mutationSelector === toutiaoDisableMusicSelector
     ) {
       const result = await this.webAffairService.recordArticlePublishingPlanResults(
         {
@@ -2327,7 +2326,7 @@ export class ArticlePublishingBrowserPolicy {
     if (scope.adapterId === 'weibo') {
       const ids = scope.assets.map((a) => weiboImageIdentity(a.platformUrl ?? ''))
       if (ids.some((id) => !id)) throw new Error('微博原上传图片标识不完整')
-      const candidate = await findWeiboPublicationCandidate(page, {
+      const candidate = await this.adapter.findPublicationCandidate?.('weibo', page, {
         uid: scope.expectedPlatformAccountId ?? '',
         imageIds: ids as string[],
       })
@@ -2338,9 +2337,9 @@ export class ArticlePublishingBrowserPolicy {
         title: scope.expectedTitle,
         images: scope.assets.map((a) => a.platformUrl ?? ''),
       }
-      const review = await readToutiaoPublicationReview(page, expected)
+      const review = await this.adapter.readPublicationReview?.('toutiao', page, expected)
       assertActive()
-      if (!review.current || review.candidates.length !== 1)
+      if (!review?.current || review.candidates.length !== 1)
         throw new Error('头条管理页尚未唯一对应本次提交，只核验，不重发')
       const candidate = review.candidates[0]
       if (candidate.status !== '已发布')
@@ -2348,10 +2347,11 @@ export class ArticlePublishingBrowserPolicy {
       if (candidate.urls.length > 1) throw new Error('头条公开结果有多个候选，停止认领')
       url =
         candidate.urls[0] ??
-        (await openToutiaoPublicationResult(page, expected, active, () =>
+        (await this.adapter.openPublicationResult?.('toutiao', page, expected, active, () =>
           manager.getAccountChildPageUrls(task.tabId),
-        ))
-      if (parseToutiaoPublicationUrl(url)?.id !== scope.expectedPlatformDraftId)
+        )) ??
+        undefined
+      if (parseToutiaoPublicationUrl(url ?? '')?.id !== scope.expectedPlatformDraftId)
         throw new Error('头条结果 ID 与原稿不同，停止认领')
     }
     assertActive()
@@ -2424,10 +2424,11 @@ export class ArticlePublishingBrowserPolicy {
         !(await this.verifyFrozenBody(scope, page, isCurrent))
       )
         throw new Error('头条冻结正文或原图对应未通过，禁止提交')
-      const live = await readToutiaoPage(page)
+      const live = await this.adapter.readComposerSnapshot?.('toutiao', page)
       if (
+        !live ||
         !isCurrent() ||
-        !live.editorRecognized ||
+        !live.recognized ||
         !live.hasPublishControl ||
         !live.saved ||
         live.uid !== scope.expectedPlatformAccountId ||
@@ -2438,9 +2439,9 @@ export class ArticlePublishingBrowserPolicy {
         live.images.some(
           (image, i) => !image.loaded || image.src !== scope.assets[i].platformUrl,
         ) ||
-        live.options.length !== 9 ||
-        live.options.some((o) => o.checked === null) ||
-        live.options.slice(0, 2).some((o) => o.checked !== false)
+        (live.options?.length ?? 0) !== 9 ||
+        live.options!.some((o) => o.checked === null) ||
+        live.options!.slice(0, 2).some((o) => o.checked !== false)
       )
         throw new Error('头条提交前账号、原稿、保存、逐图或首发/配乐设置未同时核验通过')
       const recorded = await this.webAffairService.recordArticlePublishingPlanResults(
@@ -2519,15 +2520,16 @@ export class ArticlePublishingBrowserPolicy {
       const isCurrent = () =>
         !context?.abortSignal?.aborted &&
         Boolean(attestation && this.attestationRuntimeIsCurrent(attestation))
-      const live = await readBilibiliComposer(page, scope.assets)
+      const live = await this.adapter.readComposerSnapshot?.('bilibili', page, scope.assets)
       if (
+        !live ||
         !isCurrent() ||
         !scope.allowPublish ||
         (scope.publicationStatus !== 'not-started' && !scope.bilibiliRetryAuthorized) ||
         !scope.localAssetsReady ||
         !live.recognized ||
         live.uid !== scope.expectedPlatformAccountId ||
-        live.visibility !== 'public' ||
+        !live.visibilityPublic ||
         !live.publishSelector ||
         normalizeText(live.title) !== normalizeText(scope.expectedTitle) ||
         !live.imageEnumerationComplete ||
@@ -2548,13 +2550,18 @@ export class ArticlePublishingBrowserPolicy {
           text: live.text,
           images: scope.assets.map((a) => a.platformUrl ?? ''),
           revalidate: async () => {
-            const current = await readBilibiliComposer(page, scope.assets)
+            const current = await this.adapter.readComposerSnapshot?.(
+              'bilibili',
+              page,
+              scope.assets,
+            )
             if (
+              !current ||
               !isCurrent() ||
               !current.recognized ||
               !current.bodyStructureValid ||
               current.uid !== live.uid ||
-              current.visibility !== 'public' ||
+              !current.visibilityPublic ||
               !current.immediatePublishPresent ||
               normalizeText(current.title) !== normalizeText(scope.expectedTitle) ||
               normalizeText(current.text) !== normalizeText(live.text) ||
@@ -2662,12 +2669,13 @@ export class ArticlePublishingBrowserPolicy {
           editorDocumentGeneration,
           inspection: { url } as ArticlePublishingPageInspection,
         })
-      const live = await readWeiboComposer(page)
-      const imageIds = live.images.map((image) => weiboImageIdentity(image.src))
+      const live = await this.adapter.readComposerSnapshot?.('weibo', page)
+      const imageIds = (live?.images ?? []).map((image) => weiboImageIdentity(image.src))
       if (
+        !live ||
         !live.recognized ||
         live.uid !== scope.expectedPlatformAccountId ||
-        !live.privacy ||
+        !live.visibilityPublic ||
         !live.imageEnumerationComplete ||
         imageIds.some((id) => !id) ||
         live.images.length !== scope.assets.length ||
@@ -2747,11 +2755,12 @@ export class ArticlePublishingBrowserPolicy {
           editorDocumentGeneration,
           inspection: { url } as ArticlePublishingPageInspection,
         })
-      const live = await readJikeComposer(page)
-      const imageKeys = live.images.map((image) => jikeImageIdentity(image.src))
+      const live = await this.adapter.readComposerSnapshot?.('jike', page)
+      const imageKeys = (live?.images ?? []).map((image) => jikeImageIdentity(image.src))
       if (
+        !live ||
         !live.recognized ||
-        live.accountId !== scope.expectedPlatformAccountId ||
+        live.uid !== scope.expectedPlatformAccountId ||
         !live.imageEnumerationComplete ||
         imageKeys.some((key) => !key) ||
         live.images.length !== scope.assets.length ||
@@ -2766,7 +2775,7 @@ export class ArticlePublishingBrowserPolicy {
         'jike',
         page,
         {
-          uid: live.accountId!,
+          uid: live.uid!,
           title: scope.expectedTitle,
           text: live.text,
           images: live.images.map((image) => image.src),

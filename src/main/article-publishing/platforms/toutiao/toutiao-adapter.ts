@@ -1,20 +1,34 @@
 import type { Page } from 'playwright-core'
 import type { ArticlePublishingState } from '../../../../shared/article-publishing/article-publishing-types'
 import type {
+  ComposerPreflightSnapshot,
   DispatchPermit,
+  DraftLocateExpected,
   FrozenPublicationInput,
   PlatformBodyWriteInput,
   PlatformImageUploadInput,
   PlatformPublishingAdapter,
   PublicationHost,
+  PublicationReviewExpected,
+  PublicationReviewSnapshot,
   PublicationSession,
 } from '../../publishing-platform-contract'
 import { fillToutiaoDraft, uploadToutiaoDraftImage } from './toutiao-draft-input'
-import { ToutiaoPublishingAdapter } from './toutiao-publishing-adapter'
+import { locateToutiaoDraft } from './toutiao-draft-recovery'
+import {
+  openToutiaoPublicationResult,
+  readToutiaoPublicationReview,
+} from './toutiao-publication-review'
+import {
+  readToutiaoPage,
+  TOUTIAO_DISABLE_MUSIC_SELECTOR,
+  ToutiaoPublishingAdapter,
+} from './toutiao-publishing-adapter'
 import { observeToutiaoSubmission } from './toutiao-submission'
 
 export class ToutiaoPlatformAdapter implements PlatformPublishingAdapter {
   readonly platformId = 'toutiao' as const
+  readonly selectors = { disableMusic: TOUTIAO_DISABLE_MUSIC_SELECTOR } as const
   private readonly inner = new ToutiaoPublishingAdapter()
 
   probe(page: Page, fields?: ArticlePublishingState['fields']) {
@@ -27,6 +41,60 @@ export class ToutiaoPlatformAdapter implements PlatformPublishingAdapter {
 
   verifyBody(page: Page, html: string) {
     return this.inner.verifyBody(page, html)
+  }
+
+  async readComposerSnapshot(page: Page): Promise<ComposerPreflightSnapshot> {
+    const live = await readToutiaoPage(page)
+    return {
+      recognized: live.editorRecognized,
+      url: live.url,
+      uid: live.uid,
+      title: live.title,
+      text: live.text,
+      saved: live.saved,
+      hasPublishControl: live.hasPublishControl,
+      visibilityPublic: true,
+      imageEnumerationComplete: live.imageEnumerationComplete,
+      images: live.images,
+      options: live.options,
+    }
+  }
+
+  readPublicationReview(
+    page: Page,
+    expected: PublicationReviewExpected,
+  ): Promise<PublicationReviewSnapshot> {
+    return readToutiaoPublicationReview(page, {
+      uid: expected.uid,
+      title: expected.title,
+      images: [...expected.images],
+    })
+  }
+
+  openPublicationResult(
+    page: Page,
+    expected: PublicationReviewExpected,
+    isCurrent: () => boolean,
+    getAccountChildPageUrls?: () => string[],
+  ): Promise<string> {
+    return openToutiaoPublicationResult(
+      page,
+      {
+        uid: expected.uid,
+        title: expected.title,
+        images: [...expected.images],
+      },
+      isCurrent,
+      getAccountChildPageUrls,
+    )
+  }
+
+  locateDraft(
+    page: Page,
+    expected: DraftLocateExpected,
+    assertCurrent: () => void,
+  ): Promise<string> {
+    return locateToutiaoDraft(page, expected, assertCurrent)
   }
 
   async writeBody(page: Page, input: PlatformBodyWriteInput, permit: DispatchPermit) {

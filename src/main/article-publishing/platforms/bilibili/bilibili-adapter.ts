@@ -1,6 +1,7 @@
 import type { Page } from 'playwright-core'
 import type { ArticlePublishingState } from '../../../../shared/article-publishing/article-publishing-types'
 import type {
+  ComposerPreflightSnapshot,
   DispatchPermit,
   FrozenPublicationInput,
   ImageUploadSession,
@@ -15,11 +16,16 @@ import type {
 import { pasteBilibiliBody } from './bilibili-body-input'
 import { uploadBilibiliImage } from './bilibili-image-upload'
 import { finishBilibiliSubmission, observeBilibiliSubmission } from './bilibili-publication'
-import { BilibiliPublishingAdapter } from './bilibili-publishing-adapter'
+import {
+  BILIBILI_BODY,
+  BilibiliPublishingAdapter,
+  readBilibiliComposer,
+} from './bilibili-publishing-adapter'
 import { observeBilibiliImageUpload } from './bilibili-upload-receipt'
 
 export class BilibiliPlatformAdapter implements PlatformPublishingAdapter<PublicationReceipt> {
   readonly platformId = 'bilibili' as const
+  readonly selectors = { bodyReady: BILIBILI_BODY } as const
   private readonly inner = new BilibiliPublishingAdapter()
 
   probe(
@@ -37,6 +43,26 @@ export class BilibiliPlatformAdapter implements PlatformPublishingAdapter<Public
 
   verifyBody(page: Page, html: string, assets: readonly PlatformImageSource[] = []) {
     return this.inner.verifyBody(page, html, assets)
+  }
+
+  async readComposerSnapshot(
+    page: Page,
+    assets: readonly PlatformImageSource[] = [],
+  ): Promise<ComposerPreflightSnapshot> {
+    const live = await readBilibiliComposer(page, assets)
+    return {
+      recognized: live.recognized,
+      url: live.url,
+      uid: live.uid,
+      title: live.title,
+      text: live.text,
+      publishSelector: live.publishSelector,
+      visibilityPublic: live.visibility === 'public',
+      bodyStructureValid: live.bodyStructureValid,
+      immediatePublishPresent: live.immediatePublishPresent,
+      imageEnumerationComplete: live.imageEnumerationComplete,
+      images: live.images,
+    }
   }
 
   async writeBody(page: Page, input: PlatformBodyWriteInput, permit: DispatchPermit) {

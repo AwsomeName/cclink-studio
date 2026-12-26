@@ -1,5 +1,4 @@
 import { openXiaohongshuLocalDraft } from './xiaohongshu-draft-recovery'
-import { locateToutiaoDraft } from './toutiao-draft-recovery'
 import type { ArticlePublishingDetailResult } from '../../shared/article-publishing/article-publishing-types'
 import type { Page } from 'playwright-core'
 import { publishingPlatform, type PublishingAdapterLike } from './publishing-adapter'
@@ -45,7 +44,10 @@ interface VerifyExactDraftPageInput {
 /** Main-owned recovery. It locates the persisted draft again and only reads current page facts. */
 export class CsdnDraftRecoveryCoordinator {
   constructor(
-    private readonly adapter: Pick<PublishingAdapterLike, 'probe' | 'probeDraftList'>,
+    private readonly adapter: Pick<
+      PublishingAdapterLike,
+      'probe' | 'probeDraftList' | 'locateDraft'
+    >,
     private readonly managementUrl = publishingPlatform('csdn').managementUrl,
   ) {}
 
@@ -85,7 +87,7 @@ export class CsdnDraftRecoveryCoordinator {
         status: 'running',
         evidence: `从唯一草稿行的实际编辑入口核对原 ID ${input.expectedDraftId}`,
       })
-      const url = await locateToutiaoDraft(
+      const url = await this.adapter.locateDraft?.(
         page,
         {
           draftId: input.expectedDraftId,
@@ -93,7 +95,9 @@ export class CsdnDraftRecoveryCoordinator {
           title: input.expectedTitle,
         },
         () => input.assertActive?.(),
+        'toutiao',
       )
+      if (!url) throw new Error('头条原稿定位能力不可用')
       await input.observe?.({
         id: 'recovery.account',
         status: 'running',

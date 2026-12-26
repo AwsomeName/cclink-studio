@@ -1,16 +1,19 @@
 import type { Page } from 'playwright-core'
 import { jikeImageIdentity } from '../../../../shared/article-publishing/jike-identity'
 import type {
+  ComposerPreflightSnapshot,
   DispatchPermit,
+  FindPublicationCandidateInput,
   FrozenPublicationInput,
   PlatformBodyWriteInput,
   PlatformPublishingAdapter,
+  PublicationCandidate,
   PublicationReceipt,
   PublicationSession,
 } from '../../publishing-platform-contract'
 import { fillJikeBody } from './jike-body-input'
-import { observeJikeSubmission } from './jike-publication'
-import { JikePublishingAdapter } from './jike-publishing-adapter'
+import { observeJikeSubmission, readExactJikeFeedPublication } from './jike-publication'
+import { JikePublishingAdapter, readJikeComposer } from './jike-publishing-adapter'
 
 export class JikePlatformAdapter implements PlatformPublishingAdapter<PublicationReceipt> {
   readonly platformId = 'jike' as const
@@ -26,6 +29,37 @@ export class JikePlatformAdapter implements PlatformPublishingAdapter<Publicatio
 
   verifyBody(page: Page, html: string) {
     return this.inner.verifyBody(page, html)
+  }
+
+  async readComposerSnapshot(page: Page): Promise<ComposerPreflightSnapshot> {
+    const live = await readJikeComposer(page)
+    return {
+      recognized: live.recognized,
+      url: live.url,
+      uid: live.accountId,
+      title: '',
+      text: live.text,
+      visibilityPublic: true,
+      imageEnumerationComplete: live.imageEnumerationComplete,
+      images: live.images,
+    }
+  }
+
+  async findPublicationCandidate(
+    page: Page,
+    input: FindPublicationCandidateInput,
+  ): Promise<PublicationCandidate | null> {
+    const candidate = await readExactJikeFeedPublication(page, {
+      accountId: input.uid,
+      articleHtml: input.articleHtml ?? '',
+      imageKeys: [...input.imageIds],
+      dispatchedAt: input.dispatchedAt ?? '',
+    })
+    return {
+      uid: candidate.accountId,
+      id: candidate.id,
+      url: candidate.url,
+    }
   }
 
   writeBody(page: Page, input: PlatformBodyWriteInput, permit: DispatchPermit) {

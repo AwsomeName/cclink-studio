@@ -7,12 +7,6 @@ const rootDir = resolve(import.meta.dirname, '..')
 const sourceDir = resolve(rootDir, 'src/main')
 
 const PLATFORM_IMPL_FILES = new Set([
-  'src/main/article-publishing/bilibili-composer-recovery.ts',
-  'src/main/article-publishing/bilibili-independent-draft.ts',
-  'src/main/article-publishing/toutiao-draft-recovery.ts',
-  'src/main/article-publishing/toutiao-unsubmitted-upload.ts',
-  'src/main/article-publishing/weibo-composer-recovery.ts',
-  'src/main/article-publishing/weibo-unsubmitted-task.ts',
   'src/main/article-publishing/xiaohongshu-draft-discovery.ts',
   'src/main/article-publishing/xiaohongshu-draft-recovery.ts',
   'src/main/article-publishing/xiaohongshu-local-draft.ts',
@@ -27,34 +21,17 @@ const PLATFORM_IMPL_FILES = new Set([
  * Ratcheted inventory of legacy host -> platform-implementation static imports.
  * New host files must NOT import platform-specific adapters, selectors, writers,
  * or submission observers directly; go through PublishingAdapterRegistry.
- * As Step 2–3 migrate platforms into src/main/article-publishing/platforms/<id>/,
- * entries must only shrink (removing an entry here when the import is removed).
+ * All 7 active platforms now have 0 host->platform edges; only disabled Xiaohongshu remains.
  */
 const expectedLegacyHostImports = new Set([
-  'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/platforms/bilibili/bilibili-publishing-adapter.ts',
-  'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/platforms/jike/jike-publishing-adapter.ts',
-  'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/platforms/toutiao/toutiao-publication-review.ts',
-  'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/platforms/toutiao/toutiao-publishing-adapter.ts',
-  'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/platforms/weibo/weibo-publication.ts',
-  'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/platforms/weibo/weibo-publishing-adapter.ts',
   'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/xiaohongshu-publish-control.ts',
   'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/xiaohongshu-publishing-adapter.ts',
   'src/main/article-publishing/article-publishing-browser-policy.ts -> src/main/article-publishing/xiaohongshu-submission.ts',
-  'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/bilibili-composer-recovery.ts',
-  'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/platforms/bilibili/bilibili-publishing-adapter.ts',
-  'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/platforms/jike/jike-publication.ts',
-  'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/platforms/toutiao/toutiao-publication-review.ts',
-  'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/platforms/weibo/weibo-publication.ts',
-  'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/weibo-composer-recovery.ts',
   'src/main/article-publishing/article-publishing-service.ts -> src/main/article-publishing/xiaohongshu-publishing-adapter.ts',
-  'src/main/article-publishing/csdn-draft-recovery-coordinator.ts -> src/main/article-publishing/toutiao-draft-recovery.ts',
   'src/main/article-publishing/csdn-draft-recovery-coordinator.ts -> src/main/article-publishing/xiaohongshu-draft-recovery.ts',
   'src/main/mcp/modules/browser/index.ts -> src/main/article-publishing/xiaohongshu-publish-control.ts',
   'src/main/playwright/playwright-actions.ts -> src/main/article-publishing/xiaohongshu-draft-discovery.ts',
   'src/main/playwright/playwright-actions.ts -> src/main/article-publishing/xiaohongshu-publish-control.ts',
-  'src/main/web-affairs/web-affair-service.ts -> src/main/article-publishing/bilibili-independent-draft.ts',
-  'src/main/web-affairs/web-affair-service.ts -> src/main/article-publishing/toutiao-unsubmitted-upload.ts',
-  'src/main/web-affairs/web-affair-service.ts -> src/main/article-publishing/weibo-unsubmitted-task.ts',
 ])
 
 const ALLOWED_ASSEMBLY_FILES = new Set(['src/main/article-publishing/publishing-adapter.ts'])

@@ -125,6 +125,67 @@ export interface PlatformImageSource {
   readonly platformUrl?: string
 }
 
+export interface PlatformControlSelectors {
+  readonly bodyReady?: string
+  readonly disableMusic?: string
+}
+
+export interface ComposerPreflightSnapshot {
+  readonly recognized: boolean
+  readonly url: string
+  readonly uid?: string
+  readonly title: string
+  readonly text: string
+  readonly saved?: boolean
+  readonly hasPublishControl?: boolean
+  readonly publishSelector?: string
+  readonly visibilityPublic: boolean
+  readonly bodyStructureValid?: boolean
+  readonly immediatePublishPresent?: boolean
+  readonly imageEnumerationComplete: boolean
+  readonly images: Array<{ readonly src: string; readonly loaded: boolean }>
+  readonly options?: Array<{ readonly label: string; readonly checked: boolean | null }>
+}
+
+export interface FindPublicationCandidateInput {
+  readonly uid: string
+  readonly imageIds: readonly string[]
+  readonly articleHtml?: string
+  readonly dispatchedAt?: string
+}
+
+export interface PublicationCandidate {
+  readonly uid: string
+  readonly id: string
+  readonly url: string
+}
+
+export interface PublicationReviewExpected {
+  readonly uid: string
+  readonly title: string
+  readonly images: readonly string[]
+}
+
+export interface PublicationReviewCandidate {
+  readonly status: string
+  readonly images: Array<{ readonly src: string; readonly loaded: boolean }>
+  urls: string[]
+  readonly region: string
+  readonly titleSelector: string
+}
+
+export interface PublicationReviewSnapshot {
+  readonly current: boolean
+  readonly candidates: PublicationReviewCandidate[]
+  readonly diagnostics: string[]
+}
+
+export interface DraftLocateExpected {
+  readonly draftId: string
+  readonly uid: string
+  readonly title: string
+}
+
 export interface PlatformBodyVerifyResult {
   readonly matches: boolean
   readonly textMatches: boolean
@@ -143,6 +204,7 @@ export interface PlatformBodyVerifyResult {
 
 export interface PlatformPublishingAdapter<R = PublicationReceipt> {
   readonly platformId: PublishingPlatformId
+  readonly selectors?: PlatformControlSelectors
   probe(
     page: Page,
     fields?: ArticlePublishingState['fields'],
@@ -155,6 +217,29 @@ export interface PlatformPublishingAdapter<R = PublicationReceipt> {
     html: string,
     assets?: readonly PlatformImageSource[],
   ): Promise<PlatformBodyVerifyResult>
+  readComposerSnapshot?(
+    page: Page,
+    assets?: readonly PlatformImageSource[],
+  ): Promise<ComposerPreflightSnapshot>
+  findPublicationCandidate?(
+    page: Page,
+    input: FindPublicationCandidateInput,
+  ): Promise<PublicationCandidate | null>
+  readPublicationReview?(
+    page: Page,
+    expected: PublicationReviewExpected,
+  ): Promise<PublicationReviewSnapshot>
+  openPublicationResult?(
+    page: Page,
+    expected: PublicationReviewExpected,
+    isCurrent: () => boolean,
+    getAccountChildPageUrls?: () => string[],
+  ): Promise<string>
+  locateDraft?(
+    page: Page,
+    expected: DraftLocateExpected,
+    assertCurrent: () => void,
+  ): Promise<string>
   writeBody?(
     page: Page,
     input: PlatformBodyWriteInput,

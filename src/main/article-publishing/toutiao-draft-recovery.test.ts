@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { locateToutiaoDraft } from './toutiao-draft-recovery'
+import { locateToutiaoDraft } from './platforms/toutiao/toutiao-draft-recovery'
 import { TOUTIAO_MANAGEMENT_URL } from './platforms/toutiao/toutiao-publishing-adapter'
 import { CsdnDraftRecoveryCoordinator } from './csdn-draft-recovery-coordinator'
 
@@ -61,7 +61,7 @@ describe('Toutiao management recovery', () => {
         }
       })
       const result = new CsdnDraftRecoveryCoordinator(
-        { probe } as never,
+        { probe, locateDraft: locateToutiaoDraft } as never,
         TOUTIAO_MANAGEMENT_URL,
       ).recoverExactDraft({
         expectedDraftId: expected.draftId,

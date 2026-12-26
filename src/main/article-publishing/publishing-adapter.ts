@@ -1,4 +1,5 @@
 import { TOUTIAO_MANAGEMENT_URL } from './platforms/toutiao/toutiao-publishing-adapter'
+import { TOUTIAO_PUBLICATION_MANAGEMENT_URL } from './platforms/toutiao/toutiao-publication-review'
 import { ToutiaoPlatformAdapter } from './platforms/toutiao/toutiao-adapter'
 import {
   BILIBILI_EDITOR_URL,
@@ -27,17 +28,24 @@ import {
   wrapSingleArmImageUploadSession,
   wrapSingleArmInitialDraftSaveSession,
   wrapSingleArmPublicationSession,
+  type ComposerPreflightSnapshot,
   type DispatchPermit,
+  type DraftLocateExpected,
+  type FindPublicationCandidateInput,
   type FrozenPublicationInput,
   type ImageUploadSession,
   type InitialDraftSaveSession,
   type PlatformBodyVerifyResult,
   type PlatformBodyWriteInput,
+  type PlatformControlSelectors,
   type PlatformFrameBodyWriteInput,
   type PlatformImageUploadInput,
   type PlatformPublishingAdapter,
+  type PublicationCandidate,
   type PublicationHost,
   type PublicationReceipt,
+  type PublicationReviewExpected,
+  type PublicationReviewSnapshot,
   type PublicationSession,
 } from './publishing-platform-contract'
 
@@ -59,6 +67,35 @@ export interface PublishingAdapterLike {
     assets?: readonly BilibiliImageSource[],
     adapterId?: PublishingPlatformId,
   ): Promise<PublishingBodyVerifyResult>
+  selectors?(adapterId: PublishingPlatformId): PlatformControlSelectors | undefined
+  readComposerSnapshot?(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    assets?: readonly BilibiliImageSource[],
+  ): Promise<ComposerPreflightSnapshot | null>
+  findPublicationCandidate?(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    input: FindPublicationCandidateInput,
+  ): Promise<PublicationCandidate | null>
+  readPublicationReview?(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    expected: PublicationReviewExpected,
+  ): Promise<PublicationReviewSnapshot | null>
+  openPublicationResult?(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    expected: PublicationReviewExpected,
+    isCurrent: () => boolean,
+    getAccountChildPageUrls?: () => string[],
+  ): Promise<string | null>
+  locateDraft?(
+    page: Page,
+    expected: DraftLocateExpected,
+    assertCurrent: () => void,
+    adapterId?: PublishingPlatformId,
+  ): Promise<string | null>
   openPublicationSession?(
     adapterId: PublishingPlatformId,
     page: Page,
@@ -149,6 +186,10 @@ export function bindPublishingAdapter(
       adapter.probe(page, fields, draftId, assets, adapterId),
     probeDraftList: (page) => adapter.probeDraftList(page, adapterId),
     verifyBody: (page, html, assets) => adapter.verifyBody(page, html, assets, adapterId),
+    locateDraft: adapter.locateDraft
+      ? (page, expected, assertCurrent) =>
+          adapter.locateDraft!(page, expected, assertCurrent, adapterId)
+      : undefined,
   }
 }
 
@@ -298,6 +339,65 @@ export class PublishingAdapter implements PublishingAdapterLike {
     return this.registry.get(pagePlatform).verifyBody(page, html, assets)
   }
 
+  selectors(adapterId: PublishingPlatformId): PlatformControlSelectors | undefined {
+    return this.registry.get(adapterId).selectors
+  }
+
+  async readComposerSnapshot(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    assets: readonly BilibiliImageSource[] = [],
+  ): Promise<ComposerPreflightSnapshot | null> {
+    const adapter = this.registry.get(adapterId)
+    if (!adapter.readComposerSnapshot) return null
+    return await adapter.readComposerSnapshot(page, assets)
+  }
+
+  async findPublicationCandidate(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    input: FindPublicationCandidateInput,
+  ): Promise<PublicationCandidate | null> {
+    const adapter = this.registry.get(adapterId)
+    if (!adapter.findPublicationCandidate) return null
+    return await adapter.findPublicationCandidate(page, input)
+  }
+
+  async readPublicationReview(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    expected: PublicationReviewExpected,
+  ): Promise<PublicationReviewSnapshot | null> {
+    const adapter = this.registry.get(adapterId)
+    if (!adapter.readPublicationReview) return null
+    return await adapter.readPublicationReview(page, expected)
+  }
+
+  async openPublicationResult(
+    adapterId: PublishingPlatformId,
+    page: Page,
+    expected: PublicationReviewExpected,
+    isCurrent: () => boolean,
+    getAccountChildPageUrls?: () => string[],
+  ): Promise<string | null> {
+    const adapter = this.registry.get(adapterId)
+    if (!adapter.openPublicationResult) return null
+    return await adapter.openPublicationResult(page, expected, isCurrent, getAccountChildPageUrls)
+  }
+
+  async locateDraft(
+    page: Page,
+    expected: DraftLocateExpected,
+    assertCurrent: () => void,
+    adapterId?: PublishingPlatformId,
+  ): Promise<string | null> {
+    const targetId = adapterId ?? this.registry.resolvePlatformIdForPage(page)
+    if (!targetId) return null
+    const adapter = this.registry.get(targetId)
+    if (!adapter.locateDraft) return null
+    return await adapter.locateDraft(page, expected, assertCurrent)
+  }
+
   async openPublicationSession(
     adapterId: PublishingPlatformId,
     page: Page,
@@ -378,6 +478,7 @@ export function publishingPlatform(id: PublishingPlatformId) {
       label: '头条微头条',
       editorUrl: 'https://mp.toutiao.com/profile_v4/weitoutiao/publish',
       managementUrl: TOUTIAO_MANAGEMENT_URL,
+      publicationManagementUrl: TOUTIAO_PUBLICATION_MANAGEMENT_URL,
       origins: ['https://mp.toutiao.com', 'https://www.toutiao.com', 'https://toutiao.com'],
     }
   if (id === 'weibo')

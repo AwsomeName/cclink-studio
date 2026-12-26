@@ -9,7 +9,6 @@ import {
   bilibiliPublishingTitle,
   parseBilibiliPublicationUrl,
 } from '../../shared/article-publishing/bilibili-identity'
-import { BILIBILI_BODY } from './platforms/bilibili/bilibili-publishing-adapter'
 import { toutiaoRecoveryPage } from '../../shared/article-publishing/toutiao-recovery-page'
 import {
   eligibleBilibiliRetryEffect,
@@ -28,7 +27,6 @@ import {
   parseWeiboPublicationUrl,
   weiboImageIdentity,
 } from '../../shared/article-publishing/weibo-identity'
-import { findWeiboPublicationCandidate } from './platforms/weibo/weibo-publication'
 import {
   canRetryConfirmedMissingWeiboComposer,
   isEmptyWeiboComposer,
@@ -37,12 +35,6 @@ import {
   jikeImageIdentity,
   parseJikePublicationUrl,
 } from '../../shared/article-publishing/jike-identity'
-import { readExactJikeFeedPublication } from './platforms/jike/jike-publication'
-import {
-  readToutiaoPublicationReview,
-  openToutiaoPublicationResult,
-  TOUTIAO_PUBLICATION_MANAGEMENT_URL,
-} from './platforms/toutiao/toutiao-publication-review'
 import { readXiaohongshuEditor } from './xiaohongshu-publishing-adapter'
 import {
   bindPublishingAdapter,
@@ -397,7 +389,10 @@ export class ArticlePublishingService {
         // A restart loses the native temporary composer. This explicit retry may
         // rebuild only an observed empty composer; never overwrite a surviving one.
         const page = await access.acquire(tabId, 'bilibili_authorized_retry')
-        await page?.locator(BILIBILI_BODY).waitFor({ state: 'visible', timeout: 8000 })
+        const bodyReadySelector = this.adapter.selectors?.('bilibili')?.bodyReady
+        if (bodyReadySelector) {
+          await page?.locator(bodyReadySelector).waitFor({ state: 'visible', timeout: 8000 })
+        }
         if (
           !page ||
           !isEmptyBilibiliComposer(
@@ -414,38 +409,41 @@ export class ArticlePublishingService {
           evidence: '用户另行授权原稿重建；main读到同账号空白发布器，旧未知发送记录保留',
         })
       } else if (publicationRecoveryRequired && publishing.adapterId === 'toutiao') {
-        const page = await navigateForRecovery(TOUTIAO_PUBLICATION_MANAGEMENT_URL)
-        const review = await readToutiaoPublicationReview(page, {
+        const toutiaoPubUrl =
+          publishingPlatform('toutiao').publicationManagementUrl ??
+          'https://mp.toutiao.com/profile_v4/weitoutiao'
+        const page = await navigateForRecovery(toutiaoPubUrl)
+        const review = await this.adapter.readPublicationReview?.('toutiao', page, {
           uid: publishing.draft?.platformAccountId ?? '',
           title: publishing.fields.title,
           images: publishing.assets.map((asset) => asset.platformUrl ?? ''),
         })
         assertRecoveryActive()
-        if (!review.current || review.candidates.length !== 1)
+        if (!review?.current || review.candidates.length !== 1)
           throw new Error(
-            `头条结果只读核验尚未唯一对应原账号、原标题和逐张图片；页面有效=${review.current}；候选=${review.candidates.length}；${review.diagnostics.join('；')}`,
+            `头条结果只读核验尚未唯一对应原账号、原标题和逐张图片；页面有效=${review?.current ?? false}；候选=${review?.candidates.length ?? 0}；${(review?.diagnostics ?? []).join('；')}`,
           )
         const actual = review.candidates[0]
         if (actual.status === '已发布' && !actual.urls.length) {
-          actual.urls = [
-            await openToutiaoPublicationResult(
-              page,
-              {
-                uid: publishing.draft?.platformAccountId ?? '',
-                title: publishing.fields.title,
-                images: publishing.assets.map((asset) => asset.platformUrl ?? ''),
-              },
-              () => {
-                try {
-                  assertRecoveryActive()
-                  return true
-                } catch {
-                  return false
-                }
-              },
-              () => browserManager.getAccountChildPageUrls(tabId),
-            ),
-          ]
+          const openedUrl = await this.adapter.openPublicationResult?.(
+            'toutiao',
+            page,
+            {
+              uid: publishing.draft?.platformAccountId ?? '',
+              title: publishing.fields.title,
+              images: publishing.assets.map((asset) => asset.platformUrl ?? ''),
+            },
+            () => {
+              try {
+                assertRecoveryActive()
+                return true
+              } catch {
+                return false
+              }
+            },
+            () => browserManager.getAccountChildPageUrls(tabId),
+          )
+          if (openedUrl) actual.urls = [openedUrl]
         }
         await recordPlan({
           id: 'publish.dispatch',
@@ -513,10 +511,11 @@ export class ArticlePublishingService {
               weiboImageIdentity(asset.platformUrl ?? ''),
             )
             if (imageIds.every((id): id is string => id !== null)) {
-              candidate = await findWeiboPublicationCandidate(page, {
-                uid: publishing.composer?.platformAccountId ?? '',
-                imageIds,
-              })
+              candidate =
+                (await this.adapter.findPublicationCandidate?.('weibo', page, {
+                  uid: publishing.composer?.platformAccountId ?? '',
+                  imageIds,
+                })) ?? null
               assertRecoveryActive()
               if (candidate) page = await navigateForRecovery(candidate.url)
             }
@@ -602,12 +601,13 @@ export class ArticlePublishingService {
             .locator('[data-clickable-feedback="true"]')
             .first()
             .waitFor({ state: 'visible', timeout: 8_000 })
-          const candidate = await readExactJikeFeedPublication(page, {
-            accountId: publishing.composer?.platformAccountId ?? '',
+          const candidate = await this.adapter.findPublicationCandidate?.('jike', page, {
+            uid: publishing.composer?.platformAccountId ?? '',
             articleHtml: await prepareArticleBody(publishing),
-            imageKeys: imageKeys as string[],
+            imageIds: imageKeys as string[],
             dispatchedAt: effect.dispatchedAt,
           })
+          if (!candidate) throw new Error('即刻信息流未匹配到可核验的公开作品')
           const recoveryIdentity = browserManager.getViewRuntimeIdentity(tabId)
           const isCurrent = () => {
             const snapshot = this.webAffairService.getProjectSnapshot(input.workspaceId)
@@ -639,7 +639,7 @@ export class ArticlePublishingService {
               attemptId: attempt.id,
               executionGeneration: attempt.executionGeneration,
               launchOperationId: attempt.launchOperationId,
-              accountId: candidate.accountId,
+              accountId: candidate.uid,
               url: candidate.url,
               imageUrls: publishing.assets.map((asset) => asset.platformUrl ?? ''),
             },
