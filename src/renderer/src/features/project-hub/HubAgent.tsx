@@ -39,8 +39,13 @@ function JournalEditPanel({
   children: (header?: ReactNode) => ReactNode
 }) {
   const { panorama: p } = useHub()
-  const activeConversationId = useAgentStore((s) => s.activeConversationId)
-  const draft = useAgentStore((s) => s.conversations[activeConversationId]?.input)
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const selected = useAgentStore((s) => selectedProjectConversation(s, ref))
+  useLayoutEffect(() => {
+    if (!selected && isHubWorkspace(ref)) ensureProjectConversation(ref)
+  }, [selected, ref])
+  const activeConversationId = selected?.id ?? useAgentStore.getState().activeConversationId
+  const draft = selected?.input
   const prompt =
     viewing === 'rules'
       ? '按我的优先级调整项目顺序，并改成按项目分小节的清单模板。'

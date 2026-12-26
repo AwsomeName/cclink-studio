@@ -83,6 +83,7 @@ export const journalSynthesis = z.object({
   status: z.enum(['pending', 'applied', 'skipped', 'failed']),
   detail: z.string().max(500),
   repos: z.array(hubRepo).max(100),
+  rulesHash: z.string().max(64).optional(),
 })
 export type JournalSynthesis = z.infer<typeof journalSynthesis>
 export const journalDay = z.object({
@@ -127,7 +128,13 @@ export const journalCommand = z
       update.extend({ kind: z.literal('edit'), node: journalNode }).strict(),
       update.extend({ kind: z.literal('undo'), index: z.number().int().nonnegative() }).strict(),
       update.extend({ kind: z.literal('policy'), policy: journalPolicy }).strict(),
-      update.extend({ kind: z.literal('collect'), manual: z.boolean() }).strict(),
+      update
+        .extend({
+          kind: z.literal('collect'),
+          manual: z.boolean(),
+          reapplyRules: z.boolean().optional(),
+        })
+        .strict(),
       update
         .extend({
           kind: z.literal('synthesis'),
@@ -170,6 +177,8 @@ export interface JournalView {
   rulesPath?: string
   /** Saved text of the generation rules Markdown file. */
   rulesMarkdown?: string
+  /** Default rules generated for this source's current nodes, for accurate diff/badge checks. */
+  defaultRulesMarkdown?: string
   /** True when the saved rules differ from the generated default rules for this source. */
   rulesCustomized?: boolean
 }

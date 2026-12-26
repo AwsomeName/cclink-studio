@@ -202,6 +202,7 @@ export class HubJournal {
           previous && ((await documents.read(previous)) ?? (await converted(previous))),
         rulesPath: rulesMarkdown === undefined ? undefined : documents.rulesPath(),
         rulesMarkdown,
+        defaultRulesMarkdown: rulesMarkdown === undefined ? undefined : defaultRules,
         rulesCustomized,
       }
     }
@@ -283,7 +284,8 @@ export class HubJournal {
           })
         }
       } else if (action.kind === 'reset-rules') {
-        const latestDay = dates.includes(today) ? await load(today) : day
+        const fallbackDate = dates.includes(today) ? today : dates.at(-1)
+        const latestDay = fallbackDate ? await load(fallbackDate) : day
         await documents.writeRules(renderDefaultJournalRules(latestDay?.nodes ?? []), check)
       } else if (action.kind === 'synthesis') {
         if (!day || day.date !== today) throw new JournalError('历史记录只读')
@@ -425,9 +427,16 @@ export class HubJournal {
       const baseMarkdown = (await documents.read(today)) ?? ''
       const rulesMarkdown = await documents.readRules()
       const defaultRules = renderDefaultJournalRules(day.nodes)
+      const normalizedRules = rulesMarkdown !== undefined ? normalizeJournalRules(rulesMarkdown) : ''
       const rulesCustomized =
-        rulesMarkdown !== undefined &&
-        normalizeJournalRules(rulesMarkdown) !== normalizeJournalRules(defaultRules)
+        rulesMarkdown !== undefined && normalizedRules !== normalizeJournalRules(defaultRules)
+      const rulesHash = normalizedRules
+        ? createHash('sha256').update(normalizedRules).digest('hex').slice(0, 16)
+        : undefined
+      const rulesChanged = Boolean(
+        action.reapplyRules ||
+          (rulesHash && day.synthesis?.rulesHash && rulesHash !== day.synthesis.rulesHash),
+      )
       const {
         sources: collected,
         synthesizedMarkdown,
@@ -452,6 +461,8 @@ export class HubJournal {
           alreadySynthesized: day.synthesis?.status === 'applied',
           rulesMarkdown,
           rulesCustomized,
+          rulesHash,
+          rulesChanged,
         },
       )
       return await this.serial(async () => {

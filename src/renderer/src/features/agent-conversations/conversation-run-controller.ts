@@ -494,15 +494,32 @@ export function createConversationRunController({
       )
       if (noTools) payload.toolAccess = 'none'
       if (journalEdit) {
-        payload.message = [
-          '[项目进度与计划上下文]',
-          `生成规则文件：${journalEdit.rulesPath}`,
-          ...(journalEdit.todayPath ? [`今日项目文档：${journalEdit.todayPath}`] : []),
-          `当前查看视图：${journalEdit.viewing === 'rules' ? '生成规则' : '项目内容'}`,
-          '若用户要求调整项目顺序、分组、排版模板、过滤口径或 AI 整理方式，请直接编辑上述生成规则文件（生成规则.md）。如用户要求修改今日正文，请编辑今日项目文档。远端汇总仓库与业务代码仓库保持只读隔离；新增仓库读取授权由用户在「更新依据」手动确认，不得通过规则文件越权。',
-          '用户消息：',
-          payload.message,
-        ].join('\n')
+        const wsPath =
+          sendSnapshot.runtime.workspaceRef?.kind === 'local'
+            ? sendSnapshot.runtime.workspaceRef.path.replace(/[\\/]+$/, '')
+            : ''
+        const inWorkspace =
+          Boolean(wsPath) &&
+          (journalEdit.rulesPath === wsPath ||
+            journalEdit.rulesPath.startsWith(wsPath + '/') ||
+            journalEdit.rulesPath.startsWith(wsPath + '\\'))
+        if (inWorkspace) {
+          const todayInWorkspace =
+            journalEdit.todayPath &&
+            (journalEdit.todayPath.startsWith(wsPath + '/') ||
+              journalEdit.todayPath.startsWith(wsPath + '\\'))
+              ? journalEdit.todayPath
+              : undefined
+          payload.message = [
+            '[项目进度与计划上下文]',
+            `生成规则文件：${journalEdit.rulesPath}`,
+            ...(todayInWorkspace ? [`今日项目文档：${todayInWorkspace}`] : []),
+            `当前查看视图：${journalEdit.viewing === 'rules' ? '生成规则' : '项目内容'}`,
+            '若用户要求调整项目顺序、分组、排版模板、过滤口径或 AI 整理方式，请直接编辑上述生成规则文件（生成规则.md）。如用户要求修改今日正文，请编辑今日项目文档。远端汇总仓库与业务代码仓库保持只读隔离；新增仓库读取授权由用户在「更新依据」手动确认，不得通过规则文件越权。',
+            '用户消息：',
+            payload.message,
+          ].join('\n')
+        }
       }
       if (reading) {
         payload.inputMode = 'project-reading'

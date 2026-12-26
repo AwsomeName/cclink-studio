@@ -490,6 +490,153 @@ it('creates 生成规则.md once, feeds custom rules to AI synthesis, allows cus
   // Custom-template output without Markdown tables is accepted when rules are customized.
   expect(collected.synthesizedMarkdown?.trim()).toBe(customListMarkdown)
 
+  // Mark today's synthesis as applied, then edit 生成规则.md again without any new git commits.
+  const applied = await service.run(
+    {
+      source: repoSource,
+      readAt: 5,
+      action: {
+        kind: 'synthesis',
+        date: '2026-12-21',
+        revision: collected.day!.revision,
+        status: 'applied',
+      },
+    },
+    {
+      board: repoBoard,
+      workspace,
+      check: () => {},
+      connect: async () => async () => ({}),
+      generate: async () => '',
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  await writeFile(
+    first.rulesPath!,
+    customRules + '\n- 每次整理在开头补充一句风险提醒。',
+  )
+  let rerunPrompt = ''
+  const rerun = await service.run(
+    {
+      source: repoSource,
+      readAt: 5,
+      action: {
+        kind: 'collect',
+        date: '2026-12-21',
+        revision: applied.day!.revision,
+        manual: true,
+      },
+    },
+    {
+      board: repoBoard,
+      workspace,
+      check: () => {},
+      connect: async () => async (path) => {
+        if (path === 'graphql') {
+          return {
+            data: {
+              repository: {
+                defaultBranchRef: {
+                  name: 'main',
+                  target: {
+                    history: {
+                      nodes: [
+                        {
+                          sha: 'a'.repeat(40),
+                          title: 'feat: 首轮验证完成',
+                          date: '2026-12-21T01:00:00Z',
+                        },
+                      ],
+                    },
+                  },
+                },
+                latestRelease: null,
+                studioHome: null,
+                readme: null,
+                docsReadme: null,
+                changelog: null,
+              },
+            },
+          }
+        }
+        return { files: [] }
+      },
+      generate: async (prompt) => {
+        rerunPrompt = prompt
+        return JSON.stringify({
+          markdown: '# 项目进度与计划\n\n> 风险提醒：核对交期\n\n## 供应链优先\n\n### 外壳\n- 进展：2026-12-21 完成首轮验证',
+          summaries: [{ repo: 'org/a', summary: '无新提交，已按新规则重排' }],
+        })
+      },
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  expect(rerunPrompt).toContain('每次整理在开头补充一句风险提醒')
+  expect(rerun.synthesizedMarkdown).toContain('风险提醒：核对交期')
+
+  // Sensitive text in 生成规则.md must never be sent to AI synthesis and must report skipped cleanly.
+  await writeFile(first.rulesPath!, '# 生成规则\napi_key=sk-1234567890abcdef123456')
+  const blockedPrompts: string[] = []
+  const blocked = await service.run(
+    {
+      source: repoSource,
+      readAt: 5,
+      action: {
+        kind: 'collect',
+        date: '2026-12-21',
+        revision: rerun.day!.revision,
+        manual: true,
+      },
+    },
+    {
+      board: repoBoard,
+      workspace,
+      check: () => {},
+      connect: async () => async (path) => {
+        if (path === 'graphql') {
+          return {
+            data: {
+              repository: {
+                defaultBranchRef: {
+                  name: 'main',
+                  target: {
+                    history: {
+                      nodes: [
+                        {
+                          sha: 'a'.repeat(40),
+                          title: 'feat: 首轮验证完成',
+                          date: '2026-12-21T01:00:00Z',
+                        },
+                      ],
+                    },
+                  },
+                },
+                latestRelease: null,
+                studioHome: null,
+                readme: null,
+                docsReadme: null,
+                changelog: null,
+              },
+            },
+          }
+        }
+        return { files: [] }
+      },
+      generate: async (prompt) => {
+        blockedPrompts.push(prompt)
+        return JSON.stringify([{ index: 0, summary: '完成首轮验证' }])
+      },
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  expect(blocked.synthesizedMarkdown).toBeUndefined()
+  expect(blocked.day?.synthesis?.status).toBe('skipped')
+  expect(blocked.day?.synthesis?.detail).toContain('生成规则包含疑似敏感信息')
+  expect(blockedPrompts.join('\n')).not.toContain('sk-1234567890abcdef123456')
+
   // Resetting rules restores default content and clears customized flag.
   const reset = await service.run(
     {

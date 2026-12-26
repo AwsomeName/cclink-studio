@@ -93,6 +93,8 @@ export function usePanorama(
   const view = source && record?.source === source ? record.view : undefined
   const openPath = useRef<string | undefined>(undefined)
   openPath.current = view?.day?.date === view?.today ? view?.markdownPath : undefined
+  const rulesPathRef = useRef<string | undefined>(undefined)
+  rulesPathRef.current = view?.rulesPath
   // Whether the page follows the current date, or stays on a day the user picked.
   const following = useRef(true)
   const zone = useRef<string | undefined>(undefined)
@@ -197,7 +199,7 @@ export function usePanorama(
     [],
   )
   const collect = useCallback(
-    async (v: JournalView, manual: boolean) => {
+    async (v: JournalView, manual: boolean, reapplyRules = false) => {
       if (!v.day || !v.policy.repos.length || (!manual && v.day.collected)) return
       const key = source + ':' + v.today
       if (collectingKeys.current.has(key)) return
@@ -235,6 +237,7 @@ export function usePanorama(
           date: v.today,
           revision: v.day.revision,
           manual,
+          ...(reapplyRules ? { reapplyRules: true } : {}),
         })
         if (id !== seq.current) return
         if (next) {
@@ -301,21 +304,29 @@ export function usePanorama(
     [request, publish, source, r, confirmSynthesis],
   )
   const seed = useMemo(() => (r ? initialJournal(r) : { seed: [], reports: [] }), [r])
-  const select = useCallback(
-    // False keeps the workday rollover pending, including when opening the next day failed.
-    async (date?: string, allowCollection = true): Promise<boolean> => {
+  const openDate = useCallback(
+    // Undefined keeps the workday rollover pending, including when opening the next day failed.
+    async (date?: string, allowCollection = true): Promise<JournalView | undefined> => {
       const today = localJournalDate(new Date(), zone.current)
       const target = date ?? today
       const id = seq.current
       const move = ++navigation.current
       const current = () => move === navigation.current && id === seq.current
       const previous = displayed.current
+      if (rulesPathRef.current) {
+        const rulesSaved = await saveJournalDocument(rulesPathRef.current)
+        if (!current()) return undefined
+        if (!rulesSaved) {
+          setMessage('生成规则还有未保存的修改，请先处理保存提示后再切换。')
+          return undefined
+        }
+      }
       if (previous && target !== previous) {
         const saved = await saveJournalDocument(openPath.current)
-        if (!current()) return true
+        if (!current()) return undefined
         if (!saved) {
           setMessage('当前日期还有未保存的内容，已停止切换。请先在正文处理保存提示，再切换日期。')
-          return false
+          return undefined
         }
       }
       selection.current = target
@@ -329,7 +340,7 @@ export function usePanorama(
         },
         move,
       )
-      if (!current()) return true
+      if (!current()) return undefined
       if (!v) {
         selection.current = previous
         following.current = !date || previous === today
@@ -341,7 +352,7 @@ export function usePanorama(
             return { ...prev, view: { ...prev.view, today, markdown } }
           })
         }
-        return false
+        return undefined
       }
       zone.current = v.timezone
       const opened = date ?? v.today
@@ -352,9 +363,14 @@ export function usePanorama(
       setMonth(opened.slice(0, 7))
       publish(v, opened)
       if (opened === v.today && allowCollection) void collect(v, false)
-      return true
+      return v
     },
     [seed, request, publish, collect, source],
+  )
+  const select = useCallback(
+    async (date?: string, allowCollection = true): Promise<boolean> =>
+      Boolean(await openDate(date, allowCollection)),
+    [openDate],
   )
   const previousSource = useRef(source)
   useEffect(() => {
@@ -526,6 +542,24 @@ export function usePanorama(
     [panel, view?.rulesPath],
   )
 
+  const collectFromRules = useCallback(async () => {
+    if (!view) return
+    if (view.rulesPath) {
+      const saved = await saveJournalDocument(view.rulesPath)
+      if (!saved) {
+        setMessage('生成规则还有未保存的修改或存在外部冲突，请先处理后再整理。')
+        return
+      }
+    }
+    const targetView =
+      selected === view.today && view.day?.date === view.today
+        ? view
+        : await openDate(view.today, false)
+    if (!targetView) return
+    setPanel('doc')
+    void collect(targetView, true, true)
+  }, [view, selected, openDate, collect])
+
   return {
     panel,
     setPanel: (next: JournalPanel) => {
@@ -549,5 +583,6 @@ export function usePanorama(
     saving,
     collecting,
     collect,
+    collectFromRules,
   }
 }

@@ -391,10 +391,11 @@ function JournalBody({
     setPanel('sources')
   }
   const name = path?.split(/[\\/]/).at(-1) ?? p.selected + '.md'
-  const rulesCustomized = Boolean(
-    v.rulesCustomized ||
-      (v.rulesMarkdown !== undefined && rulesText.trim() !== v.rulesMarkdown.trim()),
-  )
+  const normalizeRules = (raw: string) => raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim()
+  const rulesCustomized =
+    v.defaultRulesMarkdown !== undefined
+      ? normalizeRules(rulesText) !== normalizeRules(v.defaultRulesMarkdown)
+      : Boolean(v.rulesCustomized)
   const modeSwitch = (
     <JournalModeSwitch
       panel={panel}
@@ -444,14 +445,14 @@ function JournalBody({
           type="button"
           className="toolbar-context-command pj-rules-run"
           disabled={p.collecting}
-          title="保存当前规则并按最新规则重新整理今日文档"
-          onClick={async () => {
-            if (p.selected !== v.today) await p.select(v.today, false)
-            setPanel('doc')
-            void p.collect(v, true)
-          }}
+          title={
+            v.policy.ai
+              ? '保存当前规则并按最新规则重新整理今日文档'
+              : '重新读取已授权仓库提交（尚未开启 AI 整理）'
+          }
+          onClick={() => void p.collectFromRules()}
         >
-          {p.collecting ? '整理中…' : '整理今日'}
+          {p.collecting ? '整理中…' : v.policy.ai ? '整理今日' : '读取提交'}
         </button>
       )}
       <MoreMenu day={day} editable={editable} />
