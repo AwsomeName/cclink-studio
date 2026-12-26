@@ -139,7 +139,7 @@ try {
   assert.equal(await countConfirmations(), 1)
   const preview = p.locator('.agent-image-attachment img')
   assert.equal(await preview.count(), 0)
-  const attachments = p.locator('.agent-file-attachments strong')
+  const attachments = p.locator('.composer-att-file strong')
   assert.equal(await attachments.count(), 0)
   assert.equal(await field.inputValue(), '核对')
   await add()
