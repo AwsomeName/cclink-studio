@@ -44,6 +44,89 @@
 .pj-doc[hidden] {
   display: none;
 }
+.pj-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-color);
+  gap: 2px;
+  flex: none;
+}
+.pj-mode-switch button {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.pj-mode-switch button:hover:not([aria-pressed='true']) {
+  color: var(--text-active);
+  background: var(--bg-hover);
+}
+.pj-mode-switch button[aria-pressed='true'] {
+  background: var(--text-accent);
+  color: #ffffff;
+  font-weight: 500;
+}
+.pj-rule-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #3fb950;
+  display: inline-block;
+}
+.pj-mode-switch button[aria-pressed='true'] .pj-rule-dot {
+  background: #ffffff;
+}
+.pj-rules-doc {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.pj-rules-banner {
+  padding: 6px 16px;
+  border-top: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--text-accent) 10%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+  flex: none;
+}
+.pj-rules-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.pj-rules-banner-actions button {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+}
+.pj-rules-banner-actions button:hover {
+  background: var(--bg-hover);
+  color: var(--text-active);
+}
+.pj-rules-run {
+  background: color-mix(in srgb, var(--text-accent) 22%, transparent);
+  color: var(--text-active);
+}
+.pj-rules-run:hover {
+  background: color-mix(in srgb, var(--text-accent) 34%, transparent);
+}
 /* The editor pane can be narrower than the workbench when the Agent panel is open. */
 .pj-doc {
   container-type: inline-size;

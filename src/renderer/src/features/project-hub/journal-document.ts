@@ -248,6 +248,15 @@ export function useJournalText(view: JournalView | undefined, selected: string):
   return stripCclinkMarkdownMetadata(view?.markdown ?? '')
 }
 
+/** The live editor text for the generation rules file (`生成规则.md`). */
+export function useJournalRulesText(view: JournalView | undefined): string {
+  const path = view?.rulesPath
+  const file = useEditorStore((s) => (path ? s.files[path] : undefined))
+  if (file && !file.loading && file.sessionId !== undefined && (file.versionHash || file.dirty))
+    return file.currentContent
+  return stripCclinkMarkdownMetadata(view?.rulesMarkdown ?? '')
+}
+
 export interface JournalHeading {
   title: string
   level: number

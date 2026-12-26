@@ -12,7 +12,10 @@ import { describeManagedRuntime } from '../../features/agent-composer/managed-ru
 import { openConversationInWorkbench } from '../../features/agent-conversations/conversation-workbench'
 import { localMessageQueueModel } from '../../features/agent-conversations/local-message-queue-model'
 import { useMachineAccess } from '../../features/agent-composer/use-machine-access'
-import { ReadingContext } from '../../features/agent-conversations/reading-context'
+import {
+  JournalEditContext,
+  ReadingContext,
+} from '../../features/agent-conversations/reading-context'
 import { useContext, useEffect, useRef, useCallback, useState, useMemo } from 'react'
 import {
   canChangeConversationRuntime,
@@ -221,6 +224,7 @@ export function LocalAgentPanelController({
   const setRuntimeBinding = useAgentStore((s) => s.setRuntimeBinding)
   const tabs = useTabStore((s) => s.tabs)
   const reading = useContext(ReadingContext)
+  const journalEdit = useContext(JournalEditContext)
   const selectedTabId = useTabStore((s) => s.activeTabId)
   const activeTabId =
     reading ||
@@ -459,11 +463,11 @@ export function LocalAgentPanelController({
       showToast('请先选择可用的资料会话。', 'error')
       return
     }
-    const result = await runController.send(input, reading ?? undefined)
+    const result = await runController.send(input, reading ?? journalEdit ?? undefined)
     if (reading && result.status === 'ignored' && result.reason !== 'empty')
       showToast('当前会话忙或不可用，请在本轮结束后重试。', 'info')
     if (result.status === 'failed') showToast(result.error, 'error')
-  }, [input, runController, showToast, reading, activeConversationId])
+  }, [input, runController, showToast, reading, journalEdit, activeConversationId])
 
   const handleCompactContext = useCallback(
     async (instructions: string) => {

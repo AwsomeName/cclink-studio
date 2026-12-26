@@ -1,7 +1,7 @@
-import { useLayoutEffect, useMemo, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { useWorkspaceStore, useAgentStore } from '../../stores'
 import { isHubWorkspace, useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
-import { ReadingContext } from '../agent-conversations/reading-context'
+import { JournalEditContext, ReadingContext } from '../agent-conversations/reading-context'
 import {
   ensureProjectConversation,
   selectedProjectConversation,
@@ -23,11 +23,71 @@ export function ensureHubConversation(data: Research['data']) {
   )
 }
 
+function JournalEditPanel({
+  rulesPath,
+  todayPath,
+  viewing,
+  canSwitchReading,
+  onSwitchReading,
+  children,
+}: {
+  rulesPath: string
+  todayPath?: string
+  viewing: 'doc' | 'rules'
+  canSwitchReading: boolean
+  onSwitchReading: () => void
+  children: (header?: ReactNode) => ReactNode
+}) {
+  const { panorama: p } = useHub()
+  const activeConversationId = useAgentStore((s) => s.activeConversationId)
+  const draft = useAgentStore((s) => s.conversations[activeConversationId]?.input)
+  const prompt =
+    viewing === 'rules'
+      ? '按我的优先级调整项目顺序，并改成按项目分小节的清单模板。'
+      : '帮我修改生成规则.md，把最重要的项目排在最前面，忽略纯格式化提交。'
+  const header = (
+    <div className="hub-context">
+      <div className="hub-flex">
+        <span style={{ flex: 1, fontSize: 12, color: 'var(--text-secondary)' }}>
+          可按当前权限修改 <code>生成规则.md</code> 与今日文档
+        </span>
+        <button
+          type="button"
+          onClick={() => p.setPanel(viewing === 'rules' ? 'doc' : 'rules')}
+        >
+          {viewing === 'rules' ? '查看内容' : '查看规则'}
+        </button>
+        {canSwitchReading && (
+          <button type="button" onClick={onSwitchReading}>
+            研发只读问答
+          </button>
+        )}
+      </div>
+      {!draft && (
+        <button
+          type="button"
+          className="hub-prompt"
+          onClick={() => useAgentStore.getState().setInput(prompt, activeConversationId)}
+        >
+          {prompt}
+        </button>
+      )}
+    </div>
+  )
+  return (
+    <JournalEditContext.Provider value={{ kind: 'journal-edit', rulesPath, todayPath, viewing }}>
+      {children(header)}
+    </JournalEditContext.Provider>
+  )
+}
+
 function ReadingPanel({
   r,
+  onSwitchJournalEdit,
   children,
 }: {
   r: Research
+  onSwitchJournalEdit?: () => void
   children: (header?: ReactNode) => ReactNode
 }) {
   const { path, scope, setScope, references, setReferences, preview, setPreview: toggle } = useHub()
@@ -72,6 +132,11 @@ function ReadingPanel({
         <button onClick={() => toggle(!preview)} aria-expanded={preview}>
           {preview ? '收起' : '引用预览'}
         </button>
+        {onSwitchJournalEdit && (
+          <button type="button" onClick={onSwitchJournalEdit}>
+            编辑规则
+          </button>
+        )}
       </div>
       {!!pins?.length && (
         <div className="hub-flex hub-pins">
@@ -125,18 +190,48 @@ export function HubAgent({
   notice?: ReactNode
   children: (header?: ReactNode) => ReactNode
 }) {
-  const { research } = useHub()
+  const { research, route, panorama } = useHub()
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const ready = useFixedSpacesStore((s) => isHubWorkspace(ref, s.spaces))
+  const [preferReading, setPreferReading] = useState(false)
   if (!active) return <>{children()}</>
-  if (!ready || !research)
+  if (!ready)
     return (
       <div className="hub-agent-placeholder">
         {notice}
-        <div className="hub-context">
-          {!ready ? '正在打开项目管理工作空间…' : '连接汇总仓库后可使用研发会话。'}
-        </div>
+        <div className="hub-context">正在打开项目管理工作空间…</div>
       </div>
     )
-  return <ReadingPanel r={research}>{children}</ReadingPanel>
+  const rulesPath = panorama.view?.rulesPath
+  const inJournal = route === 'journal' && Boolean(rulesPath)
+  if (inJournal && rulesPath && (!preferReading || !research)) {
+    const todayPath =
+      panorama.view?.day?.date === panorama.view?.today ? panorama.view?.markdownPath : undefined
+    return (
+      <JournalEditPanel
+        rulesPath={rulesPath}
+        todayPath={todayPath}
+        viewing={panorama.panel === 'rules' ? 'rules' : 'doc'}
+        canSwitchReading={Boolean(research)}
+        onSwitchReading={() => setPreferReading(true)}
+      >
+        {children}
+      </JournalEditPanel>
+    )
+  }
+  if (!research)
+    return (
+      <div className="hub-agent-placeholder">
+        {notice}
+        <div className="hub-context">连接汇总仓库后可使用研发会话。</div>
+      </div>
+    )
+  return (
+    <ReadingPanel
+      r={research}
+      onSwitchJournalEdit={inJournal ? () => setPreferReading(false) : undefined}
+    >
+      {children}
+    </ReadingPanel>
+  )
 }

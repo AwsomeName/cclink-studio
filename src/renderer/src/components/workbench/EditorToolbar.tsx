@@ -29,6 +29,8 @@ interface EditorToolbarProps {
   compact?: boolean
   /** Page-owned status and actions, shown before the file name. */
   extra?: React.ReactNode
+  /** Page-owned controls shown immediately before the save control in compact mode. */
+  beforeSave?: React.ReactNode
   /** Page-owned controls at the left of the compact toolbar; replaces the file name at the right. */
   lead?: React.ReactNode
   editor: Editor | null
@@ -156,6 +158,7 @@ export function EditorToolbar({
   tabId,
   compact,
   extra,
+  beforeSave,
   lead,
   editor,
   filePath,
@@ -663,6 +666,7 @@ export function EditorToolbar({
           </>
         )}
         <div className="toolbar-trailing">
+          {beforeSave}
           {diagnosticsButton}
           {compactSaveBlock}
           {extra}

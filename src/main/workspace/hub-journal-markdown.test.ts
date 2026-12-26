@@ -146,9 +146,9 @@ it('converts JSON-only history in memory and starts today from the saved JSON, n
   expect(next).not.toHaveProperty('previewDate')
   expect(next.markdown).toContain('改在周六')
   expect(next.previousMarkdown).toContain('改在周六')
-  expect((await list(workspace)).filter((n) => n.endsWith('.md'))).toEqual([
-    expect.stringContaining('2026-12-22.md'),
-  ])
+  expect(
+    (await list(workspace)).filter((n) => n.endsWith('.md') && !n.endsWith('生成规则.md')),
+  ).toEqual([expect.stringContaining('2026-12-22.md')])
   // Reopening keeps today's file and never imports again.
   await writeFile(next.markdownPath!, '今天手改')
   expect((await openDay()).markdown).toBe('今天手改')
@@ -347,4 +347,166 @@ it('escapes table cells while keeping bold, links and existing escapes', () => {
     '| A\\|B | 状态：阻塞<br>**重点** [链接](https://a.test/?q=1\\|2)<br>已转义 \\| \\<script> | `a\\|b`<br><br>下一步 |',
   )
   expect(text.indexOf('置顶项')).toBeLessThan(text.indexOf('A\\|B'))
+})
+
+it('creates 生成规则.md once, feeds custom rules to AI synthesis, allows custom templates, and resets cleanly', async () => {
+  const repoSource = 'org/hub'
+  const repoBoard = {
+    repository: repoSource,
+    directory: '',
+    readAt: 5,
+    projects: [{ id: 'a', repo: 'org/a', scope: '结构', state: 'active' as const }],
+  }
+  const openRepoDay = () =>
+    service.run(
+      journalCommand.parse({
+        source: repoSource,
+        readAt: 5,
+        action: { kind: 'open', seed: [section, item], reports: [] },
+      }),
+      {
+        board: repoBoard,
+        workspace,
+        check: () => {},
+        connect: async () => async () => ({}),
+        generate: async () => '',
+        confirm: async () => true,
+        signal: AbortSignal.timeout(5000),
+      },
+    )
+
+  const first = await openRepoDay()
+  expect(first.rulesPath).toBeTruthy()
+  expect(first.rulesMarkdown).toContain('# 项目进度与计划 · 生成规则')
+  expect(first.rulesCustomized).toBe(false)
+
+  // User or Agent customizes 生成规则.md directly on disk.
+  const customRules = [
+    '# 项目进度与计划 · 生成规则',
+    '## 1. 分组与项目顺序',
+    '1. 供应链优先',
+    '## 2. 文档结构与模板',
+    '- 不用表格，改为按项目分小节的清单形式。',
+  ].join('\n')
+  await writeFile(first.rulesPath!, customRules)
+
+  const reopened = await openRepoDay()
+  expect(reopened.rulesMarkdown).toBe(customRules)
+  expect(reopened.rulesCustomized).toBe(true)
+
+  // Enable AI collection for the registered repo.
+  const withPolicy = await service.run(
+    {
+      source: repoSource,
+      readAt: 5,
+      action: {
+        kind: 'policy',
+        date: '2026-12-21',
+        revision: reopened.day!.revision,
+        policy: { repos: ['org/a'], ai: true },
+      },
+    },
+    {
+      board: repoBoard,
+      workspace,
+      check: () => {},
+      connect: async () => async () => ({}),
+      generate: async () => '',
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+
+  let capturedPrompt = ''
+  const customListMarkdown = [
+    '# 项目进度与计划',
+    '',
+    '## 供应链优先',
+    '',
+    '### 外壳',
+    '- 进展：2026-12-21 完成首轮验证',
+    '- 计划：周五复核',
+  ].join('\n')
+
+  const collected = await service.run(
+    {
+      source: repoSource,
+      readAt: 5,
+      action: {
+        kind: 'collect',
+        date: '2026-12-21',
+        revision: withPolicy.day!.revision,
+        manual: true,
+      },
+    },
+    {
+      board: repoBoard,
+      workspace,
+      check: () => {},
+      connect: async () => async (path) => {
+        if (path === 'graphql') {
+          return {
+            data: {
+              repository: {
+                defaultBranchRef: {
+                  name: 'main',
+                  target: {
+                    history: {
+                      nodes: [
+                        {
+                          sha: 'a'.repeat(40),
+                          title: 'feat: 首轮验证完成',
+                          date: '2026-12-21T01:00:00Z',
+                        },
+                      ],
+                    },
+                  },
+                },
+                latestRelease: null,
+                studioHome: null,
+                readme: null,
+                docsReadme: null,
+                changelog: null,
+              },
+            },
+          }
+        }
+        return { files: [] }
+      },
+      generate: async (prompt) => {
+        capturedPrompt = prompt
+        return JSON.stringify({
+          markdown: customListMarkdown,
+          summaries: [{ repo: 'org/a', summary: '完成首轮验证' }],
+        })
+      },
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+
+  expect(capturedPrompt).toContain('generationRules')
+  expect(capturedPrompt).toContain('不用表格，改为按项目分小节的清单形式')
+  // Custom-template output without Markdown tables is accepted when rules are customized.
+  expect(collected.synthesizedMarkdown?.trim()).toBe(customListMarkdown)
+
+  // Resetting rules restores default content and clears customized flag.
+  const reset = await service.run(
+    {
+      source: repoSource,
+      readAt: 5,
+      action: { kind: 'reset-rules', date: '2026-12-21' },
+    },
+    {
+      board: repoBoard,
+      workspace,
+      check: () => {},
+      connect: async () => async () => ({}),
+      generate: async () => '',
+      confirm: async () => true,
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  expect(reset.rulesCustomized).toBe(false)
+  expect(reset.rulesMarkdown).toContain('默认使用三列表格')
 })

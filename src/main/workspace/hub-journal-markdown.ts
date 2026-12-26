@@ -13,6 +13,7 @@ import { publishNewFile } from '../fs/markdown-document-service'
 
 export class JournalError extends Error {}
 export const journalFolder = '项目进度与计划'
+export const journalRulesFile = '生成规则.md'
 const limit = 24 * 1024 * 1024
 
 const missing = (err: unknown) => {
@@ -88,6 +89,10 @@ export class JournalDocuments {
     return join(this.root, year, month, date + '.md')
   }
 
+  rulesPath() {
+    return join(this.root, journalRulesFile)
+  }
+
   /** Verify every folder below the workspace. Returns false when one does not exist yet. */
   private async folder(path: string, create = false) {
     let current = this.workspace
@@ -157,6 +162,45 @@ export class JournalDocuments {
       },
       publishNewFile,
     )
+  }
+
+  async readRules() {
+    const path = this.rulesPath()
+    if (!(await this.folder(dirname(path)))) return undefined
+    try {
+      return await readRegular(path)
+    } catch (err) {
+      if (['ELOOP', 'EMLINK'].includes((err as NodeJS.ErrnoException).code ?? ''))
+        throw new JournalError('生成规则文件是符号链接，未读取或覆盖')
+      return missing(err)
+    }
+  }
+
+  /** Creates the rules file once without overwriting any existing user or Agent edits. */
+  async createRules(text: string, check: () => void) {
+    const path = this.rulesPath()
+    check()
+    await this.folder(dirname(path), true)
+    await writeAtomic(
+      path,
+      text,
+      async () => {
+        await this.folder(dirname(path))
+        check()
+      },
+      publishNewFile,
+    )
+  }
+
+  /** Atomically replaces the rules file (used only on explicit user reset-to-default). */
+  async writeRules(text: string, check: () => void) {
+    const path = this.rulesPath()
+    check()
+    await this.folder(dirname(path), true)
+    await writeAtomic(path, text, async () => {
+      await this.folder(dirname(path))
+      check()
+    })
   }
 
   /**
@@ -240,4 +284,60 @@ export function renderJournalMarkdown(nodes: JournalNode[]) {
     )
   }
   return blocks.join('\n\n') + '\n'
+}
+
+/** Default Markdown generation rules written once per source so users and Agent can evolve them. */
+export function renderDefaultJournalRules(nodes: JournalNode[] = []) {
+  const sections = nodes.filter((n) => !n.parent).sort(order)
+  const orderLines = sections.length
+    ? sections.flatMap((section, idx) => {
+        const rows = nodes.filter((n) => n.parent === section.id).sort(order)
+        return [
+          `${idx + 1}. **${heading(section.title)}**`,
+          ...rows.map((row) => `   - ${heading(row.title)}`),
+        ]
+      })
+    : ['1. 按当前正文中的分组与事项顺序保持不变，新增项目默认追加到末尾。']
+
+  return [
+    '# 项目进度与计划 · 生成规则',
+    '',
+    '> 本文件位于项目管理工作空间内，由你与 Agent 共同维护。',
+    '> - **生效范围**：控制每日项目文档的分组顺序、结构模板、内容过滤与 AI 整理口径。',
+    '> - **安全边界**：本文件不授予新的仓库读取权限；允许读取哪些仓库及是否开启 AI，仍在「更新依据」中单独授权。',
+    '',
+    '## 1. 分组与项目顺序',
+    '',
+    '按以下先后顺序组织每日文档；未列出的新项目默认追加到末尾：',
+    '',
+    ...orderLines,
+    '',
+    '## 2. 文档结构与模板',
+    '',
+    '- 顶层保留 `# 项目进度与计划` 以及人工撰写的总体判断与自由段落。',
+    '- 每个分组使用 `## 分组名称`。',
+    '- 项目呈现默认使用三列表格 `| 事项 | 进展记录 | 计划 |`（如需改为分节清单或其他格式，直接改写本条即可）。',
+    '',
+    '## 3. 整理与写作要求',
+    '',
+    '- 以昨日/当前已保存正文为底稿，只融合今日新增变化，不机械重写整篇。',
+    '- 进展记录带日期（如 `YYYY-MM-DD`），合并同类提交，用一句话讲清实际进展与影响，不堆砌 commit 列表。',
+    '- 严格区分「代码已提交」「文档已更新」「版本已发布」与「真机/实物验收通过」，不编造未发生的测试通过或最终交付。',
+    '- 多项目共用的公共仓库，仅更新对应的公共服务或明确受影响的事项。',
+    '',
+    '## 4. 忽略与过滤',
+    '',
+    '- 忽略纯代码格式化、拼写修正与无关的依赖版本微调。',
+    '- 已暂缓项与非工程事项若无实质新变化，保持原样。',
+    '',
+    '## 5. 保留底线',
+    '',
+    '- 严禁删除、弱化或覆盖人工写下的总体判断、战略思考、自由段落、链接与图片。',
+    '- 计划列已有内容必须保留；空白计划不得擅自编造。',
+    '',
+  ].join('\n')
+}
+
+export function normalizeJournalRules(text: string) {
+  return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim()
 }

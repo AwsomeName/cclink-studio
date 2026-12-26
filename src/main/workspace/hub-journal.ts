@@ -19,7 +19,9 @@ import { collectEvidence, pendingSources, registeredRepos } from './hub-journal-
 import {
   JournalDocuments,
   JournalError,
+  normalizeJournalRules,
   readRegular,
+  renderDefaultJournalRules,
   renderJournalMarkdown,
   writeAtomic,
 } from './hub-journal-markdown'
@@ -180,7 +182,7 @@ export class HubJournal {
         .map((n) => n.slice(0, 10))
         .sort()
     // Always read again: the shared editor and other programs change these files directly.
-    const texts = async (date: string, dates: string[]) => {
+    const texts = async (date: string, dates: string[], nodesForRules?: JournalNode[]) => {
       const converted = async (d: string) =>
         d < today && dates.includes(d) && (await recorded()).includes(d)
           ? renderJournalMarkdown((await load(d)).nodes)
@@ -188,11 +190,19 @@ export class HubJournal {
       const own = await documents.read(date)
       const markdown = own ?? (await converted(date))
       const previous = markdown === undefined ? undefined : dates.filter((d) => d < date).at(-1)
+      const rulesMarkdown = await documents.readRules()
+      const defaultRules = renderDefaultJournalRules(nodesForRules ?? [])
+      const rulesCustomized =
+        rulesMarkdown !== undefined &&
+        normalizeJournalRules(rulesMarkdown) !== normalizeJournalRules(defaultRules)
       return {
         markdownPath: own === undefined ? undefined : documents.path(date),
         markdown,
         previousMarkdown:
           previous && ((await documents.read(previous)) ?? (await converted(previous))),
+        rulesPath: rulesMarkdown === undefined ? undefined : documents.rulesPath(),
+        rulesMarkdown,
+        rulesCustomized,
       }
     }
     const view = await this.serial(async (): Promise<JournalView> => {
@@ -266,6 +276,15 @@ export class HubJournal {
           )
         }
         if (pending && day) await commit(day)
+        if (date === today && day && (await documents.readRules()) === undefined) {
+          const defaultNodes = day.nodes.length ? day.nodes : (action.seed ?? [])
+          await documents.createRules(renderDefaultJournalRules(defaultNodes), check).catch((err) => {
+            if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+          })
+        }
+      } else if (action.kind === 'reset-rules') {
+        const latestDay = dates.includes(today) ? await load(today) : day
+        await documents.writeRules(renderDefaultJournalRules(latestDay?.nodes ?? []), check)
       } else if (action.kind === 'synthesis') {
         if (!day || day.date !== today) throw new JournalError('历史记录只读')
         if (day.synthesis) {
@@ -308,12 +327,14 @@ export class HubJournal {
       const written = await documents.dates()
       const legacyDates = dates.filter((d) => !written.length || d < written[0])
       const all = [...new Set([...legacyDates, ...written])].sort()
+      const rulesNodes =
+        day?.nodes ?? (dates.includes(today) ? (await load(today)).nodes : undefined)
       return {
         today,
         timezone: ctx.timezone,
         dates: all,
         day,
-        ...(await texts(date, all)),
+        ...(await texts(date, all, rulesNodes)),
         policy: access,
         previous: previous && {
           sources: previous.sources,
@@ -328,11 +349,12 @@ export class HubJournal {
       action.kind === 'open' ||
       action.kind === 'edit' ||
       action.kind === 'undo' ||
-      action.kind === 'synthesis'
+      action.kind === 'synthesis' ||
+      action.kind === 'reset-rules'
     )
       return view
     const day = view.day!
-    const latestTexts = () => texts(today, view.dates)
+    const latestTexts = () => texts(today, view.dates, day.nodes)
     if (action.kind === 'policy') {
       const allowed = registeredRepos(board.projects)
       if (action.policy.repos.some((r) => !allowed.has(r))) throw new JournalError('仓库登记已改变')
@@ -401,6 +423,11 @@ export class HubJournal {
       })
       const deadline = Date.now() + (ctx.budgetMs ?? defaultBudgetMs)
       const baseMarkdown = (await documents.read(today)) ?? ''
+      const rulesMarkdown = await documents.readRules()
+      const defaultRules = renderDefaultJournalRules(day.nodes)
+      const rulesCustomized =
+        rulesMarkdown !== undefined &&
+        normalizeJournalRules(rulesMarkdown) !== normalizeJournalRules(defaultRules)
       const {
         sources: collected,
         synthesizedMarkdown,
@@ -423,6 +450,8 @@ export class HubJournal {
           reports: day.reports,
           manual: action.manual,
           alreadySynthesized: day.synthesis?.status === 'applied',
+          rulesMarkdown,
+          rulesCustomized,
         },
       )
       return await this.serial(async () => {

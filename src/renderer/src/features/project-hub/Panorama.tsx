@@ -14,11 +14,12 @@ import {
   revealJournalLine,
   revealJournalText,
   saveJournalDocument,
+  useJournalRulesText,
   useJournalText,
 } from './journal-document'
 import type { JournalPanel } from './use-panorama'
 
-const titles: Record<Exclude<JournalPanel, 'doc'>, string> = {
+const titles: Record<Exclude<JournalPanel, 'doc' | 'rules'>, string> = {
   today: '今日工作',
   changes: '查看变化',
   sources: '更新依据',
@@ -50,11 +51,13 @@ function PastDay({
   title,
   path,
   source,
+  beforeTools,
   extra,
 }: {
   title: string
   path?: string
   source: string
+  beforeTools?: React.ReactNode
   extra: React.ReactNode
 }) {
   const { panorama: p } = useHub()
@@ -78,12 +81,49 @@ function PastDay({
           <div className="editor-toolbar compact">
             <FileName name={title} note="历史只读" />
             <div className="toolbar-trailing">
+              {beforeTools}
               {tools}
               {extra}
             </div>
           </div>
         )}
       />
+    </div>
+  )
+}
+
+/** Segmented toggle fixed right before the save control: switches Content and Generation Rules. */
+function JournalModeSwitch({
+  panel,
+  hasRules,
+  customized,
+  onSelect,
+}: {
+  panel: JournalPanel
+  hasRules: boolean
+  customized: boolean
+  onSelect: (next: 'doc' | 'rules') => void
+}) {
+  if (!hasRules) return null
+  const isRules = panel === 'rules'
+  return (
+    <div className="pj-mode-switch" role="group" aria-label="切换内容与生成规则">
+      <button
+        type="button"
+        aria-pressed={!isRules}
+        onClick={() => onSelect('doc')}
+      >
+        内容
+      </button>
+      <button
+        type="button"
+        aria-pressed={isRules}
+        title="编辑生成规则.md（控制分组排序、模板与 AI 整理方式）"
+        onClick={() => onSelect('rules')}
+      >
+        规则
+        {customized && <span className="pj-rule-dot" aria-label="已自定义" />}
+      </button>
     </div>
   )
 }
@@ -134,10 +174,13 @@ function MoreMenu({ day, editable }: { day?: JournalDay; editable: boolean }) {
         {item(titles.sources + (failed ? ' · 异常' : ''), () => p.setPanel('sources'), !day)}
         {item(titles.changes, () => p.setPanel('changes'))}
         {item(titles.source, () => p.setPanel('source'))}
+        {p.view?.rulesPath &&
+          item('恢复默认生成规则', () => void p.resetRules(), p.saving || p.collecting)}
         {p.view?.markdownPath &&
           item('显示文件位置', () => {
+            const target = p.panel === 'rules' && p.view?.rulesPath ? p.view.rulesPath : p.view!.markdownPath!
             void window.cclinkStudio.fs
-              .revealLocalPath(p.view!.markdownPath!)
+              .revealLocalPath(target)
               .catch(() =>
                 useToastStore.getState().show('无法定位文件，请检查文件是否存在', 'error'),
               )
@@ -328,12 +371,17 @@ function JournalBody({
   const { panel, setPanel } = p
   const editable = p.selected === v.today
   const text = useJournalText(v, p.selected)
+  const rulesText = useJournalRulesText(v)
   const [focus, choose] = useState('')
   // Closing the page or changing tabs also writes the text; a failed write keeps its draft.
   useEffect(() => {
     if (!editable || !path) return
     return () => void saveJournalDocument(path)
   }, [editable, path])
+  useEffect(() => {
+    if (!v.rulesPath) return
+    return () => void saveJournalDocument(v.rulesPath)
+  }, [v.rulesPath])
   function jump(title: string) {
     setPanel('doc')
     revealJournalText(title)
@@ -343,6 +391,18 @@ function JournalBody({
     setPanel('sources')
   }
   const name = path?.split(/[\\/]/).at(-1) ?? p.selected + '.md'
+  const rulesCustomized = Boolean(
+    v.rulesCustomized ||
+      (v.rulesMarkdown !== undefined && rulesText.trim() !== v.rulesMarkdown.trim()),
+  )
+  const modeSwitch = (
+    <JournalModeSwitch
+      panel={panel}
+      hasRules={Boolean(v.rulesPath)}
+      customized={rulesCustomized}
+      onSelect={(next) => setPanel(next)}
+    />
+  )
   // Show provenance when AI synthesized today's document (and it was applied) or wrote an AI-labelled progress item.
   const aiWritten = useMemo(() => {
     if (!editable || !day) return undefined
@@ -377,7 +437,28 @@ function JournalBody({
       <MoreMenu day={day} editable={editable} />
     </>
   )
+  const rulesExtra = (
+    <>
+      {!!day && v.policy.repos.length > 0 && (
+        <button
+          type="button"
+          className="toolbar-context-command pj-rules-run"
+          disabled={p.collecting}
+          title="保存当前规则并按最新规则重新整理今日文档"
+          onClick={async () => {
+            if (p.selected !== v.today) await p.select(v.today, false)
+            setPanel('doc')
+            void p.collect(v, true)
+          }}
+        >
+          {p.collecting ? '整理中…' : '整理今日'}
+        </button>
+      )}
+      <MoreMenu day={day} editable={editable} />
+    </>
+  )
   const shown = panel === 'doc' || (!day && (panel === 'today' || panel === 'sources'))
+  const showingRules = panel === 'rules' && Boolean(v.rulesPath)
   return (
     <>
       {editable && p.collecting && (
@@ -402,14 +483,18 @@ function JournalBody({
             tabId={'journal:' + path}
             compact
             toolbarLead={<FileName name={name} />}
+            toolbarBeforeSave={modeSwitch}
             toolbarExtra={more}
           />
         ) : !editable && v.markdown !== undefined ? (
-          <PastDay title={name} path={path} source={v.markdown} extra={more} />
+          <PastDay title={name} path={path} source={v.markdown} beforeTools={modeSwitch} extra={more} />
         ) : (
           <>
             <div className="editor-toolbar compact">
-              <div className="toolbar-trailing">{more}</div>
+              <div className="toolbar-trailing">
+                {modeSwitch}
+                {more}
+              </div>
             </div>
             <p className="pj-empty">
               {editable
@@ -424,12 +509,45 @@ function JournalBody({
           </>
         )}
       </div>
-      {!shown && (
+      {showingRules && v.rulesPath && (
+        <div className="diary-today-editor pj-doc pj-rules-doc" data-document={v.rulesPath}>
+          <MarkdownEditor
+            key={v.rulesPath}
+            filePath={v.rulesPath}
+            tabId={'journal-rules:' + v.rulesPath}
+            compact
+            toolbarLead={<FileName name="生成规则.md" />}
+            toolbarBeforeSave={modeSwitch}
+            toolbarExtra={rulesExtra}
+          />
+          <div className="pj pj-rules-banner" role="note">
+            <span>
+              控制项目文档的分组顺序、结构模板与 AI 整理方式；仓库读取权限仍在「更新依据」单独授权。也可直接让右侧
+              Agent 修改。
+            </span>
+            <span className="pj-rules-banner-actions">
+              {day && (
+                <button type="button" onClick={() => setPanel('sources')}>
+                  仓库授权 ({v.policy.repos.length})
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={p.saving || p.collecting}
+                onClick={() => void p.resetRules()}
+              >
+                恢复默认
+              </button>
+            </span>
+          </div>
+        </div>
+      )}
+      {!shown && !showingRules && (
         <div className="pj pj-panel" key={panel}>
           <div className="pj-bar pj-tools">
             <button onClick={() => setPanel('doc')}>‹ 返回正文</button>
             <b>
-              {titles[panel]} · {p.selected}
+              {panel !== 'rules' ? titles[panel] : '生成规则'} · {p.selected}
             </b>
             <span className="hub-grow" />
             {panel === 'sources' && editable && v.policy.repos.length > 0 && (

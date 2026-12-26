@@ -8,6 +8,7 @@ import {
 } from '@shared/hub-journal'
 import { stripCclinkMarkdownMetadata } from '@shared/markdown-document'
 import { useToastStore } from '../../components/common/Toast'
+import { useEditorStore } from '../../stores/editor-store'
 import type { Research } from './research-model'
 import {
   saveJournalDocument,
@@ -17,7 +18,7 @@ import {
   journalReadNotice,
 } from './journal-document'
 
-export type JournalPanel = 'doc' | 'today' | 'changes' | 'sources' | 'source'
+export type JournalPanel = 'doc' | 'rules' | 'today' | 'changes' | 'sources' | 'source'
 function emptyNode(
   title: string,
   parent: string | null,
@@ -202,6 +203,14 @@ export function usePanorama(
       if (collectingKeys.current.has(key)) return
       const id = seq.current
       const readAt = r?.data.readAt ?? 1
+      if (manual && v.rulesPath) {
+        const rulesSaved = await saveJournalDocument(v.rulesPath)
+        if (id !== seq.current) return
+        if (!rulesSaved) {
+          setMessage('生成规则还有未保存的修改或存在外部冲突，请先处理后再整理。')
+          return
+        }
+      }
       if (manual && v.markdownPath) {
         const saved = await saveJournalDocument(v.markdownPath)
         if (id !== seq.current) return
@@ -487,9 +496,41 @@ export function usePanorama(
       })
     }
   }
+  const resetRules = useCallback(async () => {
+    if (!view) return
+    const id = seq.current
+    setSaving(true)
+    setMessage('')
+    const next = await request({ kind: 'reset-rules', date: selected || view.today })
+    if (id !== seq.current) return
+    setSaving(false)
+    if (!next) return
+    if (next.rulesPath) {
+      await useEditorStore.getState().reloadFile(next.rulesPath).catch(() => {})
+    }
+    publish(next, selected || view.today)
+    useToastStore.getState().show('已恢复默认生成规则', 'success')
+  }, [view, request, selected, publish])
+
+  const openPanel = useCallback(
+    async (nextPanel: JournalPanel) => {
+      if (panel === 'rules' && nextPanel !== 'rules' && view?.rulesPath) {
+        const saved = await saveJournalDocument(view.rulesPath)
+        if (!saved) {
+          setMessage('生成规则还有未保存的修改，请先处理保存提示后再切换。')
+          return
+        }
+      }
+      setPanel(nextPanel)
+    },
+    [panel, view?.rulesPath],
+  )
+
   return {
     panel,
-    setPanel,
+    setPanel: (next: JournalPanel) => {
+      void openPanel(next)
+    },
     view,
     selected,
     select,
@@ -504,6 +545,7 @@ export function usePanorama(
     retry: () => select(following.current ? undefined : selected || undefined, false),
     setMessage,
     change,
+    resetRules,
     saving,
     collecting,
     collect,

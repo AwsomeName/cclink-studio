@@ -1,6 +1,6 @@
 import { productMessage } from './product-composer'
 import { MAX_CONTEXT_RESOURCES } from '@shared/agent-resource-context'
-import type { ReadingScope } from './reading-context'
+import type { JournalEditScope, ReadingScope } from './reading-context'
 import { QUEUE_FULL, STOP_PAUSE, shouldEnqueue } from './conversation-queue'
 import { claudeRuntimeFailureOffersManaged } from '@shared/claude-runtime'
 import {
@@ -137,7 +137,7 @@ function getDefaultAgentApi(): ConversationRunAgentApi {
 export interface ConversationRunController {
   send: (
     content: string,
-    mode?: 'text-only-now' | ReadingScope,
+    mode?: 'text-only-now' | ReadingScope | JournalEditScope,
   ) => Promise<ConversationCommandResult>
   resumeHandoff: (
     text: string,
@@ -180,7 +180,7 @@ export function createConversationRunController({
   type SendOptions = {
     queued?: QueuedAgentMessage
     selected?: boolean
-    mode?: 'text-only-now' | ReadingScope
+    mode?: 'text-only-now' | ReadingScope | JournalEditScope
     resume?: AgentImageAttachment[]
   }
   const send = async (
@@ -204,8 +204,11 @@ export function createConversationRunController({
     if (conversation.remoteReview)
       return { status: 'failed', error: '正在等待远端回复。可在算力位菜单查询或停止取回。' }
     if (conversation.handoff?.switching) return { status: 'ignored', reason: 'busy' }
-    const reading = typeof mode === 'object' ? mode : undefined
-    const noTools = !!mode
+    const journalEdit =
+      typeof mode === 'object' && 'kind' in mode && mode.kind === 'journal-edit' ? mode : undefined
+    const reading =
+      typeof mode === 'object' && !('kind' in mode) ? mode : undefined
+    const noTools = mode === 'text-only-now' || Boolean(reading)
     const textOnly = mode === 'text-only-now'
     if (
       reading
@@ -490,6 +493,17 @@ export function createConversationRunController({
         runId,
       )
       if (noTools) payload.toolAccess = 'none'
+      if (journalEdit) {
+        payload.message = [
+          '[项目进度与计划上下文]',
+          `生成规则文件：${journalEdit.rulesPath}`,
+          ...(journalEdit.todayPath ? [`今日项目文档：${journalEdit.todayPath}`] : []),
+          `当前查看视图：${journalEdit.viewing === 'rules' ? '生成规则' : '项目内容'}`,
+          '若用户要求调整项目顺序、分组、排版模板、过滤口径或 AI 整理方式，请直接编辑上述生成规则文件（生成规则.md）。如用户要求修改今日正文，请编辑今日项目文档。远端汇总仓库与业务代码仓库保持只读隔离；新增仓库读取授权由用户在「更新依据」手动确认，不得通过规则文件越权。',
+          '用户消息：',
+          payload.message,
+        ].join('\n')
+      }
       if (reading) {
         payload.inputMode = 'project-reading'
         payload.message = [

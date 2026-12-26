@@ -143,6 +143,7 @@ export const journalCommand = z
           instruction: z.string().trim().min(1).max(1500),
         })
         .strict(),
+      z.object({ kind: z.literal('reset-rules'), date }).strict(),
     ]),
   })
   .strict()
@@ -165,6 +166,12 @@ export interface JournalView {
   synthesizedMarkdown?: string
   /** The exact saved text that document was generated from. Never apply it over anything else. */
   synthesizedBase?: string
+  /** Absolute path of this source's generation rules Markdown file (`生成规则.md`). */
+  rulesPath?: string
+  /** Saved text of the generation rules Markdown file. */
+  rulesMarkdown?: string
+  /** True when the saved rules differ from the generated default rules for this source. */
+  rulesCustomized?: boolean
 }
 export type JournalResult = { ok: true; view: JournalView } | { ok: false; message: string }
 

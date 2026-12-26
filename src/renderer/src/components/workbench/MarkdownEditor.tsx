@@ -129,6 +129,8 @@ interface MarkdownEditorProps {
   compact?: boolean
   /** Page-owned status and actions shown at the right of the compact toolbar. */
   toolbarExtra?: React.ReactNode
+  /** Page-owned controls shown right before the save status in the compact toolbar. */
+  toolbarBeforeSave?: React.ReactNode
   /** Page-owned controls at the left of the compact toolbar. */
   toolbarLead?: React.ReactNode
   /**
@@ -169,6 +171,7 @@ function MarkdownEditorSession({
   tabId,
   compact,
   toolbarExtra,
+  toolbarBeforeSave,
   toolbarLead,
   embedded = compact,
   onRecordDateClick,
@@ -1370,6 +1373,7 @@ function MarkdownEditorSession({
       <EditorToolbar
         tabId={tabId}
         compact={compact}
+        beforeSave={toolbarBeforeSave}
         extra={
           <>
             {editor && !hydrationPending && (
