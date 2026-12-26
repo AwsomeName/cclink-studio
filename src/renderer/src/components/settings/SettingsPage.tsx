@@ -1142,9 +1142,7 @@ export function SettingsPage({
       {activeSection === 'model-usage' && (
         <>
           <ModelUsageSettings onOpenRuntimeQuota={() => navigateSettings('compute-slots')} />
-          <WebSearchUsageSection
-            onOpenSettings={() => navigateSettings('connections', 'web-search')}
-          />
+          <WebSearchUsageSection onOpenSettings={() => navigateSettings('search-service')} />
         </>
       )}
 

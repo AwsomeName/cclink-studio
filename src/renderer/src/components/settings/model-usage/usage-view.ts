@@ -67,3 +67,36 @@ export function activityStreak(days: UsageGroup[], endDate: string) {
   for (let date = endDate; active.has(date); date = nextDate(date, -1)) n++
   return n
 }
+
+/**
+ * Share of cache-read tokens out of total input context (`input + cacheRead + cacheWrite`).
+ * Returns null when required fields are missing or denominator is zero.
+ */
+export function cacheReadShare(tokens: UsageTotals['tokens']): number | null {
+  const input = tokens.input.value
+  const cacheRead = tokens.cacheRead.value
+  if (input === null || cacheRead === null) return null
+  const cacheWrite = tokens.cacheWrite.value ?? 0
+  const denom = input + cacheRead + cacheWrite
+  if (denom <= 0) return null
+  return (cacheRead / denom) * 100
+}
+
+export type DatePreset = 'today' | 'week' | 'month' | '30'
+
+export function presetStartDate(kind: DatePreset, today: string): string {
+  if (kind === 'today') return today
+  if (kind === 'month') return `${today.slice(0, 7)}-01`
+  if (kind === 'week') {
+    return nextDate(today, -((new Date(`${today}T12:00:00+08:00`).getUTCDay() + 6) % 7))
+  }
+  return nextDate(today, -29)
+}
+
+export function activeDatePreset(from: string, to: string, today: string): DatePreset | null {
+  if (to !== today) return null
+  for (const kind of ['today', 'week', 'month', '30'] as const) {
+    if (from === presetStartDate(kind, today)) return kind
+  }
+  return null
+}

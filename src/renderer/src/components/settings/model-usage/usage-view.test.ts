@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { dateAt, dayCoverage, midnight, nextDate, periodKey } from './usage-view'
-import type { UsagePeriod } from '@shared/model-usage'
+import {
+  activeDatePreset,
+  cacheReadShare,
+  dateAt,
+  dayCoverage,
+  midnight,
+  nextDate,
+  periodKey,
+} from './usage-view'
+import type { UsagePeriod, UsageTotals } from '@shared/model-usage'
 it('uses Beijing boundaries across midnight and Monday weeks', () => {
   expect(dateAt(Date.parse('2026-11-05T16:00:00Z'))).toBe('2026-11-06')
   expect(nextDate('2026-10-31')).toBe('2026-11-01')
@@ -31,5 +39,39 @@ describe('truthful activity coverage', () => {
         'local',
       ),
     ).toBe('partial')
+  })
+})
+
+describe('cacheReadShare and activeDatePreset', () => {
+  const mkTokens = (
+    input: number | null,
+    cacheRead: number | null,
+    cacheWrite: number | null,
+  ): UsageTotals['tokens'] => ({
+    input: { value: input, missingCalls: 0 },
+    output: { value: 100, missingCalls: 0 },
+    cacheRead: { value: cacheRead, missingCalls: 0 },
+    cacheWrite: { value: cacheWrite, missingCalls: 0 },
+    thinking: { value: 0, missingCalls: 0 },
+  })
+
+  it('includes cacheWrite in denominator and returns null on missing or zero totals', () => {
+    const share = cacheReadShare(mkTokens(25_679_633, 818_525_393, 6_560_102))
+    expect(share).not.toBeNull()
+    expect(share!.toFixed(1)).toBe('96.2')
+    expect(cacheReadShare(mkTokens(0, 1_000_000, 100_000_000))!.toFixed(1)).toBe('1.0')
+    expect(cacheReadShare(mkTokens(null, 100, 0))).toBeNull()
+    expect(cacheReadShare(mkTokens(100, null, 0))).toBeNull()
+    expect(cacheReadShare(mkTokens(0, 0, 0))).toBeNull()
+  })
+
+  it('detects active date preset accurately', () => {
+    const today = '2026-12-27'
+    expect(activeDatePreset('2026-12-27', today, today)).toBe('today')
+    expect(activeDatePreset('2026-12-21', today, today)).toBe('week')
+    expect(activeDatePreset('2026-12-01', today, today)).toBe('month')
+    expect(activeDatePreset('2026-11-28', today, today)).toBe('30')
+    expect(activeDatePreset('2026-11-01', today, today)).toBeNull()
+    expect(activeDatePreset('2026-11-28', '2026-12-26', today)).toBeNull()
   })
 })
