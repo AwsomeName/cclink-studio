@@ -1105,7 +1105,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       },
     }))
     if (sessionId) {
-      clearPendingRefresh(sessionId)
+      clearPendingRefresh(sessionId, true)
       if (afterSend) void get().readAfterSend(sessionId)
       else void get().loadSession(sessionId)
     }
@@ -1173,7 +1173,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     for (const entry of get().localSends[sessionId] ?? []) clearTimeout(entry.timer)
     for (const mount of terminalMountKeys(get().terminalMounts[sessionId]))
       void window.cclinkStudio.terminal.access({ action: 'revoke', mount }).catch(() => undefined)
-    clearPendingRefresh(sessionId)
+    clearPendingRefresh(sessionId, true)
     const ticket = (readsStarted.get(sessionId) ?? 0) + 1
     readsStarted.set(sessionId, ticket)
     readsLanded.set(sessionId, ticket)
@@ -1434,7 +1434,7 @@ let started = false
 const pending = new Map<string, ReturnType<typeof setTimeout>>()
 const pendingDelay = new Map<string, number>()
 const refreshing = new Set<string>()
-const dirty = new Set<string>()
+const dirty = new Map<string, boolean>()
 const workspaceListInFlight = new Map<string, () => boolean>()
 const workspaceListDirty = new Set<string>()
 
@@ -1443,10 +1443,11 @@ const BACKGROUND_OPENED_REFRESH_MS = 2000
 const LISTED_ACTIVITY_REFRESH_MS = 1000
 const BACKGROUND_ACTIVITY_REFRESH_MS = 3000
 
-function clearPendingRefresh(sessionId: string): void {
+function clearPendingRefresh(sessionId: string, dropDirty = false): void {
   clearTimeout(pending.get(sessionId))
   pending.delete(sessionId)
   pendingDelay.delete(sessionId)
+  if (dropDirty) dirty.delete(sessionId)
 }
 
 function isForegroundCodexHostSession(state: CodexHostSessionState, sessionId: string): boolean {
@@ -1482,7 +1483,8 @@ function isInActiveCodexHostWorkspace(state: CodexHostSessionState, sessionId: s
 }
 
 function scheduleWorkspaceListRefresh(key: string, ref: RemoteWorkspaceRef): void {
-  if (workspaceListInFlight.has(key)) {
+  const inFlight = workspaceListInFlight.get(key)
+  if (inFlight && inFlight()) {
     workspaceListDirty.add(key)
     return
   }
@@ -1523,7 +1525,7 @@ function scheduleWorkspaceListRefresh(key: string, ref: RemoteWorkspaceRef): voi
  */
 function scheduleSessionRefresh(sessionId: string, urgent = false): void {
   if (refreshing.has(sessionId)) {
-    dirty.add(sessionId)
+    dirty.set(sessionId, Boolean(dirty.get(sessionId) || urgent))
     return
   }
   const opened = (state: CodexHostSessionState): boolean =>
@@ -1544,7 +1546,7 @@ function scheduleSessionRefresh(sessionId: string, urgent = false): void {
   if (pending.has(sessionId)) {
     // Promote an already-scheduled slow background timer when an urgent/foreground event arrives.
     if ((pendingDelay.get(sessionId) ?? delay) <= delay) return
-    clearPendingRefresh(sessionId)
+    clearPendingRefresh(sessionId, true)
   }
   pendingDelay.set(sessionId, delay)
   pending.set(
@@ -1560,7 +1562,8 @@ function scheduleSessionRefresh(sessionId: string, urgent = false): void {
         opened(store) ? store.loadSession(sessionId, true) : store.refreshActivity(sessionId)
       ).finally(() => {
         refreshing.delete(sessionId)
-        if (dirty.delete(sessionId)) scheduleSessionRefresh(sessionId)
+        const nextUrgent = dirty.get(sessionId)
+        if (dirty.delete(sessionId)) scheduleSessionRefresh(sessionId, Boolean(nextUrgent))
       })
     }, delay),
   )
@@ -1644,11 +1647,11 @@ export function startCodexHostSessionSync(): void {
           listTicket(key)
         }
       for (const id of selectedOnMachine) {
-        clearPendingRefresh(id)
+        clearPendingRefresh(id, true)
         readsLanded.set(id, (readsStarted.get(id) ?? 0) + 1)
       }
       for (const view of Object.values(store.views)) {
-        if (view.session.machineId === event.machineId) clearPendingRefresh(view.session.id)
+        if (view.session.machineId === event.machineId) clearPendingRefresh(view.session.id, true)
       }
     }
     useCodexHostSessionStore.setState((state) => ({
@@ -1700,7 +1703,7 @@ export function startCodexHostSessionSync(): void {
         }
       }
       for (const id of selectedOnMachine) {
-        clearPendingRefresh(id)
+        clearPendingRefresh(id, true)
         readsLanded.set(id, (readsStarted.get(id) ?? 0) + 1)
         void store.loadSession(id, true)
       }

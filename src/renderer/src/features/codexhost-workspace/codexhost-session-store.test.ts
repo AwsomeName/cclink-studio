@@ -1038,6 +1038,34 @@ describe('CodexHost session store', () => {
       await vi.advanceTimersByTimeAsync(150)
       expect(readSession).toHaveBeenCalledTimes(1)
 
+      // If an urgent event arrives while a background read is already in flight, the follow-up keeps urgent (150ms).
+      readSession.mockClear()
+      let releaseRead!: () => void
+      readSession.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseRead = () => resolve({ success: true as const, value: view(0) })
+          }),
+      )
+      emitChanged({
+        machineId: ref.endpointId,
+        link: 'online',
+        sessionIds: ['th1'],
+        contentOnly: true,
+      })
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(readSession).toHaveBeenCalledTimes(1)
+      emitChanged({
+        machineId: ref.endpointId,
+        link: 'online',
+        sessionIds: ['th1'],
+        contentOnly: true,
+        urgent: true,
+      })
+      releaseRead()
+      await vi.advanceTimersByTimeAsync(150)
+      expect(readSession).toHaveBeenCalledTimes(2)
+
       // Returning to the CodexHost workspace promotes a pending background refresh to foreground 150ms.
       readSession.mockClear()
       emitChanged({
