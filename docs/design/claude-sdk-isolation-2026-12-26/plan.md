@@ -1,6 +1,7 @@
 # Claude Agent SDK 隔离按需加载（方案 2B）分阶段改造清单
 
-- 对应 ADR：[ADR 0093](../../decisions/0093-isolated-managed-claude-sdk-worker.md)（`proposed`）
+- 对应 ADR：[ADR 0093](../../decisions/0093-isolated-managed-claude-sdk-worker.md)（`accepted`）
+- 当前状态：阶段 1–5 工程实施、Studio 代理与 `npmmirror` 回落、及自动化门禁已提交本地 `main`；产品完成仍待下述 5 项真人端到端验收全部通过。
 - 日期：2026-12-26
 - 目标：在不随 Studio 打包分发 `@anthropic-ai/claude-agent-sdk` 的前提下，通过独立子进程隔离运行、主动缺失提示一键安装以及 5 层路径与沙箱隔离，完整保留内置 Claude、本机 Claude（含 Claude 桌面版）和 `chatcc-agent` 的全部能力。
 
@@ -21,6 +22,7 @@
 ## 二、分阶段实施清单
 
 > **前置门禁**：
+>
 > 1. 用户正式确认 [ADR 0093](../../decisions/0093-isolated-managed-claude-sdk-worker.md) 后再开始工程编码；
 > 2. 阶段 4（主动提示条与组件管理 UI 改版）实施前，必须先按产品交付纪律提交界面逻辑与可查看原型并获确认。
 

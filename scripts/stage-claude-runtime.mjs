@@ -24,7 +24,6 @@ import { fileURLToPath } from 'node:url'
 const execFileAsync = promisify(execFile)
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const projectRoot = resolve(scriptDir, '..')
-const requireFromProject = createRequire(join(projectRoot, 'package.json'))
 const SUPPORTED_ARCHES = new Set(['arm64', 'x64'])
 const MANIFEST_SCHEMA_VERSION = 1
 
@@ -103,12 +102,18 @@ function platformPackageName(arch) {
 }
 
 function resolveSdkMetadata() {
-  const sdkMainPath = requireFromProject.resolve('@anthropic-ai/claude-agent-sdk')
-  const sdkRoot = dirname(sdkMainPath)
-  return {
-    sdkPackageJsonPath: join(sdkRoot, 'package.json'),
-    requireFromSdk: createRequire(sdkMainPath),
+  const explicitSdkPath = process.env.CCLINK_CLAUDE_SDK_PATH?.trim()
+  if (explicitSdkPath) {
+    const sdkMainPath = resolve(explicitSdkPath)
+    const sdkRoot = dirname(sdkMainPath)
+    return {
+      sdkPackageJsonPath: join(sdkRoot, 'package.json'),
+      requireFromSdk: createRequire(sdkMainPath),
+    }
   }
+  throw new Error(
+    'ADR 0093 已移除仓库内置 @anthropic-ai/claude-agent-sdk；请通过 CCLINK_CLAUDE_SDK_PATH 指定已安装的 sdk.mjs 路径',
+  )
 }
 
 async function resolveSourceRuntime(arch, sdk) {

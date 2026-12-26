@@ -34,6 +34,11 @@ try {
   let page = await openPanel()
   const row = page.locator('.rd-agent')
   await row.getByText('未开启').waitFor()
+  // ADR 0093: blank profile starts without claude-sdk; install the 1MB SDK via the proactive prompt first.
+  const sdkNotice = row.locator('.rd-sdk-notice')
+  await sdkNotice.getByText('远程使用 Claude 需补充 1 MB 组件').waitFor()
+  await sdkNotice.getByRole('button', { name: '补充下载 (1MB)' }).click()
+  await sdkNotice.waitFor({ state: 'hidden', timeout: 60_000 })
   await shot(page, '1-off')
   await row.getByRole('switch').click()
   const confirm = page.getByRole('alertdialog', { name: '确认开启远程访问' })

@@ -555,6 +555,7 @@ export function ComponentManagementSettings({
                 row.managerKind === 'claude' && claudeStatus?.selection.source === 'managed'
               const needsSdkOnly =
                 row.managerKind === 'claude' &&
+                managedClaudeStatus?.health === 'healthy' &&
                 Boolean(managedClaudeStatus?.installedVersions?.length) &&
                 claudeSdkStatus !== null &&
                 claudeSdkStatus.health !== 'healthy'

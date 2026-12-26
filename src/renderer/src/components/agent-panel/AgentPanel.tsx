@@ -1304,7 +1304,7 @@ export function LocalAgentPanelController({
                               showToast(
                                 needsBundle
                                   ? '内置 Claude 已安装并启用'
-                                  : 'Claude 适配组件已安装，可直接发送消息',
+                                  : 'Claude 连接组件已安装，可直接发送消息',
                                 'success',
                               )
                             } else if (result?.error) {

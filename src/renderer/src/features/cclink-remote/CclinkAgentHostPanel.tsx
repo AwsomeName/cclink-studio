@@ -28,6 +28,8 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
   const status = useAgentHostStatus()
   const claudeSdk = useClaudeComponentStatusStore((s) => s.claudeSdk)
   const sdkBusy = useClaudeComponentStatusStore((s) => s.sdkBusy)
+  const runtimeBusy = useClaudeComponentStatusStore((s) => s.runtimeBusy)
+  const claudeBusy = sdkBusy || runtimeBusy
   const refreshClaudeSdk = useClaudeComponentStatusStore((s) => s.refresh)
   const installClaudeSdk = useClaudeComponentStatusStore((s) => s.installSdk)
   const setStatus = (next: CclinkAgentHostStatus): void =>
@@ -127,7 +129,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
           <button
             type="button"
             className="settings-secondary-btn"
-            disabled={sdkBusy}
+            disabled={claudeBusy}
             onClick={() => {
               void installClaudeSdk(claudeSdk.health === 'damaged').then((result) => {
                 if (!result) return
@@ -144,7 +146,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
               })
             }}
           >
-            {sdkBusy
+            {claudeBusy
               ? claudeSdk.progress?.percent != null
                 ? `下载中 ${claudeSdk.progress.percent}%`
                 : '下载中…'
