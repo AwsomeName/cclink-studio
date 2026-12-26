@@ -1389,6 +1389,7 @@ async function main() {
               roleAction: box('[data-agent-action="role"]'),
               permissionAction: box('[data-agent-action="permissionMode"]'),
               contextUsageAction: box('[data-agent-action="contextUsage"]'),
+              modelPickerAction: box('[data-agent-action="modelPicker"]'),
               runtimeAction: box('[data-agent-action="runtime"]'),
             },
           }
@@ -1398,22 +1399,44 @@ async function main() {
           JSON.stringify(local.landmarks) === JSON.stringify(remote.landmarks),
           `${variant} local/remote landmark order differs`,
         )
+        const localOnlyActions = new Set(['modelPicker', 'contextUsage'])
         assert(
-          JSON.stringify(local.actions) === JSON.stringify(remote.actions),
-          `${variant} local/remote capabilities differ`,
+          local.actions.includes('modelPicker'),
+          `${variant} local panel is missing modelPicker action`,
         )
+        assert(
+          local.actions.includes('contextUsage'),
+          `${variant} local panel is missing contextUsage action`,
+        )
+        assert(
+          !remote.actions.includes('modelPicker'),
+          `${variant} remote panel should not expose local modelPicker action`,
+        )
+        assert(
+          !remote.actions.includes('contextUsage'),
+          `${variant} remote panel should hide unreported contextUsage placeholder`,
+        )
+        const sharedLocalActions = local.actions.filter((action) => !localOnlyActions.has(action))
+        assert(
+          JSON.stringify(sharedLocalActions) === JSON.stringify(remote.actions),
+          `${variant} local/remote capabilities differ: local=${JSON.stringify(sharedLocalActions)} remote=${JSON.stringify(remote.actions)}`,
+        )
+        const sharedBoxKeys = [
+          'header',
+          'composer',
+          'actionBar',
+          'primaryAction',
+          'addContextAction',
+          'roleAction',
+          'permissionAction',
+          'runtimeAction',
+        ]
         for (const [runtime, panel] of Object.entries({ local, remote })) {
-          for (const key of [
-            'header',
-            'composer',
-            'actionBar',
-            'primaryAction',
-            'addContextAction',
-            'roleAction',
-            'permissionAction',
-            'contextUsageAction',
-            'runtimeAction',
-          ]) {
+          const keys =
+            runtime === 'local'
+              ? [...sharedBoxKeys, 'contextUsageAction', 'modelPickerAction']
+              : sharedBoxKeys
+          for (const key of keys) {
             const box = panel.boxes[key]
             assert(box && box.width > 0 && box.height > 0, `${variant} ${runtime} ${key} is hidden`)
             assert(
