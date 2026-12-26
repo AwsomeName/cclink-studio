@@ -53,6 +53,7 @@ export type PublishingBodyVerifyResult = PlatformBodyVerifyResult
 
 export interface PublishingAdapterLike {
   documentGeneration(page: Page): number
+  isPlatformAvailable?(adapterId: PublishingPlatformId): boolean
   probe(
     page: Page,
     fields?: ArticlePublishingState['fields'],
@@ -161,14 +162,32 @@ function safePageUrl(page: Page): string {
   }
 }
 
-function createUnsupportedBodyVerify(): PublishingBodyVerifyResult {
+function createUnsupportedBodyVerify(
+  textEvidence = '当前页面不是受支持的平台页面，未核验正文',
+): PublishingBodyVerifyResult {
   return {
     matches: false,
     textMatches: false,
-    textEvidence: '当前页面不是受支持的平台页面，未核验正文',
+    textEvidence,
     expectedImages: 0,
     actualImages: 0,
     images: [],
+  }
+}
+
+const UNAVAILABLE_PACK_MESSAGE = '官方文章发布适配包未安装或未通过校验'
+
+function createUnavailablePlatformAdapter(
+  platformId: PublishingPlatformId,
+): RegisteredPlatformAdapter {
+  return {
+    platformId,
+    probe: async (page) => ({
+      ...createUnsupportedPageProbe(platformId, safePageUrl(page)),
+      publicationBlocker: UNAVAILABLE_PACK_MESSAGE,
+    }),
+    probeDraftList: async () => createUnsupportedDraftListProbe(platformId),
+    verifyBody: async () => createUnsupportedBodyVerify(UNAVAILABLE_PACK_MESSAGE),
   }
 }
 
@@ -182,6 +201,9 @@ export function bindPublishingAdapter(
 ): PublishingAdapterLike {
   return {
     documentGeneration: (page) => adapter.documentGeneration(page),
+    isPlatformAvailable: adapter.isPlatformAvailable
+      ? () => adapter.isPlatformAvailable!(adapterId)
+      : undefined,
     probe: (page, fields, draftId, assets) =>
       adapter.probe(page, fields, draftId, assets, adapterId),
     probeDraftList: (page) => adapter.probeDraftList(page, adapterId),
@@ -193,8 +215,17 @@ export function bindPublishingAdapter(
   }
 }
 
+export interface PublishingAdapterRegistryOptions {
+  /** Whether to fall back to in-repo built-in adapters when no external pack is active. Defaults to true. */
+  readonly builtinFallback?: boolean
+}
+
 export class PublishingAdapterRegistry {
+  private readonly builtinFallbackEnabled: boolean
   private readonly builtinAdapters: Readonly<
+    Partial<Record<PublishingPlatformId, RegisteredPlatformAdapter>>
+  >
+  private readonly unavailableAdapters: Readonly<
     Record<PublishingPlatformId, RegisteredPlatformAdapter>
   >
   private readonly overrideAdapters: Readonly<
@@ -211,30 +242,47 @@ export class PublishingAdapterRegistry {
         Omit<RegisteredPlatformAdapter, 'platformId'> & { platformId?: PublishingPlatformId }
       >
     >,
+    options: PublishingAdapterRegistryOptions = {},
   ) {
-    const bilibili = new BilibiliPlatformAdapter()
-    const toutiao = new ToutiaoPlatformAdapter()
-    const weibo = new WeiboPlatformAdapter()
-    const jike = new JikePlatformAdapter()
-    const xiaohongshu = new XiaohongshuPublishingAdapter()
-    const juejin = new JuejinPlatformAdapter()
-    const csdn = new CsdnPlatformAdapter()
-    const zhihu = new ZhihuPlatformAdapter()
+    this.builtinFallbackEnabled = options.builtinFallback ?? true
+    this.unavailableAdapters = {
+      bilibili: createUnavailablePlatformAdapter('bilibili'),
+      toutiao: createUnavailablePlatformAdapter('toutiao'),
+      weibo: createUnavailablePlatformAdapter('weibo'),
+      jike: createUnavailablePlatformAdapter('jike'),
+      xiaohongshu: createUnavailablePlatformAdapter('xiaohongshu'),
+      juejin: createUnavailablePlatformAdapter('juejin'),
+      zhihu: createUnavailablePlatformAdapter('zhihu'),
+      csdn: createUnavailablePlatformAdapter('csdn'),
+    }
 
-    this.builtinAdapters = {
-      bilibili,
-      toutiao,
-      weibo,
-      jike,
-      xiaohongshu: {
-        platformId: 'xiaohongshu',
-        probe: (page) => xiaohongshu.probe(page),
-        probeDraftList: (page) => xiaohongshu.probeDraftList(page),
-        verifyBody: (page, html) => xiaohongshu.verifyBody(page, html),
-      },
-      juejin,
-      zhihu,
-      csdn,
+    if (this.builtinFallbackEnabled) {
+      const bilibili = new BilibiliPlatformAdapter()
+      const toutiao = new ToutiaoPlatformAdapter()
+      const weibo = new WeiboPlatformAdapter()
+      const jike = new JikePlatformAdapter()
+      const xiaohongshu = new XiaohongshuPublishingAdapter()
+      const juejin = new JuejinPlatformAdapter()
+      const csdn = new CsdnPlatformAdapter()
+      const zhihu = new ZhihuPlatformAdapter()
+
+      this.builtinAdapters = {
+        bilibili,
+        toutiao,
+        weibo,
+        jike,
+        xiaohongshu: {
+          platformId: 'xiaohongshu',
+          probe: (page) => xiaohongshu.probe(page),
+          probeDraftList: (page) => xiaohongshu.probeDraftList(page),
+          verifyBody: (page, html) => xiaohongshu.verifyBody(page, html),
+        },
+        juejin,
+        zhihu,
+        csdn,
+      }
+    } else {
+      this.builtinAdapters = {}
     }
 
     const mappedOverrides: Partial<Record<PublishingPlatformId, RegisteredPlatformAdapter>> = {}
@@ -249,6 +297,22 @@ export class PublishingAdapterRegistry {
     this.overrideAdapters = mappedOverrides
   }
 
+  hasBuiltinFallback(): boolean {
+    return this.builtinFallbackEnabled
+  }
+
+  isPlatformAvailable(adapterId: PublishingPlatformId): boolean {
+    return Boolean(
+      this.overrideAdapters[adapterId] ??
+      this.externalPackAdapters[adapterId] ??
+      this.builtinAdapters[adapterId],
+    )
+  }
+
+  getAvailablePlatformIds(): PublishingPlatformId[] {
+    return PLATFORM_IDS.filter((id) => this.isPlatformAvailable(id))
+  }
+
   /** Atomically swaps in verified external official pack adapters (called only when idle). */
   setExternalPackAdapters(
     adapters: Readonly<Partial<Record<PublishingPlatformId, RegisteredPlatformAdapter>>>,
@@ -256,7 +320,7 @@ export class PublishingAdapterRegistry {
     this.externalPackAdapters = { ...adapters }
   }
 
-  /** Clears external pack adapters, falling back to built-in adapters. */
+  /** Clears external pack adapters, falling back to built-in adapters when enabled. */
   clearExternalPackAdapters(): void {
     this.externalPackAdapters = {}
   }
@@ -265,7 +329,8 @@ export class PublishingAdapterRegistry {
     return (
       this.overrideAdapters[adapterId] ??
       this.externalPackAdapters[adapterId] ??
-      this.builtinAdapters[adapterId]
+      this.builtinAdapters[adapterId] ??
+      this.unavailableAdapters[adapterId]
     )
   }
 
@@ -307,6 +372,10 @@ export class PublishingAdapter implements PublishingAdapterLike {
 
   documentGeneration(page: Page): number {
     return this.documentTracker.getGeneration(page)
+  }
+
+  isPlatformAvailable(adapterId: PublishingPlatformId): boolean {
+    return this.registry.isPlatformAvailable(adapterId)
   }
 
   probe(

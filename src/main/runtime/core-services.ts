@@ -46,6 +46,15 @@ import {
 import { createWebServiceStartupFailure } from '../diagnostics/web-service-startup-error'
 import { webAffairsIpcEvents } from '../../shared/web-affairs/web-affair'
 import { ArticlePublishingService } from '../article-publishing/article-publishing-service'
+import {
+  getDefaultPublishingAdapterRegistry,
+  PublishingAdapter,
+} from '../article-publishing/publishing-adapter'
+import { OfficialPublishingPackManager } from '../article-publishing/pack/pack-manager'
+import {
+  bootstrapOfficialPublishingPack,
+  resolveOfficialPackVerifyOptions,
+} from '../article-publishing/pack/pack-bootstrap'
 import { ImageResearchService } from '../image-research/image-research-service'
 import { registerArticlePublishingIpc } from '../article-publishing/article-publishing-ipc'
 import { registerWechatIPC } from '../ipc/wechat-ipc'
@@ -1832,15 +1841,49 @@ export async function bootstrapMainProcessServices(
   )
   console.log('[CCLink Studio] 事务 IPC 已注册')
 
+  const sharedPublishingRegistry = getDefaultPublishingAdapterRegistry()
+  runtime.publishingAdapter = new PublishingAdapter(sharedPublishingRegistry)
   runtime.articlePublishingService =
     runtime.fileService && runtime.webAffairService
-      ? new ArticlePublishingService(runtime.fileService, runtime.webAffairService, undefined, {
-          getAgentBridge: () => runtime.agentBridge,
-          getBrowserManager: () => runtime.browserManager,
-          getBrowserTaskRuntime: () => runtime.browserTaskRuntime,
-          getPlaywrightBridge: () => runtime.playwrightBridge,
-        })
+      ? new ArticlePublishingService(
+          runtime.fileService,
+          runtime.webAffairService,
+          undefined,
+          {
+            getAgentBridge: () => runtime.agentBridge,
+            getBrowserManager: () => runtime.browserManager,
+            getBrowserTaskRuntime: () => runtime.browserTaskRuntime,
+            getPlaywrightBridge: () => runtime.playwrightBridge,
+          },
+          undefined,
+          runtime.publishingAdapter,
+        )
       : null
+  void resolveOfficialPackVerifyOptions({
+    isPackaged: app.isPackaged,
+    hostVersion: app.getVersion(),
+    env: process.env,
+  })
+    .then((verifyOptions) => {
+      const packManager = new OfficialPublishingPackManager({
+        registry: sharedPublishingRegistry,
+        verifyOptions,
+        isBusy: () => runtime.articlePublishingService?.hasActiveRuntimes() ?? false,
+      })
+      runtime.officialPublishingPackManager = packManager
+      runtime.officialPublishingPackIdleUnsubscribe =
+        runtime.articlePublishingService?.onIdle(() => {
+          packManager.applyPendingIfIdle()
+        }) ?? null
+      return bootstrapOfficialPublishingPack({
+        manager: packManager,
+        userDataPath: app.getPath('userData'),
+        env: process.env,
+      })
+    })
+    .catch((error) => {
+      console.warn('[ArticlePublishingPack] 外置适配包初始化失败，保持默认回退:', error)
+    })
   registerArticlePublishingIpc(
     () => runtime.articlePublishingService,
     () => runtime.workspaceStateService,
@@ -2234,9 +2277,13 @@ export async function shutdownMainProcessServices(
     runtime.terminalExecutionEventUnsubscribe = null
   })
   await runShutdownStep('TerminalSessionRegistry', () => runtime.terminalSessionRegistry?.clear())
-  await runShutdownStep('ArticlePublishingService', () =>
-    runtime.articlePublishingService?.dispose(),
-  )
+  await runShutdownStep('ArticlePublishingService', () => {
+    runtime.officialPublishingPackIdleUnsubscribe?.()
+    runtime.officialPublishingPackIdleUnsubscribe = null
+    runtime.officialPublishingPackManager = null
+    runtime.publishingAdapter = null
+    runtime.articlePublishingService?.dispose()
+  })
   await runShutdownStep('ImageResearchService', () => runtime.imageResearchService?.dispose())
   await runShutdownStep('WebAffairService', () => runtime.webAffairService?.flush())
   await runShutdownStep('WebResourceService', () => runtime.webResourceService?.flush())

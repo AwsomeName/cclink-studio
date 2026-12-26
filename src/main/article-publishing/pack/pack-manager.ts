@@ -1,4 +1,5 @@
 import type { PublishingAdapterRegistry } from '../publishing-adapter'
+import type { PublishingPlatformId } from '../publishing-page-types'
 import type {
   LoadedOfficialPublishingPack,
   LoadOfficialPublishingPackResult,
@@ -9,7 +10,8 @@ import type {
 import { verifyAndLoadOfficialPackFromDir } from './pack-loader'
 
 export interface OfficialPublishingPackStatusSnapshot {
-  readonly source: 'builtin' | 'external-pack'
+  readonly source: 'builtin' | 'external-pack' | 'none'
+  readonly availablePlatforms: readonly PublishingPlatformId[]
   readonly activeManifest: OfficialPublishingPackManifest | null
   readonly pendingVersion: string | null
   readonly lastError: {
@@ -39,8 +41,14 @@ export class OfficialPublishingPackManager {
   constructor(private readonly options: OfficialPublishingPackManagerOptions) {}
 
   getStatus(): OfficialPublishingPackStatusSnapshot {
+    const source = this.activePack
+      ? 'external-pack'
+      : this.options.registry.hasBuiltinFallback()
+        ? 'builtin'
+        : 'none'
     return {
-      source: this.activePack ? 'external-pack' : 'builtin',
+      source,
+      availablePlatforms: this.options.registry.getAvailablePlatformIds(),
       activeManifest: this.activePack?.manifest ?? null,
       pendingVersion: this.pendingPack?.manifest.version ?? null,
       lastError: this.lastError,

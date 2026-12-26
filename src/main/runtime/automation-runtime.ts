@@ -119,6 +119,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
           async (attemptId) =>
             runtime.articlePublishingService?.awaitBrowserRuntimeConvergence(attemptId),
           runtime.browserManager,
+          runtime.publishingAdapter ?? undefined,
         )
       : null
 

@@ -144,6 +144,7 @@ interface ActivePublishingRuntime {
 
 export class ArticlePublishingService {
   private readonly activeRuntimes = new Map<string, ActivePublishingRuntime>()
+  private readonly idleListeners = new Set<() => void>()
   private readonly latestPageRuntimeIdentities = new Map<
     string,
     BrowserPageRuntimeBindingIdentity
@@ -168,12 +169,36 @@ export class ArticlePublishingService {
       new CsdnDraftRecoveryCoordinator(bindPublishingAdapter(this.adapter, 'csdn'))
   }
 
+  hasActiveRuntimes(): boolean {
+    return this.activeRuntimes.size > 0
+  }
+
+  onIdle(listener: () => void): () => void {
+    this.idleListeners.add(listener)
+    return () => {
+      this.idleListeners.delete(listener)
+    }
+  }
+
+  private removeActiveRuntime(attemptId: string): void {
+    const existed = this.activeRuntimes.delete(attemptId)
+    if (!existed || this.activeRuntimes.size > 0) return
+    for (const listener of [...this.idleListeners]) {
+      try {
+        listener()
+      } catch {
+        // Idle hooks (e.g. pending official pack swap) must never disrupt runtime cleanup.
+      }
+    }
+  }
+
   dispose(): void {
     if (this.watchdogTimer) clearInterval(this.watchdogTimer)
     this.watchdogTimer = null
     for (const dispose of this.runtimeDisposers.splice(0)) dispose()
     this.runtimeObserversInstalled = false
     this.activeRuntimes.clear()
+    this.idleListeners.clear()
     this.latestPageRuntimeIdentities.clear()
     this.runtimeRebindQueues.clear()
   }
@@ -1127,7 +1152,7 @@ export class ArticlePublishingService {
           terminalIdentity,
           terminal,
         ).finally(() => {
-          this.activeRuntimes.delete(attempt.id)
+          this.removeActiveRuntime(attempt.id)
         })
         return terminalReconciliation
       }
@@ -1907,7 +1932,7 @@ export class ArticlePublishingService {
       attempt.launchOperationId !== runtime.launchOperationId ||
       !['running-ai', 'checking-runtime'].includes(attempt.status)
     ) {
-      this.activeRuntimes.delete(runtime.attemptId)
+      this.removeActiveRuntime(runtime.attemptId)
       return
     }
 
@@ -2331,6 +2356,16 @@ export class ArticlePublishingService {
     if (publishing.adapterId === 'xiaohongshu') {
       return invalid('小红书禁止自动化投稿；Studio 已停用该平台任务的启动与续接')
     }
+    if (this.adapter.isPlatformAvailable?.(publishing.adapterId ?? 'csdn') === false) {
+      return {
+        success: false,
+        error: {
+          code: 'SERVICE_UNAVAILABLE',
+          message:
+            '官方文章发布适配包未安装或未通过校验，无法启动该平台发布任务（历史记录仍可只读查看）',
+        },
+      }
+    }
     let preview = await this.buildPreview(
       publishing.source.markdownPath,
       parsed.data.workspaceRef.path,
@@ -2509,6 +2544,16 @@ export class ArticlePublishingService {
     if (!validated.success) return validated
     const { affair, attempt } = validated.data
     const publishing = affair.articlePublishing!
+    if (this.adapter.isPlatformAvailable?.(publishing.adapterId ?? 'csdn') === false) {
+      return {
+        success: false,
+        error: {
+          code: 'SERVICE_UNAVAILABLE',
+          message:
+            '官方文章发布适配包未安装或未通过校验，无法重新读取该平台发布结果（历史记录仍可只读查看）',
+        },
+      }
+    }
     const manager = this.runtimeDependencies?.getBrowserManager()
     const bridge = this.runtimeDependencies?.getPlaywrightBridge()
     if (
@@ -2685,7 +2730,7 @@ export class ArticlePublishingService {
           agentRunId: runtime.agentRunId,
         })
       })
-      this.activeRuntimes.delete(runtime.attemptId)
+      this.removeActiveRuntime(runtime.attemptId)
     }
     return this.webAffairService.reconcileArticlePublishingRuntime({
       ...this.runtimeCommandIdentity(validated.data.attempt, workspaceId, rawInput.affairId),

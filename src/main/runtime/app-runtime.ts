@@ -41,6 +41,8 @@ import type { WebResourceService } from '../web-resources/web-resource-service'
 import type { AgentWebResourceLaunchCoordinator } from '../web-resources/agent-web-resource-launch-coordinator'
 import type { WebAffairService } from '../web-affairs/web-affair-service'
 import type { ArticlePublishingService } from '../article-publishing/article-publishing-service'
+import type { PublishingAdapter } from '../article-publishing/publishing-adapter'
+import type { OfficialPublishingPackManager } from '../article-publishing/pack/pack-manager'
 import type { ImageResearchService } from '../image-research/image-research-service'
 import type { HardwareService } from '../hardware/hardware-service'
 import type { CadConversionService } from '../cad/cad-conversion-service'
@@ -150,6 +152,9 @@ export interface CclinkStudioRuntimeState {
   webServiceStartupFailures: Partial<Record<WebServiceName, WebServiceStartupFailure>>
   agentWebResourceLaunchCoordinator: AgentWebResourceLaunchCoordinator | null
   webAffairService: WebAffairService | null
+  publishingAdapter: PublishingAdapter | null
+  officialPublishingPackManager: OfficialPublishingPackManager | null
+  officialPublishingPackIdleUnsubscribe: (() => void) | null
   articlePublishingService: ArticlePublishingService | null
   imageResearchService: ImageResearchService | null
   hardwareService: HardwareService | null
@@ -270,6 +275,9 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     webServiceStartupFailures: {},
     agentWebResourceLaunchCoordinator: null,
     webAffairService: null,
+    publishingAdapter: null,
+    officialPublishingPackManager: null,
+    officialPublishingPackIdleUnsubscribe: null,
     articlePublishingService: null,
     imageResearchService: null,
     hardwareService: null,
