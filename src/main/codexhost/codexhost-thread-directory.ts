@@ -1,5 +1,5 @@
 import { inspectHandoff } from './codexhost-handoff'
-import { sessionKey, matchesSession } from './codexhost-session-key'
+import { sessionKey, scopedSessionId } from './codexhost-session-key'
 import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -87,6 +87,8 @@ const cacheSchema = z.object({
 })
 
 interface Row {
+  /** Cached `sessionKey(session)` so matching and listing never re-hash every row. */
+  key: string
   inspected?: boolean
   /** Set only for a delegated Thread that works in a managed worktree of this project. */
   worktreeCwd?: string
@@ -144,6 +146,8 @@ export interface CodexHostThreadDirectoryOptions {
 
 export class CodexHostThreadDirectory {
   private readonly workspaces = new Map<string, WorkspaceThreads>()
+  private readonly byKey = new Map<string, CodexHostSessionSummary>()
+  private readonly byRawId = new Map<string, Map<string, CodexHostSessionSummary>>()
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly refreshes = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly harnesses = new Map<string, string>()
@@ -178,6 +182,39 @@ export class CodexHostThreadDirectory {
     return this.snapshot(entry)
   }
 
+  private indexRow(row: Row): void {
+    this.byKey.set(row.key, row.session)
+    let bucket = this.byRawId.get(row.session.id)
+    if (!bucket) {
+      bucket = new Map()
+      this.byRawId.set(row.session.id, bucket)
+    }
+    bucket.set(row.key, row.session)
+  }
+
+  private unindexRow(row: Row): void {
+    this.byKey.delete(row.key)
+    const bucket = this.byRawId.get(row.session.id)
+    if (bucket) {
+      bucket.delete(row.key)
+      if (!bucket.size) this.byRawId.delete(row.session.id)
+    }
+  }
+
+  private setRow(entry: WorkspaceThreads, id: string, row: Row): void {
+    const previous = entry.rows.get(id)
+    if (previous) this.unindexRow(previous)
+    entry.rows.set(id, row)
+    this.indexRow(row)
+  }
+
+  private deleteRow(entry: WorkspaceThreads, id: string): void {
+    const previous = entry.rows.get(id)
+    if (!previous) return
+    entry.rows.delete(id)
+    this.unindexRow(previous)
+  }
+
   /** Merge a verified receipt into the same directory used by polling and pagination. */
   attach(
     target: CodexHostSessionSummary,
@@ -188,12 +225,13 @@ export class CodexHostThreadDirectory {
     if (!row && target.harness === 'codex') {
       // Host 0.55 returns the new native id but does not list it before turn 1.
       // Only a direct read and a matching handoff receipt can create this row.
-      row = { session: target, signature: 'unlisted-codex' }
-      entry.rows.set(target.id, row)
+      row = { key: sessionKey(target), session: target, signature: 'unlisted-codex' }
+      this.setRow(entry, target.id, row)
     }
     if (!row || row.session.harness !== target.harness) return false
     row.inspected = true
     row.session = { ...row.session, handoff }
+    this.indexRow(row)
     if (row.signature === 'unlisted-codex') this.persist()
     this.options.changed(entry.machineId, [target.id])
     return true
@@ -240,10 +278,10 @@ export class CodexHostThreadDirectory {
         await this.readHead(entry, true)
         return
       }
-      for (const [id, row] of page.rows) if (!entry.rows.has(id)) entry.rows.set(id, row)
+      for (const [id, row] of page.rows) if (!entry.rows.has(id)) this.setRow(entry, id, row)
       entry.cursor = page.cursor
       for (const [id, row] of await this.worktreeRows(entry, entry.rows, false))
-        entry.rows.set(id, row)
+        this.setRow(entry, id, row)
       this.relate(entry)
       this.persist()
     })
@@ -252,11 +290,11 @@ export class CodexHostThreadDirectory {
   }
 
   matches(id: string) {
-    const matches: CodexHostSessionSummary[] = []
-    for (const entry of this.workspaces.values())
-      for (const { session } of entry.rows.values())
-        if (matchesSession(session, id)) matches.push(session)
-    return matches
+    if (scopedSessionId(id)) {
+      const hit = this.byKey.get(id)
+      return hit ? [hit] : []
+    }
+    return [...(this.byRawId.get(id)?.values() ?? [])]
   }
 
   get(id: string) {
@@ -281,8 +319,7 @@ export class CodexHostThreadDirectory {
 
   forget(id: string): void {
     for (const entry of this.workspaces.values())
-      for (const [raw, { session }] of entry.rows)
-        if (sessionKey(session) === id) entry.rows.delete(raw)
+      for (const [raw, row] of entry.rows) if (row.key === id) this.deleteRow(entry, raw)
     this.persist()
   }
 
@@ -292,7 +329,10 @@ export class CodexHostThreadDirectory {
     const ids: string[] = []
     for (const [key, entry] of this.workspaces) {
       if (entry.machineId !== machineId) continue
-      ids.push(...[...entry.rows.values()].map((row) => sessionKey(row.session)))
+      for (const row of entry.rows.values()) {
+        ids.push(row.key)
+        this.unindexRow(row)
+      }
       this.workspaces.delete(key)
     }
     this.persist()
@@ -455,6 +495,7 @@ export class CodexHostThreadDirectory {
         )
           continue
         page.rows.set(id, {
+          key: row.key,
           session: { ...row.session, handoff: edge },
           signature: 'unlisted-codex',
           inspected: true,
@@ -478,7 +519,7 @@ export class CodexHostThreadDirectory {
     if (missing.length && !full) return true
     const changed: string[] = []
     for (const [id] of missing) {
-      entry.rows.delete(id)
+      this.deleteRow(entry, id)
       changed.push(id)
     }
     // Nothing in common with what is shown: a long absence left a gap, start over from here.
@@ -488,7 +529,7 @@ export class CodexHostThreadDirectory {
       entry.rows.size > 0 &&
       !listed.some((id) => entry.rows.has(id))
     if (first || gap || entry.cursor === undefined) {
-      for (const id of entry.rows.keys()) if (!page.rows.has(id)) entry.rows.delete(id)
+      for (const id of [...entry.rows.keys()]) if (!page.rows.has(id)) this.deleteRow(entry, id)
       entry.cursor = page.cursor
     } else if (page.cursor === null) entry.cursor = null
     for (const [id, row] of page.rows) {
@@ -504,7 +545,7 @@ export class CodexHostThreadDirectory {
         row.inspected = true
       }
       changed.push(id)
-      entry.rows.set(id, row)
+      this.setRow(entry, id, row)
     }
     for (const id of this.relate(entry)) if (!changed.includes(id)) changed.push(id)
     entry.syncedAt = this.now()
@@ -610,6 +651,7 @@ export class CodexHostThreadDirectory {
   private row(entry: WorkspaceThreads, thread: Record<string, unknown>): Row {
     const session = this.summary(entry, thread)
     return {
+      key: sessionKey(session),
       session,
       signature: JSON.stringify([
         session.updatedAt,
@@ -735,6 +777,7 @@ export class CodexHostThreadDirectory {
         parentId || client
           ? { ...session, delegation: { ...(parentId ? { parentId } : { client }) } }
           : session
+      this.indexRow(row)
       changed.push(id)
     }
     return changed
@@ -807,11 +850,14 @@ export class CodexHostThreadDirectory {
       for (const item of cache.workspaces) {
         const entry = this.entry(item.machineId, item.path)
         entry.syncedAt = item.syncedAt
-        for (const { pendingCodex, ...session } of item.sessions)
-          entry.rows.set(session.id, {
-            session: { ...session, machineId: item.machineId, workspacePath: item.path },
+        for (const { pendingCodex, ...session } of item.sessions) {
+          const full = { ...session, machineId: item.machineId, workspacePath: item.path }
+          this.setRow(entry, session.id, {
+            key: sessionKey(full),
+            session: full,
             signature: pendingCodex && session.harness === 'codex' ? 'unlisted-codex' : 'cached',
           })
+        }
       }
     } catch {
       try {

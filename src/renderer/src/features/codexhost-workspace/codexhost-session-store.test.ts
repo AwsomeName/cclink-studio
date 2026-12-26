@@ -897,4 +897,141 @@ describe('CodexHost session store', () => {
       '新完成',
     )
   })
+
+  it('skips listSessions on contentOnly events and throttles background session refreshes until focused', async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    try {
+      let emitChanged!: (event: {
+        machineId: string
+        link: 'online'
+        sessionIds: string[] | 'all'
+        contentOnly?: boolean
+      }) => void
+      let resolveList!: (value: {
+        success: true
+        value: {
+          machineName: string
+          chatEnabled: boolean
+          link: 'online'
+          sessions: Array<ReturnType<typeof view>['session']>
+        }
+      }) => void
+      const listSessions = vi.fn(
+        () =>
+          new Promise<{
+            success: true
+            value: {
+              machineName: string
+              chatEnabled: boolean
+              link: 'online'
+              sessions: Array<ReturnType<typeof view>['session']>
+            }
+          }>((resolve) => {
+            resolveList = resolve
+          }),
+      )
+      const readSession = vi.fn(async () => ({ success: true as const, value: view(1) }))
+      const watch = vi.fn(async () => ({ success: true as const, value: null }))
+      vi.stubGlobal('window', {
+        cclinkStudio: {
+          codexHostWorkspace: {
+            listSessions,
+            readSession,
+            watch,
+            onSessionChanged: (cb: typeof emitChanged) => {
+              emitChanged = cb
+              return () => {}
+            },
+          },
+        },
+      })
+
+      const [{ useCodexHostSessionStore: freshStore, startCodexHostSessionSync }, wsMod, openMod] =
+        await Promise.all([
+          import('./codexhost-session-store'),
+          import('../../stores/workspace-store'),
+          import('../../stores/open-projects-store'),
+        ])
+      const key = workspaceRefKey(ref)!
+      const session = view(1).session
+      freshStore.setState({
+        links: { [ref.endpointId]: 'online' },
+        workspaces: {
+          [key]: {
+            data: {
+              machineName: 'Mac',
+              chatEnabled: true,
+              link: 'online',
+              sessions: [session],
+            },
+            selectedSessionId: 'th1',
+          },
+        },
+        views: { th1: view(1) },
+      })
+      openMod.useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [ref] })
+      // Active workspace is a local project -> th1 is in background.
+      wsMod.useWorkspaceStore.setState({
+        activeWorkspaceRef: { kind: 'local', path: '/tmp/local-project' },
+      })
+      startCodexHostSessionSync()
+      // Seed workspaceRefs via initial loadWorkspace or direct state + event.
+      const loadPromise = freshStore.getState().loadWorkspace(ref, true)
+      resolveList({
+        success: true,
+        value: { machineName: 'Mac', chatEnabled: true, link: 'online', sessions: [session] },
+      })
+      await loadPromise
+      listSessions.mockClear()
+      readSession.mockClear()
+
+      // contentOnly delta must NOT trigger listSessions, and background read waits 2000ms.
+      emitChanged({
+        machineId: ref.endpointId,
+        link: 'online',
+        sessionIds: ['th1'],
+        contentOnly: true,
+      })
+      expect(listSessions).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(readSession).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1800)
+      expect(readSession).toHaveBeenCalledTimes(1)
+
+      // Returning to the CodexHost workspace promotes a pending background refresh to foreground 150ms.
+      readSession.mockClear()
+      emitChanged({
+        machineId: ref.endpointId,
+        link: 'online',
+        sessionIds: ['th1'],
+        contentOnly: true,
+      })
+      await vi.advanceTimersByTimeAsync(100)
+      expect(readSession).not.toHaveBeenCalled()
+      wsMod.useWorkspaceStore.setState({ activeWorkspaceRef: ref })
+      await vi.advanceTimersByTimeAsync(150)
+      expect(readSession).toHaveBeenCalledTimes(1)
+
+      // Non-contentOnly list events trigger listSessions and coalesce while in-flight.
+      emitChanged({ machineId: ref.endpointId, link: 'online', sessionIds: ['th1'] })
+      emitChanged({ machineId: ref.endpointId, link: 'online', sessionIds: ['th1'] })
+      emitChanged({ machineId: ref.endpointId, link: 'online', sessionIds: ['th1'] })
+      expect(listSessions).toHaveBeenCalledTimes(1)
+      resolveList({
+        success: true,
+        value: { machineName: 'Mac', chatEnabled: true, link: 'online', sessions: [session] },
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(listSessions).toHaveBeenCalledTimes(2)
+      resolveList({
+        success: true,
+        value: { machineName: 'Mac', chatEnabled: true, link: 'online', sessions: [session] },
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(listSessions).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

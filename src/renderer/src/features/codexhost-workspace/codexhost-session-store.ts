@@ -1434,10 +1434,78 @@ let started = false
 const pending = new Map<string, ReturnType<typeof setTimeout>>()
 const refreshing = new Set<string>()
 const dirty = new Set<string>()
+const workspaceListInFlight = new Set<string>()
+const workspaceListDirty = new Set<string>()
+
+const FOREGROUND_REFRESH_MS = 150
+const BACKGROUND_OPENED_REFRESH_MS = 2000
+const LISTED_ACTIVITY_REFRESH_MS = 1000
+const BACKGROUND_ACTIVITY_REFRESH_MS = 3000
+
+function isForegroundCodexHostSession(state: CodexHostSessionState, sessionId: string): boolean {
+  const activeTab = useTabStore
+    .getState()
+    .tabs.find((tab) => tab.id === useTabStore.getState().activeTabId)
+  if (
+    activeTab?.type === 'remote-conversation' &&
+    activeTab.remoteConversation?.sessionId === sessionId
+  )
+    return true
+  const active = useWorkspaceStore.getState().activeWorkspaceRef
+  if (active?.kind === 'remote' && active.transport === 'codexhost') {
+    return openedSessions(state, active).has(sessionId)
+  }
+  if (!active) {
+    return Object.values(state.workspaces).some((entry) => entry.selectedSessionId === sessionId)
+  }
+  return false
+}
+
+function isInActiveCodexHostWorkspace(state: CodexHostSessionState, sessionId: string): boolean {
+  const active = useWorkspaceStore.getState().activeWorkspaceRef
+  if (!active) return true
+  if (active.kind !== 'remote' || active.transport !== 'codexhost') return false
+  const entry = codexHostWorkspaceEntry(state, active)
+  return Boolean(entry?.data?.sessions.some((item) => item.id === sessionId))
+}
+
+function scheduleWorkspaceListRefresh(key: string, ref: RemoteWorkspaceRef): void {
+  if (workspaceListInFlight.has(key)) {
+    workspaceListDirty.add(key)
+    return
+  }
+  workspaceListInFlight.add(key)
+  const current = listTicket(key)
+  void window.cclinkStudio.codexHostWorkspace
+    .listSessions({ ref })
+    .then((result) => {
+      const latest = useCodexHostSessionStore.getState()
+      if (
+        !current() ||
+        !result.success ||
+        !hasCodexHostStream(latest.links[ref.endpointId]) ||
+        result.value.sessions.some((s) => !belongsToRef(s, ref))
+      )
+        return
+      setWorkspaceData(ref, result.value)
+      void latest.refreshActivities(ref, false)
+    })
+    .catch(() => {
+      /* Keep the prior projection until the next refresh. */
+    })
+    .finally(() => {
+      workspaceListInFlight.delete(key)
+      if (!workspaceListDirty.delete(key)) return
+      const nextRef = workspaceRefs.get(key)
+      const latest = useCodexHostSessionStore.getState()
+      if (nextRef && latest.workspaces[key] && hasCodexHostStream(latest.links[nextRef.endpointId]))
+        scheduleWorkspaceListRefresh(key, nextRef)
+    })
+}
 
 /**
- * Re-reads an opened session at most every 150 ms, and one only listed at most every second;
- * CodexHost notifications are invalidations only.
+ * Re-reads a foreground session at most every 150 ms, background opened sessions every 2 s,
+ * and listed-only sessions every 1–3 s; CodexHost notifications are invalidations only.
  */
 function scheduleSessionRefresh(sessionId: string): void {
   if (refreshing.has(sessionId)) {
@@ -1445,31 +1513,33 @@ function scheduleSessionRefresh(sessionId: string): void {
     return
   }
   if (pending.has(sessionId)) return
-  const opened = (): boolean => {
-    const { views, workspaces } = useCodexHostSessionStore.getState()
-    return (
-      Boolean(views[sessionId]) ||
-      Object.values(workspaces).some((entry) => entry.selectedSessionId === sessionId)
-    )
-  }
+  const opened = (state: CodexHostSessionState): boolean =>
+    Boolean(state.views[sessionId]) ||
+    Object.values(state.workspaces).some((entry) => entry.selectedSessionId === sessionId)
+  const initialState = useCodexHostSessionStore.getState()
+  const isOpened = opened(initialState)
+  const delay = isForegroundCodexHostSession(initialState, sessionId)
+    ? FOREGROUND_REFRESH_MS
+    : isOpened
+      ? BACKGROUND_OPENED_REFRESH_MS
+      : isInActiveCodexHostWorkspace(initialState, sessionId)
+        ? LISTED_ACTIVITY_REFRESH_MS
+        : BACKGROUND_ACTIVITY_REFRESH_MS
   pending.set(
     sessionId,
-    setTimeout(
-      () => {
-        pending.delete(sessionId)
-        const store = useCodexHostSessionStore.getState()
-        const machine = store.views[sessionId]?.session.machineId
-        if (machine && !hasCodexHostStream(store.links[machine])) return
-        refreshing.add(sessionId)
-        void (
-          opened() ? store.loadSession(sessionId, true) : store.refreshActivity(sessionId)
-        ).finally(() => {
-          refreshing.delete(sessionId)
-          if (dirty.delete(sessionId)) scheduleSessionRefresh(sessionId)
-        })
-      },
-      opened() ? 150 : 1000,
-    ),
+    setTimeout(() => {
+      pending.delete(sessionId)
+      const store = useCodexHostSessionStore.getState()
+      const machine = store.views[sessionId]?.session.machineId
+      if (machine && !hasCodexHostStream(store.links[machine])) return
+      refreshing.add(sessionId)
+      void (
+        opened(store) ? store.loadSession(sessionId, true) : store.refreshActivity(sessionId)
+      ).finally(() => {
+        refreshing.delete(sessionId)
+        if (dirty.delete(sessionId)) scheduleSessionRefresh(sessionId)
+      })
+    }, delay),
   )
 }
 
@@ -1500,6 +1570,20 @@ export function startCodexHostSessionSync(): void {
         belongsToRef(view.session, ref)
       )
         scheduleSessionRefresh(id)
+    }
+    // Promote any throttled background refresh when returning to a CodexHost workspace.
+    if (
+      ref?.kind === 'remote' &&
+      ref.transport === 'codexhost' &&
+      hasCodexHostStream(store.links[ref.endpointId])
+    ) {
+      for (const id of openedSessions(store, ref)) {
+        const timer = pending.get(id)
+        if (!timer) continue
+        clearTimeout(timer)
+        pending.delete(id)
+        scheduleSessionRefresh(id)
+      }
     }
   })
   window.cclinkStudio.codexHostWorkspace.onSessionChanged((event) => {
@@ -1596,30 +1680,14 @@ export function startCodexHostSessionSync(): void {
     for (const id of ids)
       if (shown.has(id) || store.views[id] || listed.has(id)) scheduleSessionRefresh(id)
     if (
+      event.contentOnly ||
       event.deferBackground ||
       (event.sessionIds !== 'all' && event.sessionIds.length === 0 && !event.refreshFiles)
     )
       return
     for (const [key, ref] of workspaceRefs) {
       if (ref.endpointId === event.machineId && store.workspaces[key]) {
-        const current = listTicket(key)
-        void window.cclinkStudio.codexHostWorkspace
-          .listSessions({ ref })
-          .then((result) => {
-            const latest = useCodexHostSessionStore.getState()
-            if (
-              !current() ||
-              !result.success ||
-              !hasCodexHostStream(latest.links[event.machineId]) ||
-              result.value.sessions.some((s) => !belongsToRef(s, ref))
-            )
-              return
-            setWorkspaceData(ref, result.value)
-            void latest.refreshActivities(ref, false)
-          })
-          .catch(() => {
-            /* Keep the prior projection until the next refresh. */
-          })
+        scheduleWorkspaceListRefresh(key, ref)
       }
     }
   })
@@ -1629,6 +1697,7 @@ export function startCodexHostSessionSync(): void {
     for (const key of workspaceRefs.keys()) {
       if (!keys.has(key)) {
         workspaceRefs.delete(key)
+        workspaceListDirty.delete(key)
         listTicket(key)
       }
     }

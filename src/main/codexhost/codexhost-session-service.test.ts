@@ -4,7 +4,10 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { CodexHostSessionChangedEvent } from '../../shared/codexhost-session'
+import {
+  parseCodexHostSessionChangedEvent,
+  type CodexHostSessionChangedEvent,
+} from '../../shared/codexhost-session'
 import { withPastedText } from '../../shared/pasted-text'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import {
@@ -3508,5 +3511,81 @@ describe('CodexHostSessionService', () => {
     expect(onTurnSettled).toHaveBeenCalledExactlyOnceWith(MACHINE)
     expect(JSON.stringify(events)).not.toContain(connection.token)
     service.watch([])
+  })
+
+  it('coalesces high-frequency streaming deltas into contentOnly events and flushes immediately on turn/completed', async () => {
+    vi.useFakeTimers()
+    let push!: (event: Record<string, unknown>) => void
+    try {
+      store.upsert({
+        id: 'th1',
+        harness: 'codex',
+        workspacePath: ref.path,
+        machineId: MACHINE,
+        title: 'stream',
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      client.openEvents.mockImplementation(
+        async () =>
+          new ReadableStream({
+            start(controller) {
+              const encoder = new TextEncoder()
+              push = (event) => controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'))
+              push({ type: 'hello', version: 1, cursor: { epoch: 'e1', sequence: 1 } })
+            },
+          }),
+      )
+      service.watch([MACHINE])
+      await vi.advanceTimersByTimeAsync(0)
+      events.length = 0
+
+      for (let seq = 2; seq <= 11; seq++) {
+        push({
+          type: 'changed',
+          cursor: { epoch: 'e1', sequence: seq },
+          threadId: 'th1',
+          method: 'item/agentMessage/delta',
+        })
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      // Leading event fires immediately, remaining 9 deltas coalesce into one trailing emit.
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({ sessionIds: ['th1'], contentOnly: true })
+      expect(parseCodexHostSessionChangedEvent(events[0])?.contentOnly).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(100)
+      expect(events).toHaveLength(2)
+      expect(events[1]).toMatchObject({ sessionIds: ['th1'], contentOnly: true })
+
+      // Another delta during cooldown followed by turn/completed flushes immediately without waiting 100 ms.
+      push({
+        type: 'changed',
+        cursor: { epoch: 'e1', sequence: 12 },
+        threadId: 'th1',
+        method: 'item/agentMessage/delta',
+      })
+      push({
+        type: 'changed',
+        cursor: { epoch: 'e1', sequence: 13 },
+        threadId: 'th1',
+        method: 'item/agentMessage/delta',
+      })
+      push({
+        type: 'changed',
+        cursor: { epoch: 'e1', sequence: 14 },
+        threadId: 'th1',
+        method: 'turn/completed',
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      // Seq 12 leading + seq 14 immediate flush (absorbing seq 13).
+      expect(events).toHaveLength(4)
+      expect(events[3]).toMatchObject({ sessionIds: ['th1'], contentOnly: true })
+      await vi.advanceTimersByTimeAsync(200)
+      expect(events).toHaveLength(4)
+    } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
   })
 })

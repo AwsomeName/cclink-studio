@@ -102,6 +102,8 @@ const STABLE_MS = 60_000
 const HISTORY_TTL_MS = 5 * 60_000
 /** A session Studio just created may take this long to show up in the Host's list. */
 const LISTING_GRACE_MS = 120_000
+/** Coalesce high-frequency streaming deltas per machine so renderer IPC is not flooded. */
+const CONTENT_NOTIFY_MS = 100
 /** An unfinished turn this fresh is taken for one running in another client, not a dead one. */
 const ELSEWHERE_MS = 30 * 60_000
 /** Codex modes that stay inside a sandbox; any other may act without asking. */
@@ -165,6 +167,8 @@ interface MachineLink {
   rateLimited?: boolean
   offlineTimer?: ReturnType<typeof setTimeout>
   timer?: ReturnType<typeof setTimeout>
+  contentNotifyTimer?: ReturnType<typeof setTimeout>
+  contentNotifyIds?: Set<string>
 }
 
 interface OwnedTurn {
@@ -455,15 +459,19 @@ export class CodexHostSessionService {
           !listed.has(session.id) &&
           (list.cached || this.now() - session.updatedAt < LISTING_GRACE_MS),
       )
-    const rows = [
-      ...list.sessions
-        .filter((session) => !store.isHidden(sessionKey(session)))
-        .map((session) => this.describe(session)),
-      ...own.map((session): CodexHostSessionSummary => ({ ...session, origin: 'studio' })),
-    ].sort((a, b) => b.updatedAt - a.updatedAt)
+    const keyedRows: Array<{ key: string; row: CodexHostSessionSummary }> = []
+    for (const session of list.sessions) {
+      const key = sessionKey(session)
+      if (store.isHidden(key)) continue
+      keyedRows.push({ key, row: this.describe(session, key) })
+    }
+    for (const session of own) {
+      keyedRows.push({ key: sessionKey(session), row: { ...session, origin: 'studio' } })
+    }
+    keyedRows.sort((a, b) => b.row.updatedAt - a.row.updatedAt)
     // Archiving is Studio's own mark. The renderer needs the edge to keep the segments one session.
-    const visible = new Map(rows.map((row) => [sessionKey(row), row]))
-    return rows.map((row) => {
+    const visible = new Map(keyedRows.map(({ key, row }) => [key, row]))
+    return keyedRows.map(({ row }) => {
       if (!row.handoff) return row
       const source = visible.get(row.handoff.sourceId)
       if (source && source.harness === row.handoff.sourceHarness) return row
@@ -472,8 +480,11 @@ export class CodexHostSessionService {
   }
 
   /** A listed Thread with what only Studio knows: its own notes, and that it created it. */
-  private describe(remote: CodexHostSessionSummary): CodexHostSessionSummary {
-    const own = this.options.store.get(sessionKey(remote))
+  private describe(
+    remote: CodexHostSessionSummary,
+    key = sessionKey(remote),
+  ): CodexHostSessionSummary {
+    const own = this.options.store.get(key)
     return this.options.store.withNotes(
       {
         ...remote,
@@ -482,14 +493,15 @@ export class CodexHostSessionService {
           ? { harness: own.harness, harnessName: own.harnessName }
           : {}),
       },
-      this.handoffSources(remote),
+      this.handoffSources(remote, key),
+      key,
     )
   }
 
   /** Earlier segments of the same conversation, nearest first. */
-  private handoffSources(session: CodexHostSessionSummary): string[] {
+  private handoffSources(session: CodexHostSessionSummary, key = sessionKey(session)): string[] {
     const keys: string[] = []
-    const seen = new Set([sessionKey(session)])
+    const seen = new Set([key])
     let source = session.handoff?.sourceId
     while (source && !seen.has(source)) {
       seen.add(source)
@@ -527,7 +539,10 @@ export class CodexHostSessionService {
     const ids = new Set<string>()
     for (const id of event.sessionIds) {
       const rows = this.owners(id, event.machineId)
-      if (!rows.length) return { ...event, sessionIds: 'all' }
+      if (!rows.length) {
+        const { contentOnly: _, ...rest } = event
+        return { ...rest, sessionIds: 'all' }
+      }
       for (const row of rows) ids.add(sessionKey(row))
     }
     return { ...event, sessionIds: [...ids] }
@@ -2819,8 +2834,53 @@ export class CodexHostSessionService {
     link.controller.abort()
     clearTimeout(link.offlineTimer)
     if (link.timer) clearTimeout(link.timer)
+    this.clearContentNotify(link)
     this.links.delete(machineId)
     this.directory.pause(machineId)
+  }
+
+  private clearContentNotify(link: MachineLink): void {
+    if (link.contentNotifyTimer) clearTimeout(link.contentNotifyTimer)
+    link.contentNotifyTimer = undefined
+    link.contentNotifyIds = undefined
+  }
+
+  private emitContentChange(
+    machineId: string,
+    link: MachineLink,
+    threadId: string,
+    immediate: boolean,
+  ): void {
+    if (immediate) {
+      const ids = link.contentNotifyIds
+      this.clearContentNotify(link)
+      const sessionIds = ids ? [...new Set([...ids, threadId])] : [threadId]
+      this.notifyChange({ machineId, link: link.state, sessionIds, contentOnly: true })
+      return
+    }
+    if (link.contentNotifyTimer) {
+      ;(link.contentNotifyIds ??= new Set()).add(threadId)
+      return
+    }
+    this.notifyChange({ machineId, link: link.state, sessionIds: [threadId], contentOnly: true })
+    link.contentNotifyTimer = setTimeout(() => {
+      link.contentNotifyTimer = undefined
+      const pending = link.contentNotifyIds
+      link.contentNotifyIds = undefined
+      if (
+        !pending?.size ||
+        this.disposed ||
+        this.links.get(machineId) !== link ||
+        !hasCodexHostStream(link.state)
+      )
+        return
+      this.notifyChange({
+        machineId,
+        link: link.state,
+        sessionIds: [...pending],
+        contentOnly: true,
+      })
+    }, CONTENT_NOTIFY_MS)
   }
 
   private async runLink(machineId: string, link: MachineLink): Promise<void> {
@@ -3137,8 +3197,10 @@ export class CodexHostSessionService {
     }
     // Other clients' Threads may be new here, or may have moved in the list.
     if (!link.deferBackground) this.directory.noteEvent(machineId, noteMethod)
-    if (threadId && owners.length)
-      this.notifyChange({ machineId, link: link.state, sessionIds: [threadId] })
+    if (threadId && owners.length) {
+      const immediate = isFollowUpEvent || Boolean(method && /^(?:thread|turn)\//.test(method))
+      this.emitContentChange(machineId, link, threadId, immediate)
+    }
   }
 
   private setLinkState(
@@ -3151,6 +3213,7 @@ export class CodexHostSessionService {
     const hadStream = hasCodexHostStream(link.state)
     const changed = link.state !== state
     link.state = state
+    if (!hasCodexHostStream(state)) this.clearContentNotify(link)
     if (
       changed &&
       (state === 'incompatible' || state === 'identity-mismatch' || state === 'auth-failed')

@@ -234,6 +234,8 @@ export interface CodexHostSessionChangedEvent {
   /** Only present during a scheduled backoff. */
   retryAt?: number
   rateLimited?: boolean
+  /** Streamed content/progress change of already-listed threads: lists do not need to re-read. */
+  contentOnly?: boolean
   /** Sessions whose CodexHost state changed; `all` after a reconnect with reset. */
   sessionIds: string[] | 'all'
 }
@@ -273,6 +275,7 @@ export function parseCodexHostSessionChangedEvent(
     ...(event['deferBackground'] === true ? { deferBackground: true } : {}),
     ...(event['localOffline'] === true ? { localOffline: true } : {}),
     ...(event['rateLimited'] === true ? { rateLimited: true } : {}),
+    ...(event['contentOnly'] === true ? { contentOnly: true } : {}),
   }
 }
 

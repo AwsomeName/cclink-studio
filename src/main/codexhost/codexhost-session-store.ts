@@ -1,4 +1,4 @@
-import { sessionKey, matchesSession, scopedSessionId } from './codexhost-session-key'
+import { sessionKey, scopedSessionId } from './codexhost-session-key'
 import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -64,10 +64,24 @@ export class CodexHostSessionStore {
   private readonly notesPath: string
   private cache: SessionFile | null = null
   private notesCache: SessionNotes | null = null
+  private byKey = new Map<string, CodexHostSessionSummary>()
+  private byRawId = new Map<string, CodexHostSessionSummary[]>()
 
   constructor(userDataPath: string) {
     this.filePath = join(userDataPath, 'codexhost', 'sessions.json')
     this.notesPath = join(userDataPath, 'codexhost', 'session-notes.json')
+  }
+
+  private indexSessions(sessions: CodexHostSessionSummary[]): void {
+    this.byKey.clear()
+    this.byRawId.clear()
+    for (const session of sessions) {
+      const key = sessionKey(session)
+      this.byKey.set(key, session)
+      const list = this.byRawId.get(session.id)
+      if (list) list.push(session)
+      else this.byRawId.set(session.id, [session])
+    }
   }
 
   isChatEnabled(machineId: string): boolean {
@@ -84,24 +98,40 @@ export class CodexHostSessionStore {
   }
 
   list(machineId: string, workspacePath: string): CodexHostSessionSummary[] {
-    return this.load()
-      .sessions.filter(
-        (session) =>
-          session.machineId === machineId &&
-          session.workspacePath === workspacePath &&
-          !this.isHidden(sessionKey(session)),
-      )
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((session) => this.withNotes(session))
+    this.load()
+    const notes = this.loadNotes()
+    const matched: Array<{ key: string; session: CodexHostSessionSummary }> = []
+    for (const [key, session] of this.byKey) {
+      if (
+        session.machineId === machineId &&
+        session.workspacePath === workspacePath &&
+        notes[key]?.hidden !== true
+      ) {
+        matched.push({ key, session })
+      }
+    }
+    return matched
+      .sort((a, b) => b.session.updatedAt - a.session.updatedAt)
+      .map(({ key, session }) => this.withNotes(session, [], key))
   }
 
   get(id: string): CodexHostSessionSummary | null {
+    this.load()
+    if (scopedSessionId(id)) {
+      const hit = this.byKey.get(id)
+      return hit ? this.withNotes(hit, [], id) : null
+    }
     const found = this.matches(id)
     return found.length === 1 ? this.withNotes(found[0]!) : null
   }
 
   matches(id: string) {
-    return this.load().sessions.filter((item) => matchesSession(item, id))
+    this.load()
+    if (scopedSessionId(id)) {
+      const hit = this.byKey.get(id)
+      return hit ? [hit] : []
+    }
+    return [...(this.byRawId.get(id) ?? [])]
   }
 
   private noteKey(id: string) {
@@ -118,7 +148,11 @@ export class CodexHostSessionStore {
   upsert(session: CodexHostSessionSummary): void {
     const file = this.load()
     this.loadNotes()
-    const others = file.sessions.filter((entry) => sessionKey(entry) !== sessionKey(session))
+    const key = sessionKey(session)
+    const others: CodexHostSessionSummary[] = []
+    for (const [entryKey, entry] of this.byKey) {
+      if (entryKey !== key) others.push(entry)
+    }
     // Oldest entries go first when the index is full; their Threads stay on that computer.
     const sessions = [...others, sessionSchema.strip().parse(session)]
       .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -148,7 +182,11 @@ export class CodexHostSessionStore {
     const file = this.load()
     this.loadNotes()
     id = this.noteKey(id)
-    this.save({ ...file, sessions: file.sessions.filter((session) => sessionKey(session) !== id) })
+    const sessions: CodexHostSessionSummary[] = []
+    for (const [entryKey, session] of this.byKey) {
+      if (entryKey !== id) sessions.push(session)
+    }
+    this.save({ ...file, sessions })
     this.dropNotes([id])
   }
 
@@ -181,11 +219,15 @@ export class CodexHostSessionStore {
   }
 
   /** Studio's own title, note, archive mark and read cursor laid over a session from any source. */
-  withNotes(session: CodexHostSessionSummary, sources: string[] = []): CodexHostSessionSummary {
+  withNotes(
+    session: CodexHostSessionSummary,
+    sources: string[] = [],
+    key = sessionKey(session),
+  ): CodexHostSessionSummary {
     const notes = this.loadNotes()
-    const { archivedAt, seenTurnId } = notes[sessionKey(session)] ?? {}
+    const { archivedAt, seenTurnId } = notes[key] ?? {}
     // A handoff continues the conversation, so the name the user gave it carries over.
-    const line = [sessionKey(session), ...sources].map((key) => notes[key])
+    const line = [key, ...sources].map((entryKey) => notes[entryKey])
     const title = line.find((note) => note?.title)?.title
     const annotation = line.find((note) => note?.annotation !== undefined)?.annotation
     return {
@@ -250,7 +292,10 @@ export class CodexHostSessionStore {
   private load(): SessionFile {
     if (this.cache) return this.cache
     const empty: SessionFile = { schemaVersion: 1, chatEnabled: [], sessions: [] }
-    if (!existsSync(this.filePath)) return (this.cache = empty)
+    if (!existsSync(this.filePath)) {
+      this.indexSessions(empty.sessions)
+      return (this.cache = empty)
+    }
     try {
       this.cache = fileSchema.parse(JSON.parse(readFileSync(this.filePath, 'utf8')))
     } catch {
@@ -261,6 +306,7 @@ export class CodexHostSessionStore {
       }
       this.cache = empty
     }
+    this.indexSessions(this.cache.sessions)
     return this.cache
   }
 
@@ -268,5 +314,6 @@ export class CodexHostSessionStore {
     const parsed = fileSchema.parse(file)
     writePrivateJson(this.filePath, parsed)
     this.cache = parsed
+    this.indexSessions(parsed.sessions)
   }
 }
