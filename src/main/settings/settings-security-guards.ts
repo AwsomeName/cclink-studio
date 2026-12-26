@@ -409,6 +409,13 @@ export function checkRemoteHostsPrivilegeEscalation(
   next: RemoteAndHostsDeclarativeSettings,
   fileName: string,
   detectedAt = new Date().toISOString(),
+  options?: {
+    isKnownCodexHostOrigin?: (
+      machineId: string,
+      origin: string,
+      originKind: RemoteAndHostsDeclarativeSettings['codexHostMachines'][number]['originKind'],
+    ) => boolean
+  },
 ): SettingsSyncIssue[] {
   const issues: SettingsSyncIssue[] = []
   const currentSshById = new Map(current.sshHosts.map((host) => [host.id, host]))
@@ -540,13 +547,20 @@ export function checkRemoteHostsPrivilegeEscalation(
     }
 
     if (machine.origin !== existing.origin || machine.originKind !== existing.originKind) {
-      issues.push({
-        file: fileName,
-        fieldPath: `${basePath}.origin`,
-        code: 'PRIVILEGE_ESCALATION_BLOCKED',
-        message: `更改 CodexHost 主机「${existing.name}」的连接地址必须在 CodexHost 设置界面随访问令牌一并核验`,
-        detectedAt,
-      })
+      const knownRoute = options?.isKnownCodexHostOrigin?.(
+        existing.id,
+        machine.origin,
+        machine.originKind,
+      )
+      if (!knownRoute) {
+        issues.push({
+          file: fileName,
+          fieldPath: `${basePath}.origin`,
+          code: 'PRIVILEGE_ESCALATION_BLOCKED',
+          message: `更改 CodexHost 主机「${existing.name}」的连接地址必须在 CodexHost 设置界面随访问令牌一并核验`,
+          detectedAt,
+        })
+      }
     }
 
     if (machine.policy.allowAi && !existing.policy.allowAi) {

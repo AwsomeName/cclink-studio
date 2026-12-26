@@ -115,6 +115,31 @@ export class CodexHostConnectionStore {
     return this.load().map((base) => summarize(this.routes.resolve(base)))
   }
 
+  /**
+   * Persisted primary connections without runtime route failover overrides.
+   * Used by declarative settings sync so automatic LAN/Relay switching never drifts disk state.
+   */
+  listPersisted(): CodexHostConnectionSummary[] {
+    return this.load().map((base) => summarize(base))
+  }
+
+  /**
+   * Whether `origin` (with matching `originKind`) already belongs to this machine's persisted
+   * primary connection or verified multi-route book.
+   */
+  isKnownOrigin(id: string, origin: string, originKind?: CodexHostOriginKind): boolean {
+    const base = this.load().find((row) => row.id === id)
+    if (!base || !this.routes.includes(base, origin)) return false
+    if (originKind !== undefined) {
+      try {
+        return parseCodexHostOrigin(origin).kind === originKind
+      } catch {
+        return false
+      }
+    }
+    return true
+  }
+
   otherOwner(id: string, origin: string) {
     return this.load().some((other) => other.id !== id && this.routes.includes(other, origin))
   }

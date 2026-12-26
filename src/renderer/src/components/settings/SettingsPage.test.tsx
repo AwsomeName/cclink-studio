@@ -538,6 +538,7 @@ describe('统一三栏壳层模式', () => {
     const bannerHtml = renderToStaticMarkup(
       <SettingsSyncDiagnosticsView diagnostics={sampleDiagnostics} variant="banner" />,
     )
+    expect(bannerHtml).toContain('class="settings-error diagnostics-sync-banner"')
     expect(bannerHtml).toContain('data-settings-sync-issues="true"')
     expect(bannerHtml).toContain('data-open-declarative-file="general.json"')
     expect(bannerHtml).toContain('data-restore-declarative-file="general.json"')

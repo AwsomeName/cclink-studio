@@ -48,13 +48,22 @@
   overflow: auto;
 }
 
+.settings-error.diagnostics-sync-banner {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  border-radius: 6px;
+}
+
 .diagnostics-sync-banner-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 6px;
 }
 
 .diagnostics-sync-banner-file {
@@ -63,9 +72,8 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding-top: 6px;
-  margin-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  padding-top: 8px;
+  border-top: 1px solid rgba(244, 63, 94, 0.22);
 }
 
 .diagnostics-sync-banner-issues {

@@ -426,7 +426,7 @@ export function attachRemoteAndHostsSyncAdapter(
   const file = SETTINGS_REMOTE_HOSTS_FILE
   const buildSnapshot = (): RemoteAndHostsDeclarativeSettings => {
     const sshHosts = deps.hostService.toDeclarativeSshHosts()
-    const machines = deps.codexHostConnections?.list() ?? []
+    const machines = deps.codexHostConnections?.listPersisted() ?? []
     const codexHostMachines = machines.map((machine) => {
       const policy = deps.hostService.getCodexHostPolicy(machine.id)
       return {
@@ -466,6 +466,10 @@ export function attachRemoteAndHostsSyncAdapter(
         parsed.data,
         file,
         nowIso,
+        {
+          isKnownCodexHostOrigin: (machineId, origin, originKind) =>
+            deps.codexHostConnections?.isKnownOrigin(machineId, origin, originKind) ?? false,
+        },
       )
       if (privilegeIssues.length > 0) {
         return { ok: false, status: 'blocked', issues: privilegeIssues }

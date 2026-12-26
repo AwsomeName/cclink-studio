@@ -120,9 +120,13 @@ export function SettingsSyncDiagnosticsView({
     ]
 
     return (
-      <div className="settings-error" role="alert" data-settings-sync-issues="true">
+      <div
+        className="settings-error diagnostics-sync-banner"
+        role="alert"
+        data-settings-sync-issues="true"
+      >
         <div className="diagnostics-sync-banner-head">
-          <strong>设置文件热同步拦截（当前保留上次合法配置，原文件未覆盖）：</strong>
+          <strong>设置文件热同步拦截（当前保留上次合法配置，原文件未覆盖）</strong>
           <button
             type="button"
             className="settings-secondary-btn"

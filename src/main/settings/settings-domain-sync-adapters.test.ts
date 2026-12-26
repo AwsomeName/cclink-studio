@@ -954,4 +954,82 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     )
     expect(svc.getDiagnostics().issues).toEqual([])
   })
+
+  it('keeps remote-and-hosts.json stable across multi-route CodexHost failover and reconciles legacy route origins without false blocking', async () => {
+    const machine = codexHostConnections.add({
+      name: '副Mac-Pro.local',
+      origin: 'http://192.168.1.50:41234',
+      token: 'tok-multi-route-primary-0123456789',
+      remoteNodeId: 'node-sub-mac-pro',
+    })
+    const extraOrigin = 'http://10.0.0.50:41234'
+    await writeFile(
+      join(paths.userData, 'codexhost', `routes-${machine.id}.json`),
+      JSON.stringify({
+        version: 1,
+        primary: machine.origin,
+        hidden: false,
+        extras: [{ id: '11111111-1111-4111-8111-111111111111', origin: extraOrigin }],
+        trusted: {},
+        blocked: [],
+        last: {},
+        retry: {},
+      }),
+    )
+
+    // 模拟运行态多路由已切换到备用地址：list() 返回备用地址，但声明文件仍应稳定投影持久化主地址
+    const listSpy = vi.spyOn(codexHostConnections, 'list').mockReturnValue([
+      {
+        ...machine,
+        origin: extraOrigin,
+        originKind: 'lan',
+      },
+    ])
+
+    const svc = mountFullPhase2Sync()
+    const settingsRoot = await workspaceStateService.resolveFixedSpace('settings')
+    await svc.attach(settingsRoot)
+
+    const initialDisk = JSON.parse(
+      await readFile(join(settingsRoot, 'remote-and-hosts.json'), 'utf8'),
+    )
+    expect(initialDisk.codexHostMachines).toHaveLength(1)
+    expect(initialDisk.codexHostMachines[0].origin).toBe(machine.origin)
+    expect(svc.getDiagnostics().issues).toEqual([])
+
+    // 兼容升级前旧版本写入磁盘的同机备用路由：热同步对账不应误报拦截，且允许正常改名
+    const legacyRouteDisk = structuredClone(initialDisk)
+    legacyRouteDisk.codexHostMachines[0].origin = extraOrigin
+    legacyRouteDisk.codexHostMachines[0].name = '副Mac-Pro（已重命名）'
+    await writeFile(
+      join(settingsRoot, 'remote-and-hosts.json'),
+      JSON.stringify(legacyRouteDisk, null, 2),
+    )
+    await svc.reconcileNow()
+    expect(svc.getDiagnostics().issues.filter((i) => i.file === 'remote-and-hosts.json')).toEqual(
+      [],
+    )
+    expect(codexHostConnections.primary(machine.id)?.name).toBe('副Mac-Pro（已重命名）')
+    expect(codexHostConnections.primary(machine.id)?.origin).toBe(machine.origin)
+
+    // 未知/篡改地址仍必须触发 PRIVILEGE_ESCALATION_BLOCKED 拦截
+    const tamperedDisk = structuredClone(legacyRouteDisk)
+    tamperedDisk.codexHostMachines[0].origin = 'https://evil-codexhost.example.com'
+    tamperedDisk.codexHostMachines[0].originKind = 'https'
+    await writeFile(
+      join(settingsRoot, 'remote-and-hosts.json'),
+      JSON.stringify(tamperedDisk, null, 2),
+    )
+    await svc.reconcileNow()
+    expect(
+      svc.getDiagnostics().issues.filter((i) => i.file === 'remote-and-hosts.json'),
+    ).toContainEqual(
+      expect.objectContaining({
+        fieldPath: 'codexHostMachines[0].origin',
+        code: 'PRIVILEGE_ESCALATION_BLOCKED',
+      }),
+    )
+
+    listSpy.mockRestore()
+  })
 })
