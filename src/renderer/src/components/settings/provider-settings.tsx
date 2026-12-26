@@ -88,6 +88,11 @@ export function ProviderSettings({
   const [name, setName] = useState('')
   const [secret, setSecret] = useState('')
   const [pending, setPending] = useState<{ c: ModelConnection; f: Consumer }>()
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: 'remove'; item: ModelConnection }
+    | { kind: 'unlink'; item: ModelConnection; consumer: Consumer }
+    | null
+  >(null)
   const [makeDefault, setDefault] = useState(false)
   const [chosen, setChosen] = useState('')
   const mounted = useRef(true)
@@ -138,6 +143,7 @@ export function ProviderSettings({
     setSecret('')
     setEditor(undefined)
     setPending(undefined)
+    setConfirmAction(null)
     setError('')
     setNotice('')
   }
@@ -175,6 +181,7 @@ export function ProviderSettings({
         if (fresh.state.version !== version) {
           setEditor(undefined)
           setPending(undefined)
+          setConfirmAction(null)
         }
         setState(fresh.state)
       }
@@ -226,6 +233,8 @@ export function ProviderSettings({
     return old?.id === c.id ? (
       <div className="mc-inline">
         <button
+          type="button"
+          className="mc-btn-ghost mc-btn-sm"
           onClick={() =>
             navigate(
               f === 'search' ? 'search-service' : 'agent-models',
@@ -237,24 +246,15 @@ export function ProviderSettings({
           设置
         </button>
         <button
-          onClick={() => {
-            if (
-              window.confirm(
-                '解除「' +
-                  consumerNames[f] +
-                  '」与「' +
-                  c.label +
-                  '」的关联？对应默认值将清除，相关会话保留历史。其他用途不变。',
-              )
-            )
-              void run({ action: 'unlink', id: c.id, consumer: f, version }, '已解除关联')
-          }}
+          type="button"
+          className="mc-remove mc-btn-sm"
+          onClick={() => setConfirmAction({ kind: 'unlink', item: c, consumer: f })}
         >
           解除
         </button>
       </div>
     ) : (
-      <button className="mc-primary" onClick={() => begin(c, f)}>
+      <button type="button" className="mc-btn-sm" onClick={() => begin(c, f)}>
         {old ? '改用此密钥' : '关联使用'}
       </button>
     )
@@ -272,11 +272,15 @@ export function ProviderSettings({
         </small>
       </div>
       {editingKeys ? (
-        <button disabled={busy} className="mc-primary" onClick={() => edit('add')}>
+        <button type="button" disabled={busy} className="mc-primary" onClick={() => edit('add')}>
           ＋ 添加密钥
         </button>
       ) : (
-        <button onClick={() => navigate('provider-keys', undefined, provider)}>
+        <button
+          type="button"
+          className="mc-btn-ghost"
+          onClick={() => navigate('provider-keys', undefined, provider)}
+        >
           {web ? '管理 DeepSeek 密钥 →' : '管理密钥 →'}
         </button>
       )}
@@ -346,23 +350,33 @@ export function ProviderSettings({
           <nav className="mc-nav" aria-label={editingKeys ? '模型服务商' : '运行环境'}>
             <small>{editingKeys ? '模型服务商' : '使用 Studio 密钥'}</small>
             {editingKeys
-              ? modelProviders.map((p) => (
-                  <button
-                    key={p}
-                    ref={provider === p ? revealSettingsItem : undefined}
-                    aria-pressed={provider === p}
-                    onClick={() => change(p)}
-                  >
-                    <b>{providerNames[p]}</b>
-                    <small>
-                      {all.some((c) => c.provider === p)
-                        ? '● ' + all.filter((c) => c.provider === p).length + ' 把密钥'
-                        : '未配置'}
-                    </small>
-                  </button>
-                ))
+              ? modelProviders.map((p) => {
+                  const count = all.filter((c) => c.provider === p).length
+                  return (
+                    <button
+                      type="button"
+                      key={p}
+                      ref={provider === p ? revealSettingsItem : undefined}
+                      aria-pressed={provider === p}
+                      onClick={() => change(p)}
+                    >
+                      <b>{providerNames[p]}</b>
+                      <small className="mc-nav-sub">
+                        {count > 0 ? (
+                          <>
+                            <span className="mc-dot-ok" aria-hidden="true" />
+                            {count} 把密钥
+                          </>
+                        ) : (
+                          '未配置'
+                        )}
+                      </small>
+                    </button>
+                  )
+                })
               : (['claude', 'opencode'] as const).map((f) => (
                   <button
+                    type="button"
                     key={f}
                     ref={f === agent ? revealSettingsItem : undefined}
                     aria-pressed={f === agent}
@@ -376,20 +390,17 @@ export function ProviderSettings({
                     <small>{preferred(f)?.label ?? '未设默认'}</small>
                   </button>
                 ))}
-            <small>{editingKeys ? '更多连接' : '独立登录'}</small>
             {editingKeys ? (
+              <div className="mc-nav-footnote">
+                智谱、通义、Kimi 等仅限内置 Claude Code 的专用配置，可在「Agent 与模型」中设置。
+              </div>
+            ) : (
               <>
-                <button onClick={() => navigate('connections', 'claude')}>
-                  其他模型服务<small>智谱、通义、Kimi 等</small>
-                </button>
-                <button onClick={() => navigate('connections', 'meshy')}>
-                  其他服务连接<small>GitHub、图像与素材</small>
+                <small>独立登录</small>
+                <button type="button" onClick={() => navigate('compute-slots')}>
+                  本机 Codex / Claude<small>查看个人登录与额度</small>
                 </button>
               </>
-            ) : (
-              <button onClick={() => navigate('compute-slots')}>
-                本机 Codex / Claude<small>查看个人登录与额度</small>
-              </button>
             )}
           </nav>
         )}
@@ -427,31 +438,68 @@ export function ProviderSettings({
             </>
           )}
           {!web && (
-            <div className="mc-row">
+            <div className="mc-row mc-provider-head">
               <div>
                 <h2>{providerNames[provider]}</h2>
                 <small>
                   {providerDomains[provider]} · {billing[provider]}
                 </small>
               </div>
-              {editingKeys ? (
-                <button onClick={() => open('keys')}>获取密钥 ↗</button>
-              ) : (
-                <button onClick={() => open('usage')}>查看账单 ↗</button>
-              )}
+              <div className="mc-inline">
+                {editingKeys && item && (
+                  <button
+                    type="button"
+                    className="mc-btn-ghost mc-btn-sm"
+                    onClick={() =>
+                      void run({ action: 'refresh', version, id: item.id }, '可用模型已刷新')
+                    }
+                  >
+                    刷新模型
+                  </button>
+                )}
+                {editingKeys ? (
+                  <button
+                    type="button"
+                    className="mc-btn-ghost mc-btn-sm"
+                    onClick={() => open('keys')}
+                  >
+                    获取密钥 ↗
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="mc-btn-ghost mc-btn-sm"
+                    onClick={() => open('usage')}
+                  >
+                    查看账单 ↗
+                  </button>
+                )}
+              </div>
             </div>
           )}
-          {editingKeys && accounts.length > 1 && (
-            <div className="mc-inline">
-              {accounts.map((c) => (
-                <button
-                  key={c.id}
-                  aria-pressed={item?.id === c.id}
-                  onClick={() => change(provider, c.id)}
-                >
-                  {c.label}
-                </button>
-              ))}
+          {editingKeys && accounts.length > 0 && !editor && !pending && (
+            <div className="mc-inline mc-key-tabs-bar">
+              <div className="mc-segmented" role="group" aria-label="已保存密钥">
+                {accounts.map((c) => (
+                  <button
+                    type="button"
+                    key={c.id}
+                    aria-pressed={item?.id === c.id}
+                    onClick={() => change(provider, c.id)}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="mc-btn-ghost mc-tab-add"
+                aria-label={'添加另一把 ' + providerNames[provider] + ' 密钥'}
+                title={'添加另一把 ' + providerNames[provider] + ' 密钥'}
+                onClick={() => edit('add')}
+              >
+                ＋
+              </button>
             </div>
           )}
           {editor && (
@@ -587,106 +635,172 @@ export function ProviderSettings({
             !pending &&
             (item ? (
               <>
-                <div className="mc-card mc-row">
-                  <div>
-                    <strong>{item.label}　••••••••</strong>
-                    <small>
-                      {item.id.includes(':legacy-') ? '沿用原有配置' : '已保存 · 仅本机'}
-                    </small>
+                <div className="mc-card mc-key-card">
+                  <div className="mc-row mc-key-summary">
+                    <div className="mc-key-identity">
+                      <span className="mc-key-mask" aria-label={item.label + ' 密钥已隐藏'}>
+                        ••••••••
+                      </span>
+                      <span className="mc-key-origin">
+                        {item.id.includes(':legacy-') ? '沿用原有配置' : '已保存 · 仅本机'}
+                      </span>
+                    </div>
+                    <div className="mc-inline">
+                      <button
+                        type="button"
+                        className="mc-copy mc-btn-sm"
+                        title="复制当前账户的完整 API Key 到系统剪贴板"
+                        aria-live="polite"
+                        data-copied={copiedId === item.id}
+                        onClick={() => void run({ action: 'copy', id: item.id, version })}
+                      >
+                        {copiedId === item.id ? '已复制' : '复制'}
+                      </button>
+                      <button
+                        type="button"
+                        className="mc-btn-ghost mc-btn-sm"
+                        onClick={() => edit('rename')}
+                      >
+                        改名
+                      </button>
+                      <button
+                        type="button"
+                        className="mc-btn-ghost mc-btn-sm"
+                        onClick={() => edit('replace')}
+                      >
+                        替换
+                      </button>
+                      <button
+                        type="button"
+                        className="mc-remove mc-btn-sm"
+                        onClick={() => setConfirmAction({ kind: 'remove', item })}
+                      >
+                        移除
+                      </button>
+                    </div>
                   </div>
-                  <div className="mc-inline">
-                    <button
-                      className="mc-copy"
-                      title="复制当前账户的完整 API Key 到系统剪贴板"
-                      aria-live="polite"
-                      data-copied={copiedId === item.id}
-                      onClick={() => void run({ action: 'copy', id: item.id, version })}
-                    >
-                      {copiedId === item.id ? '已复制' : '复制'}
-                    </button>
-                    <button onClick={() => edit('rename')}>改名</button>
-                    <button onClick={() => edit('replace')}>替换</button>
-                    <button
-                      className="mc-remove"
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            '移除「' +
-                              item.label +
-                              '」？\n影响 ' +
-                              impact(item) +
-                              '。\n相关对话保留历史，不再自动调用。仅移除本机记录，不取消订阅。',
-                          )
-                        )
-                          void run({ action: 'remove', id: item.id, version }, '已移除本机密钥')
-                      }}
-                    >
-                      移除
-                    </button>
-                  </div>
+                  {confirmAction?.kind === 'remove' && confirmAction.item.id === item.id && (
+                    <div className="mc-confirm-bar" role="alert">
+                      <div className="mc-confirm-text">
+                        <strong>确认移除本机密钥「{item.label}」？</strong>
+                        <small>
+                          影响：{impact(item)}
+                          。相关对话保留历史，不再自动调用；仅移除本机记录，不取消订阅。
+                        </small>
+                      </div>
+                      <div className="mc-inline">
+                        <button
+                          type="button"
+                          className="mc-danger-solid mc-btn-sm"
+                          onClick={() =>
+                            void run({ action: 'remove', id: item.id, version }, '已移除本机密钥')
+                          }
+                        >
+                          确认移除
+                        </button>
+                        <button
+                          type="button"
+                          className="mc-btn-sm"
+                          onClick={() => setConfirmAction(null)}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
                 {quotaPanel}
-                <div className="mc-row">
-                  <h3>使用这把密钥的功能</h3>
-                  <small>
-                    已关联 {uses(item).length} / {providerConsumers[provider].length}
-                  </small>
-                </div>
-                <div>
-                  {providerConsumers[provider].map((f) => {
-                    const b = item.bindings[f],
-                      current = accounts.find((c) => c.bindings[f])
-                    return (
-                      <div key={f} className="mc-row mc-use">
-                        <div>
-                          <strong>{consumerNames[f]}</strong>
-                          {b && <span>已关联</span>}
-                          <small>
-                            {b
-                              ? f === 'search'
-                                ? (search?.providers.find((r) => r.id === 'deepseek')?.enabled
-                                    ? '已启用'
-                                    : '尚未启用') +
-                                  ' · ' +
-                                  (search?.monthlyLimit
-                                    ? '每月上限 ' + search.monthlyLimit + ' 次'
-                                    : '无月上限')
-                                : b.model + (b.preferred ? ' · 新会话默认' : ' · 可选连接')
-                              : current
-                                ? '当前使用「' + current.label + '」'
-                                : '未授权使用此密钥'}
-                          </small>
+                <div className="mc-card mc-uses-card">
+                  <div className="mc-row mc-card-head">
+                    <h3>使用这把密钥的功能</h3>
+                    <small>
+                      已关联 {uses(item).length} / {providerConsumers[provider].length}
+                    </small>
+                  </div>
+                  <div>
+                    {providerConsumers[provider].map((f) => {
+                      const b = item.bindings[f],
+                        current = accounts.find((c) => c.bindings[f])
+                      return (
+                        <div key={f} className="mc-row mc-use">
+                          <div>
+                            <strong>{consumerNames[f]}</strong>
+                            {b && <span>已关联</span>}
+                            <small>
+                              {b
+                                ? f === 'search'
+                                  ? (search?.providers.find((r) => r.id === 'deepseek')?.enabled
+                                      ? '已启用'
+                                      : '尚未启用') +
+                                    ' · ' +
+                                    (search?.monthlyLimit
+                                      ? '每月上限 ' + search.monthlyLimit + ' 次'
+                                      : '无月上限')
+                                  : b.model + (b.preferred ? ' · 新会话默认' : ' · 可选连接')
+                                : current
+                                  ? '当前使用「' + current.label + '」'
+                                  : '未授权使用此密钥'}
+                            </small>
+                          </div>
+                          {linkAction(item, f)}
                         </div>
-                        {linkAction(item, f)}
+                      )
+                    })}
+                  </div>
+                  {confirmAction?.kind === 'unlink' && confirmAction.item.id === item.id && (
+                    <div className="mc-confirm-bar" role="alert">
+                      <div className="mc-confirm-text">
+                        <strong>
+                          确认解除「{consumerNames[confirmAction.consumer]}」与「{item.label}
+                          」的关联？
+                        </strong>
+                        <small>对应默认值将清除，相关会话保留历史，其他用途不受影响。</small>
                       </div>
-                    )
-                  })}
-                </div>
-                <p className="mc-note">
-                  {provider === 'deepseek'
-                    ? '共用密钥会使用同一账户余额。模型调用和联网搜索分开统计，搜索仍遵守独立的每月上限。'
-                    : '仅允许已关联的功能使用此密钥。本机个人登录不受影响。'}
-                </p>
-                <div className="mc-row">
-                  <button onClick={() => edit('add')}>＋ 添加另一把密钥</button>
-                  <button
-                    onClick={() =>
-                      void run({ action: 'refresh', version, id: item.id }, '可用模型已刷新')
-                    }
-                  >
-                    刷新模型
-                  </button>
-                  <button onClick={() => navigate('model-usage')}>查看用量 →</button>
+                      <div className="mc-inline">
+                        <button
+                          type="button"
+                          className="mc-danger-solid mc-btn-sm"
+                          onClick={() =>
+                            void run(
+                              {
+                                action: 'unlink',
+                                id: item.id,
+                                consumer: confirmAction.consumer,
+                                version,
+                              },
+                              '已解除关联',
+                            )
+                          }
+                        >
+                          确认解除
+                        </button>
+                        <button
+                          type="button"
+                          className="mc-btn-sm"
+                          onClick={() => setConfirmAction(null)}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <div className="mc-card-note">
+                    {provider === 'deepseek'
+                      ? '共用密钥会使用同一账户余额。模型调用和联网搜索分开统计，搜索仍遵守独立的每月上限。'
+                      : '仅允许已关联的功能使用此密钥。本机个人登录不受影响。'}
+                  </div>
                 </div>
               </>
             ) : (
-              <div className="mc-card">
+              <div className="mc-empty-card">
                 <h3>还没有 {providerNames[provider]} 密钥</h3>
                 <small>
                   保存后可关联 {providerConsumers[provider].map((f) => consumerNames[f]).join('、')}
                   。
                 </small>
-                <button onClick={() => edit('add')}>添加 {providerNames[provider]} 密钥</button>
+                <button type="button" className="mc-primary" onClick={() => edit('add')}>
+                  添加 {providerNames[provider]} 密钥
+                </button>
               </div>
             ))}
           {!editingKeys && !pending && !editor && (
@@ -701,18 +815,45 @@ export function ProviderSettings({
                     <>
                       <button onClick={() => edit('add')}>添加密钥</button>
                       {linked ? (
-                        <button
-                          className="mc-remove"
-                          onClick={() => {
-                            if (window.confirm('解除 DeepSeek 的搜索关联？其他用途保留。'))
-                              void run(
-                                { action: 'unlink', id: linked.id, version, consumer: 'search' },
-                                '已解除搜索关联',
-                              )
-                          }}
-                        >
-                          解除搜索关联
-                        </button>
+                        confirmAction?.kind === 'unlink' &&
+                        confirmAction.item.id === linked.id &&
+                        confirmAction.consumer === 'search' ? (
+                          <>
+                            <button
+                              type="button"
+                              className="mc-danger-solid mc-btn-sm"
+                              onClick={() =>
+                                void run(
+                                  { action: 'unlink', id: linked.id, version, consumer: 'search' },
+                                  '已解除搜索关联',
+                                )
+                              }
+                            >
+                              确认解除搜索关联
+                            </button>
+                            <button
+                              type="button"
+                              className="mc-btn-sm"
+                              onClick={() => setConfirmAction(null)}
+                            >
+                              取消
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="mc-remove"
+                            onClick={() =>
+                              setConfirmAction({
+                                kind: 'unlink',
+                                item: linked,
+                                consumer: 'search',
+                              })
+                            }
+                          >
+                            解除搜索关联
+                          </button>
+                        )
                       ) : (
                         accounts.length > 0 && (
                           <button onClick={() => begin(accounts[0], feature)}>
