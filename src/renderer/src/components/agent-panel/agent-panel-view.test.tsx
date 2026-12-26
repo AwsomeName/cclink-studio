@@ -218,6 +218,16 @@ describe('AgentPanelView product contract', () => {
     expect(render()).not.toContain('下轮 · ')
   })
 
+  it('renders composer hints above the composer container so the input does not shift vertically', () => {
+    const view = model('local', 'idle')
+    view.composer.hint = '消息过长，正文与附件合计最多 100,000 个字符。请精简后发送，草稿已保留。'
+    const html = renderToStaticMarkup(<AgentPanelView model={view} />)
+    const hintIndex = html.indexOf('class="agent-composer-queue-hint"')
+    const composerIndex = html.indexOf('data-agent-landmark="composer"')
+    expect(hintIndex).toBeGreaterThan(-1)
+    expect(composerIndex).toBeGreaterThan(hintIndex)
+  })
+
   it('retains the common toolbar when voice is disabled', () => {
     const view = model('local', 'idle')
     view.composer.voiceDisabled = true

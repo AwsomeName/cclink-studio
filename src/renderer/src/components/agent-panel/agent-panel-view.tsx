@@ -1371,6 +1371,13 @@ export function ComposerFrame({
     toolbar.onOpenResourceMenu()
     requestAnimationFrame(() => textareaRef.current?.focus())
   }, [toolbar, toolbarMenu])
+  const composerHint =
+    model.hint ||
+    (model.queue?.pauseReason
+      ? model.queue.items.length
+        ? '队列已暂停，点击「继续队列」后发送。'
+        : '队列已暂停。加入队列后，点击「继续队列」发送。'
+      : undefined)
   return (
     <>
       <div
@@ -1421,6 +1428,7 @@ export function ComposerFrame({
           ))}
         </div>
       )}
+      {composerHint ? <p className="agent-composer-queue-hint">{composerHint}</p> : null}
       <div
         ref={composerRef}
         className={`agent-composer-wrap ${resized ? 'resized' : ''}`}
@@ -1547,14 +1555,6 @@ export function ComposerFrame({
             voice={model.voiceDisabled ? undefined : voice}
           />
         </div>
-        {model.hint || model.queue?.pauseReason ? (
-          <p className="agent-composer-queue-hint">
-            {model.hint ||
-              (model.queue?.items.length
-                ? '队列已暂停，点击「继续队列」后发送。'
-                : '队列已暂停。加入队列后，点击「继续队列」发送。')}
-          </p>
-        ) : null}
       </div>
     </>
   )

@@ -1274,7 +1274,8 @@
   opacity: 1;
 }
 .agent-chat-compact .agent-composer-queue-hint {
-  margin: 5px 0 0;
+  margin-top: 4px;
+  margin-bottom: 0;
 }
 .agent-model-btn.agent-model-fixed {
   cursor: default;
