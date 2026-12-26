@@ -336,16 +336,20 @@ function MainLayout(): React.ReactElement {
   const sidebarContentVisible = sidebarVisible
   const diaryWorkspaceType = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type)
   const showNavigation = isProjectNavPanel(activePanel)
-  // 顶栏「项目导览」三态：设置页内收起/展开设置导航；工作台与项目管理按导览/子面板切换。
+  // 顶栏「项目导览」三态：设置/记忆页内收起/展开导航；工作台与项目管理按导览/子面板切换。
   const projectNavLabel = inSettings
     ? sidebarVisible
       ? '收起设置导航'
       : '展开设置导航'
-    : sidebarVisible && (inHub || appPage === 'workbench') && showNavigation
-      ? '收起项目导览'
-      : (inHub || appPage === 'workbench') && sidebarVisible
-        ? '返回项目导览'
-        : '展开项目导览'
+    : inMemory
+      ? sidebarVisible
+        ? '收起记忆导航'
+        : '展开记忆导航'
+      : sidebarVisible && (inHub || appPage === 'workbench') && showNavigation
+        ? '收起项目导览'
+        : (inHub || appPage === 'workbench') && sidebarVisible
+          ? '返回项目导览'
+          : '展开项目导览'
   useEffect(() => {
     if (workspaceReady) return startMarkdownAutosave()
   }, [workspaceReady, activeWorkspaceRef])
@@ -379,13 +383,14 @@ function MainLayout(): React.ReactElement {
   const activeTabId = useTabStore((s) => s.activeTabId)
   const searchAgentOpen = useAppPageStore((s) => s.page === 'settings' && s.searchAgentOpen)
   const agentInCenter = !ownCenter && agentPanelMode === 'center'
-  // 设置页把中间的 Agent 移到右栏时，隐藏的工作台保持空着，不额外挂载 Tab 内容。
-  const centerAgentAside = inSettings && agentPanelMode === 'center' && !hubWorkspace && !inHosts
+  // 设置与记忆页把中间的 Agent 移到右栏时，隐藏的工作台保持空着，不额外挂载 Tab 内容。
+  const centerAgentAside =
+    (inSettings || inMemory) && agentPanelMode === 'center' && !hubWorkspace && !inHosts
   const agentYields = useAppPageStore((s) => settingsAgentYields(s, viewportWidth))
   const agentCovered = searchAgentOpen || agentYields
   const agentInRight =
     !agentCovered && (agentPanelMode === 'right' || (ownCenter && agentPanelMode === 'center'))
-  const otherPage = inSettings || inWechat
+  const otherPage = inSettings || inWechat || inMemory
   // Unbound spaces cover the whole project until their normal workspace transition commits.
   const fixedSetup = useFixedSpacesStore((s) => {
     if (s.setup) return 'company'
@@ -419,6 +424,7 @@ function MainLayout(): React.ReactElement {
   const productActive =
     !inHub &&
     !inSettings &&
+    !inMemory &&
     !workbenchCovered &&
     activeTab?.type === 'app-development' &&
     activeWorkspaceRef.kind === 'local' &&
@@ -976,9 +982,14 @@ function MainLayout(): React.ReactElement {
                     <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
                   )}
                 >
-                  {!inSettings && !inHub && reviewOwner && activeTab?.id === reviewOwner ? (
+                  {!inSettings &&
+                  !inMemory &&
+                  !inHub &&
+                  reviewOwner &&
+                  activeTab?.id === reviewOwner ? (
                     <div ref={attachRight} style={{ height: '100%', width: '100%', minWidth: 0 }} />
                   ) : !inSettings &&
+                    !inMemory &&
                     !inHub &&
                     spacePanel &&
                     (spacePanel.custom || activeTab?.settingsSection === 'personalization') &&

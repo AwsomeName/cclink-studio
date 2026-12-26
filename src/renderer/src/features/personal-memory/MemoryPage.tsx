@@ -11,7 +11,8 @@ import {
   type MemoryRequest,
 } from '@shared/personal-memory'
 import { useAppPageStore } from '../../stores/app-page-store'
-import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { openPersonalSpace, useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { openDiarySync } from '../workspace-open/open-diary-sync'
 import { useMemoryLink, scope } from './MemoryProposal'
 import { DeploymentPanel, type Run } from './DeploymentPanel'
@@ -428,7 +429,9 @@ function GithubRepoForm({
             onClick={() => {
               close()
               useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
-              openDiarySync({ kind: 'local', path: personalRoot })
+              void openPersonalSpace().then((ref) => {
+                if (ref) openDiarySync(ref)
+              })
             }}
           >
             打开我的空间同步设置
@@ -461,6 +464,14 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   const link = useMemoryLink((s) => s.id)
   const focusNoteId = useAppPageStore((s) => s.memoryFocusNoteId)
   const personalSpace = useFixedSpacesStore((s) => s.spaces?.personal)
+  const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const workspaceSettingsName = useWorkspaceStore((s) => s.settingsSnapshot?.settings.name)
+  const returnLabel =
+    activeWorkspaceRef.kind === 'local'
+      ? `← 返回 ${workspaceSettingsName || activeWorkspaceRef.path.split('/').filter(Boolean).at(-1) || '工作台'}`
+      : activeWorkspaceRef.kind === 'remote'
+        ? `← 返回 ${activeWorkspaceRef.label || activeWorkspaceRef.path.split('/').filter(Boolean).at(-1) || '工作台'}`
+        : '返回工作台'
   const file = useRef<HTMLInputElement>(null)
   const epoch = useRef(0)
   const run: Run = async (input) => {
@@ -632,7 +643,7 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
           )}
           {shell?.onClose && (
             <button className="pm-return" onClick={shell.onClose}>
-              返回工作台
+              {returnLabel}
             </button>
           )}
         </div>

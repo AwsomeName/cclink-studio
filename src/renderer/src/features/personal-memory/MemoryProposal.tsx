@@ -1,14 +1,33 @@
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
-import type { MemoryReview, Folder } from '@shared/personal-memory'
+import { remaining, type MemoryReview, type Folder } from '@shared/personal-memory'
 import { useAgentStore } from '../../stores/agent-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import './memory.css'
 
+const targets = ['github', 'cloudflare'] as const
+
 export const useMemoryLink = create<{ id?: string; pendingCount: number }>(() => ({
   pendingCount: 0,
 }))
+
+export function refreshMemoryPendingBadge(): void {
+  if (!window.cclinkStudio?.personalApp?.memory) return
+  void window.cclinkStudio.personalApp
+    .memory({ op: 'list' })
+    .then((res) => {
+      if (!('view' in res)) return
+      const ids = new Set(
+        targets.flatMap((t) => {
+          const diff = remaining(res.view, t)
+          return [...diff.remove, ...diff.send.map((e) => e.id)]
+        }),
+      )
+      useMemoryLink.setState({ pendingCount: ids.size })
+    })
+    .catch(() => {})
+}
 export function scope(f: Folder) {
   return [
     f.search ? 'Agent 可搜索，可能发送给模型' : 'Agent 不可搜',
@@ -109,7 +128,10 @@ function Candidate({
         : null,
     })
     if ('error' in reply) notify(reply.error)
-    else done()
+    else {
+      if (yes) refreshMemoryPendingBadge()
+      done()
+    }
   }
   return (
     <section>

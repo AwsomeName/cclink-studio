@@ -94,6 +94,17 @@ export function createWorkbenchCommands(standard = false): Command[] {
   return [
     ...extra,
     {
+      id: 'workbench.personalMemory',
+      label: '打开个人记忆',
+      category: '工作台',
+      risk: 'read',
+      action: () => {
+        const app = useAppPageStore.getState()
+        if (app.page === 'memory') app.showWorkbench({ restoreWorkspace: false })
+        else app.openMemory()
+      },
+    },
+    {
       id: 'workbench.wechatInbox',
       label: '个人微信',
       category: '工作台',

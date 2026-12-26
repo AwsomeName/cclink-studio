@@ -1,36 +1,16 @@
 import { useEffect, type ReactNode } from 'react'
-import { remaining } from '@shared/personal-memory'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { MemoryPage } from './MemoryPage'
-import { useMemoryLink } from './MemoryProposal'
-
-const targets = ['github', 'cloudflare'] as const
+import { refreshMemoryPendingBadge, useMemoryLink } from './MemoryProposal'
 
 /** 启动后轻量拉取待同步/待撤回条目数，用于顶栏「记忆」徽标提示。 */
 export function usePersonalMemoryPendingBadge(enabled: boolean): number {
   const count = useMemoryLink((s) => s.pendingCount)
   useEffect(() => {
     if (!enabled || !window.cclinkStudio?.personalApp?.memory) return
-    let live = true
-    const refresh = () => {
-      void window.cclinkStudio.personalApp
-        .memory({ op: 'list' })
-        .then((res) => {
-          if (!live || !('view' in res)) return
-          const ids = new Set(
-            targets.flatMap((t) => {
-              const diff = remaining(res.view, t)
-              return [...diff.remove, ...diff.send.map((e) => e.id)]
-            }),
-          )
-          useMemoryLink.setState({ pendingCount: ids.size })
-        })
-        .catch(() => {})
-    }
-    refresh()
-    const timer = window.setInterval(refresh, 15_000)
+    refreshMemoryPendingBadge()
+    const timer = window.setInterval(refreshMemoryPendingBadge, 15_000)
     return () => {
-      live = false
       window.clearInterval(timer)
     }
   }, [enabled])

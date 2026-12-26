@@ -3,10 +3,12 @@ import React, { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MemoryReply, MemoryRequest, MemoryView } from '@shared/personal-memory'
+import { localWorkspaceRef } from '@shared/workspace-ref'
 import { useAppPageStore } from '../../stores/app-page-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { PersonalMemoryPanel } from './PersonalMemoryPanel'
-import { useMemoryLink } from './MemoryProposal'
+import { refreshMemoryPendingBadge, useMemoryLink } from './MemoryProposal'
 
 function sampleView(overrides: Partial<MemoryView> = {}): MemoryView {
   const folderId = '11111111-1111-4111-8111-111111111111'
@@ -61,6 +63,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
       personalApp: { memory: memoryMock },
     }
     useAppPageStore.setState(useAppPageStore.getInitialState(), true)
+    useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
     useFixedSpacesStore.setState(useFixedSpacesStore.getInitialState(), true)
     useMemoryLink.setState({ id: undefined, pendingCount: 0 })
 
@@ -82,6 +85,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
   })
 
   it('opens symmetrically without personal space, configures independent GitHub repo, and closes on Escape', async () => {
+    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/work/air-app') })
     useAppPageStore.getState().openMemory()
     expect(useAppPageStore.getState().page).toBe('memory')
 
@@ -90,6 +94,7 @@ describe('PersonalMemoryPanel standalone entry', () => {
     })
 
     expect(container!.textContent).toContain('个人记忆 / 全部记忆')
+    expect(container!.textContent).toContain('← 返回 air-app')
     expect(container!.textContent).toContain('周报先写结论')
 
     // Open sync management modal and save an independent GitHub repository
@@ -131,5 +136,24 @@ describe('PersonalMemoryPanel standalone entry', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(useAppPageStore.getState().page).toBe('workbench')
+
+    // Pending badge helper updates immediately when a folder has unsynced items
+    const pendingView = sampleView({
+      folders: [
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          name: '未分类',
+          search: false,
+          github: true,
+          cloudflare: false,
+        },
+      ],
+    })
+    memoryMock.mockResolvedValueOnce({ view: pendingView })
+    await act(async () => {
+      refreshMemoryPendingBadge()
+      await Promise.resolve()
+    })
+    expect(useMemoryLink.getState().pendingCount).toBe(1)
   })
 })

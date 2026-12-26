@@ -157,8 +157,9 @@ export function ProjectStrip({
   })
 
   const settingsSnapshot = useWorkspaceStore((state) => state.settingsSnapshot)
-  const inSettings = useAppPageStore(
-    (state) => state.page === 'settings' || state.settingsIntent === 'settings',
+  const inGlobalOverlay = useAppPageStore(
+    (state) =>
+      state.page === 'settings' || state.settingsIntent === 'settings' || state.page === 'memory',
   )
   const activePath = activeWorkspaceRef.kind === 'local' ? activeWorkspaceRef.path : null
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
@@ -383,7 +384,7 @@ export function ProjectStrip({
           ).map(([role, label, path, open, Icon]) => {
             // Setup is the visible page; the underlying project stays bound until confirmation.
             const active =
-              !inSettings && (fixedSetup ? role === fixedSetup : !!path && path === activePath)
+              !inGlobalOverlay && (fixedSetup ? role === fixedSetup : !!path && path === activePath)
             return (
               <button
                 key={label}
@@ -451,7 +452,7 @@ export function ProjectStrip({
                 ref.kind === 'local'
                   ? { kind: 'project', workspaceKey: key, path: ref.path }
                   : { kind: 'remote-workspace', workspaceKey: key }
-              const active = !inSettings && !fixedSetup && key === activeWorkspaceKey
+              const active = !inGlobalOverlay && !fixedSetup && key === activeWorkspaceKey
               const dropClass = dragOver?.key === key ? `drop-${dragOver.placement}` : ''
               const remote = ref.kind === 'remote'
               const path = ref.path
