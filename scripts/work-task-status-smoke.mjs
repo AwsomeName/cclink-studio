@@ -25,7 +25,7 @@ try {
     ],
     { stdio: 'pipe', maxBuffer: 16 * 1024 * 1024 },
   )
-  session = await makeHome(root, 'studio')
+  session = await makeHome(root, 'studio', { browserAutomationMode: 'legacy-cdp' })
   const { home, profile } = session
   const env = {
     HOME: home,
@@ -47,7 +47,9 @@ try {
     name: 'project',
     type: 'general',
   })
-  await saveJson(join(profile, 'settings.json'), {
+  const settingsPath = join(profile, 'settings.json')
+  await saveJson(settingsPath, {
+    ...JSON.parse(await readFile(settingsPath, 'utf8')),
     componentSetupPageSeenVersion: 99,
     lastWorkspacePath: project,
     recentWorkspacePaths: [project],

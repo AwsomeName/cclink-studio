@@ -16,12 +16,6 @@ import { OWNER_WEB_EXTRA } from '@shared/ipc/owner-web'
  */
 export type Tier = 'direct' | 'ask' | 'never'
 export type Capability = { name: string; scope: string; tier: Tier; locked?: boolean }
-export const TIER_LABEL: Record<Tier, string> = { direct: '直接做', ask: '先问我', never: '不做' }
-export const TIER_HINT: Record<Tier, string> = {
-  direct: '按方案、Studio 权限模式和 Bot 级别执行',
-  ask: '运行到这里在交办页问你；60 秒无回应就跳过这一步，其余继续',
-  never: '这件事里不会做',
-}
 
 export function authorization(a: Affair): { caps: Capability[]; unused: string[] } {
   const plan = a.research?.plan

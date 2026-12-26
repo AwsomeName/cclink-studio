@@ -151,25 +151,27 @@ try {
   await page.locator('.own-exec-tree').waitFor()
   step('6 图标条切到文件再回来：中间和右侧不变')
 
-  // 7. Collapse the Agent panel: the Owner Tab still works.
-  await page.getByRole('button', { name: '收起对话面板', exact: true }).click()
-  await page.waitForTimeout(400)
+  // The current conversation is the Bot desk. The regular chat button would switch sessions.
+  const toggleDesk = async (pressed) => {
+    await page.getByRole('button', { name: 'Bot 面板', exact: true, pressed }).click()
+    await desk.waitFor({ state: pressed ? 'detached' : 'visible' })
+  }
+  await toggleDesk(true)
   assert(!(await page.locator('.owner-host-agent').count()), 'Agent 面板没有收起')
   assert(await page.locator('.owner-host-tab [data-owner-id]').isVisible(), '收起后 Bot Tab 不可用')
   await shot('7-agent-collapsed')
-  await page.getByRole('button', { name: '当前对话', exact: true }).click()
-  step('7 收起 Agent 面板后 Bot Tab 照常可用')
+  await toggleDesk(false)
+  step('7 收起并重开 Bot 面板后交办页照常可用')
 
-  // 7b. 「专注 Agent 对话」把 Agent 放到中间、背后仍有 Tab：「当前对话」照样能收起，回到工作台。
+  // 7b. 聚焦到中间时，Bot 面板仍可收起并返回交办页。
   await page.keyboard.press('Meta+Shift+J')
   await page.locator('.agent-panel-center-shell').waitFor()
   await shot('7b-focus-agent')
-  await page.getByRole('button', { name: '收起对话面板', exact: true }).click()
+  await toggleDesk(true)
   await page.locator('.agent-panel-center-shell').waitFor({ state: 'detached' })
   assert(await page.locator('.owner-host-tab [data-owner-id]').isVisible(), '收起后没回到工作台')
-  await page.getByRole('button', { name: '当前对话', exact: true }).click()
-  await page.locator('.owner-host-agent').waitFor()
-  step('7b Agent 在中间且有打开的 Tab 时，「当前对话」能收起回到工作台')
+  await toggleDesk(false)
+  step('7b 聚焦的 Bot 面板收起后回到交办页')
 
   // Reproduce a pre-C1 selection after the isolated window has flushed on exit.
   const expectedTitle = await tree

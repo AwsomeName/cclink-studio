@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
 import type { AgentMessage } from '../../types'
 import type { Affair } from './affair'
 import { session } from './owner-agent'
 import { parseOwnerConversation } from '@shared/owner/profile'
-
-const SHOW_PROCESS = 'cclink-owner-show-process'
 
 export function processRecordText(message: Pick<AgentMessage, 'content' | 'rawText'>): string {
   return (
@@ -24,7 +22,6 @@ export function AffairProcessRecord({ a }: { a: Affair }) {
   const [open, setOpen] = useState(false)
   const [mode, setMode] = useState('main')
   const [error, setError] = useState('')
-  const section = useRef<HTMLDetailsElement>(null)
   const conversations = useAgentStore((s) => s.conversations)
   const modes = Object.keys(conversations)
     .flatMap((id) => {
@@ -33,17 +30,6 @@ export function AffairProcessRecord({ a }: { a: Affair }) {
     })
     .sort()
   const selected = conversations[session(a, mode)]
-  useEffect(() => {
-    const show = (e: Event) => {
-      const target = (e as CustomEvent<{ affairId: string; mode: string }>).detail
-      if (target.affairId !== a.id) return
-      setMode(target.mode)
-      setOpen(true)
-      section.current?.scrollIntoView({ block: 'start' })
-    }
-    window.addEventListener(SHOW_PROCESS, show)
-    return () => window.removeEventListener(SHOW_PROCESS, show)
-  }, [a.id])
   useEffect(() => {
     if (!open) return
     let current = true
@@ -61,7 +47,6 @@ export function AffairProcessRecord({ a }: { a: Affair }) {
   const messages = selected?.messages.filter((m) => m.id !== 'welcome') ?? []
   return (
     <details
-      ref={section}
       className="own-affair-process"
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
