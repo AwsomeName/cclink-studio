@@ -1,5 +1,6 @@
 import type { AgentRoleRef } from '@shared/agent-role'
 import { agentRoleRefsEqual } from '@shared/agent-role'
+import { ensureWorkbenchFromSettings } from '../../stores/app-page-store'
 import { useTabStore } from '../../stores/tab-store'
 import {
   clearAgentRoleDraftController,
@@ -56,6 +57,7 @@ export async function confirmAgentRoleDraftExit(
 }
 
 export async function openAgentRoleDetail(roleRef: AgentRoleRef): Promise<boolean> {
+  if (!(await ensureWorkbenchFromSettings())) return false
   const state = useTabStore.getState()
   const existing =
     state.tabs.find((tab) => tab.id === state.activeTabId && tab.type === 'agent-role') ??

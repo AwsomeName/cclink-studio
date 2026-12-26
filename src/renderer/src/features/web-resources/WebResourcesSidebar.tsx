@@ -14,6 +14,8 @@ import {
   WEB_PRINCIPAL_KIND_LABELS,
   type WebResourceLoginObservation,
 } from './web-resource-view-model'
+import { ensureWorkbenchFromSettings } from '../../stores/app-page-store'
+import { currentTabWorkspace } from '../../stores/tab-store'
 import { resolveAndOpenWebResourceTab } from './web-resource-tab'
 import { checkWebAccountLogins } from './web-account-login-check'
 import { observeWebResourcesChanged } from './web-resource-events'
@@ -118,7 +120,9 @@ export function WebResourcesSidebar({
     setSaving(true)
     setLoadError(null)
     try {
-      const result = await openWebAccountDraftTab(workspaceRef)
+      if (!(await ensureWorkbenchFromSettings())) return
+      const targetRef = currentTabWorkspace()
+      const result = await openWebAccountDraftTab(targetRef)
       if (!result.success) setLoadError(`账号环境创建失败：${result.error}`)
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : String(error))
@@ -130,7 +134,9 @@ export function WebResourcesSidebar({
   const openAccount = async ({ account }: AccountRow): Promise<void> => {
     setLoadError(null)
     try {
-      await resolveAndOpenWebResourceTab(account.id, workspaceRef)
+      if (!(await ensureWorkbenchFromSettings())) return
+      const targetRef = currentTabWorkspace()
+      await resolveAndOpenWebResourceTab(account.id, targetRef)
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : String(error))
     }

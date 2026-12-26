@@ -247,13 +247,20 @@ async function stopWebFixture() {
 }
 
 async function openStudioSettings(page) {
-  if (!(await page.locator('#studio-settings-page').isVisible()))
+  const settingsPage = page.locator('#studio-settings-page')
+  if (!(await settingsPage.isVisible())) {
     await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
+    await settingsPage.waitFor({ state: 'visible', timeout: 10_000 })
+  }
 }
 
 async function returnToWorkbench(page) {
-  const back = page.locator('#studio-settings-page').getByRole('button', { name: '返回工作台' })
-  if (await back.isVisible()) await back.click()
+  const settingsPage = page.locator('#studio-settings-page')
+  const back = settingsPage.getByRole('button', { name: '返回工作台' })
+  if (await back.isVisible().catch(() => false)) {
+    await back.click()
+    await settingsPage.waitFor({ state: 'hidden', timeout: 10_000 })
+  }
 }
 
 async function openResourceSettings(page, title) {
@@ -647,6 +654,7 @@ async function main() {
       useThemeStore.getState().setTheme('dark')
     })
     await ensureActivityPanel(page, 'video-creation', '视频创作')
+    await page.locator('.promotional-video-sidebar').waitFor({ state: 'visible', timeout: 10_000 })
     assert(
       (await page.locator('.promotional-video-sidebar').count()) === 1 &&
         (await page.locator('.hardware-production-section').count()) === 0,
@@ -657,7 +665,7 @@ async function main() {
       .getByRole('option', { name: legacyVideoProject.title })
       .waitFor({ state: 'attached', timeout: 10_000 })
     await videoSwitcher.selectOption(legacyVideoProject.id)
-    await page.locator('.video-creation-workspace').waitFor({ state: 'visible', timeout: 10_000 })
+    await page.locator('.video-studio').waitFor({ state: 'visible', timeout: 10_000 })
     const activeVideoTab = await page.evaluate(async () => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
       return useTabStore.getState().getActiveTab()
@@ -2169,13 +2177,12 @@ async function main() {
     const nextViewedRow = roleRows.last()
     const nextViewedLabel = await nextViewedRow.locator('strong').innerText()
     await nextViewedRow.click()
+    await page
+      .getByRole('heading', { name: nextViewedLabel, exact: true })
+      .waitFor({ state: 'visible', timeout: 10_000 })
     assert(
       (await roleConfigTabs.count()) === 1,
       'switching roles created another configuration tab',
-    )
-    assert(
-      await page.getByRole('heading', { name: nextViewedLabel, exact: true }).isVisible(),
-      'singleton role configuration tab did not switch its viewed role',
     )
     assert(
       (await appliedRoleLabel()) === appliedLabel,

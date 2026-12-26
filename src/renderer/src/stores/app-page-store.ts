@@ -46,6 +46,15 @@ export function waitForSettingsNavigationIdle(): Promise<void> {
   return navigationQueue
 }
 
+/** 若当前处于 Studio 设置页或正在切入设置页，先安全切回原工作空间并等待导航队列完成。 */
+export async function ensureWorkbenchFromSettings(): Promise<boolean> {
+  const app = useAppPageStore.getState()
+  if (app.page !== 'settings' && app.settingsIntent !== 'settings') return true
+  app.showWorkbench()
+  await waitForSettingsNavigationIdle()
+  return useAppPageStore.getState().page !== 'settings'
+}
+
 interface AppPageState {
   searchAgentOpen?: boolean
   /** 本次打开设置后，用户是否主动展开过右栏；只影响窄窗口。 */

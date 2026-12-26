@@ -13,6 +13,7 @@ import { useFsStore } from '../../stores/fs-store'
 import { projectStripEntries, useOpenProjectsStore } from '../../stores/open-projects-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { openAgentFileTab } from '../../stores/tab-store'
+import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import {
   leaveBlocked,
@@ -36,10 +37,19 @@ function captureSettingsReturnTarget(existing?: WorkspaceRef): WorkspaceRef | un
 }
 
 async function activateSettingsFixedWorkspace(): Promise<boolean> {
-  if (isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef)) return true
+  if (isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef)) {
+    if (!useUIStore.getState().sidebarVisible) useUIStore.setState({ sidebarVisible: true })
+    return true
+  }
   try {
     const ref = await openFixedSpace('settings')
-    return Boolean(ref && isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef))
+    const active = Boolean(
+      ref && isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef),
+    )
+    if (active && !useUIStore.getState().sidebarVisible) {
+      useUIStore.setState({ sidebarVisible: true })
+    }
+    return active
   } catch (error) {
     useToastStore
       .getState()

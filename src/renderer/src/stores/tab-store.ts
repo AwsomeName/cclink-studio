@@ -14,7 +14,7 @@ import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import { saveStoredBrowserTabs, useBrowserStore } from './browser-store'
 import { useAgentStore } from './agent-store'
 import { useEditorStore } from './editor-store'
-import { useAppPageStore } from './app-page-store'
+import { useAppPageStore, waitForSettingsNavigationIdle } from './app-page-store'
 import { getModelFileIcon, getTabTypeForFile } from '../utils/model-files'
 import {
   getWorkspaceStateKey,
@@ -670,47 +670,48 @@ export const useTabStore = create<TabState>((set, get) => ({
         : state,
     ),
 
-  openTab: ({
-    type,
-    hubPath,
-    title,
-    icon,
-    filePath,
-    messageImage,
-    localExternal,
-    matchedLocalRoot,
-    localPreviewReason,
-    folderBrowser,
-    remoteFile,
-    initialContent,
-    initialUrl,
-    browserProfile,
-    browserSaveError,
-    fromGlobalSearch,
-    webResourceRef,
-    webResourceDraftRef,
-    restore,
-    conversation,
-    remoteConversation,
-    frontendId,
-    settingsSection,
-    hardwareGerber,
-    terminal,
-    terminalRecord,
-    dataSourceQuery,
-    scheduledTask,
-    webResource,
-    webAffair,
-    articlePublishing,
-    agentRole,
-    mediaProject,
-    companyWorkspace,
-    companyAccounts,
-    workTaskDraft,
-    ownerAffair,
-    forceNew,
-    workspaceRef,
-  }) => {
+  openTab: (input) => {
+    const {
+      type,
+      hubPath,
+      title,
+      icon,
+      filePath,
+      messageImage,
+      localExternal,
+      matchedLocalRoot,
+      localPreviewReason,
+      folderBrowser,
+      remoteFile,
+      initialContent,
+      initialUrl,
+      browserProfile,
+      browserSaveError,
+      fromGlobalSearch,
+      webResourceRef,
+      webResourceDraftRef,
+      restore,
+      conversation,
+      remoteConversation,
+      frontendId,
+      settingsSection,
+      hardwareGerber,
+      terminal,
+      terminalRecord,
+      dataSourceQuery,
+      scheduledTask,
+      webResource,
+      webAffair,
+      articlePublishing,
+      agentRole,
+      mediaProject,
+      companyWorkspace,
+      companyAccounts,
+      workTaskDraft,
+      ownerAffair,
+      forceNew,
+      workspaceRef,
+    } = input
     const active = currentTabWorkspace()
     const resolvedWorkspaceRef = workspaceRef ?? active
     const key = workspaceRefKey(active)
@@ -748,7 +749,22 @@ export const useTabStore = create<TabState>((set, get) => ({
       const app = useAppPageStore.getState()
       if (scope !== undefined && hostIdFromScope(scope) === undefined) {
         if (app.page !== 'project-hub') app.openProjectHub()
-      } else if (app.page !== 'workbench') app.showWorkbench()
+      } else if (app.page !== 'workbench' || app.settingsIntent === 'settings') {
+        const leavingSettings = app.page === 'settings' || app.settingsIntent === 'settings'
+        app.showWorkbench()
+        if (leavingSettings && useAppPageStore.getState().page === 'settings') {
+          const settingsKey = key
+          void waitForSettingsNavigationIdle().then(() => {
+            if (useAppPageStore.getState().page !== 'workbench') return
+            const rebound =
+              input.workspaceRef && workspaceRefKey(input.workspaceRef) === settingsKey
+                ? { ...input, workspaceRef: undefined }
+                : input
+            get().openTab(rebound)
+          })
+          return
+        }
+      }
     }
     if (
       type === 'browser' &&
