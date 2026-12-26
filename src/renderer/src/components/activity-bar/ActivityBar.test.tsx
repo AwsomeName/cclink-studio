@@ -699,6 +699,36 @@ describe('ActivityBar', () => {
       ).map((el) => el.dataset.capability)
       expect(new Set(popupIds).size).toBe(popupIds.length)
 
+      // Even if a stale local diary/company settingsSnapshot lingers in store, remote never leaks local space UI.
+      act(() => {
+        useWorkspaceStore.setState({
+          settingsSnapshot: {
+            workspacePath: '/project',
+            customSpace: false,
+            revision: null,
+            status: 'saved',
+            settings: { name: '空间', type: 'diary', version: 1 },
+          },
+        })
+      })
+      expect(container.querySelector('.activity-calendar')).toBeNull()
+      expect(button('项目首页')).not.toBeNull()
+      expect(button('今天')).toBeNull()
+
+      act(() => {
+        useWorkspaceStore.setState({
+          settingsSnapshot: {
+            workspacePath: '/project',
+            customSpace: false,
+            revision: null,
+            status: 'saved',
+            settings: { name: '公司', type: 'company', version: 1 },
+          },
+        })
+      })
+      expect(button('业务项目')).toBeNull()
+      expect(button('项目首页')).not.toBeNull()
+
       // When remote PTY is available (e.g. CCLink online with shell.pty), terminal becomes enabled.
       act(() => {
         useWorkspaceStore.setState({

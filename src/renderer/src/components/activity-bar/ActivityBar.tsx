@@ -114,7 +114,12 @@ const WORK_MODE_ICONS: Record<WorkTaskMode, React.ComponentType<{ size?: number 
 
 /** 日历是否占据快捷入口下方；App 与 ActivityBar 共用，避免重复分隔条。 */
 export function useDiarySidebarLayout() {
-  const diary = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type === 'diary')
+  const diary = useWorkspaceStore(
+    (s) =>
+      s.activeWorkspaceRef.kind === 'local' &&
+      s.settingsSnapshot?.workspacePath === s.activeWorkspaceRef.path &&
+      s.settingsSnapshot.settings.type === 'diary',
+  )
   const activeRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const personalPath = useFixedSpacesStore((s) => s.spaces?.personal?.workspacePath)
   const personal = useDiaryNavigation((s) =>
@@ -143,8 +148,11 @@ export function ActivityBar({
 }
 
 function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): React.ReactElement {
-  const workspaceType = useWorkspaceStore(
-    (state) => state.settingsSnapshot?.settings.type ?? 'general',
+  const workspaceType = useWorkspaceStore((s) =>
+    s.activeWorkspaceRef.kind === 'local' &&
+    s.settingsSnapshot?.workspacePath === s.activeWorkspaceRef.path
+      ? s.settingsSnapshot.settings.type
+      : 'general',
   )
   const terminalReason = useTerminalReason()
   const diaryPage = useDiaryNavigation((state) => state.page)
