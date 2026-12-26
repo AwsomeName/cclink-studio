@@ -1,15 +1,17 @@
-import React, { useMemo, useState } from 'react'
+import React, { useMemo, useSyncExternalStore } from 'react'
 import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { IconArchive } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { useAgentStore } from '../../stores/agent-store'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useUIStore } from '../../stores/ui-store'
 import {
   captureActiveWorkspaceTarget,
   isWorkspaceTargetCurrent,
+  useWorkspaceStore,
   type WorkspaceTarget,
 } from '../../stores/workspace-store'
 import {
@@ -21,6 +23,7 @@ import {
   currentCodexHostSessions,
   setCodexHostSessionArchived,
 } from '../codexhost-workspace/codexhost-session-nodes'
+import { remoteAgentComposerKey } from '../cclink-remote/remote-message-queue-state'
 import { remoteSessionBadge } from '../cclink-remote/remote-session-rows'
 import {
   closeSessionTabs,
@@ -43,7 +46,39 @@ export type ArchivableSessionNode = SessionNode & {
   actions: SessionRowActions
 }
 
-const inFlightWorkspaces = new Set<string>()
+const inFlightScopes = new Set<string>()
+const inFlightListeners = new Set<() => void>()
+
+function notifyInFlight(): void {
+  for (const listener of inFlightListeners) listener()
+}
+
+function subscribeInFlight(listener: () => void): () => void {
+  inFlightListeners.add(listener)
+  return () => inFlightListeners.delete(listener)
+}
+
+function currentHubScope(): string | null | undefined {
+  const { page, hubSource } = useAppPageStore.getState()
+  if (page === 'project-hub') return hubSource ?? null
+  return page === 'settings' ? hubSource : undefined
+}
+
+function scopeLockKey(workspace: WorkspaceTarget, hubScope: string | null | undefined): string {
+  return JSON.stringify([workspaceRefKey(workspace.ref) ?? 'global', hubScope ?? null])
+}
+
+async function runWithScopeLock(key: string, task: () => Promise<void>): Promise<void> {
+  if (inFlightScopes.has(key)) return
+  inFlightScopes.add(key)
+  notifyInFlight()
+  try {
+    await task()
+  } finally {
+    inFlightScopes.delete(key)
+    notifyInFlight()
+  }
+}
 
 function isSessionReadArchivable(session: LogicalSession): boolean {
   return !session.archived && session.badge === null && !session.pinOrder && !session.active
@@ -92,6 +127,7 @@ type SingleArchiveOutcome =
 
 async function archiveSingleReadTarget(
   workspace: WorkspaceTarget,
+  hubScope: string | null | undefined,
   target: SessionTarget,
 ): Promise<SingleArchiveOutcome> {
   if (target.kind === 'thread') {
@@ -101,7 +137,9 @@ async function archiveSingleReadTarget(
       !item ||
       item.archivedAt ||
       isOwnerConversationId(item.id) ||
-      conversationWorkspaceKey(item) !== target.workspaceKey
+      workspaceRefKey(workspace.ref) !== target.workspaceKey ||
+      conversationWorkspaceKey(item) !== target.workspaceKey ||
+      (item.hubSource ?? undefined) !== (hubScope ?? undefined)
     )
       return { status: 'skipped' }
     if (
@@ -151,15 +189,24 @@ async function archiveSingleReadTarget(
       store.seenTurns[session.id],
       link,
     )
-    const logical = currentCodexHostSessions(ref).ownerOf(session.id)
-    const whole = logical?.row.id === session.id ? logical : undefined
-    const segmentIds = whole ? whole.segments.map((node) => node.id) : [session.id]
+    const projection = currentCodexHostSessions(ref)
+    const logical = projection.ownerOf(session.id)
+    // Skip if another newer handoff segment has taken over this logical conversation.
+    if (!logical || logical.row.id !== session.id) return { status: 'skipped' }
+    // Never archive a root while it still has unarchived delegated children.
+    const liveGroup = projection.groups.find((group) => group.root === logical)
+    if (liveGroup && liveGroup.children.length > 0) return { status: 'skipped' }
+    const segmentIds = logical.segments.map((node) => node.id)
     const pins = useUIStore.getState().sessionPins
     if (
       badge !== null ||
-      (whole && (whole.badge !== null || whole.active)) ||
+      logical.badge !== null ||
+      logical.active ||
       segmentIds.some(
-        (id) => id === entry?.selectedSessionId || Boolean(pins[sessionPinKey(ref, id)]),
+        (id) =>
+          id === entry?.selectedSessionId ||
+          Boolean(store.pendingActions[id]) ||
+          Boolean(pins[sessionPinKey(ref, id)]),
       )
     )
       return { status: 'skipped' }
@@ -203,6 +250,7 @@ async function archiveSingleReadTarget(
   if (
     remoteSessionBadge(store, ref, session) !== null ||
     store.selectedSessionId === session.id ||
+    Boolean(store.remoteControls[remoteAgentComposerKey(ref, session.id)]?.submitting) ||
     Boolean(useUIStore.getState().sessionPins[sessionPinKey(ref, session.id)])
   )
     return { status: 'skipped' }
@@ -246,8 +294,10 @@ export async function archiveReadSessions(
   items: readonly (SessionTarget | ReadArchivableGroup)[],
 ): Promise<{ archived: number; failed: number }> {
   const workspace = captureActiveWorkspaceTarget()
-  const lockKey = workspaceRefKey(workspace.ref) ?? 'global'
-  if (inFlightWorkspaces.has(lockKey)) return { archived: 0, failed: 0 }
+  const hubScope = currentHubScope()
+  const isCurrent = () => isWorkspaceTargetCurrent(workspace) && currentHubScope() === hubScope
+  const lockKey = scopeLockKey(workspace, hubScope)
+  if (inFlightScopes.has(lockKey)) return { archived: 0, failed: 0 }
   const groups: ReadArchivableGroup[] = items.map((item) =>
     'root' in item ? item : { root: item, children: [] },
   )
@@ -256,22 +306,21 @@ export async function archiveReadSessions(
     return { archived: 0, failed: 0 }
   }
 
-  inFlightWorkspaces.add(lockKey)
   const undoEntries: BatchArchiveUndoEntry[] = []
   let closedTabs = false
   let failed = 0
   let lastError: unknown
-  try {
+  await runWithScopeLock(lockKey, async () => {
     for (const group of groups) {
-      if (!isWorkspaceTargetCurrent(workspace)) break
+      if (!isCurrent()) break
       let childrenAllArchived = true
       for (const child of group.children) {
-        if (!isWorkspaceTargetCurrent(workspace)) {
+        if (!isCurrent()) {
           childrenAllArchived = false
           break
         }
         try {
-          const outcome = await archiveSingleReadTarget(workspace, child)
+          const outcome = await archiveSingleReadTarget(workspace, hubScope, child)
           if (outcome.status === 'archived') {
             undoEntries.push(outcome.undo)
             if (outcome.closedTab) closedTabs = true
@@ -284,9 +333,9 @@ export async function archiveReadSessions(
           childrenAllArchived = false
         }
       }
-      if (!childrenAllArchived || !isWorkspaceTargetCurrent(workspace)) continue
+      if (!childrenAllArchived || !isCurrent()) continue
       try {
-        const outcome = await archiveSingleReadTarget(workspace, group.root)
+        const outcome = await archiveSingleReadTarget(workspace, hubScope, group.root)
         if (outcome.status === 'archived') {
           undoEntries.push(outcome.undo)
           if (outcome.closedTab) closedTabs = true
@@ -296,20 +345,23 @@ export async function archiveReadSessions(
         lastError = error
       }
     }
-  } finally {
-    inFlightWorkspaces.delete(lockKey)
-  }
+  })
 
   if (undoEntries.length > 0) {
-    offerBatchArchiveUndo(workspace, undoEntries, { failed, closedTabs })
-  } else if (failed > 0 && isWorkspaceTargetCurrent(workspace)) {
+    offerBatchArchiveUndo(workspace, undoEntries, {
+      failed,
+      closedTabs,
+      isCurrent,
+      runWithLock: (task) => runWithScopeLock(lockKey, task),
+    })
+  } else if (failed > 0 && isCurrent()) {
     useToastStore
       .getState()
       .show(
         '归档已读会话失败：' + (lastError instanceof Error ? lastError.message : String(lastError)),
         'error',
       )
-  } else if (isWorkspaceTargetCurrent(workspace)) {
+  } else if (isCurrent()) {
     useToastStore.getState().show('暂无可归档的已读会话', 'info')
   }
 
@@ -323,7 +375,16 @@ export function ArchiveReadSessionsButton<T extends ArchivableSessionNode>({
   groups: readonly SessionGroup<T>[]
   className?: string
 }): React.ReactElement {
-  const [archiving, setArchiving] = useState(false)
+  const activeRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
+  const page = useAppPageStore((state) => state.page)
+  const hubSource = useAppPageStore((state) => state.hubSource)
+  const hubScope = page === 'project-hub' ? (hubSource ?? null) : page === 'settings' ? hubSource : undefined
+  const lockKey = JSON.stringify([workspaceRefKey(activeRef) ?? 'global', hubScope ?? null])
+  const archiving = useSyncExternalStore(
+    subscribeInFlight,
+    () => inFlightScopes.has(lockKey),
+    () => false,
+  )
   const archivableGroups = useMemo(() => selectReadArchivableGroups(groups), [groups])
   const count = archivableGroups.reduce((sum, group) => sum + 1 + group.children.length, 0)
   const label = archiving
@@ -337,16 +398,6 @@ export function ArchiveReadSessionsButton<T extends ArchivableSessionNode>({
       ? `一键归档全部已读会话（${count} 个，跳过置顶与当前会话）`
       : '暂无可归档的已读会话（跳过置顶、当前、未读与运行中）'
 
-  const handleClick = async () => {
-    if (archiving || !count) return
-    setArchiving(true)
-    try {
-      await archiveReadSessions(archivableGroups)
-    } finally {
-      setArchiving(false)
-    }
-  }
-
   return (
     <button
       type="button"
@@ -354,7 +405,9 @@ export function ArchiveReadSessionsButton<T extends ArchivableSessionNode>({
       title={title}
       aria-label={label}
       disabled={archiving || count === 0}
-      onClick={() => void handleClick()}
+      onClick={() => {
+        if (!archiving && count > 0) void archiveReadSessions(archivableGroups)
+      }}
     >
       <IconArchive size={14} />
     </button>

@@ -80,9 +80,15 @@ export function offerArchiveUndo(
 export function offerBatchArchiveUndo(
   workspace: WorkspaceTarget,
   entries: readonly BatchArchiveUndoEntry[],
-  options: { failed?: number; closedTabs?: boolean } = {},
+  options: {
+    failed?: number
+    closedTabs?: boolean
+    isCurrent?: () => boolean
+    runWithLock?: (task: () => Promise<void>) => Promise<void>
+  } = {},
 ) {
-  if (!entries.length || !isWorkspaceTargetCurrent(workspace)) return
+  const isCurrent = options.isCurrent ?? (() => isWorkspaceTargetCurrent(workspace))
+  if (!entries.length || !isCurrent()) return
   const { failed = 0, closedTabs = false } = options
   const count = entries.length
   const message =
@@ -92,24 +98,32 @@ export function offerBatchArchiveUndo(
         ? `已归档 ${count} 个已读会话并关闭关联标签页`
         : `已归档 ${count} 个已读会话`
 
-  const undo = async () => {
-    if (!isWorkspaceTargetCurrent(workspace)) {
+  const undoBody = async () => {
+    if (!isCurrent()) {
       useToastStore.getState().show('项目已切换，请在原项目的已归档列表中恢复', 'error')
       return
     }
     let restored = 0
     let restoreFailed = 0
+    let reopenFailed = 0
     let lastError: unknown
     // Restore in reverse order so parent sessions return before their delegated children.
     for (const entry of [...entries].reverse()) {
-      if (!isWorkspaceTargetCurrent(workspace)) break
+      if (!isCurrent()) break
       try {
         await entry.restore()
         restored += 1
-        if (isWorkspaceTargetCurrent(workspace)) entry.reopen?.()
       } catch (error) {
         restoreFailed += 1
         lastError = error
+        continue
+      }
+      if (isCurrent() && entry.reopen) {
+        try {
+          entry.reopen()
+        } catch {
+          reopenFailed += 1
+        }
       }
     }
     if (restoreFailed > 0 && restored > 0) {
@@ -120,10 +134,16 @@ export function offerBatchArchiveUndo(
       useToastStore
         .getState()
         .show(lastError instanceof Error ? lastError.message : '恢复会话失败', 'error')
+    } else if (restored > 0 && reopenFailed > 0) {
+      useToastStore
+        .getState()
+        .show(`已恢复 ${restored} 个会话，${reopenFailed} 个关联标签页未重新打开`, 'warning')
     } else if (restored > 0) {
       useToastStore.getState().show(`已恢复 ${restored} 个会话`, 'info')
     }
   }
+
+  const undo = () => (options.runWithLock ? options.runWithLock(undoBody) : undoBody())
 
   useToastStore.getState().show(message, failed > 0 ? 'warning' : 'info', {
     durationMs: 6000,
