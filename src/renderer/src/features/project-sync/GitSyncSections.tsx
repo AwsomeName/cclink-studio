@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { syncTime } from '../workspace-open/diary-sync-state'
 import {
   GIT_COMMIT_WARNING_LABELS,
@@ -392,7 +392,7 @@ export function SyncRecords({
   const [failed, setFailed] = useState(false)
   const [reload, setReload] = useState(0)
   const [all, setAll] = useState(false)
-  const [manualOpen, setManualOpen] = useState<boolean | null>(null)
+  const details = useRef<HTMLDetailsElement>(null)
   const load = () => setReload((n) => n + 1)
   useEffect(() => {
     let live = true
@@ -412,6 +412,16 @@ export function SyncRecords({
     }
   }, [path, revision, reload])
   const recent = [...(events ?? [])].reverse()
+  const latest = recent[0]
+  const problem =
+    latest && (latest.outcome === 'failed' || latest.outcome === 'paused') ? latest.id : undefined
+  // Let the browser own toggles. Only new trouble overrides a manual collapse.
+  useLayoutEffect(() => {
+    if (details.current && defaultOpen) details.current.open = true
+  }, [defaultOpen])
+  useLayoutEffect(() => {
+    if (details.current && (failed || problem)) details.current.open = true
+  }, [failed, problem])
   if (diary) {
     const items = recent.filter((e) => e.mode === 'diary-sync')
     return (
@@ -476,9 +486,6 @@ export function SyncRecords({
       </section>
     )
   }
-  const latest = recent[0]
-  const latestUnhealthy = Boolean(latest && latest.outcome !== 'succeeded')
-  const expanded = manualOpen ?? (defaultOpen || failed || latestUnhealthy)
   const summaryHint = failed
     ? '未能读取同步记录'
     : events === null
@@ -490,11 +497,7 @@ export function SyncRecords({
     <details
       className="workspace-settings-disclosure project-sync-history"
       aria-label="最近同步记录"
-      open={expanded}
-      onToggle={(event) => {
-        const next = event.currentTarget.open
-        if (next !== expanded) setManualOpen(next)
-      }}
+      ref={details}
     >
       <summary>
         <span className="workspace-settings-disclosure-left">

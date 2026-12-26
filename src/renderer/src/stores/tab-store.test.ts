@@ -1023,6 +1023,36 @@ describe('useTabStore', () => {
   })
 
   describe('hydrateFromWorkspaceState', () => {
+    it('restores a legacy remote settings tab as project information with the same selected id', () => {
+      const workspaceRef = {
+        kind: 'remote',
+        transport: 'codexhost',
+        path: '/repo',
+        endpointId: 'host',
+        workspaceId: 'repo',
+      } as const
+      useTabStore.getState().hydrateFromWorkspaceState(
+        {
+          tabs: [
+            {
+              workspaceRef,
+              id: 'info',
+              title: '项目设置',
+              type: 'settings',
+              settingsSection: 'workspace',
+              icon: '⚙',
+            },
+          ],
+          activeTabId: 'info',
+        },
+        { workspaceRef },
+      )
+      expect(useTabStore.getState().getActiveTab()).toMatchObject({
+        id: 'info',
+        title: '项目信息',
+        settingsSection: 'workspace',
+      })
+    })
     it('keeps remote Altium/PDF tabs on the remote viewer and heals tabs rewritten to file-preview', () => {
       const workspaceRef = {
         kind: 'remote',

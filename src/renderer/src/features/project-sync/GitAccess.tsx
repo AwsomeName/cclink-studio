@@ -1,11 +1,10 @@
-import { useGitStore } from '../../stores/git-store'
+import { useRemoteGitAccess } from './use-remote-git-access'
 import {
   getGitBranchLabel,
   formatGitUpstream,
 } from '../../components/status-bar/git-status-view-model'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { workspaceRefSourceLabel } from '@shared/workspace-ref'
-import { runProjectCommand, useTerminalReason } from '../workspace-open/project-tools'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
 
@@ -15,27 +14,24 @@ const inspection =
 /** Settings, toolbar, sidebar and status bar share the active repository. */
 export function GitAccess({ close }: { close?: () => void }) {
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  const status = useWorkspaceStore((s) => s.remoteStatus)
-  const retry = useWorkspaceStore((s) => s.refreshRemoteStatus)
-  const terminalReason = useTerminalReason()
+  const {
+    status,
+    online,
+    terminalAvailable,
+    gitReadable,
+    snapshot,
+    loading,
+    failure,
+    gitMessage,
+    reason,
+    retry,
+    refresh,
+    inspect,
+    run,
+  } = useRemoteGitAccess(ref, close)
   const [draft, showDraft] = useState(false)
-  const snapshot = useGitStore((s) => (s.remoteRef === ref ? s.snapshot : null))
-  const loading = useGitStore((s) => s.loading)
-  const error = useGitStore((s) => (s.remoteRef === ref ? s.error : null))
-  const failure = useGitStore((s) => (s.remoteRef === ref ? s.remoteFailure : null))
-  const refresh = useGitStore((s) => s.refresh)
-  useEffect(() => {
-    if (!useWorkspaceStore.getState().remoteStatus?.capabilities.git?.read) void retry()
-  }, [ref, retry])
   if (ref.kind !== 'remote') return <p role="status">请等待项目切换完成。</p>
-  const online = status?.state === 'online' && status.compatibility !== 'upgrade-required'
-  const inspect = (tab: 'changes' | 'history') => {
-    const store = useGitStore.getState()
-    if (store.remoteRef !== ref || useWorkspaceStore.getState().activeWorkspaceRef !== ref) return
-    close?.()
-    store.openOperationDialog(tab)
-  }
-  if (online && status.capabilities.git?.read && failure !== 'unsupported') {
+  if (gitReadable) {
     return (
       <>
         <div>
@@ -62,10 +58,10 @@ export function GitAccess({ close }: { close?: () => void }) {
             </div>
           </>
         ) : (
-          <p role="status">{error ?? '正在读取远程 Git…'}</p>
+          <p role="status">{gitMessage}</p>
         )}
         <div>
-          <button disabled={loading} onClick={() => void (failure ? retry() : refresh())}>
+          <button disabled={loading} onClick={refresh}>
             {loading ? '正在读取…' : failure ? '重新检查' : '刷新远程'}
           </button>
           <small>仅重读工作区，不拉取或推送</small>
@@ -73,40 +69,21 @@ export function GitAccess({ close }: { close?: () => void }) {
       </>
     )
   }
-  const reason =
-    status === undefined
-      ? '正在检查连接…'
-      : status === null
-        ? '无法读取设备能力，请重新检查。'
-        : online
-          ? '当前连接未提供 Git 接口，无法直接查看仓库、设置上游或同步。'
-          : status.state === 'offline'
-            ? '设备离线，请恢复连接后重新检查。'
-            : status.compatibility === 'upgrade-required'
-              ? '设备版本不兼容，请升级后重新检查。'
-              : '设备尚未就绪，请重新检查。'
-  const run = (command: Parameters<typeof runProjectCommand>[0]) => {
-    if (useWorkspaceStore.getState().activeWorkspaceRef !== ref) return
-    close?.()
-    void runProjectCommand(command)
-  }
   return (
     <>
       <strong>{workspaceRefSourceLabel(ref)}</strong>
       <p className="workspace-home-path">{ref.path}</p>
       <p role="status">{reason}</p>
-      {online && (
+      {online && status && (
         <small>
           已连接 · {status.capabilities.file.read ? '可读文件' : '文件不可读'} ·{' '}
-          {terminalReason ? '无远程终端' : '可用远程终端'} ·{' '}
+          {terminalAvailable ? '可用远程终端' : '无远程终端'} ·{' '}
           {status.capabilities.agent.session ? '可用会话' : '会话不可用'}
         </small>
       )}
-      {status !== undefined && <button onClick={() => void retry()}>重新检查</button>}
-      {online && !terminalReason && (
-        <button onClick={() => run('terminal.newTab')}>打开远程终端</button>
-      )}
-      {online && status.capabilities.agent.session && (
+      {status !== undefined && <button onClick={retry}>重新检查</button>}
+      {terminalAvailable && <button onClick={() => run('terminal.newTab')}>打开远程终端</button>}
+      {online && status?.capabilities.agent.session && (
         <>
           <button onClick={() => showDraft(!draft)}>
             {draft ? '收起检查消息' : '准备检查消息'}

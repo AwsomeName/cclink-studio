@@ -4,7 +4,7 @@ import { IconBranch, IconRefresh, IconSync } from '../../components/common/Icons
 import { useProjectTools } from '../project-sync/use-project-tools'
 import { ProjectSyncButton } from '../project-sync/ProjectSyncButton'
 import { getGitBranchLabel } from '../../components/status-bar/git-status-view-model'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useWorkspaceStore, workspaceSettingsTitle } from '../../stores/workspace-store'
 import { showWorkspaceHome } from './workspace-home-navigation'
 import './workspace-home-toolbar.css'
 
@@ -40,7 +40,9 @@ export function WorkspaceHomeToolbar({ root, dirty, busy, reread, service, more,
   const extra = (
     <>
       {more}
-      <button onClick={() => showWorkspaceHome(target.ref, 'user', 'workspace')}>项目设置</button>
+      <button onClick={() => showWorkspaceHome(target.ref, 'user', 'workspace')}>
+        {workspaceSettingsTitle(target.ref)}
+      </button>
     </>
   )
   return (

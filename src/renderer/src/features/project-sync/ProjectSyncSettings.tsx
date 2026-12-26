@@ -1,6 +1,6 @@
 import { CopyRepository, SyncRepositoryReview } from './SyncRepository'
 import { isWorkspaceBriefPath } from '@shared/workspace-brief'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   PROJECT_SYNC_SCHEDULE_LABELS,
   parseGitHubHttpsRepository,
@@ -25,6 +25,7 @@ import {
   useProjectSync,
   useProjectSyncDraft,
   useProjectSyncFocus,
+  projectSyncBlocker,
 } from './project-sync-view-state'
 import { GitManagedView, SyncHistory } from './GitSyncSections'
 import { ChangeRepository, ProjectSyncOptionsPanel } from './ProjectSyncOptions'
@@ -644,14 +645,8 @@ function StatusView({
 export function ProjectSyncSettings({ path }: { path: string | null }): React.ReactElement {
   const state = useProjectSync(path)
   const { preview, error: previewError } = usePreview(state.loaded ? path : null)
-  const view = useMemo(() => {
-    const s = state.snapshot
-    if (!s?.remoteUrl) return 'setup'
-    if (s.pendingRemoteUrl || preview?.originIssue) return 'status'
-    if (s.pendingDeletions?.length) return 'deletions'
-    if (s.conflict || s.conflictFiles?.length) return 'conflict'
-    return 'status'
-  }, [state.snapshot, preview?.originIssue])
+  const blocker = projectSyncBlocker({ ...state, preview })
+  const view = !state.snapshot?.remoteUrl ? 'setup' : (blocker ?? 'status')
   const generation = useWorkspaceStore((s) => s.generation)
   const focus = useProjectSyncFocus((s) => (s.generation === generation ? s.request : 0))
   const ref = useRef<HTMLElement>(null)
@@ -680,15 +675,7 @@ export function ProjectSyncSettings({ path }: { path: string | null }): React.Re
         <StatusView path={path} preview={preview} previewError={previewError} />
       )}
       {path && state.loaded && (
-        <SyncHistory
-          path={path}
-          defaultOpen={
-            Boolean(state.error) ||
-            view === 'conflict' ||
-            view === 'deletions' ||
-            Boolean(state.snapshot?.pendingRemoteUrl || preview?.originIssue)
-          }
-        />
+        <SyncHistory path={path} defaultOpen={Boolean(state.error || blocker)} />
       )}
     </section>
   )

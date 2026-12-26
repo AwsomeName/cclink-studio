@@ -65,6 +65,7 @@ export async function addProjectTemplate(
   if (!current(root, generation)) return
   void useFsStore.getState().refreshWorkspace()
   preview(root, generation)
+  return result
 }
 export function ProjectAppControls() {
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
@@ -109,30 +110,43 @@ function Controls({ root, generation }: { root: string; generation: number }) {
     wait(true)
     fail('')
     try {
-      if (action === 'projectSeed') await addProjectTemplate(root)
-      else set(await projectRequest(root, action))
+      const result =
+        action === 'projectSeed'
+          ? await addProjectTemplate(root)
+          : await projectRequest(root, action)
+      if (result && current(root, generation)) set(result)
     } catch (e) {
       fail(String(e))
     } finally {
       wait(false)
     }
   }
-  const hasExistingOrError = Boolean(state.exists || error || state.error)
+  const problem = error || state.error || state.serviceError || state.service?.error
+  const hasExistingOrError = Boolean(state.enabled || state.exists || problem)
   const body = (
     <>
       <span>
-        {state.exists
-          ? '应用/App.tsx · 预览后可在独立标签中启用。'
-          : '在「应用」中添加独立的自定义前端。'}
+        {state.enabled
+          ? '项目应用已启用。'
+          : state.exists
+            ? '应用/App.tsx · 预览后可在独立标签中启用。'
+            : '在「应用」中添加独立的自定义前端。'}
       </span>
       {state.git && (
         <small>
           本地 Git · {state.branch} · {state.head?.slice(0, 9) || '尚无提交'}
         </small>
       )}
-      {(error || state.error) && <p role="alert">{error || state.error}</p>}
+      {problem && <p role="alert">{problem}</p>}
       <div className="space-buttons">
-        {state.git && state.exists ? (
+        {state.enabled ? (
+          <button
+            disabled={busy}
+            onClick={() => current(root, generation) && openHosting(root, 'apps')}
+          >
+            管理应用
+          </button>
+        ) : state.git && state.exists ? (
           <button disabled={busy} className="primary" onClick={() => preview(root, generation)}>
             预览应用
           </button>
@@ -149,13 +163,15 @@ function Controls({ root, generation }: { root: string; generation: number }) {
           重新检查
         </button>
       </div>
-      <small>
-        {state.canInit
-          ? '只在本机初始化，不提交或上传。'
-          : !state.exists
-            ? '新建模板会写入并保护 应用/，保留已有文件和历史。'
-            : '启用后保护 应用/ 源码，停用仍保留保护。'}
-      </small>
+      {!state.enabled && (
+        <small>
+          {state.canInit
+            ? '只在本机初始化，不提交或上传。'
+            : !state.exists
+              ? '新建模板会写入并保护 应用/，保留已有文件和历史。'
+              : '启用后保护 应用/ 源码，停用仍保留保护。'}
+        </small>
+      )}
     </>
   )
   if (!hasExistingOrError)

@@ -18,7 +18,7 @@ import {
   useProjectSync,
   useProjectSyncSchedule,
 } from '../../features/project-sync/project-sync-view-state'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { TtsStatusPlayer } from '../../features/local-tts/TtsStatusPlayer'
 import { VoiceInputStatusItem } from '../../features/voice-input/VoiceInput'
 import {
@@ -184,7 +184,8 @@ export function StatusBar(): React.ReactElement {
     void loadGitWorkspace(workspacePath)
   }, [loadGitWorkspace, workspacePath, generation, closeGitDialog])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Clear the previous binding before any remote view can paint the old snapshot.
     // A fresh capability check must retry Git even when React batches both status updates.
     void useGitStore.getState().loadWorkspace(workspacePath, remoteRef)
   }, [workspacePath, remoteRef, generation, remoteStatus])

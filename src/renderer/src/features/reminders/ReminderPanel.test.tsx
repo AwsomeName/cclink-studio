@@ -213,3 +213,40 @@ it('collapses empty project reminders when collapsible and expands on create or 
   })
   expect(node.querySelector('details.workspace-settings-disclosure')).toBeNull()
 })
+
+it('keeps native summary and creation separate and supports opening and reclosing', async () => {
+  vi.mocked(request).mockResolvedValue({ ok: true, items: [], projects: ['/work'], issues: [] })
+  await act(async () => root.render(<ReminderPanel project="/work" collapsible />))
+  const details = node.querySelector('details')!
+  const summary = details.querySelector('summary')!
+  expect(summary.querySelector('button')).toBeNull()
+  await act(async () => summary.click())
+  expect(details.open).toBe(true)
+  await act(async () => summary.click())
+  expect(details.open).toBe(false)
+  await click('新建提醒')
+  expect(node.querySelector('.rem-form-card')).not.toBeNull()
+})
+
+it('keeps loading, errors, issues and orphaned in-memory drafts visible', async () => {
+  await click('打开文档')
+  vi.mocked(request).mockResolvedValue({ ok: true, items: [], projects: ['/work'], issues: [] })
+  await act(async () => root.render(<ReminderPanel project="/work" collapsible />))
+  expect(node.querySelector('details')).toBeNull()
+  expect(node.textContent).toContain('未保存的提醒草稿')
+  vi.mocked(request).mockResolvedValueOnce({
+    ok: true,
+    items: [],
+    projects: [],
+    issues: ['计划损坏'],
+  })
+  await act(async () => root.render(<ReminderPanel project="/issues" collapsible />))
+  expect(node.querySelector('[role=alert]')?.textContent).toContain('计划损坏')
+  vi.mocked(request).mockRejectedValueOnce(Error('读取失败'))
+  await act(async () => root.render(<ReminderPanel project="/error" collapsible />))
+  expect(node.querySelector('[role=alert]')?.textContent).toContain('读取失败')
+  vi.mocked(request).mockReturnValueOnce(new Promise(() => {}))
+  await act(async () => root.render(<ReminderPanel project="/loading" collapsible />))
+  expect(node.querySelector('[role=status]')?.textContent).toContain('正在读取')
+  expect(node.querySelector('details')).toBeNull()
+})

@@ -44,7 +44,8 @@
 .settings-page .voice-settings-header h2,
 .settings-page .connections-header h1,
 .settings-page .own-settings > h1,
-.project-settings-page > .workspace-settings-form > h2 {
+.project-settings-page > .workspace-settings-form > h2,
+.project-settings-page .workspace-settings-title-row h2 {
   font-size: 20px;
   font-weight: 600;
 }

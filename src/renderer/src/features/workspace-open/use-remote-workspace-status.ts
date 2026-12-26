@@ -22,22 +22,26 @@ export function useRemoteWorkspaceStatus() {
       ? s.links[activeWorkspaceRef.endpointId]
       : undefined,
   )
+  const committing = useWorkspaceStore((s) => s.committing)
   const generation = useWorkspaceStore((s) => s.generation)
   const disconnected =
     realtime !== undefined && (realtime !== 'online' || (hostPresence && hostPresence !== 'online'))
   useEffect(() => {
+    // A reply during hydration would be discarded by isWorkspaceTargetCurrent.
+    if (committing) return
     const workspace = useWorkspaceStore.getState()
     if (disconnected) workspace.invalidateRemoteStatus()
     else void workspace.refreshRemoteStatus()
-  }, [generation, realtime, hostPresence, hostLink, disconnected])
+  }, [committing, generation, realtime, hostPresence, hostLink, disconnected])
 
   useEffect(() => {
-    if (disconnected || realtime !== 'online' || !status?.remoteError?.retryable) return
+    if (committing || disconnected || realtime !== 'online' || !status?.remoteError?.retryable)
+      return
     const timer = window.setTimeout(() => {
       const workspace = useWorkspaceStore.getState()
       if (workspace.generation === generation && workspace.remoteStatus === status)
         void workspace.refreshRemoteStatus()
     }, 5000)
     return () => window.clearTimeout(timer)
-  }, [generation, realtime, disconnected, status])
+  }, [committing, generation, realtime, disconnected, status])
 }

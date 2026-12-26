@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     error: null as string | null,
     snapshot: null as null | {
       remoteUrl?: string
+      pendingRemoteUrl?: string
       conflict?: string
       conflictFiles?: Array<{ path: string }>
       pendingDeletions?: string[]
@@ -101,9 +102,12 @@ vi.mock('./git-remote-updates', () => ({
   useGitRemoteState: () => ({ checking: false, check: null, error: null }),
 }))
 
-vi.mock('./project-sync-view-state', () => ({
-  isProjectSyncPaused: (state: typeof mocks.projectSync) =>
-    Boolean(state.snapshot?.conflict || state.snapshot?.pendingDeletions?.length),
+vi.mock('../workspace-open/workspace-home-navigation', () => ({}))
+vi.mock('../workspace-open/open-diary-sync', () => ({}))
+vi.mock('../../stores/tab-store', () => ({}))
+vi.mock('../../stores/fs-store', () => ({}))
+vi.mock('./project-sync-view-state', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./project-sync-view-state')>()),
   openProjectSyncSettings: mocks.openProjectSyncSettings,
   projectSyncLabel: () => '同步已暂停',
   runProjectSync: vi.fn(async () => true),
@@ -178,4 +182,37 @@ describe('HomeSyncDialog', () => {
     expect(close).toHaveBeenCalledTimes(1)
     expect(mocks.openProjectSyncSettings).toHaveBeenCalledWith('/work/company')
   })
+
+  it.each([
+    [{ pendingRemoteUrl: 'other', conflict: 'a' }, null, '核对同步位置'],
+    [{ pendingDeletions: ['a'] }, { originIssue: '地址变化' }, '核对同步位置'],
+    [{ pendingDeletions: ['a'], conflict: 'a' }, null, '去确认删除'],
+    [{ conflictFiles: [{ path: 'a' }] }, null, '去处理冲突'],
+  ] satisfies [
+    NonNullable<typeof mocks.projectSync.snapshot>,
+    typeof mocks.projectSync.preview,
+    string,
+  ][])(
+    'routes a blocked sync to the same section even with an error (%j)',
+    async (snapshot, preview, label) => {
+      mocks.root = '/work/problem'
+      mocks.ref = localWorkspaceRef(mocks.root)
+      mocks.projectSync = {
+        loaded: true,
+        busy: false,
+        error: '操作已暂停',
+        snapshot: { remoteUrl: 'repo', ...snapshot },
+        preview,
+      }
+      const close = vi.fn()
+      await act(async () => root.render(<HomeSyncDialog close={close} />))
+      expect(node.textContent).not.toContain('立即同步')
+      const button = Array.from(node.querySelectorAll('button')).find(
+        (b) => b.textContent === label,
+      )!
+      await act(async () => button.click())
+      expect(close).toHaveBeenCalledTimes(1)
+      expect(mocks.openProjectSyncSettings).toHaveBeenCalledWith(mocks.root)
+    },
+  )
 })

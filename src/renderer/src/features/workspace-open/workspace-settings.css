@@ -1,9 +1,17 @@
 .workspace-settings-form {
+  --settings-ok: #79d88d;
+  --settings-warn: #efbe64;
+  --settings-error: #ff9b93;
   display: flex;
   flex-direction: column;
   gap: 14px;
   max-width: 760px;
   padding: 20px;
+}
+[data-theme='light'] .workspace-settings-form {
+  --settings-ok: #11632f;
+  --settings-warn: #805200;
+  --settings-error: #ad2923;
 }
 .workspace-settings-form h2,
 .workspace-settings-form p {
@@ -49,7 +57,7 @@
   gap: 10px;
 }
 .workspace-settings-form [role='alert'] {
-  color: var(--error-color, #ef8c83);
+  color: var(--settings-error);
   overflow-wrap: anywhere;
 }
 
@@ -131,17 +139,17 @@
 }
 .workspace-settings-badge.remote {
   background: color-mix(in srgb, var(--text-accent, #3794ff) 14%, transparent);
-  color: var(--text-accent, #76bbff);
+  color: var(--titlebar-accent);
   border-color: color-mix(in srgb, var(--text-accent, #3794ff) 32%, transparent);
 }
 .workspace-settings-badge.ok {
   background: color-mix(in srgb, var(--success-color, #3fb950) 14%, transparent);
-  color: var(--success-color, #3fb950);
+  color: var(--settings-ok);
   border-color: color-mix(in srgb, var(--success-color, #3fb950) 32%, transparent);
 }
 .workspace-settings-badge.warn {
   background: color-mix(in srgb, var(--warning-color, #d29922) 16%, transparent);
-  color: var(--warning-color, #d29922);
+  color: var(--settings-warn);
   border-color: color-mix(in srgb, var(--warning-color, #d29922) 36%, transparent);
 }
 .workspace-settings-card-head {
@@ -237,6 +245,7 @@
   gap: 4px;
 }
 .remote-cap-item-top {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -254,11 +263,11 @@
 }
 .remote-cap-pill.allow {
   background: color-mix(in srgb, var(--success-color, #3fb950) 15%, transparent);
-  color: var(--success-color, #3fb950);
+  color: var(--settings-ok);
 }
 .remote-cap-pill.readonly {
   background: color-mix(in srgb, var(--text-accent, #3794ff) 15%, transparent);
-  color: var(--text-accent, #76bbff);
+  color: var(--titlebar-accent);
 }
 .remote-cap-pill.off {
   background: var(--bg-tertiary);
@@ -270,6 +279,22 @@
   padding: 1px 6px;
   border-radius: 999px;
   background: color-mix(in srgb, currentColor 14%, transparent);
-  opacity: 0.85;
+  color: var(--text-primary);
   font-weight: 400;
+}
+
+.reminder-disclosure {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.reminder-disclosure > details {
+  flex: 1 1 180px;
+  min-width: 0;
+  border: none;
+}
+.reminder-disclosure > button {
+  margin: 6px 12px;
+  max-width: calc(100% - 24px);
 }

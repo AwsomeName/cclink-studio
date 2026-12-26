@@ -1,10 +1,10 @@
-import { isHostsWorkspace, isHubWorkspace } from './fixed-spaces-store'
+import { isHostsWorkspace, isHubWorkspace, isSettingsWorkspace } from './fixed-spaces-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
 import { openHosting } from '../personal-app/hosting-navigation'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore, type AgentPanelModeSource } from '../../stores/ui-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useWorkspaceStore, workspaceSettingsTitle } from '../../stores/workspace-store'
 
 /** Reveal the requested landing page without discarding the workspace's restored tabs. */
 export function showWorkspaceHome(
@@ -26,6 +26,7 @@ export function showWorkspaceHome(
         .openTab({ type: 'workspace-home', title: '研发总览', icon: '⌂', hubPath: ['home'] })
     return true
   }
+  if (section === 'workspace' && (isHostsWorkspace(ref) || isSettingsWorkspace(ref))) return false
   if (isHostsWorkspace(ref) && !section) {
     useAppPageStore.getState().showWorkbench()
     useUIStore.getState().showPanel('workspace-home')
@@ -59,9 +60,7 @@ export function showWorkspaceHome(
       section === 'personalization'
         ? '个性化设置'
         : section === 'workspace'
-          ? ref.kind === 'remote'
-            ? '项目信息'
-            : '项目设置'
+          ? workspaceSettingsTitle(ref)
           : section === 'progress'
             ? '进度'
             : '项目首页',

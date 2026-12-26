@@ -20,7 +20,7 @@ import {
   useGitRemoteState,
 } from './git-remote-updates'
 import {
-  isProjectSyncPaused,
+  projectSyncBlocker,
   openProjectSyncSettings,
   projectSyncLabel,
   runProjectSync,
@@ -61,6 +61,7 @@ export function HomeSyncDialog({
       </header>
       {root ? (
         <RepositoryActions
+          key={JSON.stringify([target.generation, root])}
           root={root}
           syncPath={syncPath}
           generation={target.generation}
@@ -181,55 +182,42 @@ function RepositoryActions({ root, syncPath, generation, dirty, busy, close, ref
     failure || error || (auto ? project.error : canCheck && !initial ? remote.error : null)
   function actions() {
     if (!ready) return <p>正在读取项目设置…</p>
-    if (dirty) return <p>有未保存的内容。请先保存草稿，再同步项目。</p>
-    if (auto && (project.snapshot?.pendingRemoteUrl || project.preview?.originIssue))
+    const blocker = auto && projectSyncBlocker(project)
+    if (blocker)
       return (
         <>
           <strong>同步已暂停</strong>
-          <p>请先在同步设置中核对仓库地址。</p>
+          <p>
+            {blocker === 'location'
+              ? '请先在同步设置中核对仓库地址。'
+              : '请先在同步设置中处理冲突或删除确认。'}
+          </p>
           <button
+            className="primary"
             disabled={waiting}
             onClick={() => {
-              if (current()) {
-                close()
-                openProjectSyncSettings(root)
-              }
+              if (!current()) return
+              close()
+              openProjectSyncSettings(root)
             }}
           >
-            核对同步位置
+            {blocker === 'location'
+              ? '核对同步位置'
+              : blocker === 'deletions'
+                ? '去确认删除'
+                : '去处理冲突'}
           </button>
         </>
       )
+    if (dirty) return <p>有未保存的内容。请先保存草稿，再同步项目。</p>
     if (auto) {
-      const hasConflict = Boolean(
-        project.snapshot?.conflict || project.snapshot?.conflictFiles?.length,
-      )
-      const hasDeletions = Boolean(project.snapshot?.pendingDeletions?.length)
       return (
         <>
           <strong>{projectSyncLabel(project)}</strong>
           <p>使用已有项目同步设置，立即同步会接收并上传改动。</p>
-          {isProjectSyncPaused(project) && !project.error ? (
-            <>
-              <p>请先在同步设置中处理冲突或删除确认。</p>
-              <button
-                className="primary"
-                disabled={waiting}
-                onClick={() => {
-                  if (current()) {
-                    close()
-                    openProjectSyncSettings(root)
-                  }
-                }}
-              >
-                {hasConflict ? '去处理冲突' : hasDeletions ? '去确认删除' : '查看同步问题'}
-              </button>
-            </>
-          ) : (
-            <button className="primary" disabled={waiting} onClick={() => void run('auto')}>
-              立即同步
-            </button>
-          )}
+          <button className="primary" disabled={waiting} onClick={() => void run('auto')}>
+            立即同步
+          </button>
         </>
       )
     }

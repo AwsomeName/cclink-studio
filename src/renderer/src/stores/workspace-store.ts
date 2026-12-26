@@ -158,6 +158,10 @@ function matchesActiveWorkspace(target: WorkspaceTarget) {
   )
 }
 
+export function workspaceSettingsTitle(ref: WorkspaceRef) {
+  return ref.kind === 'remote' ? '项目信息' : '项目设置'
+}
+
 export function getWorkspaceDisplayTitle(ref: WorkspaceRef): string {
   return workspaceRefLabel(ref)
 }

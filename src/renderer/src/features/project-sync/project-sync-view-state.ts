@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { openDiarySync } from '../workspace-open/open-diary-sync'
 import { currentLocalRoot } from '../workspace-open/project-tools'
 import { create } from 'zustand'
 import {
@@ -44,16 +45,16 @@ export function useProjectSync(path: string | null): ProjectSyncState {
   return useStore((all) => (path ? all[path] : undefined) ?? empty)
 }
 
-export function isProjectSyncPaused(state: ProjectSyncState): boolean {
+export function projectSyncBlocker(state: ProjectSyncState) {
   const s = state.snapshot
-  return Boolean(
-    s?.pendingRemoteUrl ||
-    state.preview?.originIssue ||
-    state.error ||
-    s?.conflict ||
-    s?.conflictFiles?.length ||
-    s?.pendingDeletions?.length,
-  )
+  if (s?.pendingRemoteUrl || state.preview?.originIssue) return 'location'
+  if (s?.pendingDeletions?.length) return 'deletions'
+  if (s?.conflict || s?.conflictFiles?.length) return 'conflict'
+  return null
+}
+
+export function isProjectSyncPaused(state: ProjectSyncState): boolean {
+  return Boolean(state.error || projectSyncBlocker(state))
 }
 
 export function projectSyncLabel(state: ProjectSyncState): string {
@@ -420,6 +421,13 @@ export function openProjectSyncSettings(path: string | WorkspaceRef): void {
       : workspaceRefKey(ref) !== workspaceRefKey(path))
   )
     return
-  showWorkspaceHome(ref, 'user', 'workspace')
+  const snapshot = useWorkspaceStore.getState().settingsSnapshot
+  if (
+    ref.kind === 'local' &&
+    snapshot?.workspacePath === ref.path &&
+    snapshot.settings.type === 'diary'
+  )
+    return openDiarySync(ref)
+  if (!showWorkspaceHome(ref, 'user', 'workspace') || ref.kind !== 'local') return
   useProjectSyncFocus.setState((s) => ({ request: s.request + 1, generation }))
 }

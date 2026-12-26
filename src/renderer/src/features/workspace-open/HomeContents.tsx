@@ -1,3 +1,4 @@
+import { workspaceSettingsTitle } from '../../stores/workspace-store'
 import { useTerminalReason } from './project-tools'
 import { useState } from 'react'
 import { StageTimeline, useStageSelection } from '../project-home/StageTimeline'
@@ -166,7 +167,9 @@ export function HomeActions({
         {!terminalReason && <button onClick={() => execute('terminal.newTab')}>终端</button>}
         <button onClick={() => execute('workspace.progress')}>项目进度</button>
         <button onClick={onLegacy}>{local ? '项目记忆与原说明' : '原项目说明'}</button>
-        <button onClick={() => showWorkspaceHome(workspace, 'user', 'workspace')}>项目设置</button>
+        <button onClick={() => showWorkspaceHome(workspace, 'user', 'workspace')}>
+          {workspaceSettingsTitle(workspace)}
+        </button>
       </footer>
       {notice && <p role="status">{notice}</p>}
     </>

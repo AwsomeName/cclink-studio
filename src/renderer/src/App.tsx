@@ -122,7 +122,7 @@ import {
   isSettingsWorkspace,
   useFixedSpacesStore,
 } from './features/workspace-open/fixed-spaces-store'
-import { isStandardProject } from './stores/workspace-store'
+import { isStandardProject, workspaceSettingsTitle } from './stores/workspace-store'
 import { ProjectStrip } from './components/project-strip/ProjectStrip'
 import { useAnyFloatingSurfaceOpen } from './components/common/floating-surface-registry'
 import { clampPanelWidth } from './utils/panel-layout'
@@ -245,7 +245,7 @@ function WorkspaceSidebar({
           revealChatLayout={revealChatLayout}
         />
       )}
-      {(inHub || workspace.kind !== 'global') && (
+      {!inHosts && (inHub || workspace.kind !== 'global') && (
         <footer className="project-sidebar-footer">
           <button
             type="button"
@@ -256,7 +256,7 @@ function WorkspaceSidebar({
             onClick={openWorkspaceSettings}
           >
             <IconSettings size={18} />
-            {workspace.kind === 'remote' ? '项目信息' : '项目设置'}
+            {workspaceSettingsTitle(workspace)}
             {workspace.kind === 'remote' && (
               <small className="project-sidebar-readonly-pill">仅查看</small>
             )}
@@ -452,7 +452,10 @@ function MainLayout(): React.ReactElement {
   const reviewOwner = useReviewPanels((s) => s.owner)
   const spacePanel = useSpacePanel((s) => s.panel)
   const projectSettingsActive =
-    !agentInCenter && activeTab?.type === 'settings' && activeTab.settingsSection === 'workspace'
+    !agentInCenter &&
+    activeTab?.type === 'settings' &&
+    activeTab.settingsSection === 'workspace' &&
+    (!activeTab.workspaceRef || workspaceRefKey(activeTab.workspaceRef) === activeWorkspaceKey)
   const panelLayout = usePanelLayout(
     workspaceRefKey(activeWorkspaceRef),
     {

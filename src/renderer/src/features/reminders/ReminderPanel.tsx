@@ -193,12 +193,21 @@ export function ReminderPanel({
   project?: string
   collapsible?: boolean
 }) {
+  return <ReminderList key={project} project={project} collapsible={collapsible} />
+}
+
+function ReminderList({ project, collapsible }: { project?: string; collapsible: boolean }) {
   const [data, setData] = useState<List>()
+  const [loadedVersion, setLoadedVersion] = useState<number>()
+  const contentRef = useRef<HTMLDivElement>(null)
+
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
-  const [expanded, setExpanded] = useState(false)
   const [filter, setFilter] = useState('*')
   const { target, version } = useReminderFocus()
+  useEffect(() => {
+    if (creating) contentRef.current?.querySelector<HTMLElement>('.rem-form-card input')?.focus()
+  }, [creating])
   const hasProjectDraft = useDrafts((drafts) => {
     if (!project) return false
     for (const key of drafts.keys()) {
@@ -220,6 +229,7 @@ export function ReminderPanel({
       .then((r) => {
         if (live) {
           setData(r)
+          setLoadedVersion(version)
           setError('')
         }
       })
@@ -234,7 +244,7 @@ export function ReminderPanel({
     data?.items.filter((i) => project || filter === '*' || (i.scope ?? '') === filter) ?? []
   const isEmpty = !creating && Boolean(data) && items.length === 0
   const isFilteredEmpty = isEmpty && !project && filter !== '*' && (data?.items.length ?? 0) > 0
-  const showHeaderCreate = !creating && (!data || items.length > 0)
+  const showHeaderCreate = !creating && (!data || items.length > 0 || !!error || hasProjectDraft)
   const initialFormScope = !project && filter !== '*' ? filter : undefined
   const extraFilterProject =
     !project && filter !== '*' && filter !== '' && data && !data.projects.includes(filter)
@@ -243,7 +253,7 @@ export function ReminderPanel({
   const shouldCollapse =
     collapsible &&
     Boolean(project) &&
-    !expanded &&
+    loadedVersion === version &&
     isEmpty &&
     !error &&
     !(data?.issues.length ?? 0) &&
@@ -252,37 +262,27 @@ export function ReminderPanel({
 
   if (shouldCollapse) {
     return (
-      <details
-        className="workspace-settings-disclosure"
-        aria-label="提醒计划"
-        onToggle={(event) => {
-          if (event.currentTarget.open) setExpanded(true)
-        }}
-      >
-        <summary>
-          <span className="workspace-settings-disclosure-left">
-            <strong className="workspace-settings-disclosure-title">项目提醒</strong>
-            <span className="muted">暂无本项目提醒（全局通知设置中可查看全部提醒）</span>
-          </span>
-          <button
-            type="button"
-            className="rem-btn"
-            onClick={(event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              setExpanded(true)
-              setCreating(true)
-            }}
-          >
-            新建提醒
-          </button>
-        </summary>
-      </details>
+      <div className="workspace-settings-disclosure reminder-disclosure">
+        <details className="workspace-settings-disclosure" aria-label="提醒计划">
+          <summary>
+            <span className="workspace-settings-disclosure-left">
+              <strong className="workspace-settings-disclosure-title">项目提醒</strong>
+              <span className="muted">暂无本项目提醒（全局通知设置中可查看全部提醒）</span>
+            </span>
+          </summary>
+          <div className="workspace-settings-disclosure-body">
+            保存到此项目的「提醒/本机」目录，Studio 运行期间生效，错过的时刻不补发。
+          </div>
+        </details>
+        <button type="button" className="rem-btn" onClick={() => setCreating(true)}>
+          新建提醒
+        </button>
+      </div>
     )
   }
 
   const content = (
-    <div className="reminders">
+    <div ref={contentRef} className="reminders">
       {!project && (
         <div className="rem-page-header">
           <h2>通知与提醒</h2>
@@ -369,7 +369,9 @@ export function ReminderPanel({
           />
         )}
 
-        {isEmpty && (
+        {!data && !error && <p role="status">正在读取提醒计划…</p>}
+        {hasProjectDraft && isEmpty && <p role="status">仍有未保存的提醒草稿，原计划暂未列出。</p>}
+        {isEmpty && !error && !hasProjectDraft && (
           <div className="rem-empty-card">
             <div className="rem-empty-title">
               {isFilteredEmpty ? '当前归属下暂无提醒计划' : '暂无提醒计划'}

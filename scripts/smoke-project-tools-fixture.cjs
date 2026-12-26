@@ -31,6 +31,11 @@ module.exports = (runtime) => {
       shell: { pty: !noPty && !filesOnly && ref.transport === 'cclink' },
     },
   })
+  // The session dock otherwise calls the real service.connect() and overwrites
+  // the fixture's online status with an authentication error. The conversation
+  // scenario installs its own session list below.
+  ipcMain.removeHandler('cclink:listSessions')
+  ipcMain.handle('cclink:listSessions', () => [])
   mock('getStatus', getStatus)
   mock('readFile', ({ path }) =>
     path.endsWith('/STUDIO_HOME.md')

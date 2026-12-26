@@ -1,4 +1,3 @@
-import { useEffect } from 'react'
 import {
   workspaceRefLabel,
   workspaceRefSourceLabel,
@@ -8,9 +7,8 @@ import {
   formatGitUpstream,
   getGitBranchLabel,
 } from '../../components/status-bar/git-status-view-model'
-import { useGitStore } from '../../stores/git-store'
+import { useRemoteGitAccess } from '../project-sync/use-remote-git-access'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { runProjectCommand, useTerminalReason } from './project-tools'
 
 type CapabilityTone = 'allow' | 'readonly' | 'off'
 
@@ -21,84 +19,82 @@ interface CapabilityItem {
   description: string
 }
 
-function statusPill(
-  status: ReturnType<typeof useWorkspaceStore.getState>['remoteStatus'],
-): { label: string; tone: 'ok' | 'warn' | 'muted' } {
+function statusPill(status: ReturnType<typeof useWorkspaceStore.getState>['remoteStatus']): {
+  label: string
+  tone: 'ok' | 'warn' | 'muted'
+} {
   if (status === undefined) return { label: '检查连接中…', tone: 'muted' }
   if (status === null) return { label: '状态未知', tone: 'warn' }
   if (status.compatibility === 'upgrade-required') return { label: '需升级远端', tone: 'warn' }
   if (status.state === 'online') return { label: '在线', tone: 'ok' }
   if (status.state === 'connecting') return { label: '连接中…', tone: 'muted' }
-  return { label: '离线', tone: 'warn' }
+  return { label: status.state === 'offline' ? '离线' : '状态未知', tone: 'warn' }
 }
 
 /** 远程项目只读信息与能力边界视图（替代空壳项目设置表单）。 */
 export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorkspaceRef }) {
-  const status = useWorkspaceStore((s) => s.remoteStatus)
-  const retry = useWorkspaceStore((s) => s.refreshRemoteStatus)
-  const terminalReason = useTerminalReason()
-  const snapshot = useGitStore((s) => (s.remoteRef === workspaceRef ? s.snapshot : null))
-  const loading = useGitStore((s) => s.loading)
-  const error = useGitStore((s) => (s.remoteRef === workspaceRef ? s.error : null))
-  const failure = useGitStore((s) => (s.remoteRef === workspaceRef ? s.remoteFailure : null))
-  const refreshGit = useGitStore((s) => s.refresh)
-
-  useEffect(() => {
-    if (!useWorkspaceStore.getState().remoteStatus?.capabilities.git?.read) void retry()
-  }, [workspaceRef, retry])
-
-  const online = status?.state === 'online' && status.compatibility !== 'upgrade-required'
-  const gitReadable = Boolean(online && status?.capabilities.git?.read && failure !== 'unsupported')
-  const terminalAvailable = Boolean(online && !terminalReason && status?.capabilities.shell.pty)
+  const {
+    status,
+    online,
+    terminalAvailable,
+    terminalReason,
+    gitReadable,
+    snapshot,
+    loading,
+    failure,
+    gitMessage,
+    reason,
+    retry,
+    refresh,
+    inspect,
+    run,
+  } = useRemoteGitAccess(workspaceRef)
   const badge = statusPill(status)
-
-  const inspectGit = (tab: 'changes' | 'history') => {
-    const store = useGitStore.getState()
-    if (
-      store.remoteRef !== workspaceRef ||
-      useWorkspaceStore.getState().activeWorkspaceRef !== workspaceRef
-    )
-      return
-    store.openOperationDialog(tab)
-  }
-
-  const runRemoteCommand = (command: Parameters<typeof runProjectCommand>[0]) => {
-    if (useWorkspaceStore.getState().activeWorkspaceRef !== workspaceRef) return
-    void runProjectCommand(command)
-  }
-
+  const file = online ? status?.capabilities.file : undefined
+  const agent = online ? status?.capabilities.agent : undefined
+  const fileActions = file
+    ? [
+        file.tree && '浏览',
+        file.read && '读取',
+        file.search && '搜索',
+        file.preview && '预览',
+        file.download && '下载',
+        file.create && '创建',
+        file.write && '修改',
+        file.rename && '重命名',
+        file.delete && '删除',
+      ].filter(Boolean)
+    : []
+  const writable = file && (file.write || file.create || file.rename || file.delete)
   const capabilities: CapabilityItem[] = [
     {
       title: '文件访问',
-      ...(online && status?.capabilities.file.write
-        ? {
-            badge: '有界读写',
-            tone: 'allow' as const,
-            description: '支持项目目录内的浏览、读取、创建、修改、重命名与删除。',
-          }
-        : online && status?.capabilities.file.read
-          ? {
-              badge: '远程只读',
-              tone: 'readonly' as const,
-              description:
-                '支持浏览、搜索、预览与下载文件；如需修改代码，请在项目会话中由远端 Agent 执行。',
-            }
-          : {
-              badge: '不可用',
-              tone: 'off' as const,
-              description: online ? '当前连接未开放文件读取接口。' : '恢复设备连接后可查看文件能力。',
-            }),
+      badge: writable
+        ? file?.read
+          ? '有界读写'
+          : '部分写入'
+        : fileActions.length
+          ? '远程只读'
+          : '不可用',
+      tone: writable ? 'allow' : fileActions.length ? 'readonly' : 'off',
+      description: fileActions.length
+        ? `项目目录内支持${fileActions.join('、')}。`
+        : online
+          ? '当前连接未开放文件接口。'
+          : '恢复设备连接后可查看文件能力。',
     },
     {
       title: '远端 Agent 会话',
-      ...(online && status?.capabilities.agent.session
+      ...(agent?.session
         ? {
-            badge: '完整可用',
+            badge: '会话可用',
             tone: 'allow' as const,
             description:
               workspaceRef.transport === 'codexhost'
-                ? '支持新建会话、发消息与图片、审批与断线恢复；会话状态归属 CodexHost。'
-                : '绑定远程工作区的流式会话与工具授权。',
+                ? '支持远端会话与审批，会话状态归属 CodexHost。'
+                : agent.stream
+                  ? '绑定远程工作区的流式会话与工具授权。'
+                  : '支持远程项目会话。',
           }
         : {
             badge: '不可用',
@@ -115,12 +111,14 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
             description: '可查看分支、变更文件与最近提交；不支持本机直接提交、拉取或配置自动同步。',
           }
         : {
-            badge: '未提供接口',
+            badge: online ? '未提供接口' : '不可用',
             tone: 'off' as const,
             description: online
               ? terminalAvailable
                 ? '当前连接未提供 Git 接口，可在远程终端中操作 Git。'
-                : '当前连接未提供 Git 接口，可在远端会话中检查仓库状态。'
+                : agent?.session
+                  ? '当前连接未提供 Git 接口，可在远端会话中检查仓库状态。'
+                  : reason
               : '恢复设备连接后可检查远端 Git 支持情况。',
           }),
     },
@@ -136,25 +134,11 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
             badge: '不可用',
             tone: 'off' as const,
             description:
-              workspaceRef.transport === 'codexhost'
-                ? 'CodexHost 通道不提供远程终端；本地 Bot 与交办无法挂载到远程项目。'
-                : '当前无可用远程终端；本地 Bot 与交办暂不支持远程工作区。',
+              (online ? terminalReason || '当前无可用远程终端' : '当前无可用远程终端') +
+              '。本地 Bot 与交办暂不支持远程工作区。',
           }),
     },
   ]
-
-  const unavailableReason =
-    status === undefined
-      ? '正在检查连接…'
-      : status === null
-        ? '无法读取设备能力，请重新检查。'
-        : online
-          ? null
-          : status.state === 'offline'
-            ? '设备离线，请恢复连接后重新检查。'
-            : status.compatibility === 'upgrade-required'
-              ? '设备版本不兼容，请升级后重新检查。'
-              : '设备尚未就绪，请重新检查。'
 
   return (
     <section className="workspace-settings-form" aria-label="当前项目信息">
@@ -169,7 +153,7 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
           </div>
           <p className="workspace-settings-subtitle">{workspaceRef.path}</p>
         </div>
-        <button type="button" onClick={() => void retry()}>
+        <button type="button" disabled={status === undefined} onClick={retry}>
           刷新连接状态
         </button>
       </header>
@@ -200,15 +184,15 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
                     {snapshot.upstream ? ` · 上游 ${formatGitUpstream(snapshot)}` : ''}
                   </>
                 ) : (
-                  <span role="status">{error ?? '正在读取远程 Git…'}</span>
+                  <span role="status">{gitMessage}</span>
                 )}
               </dd>
             </>
           ) : (
-            unavailableReason && (
+            !online && (
               <>
                 <dt>连接说明</dt>
-                <dd role="status">{unavailableReason}</dd>
+                <dd role="status">{reason}</dd>
               </>
             )
           )}
@@ -218,24 +202,16 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
           <div className="workspace-form-actions">
             {gitReadable && snapshot && (
               <>
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => inspectGit('changes')}
-                >
+                <button type="button" className="primary" onClick={() => inspect('changes')}>
                   查看变更 ({snapshot.changeCount})
                 </button>
-                <button type="button" onClick={() => inspectGit('history')}>
+                <button type="button" onClick={() => inspect('history')}>
                   最近提交
                 </button>
               </>
             )}
             {gitReadable && (
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => void (failure ? retry() : refreshGit())}
-              >
+              <button type="button" disabled={loading} onClick={refresh}>
                 {loading ? '正在读取…' : failure ? '重新检查' : '刷新远端状态'}
               </button>
             )}
@@ -243,7 +219,7 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
               <button
                 type="button"
                 className={gitReadable ? undefined : 'primary'}
-                onClick={() => runRemoteCommand('terminal.newTab')}
+                onClick={() => run('terminal.newTab')}
               >
                 打开远程终端
               </button>

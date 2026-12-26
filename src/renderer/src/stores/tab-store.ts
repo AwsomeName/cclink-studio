@@ -7,7 +7,7 @@ import {
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { fileExtension } from '@shared/file-types'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
-import { useWorkspaceStore } from './workspace-store'
+import { useWorkspaceStore, workspaceSettingsTitle } from './workspace-store'
 import { create } from 'zustand'
 import type { ConversationTabRef, Tab, TabType } from '../types'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
@@ -367,7 +367,9 @@ function normalizeTabsSnapshot(
     .map((tab) =>
       tab.type === 'workspace-home'
         ? { ...normalizePersistedTab(tab), pinned: true, title: '项目首页', icon: '⌂' }
-        : tab,
+        : tab.type === 'settings' && tab.settingsSection === 'workspace' && tab.workspaceRef
+          ? { ...tab, title: workspaceSettingsTitle(tab.workspaceRef) }
+          : tab,
     )
   tabs.sort(compareTabGroups)
   if (tabs.length === 0 && Array.isArray(parsed.tabs)) return { tabs: [], activeTabId: null }
