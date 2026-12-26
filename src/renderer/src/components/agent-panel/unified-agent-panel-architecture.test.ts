@@ -14,7 +14,7 @@ describe('unified Agent Panel production boundary', () => {
       if (!path.endsWith('.tsx') || /\.(test|spec)\.tsx$/.test(path)) continue
       const source = readFileSync(new URL(path, root), 'utf8')
       for (const [, name] of source.matchAll(
-        /<(ProjectConversation|AgentPanelView|PanelHeader|MountedResourceBar|AgentContextUsageControl|ComposerFrame|AgentComposerToolbarView|QueuedMessageList|MessageTimeline|QuestionCard|PermissionCard)\b/g,
+        /<(ProjectConversation|AgentPanelView|PanelHeader|MountedResourceBar|ComposerAttachments|AgentContextUsageControl|ComposerFrame|AgentComposerToolbarView|QueuedMessageList|MessageTimeline|QuestionCard|PermissionCard)\b/g,
       )) {
         owners.set(name, [...(owners.get(name) ?? []), path])
       }
@@ -30,6 +30,7 @@ describe('unified Agent Panel production boundary', () => {
       AgentPanelView: ['components/agent-panel/project-conversation.tsx'],
       PanelHeader: [view],
       MountedResourceBar: [view],
+      ComposerAttachments: [view],
       AgentContextUsageControl: [view],
       ComposerFrame: [view],
       AgentComposerToolbarView: [view],

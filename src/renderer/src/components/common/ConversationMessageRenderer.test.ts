@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { messageTtsAction } from '../../features/local-tts/TtsButton'
 import type { TtsSnapshot } from '@shared/local-tts'
+import { withPastedText } from '../../features/agent-conversations/pasted-text'
 import type { ContentBlock } from '../../types'
 import {
   ConversationMessageRenderer,
@@ -138,6 +139,52 @@ describe('ConversationMessageRenderer', () => {
     expect(rendered).toContain('src="data:image/png;base64,AQID"')
     expect(rendered).toContain('alt="screen.png"')
     expect(rendered).not.toContain('message-resource-chip')
+  })
+
+  it('renders sent user message images above the bubble and file references beside pasted text cards', () => {
+    const longLog = Array.from({ length: 42 }, (_, idx) => `log line ${idx + 1}`).join('\n')
+    const text = withPastedText('请核对这些材料', [{ id: 1, text: longLog }])
+    const rendered = renderToStaticMarkup(
+      createElement(ConversationMessageRenderer, {
+        conversationId: 'test',
+        workspaceKey: null,
+        message: {
+          id: 'user-mixed-attachments',
+          role: 'user',
+          timestamp: 1,
+          rawText: text,
+          content: [{ type: 'text', text }],
+          resources: [
+            {
+              id: 'image-1',
+              kind: 'image',
+              label: 'screen.png',
+              previewDataUrl: 'data:image/png;base64,AQID',
+              ref: { type: 'image', mediaType: 'image/png', size: 3 },
+            },
+            {
+              id: 'file:/tmp/报价单.pdf',
+              kind: 'file',
+              label: '报价单.pdf',
+              detail: '/tmp/报价单.pdf',
+              messageOnly: true,
+              ref: { type: 'file', path: '/tmp/报价单.pdf' },
+            },
+          ],
+        },
+      }),
+    )
+    expect(rendered).toContain('message-image-list')
+    expect(rendered).toContain('pasted-text-open')
+    expect(rendered).toContain('粘贴文本.txt')
+    expect(rendered).toContain('sent-file-attachment-card')
+    expect(rendered).not.toContain('message-resource-chip')
+    expect(rendered.indexOf('message-image-list')).toBeLessThan(
+      rendered.indexOf('agent-message-body'),
+    )
+    expect(rendered.indexOf('sent-file-attachment-card')).toBeLessThan(
+      rendered.indexOf('请核对这些材料'),
+    )
   })
   it('keeps large tool output out of a collapsed group while preserving the copyable record', () => {
     const content = 'large-result-marker'.repeat(10000)

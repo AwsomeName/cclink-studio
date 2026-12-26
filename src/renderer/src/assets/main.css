@@ -7967,100 +7967,6 @@ summary.agent-panel-activity-heading {
   font-style: normal;
 }
 
-.agent-file-attachments {
-  margin: 6px 9px 0;
-  max-height: 132px;
-  overflow-y: auto;
-}
-.agent-file-attachments > div {
-  display: flex;
-  align-items: center;
-  padding: 3px 7px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-workbench);
-  border-radius: 6px;
-}
-.agent-file-attachments > div + div {
-  margin-top: 4px;
-}
-.agent-file-attachments button {
-  color: inherit;
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-}
-.agent-file-attachments button:first-child {
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-}
-.agent-file-attachments strong,
-.agent-file-attachments small {
-  display: block;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.agent-file-attachments strong {
-  font-size: 12px;
-}
-.agent-file-attachments small {
-  font-size: 10px;
-  opacity: 0.75;
-}
-.agent-image-attachment-strip {
-  min-width: 0;
-  display: flex;
-  gap: 8px;
-  padding: 12px 12px 4px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-
-.agent-image-attachment {
-  position: relative;
-  width: 88px;
-  height: 88px;
-  flex: 0 0 88px;
-  overflow: hidden;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  background: var(--bg-workbench);
-}
-
-.agent-image-attachment img {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: contain;
-}
-
-.agent-image-attachment > .agent-image-remove {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 50%;
-  background: rgba(24, 24, 24, 0.82);
-  color: #fff;
-  cursor: pointer;
-}
-
-.agent-image-attachment > .agent-image-remove:hover {
-  background: rgba(52, 52, 52, 0.96);
-}
-
-.agent-image-attachment > .agent-image-remove:focus-visible {
-  outline: 2px solid var(--text-accent);
-  outline-offset: 2px;
-}
-
 .agent-upload-progress {
   display: grid;
   gap: 5px;
@@ -15514,29 +15420,6 @@ h6.file-preview-office-heading {
   background: transparent;
   cursor: zoom-in;
 }
-.agent-image-label {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  background: rgba(24, 24, 24, 0.85);
-  color: #fff;
-  font-size: 10px;
-  line-height: 20px;
-}
-.agent-image-preparation {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  white-space: pre-wrap;
-}
-.agent-image-preparation span {
-  flex: 1;
-}
-.agent-image-preparation button,
 .agent-image-preview button {
   border: 1px solid var(--border-color);
   border-radius: 4px;

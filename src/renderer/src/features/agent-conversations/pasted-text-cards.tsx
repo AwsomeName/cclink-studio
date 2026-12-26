@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../../components/common/floating-surface-registry'
@@ -183,7 +183,7 @@ function PastedTextPreview({
   )
 }
 
-function PastedTextCard({
+export function PastedTextCard({
   name,
   text,
   onRemove,
@@ -283,12 +283,16 @@ function excerpt(text: string): string {
 export function UserMessageText({
   text: value,
   foldLong,
+  leadingAttachments,
 }: {
   text: string
   foldLong?: boolean
+  leadingAttachments?: React.ReactNode
 }): React.ReactElement {
   const { text, target } = useMemo(() => parseProductMessage(value), [value])
-  if (!target) return <UserText text={value} foldLong={foldLong} />
+  if (!target) {
+    return <UserText text={value} foldLong={foldLong} leadingAttachments={leadingAttachments} />
+  }
   return (
     <div className="pasted-text-message">
       <button
@@ -302,7 +306,15 @@ export function UserMessageText({
       >
         {productTargetLabel(target)}
       </button>
-      {text && <UserText text={text} foldLong={foldLong} />}
+      {text ? (
+        <UserText text={text} foldLong={foldLong} leadingAttachments={leadingAttachments} />
+      ) : (
+        leadingAttachments && (
+          <div className="pasted-text-cards" role="group" aria-label="本条消息附件">
+            {leadingAttachments}
+          </div>
+        )
+      )}
     </div>
   )
 }
@@ -310,9 +322,11 @@ export function UserMessageText({
 function UserText({
   text,
   foldLong = true,
+  leadingAttachments,
 }: {
   text: string
   foldLong?: boolean
+  leadingAttachments?: React.ReactNode
 }): React.ReactElement {
   const [expanded, setExpanded] = useState(false)
   const { body, files } = useMemo(() => parsePastedText(text), [text])
@@ -323,7 +337,14 @@ function UserText({
   if (long)
     return (
       <div className="pasted-text-message">
-        <PastedTextCard name={LONG_MESSAGE_NAME} text={text} />
+        {leadingAttachments ? (
+          <div className="pasted-text-cards" role="group" aria-label="本条消息附件">
+            <PastedTextCard name={LONG_MESSAGE_NAME} text={text} />
+            {leadingAttachments}
+          </div>
+        ) : (
+          <PastedTextCard name={LONG_MESSAGE_NAME} text={text} />
+        )}
         <div className="content-text">{expanded ? text : excerpt(text)}</div>
         <button
           type="button"
@@ -335,10 +356,29 @@ function UserText({
         </button>
       </div>
     )
-  if (files.length === 0) return <div className="content-text">{text}</div>
+  if (files.length === 0) {
+    if (!leadingAttachments) return <div className="content-text">{text}</div>
+    return (
+      <div className="pasted-text-message">
+        <div className="pasted-text-cards" role="group" aria-label="本条消息附件">
+          {leadingAttachments}
+        </div>
+        {text.trim() && <div className="content-text">{text}</div>}
+      </div>
+    )
+  }
   return (
     <div className="pasted-text-message">
-      <PastedTextCards files={files} />
+      {leadingAttachments ? (
+        <div className="pasted-text-cards" role="group" aria-label="本条消息附件">
+          {files.map((file) => (
+            <PastedTextCard key={file.id} name={pastedTextName(file.id)} text={file.text} />
+          ))}
+          {leadingAttachments}
+        </div>
+      ) : (
+        <PastedTextCards files={files} />
+      )}
       {body.trim() && <div className="content-text">{body}</div>}
     </div>
   )

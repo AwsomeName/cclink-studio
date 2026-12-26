@@ -21,7 +21,7 @@ import {
   canBranchHere,
 } from '../../features/agent-conversations/conversation-branch'
 import { TtsButton } from '../../features/local-tts/TtsButton'
-import type { AgentMessage, ContentBlock } from '../../types'
+import type { AgentMessage, AgentMountedResource, ContentBlock } from '../../types'
 import { IconCheck, IconClipboard, IconRobot, IconError, IconThinking, IconTool } from './Icons'
 import { openMountedResource } from '../../features/agent-conversations/open-mounted-resource'
 import { copyTextToClipboard } from '../../utils/clipboard'
@@ -39,6 +39,8 @@ import {
   userCopyText,
 } from '../../features/agent-conversations/pasted-text'
 import { UserMessageText } from '../../features/agent-conversations/pasted-text-cards'
+import { FileAttachmentCard } from '../../features/agent-conversations/composer-attachments'
+import { isMessageFile } from '../../features/agent-conversations/payload'
 import { useAgentStore } from '../../stores/agent-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import {
@@ -129,13 +131,24 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   }
   const copyText = getMessageCopyText(message)
   const imageResources = (message.resources ?? []).filter((resource) => resource.kind === 'image')
-  const chipResources = (message.resources ?? []).filter((resource) => resource.kind !== 'image')
+  const sentFileResources =
+    message.role === 'user'
+      ? (message.resources ?? []).filter((resource) => isMessageFile(resource))
+      : []
+  const chipResources = (message.resources ?? []).filter(
+    (resource) =>
+      resource.kind !== 'image' && !(message.role === 'user' && isMessageFile(resource)),
+  )
   const isUserImageMessage = message.role === 'user' && imageResources.length > 0
   const units = buildContentRenderUnits(
     isUserImageMessage
       ? message.content.filter((block) => block.type !== 'text' || block.text.trim().length > 0)
       : message.content,
   )
+  const firstUserTextUnitIndex =
+    message.role === 'user'
+      ? units.findIndex((unit) => unit.type === 'block' && unit.block.type === 'text')
+      : -1
   const imageList = imageResources.length > 0 && (
     <div
       className={`message-image-list${imageResources.length === 1 ? ' single' : ''}`}
@@ -256,6 +269,18 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
             </div>
           ) : null}
           <ConversationDocuments.Provider value={documents}>
+            {sentFileResources.length > 0 && firstUserTextUnitIndex === -1 && (
+              <div className="pasted-text-cards" role="group" aria-label="本条消息附件">
+                {sentFileResources.map((file) => (
+                  <FileAttachmentCard
+                    key={file.id}
+                    file={file}
+                    variant="sent"
+                    onOpen={openMountedResource}
+                  />
+                ))}
+              </div>
+            )}
             {units.map((unit, index) => (
               <ContentRenderUnitRenderer
                 key={index}
@@ -265,6 +290,11 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
                 renderMarkdown={message.role === 'assistant'}
                 userText={
                   message.role !== 'user' ? undefined : message.supplement ? 'full' : 'fold'
+                }
+                leadingFiles={
+                  sentFileResources.length > 0 && index === firstUserTextUnitIndex
+                    ? sentFileResources
+                    : undefined
                 }
                 onOpenFilePath={onOpenFilePath}
                 partLinkEnv={activePartLinkEnv}
@@ -433,6 +463,7 @@ type ContentRenderUnitProps = {
   renderMarkdown: boolean
   /** Set for user messages only: pasted attachments become cards; `fold` also collapses long text. */
   userText?: 'full' | 'fold'
+  leadingFiles?: AgentMountedResource[]
   onOpenFilePath?: (path: string) => void
   commandContext?: ConversationCodeCommandContext
   partLinkEnv?: ConversationAltiumPartEnv
@@ -461,6 +492,15 @@ function sameCommandContext(
   )
 }
 
+function sameLeadingFiles(
+  previous: AgentMountedResource[] | undefined,
+  next: AgentMountedResource[] | undefined,
+): boolean {
+  if (!previous || !next) return previous === next
+  if (previous.length !== next.length) return false
+  return previous.every((item, index) => item === next[index])
+}
+
 /**
  * 流式输出时消息每来一个 token 都会重渲染；块对象没变的单元（已完成的思考、工具组、正文）
  * 直接复用上次结果，只重算正在增长的那一块。器件链接共享整条消息的预算，启用时不跳过。
@@ -475,6 +515,7 @@ function sameContentRenderUnitProps(
     previous.isStreaming === next.isStreaming &&
     previous.renderMarkdown === next.renderMarkdown &&
     previous.userText === next.userText &&
+    sameLeadingFiles(previous.leadingFiles, next.leadingFiles) &&
     previous.workspaceKey === next.workspaceKey &&
     previous.onOpenFilePath === next.onOpenFilePath &&
     sameCommandContext(previous.commandContext, next.commandContext)
@@ -486,6 +527,7 @@ const ContentRenderUnitRenderer = memo(function ContentRenderUnitRenderer({
   isStreaming,
   renderMarkdown,
   userText,
+  leadingFiles,
   workspaceKey,
   onOpenFilePath,
   commandContext,
@@ -499,7 +541,24 @@ const ContentRenderUnitRenderer = memo(function ContentRenderUnitRenderer({
     return <ThinkingGroup blocks={unit.blocks} />
   }
   if (userText && unit.block.type === 'text') {
-    return <UserMessageText text={unit.block.text} foldLong={userText === 'fold'} />
+    return (
+      <UserMessageText
+        text={unit.block.text}
+        foldLong={userText === 'fold'}
+        leadingAttachments={
+          leadingFiles?.length
+            ? leadingFiles.map((file) => (
+                <FileAttachmentCard
+                  key={file.id}
+                  file={file}
+                  variant="sent"
+                  onOpen={openMountedResource}
+                />
+              ))
+            : undefined
+        }
+      />
+    )
   }
 
   return (

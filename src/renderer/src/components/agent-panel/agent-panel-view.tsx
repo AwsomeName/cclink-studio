@@ -70,8 +70,10 @@ import {
   finishVoiceInput,
 } from '../../features/voice-input/voice-input-controller'
 import type { ImagePreparation } from '../../features/agent-conversations/use-image-import'
-import { PastedTextCards } from '../../features/agent-conversations/pasted-text-cards'
-import { ImageAttachmentStrip } from '../../features/agent-conversations/image-attachment-strip'
+import {
+  ComposerAttachments,
+  type ComposerPastedTextAttachments,
+} from '../../features/agent-conversations/composer-attachments'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import {
   AgentComposerToolbarView,
@@ -244,7 +246,7 @@ export interface AgentPanelComposerEnhancements {
 export interface AgentPanelComposerModel {
   suggestionSource?: SuggestionSource
   suggestionBlocked?: boolean
-  pastedText?: React.ComponentProps<typeof PastedTextCards> & { key: string }
+  pastedText?: ComposerPastedTextAttachments
   commandTarget?: {
     host?: string
     epoch?: string
@@ -1479,40 +1481,13 @@ export function ComposerFrame({
               onOpenChange={(open) => toolbarMenu.setOpenMenu(open ? 'context' : null)}
             />
           </div>
-          {attachments.length > 0 && (
-            <div className="agent-file-attachments" aria-label="本条消息的文件引用">
-              {attachments.map((file) => (
-                <div key={file.id}>
-                  <button type="button" title={file.detail} onClick={() => mounts?.onOpen?.(file)}>
-                    <strong>{file.label}</strong>
-                    <small>本机原件 · 仅本条消息</small>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={'移除 ' + file.label}
-                    onClick={() => mounts?.onRemove(file.id)}
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          {model.pastedText && (
-            <PastedTextCards
-              key={model.pastedText.key}
-              files={model.pastedText.files}
-              onRemove={model.pastedText.onRemove}
-              onRestore={model.pastedText.onRestore}
-            />
-          )}
-          {enhancements?.images ? (
-            <ImageAttachmentStrip
-              images={enhancements.images.items}
-              onRemove={enhancements.images.onRemove}
-              preparation={enhancements.images.preparation}
-            />
-          ) : null}
+          <ComposerAttachments
+            files={attachments}
+            onOpenFile={mounts?.onOpen}
+            onRemoveFile={mounts?.onRemove}
+            pastedText={model.pastedText}
+            images={enhancements?.images}
+          />
           {model.uploadProgress ? (
             <div className="agent-upload-progress" aria-live="polite">
               <div>
