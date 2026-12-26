@@ -18,6 +18,7 @@ import { WECHAT_RISK_CONFIRM } from '../../features/wechat-inbox/wechat-connecti
 import {
   CCLINK_TIM_INSTALL_CONFIRM,
   CCLINK_TIM_UNINSTALL_CONFIRM,
+  isRuntimeDownloadCancelled,
 } from '../../features/cclink-remote/use-cclink-tim-component'
 
 type CapabilityKind = 'Runtime' | '能力插件' | '内容包'
@@ -436,7 +437,7 @@ export function ComponentManagementSettings({
                   : result.status.activation === 'awaiting-host'
                     ? `${result.status.displayName} ${result.status.installedVersion ?? ''} 已下载并校验；当前宿主版本尚不能切换使用。`
                     : `${result.status.displayName} ${result.status.installedVersion ?? ''} 已安装并启用。`
-            : result.status.failure?.code === 'DOWNLOAD_CANCELLED'
+            : isRuntimeDownloadCancelled(result)
               ? '已取消下载，未在本地写入任何第三方组件文件。'
               : (result.error ?? `${result.status.displayName} ${operationLabel(operation)}失败`),
         )

@@ -20,19 +20,25 @@ interface PairingProps {
 export function CclinkPairingDialog({ onClose, onBrowse }: PairingProps): React.ReactElement {
   const dialog = useRef<HTMLDialogElement>(null)
   const session = useCclinkStore((s) => s.session)
-  const online = useCclinkStore((s) => s.realtime.state === 'online')
+  const realtime = useCclinkStore((s) => s.realtime)
+  const online = realtime.state === 'online'
   const loading = useCclinkStore((s) => s.loading)
   const service = useCclinkStore((s) => s.service)
   const error = useCclinkStore((s) => s.error)
   const initialized = useCclinkStore((s) => s.initialized)
   const timComponent = useCclinkTimComponent()
   const connectWithComponent = async (): Promise<void> => {
-    if (timComponent.needsInstall) {
-      const ok = await timComponent.install(timComponent.status?.health === 'damaged')
+    const latest = (await timComponent.refresh()) ?? timComponent.status
+    const needsInstall = latest !== null && latest.health !== 'healthy'
+    if (needsInstall) {
+      const ok = await timComponent.install(latest.health === 'damaged')
       if (!ok) return
     }
     await useCclinkStore.getState().connectRealtime('register-device')
   }
+  useEffect(() => {
+    void timComponent.refresh()
+  }, [realtime.state, realtime.code, timComponent.refresh])
   useFloatingSurfaceRegistration(true)
   useEscapeDismiss(true, onClose)
   useLayoutEffect(() => {

@@ -55,9 +55,10 @@ export function attachTimWorkerPort(
       return
     }
     if (request.type === 'login') {
+      let next: TimAdapter | null = null
       try {
         await cleanupAdapter()
-        const next = createAdapter(request.entryPath)
+        next = createAdapter(request.entryPath)
         adapter = next
         unsubMessage = next.onCustomMessage((message) => {
           port.postMessage({ type: 'customMessage', from: message.from, payload: message.payload })
@@ -70,9 +71,14 @@ export function attachTimWorkerPort(
           userId: request.userId,
           userSig: request.userSig,
         })
+        if (adapter !== next) {
+          await next.logout().catch(() => undefined)
+          sendError(request.id, new Error('腾讯 IM 登录已取消'))
+          return
+        }
         sendResponse(request.id, true)
       } catch (error) {
-        await cleanupAdapter()
+        if (next && adapter === next) await cleanupAdapter()
         sendError(request.id, error)
       }
       return

@@ -213,9 +213,14 @@ export function RemoteAgentController({
 
   // A pinned tab only observes the existing connection and never initiates one.
   useEffect(() => {
-    if (!pinned && realtimeState !== 'online' && realtimeState !== 'connecting')
+    if (
+      !pinned &&
+      realtimeState !== 'online' &&
+      realtimeState !== 'connecting' &&
+      realtime.code !== 'TIM_COMPONENT_REQUIRED'
+    )
       void connectRealtime()
-  }, [connectRealtime, pinned, realtimeState])
+  }, [connectRealtime, pinned, realtime.code, realtimeState])
 
   const statusError =
     realtimeState === 'online'

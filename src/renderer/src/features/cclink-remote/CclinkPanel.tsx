@@ -45,8 +45,10 @@ export function CclinkWorkspacePicker({
   const [adding, setAdding] = useState(false)
 
   const connectWithComponent = async (): Promise<void> => {
-    if (timComponent.needsInstall) {
-      const ok = await timComponent.install(timComponent.status?.health === 'damaged')
+    const latest = (await timComponent.refresh()) ?? timComponent.status
+    const needsInstall = latest !== null && latest.health !== 'healthy'
+    if (needsInstall) {
+      const ok = await timComponent.install(latest.health === 'damaged')
       if (!ok) return
     }
     await state.connectRealtime('register-device')
@@ -80,6 +82,10 @@ export function CclinkWorkspacePicker({
   useEffect(() => {
     if (!selectedServer || state.realtime.state !== 'online') setSelection(null)
   }, [selectedServer, state.realtime.state])
+
+  useEffect(() => {
+    void timComponent.refresh()
+  }, [state.realtime.state, state.realtime.code, timComponent.refresh])
 
   if (!state.initialized || (state.loading && !state.service)) {
     return <div className="cclink-panel-state">正在检查 CCLink 远程服务…</div>
