@@ -254,21 +254,26 @@ describe('WebSearchConnectionForm', () => {
       ),
     )
 
-    // 切到并发搜索再切回按序优先 -> draft 应被清空
+    // 切到并发搜索再切回按序优先，同时修改默认结果数 -> policy 应被单独裁剪，不覆盖后台刷新的策略
     const parallelBtn = Array.from(
       host.querySelectorAll<HTMLButtonElement>('.ws-strategies button'),
     ).find((b) => b.textContent?.includes('并发搜索'))!
     const priorityBtn = Array.from(
       host.querySelectorAll<HTMLButtonElement>('.ws-strategies button'),
     ).find((b) => b.textContent?.includes('按序优先'))!
+    const countSelect = Array.from(host.querySelectorAll<HTMLSelectElement>('select')).find((s) =>
+      Array.from(s.options).some((o) => o.value === '20'),
+    )!
     await act(async () => {
+      countSelect.value = '20'
+      countSelect.dispatchEvent(new Event('change', { bubbles: true }))
       parallelBtn.click()
     })
     await act(async () => {
       priorityBtn.click()
     })
 
-    // 模拟后台刷新带来新策略：不应与残留 draft 冲突而误变脏
+    // 模拟后台刷新带来新策略：未改动的 policy 应跟随最新状态，且改回默认结果数后完全恢复非脏态
     const refreshedStatus: WebSearchStatus = {
       ...baseStatus,
       policy: { ...DEFAULT_POLICY, strategy: 'agent' },
@@ -288,6 +293,14 @@ describe('WebSearchConnectionForm', () => {
         />,
       ),
     )
+    const agentBtn = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('.ws-strategies button'),
+    ).find((b) => b.textContent?.includes('Agent 自选'))!
+    expect(agentBtn.getAttribute('aria-pressed')).toBe('true')
+    await act(async () => {
+      countSelect.value = '10'
+      countSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
     const saveBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
       (b) => b.textContent?.trim() === '保存全局设置',
     )!

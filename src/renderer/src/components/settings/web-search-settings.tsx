@@ -61,26 +61,43 @@ export function WebSearchConnectionForm({
   const flashTimer = useRef<number | undefined>(undefined)
   const mounted = useRef(true)
 
-  const isDraftDirty = (next: Partial<WebSearchSettingsInput>, base: WebSearchStatus | null) =>
-    Boolean(
-      base &&
-        ((next.monthlyLimit !== undefined && next.monthlyLimit !== base.monthlyLimit) ||
-          (next.resultCount !== undefined && next.resultCount !== base.resultCount) ||
-          (next.policy !== undefined &&
-            (next.policy.strategy !== base.policy.strategy ||
-              next.policy.single !== base.policy.single ||
-              next.policy.concurrency !== base.policy.concurrency ||
-              next.policy.order.length !== base.policy.order.length ||
-              next.policy.order.some((id, i) => id !== base.policy.order[i]))) ||
-          (next.backends !== undefined &&
-            BACKEND_ITEMS.some(
-              ({ key }) =>
-                webSearchBackendEnabled(next.backends!, key) !==
-                webSearchBackendEnabled(base.backends, key),
-            ))),
-    )
+  const pruneDraft = (
+    next: Partial<WebSearchSettingsInput>,
+    base: WebSearchStatus | null,
+  ): Partial<WebSearchSettingsInput> => {
+    if (!base) return {}
+    const out: Partial<WebSearchSettingsInput> = {}
+    if (next.monthlyLimit !== undefined && next.monthlyLimit !== base.monthlyLimit) {
+      out.monthlyLimit = next.monthlyLimit
+    }
+    if (next.resultCount !== undefined && next.resultCount !== base.resultCount) {
+      out.resultCount = next.resultCount
+    }
+    if (
+      next.policy !== undefined &&
+      (next.policy.strategy !== base.policy.strategy ||
+        next.policy.single !== base.policy.single ||
+        next.policy.concurrency !== base.policy.concurrency ||
+        next.policy.order.length !== base.policy.order.length ||
+        next.policy.order.some((id, i) => id !== base.policy.order[i]))
+    ) {
+      out.policy = next.policy
+    }
+    if (
+      next.backends !== undefined &&
+      BACKEND_ITEMS.some(
+        ({ key }) =>
+          webSearchBackendEnabled(next.backends!, key) !==
+          webSearchBackendEnabled(base.backends, key),
+      )
+    ) {
+      out.backends = next.backends
+    }
+    return out
+  }
 
-  const dirty = isDraftDirty(draft, status)
+  const effectiveDraft = pruneDraft(draft, status)
+  const dirty = Object.keys(effectiveDraft).length > 0
   const hasInput = Object.values(keys).some((v) => Boolean(v?.trim()))
 
   useEffect(() => {
@@ -110,11 +127,18 @@ export function WebSearchConnectionForm({
   if (!status) return <p role="status">正在读取联网搜索服务…</p>
 
   const { enabled, keySource, monthlyLimit, resultCount, backends } = status
-  const policy = draft.policy ?? status.policy
-  const settings = { enabled, keySource, monthlyLimit, resultCount, backends, policy, ...draft }
+  const policy = effectiveDraft.policy ?? status.policy
+  const settings = {
+    enabled,
+    keySource,
+    monthlyLimit,
+    resultCount,
+    backends,
+    policy,
+    ...effectiveDraft,
+  }
   const update = (patch: Partial<WebSearchSettingsInput>) => {
-    const next = { ...draft, ...patch }
-    setDraft(isDraftDirty(next, status) ? next : {})
+    setDraft(pruneDraft({ ...effectiveDraft, ...patch }, status))
     setNotice(undefined)
   }
   const configure = (patch: Partial<SearchPolicy>) => update({ policy: { ...policy, ...patch } })

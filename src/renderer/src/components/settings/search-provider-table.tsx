@@ -229,6 +229,7 @@ export function SearchProviderTable({
                               onChange={(e) => {
                                 setMode(e.target.value === 'free' ? 'free' : 'key')
                                 setKeys({ ...keys, you: '' })
+                                clearNotice()
                               }}
                             >
                               <option value="free">免密钥</option>
