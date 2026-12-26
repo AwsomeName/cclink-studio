@@ -49,9 +49,6 @@ function WaveformCanvas({
       ctx.stroke()
 
       if (totalSeconds <= 0 || muted) {
-        ctx.fillStyle = 'rgba(154,160,166,0.45)'
-        ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif'
-        ctx.fillText(muted ? '已静音' : '空音轨', 8, mid + 3)
         return
       }
 
@@ -427,7 +424,11 @@ export function VideoTimelineTracks({
                 muted={voiceMuted}
               />
               <span className="vtl-audio-chip">
-                {hasNarrationAudio ? 'Kokoro 旁白 + 片段原声' : '视频原声轨'}
+                {voiceMuted
+                  ? '原声/旁白已静音'
+                  : hasNarrationAudio
+                    ? 'Kokoro 旁白 + 片段原声'
+                    : '视频原声轨'}
               </span>
               <div className="vtl-playhead-line" style={{ left: `${playheadPercent}%` }} />
             </div>
@@ -460,9 +461,11 @@ export function VideoTimelineTracks({
                 hasVoiceDucking={!voiceMuted}
               />
               <span className="vtl-audio-chip">
-                {hasBgm
-                  ? `${bgmLabel} · 人声区自动避让 -12dB`
-                  : '未配置配乐（可在左栏编辑控制开启）'}
+                {!hasBgm
+                  ? '未配置配乐（可在左栏编辑控制开启）'
+                  : bgmMuted
+                    ? `${bgmLabel} · 已静音`
+                    : `${bgmLabel} · 人声区自动避让 -12dB`}
               </span>
               <div className="vtl-playhead-line" style={{ left: `${playheadPercent}%` }} />
             </div>

@@ -134,12 +134,12 @@ export function VideoExportPreflight({
             </div>
             <ul className="vpf-outputs">
               <li>
-                主成片：{platformShortLabel(platform)} ({aspectRatio}) `.mp4`
+                主成片：{platformShortLabel(platform)} ({aspectRatio}) MP4
               </li>
-              {mutedCopy && <li>附带无声版：`-无声.mp4`（便于手机端配平台音乐）</li>}
+              {mutedCopy && <li>附带无声版：-无声.mp4（便于手机端配平台音乐）</li>}
               <li>
-                配套文件：封面 `.jpg`{coverAt !== undefined ? `（${coverAt}s）` : ''} + 字幕 `.srt`
-                + 平台配文 `.md`
+                配套文件：封面 JPG{coverAt !== undefined ? `（${coverAt}s）` : ''} + 字幕 SRT +
+                平台配文 Markdown
               </li>
             </ul>
           </section>

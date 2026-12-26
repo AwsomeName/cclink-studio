@@ -1071,8 +1071,11 @@ export function VideoEditor({
             }}
           />
           <span className="video-tab-meta">
-            {slice.label} · {platformShortLabel(platform)} {ratio} · {totalSeconds}s (
-            {scenes.length} 段)
+            {slice.label}
+            {slice.label.includes(platformShortLabel(platform))
+              ? ''
+              : ` · ${platformShortLabel(platform)}`}{' '}
+            · {ratio} · {totalSeconds}s ({scenes.length} 段)
           </span>
         </div>
 

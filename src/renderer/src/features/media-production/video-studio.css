@@ -22,6 +22,10 @@
 
 /* ─── 左侧栏：极简四块结构 ───────────────────────────── */
 
+.activity-panel[data-panel='video-creation'] > .sidebar.video-sidebar {
+  padding-block-start: 0;
+}
+
 .video-sidebar .promotional-video-sidebar {
   flex: 1;
   min-height: 0;
@@ -36,6 +40,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-height: 32px;
+  padding-right: 24px;
 }
 
 .video-switcher select {
