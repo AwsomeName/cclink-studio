@@ -8,7 +8,7 @@ import { setSelectedHost, useHostsStore } from './hosts-store'
 /** Same activation path as the other fixed spaces; HostsRuntime then restores the host's Tabs. */
 export async function openHostsWorkbench(): Promise<boolean> {
   if (!(await openFixedSpace('hosts'))) return false
-  useAppPageStore.getState().showWorkbench()
+  useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
   const ui = useUIStore.getState()
   ui.showPanel('workspace-home')
   ui.showAgentChat()

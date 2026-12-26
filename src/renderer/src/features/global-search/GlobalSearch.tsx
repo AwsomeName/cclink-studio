@@ -28,6 +28,7 @@ import {
 } from '../../components/settings/settings-search'
 import { useAgentStore } from '../../stores/agent-store'
 import { useAppPageStore } from '../../stores/app-page-store'
+import { returnFromSettings } from '../../components/settings/settings-workspace-navigation'
 import { useCommandStore } from '../../stores/command-store'
 import { refreshMcp, toggleMcp, useMcpServers } from '../../stores/external-mcp-store'
 import { useSettingsStore } from '../../stores/settings-store'
@@ -153,8 +154,14 @@ export function GlobalSearch() {
 }
 
 async function openUrl(initialUrl: string, title: string) {
+  const pageState = useAppPageStore.getState()
+  if (pageState.page === 'settings' || pageState.settingsIntent === 'settings') {
+    const left = await returnFromSettings()
+    if (!left) return
+  } else {
+    pageState.showWorkbench({ restoreWorkspace: false })
+  }
   const workspace = currentTabWorkspace()
-  useAppPageStore.getState().showWorkbench()
   const result = await openDefaultBrowserTab(workspace, {
     initialUrl,
     title,

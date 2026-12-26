@@ -5,11 +5,11 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useFsStore } from '../../stores/fs-store'
-import { useAppPageStore } from '../../stores/app-page-store'
+import { revealCurrentWorkspaceWorkbench } from '../../stores/app-page-store'
 import { useOwners } from '../owner/owner-store'
 import { useOwnerProfiles } from '../owner/owner-profiles-store'
 import { openOwnerAffair, openOwnerDesk, affairTitle } from '../owner/owner-workbench'
-import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { isSettingsWorkspace, useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeOf, homePath } from '../owner/affair-home'
 import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import { matchesConversationSearch } from '../agent-conversations/local-session-sidebar'
@@ -28,7 +28,7 @@ async function openResult(root: string, path?: string, query?: string) {
   const current = () => sameWorkspaceIdentity(useWorkspaceStore.getState().activeWorkspaceRef, ref)
   if (!current()) await openWorkspaceRef(ref)
   if (!current()) throw Error('项目已切换，请重试')
-  useAppPageStore.getState().showWorkbench()
+  revealCurrentWorkspaceWorkbench(isSettingsWorkspace(ref))
   if (!path) return
   const id = await openLocalFile(path, { workspaceOnly: true })
   if (!id) throw Error('文件未打开，请确认文件仍在项目中')
@@ -106,7 +106,7 @@ export function useLocalResults(enabled: boolean, query: string, all: boolean) {
         title: t.title,
         description: projectName(path),
         action: () => {
-          useAppPageStore.getState().showWorkbench()
+          revealCurrentWorkspaceWorkbench(isSettingsWorkspace(ref))
           return activateOrFocusTab(t.id, revealTabFromConversation)
         },
       })

@@ -176,6 +176,18 @@ export function reconcileSettingsWorkspacePage({
   }
 }
 
+export function revealCurrentWorkspaceWorkbench(stayInSettingsWorkspace: boolean): void {
+  const state = useAppPageStore.getState()
+  if (state.page === 'settings' || state.settingsIntent === 'settings') {
+    state.showWorkbench({
+      restoreWorkspace: false,
+      keepReturnTarget: stayInSettingsWorkspace,
+    })
+    return
+  }
+  state.showWorkbench({ restoreWorkspace: false })
+}
+
 export const useAppPageStore = create<AppPageState>((set, get) => {
   return {
     page: 'workbench',
@@ -289,9 +301,10 @@ export const useAppPageStore = create<AppPageState>((set, get) => {
       if (state.page === 'workbench' && state.settingsIntent === 'workbench') return
       if (leaveBlocked(() => get().showWorkbench(options))) return
 
+      const wasInSettings = state.page === 'settings' || state.settingsIntent === 'settings'
       const restoreWorkspace = options?.restoreWorkspace ?? true
       const driver = workspaceDriver
-      if (!restoreWorkspace || !driver || !driver.canDriveWorkspace()) {
+      if (!wasInSettings || !restoreWorkspace || !driver || !driver.canDriveWorkspace()) {
         set({
           page: 'workbench',
           settingsIntent: 'workbench',

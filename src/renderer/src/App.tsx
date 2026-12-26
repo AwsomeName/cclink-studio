@@ -287,7 +287,8 @@ function MainLayout(): React.ReactElement {
     const wasSettingsWorkspace = prevSettingsWorkspaceRef.current
     prevSettingsWorkspaceRef.current = settingsWorkspace
     if (hubWorkspace && appPage === 'workbench') useAppPageStore.getState().openProjectHub()
-    if (!hubWorkspace && appPage === 'project-hub') useAppPageStore.getState().showWorkbench()
+    if (!hubWorkspace && appPage === 'project-hub')
+      useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
     reconcileSettingsWorkspacePage({
       settingsWorkspace,
       wasSettingsWorkspace,

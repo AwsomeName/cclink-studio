@@ -20,7 +20,8 @@ import {
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
 import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
-import { useAppPageStore } from '../../stores/app-page-store'
+import { revealCurrentWorkspaceWorkbench } from '../../stores/app-page-store'
+import { isSettingsWorkspace } from '../workspace-open/fixed-spaces-store'
 import { useToastStore } from '../../components/common/Toast'
 import {
   buildTerminalTabDraft,
@@ -71,7 +72,9 @@ export function revealConversationTerminal(session: TerminalSessionSnapshot): vo
       .show('其他工作空间的 Terminal 需要查看，请切回消息所属工作空间', 'info')
     return
   }
-  useAppPageStore.getState().showWorkbench()
+  revealCurrentWorkspaceWorkbench(
+    isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef),
+  )
   revealTabFromConversation()
   const tabs = useTabStore.getState()
   const existing = tabs.tabs.find(

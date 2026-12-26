@@ -6,7 +6,7 @@ import {
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
 import { useToastStore, type ToastAction } from '../../components/common/Toast'
-import { dismissIdleFirstUse } from '../workspace-open/fixed-spaces-store'
+import { dismissIdleFirstUse, isSettingsWorkspace } from '../workspace-open/fixed-spaces-store'
 import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import {
   isMacPackagePath,
@@ -18,7 +18,7 @@ import {
 } from '@shared/local-open'
 import { useEditorStore } from '../../stores/editor-store'
 import { useFsStore } from '../../stores/fs-store'
-import { useAppPageStore } from '../../stores/app-page-store'
+import { revealCurrentWorkspaceWorkbench } from '../../stores/app-page-store'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { findLocalTab, localFileDraft } from './local-file-draft'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -31,7 +31,9 @@ import { folderTitle, revealTabScope, useTabStore } from '../../stores/tab-store
  */
 
 function revealLocalTab() {
-  useAppPageStore.getState().showWorkbench()
+  revealCurrentWorkspaceWorkbench(
+    isSettingsWorkspace(useWorkspaceStore.getState().activeWorkspaceRef),
+  )
   revealTabScope()
   revealTabFromConversation()
   dismissIdleFirstUse()

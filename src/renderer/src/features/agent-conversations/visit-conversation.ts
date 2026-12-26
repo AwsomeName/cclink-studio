@@ -62,7 +62,7 @@ export async function visitConversation(
     const desk = await import('../owner/owner-workbench')
     if (!isWorkspaceTargetCurrent(target)) throw Error('工作区已切换，请重试')
     if (origin) check()
-    useAppPageStore.getState().showWorkbench()
+    useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
     await desk.openOwnerDesk(id.slice('owner-desk-'.length))
     return
   }

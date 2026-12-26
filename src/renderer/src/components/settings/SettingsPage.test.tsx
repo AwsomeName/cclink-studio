@@ -15,6 +15,8 @@ import { resolveSettingsAgentWorkspaceLabel, SettingsAgentBanner } from './Setti
 import {
   reconcileSettingsWorkspacePage,
   registerSettingsLeaveGuard,
+  registerSettingsWorkspaceDriver,
+  revealCurrentWorkspaceWorkbench,
   revealSettingsAgent,
   settingsAgentYields,
   useAppPageStore,
@@ -624,5 +626,43 @@ describe('统一三栏壳层模式', () => {
     })
     expect(useAppPageStore.getState().page).toBe('workbench')
     expect(useAppPageStore.getState().settingsIntent).toBe('workbench')
+  })
+
+  it('从微信/项目管理退回工作台同步完成不走设置恢复队列，在设置空间打开本空间文件/终端不把人踢回原项目', () => {
+    const restoreReturnWorkspace = vi.fn(async () => true)
+    registerSettingsWorkspaceDriver({
+      canDriveWorkspace: () => true,
+      captureReturnTarget: (existing) => existing,
+      openSettingsWorkspace: async () => true,
+      restoreReturnWorkspace,
+    })
+    try {
+      // 1. 微信 / 项目管理调用 showWorkbench() 应同步切回 workbench，绝不触发设置空间恢复
+      useAppPageStore.setState({ page: 'wechat', settingsIntent: 'workbench' })
+      useAppPageStore.getState().showWorkbench()
+      expect(useAppPageStore.getState().page).toBe('workbench')
+      expect(restoreReturnWorkspace).not.toHaveBeenCalled()
+
+      useAppPageStore.setState({ page: 'project-hub', settingsIntent: 'workbench' })
+      useAppPageStore.getState().showWorkbench()
+      expect(useAppPageStore.getState().page).toBe('workbench')
+      expect(restoreReturnWorkspace).not.toHaveBeenCalled()
+
+      // 2. 设置空间内打开文件/终端：留在设置空间展示工作台，同时保留 settingsReturnTarget
+      const origin = { kind: 'local' as const, path: '/Users/me/projects/app' }
+      useAppPageStore.setState({
+        page: 'settings',
+        settingsIntent: 'settings',
+        settingsReturnTarget: origin,
+        editingSettingsWorkspaceFile: false,
+      })
+      revealCurrentWorkspaceWorkbench(true)
+      expect(useAppPageStore.getState().page).toBe('workbench')
+      expect(useAppPageStore.getState().editingSettingsWorkspaceFile).toBe(true)
+      expect(useAppPageStore.getState().settingsReturnTarget).toEqual(origin)
+      expect(restoreReturnWorkspace).not.toHaveBeenCalled()
+    } finally {
+      registerSettingsWorkspaceDriver(null)
+    }
   })
 })

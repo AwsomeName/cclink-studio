@@ -4,6 +4,7 @@ import { useWorkspaceStore, captureActiveWorkspaceTarget } from '../../stores/wo
 import { useFsStore } from '../../stores/fs-store'
 import {
   isHubWorkspace,
+  isSettingsWorkspace,
   useFixedSpacesStore,
   openPersonalSpace,
 } from '../workspace-open/fixed-spaces-store'
@@ -35,8 +36,8 @@ export async function openReminderWorkspace(scope: string | null) {
       await openWorkspaceRef({ kind: 'local', path: scope })
     const opened = active()
     if (opened.kind !== 'local' || opened.path !== scope) throw Error('项目已切换，未填写提醒')
-  } else if (ref.kind === 'remote' || isHubWorkspace(ref)) {
-    // Personal reminders belong to Studio. They must never target a remote or research chat.
+  } else if (ref.kind === 'remote' || isHubWorkspace(ref) || isSettingsWorkspace(ref)) {
+    // Personal reminders belong to Studio. They must never target a remote, research, or settings chat.
     if (useFixedSpacesStore.getState().spaces?.personal) {
       if (!(await openPersonalSpace())) throw Error('个人空间未打开，未填写提醒')
     } else {
@@ -58,8 +59,7 @@ export function useReminderNavigation() {
   const panelId = useAgentStore((s) => {
     if (ref.kind === 'remote') return undefined
     if (page === 'wechat') return undefined
-    // Studio 设置的右栏仍显示原工作区的会话。
-    if (page === 'project-hub' || (page === 'settings' && source))
+    if (page === 'project-hub')
       return source ? selectedProjectConversation(s, ref, source)?.id : undefined
     return selectedProjectConversation(s, ref)?.id
   })
