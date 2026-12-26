@@ -59,7 +59,6 @@ async function seedUsage(profile) {
 }
 async function checkMonths(page, rows) {
   const footer = page.locator('.ws-rows tfoot')
-  const periods = page.locator('.ws-months button')
   assert.match(await footer.innerText(), /剩 1,345 次/)
   const layout = await rows.evaluateAll((items) =>
     items.map((row) => [
@@ -69,15 +68,6 @@ async function checkMonths(page, rows) {
   )
   assert.equal(new Set(layout.map((row) => JSON.stringify(row))).size, 1)
   assert.equal(layout[0][0], 48)
-  await periods.last().click()
-  await footer.getByText('4,180').waitFor()
-  assert.doesNotMatch(await footer.innerText(), /剩|上限|重置/)
-  assert.deepEqual(await rows.filter({ hasText: 'Tavily' }).locator('.ws-num').allTextContents(), [
-    '52',
-    '22',
-    '74',
-  ])
-  await periods.first().click()
   await footer.getByText('3,655').waitFor()
   assert.equal(await page.getByLabel('Exa API Key').inputValue(), 'fixture-not-submitted')
   await page.getByRole('button', { name: '计次口径' }).click()
@@ -178,11 +168,6 @@ try {
     await page
       .locator('.ws-services')
       .screenshot({ path: process.env.SEARCH_USAGE_SCREENSHOT, scale: 'css' })
-  await button('问 Agent').click()
-  await page.locator('.ws-agent .agent-workspace').waitFor()
-  assert.equal(await page.locator('.agent-workspace').count(), 1)
-  await button('收起 ×').click()
-  await page.locator('.ws-agent').waitFor({ state: 'hidden' })
   if (process.env.SEARCH_SMOKE_SCREENSHOT)
     await page.screenshot({ path: process.env.SEARCH_SMOKE_SCREENSHOT })
   await session.app.evaluate(({ BrowserWindow }) =>

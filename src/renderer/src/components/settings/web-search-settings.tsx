@@ -1,5 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useRef, useState } from 'react'
 import { planSearch } from '@shared/web-search/search-plan'
 import {
   SEARCH_NAMES,
@@ -12,32 +11,25 @@ import {
   type WebSearchStatus,
   type ProviderAction,
 } from '@shared/web-search/web-search-types'
-import { closeSearchAgent, useAppPageStore } from '../../stores/app-page-store'
-import { SearchProposalContext, type SearchProposal } from './search-proposal'
+import { closeSearchAgent } from '../../stores/app-page-store'
 import { SearchProviderTable } from './search-provider-table'
 import './search-providers.css'
 
-const AgentWorkspace = lazy(() =>
-  import('../agent-panel/agent-workspace').then((m) => ({ default: m.AgentWorkspace })),
-)
 const descriptions = {
   single: '不可用时停止',
   priority: '失败或无结果时顺延',
   parallel: '多家一起搜，合并去重',
   agent: '由 Agent 根据任务选用',
 }
-function describe(p: SearchPolicy) {
-  return (
-    SEARCH_STRATEGIES[p.strategy] +
-    (p.strategy === 'single'
-      ? ' · ' + SEARCH_NAMES[p.single]
-      : p.strategy === 'priority'
-        ? ' · ' + p.order.map((id) => SEARCH_NAMES[id]).join(' → ')
-        : p.strategy === 'parallel'
-          ? ' · 同时最多 ' + p.concurrency + ' 家'
-          : '')
-  )
-}
+
+const BACKEND_ITEMS = [
+  { key: 'codex', label: 'Codex' },
+  { key: 'claudeCode', label: '内置 Claude Code' },
+  { key: 'opencode', label: 'OpenCode' },
+  { key: 'agy', label: 'agy' },
+  { key: 'owner', label: 'Bot' },
+] as const
+
 export function WebSearchConnectionForm({
   status,
   accountPicker,
@@ -62,25 +54,37 @@ export function WebSearchConnectionForm({
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState<{ error?: boolean; text: string }>()
   const [mode, setMode] = useState<'free' | 'key'>()
-  const drawer = useAppPageStore((s) => s.searchAgentOpen)
-  const target =
-    typeof document === 'undefined'
-      ? null
-      : document.querySelector('#studio-settings-page .studio-settings-panel-body')
+  const [limitFlash, setLimitFlash] = useState(false)
+  const limitInputRef = useRef<HTMLInputElement>(null)
+  const flashTimer = useRef<number | undefined>(undefined)
+
   const dirty = Object.keys(draft).length > 0
   const hasInput = Object.values(keys).some(Boolean)
+
   useEffect(() => {
     onDirtyChange(dirty || hasInput)
     return () => onDirtyChange(false)
   }, [dirty, hasInput, onDirtyChange])
-  useEffect(() => () => void closeSearchAgent(), [])
+
+  useEffect(() => {
+    closeSearchAgent()
+    return () => {
+      window.clearTimeout(flashTimer.current)
+      closeSearchAgent()
+    }
+  }, [])
+
   if (!status && searchFailed)
     return (
       <p role="alert">
-        联网搜索读取失败 <button onClick={onChanged}>重试</button>
+        联网搜索读取失败{' '}
+        <button type="button" onClick={onChanged}>
+          重试
+        </button>
       </p>
     )
   if (!status) return <p role="status">正在读取联网搜索服务…</p>
+
   const { enabled, keySource, monthlyLimit, resultCount, backends } = status
   const policy = draft.policy ?? status.policy
   const settings = { enabled, keySource, monthlyLimit, resultCount, backends, policy, ...draft }
@@ -94,7 +98,19 @@ export function WebSearchConnectionForm({
     order.splice(index, 0, id)
     configure({ order })
   }
-  const action = async (input: ProviderAction | 'deepseek' | 'save', proposal?: SearchPolicy) => {
+
+  const focusMonthlyLimit = () => {
+    const input = limitInputRef.current
+    if (!input) return
+    input.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    input.focus()
+    input.select()
+    setLimitFlash(true)
+    window.clearTimeout(flashTimer.current)
+    flashTimer.current = window.setTimeout(() => setLimitFlash(false), 1200)
+  }
+
+  const action = async (input: ProviderAction | 'deepseek' | 'save') => {
     if (busy) return
     const api = window.cclinkStudio.webSearch
     const id = typeof input === 'string' ? input : input.id
@@ -103,7 +119,7 @@ export function WebSearchConnectionForm({
     setNotice(undefined)
     try {
       if (input === 'save') {
-        const saved = await api.saveSettings({ ...settings, policy: proposal ?? policy })
+        const saved = await api.saveSettings({ ...settings, policy })
         if (!saved.success) throw Error(saved.error)
         setDraft({})
         setNotice({ text: '全局搜索设置已保存' })
@@ -140,201 +156,244 @@ export function WebSearchConnectionForm({
       onBusyChange(false)
     }
   }
-  const review = ({ base, next }: SearchProposal) => {
-    if (
-      busy ||
-      dirty ||
-      hasInput ||
-      (next.strategy === 'single' &&
-        !status.providers.some((r) => r.id === next.single && r.enabled && r.verifiedAt)) ||
-      (next.strategy !== 'single' && next.single !== base.single) ||
-      (next.strategy !== 'priority' && next.order.join() !== base.order.join()) ||
-      JSON.stringify(base) !== JSON.stringify(status.policy) ||
-      next.concurrency !== base.concurrency
-    ) {
-      window.alert('设置已更改或有未保存的修改，请核对后重新生成建议。')
-      return
-    }
-    if (
-      window.confirm(
-        '将所有项目的默认搜索策略从「' +
-          describe(base) +
-          '」改为「' +
-          describe(next) +
-          '」？服务授权和并发上限保持不变。',
-      )
-    )
-      void action('save', next)
-  }
+
   const ready = planSearch(policy, status.providers)
   const readyNames = ready.providers.map((id) => SEARCH_NAMES[id])
+  const showConcurrency = policy.strategy === 'parallel' || policy.strategy === 'agent'
+  const limitReached = status.state === 'limit-reached'
+
+  const routeSummary = !readyNames.length
+    ? '当前策略没有可用服务，请先在上方验证并启用渠道。'
+    : policy.strategy === 'single'
+      ? `仅使用：${readyNames[0]}（不可用时直接停止）`
+      : policy.strategy === 'priority'
+        ? `按序执行：${readyNames.join(' → ')}`
+        : policy.strategy === 'parallel'
+          ? `并发执行：${readyNames.join(' + ')}（单次最多 ${policy.concurrency} 家）`
+          : `Agent 可选：${readyNames.join('、')}（单次最多并发 ${policy.concurrency} 家）`
+
   return (
-    <>
-      <fieldset disabled={!!busy} className="search-config">
-        <SearchProviderTable
-          status={status}
-          order={policy.order}
-          move={move}
-          accountPicker={accountPicker}
-          accountActions={accountActions}
-          failed={searchFailed}
-          refresh={onChanged}
-          agent={
-            target && (
+    <fieldset disabled={!!busy} className="search-config">
+      {limitReached && (
+        <div className="ws-top-alert" role="alert">
+          <div className="ws-top-alert-body">
+            <strong>{status.reason || `本月联网搜索已达 ${status.monthlyLimit} 次上限`}</strong>
+            <small>将于下月 1 日自动重置；如需立即恢复，可调高本月总上限或设为 0（不限）。</small>
+          </div>
+          <button
+            type="button"
+            className="mc-primary mc-btn-sm"
+            onClick={focusMonthlyLimit}
+          >
+            调高上限
+          </button>
+        </div>
+      )}
+
+      {!limitReached && !readyNames.length && (
+        <div className="ws-top-alert is-warning" role="alert">
+          <div className="ws-top-alert-body">
+            <strong>当前没有可用的联网搜索服务</strong>
+            <small>
+              请在下方任选一个渠道填入凭证并点击「验证启用」（You.com 支持免密钥直接验证）。
+            </small>
+          </div>
+        </div>
+      )}
+
+      <SearchProviderTable
+        status={status}
+        order={policy.order}
+        move={move}
+        accountPicker={accountPicker}
+        accountActions={accountActions}
+        failed={searchFailed}
+        refresh={onChanged}
+        setMode={setMode}
+        setKeys={setKeys}
+        clearNotice={() => setNotice(undefined)}
+        mode={mode}
+        keysByProvider={keys}
+        busy={busy}
+        dirty={dirty}
+        managed={managed}
+        action={action}
+      />
+
+      {notice && (
+        <p
+          className={notice.error ? 'mc-warn' : 'mc-note'}
+          role={notice.error ? 'alert' : 'status'}
+        >
+          {notice.text}
+        </p>
+      )}
+
+      <section className="ws-policy-section" aria-label="全局默认策略">
+        <div className="ws-section-head">
+          <div className="ws-section-title-group">
+            <h2>全局默认策略</h2>
+            <small>控制多个搜索服务如何协同，以及哪些 Agent 可调用联网搜索</small>
+          </div>
+        </div>
+
+        <div className="mc-card ws-policy-card">
+          <div className="ws-policy-body">
+            <div className="ws-strategies" role="group" aria-label="搜索策略">
+              {(Object.keys(SEARCH_STRATEGIES) as SearchPolicy['strategy'][]).map((s) => (
+                <button
+                  type="button"
+                  key={s}
+                  aria-pressed={s === policy.strategy}
+                  onClick={() => configure({ strategy: s })}
+                >
+                  <span className="ws-strategy-top">
+                    <strong>{SEARCH_STRATEGIES[s]}</strong>
+                    <span className="ws-strategy-radio" aria-hidden="true" />
+                  </span>
+                  <small>{descriptions[s]}</small>
+                </button>
+              ))}
+            </div>
+
+            <div className="mc-pair ws-fields-grid">
+              {policy.strategy === 'single' && (
+                <label>
+                  仅用服务
+                  <select
+                    value={policy.single}
+                    onChange={(e) => configure({ single: e.target.value as SearchProviderId })}
+                  >
+                    {policy.order.map((id) => (
+                      <option key={id} value={id}>
+                        {SEARCH_NAMES[id]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {showConcurrency && (
+                <label>
+                  并发上限
+                  <select
+                    value={policy.concurrency}
+                    onChange={(e) => configure({ concurrency: Number(e.target.value) })}
+                  >
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <option value={n} key={n}>
+                        {n} 家
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                本月总上限（0 不限）
+                <input
+                  ref={limitInputRef}
+                  className={limitFlash ? 'is-flash' : undefined}
+                  type="number"
+                  min={0}
+                  max={1000000}
+                  value={settings.monthlyLimit}
+                  onChange={(e) =>
+                    update({ monthlyLimit: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })
+                  }
+                />
+              </label>
+              <label>
+                默认结果数
+                <select
+                  value={settings.resultCount}
+                  onChange={(e) => update({ resultCount: Number(e.target.value) })}
+                >
+                  {WEB_SEARCH_RESULT_COUNTS.map((n) => (
+                    <option key={n} value={n}>
+                      {n} 条
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="ws-route-preview">
+              <b>{routeSummary}</b>
+              <small>
+                任务可指定“只用 Exa”“优先
+                Tavily”或“尽量都搜”。停用后不能点名调用。搜索词和网址会发送到所选服务，各家分别计费，余额以服务商为准。
+              </small>
+            </div>
+          </div>
+
+          <div className="ws-backends-row">
+            <div className="ws-backends-info">
+              <strong>允许调用</strong>
+              <small>控制哪些运行环境可以主动发起联网搜索</small>
+            </div>
+            <div className="ws-chip-group">
+              {BACKEND_ITEMS.map(({ key, label }) => {
+                const checked = webSearchBackendEnabled(settings.backends, key)
+                return (
+                  <label key={key} className={`ws-chip${checked ? ' is-on' : ''}`}>
+                    <input
+                      type="checkbox"
+                      className="ws-sr-checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        update({ backends: { ...settings.backends, [key]: e.target.checked } })
+                      }
+                    />
+                    <span className="ws-chip-check" aria-hidden="true">
+                      {checked ? '✓' : '○'}
+                    </span>
+                    <span>{label}</span>
+                  </label>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="ws-policy-footer">
+            <span className={`ws-dirty-hint${dirty ? ' is-dirty' : ''}`}>
+              {dirty ? '策略、顺序与权限尚未保存，请先保存再验证服务。' : '当前全局策略已生效。'}
+            </span>
+            <div className="mc-inline">
+              {dirty && (
+                <button type="button" className="mc-btn-sm" onClick={() => setDraft({})}>
+                  撤销修改
+                </button>
+              )}
               <button
                 type="button"
-                title="打开设置空间专属会话"
-                onClick={() => useAppPageStore.setState({ searchAgentOpen: !drawer })}
+                disabled={!dirty}
+                className="mc-primary mc-btn-sm"
+                onClick={() => void action('save')}
               >
-                {drawer ? '收起 Agent' : '问 Agent'}
+                保存全局设置
               </button>
-            )
-          }
-          setMode={setMode}
-          setKeys={setKeys}
-          clearNotice={() => setNotice(undefined)}
-          mode={mode}
-          keysByProvider={keys}
-          busy={busy}
-          dirty={dirty}
-          managed={managed}
-          action={action}
-        />
-        {notice && (
-          <p
-            className={notice.error ? 'mc-warn' : 'mc-note'}
-            role={notice.error ? 'alert' : 'status'}
-          >
-            {notice.text}
-          </p>
-        )}
-        <h2>全局默认策略</h2>
-        <div className="ws-strategies">
-          {(Object.keys(SEARCH_STRATEGIES) as SearchPolicy['strategy'][]).map((s) => (
-            <button
-              key={s}
-              aria-pressed={s === policy.strategy}
-              onClick={() => configure({ strategy: s })}
-            >
-              <strong>{SEARCH_STRATEGIES[s]}</strong>
-              <small>{descriptions[s]}</small>
-            </button>
-          ))}
-        </div>
-        <div className="mc-pair">
-          {policy.strategy === 'single' && (
-            <label>
-              仅用服务
-              <select
-                value={policy.single}
-                onChange={(e) => configure({ single: e.target.value as SearchProviderId })}
-              >
-                {policy.order.map((id) => (
-                  <option key={id} value={id}>
-                    {SEARCH_NAMES[id]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label>
-            并发上限
-            <select
-              value={policy.concurrency}
-              onChange={(e) => configure({ concurrency: Number(e.target.value) })}
-            >
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option value={n} key={n}>
-                  {n} 家
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            本月总上限（0 不限）
-            <input
-              type="number"
-              min={0}
-              max={1000000}
-              value={settings.monthlyLimit}
-              onChange={(e) =>
-                update({ monthlyLimit: Math.max(0, Math.trunc(Number(e.target.value))) })
-              }
-            />
-          </label>
-          <label>
-            默认结果数
-            <select
-              value={settings.resultCount}
-              onChange={(e) => update({ resultCount: Number(e.target.value) })}
-            >
-              {WEB_SEARCH_RESULT_COUNTS.map((n) => (
-                <option key={n} value={n}>
-                  {n} 条
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <div
-          className={readyNames.length && status.state !== 'limit-reached' ? 'mc-note' : 'mc-warn'}
-        >
-          <b>
-            {status.state === 'limit-reached'
-              ? status.reason
-              : !readyNames.length
-                ? '当前策略没有可用服务，请先验证并启用。'
-                : policy.strategy === 'agent'
-                  ? 'Agent 可选 · ' + readyNames.join('、')
-                  : readyNames.join(policy.strategy === 'parallel' ? ' + ' : ' → ')}
-          </b>
-          <small>
-            任务可指定“只用 Exa”“优先
-            Tavily”或“尽量都搜”。停用后不能点名调用。搜索词和网址会发送到所选服务，各家分别计费，余额以服务商为准。
-          </small>
-        </div>
-        <div className="mc-row">
-          <div className="mc-inline">
-            允许调用{' '}
-            {(['codex', 'claudeCode', 'opencode', 'agy', 'owner'] as const).map((k, i) => (
-              <label key={k}>
-                <input
-                  type="checkbox"
-                  checked={webSearchBackendEnabled(settings.backends, k)}
-                  onChange={(e) =>
-                    update({ backends: { ...settings.backends, [k]: e.target.checked } })
-                  }
-                />{' '}
-                {['Codex', '内置 Claude Code', 'OpenCode', 'agy', 'Bot'][i]}
-              </label>
-            ))}
-          </div>
-          <div className="mc-inline">
-            {dirty && <button onClick={() => setDraft({})}>撤销修改</button>}
-            <button disabled={!dirty} className="mc-primary" onClick={() => void action('save')}>
-              保存全局设置
-            </button>
+            </div>
           </div>
         </div>
-        {dirty && <small>策略、顺序与权限尚未保存，请先保存再验证服务。</small>}
-      </fieldset>
-      {drawer &&
-        target &&
-        createPortal(
-          <aside className="ws-agent">
-            <header>
-              <b>设置空间专属会话</b>
-              <button onClick={closeSearchAgent}>收起 ×</button>
-            </header>
-            <p>试试“优先使用 Tavily 搜索”。不要在会话中填写密钥。更改默认策略需要手动确认。</p>
-            <SearchProposalContext.Provider value={review}>
-              <Suspense fallback="正在打开会话…">
-                <AgentWorkspace />
-              </Suspense>
-            </SearchProposalContext.Provider>
-          </aside>,
-          target,
-        )}
-    </>
+      </section>
+    </fieldset>
   )
+}
+
+export function useWebSearchStatus(active: boolean) {
+  const [status, setStatus] = useState<WebSearchStatus | null>(null)
+  const [failed, setFailed] = useState(false)
+  const refresh = async () => {
+    try {
+      const r = await window.cclinkStudio.webSearch.getStatus()
+      if (!r.success) throw Error(r.error)
+      setStatus(r.data)
+      setFailed(false)
+    } catch {
+      setFailed(true)
+    }
+  }
+  useEffect(() => {
+    if (active) void refresh()
+  }, [active])
+  return { status, failed, refresh }
 }

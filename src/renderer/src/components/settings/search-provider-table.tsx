@@ -1,20 +1,20 @@
-import React, { useId, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import {
   SEARCH_NAMES,
-  type WebSearchStatus,
-  type WebSearchMonthUsage,
   type ProviderAction,
   type SearchProviderId,
+  type WebSearchStatus,
 } from '@shared/web-search/web-search-types'
 import { adjacentMonth, countingNote, useWebSearchUsage } from './use-web-search-usage'
 
-const hints = {
-  deepseek: '复用或关联本机密钥',
-  you: 'MCP · 可免密钥，有调用限制',
-  tavily: 'Basic · 搜索和提取',
-  exa: 'Lite · 最多 10 条',
-  doubao: 'Custom · 按量后付费 Key',
+const hints: Record<SearchProviderId, string> = {
+  deepseek: '按字数或 token 计费，可共用已保存密钥',
+  you: '可先免密钥验证，有 Key 时优先用 Key',
+  tavily: 'AI 搜索，按查询计费',
+  exa: '语义和内容检索，按次计费',
+  doubao: '火山方舟 Web Search，按次计费',
 }
+const fmt = (n: number) => n.toLocaleString('en-US')
 
 type TableProps = {
   status: WebSearchStatus
@@ -23,12 +23,11 @@ type TableProps = {
   accountPicker: ReactNode
   accountActions: ReactNode
   failed: boolean
-  refresh: () => Promise<void>
-  agent: ReactNode
+  refresh: () => void
   mode?: 'free' | 'key'
-  setMode: (mode: 'free' | 'key') => void
+  setMode: (mode: 'free' | 'key' | undefined) => void
   keysByProvider: Partial<Record<SearchProviderId, string>>
-  setKeys: (keys: TableProps['keysByProvider']) => void
+  setKeys: (keys: Partial<Record<SearchProviderId, string>>) => void
   clearNotice: () => void
   busy: string
   dirty: boolean
@@ -36,15 +35,19 @@ type TableProps = {
   action: (input: ProviderAction | 'deepseek') => Promise<void>
 }
 
-const fmt = (n: number) => n.toLocaleString('zh-CN')
-
-function UsageCells({ row }: { row?: Pick<WebSearchMonthUsage, 'search' | 'fetch'> }) {
+function UsageCell({ row }: { row?: { search: number; fetch: number } }) {
+  const search = row?.search ?? 0
+  const fetch = row?.fetch ?? 0
+  const total = search + fetch
   return (
-    <>
-      <td className="ws-num">{row ? fmt(row.search) : '—'}</td>
-      <td className="ws-num">{row ? fmt(row.fetch) : '—'}</td>
-      <td className="ws-num ws-total">{row ? fmt(row.search + row.fetch) : '—'}</td>
-    </>
+    <td
+      className={total > 0 ? 'ws-num ws-total' : 'ws-num ws-empty'}
+      title={
+        total > 0 ? `搜索 ${fmt(search)} 次 · 读取 ${fmt(fetch)} 次` : '本月暂无调用'
+      }
+    >
+      {total > 0 ? fmt(total) : '—'}
+    </td>
   )
 }
 
@@ -85,7 +88,6 @@ export function SearchProviderTable({
   accountActions,
   failed,
   refresh,
-  agent,
   mode,
   setMode,
   keysByProvider: keys,
@@ -97,37 +99,18 @@ export function SearchProviderTable({
   action,
 }: TableProps) {
   const [drag, setDrag] = useState<SearchProviderId>()
-  const [previous, setPrevious] = useState(false)
   const current = status.usage.month
-  const months = [current, adjacentMonth(current, -1)]
-  const month = months[Number(previous)]
-  const selection = useWebSearchUsage(status, month)
+  const selection = useWebSearchUsage(status, current)
   const data = failed ? null : selection.data
-  const noHistory = previous && data && !data.total && !data.usage.failed
   const blocked = dirty || Object.values(keys).some(Boolean)
+  const readyCount = status.providers.filter((r) => r.enabled && r.verifiedAt).length
+
   return (
     <section className="ws-services" aria-label="搜索服务">
-      <div className="mc-row">
-        <h2>
-          搜索服务{' '}
-          <small>
-            {status.providers.filter((r) => r.enabled && r.verifiedAt).length} 家可用 ·
-            拖动或用箭头调整顺序
-          </small>
-        </h2>
-        <div className="mc-inline">
-          <div className="ws-months" role="group" aria-label="用量月份">
-            {months.map((m, i) => (
-              <button key={m} aria-pressed={month === m} onClick={() => setPrevious(i === 1)}>
-                {m.slice(0, 4)}年{Number(m.slice(5))}月
-              </button>
-            ))}
-          </div>
-          <Details label="计次口径" title="ⓘ 计次口径">
-            <p>{countingNote}</p>
-            <p>本机各渠道共用每月上限，每月 1 日重置。账号余额以服务商为准。</p>
-          </Details>
-          {agent}
+      <div className="ws-section-head">
+        <div className="ws-section-title-group">
+          <h2>搜索服务</h2>
+          <small>{readyCount} 家可用 · 拖动或用箭头调整优先顺序</small>
         </div>
       </div>
       <div className="ws-rows">
@@ -138,8 +121,6 @@ export function SearchProviderTable({
             <col className="ws-state-col" />
             <col />
             <col className="ws-count-col" />
-            <col className="ws-count-col" />
-            <col className="ws-count-col" />
             <col className="ws-action-col" />
           </colgroup>
           <thead>
@@ -148,9 +129,7 @@ export function SearchProviderTable({
               <th className="ws-channel">渠道</th>
               <th>状态</th>
               <th>凭证与配置</th>
-              <th className="ws-num">搜索</th>
-              <th className="ws-num">读取</th>
-              <th className="ws-num">已用</th>
+              <th className="ws-num">本月已用</th>
               <th className="ws-last">操作</th>
             </tr>
           </thead>
@@ -162,6 +141,9 @@ export function SearchProviderTable({
               const key = keys[id]?.trim()
               const changed = !!key || (id === 'you' && !!row.verifiedAt && free !== row.keyless)
               const used = data?.providers[id]
+              const verifyDisabled =
+                dirty || (id === 'deepseek' ? !managed : !free && !row.configured && !key)
+              const highlightPrimary = !verifyDisabled && !row.verifiedAt
               return (
                 <tr
                   className="ws-row"
@@ -188,6 +170,8 @@ export function SearchProviderTable({
                         ⠿ {i + 1}
                       </b>
                       <button
+                        type="button"
+                        className="ws-arrow"
                         aria-label={'上移 ' + name}
                         disabled={!i}
                         onClick={() => move(id, i - 1)}
@@ -195,6 +179,8 @@ export function SearchProviderTable({
                         ↑
                       </button>
                       <button
+                        type="button"
+                        className="ws-arrow"
                         aria-label={'下移 ' + name}
                         disabled={i === order.length - 1}
                         onClick={() => move(id, i + 1)}
@@ -208,8 +194,8 @@ export function SearchProviderTable({
                     {name}
                   </th>
                   <td>
-                    {' '}
                     <button
+                      type="button"
                       role="switch"
                       aria-label={'启用 ' + name}
                       aria-checked={row.enabled && !!row.verifiedAt}
@@ -262,14 +248,14 @@ export function SearchProviderTable({
                     </div>
                   </td>
 
-                  <UsageCells row={used} />
+                  <UsageCell row={used} />
                   <td>
                     <div className="ws-actions">
                       <button
+                        type="button"
+                        className={highlightPrimary ? 'ws-verify-btn mc-primary' : 'ws-verify-btn'}
                         title="验证会真实搜索一次并读取一页，计入用量。更换失败时保留原连接。"
-                        disabled={
-                          dirty || (id === 'deepseek' ? !managed : !free && !row.configured && !key)
-                        }
+                        disabled={verifyDisabled}
                         onClick={() => {
                           if (id === 'deepseek') void action(id)
                           else if (
@@ -303,6 +289,7 @@ export function SearchProviderTable({
                         )}
                         {row.verifiedAt && (
                           <button
+                            type="button"
                             disabled={changed}
                             onClick={() =>
                               void action({ action: 'toggle', id, enabled: !row.enabled })
@@ -313,6 +300,7 @@ export function SearchProviderTable({
                         )}
                         {id !== 'deepseek' && (row.configured || row.verifiedAt) && (
                           <button
+                            type="button"
                             className="mc-remove"
                             aria-label={'清除 ' + name}
                             onClick={() => {
@@ -334,24 +322,27 @@ export function SearchProviderTable({
             <tr>
               <td colSpan={4} aria-live="polite">
                 <div className="ws-summary">
-                  {failed || selection.failed ? (
+                  {failed ? (
                     <>
-                      用量读取失败<button onClick={failed ? refresh : selection.retry}>重试</button>
+                      用量读取失败
+                      <button type="button" onClick={refresh}>
+                        重试
+                      </button>
                     </>
                   ) : !data ? (
                     '正在读取用量…'
-                  ) : previous ? (
-                    <>
-                      <b>上月合计</b>
-                      {noHistory ? '暂无记录' : '本机历史记录'}
-                    </>
                   ) : (
                     <>
                       <b>本月合计</b>
                       {data.limit && data.percent != null && data.remaining != null ? (
                         <>
                           <span>本机共享上限 {fmt(data.limit)}</span>
-                          <progress value={data.percent} max={100} aria-label="本月已用比例" />
+                          <progress
+                            className={data.remaining === 0 ? 'is-full' : undefined}
+                            value={data.percent}
+                            max={100}
+                            aria-label="本月已用比例"
+                          />
                           <strong className={data.remaining === 0 ? 'ws-exhausted' : ''}>
                             剩 {fmt(data.remaining)} 次
                           </strong>
@@ -364,15 +355,20 @@ export function SearchProviderTable({
                   )}
                 </div>
               </td>
-              <UsageCells row={noHistory ? undefined : data?.usage} />
-              <td className="ws-last">本机统计</td>
+              <UsageCell row={data?.usage} />
+              <td className="ws-last">
+                <Details label="计次口径" title="ⓘ 计次口径">
+                  <p>{countingNote}</p>
+                  <p>
+                    密钥只保存在本机，验证会真实搜索一次并读取一页。本机各渠道共用每月上限，每月 1
+                    日重置；历史月度统计可在「模型用量」查看。
+                  </p>
+                </Details>
+              </td>
             </tr>
           </tfoot>
         </table>
       </div>
-      <small>
-        密钥只保存在本机。验证会真实搜索一次并读取一页，通过后保存并启用。更换失败时保留原连接。
-      </small>
     </section>
   )
 }

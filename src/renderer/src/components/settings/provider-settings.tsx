@@ -284,20 +284,21 @@ export function ProviderSettings({
         </small>
       </div>
       {editingKeys ? (
-        Boolean(item) && editor !== 'add' && (
+        Boolean(item) &&
+        editor !== 'add' && (
           <button type="button" disabled={busy} className="mc-primary" onClick={() => edit('add')}>
             ＋ 添加密钥
           </button>
         )
-      ) : (
+      ) : !web ? (
         <button
           type="button"
           className="mc-btn-ghost"
           onClick={() => navigate('provider-keys', undefined, provider)}
         >
-          {web ? '管理 DeepSeek 密钥 →' : '管理密钥 →'}
+          管理密钥 →
         </button>
-      )}
+      ) : null}
     </div>
   )
   if (!state)
@@ -827,7 +828,15 @@ export function ProviderSettings({
                   searchFailed={searchFailed}
                   accountActions={
                     <>
-                      <button onClick={() => edit('add')}>添加密钥</button>
+                      <button
+                        type="button"
+                        onClick={() => navigate('provider-keys', undefined, 'deepseek')}
+                      >
+                        管理 DeepSeek 密钥 →
+                      </button>
+                      <button type="button" onClick={() => edit('add')}>
+                        添加密钥
+                      </button>
                       {linked ? (
                         confirmAction?.kind === 'unlink' &&
                         confirmAction.item.id === linked.id &&

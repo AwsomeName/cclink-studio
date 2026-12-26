@@ -1,16 +1,17 @@
 // @vitest-environment jsdom
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_POLICY,
   SEARCH_IDS,
   type WebSearchStatus,
 } from '@shared/web-search/web-search-types'
 import { SearchProviderTable } from './search-provider-table'
+import { WebSearchConnectionForm } from './web-search-settings'
 
 const usage = { month: '2027-01', search: 3000, fetch: 10, failed: 15, bySource: {} }
-const status: WebSearchStatus = {
+const baseStatus: WebSearchStatus = {
   usage,
   monthlyLimit: 5000,
   policy: DEFAULT_POLICY,
@@ -23,102 +24,154 @@ const status: WebSearchStatus = {
   resultCount: 10,
   backends: { codex: true, claudeCode: false, owner: true },
 }
-const getUsage = vi.fn()
-const history = {
-  success: true,
-  data: {
-    ...usage,
-    month: '2026-12',
-    search: 5,
-    fetch: 4,
-    byProvider: { tavily: { search: 5, fetch: 4, failed: 1 } },
-  },
-}
-const noop = vi.fn()
+
+const noop = vi.fn(async () => undefined)
 let host: HTMLDivElement
 let root: Root
-const render = async (snapshot = status) => {
-  await act(async () =>
-    root.render(
-      <SearchProviderTable
-        status={snapshot}
-        order={DEFAULT_POLICY.order}
-        move={noop}
-        accountPicker={null}
-        accountActions={null}
-        failed={false}
-        refresh={noop}
-        agent={null}
-        setMode={noop}
-        keysByProvider={{}}
-        setKeys={noop}
-        clearNotice={noop}
-        busy=""
-        dirty={false}
-        managed={false}
-        action={noop}
-      />,
-    ),
-  )
-}
-const footer = () => host.querySelector('tfoot')!.textContent
-const totals = () =>
-  Array.from(host.querySelectorAll('tbody .ws-total'), (cell) => cell.textContent)
-async function select(i: number) {
-  await act(async () => host.querySelectorAll<HTMLButtonElement>('.ws-months button')[i].click())
-}
-beforeEach(async () => {
+
+beforeEach(() => {
+  vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('cclinkStudio', { webSearch: { getUsage: getUsage.mockReset() } })
+  vi.stubGlobal('cclinkStudio', {
+    webSearch: {
+      saveSettings: vi.fn(async () => ({ success: true })),
+      verify: vi.fn(async () => ({ success: true, data: { success: true, message: 'ok' } })),
+      provider: vi.fn(async () => ({ success: true })),
+    },
+  })
   host = document.createElement('div')
+  document.body.appendChild(host)
   root = createRoot(host)
-  await render()
 })
+
 afterEach(() => {
   act(() => root.unmount())
+  host.remove()
   vi.unstubAllGlobals()
 })
-it('keeps legacy counts under DeepSeek and applies the cap once, including zero and over-limit cases', async () => {
-  expect(totals()).toEqual(['3,010', '—', '—', '—', '—'])
-  expect(footer()).toContain('剩 1,990 次')
-  await render({ ...status, monthlyLimit: 3000 })
-  expect(footer()).toContain('剩 0 次')
-  expect(host.querySelector('progress')?.value).toBe(100)
-  await render({ ...status, monthlyLimit: 0 })
-  expect(footer()).toContain('不限次数')
-  expect(host.querySelector('progress')).toBeNull()
-  expect(getUsage).not.toHaveBeenCalled()
-})
-it('reads December across a year boundary and keeps unverified usage independent from the current cap', async () => {
-  getUsage.mockResolvedValueOnce(history)
-  await select(1)
-  expect(getUsage).toHaveBeenCalledWith('2026-12')
-  expect(totals()).toEqual(['—', '—', '9', '—', '—'])
-  expect(footer()).not.toMatch(/上限|剩|重置/)
-  await select(0)
-  expect(footer()).toContain('剩 1,990 次')
-})
-it('ignores late history responses, distinguishes failure from no record and retries', async () => {
-  let finish!: (value: typeof history) => void
-  getUsage
-    .mockReturnValueOnce(
-      new Promise((resolve) => {
-        finish = resolve
-      }),
+
+describe('SearchProviderTable', () => {
+  const renderTable = async (snapshot = baseStatus, failed = false) => {
+    await act(async () =>
+      root.render(
+        <SearchProviderTable
+          status={snapshot}
+          order={snapshot.policy.order}
+          move={noop}
+          accountPicker={null}
+          accountActions={null}
+          failed={failed}
+          refresh={noop}
+          setMode={noop}
+          keysByProvider={{}}
+          setKeys={noop}
+          clearNotice={noop}
+          busy=""
+          dirty={false}
+          managed={false}
+          action={noop}
+        />,
+      ),
     )
-    .mockRejectedValueOnce(Error('offline'))
-    .mockResolvedValueOnce({
-      success: true,
-      data: { month: '2026-12', search: 0, fetch: 0, failed: 0, bySource: {} },
+  }
+
+  it('shows single monthly usage column with search/fetch tooltip, omits history month switcher, and handles cap states', async () => {
+    await renderTable()
+    expect(host.querySelector('.ws-months')).toBeNull()
+    const cells = Array.from(host.querySelectorAll('tbody td.ws-num'))
+    expect(cells.map((c) => c.textContent)).toEqual(['3,010', '—', '—', '—', '—'])
+    expect(cells[0].getAttribute('title')).toContain('搜索 3,000 次 · 读取 10 次')
+
+    const footer = () => host.querySelector('tfoot')!.textContent
+    expect(footer()).toContain('剩 1,990 次')
+
+    await renderTable({ ...baseStatus, monthlyLimit: 3000 })
+    expect(footer()).toContain('剩 0 次')
+    expect(host.querySelector('progress')?.value).toBe(100)
+    expect(host.querySelector('progress')?.className).toContain('is-full')
+
+    await renderTable({ ...baseStatus, monthlyLimit: 0 })
+    expect(footer()).toContain('不限次数')
+    expect(host.querySelector('progress')).toBeNull()
+  })
+
+  it('shows retry button when usage status failed to load', async () => {
+    const refresh = vi.fn()
+    await act(async () =>
+      root.render(
+        <SearchProviderTable
+          status={baseStatus}
+          order={DEFAULT_POLICY.order}
+          move={noop}
+          accountPicker={null}
+          accountActions={null}
+          failed={true}
+          refresh={refresh}
+          setMode={noop}
+          keysByProvider={{}}
+          setKeys={noop}
+          clearNotice={noop}
+          busy=""
+          dirty={false}
+          managed={false}
+          action={noop}
+        />,
+      ),
+    )
+    expect(host.querySelector('tfoot')?.textContent).toContain('用量读取失败')
+    await act(async () => host.querySelector<HTMLButtonElement>('tfoot button')!.click())
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('WebSearchConnectionForm', () => {
+  it('pins limit-reached alert with focus shortcut, removes duplicate Ask Agent drawer, and toggles concurrency field by strategy', async () => {
+    const limitStatus: WebSearchStatus = {
+      ...baseStatus,
+      monthlyLimit: 3000,
+      state: 'limit-reached',
+      reason: '本月已达 3000 次上限',
+      providers: baseStatus.providers.map((p) =>
+        p.id === 'deepseek' ? { ...p, enabled: true, configured: true, verifiedAt: '2027-01-01' } : p,
+      ),
+    }
+
+    await act(async () =>
+      root.render(
+        <WebSearchConnectionForm
+          status={limitStatus}
+          accountPicker={null}
+          accountActions={null}
+          searchFailed={false}
+          managed={true}
+          onChanged={noop}
+          onBusyChange={noop}
+          onDirtyChange={noop}
+        />,
+      ),
+    )
+
+    // 1. 置顶告警条与“调高上限”快捷聚焦
+    expect(host.querySelector('.ws-top-alert')?.textContent).toContain('本月已达 3000 次上限')
+    expect(host.textContent).not.toContain('问 Agent')
+
+    const jumpBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '调高上限',
+    )!
+    await act(async () => {
+      jumpBtn.click()
     })
-  await select(1)
-  expect(footer()).toContain('正在读取')
-  await select(0)
-  await act(async () => finish(history))
-  expect(footer()).toContain('剩 1,990 次')
-  await select(1)
-  expect(footer()).toContain('读取失败')
-  await act(async () => host.querySelector<HTMLButtonElement>('tfoot button')!.click())
-  expect(footer()).toContain('暂无记录')
-  expect(totals()).toEqual(['—', '—', '—', '—', '—'])
+    const limitInput = host.querySelector<HTMLInputElement>('input[type="number"]')!
+    expect(document.activeElement).toBe(limitInput)
+
+    // 2. 按序优先（默认）时不显示“并发上限”；切到“并发搜索”后才显示
+    expect(host.textContent).not.toContain('并发上限')
+    const parallelBtn = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('.ws-strategies button'),
+    ).find((b) => b.textContent?.includes('并发搜索'))!
+    await act(async () => {
+      parallelBtn.click()
+    })
+    expect(host.textContent).toContain('并发上限')
+  })
 })
