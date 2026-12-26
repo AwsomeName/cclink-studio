@@ -63,7 +63,7 @@ export class ProjectAffairFiles {
     private now: () => Date,
   ) {}
   private queue = Promise.resolve()
-  private write<T>(root: string, fn: () => Promise<T>) {
+  write<T>(root: string, fn: () => Promise<T>) {
     const expected = workspaceDirectoryIdentity(root, { allowAlias: true })
     const job = this.queue.then(() => {
       if (!expected || expected !== workspaceDirectoryIdentity(root, { allowAlias: true }))
@@ -115,7 +115,11 @@ export class ProjectAffairFiles {
     if (!row || row.error) throw Error(row?.error || '交办已移动或不属于当前项目，请刷新列表')
     await checkDirectory(dir)
     const [identity, plan, history, progress] = await Promise.all(
-      [identityFile, '方案.md', '记录.md', '进度.md'].map((name) => this.readFile(join(dir, name))),
+      [identityFile, '方案.md', '记录.md', '进度.md'].map(async (name) => {
+        const file = join(dir, name)
+        if (name === '进度.md' && !(await entry(file))) return { content: '', hash: '' }
+        return this.readFile(file)
+      }),
     )
     const fields = parseIdentity(identity.content)
     if (row.id !== fields.id || (await this.legacy(dir))) throw Error('交办身份已变化，请重新打开')
@@ -130,6 +134,56 @@ export class ProjectAffairFiles {
       history: history.content,
       progress: progress.content,
     }
+  }
+  async sources(task: ProjectAffairSnapshot) {
+    const dir = join(dirname(task.path), '证据')
+    if (!(await checkDirectory(dir))) throw Error('请恢复交办下的证据目录')
+    const names = (await readdir(dir))
+      .filter((n) => !n.startsWith('.') && /\.(md|txt)$/i.test(n))
+      .sort()
+    if (names.length > 12) throw Error('请将证据目录中的 Markdown 和文本资料精简到 12 份以内')
+    const result = []
+    let size = 0
+    for (const name of names) {
+      if (/[\p{Cc}\p{Cf}]/u.test(name)) throw Error('请移除资料文件名中的控制字符')
+      const text = (await this.readFile(join(dir, name))).content
+      size += Buffer.byteLength(text)
+      if (size > 60000) throw Error('本轮资料超过 60 KB，请精简后刷新')
+      if (!text.trim()) throw Error('资料为空，请检查 ' + name)
+      result.push({ name, text })
+    }
+    return result
+  }
+  private async artifact(task: ProjectAffairSnapshot, key: string) {
+    if (!/^(轮次|产出|中间结果)\/[a-f0-9-]{36}\.md$/.test(key)) throw Error('交办文件名无效')
+    const path = join(dirname(task.path), key)
+    if (!(await checkDirectory(dirname(path)))) throw Error('交办子目录已移动')
+    return path
+  }
+  async artifactText(task: ProjectAffairSnapshot, key: string) {
+    return (await this.readFile(await this.artifact(task, key))).content
+  }
+  async publish(task: ProjectAffairSnapshot, key: string, text: string) {
+    if (Buffer.byteLength(text) > maxBytes) throw Error('成果超出单份文档大小限制')
+    const path = await this.artifact(task, key)
+    if (
+      (await entry(path)) ||
+      (await this.files.saveTaskMarkdown(path, text, null)).status !== 'saved'
+    )
+      throw Error('交办文件已存在，保留原件')
+  }
+  async updateSummary(task: ProjectAffairSnapshot, name: '记录.md' | '进度.md', text: string) {
+    const path = join(dirname(task.path), name)
+    const doc =
+      name === '进度.md' && !(await entry(path))
+        ? { content: '', hash: null }
+        : await this.readFile(path)
+    if (
+      doc.content !== (name === '记录.md' ? task.history : task.progress) ||
+      Buffer.byteLength(text) > maxBytes ||
+      (await this.files.saveTaskMarkdown(path, text, doc.hash)).status !== 'saved'
+    )
+      throw Error(name + ' 已变化或过大，请刷新核对')
   }
   create(root: string, input: CreateProjectAffair) {
     return this.write(root, async () => {

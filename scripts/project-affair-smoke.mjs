@@ -87,6 +87,35 @@ try {
   await button('采用磁盘版本').click()
   assert.equal(await plan.inputValue(), '外部保存的方案')
   console.log('✓ 对话与方案草稿隔离、冲突保留')
+  const approved =
+    '# 原始数据核对\n\n## 执行计划\n1. 提取测量值\n2. 交付实测简报\n\n## 验收清单\n- [ ] 逐字引用'
+  await writeFile(
+    join(project, '交办', '镜片透过率', '证据', '报告.md'),
+    '测试一\n实测可见光透过率为百分之九十',
+  )
+  await plan.fill(approved)
+  await button('保存方案').click()
+  await button('确认方案并开始').click()
+  const card = page.locator('.agent-workspace .affair-decision')
+  await card.filter({ hasText: '连续两次无新增核验成果' }).waitFor({ timeout: 35000 })
+  const calls = async () =>
+    (await readFile(join(config, 'affair-trace'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+  const attempts = await calls()
+  assert.deepEqual(
+    attempts.map((c) => [c.step, c.exec]),
+    [
+      [1, true],
+      [1, false],
+      [2, true],
+      [2, true],
+    ],
+  )
+  assert.equal(new Set(attempts.map((c) => c.thread)).size, 4)
+  assert.match(await card.innerText(), /待你决定/)
+  console.log('✓ 自动推进、独立上下文、引文硬门禁及第二步两次无进展停止')
   const taskPath = join(project, '交办', '镜片透过率', '事务.md')
   const sessionId = async (p) =>
     p.evaluate(
@@ -105,9 +134,30 @@ try {
     await reopened.getByRole('button', { name: '交办', exact: true }).first().click()
   await reopened.locator('[data-project-affair] button').filter({ hasText: '镜片透过率' }).click()
   await reopened.getByLabel('方案.md', { exact: true }).waitFor()
-  assert.equal(await reopened.getByLabel('方案.md', { exact: true }).inputValue(), '外部保存的方案')
+  assert.equal(await reopened.getByLabel('方案.md', { exact: true }).inputValue(), approved)
   assert.equal(await sessionId(reopened), original)
   console.log('✓ 重启后仍能打开原方案并找回原会话')
+  await reopened
+    .locator('.affair-decision[data-status="decision"]')
+    .filter({ hasText: '无进展 2/2' })
+    .waitFor()
+  assert.equal((await calls()).length, 4)
+  await writeFile(join(project, '交办', '镜片透过率', '证据', '校准.txt'), '校准日期为十二月三日')
+  await reopened.locator('.project-affair header button').filter({ hasText: '刷新' }).click()
+  await reopened.locator('.affair-decision').filter({ hasText: '新增只读资料' }).waitFor()
+  assert.equal((await calls()).length, 4)
+  await reopened.getByRole('button', { name: '确认并继续自动推进' }).click()
+  await reopened.getByRole('button', { name: '查看报告' }).click({ timeout: 35000 })
+  await reopened.locator('.project-affair pre').filter({ hasText: '报告.md · 第 2 行' }).waitFor()
+  await reopened.locator('.project-affair pre').filter({ hasText: '校准.txt · 第 1 行' }).waitFor()
+  assert.deepEqual(
+    (await calls()).slice(4).map((c) => [c.step, c.exec]),
+    [
+      [2, true],
+      [2, false],
+    ],
+  )
+  console.log('✓ 重启保留两次失败，仅重试未完成步骤，验收通过后可查原文和行号')
 } catch (e) {
   if (s?.page && !s.page.isClosed())
     console.error((await s.page.locator('body').innerText()).slice(-1400))

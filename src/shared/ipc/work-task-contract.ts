@@ -72,6 +72,17 @@ export const workTaskIpcContracts = {
       }),
     ),
   ),
+  advanceProjectAffair: bind(workTaskIpc.advanceProjectAffair, (args) =>
+    one(
+      args,
+      z.strictObject({
+        path: affairPath,
+        id: z.uuid(),
+        revision: hash,
+        action: z.enum(['single', 'auto', 'pause']),
+      }),
+    ),
+  ),
   saveProjectPlan: bind(workTaskIpc.saveProjectPlan, (args) =>
     one(
       args,

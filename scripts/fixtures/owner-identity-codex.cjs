@@ -21,6 +21,37 @@ const tool = (name, args) => call('tools/call', { name, arguments: args })
 async function reply(input, parts) {
   const setup = JSON.parse(readFileSync(join(process.env.CODEX_HOME, 'scenario.json')))
   if (setup.projectAffair) {
+    const exec = input.includes('交办执行者。')
+    if (exec || input.includes('交办独立验收员。')) {
+      const data = JSON.parse(input.split('\n').find((x) => x.startsWith('{"goal":')))
+      const step = data.step
+      appendFileSync(
+        join(process.env.CODEX_HOME, 'affair-trace'),
+        JSON.stringify({ thread, step, exec }) + '\n',
+      )
+      assert.equal(data.sources[0].name, '报告.md')
+      if (exec) {
+        const paragraphs = [
+          { text: '实测透过率 90%', source: '报告.md', quote: '实测可见光透过率为百分之九十' },
+        ]
+        if (step === 2)
+          paragraphs.push({
+            text: '校准时间为 12 月 3 日',
+            source: '校准.txt',
+            quote: '校准日期为十二月三日',
+          })
+        return JSON.stringify({ paragraphs })
+      }
+      assert.ok(data.draft)
+      assert.ok(!data.feedback)
+      return JSON.stringify({
+        checks: data.checks.map((_, index) => ({
+          index,
+          pass: true,
+          reason: '校对原文，数字一致',
+        })),
+      })
+    }
     assert.ok(input.includes('当前为交办方案讨论') && input.includes('400–700nm'))
     return '已读到交办方案中的可见光波段'
   }

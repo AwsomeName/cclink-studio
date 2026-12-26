@@ -1,3 +1,5 @@
+import { ProjectAffairHarness } from './project-affair-harness'
+import type { GenerateAffair } from './project-research'
 import { reviewChat } from './review-chat'
 import { savedSteps } from '../../shared/cad/speaker-fit'
 import { designStep } from './step-design'
@@ -52,6 +54,8 @@ export async function assertPartVerified(
 }
 
 export function registerWorkTaskIpc(options: {
+  generateAffair?: GenerateAffair
+  receiptDir?: string
   generateReview?: (prompt: string, signal: AbortSignal) => Promise<string>
   service: WorkTaskService
   fileService: FileService
@@ -69,6 +73,15 @@ export function registerWorkTaskIpc(options: {
     const window = options.getMainWindow()
     if (window && !window.isDestroyed()) window.webContents.send(workTaskIpcEvents.changed, root)
   }
+  const affairs =
+    options.generateAffair && options.receiptDir
+      ? new ProjectAffairHarness(
+          service.affairs,
+          options.receiptDir,
+          options.generateAffair,
+          notify,
+        )
+      : null
   const { longterm } = options
   const reconcile = async (path: string, root: string) => {
     const snapshot = await service.read(path, root)
@@ -100,7 +113,18 @@ export function registerWorkTaskIpc(options: {
     inWorkspace(event, (root) => service.affairs.list(root), false),
   )
   registerTrustedIpcContract(workTaskIpcContracts.readProjectAffair, guard, (event, input) =>
-    inWorkspace(event, (root) => service.affairs.read(root, input.path), false),
+    inWorkspace(
+      event,
+      (root) => (affairs ? affairs.read(root, input.path) : service.affairs.read(root, input.path)),
+      false,
+    ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.advanceProjectAffair, guard, (event, input) =>
+    inWorkspace(event, async (root) => {
+      if (!affairs) throw Error('交办运行服务未就绪')
+      await affairs.command(root, input)
+      return null
+    }),
   )
   registerTrustedIpcContract(workTaskIpcContracts.createProjectAffair, guard, (event, input) =>
     inWorkspace(event, (root) => service.affairs.create(root, input)),
@@ -370,7 +394,9 @@ export function registerWorkTaskIpc(options: {
     for (const controller of pendingReviews) controller.abort()
     offBinding()
     offLongterm()
-    stopping = Promise.all([longterm.stop(), options.publishing.stop()]).then(() => {})
+    stopping = Promise.all([affairs?.stop(), longterm.stop(), options.publishing.stop()]).then(
+      () => {},
+    )
     return stopping
   }
 }

@@ -1,4 +1,5 @@
 import type {
+  ProjectAdvance,
   ProjectAffairItem,
   ProjectAffairSnapshot,
   CreateProjectAffair,
@@ -108,6 +109,7 @@ export interface WorkTaskApiContract {
   listProjectAffairs(): Promise<WorkTaskResult<ProjectAffairItem[]>>
   readProjectAffair(input: { path: string }): Promise<WorkTaskResult<ProjectAffairSnapshot>>
   createProjectAffair(input: CreateProjectAffair): Promise<WorkTaskResult<ProjectAffairSnapshot>>
+  advanceProjectAffair(input: ProjectAdvance): Promise<WorkTaskResult<null>>
   saveProjectPlan(input: SaveProjectPlan): Promise<WorkTaskResult<ProjectAffairSnapshot>>
   review(input: ReviewAction): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
   reviewChat(input: ReviewPrompt): Promise<WorkTaskResult<ReviewAnswer>>
@@ -181,6 +183,9 @@ export const workTaskIpc = {
   ),
   createProjectAffair: defineIpcCall<[CreateProjectAffair], WorkTaskResult<ProjectAffairSnapshot>>(
     'work-task:create-project-affair',
+  ),
+  advanceProjectAffair: defineIpcCall<[ProjectAdvance], WorkTaskResult<null>>(
+    'work-task:advance-project-affair',
   ),
   saveProjectPlan: defineIpcCall<[SaveProjectPlan], WorkTaskResult<ProjectAffairSnapshot>>(
     'work-task:save-project-plan',

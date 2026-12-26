@@ -20,6 +20,7 @@ export interface ProjectAffairSnapshot {
   hash: string
   history: string
   progress: string
+  execution?: ProjectExecution
   warning?: string
 }
 
@@ -34,4 +35,25 @@ export interface SaveProjectPlan {
   id: string
   expectedHash: string
   plan: string
+}
+
+export interface ProjectAdvance {
+  path: string
+  id: string
+  revision: string
+  action: 'single' | 'auto' | 'pause'
+}
+export interface ProjectExecution {
+  revision: string
+  status: 'ready' | 'running' | 'stopping' | 'paused' | 'decision' | 'done'
+  message: string
+  step: number
+  steps: string[]
+  sources: string[]
+  stalls: number
+  attempt: number
+  reviewing: boolean
+  blocked?: string
+  output?: string
+  report?: string
 }

@@ -1,3 +1,4 @@
+import { ProjectExecutionCard, executionLabels } from './ProjectExecutionCard'
 import { useEffect, useRef, useState } from 'react'
 import type { ProjectAffairSnapshot } from '@shared/work-task/project-affair'
 import { useTabStore, useWorkspaceStore, useUIStore } from '../../stores'
@@ -50,7 +51,9 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
       }}
     >
       <h2>新建交办</h2>
-      <p className="muted">保存在当前项目的「交办」目录。创建后可在右栏讨论方案，不会自动执行。</p>
+      <p className="muted">
+        保存在当前项目的「交办」目录。创建后可在右栏讨论方案。要推进调研，请将原文放入该交办的「证据」目录并确认方案。
+      </p>
       <label className="work-task-field">
         <span>标题</span>
         <input
@@ -103,7 +106,7 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
   const [task, setTask] = useState<ProjectAffairSnapshot>()
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
-  const [section, select] = useState<'方案' | '进度' | '记录'>('方案')
+  const [section, select] = useState<'方案' | '进度' | '记录' | '产出'>('方案')
   const [busy, setBusy] = useState(false)
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const root = ref.kind === 'local' ? ref.path : null
@@ -167,6 +170,7 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
       )
         draftFor(tab, undefined)
       setTask(result.data)
+      void refresh()
       setNote(result.data.warning ?? '方案已保存')
     } catch (e) {
       setNote(message(e))
@@ -180,7 +184,7 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
     <section className="project-affair" aria-label="项目交办">
       <header>
         <strong>{task?.title ?? tab.title}</strong>
-        <span>手动讨论</span>
+        <span>{task?.execution ? executionLabels[task.execution.status] : '手动讨论'}</span>
         <button onClick={() => void refresh()}>刷新</button>
         <button disabled={!task || !!error} onClick={() => void discuss(tab.title)}>
           在右栏讨论
@@ -193,12 +197,19 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
       )}
       {task && (
         <>
+          <ProjectExecutionCard
+            key={task.id}
+            task={task}
+            disabled={!!draft || busy || !!error}
+            refresh={refresh}
+            openReport={() => select('产出')}
+          />
           <details>
             <summary>你的原话</summary>
             <pre>{task.goal}</pre>
           </details>
           <nav>
-            {(['方案', '进度', '记录'] as const).map((t) => (
+            {(['方案', '进度', '记录', '产出'] as const).map((t) => (
               <button key={t} aria-pressed={section === t} onClick={() => select(t)}>
                 {t}
               </button>
@@ -272,9 +283,17 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
               <small>右栏每次发送时读取已保存的方案。讨论不会启动执行或改变验收状态。</small>
             </>
           ) : (
-            <pre>{section === '记录' ? task.history : task.progress}</pre>
+            <pre>
+              {section === '记录'
+                ? task.history
+                : section === '产出'
+                  ? (task.execution?.report ?? '当前版本还没有通过验收的报告。')
+                  : task.progress}
+            </pre>
           )}
-          <small>产出目录　{task.relativePath.replace(/事务\.md$/, '产出/')}</small>
+          <small>
+            产出目录　{task.relativePath.replace(/事务\.md$/, task.execution?.output ?? '产出/')}
+          </small>
         </>
       )}
       {note && <p role="status">{note}</p>}

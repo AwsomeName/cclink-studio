@@ -103,3 +103,58 @@
 .project-affair [role='alert'] {
   color: var(--warning-color, #e2a956);
 }
+.affair-panel-slot:empty {
+  display: none;
+}
+.affair-panel-slot {
+  max-height: 42%;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.affair-decision {
+  margin: 8px 12px;
+  background: var(--bg-secondary);
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent-color, #3794ff);
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 5px;
+}
+.affair-decision strong {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.affair-decision[data-status='decision'] {
+  border-color: var(--warning-color, #e2a956);
+}
+.affair-message {
+  white-space: pre-wrap;
+  max-height: 95px;
+  overflow: auto;
+}
+.affair-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.affair-decision button {
+  font: inherit;
+  justify-self: start;
+  border-radius: 4px;
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 3px 8px;
+}
+.affair-decision button.primary {
+  background: var(--button-bg, #196bad);
+  color: var(--button-fg, #fff);
+}
+.affair-decision button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

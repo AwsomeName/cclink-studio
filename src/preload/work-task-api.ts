@@ -11,6 +11,7 @@ export const workTaskApi: WorkTaskApiContract = {
   listProjectAffairs: () => invokeIpcContract(workTaskIpc.listProjectAffairs),
   readProjectAffair: (input) => invokeIpcContract(workTaskIpc.readProjectAffair, input),
   createProjectAffair: (input) => invokeIpcContract(workTaskIpc.createProjectAffair, input),
+  advanceProjectAffair: (input) => invokeIpcContract(workTaskIpc.advanceProjectAffair, input),
   saveProjectPlan: (input) => invokeIpcContract(workTaskIpc.saveProjectPlan, input),
   review: (input) => invokeIpcContract(workTaskIpc.review, input),
   reviewChat: (input) => invokeIpcContract(workTaskIpc.reviewChat, input),

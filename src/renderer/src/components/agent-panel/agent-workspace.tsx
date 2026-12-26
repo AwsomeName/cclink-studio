@@ -1,3 +1,4 @@
+import { attachAffairPanel } from '../../features/work-task/affair-panel'
 import { useContext } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useUIStore, useWorkspaceStore } from '../../stores'
@@ -30,6 +31,9 @@ export function AgentWorkspace({
       data-agent-navigation={listVisible ? 'list' : 'chat'}
     >
       {!listVisible && chatHeader}
+      {!listVisible && variant === 'side' && (
+        <div className="affair-panel-slot" ref={attachAffairPanel} />
+      )}
       <ConversationSaveFailureBanner />
       <div className="agent-workspace-body">
         <div className="agent-workspace-chat" hidden={listVisible} inert={listVisible}>

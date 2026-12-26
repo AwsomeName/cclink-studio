@@ -68,7 +68,7 @@ function diffBody(content: string): string[] {
 
 export function WorkTaskView({ tab }: { tab: Tab }): React.ReactElement {
   if (tab.filePath && isProjectAffairPath(tab.filePath))
-    return <ProjectAffairView tab={tab} path={tab.filePath} />
+    return <ProjectAffairView key={tab.id} tab={tab} path={tab.filePath} />
   if (!tab.filePath && tab.workTaskDraft?.kind === 'affair')
     return <NewProjectAffairForm tab={tab} />
   if (!tab.filePath && tab.workTaskDraft?.kind === 'custom') return <CustomWorkbench tab={tab} />
