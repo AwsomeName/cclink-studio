@@ -1,3 +1,4 @@
+import { periodText } from './project-period'
 import { randomUUID } from 'node:crypto'
 import { lstat, readdir } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
@@ -85,7 +86,12 @@ export class ProjectAffairFiles {
       (await entry(join(dir, '.owner.json'))) || (await entry(join(dir, '.owner.pending.json')))
     )
   }
-  async list(root: string): Promise<ProjectAffairItem[]> {
+  async list(
+    root: string,
+    activity?: (
+      task: Pick<ProjectAffairSnapshot, 'path' | 'id' | 'history' | 'plan'>,
+    ) => Promise<string | undefined>,
+  ): Promise<ProjectAffairItem[]> {
     const base = join(root, '交办')
     if (!(await checkDirectory(base))) return []
     const result: ProjectAffairItem[] = []
@@ -99,6 +105,18 @@ export class ProjectAffairFiles {
         if ((await this.legacy(dir)) || !(await entry(path))) continue
         const { id, title } = parseIdentity((await this.readFile(path)).content)
         const row: ProjectAffairItem = { path, id, title }
+        if (activity) {
+          try {
+            row.activity = await activity({
+              id,
+              path,
+              history: (await this.readFile(join(dir, '记录.md'))).content,
+              plan: (await this.readFile(join(dir, '方案.md'))).content,
+            })
+          } catch {
+            row.activity = '待你决定 · 请核对记录'
+          }
+        }
         const previous = seen.get(id)
         if (previous) previous.error = row.error = '交办编号重复，请移走副本后刷新'
         seen.set(id, row)
@@ -157,17 +175,35 @@ export class ProjectAffairFiles {
     }
     return result
   }
-  private async artifact(task: ProjectAffairSnapshot, key: string) {
-    if (!/^(轮次|产出|中间结果)\/[a-f0-9-]{36}\.md$/.test(key)) throw Error('交办文件名无效')
+  private async artifact(task: Pick<ProjectAffairSnapshot, 'path'>, key: string) {
+    if (
+      !/^轮次\/R[1-9]\d*\/报告\.md$/.test(key) &&
+      !/^(轮次|产出|中间结果)\/[a-f0-9-]{36}\.md$/.test(key)
+    )
+      throw Error('交办文件名无效')
     const path = join(dirname(task.path), key)
+    if (key.startsWith('轮次/R') && !(await checkDirectory(join(dirname(task.path), '轮次'))))
+      throw Error('轮次目录已移动')
     if (!(await checkDirectory(dirname(path)))) throw Error('交办子目录已移动')
     return path
   }
-  async artifactText(task: ProjectAffairSnapshot, key: string) {
+  async artifactText(task: Pick<ProjectAffairSnapshot, 'path'>, key: string) {
     return (await this.readFile(await this.artifact(task, key))).content
   }
   async publish(task: ProjectAffairSnapshot, key: string, text: string) {
     if (Buffer.byteLength(text) > maxBytes) throw Error('成果超出单份文档大小限制')
+    if (/^轮次\/R[1-9]\d*\/报告\.md$/.test(key)) {
+      const dir = dirname(join(dirname(task.path), key))
+      if (!(await checkDirectory(dirname(dir)))) throw Error('轮次目录已移动')
+      // Publishing may have succeeded before the journal CAS was interrupted.
+      if (await checkDirectory(dir)) {
+        const target = await this.artifact(task, key)
+        if (await entry(target)) {
+          if ((await this.readFile(target)).content === text) return
+          throw Error('轮次报告已存在，请核对并移走冲突文件后继续')
+        }
+      } else await this.files.mkdir(dir)
+    }
     const path = await this.artifact(task, key)
     if (
       (await entry(path)) ||
@@ -190,6 +226,7 @@ export class ProjectAffairFiles {
   }
   create(root: string, input: CreateProjectAffair) {
     return this.write(root, async () => {
+      if (input.schedule && input.codePaths) throw Error('周期交办只支持本地资料调研')
       if (input.root !== root) throw Error('工作空间已切换')
       const base = join(root, '交办')
       const id = randomUUID()
@@ -217,7 +254,10 @@ export class ProjectAffairFiles {
                 .map((x) => '- ' + x.trim())
                 .join('\n') +
               '\n\n## 执行计划\n\n1. 在隔离副本中修改并验证代码'
-            : '## 执行计划\n\n1. 整理资料与要求\n2. 准备交付物\n3. 逐项核对验收清单'
+            : input.schedule
+              ? periodText(input.schedule) +
+                '## 执行计划\n\n1. 核对本轮资料，生成有引文的报告并标明异常'
+              : '## 执行计划\n\n1. 整理资料与要求\n2. 准备交付物\n3. 逐项核对验收清单'
         }\n`,
         '进度.md':
           '# 进度\n\n手动讨论 · 尚未启动自动执行\n\n[方案](方案.md) · [工作记录](记录.md) · [产出](产出/)\n',

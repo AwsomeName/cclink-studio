@@ -65,6 +65,10 @@ async function reply(input, parts) {
       assert.ok(data.draft)
       assert.ok(!data.feedback)
       return JSON.stringify({
+        issue:
+          data.goal.includes('周期异常样本') && data.plan.includes('每周一')
+            ? '透过率低于预警线'
+            : undefined,
         checks: data.checks.map((_, index) => ({
           index,
           pass: true,

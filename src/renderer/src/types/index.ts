@@ -210,6 +210,7 @@ export interface Tab {
       title?: string
       goal?: string
       acceptance?: string
+      schedule?: import('@shared/work-task/longterm-task-file').LongtermSchedule
       codePaths?: string
       plan?: { id: string; hash: string; text: string }
     }

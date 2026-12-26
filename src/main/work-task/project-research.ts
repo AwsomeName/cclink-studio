@@ -12,6 +12,7 @@ const decision = z.strictObject({ decision: text(500) })
 const paragraph = z.strictObject({ text: text(2000), source: text(255), quote: text(600).min(6) })
 const candidate = z.strictObject({ paragraphs: z.array(paragraph).min(1).max(16) })
 const verdict = z.strictObject({
+  issue: text(400).optional(),
   checks: z
     .array(
       z.strictObject({
@@ -84,6 +85,7 @@ export function reviewPrompt(input: ResearchInput, step: number, draft: Candidat
   return [
     '交办独立验收员。' + rules,
     '逐项核对给定成果是否符合 checks，检查引文语义、来源和数字。不得根据自述通过，缺证或仅列计划应拒绝。返回 {"checks":[{"index":0,"pass":false,"reason":"缺口和修复要求或通过依据"}]}，下标从 0 开始，每项恰好一次。',
+    '若方案定义了周期巡检，并发现有证据支持、需要人处理的业务异常，请同时返回顶层 issue 字符串概括异常。报告合格与巡检结果异常分别判断，正常时省略 issue。',
     JSON.stringify({ ...context(input, step), draft }),
   ].join('\n')
 }

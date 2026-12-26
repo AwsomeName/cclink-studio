@@ -327,7 +327,7 @@ export function NewLongtermForm({ tab }: { tab: Tab }): React.ReactElement {
   )
 }
 
-function ScheduleFields(props: {
+export function ScheduleFields(props: {
   kind: LongtermSchedule['kind']
   time: string
   weekdays: number[]
@@ -373,7 +373,7 @@ function ScheduleFields(props: {
   )
 }
 
-function buildSchedule(
+export function buildSchedule(
   kind: LongtermSchedule['kind'],
   time: string,
   weekdays: number[],

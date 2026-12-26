@@ -1,3 +1,4 @@
+import { isAffairClock } from '@shared/scheduled-task/project-affair-clock'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   ScheduledTaskDefinitionIssue,
@@ -250,15 +251,17 @@ function TaskRow({
     : starting
       ? '启动中'
       : '立即运行'
-  const disabledReason = running
-    ? '任务已排队或正在运行，请等待本次运行结束'
-    : starting
-      ? '正在提交运行请求'
-      : hasUnsavedChanges
-        ? '请先保存修改'
-        : sharedNeedsConfirmation
-          ? '请先检查内容并在此设备启用'
-          : null
+  const disabledReason = isAffairClock(task.definition.id)
+    ? '请在项目交办中核对范围并试跑'
+    : running
+      ? '任务已排队或正在运行，请等待本次运行结束'
+      : starting
+        ? '正在提交运行请求'
+        : hasUnsavedChanges
+          ? '请先保存修改'
+          : sharedNeedsConfirmation
+            ? '请先检查内容并在此设备启用'
+            : null
   return (
     <div className="scheduled-task-sidebar-row">
       <button

@@ -1654,6 +1654,7 @@ export async function bootstrapMainProcessServices(
     () => runtime.scheduledTaskService ?? null,
   )
   runtime.workTaskCleanup = registerWorkTaskIpc({
+    scheduler: runtime.scheduledTaskService ?? undefined,
     receiptDir: join(app.getPath('userData'), 'project-affair-receipts'),
     generateAffair: (role, prompt, signal) => {
       if (!runtime.agentBridge) throw Error('AI 尚未就绪')

@@ -1,3 +1,18 @@
+import { affairIdFromClock, affairClockId } from '../../shared/scheduled-task/project-affair-clock'
+import type {
+  ScheduledTaskRun,
+  ScheduledTaskDefinition,
+} from '../../shared/scheduled-task/scheduled-task-types'
+import { ScheduledTaskSkippedError } from '../scheduled-task/scheduled-task-agent-runner'
+import {
+  configurePeriod,
+  periodDetails,
+  projectClock,
+  registration,
+  startRound,
+  triggerLabel,
+  type PeriodScheduler,
+} from './project-period'
 import {
   mergedBytes,
   checkBase,
@@ -75,6 +90,7 @@ export class ProjectAffairHarness {
     receiptDir: string,
     private generate: GenerateAffair,
     private notify: (root: string) => void,
+    private scheduler?: PeriodScheduler,
   ) {
     this.journal = new ProjectJournal(files, receiptDir)
   }
@@ -84,14 +100,25 @@ export class ProjectAffairHarness {
   private async load(root: string, path: string) {
     return this.journal.load(root, await this.files.read(root, path))
   }
+  async list(root: string) {
+    return this.files.list(root, async (task) => {
+      const key = this.key(root, task.id)
+      if (this.jobs.has(key)) return '执行中'
+      if (this.errors.has(key)) return '待你决定'
+      return this.journal.activity(root, task)
+    })
+  }
   async read(root: string, path: string): Promise<ProjectAffairSnapshot> {
-    return this.files.write(root, async () => {
+    const view = await this.files.write<ProjectAffairSnapshot>(root, async () => {
       const task = await this.files.read(root, path)
       const key = this.key(root, task.id)
       const job = this.jobs.get(key)
       try {
         const input = await this.journal.load(root, task)
-        const state = input.added ? input.state : current(input)
+        const state =
+          input.added || (input.schedule && input.state?.round?.issue)
+            ? input.state
+            : current(input)
         const error = state?.phase === 'done' ? undefined : this.errors.get(key)
         const interrupted = state && ['execute', 'review'].includes(state.phase) && !job
         const status: ProjectExecution['status'] = job
@@ -113,6 +140,7 @@ export class ProjectAffairHarness {
                       : 'paused'
         const execution: ProjectExecution = {
           revision: input.revision,
+          period: periodDetails(input),
           code: input.code
             ? {
                 ...input.code,
@@ -170,11 +198,57 @@ export class ProjectAffairHarness {
         }
       }
     })
+    return this.scheduler ? projectClock(this.scheduler, root, view) : view
   }
-  async command(root: string, request: ProjectAdvance) {
+  async dispatch(run: ScheduledTaskRun, definition: ScheduledTaskDefinition, signal: AbortSignal) {
+    const root = run.workspaceRef.path
+    const id = affairIdFromClock(run.taskId)
+    if (!id || definition.id !== run.taskId || definition.source !== 'local')
+      throw Error('周期交办登记无效')
+    const row = (await this.files.list(root)).find((r) => r.id === id)
+    if (!row || row.error) throw Error('交办已移动或编号冲突，请重新定位')
+    signal.throwIfAborted()
+    const path = row.path
+    await this.command(
+      root,
+      { id, path, action: 'auto', revision: '' },
+      { run, definition, signal },
+    )
+    await this.settled(root, id)
+    signal.throwIfAborted()
+    const input = await this.load(root, path)
+    const state = current(input)
+    if (!state || state.round?.key !== digest(run.occurrenceKey))
+      throw Error('执行期间资料或方案发生变化，请核对交办')
+    if (!state.output || !input.report) throw Error('交办等待处理：' + state.message.slice(0, 160))
+    return {
+      artifact: {
+        relativePath: input.task.relativePath.slice(0, -'事务.md'.length) + state.output.key,
+        bytes: Buffer.byteLength(input.report),
+        sha256: state.output.hash,
+      },
+    }
+  }
+  async command(
+    root: string,
+    request: ProjectAdvance,
+    origin?: { run: ScheduledTaskRun; definition: ScheduledTaskDefinition; signal: AbortSignal },
+  ) {
     const { path, id, action } = request
     const key = this.key(root, id)
     if (this.stopped) throw Error('工作服务已停止')
+    if (action === 'disable') {
+      if (!this.scheduler) throw Error('定时服务未就绪')
+      const live = await this.files.read(root, path)
+      if (live.id !== id) throw Error('交办已变化')
+      const result = await this.scheduler.setEnabled({
+        workspacePath: root,
+        taskId: affairClockId(id),
+        enabled: false,
+      })
+      if (!result.success) throw Error(result.error?.message ?? '暂停失败')
+      return
+    }
     if (action === 'pause') {
       const job = this.jobs.get(key)
       if (!job) throw Error('当前没有运行中的交办')
@@ -185,11 +259,56 @@ export class ProjectAffairHarness {
     await this.files.write(root, async () => {
       if (this.jobs.has(key)) throw Error('交办正在运行')
       const input = await this.load(root, path)
-      if (input.task.id !== id || input.revision !== request.revision)
+      if (input.task.id !== id || (!origin && input.revision !== request.revision))
         throw Error('交办已变化，请刷新后重新确认')
       const blocked = block(input)
-      if (blocked) throw Error(blocked)
-      const prev = current(input)
+      if (blocked && action !== 'resolve') throw Error(blocked)
+      const prior = input.state
+      const prev = origin ? undefined : current(input)
+      if (action === 'resolve') {
+        if (!input.schedule || !prior?.round?.issue || !prior.output || prior.phase !== 'decision')
+          throw Error('当前没有待处理的已验收异常')
+        const resolved = {
+          ...prior,
+          phase: 'done' as const,
+          message: '本人已处理异常：' + prior.round.issue,
+          round: { ...prior.round, issue: undefined },
+        }
+        if (!input.report) throw Error('请先恢复本轮报告')
+        await this.journal.commit(root, input, resolved)
+        this.errors.delete(key)
+        return
+      }
+      if (action === 'trial' || action === 'enable') {
+        if (!this.scheduler) throw Error('定时服务未就绪')
+        if (prior?.round && prior.phase !== 'done') throw Error('请先处理上一轮交办')
+        await configurePeriod(this.scheduler, root, input, action)
+        return
+      }
+      if (origin) {
+        const { run, definition, signal } = origin
+        signal.throwIfAborted()
+        if (
+          !input.schedule ||
+          input.code ||
+          registration(
+            root,
+            input.task,
+            input.schedule,
+            input.sources.map((s) => s.name),
+          ).digest !== definition.executionDigest
+        )
+          throw Error('交办方案、时间或资料范围已变化，请重新确认')
+        if (
+          prior?.round &&
+          (prior.phase !== 'done' ||
+            prior.round.key === digest(run.occurrenceKey) ||
+            (run.scheduledFor !== null && run.scheduledFor <= prior.round.lastDue))
+        )
+          throw new ScheduledTaskSkippedError('本轮已领取或上一轮仍待处理，未重复执行')
+      } else if (input.schedule && (!prior?.round || prior.phase === 'done' || prior.round.issue)) {
+        throw Error('请从周期交办卡试跑或处理本轮异常')
+      }
       if (action === 'reconcile') {
         if (!input.code || !prev?.change || prev.phase !== 'applying' || !prev.reviewed)
           throw Error('没有中断的合入操作')
@@ -253,7 +372,7 @@ export class ProjectAffairHarness {
       if (input.code) await checkBase(root, input.code, input.sources)
       if (prev?.phase === 'done') throw Error('当前版本已通过验收')
       const state: Checkpoint = prev ??
-        (input.added ? input.state : undefined) ?? {
+        (!origin && input.added ? input.state : undefined) ?? {
           sourceNames: [],
           scope: input.scope,
           snapshot: '',
@@ -266,6 +385,8 @@ export class ProjectAffairHarness {
           phase: 'execute',
           message: '',
         }
+      if (origin) state.round = startRound(origin.run, prior)
+      else if (input.schedule && prior?.round) state.round = prior.round
       if (!prev) {
         state.scope = input.scope
         state.sourceNames = input.sources.map((s) => s.name)
@@ -277,7 +398,11 @@ export class ProjectAffairHarness {
       }
       state.phase = state.candidate || state.awaitingReview ? 'review' : 'execute'
       state.message =
-        (action === 'single' ? '已确认手动单步' : '已确认自动推进') +
+        (origin
+          ? triggerLabel[origin.run.trigger]
+          : action === 'single'
+            ? '已确认手动单步'
+            : '已确认自动推进') +
         ' · ' +
         input.steps[state.step]
       if (this.stopped) throw Error('工作服务已停止')
@@ -294,12 +419,16 @@ export class ProjectAffairHarness {
         controller: new AbortController(),
         finished: Promise.resolve(),
       }
+      const abort = () => job.controller.abort()
+      if (origin?.signal.aborted) abort()
+      origin?.signal.addEventListener('abort', abort, { once: true })
       this.jobs.set(key, job)
       job.finished = this.run(root, path, revision, action === 'single', job)
         .catch((e) => {
           if (!this.stopped) this.errors.set(key, message(e))
         })
         .finally(() => {
+          origin?.signal.removeEventListener('abort', abort)
           this.jobs.delete(key)
           this.notify(root)
         })
@@ -515,9 +644,16 @@ export class ProjectAffairHarness {
       if (!draft) throw Error('缺少已验成果')
       if (state.step === input.steps.length - 1) {
         const text = reportText(input.task.title, draft, input.sources)
-        const key = '产出/' + randomUUID() + '.md'
+        const key = state.round
+          ? '轮次/R' + state.round.number + '/报告.md'
+          : '产出/' + randomUUID() + '.md'
         state.output = { key, hash: digest(text) }
         state.phase = 'done'
+        if (state.round && verdict.issue) {
+          state.round.issue = verdict.issue
+          state.phase = 'decision'
+          state.message = '报告已验收，发现异常：' + verdict.issue
+        }
         await commit({ key, text })
         return
       }

@@ -1,5 +1,6 @@
+import { ScheduleFields, buildSchedule } from './Longterm'
 import { ProjectDiff } from './ProjectDiff'
-import { ProjectExecutionCard, executionLabels } from './ProjectExecutionCard'
+import { ProjectExecutionCard, executionLabel } from './ProjectExecutionCard'
 import { useEffect, useRef, useState } from 'react'
 import type { ProjectAffairSnapshot } from '@shared/work-task/project-affair'
 import { useTabStore, useWorkspaceStore, useUIStore } from '../../stores'
@@ -21,6 +22,8 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const schedule = draft?.schedule
+  const days = schedule?.kind === 'weekly' ? schedule.weekdays : [1]
   const create = async () => {
     const intent = captureWorkbenchIntent(tab.workspaceRef)
     if (!intent.current() || ref.kind !== 'local' || busy) return
@@ -31,6 +34,7 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
         title: draft?.title ?? '',
         goal: draft?.goal ?? '',
         acceptance: draft?.acceptance ?? '',
+        schedule,
         codePaths: draft?.codePaths?.trim() || undefined,
       })
       if (!result.success) throw Error(result.error)
@@ -87,17 +91,66 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
           placeholder="可以稍后在方案里补充"
         />
       </label>
-      <label className="work-task-field">
-        <span>隔离改代码 · 允许修改的文件（调研请留空）</span>
-        <textarea
-          rows={2}
-          maxLength={2000}
-          value={draft?.codePaths ?? ''}
-          placeholder="每行一个 Git 已跟踪的源码路径，例如 src/sort.ts"
-          onChange={(e) => draftFor(tab, { ...draft, codePaths: e.target.value })}
+      <label>
+        <input
+          type="checkbox"
+          disabled={!!draft?.codePaths?.trim()}
+          checked={!!schedule}
+          onChange={(e) =>
+            draftFor(tab, {
+              ...draft,
+              schedule: e.target.checked
+                ? buildSchedule(
+                    'weekly',
+                    '09:00',
+                    [1],
+                    Intl.DateTimeFormat().resolvedOptions().timeZone,
+                  )
+                : undefined,
+            })
+          }
         />
-        <small>基于 HEAD 检出，运行 package.json 的 typecheck 和 test。审阅后由你确认合入。</small>
+        周期交办
       </label>
+      {schedule ? (
+        <>
+          <ScheduleFields
+            kind={schedule.kind}
+            time={schedule.time}
+            weekdays={days}
+            onKind={(kind) =>
+              draftFor(tab, {
+                ...draft,
+                schedule: buildSchedule(kind, schedule.time, days, schedule.timezone),
+              })
+            }
+            onTime={(time) => draftFor(tab, { ...draft, schedule: { ...schedule, time } })}
+            onWeekdays={(update) =>
+              draftFor(tab, {
+                ...draft,
+                schedule: buildSchedule('weekly', schedule.time, update(days), schedule.timezone),
+              })
+            }
+          />
+          <small>
+            时区 {schedule.timezone} · 周期只读调研，创建后可先试跑。定时执行需在本机启用。
+          </small>
+        </>
+      ) : (
+        <label className="work-task-field">
+          <span>隔离改代码 · 允许修改的文件（调研请留空）</span>
+          <textarea
+            rows={2}
+            maxLength={2000}
+            value={draft?.codePaths ?? ''}
+            placeholder="每行一个 Git 已跟踪的源码路径，例如 src/sort.ts"
+            onChange={(e) => draftFor(tab, { ...draft, codePaths: e.target.value })}
+          />
+          <small>
+            基于 HEAD 检出，运行 package.json 的 typecheck 和 test。审阅后由你确认合入。
+          </small>
+        </label>
+      )}
       {error && (
         <p role="alert" className="work-task-error">
           {error}
@@ -106,7 +159,13 @@ export function NewProjectAffairForm({ tab }: { tab: Tab }) {
       <div className="work-task-form-actions">
         <button
           className="primary"
-          disabled={busy || ref.kind !== 'local' || !draft?.title?.trim() || !draft.goal?.trim()}
+          disabled={
+            busy ||
+            !!(schedule && (!schedule.time || !days.length)) ||
+            ref.kind !== 'local' ||
+            !draft?.title?.trim() ||
+            !draft.goal?.trim()
+          }
         >
           创建交办
         </button>
@@ -197,7 +256,7 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
     <section className="project-affair" aria-label="项目交办">
       <header>
         <strong>{task?.title ?? tab.title}</strong>
-        <span>{task?.execution ? executionLabels[task.execution.status] : '手动讨论'}</span>
+        <span>{task?.execution ? executionLabel(task.execution) : '手动讨论'}</span>
         <button onClick={() => void refresh()}>刷新</button>
         <button disabled={!task || !!error} onClick={() => void discuss(tab.title)}>
           在右栏讨论
@@ -225,7 +284,7 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
             {(['方案', '进度', '记录', task.execution?.code ? '变更 Diff' : '产出'] as const).map(
               (t) => (
                 <button key={t} aria-pressed={section === t} onClick={() => select(t)}>
-                  {t}
+                  {t === '进度' && task.execution?.period ? '进度与轮次' : t}
                 </button>
               ),
             )}
@@ -306,6 +365,22 @@ export function ProjectAffairView({ tab, path }: { tab: Tab; path: string }) {
             </>
           ) : (
             <pre>
+              {section === '进度' &&
+                task.execution?.period?.rounds.map((r) => (
+                  <div key={r.number}>
+                    <strong>
+                      第 {r.number} 轮 ·{' '}
+                      {
+                        { manual: '手动试跑', scheduled: '定时触发', 'catch-up': '启动补跑' }[
+                          r.trigger
+                        ]
+                      }
+                    </strong>
+                    　{new Date(r.time).toLocaleString()}
+                    <br />
+                    {r.message} {r.output && <code>{r.output}</code>}
+                  </div>
+                ))}
               {section === '记录'
                 ? task.history
                 : section === '产出'

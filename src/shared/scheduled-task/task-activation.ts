@@ -1,3 +1,4 @@
+import { isAffairClock } from './project-affair-clock'
 import type { ScheduledTaskActivation, ScheduledTaskDefinition } from './scheduled-task-types'
 
 export function isActivationRunnable(
@@ -5,7 +6,7 @@ export function isActivationRunnable(
   definition: ScheduledTaskDefinition,
 ): boolean {
   if (!activation?.enabled || activation.suspensionReason !== null) return false
-  if (definition.source === 'local') return true
+  if (definition.source === 'local' && !isAffairClock(definition.id)) return true
   // Confirmation binds execution semantics only; title edits or no-op saves on another device bump
   // the revision without changing what runs, so they must not revoke this device's confirmation.
   return activation.confirmedExecutionDigest === definition.executionDigest

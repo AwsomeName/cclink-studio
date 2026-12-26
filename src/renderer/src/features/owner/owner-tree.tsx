@@ -285,7 +285,7 @@ export function OwnerTreeSection() {
               <span className="own-tree-name">{item.title}</span>
             </button>
             <small className="own-tree-state" style={{ paddingLeft: 30 }}>
-              {item.error ?? '手动讨论'}
+              {item.error ?? item.activity ?? '手动讨论'}
             </small>
           </div>
         ))}

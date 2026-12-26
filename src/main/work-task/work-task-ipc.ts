@@ -1,3 +1,4 @@
+import type { PeriodScheduler } from './project-period'
 import { ProjectAffairHarness } from './project-affair-harness'
 import type { GenerateAffair } from './project-research'
 import { reviewChat } from './review-chat'
@@ -54,6 +55,7 @@ export async function assertPartVerified(
 }
 
 export function registerWorkTaskIpc(options: {
+  scheduler?: PeriodScheduler
   generateAffair?: GenerateAffair
   receiptDir?: string
   generateReview?: (prompt: string, signal: AbortSignal) => Promise<string>
@@ -80,6 +82,7 @@ export function registerWorkTaskIpc(options: {
           options.receiptDir,
           options.generateAffair,
           notify,
+          options.scheduler,
         )
       : null
   const { longterm } = options
@@ -110,7 +113,11 @@ export function registerWorkTaskIpc(options: {
     )
 
   registerTrustedIpcContract(workTaskIpcContracts.listProjectAffairs, guard, (event) =>
-    inWorkspace(event, (root) => service.affairs.list(root), false),
+    inWorkspace(
+      event,
+      (root) => (affairs ? affairs.list(root) : service.affairs.list(root)),
+      false,
+    ),
   )
   registerTrustedIpcContract(workTaskIpcContracts.readProjectAffair, guard, (event, input) =>
     inWorkspace(
@@ -385,6 +392,12 @@ export function registerWorkTaskIpc(options: {
   )
 
   // Subscribe only after every handler registered, so registration failures leave no listeners.
+  const offClock = affairs
+    ? options.scheduler?.registerAffairRunner((run, definition, signal) =>
+        binding.withRoot(run.workspaceRef.path, () => affairs.dispatch(run, definition, signal)),
+      )
+    : undefined
+  const offSchedule = options.scheduler?.onChanged(notify)
   const offBinding = binding.onChanged(notify)
   const offLongterm = longterm.onChanged(notify)
   let stopping: Promise<void> | undefined
@@ -392,6 +405,8 @@ export function registerWorkTaskIpc(options: {
     if (stopping) return stopping
     stopped = true
     for (const controller of pendingReviews) controller.abort()
+    offClock?.()
+    offSchedule?.()
     offBinding()
     offLongterm()
     stopping = Promise.all([affairs?.stop(), longterm.stop(), options.publishing.stop()]).then(

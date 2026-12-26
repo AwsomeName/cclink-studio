@@ -1,3 +1,5 @@
+import { affairIdFromClock } from '@shared/scheduled-task/project-affair-clock'
+import { useProjectAffairs } from '../work-task/use-project-affairs'
 import { ScheduledTaskSearch, ScheduledTaskSearchHistory } from './ScheduledTaskSearch'
 import { supportsScheduledSearch } from '@shared/scheduled-task/scheduled-search'
 import { formatRunStatus } from './scheduled-task-view-model'
@@ -114,7 +116,13 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   const showToast = useToastStore((state) => state.show)
   const task = tasks.find((candidate) => candidate.definition.id === taskId)
   // A task registered by a 周期值守 is defined there; here it is only started, stopped and run.
-  const duty = useLongtermOwner(workspacePath, task?.definition.id)
+  const affairId = affairIdFromClock(task?.definition.id ?? '')
+  const longterm = useLongtermOwner(workspacePath, affairId ? undefined : task?.definition.id)
+  const affairs = useProjectAffairs(affairId ? workspacePath : null)
+  const duty = affairId
+    ? affairs.items.find((item) => item.id === affairId && !item.error)
+    : longterm
+  const managed = !!affairId || !!duty
   const [restored] = useState(() => readTaskEdits(tab))
   const [form, setForm] = useState<TaskForm>(() => restored?.form ?? createDefaultForm())
   const baseSignatureRef = useRef(restored?.baseSignature ?? formSignature(form))
@@ -241,6 +249,10 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   const handleSave = useCallback(
     async (enable: boolean): Promise<boolean> => {
       if (!workspacePath || saving) return false
+      if (affairId) {
+        setActionError('请到项目交办修改方案')
+        return false
+      }
       if (duty) {
         setActionError(`定义归周期值守「${duty.title}」管理，请到周期值守里修改`)
         return false
@@ -303,6 +315,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
       }
     },
     [
+      affairId,
       duty,
       form,
       load,
@@ -484,7 +497,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
           </div>
         </div>
         <div className="scheduled-task-tab-actions">
-          {task && !activeRun && (
+          {task && !affairId && !activeRun && (
             <button
               type="button"
               disabled={saving || runningAction || hasUnsavedChanges || sharedNeedsConfirmation}
@@ -505,7 +518,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
               取消运行
             </button>
           )}
-          {task && (
+          {task && (!affairId || task.activation.enabled) && (
             <button type="button" disabled={saving} onClick={() => void handleToggleEnabled()}>
               {task.activation.enabled
                 ? '暂停'
@@ -514,7 +527,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
                   : '启用'}
             </button>
           )}
-          {task && !duty && (
+          {task && !managed && (
             <button
               type="button"
               disabled={saving || runningAction}
@@ -525,10 +538,10 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
           )}
           {duty && (
             <button type="button" onClick={() => openWorkTaskTab(duty.path, duty.title)}>
-              去周期值守 ↗
+              {affairId ? '去交办 ↗' : '去周期值守 ↗'}
             </button>
           )}
-          {!duty && (
+          {!managed && (
             <button
               type="button"
               disabled={saving}
@@ -537,7 +550,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
               {saving ? '保存中…' : '保存'}
             </button>
           )}
-          {!duty && !activation?.enabled && (
+          {!managed && !activation?.enabled && (
             <button
               className="primary"
               type="button"
@@ -551,11 +564,19 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
       </header>
 
       {actionError && <div className="scheduled-task-form-error">{actionError}</div>}
-      {duty && (
+      {affairId ? (
         <div className="scheduled-task-confirmation-note" role="note">
-          <strong>来自周期值守「{duty.title}」</strong>
-          <span>职责、计划和资源在周期值守里定义，这里只读；可以启停、立即运行、看运行记录。</span>
+          周期交办的方案、试跑和本机启用由项目交办管理。
         </div>
+      ) : (
+        duty && (
+          <div className="scheduled-task-confirmation-note" role="note">
+            <strong>来自周期值守「{duty.title}」</strong>
+            <span>
+              职责、计划和资源在周期值守里定义，这里只读；可以启停、立即运行、看运行记录。
+            </span>
+          </div>
+        )
       )}
       {task && <SharedTaskActivationNote task={task} />}
       {gitSharingHint && <div className="scheduled-task-git-note">{gitSharingHint}</div>}
@@ -585,8 +606,8 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
       <main className="scheduled-task-editor">
         <fieldset
           className="scheduled-task-definition"
-          disabled={Boolean(duty)}
-          aria-label={duty ? '任务定义（只读）' : '任务定义'}
+          disabled={managed}
+          aria-label={managed ? '任务定义（只读）' : '任务定义'}
         >
           <TaskSection title="任务">
             <label>
@@ -757,7 +778,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
                 onChange={(event) => setForm({ ...form, resourcePaths: event.target.value })}
               />
             </label>
-            {!duty && (!task || supportsScheduledSearch(task.definition)) && (
+            {!managed && (!task || supportsScheduledSearch(task.definition)) && (
               <ScheduledTaskSearch
                 tabId={tab.id}
                 checked={form.allowWebSearch}
