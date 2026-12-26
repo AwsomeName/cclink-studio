@@ -741,10 +741,16 @@ export function VideoEditor({
                             onClick={() => {
                               const newSceneId = crypto.randomUUID()
                               const nextIndex = scenes.length
+                              const defaultDuration =
+                                a.kind === 'video' &&
+                                a.path === p.source.path &&
+                                options.sourceSeconds
+                                  ? Math.max(0.1, Math.min(5, options.sourceSeconds))
+                                  : 5
                               const newScene: MediaProjectScene = {
                                 id: newSceneId,
                                 order: nextIndex,
-                                durationSeconds: 5,
+                                durationSeconds: defaultDuration,
                                 clip: { start: 0, locked: false, focus: 0.5 },
                                 narration: '',
                                 subtitle: '',
@@ -1497,7 +1503,7 @@ export function VideoEditor({
                           const nextProject = patchVersionSlice(
                             {
                               ...p,
-                              source: { path: asset.path, snapshot: p.source.snapshot || p.title },
+                              source: { ...p.source, path: asset.path },
                             },
                             versionId,
                             {
@@ -1835,14 +1841,31 @@ export function VideoEditor({
                       <input
                         type="number"
                         min={0}
+                        max={
+                          asset.path === p.source.path && options.sourceSeconds
+                            ? Math.max(0, rounded(options.sourceSeconds - 0.1))
+                            : undefined
+                        }
                         step={0.1}
                         value={clip.start}
                         onChange={(e) => {
                           const raw = Number(e.target.value)
                           if (!Number.isFinite(raw)) return
-                          const nextStart = Math.max(0, rounded(raw))
+                          const limit =
+                            asset.path === p.source.path ? options.sourceSeconds : undefined
+                          const maxStart =
+                            limit !== undefined ? Math.max(0, rounded(limit - 0.1)) : Infinity
+                          const nextStart = Math.max(0, Math.min(maxStart, rounded(raw)))
+                          const nextDuration =
+                            limit !== undefined
+                              ? Math.max(
+                                  0.1,
+                                  Math.min(scene.durationSeconds, rounded(limit - nextStart)),
+                                )
+                              : scene.durationSeconds
                           editScene({
-                            clip: trimClip(clip, nextStart, nextStart + scene.durationSeconds),
+                            durationSeconds: nextDuration,
+                            clip: trimClip(clip, nextStart, nextStart + nextDuration),
                           })
                         }}
                       />
@@ -1854,11 +1877,20 @@ export function VideoEditor({
                       type="number"
                       step={0.1}
                       min={0.1}
+                      max={
+                        asset?.path === p.source.path && options.sourceSeconds
+                          ? Math.max(0.1, rounded(options.sourceSeconds - clip.start))
+                          : undefined
+                      }
                       value={scene.durationSeconds}
                       onChange={(e) => {
                         const raw = Number(e.target.value)
                         if (!Number.isFinite(raw)) return
-                        const nextDuration = Math.max(0.1, rounded(raw))
+                        const limit =
+                          asset?.path === p.source.path && options.sourceSeconds
+                            ? Math.max(0.1, rounded(options.sourceSeconds - clip.start))
+                            : Infinity
+                        const nextDuration = Math.max(0.1, Math.min(limit, rounded(raw)))
                         editScene({
                           durationSeconds: nextDuration,
                           clip: trimClip(clip, clip.start, clip.start + nextDuration),

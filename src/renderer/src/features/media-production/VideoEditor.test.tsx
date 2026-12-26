@@ -565,5 +565,42 @@ describe('VideoEditor & PromotionalVideoSidebar v2 workbench DOM integration', (
     const [editedProject] = updateMock.mock.calls[0]
     expect(editedProject.video.outline.chapters[1].summary).toBe('空章节说明')
     expect(editedProject.scenes[1].narration).toBe(scene2.narration)
+
+    // 3. Appending a short (<5s) primary recording via sidebar "+" clamps durationSeconds to sourceSeconds
+    const shortProject = createFixtureProject()
+    shortProject.video!.sourceSeconds = 2.4
+    const shortUpdateMock = vi.fn()
+    await act(async () => {
+      root.render(
+        <div>
+          <PromotionalVideoSidebar
+            workspacePath={WORKSPACE}
+            workspaceRef={{ kind: 'local', path: WORKSPACE }}
+          />
+          <VideoEditor
+            project={shortProject}
+            versionId={CURRENT_VERSION_ID}
+            isActiveTab={true}
+            directory={`${WORKSPACE}/视频/蓝牙戒指`}
+            missing={[]}
+            dirty={false}
+            busy={false}
+            error={null}
+            save={vi.fn().mockResolvedValue(true)}
+            voiceover={vi.fn().mockResolvedValue(undefined)}
+            mutate={vi.fn()}
+            update={shortUpdateMock}
+          />
+        </div>,
+      )
+    })
+    const shortAppendBtns = Array.from(
+      container.querySelectorAll('button[title="追加为新片段到时间轴"]'),
+    ) as HTMLButtonElement[]
+    await act(async () => {
+      shortAppendBtns[0].click()
+    })
+    expect(shortUpdateMock).toHaveBeenCalledTimes(1)
+    expect(shortUpdateMock.mock.calls[0][0].scenes[2].durationSeconds).toBe(2.4)
   })
 })
