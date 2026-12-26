@@ -173,6 +173,8 @@ jobs:
           echo "CSC_KEYCHAIN=$keychain_path" >> "$GITHUB_ENV"
       - name: Build application
         working-directory: source
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           provenance_path="$RUNNER_TEMP/cclink-studio-build-provenance.json"
           node scripts/source-fingerprint.mjs write "$provenance_path"
