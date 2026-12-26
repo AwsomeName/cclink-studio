@@ -3594,7 +3594,9 @@ describe('CodexHostSessionService', () => {
       await vi.advanceTimersByTimeAsync(0)
       // Seq 13 leading + seq 15 immediate flush (absorbing seq 14).
       expect(events).toHaveLength(5)
-      expect(events[4]).toMatchObject({ sessionIds: ['th1'], contentOnly: true })
+      expect(events[4]).toMatchObject({ sessionIds: ['th1'], contentOnly: true, urgent: true })
+      expect(parseCodexHostSessionChangedEvent(events[4])?.urgent).toBe(true)
+      expect(parseCodexHostSessionChangedEvent(events[0])?.urgent).toBeUndefined()
       await vi.advanceTimersByTimeAsync(200)
       expect(events).toHaveLength(5)
     } finally {

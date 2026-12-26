@@ -1609,7 +1609,15 @@ export function startCodexHostSessionSync(): void {
     const tab = state.tabs.find((item) => item.id === state.activeTabId)
     const sessionId =
       tab?.type === 'remote-conversation' ? tab.remoteConversation?.sessionId : undefined
-    if (sessionId && pending.has(sessionId)) scheduleSessionRefresh(sessionId, true)
+    const ref = tab?.workspaceRef
+    if (
+      sessionId &&
+      pending.has(sessionId) &&
+      ref?.kind === 'remote' &&
+      ref.transport === 'codexhost' &&
+      hasCodexHostStream(useCodexHostSessionStore.getState().links[ref.endpointId])
+    )
+      scheduleSessionRefresh(sessionId, true)
   })
   window.cclinkStudio.codexHostWorkspace.onSessionChanged((event) => {
     const store = useCodexHostSessionStore.getState()
@@ -1638,6 +1646,9 @@ export function startCodexHostSessionSync(): void {
       for (const id of selectedOnMachine) {
         clearPendingRefresh(id)
         readsLanded.set(id, (readsStarted.get(id) ?? 0) + 1)
+      }
+      for (const view of Object.values(store.views)) {
+        if (view.session.machineId === event.machineId) clearPendingRefresh(view.session.id)
       }
     }
     useCodexHostSessionStore.setState((state) => ({
@@ -1685,6 +1696,7 @@ export function startCodexHostSessionSync(): void {
         if (ref.endpointId === event.machineId) {
           workspaceListInFlight.delete(key)
           workspaceListDirty.delete(key)
+          listTicket(key)
         }
       }
       for (const id of selectedOnMachine) {
@@ -1714,7 +1726,7 @@ export function startCodexHostSessionSync(): void {
     )
     for (const id of ids)
       if (shown.has(id) || store.views[id] || listed.has(id))
-        scheduleSessionRefresh(id, !event.contentOnly)
+        scheduleSessionRefresh(id, !event.contentOnly || event.urgent === true)
     if (
       event.contentOnly ||
       event.deferBackground ||

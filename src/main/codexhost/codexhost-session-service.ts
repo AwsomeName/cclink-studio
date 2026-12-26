@@ -540,7 +540,7 @@ export class CodexHostSessionService {
     for (const id of event.sessionIds) {
       const rows = this.owners(id, event.machineId)
       if (!rows.length) {
-        const { contentOnly: _, ...rest } = event
+        const { contentOnly: _, urgent: __, ...rest } = event
         return { ...rest, sessionIds: 'all' }
       }
       for (const row of rows) ids.add(sessionKey(row))
@@ -2880,7 +2880,13 @@ export class CodexHostSessionService {
       const ids = link.contentNotifyIds
       this.clearContentNotify(link)
       const sessionIds = ids ? [...new Set([...ids, threadId])] : [threadId]
-      this.notifyChange({ machineId, link: link.state, sessionIds, contentOnly: true })
+      this.notifyChange({
+        machineId,
+        link: link.state,
+        sessionIds,
+        contentOnly: true,
+        urgent: true,
+      })
       return
     }
     if (link.contentNotifyTimer) {

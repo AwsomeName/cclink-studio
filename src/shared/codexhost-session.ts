@@ -236,6 +236,8 @@ export interface CodexHostSessionChangedEvent {
   rateLimited?: boolean
   /** Streamed content/progress change of already-listed threads: lists do not need to re-read. */
   contentOnly?: boolean
+  /** State transition (approval, turn start/completion) that even background sessions should read promptly. */
+  urgent?: boolean
   /** Sessions whose CodexHost state changed; `all` after a reconnect with reset. */
   sessionIds: string[] | 'all'
 }
@@ -276,6 +278,7 @@ export function parseCodexHostSessionChangedEvent(
     ...(event['localOffline'] === true ? { localOffline: true } : {}),
     ...(event['rateLimited'] === true ? { rateLimited: true } : {}),
     ...(event['contentOnly'] === true ? { contentOnly: true } : {}),
+    ...(event['urgent'] === true ? { urgent: true } : {}),
   }
 }
 

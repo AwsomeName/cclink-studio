@@ -907,6 +907,7 @@ describe('CodexHost session store', () => {
         link: 'online' | 'reconnecting'
         sessionIds: string[] | 'all'
         contentOnly?: boolean
+        urgent?: boolean
       }) => void
       const listResolvers: Array<
         (value: {
@@ -1022,6 +1023,20 @@ describe('CodexHost session store', () => {
       await vi.advanceTimersByTimeAsync(150)
       expect(readSession).toHaveBeenCalledTimes(1)
       freshStore.setState({ views: { th1: view(0) } })
+
+      // An urgent contentOnly transition (approval / turn completion) skips listSessions but reads promptly (150ms).
+      readSession.mockClear()
+      listSessions.mockClear()
+      emitChanged({
+        machineId: ref.endpointId,
+        link: 'online',
+        sessionIds: ['th1'],
+        contentOnly: true,
+        urgent: true,
+      })
+      expect(listSessions).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(150)
+      expect(readSession).toHaveBeenCalledTimes(1)
 
       // Returning to the CodexHost workspace promotes a pending background refresh to foreground 150ms.
       readSession.mockClear()
