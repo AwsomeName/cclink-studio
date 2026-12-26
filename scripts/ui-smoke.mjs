@@ -2127,6 +2127,9 @@ async function main() {
       const roleRow = roleRows.nth(index)
       const roleLabel = await roleRow.locator('strong').innerText()
       await roleRow.click()
+      await page
+        .getByRole('heading', { name: roleLabel, exact: true })
+        .waitFor({ state: 'visible', timeout: 10_000 })
       await page.locator('[data-role-soul]').waitFor({ state: 'visible', timeout: 10_000 })
       assert(
         await page.getByRole('heading', { name: '人格与原则 · SOUL.md' }).isVisible(),
@@ -2145,6 +2148,9 @@ async function main() {
     await clickByTitle(page, '角色')
     const challengerRow = roleRows.filter({ hasText: '反方挑战者' })
     await challengerRow.click()
+    await page
+      .getByRole('heading', { name: '反方挑战者', exact: true })
+      .waitFor({ state: 'visible', timeout: 10_000 })
     await page.locator('[data-role-soul]').waitFor({ state: 'visible', timeout: 10_000 })
     assert(
       await page.getByRole('heading', { name: '建议 Skills' }).isVisible(),
