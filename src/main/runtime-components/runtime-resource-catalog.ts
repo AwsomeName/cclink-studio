@@ -150,8 +150,8 @@ const KOKORO_MODEL: RuntimeResourceCatalogEntry = {
   source: {
     kind: 'direct',
     url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2',
-    sha256: 'b78e1ac42b852e839cceaafbe88f66806bf5860992d1d7b9a3f2ad1198427aed',
-    size: 364_855_331,
+    sha256: '6875844c082121da6e448dcb1e7f22f579042589e48611907a7d4913e88bed62',
+    size: 364_828_737,
     archiveFormat: 'tar.bz2',
   },
   files: kokoroFiles,

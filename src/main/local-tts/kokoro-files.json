@@ -2228,8 +2228,8 @@
   {
     "archivePath": "kokoro-multi-lang-v1_1/lexicon-zh.txt",
     "installedPath": "lexicon-zh.txt",
-    "sha256": "fea060803db3e59193987f1a3436f56917bda09f3b3595b6588e46ae60cebf93",
-    "size": 2120131
+    "sha256": "b8a5355d282c26b2e6b739c79dcf9a899f92abd7af3361f4039684b384da9486",
+    "size": 2122145
   },
   {
     "archivePath": "kokoro-multi-lang-v1_1/model.onnx",
