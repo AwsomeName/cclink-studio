@@ -160,7 +160,7 @@ interface CodexHostSessionState {
   seenTurns: Record<string, string>
   markSeen(sessionId: string, viewedTurn: string): void
   refreshActivity(sessionId: string): Promise<void>
-  refreshActivities(ref: RemoteWorkspaceRef, force?: boolean): Promise<void>
+  refreshActivities(ref: RemoteWorkspaceRef, force?: boolean, skipSelected?: boolean): Promise<void>
   updateSession(input: CodexHostSessionUpdate): Promise<void>
   removeSession(sessionId: string): Promise<void>
   outboxes: Record<string, Outbox>
@@ -600,12 +600,11 @@ function landActivity(
     Boolean(state.localSends[id]?.some((entry) => entry.turnId === activity.turnId))
   let nextSeen: string | undefined
   if (!activity.removed) {
-    // Ignore pre-existing history, but not our own turn or an active turn.
-    if (!state.activities[id] && activity.turnId && !isRunning(activity.state) && !localTurn) {
-      nextSeen = activity.turnId
-    } else if (isRunning(activity.state) || localTurn) {
-      nextSeen = ''
-    }
+    // Pre-existing terminal history on first read becomes the baseline; active, locally sent,
+    // empty, or already-tracked sessions record '' so subsequent completions survive restarts.
+    const preExisting =
+      !state.activities[id] && Boolean(activity.turnId) && !isRunning(activity.state) && !localTurn
+    nextSeen = preExisting ? activity.turnId! : ''
   }
   return {
     patch: {
@@ -779,7 +778,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       activityRunning.delete(sessionId)
     }
   },
-  async refreshActivities(ref, force = false) {
+  async refreshActivities(ref, force = false, skipSelected = false) {
     const key = workspaceRefKey(ref)!
     const link = get().links[ref.endpointId]
     if (link && link !== 'online') return
@@ -790,7 +789,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     for (const { id } of sessions.filter((item) => !item.archivedAt).slice(0, ACTIVITY_LIMIT)) {
       // A newer list is being read instead, or the computer is gone.
       if (activityPasses.get(key) !== pass) return
-      if (get().workspaces[key]?.selectedSessionId === id) continue
+      if (skipSelected && get().workspaces[key]?.selectedSessionId === id) continue
       if (force || !get().activities[id]) await get().refreshActivity(id)
     }
   },
@@ -1076,9 +1075,11 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       }
     })
     const selected = get().workspaces[key]?.selectedSessionId
-    if (result.success) void get().refreshActivities(ref)
-    if (!listOnly && selected && hasCodexHostStream(get().links[ref.endpointId]))
-      await get().loadSession(selected, !!get().views[selected])
+    const loadSelected = Boolean(
+      !listOnly && selected && hasCodexHostStream(get().links[ref.endpointId]),
+    )
+    if (result.success) void get().refreshActivities(ref, false, loadSelected)
+    if (loadSelected && selected) await get().loadSession(selected, !!get().views[selected])
   },
   async loadMore(ref) {
     const key = workspaceRefKey(ref)!

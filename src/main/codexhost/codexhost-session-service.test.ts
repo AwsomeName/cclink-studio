@@ -951,6 +951,21 @@ describe('CodexHostSessionService', () => {
       sessionKey(session),
     ])
     expect(handedOff.seenTurnId).toBeUndefined()
+
+    // sendMessage must check fresh persisted state after startTurn instead of clobbering a concurrent seenTurnId.
+    store.forget(session.id)
+    store.upsert({ ...base, id: 'ext-1' })
+    const extKey = sessionKey({ ...base, id: 'ext-1' })
+    client.snapshot.mockResolvedValueOnce({
+      thread: { id: 'ext-1', cwd: ref.path, title: 'ext' },
+      turnsPage: { data: [] },
+    })
+    client.chat.mockImplementationOnce(async () => {
+      service.updateSession({ sessionId: extKey, seenTurnId: 'prev-turn' })
+      return { turn: { id: 'turn-2' } }
+    })
+    await service.sendMessage({ sessionId: extKey, text: 'follow-up' })
+    expect(store.get(extKey)?.seenTurnId).toBe('prev-turn')
   })
 
   it('refuses to start an AI until chat is enabled for the machine', async () => {

@@ -1400,8 +1400,9 @@ export class CodexHostSessionService {
       runtime.submitting = false
     }
     this.options.store.touch(sessionKey(session))
-    if (session.seenTurnId === undefined)
-      this.options.store.annotate(sessionKey(session), { seenTurnId: '' })
+    const key = sessionKey(session)
+    if (this.options.store.withNotes(session).seenTurnId === undefined)
+      this.options.store.annotate(key, { seenTurnId: '' })
     return { turnId }
   }
 

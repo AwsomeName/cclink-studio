@@ -132,7 +132,15 @@ export class CodexHostSessionStore {
   annotate(id: string, change: SessionNotes[string]): void {
     id = this.noteKey(id)
     const notes = this.loadNotes()
-    this.saveNotes({ ...notes, [id]: { ...notes[id], ...change } })
+    const current = notes[id]
+    if (
+      current &&
+      Object.entries(change).every(
+        ([key, value]) => current[key as keyof SessionNotes[string]] === value,
+      )
+    )
+      return
+    this.saveNotes({ ...notes, [id]: { ...current, ...change } })
   }
 
   /** The Thread itself is gone: drop its index entry and its notes. */

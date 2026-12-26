@@ -829,4 +829,72 @@ describe('CodexHost session store', () => {
     expect(useCodexHostSessionStore.getState().seenTurns.th1).toBe('next')
     expect(badge('th1')).toBeNull()
   })
+
+  it('persists empty baseline for 0-turn threads and refreshes auto-selected session in listOnly mode', async () => {
+    const persisted = new Map<string, string>()
+    const updateSession = vi.fn(
+      async ({ sessionId, seenTurnId }: { sessionId: string; seenTurnId?: string }) => {
+        if (seenTurnId !== undefined) persisted.set(sessionId, seenTurnId)
+        return { success: true, value: { ...view(0).session, id: sessionId, seenTurnId } }
+      },
+    )
+    let turns: { id: string; state: 'completed'; items: [] }[] = []
+    const readSession = vi.fn(async ({ sessionId }: { sessionId: string }) => ({
+      success: true,
+      value: {
+        ...view(0),
+        session: {
+          ...view(0).session,
+          id: sessionId,
+          origin: 'studio' as const,
+          ...(persisted.has(sessionId) ? { seenTurnId: persisted.get(sessionId) } : {}),
+        },
+        turns,
+      },
+    }))
+    const listSessions = vi.fn(async () => ({
+      success: true,
+      value: {
+        machineName: 'Mac',
+        chatEnabled: true,
+        link: 'online' as const,
+        sessions: [
+          {
+            ...view(0).session,
+            id: 'th-empty',
+            origin: 'studio' as const,
+            ...(persisted.has('th-empty') ? { seenTurnId: persisted.get('th-empty') } : {}),
+          },
+        ],
+      },
+    }))
+    vi.stubGlobal('window', {
+      cclinkStudio: { codexHostWorkspace: { readSession, listSessions, updateSession } },
+    })
+
+    // First read sees 0 turns -> records '' baseline on disk.
+    await useCodexHostSessionStore.getState().refreshActivity('th-empty')
+    expect(persisted.get('th-empty')).toBe('')
+
+    // Fast completion happens without being seen before restart.
+    turns = [{ id: 't1', state: 'completed', items: [] }]
+    useCodexHostSessionStore.setState({
+      workspaces: {},
+      views: {},
+      activities: {},
+      seenTurns: {},
+      localSends: {},
+      links: {},
+    })
+
+    // listOnly (e.g. left sidebar with right panel closed) auto-selects th-empty AND still refreshes its activity.
+    await useCodexHostSessionStore.getState().loadWorkspace(ref, true)
+    await vi.waitFor(() =>
+      expect(useCodexHostSessionStore.getState().activities['th-empty']?.turnId).toBe('t1'),
+    )
+    const { activities, seenTurns } = useCodexHostSessionStore.getState()
+    expect(codexHostActivityBadge(activities['th-empty'], seenTurns['th-empty'], 'online')).toBe(
+      '新完成',
+    )
+  })
 })
