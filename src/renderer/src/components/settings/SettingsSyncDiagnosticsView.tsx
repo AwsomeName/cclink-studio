@@ -9,6 +9,7 @@ import {
 } from '@shared/ipc/settings'
 import { useSettingsStore } from '../../stores/settings-store'
 import { openDeclarativeSettingsFileInWorkbench } from './settings-workspace-navigation'
+import './diagnostics-settings.css'
 
 const DECLARATIVE_FILE_Set = new Set<string>(DECLARATIVE_SETTINGS_FILE_NAMES)
 

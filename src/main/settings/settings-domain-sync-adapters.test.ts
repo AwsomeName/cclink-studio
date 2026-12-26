@@ -963,15 +963,19 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
       remoteNodeId: 'node-sub-mac-pro',
     })
     const extraOrigin = 'http://10.0.0.50:41234'
+    const blockedExtraOrigin = 'http://10.0.0.99:41234'
     await writeFile(
       join(paths.userData, 'codexhost', `routes-${machine.id}.json`),
       JSON.stringify({
         version: 1,
         primary: machine.origin,
         hidden: false,
-        extras: [{ id: '11111111-1111-4111-8111-111111111111', origin: extraOrigin }],
+        extras: [
+          { id: '11111111-1111-4111-8111-111111111111', origin: extraOrigin },
+          { id: '22222222-2222-4222-8222-222222222222', origin: blockedExtraOrigin },
+        ],
         trusted: {},
-        blocked: [],
+        blocked: ['22222222-2222-4222-8222-222222222222'],
         last: {},
         retry: {},
       }),
@@ -1011,6 +1015,29 @@ describe('SettingsWorkspaceSyncService Phase 2 Domain Declarative Configs & Secr
     )
     expect(codexHostConnections.primary(machine.id)?.name).toBe('副Mac-Pro（已重命名）')
     expect(codexHostConnections.primary(machine.id)?.origin).toBe(machine.origin)
+    // 且磁盘上的旧备用路由已自动收敛回持久化主地址（同时保留改名结果）
+    const healedDisk = JSON.parse(
+      await readFile(join(settingsRoot, 'remote-and-hosts.json'), 'utf8'),
+    )
+    expect(healedDisk.codexHostMachines[0].origin).toBe(machine.origin)
+    expect(healedDisk.codexHostMachines[0].name).toBe('副Mac-Pro（已重命名）')
+
+    // 已被隔离（blocked）的备用路由仍必须拦截
+    const blockedRouteDisk = structuredClone(healedDisk)
+    blockedRouteDisk.codexHostMachines[0].origin = blockedExtraOrigin
+    await writeFile(
+      join(settingsRoot, 'remote-and-hosts.json'),
+      JSON.stringify(blockedRouteDisk, null, 2),
+    )
+    await svc.reconcileNow()
+    expect(
+      svc.getDiagnostics().issues.filter((i) => i.file === 'remote-and-hosts.json'),
+    ).toContainEqual(
+      expect.objectContaining({
+        fieldPath: 'codexHostMachines[0].origin',
+        code: 'PRIVILEGE_ESCALATION_BLOCKED',
+      }),
+    )
 
     // 未知/篡改地址仍必须触发 PRIVILEGE_ESCALATION_BLOCKED 拦截
     const tamperedDisk = structuredClone(legacyRouteDisk)

@@ -475,6 +475,15 @@ export function attachRemoteAndHostsSyncAdapter(
         return { ok: false, status: 'blocked', issues: privilegeIssues }
       }
 
+      const currentById = new Map(current.codexHostMachines.map((m) => [m.id, m]))
+      const normalizedLegacyRoute = parsed.data.codexHostMachines.some((machine) => {
+        const existing = currentById.get(machine.id)
+        return Boolean(
+          existing &&
+            (machine.origin !== existing.origin || machine.originKind !== existing.originKind),
+        )
+      })
+
       try {
         let changed = false
         if (deps.codexHostConnections) {
@@ -500,7 +509,11 @@ export function attachRemoteAndHostsSyncAdapter(
         ) {
           changed = true
         }
-        return { ok: true, changed }
+        return {
+          ok: true,
+          changed,
+          ...(normalizedLegacyRoute ? { rewriteCanonical: true } : {}),
+        }
       } catch (error) {
         return classifyDomainApplyError(file, '$', error, nowIso)
       }

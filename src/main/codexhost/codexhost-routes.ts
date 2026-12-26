@@ -190,6 +190,13 @@ export class CodexHostRoutes {
     )
   }
 
+  /** Whether `origin` is the persisted primary or a non-blocked extra route of this machine. */
+  isKnownRoute(base: CodexHostConnection, origin: string) {
+    if (base.origin === origin) return true
+    const book = this.state(base)?.book
+    return !!book?.extras.some((r) => r.origin === origin && !book.blocked.includes(r.id))
+  }
+
   summary(base: CodexHostConnection): CodexHostAddress[] | undefined {
     if (parseCodexHostOrigin(base.origin).kind === 'loopback') return
     const live = this.state(base)

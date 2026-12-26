@@ -129,7 +129,7 @@ export class CodexHostConnectionStore {
    */
   isKnownOrigin(id: string, origin: string, originKind?: CodexHostOriginKind): boolean {
     const base = this.load().find((row) => row.id === id)
-    if (!base || !this.routes.includes(base, origin)) return false
+    if (!base || !this.routes.isKnownRoute(base, origin)) return false
     if (originKind !== undefined) {
       try {
         return parseCodexHostOrigin(origin).kind === originKind

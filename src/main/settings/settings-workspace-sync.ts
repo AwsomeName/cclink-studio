@@ -42,7 +42,7 @@ export type ExternalSettingsApplyOutcome =
   | { ok: false; code: 'RUNTIME_SWITCH_PENDING' | 'APPLY_FAILED'; message: string }
 
 export type DeclarativeDomainValidationOutcome =
-  | { ok: true; changed: boolean }
+  | { ok: true; changed: boolean; rewriteCanonical?: boolean }
   | {
       ok: false
       status: 'invalid' | 'blocked' | 'degraded'
@@ -641,7 +641,22 @@ export class SettingsWorkspaceSyncService {
     }
 
     const updatedSerialized = await handler.serialize()
-    this.lastMemoryProjectionDigest.set(file, sha256(updatedSerialized))
+    const updatedDigest = sha256(updatedSerialized)
+    this.lastMemoryProjectionDigest.set(file, updatedDigest)
+    if (outcome.rewriteCanonical && updatedDigest !== readResult.digest && this.workspacePath) {
+      try {
+        await this.writeDeclarativeFileAtomically(
+          this.workspacePath,
+          file,
+          updatedSerialized,
+          updatedDigest,
+        )
+        this.setFileState(file, 'synced', updatedDigest, [])
+        return
+      } catch {
+        // 写回失败不影响本次已生效的合法同步
+      }
+    }
     this.lastSelfWriteDigest.set(file, readResult.digest)
     this.setFileState(file, 'synced', readResult.digest, [])
   }
