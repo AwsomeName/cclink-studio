@@ -1,4 +1,5 @@
 import { useTerminalReason } from './project-tools'
+import { workspaceSettingsTitle } from '../../stores/workspace-store'
 import { WorkspaceMemory } from './WorkspaceMemory'
 import { useMemory } from './use-workspace-memory'
 import logo from '../../../../../resources/icon.png'
@@ -403,7 +404,7 @@ export function WorkspaceBriefHome({
         <small role="alert">
           {settingsError}{' '}
           <button onClick={() => showWorkspaceHome(workspace, 'user', 'workspace')}>
-            项目设置
+            {workspaceSettingsTitle(workspace)}
           </button>
         </small>
       )}

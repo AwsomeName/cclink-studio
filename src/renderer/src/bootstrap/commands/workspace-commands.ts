@@ -7,7 +7,11 @@ import { useWorkspaceOpenStore } from '../../features/workspace-open/workspace-o
 import { useFsStore } from '../../stores/fs-store'
 import { createOperationsDraft } from '../../features/article-publishing/create-operations-draft'
 import { createPersonalNote } from '../../features/workspace-open/WorkspaceHome'
-import { openPersonalSpace } from '../../features/workspace-open/fixed-spaces-store'
+import {
+  isHostsWorkspace,
+  isSettingsWorkspace,
+  openPersonalSpace,
+} from '../../features/workspace-open/fixed-spaces-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 
@@ -58,7 +62,10 @@ export function createWorkspaceCommands(): Command[] {
       id: 'workspace.settings',
       label: '项目设置',
       category: '工作空间',
-      enabled: hasWorkspace,
+      enabled: () => {
+        const ref = useWorkspaceStore.getState().activeWorkspaceRef
+        return ref.kind !== 'global' && !isHostsWorkspace(ref) && !isSettingsWorkspace(ref)
+      },
       action: () => {
         showWorkspaceHome(useWorkspaceStore.getState().activeWorkspaceRef, 'user', 'workspace')
       },

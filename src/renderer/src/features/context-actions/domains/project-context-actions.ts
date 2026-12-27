@@ -118,9 +118,19 @@ export function createProjectContextCommands(): Command[] {
     {
       id: 'project.settings',
       label: '项目设置',
-      // The Hub edits its source in the existing sidebar, never ordinary project settings.
-      visible: (context) =>
-        projectPath(context) !== useFixedSpacesStore.getState().spaces?.hub?.workspacePath,
+      contextLabel: (context) =>
+        context.target?.kind === 'remote-workspace' ? '项目信息' : '项目设置',
+      // Fixed system spaces (hub, hosts, settings) do not use ordinary project settings.
+      visible: (context) => {
+        const path = projectPath(context)
+        if (!path) return true
+        const spaces = useFixedSpacesStore.getState().spaces
+        return (
+          path !== spaces?.hub?.workspacePath &&
+          path !== spaces?.hosts?.workspacePath &&
+          path !== spaces?.settings?.workspacePath
+        )
+      },
       contextOnly: true,
       category: '项目',
       action: async (context) => {

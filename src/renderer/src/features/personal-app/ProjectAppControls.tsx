@@ -80,9 +80,16 @@ export function ProjectAppControls() {
     return null
   if (snapshot.customSpace)
     return (
-      <section className="workspace-settings-group">
-        <h3>项目应用</h3>
-        <button onClick={() => openHosting(ref.path, 'apps')}>管理应用</button>
+      <section className="workspace-settings-group" aria-label="项目应用">
+        <div className="workspace-settings-card-head">
+          <h3>项目应用</h3>
+          <span className="workspace-settings-badge ok">已启用</span>
+        </div>
+        <div className="space-buttons">
+          <button type="button" onClick={() => openHosting(ref.path, 'apps')}>
+            管理应用
+          </button>
+        </div>
       </section>
     )
   return <Controls key={ref.path + ':' + generation} root={ref.path} generation={generation} />
@@ -191,7 +198,11 @@ function Controls({ root, generation }: { root: string; generation: number }) {
     <section className="workspace-settings-group project-app-choice" aria-label="项目应用">
       <div className="workspace-settings-card-head">
         <h3>项目应用</h3>
-        {state.exists && <span className="workspace-settings-badge ok">已存在模板</span>}
+        {state.enabled ? (
+          <span className="workspace-settings-badge ok">已启用</span>
+        ) : state.exists ? (
+          <span className="workspace-settings-badge ok">已存在模板</span>
+        ) : null}
       </div>
       {body}
     </section>

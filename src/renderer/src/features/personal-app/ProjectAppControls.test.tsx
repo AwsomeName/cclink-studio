@@ -40,14 +40,17 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 it.each([
-  [{ enabled: true }, '管理应用'],
-  [{ exists: true, git: true }, '预览应用'],
-  [{ error: '无法读取' }, '无法读取'],
-] as const)('keeps %o visible', async (result, label) => {
+  [{ enabled: true, exists: true }, '管理应用', '已启用'],
+  [{ enabled: true }, '管理应用', '已启用'],
+  [{ exists: true, git: true }, '预览应用', '已存在模板'],
+  [{ error: '无法读取' }, '无法读取', null],
+] as const)('keeps %o visible with accurate badge', async (result, label, badge) => {
   request.mockResolvedValueOnce(result)
   await act(async () => root.render(<ProjectAppControls />))
   expect(node.querySelector('details')).toBeNull()
   expect(node.textContent).toContain(label)
+  const badgeText = node.querySelector('.workspace-settings-badge')?.textContent ?? null
+  expect(badgeText).toBe(badge)
 })
 it('reveals seed errors and switches from the empty disclosure to the existing template after success', async () => {
   await act(async () => root.render(<ProjectAppControls />))

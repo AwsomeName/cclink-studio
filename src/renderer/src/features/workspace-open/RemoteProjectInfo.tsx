@@ -198,37 +198,39 @@ export function RemoteProjectInfo({ workspaceRef }: { workspaceRef: RemoteWorksp
           )}
         </dl>
 
-        <div className="workspace-settings-card-foot">
-          <div className="workspace-form-actions">
-            {gitReadable && snapshot && (
-              <>
-                <button type="button" className="primary" onClick={() => inspect('changes')}>
-                  查看变更 ({snapshot.changeCount})
+        {(gitReadable || terminalAvailable) && (
+          <div className="workspace-settings-card-foot">
+            <div className="workspace-form-actions">
+              {gitReadable && snapshot && (
+                <>
+                  <button type="button" className="primary" onClick={() => inspect('changes')}>
+                    查看变更 ({snapshot.changeCount})
+                  </button>
+                  <button type="button" onClick={() => inspect('history')}>
+                    最近提交
+                  </button>
+                </>
+              )}
+              {gitReadable && (
+                <button type="button" disabled={loading} onClick={refresh}>
+                  {loading ? '正在读取…' : failure ? '重新检查' : '刷新远端状态'}
                 </button>
-                <button type="button" onClick={() => inspect('history')}>
-                  最近提交
+              )}
+              {terminalAvailable && (
+                <button
+                  type="button"
+                  className={gitReadable ? undefined : 'primary'}
+                  onClick={() => run('terminal.newTab')}
+                >
+                  打开远程终端
                 </button>
-              </>
-            )}
-            {gitReadable && (
-              <button type="button" disabled={loading} onClick={refresh}>
-                {loading ? '正在读取…' : failure ? '重新检查' : '刷新远端状态'}
-              </button>
-            )}
-            {terminalAvailable && (
-              <button
-                type="button"
-                className={gitReadable ? undefined : 'primary'}
-                onClick={() => run('terminal.newTab')}
-              >
-                打开远程终端
-              </button>
+              )}
+            </div>
+            {gitReadable && snapshot?.upstream && (
+              <span className="muted">远程电脑缓存 · 仅重读工作区，不拉取或推送</span>
             )}
           </div>
-          {gitReadable && snapshot?.upstream && (
-            <span className="muted">远程电脑缓存 · 仅重读工作区，不拉取或推送</span>
-          )}
-        </div>
+        )}
       </section>
 
       <section className="workspace-settings-group" aria-label="当前能力边界">

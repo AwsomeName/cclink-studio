@@ -490,4 +490,43 @@ describe('WorkspaceSettingsForm', () => {
     await render()
     expect(button('在文件夹中显示').disabled).toBe(true)
   })
+
+  it('omits the empty remote card footer when neither Git nor terminal actions are available', async () => {
+    const ref = remoteWorkspaceRef(
+      {
+        endpointId: 'host-off',
+        workspaceId: 'ws-off',
+        path: '/remote/offline',
+        label: 'offline-repo',
+        endpointName: '副Mac-Pro',
+      },
+      'codexhost',
+    )
+    mockState.workspace.activeWorkspaceRef = ref
+    mockState.workspace.remoteStatus = {
+      ref,
+      state: 'offline',
+      compatibility: 'compatible',
+      workspacePath: ref.path,
+      capabilities: {
+        git: { read: false },
+        file: {
+          tree: false,
+          read: false,
+          write: false,
+          create: false,
+          rename: false,
+          delete: false,
+        },
+        shell: { pty: false },
+        agent: { session: false, stream: false },
+      },
+    }
+    mockState.git.remoteRef = ref
+    mockState.git.snapshot = null
+
+    await render()
+    expect(node.querySelector('.workspace-settings-card-foot')).toBeNull()
+    expect(node.textContent).toContain('设备离线')
+  })
 })
