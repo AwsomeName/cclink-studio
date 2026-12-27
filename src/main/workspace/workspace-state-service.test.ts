@@ -3923,6 +3923,30 @@ describe('permanent conversation deletion', () => {
     },
   )
 
+  it.each(['project', 'central', 'fallback'])(
+    'publishes once on successful retry after body deletion failed in %s, outside the write queue',
+    async (mode) => {
+      service = new WorkspaceStateService()
+      await service.loadState()
+      const key = mode === 'central' ? null : workspaceA
+      if (mode === 'fallback') await writeFile(join(workspaceA, '.cclink-studio'), 'blocked')
+      await service.setSection(key, 'agentConversations', initial, ownerKey)
+      const listener = vi.fn(() => service['workspaceQueues'].size)
+      service.onConversationDeleted(() => {
+        listener()
+      })
+      const remove = () =>
+        service.setSection(key, 'agentConversations', removed, ownerKey, deletion)
+      vi.mocked(conversationBodyStore.deleteConversationBody).mockRejectedValueOnce(Error('busy'))
+      await expect(remove()).rejects.toThrow('busy')
+      expect(listener).not.toHaveBeenCalled()
+      await remove()
+      await remove()
+      expect(listener).toHaveBeenCalledOnce()
+      expect(listener).toHaveReturnedWith(0)
+    },
+  )
+
   it('requires a verified primary and no unindexed bodies or backups to prove absence', async () => {
     service = new WorkspaceStateService()
     await service.loadState()

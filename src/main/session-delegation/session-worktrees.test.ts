@@ -78,6 +78,7 @@ async function setup(home: string) {
   const owner = 'local:owner'
   const deleted = new Set<string>()
   const retained = vi.fn()
+  const busy = vi.fn(() => false)
   const absent = vi.fn(
     async (path: string, key: string, id: string) =>
       path === root && key === owner && deleted.has(id),
@@ -95,6 +96,7 @@ async function setup(home: string) {
       unused,
       owner: () => (enabled ? owner : undefined),
       absent,
+      busy,
       retained,
       removeResumptions,
     })
@@ -122,6 +124,7 @@ async function setup(home: string) {
     owner,
     deleted,
     absent,
+    busy,
     retained,
     removeResumptions,
     enableDeletion,
@@ -1078,3 +1081,147 @@ it('keeps deletion, marker changes and worktree projection out of model argument
     expect(deleted).not.toHaveBeenCalled()
     expect(marker).not.toHaveBeenCalled()
   }))
+
+test('never resumes removal against a replacement checkout at the same path, branch and tip', async ({
+  repo,
+}) => {
+  repo.enableDeletion()
+  const { root, deleted, put, read, head, restart } = repo
+  const { id, tree } = await repo.create('reused')
+  put(id, { ...read(id), state: 'releasing', releaseHead: head })
+  deleted.add(id)
+  git(root, 'worktree', 'remove', tree.path)
+  git(root, 'branch', '-d', tree.branch)
+  git(root, 'worktree', 'add', '-qb', tree.branch, tree.path, head)
+  const fresh = await restart()
+  const next = request(root, 'next')
+  await fresh.registry.create(next.input, next.open)
+  expect(existsSync(tree.path)).toBe(true)
+  expect(git(root, 'rev-parse', tree.branch)).toBe(head)
+  expect(fresh.state.hasWorktree(id)).toBe(false)
+  expect(repo.retained).toHaveBeenCalledExactlyOnceWith(tree, true)
+})
+
+test('retains a checkout if hidden flags appear during the locked decision', async ({ repo }) => {
+  repo.enableDeletion()
+  const { root, deleted, owner, registry } = repo
+  const original = WorkspaceWorktreeService.prototype.removeIf
+  const { id, tree } = await repo.create('hidden')
+  deleted.add(id)
+  vi.spyOn(WorkspaceWorktreeService.prototype, 'removeIf').mockImplementationOnce(async function (
+    this: WorkspaceWorktreeService,
+    project,
+    ref,
+    decide,
+  ) {
+    return original.call(this, project, ref, (status) => {
+      const choice = decide(status)
+      git(tree.path, 'update-index', '--skip-worktree', 'a')
+      return choice
+    })
+  })
+  await registry.conversationDeleted(root, owner, id)
+  expect(existsSync(tree.path)).toBe(true)
+  expect(git(tree.path, 'ls-files', '-v', 'a')).toBe('S a')
+})
+
+test('retains nested ignored files and files excluded only by the user’s global Git config', async ({
+  repo,
+}) => {
+  repo.enableDeletion()
+  const { root, owner, registry, deleted, home } = repo
+  const config = join(home, 'global.config')
+  const excludes = join(home, 'ignore')
+  writeFileSync(excludes, '*.private\n')
+  git(root, 'config', '--file', config, 'core.excludesFile', excludes)
+  for (const [i, name] of [
+    'deep/config/.env',
+    'nested/node_modules/pkg/data',
+    'deep/local.private',
+  ].entries()) {
+    const { id, tree } = await repo.create('nested' + i)
+    const path = join(tree.path, name)
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, 'preserve')
+    if (name.endsWith('.private')) {
+      expect(
+        execFileSync('git', ['check-ignore', name], {
+          cwd: tree.path,
+          env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' },
+          encoding: 'utf8',
+        }).trim(),
+      ).toBe(name)
+      expect(git(tree.path, 'status', '--porcelain', '--untracked-files=all')).toContain(
+        '?? ' + name,
+      )
+    }
+    deleted.add(id)
+    await registry.conversationDeleted(root, owner, id)
+    expect(readFileSync(path, 'utf8')).toBe('preserve')
+    expect(git(root, 'rev-parse', tree.branch)).toBe(tree.base)
+  }
+})
+
+test('keeps the branch after a crash between directory removal and branch handling, even if reused', async ({
+  repo,
+}) => {
+  repo.enableDeletion()
+  const { root, deleted, put, read, head, restart, retained } = repo
+  for (const stage of ['missing', 'replaced', 'branchonly', 'directoryonly', 'legacy']) {
+    const { id, input, open } = request(root, stage)
+    const { tree } = await (await restart()).registry.create(input, open)
+    const binding = read(id)
+    if (stage === 'legacy') delete binding.checkout
+    put(id, { ...binding, state: 'releasing', releaseHead: head })
+    if (stage === 'branchonly') git(tree.path, 'switch', '-q', '--detach')
+    else if (stage !== 'legacy') git(root, 'worktree', 'remove', tree.path)
+    if (stage === 'replaced' || stage === 'branchonly') {
+      git(root, 'branch', '-d', tree.branch)
+      git(root, 'branch', tree.branch, head)
+    }
+    if (stage === 'branchonly') git(tree.path, 'switch', '-q', tree.branch)
+    if (stage === 'directoryonly') git(root, 'worktree', 'add', '-q', tree.path, tree.branch)
+    deleted.add(id)
+    const fresh = await restart()
+    const next = request(root, 'next' + stage)
+    await fresh.registry.create(next.input, next.open)
+    const exists = stage !== 'missing' && stage !== 'replaced'
+    expect(existsSync(tree.path)).toBe(exists)
+    expect(git(root, 'rev-parse', tree.branch)).toBe(head)
+    expect(fresh.state.hasWorktree(id)).toBe(false)
+    expect(retained).toHaveBeenLastCalledWith(tree, exists)
+  }
+  expect(retained).toHaveBeenCalledTimes(5)
+}, 60000)
+
+test('rechecks a newly busy session after the locked decision and rejects another project’s unbound parent', async ({
+  repo,
+}) => {
+  repo.enableDeletion()
+  const { root, deleted, owner, registry, busy, state, removeResumptions } = repo
+  await state.beginRun({ conversationId: sourceId, runId: 'foreign', workspaceKey: repo.home })
+  await state.finishRun(sourceId, 'foreign', 'succeeded')
+  deleted.add(sourceId)
+  await registry.conversationDeleted(root, owner, sourceId)
+  expect(removeResumptions).not.toHaveBeenCalled()
+  const { id, tree } = await repo.create('latebusy')
+  deleted.add(id)
+  const original = WorkspaceWorktreeService.prototype.removeIf
+  vi.spyOn(WorkspaceWorktreeService.prototype, 'removeIf').mockImplementationOnce(async function (
+    this: WorkspaceWorktreeService,
+    project,
+    ref,
+    decide,
+  ) {
+    return original.call(this, project, ref, (status) => {
+      const choice = decide(status)
+      busy.mockReturnValue(true)
+      return choice
+    })
+  })
+  await registry.conversationDeleted(root, owner, id)
+  expect(busy).toHaveReturnedWith(true)
+  expect(existsSync(tree.path)).toBe(true)
+  expect(state.hasWorktree(id)).toBe(true)
+  expect(git(root, 'rev-parse', tree.branch)).toBe(tree.base)
+})

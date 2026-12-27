@@ -31,6 +31,12 @@ const bindingSchema = z.strictObject({
   projectRoot: absolutePath,
   ownerKey: z.string().min(1).max(512).optional(),
   releaseHead: treeSchema.shape.base.optional(),
+  checkout: z
+    .strictObject({
+      directory: z.string().min(1).max(128),
+      creator: z.string().regex(/^[a-f0-9-]{36}@worktree\.invalid$/),
+    })
+    .optional(),
   state: z.enum(['preparing', 'ready', 'releasing', 'failed']),
   plannedBranch: branchName.optional(),
   sourceId: z.string().max(512).refine(ordinaryAgentChat).optional(),
@@ -398,6 +404,7 @@ export class SessionWorktreeRegistry {
       if (source.kind === 'unbound') return source
       if (this.used(to)) throw refusal('目标会话已存在')
       const ownerKey = this.options.owner?.()
+      const checkout = this.entries.get(filename(from))?.checkout
       await this.state.setWorktree(to, true)
       try {
         await this.write({
@@ -405,6 +412,7 @@ export class SessionWorktreeRegistry {
           conversationId: to,
           projectRoot: root,
           ...(ownerKey ? { ownerKey } : {}),
+          ...(checkout ? { checkout } : {}),
           state: 'ready',
           tree: source.tree,
           createdAt: Date.now(),
@@ -435,7 +443,13 @@ export class SessionWorktreeRegistry {
     if (!ordinaryAgentChat(id) || !absolutePath.safeParse(root).success) return
     await this.serial(root, async () => {
       const binding = await this.read(filename(id))
-      if (!binding && this.isBound(id)) return
+      if (!binding) {
+        if (this.isBound(id)) return
+        const session = this.state.getSession(id)
+        const latest = this.state.latestRunId(id)
+        const run = latest && this.state.getRun(id, latest)
+        if ((session && session.workspaceKey !== root) || (run && run.workspaceKey !== root)) return
+      }
       await this.release(root, owner, id, binding)
     })
   }
@@ -489,8 +503,10 @@ export class SessionWorktreeRegistry {
     const uncertain =
       [...this.entries.values()].includes(null) ||
       this.state.worktreeIds().some((key) => key !== id && !this.entries.has(filename(key)))
+    // Older entries have no proof distinguishing a replacement at the same
+    // path and commit. They can retire, but cannot authorize a Git deletion.
     const removed =
-      !uncertain && releasing.releaseHead
+      !uncertain && releasing.releaseHead && releasing.checkout
         ? await this.removeChecked(releasing, releasing.releaseHead, () => this.idle(id, owner))
         : undefined
     if (!this.idle(id, owner) || !(await this.unchanged(releasing))) return
@@ -577,16 +593,14 @@ export class SessionWorktreeRegistry {
   ) {
     const { tree, projectRoot } = binding
     if (!tree || this.shared(binding) || !idle()) return
-    // M4 checks actual edits behind hidden flags. Also preserve the flags
-    // themselves, even if their files still match HEAD.
     try {
       await this.checkTree(projectRoot, tree)
-      if (/(?:^|\0)[a-zS] /.test(await query(tree.path, 'ls-files', '-v', '-z'))) return
     } catch {
       return
     }
     return this.trees
-      .removeIf(projectRoot, tree, (state) => ({
+      .removeIf(projectRoot, { ...tree, checkout: binding.checkout }, (state) => ({
+        current: idle,
         directory: state.head === expected && idle(),
         branch: state.merged,
       }))
@@ -687,10 +701,12 @@ export class SessionWorktreeRegistry {
       }
       await this.state.setWorktree(id, true)
       let tree: Tree
+      let checkout: SessionWorktreeBinding['checkout']
       try {
         await this.write({ ...binding, plannedBranch: branch })
         const ref = await this.trees.create(root, { branch, base: revision })
-        tree = treeSchema.parse(ref)
+        tree = treeSchema.parse({ path: ref.path, branch: ref.branch, base: ref.base })
+        checkout = ref.checkout
       } catch (error) {
         await this.forget(id)
         if (
@@ -700,7 +716,12 @@ export class SessionWorktreeRegistry {
           throw refusal(error.message)
         throw refusal('独立目录创建失败')
       }
-      const ready = { ...binding, state: 'ready' as const, tree }
+      const ready = {
+        ...binding,
+        state: 'ready' as const,
+        tree,
+        ...(ownerKey && checkout ? { checkout } : {}),
+      }
       try {
         await this.write(ready)
       } catch {
@@ -744,13 +765,15 @@ export class SessionWorktreeRegistry {
             (result.code === 'CREATE_FAILED' && (await this.unused(root, id, sourceId))))
         if (absent) {
           if (!(await this.unchanged(ready))) throw refusal('独立目录登记已变化', tree)
-          await this.write({ ...ready, state: 'releasing', releaseHead: tree.base })
+          const releasing = { ...ready, state: 'releasing' as const, releaseHead: tree.base }
+          await this.write(releasing)
           await this.reportRelease(
             root,
             tree,
             await this.removeChecked(ready, tree.base, () => !this.used(id)),
           )
-          await this.forget(id)
+          if (ownerKey) await this.retire(releasing, ownerKey)
+          else await this.forget(id)
         } else {
           await fail(result.code !== 'CREATE_FAILED' && !result.sessionId)
         }

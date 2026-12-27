@@ -12,10 +12,12 @@ import {
   mkdtemp,
   realpath,
   rm,
+  rmdir,
   writeFile,
 } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
 import { withFeatureLock } from '../fs/product-fs-guard'
 import { containsBriefSecretText, containsObviousSecretText } from './cclink-studio-path-policy'
 
@@ -24,6 +26,8 @@ export interface WorktreeRef {
   base: string
   // The checkout commit can differ from the reviewed overlay (a tree object).
   baseHead?: string
+  // Main-only evidence for recovery after a session checkout was replaced.
+  checkout?: { directory: string; creator: string }
   branch?: string
 }
 export interface WorktreePolicy {
@@ -175,8 +179,21 @@ async function merged(root: string, head: string) {
   }
 }
 
+// A branch can be deleted and recreated at the very same commit. Pin the
+// unique identity used by worktree add, even after subsequent normal commits.
+async function sameCreation(root: string, ref: string, creator: string) {
+  const entries = await git(root, ['reflog', 'show', '--format=%ge', ref, '--'])
+  return entries.split('\n').includes(creator)
+}
+
 // Compare and delete, never reset a branch that moved after inspection.
-async function deleteMergedBranch(root: string, branch: string, head: string, creator?: string) {
+async function deleteMergedBranch(
+  root: string,
+  branch: string,
+  head: string,
+  creator?: string,
+  checkout?: WorktreeRef['checkout'],
+) {
   const ref = 'refs/heads/' + branch
   if (!(await merged(root, head)) || (await registrations(root)).some((row) => row.branch === ref))
     return false
@@ -186,6 +203,7 @@ async function deleteMergedBranch(root: string, branch: string, head: string, cr
     const entry = await git(root, ['reflog', 'show', '-1', '--format=%H %ge', ref, '--'])
     if (entry.trimEnd() !== head + ' ' + creator) return false
   }
+  if (checkout && !(await sameCreation(root, ref, checkout.creator))) return false
   await git(root, ['update-ref', '--no-deref', '-d', ref, head])
   return true
 }
@@ -433,8 +451,13 @@ export class WorkspaceWorktreeService {
           : commit
         if (this.policy.dependencies === 'readonly-copy') await dependencies(root, path, signal)
         signal?.throwIfAborted()
+        const directory =
+          this.policy.prefix === 'session-worktree-' && creator
+            ? workspaceDirectoryIdentity(path)
+            : undefined
         return {
           path,
+          ...(directory && creator ? { checkout: { directory, creator } } : {}),
           base: reviewed,
           ...(this.policy.prefix === 'bot-worktree-' ? { baseHead: commit } : {}),
           ...(branch ? { branch } : {}),
@@ -442,14 +465,21 @@ export class WorkspaceWorktreeService {
       } catch (error) {
         try {
           if (attached || (await registrations(root)).some((row) => row.path === path)) {
-            await git(root, [
-              'worktree',
-              'remove',
-              ...(this.policy.prefix === 'bot-worktree-' ? ['--force'] : []),
-              path,
-            ])
-          } else {
+            if (this.policy.prefix === 'bot-worktree-') {
+              await git(root, ['worktree', 'remove', '--force', path])
+            } else {
+              const { state, removable } = await this.inspectTree(root, {
+                path,
+                base: commit,
+                branch,
+              })
+              if (!removable || state.head !== commit) throw Error('隔离目录已变化')
+              await git(root, ['worktree', 'remove', path])
+            }
+          } else if (this.policy.prefix === 'bot-worktree-') {
             await rm(path, { recursive: true, force: true })
+          } else if (await statIfPresent(path)) {
+            await rmdir(path)
           }
         } catch (cleanup) {
           if (branch)
@@ -665,7 +695,7 @@ export class WorkspaceWorktreeService {
     // status trusts assume-unchanged (lowercase) and skip-worktree (S/s).
     // A fresh HEAD index sees the actual files without altering the user's flags.
     const entries = await git(path, ['ls-files', '-v', '-z'])
-    if (!/(?:^|\0)[a-zS] /.test(entries)) return []
+    if (!/(?:^|\0)[a-zS] /.test(entries)) return
     return this.withScratch(root, 'index', async (scratch) => {
       const env = { GIT_INDEX_FILE: join(scratch, 'index') }
       const config = ['-c', 'core.ignoreStat=false', '-c', 'core.sparseCheckout=false']
@@ -699,6 +729,7 @@ export class WorkspaceWorktreeService {
       merged: await merged(root, head),
       truncated: false,
     }
+    let hiddenFlags = false
     const overLimit = () => {
       if (state.dirty.length + state.ignored.length >= 1000) state.truncated = true
       return state.truncated
@@ -721,8 +752,9 @@ export class WorkspaceWorktreeService {
       }
       if (!state.truncated) {
         const hidden = await this.hiddenChanges(root, tree.path, head)
+        hiddenFlags = hidden !== undefined
         const seen = new Set(state.dirty)
-        for (const path of hidden) {
+        for (const path of hidden ?? []) {
           if (seen.has(path)) continue
           if (overLimit()) break
           state.dirty.push(path)
@@ -734,6 +766,7 @@ export class WorkspaceWorktreeService {
     }
     const removable =
       !occupied &&
+      !(hiddenFlags && this.policy.prefix === 'session-worktree-') &&
       !state.truncated &&
       !state.dirty.length &&
       !state.ignored.length &&
@@ -744,7 +777,11 @@ export class WorkspaceWorktreeService {
   async removeIf(
     root: string,
     tree: WorktreeRef,
-    decide: (state: WorktreeState) => { directory: boolean; branch: boolean },
+    decide: (state: WorktreeState) => {
+      directory: boolean
+      branch: boolean
+      current?: () => boolean
+    },
   ) {
     const target = { ...tree }
     return locked(root, async () => {
@@ -752,16 +789,29 @@ export class WorkspaceWorktreeService {
       const choice = decide(structuredClone(state))
       if (!choice.directory || !removable) return { state, directory: false, branch: false }
 
+      const { checkout } = target
+      if (
+        checkout &&
+        (!target.branch ||
+          !(await sameCreation(root, 'refs/heads/' + target.branch, checkout.creator)))
+      )
+        return { state, directory: false, branch: false }
       // The decision may have raced an external checkout, commit or ignored file.
       const { state: current, removable: stillSafe } = await this.inspectTree(root, target)
-      if (!stillSafe || current.head !== state.head || current.branch !== state.branch)
+      if (
+        !stillSafe ||
+        current.head !== state.head ||
+        current.branch !== state.branch ||
+        (checkout && checkout.directory !== workspaceDirectoryIdentity(target.path)) ||
+        choice.current?.() === false
+      )
         return { state: current, directory: false, branch: false }
       await git(root, ['worktree', 'remove', target.path])
       const branch = !!(
         choice.branch &&
         target.branch &&
         current.merged &&
-        (await deleteMergedBranch(root, target.branch, current.head))
+        (await deleteMergedBranch(root, target.branch, current.head, undefined, checkout))
       )
       return { state: current, directory: true, branch }
     })

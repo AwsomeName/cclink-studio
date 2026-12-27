@@ -582,6 +582,19 @@ function numberOrInfinity(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : Number.POSITIVE_INFINITY
 }
 
+async function hasConversationBody(dir: string, id: string) {
+  const file = conversationFilePath(dir, id)
+  for (const target of [file, file + '.bak']) {
+    try {
+      await lstat(target)
+      return true
+    } catch (error) {
+      if (!isMissingFileError(error)) throw error
+    }
+  }
+  return false
+}
+
 interface ConversationDeleted {
   workspaceKey: string | null
   ownerKey: string | null
@@ -2290,15 +2303,7 @@ export class WorkspaceStateService {
           this.getCentralConversationsDirPath(key),
           this.getProjectConversationsDirPath(path, ownerKey),
         ]) {
-          const file = conversationFilePath(dir, absentId)
-          for (const target of [file, file + '.bak']) {
-            if (
-              await lstat(target).catch((error) => {
-                if (!isMissingFileError(error)) throw error
-              })
-            )
-              return { section }
-          }
+          if (await hasConversationBody(dir, absentId)) return { section }
         }
         return { section, absent: true }
       }),
@@ -3518,6 +3523,12 @@ export class WorkspaceStateService {
       'agentConversations',
       nextIndex,
     )
+    // The previous attempt may have committed the index but failed to
+    // unlink the body. A successful retry still removes a real conversation.
+    const removedConversation =
+      deleteTargetId &&
+      (currentIndex?.conversationOrder.includes(deleteTargetId) ||
+        (await hasConversationBody(convDir, deleteTargetId)))
     const persisted = await input.persist(
       conversationsToWrite,
       deleteTargetId,
@@ -3528,9 +3539,6 @@ export class WorkspaceStateService {
     if (!persisted) {
       return withVersions(snapshotWithPartialConversations(current, nextIndex, nextInvolved))
     }
-    const removedIndexedConversation = Boolean(
-      deleteTargetId && currentIndex?.conversationOrder.includes(deleteTargetId),
-    )
     const finalIndexSnapshot = persisted.persistedSnapshot ?? nextIndexSnapshot
     const finalIndex = toStoredConversationIndex(finalIndexSnapshot.sections.agentConversations)
     this.recordPartialConversationWrite(
@@ -3541,11 +3549,11 @@ export class WorkspaceStateService {
       finalIndex,
       nextInvolved,
       persisted.source,
-      persisted.deletedFromDisk || removedIndexedConversation,
+      persisted.deletedFromDisk || !!removedConversation,
     )
     if (
       deleteTargetId &&
-      removedIndexedConversation &&
+      removedConversation &&
       !persisted.deletionIncomplete &&
       !finalIndex.conversationOrder.includes(deleteTargetId) &&
       finalIndex.activeConversationId !== deleteTargetId
