@@ -294,6 +294,7 @@ export interface AgentPanelViewModel {
   runtime: AgentPanelRuntime
   variant: AgentPanelVariant
   timelineKey: string
+  entryRead?: () => Promise<void> | undefined
   onCompletionViewed?: () => void
   onReachTop?: () => void
   header: AgentPanelHeaderModel
@@ -445,6 +446,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
     `${model.variant}:${model.timelineKey}`,
     timelineRevision,
     model.onReachTop,
+    { items: model.timeline, entryRead: model.entryRead },
   )
   useCompletionViewed(
     conversationScroll.listRef,

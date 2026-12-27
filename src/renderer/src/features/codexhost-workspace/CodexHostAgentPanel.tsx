@@ -1,3 +1,4 @@
+import { trackConversationEntry } from '../agent-conversations/conversation-entry'
 import { useToastStore } from '../../components/common/Toast'
 import { useHandoffTimeline } from './HostHandoff'
 import { codexHostNodes } from './codexhost-session-nodes'
@@ -119,7 +120,11 @@ export function useWorkspaceEntry(workspaceRef: RemoteWorkspaceRef, pinned = fal
     startCodexHostSessionSync()
     const store = useCodexHostSessionStore.getState()
     if (!pinned || !codexHostWorkspaceEntry(store, workspaceRef)?.data)
-      void store.loadWorkspace(workspaceRef, pinned)
+      void trackConversationEntry(
+        workspaceRefKey(workspaceRef),
+        null,
+        store.loadWorkspace(workspaceRef, pinned),
+      )
   }, [workspaceRef, pinned])
   return { entry, link: link ?? entry?.data?.link ?? 'idle' }
 }
@@ -172,8 +177,12 @@ export function CodexHostAgentPanel({
   useEffect(() => {
     if (id && hasCodexHostStream(link)) {
       const store = useCodexHostSessionStore.getState()
-      if (!store.views[id] && !store.awaitingRead[id] && !store.restoring[id])
-        void store.loadSession(id)
+      if (!store.awaitingRead[id] && !store.restoring[id])
+        void trackConversationEntry(
+          workspaceRefKey(workspaceRef),
+          id,
+          store.loadSession(id, !!store.views[id]),
+        )
     }
   }, [id, link])
   useEffect(() => {

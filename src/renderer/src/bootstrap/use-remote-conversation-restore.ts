@@ -1,5 +1,6 @@
+import { trackConversationEntry } from '../features/agent-conversations/conversation-entry'
 import { useEffect } from 'react'
-import { sameWorkspaceIdentity } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { useCclinkStore } from '../stores/cclink-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
 
@@ -14,7 +15,7 @@ export function installRemoteConversationRestore(): () => void {
     // CodexHost sessions are restored by their own service, never through CCLink (ADR 0045).
     if (ref.kind !== 'remote' || ref.transport !== 'cclink') return
 
-    void useCclinkStore
+    const read = useCclinkStore
       .getState()
       .initialize()
       .then(async () => {
@@ -26,6 +27,7 @@ export function installRemoteConversationRestore(): () => void {
       .catch((error: unknown) => {
         if (!disposed) console.warn('[RemoteConversationRestore] 远程历史加载失败:', error)
       })
+    void trackConversationEntry(workspaceRefKey(ref), null, read)
   }
 
   const unsubscribeWorkspace = useWorkspaceStore.subscribe((state, previous) => {

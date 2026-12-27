@@ -1,3 +1,4 @@
+import { conversationEntryRead } from '../../features/agent-conversations/conversation-entry'
 import {
   submissionMessage,
   type SubmissionPreview,
@@ -660,6 +661,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
           variant,
           timelineKey,
           timeline,
+          entryRead: () => conversationEntryRead(workspaceKey, workbenchSessionId),
           onCompletionViewed: session.onCompletionViewed,
           onReachTop: session.onReachTop,
           composer,

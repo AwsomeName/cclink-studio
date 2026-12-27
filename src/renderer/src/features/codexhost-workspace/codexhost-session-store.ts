@@ -1,3 +1,4 @@
+import { trackConversationEntry } from '../agent-conversations/conversation-entry'
 import {
   submissionPreview,
   submitConversationDraft,
@@ -1217,7 +1218,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     if (sessionId) {
       clearPendingRefresh(sessionId, true)
       if (afterSend) void get().readAfterSend(sessionId)
-      else void get().loadSession(sessionId)
+      else void trackConversationEntry(key, sessionId, get().loadSession(sessionId))
     }
   },
   localSends: {},

@@ -1,3 +1,4 @@
+import { trackConversationEntry } from '../../agent-conversations/conversation-entry'
 import { sessionPinCommand } from './session-pin-command'
 import { clearSessionPin, preparePinArchive } from '../../agent-conversations/session-pins'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
@@ -108,7 +109,11 @@ export function createRemoteThreadContextCommands(): Command[] {
         }
         useCclinkStore.getState().selectSession(session.id)
         const selected = useCclinkStore.getState().selectedSessionId
-        await useCclinkStore.getState().loadMessages(session.id)
+        await trackConversationEntry(
+          workspaceRefKey(workspaceTarget.ref),
+          session.id,
+          useCclinkStore.getState().loadMessages(session.id),
+        )
         if (
           isWorkspaceTargetCurrent(workspaceTarget) &&
           selected === useCclinkStore.getState().selectedSessionId &&

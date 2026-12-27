@@ -1,8 +1,9 @@
+import { trackConversationEntry } from '../agent-conversations/conversation-entry'
 import { parsePastedText } from '../agent-conversations/pasted-text'
 import { submissionPreview } from '../agent-conversations/conversation-submission'
 import { studioToolPermissions } from '../../components/agent-panel/studio-tool-permissions'
 import { useAgentStore } from '../../stores/agent-store'
-import { sameWorkspaceIdentity } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { useRemoteTerminalMounts } from '../agent-conversations/remote-terminal-mounts'
 import { useEffect, useMemo, useRef } from 'react'
 import type { CclinkRealtimeStatus } from '@shared/ipc/cclink'
@@ -287,7 +288,11 @@ export function RemoteAgentController({
   useEffect(() => {
     if (!activeSessionId) return
     if (sessionId) {
-      void loadMessages(activeSessionId)
+      void trackConversationEntry(
+        workspaceRefKey(workspaceRef),
+        activeSessionId,
+        loadMessages(activeSessionId),
+      )
       return
     }
     if (activeSessionId !== selectedSessionId) selectSession(activeSessionId)

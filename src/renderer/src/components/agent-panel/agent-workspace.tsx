@@ -1,3 +1,4 @@
+import { ConversationVisible } from '../../features/agent-conversations/use-conversation-scroll'
 import { attachAffairPanel } from '../../features/work-task/affair-panel'
 import { useContext } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -37,7 +38,9 @@ export function AgentWorkspace({
       <ConversationSaveFailureBanner />
       <div className="agent-workspace-body">
         <div className="agent-workspace-chat" hidden={listVisible} inert={listVisible}>
-          <AgentPanel variant={variant} />
+          <ConversationVisible.Provider value={!listVisible}>
+            <AgentPanel variant={variant} />
+          </ConversationVisible.Provider>
         </div>
         {listVisible && (
           <nav

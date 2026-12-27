@@ -1,24 +1,46 @@
 import {
+  createContext,
   useCallback,
+  useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type PointerEventHandler,
   type RefObject,
   type TouchEventHandler,
   type UIEventHandler,
   type WheelEventHandler,
 } from 'react'
+import { hasNewReply, lastReply, type ReplyPosition } from './conversation-entry'
+import type { AgentPanelTimelineItem } from '../../components/agent-panel/agent-panel-view'
+
+export const ConversationVisible = createContext(true)
+
+interface ConversationEntry {
+  items: AgentPanelTimelineItem[]
+  entryRead?: () => Promise<void> | undefined
+}
 
 const BOTTOM_THRESHOLD = 48
 const TOP_THRESHOLD = 120
 const WHEEL_LINE_HEIGHT = 16
 const scrollPositions = new Map<string, ConversationScrollPosition>()
 
-function hasScrollableAncestorUp(target: EventTarget | null, boundary: HTMLElement): boolean {
+function hasScrollableAncestor(
+  target: EventTarget | null,
+  boundary: HTMLElement,
+  deltaY: number,
+): boolean {
   let node =
     target instanceof Element ? target : target instanceof Node ? target.parentElement : null
   while (node && node !== boundary) {
-    if (node.scrollTop > 0 && node.scrollHeight > node.clientHeight) return true
+    if (
+      node.scrollHeight > node.clientHeight &&
+      (deltaY < 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight) &&
+      /auto|scroll/.test(getComputedStyle(node).overflowY || 'auto')
+    )
+      return true
     node = node.parentElement
   }
   return false
@@ -35,6 +57,7 @@ function isAnswering(element: HTMLDivElement): boolean {
 export interface ConversationScrollPosition {
   scrollTop: number
   atBottom: boolean
+  reply?: ReplyPosition
   anchor?: { id: string; offset: number; index: number }
 }
 
@@ -144,7 +167,16 @@ export function useConversationScroll(
   conversationKey: string,
   contentRevision: unknown,
   onReachTop?: () => void,
+  entry?: ConversationEntry,
 ): ConversationScrollController {
+  const active = useContext(ConversationVisible)
+  const reply = entry && lastReply(entry.items)
+  const latest = useRef({ entry, reply })
+  useLayoutEffect(() => {
+    latest.current = { entry, reply }
+  })
+  const activation = useRef<symbol | null>(null)
+  const [readComplete, setReadComplete] = useState<symbol>()
   const listRef = useRef<HTMLDivElement>(null)
   const onReachTopRef = useRef(onReachTop)
   onReachTopRef.current = onReachTop
@@ -156,40 +188,53 @@ export function useConversationScroll(
   const restoredKeyRef = useRef<string | null>(null)
   const restoringRef = useRef(false)
   const pendingRestoreTopRef = useRef<number | null>(null)
-  const userScrollIntentRef = useRef(false)
+  const userScrollIntentRef = useRef<'wheel' | 'direct' | false>(false)
   const userScrollTimerRef = useRef<number | null>(null)
   const restoreFrameRef = useRef<number | null>(null)
   const followFrameRef = useRef<number | null>(null)
+  const unmatchedScrollFrame = useRef<number | null>(null)
   const wheelFallbackFrameRef = useRef<number | null>(null)
   const pendingWheelFallbackRef = useRef<{
-    element: HTMLDivElement
     startScrollTop: number
-    deltaY: number
+    bottom: number
+    target: number
+    moved: boolean
   } | null>(null)
 
-  const moveTo = useCallback((element: HTMLDivElement, top: number) => {
-    element.scrollTop = top
-    settledTopRef.current = element.scrollTop
-    lastScrollTopRef.current = element.scrollTop
+  // Chromium may acknowledge a script write (both scroll and scrollend)
+  // before committing the same input on the compositor. Keep the displacement
+  // still outstanding, rather than assuming the next event is the native one.
+  const fallbackWrite = useRef<{ top: number; delta: number; nativeTarget?: number } | null>(null)
+
+  const clearUnmatchedScroll = useCallback(() => {
+    if (unmatchedScrollFrame.current !== null) cancelAnimationFrame(unmatchedScrollFrame.current)
+    unmatchedScrollFrame.current = null
   }, [])
+
+  const moveTo = useCallback(
+    (element: HTMLDivElement, top: number) => {
+      fallbackWrite.current = null
+      clearUnmatchedScroll()
+      element.scrollTop = top
+      settledTopRef.current = element.scrollTop
+      lastScrollTopRef.current = element.scrollTop
+    },
+    [clearUnmatchedScroll],
+  )
 
   const rememberPosition = useCallback(
     (element: HTMLDivElement) => {
-      if (restoringRef.current) return
+      if (restoringRef.current || restoredKeyRef.current !== conversationKey) return
       const intended = userScrollIntentRef.current
       const viewport = viewportRef.current
       // Keyboard scrolling, or a scrollbar held still for a while, has no recent
       // gesture. While reading, still move the anchor so that a later resize does
       // not jump back. Skip scrolls caused by restoring or by shrinking content.
       if (
-        !intended &&
-        (followsLatestRef.current ||
-          !element.clientHeight ||
-          !element.clientWidth ||
-          element.scrollTop === settledTopRef.current ||
-          (viewport &&
-            element.scrollHeight < viewport.scrollHeight &&
-            isConversationNearBottom(element)))
+        (!intended && followsLatestRef.current) ||
+        (viewport &&
+          element.scrollHeight < viewport.scrollHeight &&
+          isConversationNearBottom(element))
       )
         return
       // A layout-induced scroll can arrive before ResizeObserver, while a recent
@@ -199,14 +244,22 @@ export function useConversationScroll(
         (viewport.width !== element.clientWidth || viewport.height !== element.clientHeight)
       )
         return
+      if (
+        !element.clientHeight ||
+        !element.clientWidth ||
+        element.scrollTop === settledTopRef.current
+      )
+        return
+      activation.current = null
       const atBottom = isConversationNearBottom(element)
       const previousTop = lastScrollTopRef.current ?? element.scrollTop
       lastScrollTopRef.current = element.scrollTop
-      settledTopRef.current = null
+      settledTopRef.current = element.scrollTop
       pendingRestoreTopRef.current = null
       scrollPositions.set(conversationKey, {
         scrollTop: element.scrollTop,
         atBottom,
+        reply: latest.current.reply ?? scrollPositions.get(conversationKey)?.reply,
         anchor: atBottom ? undefined : readingAnchor(element),
       })
       followsLatestRef.current = atBottom
@@ -223,80 +276,31 @@ export function useConversationScroll(
     [conversationKey],
   )
 
-  const beginUserScroll = useCallback(() => {
-    if (restoreFrameRef.current !== null) cancelAnimationFrame(restoreFrameRef.current)
-    restoreFrameRef.current = null
-    restoringRef.current = false
-    userScrollIntentRef.current = true
-    if (userScrollTimerRef.current !== null) window.clearTimeout(userScrollTimerRef.current)
-    userScrollTimerRef.current = null
-    pendingRestoreTopRef.current = null
-    followsLatestRef.current = false
-  }, [])
+  const cancelWheel = useCallback(() => {
+    clearUnmatchedScroll()
+    fallbackWrite.current = null
+    if (wheelFallbackFrameRef.current !== null) cancelAnimationFrame(wheelFallbackFrameRef.current)
+    wheelFallbackFrameRef.current = null
+    pendingWheelFallbackRef.current = null
+  }, [clearUnmatchedScroll])
 
-  const handleWheel = useCallback<WheelEventHandler<HTMLDivElement>>(
-    (event) => {
-      if (event.defaultPrevented) return
-      const element = event.currentTarget
-      const deltaY = normalizeConversationWheelDelta(
-        event.deltaY,
-        event.deltaMode,
-        element.clientHeight,
-      )
-      if (deltaY === 0) return
-      beginUserScroll()
-      if (
-        deltaY < 0 &&
-        element.scrollTop <= TOP_THRESHOLD &&
-        !hasScrollableAncestorUp(event.target, element)
-      ) {
-        onReachTopRef.current?.()
-      }
-
-      const pending = pendingWheelFallbackRef.current
-      if (pending && pending.element === element && pending.startScrollTop === element.scrollTop) {
-        pending.deltaY += deltaY
-      } else {
-        pendingWheelFallbackRef.current = {
-          element,
-          startScrollTop: element.scrollTop,
-          deltaY,
-        }
-      }
-      if (wheelFallbackFrameRef.current !== null) return
-
-      wheelFallbackFrameRef.current = requestAnimationFrame(() => {
-        wheelFallbackFrameRef.current = null
-        const fallback = pendingWheelFallbackRef.current
-        pendingWheelFallbackRef.current = null
-        if (
-          !fallback ||
-          restoredKeyRef.current !== conversationKey ||
-          fallback.element.scrollTop !== fallback.startScrollTop
-        )
-          return
-        fallback.element.scrollTop = resolveConversationWheelFallbackScrollTop(
-          fallback.startScrollTop,
-          fallback.deltaY,
-          fallback.element,
-        )
-        // A wheel gesture at the bottom may emit no scroll event. Record the final
-        // position even then, so it does not accidentally disable latest-message following.
-        rememberPosition(fallback.element)
-      })
+  const beginUserScroll = useCallback(
+    (source: 'wheel' | 'direct' = 'direct') => {
+      if (source === 'direct') cancelWheel()
+      activation.current = null
+      if (restoreFrameRef.current !== null) cancelAnimationFrame(restoreFrameRef.current)
+      restoreFrameRef.current = null
+      restoringRef.current = false
+      userScrollIntentRef.current = source
+      if (userScrollTimerRef.current !== null) window.clearTimeout(userScrollTimerRef.current)
+      userScrollTimerRef.current = null
+      pendingRestoreTopRef.current = null
     },
-    [beginUserScroll, conversationKey, rememberPosition],
-  )
-
-  const handlePointerDown = useCallback<PointerEventHandler<HTMLDivElement>>(
-    (event) => {
-      const bounds = event.currentTarget.getBoundingClientRect()
-      if (event.clientX >= bounds.right - 18) beginUserScroll()
-    },
-    [beginUserScroll],
+    [cancelWheel],
   )
 
   const followLatest = useCallback(() => {
+    activation.current = null
     pendingRestoreTopRef.current = null
     followsLatestRef.current = true
     const element = listRef.current
@@ -304,6 +308,90 @@ export function useConversationScroll(
     moveTo(element, element.scrollHeight)
     scrollPositions.set(conversationKey, { scrollTop: element.scrollTop, atBottom: true })
   }, [conversationKey, moveTo])
+
+  const handleWheel = useCallback<WheelEventHandler<HTMLDivElement>>(
+    (event) => {
+      if (event.defaultPrevented || event.ctrlKey) return
+      const element = event.currentTarget
+      const deltaY = normalizeConversationWheelDelta(
+        event.deltaY,
+        event.deltaMode,
+        element.clientHeight,
+      )
+      if (deltaY === 0) return
+      activation.current = null
+      if (hasScrollableAncestor(event.target, element, deltaY)) return
+      if (!userScrollIntentRef.current) fallbackWrite.current = null
+      beginUserScroll('wheel')
+      if (
+        deltaY < 0 &&
+        element.scrollTop <= TOP_THRESHOLD &&
+        (lastScrollTopRef.current ?? 0) <= TOP_THRESHOLD
+      ) {
+        onReachTopRef.current?.()
+      }
+
+      const pending = pendingWheelFallbackRef.current
+      // Chromium can apply the delta on the compositor before dispatching wheel.
+      // Compare against the last settled position, not just the event-time value.
+      const start = lastScrollTopRef.current ?? element.scrollTop
+      const batch = pending ?? {
+        startScrollTop: start,
+        bottom: element.scrollHeight - element.clientHeight,
+        target: start,
+        moved: false,
+      }
+      batch.moved ||=
+        element.scrollTop !== batch.startScrollTop || unmatchedScrollFrame.current !== null
+      clearUnmatchedScroll()
+      batch.target = resolveConversationWheelFallbackScrollTop(batch.target, deltaY, element)
+      const write = fallbackWrite.current
+      if (write) {
+        if (write.delta * deltaY < 0 || (!pending && write.nativeTarget !== undefined))
+          fallbackWrite.current = null
+        else write.nativeTarget = batch.target
+      }
+      pendingWheelFallbackRef.current = batch
+      if (wheelFallbackFrameRef.current !== null) return
+
+      wheelFallbackFrameRef.current = requestAnimationFrame(() => {
+        wheelFallbackFrameRef.current = null
+        const fallback = pendingWheelFallbackRef.current
+        pendingWheelFallbackRef.current = null
+        if (!fallback || restoredKeyRef.current !== conversationKey || listRef.current !== element)
+          return
+        if (
+          !fallback.moved &&
+          element.scrollTop === fallback.startScrollTop &&
+          fallback.target !== element.scrollTop
+        ) {
+          element.scrollTop = fallback.target
+          const top = element.scrollTop
+          const delta = top - fallback.startScrollTop + (fallbackWrite.current?.delta ?? 0)
+          fallbackWrite.current = { top, delta }
+        }
+        // Output can grow between the input and this frame. Evaluate the
+        // user's bottom intent against the geometry that received the wheel.
+        if (
+          element.scrollHeight - element.clientHeight > fallback.bottom &&
+          fallback.bottom - element.scrollTop <= BOTTOM_THRESHOLD &&
+          !isAnswering(element)
+        ) {
+          followLatest()
+        } else rememberPosition(element)
+      })
+    },
+    [beginUserScroll, conversationKey, rememberPosition, followLatest, clearUnmatchedScroll],
+  )
+
+  const handlePointerDown = useCallback<PointerEventHandler<HTMLDivElement>>(
+    (event) => {
+      activation.current = null
+      const bounds = event.currentTarget.getBoundingClientRect()
+      if (event.clientX >= bounds.right - 18) beginUserScroll()
+    },
+    [beginUserScroll],
+  )
 
   const restoreReading = useCallback(
     (element: HTMLDivElement) => {
@@ -315,6 +403,34 @@ export function useConversationScroll(
     [conversationKey, moveTo],
   )
 
+  // Sample only the read already started by this navigation (including parent
+  // effects). Its completion is a one-shot boundary, never a timer or a revision.
+  useEffect(() => {
+    const token = activation.current
+    if (!active || !token) return
+    const started = latest.current.entry?.entryRead?.()
+    queueMicrotask(() => {
+      if (activation.current !== token) return
+      const read = latest.current.entry?.entryRead?.() ?? started
+      if (!read) return
+      void read.then(
+        () => {
+          if (activation.current === token) setReadComplete(token)
+        },
+        () => {
+          if (activation.current === token) activation.current = null
+        },
+      )
+    })
+  }, [active, conversationKey])
+
+  useLayoutEffect(() => {
+    if (!readComplete || readComplete !== activation.current) return
+    activation.current = null
+    const saved = scrollPositions.get(conversationKey)
+    if (entry && !saved?.atBottom && hasNewReply(saved?.reply, reply, entry.items)) followLatest()
+  }, [readComplete, conversationKey, followLatest])
+
   // The single response to any viewport or content size change.
   const syncLayout = useCallback(
     (element: HTMLDivElement) => {
@@ -323,6 +439,7 @@ export function useConversationScroll(
         height: element.clientHeight,
         scrollHeight: element.scrollHeight,
       }
+      if (pendingWheelFallbackRef.current) return
       settledTopRef.current = element.scrollTop
       if (
         restoredKeyRef.current !== conversationKey ||
@@ -342,7 +459,7 @@ export function useConversationScroll(
 
   useLayoutEffect(() => {
     const element = listRef.current
-    if (!element) return
+    if (!active || !element) return
 
     viewportRef.current = {
       width: element.clientWidth,
@@ -355,7 +472,16 @@ export function useConversationScroll(
       userScrollTimerRef.current = null
     }
     if (restoreFrameRef.current !== null) cancelAnimationFrame(restoreFrameRef.current)
-    const saved = scrollPositions.get(conversationKey)
+    const previous = scrollPositions.get(conversationKey)
+    const { entry, reply } = latest.current
+    const saved = entry && hasNewReply(previous?.reply, reply, entry.items) ? undefined : previous
+    activation.current = saved && !saved.atBottom && entry?.entryRead ? Symbol() : null
+    const keyDown = (event: KeyboardEvent) => {
+      activation.current = null
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key))
+        beginUserScroll()
+    }
+    element.addEventListener('keydown', keyDown, true)
     restoringRef.current = true
     pendingRestoreTopRef.current =
       saved && !saved.atBottom && !saved.anchor ? saved.scrollTop : null
@@ -366,7 +492,8 @@ export function useConversationScroll(
     // Two frames cover deferred workspace hydration without treating our own scroll as user intent.
     restoreFrameRef.current = requestAnimationFrame(() => {
       if (restoredKeyRef.current !== conversationKey) return
-      if (!isAnswering(element)) moveTo(element, readingTop(element, saved))
+      if (!isAnswering(element) && !followsLatestRef.current)
+        moveTo(element, readingTop(element, saved))
       restoreFrameRef.current = requestAnimationFrame(() => {
         if (restoredKeyRef.current !== conversationKey) return
         restoringRef.current = false
@@ -380,15 +507,20 @@ export function useConversationScroll(
     })
 
     return () => {
+      activation.current = null
+      restoredKeyRef.current = null
+      element.removeEventListener('keydown', keyDown, true)
+      cancelWheel()
+      if (userScrollTimerRef.current !== null) window.clearTimeout(userScrollTimerRef.current)
       if (restoreFrameRef.current !== null) {
         cancelAnimationFrame(restoreFrameRef.current)
         restoreFrameRef.current = null
       }
     }
-  }, [conversationKey, moveTo, syncLayout])
+  }, [active, conversationKey, moveTo, syncLayout, beginUserScroll, cancelWheel])
 
   useLayoutEffect(() => {
-    if (restoredKeyRef.current !== conversationKey) return
+    if (restoredKeyRef.current !== conversationKey || pendingWheelFallbackRef.current) return
     const pendingTop = pendingRestoreTopRef.current
     if (pendingTop !== null) {
       const element = listRef.current
@@ -408,7 +540,12 @@ export function useConversationScroll(
     }
     if (followFrameRef.current !== null) cancelAnimationFrame(followFrameRef.current)
     followFrameRef.current = requestAnimationFrame(() => {
-      if (restoredKeyRef.current !== conversationKey || !followsLatestRef.current) return
+      if (
+        restoredKeyRef.current !== conversationKey ||
+        !followsLatestRef.current ||
+        pendingWheelFallbackRef.current
+      )
+        return
       const element = listRef.current
       if (!element || isAnswering(element)) return
       moveTo(element, element.scrollHeight)
@@ -422,7 +559,7 @@ export function useConversationScroll(
         followFrameRef.current = null
       }
     }
-  }, [contentRevision, conversationKey, moveTo, restoreReading])
+  }, [active, contentRevision, conversationKey, moveTo, restoreReading])
 
   useLayoutEffect(() => {
     const element = listRef.current
@@ -458,23 +595,53 @@ export function useConversationScroll(
     }
   }, [conversationKey, syncLayout])
 
-  useLayoutEffect(
-    () => () => {
-      if (userScrollTimerRef.current !== null) window.clearTimeout(userScrollTimerRef.current)
-      if (wheelFallbackFrameRef.current !== null) {
-        cancelAnimationFrame(wheelFallbackFrameRef.current)
-      }
-      pendingWheelFallbackRef.current = null
-    },
-    [],
-  )
-
   return {
     listRef,
-    onScroll: (event) => rememberPosition(event.currentTarget),
+    onScroll: (event) => {
+      const element = event.currentTarget
+      const pending = pendingWheelFallbackRef.current
+      const write = fallbackWrite.current
+      if (write?.nativeTarget !== undefined) {
+        // Input overlapped an outstanding write. Either wheel can arrive first.
+        // Leave smooth movement alone unless their combined displacement matches.
+        const duplicate = resolveConversationWheelFallbackScrollTop(
+          write.nativeTarget,
+          write.delta,
+          element,
+        )
+        if (element.scrollTop === duplicate && duplicate !== write.nativeTarget) {
+          element.scrollTop = write.nativeTarget
+          fallbackWrite.current = null
+        }
+      } else if (write) {
+        const moved = element.scrollTop - write.top
+        if (!moved) return
+        if (moved * write.delta > 0) {
+          const duplicate = Math.sign(moved) * Math.min(Math.abs(moved), Math.abs(write.delta))
+          write.delta -= duplicate
+          if (!write.delta) fallbackWrite.current = null
+          element.scrollTop -= duplicate
+          if (duplicate === moved) return
+        }
+        fallbackWrite.current = null
+      }
+      if (pending) {
+        if (element.scrollTop !== pending.startScrollTop) pending.moved = true
+      } else if (
+        userScrollIntentRef.current !== 'direct' &&
+        element.scrollTop !== lastScrollTopRef.current &&
+        unmatchedScrollFrame.current === null
+      ) {
+        // A scroll notification itself can precede wheel in this input frame.
+        unmatchedScrollFrame.current = requestAnimationFrame(() => {
+          unmatchedScrollFrame.current = null
+        })
+      }
+      rememberPosition(element)
+    },
     onWheel: handleWheel,
     onPointerDown: handlePointerDown,
-    onTouchStart: beginUserScroll,
+    onTouchStart: () => beginUserScroll(),
     followLatest,
   }
 }
