@@ -1,0 +1,541 @@
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, sep } from 'node:path'
+import { expect, it, vi } from 'vitest'
+import type {
+  AgentOpenSessionRequest,
+  AgentOpenSessionResult,
+} from '../../shared/ipc/agent-session-open'
+import { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
+import { SessionOpenCoordinator } from '../agent/session-open-coordinator'
+import { hashText, WorkspaceWorktreeService } from '../git/workspace-worktree-service'
+import { withAuthorization } from '../mcp/modules/session/authorization-fixture'
+import { SessionWorktreeRegistry, type SessionWorktreeBinding } from './session-worktrees'
+
+function git(cwd: string, ...args: string[]) {
+  return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'M5a',
+      GIT_COMMITTER_NAME: 'M5a',
+      GIT_AUTHOR_EMAIL: 'test@example.org',
+      GIT_COMMITTER_EMAIL: 'test@example.org',
+    },
+  }).trim()
+}
+
+const sourceId = 'agent-1-parent'
+function request(root: string, worktree = 'test') {
+  const requestId = randomUUID()
+  const id = 'agent-' + requestId
+  const input = { projectRoot: root, sourceId, requestId, worktree }
+  const open = vi.fn(
+    async (): Promise<AgentOpenSessionResult> => ({
+      ok: true,
+      requestId,
+      sessionId: id,
+      mode: 'draft',
+    }),
+  )
+  return { id, requestId, input, open }
+}
+
+async function setup(home: string) {
+  const root = join(home, 'repo'),
+    data = join(home, 'data'),
+    parent = join(home, 'trees')
+  const directory = join(data, 'session-worktrees')
+  const file = (id: string) => join(directory, hashText(id) + '.json')
+  const read = (id: string): SessionWorktreeBinding => JSON.parse(readFileSync(file(id), 'utf8'))
+  const put = (id: string, value: unknown) => writeFileSync(file(id), JSON.stringify(value))
+  mkdirSync(data)
+  mkdirSync(root)
+  git(root, 'init', '-q', '-b', 'main')
+  writeFileSync(join(root, 'a'), 'one')
+  writeFileSync(join(root, '.gitignore'), '.env\nnode_modules/\n')
+  git(root, 'add', 'a', '.gitignore')
+  git(root, 'commit', '-qm', 'initial')
+  const head = git(root, 'rev-parse', 'HEAD')
+  const unused = vi.fn(async (_root: string, _id: string) => true)
+  async function restart() {
+    const state = new AgentRuntimeStateStore(join(data, 'state.json'))
+    await state.load()
+    const registry = new SessionWorktreeRegistry(data, state, { parent, unused })
+    await registry.load()
+    return { state, registry }
+  }
+  const { registry, state } = await restart()
+  async function create(name?: string) {
+    const { id, input, open } = request(root, name)
+    const result = await registry.create(input, open)
+    return { id, ...result }
+  }
+  return {
+    root,
+    home,
+    parent,
+    data,
+    directory,
+    file,
+    read,
+    put,
+    head,
+    restart,
+    unused,
+    registry,
+    state,
+    create,
+  }
+}
+
+// Keep teardown in the operation's own finally. A Vitest fixture can otherwise
+// remove the repo on timeout while an outstanding Git call is still settling.
+function test(
+  name: string,
+  use: (context: { repo: Awaited<ReturnType<typeof setup>> }) => Promise<void>,
+  timeout?: number,
+) {
+  it(
+    name,
+    async () => {
+      const home = realpathSync(mkdtempSync(join(tmpdir(), 'studio-m5a-')))
+      try {
+        const repo = await setup(home)
+        try {
+          await use({ repo })
+        } finally {
+          for (const row of git(repo.root, 'worktree', 'list', '--porcelain', '-z')
+            .split('\0\0')
+            .slice(1)
+            .filter(Boolean)) {
+            const path = row.split('\0')[0].slice('worktree '.length)
+            expect(path.startsWith(repo.parent + sep)).toBe(true)
+            git(repo.root, 'worktree', 'remove', '--force', path)
+          }
+        }
+      } finally {
+        vi.restoreAllMocks()
+        rmSync(home, { recursive: true, force: true })
+        expect(existsSync(home)).toBe(false)
+      }
+    },
+    timeout,
+  )
+}
+
+test('loads ready bindings with or without markers and isolates lost, mismatched or damaged registrations', async ({
+  repo,
+}) => {
+  const { registry, root, file, read, put, state, restart } = repo
+  expect(await registry.resolve(sourceId, root)).toEqual({ kind: 'unbound' })
+  const { id, tree } = await repo.create()
+  const binding = read(id)
+  expect(binding).toEqual({
+    version: 1,
+    conversationId: id,
+    projectRoot: root,
+    state: 'ready',
+    tree,
+    createdAt: expect.any(Number),
+  })
+  expect(statSync(file(id)).mode & 0o777).toBe(0o600)
+  expect(readdirSync(repo.directory)).toEqual([hashText(id) + '.json'])
+  await state.setWorktree(id, false)
+  const fresh = await restart()
+  expect(fresh.registry.isBound(id)).toBe(true)
+  expect(await fresh.registry.resolve(id, root)).toEqual({ kind: 'bound', tree, cwd: tree.path })
+  await state.setWorktree(id, true)
+  for (const phase of ['preparing', 'failed', 'releasing']) {
+    put(id, { ...binding, state: phase })
+    await expect((await restart()).registry.resolve(id, root)).rejects.toMatchObject({
+      reason: 'worktree',
+      message: expect.stringContaining(tree.path),
+    })
+    await expect(registry.resolve(id, root)).rejects.toThrow(tree.branch)
+  }
+  for (const change of [
+    { projectRoot: repo.home },
+    { conversationId: sourceId },
+    { tree: undefined },
+    { version: 2 },
+    { tree: { ...tree, branch: 'delegate/other' } },
+    { tree: { ...tree, path: root } },
+    { extra: 'bad' },
+  ]) {
+    put(id, { ...binding, ...change })
+    await expect(registry.resolve(id, root)).rejects.toMatchObject({ reason: 'worktree' })
+  }
+  writeFileSync(file(id), '{')
+  const other = (await restart()).registry
+  await expect(other.resolve(id, root)).rejects.toThrow('损坏')
+  expect(await other.resolve(sourceId, root)).toEqual({ kind: 'unbound' })
+  rmSync(file(id))
+  symlinkSync(join(repo.data, 'state.json'), file(id))
+  await expect(registry.resolve(id, root)).rejects.toThrow('损坏')
+  rmSync(file(id))
+  await expect((await restart()).registry.resolve(id, root)).rejects.toThrow(
+    '独立目录的登记已丢失，未在主目录运行',
+  )
+})
+
+test('rechecks real Git branch, working directory and project on every resolution', async ({
+  repo,
+}) => {
+  const { registry, root, home } = repo
+  const { id, tree } = await repo.create()
+  await expect(registry.resolve(id, home)).rejects.toMatchObject({ reason: 'worktree' })
+  git(tree.path, 'switch', '-q', '--detach')
+  await expect(registry.resolve(id, root)).rejects.toThrow('失效')
+  git(root, 'worktree', 'remove', tree.path)
+  await expect(registry.resolve(id, root)).rejects.toThrow('失效')
+})
+
+test('opens only after durable publication, then preserves the binding on failed or uncertain first submission', async ({
+  repo,
+}) => {
+  const { root, registry, state, read } = repo
+  await state.beginRun({ conversationId: sourceId, workspaceKey: root, runId: 'parent' })
+  const startStudioRun = vi.fn(async () => {
+    throw Error('提交结果不明')
+  })
+  const events: string[] = []
+  const open: SessionOpenCoordinator = new SessionOpenCoordinator({
+    worktrees: registry,
+    state: () => state,
+    bridge: () => ({ startStudioRun }) as never,
+    getWindow: () =>
+      ({
+        isDestroyed: () => false,
+        webContents: {
+          send: (_: string, req: AgentOpenSessionRequest) => {
+            const sessionId = 'agent-' + req.requestId
+            events.push(read(sessionId).state)
+            open.resolveOpenSession({
+              requestId: req.requestId,
+              ok: true,
+              mode: 'draft',
+              sessionId,
+            })
+          },
+        },
+      }) as never,
+  })
+  try {
+    for (const phase of ['prepare', 'start']) {
+      const { id, input, requestId } = request(root, phase)
+      const result = await open.requestOpenSession(
+        {
+          workspaceKey: root,
+          workspaceKind: 'local',
+          sourceConversationId: sourceId,
+          prompt: '提交',
+          harness: 'codex',
+          focus: false,
+          send: true,
+        },
+        {
+          requestId,
+          runId: phase,
+          check: vi.fn(),
+          withBinding: async (reserved, dispatch) => {
+            expect(reserved).toBe(requestId)
+            return (await registry.create(input, dispatch)).result
+          },
+          prepare: async () => {
+            events.push(phase)
+            if (phase === 'prepare') throw Error('启动前失败')
+          },
+        },
+      )
+      expect(result).toMatchObject({ ok: false, sessionId: id, mode: 'draft' })
+      expect(state.hasWorktree(id)).toBe(true)
+      expect((await registry.resolve(id, root)).kind).toBe('bound')
+    }
+    expect(events).toEqual(['ready', 'prepare', 'ready', 'start'])
+    expect(startStudioRun).toHaveBeenCalledOnce()
+  } finally {
+    open.dispose()
+  }
+})
+
+test('restarts after each creation boundary without starting AI, changing Git or falling back', async ({
+  repo,
+}) => {
+  const { root, state, registry, put, read, file, restart } = repo
+  const { id, input, open } = request(root)
+  const original = WorkspaceWorktreeService.prototype.create
+  const phases: string[] = []
+  async function interrupted(phase: string) {
+    const fresh = await restart()
+    expect(fresh.state.hasWorktree(id)).toBe(true)
+    await expect(fresh.registry.resolve(id, root)).rejects.toMatchObject({ reason: 'worktree' })
+    expect(open).not.toHaveBeenCalled()
+    phases.push(phase)
+  }
+  const mark = state.setWorktree.bind(state)
+  vi.spyOn(state, 'setWorktree').mockImplementation(async (key, bound) => {
+    await mark(key, bound)
+    if (bound && key === id && !existsSync(file(id))) await interrupted('marker')
+  })
+  vi.spyOn(WorkspaceWorktreeService.prototype, 'create').mockImplementationOnce(async function (
+    this: WorkspaceWorktreeService,
+    ...args
+  ) {
+    expect(read(id).state).toBe('preparing')
+    await interrupted('preparing')
+    const tree = await original.apply(this, args)
+    await interrupted('git')
+    expect(existsSync(tree.path)).toBe(true)
+    return tree
+  })
+  await registry.create(input, async () => {
+    const fresh = await restart()
+    expect((await fresh.registry.resolve(id, root)).kind).toBe('bound')
+    phases.push('ready')
+    return open()
+  })
+  expect(phases).toEqual(['marker', 'preparing', 'git', 'ready'])
+  expect(open).toHaveBeenCalledOnce()
+  put(id, { ...read(id), state: 'preparing' })
+  const fresh = await restart()
+  expect(read(id).state).toBe('preparing')
+  const next = request(root, 'next')
+  await fresh.registry.create(next.input, next.open)
+  expect(existsSync(file(id))).toBe(false)
+  expect(fresh.state.hasWorktree(id)).toBe(false)
+  expect(git(root, 'branch', '--list', 'delegate/test')).toBe('')
+})
+
+test('uses a durable project cache, excludes dependencies and uses the initiator HEAD unless overridden', async ({
+  repo,
+}) => {
+  const { root, parent, head, registry } = repo
+  writeFileSync(join(root, 'a'), 'dirty')
+  mkdirSync(join(root, 'node_modules'))
+  const { tree, id, warning } = await repo.create('Ab.d_1-2')
+  expect(tree.branch).toBe('delegate/Ab.d_1-2')
+  expect(tree.path.startsWith(join(parent, hashText(root).slice(0, 12), 'session-worktree-'))).toBe(
+    true,
+  )
+  expect(tree.base).toBe(head)
+  expect(existsSync(join(tree.path, 'node_modules'))).toBe(false)
+  expect(readFileSync(join(tree.path, 'a'), 'utf8')).toBe('one')
+  expect(warning).toContain('未提交的改动不在新目录中')
+  expect(warning).toContain('node_modules')
+  git(tree.path, 'commit', '-qm', 'second', '--allow-empty')
+  const commit = git(tree.path, 'rev-parse', 'HEAD')
+  for (const base of [undefined, 'main']) {
+    const { input, open } = request(root, base ?? 'nested')
+    const nested = await registry.create({ ...input, base, sourceId: id }, open)
+    expect(nested.tree.base).toBe(base ? head : commit)
+  }
+})
+
+test('rejects invalid parameters, unborn or non-root repositories and rolls back a failed checkout', async ({
+  repo,
+}) => {
+  const { root, registry, state, home } = repo
+  const { input, open, id } = request(root)
+  const child = join(root, 'sub'),
+    empty = join(home, 'empty')
+  mkdirSync(child)
+  mkdirSync(empty)
+  git(empty, 'init', '-q')
+  for (const change of [
+    ...['', '../bad', '-option', 'a..b', 'end.', 'a.lock', 'x'.repeat(49), 'foo/bar', 'a\nb'].map(
+      (worktree) => ({ worktree }),
+    ),
+    { worktree: undefined, base: 'main' },
+    { reuseSession: true },
+    { base: '--help' },
+    { base: 'no-commit' },
+    { projectRoot: home },
+    { projectRoot: child },
+    { projectRoot: empty },
+    { sourceId: 'owner-test' },
+    { requestId: '../a' },
+  ]) {
+    await expect(registry.create({ ...input, ...change }, open)).rejects.toMatchObject({
+      reason: 'worktree',
+    })
+    expect(state.hasWorktree(id)).toBe(false)
+    expect(existsSync(repo.file(id))).toBe(false)
+  }
+  expect(open).not.toHaveBeenCalled()
+  expect(git(root, 'branch', '--list', 'delegate/*')).toBe('')
+  expect(git(root, 'worktree', 'list')).not.toContain('session-worktree-')
+})
+
+test('compensates only an explicit refusal, protecting dirty, ignored, unmerged and moved heads', async ({
+  repo,
+}) => {
+  const { root, registry, state, file, read } = repo
+  git(root, 'switch', '-qc', 'other')
+  git(root, 'commit', '--allow-empty', '-qm', 'not merged')
+  git(root, 'switch', '-q', 'main')
+  for (const name of ['clean', 'unmerged', 'modified', 'untracked', 'ignored', 'moved']) {
+    const { id, input, requestId } = request(root, name)
+    const { tree } = await registry.create(
+      { ...input, base: name === 'unmerged' ? 'other' : 'main' },
+      async () => {
+        const path = read(id).tree!.path
+        if (name === 'modified') writeFileSync(join(path, 'a'), 'user')
+        if (name === 'untracked') writeFileSync(join(path, 'extra'), 'user')
+        if (name === 'ignored') writeFileSync(join(path, '.env'), 'local')
+        if (name === 'moved') git(path, 'commit', '--allow-empty', '-qm', 'unrelated')
+        return { requestId, ok: false, code: 'CREATE_FAILED' }
+      },
+    )
+    expect(existsSync(file(id))).toBe(false)
+    expect(state.hasWorktree(id)).toBe(false)
+    expect(existsSync(tree.path)).toBe(!['clean', 'unmerged'].includes(name))
+    expect(!!git(root, 'branch', '--list', tree.branch)).toBe(name !== 'clean')
+  }
+}, 30000)
+
+test('fences timed-out drafts, retries only idle failed trees on next creation, never on startup', async ({
+  repo,
+}) => {
+  const { root, registry, state, read, restart } = repo
+  const trees: { id: string; tree: NonNullable<SessionWorktreeBinding['tree']> }[] = []
+  repo.unused.mockResolvedValue(false)
+  for (const name of ['clean', 'dirty', 'active', 'draft']) {
+    const { id, input, requestId } = request(root, name)
+    const { tree } = await registry.create(input, async () => {
+      if (name !== 'clean') writeFileSync(join(read(id).tree!.path, '.env'), 'preserve')
+      return { requestId, ok: false, code: 'TIMEOUT' }
+    })
+    expect(read(id).state).toBe('failed')
+    expect(state.hasWorktree(id)).toBe(true)
+    expect(existsSync(tree.path)).toBe(name !== 'clean')
+    trees.push({ id, tree })
+  }
+  for (const { tree } of trees.slice(1)) rmSync(join(tree.path, '.env'))
+  repo.unused.mockClear().mockImplementation(async (_, id) => id !== trees[3].id)
+  const fresh = await restart()
+  expect(repo.unused).not.toHaveBeenCalled()
+  for (const { id } of trees)
+    await expect(fresh.registry.resolve(id, root)).rejects.toMatchObject({ reason: 'worktree' })
+  expect(existsSync(trees[1].tree.path)).toBe(true)
+  await fresh.state.beginRun({ conversationId: trees[2].id, runId: 'active', workspaceKey: root })
+  const next = request(root, 'next')
+  await fresh.registry.create(next.input, next.open)
+  expect(existsSync(trees[1].tree.path)).toBe(false)
+  expect(existsSync(trees[2].tree.path)).toBe(true)
+  expect(existsSync(trees[3].tree.path)).toBe(true)
+  expect(repo.unused).toHaveBeenCalledTimes(2)
+  expect(fresh.state.hasWorktree(trees[1].id)).toBe(true)
+  await expect(fresh.registry.resolve(trees[1].id, root)).rejects.toThrow('失效')
+}, 30000)
+
+test('serializes duplicate names and the last slot, counting inherited directories only once', async ({
+  repo,
+}) => {
+  const { root, registry } = repo
+  const first = await Promise.allSettled([repo.create('same'), repo.create('same')])
+  expect(first.map((item) => item.status)).toEqual(['fulfilled', 'rejected'])
+  expect(first[1]).toMatchObject({
+    reason: { reason: 'worktree', message: expect.stringContaining('换名') },
+  })
+  if (first[0].status !== 'fulfilled') throw Error('missing first checkout')
+  const { id, tree } = first[0].value
+  const child = 'agent-2-branch'
+  for (let i = 0; i < 2; i++)
+    expect(await registry.inherit(id, child, root)).toMatchObject({ kind: 'bound', cwd: tree.path })
+  for (let i = 2; i <= 7; i++) await repo.create('tree' + i)
+  const last = await Promise.allSettled([repo.create('eighth'), repo.create('ninth')])
+  expect(last.map((item) => item.status)).toEqual(['fulfilled', 'rejected'])
+  expect(last[1]).toMatchObject({
+    reason: { reason: 'worktree', message: expect.stringContaining('8') },
+  })
+  expect(git(root, 'branch', '--list', 'delegate/*').split('\n')).toHaveLength(8)
+  await registry.releaseInherited(child, root)
+  await registry.releaseInherited(child, root)
+  expect((await registry.resolve(child, root)).kind).toBe('unbound')
+  await expect(registry.releaseInherited(id, root)).rejects.toThrow('最后一个')
+  expect(await registry.resolve(id, root)).toMatchObject({ kind: 'bound', cwd: tree.path })
+}, 30000)
+
+it('keeps the M3b start schema and refuses premature parameters through the real authorization broker', () =>
+  withAuthorization(async (f) => {
+    for (const mode of ['full', 'strict', 'auto', 'full'] as const) {
+      const token = await f.nextTurn(mode)
+      const start = (await f.inventory(token)).find((t) => t.name === 'studio_delegate_start') as {
+        name: string
+        inputSchema: { properties: object }
+      }
+      expect(Object.keys(start.inputSchema.properties).sort()).toEqual([
+        'harness',
+        'reuseSession',
+        'task',
+        'timeoutMs',
+        'wait',
+        'watch',
+      ])
+      expect(JSON.stringify(start)).not.toContain('worktree')
+      f.decide('allow')
+      const before = await f.effects()
+      for (const extra of [{ worktree: 'valid' }, { base: 'main' }, { requestId: randomUUID() }])
+        expect(
+          await f.call(token, 'studio_delegate_start', { task: 'test', ...extra }),
+        ).toMatchObject({ code: 'INVALID_INPUT' })
+      expect(await f.effects()).toEqual({ ...before, executed: before.executed + 3 })
+    }
+  }))
+
+test('keeps the marker and withdraws stale ready state if a timeout cannot be persisted', async ({
+  repo,
+}) => {
+  const { root, registry, state, file, read, restart } = repo
+  const { id, input, requestId } = request(root)
+  let path = ''
+  await expect(
+    registry.create(input, async () => {
+      path = read(id).tree!.path
+      vi.spyOn(
+        registry as unknown as { write: (binding: SessionWorktreeBinding) => Promise<void> },
+        'write',
+      ).mockRejectedValueOnce(Error('disk full'))
+      return { ok: false, requestId, code: 'TIMEOUT' }
+    }),
+  ).rejects.toMatchObject({ reason: 'worktree' })
+  expect(state.hasWorktree(id)).toBe(true)
+  expect(existsSync(file(id))).toBe(false)
+  expect(existsSync(path)).toBe(true)
+  await expect((await restart()).registry.resolve(id, root)).rejects.toThrow('登记已丢失')
+})
+
+test('rolls back a failed ready publication without dispatch and refuses to replay a published request', async ({
+  repo,
+}) => {
+  const { root, registry, state, file } = repo
+  const { id, input, open } = request(root)
+  const store = registry as unknown as { write: (binding: SessionWorktreeBinding) => Promise<void> }
+  const write = store.write.bind(store)
+  vi.spyOn(store, 'write').mockImplementationOnce(write).mockRejectedValueOnce(Error('disk full'))
+  await expect(registry.create(input, open)).rejects.toMatchObject({ reason: 'worktree' })
+  expect(open).not.toHaveBeenCalled()
+  expect(state.hasWorktree(id)).toBe(false)
+  expect(existsSync(file(id))).toBe(false)
+  expect(git(root, 'branch', '--list', 'delegate/test')).toBe('')
+  await registry.create(input, open)
+  await expect(registry.create(input, open)).rejects.toMatchObject({ reason: 'worktree' })
+  expect(open).toHaveBeenCalledOnce()
+}, 30000)

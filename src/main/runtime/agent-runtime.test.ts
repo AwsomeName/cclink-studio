@@ -33,6 +33,7 @@ vi.mock('electron', () => ({
 }))
 
 import { createRuntimeState } from './app-runtime'
+import { SessionOpenCoordinator } from '../agent/session-open-coordinator'
 import { bootstrapAgentRuntime, shutdownAgentRuntime } from './agent-runtime'
 
 describe('bootstrapAgentRuntime', () => {
@@ -57,6 +58,15 @@ describe('bootstrapAgentRuntime', () => {
 
   it('starts the local Agent with a resolved runtime when Playwright and ADB are unavailable', async () => {
     const runtime = createRuntimeState(true)
+    const load = vi.fn(async () => {
+      expect(runtime.agentRuntimeStateStore?.getSession('agent-default')).toBeNull()
+      await Promise.resolve()
+      expect(mocks.AgentBridge).not.toHaveBeenCalled()
+    })
+    runtime.sessionOpenCoordinator = new SessionOpenCoordinator({
+      getWindow: () => runtime.mainWindow,
+      worktrees: { load } as never,
+    })
     runtime.mainWindow = {} as never
     runtime.toolHost = {} as never
     runtime.permissionManager = {} as never
@@ -73,6 +83,7 @@ describe('bootstrapAgentRuntime', () => {
 
     await bootstrapAgentRuntime(runtime)
 
+    expect(load).toHaveBeenCalledOnce()
     expect(mocks.AgentBridge).toHaveBeenCalledWith(
       runtime.mainWindow,
       null,

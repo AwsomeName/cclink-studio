@@ -17,6 +17,7 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
     join(app.getPath('userData'), 'agent-runtime', 'state.json'),
   )
   await runtime.agentRuntimeStateStore.load()
+  await runtime.sessionOpenCoordinator?.worktrees?.load()
 
   if (
     runtime.mainWindow &&

@@ -232,3 +232,51 @@ it('returns all reservations on synchronous window failure and timeout, ignoring
     open.dispose()
   }
 })
+
+it('reserves the main-issued id before binding and rechecks authorization before notifying the window', async () => {
+  const { fixture } = await import('../session-delegation/local-test-fixture')
+  const { randomUUID } = await import('node:crypto')
+  const { open, c, startStudioRun } = await fixture()
+  const opened = vi.spyOn(open, 'resolveOpenSession')
+  const request = {
+    workspaceKind: 'local',
+    workspaceKey: c.path,
+    sourceConversationId: c.id,
+    send: true,
+    focus: false,
+    prompt: '检查',
+    harness: 'codex',
+  } as const
+  const requestId = randomUUID()
+  const prepare = vi.fn(async () => {})
+  try {
+    const result = await open.requestOpenSession(request, {
+      requestId,
+      runId: 'child',
+      check: vi.fn(),
+      prepare,
+      withBinding: async (reserved, dispatch) => {
+        expect(reserved).toBe(requestId)
+        expect(opened).not.toHaveBeenCalled()
+        return dispatch()
+      },
+    })
+    expect(result).toMatchObject({ requestId, sessionId: 'agent-' + requestId, mode: 'started' })
+    expect(prepare).toHaveBeenCalledWith('agent-' + requestId, 'child')
+    await expect(
+      open.requestOpenSession(request, {
+        runId: 'next',
+        check: vi.fn(),
+        prepare,
+        withBinding: async (_, dispatch) => {
+          open.disableLocal()
+          return dispatch()
+        },
+      }),
+    ).rejects.toThrow()
+    expect(opened).toHaveBeenCalledOnce()
+    expect(startStudioRun).toHaveBeenCalledOnce()
+  } finally {
+    open.dispose()
+  }
+})

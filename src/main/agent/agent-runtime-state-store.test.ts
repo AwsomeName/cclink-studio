@@ -126,3 +126,70 @@ describe('AgentRuntimeStateStore', () => {
     })
   })
 })
+
+it('keeps worktree markers across native switches, history eviction and concurrent writes', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'studio-agent-runtime-state-'))
+  temporaryDirectories.push(directory)
+  const file = join(directory, 'state.json')
+  const id = 'agent-1-child'
+  const runs = Array.from({ length: 500 }, (_, i) => ({
+    conversationId: i ? 'agent-2-other' : id,
+    runId: String(i),
+    workspaceKey: '/project',
+    status: 'succeeded',
+    startedAt: i,
+    updatedAt: i,
+    completedAt: i,
+  }))
+  await writeFile(file, JSON.stringify({ schemaVersion: 1, runs, sessions: [] }))
+  const store = new AgentRuntimeStateStore(file)
+  await store.load()
+  expect(store.hasWorktree(id)).toBe(false)
+  await Promise.all([
+    store.setWorktree(id, true),
+    store.beginRun({ conversationId: 'agent-2-other', runId: '500', workspaceKey: '/project' }),
+    store.setWorktree('agent-3-child', true),
+    store.rememberSession({
+      conversationId: id,
+      sessionId: 'native',
+      workspaceKey: '/project',
+      runtimeBindingKey: 'codex',
+      compatibilityFingerprint: 'a'.repeat(64),
+      updatedAt: 1,
+    }),
+  ])
+  await store.clearSession(id)
+  await store.clearConversation(id)
+  const restored = new AgentRuntimeStateStore(file)
+  await restored.load()
+  expect(restored.latestRunId(id)).toBeUndefined()
+  expect(restored.getSession(id)).toBeNull()
+  expect(restored.hasWorktree(id)).toBe(true)
+  expect(restored.hasWorktree('agent-3-child')).toBe(true)
+  await Promise.all([restored.setWorktree(id, false), restored.clearConversation(id)])
+  expect(JSON.parse(await readFile(file, 'utf8')).worktreeConversations).toEqual(['agent-3-child'])
+})
+
+it('publishes marker changes only after successful persistence', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'studio-agent-runtime-state-'))
+  temporaryDirectories.push(directory)
+  const file = join(directory, 'state.json')
+  const store = new AgentRuntimeStateStore(file)
+  await store.load()
+  const id = 'agent-1-test'
+  await store.setWorktree(id, true)
+  await rm(file)
+  await rename(directory, directory + '-moved')
+  try {
+    await writeFile(directory, 'offline')
+    await expect(store.setWorktree(id, false)).rejects.toThrow()
+    await expect(store.setWorktree('agent-2-test', true)).rejects.toThrow()
+    expect(store.hasWorktree(id)).toBe(true)
+    expect(store.hasWorktree('agent-2-test')).toBe(false)
+  } finally {
+    await rm(directory, { force: true })
+    await rename(directory + '-moved', directory)
+  }
+  await store.clearConversation(id)
+  expect(JSON.parse(await readFile(file, 'utf8')).worktreeConversations).toEqual([id])
+})

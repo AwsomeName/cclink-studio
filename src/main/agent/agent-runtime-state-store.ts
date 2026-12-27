@@ -23,6 +23,7 @@ interface AgentRuntimeStateSnapshot {
   schemaVersion: 1
   runs: AgentRuntimeRunRecord[]
   sessions: TrustedAgentSessionRecord[]
+  worktreeConversations?: string[]
 }
 
 function runKey(conversationId: string, runId: string): string {
@@ -42,6 +43,7 @@ export class AgentRuntimeStateStore {
   // Transient predictions participate in cancellation, never in history or its capacity.
   private readonly transient = new Set<string>()
   private readonly sessions = new Map<string, TrustedAgentSessionRecord>()
+  private worktreeConversations = new Set<string>()
   private writeQueue: Promise<void> = Promise.resolve()
   private loaded = false
 
@@ -68,6 +70,7 @@ export class AgentRuntimeStateStore {
     }
 
     if (!snapshot) return
+    for (const id of snapshot.worktreeConversations ?? []) this.worktreeConversations.add(id)
     const now = Date.now()
     let repaired = false
     for (const stored of snapshot.runs.slice(-MAX_RUNS)) {
@@ -239,6 +242,17 @@ export class AgentRuntimeStateStore {
     return record ? structuredClone(record) : null
   }
 
+  hasWorktree(id: string): boolean {
+    this.assertLoaded()
+    return this.worktreeConversations.has(id)
+  }
+
+  // Independent of native sessions, run history and their eviction policies.
+  setWorktree(id: string, bound: boolean): Promise<void> {
+    this.assertLoaded()
+    return this.persist({ id, bound })
+  }
+
   clearSession(conversationId: string): Promise<void> {
     this.assertLoaded()
     const previous = this.sessions.get(conversationId)
@@ -276,8 +290,8 @@ export class AgentRuntimeStateStore {
     }
   }
 
-  private persist(): Promise<void> {
-    if (!this.filePath) return Promise.resolve()
+  private persist(marker?: { id: string; bound: boolean }): Promise<void> {
+    if (!this.filePath && !marker) return Promise.resolve()
     const snapshot: AgentRuntimeStateSnapshot = {
       schemaVersion: SCHEMA_VERSION,
       runs: [...this.runs]
@@ -286,17 +300,30 @@ export class AgentRuntimeStateStore {
       sessions: [...this.sessions.values()].map((record) => structuredClone(record)),
     }
     const operation = this.writeQueue.then(async () => {
-      await mkdir(dirname(this.filePath!), { recursive: true, mode: 0o700 })
-      const temporaryPath = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`
-      await writeFile(temporaryPath, JSON.stringify(snapshot, null, 2), {
-        encoding: 'utf8',
-        mode: 0o600,
-      })
-      await chmod(temporaryPath, 0o600)
-      await rename(temporaryPath, this.filePath!)
+      // Apply deltas in commit order. A failed marker update must not leak
+      // into a run snapshot that was queued while the write was in flight.
+      const ids = new Set(this.worktreeConversations)
+      if (marker) {
+        if (marker.bound) ids.add(marker.id)
+        else ids.delete(marker.id)
+      }
+      if (ids.size) snapshot.worktreeConversations = [...ids]
+      if (this.filePath) await this.writeSnapshot(this.filePath, snapshot)
+      this.worktreeConversations = ids
     })
     this.writeQueue = operation.catch(() => undefined)
     return operation
+  }
+
+  private async writeSnapshot(file: string, snapshot: AgentRuntimeStateSnapshot): Promise<void> {
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    const temporaryPath = `${file}.${process.pid}.${randomUUID()}.tmp`
+    await writeFile(temporaryPath, JSON.stringify(snapshot, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    })
+    await chmod(temporaryPath, 0o600)
+    await rename(temporaryPath, file)
   }
 }
 
@@ -308,7 +335,10 @@ function normalizeSnapshot(value: unknown): AgentRuntimeStateSnapshot | null {
   const sessions = Array.isArray(candidate.sessions)
     ? candidate.sessions.filter(isTrustedSessionRecord)
     : []
-  return { schemaVersion: SCHEMA_VERSION, runs, sessions }
+  const worktreeConversations = Array.isArray(candidate.worktreeConversations)
+    ? candidate.worktreeConversations.filter((id) => typeof id === 'string' && id.length > 0)
+    : []
+  return { schemaVersion: SCHEMA_VERSION, runs, sessions, worktreeConversations }
 }
 
 function isAgentRuntimeRunRecord(value: unknown): value is AgentRuntimeRunRecord {

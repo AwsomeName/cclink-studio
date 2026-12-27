@@ -15,6 +15,7 @@ import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import { toLocalRuntimeBinding } from '../../shared/ipc/agent-session-open'
 import type { AgentBridge } from './agent-bridge'
 import type { AgentRuntimeStateStore } from './agent-runtime-state-store'
+import type { SessionWorktreeRegistry } from '../session-delegation/session-worktrees'
 import type { AgentSendMessageContext } from './message-context'
 import type { LocalWorkspaceRef } from '../../shared/workspace-ref'
 import type { BrowserWindow } from 'electron'
@@ -32,6 +33,7 @@ interface PendingOpenSession {
 }
 
 export interface SessionOpenCoordinatorOptions {
+  worktrees?: SessionWorktreeRegistry
   getWindow: () => BrowserWindow | null
   bridge?: () => AgentBridge | null
   state?: () => AgentRuntimeStateStore | null
@@ -86,7 +88,9 @@ export class SessionOpenCoordinator {
 
   readonly wake: DelegationWake
   readonly records: DelegationRecords
+  readonly worktrees?: SessionWorktreeRegistry
   constructor(private readonly options: SessionOpenCoordinatorOptions) {
+    this.worktrees = options.worktrees
     this.records = new DelegationRecords(
       options.recordsFile,
       (parent, runId) => options.state?.()?.getRun(parent, runId)?.status === 'succeeded',
@@ -228,6 +232,12 @@ export class SessionOpenCoordinator {
   async requestOpenSession(
     input: Omit<AgentOpenSessionRequest, 'requestId'>,
     delegation?: {
+      // Main-only reservation. Never accept an id from the IPC payload.
+      requestId?: ReturnType<typeof randomUUID>
+      withBinding?: (
+        requestId: string,
+        open: () => Promise<AgentOpenSessionResult>,
+      ) => Promise<AgentOpenSessionResult>
       runId: string
       prepare: (id: string, turn: string) => Promise<void>
       check: () => void
@@ -252,7 +262,7 @@ export class SessionOpenCoordinator {
         message: '无法核验发起方的项目或身份',
       }
     if (!input.send || !input.prompt?.trim()) return this.open(input)
-    const requestId = randomUUID()
+    const requestId = delegation?.requestId ?? randomUUID()
     const runId = delegation?.runId ?? 'run-' + randomUUID()
     const caller = {
       id: input.sourceConversationId,
@@ -268,7 +278,20 @@ export class SessionOpenCoordinator {
     })
     let result: AgentOpenSessionResult
     try {
-      result = await this.open(input, requestId)
+      result = delegation?.withBinding
+        ? await delegation.withBinding(requestId, () => {
+            signal.throwIfAborted()
+            delegation.check()
+            const current = this.options.state?.()?.getActiveRun(caller.id)
+            if (
+              current?.runId !== caller.runId ||
+              current.status !== 'running' ||
+              current.workspaceKey !== caller.path
+            )
+              throw new DelegationRefusal('source', '发起会话或本轮项目授权已变化')
+            return this.open(input, requestId)
+          })
+        : await this.open(input, requestId)
     } catch (error) {
       slot.release()
       throw error
@@ -409,6 +432,8 @@ export class SessionOpenCoordinator {
     input: Omit<AgentOpenSessionRequest, 'requestId'>,
     requestId = randomUUID(),
   ): Promise<AgentOpenSessionResult> {
+    if (this.pending.has(requestId))
+      throw new DelegationRefusal('overlap', '会话打开请求已在处理中')
     const window = this.options.getWindow()
     if (!window || window.isDestroyed()) {
       return Promise.resolve({

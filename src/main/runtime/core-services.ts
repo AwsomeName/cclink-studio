@@ -81,6 +81,7 @@ import { PermissionManager } from '../mcp/permission'
 import { McpClientManager } from '../mcp/client-manager'
 import { registerAgentIpc } from '../ipc/agent-ipc'
 import { SessionOpenCoordinator } from '../agent/session-open-coordinator'
+import { SessionWorktreeRegistry } from '../session-delegation/session-worktrees'
 import { issuePersonalSpaceAccess } from '../agent/personal-space-access'
 import { isUpdateFinalizing } from '../../shared/update'
 import { registerUpdaterIpc } from '../ipc/updater-ipc'
@@ -763,6 +764,22 @@ export async function bootstrapMainProcessServices(
       protectedRoots: [app.getPath('userData')],
     })
   const sessionOpenCoordinator = new SessionOpenCoordinator({
+    worktrees: new SessionWorktreeRegistry(
+      app.getPath('userData'),
+      runtime.agentRuntimeStateStore!,
+      {
+        unused: async (root, id) => {
+          const owner = runtime.localIdentityService?.currentOwnerKey
+          const coordinator = runtime.sessionOpenCoordinator
+          if (!owner || !coordinator || !runtime.workspaceStateService) return false
+          if ((await coordinator.indexed(root, [id])).has(id)) return false
+          return (
+            (await coordinator.inspect(id, root)) === null &&
+            runtime.localIdentityService?.currentOwnerKey === owner
+          )
+        },
+      },
+    ),
     indexed: async (root, ids) => {
       const owner = runtime.localIdentityService?.currentOwnerKey
       if (!owner || !runtime.workspaceStateService) return new Set()
