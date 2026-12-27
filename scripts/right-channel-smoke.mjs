@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Project Bot navigation, single desk header and a pre-0048 title, in an isolated Electron profile.
+import assert from 'node:assert/strict'
 import { openBotList } from './sidebar-entry-lib.mjs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -12,9 +13,7 @@ const step = (name, detail = {}) => {
   observed.push({ name, ...detail })
   console.log('✓ ' + name)
 }
-const assert = (value, message) => {
-  if (!value) throw new Error(message)
-}
+
 const shot = (name) => s.page.screenshot({ path: join(root, name + '.png') })
 
 try {
@@ -27,16 +26,13 @@ try {
     !(await page.locator('[data-agent-channel-button]').count()),
     '顶栏仍有会话 | Bot 频道切换',
   )
-  // ADR 0048 §4：顶栏右侧 Bot 列表只是左栏 Bot 列表的开关。
-  const topBots = page.getByRole('group', { name: 'Bot 操作' })
-  const topList = topBots.locator('[data-bot-list-button]')
-  const topNew = topBots.getByRole('button', { name: '新建 Bot', exact: true })
+  const topList = page.getByRole('button', { name: '主机 Bot', exact: true })
   const toolbar = page.locator('.app-topbar-right')
   for (const selector of [
-    '.app-topbar-bot-actions + .app-topbar-agent-actions',
-    '[data-bot-list-button] + [aria-label="Bot 面板"] + .app-topbar-bot-new',
+    '[aria-label="主机 Bot"] + #host-bot-preview + .app-topbar-agent-actions',
     '.app-topbar-conversation-list + .app-topbar-conversation-current + .app-topbar-new',
-    '.wx-entry + .app-topbar-settings + .cclink-account-trigger + .app-topbar-bot-actions',
+    '.app-topbar-settings ~ .cclink-account-trigger',
+    '.wx-entry',
   ]) {
     assert(await toolbar.locator(selector).isVisible(), '顶栏分组或按钮顺序错误 ' + selector)
   }
@@ -51,7 +47,9 @@ try {
     await page.waitForFunction((w) => innerWidth === w, width)
     assert(
       await toolbar.evaluate((bar) => {
-        const buttons = Array.from(bar.querySelectorAll('button'))
+        const buttons = Array.from(bar.querySelectorAll('button')).filter(
+          (b) => b.getClientRects().length,
+        )
         let last = bar.getBoundingClientRect().left
         return buttons.every((button) => {
           const { left, right, width, height } = button.getBoundingClientRect()
@@ -65,16 +63,13 @@ try {
   }
   await toolbar.locator('.cclink-account-trigger').focus()
   await page.keyboard.press('Tab')
-  assert(await topList.evaluate((el) => el === document.activeElement), '账号后应聚焦 Bot 列表')
+  assert(await topList.evaluate((el) => el === document.activeElement), '账号后应聚焦主机 Bot')
   step('微信、设置、账号在 Bot 和对话之前，键盘顺序一致，紧凑窗口下保持独立点击区域')
   await topList.click()
-  await list.waitFor()
-  assert((await topList.getAttribute('aria-pressed')) === 'true', '顶栏 Bot 列表未按下')
-  assert((await page.locator('.own-bot-list').count()) === 1, '顶栏另建了第二份 Bot 列表')
-  await topList.click()
-  await list.waitFor({ state: 'hidden' })
-  assert((await topList.getAttribute('aria-pressed')) === 'false', '再点未收起 Bot 列表')
-  step('顶栏右侧 Bot 列表按钮开合左栏同一份 Bot 列表')
+  await page.locator('#host-bot-preview').waitFor()
+  assert.equal(await list.count(), 0)
+  await page.keyboard.press('Escape')
+  step('主机 Bot 仅打开 V2 说明')
   await openBotList(page)
   await list.getByText('本项目还没有 Bot。').waitFor()
   await list.getByRole('button', { name: '新建 Bot' }).click()
@@ -123,9 +118,21 @@ try {
         target === chatButton ? workspace.locator('.conversation-edit-title') : sessions
       await content.waitFor()
       await entry.click()
-      await content.waitFor({ state: 'hidden' })
-      assert((await target.getAttribute('aria-pressed')) === 'false', '后台面板仍显示选中')
-      await target.click()
+      if (await entry.evaluate((el) => el.classList.contains('app-topbar-settings'))) {
+        // ADR 0094 gives Settings its own Agent. Return to the project before
+        // checking the original conversation/list selection.
+        await page.locator('.settings-nav-item').first().waitFor()
+        await page.getByRole('button', { name: '返回工作台', exact: true }).click()
+        await page.locator('.settings-nav-item').first().waitFor({ state: 'hidden' })
+        await page.locator('#workspace-sidebar').waitFor()
+        assert.equal(await page.locator('.bot-list').count(), 0)
+        // The project restores chat mode. Reopen its transient list on demand.
+        if ((await target.getAttribute('aria-pressed')) !== 'true') await target.click()
+      } else {
+        await content.waitFor({ state: 'hidden' })
+        assert((await target.getAttribute('aria-pressed')) === 'false', '后台面板仍显示选中')
+        await target.click()
+      }
       await content.waitFor()
       assert((await target.getAttribute('aria-pressed')) === 'true', '返回时误收起原面板')
     }
@@ -311,7 +318,7 @@ try {
   await page.getByRole('button', { name: '刷新交办' }).click()
   await nav.click()
   assert(!(await topList.getByRole('status').count()), '导航重复提醒')
-  await topList.click()
+  await openBotList(page)
   const blockedBot = list.locator('[data-owner-contact="' + oldId + '"]')
   await blockedBot.click()
   await header
@@ -367,7 +374,11 @@ try {
   await page.getByRole('button', { name: '交办', exact: true }).click()
   const scope = page.getByRole('group', { name: '交办范围' })
   await scope.getByText('本项目交办 (0)').waitFor()
-  await scope.getByRole('combobox', { name: '按 Bot' }).selectOption({ label: botName })
+  assert.equal(
+    await scope.getByRole('combobox', { name: '按 Bot' }).count(),
+    0,
+    '空交办不应显示 Bot 筛选',
+  )
   await total.waitFor()
   await total.click()
   await scope.getByText('本项目交办 (0)').waitFor()
@@ -394,12 +405,7 @@ try {
       '项目失效后仍可新建 Bot',
     )
     const before = await list.locator('[data-owner-contact]').count()
-    await topNew.click()
-    await page
-      .locator('.toast')
-      .filter({ hasText: /项目目录不可用/ })
-      .first()
-      .waitFor()
+    assert.equal(await toolbar.getByRole('button', { name: '新建 Bot' }).count(), 0)
     await list.waitFor()
     assert(
       (await list.locator('[data-owner-contact]').count()) === before,
@@ -408,23 +414,23 @@ try {
   } finally {
     await rename(offline, path)
   }
-  step('项目目录失效后保留 Bot 面板，说明原因并禁用新建；顶栏新建同样拒绝')
+  step('项目目录失效后保留 Bot 面板，说明原因并禁用新建；顶栏无新建入口')
 
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await list.locator('[data-owner-contact]').first().waitFor()
   const rowsBefore = await list.locator('[data-owner-contact]').count()
-  await topNew.click()
+  await list.getByRole('button', { name: '新建 Bot', exact: true }).click()
   await list.locator('[data-owner-contact]').nth(rowsBefore).waitFor()
   await desk.waitFor()
   const topBotName = await desk.locator('.own-desk-who b').innerText()
-  assert(topBotName && topBotName !== botName, '顶栏新建没有打开新 Bot 主聊天')
+  assert(topBotName && topBotName !== botName, '旧版管理新建没有打开新 Bot 主聊天')
   await desk
     .getByText(new RegExp('所在项目：' + path.split('/').pop()))
     .first()
     .waitFor()
   await list.locator('[data-owner-contact]').filter({ hasText: topBotName }).waitFor()
   await shot('3-topbar-new-bot')
-  step('顶栏新建 Bot 建在当前项目并打开它的主聊天')
+  step('旧版管理新建 Bot 建在当前项目并打开它的主聊天')
 
   await page.evaluate(async () => {
     const api = window.cclinkStudio.workspaceState
@@ -460,20 +466,17 @@ try {
     '远程仍可新建本地 Bot',
   )
   assert(!(await remotePanel.locator('[data-owner-contact]').count()), '远程项目列出了本机 Bot')
-  await page
-    .getByRole('group', { name: 'Bot 操作' })
-    .getByRole('button', { name: '新建 Bot', exact: true })
-    .click()
-  await page
-    .locator('.toast')
-    .filter({ hasText: /远程项目暂不支持运行本地 Bot/ })
-    .first()
-    .waitFor()
+  assert.equal(
+    await page.locator('.app-topbar-right').getByRole('button', { name: '新建 Bot' }).count(),
+    0,
+  )
   assert(!(await remotePanel.locator('[data-owner-contact]').count()), '远程项目顶栏建了本机 Bot')
-  step('打开离线 CodexHost 项目，仍可进入 Bot 面板查看原因，新建保持禁用，顶栏新建同样拒绝')
+  step('打开离线 CodexHost 项目，仍可进入 Bot 面板查看原因，新建保持禁用，顶栏无新建入口')
 
   await page.locator('[data-project-nav-button]').click()
-  await page.getByRole('button', { name: '交办', exact: true }).click()
+  const remoteHandoffs = page.getByRole('button', { name: '交办', exact: true })
+  assert(await remoteHandoffs.isDisabled(), '远程项目允许打开本地交办')
+  assert.equal(await remoteHandoffs.getAttribute('title'), '远程项目暂不支持运行本地交办')
   const handoffs = page.locator('.own-exec-tree')
   assert(!(await handoffs.locator('[data-select-affair]').count()), '远程项目列出了本机交办')
   await page.getByRole('button', { name: /^后台工作 · 1 待决/ }).click()

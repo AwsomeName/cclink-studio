@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { botId } from '../bot-supervisor/bot-supervisor-types'
+import { botId, botSlotsSchema } from '../bot-supervisor/bot-supervisor-types'
 import { botSupervisorIpc, type BotResult } from './bot-supervisor'
 import { bindIpcParser, ipcArgs, type IpcInvokeDefinition } from './contract'
 import { absolutePathSchema, boundedIdentifierSchema, boundedTextSchema } from './input-schema'
@@ -27,6 +27,7 @@ const task = project.extend({ taskId: botId, expectedHash: hash })
 export const botSupervisorIpcContracts = {
   snapshot: bind(botSupervisorIpc.snapshot, project.partial({ projectId: true })),
   setEnabled: bind(botSupervisorIpc.setEnabled, project.extend({ enabled: z.boolean() })),
+  setSlots: bind(botSupervisorIpc.setSlots, project.extend({ slots: botSlotsSchema })),
   exclude: bind(botSupervisorIpc.exclude, project),
   create: bind(
     botSupervisorIpc.create,
@@ -44,7 +45,7 @@ export const botSupervisorIpcContracts = {
     botSupervisorIpc.command,
     task
       .extend({
-        action: z.enum(['start', 'pause', 'resume', 'instruction', 'drop']),
+        action: z.enum(['start', 'pause', 'resume', 'instruction', 'drop', 'rebuild']),
         instruction: boundedTextSchema(12000).trim().min(1).optional(),
       })
       .refine((v) => (v.action === 'instruction') === (v.instruction !== undefined)),

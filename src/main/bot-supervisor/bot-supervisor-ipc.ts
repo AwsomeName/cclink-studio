@@ -64,6 +64,9 @@ export function registerBotSupervisorIpc(options: {
   registerTrustedIpcContract(botSupervisorIpcContracts.setEnabled, guard, (e, i) =>
     access(e, i, (p) => runtime.setEnabled(p, i.enabled)),
   )
+  registerTrustedIpcContract(botSupervisorIpcContracts.setSlots, guard, (e, i) =>
+    access(e, i, (p) => runtime.setSlots(p, i.slots)),
+  )
   registerTrustedIpcContract(botSupervisorIpcContracts.exclude, guard, (e, i) =>
     access(e, i, (p) => p.store.excludeFromGit()),
   )

@@ -9,6 +9,7 @@ import { invokeIpcContract } from './ipc-contract-client'
 export const botSupervisorApi: BotSupervisorApiContract = {
   snapshot: (input) => invokeIpcContract(botSupervisorIpc.snapshot, input),
   setEnabled: (input) => invokeIpcContract(botSupervisorIpc.setEnabled, input),
+  setSlots: (input) => invokeIpcContract(botSupervisorIpc.setSlots, input),
   exclude: (input) => invokeIpcContract(botSupervisorIpc.exclude, input),
   create: (input) => invokeIpcContract(botSupervisorIpc.create, input),
   confirmTask: (input) => invokeIpcContract(botSupervisorIpc.confirmTask, input),

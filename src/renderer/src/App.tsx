@@ -85,6 +85,7 @@ import {
   PersonalMemoryPanel,
   usePersonalMemoryPendingBadge,
 } from './features/personal-memory/PersonalMemoryPanel'
+import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { HostBotTopbarEntry } from './features/bot-supervisor/HostBotTopbarEntry'
 import { BotSupervisionTaskView } from './features/bot-supervisor/BotSupervisionTaskView'
 import { BotContext, useBotSupervisor } from './features/bot-supervisor/use-bot-supervisor'
@@ -407,9 +408,32 @@ function MainLayout(): React.ReactElement {
   const centerAgentAside =
     (inSettings || inMemory) && agentPanelMode === 'center' && !hubWorkspace && !inHosts
   const agentYields = useAppPageStore((s) => settingsAgentYields(s, viewportWidth))
+  const fixedBotSpace = useFixedSpacesStore(
+    (s) =>
+      activeWorkspaceRef.kind === 'local' && isFixedSpacePath(s.spaces, activeWorkspaceRef.path),
+  )
+  const botWorkspace =
+    (!fixedBotSpace && standardProject) || activeWorkspaceRef.kind === 'remote'
+      ? activeWorkspaceRef
+      : null
+  // A legacy "bots" layout can restore the supervisor even in a fixed space.
+  useLayoutEffect(() => {
+    if (
+      workspaceReady &&
+      !workspaceSwitching &&
+      !workspaceLoading &&
+      activePanel === 'project-bot' &&
+      !botWorkspace
+    )
+      useUIStore.getState().showProjectNav()
+  }, [workspaceReady, workspaceSwitching, workspaceLoading, activePanel, botWorkspace])
   const supervising =
-    activePanel === 'project-bot' && sidebarVisible && appPage === 'workbench' && !ownCenter
-  const supervisor = useBotSupervisor('project', supervising ? activeWorkspaceRef : null)
+    !!botWorkspace &&
+    activePanel === 'project-bot' &&
+    sidebarVisible &&
+    appPage === 'workbench' &&
+    !ownCenter
+  const supervisor = useBotSupervisor('project', botWorkspace)
   const agentCovered = supervising || searchAgentOpen || agentYields
   const agentInRight =
     !agentCovered && (agentPanelMode === 'right' || (ownCenter && agentPanelMode === 'center'))

@@ -1423,6 +1423,24 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     }
   })
 
+  it.each(['workspace', 'readonly'] as const)(
+    'denies the host Bot data directory on Claude %s runs',
+    async (workspaceAccess) => {
+      const { backend } = createBackendFixture(undefined, '/project')
+      await backend.sendMessage('督导', {
+        conversationId: 'bot-worker-test',
+        workspaceAccess,
+        workspaceDeniedRoots: ['/private/app/bot'],
+      })
+      expect(getLastQueryParams().options.sandbox).toMatchObject({
+        allowUnsandboxedCommands: false,
+        filesystem: {
+          denyRead: ['/private/app/bot'],
+          denyWrite: expect.arrayContaining(['/private/app/bot']),
+        },
+      })
+    },
+  )
   it('denies parent alternatives and unresolved search roots for both desk search tools', async () => {
     const project = await realpath(await mkdtemp(join(tmpdir(), 'desk-search-')))
     try {

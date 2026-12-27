@@ -1,3 +1,4 @@
+import { HardwareToolModule } from '../mcp/modules/hardware'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -94,6 +95,7 @@ describe.each([
     bridge = new AgentBridge(window, null, host, manager, {} as never, null, {
       getWorkspacePath: () => root,
       runtimeStateStore: new AgentRuntimeStateStore(),
+      botDataRoot: join(root, 'data', 'bot'),
       apiKey: 'configured',
       claudeCodePath: process.execPath,
     })
@@ -130,6 +132,7 @@ describe.each([
     expect(selected).toBe(type)
     expect(o.allowedTools).toBeUndefined()
     expect(o.verifiedBotWorker).toBe(true)
+    expect(o.workspaceDeniedRoots).toEqual([join(root, 'data', 'bot')])
     expect(o.permissionMode).toBe(permission)
     expect(o.machineAccess).toBeUndefined()
     const context: ToolExecutionContext = {
@@ -192,6 +195,48 @@ describe.each([
     host.setModuleEnabled('fixture', false)
     expect(await list()).toEqual([])
     expect((await call('editor_write')).isError).toBe(true)
+  })
+  it('uses the host grant after takeover and enforces nested paths and hardware roots during dispatch', async () => {
+    const write = vi.fn(),
+      scan = vi.fn()
+    const hardware = new HardwareToolModule({
+      writeProductionReportMarkdown: write,
+      scanWorkspace: scan,
+    } as never)
+    host.registerModule(hardware)
+    const { context, call } = await turn('full')
+    expect(host.hasFullLocalAccess(context)).toBe(false)
+    const outside = join(root, '..', 'main')
+    for (const name of ['hardware_scan_project', 'hardware_write_production_report']) {
+      expect((await call(name, { workspacePath: outside })).isError).toBe(true)
+      await expect(hardware.execute(name, { workspacePath: outside }, context)).rejects.toThrow(
+        '工作目录',
+      )
+    }
+    expect(write).not.toHaveBeenCalled()
+    expect(scan).not.toHaveBeenCalled()
+    await call('hardware_scan_project', { workspacePath: root })
+    expect(scan).toHaveBeenCalledWith(root)
+    for (const params of [
+      { inputPath: outside },
+      { packagePath: outside },
+      { scenes: [{ assetPath: outside }] },
+    ]) {
+      expect((await call('editor_write', { filePath: file(), ...params })).isError).toBe(true)
+    }
+    await bridge.sendMessage('本人接管', id, {
+      workspaceRef: { kind: 'local', path: root },
+      interactiveLocalMessage: true,
+    })
+    const human = capture.mock.calls.at(-1)![1]
+    expect(human.workspaceAccess).toBeUndefined()
+    expect(
+      host.hasFullLocalAccess({
+        ...context,
+        workspaceAccess: human.workspaceAccess,
+        permissionMode: human.permissionMode,
+      }),
+    ).toBe(true)
   })
   it('rejects escapes and readonly writes even under full, and isolates every decision', async () => {
     const { call, context } = await turn('full')

@@ -108,6 +108,33 @@ it('keeps host and remote views disconnected and explains the V2 entry', async (
   expect(el.textContent).toContain('V2 即将推出')
   expect(api.snapshot).not.toHaveBeenCalled()
 })
+it('does not subscribe to a disabled project', async () => {
+  model.enabled = false
+  await act(async () => root.render(<Harness />))
+  expect(api.onChanged).not.toHaveBeenCalled()
+})
+it('offers takeover of a blocked worker, shows file diagnostics and only offers rebuild for missing trees', async () => {
+  model.stages = {}
+  model.tasks = [
+    {
+      file: 'task.bot.md',
+      hash: 'version',
+      readOnly: false,
+      document: { ...doc, status: 'blocked' },
+    },
+  ]
+  model.diagnostics.issues = [
+    { file: 'SOUL.md', code: 'SECRET_DETECTED_IN_DECLARATIVE_FILE', line: 2, message: '疑似凭证' },
+  ]
+  await act(async () => root.render(<Harness />))
+  expect(el.textContent).toContain('SOUL.md 第 2 行')
+  await click('跳入接管')
+  expect(api.command).toHaveBeenCalledWith(expect.objectContaining({ action: 'pause' }))
+  model = { ...model, sessions: [{ ...model.sessions[0], treeMissing: true }] }
+  await act(async () => notify({ scope: 'project', projectId: 'project' }))
+  expect(el.textContent).toContain('重建隔离目录并恢复')
+  expect(el.textContent).not.toContain('跳入接管')
+})
 it('only monitors the selected project, pauses before takeover and removes subscriptions', async () => {
   await act(async () => root.render(<Harness />))
   expect(el.textContent).toContain('0 Token')

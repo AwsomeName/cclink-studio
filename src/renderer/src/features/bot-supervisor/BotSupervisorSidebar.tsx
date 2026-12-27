@@ -1,3 +1,5 @@
+import { handoffLabels, localHandoffKindSchema } from '@shared/agent-handoff'
+import { botSlotsSchema } from '@shared/bot-supervisor/bot-supervisor-types'
 import React from 'react'
 import { useUIStore } from '../../stores/ui-store'
 import { useAgentStore } from '../../stores/agent-store'
@@ -26,6 +28,7 @@ function openSession(id: string, workspace: Parameters<typeof selectProjectConve
 export function BotSupervisorSidebar() {
   const { workspace, snapshot, api, project, task, session, run, busy, select } = useSupervisor()
   const { groups } = useProjectSessions(workspace ?? { kind: 'global' })
+  const slots = snapshot?.slots ?? { worker: 'codex', decision: 'codex' }
   const chats = useAgentStore((s) => s.conversations)
   if (!workspace || workspace.kind !== 'local')
     return <div className="bot-ui bot-list">项目 Bot · 仅限本地项目</div>
@@ -65,6 +68,31 @@ export function BotSupervisorSidebar() {
       </header>
       {snapshot?.enabled ? (
         <>
+          {(['worker', 'decision'] as const).map((key) => (
+            <label key={key}>
+              {key === 'worker' ? '工作算力位' : '决策算力位'}
+              <select
+                value={slots[key]}
+                disabled={busy}
+                onChange={(e) => {
+                  const next = botSlotsSchema.parse({ ...slots, [key]: e.target.value })
+                  void run(
+                    () => api.setSlots({ ...project, slots: next }),
+                    '算力位已保存，新会话生效，已有会话保持原算力位',
+                  )
+                }}
+              >
+                {(key === 'worker'
+                  ? localHandoffKindSchema
+                  : botSlotsSchema.shape.decision
+                ).options.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {handoffLabels[kind]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
           <div className="bot-actions">
             <button onClick={() => openRule('SOUL.md')}>SOUL.md</button>
             <button onClick={() => openRule('记忆/工作规则.md')}>记忆 / 工作规则</button>

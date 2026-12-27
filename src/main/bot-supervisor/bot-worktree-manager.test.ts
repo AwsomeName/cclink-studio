@@ -1,5 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import {
+  cpSync,
+  symlinkSync,
+  readlinkSync,
+  readdirSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -78,6 +82,18 @@ it('git apply --check refuses conflicting edits without partially applying other
   expect(existsSync(join(root, 'other'))).toBe(false)
   await manager.remove(root, tree)
 })
+it('fingerprints in-place writes independently of ignored ledgers and dependency folders', async () => {
+  const before = await manager.fingerprint(root)
+  for (const name of ['Bot', 'node_modules', '.cclink-studio']) {
+    mkdirSync(join(root, name))
+    writeFileSync(join(root, name, 'data'), 'ignored')
+  }
+  expect(await manager.fingerprint(root)).toBe(before)
+  writeFileSync(join(root, '.git/info/exclude'), '/Bot/\n/node_modules/\n/.cclink-studio/\n')
+  expect(await manager.fingerprint(root)).toBe(before)
+  writeFileSync(join(root, 'a'), 'fixed')
+  expect(await manager.fingerprint(root)).not.toBe(before)
+})
 it('rejects unsafe cache locations', async () => {
   for (const path of [root, join(home, 'data')])
     await expect(new BotWorktreeManager(path, join(home, 'data')).create(root)).rejects.toThrow(
@@ -102,6 +118,15 @@ it.skipIf(process.platform !== 'darwin')(
       (await manager.verify(root, tree, ['echo bad > a'], new AbortController().signal))[0]
         .exitCode,
     ).not.toBe(0)
+    const [network] = await manager.verify(
+      root,
+      tree,
+      [
+        `node -e "require('node:net').connect(1,'127.0.0.1').on('error',e=>process.exit(e.code==='EPERM'||e.code==='EACCES'?0:1))"`,
+      ],
+      new AbortController().signal,
+    )
+    expect(network.exitCode, network.detail).toBe(0)
     await manager.remove(root, tree)
   },
 )
@@ -128,4 +153,99 @@ it.skipIf(process.platform !== 'darwin')(
     await manager.remove(root, tree)
   },
   30000,
+)
+
+it('inherits only merged changes across steps and refuses drift before dispatch', async () => {
+  const first = await manager.create(root)
+  writeFileSync(join(first.path, 'a'), 'fixed\n')
+  writeFileSync(join(first.path, 'added'), 'one\n')
+  const approved = await manager.merge(
+    root,
+    first,
+    (await manager.diff(root, first)).revision,
+    () => {},
+  )
+  await manager.remove(root, first)
+  const next = await manager.create(root, undefined, approved)
+  expect(readFileSync(join(next.path, 'b'), 'utf8')).toBe('second\n')
+  expect(readFileSync(join(next.path, 'added'), 'utf8')).toBe('one\n')
+  expect(readFileSync(join(next.path, 'a'), 'utf8')).toBe('fixed\n')
+  writeFileSync(join(next.path, 'added'), 'two\n')
+  writeFileSync(join(next.path, 'sum.test.js'), 'ok\n')
+  const diff = await manager.diff(root, next)
+  expect(diff.files.map((f) => f.path)).toEqual(['added', 'sum.test.js'])
+  const latest = await manager.merge(root, next, diff.revision, () => {})
+  await manager.remove(root, next)
+  expect(readFileSync(join(root, 'added'), 'utf8')).toBe('two\n')
+  expect(git('diff', '--cached')).toBe('')
+  writeFileSync(join(root, 'a'), 'manual\n')
+  await expect(manager.create(root, undefined, latest)).rejects.toThrow()
+  expect(git('worktree', 'list')).not.toContain('detached')
+})
+
+it.skipIf(process.platform !== 'darwin')(
+  'runs real pnpm Vitest and incremental tsc offline, without writing outputs into the tree',
+  async () => {
+    const tree = await manager.create(root)
+    try {
+      // Copy only the locally installed pnpm closure used by these two commands.
+      const dest = join(tree.path, 'node_modules')
+      mkdirSync(join(dest, '.bin'), { recursive: true })
+      const visited = new Set<string>()
+      function copy(name: string) {
+        const src = realpathSync(name)
+        const dir = src.split('/node_modules/.pnpm/')[1]?.split('/')[0]
+        if (!dir || visited.has(dir)) return
+        visited.add(dir)
+        const pkg = join(process.cwd(), 'node_modules/.pnpm', dir)
+        cpSync(pkg, join(dest, '.pnpm', dir), { recursive: true, verbatimSymlinks: true })
+        for (const dep of readdirSync(join(pkg, 'node_modules'), {
+          recursive: true,
+          withFileTypes: true,
+        })) {
+          if (dep.isSymbolicLink() && existsSync(join(dep.parentPath, dep.name)))
+            copy(join(dep.parentPath, dep.name))
+        }
+      }
+      for (const bin of ['vitest', 'tsc']) {
+        const name = bin === 'tsc' ? 'typescript' : bin
+        copy('node_modules/' + name)
+        symlinkSync(readlinkSync('node_modules/' + name), join(dest, name))
+        cpSync('node_modules/.bin/' + bin, join(dest, '.bin', bin))
+      }
+      writeFileSync(
+        join(tree.path, 'package.json'),
+        JSON.stringify({
+          name: 'offline',
+          scripts: {
+            'typecheck:node':
+              'tsc --incremental --noEmit --tsBuildInfoFile out/test.tsbuildinfo && test -s out/test.tsbuildinfo',
+          },
+        }),
+      )
+      writeFileSync(
+        join(tree.path, 'tsconfig.json'),
+        '{"files":["sample.ts"],"compilerOptions":{"types":[]}}',
+      )
+      writeFileSync(join(tree.path, 'sample.ts'), 'const n:number=1')
+      writeFileSync(
+        join(tree.path, 'sample.test.js'),
+        "import {it,expect} from 'vitest'; it('works',()=>expect(2+2).toBe(4))",
+      )
+      const results = await manager.verify(
+        root,
+        tree,
+        ['pnpm exec vitest run', 'pnpm typecheck:node'],
+        new AbortController().signal,
+      )
+      expect(results).toEqual([
+        { exitCode: 0, detail: '' },
+        { exitCode: 0, detail: '' },
+      ])
+      expect(existsSync(join(tree.path, 'out'))).toBe(false)
+    } finally {
+      await manager.remove(root, tree)
+    }
+  },
+  120000,
 )

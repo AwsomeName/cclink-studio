@@ -26,6 +26,24 @@ const issue = (overrides: Partial<Parameters<typeof issuePersonalSpaceAccess>[0]
     ...overrides,
   })
 
+it('only retains automatic project access for a main-verified interactive takeover', async () => {
+  const conversationId = 'bot-worker-unknown'
+  const workspace = { kind: 'local' as const, path: join(root, 'project') }
+  const params = { conversationId, workspace, automaticProjects: () => true }
+  expect(await issue(params)).toBeUndefined()
+  const grant = await issue({ ...params, verifiedWorker: true })
+  expect(grant?.automaticProject).toBe(true)
+  const context = {
+    machineAccess: grant,
+    workspaceRef: workspace,
+    interactiveLocalMessage: true as const,
+  }
+  expect(retainMachineAccess(conversationId, context)).toBeUndefined()
+  expect(retainMachineAccess(conversationId, context, true)).toBe(grant)
+  expect(
+    retainMachineAccess(conversationId, { ...context, interactiveLocalMessage: undefined }, true),
+  ).toBeUndefined()
+})
 it('grants a plain conversation in My Space, also through a link to the same folder', async () => {
   const grant = { protectedRoots: [join(root, 'data')] }
   await expect(issue()).resolves.toEqual(grant)

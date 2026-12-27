@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
   botId,
+  type BotSlots,
   type BotDiffSnapshot,
   type BotProjectSnapshot,
 } from '../bot-supervisor/bot-supervisor-types'
@@ -16,7 +17,7 @@ export interface BotTaskRequest extends BotProjectRequest {
   expectedHash: string
 }
 export interface BotCommand extends BotTaskRequest {
-  action: 'start' | 'pause' | 'resume' | 'instruction' | 'drop'
+  action: 'start' | 'pause' | 'resume' | 'instruction' | 'drop' | 'rebuild'
   instruction?: string
 }
 export const botSupervisorIpc = {
@@ -26,6 +27,10 @@ export const botSupervisorIpc = {
   >('bot-supervisor:snapshot', 'local-root'),
   setEnabled: defineIpcCall<[BotProjectRequest & { enabled: boolean }], BotResult<boolean>>(
     'bot-supervisor:setEnabled',
+    'local-root',
+  ),
+  setSlots: defineIpcCall<[BotProjectRequest & { slots: BotSlots }], BotResult<void>>(
+    'bot-supervisor:setSlots',
     'local-root',
   ),
   exclude: defineIpcCall<[BotProjectRequest], BotResult<boolean>>(

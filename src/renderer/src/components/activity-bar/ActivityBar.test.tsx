@@ -255,7 +255,6 @@ describe('ActivityBar', () => {
         '文件',
         '进度',
         '交办',
-        '项目 Bot',
         '终端',
         '浏览器',
         '应用',
@@ -547,6 +546,27 @@ describe('ActivityBar', () => {
     expect(button('全部').getAttribute('aria-pressed')).toBe('false')
   })
 
+  it.each(['personal', 'company', 'hub', 'hosts', 'settings'])(
+    'keeps the project supervisor out of fixed %s navigation',
+    async (role) => {
+      const { spaces } = useFixedSpacesStore.getState()
+      try {
+        useFixedSpacesStore.setState({
+          spaces: {
+            version: 1,
+            personal: null,
+            company: null,
+            legacyDefaultPath: '',
+            [role]: { workspacePath: '/project', projectId: 'fixed' },
+          },
+        })
+        await act(async () => root.render(<ActivityBar />))
+        expect(button('项目 Bot')).toBeNull()
+      } finally {
+        act(() => useFixedSpacesStore.setState({ spaces }))
+      }
+    },
+  )
   it('opens only one project supervisor without changing the Agent layout', async () => {
     await act(async () => root.render(<ActivityBar />))
     const mode = useUIStore.getState().agentPanelMode

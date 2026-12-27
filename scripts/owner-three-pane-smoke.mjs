@@ -101,7 +101,7 @@ try {
   assert.ok(labels.includes('交办'))
   assert.ok(!labels.includes('Bot'))
   await page.locator('.project-sidebar-footer button').waitFor()
-  await page.locator('[data-bot-list-button]').waitFor()
+  await page.locator('[aria-label="主机 Bot"]').waitFor()
   await button('交办').click()
   await button('交办').locator('.activity-handoff-dot').waitFor()
   await select(a)

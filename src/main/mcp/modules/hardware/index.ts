@@ -1,4 +1,4 @@
-import type { ToolDefinition, ToolModule } from '../../types'
+import type { ToolDefinition, ToolModule, ToolExecutionContext } from '../../types'
 import type { HardwareService } from '../../../hardware/hardware-service'
 
 const HARDWARE_TOOL_DEFINITIONS: ToolDefinition[] = [
@@ -118,8 +118,17 @@ export class HardwareToolModule implements ToolModule {
 
   constructor(private readonly hardwareService: HardwareService) {}
 
-  async execute(toolName: string, params: Record<string, unknown>): Promise<unknown> {
-    const workspacePath = typeof params.workspacePath === 'string' ? params.workspacePath : ''
+  async execute(
+    toolName: string,
+    params: Record<string, unknown>,
+    context?: ToolExecutionContext,
+  ): Promise<unknown> {
+    const trusted = context?.trustedWorkspace
+    if (context?.workspaceAccess && trusted?.kind !== 'local') throw Error('缺少受信工作目录')
+    const requested = typeof params.workspacePath === 'string' ? params.workspacePath : ''
+    const workspacePath =
+      context?.workspaceAccess && trusted?.kind === 'local' ? trusted.rootPath : requested
+    if (requested !== workspacePath) throw Error('硬件工具仅允许当前任务工作目录')
     if (!workspacePath) throw new Error('缺少 workspacePath')
 
     switch (toolName) {

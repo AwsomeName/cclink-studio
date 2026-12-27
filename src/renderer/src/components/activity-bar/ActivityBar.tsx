@@ -1,3 +1,4 @@
+import { BotContext } from '../../features/bot-supervisor/use-bot-supervisor'
 import { isProjectAffairPath } from '@shared/work-task/project-affair'
 import { IconCloud, IconMobile } from '../common/Icons'
 import { openVideo } from '../../features/media-production/video-navigation'
@@ -504,8 +505,19 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
         <span className="activity-handoff-dot" aria-hidden="true" title="本项目有交办待处理" />
       ) : undefined,
   })
-  if (activeRef.kind !== 'global')
+  const pendingBot = React.useContext(BotContext)?.snapshot?.pendingCount ?? 0
+  if (standard || activeRef.kind === 'remote')
     entries.push({
+      badge:
+        pendingBot > 0 ? (
+          <span
+            className="activity-bar-badge"
+            role="status"
+            aria-label={pendingBot + ' 件督导事务待处理'}
+          >
+            {pendingBot > 99 ? '99+' : pendingBot}
+          </span>
+        ) : undefined,
       ...panel({ id: 'project-bot', Icon: ActivityRolesIcon, label: '项目 Bot' }),
       locked: true,
     })

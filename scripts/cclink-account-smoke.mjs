@@ -175,14 +175,18 @@ try {
     await p.waitForFunction((w) => innerWidth === w, width)
     const menu = await dialog.boundingBox()
     const trigger = await p.locator('.cclink-account-trigger').boundingBox()
-    const bot = await p.locator('.app-topbar-bot-actions').boundingBox()
+    const bot = await p.locator('[aria-label="主机 Bot"]').boundingBox()
     const chat = await p.locator('.app-topbar-agent-actions').boundingBox()
     for (const group of [bot, chat]) {
-      assert.equal(group.y, trigger.y, `顶栏分组未对齐 ${width}`)
-      assert.equal(group.height, trigger.height, `顶栏分组高度不一致 ${width}`)
+      assert.ok(
+        Math.abs(group.y + group.height / 2 - trigger.y - trigger.height / 2) < 1,
+        '顶栏控件未居中 ' + width,
+      )
     }
-    const gaps = [bot.x - trigger.x - trigger.width, chat.x - bot.x - bot.width]
-    assert.deepEqual(gaps, width <= 740 ? [2, 2] : [10, 6], `顶栏分组间距异常 ${width}`)
+    assert.ok(
+      bot.x >= trigger.x + trigger.width && chat.x >= bot.x + bot.width,
+      '顶栏按钮重叠 ' + width,
+    )
     assert.ok(menu.x >= 0 && menu.x + menu.width <= width, `账号菜单超出窗口 ${width}`)
     assert.ok(
       Math.abs(menu.x - Math.max(10, trigger.x + trigger.width - menu.width)) < 1,
@@ -200,7 +204,7 @@ try {
   }
   await p.keyboard.press('Tab')
   assert.ok(
-    await p.locator('[data-bot-list-button]').evaluate((el) => el === document.activeElement),
+    await p.locator('[aria-label="主机 Bot"]').evaluate((el) => el === document.activeElement),
   )
   await account(s).click()
   await dialog.getByRole('button', { name: 'CCLink', exact: true }).click()

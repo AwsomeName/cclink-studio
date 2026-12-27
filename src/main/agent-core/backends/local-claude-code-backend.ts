@@ -768,8 +768,12 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     const sandboxFiles =
       options?.workspaceAccess && workspacePath
         ? {
+            denyRead: options.workspaceDeniedRoots ?? [],
             allowWrite: options.workspaceAccess === 'workspace' ? [workspacePath] : [],
-            denyWrite: options.workspaceAccess === 'readonly' ? [workspacePath] : [],
+            denyWrite: [
+              ...(options.workspaceDeniedRoots ?? []),
+              ...(options.workspaceAccess === 'readonly' ? [workspacePath] : []),
+            ],
           }
         : fullAccess
           ? undefined

@@ -91,6 +91,7 @@ try {
     '文件',
     '进度',
     '交办',
+    '项目 Bot',
     '终端',
     '浏览器',
     '写作',
@@ -303,15 +304,16 @@ try {
   await checkPanelControls()
   await shot('03-文章发布')
   await close.click()
-  const botList = page.locator('[data-bot-list-button]')
-  await toggle.click()
+  const botList = page.getByRole('button', { name: '主机 Bot', exact: true })
   await botList.click()
-  await checkPanelControls()
+  await page.locator('#host-bot-preview').waitFor()
+  await page.keyboard.press('Escape')
+  await entry('项目 Bot').click()
+  await page.locator('.bot-workspace').waitFor()
+  await toggle.click()
   assert.match(await toggle.innerText(), /Bot/)
   await toggle.click()
-  await botList.click()
-  await page.waitForFunction(() => document.querySelector('#workspace-sidebar').inert)
-  await page.locator('[data-project-nav-button]').click()
+  await entry('项目 Bot').click()
   for (const name of [
     '交办',
     '写作',
@@ -341,7 +343,7 @@ try {
     const tiles = grid.locator('button')
     for (const label of ['交办', '写作', '全部']) assert(await entry(label).isVisible())
     assert(await botList.isVisible())
-    assert.equal(await entry('Bot').count(), 0)
+    assert.equal(await entry('项目 Bot').count(), 0)
     assert.equal(await bar.locator('.activity-tools-row').count(), 0)
     await entry('全部').click()
     await page.getByRole('button', { name: '固定到常用：结构设计' }).click()

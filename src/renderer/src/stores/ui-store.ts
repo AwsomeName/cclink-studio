@@ -203,7 +203,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
 
 function normalizeActivityPanel(panel: unknown): ActivityPanel {
   // 项目入口已由顶栏接管；旧快照统一落到文件侧栏。
-  if (panel === 'bots') return 'project-bot'
+  if (panel === 'bots') return 'bots'
   if (panel === 'projects') return 'files'
   // 左侧“通讯录 / 会话”已取消（ADR 0042）：旧入口不再恢复，Bot 使用独立的项目面板。
   if (panel === 'owner' || panel === 'sessions') return UI_DEFAULTS.activePanel
@@ -274,7 +274,9 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
     activePanel:
       parsed.activePanel === 'affairs'
         ? 'workspace-home'
-        : normalizeActivityPanel(parsed.activePanel),
+        : parsed.activePanel === 'bots'
+          ? 'project-bot'
+          : normalizeActivityPanel(parsed.activePanel),
     sidebarVisible:
       typeof parsed.sidebarVisible === 'boolean'
         ? parsed.sidebarVisible

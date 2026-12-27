@@ -1,6 +1,6 @@
 // Offline responses only. Studio owns dispatch, permissions, verification, edits to the ledger and merge.
 const { join, basename } = process.getBuiltinModule('node:path')
-const { appendFileSync, writeFileSync } = process.getBuiltinModule('node:fs')
+const { appendFileSync, writeFileSync, readFileSync } = process.getBuiltinModule('node:fs')
 const assert = process.getBuiltinModule('node:assert/strict')
 module.exports = (input, cwd) => {
   const line = input.split('\n').find((x) => x.startsWith('{"soul":'))
@@ -14,9 +14,19 @@ module.exports = (input, cwd) => {
       : ledger.includes('熔断测试')
         ? '重复失败'
         : '等待接管'
-    const plan = [{ kind: 'session', mode: 'readonly', id: 'S1', description }]
+    const plan = [
+      {
+        kind: 'session',
+        mode: ledger.includes('熔断测试') ? 'inplace-locked' : 'readonly',
+        id: 'S1',
+        description,
+      },
+    ]
     if (compound)
-      plan.push({ kind: 'session', mode: 'worktree', id: 'S2', description: '第一次修改' })
+      plan.push(
+        { kind: 'session', mode: 'worktree', id: 'S2', description: '第一次修改' },
+        { kind: 'session', mode: 'worktree', id: 'S3', description: '补回归测试' },
+      )
     trace('decide ' + stepId)
     if (instruction === '暂停等待核对')
       return JSON.stringify({
@@ -33,14 +43,21 @@ module.exports = (input, cwd) => {
     return JSON.stringify({
       action: 'dispatch_session',
       stepId,
-      mode: 'readonly',
-      instruction: description,
+      mode: plan.find((s) => s.id === stepId).mode,
+      instruction: plan.find((s) => s.id === stepId).description,
       ...(!ledger.includes('kind=session') ? { plan } : {}),
     })
   }
   if (input.includes('等待接管')) {
     trace('hold')
     return new Promise(() => {})
+  }
+  if (input.includes('补回归测试')) {
+    assert.equal(readFileSync(join(cwd, 'sum.js'), 'utf8'), 'fixed\n')
+    writeFileSync(
+      join(cwd, 'sum.test.js'),
+      "require('node:assert/strict').equal(require('node:fs').readFileSync('sum.js','utf8').trim(),'fixed')\n",
+    )
   }
   if (input.includes('第一次修改') || input.includes('纠偏修改')) {
     assert.match(basename(cwd), /^bot-worktree-/)

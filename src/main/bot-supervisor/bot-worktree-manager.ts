@@ -6,6 +6,7 @@ import {
   cp,
   readdir,
   readlink,
+  readFile,
   lstat,
   mkdir,
   mkdtemp,
@@ -115,17 +116,44 @@ export class BotWorktreeManager {
   constructor(
     private cache: string,
     private userData: string,
+    private legacyCache?: string,
   ) {}
   private async parent(root: string) {
+    if ([root, this.userData].some((base) => inside(resolve(this.cache), base)))
+      throw Error('隔离目录位置无效')
+    await mkdir(this.cache, { recursive: true, mode: 0o700 })
     const cache = await realpath(this.cache)
     if (inside(cache, root) || inside(cache, await realpath(this.userData)))
       throw Error('隔离目录不能位于项目或应用数据中')
-    return cache
+    const project = join(cache, hashText(root))
+    await mkdir(project, { recursive: true, mode: 0o700 })
+    if ((await realpath(project)) !== project) throw Error('隔离目录位置无效')
+    return project
+  }
+  private async checkPath(root: string, tree: BotTree) {
+    const parent = dirname(tree.path)
+    if (
+      !/^bot-worktree-[a-zA-Z0-9]+$/.test(basename(tree.path)) ||
+      (parent !== (await this.parent(root)) &&
+        (!this.legacyCache || parent !== (await realpath(this.legacyCache))))
+    )
+      throw Error('隔离目录已失效')
+  }
+  async forgetMissing(root: string, tree: BotTree) {
+    await this.checkPath(root, tree)
+    if (
+      await lstat(tree.path).catch((e) => {
+        if (e.code !== 'ENOENT') throw e
+      })
+    )
+      throw Error('隔离目录已恢复')
+    const registered = (await git(root, ['worktree', 'list', '--porcelain', '-z'])).split('\0')
+    if (registered.includes('worktree ' + tree.path))
+      await git(root, ['worktree', 'remove', tree.path])
   }
   private async check(root: string, tree: BotTree) {
+    await this.checkPath(root, tree)
     if (
-      dirname(tree.path) !== (await this.parent(root)) ||
-      !/^bot-worktree-[a-zA-Z0-9]+$/.test(basename(tree.path)) ||
       (await realpath(tree.path)) !== tree.path ||
       !/^[a-f0-9]{40,64}$/.test(tree.base) ||
       !(await git(root, ['worktree', 'list', '--porcelain', '-z']))
@@ -134,7 +162,11 @@ export class BotWorktreeManager {
     )
       throw Error('隔离目录已失效')
   }
-  async create(root: string, signal?: AbortSignal): Promise<BotTree> {
+  async create(
+    root: string,
+    signal?: AbortSignal,
+    prior?: { head: string; base: string },
+  ): Promise<BotTree> {
     const parent = await this.parent(root)
     const base = await git(root, ['rev-parse', '--show-toplevel', '--verify', 'HEAD']).catch(
       () => '',
@@ -146,8 +178,39 @@ export class BotWorktreeManager {
     try {
       await git(root, ['worktree', 'add', '--detach', path, commit])
       attached = true
+      if (prior) {
+        // Only reviewed changes from this task. Never snapshot the user's dirty checkout.
+        if (prior.head !== commit) throw Error('主项目 HEAD 已变化，无法安全继承前序改动')
+        await git(path, ['read-tree', '--reset', '-u', prior.base])
+        const touched = (
+          await git(root, ['diff', '--no-renames', '--name-only', '-z', commit, prior.base])
+        )
+          .split('\0')
+          .filter(Boolean)
+        if (touched.length) {
+          for (const name of touched) {
+            const original = join(root, name),
+              shadow = join(path, name)
+            const a = await lstat(original).catch((e) => {
+              if (e.code !== 'ENOENT') throw e
+            })
+            const b = await lstat(shadow).catch((e) => {
+              if (e.code !== 'ENOENT') throw e
+            })
+            if (!a && !b) continue
+            if (
+              !a?.isFile() ||
+              !b?.isFile() ||
+              (a.mode & 0o111) !== (b.mode & 0o111) ||
+              (await realpath(original)) !== original ||
+              !(await readFile(original)).equals(await readFile(shadow))
+            )
+              throw Error('前序改动已冲突')
+          }
+        }
+      }
       await dependencies(root, path, signal)
-      return { path, base: commit }
+      return { path, base: prior?.base ?? commit }
     } catch (error) {
       if (attached) await git(root, ['worktree', 'remove', '--force', path])
       else await rm(path, { recursive: true, force: true })
@@ -189,9 +252,11 @@ export class BotWorktreeManager {
         '-A',
         '--',
         '.',
-        ':(exclude)node_modules',
-        ':(exclude)Bot',
-        ':(exclude).cclink-studio',
+        // Literal ignored directories make git add fail even as negative pathspecs.
+        ...['[n]ode_modules', '[B]ot', '[.]cclink-studio'].flatMap((name) => [
+          ':(exclude,glob)' + name,
+          ':(exclude,glob)' + name + '/**',
+        ]),
       )
       const args = ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-renames', tree.base]
       const stats = await run(...args, '--numstat', '-z')
@@ -224,8 +289,14 @@ export class BotWorktreeManager {
       await writeFile(file, diff.patch, { mode: 0o600, flag: 'wx' })
       try {
         await git(root, ['apply', '--check', '--whitespace=nowarn', file])
+        const env = { GIT_INDEX_FILE: join(scratch, 'approved.index') }
+        await git(root, ['read-tree', tree.base], env)
+        await git(root, ['apply', '--cached', '--whitespace=nowarn', file], env)
+        const base = (await git(root, ['write-tree'], env)).trim()
+        const head = (await git(root, ['rev-parse', 'HEAD'])).trim()
         checkCurrent()
         await git(root, ['apply', '--whitespace=nowarn', file])
+        return { head, base }
       } catch {
         throw Error('主工作区存在冲突或确认已失效，未强制覆盖，请重新审阅')
       }
@@ -235,12 +306,37 @@ export class BotWorktreeManager {
   }
   async verify(root: string, tree: BotTree | undefined, commands: string[], signal: AbortSignal) {
     if (tree) await this.check(root, tree)
-    const cwd = tree?.path ?? root
+    const source = tree?.path ?? root
     const results: BotGate[] = []
     if (!commands.length) return results
     if (process.platform !== 'darwin') throw Error('当前平台无可用的离线命令沙箱')
     const cache = await mkdtemp(join(await this.parent(root), 'bot-gate-'))
     try {
+      // Run in a disposable mirror. Only build caches are writable, even in the
+      // mirror. A malicious test cannot rewrite a source file to pass verification.
+      const cwd = join(cache, 'checkout')
+      await cp(source, cwd, {
+        recursive: true,
+        verbatimSymlinks: true,
+        mode: constants.COPYFILE_FICLONE,
+        filter: async (path) => {
+          signal.throwIfAborted()
+          if (
+            ['.git', '.cclink-studio', 'node_modules', 'out'].some(
+              (name) => path === join(source, name),
+            )
+          )
+            return false
+          const stat = await lstat(path)
+          return stat.isDirectory() || stat.isFile() || stat.isSymbolicLink()
+        },
+      })
+      const deps = join(source, 'node_modules')
+      if ((await lstat(deps).catch(() => null))?.isDirectory() && (await realpath(deps)) === deps)
+        await execute('/bin/cp', ['-cR', deps, join(cwd, 'node_modules')], {
+          signal,
+          timeout: 60000,
+        })
       const deniedRoots = [
         join(cwd, '.git'),
         join(cwd, '.cclink-studio'),
@@ -269,11 +365,17 @@ export class BotWorktreeManager {
       const policy = macOwnerCommandPolicy(
         {
           cwd,
-          writable: [cache],
+          writable: [
+            cache,
+            join(cwd, 'out'),
+            join(cwd, 'node_modules/.vite'),
+            join(cwd, 'node_modules/.vite-temp'),
+          ],
           protected: deniedRoots,
           deskFiles: { workspace: cwd, readRoots, deniedRoots },
         },
         process.env,
+        true,
       )
       const env = {
         ...policy.env,

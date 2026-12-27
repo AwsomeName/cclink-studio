@@ -113,21 +113,19 @@ export async function workspaceAccessDenial(
     (name === CODEX_FILE_CHANGE || NATIVE_WRITE_TOOLS.has(name) || EDITOR_WRITE_TOOLS.has(name))
   )
     return '无法核实写入位置'
-  for (const key of [
-    'workdir',
-    'dirPath',
-    'cwd',
-    'sourcePath',
-    'targetPath',
-    'destination',
-    'fromPath',
-    'toPath',
-    'outputPath',
-    'partDir',
-    'projectDir',
-  ]) {
-    const path = params[key]
-    if (typeof path === 'string') paths.push(path)
+  // The tool schema may nest paths in batches, scenes, or move descriptors.
+  const queue: unknown[] = [params]
+  const seen = new Set<object>()
+  while (queue.length) {
+    const value = queue.pop()
+    if (!value || typeof value !== 'object' || seen.has(value)) continue
+    seen.add(value)
+    for (const [key, item] of Object.entries(value)) {
+      if (item && typeof item === 'object') queue.push(item)
+      if (!/(?:paths?|dir|directory|destination|cwd)$/i.test(key)) continue
+      for (const path of Array.isArray(item) ? item : [item])
+        if (typeof path === 'string') paths.push(path)
+    }
   }
   if (!paths.length) return null
   try {

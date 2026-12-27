@@ -1080,7 +1080,7 @@ try {
               'Repeated files closes only the panel',
             )
             await file.click()
-            const bot = page.locator('[data-bot-list-button]')
+            const bot = page.locator('[aria-label="主机 Bot"]')
             await bot.hover()
             await bot.focus()
             assert(

@@ -1,6 +1,8 @@
+import { handoffBinding } from '../../shared/agent-handoff'
 import { randomUUID } from 'node:crypto'
 import type {
   BotScope,
+  BotSlots,
   BotProjectSnapshot,
   BotStep,
   BotSupervisionDocument,
@@ -250,6 +252,10 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
     this.options.changed(p.id)
     return enabled
   }
+  setSlots(p: Project, slots: BotSlots) {
+    p.store.setSlots(slots)
+    this.options.changed(p.id)
+  }
   create(p: Project, goal: string, commands: string[]) {
     const id = p.store.createTask(goal, commands)
     this.options.changed(p.id, id)
@@ -267,13 +273,20 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
   }
   snapshot(p: Project): BotProjectSnapshot {
     const tasks = p.store.listTasks()
-    const enabled = p.store.getState().enabled
+    const { enabled, slots } = p.store.getState()
+    const pendingCount = tasks.filter((t) =>
+      ['blocked', 'waiting_review'].includes((t.readOnly ? t.preview : t.document)?.status ?? ''),
+    ).length
     const diagnostics: BotSupervisorDiagnosticsSnapshot = {
       scope: this.options.scope,
       enabledProjectKeys: enabled ? [hashText(p.id)] : [],
       activeTaskIds: [...p.active.keys()],
       recentDecisions: p.recent,
-      issues: [...p.issues, ...tasks.flatMap((t) => (t.readOnly ? [t.error] : []))],
+      issues: [
+        ...(enabled ? p.store.memoryIssues() : []),
+        ...p.issues,
+        ...tasks.flatMap((t) => (t.readOnly ? [t.error] : [])),
+      ],
     }
     const sessions = enabled
       ? p.store.managed().map(([id, s]) => ({
@@ -282,12 +295,13 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
           stepId: s.stepId,
           managedBy: s.managedBy,
           paused: !!s.pausedAt,
+          treeMissing: p.store.treeMissing(s),
         }))
       : []
     const stages = Object.fromEntries(
       [...p.active].map(([id, lease]) => [id, lease.stage ?? 'deciding']),
     )
-    return { projectId: p.id, enabled, tasks, diagnostics, sessions, stages }
+    return { projectId: p.id, slots, pendingCount, enabled, tasks, diagnostics, sessions, stages }
   }
   resumeSupervision(p: Project, id: string, hash: string) {
     this.command(p, id, hash, 'resume')
@@ -296,7 +310,7 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
     p: Project,
     id: string,
     hash: string,
-    action: 'start' | 'instruction' | 'pause' | 'resume' | 'drop',
+    action: 'start' | 'instruction' | 'pause' | 'resume' | 'drop' | 'rebuild',
     instruction?: string,
   ) {
     const { file, task } = p.store.findTask(id, hash)
@@ -331,6 +345,25 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
     if (p.store.managed(id).some(([key]) => this.agent!.isBusy(key)))
       throw Error('请等待本人会话结束后交回')
     const current = pending(task)
+    if (action === 'rebuild') {
+      const row = p.store.managed(id).find(([key]) => key === current?.target)?.[1]
+      if (
+        !current ||
+        !row ||
+        row.file !== file ||
+        row.stepId !== current.id ||
+        current.mode !== 'worktree' ||
+        !p.store.treeMissing(current.target)
+      )
+        throw Error('仅可重建已丢失的隔离目录')
+      this.track(this.options.trees.forgetMissing(p.root, treeOf(row)).catch((e) => issue(p, e)))
+      const reset = p.store.bindTarget(file, task, current.id, '')
+      p.store.retireTree(current.target)
+      this.resumeSupervision(p, id, hashText(reset.source))
+      return
+    }
+    if (current?.mode === 'worktree' && current.target && p.store.treeMissing(current.target))
+      throw new BotFileError('INVALID_STATE', '隔离目录已丢失，请确认重建')
     const receipt = current && this.handbacks.get(current.target)
     const handback =
       receipt &&
@@ -470,6 +503,7 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
         const next = steps.find((s) => !s.done)
         this.save(lease, { steps, status: next ? 'running' : 'done' }, decision.summary)
         if (!next) {
+          if (p.store.getState().baselines?.[lease.task.id]) p.store.setBaseline(lease.task.id)
           p.store.recap(lease.task, 'done')
           return
         }
@@ -583,7 +617,7 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
         if (id.startsWith('bot-worker-')) throw Error('托管会话已失效')
         if (step.mode === 'worktree') {
           try {
-            tree = await trees.create(p.root, signal)
+            tree = await trees.create(p.root, signal, p.store.getState().baselines?.[lease.task.id])
           } catch {
             record(p, {
               taskId: lease.task.id,
@@ -593,7 +627,9 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
             })
             throw new BotFileError(
               'INVALID_STATE',
-              '无法创建隔离目录，请检查 Git 初始提交、依赖目录，或本人确认改用原地写锁',
+              p.store.getState().baselines?.[lease.task.id]
+                ? '无法安全继承前序合入，请检查 HEAD、前序文件及缓存'
+                : '无法创建隔离目录，请检查 Git 初始提交、依赖目录，或本人确认改用原地写锁',
             )
           }
         }
@@ -636,7 +672,11 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
               instruction,
             supervisorRef: { scope: 'project', taskId: lease.task.id, stepId: step.id },
             generation: session.generation,
-            context: { runId, workspaceRef: { kind: 'local', path: p.root } },
+            context: {
+              runId,
+              runtimeBinding: handoffBinding(session.slot ?? 'codex'),
+              workspaceRef: { kind: 'local', path: p.root },
+            },
           },
           signal,
         )
@@ -659,6 +699,9 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
       controller: { signal },
     } = lease
     const { trees } = this.options
+    const mode = pending(lease.task)?.mode
+    if (mode === 'research' || mode === 'readonly')
+      return { ok: result.ok && !!result.summary.trim(), summary: safeSummary(result.summary) }
     lease.stage = 'verifying'
     this.options.changed(p.id, lease.task.id)
     const initial = tree ? await trees.diff(p.root, tree) : undefined
@@ -734,12 +777,13 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
     try {
       lease.stage = 'merging'
       this.options.changed(p.id, id)
-      await this.options.trees.merge(p.root, tree, revision, () => {
+      const baseline = await this.options.trees.merge(p.root, tree, revision, () => {
         this.check(lease)
         this.review(p, id, hash)
       })
       const steps = task.steps.map((s) => (s.id === step.id ? { ...s, done: true } : s))
       const more = steps.some((s) => !s.done)
+      p.store.setBaseline(id, more ? baseline : undefined)
       this.save(lease, { steps, status: more ? 'running' : 'done' }, '本人已确认合入')
       try {
         await this.options.trees.remove(p.root, tree)
@@ -762,9 +806,11 @@ export class BotSupervisorRuntime implements BotSessionTakeoverGuard {
     this.release(lease)
   }
   private async cleanup(p: Project, id: string) {
+    if (p.store.getState().baselines?.[id]) p.store.setBaseline(id)
     for (const [key, s] of p.store.managed(id)) {
       if (!s.base) continue
-      await this.options.trees.remove(p.root, treeOf(s))
+      if (p.store.treeMissing(s)) await this.options.trees.forgetMissing(p.root, treeOf(s))
+      else await this.options.trees.remove(p.root, treeOf(s))
       p.store.retireTree(key)
     }
   }

@@ -13,6 +13,7 @@ import { ownerCommandFilesystem } from './owner-command-sandbox'
 export function macOwnerCommandPolicy(
   authority: Pick<OwnerToolAuthority, 'cwd' | 'writable' | 'protected' | 'deskFiles'>,
   env: NodeJS.ProcessEnv,
+  offlineHosts = false,
 ) {
   // /usr/bin/python3 is an xcrun launcher. Use the installed developer runtime
   // directly, so Python does not need developer-service IPC inside the sandbox.
@@ -100,6 +101,10 @@ export function macOwnerCommandPolicy(
     // Network is denied below, so the TLS trust lookup is not needed in this sandbox.
     '(deny mach-lookup (global-name "com.apple.SecurityServer"))',
     '(deny network*)',
+    // Vite resolves localhost even in batch mode. No DNS or network sockets.
+    ...(offlineHosts
+      ? ['(allow signal (target children))', '(allow file-read* (literal "/private/etc/hosts"))']
+      : []),
   )
   // Moving a parent also moves every protected entry beneath it.
   for (const p of [...entries.map(([p]) => p), ...credentials]) {

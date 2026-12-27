@@ -753,6 +753,7 @@ export async function bootstrapMainProcessServices(
     workspace: import('../../shared/workspace-ref').WorkspaceRef,
   ) =>
     issuePersonalSpaceAccess({
+      verifiedWorker: runtime.botSupervisor?.isBotManagedSession(conversationId),
       conversationId,
       workspace,
       enabled: () => runtime.settingsService!.getAll().personalSpaceFullAccess,
@@ -1731,7 +1732,16 @@ export async function bootstrapMainProcessServices(
   const supervisor = (runtime.botSupervisor = new BotSupervisorRuntime({
     scope: 'project',
     userData,
-    trees: new BotWorktreeManager(app.getPath('temp'), userData),
+    trees: new BotWorktreeManager(
+      join(
+        app.getPath('home'),
+        process.platform === 'darwin' ? 'Library/Caches' : '.cache',
+        'cclink-studio',
+        'bot-worktrees',
+      ),
+      userData,
+      app.getPath('temp'), // Only validate existing pre-migration registrations here.
+    ),
     decisions: new BotDecisionRunner(() => {
       if (!runtime.agentBridge) throw Error('AI 尚未就绪')
       return runtime.agentBridge
@@ -1743,7 +1753,7 @@ export async function bootstrapMainProcessServices(
   const workspace = runtime.workspaceStateService!
   const activateBot = () => {
     const root = workspace.getActiveLocalWorkspace().workspacePath
-    if (!root) return
+    if (!root || isFixedSpacePath(workspace.getFixedSpaces(), root)) return
     const id = workspace
       .listLocalWorkspaces()
       .find((entry) => entry.workspacePath === root)?.projectId
@@ -1758,7 +1768,8 @@ export async function bootstrapMainProcessServices(
     runtime: supervisor,
     fileService: taskFiles,
     guard: runtime.trustedRendererGuard,
-    projectId: (root) => workspace.getLocalProjectId(root),
+    projectId: async (root) =>
+      isFixedSpacePath(workspace.getFixedSpaces(), root) ? null : workspace.getLocalProjectId(root),
   })
   const stopWorkTask = registerWorkTaskIpc({
     migrate: async (root, id, revision) => {

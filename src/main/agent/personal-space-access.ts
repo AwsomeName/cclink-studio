@@ -17,6 +17,7 @@ export async function issuePersonalSpaceAccess(input: {
   conversationId: string
   workspace: WorkspaceRef
   enabled: () => boolean
+  verifiedWorker?: boolean
   automaticProjects?: () => boolean
   personalPath: () => string | null
   protectedRoots: string[]
@@ -32,7 +33,8 @@ export async function issuePersonalSpaceAccess(input: {
     const personal = input.personalPath()
     const root = await realpath(workspace.path)
     const personalSpace = !!personal && (await realpath(personal)) === root
-    if (!personalSpace && !ordinaryAgentChat(conversationId)) return undefined
+    if (!personalSpace && !input.verifiedWorker && !ordinaryAgentChat(conversationId))
+      return undefined
     const protectedRoots = await Promise.all(
       input.protectedRoots.map((root) => resolveProjectedSymlinkTarget(root)),
     )
@@ -44,14 +46,15 @@ export async function issuePersonalSpaceAccess(input: {
   }
 }
 
-/** Product, Bot and text-only runs never keep a grant, whoever passed it in. */
+/** Only a verified human takeover can retain an interactive grant on a managed thread. */
 export function retainMachineAccess(
   conversationId: string,
   context: AgentSendMessageContext | undefined,
+  verifiedWorker = false,
 ): MachineAccessGrant | undefined {
   if (
     context?.machineAccess?.automaticProject &&
-    (!ordinaryAgentChat(conversationId) ||
+    ((!verifiedWorker && !ordinaryAgentChat(conversationId)) ||
       !context.interactiveLocalMessage ||
       context.automaticRuntime ||
       context.workspaceRef?.kind !== 'local')

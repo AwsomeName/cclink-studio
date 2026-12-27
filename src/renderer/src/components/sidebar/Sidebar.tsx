@@ -57,6 +57,7 @@ import {
 import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledTasksSidebar'
 import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
 import { LongtermSidebar } from '../../features/work-task/Longterm'
+import { BotListPanel } from '../../features/owner/owner-contacts'
 import { BotSupervisorSidebar } from '../../features/bot-supervisor/BotSupervisorSidebar'
 import { OwnerTreeSection } from '../../features/owner/owner-tree'
 import { workModeForPanel, type WorkModeEntry } from '../../features/work-task/work-modes'
@@ -112,6 +113,8 @@ function getSidebarTitle(
       return '历史网页事务'
     case 'article-publishing':
       return '文章发布'
+    case 'bots':
+      return '旧版 Bot 管理'
     case 'project-bot':
       return '项目 Bot'
     case 'handoffs':
@@ -418,6 +421,7 @@ function ProjectSidebarContent({
         <ArticlePublishingSidebar workspaceRef={activeWorkspaceRef} />
       )}
 
+      {activePanel === 'bots' && <BotListPanel />}
       {activePanel === 'handoffs' && <OwnerTreeSection />}
       {activePanel === 'agent-roles' && <AgentRolesSidebar />}
     </>

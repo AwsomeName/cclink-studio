@@ -1,3 +1,4 @@
+import { localHandoffKindSchema } from '../agent-handoff'
 import { z } from 'zod'
 import type { BotDecision } from './bot-supervisor-decision'
 
@@ -96,11 +97,25 @@ export interface BotSupervisorDiagnosticsSnapshot {
   }[]
 }
 
+export const botSlotsSchema = z.strictObject({
+  worker: localHandoffKindSchema,
+  decision: z.enum(['codex', 'claude-local', 'claude-code']),
+})
+export type BotSlots = z.infer<typeof botSlotsSchema>
 export interface BotProjectSnapshot {
+  slots?: BotSlots
+  pendingCount?: number
   projectId: string
   enabled: boolean
   tasks: BotTaskSnapshot[]
   diagnostics: BotSupervisorDiagnosticsSnapshot
-  sessions: { id: string; taskId: string; stepId: string; managedBy: 'bot'; paused: boolean }[]
+  sessions: {
+    id: string
+    taskId: string
+    stepId: string
+    managedBy: 'bot'
+    paused: boolean
+    treeMissing?: boolean
+  }[]
   stages: Record<string, 'deciding' | 'monitoring' | 'verifying' | 'merging'>
 }

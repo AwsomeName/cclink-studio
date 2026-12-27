@@ -69,13 +69,14 @@ const start = {
 }
 const retry = { action: 'steer_retry', stepId: 's1', instruction: '修复' }
 const advance = { action: 'advance_or_complete', stepId: 's1', summary: '核验通过' }
+const affairDispatch = vi.fn(async () => ({ ok: true, summary: '调查结论' }))
 function restart() {
   bot = new BotSupervisorRuntime({
     scope: 'project',
     userData: data,
     decisions: new BotDecisionRunner(() => agent),
     trees,
-    affairs: { dispatch: vi.fn() },
+    affairs: { dispatch: affairDispatch },
     changed: (_, id) => {
       if (id && !p?.active.has(id)) updates.emit('idle')
     },
@@ -108,11 +109,19 @@ function document() {
 }
 const waitFor = (predicate: () => boolean) =>
   vi.waitFor(() => expect(predicate()).toBe(true), { timeout: 8000, interval: 20 })
-async function launch(commands: string[] = []) {
+async function launch(commands: string[] = [], write = false) {
   const id = bot.create(p, '核对 parser', commands)
   bot.confirm(p, id, task().hash)
-  responses.push(start)
+  const inplace = { ...dispatch, mode: 'inplace-locked' }
+  if (write)
+    responses.push({ ...inplace, plan: [{ ...start.plan[0], mode: inplace.mode }] }, inplace)
+  else responses.push(start)
   bot.command(p, id, task().hash, 'start')
+  if (write) {
+    await waitFor(() => task().readOnly)
+    bot.confirm(p, id, task().hash)
+    bot.resumeSupervision(p, id, task().hash)
+  }
   await waitFor(() => workers.length === 1)
   return id
 }
@@ -121,7 +130,7 @@ it('sleeps with exactly zero decision calls while a child runs, then steers a fa
     .spyOn(trees, 'verify')
     .mockResolvedValueOnce([{ exitCode: 7, detail: 'expected 1' }])
     .mockResolvedValue([{ exitCode: 0, detail: '' }])
-  const id = await launch(['pnpm test'])
+  const id = await launch(['pnpm test'], true)
   expect(() => bot.command(p, id, task().hash, 'start')).toThrow()
   decisions.length = 0
   for (let i = 0; i < 30; i++)
@@ -172,7 +181,7 @@ it('fences takeover, ignores late generations including during a gate, and resum
         finish = () => resolve([])
       }),
   )
-  const id = await launch()
+  const id = await launch([], true)
   const old = workers[0]
   emit(old, 'old')
   await waitFor(() => !!finish)
@@ -181,15 +190,44 @@ it('fences takeover, ignores late generations including during a gate, and resum
   expect(bot.getManagedSession(old.conversationId)?.generation).toBe(1)
   finish()
   emit(old, 'late')
-  responses.push(dispatch, advance)
+  responses.push({ ...dispatch, mode: 'inplace-locked' }, advance)
   bot.resumeSupervision(p, id, task().hash)
   await waitFor(() => workers.length === 2)
   expect(workers[1]).toMatchObject({ conversationId: old.conversationId, generation: 2 })
   emit(old, 'stale')
-  expect(decisions).toHaveLength(2)
+  expect(decisions).toHaveLength(3)
   emit(workers[1], 'current')
   await waitFor(() => document().status === 'done')
   expect(document().source).not.toContain('stale')
+})
+it('accepts research conclusions without executing the write gate', async () => {
+  const verify = vi.spyOn(trees, 'verify')
+  const id = bot.create(p, '调查', ['exit 1'])
+  bot.confirm(p, id, task().hash)
+  responses.push(
+    {
+      ...dispatch,
+      action: 'dispatch_affair',
+      mode: 'research',
+      plan: [{ ...start.plan[0], kind: 'affair', mode: 'research' }],
+    },
+    advance,
+  )
+  bot.command(p, id, task().hash, 'start')
+  await waitFor(() => document().status === 'done')
+  expect(affairDispatch).toHaveBeenCalledOnce()
+  expect(verify).not.toHaveBeenCalled()
+})
+it('accepts a readonly conclusion on a red baseline and uses the selected local slots', async () => {
+  bot.setSlots(p, { worker: 'claude-local', decision: 'claude-code' })
+  const verify = vi.spyOn(trees, 'verify')
+  await launch(['exit 1'])
+  expect(decisions[0].context?.runtimeBinding).toEqual({ kind: 'claude-code' })
+  expect(workers[0].context?.runtimeBinding).toEqual({ kind: 'claude-local' })
+  responses.push(advance)
+  emit(workers[0], '测试基线为红')
+  await waitFor(() => document().status === 'done')
+  expect(verify).not.toHaveBeenCalled()
 })
 it('reconciles a running lease once on restart and never redispatches it', async () => {
   await launch()
@@ -201,6 +239,17 @@ it('reconciles a running lease once on restart and never redispatches it', async
   expect(bot.open('p', root)).toBe(p)
   expect(workers).toHaveLength(1)
   expect(decisions).toHaveLength(1)
+})
+it('reports every unsafe memory file on initial snapshot without echoing secrets', () => {
+  const files = ['SOUL.md', '记忆/工作规则.md', '记忆/经验卡/third.md']
+  const secret = 'sk-ant-api03-' + 'a'.repeat(28)
+  for (const name of files) writeFileSync(join(root, 'Bot', name), 'line\n' + secret)
+  const { issues } = bot.snapshot(p).diagnostics
+  expect(issues.map((i) => i.file)).toEqual(files)
+  expect(
+    issues.every((i) => i.line === 2 && i.code === 'SECRET_DETECTED_IN_DECLARATIVE_FILE'),
+  ).toBe(true)
+  expect(JSON.stringify(issues)).not.toContain(secret)
 })
 it('uses stateless zero-tool decisions, two matching cards, and a single format retry', async () => {
   for (const name of ['a', 'b', 'c', 'd'])
@@ -253,55 +302,73 @@ it('handles a status-only cancellation without dispatching or waking a model', a
   expect(document().status).toBe('paused_by_user')
   expect(decisions).toHaveLength(1)
 })
-it('keeps a reviewed worktree isolated through restart, handback and exact-revision merge', async () => {
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
-      cwd: root,
-      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
-    })
-  git('init', '-q')
-  writeFileSync(join(root, 'a'), 'base\n')
-  git('add', 'a')
-  git('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'init')
-  const id = bot.create(p, 'edit', [])
-  const write = { ...dispatch, mode: 'worktree' }
-  responses.push({ ...write, plan: [{ ...start.plan[0], mode: 'worktree' }] }, write, advance)
-  bot.command(p, id, task().hash, 'start')
-  await waitFor(() => task().readOnly)
-  bot.confirm(p, id, task().hash)
-  const started = once(updates, 'worker')
-  bot.resumeSupervision(p, id, task().hash)
-  await started
-  expect(workers.length).toBe(1)
-  const worker = workers[0].conversationId
-  const path = bot.getManagedSession(worker)!.worktreePath!
-  writeFileSync(join(path, 'a'), 'new\n')
-  const settled = once(updates, 'idle')
-  emit(workers[0], 'done')
-  await settled
-  expect(document().status).toBe('waiting_review')
-  await bot.stop()
-  restart()
-  const review = await bot.diff(p, id, task().hash)
-  expect(review.exitCodes).toEqual([])
-  expect(review.patch).toContain('+new')
-  expect(readFileSync(join(root, 'a'), 'utf8')).toBe('base\n')
-  writeFileSync(join(path, 'a'), 'manual\n')
-  await expect(bot.merge(p, id, task().hash, review.revision)).rejects.toThrow('差异')
-  bot.pauseOnUserTakeover(worker)
-  responses.push(advance)
-  const rechecked = once(updates, 'idle')
-  bot.resumeSupervision(p, id, task().hash)
-  await rechecked
-  expect(document().status).toBe('waiting_review')
-  const updated = await bot.diff(p, id, task().hash)
-  expect(updated.revision).not.toBe(review.revision)
-  await bot.merge(p, id, task().hash, updated.revision)
-  expect(document().status).toBe('done')
-  expect(readFileSync(join(root, 'a'), 'utf8')).toBe('manual\n')
-  expect(existsSync(path)).toBe(false)
-  expect(workers.length).toBe(1)
-}, 120000)
+it.each([true, false])(
+  'restores a reviewed worktree through restart, missing=%s',
+  async (missing) => {
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+        cwd: root,
+        env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+      })
+    git('init', '-q')
+    writeFileSync(join(root, 'a'), 'base\n')
+    git('add', 'a')
+    git('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'init')
+    const id = bot.create(p, 'edit', [])
+    const write = { ...dispatch, mode: 'worktree' }
+    responses.push({ ...write, plan: [{ ...start.plan[0], mode: 'worktree' }] }, write, advance)
+    bot.command(p, id, task().hash, 'start')
+    await waitFor(() => task().readOnly)
+    bot.confirm(p, id, task().hash)
+    const started = once(updates, 'worker')
+    bot.resumeSupervision(p, id, task().hash)
+    await started
+    expect(workers.length).toBe(1)
+    const worker = workers[0].conversationId
+    const path = bot.getManagedSession(worker)!.worktreePath!
+    writeFileSync(join(path, 'a'), 'new\n')
+    const settled = once(updates, 'idle')
+    emit(workers[0], 'done')
+    await settled
+    expect(document().status).toBe('waiting_review')
+    await bot.stop()
+    restart()
+    if (missing) {
+      rmSync(path, { recursive: true })
+      expect(bot.snapshot(p)).toMatchObject({ pendingCount: 1, sessions: [{ treeMissing: true }] })
+      expect(() => bot.resumeSupervision(p, id, task().hash)).toThrow('隔离目录已丢失')
+      responses.push(write)
+      const launched = once(updates, 'worker')
+      bot.command(p, id, task().hash, 'rebuild')
+      await launched
+      expect(workers[1].conversationId).not.toBe(worker)
+      expect(bot.snapshot(p).sessions[0].treeMissing).toBe(false)
+      expect(git('worktree', 'list').toString()).not.toContain(path)
+      bot.command(p, id, task().hash, 'drop')
+      return
+    }
+    const review = await bot.diff(p, id, task().hash)
+    expect(review.exitCodes).toEqual([])
+    expect(review.patch).toContain('+new')
+    expect(readFileSync(join(root, 'a'), 'utf8')).toBe('base\n')
+    writeFileSync(join(path, 'a'), 'manual\n')
+    await expect(bot.merge(p, id, task().hash, review.revision)).rejects.toThrow('差异')
+    bot.pauseOnUserTakeover(worker)
+    responses.push(advance)
+    const rechecked = once(updates, 'idle')
+    bot.resumeSupervision(p, id, task().hash)
+    await rechecked
+    expect(document().status).toBe('waiting_review')
+    const updated = await bot.diff(p, id, task().hash)
+    expect(updated.revision).not.toBe(review.revision)
+    await bot.merge(p, id, task().hash, updated.revision)
+    expect(document().status).toBe('done')
+    expect(readFileSync(join(root, 'a'), 'utf8')).toBe('manual\n')
+    expect(existsSync(path)).toBe(false)
+    expect(workers.length).toBe(1)
+  },
+  120000,
+)
 it('reconciles only the latest human result at handback without sending to a manual session', async () => {
   const id = await launch()
   const worker = workers[0]

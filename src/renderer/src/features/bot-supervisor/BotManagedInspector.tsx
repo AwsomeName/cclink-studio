@@ -1,9 +1,9 @@
 import { BotSingleCommandBar } from './BotSingleCommandBar'
-import React, { useState, useRef, useEffect } from 'react'
+import React, { useRef, useEffect } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
 import { studioToolPermissions } from '../../components/agent-panel/studio-tool-permissions'
 import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
-import { useSupervisor } from './use-bot-supervisor'
+import { useSupervisor, useBotDraft } from './use-bot-supervisor'
 
 export function BotManagedInspector() {
   const { snapshot, task, doc, session, step, current, command, tell, busy, stage } =
@@ -13,14 +13,14 @@ export function BotManagedInspector() {
   const permissions = studioToolPermissions(
     pending.filter((p) => session && p.conversationId === session.id),
   )
-  const [input, set] = useState('')
+  const [input, set] = useBotDraft('message-' + session?.id, '')
   const stream = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const node = stream.current
     if (node) node.scrollTop = node.scrollHeight
   }, [chat?.messages])
   const taking = doc?.status === 'paused_by_user' && session?.paused
-  const active = session && current === step && !task?.readOnly
+  const active = session && !session.treeMissing && current === step && !task?.readOnly
   const traces = snapshot?.diagnostics.recentDecisions.filter((d) => d.taskId === doc?.id)
   return (
     <aside className="bot-inspector">
@@ -109,8 +109,7 @@ export function BotManagedInspector() {
         </button>
       ) : (
         active &&
-        doc?.status === 'running' &&
-        stage === 'monitoring' && (
+        ((doc?.status === 'running' && stage === 'monitoring') || doc?.status === 'blocked') && (
           <button onClick={() => void command('pause')} disabled={busy}>
             跳入接管
           </button>

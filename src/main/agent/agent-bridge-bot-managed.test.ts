@@ -19,6 +19,7 @@ import type {
 const fixture = vi.hoisted(() => ({
   sends: [] as { type: string; options: AgentSendOptions }[],
   abort: vi.fn(),
+  finish: () => {},
 }))
 vi.mock('./claude-code-detector', () => ({
   detectLocalClaudeForOwnLogin: async () => ({ installed: true, path: process.execPath }),
@@ -40,6 +41,10 @@ vi.mock('../agent-core/backends/backend-factory', () => ({
       sendMessage: async (_: string, options: AgentSendOptions) => {
         fixture.sends.push({ type: config.type, options })
         if (options.runId === 'in-flight-worker') return
+        if (options.runId === 'async-decision') {
+          fixture.finish = () => handler('complete', { result: 'later' })
+          return
+        }
         handler('complete', { result: 'done' })
       },
     }
@@ -324,6 +329,21 @@ updated: 2026-12-27T11:30:00+08:00
     await expect(backend.sendMessage('invalid', turn)).rejects.toThrow()
     await backend.sendMessage('valid', { ...turn, verifiedBotWorker: true })
     expect(backend.getSessionId()).toBe('acp')
+  })
+  it('keeps an asynchronous Claude decision alive until the terminal event', async () => {
+    const close = vi.spyOn(bridge, 'closeConversation')
+    const conversationId = 'bot-decide-' + randomUUID()
+    const run = bridge.startStudioRun({
+      ...input,
+      conversationId,
+      context: { runtimeBinding: handoffBinding('claude-local'), runId: 'async-decision' },
+    })
+    await vi.waitFor(() => expect(fixture.sends).toHaveLength(1))
+    expect(close).not.toHaveBeenCalled()
+    expect(fixture.sends[0].options).toMatchObject({ allowedTools: [], disableBuiltinTools: true })
+    fixture.finish()
+    await run
+    expect(close).toHaveBeenCalledWith(conversationId)
   })
   it('forces a fresh private decision with no tools or renderer events', async () => {
     const conversationId = 'bot-decide-' + randomUUID()

@@ -7,9 +7,12 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
-await mkdir('.cache', { recursive: true })
-const root = await mkdtemp(resolve('.cache/nav-entries-'))
-const shots = resolve('docs/design/navigation-review-2026-12-14/acceptance')
+const temp = resolve(process.env.CAP_SMOKE_DIR ?? '.cache')
+await mkdir(temp, { recursive: true })
+const root = await mkdtemp(join(temp, 'nav-entries-'))
+const shots = process.env.CAP_SMOKE_DIR
+  ? join(root, 'shots')
+  : resolve('docs/design/navigation-review-2026-12-14/acceptance')
 await mkdir(shots, { recursive: true })
 console.log('截图目录', shots)
 const s = await makeHome(root, 'studio', { browserAutomationMode: 'legacy-cdp' })
@@ -96,6 +99,7 @@ const checkGrid = async (company = false) => {
     '文件',
     '进度',
     '交办',
+    ...(company ? [] : ['项目 Bot']),
     '终端',
     '浏览器',
     '写作',
@@ -103,7 +107,7 @@ const checkGrid = async (company = false) => {
     '视频创作',
     ...(company ? ['项目', '推广', '客户', '账目'] : []),
   ])
-  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 2] : [4, 4, 1])
+  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 2] : [4, 4, 2])
   assert(
     await button('浏览器').evaluate((n) => {
       const label = n.querySelector('span'),
@@ -312,7 +316,8 @@ try {
   await checkDirectory(true)
   await shot('我的空间')
   await button('浏览器').click()
-  const personalWeb = page.locator('.tab.active')
+  await page.locator('.browser-new-tab').waitFor()
+  const personalWeb = page.locator('.tab.active:not([data-home-tab])')
   await personalWeb.click({ button: 'right' })
   const [personalAux] = await Promise.all([
     s.app.waitForEvent('window'),
@@ -409,7 +414,7 @@ try {
   await sessions.waitFor()
   await dock.getByRole('button', { name: '新建项目会话' }).click()
   await page.locator('.agent-workspace[data-agent-navigation="chat"]').waitFor()
-  await page.locator('[data-bot-list-button]').waitFor()
+  await page.locator('[aria-label="主机 Bot"]').waitFor()
   await checkDirectory(true)
   await shot('远程项目')
   console.log('nav-entries smoke passed')

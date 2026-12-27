@@ -34,7 +34,13 @@ export function badge(t: BotTaskSnapshot) {
 export function useBotSupervisor(scope: BotScope, workspace: WorkspaceRef | null) {
   const rootPath = scope === 'project' && workspace?.kind === 'local' ? workspace.path : ''
   const [data, setData] = useState<BotProjectSnapshot>()
-  const [selection, select] = useState<{ file?: string; step?: string; newTask?: boolean }>({})
+  type Selection = { file?: string; step?: string; newTask?: boolean }
+  const [selected, setSelected] = useState<Record<string, Selection>>({})
+  const selection = selected[rootPath] ?? {}
+  const select = (value: Selection) =>
+    setSelected((previous) => ({ ...previous, [rootPath]: value }))
+  // In-memory only. Settings activates its own fixed workspace and unmounts the editor.
+  const [drafts] = useState(() => new Map<string, unknown>())
   const [notice, tell] = useState('')
   const [busy, setBusy] = useState(false)
   const epoch = useRef(0),
@@ -60,26 +66,28 @@ export function useBotSupervisor(scope: BotScope, workspace: WorkspaceRef | null
   useEffect(() => {
     setRoot(rootPath)
     setData(undefined)
-    select({})
     tell('')
     setBusy(false)
     if (!rootPath) return
     void refresh()
-    const focus = () => void refresh()
-    window.addEventListener('focus', focus)
     return () => {
       epoch.current++
       sequence.current++
-      window.removeEventListener('focus', focus)
     }
   }, [rootPath, refresh])
   const projectId = snapshot?.projectId
   useEffect(() => {
-    if (!rootPath) return
-    return api.onChanged((e) => {
+    if (!rootPath || !snapshot?.enabled) return
+    const focus = () => void refresh()
+    window.addEventListener('focus', focus)
+    const off = api.onChanged((e) => {
       if (e.scope === scope && (!projectId || e.projectId === projectId)) void refresh()
     })
-  }, [api, rootPath, projectId, refresh, scope])
+    return () => {
+      off()
+      window.removeEventListener('focus', focus)
+    }
+  }, [api, rootPath, projectId, refresh, scope, snapshot?.enabled])
   const tasks = snapshot?.tasks ?? []
   const task = selection.newTask
     ? undefined
@@ -126,6 +134,7 @@ export function useBotSupervisor(scope: BotScope, workspace: WorkspaceRef | null
   const stage = doc && snapshot?.stages[doc.id]
   return {
     api,
+    drafts,
     scope,
     workspace,
     project,
@@ -151,4 +160,17 @@ export function useSupervisor() {
   const state = useContext(BotContext)
   if (!state) throw Error('缺少项目 Bot 上下文')
   return state
+}
+export function useBotDraft<T>(field: string, initial: T) {
+  const { drafts, project, task } = useSupervisor()
+  const key = JSON.stringify([project.rootPath, project.projectId, task?.file, field])
+  const [value, set] = useState<T>(() => (drafts.has(key) ? (drafts.get(key) as T) : initial))
+  return [
+    value,
+    (next: T) => {
+      if (next === initial) drafts.delete(key)
+      else drafts.set(key, next)
+      set(next)
+    },
+  ] as const
 }

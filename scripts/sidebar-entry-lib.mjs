@@ -9,10 +9,13 @@ export async function sidebarGridRows(buttons) {
   })
 }
 
-// The list can already be open after restoring a workspace. Clicking again collapses it.
+// Legacy Owner scenarios use the compatibility panel from Studio settings.
 export async function openBotList(page) {
-  const toggle = page.locator('[data-bot-list-button]')
-  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
+  if (await page.locator('.own-bot-list').isVisible()) return
+  const settings = page.getByRole('button', { name: 'Studio 设置', exact: true })
+  if ((await settings.getAttribute('aria-expanded')) !== 'true') await settings.click()
+  await page.locator('.settings-nav-item').filter({ hasText: 'Bot 全局默认' }).click()
+  await page.getByRole('button', { name: '旧版 Bot 管理', exact: true }).click()
   await page.locator('.own-bot-list').waitFor()
 }
 

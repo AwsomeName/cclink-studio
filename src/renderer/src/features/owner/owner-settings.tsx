@@ -1,3 +1,4 @@
+import { showBotList } from './bot-topbar-actions'
 import { useEffect, useState } from 'react'
 import type { OwnerWebStatus } from '@shared/ipc/owner-web'
 import type { ComputeSlotBoard } from '@shared/compute-slots'
@@ -98,6 +99,7 @@ export function OwnerSettings() {
   return (
     <div className="own-settings">
       <h1>Bot 全局默认</h1>
+      <button onClick={() => showBotList(false)}>旧版 Bot 管理</button>
       <div className="own-banner">
         适用于所有项目中跟随默认的 Bot。单个 Bot 已自定义的设置保持不变。登记目录不会授予读取权限。
       </div>

@@ -25,6 +25,10 @@ import {
 } from '../../shared/bot-supervisor/bot-supervision-file'
 import {
   botId,
+  type BotManagedSession,
+  botSlotsSchema,
+  type BotSlots,
+  type BotIssue,
   managedSessionSchema,
   workerId,
   type BotSupervisionDocument,
@@ -40,6 +44,16 @@ const stateSchema = z.strictObject({
   projectId: z.string().min(1),
   rootPath: z.string().min(1),
   directoryIdentity: z.strictObject({ dev: z.string(), ino: z.string() }),
+  slots: botSlotsSchema.optional(),
+  baselines: z
+    .record(
+      botId,
+      z.strictObject({
+        head: z.string().regex(/^[a-f0-9]{40,64}$/),
+        base: z.string().regex(/^[a-f0-9]{40,64}$/),
+      }),
+    )
+    .optional(),
   confirmedTaskDigests: z.record(botId, z.string().regex(/^[a-f0-9]{64}$/)),
 })
 const filename = z
@@ -51,6 +65,7 @@ const sessionsSchema = z.record(
   workerId,
   managedSessionSchema.extend({
     scope: z.literal('project'),
+    slot: botSlotsSchema.shape.worker.optional(),
     file: filename,
     base: z
       .string()
@@ -449,11 +464,50 @@ export class BotProjectStateStore {
       file,
       task,
       { steps: task.steps.map((s) => (s.id === stepId ? { ...s, target } : s)) },
-      '[' + stepId + '] 已关联 ' + target,
+      '[' + stepId + '] ' + (target ? '已关联 ' + target : '本人确认重建已丢失的隔离目录'),
     )
     if (authority(file, next).hash !== authority(file, task).hash)
       this.confirmTask(file, digest(next.source))
     return next
+  }
+  setSlots(slots: BotSlots) {
+    const { state, path, raw } = this.enabled()
+    atomic(path, JSON.stringify({ ...state, slots: botSlotsSchema.parse(slots) }), raw)
+  }
+  setBaseline(id: string, baseline?: { head: string; base: string }) {
+    const { state, path, raw } = this.enabled()
+    const baselines = { ...state.baselines, [id]: baseline }
+    atomic(path, JSON.stringify({ ...state, baselines }), raw)
+  }
+  treeMissing(entry: string | BotManagedSession) {
+    const s = typeof entry === 'string' ? this.sessions().entries[entry] : entry
+    return (
+      s?.mode === 'worktree' &&
+      !!s.worktreePath &&
+      !lstatSync(s.worktreePath, { throwIfNoEntry: false })
+    )
+  }
+  memoryIssues() {
+    const issues: BotIssue[] = []
+    const inspect = (file: string, load: () => unknown) => {
+      try {
+        load()
+      } catch (error) {
+        if (!(error instanceof BotFileError)) throw error
+        issues.push({ file, line: error.line, code: error.code, message: error.message })
+      }
+    }
+    for (const file of ['SOUL.md', '记忆/工作规则.md']) inspect(file, () => this.readMarkdown(file))
+    inspect('记忆/经验卡', () => {
+      const dir = join(this.root, 'Bot', '记忆/经验卡')
+      if (!directory(dir)) unsafe(dir)
+      for (const name of readdirSync(dir).sort()) {
+        if (!name.endsWith('.md')) continue
+        const file = '记忆/经验卡/' + name
+        inspect(file, () => this.readMarkdown(file))
+      }
+    })
+    return issues
   }
   memory(tags: string) {
     const soul = this.readMarkdown('SOUL.md').slice(0, 800)
@@ -571,6 +625,7 @@ export class BotProjectStateStore {
       stepId,
       mode,
       worktreePath,
+      slot: this.getState().slots?.worker ?? 'codex',
       base,
       generation: Math.max(0, ...siblings.map((s) => s.generation)),
     }
@@ -582,8 +637,11 @@ export class BotProjectStateStore {
     const { entries, enabled } = this.sessions()
     const entry = entries[id]
     if (!entry) return
-    if (entry.mode === 'worktree') this.checkWorktree(entry.worktreePath)
-    else if (entry.worktreePath !== undefined) unsafe(entry.worktreePath)
+    if (entry.mode === 'worktree') {
+      if (this.treeMissing(entry))
+        throw new BotFileError('INVALID_STATE', '隔离目录已丢失，请确认重建')
+      this.checkWorktree(entry.worktreePath)
+    } else if (entry.worktreePath !== undefined) unsafe(entry.worktreePath)
     return { ...entry, rootPath: this.root, enabled }
   }
   assertDispatchable(id: string) {

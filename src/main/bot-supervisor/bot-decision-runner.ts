@@ -1,3 +1,4 @@
+import { handoffBinding } from '../../shared/agent-handoff'
 import { randomUUID } from 'node:crypto'
 import { botSupervisorDecisionSchema } from '../../shared/bot-supervisor/bot-supervisor-decision'
 import type { BotSupervisorDiagnosticsSnapshot } from '../../shared/bot-supervisor/bot-supervisor-types'
@@ -106,7 +107,12 @@ export class BotDecisionRunner {
           conversationId: 'bot-decide-' + randomUUID(),
           title: '项目督导决策',
           text: prompt + (attempt ? '\n上次格式无效，只输出符合要求的 JSON。' : ''),
-          context: { disableBuiltinTools: true, allowedTools: [], sessionId: null },
+          context: {
+            runtimeBinding: handoffBinding(store.getState().slots?.decision ?? 'codex'),
+            disableBuiltinTools: true,
+            allowedTools: [],
+            sessionId: null,
+          },
         },
         AbortSignal.any([signal, AbortSignal.timeout(120000)]),
       )

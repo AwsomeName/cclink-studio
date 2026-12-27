@@ -1,12 +1,15 @@
-import React, { useState } from 'react'
+import React from 'react'
 import { BotManagedInspector } from './BotManagedInspector'
 import { BotWorktreeDiffReview } from './BotWorktreeDiffReview'
-import { badge, goal, useSupervisor } from './use-bot-supervisor'
+import { badge, goal, useBotDraft, useSupervisor } from './use-bot-supervisor'
 import './bot-supervisor.css'
 
 function Ledger() {
   const { api, task, doc, request, run, busy, refresh } = useSupervisor()
-  const [edit, set] = useState<{ source: string; expectedHash: string }>()
+  const [edit, set] = useBotDraft<{ source: string; expectedHash: string } | undefined>(
+    'edit',
+    undefined,
+  )
   if (!doc || !task) return null
   const locked = ['running', 'waiting_review', 'done', 'dropped'].includes(doc.status)
   return (
@@ -62,10 +65,11 @@ const stageText = {
   merging: '正在合入',
 }
 function Task() {
-  const { api, task, doc, request, command, run, busy, stage, step, select, current } =
+  const { api, task, doc, request, command, run, busy, stage, step, select, current, snapshot } =
     useSupervisor()
-  const [raw, set] = useState(false)
+  const [raw, set] = useBotDraft('raw', false)
   if (!doc || !task) return <p>描述目标和验收条件。创建后可先核对账本，再开始督导。</p>
+  const missing = snapshot?.sessions.some((s) => s.id === current?.target && s.treeMissing)
   const terminal = ['done', 'dropped'].includes(doc.status)
   const interrupted = doc.log.at(-1)?.includes('interrupted')
   return (
@@ -121,7 +125,10 @@ function Task() {
         ) : (
           !terminal && (
             <>
-              {doc.status === 'waiting_review' && <BotWorktreeDiffReview key={task.hash} />}
+              {missing && <p role="alert">隔离目录已丢失，未合入的改动无法恢复。</p>}
+              {!missing && doc.status === 'waiting_review' && (
+                <BotWorktreeDiffReview key={task.hash} />
+              )}
               <div className="bot-actions">
                 {stage ? (
                   <button
@@ -129,6 +136,16 @@ function Task() {
                     onClick={() => void command('pause')}
                   >
                     暂停督导
+                  </button>
+                ) : missing ? (
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      if (window.confirm('从已确认合入的基线重建隔离目录并恢复督导？'))
+                        void command('rebuild')
+                    }}
+                  >
+                    重建隔离目录并恢复
                   </button>
                 ) : doc.status === 'draft' ? (
                   <button className="primary" disabled={busy} onClick={() => void command('start')}>
@@ -169,7 +186,10 @@ function Task() {
 export function BotSupervisionTaskView() {
   const { api, workspace, scope, snapshot, task, step, run, busy, project, notice, refresh } =
     useSupervisor()
-  const issue = task?.readOnly ? task.error : snapshot?.diagnostics.issues.find((i) => !i.file)
+  const issues = [
+    ...(task?.readOnly ? [task.error] : []),
+    ...(snapshot?.diagnostics.issues ?? []).filter((i) => !task?.readOnly || i.file !== task.file),
+  ]
   return (
     <main className="bot-ui bot-workspace">
       <section className="bot-center">
@@ -188,11 +208,11 @@ export function BotSupervisionTaskView() {
           {project.rootPath && <button onClick={() => void refresh()}>刷新</button>}
         </header>
         {notice && <p role="status">{notice}</p>}
-        {issue && (
-          <p role="alert" className="bot-warning">
+        {issues.map((issue, index) => (
+          <p key={index} role="alert" className="bot-warning">
             {issue.file} {issue.line && '第 ' + issue.line + ' 行'} · {issue.code} · {issue.message}
           </p>
-        )}
+        ))}
         {scope === 'host' ? (
           <p>主机级全局 Bot · V2 即将推出</p>
         ) : workspace?.kind !== 'local' ? (

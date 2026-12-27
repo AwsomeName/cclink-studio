@@ -1,9 +1,9 @@
-import React, { useState } from 'react'
-import { useSupervisor } from './use-bot-supervisor'
+import React from 'react'
+import { useSupervisor, useBotDraft } from './use-bot-supervisor'
 export function BotSingleCommandBar() {
   const { doc, stage, task, project, api, run, busy, select, command } = useSupervisor()
-  const [text, set] = useState(''),
-    [commands, setCommands] = useState('')
+  const [text, set] = useBotDraft('text', ''),
+    [commands, setCommands] = useBotDraft('commands', '')
   const idle =
     !doc ||
     (!stage &&

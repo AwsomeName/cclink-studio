@@ -199,6 +199,7 @@ export interface AgentBridgeOptions {
   claudeCodePath?: string
   claudeRuntimeError?: string
   claudeRuntimeErrorCode?: ClaudeRuntimeErrorCode
+  botDataRoot?: string
   claudeConfigDir?: string
   /** Claude Code 运行时与 provider/model 组合的会话兼容指纹。 */
   sessionCompatibilityFingerprint?: string
@@ -292,6 +293,8 @@ export class AgentBridge {
   private readonly getWorkspacePath?: () => string
   private readonly onUserMessage?: AgentBridgeOptions['onUserMessage']
   private readonly onRunStatus?: (run: AgentRuntimeRunRecord) => void
+  private readonly botDataRoot?: string
+  private readonly decisionEnds = new Map<string, () => void>()
   private readonly claudeConfigDir: string
   private readonly acpWorkspaceRoot: string
   private configurationChangePending = false
@@ -352,6 +355,7 @@ export class AgentBridge {
     this.getWorkspacePath = options?.getWorkspacePath
     this.onUserMessage = options?.onUserMessage
     this.onRunStatus = options?.onRunStatus
+    this.botDataRoot = options?.botDataRoot
     this.claudeConfigDir = options?.claudeConfigDir ?? ''
     this.acpWorkspaceRoot = options?.acpWorkspaceRoot ?? join(tmpdir(), 'cclink-acp-workspaces')
     this.sessionCompatibilityFingerprint = options?.sessionCompatibilityFingerprint ?? null
@@ -539,6 +543,15 @@ export class AgentBridge {
         )
           throw Error('决策轮次必须使用新的临时会话')
         this.rendererSuppressedConversationIds.add(id)
+        const terminal = new Promise<void>((resolve) => this.decisionEnds.set(id, resolve))
+        const off = this.onRuntimeEvent((e) => {
+          if (
+            e.conversationId === id &&
+            e.runId === runId &&
+            (e.type === 'complete' || e.type === 'error')
+          )
+            this.decisionEnds.get(id)?.()
+        })
         try {
           const receipt = await this.sendLocalMessage(
             input.text,
@@ -553,8 +566,11 @@ export class AgentBridge {
             },
             'decision',
           )
+          await terminal
           return { runId, receipt }
         } finally {
+          off()
+          this.decisionEnds.delete(id)
           await this.closeConversation(id).catch(() => undefined)
           this.rendererSuppressedConversationIds.delete(id)
         }
@@ -907,9 +923,9 @@ export class AgentBridge {
       preparation?.controller.signal.throwIfAborted()
       // Use the same mode for the grant, executor and every approval, even after async preparation.
       const grant =
-        workTask || desk || ownerSession || worker
+        workTask || desk || ownerSession || dispatch
           ? undefined
-          : retainMachineAccess(conversationId, context)
+          : retainMachineAccess(conversationId, context, !!worker)
       const machineAccess =
         grant?.automaticProject &&
         (startedRun.permissionMode !== 'auto' ||
@@ -1036,10 +1052,13 @@ export class AgentBridge {
           ...(worker
             ? {
                 verifiedBotWorker: true as const,
-                workspaceAccess:
-                  dispatch && worker.mode === 'readonly'
-                    ? ('readonly' as const)
-                    : ('workspace' as const),
+                ...(dispatch
+                  ? {
+                      workspaceAccess:
+                        worker.mode === 'readonly' ? ('readonly' as const) : ('workspace' as const),
+                      workspaceDeniedRoots: this.botDataRoot ? [this.botDataRoot] : [],
+                    }
+                  : {}),
               }
             : {}),
           ...(boardDesign ? { boardDesign: {} } : {}),
@@ -2191,6 +2210,8 @@ export class AgentBridge {
     this.runtimeListeners.clear()
     this.botGuard = undefined
     this.botRuns.clear()
+    for (const end of this.decisionEnds.values()) end()
+    this.decisionEnds.clear()
     this.rendererSuppressedConversationIds.clear()
     this.conversationConfigurations.clear()
     this.conversationSkills.clear()
@@ -2925,7 +2946,10 @@ export class AgentBridge {
 
   private forwardRunStatus(run: AgentRuntimeRunRecord): void {
     if (run.conversationId === this.predictionConversationId) return
-    if (run.conversationId.startsWith('bot-decide-')) return
+    if (run.conversationId.startsWith('bot-decide-')) {
+      if (run.status === 'cancelled') this.decisionEnds.get(run.conversationId)?.()
+      return
+    }
     if (
       run.status !== 'running' &&
       run.status !== 'cancelling' &&
