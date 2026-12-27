@@ -1089,7 +1089,7 @@ describe('CodexHostSessionService', () => {
     )
     client.snapshot.mockResolvedValue({
       turnsPage: {
-        data: [old, turn('t1', user('u', file), user('extra', file)), turn('t2', user('u', file))],
+        data: [turn('t2', user('u', file)), turn('t1', user('u', file), user('extra', file)), old],
       },
     })
     const view = await service.readSession(key)

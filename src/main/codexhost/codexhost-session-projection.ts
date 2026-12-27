@@ -173,8 +173,15 @@ export function projectSnapshot(
   // History has an explicit order, even for summaries with missing or tied timestamps.
   // Sorting those together with the snapshot can put old replies below the live turn.
   const history = recent.splice(hints.snapshotTurnCount ?? recent.length).reverse()
-  recent.sort((a, b) => numberOf(a['startedAt']) - numberOf(b['startedAt']))
-  const rawTurns = history.concat(recent)
+  // Host sends newest first. Keep undated turns in their chronological slots and
+  // sort only the dated rows, retaining the original tie order.
+  const dated = recent
+    .filter((turn) => Number.isFinite(turn['startedAt']))
+    .sort((a, b) => Number(a['startedAt']) - Number(b['startedAt']))
+  let next = 0
+  const rawTurns = history.concat(
+    recent.reverse().map((turn) => (Number.isFinite(turn['startedAt']) ? dated[next++]! : turn)),
+  )
   let suggestion: string | undefined
   let newSession: ParsedNewSessionAction | undefined
   const turns = rawTurns
@@ -403,8 +410,4 @@ function projectItem(
       }
     }
   }
-}
-
-function numberOf(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER
 }

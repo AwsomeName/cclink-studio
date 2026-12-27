@@ -39,6 +39,64 @@ it('projects times, reasoning summaries and named steps, never raw reasoning', (
   ])
 })
 
+it('keeps an empty failed turn between its Host neighbours after newer replies', () => {
+  const error = { message: 'External Harness failed during execution' }
+  const data = [
+    { id: 't6', status: 'inProgress', startedAt: 6 },
+    { id: 't5', status: 'completed', startedAt: 5 },
+    { id: 't4', status: 'completed', startedAt: 4 },
+    { id: 't3', status: 'failed', startedAt: null, error, items: [] },
+    { id: 't2', status: 'completed', startedAt: 2 },
+    { id: 't1', status: 'completed', startedAt: null },
+  ]
+  const { turns } = projectSnapshot(
+    { turnsPage: { data }, activeTurnId: 't6' },
+    { reasons: new Map(), stopping: new Set(), snapshotTurnCount: 5 },
+  )
+  expect(turns.map((t) => t.id)).toEqual(['t1', 't2', 't3', 't4', 't5', 't6'])
+  expect(turns[2]).toMatchObject({ state: 'failed', error: error.message, items: [] })
+})
+
+it('keeps the latest undated failure last', () => {
+  const data = [
+    { id: 'latest', status: 'failed', startedAt: null },
+    { id: 'previous', status: 'completed', startedAt: 1 },
+  ]
+  const { turns } = projectSnapshot(
+    { turnsPage: { data } },
+    { reasons: new Map(), stopping: new Set() },
+  )
+  expect(turns.at(-1)).toMatchObject({ id: 'latest', state: 'failed' })
+})
+
+it('keeps a new active turn without a start time after an undated failure', () => {
+  const data = [
+    { id: 'live', status: 'inProgress' },
+    { id: 'failed', status: 'failed', startedAt: null },
+    { id: 'first', status: 'completed', startedAt: 1 },
+  ]
+  const { turns } = projectSnapshot(
+    { turnsPage: { data }, activeTurnId: 'live' },
+    { reasons: new Map(), stopping: new Set() },
+  )
+  expect(turns.at(-1)).toMatchObject({ id: 'live', state: 'running' })
+})
+
+it('preserves consecutive undated turns while sorting dated turns by start time', () => {
+  const data = [
+    { id: 't5', startedAt: 5 },
+    { id: 't4', startedAt: null },
+    { id: 't3', startedAt: null },
+    { id: 't1', startedAt: 1 },
+    { id: 't2', startedAt: 2 },
+  ]
+  const { turns } = projectSnapshot(
+    { turnsPage: { data } },
+    { reasons: new Map(), stopping: new Set() },
+  )
+  expect(turns.map((t) => t.id)).toEqual(['t1', 't2', 't3', 't4', 't5'])
+})
+
 it('only permits replay after a typed Host hard limit on a complete, untouched user turn', () => {
   const user = { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'hello' }] }
   const turn = {
@@ -53,7 +111,9 @@ it('only permits replay after a typed Host hard limit on a complete, untouched u
     { ...turn, error: { message: 'usageLimitExceeded', codexErrorInfo: 'rateLimitExceeded' } },
     { ...turn, status: 'interrupted' },
     { ...turn, items: [user, { type: 'agentMessage' }] },
-  ].map((t, i) => ({ ...t, id: 't' + i }))
+  ]
+    .map((t, i) => ({ ...t, id: 't' + i }))
+    .reverse()
   const view = projectSnapshot({ turnsPage: { data } }, { reasons: new Map(), stopping: new Set() })
   expect(view.turns.map((t) => t.quota)).toEqual([
     'exhausted',
