@@ -442,7 +442,11 @@ export function installIsolatedImageMenu(
     if (!frame || params.mediaType !== 'image' || !params.hasImageContents) return
     if (wc === win.webContents && frame === wc.mainFrame) return
     const current = () =>
-      !win.isDestroyed() && !wc.isDestroyed() && valid() && params.frame === frame && !frame.detached
+      !win.isDestroyed() &&
+      !wc.isDestroyed() &&
+      valid() &&
+      params.frame === frame &&
+      !frame.detached
     if (!current()) return
     popupNativeContextMenu(win, [nativeImageCopyItem(wc, params, current)])
   })

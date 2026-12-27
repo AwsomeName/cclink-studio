@@ -58,11 +58,7 @@ function extractCompleteSuggestion(line: string): string | undefined {
 function isSuggestionLineCandidate(line: string): boolean {
   if (!line) return false
   if (line === '`' || line === '*' || line === '**') return true
-  const inner = line.startsWith('**')
-    ? line.slice(2)
-    : line.startsWith('`')
-      ? line.slice(1)
-      : line
+  const inner = line.startsWith('**') ? line.slice(2) : line.startsWith('`') ? line.slice(1) : line
   return prefix.startsWith(inner) || /^\[\[CCLINK_NEXT[:：]/.test(inner)
 }
 export const SUGGESTION_INSTRUCTION =

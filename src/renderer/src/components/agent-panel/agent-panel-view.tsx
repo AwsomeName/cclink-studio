@@ -1263,12 +1263,12 @@ export function ComposerFrame({
     hidden: Boolean(model.suggestionHidden || model.disabled || model.uploadProgress),
     interrupted: Boolean(
       model.suggestionInterrupted ||
-        model.pastedText ||
-        model.value ||
-        voice.active ||
-        picker ||
-        model.enhancements?.images?.items.length ||
-        hasDraftAttachments,
+      model.pastedText ||
+      model.value ||
+      voice.active ||
+      picker ||
+      model.enhancements?.images?.items.length ||
+      hasDraftAttachments,
     ),
     persistentMountIds,
   })

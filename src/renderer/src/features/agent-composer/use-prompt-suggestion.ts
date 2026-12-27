@@ -292,7 +292,12 @@ export function usePromptSuggestion(
 
   return {
     text:
-      completed && !hidden && !interrupted && slot && slot.runId === runId && slot.runtime === runtime
+      completed &&
+      !hidden &&
+      !interrupted &&
+      slot &&
+      slot.runId === runId &&
+      slot.runtime === runtime
         ? (slot.suggestion ?? undefined)
         : undefined,
     dismiss,

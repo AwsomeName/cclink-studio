@@ -125,7 +125,12 @@ export function applyAgentStreamEventToStore(
     const workspaceRef = store.conversations[conversationId]?.runtime?.workspaceRef
     const workspaceKey = workspaceRef ? workspaceRefKey(workspaceRef) : null
     if (workspaceKey) {
-      syncPromptSuggestionRuntime(workspaceKey, conversationId, event.runId, event.runtimeBinding.kind)
+      syncPromptSuggestionRuntime(
+        workspaceKey,
+        conversationId,
+        event.runId,
+        event.runtimeBinding.kind,
+      )
     }
   }
 
