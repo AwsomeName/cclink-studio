@@ -671,7 +671,7 @@ it('notifies once per remote approval or question and still wakes after read and
     await refresh()
     await refresh()
     expect(startStudioRun).toHaveBeenCalledOnce()
-    expect(startStudioRun.mock.calls[0][0].text).toContain(sessionId + ' completed')
+    expect(startStudioRun.mock.calls[0][0].text).toContain(sessionId + ' completed · 轮次 turn-1')
     expect(pinned.size).toBe(0)
   } finally {
     open.dispose()
@@ -768,7 +768,7 @@ it('only notifies once and releases remote subscriptions when the latest parent 
     emit({ machineId: MAC_B, link: 'online', sessionIds: [sessionId] })
     await vi.advanceTimersByTimeAsync(500)
     expect(notify).toHaveBeenCalledOnce()
-    expect(notify).toHaveBeenCalledWith(c, 2)
+    expect(notify).toHaveBeenCalledWith(c, 2, 'stopped')
     expect(startStudioRun).toHaveBeenCalledOnce()
     expect(startStudioRun.mock.calls[0][0].conversationId).toBe(child.sessionId)
     expect(state.getActiveRun(c.id)).toBeNull()
@@ -939,3 +939,36 @@ it.each(['running', 'completed'] as const)(
     }
   },
 )
+
+it('shares the parent failure circuit across a local batch and a remote submission', async () => {
+  vi.useFakeTimers()
+  const { open, c, state, notify, startStudioRun, service: local } = await fixture()
+  const { service, views, emit, pinned } = createHarness({ wake: open.wake })
+  try {
+    const first = await local.submit(c, { task: '本地', wait: false })
+    open.wake.run((await state.finishRun(first.sessionId, first.activeTurnId!, 'failed'))!)
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    await vi.advanceTimersByTimeAsync(500)
+    const caller = { ...c, runId: state.latestRunId(c.id)! }
+    const { sessionId } = await service.startTask({
+      ...authorized,
+      host: '副 Mac',
+      project: 'cclink-studio',
+      task: '远程',
+      wait: false,
+      caller,
+    })
+    const view = views.get(sessionId)!
+    view.turns[0].state = 'failed'
+    view.activeTurnId = undefined
+    emit({ machineId: MAC_B, link: 'online', sessionIds: [sessionId] })
+    open.wake.run((await state.finishRun(c.id, caller.runId, 'succeeded'))!)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(notify).toHaveBeenCalledWith(caller, 1, 'circuit')
+    expect(startStudioRun).toHaveBeenCalledTimes(2)
+    expect(pinned.size).toBe(0)
+  } finally {
+    open.dispose()
+    vi.useRealTimers()
+  }
+})

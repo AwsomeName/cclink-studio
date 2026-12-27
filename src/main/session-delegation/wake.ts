@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import type { PermissionEvent, PendingPermission } from '../mcp/permission'
+import { CollaborationGuard, WAITING_GRACE_MS } from './collaboration'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
 import type { SessionOpenCoordinator } from '../agent/session-open-coordinator'
@@ -16,12 +19,33 @@ export type UpdateDelegation = (
   status: DelegatedSessionStatus,
   requests?: (string | number)[],
 ) => void
+export type WakeNotificationReason =
+  | 'budget'
+  | 'burst'
+  | 'circuit'
+  | 'stopped'
+  | 'closed'
+  | 'unavailable'
+interface Group {
+  id: string
+  early: 'available' | 'sending' | 'used'
+  members: Set<Watch>
+}
+interface Delivery {
+  watch: Watch
+  generation: number
+  trigger: 'each' | 'final' | 'early-failed' | 'early-waiting'
+  reminder?: Group
+}
 interface Watch {
+  group?: Group
+  approvals?: Map<string, { since: number; timer: ReturnType<typeof setTimeout> }>
   caller: Initiator
   child: string
   turn: string
   origin: WatchRecord['origin']
   key: string
+  kind: WatchRecord['kind']
   registration?: Promise<void>
   readDuringRegistration?: DelegatedSessionStatus
   record?: WatchRecord
@@ -50,22 +74,17 @@ export class DelegationWake {
   private watches = new Map<string, Watch>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private flushing = new Set<string>()
-  private counts = new Map<string, number>()
+  private readonly guard = new CollaborationGuard()
+  private readonly edits = new Map<string, Promise<unknown>>()
   private disposed = false
   constructor(
     private open: SessionOpenCoordinator,
     private state: () => AgentRuntimeStateStore | null,
     private enabled: (origin: Watch['origin']) => boolean,
-    private notify: (parent: Initiator, count: number) => void,
+    private notify: (parent: Initiator, count: number, reason: WakeNotificationReason) => void,
     private notifyRemoteWaiting?: RemoteWaitingNotification,
   ) {}
-  async track(
-    caller: Initiator,
-    child: string,
-    turn: string,
-    origin: Watch['origin'],
-    subscribe?: (update: UpdateDelegation) => () => void,
-  ) {
+  private verifyCaller(caller: Initiator, origin: Watch['origin']) {
     if (this.disposed || !this.enabled(origin))
       throw new DelegationRefusal('unavailable', '盯防已停用')
     if (
@@ -74,79 +93,263 @@ export class DelegationWake {
       this.state()?.getRun(caller.id, caller.runId)?.workspaceKey !== caller.path
     )
       throw new DelegationRefusal('source', '发起会话已变化')
-    const verify = () => {
-      if (origin !== 'local') return
-      const state = this.state()
-      if (!ordinaryAgentChat(child) || child === caller.id)
-        throw new DelegationRefusal('special-session', '目标不是其他普通会话')
-      if (state?.latestRunId(child) !== turn)
-        throw new DelegationRefusal('stale', '目标会话轮次已变化')
-      const run = state.getRun(child, turn)
-      if (
-        run?.workspaceKey !== caller.path ||
-        (state.getSession(child)?.workspaceKey ?? caller.path) !== caller.path
-      )
-        throw new DelegationRefusal('workspace', '目标不属于当前项目')
-      return run
+  }
+  private verifyTurn({ caller, origin, child, turn }: Watch) {
+    if (origin !== 'local') return
+    const state = this.state()
+    if (!ordinaryAgentChat(child) || child === caller.id)
+      throw new DelegationRefusal('special-session', '目标不是其他普通会话')
+    if (state?.latestRunId(child) !== turn)
+      throw new DelegationRefusal('stale', '目标会话轮次已变化')
+    const run = state.getRun(child, turn)
+    if (
+      run?.workspaceKey !== caller.path ||
+      (state.getSession(child)?.workspaceKey ?? caller.path) !== caller.path
+    )
+      throw new DelegationRefusal('workspace', '目标不属于当前项目')
+    return run
+  }
+  // Serialize explicit changes per parent. Runtime events still flow while the
+  // durable batch is in flight, including terminal reads and module teardown.
+  private async edit<T>(caller: Initiator & { signal?: AbortSignal }, action: () => Promise<T>) {
+    const task = (this.edits.get(caller.id) ?? Promise.resolve())
+      .catch(() => {})
+      .then(async () => {
+        const registering = [...this.watches.values()].filter(
+          (w) => w.caller.id === caller.id && w.origin === 'local' && !w.record,
+        )
+        await Promise.allSettled(registering.map((w) => w.registration))
+        caller.signal?.throwIfAborted()
+        this.verifyCaller(caller, 'local')
+        return action()
+      })
+    this.edits.set(caller.id, task)
+    try {
+      return await task
+    } finally {
+      if (this.edits.get(caller.id) === task) {
+        this.edits.delete(caller.id)
+        this.schedule(caller.id)
+      }
     }
-    verify()
+  }
+
+  unwatch(caller: Initiator, ids: string[]) {
+    return this.edit(caller, async () => {
+      const items = [...this.watches.values()].filter(
+        (w) =>
+          w.caller.id === caller.id &&
+          w.caller.path === caller.path &&
+          w.origin === 'local' &&
+          ids.includes(w.child),
+      )
+      const removed = await this.transition(items, ['pending'], 'unwatched')
+      for (const w of items)
+        if (removed.some((row) => row.id === w.record?.id)) this.remove(w, 'unwatched')
+      return removed.length
+    })
+  }
+
+  observe(
+    caller: Initiator,
+    targets: { child: string; turn: string }[],
+    mode: 'all' | 'each',
+    finished: { child: string; turn: string }[],
+  ) {
+    return this.edit(caller, async () => {
+      const items: Watch[] = targets.map(({ child, turn }) => {
+        const key = watchKey({ parent: caller.id, origin: 'local', child, turn })
+        return (
+          this.watches.get(key) ?? {
+            caller: { id: caller.id, runId: caller.runId, path: caller.path },
+            child,
+            turn,
+            key,
+            origin: 'local' as const,
+            kind: 'observed' as const,
+          }
+        )
+      })
+      // A repeat may include members that finished since the first watch.
+      // Match them to the original group without registering terminal turns.
+      const original = items.find((w) => w.group)?.group
+      if (original && mode === 'all') {
+        for (const { child, turn } of finished) {
+          const w = this.watches.get(watchKey({ parent: caller.id, origin: 'local', child, turn }))
+          if (w?.group === original) items.push(w)
+        }
+      }
+      for (const w of items) this.verifyTurn(w)
+      const result = await this.register(items, mode)
+      return { ...result, registered: Math.min(result.registered, targets.length) }
+    })
+  }
+
+  async track(
+    caller: Initiator,
+    child: string,
+    turn: string,
+    origin: Watch['origin'],
+    subscribe?: (update: UpdateDelegation) => () => void,
+  ) {
+    this.verifyCaller(caller, origin)
     const key = watchKey({ parent: caller.id, child, turn, origin })
-    const current = this.watches.get(key)
-    if (current) return current.registration
     const w: Watch = {
       caller: { id: caller.id, runId: caller.runId, path: caller.path },
       child,
       turn,
       origin,
       key,
+      kind: 'delegated',
     }
-    this.watches.set(key, w)
-    w.registration = this.register(w, verify, subscribe)
+    this.verifyTurn(w)
+    const current = this.watches.get(key)
+    if (current) return current.registration
+    w.registration = this.register([w], undefined, subscribe).then(() => {})
     return w.registration
   }
+
   private async register(
-    w: Watch,
-    verify: () => AgentRuntimeRunRecord | undefined,
+    items: Watch[],
+    mode?: 'all' | 'each',
     subscribe?: (update: UpdateDelegation) => () => void,
   ) {
-    const { caller, key, child, turn, origin } = w
+    const first = items[0]
+    const parent = first.caller.id
+    const fresh = items.filter((w) => !w.record)
+    let promoted: Watch[] = []
+    for (const w of fresh) this.watches.set(w.key, w)
     try {
-      // Buffer events immediately. Only a committed record may become ready.
-      w.off = subscribe?.((status, requests) => {
-        if (this.watches.get(key) === w) this.update(w, status, requests)
-      })
-      if (this.watches.get(key) !== w) {
-        w.off?.()
+      if (subscribe)
+        first.off = subscribe((status, requests) => {
+          if (this.watches.get(first.key) === first) this.update(first, status, requests)
+        })
+      if (this.watches.get(first.key) !== first) {
+        first.off?.()
         throw new DelegationRefusal('unavailable', '盯防已取消')
       }
       const result = await this.open.records.trackBatch({
-        parent: caller.id,
-        members: [{ child, turn, origin, kind: 'delegated' }],
+        parent,
+        members: items.map(({ child, turn, origin, kind }) => ({
+          child,
+          turn,
+          origin,
+          kind,
+        })),
+        group: mode === 'all' ? randomUUID() : undefined,
       })
-      w.record = result.added[0] ?? result.reactivated[0]
-      if (!w.record) {
-        this.remove(w)
-        return
-      }
-      if (this.watches.get(key) !== w) {
+      const rows = new Map(
+        [...result.added, ...result.reactivated, ...result.existing].map((row) => [
+          watchKey(row),
+          row,
+        ]),
+      )
+      promoted = items.filter((w) => w.record && !w.group && rows.get(w.key)?.group)
+      for (const w of fresh) {
+        const row = rows.get(w.key)
+        if (row?.outcome !== 'pending') {
+          this.remove(w)
+          continue
+        }
+        w.record = row
         if (w.ended) await this.transition([w], ['pending'], w.ended)
-        if (w.ended === 'disabled' || this.disposed)
-          throw new DelegationRefusal('unavailable', '盯防已停用')
-        verify()
-        return
       }
-      const run = verify()
-      audit(w, 'pending')
-      if (w.readDuringRegistration)
-        this.read(caller.id, child, turn, w.readDuringRegistration, origin)
-      if (run) this.run(run)
-      if (w.status) this.schedule(caller.id)
+      if (this.disposed || items.some((w) => w.ended === 'disabled'))
+        throw new DelegationRefusal('unavailable', '盯防已停用')
+      const runs = items.map((w) => this.verifyTurn(w))
+      let group = items.find((w) => w.group)?.group
+      let registered = 0
+      for (const [i, w] of items.entries()) {
+        const row = rows.get(w.key)
+        if (this.watches.get(w.key) !== w || row?.outcome !== 'pending') continue
+        registered++
+        w.record = row
+        w.kind = row.kind
+        if (row.group) {
+          group ??= { id: row.group, early: 'available', members: new Set() }
+          group.members.add(w)
+          w.group = group
+          for (const req of this.open.pendingFor(w.child, w.turn)) this.arm(w, req)
+        }
+        audit(w, 'pending')
+        if (w.readDuringRegistration) {
+          this.read(parent, w.child, w.turn, w.readDuringRegistration, w.origin)
+          w.readDuringRegistration = undefined
+        }
+        const run = runs[i]
+        if (run) this.run(run)
+      }
+      this.schedule(parent)
+      return { registered, ...(group ? { group: group.id } : {}) }
     } catch (error) {
-      this.remove(w)
-      audit(w, 'registration-failed')
-      if (w.record && !w.ended && !this.disposed) await this.transition([w], ['pending'], 'failed')
+      for (const w of fresh) this.remove(w)
+      audit(first, 'registration-failed')
+      const committed = fresh.filter((w) => w.record && !w.ended)
+      if (!this.disposed && (committed.length || promoted.length)) {
+        const reverted = await this.transition(
+          [...committed, ...promoted],
+          ['pending'],
+          mode ? 'unwatched' : 'failed',
+        )
+        // A turn can advance during persistence. Undo only this promotion, keeping
+        // pre-existing individual watches live under a new generation.
+        const restore = promoted.filter(
+          (w) => this.watches.get(w.key) === w && reverted.some((row) => row.id === w.record?.id),
+        )
+        if (restore.length) {
+          for (const w of restore) w.record = undefined
+          await this.register(restore, 'each')
+        }
+      }
+      if (error instanceof DelegationRefusal && error.reason === 'overlap')
+        throw new DelegationRefusal('overlap', error.message + '。请先用 unwatch=true 解除。')
       throw error
     }
+  }
+
+  permission({ type, request }: PermissionEvent) {
+    for (const w of this.watches.values()) {
+      if (!w.group || request.conversationId !== w.child || request.runId !== w.turn) continue
+      if (type === 'opened') this.arm(w, request)
+      else {
+        const pending = w.approvals?.get(request.id)
+        if (pending?.since !== request.since) continue
+        clearTimeout(pending.timer)
+        w.approvals?.delete(request.id)
+      }
+    }
+  }
+  private arm(w: Watch, { id, since }: PendingPermission) {
+    if (w.status || w.group?.early === 'used') return
+    const approvals = (w.approvals ??= new Map())
+    const old = approvals.get(id)
+    if (old?.since === since) return
+    clearTimeout(old?.timer)
+    const timer = setTimeout(
+      () => {
+        if (this.watches.get(w.key) === w && approvals.get(id)?.timer === timer && this.waiting(w))
+          this.schedule(w.caller.id, 0)
+      },
+      Math.max(0, since + WAITING_GRACE_MS - Date.now()),
+    )
+    timer.unref?.()
+    approvals.set(id, { since, timer })
+  }
+  private waiting(w: Watch) {
+    return (
+      !!w.approvals?.size &&
+      this.open
+        .pendingFor(w.child, w.turn)
+        .some(
+          (req) =>
+            w.approvals?.get(req.id)?.since === req.since &&
+            Date.now() - req.since >= WAITING_GRACE_MS,
+        )
+    )
+  }
+  private clearApprovals(w: Watch) {
+    for (const { timer } of w.approvals?.values() ?? []) clearTimeout(timer)
+    w.approvals?.clear()
   }
   run(run: AgentRuntimeRunRecord) {
     const { conversationId: id, runId } = run
@@ -186,6 +389,7 @@ export class DelegationWake {
       return
     }
     if (!isDelegationTerminal(status)) return
+    this.clearApprovals(w)
     w.status = status
     audit(w, 'ready')
     this.schedule(w.caller.id)
@@ -237,14 +441,18 @@ export class DelegationWake {
     if (w) this.finish([w], outcome)
   }
   takeover(id: string, origin: Watch['origin'] = 'local') {
-    if (origin === 'local') this.counts.delete(id)
+    if (origin === 'local') this.guard.reset(id)
     for (const w of this.watches.values())
-      if (w.origin === origin && w.child === id) this.finish([w], 'takeover')
+      if (w.origin === origin && w.child === id && w.kind === 'delegated')
+        this.finish([w], 'takeover')
   }
   private remove(w: Watch, outcome?: Outcome) {
     if (this.watches.get(w.key) !== w) return
     this.watches.delete(w.key)
+    w.group?.members.delete(w)
+    this.clearApprovals(w)
     w.ended = outcome
+    this.schedule(w.caller.id)
     w.off?.()
     if (outcome) audit(w, outcome)
   }
@@ -257,22 +465,47 @@ export class DelegationWake {
     if (!items.length) return
     for (const w of items) this.remove(w, outcome)
     const from: Outcome[] = outcome === 'delivered' ? ['claimed'] : ['pending']
-    if (outcome === 'failed' || outcome === 'takeover' || outcome === 'notified')
-      from.push('claimed')
     void this.transition(items, from, outcome).catch(() => audit(items[0], 'record-failed'))
   }
   private ready(parent: string) {
-    return [...this.watches.values()].filter((w) => w.caller.id === parent && w.record && w.status)
+    const batch: Delivery[] = []
+    const groups = new Set<Group>()
+    for (const w of this.watches.values()) {
+      if (w.caller.id !== parent || !w.record) continue
+      if (w.group) groups.add(w.group)
+      else if (w.status) batch.push({ watch: w, generation: w.record.generation, trigger: 'each' })
+    }
+    for (const group of groups) {
+      const members = [...group.members]
+      const final = members.every((w) => w.status)
+      for (const watch of members) {
+        const generation = watch.record!.generation
+        if (final) batch.push({ watch, generation, trigger: 'final' })
+        else if (group.early !== 'used') {
+          if (watch.status === 'failed')
+            batch.push({ watch, generation, trigger: 'early-failed', reminder: group })
+          else if (!watch.status && this.waiting(watch))
+            batch.push({ watch, generation, trigger: 'early-waiting', reminder: group })
+        }
+      }
+    }
+    return batch
   }
+
   private schedule(parent: string, delay = 60) {
     if (
       this.disposed ||
+      this.edits.has(parent) ||
       this.flushing.has(parent) ||
       this.timers.has(parent) ||
-      !this.ready(parent).length ||
-      this.state()?.hasActiveRuns(parent)
+      this.state()?.hasActiveRuns(parent) ||
+      !this.ready(parent).length
     )
       return
+    if (delay === 0) {
+      void this.flush(parent)
+      return
+    }
     const timer = setTimeout(() => {
       this.timers.delete(parent)
       void this.flush(parent)
@@ -280,110 +513,167 @@ export class DelegationWake {
     timer.unref?.()
     this.timers.set(parent, timer)
   }
+
+  private message(batch: Delivery[], state: AgentRuntimeStateStore) {
+    const lines = ['〔委派进展〕请核验后向用户汇总。审批卡和提问卡仅可由用户在子会话处理。']
+    for (const { watch: w, trigger } of batch.slice(0, 20)) {
+      const entry = w.child + ' · 轮次 ' + w.turn + ' · '
+      if (trigger === 'early-waiting') {
+        lines.push('提前提醒：' + entry + '请用户前往子会话处理')
+        continue
+      }
+      if (w.origin === 'local' && state.latestRunId(w.child) !== w.turn) {
+        lines.push(entry + w.status + '，历史轮次，read 只能读取最新轮次，请勿据此推断历史回复。')
+        continue
+      }
+      if (w.origin === 'codexhost') {
+        lines.push('codexhost_delegate_read ' + w.child + ' ' + w.status + ' · 轮次 ' + w.turn)
+        continue
+      }
+      lines.push(
+        (trigger === 'early-failed' ? '提前提醒，其余成员仍在运行：' : '') +
+          'studio_delegate_read ' +
+          entry +
+          w.status,
+      )
+    }
+    if (batch.length > 20) lines.push('另有 ' + (batch.length - 20) + ' 个，请用 list 查看')
+    return lines.join('\n')
+  }
+
   private async flush(parent: string) {
-    const batch = this.ready(parent)
-    if (!batch.length || this.disposed) return
-    const caller = batch[0].caller
-    const live = () => batch.filter((w) => this.watches.get(w.key) === w)
     const state = this.state()
-    if (!state || state.hasActiveRuns(parent)) return
+    if (!state || this.disposed || this.flushing.has(parent) || state.hasActiveRuns(parent)) return
+    const batch = this.ready(parent)
+    if (!batch.length) return
     this.flushing.add(parent)
+    const caller = batch[0].watch.caller
+    const latest = state.latestRunId(parent)
+    const finals = batch.filter((item) => !item.reminder).map((item) => item.watch)
+    const reminders = new Set(batch.flatMap((item) => (item.reminder ? [item.reminder] : [])))
+    const current = () => {
+      if (
+        this.disposed ||
+        this.edits.has(parent) ||
+        latest !== state.latestRunId(parent) ||
+        state.hasActiveRuns(parent)
+      )
+        return false
+      const now = this.ready(parent)
+      return (
+        now.length === batch.length &&
+        batch.every(
+          ({ watch, generation, trigger }, i) =>
+            now[i].watch === watch &&
+            now[i].generation === generation &&
+            now[i].trigger === trigger &&
+            this.enabled(watch.origin),
+        )
+      )
+    }
+    const settleReminders = (used: boolean) => {
+      for (const group of reminders) {
+        group.early = used ? 'used' : 'available'
+        if (used) for (const w of group.members) this.clearApprovals(w)
+      }
+    }
+    const notify = (reason: WakeNotificationReason) => {
+      settleReminders(true)
+      this.finish(finals, 'notified')
+      this.notify(caller, batch.length, reason)
+    }
     let retry = 300
-    let batchChangedBeforeStart = false
     try {
-      const latest = state.latestRunId(parent)
-      // Respect a stop on the most recent parent turn, including a later turn
-      // the user started while the delegated task was running.
       const lastRun = latest ? state.getRun(parent, latest) : null
-      const canResume = lastRun?.workspaceKey === caller.path && lastRun.status !== 'cancelled'
+      const stopped = lastRun?.status === 'cancelled'
+      const canResume =
+        !stopped &&
+        lastRun?.workspaceKey === caller.path &&
+        (state.getSession(parent)?.workspaceKey ?? caller.path) === caller.path &&
+        batch.every((item) => item.watch.caller.path === caller.path)
       const view = canResume ? await this.open.inspect(parent, caller.path) : null
-      if (view?.busy || state.hasActiveRuns(parent)) {
-        // A paused message queue can keep the parent busy for hours without any run event.
+      if (!current()) return
+      if (view?.busy) {
         retry = BUSY_RETRY_MS
         return
       }
-      let items = live()
-      if (!items.length) return
       if (
         !view ||
-        (this.counts.get(parent) ?? 0) >= 5 ||
-        items.some((w) => !this.enabled(w.origin) || w.caller.path !== caller.path)
+        (view.lastRunId && view.lastRunId !== latest) ||
+        (state.getSession(parent)?.workspaceKey ?? caller.path) !== caller.path
       ) {
-        this.finish(items, 'notified')
-        this.notify(caller, items.length)
+        notify(stopped ? 'stopped' : 'closed')
         return
       }
-      // Persist before sending. A crash after the claim deliberately loses this wake.
-      const claimed = await this.transition(items, ['pending'], 'claimed')
-      for (const w of items) if (!claimed.some((row) => row.id === w.record?.id)) this.remove(w)
-      items = live()
-      if (!items.length) return
-      if (this.disposed || state.hasActiveRuns(parent) || latest !== state.latestRunId(parent)) {
-        await this.transition(items, ['claimed'], 'pending')
+      for (const item of batch) audit(item.watch, item.trigger)
+      const outcome = finals.some((w) => w.status === 'completed')
+        ? 'ok'
+        : finals.length && finals.every((w) => w.status === 'failed')
+          ? 'failed'
+          : 'neutral'
+      const reservation = this.guard.reserve(parent, 'wake', outcome)
+      if ('refused' in reservation) {
+        notify(reservation.refused)
         return
       }
-      const text = [
-        '〔委派进展〕有 read 指令时，请先读取对应结果，核验后再向用户汇总。审批卡和提问卡仅可由用户在子会话处理。',
-        ...items.map((w) => {
-          // Local read has no turn parameter. Never present a later reply as
-          // evidence for an earlier unread turn in the same conversation.
-          if (w.origin === 'local' && state.latestRunId(w.child) !== w.turn)
-            return (
-              w.child +
-              ' 历史轮次 ' +
-              w.turn +
-              ' ' +
-              w.status +
-              '，read 只能读取最新轮次，请勿据此推断历史回复。'
-            )
-          return (
-            (w.origin === 'local' ? 'studio' : 'codexhost') +
-            '_delegate_read ' +
-            w.child +
-            ' ' +
-            w.status
+      for (const group of reminders) group.early = 'sending'
+      let claimed: Watch[] = []
+      let prepared = false
+      let started = false
+      try {
+        if (finals.length) {
+          const rows = await this.transition(finals, ['pending'], 'claimed')
+          claimed = finals.filter((w) =>
+            rows.some((row) => row.id === w.record?.id && row.generation === w.record.generation),
           )
-        }),
-      ].join('\n')
-      const { runtimeBinding, configuration, modelId, skills, continuity } = view
-      await this.open.startLocalRun(
-        parent,
-        caller.path,
-        text,
-        { runtimeBinding, configuration, modelId, skills, continuity },
-        { kind: 'wake' },
-        '委派进展',
-        undefined,
-        {
-          links: [...new Set(items.map((w) => w.child))],
-          current: () => {
-            batchChangedBeforeStart = live().length !== items.length
-            return (
-              !this.disposed &&
-              !batchChangedBeforeStart &&
-              items.every((w) => this.enabled(w.origin)) &&
-              latest === state.latestRunId(parent) &&
-              !state.hasActiveRuns(parent)
-            )
+          if (claimed.length !== finals.length) {
+            for (const w of finals) if (!claimed.includes(w)) this.remove(w)
+            return
+          }
+        }
+        if (!current()) return
+        const text = this.message(batch, state)
+        const { runtimeBinding, configuration, modelId, skills, continuity } = view
+        await this.open.startLocalRun(
+          parent,
+          caller.path,
+          text,
+          { runtimeBinding, configuration, modelId, skills, continuity },
+          { kind: 'wake' },
+          '委派进展',
+          undefined,
+          {
+            links: [...new Set(batch.map((item) => item.watch.child))],
+            current: () =>
+              current() &&
+              (state.getSession(parent)?.workspaceKey ?? caller.path) === caller.path &&
+              this.message(batch, state) === text,
+            prepared: () => {
+              prepared = true
+            },
           },
-        },
-      )
-      this.counts.set(parent, (this.counts.get(parent) ?? 0) + 1)
-      this.finish(live(), 'delivered')
-    } catch {
-      const items = live()
-      // A local disable may invalidate a mixed message during access issuance.
-      // Only retry surviving watches if the pre-start check rejected the message.
-      if (batchChangedBeforeStart && items.length) {
-        try {
-          await this.transition(items, ['claimed'], 'pending')
-          return
-        } catch {
-          // Fall through to the existing failure notification.
+        )
+        started = true
+      } catch {
+        if (!prepared && current()) retry = BUSY_RETRY_MS
+        audit(batch[0].watch, prepared ? 'start-unknown' : 'not-started')
+      } finally {
+        if (started || prepared) {
+          reservation.confirm()
+          settleReminders(true)
+          if (started) this.finish(claimed, 'delivered')
+          else for (const w of claimed) this.remove(w)
+        } else {
+          reservation.release()
+          settleReminders(false)
+          if (claimed.length) {
+            await this.transition(claimed, ['claimed'], 'pending')
+            for (const w of claimed) if (w.ended) await this.transition([w], ['pending'], w.ended)
+          }
         }
       }
-      this.finish(items, 'failed')
-      if (items.length) this.notify(caller, items.length)
+    } catch {
+      if (current()) notify('unavailable')
     } finally {
       this.flushing.delete(parent)
       this.schedule(parent, retry)
@@ -406,7 +696,7 @@ export class DelegationWake {
     this.disposed = true
     for (const t of this.timers.values()) clearTimeout(t)
     this.timers.clear()
-    for (const w of this.watches.values()) w.off?.()
+    for (const w of this.watches.values()) this.remove(w)
     this.watches.clear()
   }
 }

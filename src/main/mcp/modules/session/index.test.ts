@@ -1,7 +1,33 @@
 import { describe, it, expect, vi } from 'vitest'
 import { localDelegationPrompt } from '../../../agent-core/runtime/local-delegation-guidance'
 import type { ToolExecutionContext } from '../../../agent-core/tools/types'
-import { names, toolCases, withAuthorization } from './authorization-fixture'
+import {
+  toolCases as baseCases,
+  withAuthorization as withBase,
+  type Name,
+} from './authorization-fixture'
+import { parseAgentConfirmationRequest } from '../../../../shared/ipc/agent'
+
+const toolCases = { ...baseCases, studio_delegate_watch: { sessionIds: ['agent-2-target'] } }
+type Tool = keyof typeof toolCases
+const names = Object.keys(toolCases) as Tool[]
+type Base = Parameters<Parameters<typeof withBase>[0]>[0]
+function extend(f: Base) {
+  const watch = vi.spyOn(f.service, 'watch')
+  return {
+    ...f,
+    calls: { ...f.calls, studio_delegate_watch: watch },
+    prepare: (name: Tool) =>
+      f.prepare(name === 'studio_delegate_watch' ? 'studio_delegate_interrupt' : name),
+    // The M1 fixture's RPC helper forwards the tool name unchanged.
+    call: (token: string, name: Tool, args: object = toolCases[name]) =>
+      f.call(token, name as Name, args),
+    effects: async () => ({ ...(await f.effects()), watches: watch.mock.calls.length }),
+  }
+}
+function withAuthorization(test: (f: ReturnType<typeof extend>) => Promise<void>) {
+  return withBase((f) => test(extend(f)))
+}
 
 vi.mock('electron', () => ({
   Notification: { isSupported: () => false },
@@ -161,11 +187,12 @@ describe('StudioSessionToolModule unified authorization regression', () => {
           'studio_delegate_read',
           'studio_delegate_interrupt',
           'studio_delegate_wait',
+          'studio_delegate_watch',
         ] as const) {
           const result = await f.call(
             token,
             name,
-            name === 'studio_delegate_wait'
+            name === 'studio_delegate_wait' || name === 'studio_delegate_watch'
               ? { sessionIds: [sessionId] }
               : { ...toolCases[name], sessionId },
           )
@@ -188,3 +215,76 @@ describe('StudioSessionToolModule unified authorization regression', () => {
       })
     }))
 })
+
+it('shows the complete watch scope on a valid strict card and executes cancellation only on approval', () =>
+  withAuthorization(async (f) => {
+    const token = f.issue('strict')
+    const name = 'studio_delegate_watch'
+    await f.prepare(name)
+    f.decide('allow')
+    expect(await f.call(token, name)).toMatchObject({ registered: 1 })
+    expect(f.cards[0].summary).toEqual(
+      expect.arrayContaining([
+        { label: '模式', value: 'all' },
+        { label: '取消盯防', value: '否' },
+      ]),
+    )
+    const before = await f.effects()
+    expect(JSON.parse(before.records!).wakes).toMatchObject([
+      { outcome: 'pending', kind: 'observed' },
+    ])
+    const sessionIds = [
+      'agent-2-target',
+      ...Array.from({ length: 11 }, (_, i) => 'agent-' + i + '-' + 'x'.repeat(500)),
+    ]
+    const params = { sessionIds, mode: 'each', unwatch: true }
+    f.decide('deny')
+    expect(await f.call(token, name, params)).toMatchObject({ denied: true })
+    expect(await f.effects()).toEqual(before)
+    const card = parseAgentConfirmationRequest(f.cards[1])
+    expect(card?.summary).toEqual(
+      expect.arrayContaining([
+        { label: '目标数量', value: '12' },
+        ...sessionIds.map((value) => ({ label: '会话 ID', value })),
+        { label: '模式', value: 'each' },
+        { label: '取消盯防', value: '是' },
+      ]),
+    )
+    f.decide('allow')
+    expect(await f.call(token, name, params)).toMatchObject({ unwatched: 1 })
+    expect(JSON.parse((await f.effects()).records!).wakes).toMatchObject([{ outcome: 'unwatched' }])
+    expect(f.abort).not.toHaveBeenCalled()
+  }))
+
+it('accepts watch=false for both submissions and rejects forged watch scope and future parameters', () =>
+  withAuthorization(async (f) => {
+    const token = f.issue('full')
+    for (const name of ['studio_delegate_start', 'studio_delegate_send'] as const) {
+      await f.prepare(name)
+      for (const extra of [{ worktree: true }, { base: 'main' }, { watch: 1 }])
+        expect(await f.call(token, name, { ...toolCases[name], ...extra })).toMatchObject({
+          code: 'INVALID_INPUT',
+        })
+      expect(await f.call(token, name, { ...toolCases[name], watch: false })).toMatchObject({
+        ok: true,
+      })
+    }
+    expect(JSON.parse((await f.effects()).records!).wakes).toEqual([])
+    for (const extra of [
+      { mode: 'any' },
+      { turn: 'next' },
+      { origin: 'codexhost' },
+      { group: 'another' },
+      { sessionIds: [] },
+      { sessionIds: Array(13).fill('x') },
+    ])
+      expect(
+        await f.call(token, 'studio_delegate_watch', {
+          ...toolCases.studio_delegate_watch,
+          ...extra,
+        }),
+      ).toMatchObject({ code: 'INVALID_INPUT' })
+    const prompt = localDelegationPrompt(await f.inventory(token), 'mcp_')
+    expect(prompt).toMatch(/watch=false.*mcp_studio_delegate_watch.*mode=all/)
+    expect(prompt).not.toContain('worktree')
+  }))

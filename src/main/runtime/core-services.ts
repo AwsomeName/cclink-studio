@@ -781,11 +781,19 @@ export async function bootstrapMainProcessServices(
         { kind: 'codexhost', id },
       )
     },
-    notify: (parent, count) => {
+    notify: (parent, count, reason) => {
+      const explanation = {
+        budget: '自动推进次数已用完，请查看后发一条消息继续。',
+        burst: '自动推进过于频繁，请查看后发一条消息继续。',
+        circuit: '连续两批失败，请查看后发一条消息继续。',
+        stopped: '发起会话已停止。',
+        closed: '发起会话已关闭或无法核验。',
+        unavailable: '无法核验送达状态。',
+      }[reason]
       runtime.scheduledTaskService?.reminders?.notifications.send(
         'notifyMessage',
-        '会话委派有新进展',
-        count + ' 项委派需要查看，未自动继续。',
+        '会话委派已暂停',
+        count + ' 项委派需要查看。' + explanation,
         { kind: 'conversation', id: parent.id, workspaceKey: parent.path },
       )
     },

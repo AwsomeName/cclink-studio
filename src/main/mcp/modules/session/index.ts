@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { delegate, delegateNames, delegateTools, localCaller } from './delegate'
+import { delegate, delegateNames, delegateTools, localCaller, watchSchema } from './delegate'
 import type { LocalDelegation } from '../../../session-delegation/local'
 import { isInteractiveRun, isLocalProjectRun } from '../../../agent-core/tools/run-access'
 import type { SessionOpenCoordinator } from '../../../agent/session-open-coordinator'
@@ -96,12 +96,23 @@ export class StudioSessionToolModule implements ToolModule {
 
   getExecutionPolicy(_toolName: string, params: Record<string, unknown>): ToolExecutionPolicy {
     if (_toolName !== 'studio_new_session') {
+      const watch =
+        _toolName === 'studio_delegate_watch' ? watchSchema.safeParse(params).data : undefined
+      const ids = [...new Set(watch?.sessionIds)]
       const read = delegateTools.find((t) => t.name === _toolName)?.annotations.readOnlyHint
       return {
         requireConfirmation: false,
         riskLevel: read ? 'read' : 'write',
         summary: [
           { label: '操作', value: _toolName },
+          ...(watch
+            ? [
+                { label: '目标数量', value: String(ids.length) },
+                ...ids.map((value) => ({ label: '会话 ID', value })),
+                { label: '模式', value: watch.mode ?? 'all' },
+                { label: '取消盯防', value: watch.unwatch ? '是' : '否' },
+              ]
+            : []),
           ...['sessionId', 'harness', 'task', 'message'].flatMap((key) =>
             typeof params[key] === 'string'
               ? [{ label: key, value: params[key].slice(0, 240) }]

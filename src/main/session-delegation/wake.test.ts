@@ -28,8 +28,8 @@ it('merges busy results into one wake and ignores duplicate and late terminal ev
   const wake = startStudioRun.mock.calls[2][0]
   expect(wake.source).toEqual({ kind: 'wake' })
   expect(wake.conversationId).toBe(c.id)
-  expect(wake.text).toContain(a.sessionId + ' completed')
-  expect(wake.text).toContain(b.sessionId + ' failed')
+  expect(wake.text).toContain(a.sessionId + ' · 轮次 ' + a.activeTurnId + ' · completed')
+  expect(wake.text).toContain(b.sessionId + ' · 轮次 ' + b.activeTurnId + ' · failed')
   expect(wake.text).not.toContain('任务A')
   open.wake.run(done)
   open.wake.run((await state.finishRun(c.id, state.latestRunId(c.id)!, 'succeeded'))!)
@@ -75,33 +75,11 @@ it.each(['waiting_approval', 'waiting_question'] as const)(
     open.wake.run(done)
     await vi.advanceTimersByTimeAsync(500)
     expect(startStudioRun).toHaveBeenCalledTimes(2)
-    expect(startStudioRun.mock.calls[1][0].text).toContain(sessionId + ' completed')
+    expect(startStudioRun.mock.calls[1][0].text).toContain(
+      sessionId + ' · 轮次 ' + activeTurnId + ' · completed',
+    )
   },
 )
-it('counts only terminal wakes toward the five-round cap and resets on a real user message', async () => {
-  const { open, c, state, startStudioRun, notify } = await fixture()
-  open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
-  for (let i = 0; i < 7; i++) {
-    if (i === 6) open.wake.takeover(c.id)
-    const id = 'agent-2-child' + i
-    await state.beginRun({ conversationId: id, runId: 'turn', workspaceKey: c.path })
-    await open.wake.track(c, id, 'turn', 'local')
-    const before = startStudioRun.mock.calls.length
-    open.wake.status(id, 'turn', 'waiting_approval')
-    await vi.advanceTimersByTimeAsync(300)
-    expect(startStudioRun).toHaveBeenCalledTimes(before)
-    open.wake.status(id, 'turn', 'completed')
-    await vi.advanceTimersByTimeAsync(300)
-    if (i === 5) {
-      expect(notify).toHaveBeenCalledOnce()
-      expect(startStudioRun).toHaveBeenCalledTimes(5)
-    } else {
-      open.wake.run((await state.finishRun(c.id, state.latestRunId(c.id)!, 'succeeded'))!)
-    }
-    await vi.advanceTimersByTimeAsync(300)
-  }
-  expect(startStudioRun).toHaveBeenCalledTimes(6)
-})
 it('persists a claim before launch, stores no bodies and never replays after restart', async () => {
   vi.useRealTimers()
   const dir = await mkdtemp(join(tmpdir(), 'studio-delegation-'))
@@ -170,7 +148,9 @@ it.each(['confirmed', 'pending', 'already-completed'] as const)(
     await vi.advanceTimersByTimeAsync(500)
     expect(startStudioRun).toHaveBeenCalledTimes(outcome === 'pending' ? 2 : 1)
     if (outcome === 'pending')
-      expect(startStudioRun.mock.calls[1][0].text).toContain(sessionId + ' interrupted')
+      expect(startStudioRun.mock.calls[1][0].text).toContain(
+        sessionId + ' · 轮次 ' + activeTurnId + ' · interrupted',
+      )
   },
 )
 
@@ -203,7 +183,7 @@ it.each(['stopped', 'stopped-later', 'resumed'] as const)(
     await vi.advanceTimersByTimeAsync(300)
     expect(startStudioRun).toHaveBeenCalledTimes(scenario === 'resumed' ? 2 : 1)
     expect(notify).toHaveBeenCalledTimes(scenario === 'resumed' ? 0 : 1)
-    if (scenario !== 'resumed') expect(notify).toHaveBeenCalledWith(c, 1)
+    if (scenario !== 'resumed') expect(notify).toHaveBeenCalledWith(c, 1, 'stopped')
   },
 )
 
@@ -446,7 +426,7 @@ it('merges distinct unread turns without telling the parent to read the latest r
   expect(wake.delegationLinks).toEqual([child])
   expect(wake.text.match(/studio_delegate_read/g)).toHaveLength(1)
   expect(wake.text).toContain('failed')
-  expect(wake.text).toContain(child + ' completed')
+  expect(wake.text).toContain(child + ' · 轮次 ' + second.activeTurnId + ' · completed')
   open.wake.run(done)
   open.wake.run(later)
   open.wake.run((await state.finishRun(c.id, state.latestRunId(c.id)!, 'succeeded'))!)
@@ -474,5 +454,422 @@ it('consumes a terminal read that arrived before the registration write', async 
     members: [{ origin: 'local', child, turn: 'turn', kind: 'delegated' }],
   })
   expect(result.existing).toMatchObject([{ outcome: 'read' }])
+  open.dispose()
+})
+
+async function watching(count = 3) {
+  const f = await fixture()
+  const { open, state, c, service } = f
+  const ids = Array.from({ length: count }, (_, i) => 'agent-2-member' + i)
+  for (const conversationId of ids)
+    await state.beginRun({ conversationId, workspaceKey: c.path, runId: 'turn' })
+  const group = (sessionIds = ids) => service.watch(c, { sessionIds })
+  const idle = async (parent = c.id) =>
+    open.wake.run((await state.finishRun(parent, state.latestRunId(parent)!, 'succeeded'))!)
+  const done = async (i: number, status: 'succeeded' | 'failed' | 'cancelled' = 'succeeded') =>
+    open.wake.run((await state.finishRun(ids[i], 'turn', status))!)
+  return { ...f, ids, group, done, idle }
+}
+
+it.each(['succeeded', 'failed'] as const)(
+  'delivers three simultaneous terminals ending in %s once for one advance',
+  async (last) => {
+    const { open, group, idle, done, startStudioRun, ids, c } = await watching()
+    const reserve = vi.spyOn(open.wake['guard'], 'reserve')
+    await group()
+    await idle()
+    await Promise.all([done(0), done(1), done(2, last)])
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    expect(reserve).toHaveBeenCalledExactlyOnceWith(c.id, 'wake', 'ok')
+    const wake = startStudioRun.mock.calls[0][0]
+    expect(wake.delegationLinks).toEqual(ids)
+    expect(wake.text).not.toMatch(/提前|结果/)
+    for (const id of ids)
+      expect(wake.text).toContain('studio_delegate_read ' + id + ' · 轮次 turn · ')
+    open.dispose()
+  },
+)
+
+it.each([false, true])(
+  'sends at most one early failure, then all unread results (read=%s)',
+  async (read) => {
+    const { open, group, idle, done, startStudioRun, ids, c, state, service } = await watching()
+    await group()
+    await idle()
+    await done(0, 'failed')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    expect(startStudioRun.mock.calls[0][0].text).toContain('提前提醒')
+    expect(startStudioRun.mock.calls[0][0].text).toContain(ids[0])
+    if (read) await service.read({ ...c, runId: state.latestRunId(c.id)! }, ids[0])
+    await idle()
+    await done(1, 'failed')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    await done(2)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledTimes(2)
+    const final = startStudioRun.mock.calls[1][0]
+    expect(final.delegationLinks).toEqual(read ? ids.slice(1) : ids)
+    expect(final.text).not.toContain('提前')
+    expect(final.text.includes(ids[0] + ' · 轮次 turn · failed')).toBe(!read)
+    open.dispose()
+  },
+)
+
+function permissions(open: Awaited<ReturnType<typeof fixture>>['open'], conversationId: string) {
+  const pending = new Map<string, import('../mcp/permission').PendingPermission>()
+  let send!: (e: import('../mcp/permission').PermissionEvent) => void
+  open.connectPermissions({
+    subscribePending: (listener) => {
+      send = listener
+      return vi.fn()
+    },
+    pendingFor: (id, turn) =>
+      id === conversationId && turn === 'turn' ? [...pending.values()] : [],
+  })
+  return {
+    add(id: string) {
+      const request = { id, conversationId, runId: 'turn', since: Date.now(), question: false }
+      pending.set(id, request)
+      send({ type: 'opened', request })
+    },
+    close(id: string) {
+      const request = pending.get(id)!
+      pending.delete(id)
+      send({ type: 'closed', request, outcome: 'approved' })
+    },
+  }
+}
+
+it.each(['existing', 'new', 'replaced', 'reactivated', 'parallel'])(
+  'uses the exact original approval clock for %s requests and preserves pending members',
+  async (scenario) => {
+    const { open, c, ids, group, service, idle, done, startStudioRun } = await watching(1)
+    const p = permissions(open, ids[0])
+    if (scenario === 'existing') p.add('sensitive')
+    await vi.advanceTimersByTimeAsync(1000)
+    await group()
+    if (scenario !== 'existing') p.add('sensitive')
+    if (scenario === 'parallel') p.add('second')
+    if (scenario === 'reactivated' || scenario === 'replaced') {
+      await vi.advanceTimersByTimeAsync(25000)
+      if (scenario === 'reactivated') await service.watch(c, { sessionIds: ids, unwatch: true })
+      p.close('sensitive')
+      p.add('second')
+      if (scenario === 'reactivated') await group()
+    }
+    await idle()
+    await vi.advanceTimersByTimeAsync(scenario === 'existing' ? 28000 : 29000)
+    if (scenario === 'parallel') p.close('sensitive')
+    expect(startStudioRun).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    const text = startStudioRun.mock.calls[0][0].text
+    expect(text).toContain('请用户前往子会话处理')
+    expect(text).not.toMatch(/sensitive|second|delegate_read/)
+    const { existing } = await open.records.trackBatch({
+      parent: c.id,
+      group: crypto.randomUUID(),
+      members: [{ origin: 'local', child: ids[0], turn: 'turn', kind: 'observed' }],
+    })
+    expect(existing).toMatchObject([
+      { outcome: 'pending', generation: scenario === 'reactivated' ? 2 : 1 },
+    ])
+    await idle()
+    await done(0)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledTimes(2)
+    open.dispose()
+  },
+)
+
+it.each(['default', 'each', 'disabled', 'unwatched'])(
+  'does not wake for pending approvals on %s watches',
+  async (mode) => {
+    const { open, c, ids, group, service, idle, startStudioRun } = await watching(1)
+    const p = permissions(open, ids[0])
+    if (mode === 'default') await open.wake.track(c, ids[0], 'turn', 'local')
+    else if (mode === 'each') await service.watch(c, { sessionIds: ids, mode: 'each' })
+    else await group()
+    p.add('first')
+    if (mode === 'disabled') open.disableLocal()
+    if (mode === 'unwatched') await service.watch(c, { sessionIds: ids, unwatch: true })
+    await idle()
+    await vi.advanceTimersByTimeAsync(31000)
+    expect(startStudioRun).not.toHaveBeenCalled()
+    open.dispose()
+  },
+)
+
+it.each(['unwatch', 'takeover'])(
+  'recomputes a barrier immediately when %s removes its last running delegated member',
+  async (mode) => {
+    const { open, c, ids, group, done, idle, startStudioRun } = await watching(2)
+    await open.wake.track(c, ids[1], 'turn', 'local')
+    await group()
+    await idle()
+    await done(0)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).not.toHaveBeenCalled()
+    if (mode === 'takeover') open.wake.takeover(ids[1])
+    else await open.wake.unwatch(c, [ids[1]])
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    expect(startStudioRun.mock.calls[0][0].delegationLinks).toEqual([ids[0]])
+    open.dispose()
+  },
+)
+
+it('keeps observed turns across takeover and isolates two parents while one cancels a busy result', async () => {
+  const { open, c, ids, group, done, service, idle, state, startStudioRun } = await watching(2)
+  const peer = { ...c, id: 'agent-3-observer' }
+  await state.beginRun({ conversationId: peer.id, runId: peer.runId, workspaceKey: c.path })
+  await group()
+  await service.watch(peer, { sessionIds: ids, mode: 'each' })
+  open.wake.takeover(ids[0])
+  await done(0)
+  await done(1)
+  await service.watch(c, { sessionIds: [ids[1]], unwatch: true })
+  await idle()
+  await idle(peer.id)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).toHaveBeenCalledTimes(2)
+  for (const [input] of startStudioRun.mock.calls)
+    expect(input.delegationLinks).toEqual(input.conversationId === peer.id ? ids : [ids[0]])
+  open.dispose()
+})
+
+it.each(['budget', 'burst', 'circuit'])(
+  'notifies once per blocked batch for %s and resets only on a local user message',
+  async (reason) => {
+    const limit = reason === 'budget' ? 12 : reason === 'burst' ? 4 : 1
+    const { open, c, ids, done, idle, startStudioRun, notify } = await watching(limit + 3)
+    await idle()
+    for (const [i, id] of ids.entries()) {
+      await open.wake.track(c, id, 'turn', 'local')
+      if (reason === 'budget') await vi.advanceTimersByTimeAsync(120000)
+      if (i === limit + 1) open.wake.takeover(c.id, 'codexhost')
+      if (i === limit + 2) open.wake.takeover(c.id)
+      open.wake.status(id, 'turn', 'waiting_approval')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(startStudioRun).toHaveBeenCalledTimes(Math.min(i, limit))
+      await done(i, reason === 'circuit' && i <= limit ? 'failed' : 'succeeded')
+      await vi.advanceTimersByTimeAsync(500)
+      if (i === limit || i === limit + 1) {
+        expect(notify).toHaveBeenLastCalledWith(c, 1, reason)
+        expect(startStudioRun).toHaveBeenCalledTimes(limit)
+      } else await idle()
+    }
+    expect(startStudioRun).toHaveBeenCalledTimes(limit + 1)
+    expect(notify).toHaveBeenCalledTimes(2)
+    open.dispose()
+  },
+)
+
+it('combines each, final and early into one advance and clears a prior failure on success', async () => {
+  const { open, ids, group, c, service, done, idle, startStudioRun, notify } = await watching(6)
+  await service.watch(c, { sessionIds: [ids[0], ids[1], ids[5]], mode: 'each' })
+  await group([ids[2]])
+  await group([ids[3], ids[4]])
+  await idle()
+  await done(0, 'failed')
+  await vi.advanceTimersByTimeAsync(500)
+  await done(1, 'failed')
+  await done(2)
+  await done(3, 'failed')
+  await idle()
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun.mock.calls[1][0].delegationLinks).toEqual(ids.slice(1, 4))
+  await idle()
+  await done(4, 'failed')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun.mock.calls[2][0].delegationLinks).toEqual(ids.slice(3, 5))
+  expect(notify).not.toHaveBeenCalled()
+  await idle()
+  await done(5, 'failed')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(notify).toHaveBeenCalledWith(c, 1, 'circuit')
+  open.dispose()
+})
+
+it.each(['early', 'final'])(
+  'releases the reservation and retries an unprepared %s launch',
+  async (mode) => {
+    const { open, group, idle, done, startStudioRun, notify } = await watching(2)
+    await group()
+    await idle()
+    startStudioRun.mockRejectedValueOnce(Error('busy'))
+    await done(0, 'failed')
+    if (mode === 'final') await done(1, 'failed')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(5500)
+    expect(startStudioRun).toHaveBeenCalledTimes(2)
+    expect(startStudioRun.mock.calls[1][0].text).toBe(startStudioRun.mock.calls[0][0].text)
+    expect(notify).not.toHaveBeenCalled()
+    open.dispose()
+  },
+)
+
+it('keeps a prepared but ambiguous claim, consumes its reservation and never replays', async () => {
+  const { open, ids, c, group, idle, done, startStudioRun, notify } = await watching(2)
+  await group([ids[0]])
+  await group([ids[1]])
+  await idle()
+  startStudioRun.mockImplementationOnce(async ({ context }) => {
+    await context.onRunPrepared({ runId: 'unknown' })
+    throw Error('no receipt')
+  })
+  await done(0, 'failed')
+  await vi.advanceTimersByTimeAsync(10000)
+  const { existing } = await open.records.trackBatch({
+    parent: c.id,
+    group: crypto.randomUUID(),
+    members: [{ origin: 'local', child: ids[0], turn: 'turn', kind: 'observed' }],
+  })
+  expect(existing[0].outcome).toBe('claimed')
+  await done(1, 'failed')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  expect(notify).toHaveBeenCalledWith(c, 1, 'circuit')
+  open.dispose()
+})
+
+it('serializes delivery and rebuilds a claim when more members finish during access issuance', async () => {
+  const { open, ids, c, service, idle, done, startStudioRun } = await watching(2)
+  await service.watch(c, { sessionIds: ids, mode: 'each' })
+  await idle()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const access = vi.fn().mockImplementationOnce(() => gate)
+  open['options'].issueAccess = access
+  await done(0)
+  await vi.advanceTimersByTimeAsync(500)
+  await done(1)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(access).toHaveBeenCalledOnce()
+  expect(startStudioRun).not.toHaveBeenCalled()
+  release()
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  expect(startStudioRun.mock.calls[0][0].delegationLinks).toEqual(ids)
+  open.dispose()
+})
+
+it('does not roll back a winning claim for a late read or cancellation', async () => {
+  const { open, ids, c, group, idle, done, startStudioRun } = await watching(1)
+  await group()
+  await idle()
+  open['options'].issueAccess = vi.fn().mockImplementationOnce(async () => {
+    open.wake.read(c.id, ids[0], 'turn', 'completed')
+    await open.wake.unwatch(c, ids)
+  })
+  await done(0)
+  await vi.advanceTimersByTimeAsync(1000)
+  await idle()
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  const rows = await open.records.trackBatch({
+    parent: c.id,
+    members: [{ child: ids[0], turn: 'turn', kind: 'observed', origin: 'local' }],
+  })
+  expect(rows.existing[0].outcome).toBe('delivered')
+  open.dispose()
+})
+
+it('caps wake text at twenty items, retaining all links and omitting replies', async () => {
+  const { open, ids, c, service, idle, done, startStudioRun } = await watching(22)
+  for (const sessionIds of [ids.slice(0, 12), ids.slice(12)])
+    await service.watch(c, { sessionIds, mode: 'each' })
+  for (const i of ids.keys()) await done(i)
+  await idle()
+  await vi.advanceTimersByTimeAsync(500)
+  const wake = startStudioRun.mock.calls[0][0]
+  expect(wake.delegationLinks).toEqual(ids)
+  expect(wake.text.match(/studio_delegate_read/g)).toHaveLength(20)
+  expect(wake.text).toContain('另有 2 个，请用 list 查看')
+  expect(wake.text).not.toContain('结果')
+  open.dispose()
+})
+
+it('treats returned terminal snapshots as reads, even when repeating a partially finished group', async () => {
+  const { open, ids, group, idle, done, startStudioRun } = await watching(2)
+  const initial = await group()
+  await done(0)
+  const repeated = await group()
+  expect(repeated).toMatchObject({ registered: 1, group: 'group' in initial && initial.group })
+  expect(repeated.sessions[0]).toMatchObject({
+    sessionId: ids[0],
+    status: 'completed',
+    reply: '结果',
+  })
+  await done(1)
+  expect(await group()).toMatchObject({ registered: 0 })
+  await idle()
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).not.toHaveBeenCalled()
+  open.dispose()
+})
+
+it('rolls back a stale group promotion without losing a default watch or following a new turn', async () => {
+  const { open, c, ids, group, state, idle, done, startStudioRun, service } = await watching(2)
+  await open.wake.track(c, ids[0], 'turn', 'local')
+  const track = open.records.trackBatch.bind(open.records)
+  vi.spyOn(open.records, 'trackBatch').mockImplementationOnce(async (input) => {
+    const result = await track(input)
+    await done(1)
+    await state.beginRun({ conversationId: ids[1], workspaceKey: c.path, runId: 'next' })
+    return result
+  })
+  await expect(group()).rejects.toMatchObject({ reason: 'stale' })
+  expect(await service.watch(c, { sessionIds: [ids[0]], mode: 'each' })).toMatchObject({
+    registered: 1,
+  })
+  await done(0)
+  await idle(ids[1])
+  await idle()
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  expect(startStudioRun.mock.calls[0][0].delegationLinks).toEqual([ids[0]])
+  open.dispose()
+})
+
+it('drops an approval that closes while access is issued and can still send a later reminder', async () => {
+  const { open, ids, group, idle, done, startStudioRun } = await watching(2)
+  const p = permissions(open, ids[0])
+  await group()
+  await idle()
+  open['options'].issueAccess = vi.fn().mockImplementationOnce(async () => p.close('one'))
+  p.add('one')
+  await vi.advanceTimersByTimeAsync(31000)
+  expect(startStudioRun).not.toHaveBeenCalled()
+  await done(1, 'failed')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  expect(startStudioRun.mock.calls[0][0].text).toContain('提前提醒')
+  open.dispose()
+})
+
+it('uses up an ambiguous early reminder without claiming or losing its final batch', async () => {
+  const { open, ids, group, done, idle, startStudioRun } = await watching()
+  await group()
+  await idle()
+  startStudioRun.mockImplementationOnce(async ({ context }) => {
+    await context.onRunPrepared({ runId: 'uncertain' })
+    throw Error('no receipt')
+  })
+  await done(0, 'failed')
+  await vi.advanceTimersByTimeAsync(500)
+  await done(1, 'failed')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  await done(2)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).toHaveBeenCalledTimes(2)
+  expect(startStudioRun.mock.calls[1][0].delegationLinks).toEqual(ids)
   open.dispose()
 })

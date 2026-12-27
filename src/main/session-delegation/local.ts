@@ -212,10 +212,18 @@ export class LocalDelegation {
     const { view, run, harness } = await this.target(c, id)
     if (expected && run?.runId !== expected)
       throw new DelegationRefusal('stale', '目标会话已进入下一轮')
+    const snapshot = this.snapshot(c, id, { view, run, harness })
+    if (consume) this.open.wake.read(c.id, id, run?.runId, snapshot.status)
+    else if (run) this.open.wake.status(id, run.runId, snapshot.status)
+    return snapshot
+  }
+  private snapshot(
+    c: LocalCaller,
+    id: string,
+    { view, run, harness }: Awaited<ReturnType<LocalDelegation['target']>>,
+  ) {
     const active = run?.status === 'running' || run?.status === 'cancelling'
     const status = run ? statusOf(run, view.waiting) : 'unknown'
-    if (consume) this.open.wake.read(c.id, id, run?.runId, status)
-    else if (run) this.open.wake.status(id, run.runId, status)
     return formatSnapshot(meta(id, c.path, harness), {
       status,
       link: 'local',
@@ -226,6 +234,47 @@ export class LocalDelegation {
         : { reply: view.reply }),
       ...(run?.errorMessage ? { error: run.errorMessage } : {}),
     })
+  }
+  async watch(
+    c: LocalCaller,
+    input: { sessionIds: string[]; mode?: 'all' | 'each'; unwatch?: boolean },
+  ) {
+    c = this.scoped(c)
+    this.check(c)
+    const ids = sessionIds(input.sessionIds)
+    if (input.unwatch) {
+      const unwatched = await this.open.wake.unwatch(c, ids)
+      return { registered: 0, unwatched, sessions: [] }
+    }
+    const targets = await Promise.all(ids.map((id) => this.target(c, id)))
+    // A slow sibling's renderer lookup may have outlived an earlier target's turn.
+    const owned = await this.owned(ids, c.path)
+    this.check(c)
+    const running: { child: string; turn: string }[] = []
+    const finished: { child: string; turn: string; status: DelegatedSessionStatus }[] = []
+    const sessions = targets.map((target, index) => {
+      const id = ids[index]
+      const run = this.latest(id)
+      if (
+        !owned.has(id) ||
+        (run && run.workspaceKey !== c.path) ||
+        (this.state.getSession(id)?.workspaceKey ?? c.path) !== c.path
+      )
+        throw new DelegationRefusal('workspace', '目标不属于当前项目')
+      if (target.run?.runId !== run?.runId || target.run?.status !== run?.status)
+        throw new DelegationRefusal('stale', '目标会话状态已变化，请重新核对')
+      const snapshot = this.snapshot(c, id, target)
+      if (snapshot.activeTurnId) running.push({ child: id, turn: snapshot.activeTurnId })
+      else if (run) finished.push({ child: id, turn: run.runId, status: snapshot.status })
+      return run ? snapshot : { ...snapshot, status: 'idle' as const }
+    })
+    const result = running.length
+      ? await this.open.wake.observe(c, running, input.mode ?? 'all', finished)
+      : { registered: 0 }
+    // Returning a terminal snapshot is a read. Only consume after the whole
+    // request succeeds, so a rejected overlap leaves the original group intact.
+    for (const { child, turn, status } of finished) this.open.wake.read(c.id, child, turn, status)
+    return { ...result, sessions }
   }
   async wait(c: LocalCaller, ids: string[], options: WaitOptions, expected?: string) {
     c = this.scoped(c)
@@ -256,8 +305,7 @@ export class LocalDelegation {
   }
   async submit(
     c: LocalCaller,
-    input: WaitOptions &
-      (
+    input: WaitOptions & { watch?: boolean } & (
         | { task: string; harness?: AgentOpenSessionHarness; reuseSession?: boolean }
         | { sessionId: string; message: string }
       ),
@@ -347,9 +395,12 @@ export class LocalDelegation {
     } finally {
       if (reserved) this.sending.delete(id)
     }
-    const watchError = c.signal?.aborted
-      ? 'unavailable'
-      : await this.open.wake.track(c, id, turn, 'local').then(() => undefined, watchFailure)
+    const watchError =
+      input.watch === false
+        ? undefined
+        : c.signal?.aborted
+          ? 'unavailable'
+          : await this.open.wake.track(c, id, turn, 'local').then(() => undefined, watchFailure)
     const parallel = this.state
       .activeRuns()
       .filter((r) => r.workspaceKey === c.path)

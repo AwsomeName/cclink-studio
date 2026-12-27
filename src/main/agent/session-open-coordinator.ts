@@ -6,6 +6,7 @@ import {
   DelegationWake,
   type Initiator,
   type RemoteWaitingNotification,
+  type WakeNotificationReason,
 } from '../session-delegation/wake'
 import { DelegationRecords } from '../session-delegation/records'
 import { randomUUID } from 'node:crypto'
@@ -39,7 +40,7 @@ export interface SessionOpenCoordinatorOptions {
   ) => Promise<AgentSendMessageContext['machineAccess']>
   enabled?: (origin: 'local' | 'codexhost') => boolean
   notifyRemoteWaiting?: RemoteWaitingNotification
-  notify?: (parent: Initiator, count: number) => void
+  notify?: (parent: Initiator, count: number, reason: WakeNotificationReason) => void
   indexed?: (root: string, ids: readonly string[]) => Promise<Set<string>>
   recordsFile?: string
   timeoutMs?: number
@@ -65,7 +66,7 @@ export class SessionOpenCoordinator {
       this,
       () => options.state?.() ?? null,
       (origin) => options.enabled?.(origin) ?? true,
-      (parent, count) => options.notify?.(parent, count),
+      (parent, count, reason) => options.notify?.(parent, count, reason),
       options.notifyRemoteWaiting,
     )
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
@@ -76,7 +77,10 @@ export class SessionOpenCoordinator {
   connectPermissions(manager: Pick<PermissionManager, 'subscribePending' | 'pendingFor'>) {
     this.offPermissions?.()
     this.permissions = manager
-    this.offPermissions = manager.subscribePending((event) => this.runChanged(event))
+    this.offPermissions = manager.subscribePending((event) => {
+      this.wake.permission(event)
+      this.runChanged(event)
+    })
   }
   pendingFor(conversationId: string, runId: string) {
     return this.permissions?.pendingFor(conversationId, runId) ?? []
@@ -188,7 +192,7 @@ export class SessionOpenCoordinator {
     source: Exclude<TurnSource, { kind: 'user' | 'automation' }>,
     title = '新会话',
     parentId?: string,
-    wake?: { links: string[]; current: () => boolean },
+    wake?: { links: string[]; current: () => boolean; prepared: () => void },
   ): Promise<string> {
     const workspaceRef = { kind: 'local', path } as const
     const machineAccess = await this.options.issueAccess?.(id, workspaceRef)
@@ -218,7 +222,12 @@ export class SessionOpenCoordinator {
             workspaceRef,
             machineAccess,
             interactiveLocalMessage: true,
-            onRunPrepared: async ({ runId }) => resolve(runId),
+            onRunPrepared: async ({ runId }) => {
+              // Wake delivery needs the actual receipt: rejection after preparation
+              // leaves a durable claim. Interactive submitters still return early.
+              if (wake) wake.prepared()
+              else resolve(runId)
+            },
           },
         })
         .then(({ runId }) => resolve(runId), reject)

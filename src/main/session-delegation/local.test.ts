@@ -368,3 +368,97 @@ it('uses real broker decisions and persists disabled watches without restoring t
     expect(f.cards).toHaveLength(2)
     expect(f.startStudioRun).toHaveBeenCalledTimes(2)
   }))
+
+it('validates every local target before registration and returns snapshots without arming future turns', async () => {
+  const { c, state, indexed, service, open } = await fixture()
+  const track = vi.spyOn(open.records, 'trackBatch')
+  const [idle, done, running, foreign] = [
+    'agent-1-idle',
+    'agent-2-done',
+    'agent-3-running',
+    'agent-4-foreign',
+  ]
+  indexed.add(idle)
+  for (const conversationId of [done, running, foreign])
+    await state.beginRun({
+      conversationId,
+      runId: 'turn',
+      workspaceKey: conversationId === foreign ? '/other' : c.path,
+    })
+  await state.finishRun(done, 'turn', 'succeeded')
+  for (const id of [foreign, 'missing', 'agent-3-missing', c.id, 'bot-worker-x', 'ch1:remote']) {
+    await expect(service.watch(c, { sessionIds: [running, id] })).rejects.toThrow()
+  }
+  expect(await service.watch(c, { sessionIds: [idle, done] })).toMatchObject({
+    registered: 0,
+    sessions: [
+      { sessionId: idle, status: 'idle' },
+      { sessionId: done, status: 'completed', reply: '结果' },
+    ],
+  })
+  expect(track).not.toHaveBeenCalled()
+  expect(await service.watch(c, { sessionIds: [idle, running, done, running] })).toMatchObject({
+    registered: 1,
+  })
+  expect(track).toHaveBeenCalledExactlyOnceWith({
+    parent: c.id,
+    group: expect.any(String),
+    members: [{ child: running, turn: 'turn', origin: 'local', kind: 'observed' }],
+  })
+  open.dispose()
+})
+
+it('promotes each and default watches in one transaction, rejects partial overlap and cancels archived targets without inspection', async () => {
+  const { open, service, c, state, inspect, abort } = await fixture()
+  const b = (await service.submit(c, { task: 'one', wait: false })).sessionId
+  const [d, e] = ['agent-3-d', 'agent-4-e']
+  for (const conversationId of [d, e])
+    await state.beginRun({ conversationId, runId: 'turn', workspaceKey: c.path })
+  await service.watch(c, { sessionIds: [d], mode: 'each' })
+  const watch = (sessionIds: string[]) => service.watch(c, { sessionIds })
+  const group = await watch([b, d])
+  expect(group).toMatchObject({ registered: 2, group: expect.any(String) })
+  for (const args of [{ sessionIds: [d, e] }, { sessionIds: [d, b], mode: 'each' as const }]) {
+    await expect(service.watch(c, args)).rejects.toMatchObject({
+      reason: 'overlap',
+      message: expect.stringContaining(b + '、' + d),
+    })
+  }
+  expect(await watch([b, d])).toEqual(group)
+  const again = await watch([d, b])
+  expect('group' in again && again.group).toBe('group' in group && group.group)
+  inspect.mockClear().mockResolvedValue(null)
+  expect(await service.watch(c, { sessionIds: [b, d, e], unwatch: true })).toMatchObject({
+    unwatched: 2,
+  })
+  expect(inspect).not.toHaveBeenCalled()
+  expect(abort).not.toHaveBeenCalled()
+  expect(state.hasActiveRuns(b)).toBe(true)
+  open.dispose()
+})
+
+it('does not register either submission with watch=false and retains the original relationship', async () => {
+  vi.useFakeTimers()
+  try {
+    const { c, open, service, state, startStudioRun } = await fixture()
+    const track = vi.spyOn(open.records, 'trackBatch')
+    const first = await service.submit(c, { task: 'task', watch: false, wait: false })
+    const id = first.sessionId
+    open.wake.run((await state.finishRun(id, first.activeTurnId!, 'succeeded'))!)
+    const next = await service.submit(c, {
+      sessionId: id,
+      message: 'message',
+      watch: false,
+      wait: false,
+    })
+    open.wake.run((await state.finishRun(id, next.activeTurnId!, 'succeeded'))!)
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(await open.records.children(c.id)).toEqual([id])
+    expect(track).not.toHaveBeenCalled()
+    expect(startStudioRun).toHaveBeenCalledTimes(2)
+    open.dispose()
+  } finally {
+    vi.useRealTimers()
+  }
+})
