@@ -66,7 +66,7 @@
 .pm-return {
   background: var(--bg-secondary);
 }
-.pm-github-repo input {
+.pm .pm-github-repo input {
   flex: 1;
   min-width: 200px;
   margin: 0;
@@ -123,7 +123,7 @@
 }
 .pm button,
 .pm select,
-.pm input:not([type='checkbox']),
+.pm input:not([type='checkbox'], [type='radio']),
 .pm textarea {
   color: inherit;
   background: var(--bg-secondary);
@@ -135,7 +135,7 @@
   box-sizing: border-box;
 }
 .pm textarea,
-.pm input:not([type='checkbox']) {
+.pm input:not([type='checkbox'], [type='radio']) {
   width: 100%;
   margin: 4px 0;
 }
@@ -239,6 +239,86 @@
   border-radius: 9px;
   box-shadow: 0 16px 80px #0005;
   overflow: auto;
+}
+.pm-modal:has(.pm-repo-tabs, .pm-repo-badge, .pm-repo-choice) {
+  width: min(560px, 94vw);
+}
+.pm-repo-badge {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+}
+.pm-repo-badge.good,
+.pm-repo-card.good {
+  background: #21b47118;
+  border-color: #21b47165;
+}
+.pm-repo-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 10px 0;
+}
+.pm-repo-tabs button {
+  text-align: left;
+  padding: 9px 10px;
+}
+.pm-repo-tabs small,
+.pm-repo-choice small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11.5px;
+}
+.pm-repo-card {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  font-size: 12.5px;
+}
+.pm-repo-card .pm-row {
+  margin: 5px 0;
+}
+.pm-repo-badge.warn,
+.pm-repo-warning {
+  background: #e19b2514;
+  border-color: #e19b2560;
+}
+.pm-repo-warning > b {
+  color: color-mix(in srgb, #e19b25 80%, var(--text-primary));
+}
+.pm-modal label.pm-repo-choice,
+.pm-modal label.pm-repo-folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.pm-modal label.pm-repo-choice {
+  align-items: flex-start;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+}
+.pm-repo-choice input,
+.pm-repo-folder input {
+  flex-shrink: 0;
+  accent-color: #3782dc;
+}
+.pm-modal label.pm-repo-choice:has(:checked),
+.pm-repo-card[aria-current='step'] {
+  border-color: #4489d0;
+  background: #3782dc1f;
+}
+.pm button.pm-danger {
+  background: #ad3541;
+  color: white;
+  border-color: #d0505d;
 }
 .pm-modal::backdrop {
   background: #0006;

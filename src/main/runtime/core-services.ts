@@ -1948,9 +1948,13 @@ export async function bootstrapMainProcessServices(
         const status = await runtime.gitBackupService?.getProjectStatus(root)
         return status?.bound && !status.error ? status.remoteUrl : null
       },
-      assertPrivateRepository: async (remoteUrl, oneOffToken) => {
+      assertPrivateRepository: async (remoteUrl, oneOffToken, expectedAccount) => {
         if (!runtime.gitBackupService) throw Error('GitHub 账号服务未就绪')
-        return runtime.gitBackupService.assertPrivateRepository(remoteUrl, oneOffToken)
+        return runtime.gitBackupService.assertPrivateRepository(
+          remoteUrl,
+          oneOffToken,
+          expectedAccount,
+        )
       },
     })
     registerGitIpc(runtime.gitWorkspaceService, runtime.trustedRendererGuard, runtime.fileService)

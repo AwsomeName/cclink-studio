@@ -1,4 +1,9 @@
-import { syncMemoryBranch, type MemoryExport } from './memory-branch'
+import {
+  deleteMemoryBranch,
+  syncMemoryBranch,
+  type MemoryExport,
+  type MemoryCleanup,
+} from './memory-branch'
 import { readSyncOrigin, displayRepository, prepareSyncOrigin, sameRepository } from './sync-origin'
 import { previewDiaryTree } from './diary-repository-preview'
 import type { DiaryPreviewInput, DiaryRepositoryPreview } from '../../shared/git'
@@ -119,6 +124,7 @@ interface GitWorkspaceServiceOptions {
   assertPrivateRepository?: (
     remoteUrl: string,
     oneOffToken?: string,
+    expectedAccount?: string,
   ) => Promise<{ fullName: string }>
   /** Company export/import around a project sync round; undefined for other projects. */
   projectHooks?: (
@@ -944,61 +950,74 @@ export class GitWorkspaceService {
     await prepareSyncOrigin(root, run, branch, input.url, input, saved ?? undefined)
   }
 
-  async memoryRepository(customRepository?: string) {
-    if (customRepository) {
-      const repo = parseGitHubHttpsRepository(
-        customRepository.includes('://')
-          ? customRepository
-          : 'https://github.com/' + customRepository,
-      )
-      if (!repo) return
-      const fullName = repo.owner + '/' + repo.name
-      return { root: 'personal-memory:' + fullName, url: repo.url, repository: fullName }
-    }
+  /** Read only to identify historical shared bindings and exclude the diary from new targets. */
+  async memoryRepository(): Promise<
+    { repository?: string; pendingRepository?: string } | undefined
+  > {
     const space = this.workspaceStateService.getFixedSpaces().personal
     if (!space?.diaryRootConfirmed) return
     const saved = (await this.workspaceStateService.getSnapshot(space.workspacePath)).sections[
       'personal-diary-sync'
     ] as GitTransferSnapshot | undefined
-    if (!saved?.remoteUrl || saved.pendingRemoteUrl || saved.conflict || !saved.target) return
-    const repo = parseGitHubHttpsRepository(saved.remoteUrl)
-    if (repo)
-      return { root: space.workspacePath, url: repo.url, repository: repo.owner + '/' + repo.name }
+    const name = (url?: string) => {
+      const repo = url && parseGitHubHttpsRepository(url)
+      return repo ? repo.owner + '/' + repo.name : undefined
+    }
+    return {
+      repository: name(saved?.remoteUrl),
+      pendingRepository: name(saved?.pendingRemoteUrl),
+    }
   }
 
-  async exportMemory(input: MemoryExport) {
-    const current = await this.memoryRepository(input.customRepository)
+  exportMemory(input: MemoryExport) {
+    return this.withMemoryRepository(input, (url, context) => syncMemoryBranch(input, url, context))
+  }
+
+  deleteMemoryBranch(input: MemoryCleanup) {
+    return this.withMemoryRepository(input, (url, context) =>
+      deleteMemoryBranch(input, url, context),
+    )
+  }
+
+  private async withMemoryRepository<T>(
+    input: MemoryExport | MemoryCleanup,
+    execute: (url: string, context: TransferContext) => Promise<T>,
+  ) {
+    const repo = parseGitHubHttpsRepository('https://github.com/' + input.repository)
+    const key = 'personal-memory:' + input.repository.toLowerCase()
     if (
-      !current ||
-      current.repository !== input.repository ||
-      this.activeOperations.has(current.root)
+      !repo ||
+      repo.owner + '/' + repo.name !== input.repository ||
+      this.activeOperations.has(key)
     )
       throw Error('同步目标已变化或正在使用')
-    this.activeOperations.add(current.root)
+    this.activeOperations.add(key)
     try {
-      const authentication = await this.resolveAuthentication(current.url)
-      if (!authentication) throw Error('请先连接 GitHub')
+      const authentication = await this.resolveAuthentication(repo.url)
+      if (!authentication?.username || !authentication.token) throw Error('请先连接 GitHub')
       const check = async () => {
-        const fullName = await this.verifyDiaryRepository(
-          { url: current.url, token: authentication.token },
-          {},
+        const verified = await this.options.assertPrivateRepository?.(
+          repo.url,
+          authentication.token,
+          authentication.username,
         )
+        const saved = await this.resolveAuthentication(repo.url)
         if (
-          !fullName ||
-          fullName.toLowerCase() !== input.repository.toLowerCase() ||
-          (await this.memoryRepository(input.customRepository))?.url !== current.url ||
+          verified?.fullName.toLowerCase() !== input.repository.toLowerCase() ||
+          saved?.username !== authentication.username ||
+          saved.token !== authentication.token ||
           !input.valid()
         )
           throw Error('请重新核对记忆目标')
       }
       await check()
-      return await syncMemoryBranch(input, current.url, {
+      return await execute(repo.url, {
         runner: this.transferRunner,
         authentication,
         beforeSyncWrite: check,
       })
     } finally {
-      this.activeOperations.delete(current.root)
+      this.activeOperations.delete(key)
     }
   }
 

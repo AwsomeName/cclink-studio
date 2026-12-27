@@ -7,6 +7,7 @@ import {
   type Draft,
   type Note,
   projectMemory,
+  needsGithubVerification,
   remaining,
   address,
 } from '../../shared/personal-memory'
@@ -48,6 +49,8 @@ export class MemoryStore {
     if (!this.data) {
       try {
         this.data = library.parse(JSON.parse(await readFile(this.file, 'utf8')))
+        // Older builds could leave a cleanup waiting on an abandoned intermediate target.
+        reconcileCleanup(this.data)
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
           throw new MemoryError('读取个人记忆失败，已停止写入。请检查本机文件。')
@@ -114,58 +117,28 @@ export function saveNote(data: Library, draft: Draft, source: string, id?: strin
   if (prior) Object.assign(prior, note)
   else data.entries.unshift(note)
 }
-export function normalizeGithubRepository(raw: string): string {
-  let value = raw.trim()
-  if (/^https?:\/\//i.test(value)) {
-    let url: URL
-    try {
-      url = new URL(value)
-    } catch {
-      throw new MemoryError(
-        '请输入 GitHub 私有仓库（如 owner/repo 或 https://github.com/owner/repo）',
-      )
-    }
-    check(
-      url.protocol === 'https:' &&
-        url.hostname.toLowerCase() === 'github.com' &&
-        !url.username &&
-        !url.password &&
-        !url.search &&
-        !url.hash,
-      '请使用不带凭证的 GitHub HTTPS 仓库地址或 owner/repo',
-    )
-    value = url.pathname.replace(/^\/+/, '')
-  }
-  value = value.replace(/\/+$/, '').replace(/\.git$/i, '')
-  const parts = value.split('/')
-  check(
-    parts.length === 2 &&
-      parts.every((p) => /^[A-Za-z0-9_.-]+$/.test(p) && p !== '.' && p !== '..'),
-    '请输入 GitHub 私有仓库（如 owner/repo 或 https://github.com/owner/repo）',
-  )
-  return parts[0] + '/' + parts[1]
+// Only a previously persisted destination can represent the old shared binding.
+export function boundRepository(data: Library) {
+  return data.githubRepository ?? data.github.destination
 }
-export function editLibrary(
-  data: Library,
-  input: MemoryRequest,
-  repository?: string,
-  source?: string,
-) {
+export function githubVerified(data: Library) {
+  if (!data.github.destination || data.github.error || needsGithubVerification(data)) return false
+  const { send, remove } = remaining(data, 'github')
+  return !send.length && !remove.length
+}
+export function reconcileCleanup(data: Library) {
+  const { destination } = data.github
+  if (!destination || destination !== boundRepository(data) || !data.pendingCleanup?.length) return
+  const verified = githubVerified(data)
+  for (const item of data.pendingCleanup) {
+    if (!item.waitingFor) continue
+    if (verified) delete item.waitingFor
+    else item.waitingFor = destination
+  }
+}
+export function editLibrary(data: Library, input: MemoryRequest, source?: string) {
   check('revision' in input && input.revision === data.revision, '记忆已变化，请重新核对后保存')
-  if (input.op === 'githubRepo') {
-    const next = input.repository ? normalizeGithubRepository(input.repository) : undefined
-    const effective = next ?? repository
-    if (data.github.destination && data.github.destination !== effective) {
-      check(
-        !data.github.copies.length &&
-          !data.github.pending.length &&
-          !data.folders.some((f) => f.github),
-        '请先取消并撤回原仓库的已选文件夹，再更换目标仓库',
-      )
-      data.github = { copies: [], pending: [], attempts: [] }
-    }
-    data.githubRepository = next
-  } else if (input.op === 'folder') {
+  if (input.op === 'folder') {
     const f = input.folder
     const prior = data.folders.find((p) => p.id === f.id)
     validate(f.name)
@@ -175,7 +148,7 @@ export function editLibrary(
       if (!f[target] || prior?.[target]) continue
       const dest =
         target === 'github'
-          ? repository
+          ? boundRepository(data)
           : data.deploy?.step === 5
             ? address(data.deploy)
             : undefined
@@ -217,7 +190,12 @@ export function editLibrary(
   data.revision++
   for (const t of ['github', 'cloudflare'] as const) {
     const diff = remaining(data, t)
-    if (!diff.send.length && !diff.remove.length) data[t].error = undefined
+    if (
+      !diff.send.length &&
+      !diff.remove.length &&
+      !(t === 'github' && needsGithubVerification(data))
+    )
+      data[t].error = undefined
   }
 }
 export function projection(data: Library, target: 'github' | 'cloudflare') {

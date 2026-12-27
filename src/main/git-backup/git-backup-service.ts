@@ -41,6 +41,7 @@ export class GitBackupService {
   private connectedLogin: string | null = null
   private connectedIdentity: string | null = null
   private accountChangePending = false
+  private accountRevision = 0
   private credentialLoadError: GitBackupError | null = null
 
   constructor(
@@ -128,6 +129,7 @@ export class GitBackupService {
       if (!input.token?.trim() && username !== currentUsername && this.hasToken()) {
         throw new GitBackupError('INVALID_INPUT', '修改 GitHub 账号时请同时填写对应 Token')
       }
+      this.accountRevision++
       if (input.token?.trim()) {
         await this.credentialService.setCredential({
           id: 'git:github',
@@ -176,6 +178,7 @@ export class GitBackupService {
     if (this.accountChangePending)
       return operationFailure(new Error('GitHub 账号配置正在保存，请稍后重试'))
     this.accountChangePending = true
+    this.accountRevision++
     try {
       await this.credentialService.removeCredential('git:github')
       await this.settingsService.set({ gitBackupUsername: '' })
@@ -222,27 +225,58 @@ export class GitBackupService {
     }
   }
 
-  /** My Space sync: a private repository under the saved GitHub account, never a public one. */
+  /** Create a private repository under the saved GitHub account. */
   async createPrivateRepository(
     name: string,
     exclusive = false,
     expectedAccount?: string,
   ): Promise<GitBackupCreateRepositoryResult> {
     try {
-      const username = normalizeGitHubUsername(this.settingsService.getAll().gitBackupUsername)
-      const token = this.getToken()
-      if (!token)
-        throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', '请先在设置中保存 GitHub 账号和 Token')
-      if (expectedAccount && username !== expectedAccount)
-        throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', 'GitHub 账号已变化，请重新核对')
-      const github = this.githubClientFactory(token)
-      await github.verifyAccount(username)
-      const repository = await github.getOrCreatePrivateRepository(username, name, exclusive)
+      const repository = await this.resolvePrivateRepository(name, exclusive, expectedAccount)
       return { success: true, cloneUrl: repository.cloneUrl, fullName: repository.fullName }
     } catch (error: unknown) {
       const failure = toGitBackupError(error)
       return { success: false, error: failure.message, errorCode: failure.code }
     }
+  }
+
+  private async resolvePrivateRepository(
+    name: string,
+    exclusive: boolean,
+    expectedAccount?: string,
+  ) {
+    const revision = this.accountRevision
+    const { revision: credentialRevision } = this.credentialService.getMutationState('git:github')
+    const username = normalizeGitHubUsername(this.settingsService.getAll().gitBackupUsername)
+    const token = this.getToken()
+    if (!token)
+      throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', '请先在设置中保存 GitHub 账号和 Token')
+    if (expectedAccount && username !== expectedAccount)
+      throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', 'GitHub 账号已变化，请重新核对')
+    // Both account settings and generic credential edits can revoke a request, even
+    // if the same token is restored before the repository lookup completes.
+    const checkAccount = () => {
+      const credential = this.credentialService.getMutationState('git:github')
+      if (
+        this.accountChangePending ||
+        revision !== this.accountRevision ||
+        credential.pending ||
+        credential.revision !== credentialRevision ||
+        this.credentialLoadError ||
+        this.credentialService.getStatus().status !== 'ready' ||
+        username !== this.settingsService.getAll().gitBackupUsername ||
+        token !== this.getToken()
+      )
+        throw new GitBackupError(
+          'ACCOUNT_NOT_CONFIGURED',
+          'GitHub 账号或 Token 已变化或不可用，已停止建仓，请重新核对',
+        )
+    }
+    checkAccount()
+    const github = this.githubClientFactory(token)
+    await github.verifyAccount(username)
+    checkAccount()
+    return github.getOrCreatePrivateRepository(username, name, exclusive, checkAccount)
   }
 
   async listPrivateRepositories(): Promise<GitBackupListRepositoriesResult> {
@@ -271,6 +305,7 @@ export class GitBackupService {
   async assertPrivateRepository(
     remoteUrl: string,
     oneOffToken?: string,
+    expectedAccount?: string,
   ): Promise<{ fullName: string }> {
     const parsed = parseGitHubHttpsRepository(remoteUrl)
     if (!parsed)
@@ -281,10 +316,16 @@ export class GitBackupService {
     const token = oneOffToken || this.getToken()
     if (!token)
       throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', '请先在设置中保存 GitHub 账号和 Token')
-    const visibility = await this.githubClientFactory(token).getRepositoryVisibility(
-      parsed.owner,
-      parsed.name,
+    const github = this.githubClientFactory(token)
+    if (expectedAccount) await github.verifyAccount(expectedAccount)
+    const visibility = await github.getRepositoryVisibility(parsed.owner, parsed.name)
+    if (
+      expectedAccount &&
+      (this.accountChangePending ||
+        expectedAccount !== this.settingsService.getAll().gitBackupUsername ||
+        token !== this.getToken())
     )
+      throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', 'GitHub 账号已变化，请重新核对')
     if (!visibility)
       throw new GitBackupError(
         'REPOSITORY_NOT_PRIVATE',
@@ -553,17 +594,7 @@ export class GitBackupService {
       }
     }
 
-    const username = normalizeGitHubUsername(this.settingsService.getAll().gitBackupUsername)
-    const token = this.getToken()
-    if (!token) {
-      throw new GitBackupError(
-        'ACCOUNT_NOT_CONFIGURED',
-        '使用项目名建仓前，请先在设置中配置 GitHub 账号和 Token',
-      )
-    }
-    const github = this.githubClientFactory(token)
-    await github.verifyAccount(username)
-    const repository = await github.getOrCreatePrivateRepository(username, parsed.name)
+    const repository = await this.resolvePrivateRepository(parsed.name, false)
     return {
       projectId,
       remoteUrl: repository.cloneUrl,

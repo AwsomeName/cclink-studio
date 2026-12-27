@@ -43,6 +43,8 @@ export class CredentialService {
   private legacyEncryptedFiles: string[] = []
   private loaded = false
   private pendingMutation: Promise<void> = Promise.resolve()
+  // null covers changes to the whole store, including a reload of identical bytes.
+  private readonly mutations = new Map<string | null, { revision: number; pending: number }>()
   private readonly copyText: (value: string) => void
   private readonly openPath: (path: string) => Promise<string>
   private readonly now: () => Date
@@ -59,9 +61,7 @@ export class CredentialService {
   }
 
   async load(): Promise<void> {
-    await this.enqueueMutation(async () => {
-      await this.loadFromDisk()
-    })
+    await this.mutateRecords(null, () => this.loadFromDisk())
   }
 
   async ensureLoaded(): Promise<void> {
@@ -69,10 +69,18 @@ export class CredentialService {
   }
 
   async reload(): Promise<CredentialServiceStatus> {
-    await this.enqueueMutation(async () => {
-      await this.loadFromDisk()
-    })
+    await this.load()
     return this.getStatus()
+  }
+
+  /** Main-process snapshot for operations that must stop on credential changes. */
+  getMutationState(id: string): Readonly<{ revision: number; pending: boolean }> {
+    const all = this.mutations.get(null)
+    const key = this.mutations.get(id)
+    return {
+      revision: (all?.revision ?? 0) + (key?.revision ?? 0),
+      pending: !!(all?.pending || key?.pending),
+    }
   }
 
   getStatus(): CredentialServiceStatus {
@@ -89,7 +97,7 @@ export class CredentialService {
   async updateConnections(
     change: (records: CredentialFileState['records']) => void,
   ): Promise<CredentialServiceStatus> {
-    await this.enqueueMutation(async () => {
+    await this.mutateRecords(null, async () => {
       this.assertWritable()
       const next = cloneRecords(this.records)
       change(next)
@@ -115,7 +123,7 @@ export class CredentialService {
 
   async setCredential(input: SetCredentialInput): Promise<CredentialServiceStatus> {
     const normalized = parseSetCredentialInput(input)
-    await this.enqueueMutation(async () => {
+    await this.mutateRecords(normalized.id, async () => {
       this.assertWritable()
       const next = cloneRecords(this.records)
       next[normalized.id] = {
@@ -129,7 +137,7 @@ export class CredentialService {
   }
 
   async removeCredential(id: string): Promise<CredentialServiceStatus> {
-    await this.enqueueMutation(async () => {
+    await this.mutateRecords(id, async () => {
       this.assertWritable()
       if (!this.records[id]) return
       const next = cloneRecords(this.records)
@@ -140,7 +148,7 @@ export class CredentialService {
   }
 
   async clearAll(): Promise<CredentialServiceStatus> {
-    await this.enqueueMutation(async () => {
+    await this.mutateRecords(null, async () => {
       this.assertWritable()
       const clear = () => this.save(Object.create(null))
       if (this.connections) await this.connections.clearAll(clear)
@@ -256,6 +264,19 @@ export class CredentialService {
       }),
     )
     return found.sort()
+  }
+
+  private async mutateRecords(id: string | null, operation: () => Promise<void>): Promise<void> {
+    // Invalidate readers synchronously, even if another write is ahead of this one.
+    const state = this.mutations.get(id) ?? { revision: 0, pending: 0 }
+    this.mutations.set(id, state)
+    state.revision++
+    state.pending++
+    try {
+      await this.enqueueMutation(operation)
+    } finally {
+      state.pending--
+    }
   }
 
   private async enqueueMutation(operation: () => Promise<void>): Promise<void> {

@@ -1,6 +1,7 @@
 import { shell } from 'electron'
 import {
   address,
+  type PersonalRepositories,
   type MemoryReply,
   type MemoryRequest,
   type MemoryView,
@@ -8,7 +9,7 @@ import {
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
 import type { AgentBridge } from '../agent/agent-bridge'
 import { MemoryAgent } from './agent'
-import { MemoryStore, editLibrary, MemoryError, check } from './store'
+import { MemoryStore, editLibrary, MemoryError, check, boundRepository } from './store'
 import { MemorySync, branch, type Hosts } from './sync'
 
 export class PersonalMemory {
@@ -35,9 +36,12 @@ export class PersonalMemory {
     await this.spaces.verifyLocalIdentity(root, id)
     return id
   }
-  private async personalRepository() {
-    return (await this.host.gitWorkspaceService?.memoryRepository().catch(() => undefined))
-      ?.repository
+  private async personalRepositories(): Promise<PersonalRepositories> {
+    const diary = await this.host.gitWorkspaceService?.memoryRepository()
+    return {
+      personalRepository: diary?.repository,
+      pendingPersonalRepository: diary?.pendingRepository,
+    }
   }
   async handle(input: MemoryRequest, root: string, current: () => boolean): Promise<MemoryReply> {
     try {
@@ -81,21 +85,17 @@ export class PersonalMemory {
               current() && this.agent.review(input.conversation, input.run, root) === proposal,
               '提议已失效',
             )
-            editLibrary(
-              data,
-              input,
-              undefined,
-              proposal.source + ' · ' + input.conversation.slice(0, 200),
-            )
+            editLibrary(data, input, proposal.source + ' · ' + input.conversation.slice(0, 200))
           })
           this.sync.sync()
         }
         this.agent.dismiss(input.conversation)
         return { empty: true }
       }
-      const personalRepository = await this.personalRepository()
       check(current(), '记忆视图已关闭')
       if (input.op === 'deploy' || input.op === 'retry') await this.sync.deploy(input, current)
+      else if (input.op === 'githubRepo' || input.op === 'githubCleanup')
+        await this.sync.changeRepository(input, current, () => this.personalRepositories())
       else if (input.op === 'sync') this.sync.sync(input.target)
       else if (input.op === 'open') {
         const d = (await this.store.read()).deploy
@@ -107,17 +107,14 @@ export class PersonalMemory {
       } else if (input.op !== 'list') {
         await this.store.update((data) => {
           check(current(), '记忆视图已关闭')
-          const effectiveRepo =
-            input.op === 'githubRepo'
-              ? personalRepository
-              : (data.githubRepository ?? personalRepository)
-          editLibrary(data, input, effectiveRepo)
+          editLibrary(data, input)
         })
         this.sync.sync()
       }
+      const personal = await this.personalRepositories().catch(() => ({}))
       const data = await this.store.read()
       check(current(), '记忆视图已关闭')
-      const repository = data.githubRepository ?? personalRepository
+      const repository = boundRepository(data)
       const view: MemoryView = {
         revision: data.revision,
         format: data.format,
@@ -125,11 +122,13 @@ export class PersonalMemory {
         entries: data.entries,
         uses: data.uses,
         githubRepository: data.githubRepository,
+        pendingCleanup: data.pendingCleanup,
+        githubProgress: this.sync.githubProgress,
         github: data.github,
         cloudflare: data.cloudflare,
         deploy: data.deploy,
         repository,
-        personalRepository,
+        ...personal,
         branch: branch(data),
         running: this.sync.running.filter((x) => x !== 'check'),
         workspaces: this.spaces

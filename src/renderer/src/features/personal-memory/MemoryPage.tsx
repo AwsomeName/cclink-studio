@@ -3,6 +3,9 @@ import {
   address,
   memoryAgents,
   remaining,
+  isLegacyRepository,
+  needsGithubVerification,
+  hasLegacySelection,
   type MemoryView,
   type Draft,
   type Folder,
@@ -12,8 +15,7 @@ import {
 } from '@shared/personal-memory'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { openPersonalSpace, useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
-import { openDiarySync } from '../workspace-open/open-diary-sync'
+import { GithubPanel } from './GithubPanel'
 import { useMemoryLink, scope } from './MemoryProposal'
 import { DeploymentPanel, type Run } from './DeploymentPanel'
 import './memory.css'
@@ -32,10 +34,12 @@ function Modal({
   close,
   children,
   error,
+  customHeader,
 }: {
   close: () => void
   children: ReactNode
   error: string
+  customHeader?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -45,9 +49,11 @@ function Modal({
   }, [])
   return (
     <dialog className="pm pm-modal" ref={ref} onCancel={close}>
-      <button className="pm-close" onClick={close}>
-        关闭
-      </button>
+      {!customHeader && (
+        <button className="pm-close" onClick={close}>
+          关闭
+        </button>
+      )}
       {children}
       {error && <p role="alert">{error}</p>}
     </dialog>
@@ -61,6 +67,16 @@ function status(data: MemoryView, target: Target, note?: Note) {
   const waiting = note ? send.some((e) => e.id === note.id) : send.length > 0
   const selected = data.folders.some((f) => f[target] && (!note || note.folder === f.id))
   const configured = target === 'github' ? data.repository : data.deploy?.step === 5
+  if (target === 'github' && hasLegacySelection(data))
+    return <span className="warn">原目标待核对 · 已暂停同步</span>
+  if (
+    target === 'github' &&
+    needsGithubVerification(data) &&
+    !deleting &&
+    !waiting &&
+    (!note || selected)
+  )
+    return <span className="warn">待核实{state.error && ' · 失败'}</span>
   const text = deleting
     ? target === 'github'
       ? '待移除'
@@ -82,14 +98,6 @@ function status(data: MemoryView, target: Target, note?: Note) {
     </span>
   )
 }
-function destination(data: MemoryView, t: Target) {
-  if (t !== 'github') return address(data.deploy)
-  const active =
-    data.github.copies.length > 0 ||
-    data.github.pending.length > 0 ||
-    data.folders.some((f) => f.github)
-  return active ? (data.github.destination ?? data.repository) : data.repository
-}
 function TargetRow({
   data,
   target,
@@ -105,25 +113,42 @@ function TargetRow({
 }) {
   const state = data[target],
     diff = remaining(data, target)
+  const paused = target === 'github' && hasLegacySelection(data)
+  const dest = target === 'github' ? data.repository : address(data.deploy)
+  const legacy = isLegacyRepository(data)
   return (
     <section>
       <div className="pm-row">
         <strong>{names[target]}</strong>
         {status(data, target, note)}
-        <span className="spacer" />
-        {(diff.send.length > 0 || diff.remove.length > 0) && (
-          <button
-            disabled={data.running.includes(target)}
-            onClick={() => void run({ op: 'sync', target })}
-          >
-            {data.running.includes(target) ? '同步中' : state.error ? '重试' : '立即同步'}
-          </button>
+        {target === 'github' && (dest || paused) && !note && (
+          <span className={'pm-repo-badge ' + (legacy ? 'warn' : 'good')}>
+            {legacy ? '历史沿用「我的空间」' : '独立记忆仓库'}
+          </span>
         )}
+        <span className="spacer" />
+        {!paused &&
+          (diff.send.length > 0 ||
+            diff.remove.length > 0 ||
+            (target === 'github' && needsGithubVerification(data))) && (
+            <button
+              disabled={data.running.includes(target)}
+              onClick={() => void run({ op: 'sync', target })}
+            >
+              {data.running.includes(target) ? '同步中' : state.error ? '重试' : '立即同步'}
+            </button>
+          )}
         {manage && <button onClick={manage}>管理</button>}
       </div>
       <small>
-        {destination(data, target) || '未配置'}
-        {target === 'github' && destination(data, target) ? ' · 私有仓库 / ' + data.branch : ''}
+        {dest || (target === 'github' ? '未绑定 GitHub 独立仓库' : '未配置')}
+        {target === 'github' && dest && (
+          <>
+            {' '}
+            · 私有仓库 / <code>{data.branch}</code>
+            {note && legacy && ' · 历史沿用「我的空间」'}
+          </>
+        )}
       </small>
       {state.error && <p role="alert">{state.error}</p>}
       {!!diff.remove.length && (
@@ -382,79 +407,6 @@ function Editor({
   )
 }
 
-function GithubRepoForm({
-  data,
-  run,
-  personalRoot,
-  close,
-}: {
-  data: MemoryView
-  run: Run
-  personalRoot?: string
-  close: () => void
-}) {
-  const [repoInput, setRepoInput] = useState(data.githubRepository ?? data.repository ?? '')
-  useEffect(() => {
-    setRepoInput(data.githubRepository ?? data.repository ?? '')
-  }, [data.githubRepository, data.repository])
-  const saveRepo = (repository: string | null) =>
-    void run({ op: 'githubRepo', revision: data.revision, repository })
-  return (
-    <div className="pm-github-repo">
-      <p>
-        独立绑定任意 GitHub 私有仓库（无需初始化「我的空间」），单向备份至本机专用分支{' '}
-        <code>{data.branch}</code>。仓库读者可见，移除后历史仍可能保留。
-      </p>
-      <div className="pm-row">
-        <input
-          aria-label="GitHub 私有仓库"
-          placeholder="owner/repo 或 https://github.com/owner/repo"
-          value={repoInput}
-          onChange={(e) => setRepoInput(e.target.value)}
-        />
-        <button
-          className="primary"
-          disabled={!repoInput.trim()}
-          onClick={() => saveRepo(repoInput.trim())}
-        >
-          保存仓库
-        </button>
-      </div>
-      <div className="pm-row">
-        {data.personalRepository && data.githubRepository && (
-          <button onClick={() => saveRepo(null)}>
-            沿用我的空间仓库（{data.personalRepository}）
-          </button>
-        )}
-        {data.githubRepository && !data.personalRepository && (
-          <button onClick={() => saveRepo(null)}>清除独立仓库</button>
-        )}
-        <button
-          onClick={() => {
-            close()
-            useAppPageStore.getState().openSettings('connections:github')
-          }}
-        >
-          配置 GitHub 连接
-        </button>
-        {personalRoot && (
-          <button
-            onClick={() => {
-              close()
-              useAppPageStore.getState().showWorkbench({ restoreWorkspace: false })
-              void openPersonalSpace().then((ref) => {
-                if (ref) openDiarySync(ref)
-              })
-            }}
-          >
-            打开我的空间同步设置
-          </button>
-        )}
-      </div>
-    </div>
-  )
-}
-
 export interface MemoryPageShell {
   sidebarVisible: boolean
   sidebarWidth: number
@@ -476,7 +428,6 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   const [id, pick] = useState('')
   const link = useMemoryLink((s) => s.id)
   const focusNoteId = useAppPageStore((s) => s.memoryFocusNoteId)
-  const personalSpace = useFixedSpacesStore((s) => s.spaces?.personal)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const workspaceSettingsName = useWorkspaceStore((s) => s.settingsSnapshot?.settings.name)
   const returnLabel =
@@ -495,7 +446,11 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
         notify(result.error)
         return false
       }
-      if ('view' in result && seq === epoch.current) {
+      // A list poll may have started while a repository operation was in flight.
+      // Its snapshot must not overwrite the final verified state.
+      const repositoryOperation = input.op === 'githubRepo' || input.op === 'githubCleanup'
+      if ('view' in result && (seq === epoch.current || repositoryOperation)) {
+        if (repositoryOperation) ++epoch.current
         display(result.view)
         const pendingIds = new Set(
           targets.flatMap((t) => {
@@ -541,7 +496,10 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
     notify('')
   }
   const current = data.folders.find((f) => f.id === folder)
-  const manage = (target: Target) => open({ type: 'sync', target })
+  const manage = (target: Target) => {
+    notify('')
+    open({ type: 'sync', target })
+  }
   const edit = (f: Folder) => open({ type: 'folder', folder: f })
   const pending = new Set(
     targets.flatMap((t) => {
@@ -558,6 +516,36 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
   )
   const note = list.find((e) => e.id === id) ?? list[0]
   const parent = data.folders.find((f) => f.id === note?.folder) ?? data.folders[0]
+  const syncHeader = panel?.type === 'sync' && (
+    <>
+      <h3>同步管理</h3>
+      <div className="pm-row">
+        {targets.map((t) => (
+          <button key={t} aria-pressed={panel.target === t} onClick={() => manage(t)}>
+            {names[t]}
+          </button>
+        ))}
+      </div>
+    </>
+  )
+  const folderList = panel?.type === 'sync' && (
+    <section>
+      <h3>选择文件夹</h3>
+      {data.folders.map((f) => (
+        <div key={f.id} className="pm-row">
+          <b>{f.name}</b>
+          <small>
+            {f[panel.target] ? '已选择' : '未选择'} ·{' '}
+            {data.entries.filter((e) => e.folder === f.id).length} 条
+          </small>
+          <span className="spacer" />
+          <button disabled={panel.target === 'github' && !data.repository} onClick={() => edit(f)}>
+            {f[panel.target] ? '预览并设置（已选）' : '预览并设置'}
+          </button>
+        </div>
+      ))}
+    </section>
+  )
   const sidebarBody = (
     <nav className="pm pm-folders" aria-label="记忆文件夹">
       <div className="pm-row pm-folders-head">
@@ -766,7 +754,11 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
         </div>
       </div>
       {panel && (
-        <Modal close={close} error={error}>
+        <Modal
+          close={close}
+          error={error}
+          customHeader={panel.type === 'sync' && panel.target === 'github'}
+        >
           {panel.type === 'folder' ? (
             <FolderEdit data={data} folder={panel.folder} run={run} close={close} />
           ) : panel.type === 'editor' ? (
@@ -785,41 +777,23 @@ export function MemoryPage({ shell }: { shell?: MemoryPageShell }) {
                 }
               }}
             />
+          ) : panel.target === 'github' ? (
+            <GithubPanel
+              data={data}
+              run={run}
+              close={close}
+              notify={notify}
+              header={syncHeader}
+              summary={<TargetRow target="github" data={data} run={run} />}
+            >
+              {folderList}
+            </GithubPanel>
           ) : (
             <>
-              <h3>同步管理</h3>
-              <div className="pm-row">
-                {targets.map((t) => (
-                  <button key={t} aria-pressed={panel.target === t} onClick={() => manage(t)}>
-                    {names[t]}
-                  </button>
-                ))}
-              </div>
-              <TargetRow target={panel.target} data={data} run={run} />
-              {panel.target === 'cloudflare' ? (
-                <DeploymentPanel data={data} run={run} />
-              ) : (
-                <GithubRepoForm
-                  data={data}
-                  run={run}
-                  personalRoot={
-                    personalSpace?.diaryRootConfirmed ? personalSpace.workspacePath : undefined
-                  }
-                  close={close}
-                />
-              )}
-              <h3>选择文件夹</h3>
-              {data.folders.map((f) => (
-                <div key={f.id} className="pm-row">
-                  <b>{f.name}</b>
-                  <small>
-                    {f[panel.target] ? '已选择' : '未选择'} ·{' '}
-                    {data.entries.filter((e) => e.folder === f.id).length} 条
-                  </small>
-                  <span className="spacer" />
-                  <button onClick={() => edit(f)}>预览并设置</button>
-                </div>
-              ))}
+              {syncHeader}
+              <TargetRow target="cloudflare" data={data} run={run} />
+              <DeploymentPanel data={data} run={run} />
+              {folderList}
             </>
           )}
         </Modal>

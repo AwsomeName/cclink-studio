@@ -136,8 +136,7 @@ export class MemoryAgent implements ToolModule {
             e.agent === null &&
             e.enabled,
         )
-        if (!existing)
-          editLibrary(data, { op: 'save', revision: data.revision, draft }, undefined, 'Agent')
+        if (!existing) editLibrary(data, { op: 'save', revision: data.revision, draft }, 'Agent')
         return {
           saved: true,
           id: existing?.id ?? data.entries[0].id,

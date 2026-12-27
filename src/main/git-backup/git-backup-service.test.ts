@@ -45,12 +45,36 @@ describe('GitBackupService', () => {
     const credentials = createCredentialService()
     const settings = new SettingsService(credentials)
     await settings.loadState()
+    const getRepositoryVisibility = vi.fn<GitHubClient['getRepositoryVisibility']>()
     const service = new GitBackupService(settings, {} as WorkspaceStateService, credentials, {
       gitClient: { detect: async () => ({ available: true, version: 'test' }) } as GitClient,
-      githubClientFactory: () => ({ verifyAccount }) as GitHubClient,
+      githubClientFactory: () =>
+        ({ verifyAccount, getRepositoryVisibility }) as unknown as GitHubClient,
     })
-    return { credentials, settings, service }
+    return { credentials, settings, service, getRepositoryVisibility }
   }
+
+  it('checks the previewed GitHub account, visibility and write access and refuses a changed token', async () => {
+    const verify = vi.fn(async (username: string) => username)
+    const { service, credentials, getRepositoryVisibility } = await accountFixture(verify)
+    await service.saveAccount({ username: 'user', token: 'test-token' })
+    const check = () =>
+      service.assertPrivateRepository('https://github.com/team/notes.git', undefined, 'user')
+    const repo = { fullName: 'team/notes', private: true, push: true }
+    getRepositoryVisibility
+      .mockResolvedValueOnce({ ...repo, private: false })
+      .mockResolvedValueOnce({ ...repo, push: false })
+      .mockResolvedValueOnce(repo)
+      .mockImplementationOnce(async () => {
+        await credentials.removeCredential('git:github')
+        return repo
+      })
+    await expect(check()).rejects.toMatchObject({ code: 'REPOSITORY_NOT_PRIVATE' })
+    await expect(check()).rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED' })
+    await expect(check()).resolves.toEqual({ fullName: repo.fullName })
+    await expect(check()).rejects.toMatchObject({ code: 'ACCOUNT_NOT_CONFIGURED' })
+    expect(verify).toHaveBeenCalledWith('user')
+  })
 
   it('invalidates verified account status when advanced management replaces or removes the Token', async () => {
     const { credentials, service } = await accountFixture()

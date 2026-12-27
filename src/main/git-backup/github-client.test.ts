@@ -37,13 +37,35 @@ describe('GitHubClient', () => {
       }),
     )
     const client = new GitHubClient('token', fetchMock)
-    await expect(client.getOrCreatePrivateRepository('user', 'demo', true)).rejects.toMatchObject({
+    const beforeCreate = vi.fn()
+    await expect(
+      client.getOrCreatePrivateRepository('user', 'demo', true, beforeCreate),
+    ).rejects.toMatchObject({
       code: 'REMOTE_CONFLICT',
     })
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    await expect(client.getOrCreatePrivateRepository('user', 'demo')).resolves.toMatchObject({
+    await expect(
+      client.getOrCreatePrivateRepository('user', 'demo', false, beforeCreate),
+    ).resolves.toMatchObject({
       fullName: 'user/demo',
     })
+    expect(beforeCreate).not.toHaveBeenCalled()
+  })
+  it('honors a rejected pre-create check after a 404 without dispatching the POST', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(404, {}))
+    const client = new GitHubClient('token', fetchMock)
+    const beforeCreate = vi.fn(async () => {
+      throw Error('account changed')
+    })
+    await expect(
+      client.getOrCreatePrivateRepository('user', 'demo', false, beforeCreate),
+    ).rejects.toThrow('account changed')
+    expect(beforeCreate).toHaveBeenCalledOnce()
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.github.com/repos/user/demo',
+      expect.objectContaining({ method: 'GET' }),
+    )
   })
   it('creates repository names as private repositories', async () => {
     const fetchMock = vi

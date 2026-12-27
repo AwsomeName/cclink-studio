@@ -32,6 +32,60 @@ afterEach(async () => {
 })
 
 describe('CredentialService', () => {
+  it('invalidates a key at enqueue time and stays pending through the last queued write', async () => {
+    const service = createService()
+    await service.load()
+    const id = 'git:github'
+    const snapshot = service.getMutationState(id)
+    const unrelated = service.getMutationState('agent:default')
+    const first = service.setCredential({ id, kind: 'token', fields: { token: 'test' } })
+    expect(service.getMutationState(id)).toEqual({ revision: snapshot.revision + 1, pending: true })
+    const second = service.removeCredential(id)
+    expect(service.getMutationState(id)).toEqual({ revision: snapshot.revision + 2, pending: true })
+    expect(service.getMutationState('agent:default')).toEqual(unrelated)
+    await first
+    expect(service.getMutationState(id).pending).toBe(true)
+    await second
+    expect(service.getMutationState(id)).toEqual({
+      revision: snapshot.revision + 2,
+      pending: false,
+    })
+    expect(service.getStatus()).not.toHaveProperty('revision')
+  })
+
+  it.each(['reload', 'clearAll'] as const)(
+    'marks all keys pending immediately on %s',
+    async (action) => {
+      const service = createService()
+      await service.load()
+      const ids = ['git:github', 'agent:default']
+      const before = ids.map((id) => service.getMutationState(id))
+      const operation = service[action]()
+      const during = ids.map((id) => service.getMutationState(id))
+      expect(during).toEqual(
+        before.map(({ revision }) => ({ revision: revision + 1, pending: true })),
+      )
+      await operation
+      expect(ids.map((id) => service.getMutationState(id))).toEqual(
+        during.map(({ revision }) => ({ revision, pending: false })),
+      )
+    },
+  )
+
+  it('keeps the invalidation but clears the pending flag after a failed write', async () => {
+    const disk = new PlaintextCredentialStore(credentialFile)
+    const service = new CredentialService(disk)
+    await service.load()
+    const id = 'git:github'
+    const input = { id, kind: 'token' as const, fields: { token: 'test' } }
+    const before = service.getMutationState(id)
+    vi.spyOn(disk, 'save').mockRejectedValueOnce(Error('write failed'))
+    await expect(service.setCredential(input)).rejects.toThrow('write failed')
+    expect(service.getMutationState(id)).toEqual({ revision: before.revision + 1, pending: false })
+    await service.setCredential(input)
+    expect(service.getMutationState(id)).toEqual({ revision: before.revision + 2, pending: false })
+  })
+
   it('round-trips exact Basic passwords, including empty ones, and removes them', async () => {
     const id = `browser-http-auth:${'a'.repeat(64)}`
     const service = createService()

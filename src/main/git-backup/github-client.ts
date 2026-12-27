@@ -64,6 +64,7 @@ export class GitHubClient {
     username: string,
     repositoryName: string,
     exclusive = false,
+    beforeCreate?: () => void | Promise<void>,
   ): Promise<GitHubRepository> {
     const owner = normalizeGitHubUsername(username)
     const existing = await this.requestOptional<GitHubRepositoryResponse>(
@@ -100,6 +101,9 @@ export class GitHubClient {
       }
     }
 
+    // Keep a synchronous account check and dispatch in the same turn.
+    const check = beforeCreate?.()
+    if (check) await check
     const created = await this.request<GitHubRepositoryResponse>('/user/repos', {
       method: 'POST',
       body: JSON.stringify({ name: repositoryName, private: true, auto_init: false }),

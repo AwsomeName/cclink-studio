@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { parseGitHubHttpsRepository } from './git/project-sync'
 
 const id = z.string().uuid()
 const key = z.string().min(1).max(512)
@@ -9,6 +10,29 @@ const name = z
   .max(80)
   .regex(/^[^\p{Cc}\p{Cf}]+$/u)
 const version = z.number().int().positive()
+const repository = z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)
+const githubTarget = z.strictObject({
+  kind: z.enum(['create', 'existing']),
+  account: z.string().min(1).max(39),
+  repository: z.string().trim().min(1).max(200),
+})
+function parseMemoryRepository(value: string) {
+  const match = /^(?:https:\/\/github\.com\/)?([a-z0-9-]+\/[a-z0-9_.-]+)\/?$/i.exec(value.trim())
+  if (!match) return
+  const fullName = match[1].replace(/\.git$/i, '')
+  if (/\.git$/i.test(fullName)) return
+  const parsed = parseGitHubHttpsRepository('https://github.com/' + fullName)
+  if (parsed) return parsed.owner + '/' + parsed.name
+}
+export function memoryRepositoryName(target: z.infer<typeof githubTarget>) {
+  if (target.kind === 'existing') return parseMemoryRepository(target.repository)
+  const name = target.repository.trim()
+  if (!/^[a-z0-9_.-]{1,100}$/i.test(name) || /\.git$/i.test(name)) return
+  return parseMemoryRepository(target.account + '/' + name)
+}
+export function sameRepository(a?: string, b?: string) {
+  return !!a && !!b && a.toLowerCase() === b.toLowerCase()
+}
 export const memoryFolder = z.strictObject({
   id,
   name,
@@ -87,11 +111,18 @@ export const library = z.strictObject({
   revision: version,
   folders: z.array(memoryFolder).min(1).max(200),
   entries: z.array(personalEntry).max(2000),
-  githubRepository: z
-    .string()
-    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)
+  githubRepository: repository.optional(),
+  pendingCleanup: z
+    .array(
+      z.strictObject({
+        repository,
+        head: memoryTarget.shape.head,
+        waitingFor: repository.optional(),
+        error: key.optional(),
+      }),
+    )
     .optional(),
-  github: memoryTarget,
+  github: memoryTarget.extend({ absentAt: version.optional() }),
   cloudflare: memoryTarget,
   deploy: deployment.optional(),
   uses: z.array(memoryUse).max(500),
@@ -103,7 +134,16 @@ export const memoryRequest = z.discriminatedUnion('op', [
   z.strictObject({
     op: z.literal('githubRepo'),
     ...revision,
-    repository: z.string().trim().max(200).nullable(),
+    previous: repository.nullable(),
+    target: githubTarget.nullable(),
+    folders: z.array(id).max(200),
+    deleteBranch: z.boolean(),
+  }),
+  z.strictObject({
+    op: z.literal('githubCleanup'),
+    ...revision,
+    repository,
+    action: z.enum(['retry', 'ignore']),
   }),
   z.strictObject({
     op: z.literal('folder'),
@@ -140,6 +180,16 @@ export const memoryRequest = z.discriminatedUnion('op', [
   }),
 ])
 export type MemoryRequest = z.infer<typeof memoryRequest>
+export type RepositoryChange = Extract<MemoryRequest, { op: 'githubRepo' }>
+export type RepositoryProgress = {
+  stage: 1 | 2 | 3
+  previous: string | null
+  target?: string
+  create: boolean
+  deleteBranch: boolean
+  folders: number
+  entries: number
+}
 export type Library = z.infer<typeof library>
 export type Folder = z.infer<typeof memoryFolder>
 export type Note = z.infer<typeof personalEntry>
@@ -148,12 +198,60 @@ export type Deployment = z.infer<typeof deployment>
 export type Target = z.infer<typeof target>
 export type Agent = (typeof memoryAgents)[number]
 export type Projection = Pick<Note, 'id' | 'title' | 'text' | 'version' | 'folder'>
-export type MemoryView = Omit<Library, 'sessions' | 'installation'> & {
-  repository?: string
+export type PersonalRepositories = {
   personalRepository?: string
-  branch: string
-  running: string[]
-  workspaces: { id: string; path: string }[]
+  pendingPersonalRepository?: string
+}
+export type MemoryView = Omit<Library, 'sessions' | 'installation'> &
+  PersonalRepositories & {
+    repository?: string
+    githubProgress?: RepositoryProgress
+    branch: string
+    running: string[]
+    workspaces: { id: string; path: string }[]
+  }
+export function isPersonalRepository(name: string | undefined, spaces: PersonalRepositories) {
+  return (
+    sameRepository(name, spaces.personalRepository) ||
+    sameRepository(name, spaces.pendingPersonalRepository)
+  )
+}
+type GithubSelection = Pick<Library, 'githubRepository' | 'github' | 'folders'>
+export function hasLegacySelection(data: GithubSelection) {
+  return !data.githubRepository && !data.github.destination && data.folders.some((f) => f.github)
+}
+// The diary is a preview hint only. Never use it as an upload destination or a deletion receipt.
+export function previewRepository(data: GithubSelection, spaces: PersonalRepositories) {
+  return (
+    data.githubRepository ??
+    data.github.destination ??
+    (hasLegacySelection(data) ? spaces.personalRepository : undefined)
+  )
+}
+export function isLegacyRepository(data: MemoryView) {
+  return (
+    hasLegacySelection(data) ||
+    (!!data.repository && (!data.githubRepository || isPersonalRepository(data.repository, data)))
+  )
+}
+export function needsGithubVerification(data: Pick<Library, 'github'>) {
+  const { destination, head, absentAt } = data.github
+  return !!destination && !head && !absentAt
+}
+export function repositoryProgress(
+  data: Pick<Library, 'entries'>,
+  input: RepositoryChange,
+): RepositoryProgress {
+  const selected = new Set(input.folders)
+  return {
+    stage: input.target ? 1 : 2,
+    previous: input.previous,
+    target: input.target ? memoryRepositoryName(input.target) : undefined,
+    create: input.target?.kind === 'create',
+    deleteBranch: input.deleteBranch,
+    folders: selected.size,
+    entries: data.entries.filter((e) => selected.has(e.folder)).length,
+  }
 }
 export type MemoryReview = {
   revision: number
