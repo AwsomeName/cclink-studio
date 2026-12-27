@@ -17,6 +17,18 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 // editing menu instead of being swallowed by ancestor business context menus.
 export function allowNativeEditableInputMenu(event: MouseEvent): void {
   if (!isNativeEditableInputTarget(event.target)) return
+  const targetElement =
+    event.target instanceof Element
+      ? event.target
+      : event.target instanceof Node
+        ? event.target.parentElement
+        : null
+  const menuState = useContextMenuStore.getState()
+  // Dismiss any open React menu outside the target so keyboard/assistive contextmenu
+  // triggers never leave two menus open, while preserving inline rename inputs inside the host.
+  if (menuState.open && !targetElement?.closest('.unified-context-menu')) {
+    menuState.hide('outside')
+  }
   event.stopPropagation()
 }
 

@@ -5,6 +5,7 @@ import {
   isContextMenuKeyboardEvent,
   isNativeEditableInputTarget,
 } from './context-menu-trigger'
+import { useContextMenuStore } from './context-menu-store'
 import { allowNativeEditableInputMenu } from './use-register-context-actions'
 
 describe('context menu keyboard trigger', () => {
@@ -106,6 +107,41 @@ describe('isNativeEditableInputTarget', () => {
     } finally {
       document.removeEventListener('contextmenu', allowNativeEditableInputMenu, true)
       ancestor.remove()
+    }
+  })
+
+  it('closes an external React context menu without destroying an inline rename input inside it', () => {
+    const host = document.createElement('div')
+    host.className = 'unified-context-menu'
+    const inlineRenameInput = document.createElement('input')
+    host.appendChild(inlineRenameInput)
+    const outsideTextarea = document.createElement('textarea')
+    document.body.append(host, outsideTextarea)
+    document.addEventListener('contextmenu', allowNativeEditableInputMenu, true)
+
+    try {
+      useContextMenuStore.getState().show({
+        target: { kind: 'activity', activityId: 'files' },
+        x: 10,
+        y: 10,
+      })
+      useContextMenuStore.getState().beginInlineEdit('rename', 'old-name')
+
+      const insideEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      inlineRenameInput.dispatchEvent(insideEvent)
+      expect(useContextMenuStore.getState().open).toBe(true)
+      expect(useContextMenuStore.getState().editingContributionId).toBe('rename')
+      expect(insideEvent.defaultPrevented).toBe(false)
+
+      const outsideEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      outsideTextarea.dispatchEvent(outsideEvent)
+      expect(useContextMenuStore.getState().open).toBe(false)
+      expect(outsideEvent.defaultPrevented).toBe(false)
+    } finally {
+      useContextMenuStore.getState().hide('escape')
+      document.removeEventListener('contextmenu', allowNativeEditableInputMenu, true)
+      host.remove()
+      outsideTextarea.remove()
     }
   })
 })
