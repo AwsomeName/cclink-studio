@@ -11,7 +11,7 @@ const temp = resolve(process.env.CAP_SMOKE_DIR ?? '.cache')
 await mkdir(temp, { recursive: true })
 const root = await mkdtemp(join(temp, 'nav-entries-'))
 const shots = process.env.CAP_SMOKE_DIR
-  ? join(root, 'shots')
+  ? join(temp, 'nav-entries-screenshots')
   : resolve('docs/design/navigation-review-2026-12-14/acceptance')
 await mkdir(shots, { recursive: true })
 console.log('截图目录', shots)
@@ -102,12 +102,13 @@ const checkGrid = async (company = false) => {
     ...(company ? [] : ['项目 Bot']),
     '终端',
     '浏览器',
+    ...(company ? [] : ['宣发']),
     '写作',
     ...(company ? ['文章发布'] : []),
     '视频创作',
     ...(company ? ['项目', '推广', '客户', '账目'] : []),
   ])
-  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 2] : [4, 4, 2])
+  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 2] : [4, 4, 3])
   assert(
     await button('浏览器').evaluate((n) => {
       const label = n.querySelector('span'),
@@ -420,7 +421,7 @@ try {
   console.log('nav-entries smoke passed')
 } catch (error) {
   // Kept outside the committed acceptance pictures.
-  await page?.screenshot({ path: resolve('.cache/nav-entries-failed.png') }).catch(() => {})
+  await page?.screenshot({ path: join(temp, 'nav-entries-failed.png') }).catch(() => {})
   throw error
 } finally {
   try {

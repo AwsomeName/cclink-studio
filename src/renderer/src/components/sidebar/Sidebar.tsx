@@ -114,6 +114,8 @@ function getSidebarTitle(
       return '历史网页事务'
     case 'article-publishing':
       return '文章发布'
+    case 'promotion':
+      return '项目宣发'
     case 'bots':
       return '旧版 Bot 管理'
     case 'project-bot':
@@ -176,13 +178,6 @@ export function Sidebar(): React.ReactElement {
       </div>
     )
   if (activePanel === 'workspace-home') return <></>
-  if (activePanel === 'promotion')
-    return (
-      <PromotionSidebar
-        key={workspaceRefKey(activeWorkspaceRef)}
-        onNewPublishing={openNewArticlePublishing}
-      />
-    )
   // 短工作面板自带标题栏和按钮（新建、刷新、折叠、筛选）。
   // 工作模式 entries (docs/design/work-entry-2026-12-03/agy-plan.md): this 做法's work on top, the
   // library its existing service owns below. Remote projects keep the plain tool view.
@@ -259,9 +254,9 @@ export function Sidebar(): React.ReactElement {
         <LongtermSidebar workspaceRef={activeWorkspaceRef} />
       </div>
     )
-  return (
+  const renderSidebar = (children: React.ReactNode) => (
     <div
-      className="sidebar"
+      className={activePanel === 'promotion' ? 'sidebar promotion-sidebar' : 'sidebar'}
       style={{ width: sidebarWidth, minWidth: sidebarWidth }}
       tabIndex={0}
       aria-label={`${sidebarTitle}侧栏`}
@@ -276,12 +271,24 @@ export function Sidebar(): React.ReactElement {
         })
       }}
       onKeyDown={(event) => {
-        if (isNativeEditableInputTarget(event.target)) return
+        if (event.defaultPrevented || isNativeEditableInputTarget(event.target)) return
         if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
         event.preventDefault()
         showContextMenu(buildKeyboardContextMenuInput(sidebarTarget, event.currentTarget))
       }}
     >
+      {children}
+    </div>
+  )
+  if (activePanel === 'promotion')
+    return renderSidebar(
+      <PromotionSidebar
+        key={workspaceRefKey(activeWorkspaceRef)}
+        onNewPublishing={openNewArticlePublishing}
+      />,
+    )
+  return renderSidebar(
+    <>
       {activePanel !== 'projects' && activePanel !== 'files' && (
         <div className="sidebar-header">
           <span className="sidebar-header-title" title={workspacePath ?? sidebarTitle}>
@@ -340,7 +347,7 @@ export function Sidebar(): React.ReactElement {
       <div className="sidebar-content">
         <ProjectSidebarContent activePanel={activePanel} />
       </div>
-    </div>
+    </>,
   )
 }
 

@@ -94,6 +94,7 @@ try {
     '项目 Bot',
     '终端',
     '浏览器',
+    '宣发',
     '写作',
     '视频创作',
   ]
@@ -255,6 +256,30 @@ try {
   await toggle.click()
   await close.click()
   console.log('Sidebar fold, scroll restoration and video panel switch passed')
+  await entry('宣发').click()
+  await checkPanelControls()
+  const promotion = panel.locator('.promotion-sidebar')
+  await promotion.locator('.sidebar-header-title').click({ button: 'right' })
+  const resetWidth = page.getByRole('menuitem', { name: '重置侧栏宽度' })
+  await resetWidth.waitFor()
+  await page.keyboard.press('Escape')
+  await resetWidth.waitFor({ state: 'hidden' })
+  await promotion.press('Shift+F10')
+  await resetWidth.waitFor()
+  await page.keyboard.press('Escape')
+  await resetWidth.waitFor({ state: 'hidden' })
+  await promotion.locator('.file-tree-item.file').first().click()
+  await promotion.getByRole('button', { name: '新建运营稿' }).click()
+  const selected = promotion.locator('.file-tree-item.file.selected').filter({ hasText: '运营稿-' })
+  await selected.waitFor()
+  const path = await selected.getAttribute('title')
+  assert.equal(path.startsWith(join(project, '运营', '原稿', '运营稿-')), true)
+  await page
+    .getByRole('tab', { name: path.split('/').at(-1), exact: true })
+    .and(page.locator('.tab.active'))
+    .waitFor()
+  await close.click()
+  console.log('Promotion sidebar menus and first operations draft reveal passed')
   const divider = page.getByRole('separator', { name: '侧栏宽度', exact: true })
   await divider.dblclick()
   await page.waitForFunction(() => document.querySelector('#workspace-sidebar').clientWidth === 400)

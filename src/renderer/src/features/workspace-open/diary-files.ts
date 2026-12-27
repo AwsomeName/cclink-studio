@@ -37,28 +37,39 @@ export function confirmDiaryPathChange(from: string, to: string): boolean {
   )
 }
 
+/** Expand only ordinary ancestors. Missing entries can arrive on a later tree refresh. */
+export async function expandFileTreeAncestors(
+  path: string,
+  canReveal: () => boolean,
+): Promise<boolean> {
+  const workspacePath = useFsStore.getState().workspacePath
+  if (!workspacePath || !path.startsWith(workspacePath + '/')) return false
+  let dir = workspacePath
+  const parts = path.slice(workspacePath.length + 1).split('/')
+  for (const part of parts.slice(0, -1)) {
+    dir = `${dir}/${part}`
+    const state = useFsStore.getState()
+    if (state.workspacePath !== workspacePath || !canReveal()) return false
+    const node = findFileTreeNode(state.tree, dir)
+    if (node?.type !== 'directory' || node.symbolicLink) return false
+    if (!node.expanded) await state.toggleDir(dir)
+  }
+  return useFsStore.getState().workspacePath === workspacePath && canReveal()
+}
+
 /** Expands every collapsed ancestor and selects the path in the file tree. */
 export async function revealInFileTree(path: string, canReveal = () => true): Promise<void> {
   const workspacePath = useFsStore.getState().workspacePath
   if (!workspacePath || !path.startsWith(workspacePath + '/')) return
   for (let i = 0; i < 40 && !useFsStore.getState().tree.length; i++)
     await new Promise((resolve) => setTimeout(resolve, 50))
-  let dir = workspacePath
-  const parts = path.slice(workspacePath.length + 1).split('/')
-  for (const part of parts.slice(0, -1)) {
-    dir = `${dir}/${part}`
-    const state = useFsStore.getState()
-    if (state.workspacePath !== workspacePath || !canReveal()) return
-    const node = findFileTreeNode(state.tree, dir)
-    if (!node || node.symbolicLink) return
-    if (!node.expanded) await state.toggleDir(dir)
-  }
-  const last = `${workspacePath}/${parts.join('/')}`
+  if (useFsStore.getState().workspacePath !== workspacePath) return
+  if (!(await expandFileTreeAncestors(path, canReveal))) return
   if (useFsStore.getState().workspacePath !== workspacePath || !canReveal()) return
-  const target = findFileTreeNode(useFsStore.getState().tree, last)
-  if (target?.type === 'directory' && !target.expanded) await useFsStore.getState().toggleDir(last)
+  const target = findFileTreeNode(useFsStore.getState().tree, path)
+  if (target?.type === 'directory' && !target.expanded) await useFsStore.getState().toggleDir(path)
   if (useFsStore.getState().workspacePath === workspacePath && canReveal())
-    useFsStore.getState().setSelectedPath(last)
+    useFsStore.getState().setSelectedPath(path)
 }
 
 /** Per-file marks for the diary file tree: uncommitted (Git) and AI-changed, not undone. */

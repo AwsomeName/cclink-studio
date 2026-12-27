@@ -6,7 +6,9 @@ import { localWorkspaceRef } from '@shared/workspace-ref'
 import { ActivityBar } from '../../components/activity-bar/ActivityBar'
 import { Sidebar } from '../../components/sidebar/Sidebar'
 import { useFsStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
+import { createOperationsDraft } from '../article-publishing/create-operations-draft'
 import { PublishingHistoryProvider } from '../article-publishing/publishing-history'
+import { useContextMenuStore } from '../context-actions/context-menu-store'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
 import { PromotionInfoTab } from './PromotionInfoTab'
 
@@ -74,6 +76,11 @@ beforeEach(() => {
     git: { getSnapshot: async () => null },
     workspaceState: { listDiaryChanges: async () => [] },
     fs: {
+      mkdir: vi.fn(async () => {}),
+      createFile: vi.fn(async () => {}),
+      readDir: vi.fn(async (path: string) =>
+        path === '/demo/运营' ? [{ name: '原稿', path: '/demo/运营/原稿', type: 'directory' }] : [],
+      ),
       watchDir: async () => () => {},
       resolveLocalFile: async (path: string) => ({ path, workspacePath: workspace.path, size: 4 }),
     },
@@ -82,6 +89,7 @@ beforeEach(() => {
   useUIStore.setState(useUIStore.getInitialState())
   useTabStore.setState(useTabStore.getInitialState())
   useFsStore.setState({
+    ...useFsStore.getInitialState(),
     workspacePath: workspace.path,
     refreshWorkspace: vi.fn(async () => {}),
     selectedPath: null,
@@ -111,8 +119,89 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount())
+  useContextMenuStore.setState(useContextMenuStore.getInitialState())
   container.remove()
   vi.unstubAllGlobals()
+})
+
+it.each(['promotion', 'files'])(
+  'reveals a draft arriving after its editor opens in %s',
+  async (panel) => {
+    await act(async () => root.render(<Shell />))
+    await click(`[data-capability="${panel}"]`)
+    await click('.file-tree-item.file')
+    expect(useFsStore.getState().selectedPath).toBe('/demo/README.md')
+    await act(async () => createOperationsDraft())
+    const path = active()!.filePath!
+    expect(path).toMatch(/^\/demo\/运营\/原稿\/运营稿-.+\.md$/)
+    expect(window.cclinkStudio.fs.createFile).toHaveBeenCalledWith(path)
+    expect(find('.file-tree').textContent).not.toContain('运营')
+    // First the parent appears. Expanding it loads 原稿, whose first listing is still empty.
+    await act(async () => {
+      useFsStore.setState((state) => ({
+        tree: [...state.tree, { type: 'directory', path: '/demo/运营', name: '运营' }],
+      }))
+    })
+    expect(useFsStore.getState().expandedPaths).toEqual(['/demo/运营', '/demo/运营/原稿'])
+    vi.mocked(window.cclinkStudio.fs.readDir).mockResolvedValueOnce([
+      { type: 'file', name: active()!.title, path, extension: '.md', size: 0, modifiedAt: 0 },
+    ])
+    await act(async () => {
+      await useFsStore.getState().refreshDir('/demo/运营/原稿')
+    })
+    expect(find('.file-tree-item.selected').title).toBe(path)
+    expect(useFsStore.getState().selectedPath).toBe(path)
+    await click('.file-tree-item[title="/demo/运营"]')
+    expect(find('.file-tree-item[title="/demo/运营"]').getAttribute('aria-expanded')).toBe('false')
+    expect(useFsStore.getState().selectedPath).toBe('/demo/运营')
+  },
+)
+
+it('keeps a newer explicit selection while a draft is waiting for its directory', async () => {
+  await act(async () => root.render(<Shell />))
+  await click(entry)
+  await act(async () => createOperationsDraft())
+  await click('.file-tree-item[title="/demo/docs"]')
+  await act(async () => {
+    useFsStore.setState((state) => ({
+      tree: [...state.tree, { type: 'directory', path: '/demo/运营', name: '运营' }],
+    }))
+  })
+  expect(find('.file-tree-item.selected').title).toBe('/demo/docs')
+  expect(window.cclinkStudio.fs.readDir).not.toHaveBeenCalled()
+})
+
+it('uses the sidebar context target for pointer and keyboard, preserving file row menus', async () => {
+  await act(async () => root.render(<Shell />))
+  await click(entry)
+  const sidebar = find('.promotion-sidebar')
+  const header = find('.promotion-sidebar .sidebar-header-title')
+  const row = find('.file-tree-item.file')
+  const target = { kind: 'sidebar', panelId: 'promotion', workspaceKey: workspace.path }
+  expect(sidebar.tabIndex).toBe(0)
+  for (const keyboard of [false, true]) {
+    for (const element of [keyboard ? sidebar : header, row]) {
+      const event = keyboard
+        ? new KeyboardEvent('keydown', {
+            key: 'F10',
+            shiftKey: true,
+            bubbles: true,
+            cancelable: true,
+          })
+        : new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      await act(async () => {
+        element.dispatchEvent(event)
+      })
+      const menu = useContextMenuStore.getState()
+      expect(event.defaultPrevented).toBe(true)
+      expect(menu.open).toBe(true)
+      expect(menu.target).toMatchObject(
+        element === row ? { kind: 'file', path: row.title } : target,
+      )
+      expect(menu.focusReturn).toBe(element === row ? row : sidebar)
+      menu.hide('execute')
+    }
+  }
 })
 
 it('switches all five stages, project navigation and the shared file tree without changing the editor', async () => {

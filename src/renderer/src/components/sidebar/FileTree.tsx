@@ -21,6 +21,7 @@ import { resolveFileTreeClipboardShortcut } from './file-tree-shortcuts'
 import { findFileTreeNode, resolveFileTreeCreationParent } from '../../utils/workspace-tree'
 import {
   confirmDiaryPathChange,
+  expandFileTreeAncestors,
   useDiaryFileBadges,
 } from '../../features/workspace-open/diary-files'
 import { useCommandStore } from '../../stores/command-store'
@@ -133,37 +134,43 @@ export function FileTree({
   useEffect(() => {
     treeRef.current?.querySelector('.file-tree-item.selected')?.scrollIntoView({ block: 'nearest' })
   }, [highlightedPath, tree, selectionRevision])
-  // Returning to the tree from an editor locates the open file: expand its collapsed ancestors once
-  // per file and tree load (switching projects reloads the tree). Linked directories still require the user's explicit authorization click.
-  const revealedFileRef = useRef<string | null>(null)
-  const hasTree = tree.length > 0
+  // An editor can open before the directory watcher has delivered its new file.
+  // Keep the reveal pending until the row exists, unless the user makes another selection.
+  const previousFile = useRef(activeFile)
+  const pendingReveal = useRef<{ revision: number; select: boolean } | null>(null)
   useEffect(() => {
-    if (!hasTree) revealedFileRef.current = null
-    const key = `${workspacePath}\n${activeFile}`
-    if (!activeFile || !workspacePath || !hasTree || revealedFileRef.current === key) return
+    // Mounting a sidebar alone must preserve an explicitly selected file or folder.
+    pendingReveal.current = {
+      revision: useFsStore.getState().selectionRevision,
+      select: previousFile.current !== activeFile,
+    }
+    previousFile.current = activeFile
+  }, [activeFile, workspacePath, filterFile])
+  useEffect(() => {
+    const reveal = pendingReveal.current
+    if (!reveal || !activeFile || !workspacePath || !tree.length) return
     if (filterFile && !filterFile(activeFile)) return
-    if (!activeFile.startsWith(workspacePath + '/')) return
-    revealedFileRef.current = key
     let cancelled = false
-    void (async () => {
-      const parts = activeFile
-        .slice(workspacePath.length + 1)
-        .split('/')
-        .slice(0, -1)
-      let dir = workspacePath
-      for (const part of parts) {
-        dir = `${dir}/${part}`
-        const state = useFsStore.getState()
-        if (cancelled || state.workspacePath !== workspacePath) return
-        const node = findFileTreeNode(state.tree, dir)
-        if (!node || node.symbolicLink) return
-        if (!node.expanded) await state.toggleDir(dir)
-      }
-    })()
+    const current = () => {
+      const state = useFsStore.getState()
+      return (
+        !cancelled &&
+        state.workspacePath === workspacePath &&
+        state.selectionRevision === reveal.revision &&
+        useTabStore.getState().getActiveTab()?.filePath === activeFile
+      )
+    }
+    void expandFileTreeAncestors(activeFile, current).then((expanded) => {
+      if (!expanded || !current()) return
+      const state = useFsStore.getState()
+      if (findFileTreeNode(state.tree, activeFile)?.type !== 'file') return
+      pendingReveal.current = null
+      if (reveal.select && state.selectedPath !== activeFile) setSelectedPath(activeFile)
+    })
     return () => {
       cancelled = true
     }
-  }, [activeFile, workspacePath, hasTree, filterFile])
+  }, [activeFile, workspacePath, tree, filterFile, setSelectedPath])
 
   useEffect(() => {
     if (!workspacePath) return

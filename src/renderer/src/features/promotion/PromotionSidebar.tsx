@@ -63,15 +63,10 @@ export function PromotionSidebar({ onNewPublishing }: { onNewPublishing: () => v
   const select = useUIStore((s) => s.setPromotionStage)
   const { pending, error } = usePublishingHistory()
   const info = promotionPage(stage)
-  if (!workspaceRef)
-    return (
-      <div className="sidebar">
-        <div className="project-panel-empty">请先打开本地项目。</div>
-      </div>
-    )
+  if (!workspaceRef) return <div className="project-panel-empty">请先打开本地项目。</div>
 
   return (
-    <div className="sidebar promotion-sidebar" aria-label="项目宣发侧栏">
+    <>
       <div className="sidebar-header">
         <span className="sidebar-header-title">项目宣发</span>
         <small title={error}>
@@ -148,6 +143,6 @@ export function PromotionSidebar({ onNewPublishing }: { onNewPublishing: () => v
           )}
         </div>
       </div>
-    </div>
+    </>
   )
 }
