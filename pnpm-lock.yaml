@@ -19,10 +19,10 @@ importers:
         version: 0.111.0(zod@4.4.3)
       '@electron-toolkit/preload':
         specifier: ^3.0.2
-        version: 3.0.2(electron@43.1.1)
+        version: 3.0.2(electron@43.10.1)
       '@electron-toolkit/utils':
         specifier: ^4.0.0
-        version: 4.0.0(electron@43.1.1)
+        version: 4.0.0(electron@43.10.1)
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.29.0(zod@4.4.3)
@@ -241,8 +241,8 @@ importers:
         specifier: ^2.5.3
         version: 2.5.3
       electron:
-        specifier: ^43.1.1
-        version: 43.1.1
+        specifier: ^43.10.1
+        version: 43.10.1
       electron-builder:
         specifier: ^26.0.12
         version: 26.8.1(electron-builder-squirrel-windows@26.8.1)
@@ -2438,8 +2438,8 @@ packages:
     resolution: {integrity: sha512-bO3y10YikuUwUuDUQRM4KfwNkKhnpVO7IPdbsrejwN9/AABJzzTQ4GeHwyzNSrVO+tEH3/Np255a3sVZpZDjvg==}
     engines: {node: '>=8.0.0'}
 
-  electron@43.1.1:
-    resolution: {integrity: sha512-I5c5vfuVvaXpWx3IZdwvXgxQW44+e7OP1wXGVQkogLeSFSkUZ6sLCcWV05AdEcs65AO5tAIJJwbp7ixw+LdarA==}
+  electron@43.10.1:
+    resolution: {integrity: sha512-RyI3dw/xfzVhgpJlS4z8e4Hj3Hua5qw04/Xs/r+1mjWKmsF9mS5FXt1RL4slm1hSSALjKNy4GWuQ5CemfEbWBw==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -4554,13 +4554,13 @@ snapshots:
 
   '@electron-internal/extract-zip@1.0.4': {}
 
-  '@electron-toolkit/preload@3.0.2(electron@43.1.1)':
+  '@electron-toolkit/preload@3.0.2(electron@43.10.1)':
     dependencies:
-      electron: 43.1.1
+      electron: 43.10.1
 
-  '@electron-toolkit/utils@4.0.0(electron@43.1.1)':
+  '@electron-toolkit/utils@4.0.0(electron@43.10.1)':
     dependencies:
-      electron: 43.1.1
+      electron: 43.10.1
 
   '@electron/asar@3.4.1':
     dependencies:
@@ -6645,7 +6645,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  electron@43.1.1:
+  electron@43.10.1:
     dependencies:
       '@electron-internal/extract-zip': 1.0.4
       '@electron/get': 5.0.0

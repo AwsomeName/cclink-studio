@@ -1,6 +1,6 @@
 # ADR 0098：纠偏系统钥匙串边界——不得强绑定登录与凭证，允许可选可降级的系统网页认证
 
-- 状态：accepted（2026-12-27 用户确认；`AGENTS.md` 已同步更新，具体网页认证接入与门禁白名单待选定方案后实施）
+- 状态：accepted（2026-12-27 用户确认；`AGENTS.md` 已同步更新，P0 已补强门禁，具体网页认证接入与白名单登记待选定方案后实施）
 - 日期：2026-12-27
 - 负责人：CCLink Studio Maintainers
 - 修订：ADR 0003、ADR 0011、ADR 0050 及 `AGENTS.md` 中关于 `NO_SYSTEM_KEYCHAIN` “一刀切禁止所有系统钥匙串相关 API”的表述范围
@@ -13,7 +13,7 @@
 但在后续演进中，该约束被泛化为源码级的一刀切关键字禁令（`scripts/verify-credential-boundary.mjs` 在 `src/` 中全文正则禁止 `Keychain|keychain|safeStorage|keytar`），带来两个副作用：
 
 1. 规则边界屡次过宽：此前已不得不通过 ADR 0011 豁免发版 runner 签名、通过 ADR 0050 豁免本机 Agent CLI 自有登录。
-2. 阻碍内嵌浏览器接入可选的系统级标准认证能力：例如内嵌浏览器访问 GitHub 等站点时，Electron 43 默认不启用平台认证器，导致页面提示 `partial passkey support`；而要按需启用 Electron `app.configureWebAuthn({ touchID })`（或未来接入系统浏览器级 Passkey 框架），仅因涉及系统认证接口/配置字段就会被现有静态门禁拦下。
+2. 静态检查与实际调用不一致。原正则按完整单词匹配 `keychain`，能命中 `keychain-access-groups`，却漏掉了驼峰字段 `keychainAccessGroup`，也未检查 `configureWebAuthn`。仅出现 `app.configureWebAuthn({ touchID })` 并不会触发旧门禁。
 
 需要把规则纠偏回原始意图：**禁止“强绑定/依赖系统钥匙串存 Studio 自身登录与凭证”，而不是禁止所有按需、可选、可降级的操作系统标准认证能力。**
 
@@ -39,12 +39,11 @@
    - **路径 A（Electron 本机 Touch ID，`app.configureWebAuthn({ touchID })`）**：依赖 `keychain-access-groups` entitlement，凭证仅绑定本机 Secure Enclave 与当前 App，**不通过 iCloud Keychain 同步**，也无法读取用户在 Safari / Chrome / 苹果「密码」App 中已有的网站 Passkey；用户在 Studio 内需为站点单独注册一把本机 Passkey。
    - **路径 B（系统浏览器级 iCloud Keychain Passkey）**：读取用户苹果「密码」/ iCloud 钥匙串中跨浏览器已有的网站 Passkey，需要 Apple Developer Account Holder 向苹果申请受控特权 `com.apple.developer.web-browser.public-key-credential` 并完成原生认证桥接，且仅对官方签名发行版有效。具体采用路径 A 或路径 B 须另行确认范围与原型后再实施。
 
-### 3. 工程门禁的纠偏方式（随具体能力方案实施）
+### 3. 工程门禁（P0）
 
-- `scripts/verify-credential-boundary.mjs` 在接入具体网页认证适配模块时，从“全文禁止 `keychain` 单词”改为**精确守卫**：
-  - 全仓继续硬禁 `safeStorage`、`keytar`、已退役旧凭证 Store 以及 `/usr/bin/security` 调用；
-  - 仅允许白名单内的受控适配模块（例如内嵌浏览器 WebAuthn 配置模块）出现批准的系统认证配置字段，并在测试中验证未授权路径仍会被拒绝。
-- 在具体 Passkey 实现方案获确认前，现有门禁脚本、entitlements 与应用运行时代码保持不变。
+- `scripts/verify-credential-boundary.mjs` 检查应用生产源码和依赖清单。保留对 `safeStorage`、`keytar`、独立的 `Keychain` / `keychain` 引用和已退役凭证 Store 的禁令，检查 `CredentialService` 的创建与注入。禁止通过子进程或 shell 调用 `/usr/bin/security` 或 `security`，保留内置 Claude 的 Seatbelt 拒绝规则和隔离占位脚本。
+- `configureWebAuthn`、`keychainAccessGroup` 和 `keychain-access-groups` 默认禁止。白名单当前为空。后续只按受控适配模块的准确文件路径和批准字段登记，不能豁免其他禁令。
+- 共用的 `resources/entitlements.mac.plist` 独立检查，禁止加入任一路径的受限权限。P0 不启用系统认证，不修改签名配置。
 
 ## 不变量
 
@@ -66,14 +65,17 @@
 ## 风险与影响
 
 - **边界回流风险**：如果门禁放松过宽，后续改动可能误把 Studio 自身凭证重新写进钥匙串。应对：保留 `safeStorage`/`keytar`/`security` 的全局禁令，仅对明确登记的受控 WebAuthn 适配模块开白名单。
-- **签名与开发态差异**：macOS `keychain-access-groups` 与浏览器特权 entitlement 均绑定签名身份，开发态和正式签发包行为不一致。应对：必须实现运行时探测与降级，并在正式签名包上单独做真机验收，不得用开发态或 mock 替代验收结论。
+- **签名失败早于 JS 启动**：路径 A 的 `keychain-access-groups` 与路径 B 的 `com.apple.developer.web-browser.public-key-credential` 均属 macOS 受限 entitlement。即使使用 Developer ID 在 Mac App Store 外分发，也必须在声明权限的应用包中嵌入与签名身份、App ID 和权限值匹配的 Provisioning Profile。声明受限权限却缺少匹配的 Profile 时，系统会在 JS 运行前拒绝启动，无法依靠 `try/catch` 或运行时探测降级。运行时降级仅适用于能正常启动的构建。参见 [Apple TN3125](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)。
+- **主 App 与 Helper 签名隔离**：当前 `electron-builder.yml` 的 `entitlements` 与 `entitlementsInherit` 共用 `resources/entitlements.mac.plist`。受限权限只能放入正式发版专用配置。接入前必须拆分主 App 与 Helper 的权限文件，禁止 Helper 通过 `entitlementsInherit` 继承主 App 的网页认证权限。正式构建需逐个核对签名与 Profile，并在真机验证冷启动。开发、ad-hoc 与共用配置保持无受限权限。
+- **进程级开启与页面授权**：Electron 43 的 [`app.configureWebAuthn()`](https://www.electronjs.org/docs/latest/api/app#appconfigurewebauthnoptions-macos) 是进程级开关。分区能隔离凭证，不能限制哪些页面可发起认证。Session 的 [`select-webauthn-account`](https://www.electronjs.org/docs/latest/api/session#event-select-webauthn-account) 仅用于可发现凭证的账号选择，注册或无需选账号的请求可能不触发该事件，不能用它拦截全部 `navigator.credentials.create()` / `get()`。实施路径 A 前必须先验证触发隔离，确保 Agent、自动化和后台页面无法调用已启用的系统认证器，且仅前台用户主动操作可触发。隔离未验证前不得在共用进程启用该开关。
 - **用户预期偏差**：若仅启用路径 A（Electron 本机 Touch ID），用户可能误以为能直接读取苹果「密码」App 里已有的 Passkey。应对：产品文案与文档明确说明本机绑定与 iCloud 同步的差异。
 
 ## 迁移计划
 
 1. （已完成，2026-12-27）用户确认本 ADR，状态更新为 `accepted`。
 2. （已完成，2026-12-27）同步修订 `AGENTS.md` 中 `NO_SYSTEM_KEYCHAIN` 章节表述，明确区分“Studio 自身凭证/登录不得依赖系统钥匙串”与“可选、可降级的系统标准网页认证”。
-3. （待后续确认）当具体 Passkey 方案（路径 A 或路径 B）获确认后，再按白名单方式调整 `scripts/verify-credential-boundary.mjs`、macOS entitlements 与对应运行时实现。
+3. （P0）补齐静态门禁和回归用例，升级 Electron 并核验网页对话框私有事件契约。
+4. （待后续确认）选定路径并确认原型后，再验证触发隔离、登记适配模块、拆分正式签名配置并接入运行时。
 
 ## 回收或复审条件
 
@@ -85,8 +87,5 @@
 
 ## 验证
 
-- 本阶段（`proposed`）：仅新增本 ADR 并更新 `docs/decisions/README.md` 索引，运行 `pnpm verify:credential-boundary` 确认现有门禁未被破坏。
-- 后续实施阶段（`accepted` 后）：
-  - 边界脚本单测覆盖：全仓仍拦截 `safeStorage`、`keytar` 及非白名单模块的钥匙串调用；
-  - 降级验证：`pnpm dev` 和无 entitlement 的本地包启动无弹窗、无报错，内嵌浏览器常规登录不受影响；
-  - 正式签名真机验收：在签名包上完成目标站点 WebAuthn/Passkey 流程与取消/降级路径验证。
+- P0 使用 `pnpm verify:credential-boundary` 扫描实际工作树并运行单测，覆盖未授权模块、白名单字段范围、硬禁项、共用权限文件和合法沙箱规则。用真实 Electron 检查 `-run-dialog` 的监听器签名和取消回调，并运行 `pnpm smoke:local` 验证本地启动。
+- 后续接入时分别验证开发包与正式签名包。开发包和无受限权限的本地包必须启动无弹窗，内嵌浏览器常规登录不受影响。正式签名包须验证主 App 与 Helper 的权限、冷启动、目标站点注册与登录、取消和降级，以及 Agent 和后台页面无法触发系统认证。

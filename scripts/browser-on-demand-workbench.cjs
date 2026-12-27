@@ -903,7 +903,7 @@ async function run() {
       ],
       [
         'incompatible-dialog',
-        'const SUPPORTED_DIALOG_ELECTRON = "43.1.1"',
+        `const SUPPORTED_DIALOG_ELECTRON = "${require('electron/package.json').version}"`,
         'const SUPPORTED_DIALOG_ELECTRON = "0.0.0-fixture"',
       ],
     ]) {

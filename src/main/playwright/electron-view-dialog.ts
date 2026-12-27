@@ -2,7 +2,7 @@ import type { WebContents } from 'electron'
 
 type Answer = (accepted: boolean, text: string) => void
 type NativeDialog = [details: { dialogType: string }, answer: Answer]
-const SUPPORTED_DIALOG_ELECTRON = '43.1.1'
+const SUPPORTED_DIALOG_ELECTRON = '43.10.1'
 
 export function assertViewDialogSupport() {
   if (process.versions.electron !== SUPPORTED_DIALOG_ELECTRON)
