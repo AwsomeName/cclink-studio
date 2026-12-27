@@ -687,3 +687,38 @@ it.each(['confirmed', 'pending', 'already-completed', 'other-caller'] as const)(
     }
   },
 )
+
+it('only notifies once and releases remote subscriptions when the latest parent turn was stopped', async () => {
+  vi.useFakeTimers()
+  const { open, c, state, startStudioRun, notify, service: local } = await fixture()
+  const { service, views, emit, pinned } = createHarness({ wake: open.wake })
+  try {
+    const { sessionId } = await service.startTask({
+      host: '副 Mac',
+      project: 'cclink-studio',
+      task: '检查',
+      wait: false,
+      caller: c,
+    })
+    const child = await local.submit(c, { task: '检查本地', wait: false })
+    open.wake.run((await state.finishRun(c.id, c.runId, 'cancelled'))!)
+    const view = views.get(sessionId)!
+    view.activeTurnId = undefined
+    view.turns[0].state = 'completed'
+    emit({ machineId: MAC_B, link: 'online', sessionIds: [sessionId] })
+    await vi.advanceTimersByTimeAsync(410)
+    open.wake.run((await state.finishRun(child.sessionId, child.activeTurnId!, 'failed'))!)
+    await vi.advanceTimersByTimeAsync(500)
+    emit({ machineId: MAC_B, link: 'online', sessionIds: [sessionId] })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(notify).toHaveBeenCalledOnce()
+    expect(notify).toHaveBeenCalledWith(c, 2)
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    expect(startStudioRun.mock.calls[0][0].conversationId).toBe(child.sessionId)
+    expect(state.getActiveRun(c.id)).toBeNull()
+    expect(pinned.size).toBe(0)
+  } finally {
+    open.dispose()
+    vi.useRealTimers()
+  }
+})

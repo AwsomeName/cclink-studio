@@ -187,8 +187,11 @@ export class DelegationWake {
     this.flushing.add(parent)
     try {
       const latest = state.latestRunId(parent)
-      const valid = latest && state.getRun(parent, latest)?.workspaceKey === caller.path
-      const view = valid ? await this.open.inspect(parent, caller.path) : null
+      // Respect a stop on the most recent parent turn, including a later turn
+      // the user started while the delegated task was running.
+      const lastRun = latest ? state.getRun(parent, latest) : null
+      const canResume = lastRun?.workspaceKey === caller.path && lastRun.status !== 'cancelled'
+      const view = canResume ? await this.open.inspect(parent, caller.path) : null
       if (view?.busy || state.hasActiveRuns(parent)) return
       let items = live()
       if (!items.length) return

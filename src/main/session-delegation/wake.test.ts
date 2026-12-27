@@ -163,3 +163,36 @@ it.each(['confirmed', 'pending', 'already-completed'] as const)(
       expect(startStudioRun.mock.calls[1][0].text).toContain(sessionId + ' interrupted')
   },
 )
+
+it.each(['stopped', 'stopped-later', 'resumed'] as const)(
+  'checks the latest parent turn before waking on local completion (%s)',
+  async (scenario) => {
+    const { open, service, c, state, startStudioRun, notify } = await fixture()
+    const child = await service.submit(c, { task: '检查', wait: false })
+    const initial = scenario === 'stopped-later' ? 'succeeded' : 'cancelled'
+    open.wake.run((await state.finishRun(c.id, c.runId, initial))!)
+    if (scenario !== 'stopped') {
+      open.wake.takeover(c.id)
+      await state.beginRun({ conversationId: c.id, runId: 'manual', workspaceKey: c.path })
+    }
+    const done = (await state.finishRun(child.sessionId, child.activeTurnId!, 'succeeded'))!
+    open.wake.run(done)
+    if (scenario !== 'stopped') {
+      await vi.advanceTimersByTimeAsync(300)
+      expect(notify).not.toHaveBeenCalled()
+      open.wake.run(
+        (await state.finishRun(
+          c.id,
+          'manual',
+          scenario === 'resumed' ? 'succeeded' : 'cancelled',
+        ))!,
+      )
+    }
+    await vi.advanceTimersByTimeAsync(300)
+    open.wake.run(done)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(startStudioRun).toHaveBeenCalledTimes(scenario === 'resumed' ? 2 : 1)
+    expect(notify).toHaveBeenCalledTimes(scenario === 'resumed' ? 0 : 1)
+    if (scenario !== 'resumed') expect(notify).toHaveBeenCalledWith(c, 1)
+  },
+)
