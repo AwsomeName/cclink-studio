@@ -102,6 +102,7 @@ export function CclinkPhoneForm({
             ref={codeField}
             id={codeId}
             inputMode="numeric"
+            data-studio-credential=""
             placeholder="输入验证码"
             value={code}
             disabled={busy}

@@ -1,11 +1,15 @@
+import { EventEmitter } from 'node:events'
+import { nativeEditChannel } from '../../shared/ipc/native-edit'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
+  app: { isPackaged: false },
   writeText: vi.fn(),
   buildFromTemplate: vi.fn(),
 }))
 
 vi.mock('electron', () => ({
+  app: mocks.app,
   clipboard: { writeText: mocks.writeText },
   Menu: { buildFromTemplate: mocks.buildFromTemplate },
 }))
@@ -278,7 +282,7 @@ describe('renderer native editing context menu', () => {
 
     template.find((item) => item.id === 'paste')?.click?.({} as never, {} as never, {} as never)
     template.find((item) => item.id === 'undo')?.click?.({} as never, {} as never, {} as never)
-    expect(wc.paste).toHaveBeenCalledOnce()
+    expect(wc.paste).not.toHaveBeenCalled()
     expect(wc.undo).toHaveBeenCalledOnce()
   })
 
@@ -353,83 +357,217 @@ describe('renderer native editing context menu', () => {
     expect(plainTextTemplate).toEqual([])
   })
 
-  it('installs unified main-frame editing and subframe image menus with trust and lifecycle checks', () => {
+  function shell() {
     const popup = vi.fn()
     const closePopup = vi.fn()
     mocks.buildFromTemplate.mockReturnValue({ popup, closePopup })
-
-    let listener: ((event: unknown, params: Record<string, unknown>) => void) | null = null
     const mainFrame = { detached: false }
     const subFrame = { detached: false }
-    const wc = {
-      ...webContents(),
+    const wc = Object.assign(new EventEmitter(), webContents(), {
+      ipc: new EventEmitter(),
       mainFrame,
+      focusedFrame: mainFrame,
+      isFocused: vi.fn(() => true),
+      getZoomFactor: () => 1.5,
       copyImageAt: vi.fn(),
-      on: vi.fn((event: string, cb: (event: unknown, params: Record<string, unknown>) => void) => {
-        if (event === 'context-menu') listener = cb
-      }),
+    })
+    const win = Object.assign(new EventEmitter(), {
+      isDestroyed: vi.fn(() => false),
+      isFocused: vi.fn(() => true),
+      webContents: wc,
+    })
+    const trusted = vi.fn(() => true)
+    installRendererContextMenu(win as never, wc as never, trusted)
+    const signal = (value: unknown, senderFrame = mainFrame) =>
+      wc.ipc.emit(nativeEditChannel, { sender: wc, senderFrame }, value)
+    const editFlags = {
+      canUndo: true,
+      canRedo: true,
+      canPaste: true,
+      canCopy: true,
+      canCut: true,
+      canSelectAll: true,
+      canDelete: true,
     }
-    const win = { isDestroyed: vi.fn(() => false), webContents: wc }
-    let trusted = false
+    const menu = (frame: typeof mainFrame | null = mainFrame, type = 'input-text') =>
+      wc.emit('context-menu', {}, { frame, isEditable: true, formControlType: type, editFlags })
+    const trigger = { sensitive: false, readOnly: false }
+    const open = () => {
+      signal(trigger)
+      menu()
+    }
+    const template = () =>
+      mocks.buildFromTemplate.mock.calls.at(-1)![0] as Array<{ id?: string; click?: () => void }>
+    return {
+      popup,
+      closePopup,
+      mainFrame,
+      subFrame,
+      wc,
+      win,
+      signal,
+      menu,
+      open,
+      trusted,
+      template,
+      trigger,
+      editFlags,
+    }
+  }
 
-    installRendererContextMenu(win as never, wc as never, () => trusted)
-    expect(listener).not.toBeNull()
-
-    // Untrusted URL is ignored.
-    listener!(
-      {},
-      {
-        frame: mainFrame,
-        isEditable: true,
-        formControlType: 'text-area',
-        editFlags: { canPaste: true },
-      },
-    )
+  it('requires a trusted one-shot preload gesture and a live, focused main frame', () => {
+    const { menu, signal, trigger, open, subFrame, trusted, popup, wc } = shell()
+    menu()
+    signal(trigger, subFrame)
+    menu()
+    signal({ ...trigger, value: 'unexpected' })
+    menu()
+    signal(trigger)
+    menu(null)
+    menu()
+    signal(trigger)
+    menu(subFrame)
+    signal(trigger)
+    menu(undefined, 'none')
+    trusted.mockReturnValue(false)
+    open()
+    trusted.mockReturnValue(true)
+    wc.focusedFrame = subFrame
+    open()
     expect(popup).not.toHaveBeenCalled()
+    wc.focusedFrame = wc.mainFrame
+    open()
+    menu()
+    expect(popup).toHaveBeenCalledOnce()
+  })
 
-    // Trusted mainFrame editable input opens menu and re-validates on click.
-    trusted = true
-    listener!(
-      {},
-      {
-        frame: mainFrame,
-        isEditable: true,
-        formControlType: 'text-area',
-        editFlags: { canPaste: true },
-      },
-    )
-    expect(popup).toHaveBeenCalledTimes(1)
-    const builtTemplate = mocks.buildFromTemplate.mock.calls[0]?.[0] as Array<{
-      id?: string
-      click?: () => void
-    }>
-    builtTemplate.find((item) => item.id === 'paste')?.click?.()
-    expect(wc.paste).toHaveBeenCalledTimes(1)
-
-    // Once trust drops or frame detaches, stale menu callbacks do nothing.
-    trusted = false
-    builtTemplate.find((item) => item.id === 'paste')?.click?.()
-    expect(wc.paste).toHaveBeenCalledTimes(1)
-
-    // Sandboxed subframe image keeps isolated image copy behavior.
-    trusted = true
-    listener!(
-      {},
-      {
-        frame: subFrame,
-        mediaType: 'image',
-        hasImageContents: true,
-        x: 12,
-        y: 34,
-      },
-    )
+  it('keeps revealed credentials private and accepts only the applicable read-only commands', () => {
+    const { signal, menu, template, popup, wc } = shell()
+    signal({ sensitive: true, readOnly: false })
+    menu()
+    expect(
+      template()
+        .map((i) => i.id)
+        .filter(Boolean),
+    ).toEqual(['undo', 'redo', 'paste', 'delete', 'select-all'])
+    template().find((i) => i.id === 'paste')!.click!()
+    expect(wc.paste).toHaveBeenCalledOnce()
+    signal({ sensitive: false, readOnly: true })
+    menu()
+    expect(template().map((i) => i.id)).toEqual(['copy', 'select-all'])
+    signal({ sensitive: true, readOnly: true })
+    menu()
     expect(popup).toHaveBeenCalledTimes(2)
-    const imageTemplate = mocks.buildFromTemplate.mock.calls[1]?.[0] as Array<{
-      id?: string
-      click?: () => void
-    }>
-    expect(imageTemplate.map((item) => item.id)).toEqual(['copy-image'])
-    imageTemplate[0]?.click?.()
-    expect(wc.copyImageAt).toHaveBeenCalledWith(12, 34)
+  })
+
+  it('anchors a keyboard menu at the zoomed control and consumes its callback once', () => {
+    const { signal, menu, template, popup, trigger, editFlags, win, wc } = shell()
+    signal({ ...trigger, keyboard: { x: 20, y: 41, editFlags } })
+    menu()
+    expect(popup).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ window: win, x: 30, y: 62 }),
+    )
+    const select = template().find((i) => i.id === 'select-all')!.click!
+    select()
+    select()
+    expect(wc.selectAll).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    'cancel',
+    'blur',
+    'view',
+    'switch',
+    'navigation',
+    'trust',
+    'frame',
+    'destroy',
+    'replace',
+  ])('rejects stale edits after %s', (reason) => {
+    const { open, win, wc, trusted, mainFrame, subFrame, signal, template } = shell()
+    open()
+    const paste = template().find((i) => i.id === 'paste')!.click!
+    switch (reason) {
+      case 'cancel':
+        signal('cancel')
+        break
+      case 'blur':
+        win.emit('blur')
+        break
+      case 'view':
+        wc.emit('blur')
+        break
+      case 'switch':
+        wc.focusedFrame = subFrame
+        break
+      case 'navigation':
+        wc.emit('did-start-navigation', { isMainFrame: true })
+        break
+      case 'trust':
+        trusted.mockReturnValue(false)
+        break
+      case 'frame':
+        mainFrame.detached = true
+        break
+      case 'destroy':
+        wc.isDestroyed.mockReturnValue(true)
+        break
+      case 'replace':
+        open()
+        break
+    }
+    paste()
+    expect(wc.paste).not.toHaveBeenCalled()
+  })
+
+  it('keeps isolated image copying bound to its original subframe', () => {
+    const { wc, template, subFrame } = shell()
+    wc.emit(
+      'context-menu',
+      {},
+      { frame: subFrame, mediaType: 'image', hasImageContents: true, x: 12, y: 34 },
+    )
+    expect(template().map((i) => i.id)).toEqual(['copy-image'])
+    template()[0].click!()
+    subFrame.detached = true
+    template()[0].click!()
+    expect(wc.copyImageAt).toHaveBeenCalledExactlyOnceWith(12, 34)
+  })
+
+  it('does not auto-dismiss packaged menus just because a test path is present', () => {
+    vi.useFakeTimers()
+    vi.stubEnv('CCLINK_STUDIO_TEST_USER_DATA_PATH', '/isolated')
+    vi.stubEnv('CCLINK_STUDIO_PACKAGED_SMOKE', undefined)
+    mocks.app.isPackaged = true
+    try {
+      const { open, closePopup } = shell()
+      open()
+      vi.advanceTimersByTime(100)
+      expect(closePopup).not.toHaveBeenCalled()
+    } finally {
+      mocks.app.isPackaged = false
+      vi.unstubAllEnvs()
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels the smoke timer on dismissal and never closes a replacement or destroyed window', () => {
+    vi.useFakeTimers()
+    vi.stubEnv('CCLINK_STUDIO_TEST_USER_DATA_PATH', '/isolated')
+    try {
+      const { open, popup, closePopup, win } = shell()
+      open()
+      popup.mock.calls[0][0].callback()
+      open()
+      vi.advanceTimersByTime(50)
+      expect(closePopup).toHaveBeenCalledOnce()
+      open()
+      win.isDestroyed.mockReturnValue(true)
+      vi.advanceTimersByTime(50)
+      expect(closePopup).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllEnvs()
+      vi.useRealTimers()
+    }
   })
 })

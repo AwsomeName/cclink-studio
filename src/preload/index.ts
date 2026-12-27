@@ -1,3 +1,4 @@
+import './native-edit'
 import { cloudServicesIpc, type CloudServicesApi } from '../shared/ipc/cloud-services'
 import type { PlanVersion } from '../shared/owner/affair'
 import {

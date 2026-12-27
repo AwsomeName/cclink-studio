@@ -215,6 +215,7 @@ export function ConnectAndroidDialog({
               <label>
                 6 位无线配对码（绝不落盘）
                 <input
+                  data-studio-credential=""
                   value={pairCode}
                   disabled={busy || disabledByAdb}
                   placeholder="例如 482910"

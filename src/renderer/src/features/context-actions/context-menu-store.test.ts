@@ -120,3 +120,24 @@ it('does not pull focus from an editor that took over after Escape', () => {
     vi.unstubAllGlobals()
   }
 })
+
+it.each(['native-browser-menu', 'blur', 'workspace-switch'] as const)(
+  'does not refocus a previous menu trigger on %s',
+  (reason) => {
+    const frame = vi.fn()
+    vi.stubGlobal('requestAnimationFrame', frame)
+    try {
+      const store = useContextMenuStore.getState()
+      store.show({
+        target: { kind: 'activity', activityId: 'files' },
+        x: 1,
+        y: 1,
+        focusReturn: { isConnected: true, focus: vi.fn() } as unknown as HTMLElement,
+      })
+      store.hide(reason)
+      expect(frame).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  },
+)

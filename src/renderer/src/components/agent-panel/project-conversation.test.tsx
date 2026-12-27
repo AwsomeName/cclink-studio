@@ -310,6 +310,25 @@ describe('mounted project conversation', () => {
     await render()
     expect(edit().disabled).toBe(false)
   })
+  it('never pastes the text fallback of an unavailable Finder file into a remote draft', async () => {
+    const data = session()
+    data.runtime = 'remote'
+    await React.act(async () => root.render(<ProjectConversation session={data} />))
+    const event = new Event('paste', { bubbles: true, cancelable: true })
+    const getData = vi.fn(() => '/private/report.pdf')
+    Object.defineProperty(event, 'clipboardData', {
+      value: { types: ['text/plain', 'Files'], files: [], getData },
+    })
+    await React.act(async () => {
+      host.querySelector('textarea')!.dispatchEvent(event)
+    })
+    expect(event.defaultPrevented).toBe(true)
+    expect(getData).not.toHaveBeenCalled()
+    expect(data.input.onChange).not.toHaveBeenCalled()
+    expect(useToastStore.getState().message).toContain('重新复制')
+    useToastStore.getState().dismiss()
+  })
+
   it.each([
     ['reply', '当前问题只接收文字回复'],
     ['disabled', '当前会话暂不可编辑'],

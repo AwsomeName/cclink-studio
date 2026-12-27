@@ -224,6 +224,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
             <input
               className="settings-input settings-input-wide"
               size={24}
+              data-studio-credential=""
               aria-label="配对码"
               placeholder="CC-XXXX@环境名"
               autoComplete="off"

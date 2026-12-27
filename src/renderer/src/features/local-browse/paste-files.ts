@@ -4,6 +4,12 @@ import { AGENT_IMAGE_ACCEPT } from '../agent-conversations/image-attachments'
 const IMAGE_TYPES = new Set(AGENT_IMAGE_ACCEPT.split(','))
 const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp)$/i
 
+// An inaccessible clipboard file can still advertise Files and a plain-text
+// fallback. Never turn that fallback into a path or text sent to a conversation.
+export function hasClipboardFiles(data: DataTransfer): boolean {
+  return data.files.length > 0 || !!data.types?.includes('Files')
+}
+
 export function classifyPaste(
   files: readonly File[],
   getPath: (file: File) => string,

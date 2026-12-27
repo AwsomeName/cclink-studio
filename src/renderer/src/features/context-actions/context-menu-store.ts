@@ -101,7 +101,11 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
       choosingContributionId: null,
       inputValue: '',
     })
-    if (reason !== 'execute' && (!rowAnchor || reason === 'escape') && focusReturn?.isConnected) {
+    if (
+      (reason === 'escape' || reason === 'outside') &&
+      (!rowAnchor || reason === 'escape') &&
+      focusReturn?.isConnected
+    ) {
       requestAnimationFrame(() => {
         // Escape may be followed immediately by a click or a keyboard action in the editor.
         const doc = focusReturn.ownerDocument

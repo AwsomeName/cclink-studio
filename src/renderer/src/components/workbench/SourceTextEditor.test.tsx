@@ -1034,3 +1034,28 @@ it('keeps a diary plan editable after a source edit and preserves its metadata, 
     useWorkspaceStore.setState({ settingsSnapshot: previous })
   }
 })
+
+it('opens the Markdown selection menu from the keyboard without moving the caret', async () => {
+  disk = '# 标题\n\n一段正文'
+  vi.stubGlobal('scrollBy', vi.fn())
+  await mount('/notes/keyboard.md')
+  const editor = host.querySelector<HTMLElement>('.tiptap')!
+  const event = new KeyboardEvent('keydown', {
+    key: 'F10',
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  })
+  await act(async () => {
+    editor.focus()
+    editor.dispatchEvent(event)
+  })
+  expect(event.defaultPrevented).toBe(true)
+  expect(useContextMenuStore.getState().target).toMatchObject({
+    kind: 'editor',
+    tabId,
+    editorKind: 'markdown',
+  })
+  expect(useContextMenuStore.getState().focusReturn).toBe(editor)
+  await act(async () => useContextMenuStore.getState().hide('execute'))
+})

@@ -74,6 +74,7 @@ import {
 } from '../../features/markdown/markdown-editor-hydration'
 import type { FsMarkdownDocumentInspection } from '@shared/ipc/fs'
 import { workspaceRefKey } from '@shared/workspace-ref'
+import { isContextMenuKeyboardEvent } from '../../features/context-actions/context-menu-trigger'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import {
   registerEditorContextSurface,
@@ -1121,8 +1122,8 @@ function MarkdownEditorSession({
     setImageDraft(null)
   }, [editor, filePath, imageDraft, showToast])
 
-  /** Row/column grips open the same editor context menu a right-click in the table opens. */
-  const showTableMenu = useCallback(
+  /** Keyboard and table grips target the current selection without moving the caret. */
+  const showSelectionMenu = useCallback(
     (x: number, y: number, anchor: HTMLElement) => {
       if (!editor) return
       useContextMenuStore.getState().show({
@@ -1419,6 +1420,17 @@ function MarkdownEditorSession({
         userInteractedRef.current = true
       }}
       onKeyDownCapture={(event) => {
+        if (
+          editor &&
+          event.target === editor.view.dom &&
+          isContextMenuKeyboardEvent(event.nativeEvent)
+        ) {
+          event.preventDefault()
+          event.stopPropagation()
+          const caret = editor.view.coordsAtPos(editor.state.selection.head)
+          showSelectionMenu(caret.left, caret.bottom, editor.view.dom)
+          return
+        }
         if (event.key === 'Escape') emptySelectionRef.current = null
         userInteractedRef.current = true
       }}
@@ -1582,7 +1594,7 @@ function MarkdownEditorSession({
               <MarkdownTableControls
                 editor={editor}
                 container={scrollContainer}
-                onOpenMenu={showTableMenu}
+                onOpenMenu={showSelectionMenu}
               />
             )}
           </MarkdownDocumentView>

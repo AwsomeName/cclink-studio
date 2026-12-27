@@ -298,6 +298,7 @@ export function StudioPairingPanel({
                 <div className="sp-well">
                   <input
                     autoFocus
+                    data-studio-credential=""
                     aria-label="6 位配对码"
                     placeholder="000 000"
                     inputMode="numeric"

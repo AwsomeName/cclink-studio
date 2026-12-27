@@ -662,6 +662,7 @@ export function ServiceConnectionForm({
                 : 'API Key'}
             <span className="connections-secret-input">
               <input
+                data-studio-credential=""
                 type={visible ? 'text' : 'password'}
                 value={secret}
                 autoComplete="off"
@@ -684,6 +685,7 @@ export function ServiceConnectionForm({
             <label>
               Secret Access Key
               <input
+                data-studio-credential=""
                 type={visible ? 'text' : 'password'}
                 value={secondSecret}
                 autoComplete="off"

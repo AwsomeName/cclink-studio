@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
+import { hasClipboardFiles } from '../local-browse/paste-files'
+import { useToastStore } from '../../components/common/Toast'
 import { useUIStore } from '../../stores/ui-store'
 import { useFsStore } from '../../stores/fs-store'
 import { ActivityPersonalizationIcon } from '../../components/activity-bar/activity-bar-icons'
@@ -173,6 +175,28 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
           maxLength={8000}
           value={session.draft}
           onChange={(e) => update({ draft: e.target.value })}
+          onPaste={(event) => {
+            const data = event.clipboardData
+            const field = event.currentTarget
+            const retained = field.value.length - (field.selectionEnd - field.selectionStart)
+            // The customize contract accepts text only. Never paste a file's fallback
+            // path, or let maxlength silently truncate a request before submission.
+            const files = hasClipboardFiles(data)
+            if (
+              !files &&
+              retained + data.getData('text/plain').replace(/\r\n/g, '\n').length <= field.maxLength
+            )
+              return
+            event.preventDefault()
+            useToastStore
+              .getState()
+              .show(
+                files
+                  ? '空间定制只支持文字，未粘贴文件或图片。'
+                  : '空间定制需求最多 8,000 个字符，本次未粘贴。',
+                'warning',
+              )
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()

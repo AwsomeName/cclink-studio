@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const electronMocks = vi.hoisted(() => {
   const webRequest = { onHeadersReceived: vi.fn() }
   const webContents = {
+    ipc: { on: vi.fn() },
     session: { webRequest },
     on: vi.fn(),
     setWindowOpenHandler: vi.fn(),

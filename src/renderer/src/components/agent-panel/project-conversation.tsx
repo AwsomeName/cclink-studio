@@ -3,7 +3,7 @@ import {
   type SubmissionPreview,
 } from '../../features/agent-conversations/conversation-submission'
 import { droppedLocalFile, hasLocalFileDrag } from '../../features/local-browse/local-file-drag'
-import { classifyPaste } from '../../features/local-browse/paste-files'
+import { classifyPaste, hasClipboardFiles } from '../../features/local-browse/paste-files'
 import {
   attachLocalEntry,
   attachLocalFiles,
@@ -578,9 +578,18 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     followUps: input.running && !input.reading ? followUpActions(followUp) : undefined,
     onKeyDownBeforeSubmit: history,
     onPaste: (event) => {
-      const files = Array.from(event.clipboardData.files)
-      if (files.length) {
+      if (hasClipboardFiles(event.clipboardData)) {
         event.preventDefault()
+        const files = Array.from(event.clipboardData.files)
+        if (input.disabled || !files.length) {
+          useToastStore
+            .getState()
+            .show(
+              input.disabled ? '当前会话暂不可编辑' : '无法读取剪贴板文件，请重新复制。',
+              'warning',
+            )
+          return
+        }
         void addFiles(files)
         return
       }

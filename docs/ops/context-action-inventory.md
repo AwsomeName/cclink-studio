@@ -10,7 +10,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 
 - Renderer context-menu owner：34 个组件、Hook 或测试文件（含 1 个仅隔离右键冒泡的控件文件与 1 个测试文件）。
 - 主进程原生菜单适配器 owner：1 个文件（`src/main/browser/browser-context-menu.ts`，同时负责 Browser 网页、主/辅窗口普通文本输入控件标准编辑兜底及沙箱子帧/个人视图图片复制）。
-- macOS 系统菜单栏由 `src/main/runtime/mac-command-menu.ts` 装配，只通过白名单调用现有命令，不提供右键菜单或弹出菜单。
+- 门禁的 `native=2` 统计两处 `Menu.buildFromTemplate` 所在文件。除原生右键适配器外，macOS 系统菜单栏由 `src/main/runtime/mac-command-menu.ts` 装配，只通过白名单调用现有命令，不提供右键菜单或弹出菜单。
 - ContextMenu Store owner：1 个。
 - 结构化 `ContextTarget`：29 种，全部有 contribution 覆盖。
 
@@ -54,7 +54,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 | Agent Message   | `message`                       | `ConversationMessageRenderer.tsx`                              | 复制、Markdown、引用到 Composer            |
 | Agent 文本选区  | `conversation-selection`        | `use-conversation-selection-menu.ts`                           | 只复制选区                                 |
 | Browser 页面    | bounded native context          | `src/main/browser/browser-context-menu.ts`                     | Electron 原生菜单；图片可保存、另存为、复制位图或地址，并可定位已保存文件、复制路径  |
-| 普通文本输入控件（对话输入框、地址栏、查找框、重命名框、表单框、只读文本框） | native standard edit | `src/main/browser/browser-context-menu.ts`、`use-register-context-actions.ts` | 主/辅窗口未接管的 `<input>` / `<textarea>` 由统一原生适配器提供标准系统编辑菜单（密码框不提供剪切/复制，保留粘贴；只读文本框仅提供复制/全选），复用到 DOM `paste` 与撤销栈；Source 源码框、xterm、Markdown 编辑器保留各自专业菜单 |
+| 普通文本输入控件（对话输入框、地址栏、查找框、重命名框、表单框、只读文本框） | native standard edit | `src/main/browser/browser-context-menu.ts`、`use-register-context-actions.ts` | 主/辅窗口未接管的 `<input>` / `<textarea>` 由统一原生适配器提供标准系统编辑菜单（密码及明文凭证框不提供剪切/复制，保留粘贴；只读文本框仅提供复制/全选），复用到 DOM `paste` 与撤销栈；Source 源码框、xterm、Markdown 编辑器保留各自专业菜单 |
 
 ## 领域模块
 
@@ -82,7 +82,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 ## 明确不提供菜单
 
 - Logo、标题、分隔装饰、空白填充和纯状态图标。
-- 密码、Token、API Key 等凭证输入行不提供设置项菜单，只提供不含剪切、复制的原生编辑菜单（允许粘贴）。
+- 密码、Token、API Key 等凭证输入行不提供设置项菜单，只提供不含剪切、复制的原生编辑菜单（允许粘贴）。可显示明文的密钥、含令牌的登录链接、验证码和配对码输入控件标记 `data-studio-credential`。主辅窗口共用 `src/preload/native-edit.ts` 识别可信手势与失焦，复用 `src/shared/native-edit-target.ts` 判断控件类型。preload 不生成菜单，不计入 renderer owner。
 - 普通只读非表单文本不做无条件右键兜底，避免右键标题/标签时误弹菜单。
 - 没有稳定对象身份且不能产生有意义操作的页面空白。
 - 发布、发送、付款、下单和不可逆远端提交的最终确认按钮。

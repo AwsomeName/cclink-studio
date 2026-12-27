@@ -550,6 +550,7 @@ export function CodexHostConnectionDialog(props: {
                         </button>
                       </div>
                       <textarea
+                        data-studio-credential=""
                         id="cs-codexhost-link"
                         ref={pasteInputRef}
                         className="cs-paste"

@@ -1,4 +1,6 @@
+import { isAbsolute } from 'node:path'
 import {
+  app,
   clipboard,
   Menu,
   type ContextMenuParams,
@@ -15,6 +17,12 @@ import {
   browserUrlSchema,
   imageDocumentRequestSchema,
 } from '../../shared/ipc/browser-schema'
+import {
+  nativeEditChannel,
+  nativeEditSchema,
+  type NativeEditTarget,
+} from '../../shared/ipc/native-edit'
+import { resolveMainUserDataOverride } from '../runtime/user-data-path'
 
 const MAX_CONTEXT_TEXT_LENGTH = 8_000
 
@@ -108,15 +116,7 @@ export function normalizeBrowserContext(
     srcUrl: optionalBrowserUrl(params.srcURL),
     isEditable: params.isEditable === true,
     mediaType: params.mediaType ?? 'none',
-    editFlags: {
-      canUndo: params.editFlags?.canUndo === true,
-      canRedo: params.editFlags?.canRedo === true,
-      canCut: params.editFlags?.canCut === true,
-      canCopy: params.editFlags?.canCopy === true,
-      canPaste: params.editFlags?.canPaste === true,
-      canDelete: params.editFlags?.canDelete === true,
-      canSelectAll: params.editFlags?.canSelectAll === true,
-    },
+    editFlags: normalizeEditFlags(params.editFlags),
   }
   const parsed = browserContextSchema.safeParse(candidate)
   return parsed.success ? parsed.data : null
@@ -126,7 +126,7 @@ function separator(): MenuItemConstructorOptions {
   return { type: 'separator' }
 }
 
-const READONLY_TEXT_FORM_CONTROL_TYPES = new Set<ContextMenuParams['formControlType']>([
+const TEXT_FORM_CONTROL_TYPES = new Set<ContextMenuParams['formControlType']>([
   'text-area',
   'input-text',
   'input-search',
@@ -159,7 +159,7 @@ function buildNativeEditMenuItems(
   webContents: WebContents,
   editFlags: NativeEditFlags,
   run: (action: () => void) => () => void,
-  options: { hideCopyCut?: boolean } = {},
+  options: { hideCopyCut?: boolean; readOnly?: boolean } = {},
 ): MenuItemConstructorOptions[] {
   const items: MenuItemConstructorOptions[] = [
     {
@@ -213,65 +213,67 @@ function buildNativeEditMenuItems(
     },
   )
   return items
+    .filter((item) => !options.readOnly || item.id === 'copy' || item.id === 'select-all')
+    .map((item) => (item.enabled === false ? { ...item, click: undefined } : item))
 }
 
 export function buildRendererContextMenuTemplate({
   params,
   webContents,
   validate,
+  sensitive = false,
 }: {
   params: Pick<ContextMenuParams, 'isEditable' | 'formControlType' | 'editFlags'>
   webContents: WebContents
   validate: () => boolean
+  sensitive?: boolean
 }): MenuItemConstructorOptions[] {
+  const password = params.formControlType === 'input-password'
+  if (!password && !TEXT_FORM_CONTROL_TYPES.has(params.formControlType)) return []
   const editFlags = normalizeEditFlags(params.editFlags)
   const run =
     (action: () => void): (() => void) =>
     () => {
-      if (!validate() || webContents.isDestroyed()) return
+      if (webContents.isDestroyed() || !validate()) return
       action()
     }
-  const isPassword = params.formControlType === 'input-password'
-  if (params.isEditable) {
-    return buildNativeEditMenuItems(webContents, editFlags, run, { hideCopyCut: isPassword })
-  }
-  if (
-    !isPassword &&
-    READONLY_TEXT_FORM_CONTROL_TYPES.has(params.formControlType) &&
-    (editFlags.canCopy || editFlags.canSelectAll)
-  ) {
-    return [
-      {
-        id: 'copy',
-        label: '复制',
-        enabled: editFlags.canCopy,
-        click: run(() => webContents.copy()),
-      },
-      {
-        id: 'select-all',
-        label: '全选',
-        enabled: editFlags.canSelectAll,
-        click: run(() => webContents.selectAll()),
-      },
-    ]
-  }
-  return []
+  const hideCopyCut = password || sensitive
+  if (!params.isEditable && (hideCopyCut || !(editFlags.canCopy || editFlags.canSelectAll)))
+    return []
+  return buildNativeEditMenuItems(webContents, editFlags, run, {
+    hideCopyCut,
+    readOnly: !params.isEditable,
+  })
 }
 
 function popupNativeContextMenu(
   window: Electron.BrowserWindow,
   template: MenuItemConstructorOptions[],
-): void {
+  position?: Electron.Point,
+): (() => void) | undefined {
   if (template.length === 0 || window.isDestroyed()) return
   const menu = Menu.buildFromTemplate(template)
-  menu.popup({ window })
-  if (process.env.CCLINK_STUDIO_TEST_USER_DATA_PATH) {
-    // Playwright's page-level Escape cannot dismiss a native macOS menu. The isolated smoke still
-    // proves that the real menu was built and opened, then closes it so later window checks can run.
-    setTimeout(() => {
-      if (!window.isDestroyed()) menu.closePopup(window)
-    }, 50)
+  let closed = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const finish = () => {
+    closed = true
+    clearTimeout(timer)
   }
+  const close = () => {
+    if (closed) return
+    finish()
+    if (!window.isDestroyed()) menu.closePopup(window)
+  }
+  menu.popup({ window, ...position, callback: finish })
+  if (
+    !closed &&
+    process.env.CCLINK_STUDIO_TEST_USER_DATA_PATH &&
+    isAbsolute(resolveMainUserDataOverride(app.isPackaged) ?? '')
+  ) {
+    // Playwright's page-level Escape cannot dismiss a native macOS menu.
+    timer = setTimeout(close, 50)
+  }
+  return close
 }
 
 export function buildBrowserContextMenuTemplate({
@@ -463,32 +465,99 @@ export function installRendererContextMenu(
   wc: WebContents,
   valid: () => boolean,
 ): void {
+  let pending: NativeEditTarget | undefined
+  let close: (() => void) | undefined
+  let generation = 0
+  const invalidate = () => {
+    generation++
+    pending = undefined
+    close?.()
+    close = undefined
+  }
+  const trusted = () => !win.isDestroyed() && !wc.isDestroyed() && win.webContents === wc && valid()
+  const focused = (frame: Electron.WebFrameMain) =>
+    trusted() &&
+    win.isFocused() &&
+    wc.isFocused() &&
+    !frame.detached &&
+    frame === wc.mainFrame &&
+    frame === wc.focusedFrame
+  const open = (
+    frame: Electron.WebFrameMain,
+    target: NativeEditTarget,
+    params: Pick<ContextMenuParams, 'isEditable' | 'formControlType' | 'editFlags'>,
+  ) => {
+    if (!focused(frame)) return
+    const atOpen = generation
+    const template = buildRendererContextMenuTemplate({
+      params: {
+        formControlType: params.formControlType,
+        editFlags: params.editFlags,
+        isEditable: params.isEditable && !target.readOnly,
+      },
+      sensitive: target.sensitive,
+      webContents: wc,
+      validate: () => {
+        if (generation !== atOpen || !focused(frame)) return false
+        generation++
+        return true
+      },
+    })
+    const point = target.keyboard
+    const zoom = point ? wc.getZoomFactor() : 1
+    close = popupNativeContextMenu(
+      win,
+      template,
+      point && {
+        x: Math.round(point.x * zoom),
+        y: Math.round(point.y * zoom),
+      },
+    )
+  }
+
+  // Scoped to this shell, with no API exposed to the page or Browser WebContentsViews.
+  wc.ipc.on(nativeEditChannel, (event, value: unknown) => {
+    if (event.sender !== wc || !trusted() || event.senderFrame !== wc.mainFrame) return
+    invalidate()
+    const result = nativeEditSchema.safeParse(value)
+    if (!result.success || result.data === 'cancel') return
+    const target = result.data
+    if (!target.keyboard) {
+      pending = target
+      return
+    }
+    open(wc.mainFrame, target, {
+      formControlType: 'input-text',
+      isEditable: !target.readOnly,
+      editFlags: { ...target.keyboard.editFlags, canEditRichly: false },
+    })
+  })
+  win.on('blur', invalidate)
+  wc.on('blur', invalidate)
+  wc.on('did-start-navigation', (details) => {
+    if (details.isMainFrame) invalidate()
+  })
+  wc.on('destroyed', invalidate)
   wc.on('context-menu', (_event, params) => {
     const frame = params.frame
-    if (frame && frame !== wc.mainFrame) {
+    const target = pending
+    pending = undefined
+    if (!frame || !trusted()) return
+    if (frame !== wc.mainFrame) {
+      invalidate()
       if (params.mediaType !== 'image' || !params.hasImageContents) return
+      const atOpen = generation
       const current = () =>
-        !win.isDestroyed() &&
-        !wc.isDestroyed() &&
-        valid() &&
+        generation === atOpen &&
+        trusted() &&
+        win.isFocused() &&
         params.frame === frame &&
         !frame.detached
       if (!current()) return
-      popupNativeContextMenu(win, [nativeImageCopyItem(wc, params, current)])
+      close = popupNativeContextMenu(win, [nativeImageCopyItem(wc, params, current)])
       return
     }
-    const current = () =>
-      !win.isDestroyed() &&
-      !wc.isDestroyed() &&
-      valid() &&
-      (!frame || (!frame.detached && frame === wc.mainFrame))
-    if (!current()) return
-    const template = buildRendererContextMenuTemplate({
-      params,
-      webContents: wc,
-      validate: current,
-    })
-    popupNativeContextMenu(win, template)
+    if (target) open(frame, target, params)
   })
 }
 

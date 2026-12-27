@@ -145,3 +145,39 @@ describe('isNativeEditableInputTarget', () => {
     }
   })
 })
+
+it('distinguishes disabled fieldsets, date pickers and terminal find from the xterm helper', () => {
+  const root = document.createElement('div')
+  root.innerHTML =
+    '<fieldset disabled><input></fieldset><input type="date"><input type="search"><div class="xterm"><textarea></textarea></div>'
+  expect(Array.from(root.querySelectorAll('input,textarea'), isNativeEditableInputTarget)).toEqual([
+    false,
+    false,
+    true,
+    false,
+  ])
+})
+
+it('keeps Menu and Shift+F10 off ancestor actions while allowing typing and editor commands', () => {
+  const parent = document.createElement('div')
+  const input = document.createElement('input')
+  parent.append(input)
+  document.body.append(parent)
+  const key = vi.fn()
+  parent.addEventListener('keydown', key)
+  document.addEventListener('keydown', allowNativeEditableInputMenu, true)
+  try {
+    for (const name of ['ContextMenu', 'F10', 'v']) {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: name, shiftKey: name === 'F10', bubbles: true }),
+      )
+    }
+    expect(key).toHaveBeenCalledOnce()
+    input.setAttribute('data-studio-custom-context-menu', 'true')
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }))
+    expect(key).toHaveBeenCalledTimes(2)
+  } finally {
+    document.removeEventListener('keydown', allowNativeEditableInputMenu, true)
+    parent.remove()
+  }
+})

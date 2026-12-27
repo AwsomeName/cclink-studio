@@ -1,3 +1,4 @@
+import './native-edit'
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   workbenchPlacementChangedSchema,

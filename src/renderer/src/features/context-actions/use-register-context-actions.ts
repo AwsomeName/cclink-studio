@@ -9,13 +9,18 @@ import {
 import { validateContextActionCatalog } from './context-action-catalog-validation'
 import { useContextActionDiagnosticsStore } from './context-action-diagnostics'
 import { useContextMenuStore } from './context-menu-store'
-import { isNativeEditableInputTarget } from './context-menu-trigger'
+import {
+  invalidateNativeEdit,
+  isContextMenuKeyboardEvent,
+  isNativeEditableInputTarget,
+} from '@shared/native-edit-target'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 
 // Standard text inputs inside Sidebar/SettingsRow/FileTree must reach Electron's native
 // editing menu instead of being swallowed by ancestor business context menus.
-export function allowNativeEditableInputMenu(event: MouseEvent): void {
+export function allowNativeEditableInputMenu(event: MouseEvent | KeyboardEvent): void {
+  if (event instanceof KeyboardEvent && !isContextMenuKeyboardEvent(event)) return
   if (!isNativeEditableInputTarget(event.target)) return
   const targetElement =
     event.target instanceof Element
@@ -27,7 +32,7 @@ export function allowNativeEditableInputMenu(event: MouseEvent): void {
   // Dismiss any open React menu outside the target so keyboard/assistive contextmenu
   // triggers never leave two menus open, while preserving inline rename inputs inside the host.
   if (menuState.open && !targetElement?.closest('.unified-context-menu')) {
-    menuState.hide('outside')
+    menuState.hide('native-browser-menu')
   }
   event.stopPropagation()
 }
@@ -78,9 +83,21 @@ export function useRegisterContextActions(): void {
     if (issues.length > 0) console.error('[ContextActions] Catalog 校验失败', issues)
     registerCommands(contextActionCommands)
     registerContributions(contextActionContributions)
+    const cancelNativeEdit = () => window.dispatchEvent(new Event(invalidateNativeEdit))
+    const unsubscribe = useWorkspaceStore.subscribe((state, previous) => {
+      if (state.generation !== previous.generation) cancelNativeEdit()
+    })
+    const unsubscribeMenu = useContextMenuStore.subscribe((state, previous) => {
+      if (state.menuId !== previous.menuId) cancelNativeEdit()
+    })
+    document.addEventListener('keydown', allowNativeEditableInputMenu, true)
     document.addEventListener('contextmenu', allowNativeEditableInputMenu, true)
     document.addEventListener('contextmenu', showUnhandledImageMenu)
     return () => {
+      unsubscribe()
+      unsubscribeMenu()
+      cancelNativeEdit()
+      document.removeEventListener('keydown', allowNativeEditableInputMenu, true)
       document.removeEventListener('contextmenu', allowNativeEditableInputMenu, true)
       document.removeEventListener('contextmenu', showUnhandledImageMenu)
       contextActionCommands.forEach((command) => unregisterCommand(command.id))
