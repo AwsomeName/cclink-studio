@@ -12,7 +12,7 @@ import {
   type FileReadResult,
   PROJECT_FILE_VERSION,
   assertSupportedVersion,
-  inspectCentralState,
+  decodeCentralState,
   getOwnerStateFileName,
   normalizeSnapshot,
   decodeProjectManifest,
@@ -170,16 +170,15 @@ async function resolveGitCommonDirectory(gitDir: string): Promise<string> {
 }
 
 export async function readStateFile(filePath: string) {
-  return inspectCentralState(await readFile(filePath))
+  return decodeCentralState(await readFile(filePath))
 }
 
-/** Re-read the actual bytes both before side effects and at the head of the save queue. */
+/** Only the verified original bytes may be rotated, including pre-migration V1. */
 export async function readCentralWriteSource(filePath: string): Promise<Buffer | null> {
   try {
     const bytes = await readFile(filePath)
-    const { state, canRotate } = inspectCentralState(bytes)
-    assertSupportedVersion(state.version)
-    return canRotate ? bytes : null
+    assertSupportedVersion(decodeCentralState(bytes).version)
+    return bytes
   } catch (error) {
     if (isMissingFileError(error) || error instanceof SyntaxError) return null
     throw error
@@ -189,11 +188,12 @@ export async function readCentralWriteSource(filePath: string): Promise<Buffer |
 export async function writeStateFile(
   stateFilePath: string,
   state: WorkspaceStateFile,
+  source?: Buffer | null,
 ): Promise<void> {
   const backupFilePath = stateFilePath + '.bak'
   const tempFilePath = stateFilePath + '.' + process.pid + '.tmp'
   assertSupportedVersion(state.version)
-  const bytes = await readCentralWriteSource(stateFilePath)
+  const bytes = source === undefined ? await readCentralWriteSource(stateFilePath) : source
   if (bytes) {
     const backupTemp = backupFilePath + '.' + process.pid + '.tmp'
     await writeFile(backupTemp, bytes)

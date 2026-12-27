@@ -124,16 +124,11 @@ export async function openFixedSpace(
 }
 
 /** The fixed label does not override the project's explicit type. */
-export function openCompanySpaceHome(): Promise<boolean> {
-  return activateCompany('home')
-}
-
-export async function activateCompany(intent: 'activate' | 'home'): Promise<boolean> {
+export async function openCompanySpaceHome(): Promise<boolean> {
   const generation = beginWorkspaceRuntimeTransition()
   try {
     if (!(await openBoundCompany('overview', generation))) return false
     if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
-    if (intent === 'activate') return true
     const ref = useWorkspaceStore.getState().activeWorkspaceRef
     await useWorkspaceStore.getState().refreshSettings()
     if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false

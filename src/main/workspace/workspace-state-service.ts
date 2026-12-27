@@ -581,6 +581,12 @@ function numberOrInfinity(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : Number.POSITIVE_INFINITY
 }
 
+interface CentralEdit {
+  state: WorkspaceStateFile
+  prepare(): Promise<void>
+  afterCommit: Array<() => Promise<unknown> | void>
+}
+
 /** 项目现场以项目目录为事实源；userData 只保留全局状态、项目索引和只读 fallback。 */
 export class WorkspaceStateService {
   private activeLocalWorkspace: ActiveLocalWorkspaceSnapshot & WorkspaceActivation = {
@@ -671,9 +677,14 @@ export class WorkspaceStateService {
     )
   }
 
-  private async partitionSection(current: WorkspaceStateSnapshot, section: string, value: unknown) {
+  private async partitionSection(
+    edit: CentralEdit,
+    current: WorkspaceStateSnapshot,
+    section: string,
+    value: unknown,
+  ) {
     const id = getWorkspaceId(current.workspaceKey, current.ownerKey ?? null)
-    const previous = this.state.localExternalTabs?.[id] ?? {}
+    const previous = edit.state.localExternalTabs?.[id] ?? {}
     const roots = this.listRegisteredWorkspacePaths()
     const migrated = repartitionNested(current, previous, roots)
     const split = splitLocalSection(
@@ -685,12 +696,10 @@ export class WorkspaceStateService {
     )
     const next = split?.local ?? migrated?.local
     if (next && !isDeepStrictEqual(previous, next)) {
-      await this.preflightCentralWrite()
-      await this.commitCentralChange((state) => {
-        const partition = (state.localExternalTabs ??= {})
-        if (Object.keys(next).length) partition[id] = next
-        else delete partition[id]
-      })
+      await edit.prepare()
+      const partition = (edit.state.localExternalTabs ??= {})
+      if (Object.keys(next).length) partition[id] = next
+      else delete partition[id]
     }
     return { snapshot: migrated?.snapshot ?? current, value: split ? split.value : value }
   }
@@ -717,11 +726,11 @@ export class WorkspaceStateService {
       githubToken: () => this.githubToken(),
       getFixedSpaces: () => this.getFixedSpaces(),
       runFixedOperation: (task) =>
-        this.fixedWriteOperation(() =>
+        this.fixedWriteOperation((edit) =>
           task({
             getFixedSpaces: () => this.getFixedSpaces(),
             commitFixedSpaces: (next, notifyWorkspaceChange) =>
-              this.commitFixedSpaces(next, notifyWorkspaceChange),
+              this.commitFixedSpaces(next, notifyWorkspaceChange, edit),
             assertSeparateRoots: (first, second) => this.assertSeparateRoots(first, second),
           }),
         ),
@@ -739,29 +748,9 @@ export class WorkspaceStateService {
     this.loadedCentralSourcePath = null
     let loadedSourcePath: string | null = null
     try {
-      const primary = await readStateFile(this.stateFilePath)
-      this.state = primary.state
-      // An empty projection after dropping a damaged optional partition must not hide
-      // the only recoverable workspace. A future primary never falls back.
-      if (
-        !primary.canRotate &&
-        this.state.version <= CURRENT_FILE_VERSION &&
-        !this.state.fixedSpaces &&
-        !Object.keys(this.state.workspaces).length &&
-        !Object.keys(this.state.localWorkspaces).length
-      ) {
-        const backup = await readStateFile(this.backupFilePath).catch(() => null)
-        if (backup?.canRotate) {
-          this.state = backup.state
-          loadedSourcePath = this.backupFilePath
-        }
-      }
-      loadedSourcePath ??= this.stateFilePath
-      const recovered = loadedSourcePath === this.backupFilePath
-      this.recordRecoveryTrace({
-        event: recovered ? 'state-index-recovered' : 'state-index-loaded',
-        outcome: recovered ? 'backup' : 'primary',
-      })
+      this.state = await readStateFile(this.stateFilePath)
+      loadedSourcePath = this.stateFilePath
+      this.recordRecoveryTrace({ event: 'state-index-loaded', outcome: 'primary' })
       console.log('[WorkspaceStateService] 工作台状态索引已加载')
     } catch (error: unknown) {
       if (
@@ -786,7 +775,7 @@ export class WorkspaceStateService {
 
       console.warn('[WorkspaceStateService] 工作台状态索引读取失败，尝试备份:', error)
       try {
-        this.state = (await readStateFile(this.backupFilePath)).state
+        this.state = await readStateFile(this.backupFilePath)
         if (diagnosticFileStatus(error) === 'unavailable')
           this.centralWriteError = new Error('工作台状态索引暂不可读，已暂停写回', { cause: error })
         loadedSourcePath = this.backupFilePath
@@ -822,19 +811,14 @@ export class WorkspaceStateService {
     }
     if (loadedSourcePath) {
       this.loadedCentralSourcePath = loadedSourcePath
-      const removedLegacyTabs = removeLegacyGlobalBrowserRestores(this.state)
-      let migratedConversations = false
       try {
-        migratedConversations =
-          await this.migrateAndSaveCentralEmbeddedConversations(loadedSourcePath)
-      } catch (error: unknown) {
-        console.warn('[WorkspaceStateService] 启动时迁移中央内嵌会话失败，保留内存内嵌会话:', error)
-        this.recordCentralEmbeddedMigrationFailures()
-      }
-      if (removedLegacyTabs && !migratedConversations) {
-        await this.saveState().catch((error: unknown) => {
-          console.warn('[WorkspaceStateService] 启动时保存工作台状态索引失败:', error)
+        await this.commitCentralChange(async (edit) => {
+          if (removeLegacyGlobalBrowserRestores(edit.state)) await edit.prepare()
+          await this.migrateCentralEmbeddedConversations(edit)
         })
+      } catch (error: unknown) {
+        console.warn('[WorkspaceStateService] 启动时迁移中央索引失败，保留原快照:', error)
+        this.recordCentralEmbeddedMigrationFailures()
       }
     }
     await this.recoveryDiagnostics.flush()
@@ -870,81 +854,92 @@ export class WorkspaceStateService {
     newDirectoryName = '默认工作空间',
     options: { adoptExisting?: boolean; requireNew?: boolean } = {},
   ): Promise<string> {
-    const operation = this.defaultWorkspaceQueue.then(async () => {
-      await this.preflightCentralWrite()
-      const home = await realpath(app.getPath('home'))
-      const target = configuredPath
-        ? resolve(configuredPath)
-        : join(home, 'CCLink Studio', newDirectoryName)
-      const within = relative(home, target)
-      if (!within || within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within)) {
-        throw new Error('默认工作空间必须位于受支持的本地主目录内')
-      }
-      let cursor = home
-      const segments = within.split(sep)
-      for (const [index, segment] of segments.entries()) {
-        cursor = join(cursor, segment)
-        let info = await lstat(cursor).catch((error: NodeJS.ErrnoException) => {
-          if (error.code === 'ENOENT') return null
-          throw error
-        })
-        const last = index === segments.length - 1
-        if (info && (info.isSymbolicLink() || !info.isDirectory())) {
-          throw new Error('默认工作空间路径存在文件或符号链接，请另选目录')
-        }
-        if (last && info) {
-          if (options.requireNew)
-            throw Error(newDirectoryName + '目录已被占用，请先移走原目录：' + target)
-          const known = Object.values(this.state.localWorkspaces).some(
-            (entry) => entry.workspacePath === target && entry.projectId,
-          )
-          // My Space's own fixed folder is taken over in place (its type is checked by the caller).
-          if (!known && !options.adoptExisting)
-            throw new Error('默认目录已被占用，请选择已有工作空间后设置为默认')
-        }
-        if (!info) {
-          if (
-            configuredPath ||
-            (last &&
-              Object.values(this.state.localWorkspaces).some(
-                (entry) => entry.workspacePath === target,
-              ))
-          ) {
-            throw new Error('已登记的默认工作空间不可用，请定位原目录；不会新建空目录替代')
-          }
-          await mkdir(cursor, { mode: 0o700 })
-          info = await lstat(cursor)
-          if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('默认目录创建失败')
-        }
-      }
-      const metadata = await lstat(join(target, PROJECT_METADATA_DIR)).catch(
-        (error: NodeJS.ErrnoException) => {
-          if (error.code === 'ENOENT') return null
-          throw error
-        },
-      )
-      if (metadata?.isSymbolicLink()) throw new Error('工作空间资料目录不能是符号链接')
-      const known = Object.values(this.state.localWorkspaces).find(
-        (entry) => entry.workspacePath === target && entry.projectId,
-      )
-      if (known) {
-        const manifest = await readProjectManifest(
-          join(target, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
-        )
-        if (manifest.status !== 'ok' || manifest.value.projectId !== known.projectId) {
-          throw new Error('默认工作空间身份与登记信息不一致，原文件已保留')
-        }
-        if (await this.findExistingProjectIdConflict(manifest.value.projectId, target)) {
-          throw new Error('默认工作空间存在身份冲突，请先定位原空间')
-        }
-      }
-      const context = await this.ensureProjectContext(target)
-      if (!context.projectId || !context.writable) throw new Error('默认工作空间身份无法保存')
-      await this.getSnapshot(target)
-      return target
-    })
+    const operation = this.defaultWorkspaceQueue.then(() =>
+      this.commitCentralChange((edit) =>
+        this.initializeDefaultWorkspace(edit, configuredPath, newDirectoryName, options),
+      ),
+    )
     this.defaultWorkspaceQueue = operation.catch(() => {})
     return this.trackOperation(operation)
+  }
+
+  private async initializeDefaultWorkspace(
+    edit: CentralEdit,
+    configuredPath: string,
+    newDirectoryName: string,
+    options: { adoptExisting?: boolean; requireNew?: boolean } = {},
+  ) {
+    this.assertCentralStateWritable()
+    const home = await realpath(app.getPath('home'))
+    const target = configuredPath
+      ? resolve(configuredPath)
+      : join(home, 'CCLink Studio', newDirectoryName)
+    const within = relative(home, target)
+    if (!within || within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within)) {
+      throw new Error('默认工作空间必须位于受支持的本地主目录内')
+    }
+    let cursor = home
+    const segments = within.split(sep)
+    for (const [index, segment] of segments.entries()) {
+      cursor = join(cursor, segment)
+      let info = await lstat(cursor).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      const last = index === segments.length - 1
+      if (info && (info.isSymbolicLink() || !info.isDirectory())) {
+        throw new Error('默认工作空间路径存在文件或符号链接，请另选目录')
+      }
+      if (last && info) {
+        if (options.requireNew)
+          throw Error(newDirectoryName + '目录已被占用，请先移走原目录：' + target)
+        const known = Object.values(this.state.localWorkspaces).some(
+          (entry) => entry.workspacePath === target && entry.projectId,
+        )
+        // My Space's own fixed folder is taken over in place (its type is checked by the caller).
+        if (!known && !options.adoptExisting)
+          throw new Error('默认目录已被占用，请选择已有工作空间后设置为默认')
+      }
+      if (!info) {
+        if (
+          configuredPath ||
+          (last &&
+            Object.values(this.state.localWorkspaces).some(
+              (entry) => entry.workspacePath === target,
+            ))
+        ) {
+          throw new Error('已登记的默认工作空间不可用，请定位原目录；不会新建空目录替代')
+        }
+        await edit.prepare()
+        await mkdir(cursor, { mode: 0o700 })
+        info = await lstat(cursor)
+        if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('默认目录创建失败')
+      }
+    }
+    const metadata = await lstat(join(target, PROJECT_METADATA_DIR)).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      },
+    )
+    if (metadata?.isSymbolicLink()) throw new Error('工作空间资料目录不能是符号链接')
+    const known = Object.values(this.state.localWorkspaces).find(
+      (entry) => entry.workspacePath === target && entry.projectId,
+    )
+    if (known) {
+      const manifest = await readProjectManifest(
+        join(target, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
+      )
+      if (manifest.status !== 'ok' || manifest.value.projectId !== known.projectId) {
+        throw new Error('默认工作空间身份与登记信息不一致，原文件已保留')
+      }
+      if (await this.findExistingProjectIdConflict(manifest.value.projectId, target)) {
+        throw new Error('默认工作空间存在身份冲突，请先定位原空间')
+      }
+    }
+    const local = await this.getLocalIndexSnapshot(edit, target)
+    if (!local.projectId || local.storage !== 'project') throw new Error('默认工作空间身份无法保存')
+    return target
   }
 
   // Network reads must never hold the fixed-spaces queue or delay opening personal/company data.
@@ -991,11 +986,13 @@ export class WorkspaceStateService {
     return () => this.fixedSpacesListeners.delete(listener)
   }
 
-  private fixedWriteOperation<T>(task: () => Promise<T>): Promise<T> {
-    return this.enqueueFixedOperation(async () => {
-      await this.preflightCentralWrite()
-      return task()
-    })
+  private fixedWriteOperation<T>(task: (edit: CentralEdit) => Promise<T>): Promise<T> {
+    return this.enqueueFixedOperation(() =>
+      this.commitCentralChange((edit) => {
+        this.assertCentralStateWritable()
+        return task(edit)
+      }),
+    )
   }
 
   private enqueueFixedOperation<T>(task: () => Promise<T>): Promise<T> {
@@ -1007,20 +1004,25 @@ export class WorkspaceStateService {
   private async commitFixedSpaces(
     next: FixedSpaces,
     notifyWorkspaceChange = true,
+    edit?: CentralEdit,
   ): Promise<FixedSpaces> {
-    this.assertCentralStateWritable()
-    await this.commitCentralChange((state) => {
-      state.fixedSpaces = next
-    })
-    if (!notifyWorkspaceChange) return this.getFixedSpaces()
-    for (const listener of this.fixedSpacesListeners) {
-      try {
-        listener()
-      } catch (error) {
-        console.warn('[WorkspaceState] 固定空间变更通知失败:', error)
-      }
-    }
-    return this.getFixedSpaces()
+    if (!edit)
+      return this.commitCentralChange((current) =>
+        this.commitFixedSpaces(next, notifyWorkspaceChange, current),
+      )
+    await edit.prepare()
+    edit.state.fixedSpaces = next
+    if (notifyWorkspaceChange)
+      edit.afterCommit.push(() => {
+        for (const listener of this.fixedSpacesListeners) {
+          try {
+            listener()
+          } catch (error) {
+            console.warn('[WorkspaceState] 固定空间变更通知失败:', error)
+          }
+        }
+      })
+    return structuredClone(next)
   }
 
   private briefChanged?: (path: string) => void
@@ -1231,31 +1233,34 @@ export class WorkspaceStateService {
     authorize?: (root: string) => void,
   ): Promise<WorkspaceSettingsSnapshot> {
     const value = createWorkspaceSchema.parse(input)
-    await this.preflightCentralWrite()
+    this.assertCentralStateWritable()
     const parent = await this.resolveLocalWorkspacePath(value.parentPath)
     authorize?.(parent)
     const root = join(parent, value.directoryName)
-    await mkdir(root) // exclusive: an existing destination is never merged or removed
-    try {
-      const settings = value.settings
-      if (settings.type === 'diary' && !settings.diary) {
-        await mkdir(join(root, defaultDiaryDirectory))
-        settings.diary = {
-          directory: defaultDiaryDirectory,
-          timezone: defaultDiaryTimezone,
-          taskIds: [],
+    return this.commitCentralChange(async (edit) => {
+      await edit.prepare()
+      await mkdir(root) // exclusive: an existing destination is never merged or removed
+      try {
+        const settings = value.settings
+        if (settings.type === 'diary' && !settings.diary) {
+          await mkdir(join(root, defaultDiaryDirectory))
+          settings.diary = {
+            directory: defaultDiaryDirectory,
+            timezone: defaultDiaryTimezone,
+            taskIds: [],
+          }
         }
+        const saved = await this.saveWorkspaceSettings({
+          workspacePath: root,
+          settings,
+          revision: null,
+        })
+        await this.getLocalIndexSnapshot(edit, root)
+        return saved
+      } catch (error) {
+        throw Error(`创建未完成，已保留目录 ${root}：${String(error)}`)
       }
-      const saved = await this.saveWorkspaceSettings({
-        workspacePath: root,
-        settings,
-        revision: null,
-      })
-      await this.getSnapshot(root)
-      return saved
-    } catch (error) {
-      throw Error(`创建未完成，已保留目录 ${root}：${String(error)}`)
-    }
+    })
   }
 
   private diaryTemplateReader: ((root: string) => Promise<string | null>) | null = null
@@ -1464,7 +1469,7 @@ export class WorkspaceStateService {
     options: { createDefault?: boolean } = {},
   ): Promise<FixedSpaces> {
     const createDefault = options.createDefault ?? true
-    return this.fixedWriteOperation(async () => {
+    return this.fixedWriteOperation(async (edit) => {
       const fixed = this.getFixedSpaces()
       const root = await this.personalRootPath()
       if (fixed.personal) {
@@ -1476,27 +1481,31 @@ export class WorkspaceStateService {
             () => false,
           ))
         if (valid) return fixed
-        return this.commitFixedSpaces({
-          ...fixed,
-          personal: null,
-          importSuggestion:
-            fixed.personal.workspacePath !== root
-              ? fixed.personal.workspacePath
-              : fixed.importSuggestion,
-        })
+        return this.commitFixedSpaces(
+          {
+            ...fixed,
+            personal: null,
+            importSuggestion:
+              fixed.personal.workspacePath !== root
+                ? fixed.personal.workspacePath
+                : fixed.importSuggestion,
+          },
+          true,
+          edit,
+        )
       }
       if (!createDefault) return fixed
-      return this.commitPersonalRoot(fixed)
+      return this.commitPersonalRoot(fixed, edit)
     })
   }
 
   async resolveFixedSpace(role: FixedSpaceRole): Promise<string> {
-    await this.preflightCentralWrite()
+    this.assertCentralStateWritable()
     // Only an explicit first open may initialize these spaces. Never adopt a source or
     // recreate a missing bound workspace, even when its directory no longer exists.
     if (role === 'hub' || role === 'hosts' || role === 'settings') {
       const label = role === 'hub' ? '项目管理' : role === 'hosts' ? '主机' : '设置'
-      await this.fixedWriteOperation(async () => {
+      await this.fixedWriteOperation(async (edit) => {
         const fixed = this.getFixedSpaces()
         const root = join(await realpath(app.getPath('home')), 'CCLink Studio', label)
         const bound = fixed[role]
@@ -1507,8 +1516,12 @@ export class WorkspaceStateService {
         for (const other of fixedSpaceRefs(fixed))
           this.assertSeparateRoots(root, other.workspacePath)
         if (fixed.hubDirectory) this.assertSeparateRoots(root, fixed.hubDirectory)
-        const path = await this.ensureDefaultWorkspace('', label, { requireNew: true })
-        await this.commitFixedSpaces({ ...fixed, [role]: await this.inspectFixedIdentity(path) })
+        const path = await this.initializeDefaultWorkspace(edit, '', label, { requireNew: true })
+        await this.commitFixedSpaces(
+          { ...fixed, [role]: await this.inspectFixedIdentity(path) },
+          true,
+          edit,
+        )
       })
     }
     const ref = this.getFixedSpaces()[role]
@@ -1542,16 +1555,18 @@ export class WorkspaceStateService {
 
   /** First-use confirmation: creates the fixed folder and its diary settings. */
   async initializePersonalSpace(): Promise<FixedSpaces> {
-    return this.fixedWriteOperation(async () => {
+    return this.fixedWriteOperation(async (edit) => {
       const fixed = this.getFixedSpaces()
       if (fixed.personal?.diaryRootConfirmed) throw Error('我的空间已设置，请刷新后重试')
-      return this.commitPersonalRoot(fixed)
+      return this.commitPersonalRoot(fixed, edit)
     })
   }
 
-  private async commitPersonalRoot(fixed: FixedSpaces): Promise<FixedSpaces> {
-    await this.preflightCentralWrite()
-    const root = await this.ensureDefaultWorkspace('', '我的空间', { adoptExisting: true })
+  private async commitPersonalRoot(fixed: FixedSpaces, edit: CentralEdit): Promise<FixedSpaces> {
+    await edit.prepare()
+    const root = await this.initializeDefaultWorkspace(edit, '', '我的空间', {
+      adoptExisting: true,
+    })
     const personal = await this.inspectFixedIdentity(root)
     for (const other of fixedSpaceRefs(fixed)) this.assertIndependent(personal, other)
     const current = await readWorkspaceSettings(root)
@@ -1572,7 +1587,7 @@ export class WorkspaceStateService {
       })
     const next: FixedSpaces = { ...fixed, personal: { ...personal, diaryRootConfirmed: true } }
     delete next.importSuggestion
-    return this.commitFixedSpaces(next)
+    return this.commitFixedSpaces(next, true, edit)
   }
 
   /** Read-only look at a history folder: which diary folder would be copied, and how much. */
@@ -1667,13 +1682,14 @@ export class WorkspaceStateService {
       name: string,
     ) => Promise<void>,
   ): Promise<FixedSpaces> {
-    return this.fixedWriteOperation(async () => {
+    return this.fixedWriteOperation(async (edit) => {
       const fixed = this.getFixedSpaces()
       if (!input.workspacePath && !input.initializeName) throw new Error('请填写公司名称')
       // A broken bound company must never be replaced by an automatically created empty root.
       if (!input.workspacePath && fixed.company)
         throw new Error('已关联公司，请定位原目录或明确选择另一份已有公司')
-      const path = input.workspacePath ?? (await this.ensureDefaultWorkspace('', '我的公司'))
+      const path =
+        input.workspacePath ?? (await this.initializeDefaultWorkspace(edit, '', '我的公司'))
       const company = await this.inspectFixedIdentity(path)
       if (fixed.hub) this.assertIndependent(company, fixed.hub)
       if (fixed.hosts) this.assertIndependent(company, fixed.hosts)
@@ -1692,10 +1708,14 @@ export class WorkspaceStateService {
         )
           throw Error('请先在公司首页明确启用公司，再关联固定入口')
         if (fixed.personal) this.assertIndependent(fixed.personal, company)
-        return this.commitFixedSpaces({
-          ...fixed,
-          company: { ...company, requireCompanyData: !!description },
-        })
+        return this.commitFixedSpaces(
+          {
+            ...fixed,
+            company: { ...company, requireCompanyData: !!description },
+          },
+          true,
+          edit,
+        )
       }
 
       if (!description && !input.initializeName)
@@ -1707,14 +1727,16 @@ export class WorkspaceStateService {
       )
         throw new Error('这是我的空间的目录，不能用作公司；请选择其他目录')
       if (personal) this.assertIndependent(personal, company)
-      if (!description)
+      if (!description) {
+        await edit.prepare()
         await configure(
           { workspacePath: company.workspacePath, workspaceId: company.projectId },
           input.initializeName!,
         )
+      }
       // Check again after the domain operation; an existing company is never configured here.
       await this.inspectFixedIdentity(company.workspacePath, company.projectId)
-      return this.commitFixedSpaces({ ...fixed, personal, company })
+      return this.commitFixedSpaces({ ...fixed, personal, company }, true, edit)
     })
   }
 
@@ -1987,14 +2009,16 @@ export class WorkspaceStateService {
       const workspaceId = getWorkspaceId(workspaceKey, ownerKey)
       return this.trackOperation(
         this.enqueueWorkspaceMutation(workspaceId, async () => {
-          await this.refreshCentralProtection()
           if (
             hasEmbeddedConversations(
               this.state.workspaces[workspaceId]?.sections.agentConversations,
             )
           ) {
             try {
-              await this.migrateAndSaveCentralEmbeddedConversations(undefined, [workspaceId])
+              if (!this.centralReadOnly)
+                await this.commitCentralChange((edit) =>
+                  this.migrateCentralEmbeddedConversations(edit, undefined, [workspaceId]),
+                )
             } catch (error: unknown) {
               console.warn(
                 '[WorkspaceStateService] 读取时重试中央内嵌会话迁移失败，返回只读内嵌会话:',
@@ -2030,12 +2054,15 @@ export class WorkspaceStateService {
         const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
         return this.enqueueWorkspaceMutation(getWorkspaceId(workspacePath, ownerKey), async () => {
           try {
-            const local = await this.getLocalIndexSnapshot(
-              workspacePath,
-              ownerKey,
-              workspaceKey,
-              diagnoseSelection,
-              true,
+            const local = await this.commitCentralChange((edit) =>
+              this.getLocalIndexSnapshot(
+                edit,
+                workspacePath,
+                ownerKey,
+                workspaceKey,
+                diagnoseSelection,
+                true,
+              ),
             )
             const projected = await this.restoreLocalTabs(local.snapshot)
             if (indexOnly) return projected
@@ -2183,7 +2210,9 @@ export class WorkspaceStateService {
     const key = getWorkspaceId(path, ownerKey)
     return this.trackOperation(
       this.enqueueWorkspaceMutation(key, async () => {
-        const local = await this.getLocalIndexSnapshot(path, ownerKey, root, false, true)
+        const local = await this.commitCentralChange((edit) =>
+          this.getLocalIndexSnapshot(edit, path, ownerKey, root, false, true),
+        )
         const section = local.snapshot.sections.agentConversations
         const project = local.storage === 'project'
         return {
@@ -2220,10 +2249,10 @@ export class WorkspaceStateService {
       this.assertCentralStateWritable()
       try {
         const snapshot = await this.trackOperation(
-          this.enqueueWorkspaceMutation(getWorkspaceId(workspaceKey, ownerKey), async () => {
-            await this.preflightCentralWrite()
+          this.enqueueWorkspaceEdit(getWorkspaceId(workspaceKey, ownerKey), async (edit) => {
             if (section === 'agentConversations') {
               return this.setCentralAgentConversationsSection(
+                edit,
                 workspaceKey,
                 ownerKey,
                 value,
@@ -2234,13 +2263,14 @@ export class WorkspaceStateService {
             const protectedValue = this.protectSectionValue(
               current,
               section,
-              (await this.partitionSection(current, section, value)).value,
+              (await this.partitionSection(edit, current, section, value)).value,
             )
             if (isDeepStrictEqual(current.sections[section], protectedValue)) {
               return current
             }
             const next = this.withSection(current, workspaceKey, ownerKey, section, protectedValue)
-            await this.commitCentralSnapshot(next.workspaceId, next)
+            await edit.prepare()
+            edit.state.workspaces[next.workspaceId] = next
             return next
           }),
         )
@@ -2256,9 +2286,10 @@ export class WorkspaceStateService {
     const inputQueueKey = `input:${getWorkspaceId(workspaceKey, ownerKey)}`
     const operation = this.enqueueWorkspaceMutation(inputQueueKey, async () => {
       const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
-      return this.enqueueWorkspaceMutation(getWorkspaceId(workspacePath, ownerKey), async () => {
+      return this.enqueueWorkspaceEdit(getWorkspaceId(workspacePath, ownerKey), async (edit) => {
         if (section === 'agentConversations') {
           return this.setLocalAgentConversationsSection(
+            edit,
             workspacePath,
             ownerKey,
             workspaceKey,
@@ -2266,8 +2297,15 @@ export class WorkspaceStateService {
             options,
           )
         }
-        const local = await this.getLocalIndexSnapshot(workspacePath, ownerKey, workspaceKey, false)
+        const local = await this.getLocalIndexSnapshot(
+          edit,
+          workspacePath,
+          ownerKey,
+          workspaceKey,
+          false,
+        )
         const { snapshot: current, value: partitioned } = await this.partitionSection(
+          edit,
           local.snapshot,
           section,
           value,
@@ -2277,11 +2315,10 @@ export class WorkspaceStateService {
           current === local.snapshot &&
           isDeepStrictEqual(current.sections[section], protectedValue)
         ) {
-          if (local.storage === 'fallback') await this.saveQueue.catch(() => this.saveState())
           return current
         }
         const next = this.withSection(current, workspacePath, ownerKey, section, protectedValue)
-        await this.persistLocalSnapshot(workspacePath, ownerKey, next, local.storage)
+        await this.persistLocalSnapshot(edit, workspacePath, ownerKey, next, local.storage)
         return next
       })
     })
@@ -2310,13 +2347,13 @@ export class WorkspaceStateService {
     if (!workspaceKey || !isAbsolute(workspaceKey)) {
       this.assertCentralStateWritable()
       return this.trackOperation(
-        this.enqueueWorkspaceMutation(getWorkspaceId(workspaceKey, ownerKey), async () => {
-          await this.preflightCentralWrite()
+        this.enqueueWorkspaceEdit(getWorkspaceId(workspaceKey, ownerKey), async (edit) => {
           const current = this.getCentralSnapshot(workspaceKey, ownerKey)
           const browserTabs = removeLegacyBrowserBookmarks(current.sections.browserTabs)
           if (isDeepStrictEqual(current.sections.browserTabs, browserTabs)) return current
           const next = this.withSection(current, workspaceKey, ownerKey, 'browserTabs', browserTabs)
-          await this.commitCentralSnapshot(next.workspaceId, next)
+          await edit.prepare()
+          edit.state.workspaces[next.workspaceId] = next
           return next
         }),
       )
@@ -2326,8 +2363,9 @@ export class WorkspaceStateService {
     return this.trackOperation(
       this.enqueueWorkspaceMutation(inputQueueKey, async () => {
         const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
-        return this.enqueueWorkspaceMutation(getWorkspaceId(workspacePath, ownerKey), async () => {
+        return this.enqueueWorkspaceEdit(getWorkspaceId(workspacePath, ownerKey), async (edit) => {
           const local = await this.getLocalIndexSnapshot(
+            edit,
             workspacePath,
             ownerKey,
             workspaceKey,
@@ -2343,7 +2381,7 @@ export class WorkspaceStateService {
             'browserTabs',
             browserTabs,
           )
-          await this.persistLocalSnapshot(workspacePath, ownerKey, next, local.storage)
+          await this.persistLocalSnapshot(edit, workspacePath, ownerKey, next, local.storage)
           return next
         })
       }),
@@ -2355,13 +2393,12 @@ export class WorkspaceStateService {
     if (!workspaceKey || !isAbsolute(workspaceKey)) {
       const workspaceId = getWorkspaceId(workspaceKey, ownerKey)
       await this.trackOperation(
-        this.enqueueWorkspaceMutation(workspaceId, async () => {
-          await this.preflightCentralWrite()
-          await this.commitCentralSnapshot(workspaceId, null)
-          await rm(this.getCentralConversationsDirPath(workspaceId), {
-            recursive: true,
-            force: true,
-          })
+        this.enqueueWorkspaceEdit(workspaceId, async (edit) => {
+          await edit.prepare()
+          delete edit.state.workspaces[workspaceId]
+          edit.afterCommit.push(() =>
+            rm(this.getCentralConversationsDirPath(workspaceId), { recursive: true, force: true }),
+          )
         }),
       )
       return
@@ -2372,40 +2409,42 @@ export class WorkspaceStateService {
       const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
       const canonicalId = getWorkspaceId(workspacePath, ownerKey)
       const candidateIds = getCandidateCentralWorkspaceIds(workspacePath, ownerKey, workspaceKey)
-      await this.enqueueWorkspaceMutation(canonicalId, async () => {
-        await this.preflightCentralWrite()
-        const context = await this.ensureProjectContext(workspacePath)
+      await this.enqueueWorkspaceEdit(canonicalId, async (edit) => {
+        await edit.prepare()
+        const context = await this.ensureProjectContext(workspacePath, edit)
         for (const id of candidateIds) {
-          delete this.state.workspaces[id]
+          delete edit.state.workspaces[id]
         }
-        this.recordLocalWorkspace(
+        await this.recordLocalWorkspace(
+          edit,
           workspacePath,
           ownerKey,
           Date.now(),
           context.writable ? 'project' : 'fallback',
           context.projectId,
         )
-        await this.saveState()
-        if (context.projectId) {
-          await rm(this.getProjectConversationsDirPath(workspacePath, ownerKey), {
-            recursive: true,
-            force: true,
-          })
-        }
-        for (const id of candidateIds) {
-          await rm(this.getCentralConversationsDirPath(id), {
-            recursive: true,
-            force: true,
-          })
-        }
-        if (context.projectId) {
-          const stateFilePath = getProjectStateFilePath(workspacePath, ownerKey)
-          await Promise.all([
-            rm(stateFilePath, { force: true }),
-            rm(`${stateFilePath}.bak`, { force: true }),
-          ])
-        }
-        if (canonicalId === this.memoryWorkspaceId) this.conversationRevision++
+        edit.afterCommit.push(async () => {
+          if (context.projectId) {
+            await rm(this.getProjectConversationsDirPath(workspacePath, ownerKey), {
+              recursive: true,
+              force: true,
+            })
+          }
+          for (const id of candidateIds) {
+            await rm(this.getCentralConversationsDirPath(id), {
+              recursive: true,
+              force: true,
+            })
+          }
+          if (context.projectId) {
+            const stateFilePath = getProjectStateFilePath(workspacePath, ownerKey)
+            await Promise.all([
+              rm(stateFilePath, { force: true }),
+              rm(`${stateFilePath}.bak`, { force: true }),
+            ])
+          }
+          if (canonicalId === this.memoryWorkspaceId) this.conversationRevision++
+        })
       })
     })
     await this.trackOperation(operation)
@@ -2495,8 +2534,9 @@ export class WorkspaceStateService {
   private getCentralSnapshot(
     workspaceKey?: string | null,
     ownerKey?: string | null,
+    state = this.state,
   ): WorkspaceStateSnapshot {
-    const snapshot = this.state.workspaces[getWorkspaceId(workspaceKey, ownerKey)]
+    const snapshot = state.workspaces[getWorkspaceId(workspaceKey, ownerKey)]
     if (snapshot) {
       if (
         (snapshot.ownerKey || null) !== (ownerKey || null) ||
@@ -2538,48 +2578,19 @@ export class WorkspaceStateService {
     }
   }
 
-  private async migrateAndSaveCentralEmbeddedConversations(
-    sourceFilePath: string = this.loadedCentralSourcePath ?? this.stateFilePath,
-    onlyWorkspaceIds?: Iterable<string>,
-  ): Promise<boolean> {
-    if (this.centralReadOnly) return false
-    const allowed = onlyWorkspaceIds ? new Set(onlyWorkspaceIds) : null
-    const previousSnapshots = new Map<string, WorkspaceStateSnapshot>()
-    for (const [key, snapshot] of Object.entries(this.state.workspaces)) {
-      if (allowed && !allowed.has(key)) continue
-      if (hasEmbeddedConversations(snapshot?.sections?.agentConversations)) {
-        previousSnapshots.set(key, snapshot)
-      }
-    }
-    if (previousSnapshots.size === 0) return false
-    await this.preflightCentralWrite()
-    try {
-      const migrated = await this.migrateCentralEmbeddedConversations(
-        sourceFilePath,
-        previousSnapshots.keys(),
-      )
-      if (!migrated) return false
-      await this.saveState()
-      return true
-    } catch (error) {
-      for (const [key, prev] of previousSnapshots) {
-        this.state.workspaces[key] = prev
-      }
-      throw error
-    }
-  }
-
   private async migrateCentralEmbeddedConversations(
+    edit: CentralEdit,
     sourceFilePath: string = this.loadedCentralSourcePath ?? this.stateFilePath,
     onlyWorkspaceIds?: Iterable<string>,
   ): Promise<boolean> {
     const allowed = onlyWorkspaceIds ? new Set(onlyWorkspaceIds) : null
-    const targets = Object.entries(this.state.workspaces).filter(
+    const targets = Object.entries(edit.state.workspaces).filter(
       ([key, snapshot]) =>
         (!allowed || allowed.has(key)) &&
         hasEmbeddedConversations(snapshot?.sections?.agentConversations),
     )
     if (targets.length === 0) return false
+    await edit.prepare()
 
     const resolvedTargets: Array<{
       key: string
@@ -2619,7 +2630,7 @@ export class WorkspaceStateService {
         allowNullProjectId: true,
       })
       const splitIndex = buildSplitIndexFromEmbeddedAndDisk(target.embedded, disk.conversations)
-      this.state.workspaces[target.key] = {
+      edit.state.workspaces[target.key] = {
         ...target.snapshot,
         sections: {
           ...target.snapshot.sections,
@@ -2898,16 +2909,17 @@ export class WorkspaceStateService {
   }
 
   private async setCentralAgentConversationsSection(
+    edit: CentralEdit,
     workspaceKey: string | null | undefined,
     ownerKey: string | null | undefined,
     value: unknown,
     options?: WorkspaceStateSetSectionOptions,
   ): Promise<WorkspaceStateSnapshot> {
     const workspaceId = getWorkspaceId(workspaceKey, ownerKey)
-    if (hasEmbeddedConversations(this.state.workspaces[workspaceId]?.sections.agentConversations)) {
-      await this.migrateAndSaveCentralEmbeddedConversations(undefined, [workspaceId])
+    if (hasEmbeddedConversations(edit.state.workspaces[workspaceId]?.sections.agentConversations)) {
+      await this.migrateCentralEmbeddedConversations(edit, undefined, [workspaceId])
     }
-    const current = this.getCentralSnapshot(workspaceKey, ownerKey)
+    const current = this.getCentralSnapshot(workspaceKey, ownerKey, edit.state)
     const convDir = this.getCentralConversationsDirPath(workspaceId)
     return this.applyAgentConversationsMutation({
       current,
@@ -2926,22 +2938,22 @@ export class WorkspaceStateService {
         indexChanged,
         previous,
       ) => {
-        await this.preflightCentralWrite()
-        const hasBodyWrites = Object.keys(conversationsToWrite).length > 0
+        if (!Object.keys(conversationsToWrite).length && !deleteTargetId && !indexChanged)
+          return null
+        await edit.prepare()
         for (const [convId, conv] of Object.entries(conversationsToWrite)) {
           await writeConversationBody(convDir, convId, null, conv, previous?.[convId])
         }
-        if (!hasBodyWrites && !deleteTargetId && !indexChanged) return null
-        await this.commitCentralSnapshot(nextIndexSnapshot.workspaceId, nextIndexSnapshot)
-        const deletedFromDisk = deleteTargetId
-          ? await deleteConversationBody(convDir, deleteTargetId)
-          : false
-        return { source: 'central', deletedFromDisk }
+        edit.state.workspaces[nextIndexSnapshot.workspaceId] = nextIndexSnapshot
+        if (deleteTargetId)
+          edit.afterCommit.push(() => deleteConversationBody(convDir, deleteTargetId))
+        return { source: 'central', deletedFromDisk: Boolean(deleteTargetId) }
       },
     })
   }
 
   private async setLocalAgentConversationsSection(
+    edit: CentralEdit,
     workspacePath: string,
     ownerKey: string | null | undefined,
     legacyWorkspaceKey: string,
@@ -2949,6 +2961,7 @@ export class WorkspaceStateService {
     options?: WorkspaceStateSetSectionOptions,
   ): Promise<WorkspaceStateSnapshot> {
     const local = await this.getLocalIndexSnapshot(
+      edit,
       workspacePath,
       ownerKey,
       legacyWorkspaceKey,
@@ -2981,7 +2994,6 @@ export class WorkspaceStateService {
         indexChanged,
         previous,
       ) => {
-        await this.preflightCentralWrite()
         const hasBodyWrites = Object.keys(conversationsToWrite).length > 0
         if (useProjectDir && local.projectId) {
           try {
@@ -2997,31 +3009,23 @@ export class WorkspaceStateService {
                 previous?.[convId],
               )
             }
+            if (!hasBodyWrites && !deleteTargetId && !indexChanged) return null
+            await writeProjectSnapshot(workspacePath, ownerKey, local.projectId, nextIndexSnapshot)
             const deletedFromDisk = deleteTargetId
               ? await deleteConversationBody(convDir, deleteTargetId)
               : false
-            if (!hasBodyWrites && !deletedFromDisk && !indexChanged) {
-              return null
-            }
-            await writeProjectSnapshot(workspacePath, ownerKey, local.projectId, nextIndexSnapshot)
-            const indexTouched = this.recordLocalWorkspace(
-              workspacePath,
-              ownerKey,
-              nextIndexSnapshot.updatedAt,
-              'project',
-              local.projectId,
-            )
-            if (indexTouched) await this.saveState()
             return { source: 'project-primary', deletedFromDisk }
           } catch (error: unknown) {
             console.warn('[WorkspaceStateService] 项目目录不可写，切换到全局 fallback:', error)
           }
-
-          this.assertCentralStateWritable()
-          const fallbackDir = this.getCentralConversationsDirPath(workspaceId)
+        }
+        if (!hasBodyWrites && !deleteTargetId && !indexChanged) return null
+        await edit.prepare()
+        const fallbackDir = this.getCentralConversationsDirPath(workspaceId)
+        let copyIncomplete = false
+        if (useProjectDir) {
           const excluded = new Set(Object.keys(conversationsToWrite))
           if (deleteTargetId) excluded.add(deleteTargetId)
-          let copyIncomplete = false
           try {
             const copyResult = await this.copyConversationsToDir(
               convDir,
@@ -3032,7 +3036,7 @@ export class WorkspaceStateService {
               { allowNullProjectId: true },
               excluded,
             )
-            if (copyResult.hasSourceFailures) copyIncomplete = true
+            copyIncomplete = copyResult.hasSourceFailures
           } catch (copyError: unknown) {
             copyIncomplete = true
             console.warn(
@@ -3040,58 +3044,35 @@ export class WorkspaceStateService {
               copyError,
             )
           }
-          for (const [convId, conv] of Object.entries(conversationsToWrite)) {
-            await writeConversationBody(fallbackDir, convId, local.projectId, conv)
-          }
-          const deletedFromFallback = deleteTargetId
-            ? await deleteConversationBody(fallbackDir, deleteTargetId)
-            : false
-          const fallbackSnapshot = copyIncomplete
-            ? preserveIndexOrderOnIncompleteCopy(nextIndexSnapshot, previousOrder, deleteTargetId)
-            : nextIndexSnapshot
-          this.state.workspaces[workspaceId] = fallbackSnapshot
-          this.recordLocalWorkspace(
-            workspacePath,
-            ownerKey,
-            fallbackSnapshot.updatedAt,
-            'fallback',
-            local.projectId,
-          )
-          await this.saveState()
-          return {
-            source: 'fallback',
-            deletedFromDisk: deletedFromFallback || Boolean(deleteTargetId),
-            persistedSnapshot: fallbackSnapshot,
-          }
         }
-
-        this.assertCentralStateWritable()
-        const fallbackDir = this.getCentralConversationsDirPath(workspaceId)
         for (const [convId, conv] of Object.entries(conversationsToWrite)) {
           await writeConversationBody(
             fallbackDir,
             convId,
             local.projectId,
             conv,
-            previous?.[convId],
+            useProjectDir ? undefined : previous?.[convId],
           )
         }
-        const deletedFromDisk = deleteTargetId
-          ? await deleteConversationBody(fallbackDir, deleteTargetId)
-          : false
-        if (!hasBodyWrites && !deletedFromDisk && !indexChanged) {
-          return null
-        }
-        this.state.workspaces[workspaceId] = nextIndexSnapshot
-        this.recordLocalWorkspace(
+        if (deleteTargetId)
+          edit.afterCommit.push(() => deleteConversationBody(fallbackDir, deleteTargetId))
+        const fallbackSnapshot = copyIncomplete
+          ? preserveIndexOrderOnIncompleteCopy(nextIndexSnapshot, previousOrder, deleteTargetId)
+          : nextIndexSnapshot
+        edit.state.workspaces[workspaceId] = fallbackSnapshot
+        await this.recordLocalWorkspace(
+          edit,
           workspacePath,
           ownerKey,
-          nextIndexSnapshot.updatedAt,
+          fallbackSnapshot.updatedAt,
           'fallback',
           local.projectId,
         )
-        await this.saveState()
-        return { source: 'fallback', deletedFromDisk }
+        return {
+          source: 'fallback',
+          deletedFromDisk: Boolean(deleteTargetId),
+          persistedSnapshot: fallbackSnapshot,
+        }
       },
     })
   }
@@ -3430,14 +3411,15 @@ export class WorkspaceStateService {
   }
 
   private async getLocalIndexSnapshot(
+    edit: CentralEdit,
     workspacePath: string,
     ownerKey?: string | null,
     legacyWorkspaceKey?: string,
     diagnoseSelection = true,
     allowReadOnlyEmbeddedFallback = false,
   ): Promise<LocalIndexSnapshotRead> {
-    const context = await this.ensureProjectContext(workspacePath)
-    if (!allowReadOnlyEmbeddedFallback) this.assertCentralStateWritable()
+    const context = await this.ensureProjectContext(workspacePath, edit)
+    if (!allowReadOnlyEmbeddedFallback && this.centralReadOnly) this.assertCentralStateWritable()
     const canonicalId = getWorkspaceId(workspacePath, ownerKey)
     const candidateIds = getCandidateCentralWorkspaceIds(
       workspacePath,
@@ -3447,15 +3429,15 @@ export class WorkspaceStateService {
 
     const sources = this.stateLoadError
       ? []
-      : candidateIds.filter((id) => this.state.workspaces[id])
+      : candidateIds.filter((id) => edit.state.workspaces[id])
     if (sources.length > 1) throw Error('存在多个旧工作空间快照，已保留原件')
     const source = sources[0]
     // Old recovery scripts encoded the unowned bucket using an empty
     // prefix. Only accept an alias with one consistent registration.
-    const entries = candidateIds.flatMap((id) => this.state.localWorkspaces[id] ?? [])
+    const entries = candidateIds.flatMap((id) => edit.state.localWorkspaces[id] ?? [])
     const fallbackEntry = source ? entries[0] : undefined
     if (source) {
-      const snapshot = this.state.workspaces[source]!
+      const snapshot = edit.state.workspaces[source]!
       const verified =
         fallbackEntry &&
         entries.every(
@@ -3484,8 +3466,10 @@ export class WorkspaceStateService {
         })
         throw Error('旧工作空间快照缺少可靠绑定或项目已变化，已保留原件并暂停写回')
       }
-      if (context.projectId && context.writable)
+      if (context.projectId && context.writable) {
+        await edit.prepare()
         await this.preserveFallback(source, snapshot, fallbackEntry)
+      }
     }
 
     const projectRead = context.projectId
@@ -3498,7 +3482,7 @@ export class WorkspaceStateService {
       : null
     // Leave both verified sources in place. No splitting, merging, repair or registration.
     if (this.centralReadOnly) {
-      const fallback = source && this.state.workspaces[source]
+      const fallback = source && edit.state.workspaces[source]
       if (projectRead && (!fallback || projectRead.snapshot.updatedAt > fallback.updatedAt)) {
         return {
           snapshot: normalizeSnapshot(projectRead.snapshot, ownerKey, workspacePath),
@@ -3522,14 +3506,15 @@ export class WorkspaceStateService {
         let currentSnapshot = normalizeSnapshot(projectRead.snapshot, ownerKey, workspacePath)
 
         if (!this.stateLoadError) {
-          const matchedFallbackId = candidateIds.find((id) => Boolean(this.state.workspaces[id]))
+          const matchedFallbackId = candidateIds.find((id) => Boolean(edit.state.workspaces[id]))
           const pendingFallback = matchedFallbackId
-            ? this.state.workspaces[matchedFallbackId]
+            ? edit.state.workspaces[matchedFallbackId]
             : undefined
           if (pendingFallback) {
             if (context.writable) {
               try {
                 currentSnapshot = await this.mergeCentralFallbackIntoProject(
+                  edit,
                   workspacePath,
                   ownerKey,
                   context.projectId,
@@ -3539,14 +3524,6 @@ export class WorkspaceStateService {
                   fallbackEntry?.projectId ?? null,
                   projectRead.sourceFilePath,
                 )
-                const changed = this.recordLocalWorkspace(
-                  workspacePath,
-                  ownerKey,
-                  currentSnapshot.updatedAt,
-                  'project',
-                  context.projectId,
-                )
-                if (changed) await this.saveState()
                 return {
                   snapshot: currentSnapshot,
                   storage: 'project',
@@ -3565,7 +3542,7 @@ export class WorkspaceStateService {
             ) {
               try {
                 if (hasEmbeddedConversations(pendingFallback.sections.agentConversations)) {
-                  await this.migrateAndSaveCentralEmbeddedConversations(undefined, candidateIds)
+                  await this.migrateCentralEmbeddedConversations(edit, undefined, candidateIds)
                 }
                 if (hasEmbeddedConversations(currentSnapshot.sections.agentConversations)) {
                   await this.writeEmbeddedConversationsToDir(
@@ -3588,8 +3565,8 @@ export class WorkspaceStateService {
                   preserveSourceDir = copyResult.hasSourceFailures
                 }
                 const latestFallback =
-                  (matchedFallbackId ? this.state.workspaces[matchedFallbackId] : undefined) ??
-                  this.state.workspaces[canonicalId] ??
+                  (matchedFallbackId ? edit.state.workspaces[matchedFallbackId] : undefined) ??
+                  edit.state.workspaces[canonicalId] ??
                   pendingFallback
                 const normalizedFallback = normalizeSnapshot(
                   latestFallback,
@@ -3597,14 +3574,16 @@ export class WorkspaceStateService {
                   workspacePath,
                 )
                 if (matchedFallbackId && matchedFallbackId !== canonicalId) {
-                  this.state.workspaces[canonicalId] = normalizedFallback
-                  delete this.state.workspaces[matchedFallbackId]
-                  await this.saveState()
+                  edit.state.workspaces[canonicalId] = normalizedFallback
+                  delete edit.state.workspaces[matchedFallbackId]
+
                   if (!preserveSourceDir) {
-                    await rm(this.getCentralConversationsDirPath(matchedFallbackId), {
-                      recursive: true,
-                      force: true,
-                    })
+                    edit.afterCommit.push(() =>
+                      rm(this.getCentralConversationsDirPath(matchedFallbackId), {
+                        recursive: true,
+                        force: true,
+                      }),
+                    )
                   }
                 }
                 return {
@@ -3634,6 +3613,7 @@ export class WorkspaceStateService {
         let unmigratedEmbedded = false
         if (hasEmbeddedConversations(currentSnapshot.sections.agentConversations)) {
           const migrated = await this.migrateProjectEmbeddedConversations(
+            edit,
             workspacePath,
             ownerKey,
             context.projectId,
@@ -3654,22 +3634,15 @@ export class WorkspaceStateService {
         }
 
         if (!unmigratedEmbedded) {
-          const changed = this.recordLocalWorkspace(
+          await this.recordLocalWorkspace(
+            edit,
             workspacePath,
             ownerKey,
             currentSnapshot.updatedAt,
             'project',
             context.projectId,
+            diagnoseSelection,
           )
-          if (changed) {
-            if (allowReadOnlyEmbeddedFallback) {
-              await this.saveState().catch((saveError: unknown) => {
-                console.warn('[WorkspaceStateService] 读取项目快照时更新中央索引失败:', saveError)
-              })
-            } else {
-              await this.saveState()
-            }
-          }
         }
         return {
           snapshot: currentSnapshot,
@@ -3684,14 +3657,14 @@ export class WorkspaceStateService {
     if (!context.projectId) this.assertCentralStateAvailable()
 
     const matchedLegacyId = !this.stateLoadError
-      ? candidateIds.find((id) => Boolean(this.state.workspaces[id]))
+      ? candidateIds.find((id) => Boolean(edit.state.workspaces[id]))
       : undefined
-    const legacy = matchedLegacyId ? this.state.workspaces[matchedLegacyId] : undefined
+    const legacy = matchedLegacyId ? edit.state.workspaces[matchedLegacyId] : undefined
     if (legacy) {
       let centralMigrationFailed = false
       if (hasEmbeddedConversations(legacy.sections.agentConversations)) {
         try {
-          await this.migrateAndSaveCentralEmbeddedConversations(undefined, candidateIds)
+          await this.migrateCentralEmbeddedConversations(edit, undefined, candidateIds)
         } catch (error: unknown) {
           if (!allowReadOnlyEmbeddedFallback) throw error
           centralMigrationFailed = true
@@ -3703,8 +3676,8 @@ export class WorkspaceStateService {
         }
       }
       const refreshedLegacy =
-        (matchedLegacyId ? this.state.workspaces[matchedLegacyId] : undefined) ??
-        this.state.workspaces[canonicalId] ??
+        (matchedLegacyId ? edit.state.workspaces[matchedLegacyId] : undefined) ??
+        edit.state.workspaces[canonicalId] ??
         legacy
       const normalized = normalizeSnapshot(refreshedLegacy, ownerKey, workspacePath)
 
@@ -3737,22 +3710,22 @@ export class WorkspaceStateService {
               : normalized
           await writeProjectSnapshot(workspacePath, ownerKey, context.projectId, snapshotToWrite)
           for (const id of candidateIds) {
-            delete this.state.workspaces[id]
+            delete edit.state.workspaces[id]
           }
-          this.recordLocalWorkspace(
+          await this.recordLocalWorkspace(
+            edit,
             workspacePath,
             ownerKey,
             snapshotToWrite.updatedAt,
             'project',
             context.projectId,
           )
-          await this.saveState()
+
           for (const id of candidateIds) {
             if (dirsWithSourceFailures.has(id)) continue
-            await rm(this.getCentralConversationsDirPath(id), {
-              recursive: true,
-              force: true,
-            })
+            edit.afterCommit.push(() =>
+              rm(this.getCentralConversationsDirPath(id), { recursive: true, force: true }),
+            )
           }
           return {
             snapshot: snapshotToWrite,
@@ -3774,6 +3747,7 @@ export class WorkspaceStateService {
         }
       }
 
+      await edit.prepare()
       const dirsWithSourceFailures = new Set<string>()
       for (const id of candidateIds) {
         if (id === canonicalId) continue
@@ -3787,24 +3761,24 @@ export class WorkspaceStateService {
         )
         if (copyResult.hasSourceFailures) dirsWithSourceFailures.add(id)
       }
-      this.state.workspaces[canonicalId] = normalized
+      edit.state.workspaces[canonicalId] = normalized
       for (const id of candidateIds) {
-        if (id !== canonicalId) delete this.state.workspaces[id]
+        if (id !== canonicalId) delete edit.state.workspaces[id]
       }
-      this.recordLocalWorkspace(
+      await this.recordLocalWorkspace(
+        edit,
         workspacePath,
         ownerKey,
         normalized.updatedAt,
         'fallback',
         context.projectId,
       )
-      await this.saveState()
+
       for (const id of candidateIds) {
         if (id === canonicalId || dirsWithSourceFailures.has(id)) continue
-        await rm(this.getCentralConversationsDirPath(id), {
-          recursive: true,
-          force: true,
-        })
+        edit.afterCommit.push(() =>
+          rm(this.getCentralConversationsDirPath(id), { recursive: true, force: true }),
+        )
       }
       return {
         snapshot: normalized,
@@ -3816,22 +3790,14 @@ export class WorkspaceStateService {
 
     const empty = createEmptySnapshot(workspacePath, ownerKey)
     const storage = context.writable && context.projectId ? 'project' : 'fallback'
-    const changed = this.recordLocalWorkspace(
+    await this.recordLocalWorkspace(
+      edit,
       workspacePath,
       ownerKey,
       empty.updatedAt,
       storage,
       context.projectId,
     )
-    if (changed) {
-      if (allowReadOnlyEmbeddedFallback) {
-        await this.saveState().catch((saveError: unknown) => {
-          console.warn('[WorkspaceStateService] 读取空项目快照时更新中央索引失败:', saveError)
-        })
-      } else {
-        await this.saveState()
-      }
-    }
     return {
       snapshot: empty,
       storage,
@@ -3841,6 +3807,7 @@ export class WorkspaceStateService {
   }
 
   private async migrateProjectEmbeddedConversations(
+    edit: CentralEdit,
     workspacePath: string,
     ownerKey: string | null | undefined,
     projectId: string,
@@ -3879,10 +3846,8 @@ export class WorkspaceStateService {
     } catch (error: unknown) {
       console.warn('[WorkspaceStateService] 项目会话拆分迁移不可写，切换到中央 fallback:', error)
       const workspaceId = getWorkspaceId(workspacePath, ownerKey)
-      const previousCentralSnapshot = this.state.workspaces[workspaceId]
-      const previousLocalEntry = this.state.localWorkspaces[workspaceId]
       try {
-        this.assertCentralStateWritable()
+        await edit.prepare()
         const centralConvDir = this.getCentralConversationsDirPath(workspaceId)
         let copyIncomplete = false
         try {
@@ -3918,27 +3883,18 @@ export class WorkspaceStateService {
             agentConversations: splitIndex,
           },
         }
-        this.state.workspaces[workspaceId] = migratedSnapshot
-        this.recordLocalWorkspace(
+        edit.state.workspaces[workspaceId] = migratedSnapshot
+        await this.recordLocalWorkspace(
+          edit,
           workspacePath,
           ownerKey,
           migratedSnapshot.updatedAt,
           'fallback',
           projectId,
         )
-        await this.saveState()
+
         return { snapshot: migratedSnapshot, storage: 'fallback' }
       } catch (fallbackError: unknown) {
-        if (previousCentralSnapshot === undefined) {
-          delete this.state.workspaces[workspaceId]
-        } else {
-          this.state.workspaces[workspaceId] = previousCentralSnapshot
-        }
-        if (previousLocalEntry === undefined) {
-          delete this.state.localWorkspaces[workspaceId]
-        } else {
-          this.state.localWorkspaces[workspaceId] = previousLocalEntry
-        }
         if (!allowReadOnlyEmbeddedFallback) throw fallbackError
         console.warn(
           '[WorkspaceStateService] 项目内嵌会话迁移至中央 fallback 也失败，返回只读内嵌会话:',
@@ -3958,6 +3914,7 @@ export class WorkspaceStateService {
   }
 
   private async mergeCentralFallbackIntoProject(
+    edit: CentralEdit,
     workspacePath: string,
     ownerKey: string | null | undefined,
     projectId: string,
@@ -3967,6 +3924,7 @@ export class WorkspaceStateService {
     fallbackProjectId: string | null,
     projectSourceFilePath?: string,
   ): Promise<WorkspaceStateSnapshot> {
+    await edit.prepare()
     const projectConvDir = this.getProjectConversationsDirPath(workspacePath, ownerKey)
     if (hasEmbeddedConversations(projectSnapshot.sections.agentConversations)) {
       const embedded = projectSnapshot.sections.agentConversations
@@ -3994,8 +3952,8 @@ export class WorkspaceStateService {
     }
 
     if (hasEmbeddedConversations(centralSnapshot.sections.agentConversations)) {
-      await this.migrateAndSaveCentralEmbeddedConversations(undefined, candidateIds)
-      const refreshed = candidateIds.map((id) => this.state.workspaces[id]).find(Boolean)
+      await this.migrateCentralEmbeddedConversations(edit, undefined, candidateIds)
+      const refreshed = candidateIds.map((id) => edit.state.workspaces[id]).find(Boolean)
       if (refreshed) centralSnapshot = refreshed
     }
 
@@ -4065,53 +4023,46 @@ export class WorkspaceStateService {
     }
     await writeProjectSnapshot(workspacePath, ownerKey, projectId, mergedSnapshot)
     for (const id of candidateIds) {
-      delete this.state.workspaces[id]
+      delete edit.state.workspaces[id]
     }
-    this.recordLocalWorkspace(
+    await this.recordLocalWorkspace(
+      edit,
       workspacePath,
       ownerKey,
       mergedSnapshot.updatedAt,
       'project',
       projectId,
     )
-    await this.saveState()
+
     for (const id of candidateIds) {
       if (dirsWithSourceFailures.has(id)) continue
-      await rm(this.getCentralConversationsDirPath(id), {
-        recursive: true,
-        force: true,
-      })
+      edit.afterCommit.push(() =>
+        rm(this.getCentralConversationsDirPath(id), { recursive: true, force: true }),
+      )
     }
     return mergedSnapshot
   }
 
   private async persistLocalSnapshot(
+    edit: CentralEdit,
     workspacePath: string,
     ownerKey: string | null | undefined,
     snapshot: WorkspaceStateSnapshot,
     previousStorage?: 'project' | 'fallback',
   ): Promise<'project-primary' | 'fallback'> {
-    const context = await this.ensureProjectContext(workspacePath)
+    const context = await this.ensureProjectContext(workspacePath, edit)
     const workspaceId = getWorkspaceId(workspacePath, ownerKey)
 
     if (context.projectId && context.writable) {
       try {
         await writeProjectSnapshot(workspacePath, ownerKey, context.projectId, snapshot)
-        const indexChanged = this.recordLocalWorkspace(
-          workspacePath,
-          ownerKey,
-          snapshot.updatedAt,
-          'project',
-          context.projectId,
-        )
-        if (indexChanged) await this.saveState()
         return 'project-primary'
       } catch (error: unknown) {
         console.warn('[WorkspaceStateService] 项目目录不可写，切换到全局 fallback:', error)
       }
     }
 
-    this.assertCentralStateWritable()
+    await edit.prepare()
     if (previousStorage === 'project' && snapshot.sections.agentConversations !== undefined) {
       await this.copyConversationsToDir(
         this.getProjectConversationsDirPath(workspacePath, ownerKey),
@@ -4127,15 +4078,16 @@ export class WorkspaceStateService {
         )
       })
     }
-    this.state.workspaces[workspaceId] = snapshot
-    this.recordLocalWorkspace(
+    edit.state.workspaces[workspaceId] = snapshot
+    await this.recordLocalWorkspace(
+      edit,
       workspacePath,
       ownerKey,
       snapshot.updatedAt,
       'fallback',
       context.projectId,
     )
-    await this.saveState()
+
     return 'fallback'
   }
 
@@ -4342,14 +4294,15 @@ export class WorkspaceStateService {
       throw Error('项目身份已变化或暂不可读，已拒绝原操作')
   }
 
-  private async ensureProjectContext(workspacePath: string): Promise<ProjectContext> {
-    // Even a read may otherwise repair a manifest or migrate a fallback.
-    await this.refreshCentralProtection()
+  private async ensureProjectContext(
+    workspacePath: string,
+    edit?: CentralEdit,
+  ): Promise<ProjectContext> {
     const disk = workspaceDirectoryIdentity(workspacePath)
     const previous = this.roots.get(workspacePath)
     if (!disk || (previous && previous.disk !== disk))
       throw Error('项目目录已被替换或不可用，已保留原记录')
-    const context = await this.resolveProjectContext(workspacePath)
+    const context = await this.resolveProjectContext(workspacePath, edit)
     const bound = this.roots.get(workspacePath)
     if (
       workspaceDirectoryIdentity(workspacePath) !== disk ||
@@ -4360,7 +4313,10 @@ export class WorkspaceStateService {
     return context
   }
 
-  private async resolveProjectContext(workspacePath: string): Promise<ProjectContext> {
+  private async resolveProjectContext(
+    workspacePath: string,
+    edit?: CentralEdit,
+  ): Promise<ProjectContext> {
     const manifestPath = join(workspacePath, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE)
     const manifestResult = await readProjectManifest(manifestPath, !this.centralReadOnly)
     let manifest = manifestResult.status === 'ok' ? manifestResult.value : null
@@ -4406,6 +4362,7 @@ export class WorkspaceStateService {
         if (this.roots.get(workspacePath)?.projectId)
           throw Error('原项目身份文件缺失，已保留原记录')
         if (this.centralReadOnly) return { workspacePath, projectId: null, writable: false }
+        await edit?.prepare()
         manifest = {
           version: PROJECT_FILE_VERSION,
           projectId: randomUUID(),
@@ -4426,6 +4383,7 @@ export class WorkspaceStateService {
     )
     if (conflictingPath) {
       if (this.centralReadOnly) throw Error('空间身份冲突，已暂停写回')
+      await edit?.prepare()
       const forkedManifest: ProjectManifest = {
         version: PROJECT_FILE_VERSION,
         projectId: randomUUID(),
@@ -4597,31 +4555,34 @@ export class WorkspaceStateService {
     throw new Error('项目状态及备份均不可读取', { cause: error?.error })
   }
 
-  private recordLocalWorkspace(
+  private async recordLocalWorkspace(
+    edit: CentralEdit,
     workspacePath: string,
     ownerKey: string | null | undefined,
     updatedAt: number,
     storage: 'project' | 'fallback',
     projectId: string | null,
-  ): boolean {
+    refreshTimestamp = true,
+  ) {
+    if (this.stateLoadError && storage === 'project') return
     const normalizedOwnerKey = ownerKey || null
     let changed = false
 
     if (projectId) {
-      for (const [id, entry] of Object.entries(this.state.localWorkspaces)) {
+      for (const [id, entry] of Object.entries(edit.state.localWorkspaces)) {
         if (
           entry.projectId === projectId &&
           entry.ownerKey === normalizedOwnerKey &&
           entry.workspacePath !== workspacePath
         ) {
-          delete this.state.localWorkspaces[id]
+          delete edit.state.localWorkspaces[id]
           changed = true
         }
       }
     }
 
     const id = getWorkspaceId(workspacePath, ownerKey)
-    const previous = this.state.localWorkspaces[id]
+    const previous = edit.state.localWorkspaces[id]
     const next: WorkspaceStateIndexEntry = {
       workspaceKey: workspacePath,
       workspacePath,
@@ -4642,10 +4603,15 @@ export class WorkspaceStateService {
       previous.projectId !== next.projectId
     const shouldPersistTouch =
       !previous || Math.abs(next.updatedAt - previous.updatedAt) >= INDEX_TOUCH_INTERVAL_MS
-    if (JSON.stringify(previous) !== JSON.stringify(next)) {
-      this.state.localWorkspaces[id] = next
+    // Refresh recency on opening a project, never on every keystroke in a registered one.
+    if (changed || structuralChange || (refreshTimestamp && shouldPersistTouch)) {
+      await edit.prepare()
+      edit.state.localWorkspaces[id] = next
     }
-    return changed || structuralChange || shouldPersistTouch
+  }
+
+  private enqueueWorkspaceEdit<T>(key: string, change: (edit: CentralEdit) => Promise<T>) {
+    return this.enqueueWorkspaceMutation(key, () => this.commitCentralChange(change))
   }
 
   private enqueueWorkspaceMutation<T>(key: string, task: () => Promise<T>): Promise<T> {
@@ -4672,35 +4638,54 @@ export class WorkspaceStateService {
     return this.state.version > CURRENT_FILE_VERSION || !!this.centralWriteError
   }
 
-  private commitCentralSnapshot(id: string, next: WorkspaceStateSnapshot | null) {
-    return this.commitCentralChange((state) => {
-      if (next) state.workspaces[id] = next
-      else delete state.workspaces[id]
-    })
-  }
-
-  // Apply only the selected entry after persistence. Other workspace queues may
-  // have updated unrelated entries during the write. Never mutate nested values.
-  private async commitCentralChange(apply: (state: WorkspaceStateFile) => void) {
-    this.saveQueue = this.saveQueue
+  // A delta runs once against the latest committed partitions. prepare is lazy:
+  // project-only work and unchanged projections never read the central file.
+  private commitCentralChange<T>(change: (edit: CentralEdit) => Promise<T>): Promise<T> {
+    let writing = false
+    const operation = this.saveQueue
       .catch(() => {})
       .then(async () => {
-        const draft = {
+        const state = {
           ...this.state,
           workspaces: { ...this.state.workspaces },
+          localWorkspaces: { ...this.state.localWorkspaces },
           localExternalTabs: this.state.localExternalTabs && { ...this.state.localExternalTabs },
         }
-        apply(draft)
-        await this.writeStateFile(draft)
-        apply(this.state)
+        let source: Buffer | null | undefined
+        const edit: CentralEdit = {
+          state,
+          afterCommit: [],
+          prepare: async () => {
+            this.assertCentralStateWritable()
+            if (source === undefined) {
+              try {
+                source = await readCentralWriteSource(this.stateFilePath)
+              } catch (error) {
+                if (error instanceof FutureWorkspaceStateError) this.centralWriteError = error
+                throw error
+              }
+            }
+          },
+        }
+        const result = await change(edit)
+        if (source !== undefined) {
+          writing = true
+          await writeStateFile(this.stateFilePath, state, source)
+          writing = false
+          this.state = state
+          for (const finish of edit.afterCommit) await finish()
+        }
+        return result
       })
-    await this.saveQueue
-  }
-
-  private async saveState(): Promise<void> {
-    if (this.stateLoadError) return
-    this.saveQueue = this.saveQueue.catch(() => {}).then(() => this.writeStateFile())
-    await this.saveQueue
+    // Only a failed disk commit belongs to flush. Validation errors go to their caller.
+    this.saveQueue = operation.then(
+      () => {},
+      (error) => {
+        if (writing) throw error
+      },
+    )
+    void this.saveQueue.catch(() => {})
+    return operation
   }
 
   private assertCentralStateAvailable(): void {
@@ -4711,33 +4696,6 @@ export class WorkspaceStateService {
     this.assertCentralStateAvailable()
     assertSupportedVersion(this.state.version)
     if (this.centralWriteError) throw this.centralWriteError
-  }
-
-  private async refreshCentralProtection() {
-    if (this.stateLoadError || this.centralReadOnly) return
-    try {
-      await this.preflightCentralWrite()
-    } catch (error) {
-      // Reads can continue using the existing projection after a write barrier.
-      if (!(error instanceof FutureWorkspaceStateError)) throw error
-    }
-  }
-
-  private async preflightCentralWrite() {
-    this.assertCentralStateWritable()
-    await readCentralWriteSource(this.stateFilePath).catch((error) =>
-      this.rejectCentralWrite(error),
-    )
-  }
-
-  private rejectCentralWrite(error: unknown): never {
-    if (error instanceof FutureWorkspaceStateError) this.centralWriteError = error
-    throw error
-  }
-
-  private async writeStateFile(state: WorkspaceStateFile = this.state): Promise<void> {
-    this.assertCentralStateWritable()
-    await writeStateFile(this.stateFilePath, state).catch((error) => this.rejectCentralWrite(error))
   }
 }
 

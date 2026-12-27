@@ -58,38 +58,49 @@ beforeEach(() => {
 })
 afterEach(() => {
   useToastStore.setState(useToastStore.getInitialState())
+  refreshSettings.mockReset()
   vi.clearAllMocks()
   vi.unstubAllGlobals()
 })
-it('activates the company from the menu without forcing a home tab', async () => {
+it('opens the company home from the menu after refreshing settings', async () => {
   await run('/company')
   expect(openRecentWorkspace).toHaveBeenCalledOnce()
   expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual({
     kind: 'local',
     path: '/company',
   })
-  expect(refreshSettings).not.toHaveBeenCalled()
+  expect(refreshSettings).toHaveBeenCalledBefore(vi.mocked(showWorkspaceHome))
+  expect(showWorkspaceHome).toHaveBeenCalledExactlyOnceWith({ kind: 'local', path: '/company' })
+})
+it('reports failed menu refresh without revealing the company home', async () => {
+  refreshSettings.mockRejectedValueOnce(Error('refresh failed'))
+  await run('/company')
+  expect(show).toHaveBeenCalledExactlyOnceWith('Error: refresh failed', 'error')
   expect(showWorkspaceHome).not.toHaveBeenCalled()
 })
-it('keeps same-company settings when an earlier home refresh finishes', async () => {
-  let release!: () => void
-  refreshSettings.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        release = resolve
-      }),
-  )
-  const first = openCompanySpaceHome()
-  await vi.waitFor(() => expect(refreshSettings).toHaveBeenCalledOnce())
-  await run('/company', 'project.settings')
-  release()
-  expect(await first).toBe(false)
-  expect(showWorkspaceHome).toHaveBeenCalledExactlyOnceWith(
-    { kind: 'local', path: '/company' },
-    'user',
-    'workspace',
-  )
-})
+it.each(['menu', 'strip'])(
+  'keeps same-company settings when an earlier %s home refresh finishes',
+  async (entry) => {
+    let release!: () => void
+    refreshSettings.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    const first = entry === 'menu' ? run('/company') : openCompanySpaceHome()
+    await vi.waitFor(() => expect(refreshSettings).toHaveBeenCalledOnce())
+    await run('/company', 'project.settings')
+    release()
+    if (entry === 'strip') expect(await first).toBe(false)
+    else await first
+    expect(showWorkspaceHome).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'local', path: '/company' },
+      'user',
+      'workspace',
+    )
+  },
+)
 it('refreshes settings before revealing the company home', async () => {
   expect(await openCompanySpaceHome()).toBe(true)
   expect(refreshSettings).toHaveBeenCalledBefore(vi.mocked(showWorkspaceHome))

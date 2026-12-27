@@ -104,6 +104,111 @@ async function coldDevice() {
   }
 }
 
+it('isolates startup catch-up from timer wakes while keeping reminders and later tasks', async () => {
+  let now = Date.parse('2026-07-29T00:00:00Z')
+  const run = vi.fn(async () => ({
+    artifact: { relativePath: 'docs/周报/once.md', bytes: 8, sha256: 'b'.repeat(64) },
+  }))
+  const service = createService({ run, cancel: vi.fn() }, () => now)
+  await service.load()
+  const save = async (runAt: number) =>
+    (
+      await service.save({
+        ...createInput(true),
+        schedule: { kind: 'once', runAt, timezone: 'UTC' },
+        outputPolicy: { directory: 'docs/周报', fileNameTemplate: 'once.md', mode: 'create-only' },
+      })
+    ).task!.definition.id
+  const expired = await save(now + 1000)
+  const later = await save(now + 61000)
+  now += 59000
+  const store = service['definitionStore']
+  const read = store.readDefinition.bind(store)
+  let resume!: () => void, entered!: () => void
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  const reading = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  const spy = vi.spyOn(store, 'readDefinition').mockImplementationOnce(async (...args) => {
+    entered()
+    await gate
+    return read(...args)
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const send = vi.spyOn(service.reminders.notifications, 'send').mockReturnValue('已请求')
+  await service.reminders.start()
+  const raw = renderReminder({
+    cclink: 'reminder/1',
+    id: randomUUID(),
+    title: '作息',
+    timezone: 'Asia/Shanghai',
+    rows: [{ id: '1', rule: '每天 08:01', text: '喝水' }],
+  })
+  expect(await service.reminders.command({ action: 'create', scope: null, raw })).toMatchObject({
+    ok: true,
+  })
+  const startup = service.startRuntime({} as never)
+  try {
+    await reading
+    await service.refreshBuiltInFlows()
+    now += 2000
+    await service['handleDueOccurrences']()
+    expect(send).toHaveBeenCalledOnce()
+    expect((await service.listRuns(workspacePath, expired)).runs).toEqual([])
+    expect((await service.listRuns(workspacePath, later)).runs).toEqual([])
+    resume()
+    await startup
+    expect(service.getRuntimeStatus().timerDueAt).toBe(now)
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.waitFor(async () =>
+      expect((await service.listRuns(workspacePath, later)).runs).toMatchObject([
+        { trigger: 'scheduled', status: 'completed', scheduledFor: now },
+      ]),
+    )
+    await service['handleDueOccurrences']()
+    expect((await service.listRuns(workspacePath, expired)).runs).toMatchObject([
+      { status: 'missed' },
+    ])
+    expect(run).toHaveBeenCalledOnce()
+  } finally {
+    resume()
+    await startup
+    spy.mockRestore()
+    await service.stopReminders()
+    await service.stopRuntime()
+    vi.useRealTimers()
+  }
+})
+
+it('rearms reminders after failed reconciliation and lets a subsequent startup dispatch', async () => {
+  const now = Date.parse('2026-07-29T00:00:00Z')
+  const service = createService(undefined, () => now)
+  await service.load()
+  await service.save({
+    ...createInput(true),
+    schedule: { kind: 'once', runAt: now + 10000, timezone: 'UTC' },
+  })
+  const due = vi.spyOn(service.reminders, 'dueAt', 'get').mockReturnValue(now + 20000)
+  const reconcile = vi
+    .spyOn(
+      service as unknown as { reconcileMissedOccurrences(): Promise<void> },
+      'reconcileMissedOccurrences',
+    )
+    .mockRejectedValueOnce(Error('startup failure'))
+  try {
+    await service.startRuntime({} as never)
+    expect(service.getRuntimeStatus()).toMatchObject({ state: 'degraded', timerDueAt: now + 20000 })
+    await service.startRuntime({} as never)
+    expect(service.getRuntimeStatus()).toMatchObject({ state: 'ready', timerDueAt: now + 10000 })
+  } finally {
+    due.mockRestore()
+    reconcile.mockRestore()
+    await service.stopRuntime()
+  }
+})
+
 it.each(['local', 'shared', 'reschedule', 'delete'] as const)(
   'abandons the selected catch-up after concurrent %s mutation',
   async (mode) => {

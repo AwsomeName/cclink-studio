@@ -171,6 +171,7 @@ export class ScheduledTaskService {
   private readonly changeListeners = new Set<(workspacePath: string) => void>()
   private readonly runQueue: string[] = []
   private schedulerTimer: ReturnType<typeof setTimeout> | null = null
+  private reconciliation?: symbol
   private timerDueAt: number | null = null
   private currentRunId: string | null = null
   private updatePaused = false
@@ -334,15 +335,21 @@ export class ScheduledTaskService {
     this.runtimeStartedAt = this.now()
     this.lastRuntimeError = undefined
     this.lastRuntimeErrorWorkspacePath = null
+    const startup = (this.reconciliation = Symbol())
     try {
-      await this.reconcileMissedOccurrences()
-      await this.planBuiltInFlows(true)
-      this.armScheduler()
+      await this.reconcileMissedOccurrences(startup)
+      if (this.reconciliation === startup) await this.planBuiltInFlows(true)
     } catch (error) {
+      if (this.reconciliation !== startup) return
       this.runtimeState = 'degraded'
       this.lastRuntimeError = toFailure(error)
       this.lastRuntimeErrorWorkspacePath = null
       console.error('[ScheduledTaskService] App 内调度启动降级:', error)
+    } finally {
+      if (this.reconciliation === startup) {
+        this.reconciliation = undefined
+        this.armScheduler()
+      }
     }
   }
 
@@ -363,6 +370,7 @@ export class ScheduledTaskService {
   async stopRuntime(): Promise<void> {
     if (this.runtimeState === 'stopped') return
     this.runtimeState = 'stopping'
+    this.reconciliation = undefined
     this.clearSchedulerTimer()
     const timestamp = this.now()
     for (const runId of this.runQueue.splice(0)) {
@@ -1216,7 +1224,7 @@ export class ScheduledTaskService {
     this.lastRuntimeError = toFailure(error)
     this.lastRuntimeErrorWorkspacePath = activation.workspaceRef.path
   }
-  private async reconcileMissedOccurrences(): Promise<void> {
+  private async reconcileMissedOccurrences(startup: symbol): Promise<void> {
     const timestamp = this.now()
     for (const candidate of Object.values(this.activationFile.activations)) {
       if (!candidate.enabled || candidate.nextRunAt === null || candidate.nextRunAt > timestamp) {
@@ -1234,6 +1242,7 @@ export class ScheduledTaskService {
         const current = this.currentActivation(candidate)
         // save and setEnabled replace the record, including for local tasks with no confirmation.
         if (
+          this.reconciliation !== startup ||
           current !== candidate ||
           !current.enabled ||
           current.nextRunAt !== dueAt ||
@@ -1285,7 +1294,7 @@ export class ScheduledTaskService {
     if (this.updatePaused) return
     this.clearSchedulerTimer()
     const reminderDue = this.reminders.dueAt
-    const ready = this.runtimeState === 'ready'
+    const ready = this.runtimeState === 'ready' && !this.reconciliation
     if (!ready && reminderDue === null) return
     const nextRunAt = Object.values(this.activationFile.activations)
       .filter(
@@ -1329,7 +1338,7 @@ export class ScheduledTaskService {
     if (this.reminders.dueAt !== null && this.reminders.dueAt <= this.now())
       await this.reminders.tick()
     await this.enqueue(async () => {
-      if (this.runtimeState !== 'ready') return
+      if (this.runtimeState !== 'ready' || this.reconciliation) return
       const timestamp = this.now()
       const due = Object.values(this.activationFile.activations)
         .filter(

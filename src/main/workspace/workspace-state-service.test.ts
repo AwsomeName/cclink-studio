@@ -23,11 +23,15 @@ import type { WorkspaceStateSnapshot } from '../../shared/ipc/workspace-state'
 
 const mockPaths = vi.hoisted(() => ({ userDataDir: '', documentsDir: '' }))
 
-const fault = vi.hoisted(() => ({ rename: '', count: 0 }))
+const fault = vi.hoisted(() => ({ rename: '', count: 0, reads: 0 }))
 vi.mock('fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('fs/promises')>()
   return {
     ...actual,
+    readFile: async (...args: Parameters<typeof actual.readFile>) => {
+      if (args[0] === join(mockPaths.userDataDir, 'workspace-state.json')) fault.reads++
+      return actual.readFile(...args)
+    },
     rename: async (...args: Parameters<typeof actual.rename>) => {
       if (args[1] === fault.rename) {
         fault.count++
@@ -70,6 +74,7 @@ function workspaceId(workspacePath: string, ownerKey?: string | null): string {
 beforeEach(async () => {
   fault.rename = ''
   fault.count = 0
+  fault.reads = 0
   tempDir = await mkdtemp(join(tmpdir(), 'cclink-studio-workspace-state-'))
   workspaceA = join(tempDir, 'workspace-a')
   workspaceB = join(tempDir, 'workspace-b')
@@ -587,6 +592,176 @@ describe('WorkspaceStateService', () => {
     await service.setSection(null, 'layout', { activePanel: 'files' })
     expect(await readFile(file + '.bak', 'utf8')).toBe(bytes)
   })
+  it.each(['project', 'remote'])(
+    'merges concurrent tabs and drafts at their actual %s partition',
+    async (kind) => {
+      const service = new WorkspaceStateService()
+      await service.loadState()
+      const root = kind === 'project' ? workspaceA : 'remote:example'
+      const external = join(workspaceB, 'private.md')
+      await service.setSection(root, 'tabs', { tabs: [] }, null)
+      await service.setSection(root, 'editorDrafts', { files: {} })
+      await Promise.all([
+        service.setSection(root, 'editorDrafts', {
+          files: { [external]: { dirty: true, content: 'keep-me' } },
+        }),
+        service.setSection(
+          root,
+          'tabs',
+          {
+            tabs: [{ type: 'editor', filePath: external, localExternal: true, id: 'other' }],
+            activeTabId: 'other',
+          },
+          null,
+        ),
+      ])
+      await service.flush()
+      const file = JSON.parse(await readFile(join(tempDir, 'workspace-state.json'), 'utf8'))
+      expect(file.localExternalTabs[workspaceId(root, null)]).toMatchObject({
+        editorDrafts: { files: { [external]: { content: 'keep-me' } } },
+        tabs: { items: [{ tab: { id: 'other' } }] },
+      })
+    },
+  )
+  it('keeps a recovered draft through two rotations and a restart', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const file = join(tempDir, 'workspace-state.json')
+    const external = join(workspaceB, 'private.md')
+    await service.setSection(null, 'layout', { activePanel: 'files' })
+    await writeFile(external, 'original')
+    await service.setSection(null, 'tabs', {
+      tabs: [{ type: 'editor', id: 'keep', filePath: external, localExternal: true }],
+      activeTabId: 'keep',
+    })
+    await service.setSection(null, 'editorDrafts', {
+      files: { [external]: { dirty: true, content: 'keep-me' } },
+    })
+    const bytes = await readFile(file, 'utf8')
+    const damaged = JSON.parse(bytes)
+    damaged.localExternalTabs.global.browserTabs = []
+    await writeFile(file + '.bak', bytes)
+    await writeFile(file, JSON.stringify(damaged))
+    const recovery = new WorkspaceStateService()
+    await recovery.loadState()
+    for (const activePanel of ['search', 'files'])
+      await recovery.setSection(null, 'layout', { activePanel })
+    const restored = new WorkspaceStateService()
+    await restored.loadState()
+    for (const path of [file, file + '.bak'])
+      expect(
+        JSON.parse(await readFile(path, 'utf8')).localExternalTabs.global.editorDrafts.files[
+          external
+        ].content,
+      ).toBe('keep-me')
+    expect((await restored.getSnapshot(null)).sections.editorDrafts).toMatchObject({
+      files: { [external]: { content: 'keep-me' } },
+    })
+  })
+  it('keeps verified project writes independent when both central sources are corrupt', async () => {
+    const initial = new WorkspaceStateService()
+    await initial.loadState()
+    await initial.setSection(workspaceA, 'tabs', { activeTabId: 'old' }, 'local:a')
+    const file = join(tempDir, 'workspace-state.json')
+    await writeFile(file, '{broken')
+    await writeFile(file + '.bak', '{also broken')
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    fault.reads = 0
+    await service.setSection(workspaceA, 'tabs', { activeTabId: 'updated' }, 'local:a')
+    await service.setSection(
+      workspaceA,
+      'editorDrafts',
+      { files: { [join(workspaceA, 'a.md')]: { dirty: true, content: 'project' } } },
+      'local:a',
+    )
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      { conversations: { chat: { id: 'chat', messages: [] } }, conversationOrder: ['chat'] },
+      'local:a',
+    )
+    await expect(
+      service.setSection(
+        workspaceA,
+        'tabs',
+        { tabs: [{ id: 'external', localExternal: true }] },
+        'local:a',
+      ),
+    ).rejects.toThrow('索引及备份')
+    expect(fault.reads).toBe(0)
+    const reopened = new WorkspaceStateService()
+    await reopened.loadState()
+    expect((await reopened.getSnapshot(workspaceA, 'local:a')).sections).toMatchObject({
+      tabs: { activeTabId: 'updated' },
+      editorDrafts: { files: { [join(workspaceA, 'a.md')]: { content: 'project' } } },
+      agentConversations: { conversationOrder: ['chat'] },
+    })
+    expect(await readFile(file, 'utf8')).toBe('{broken')
+    expect(await readFile(file + '.bak', 'utf8')).toBe('{also broken')
+  })
+  it('does not turn a delayed project-only save into a central touch', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    await service.setSection(workspaceA, 'layout', { activePanel: 'files' })
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60000)
+    try {
+      fault.reads = 0
+      await service.setSection(workspaceA, 'layout', { activePanel: 'search' })
+      await service.setSection(workspaceA, 'layout', { activePanel: 'files' })
+      expect(fault.reads).toBe(0)
+    } finally {
+      now.mockRestore()
+    }
+  })
+  it('does not read the central file for registered project saves', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    await service.setSection(workspaceA, 'layout', { activePanel: 'files' })
+    fault.reads = 0
+    await service.setSection(workspaceA, 'layout', { activePanel: 'search' })
+    await service.setSection(workspaceA, 'agentConversations', {
+      conversations: { chat: { id: 'chat', messages: [] } },
+      conversationOrder: ['chat'],
+    })
+    expect(fault.reads).toBe(0)
+  })
+  it.each(['layout', 'tabs', 'conversation', 'clear', 'settings', 'personal', 'register'])(
+    'reads the current primary once for %s',
+    async (mode) => {
+      const service = new WorkspaceStateService()
+      await service.loadState()
+      await service.setSection(null, 'layout', { activePanel: 'files' })
+      fault.reads = 0
+      switch (mode) {
+        case 'layout':
+          await service.setSection(null, 'layout', { activePanel: 'search' })
+          break
+        case 'tabs':
+          await service.setSection(null, 'tabs', { tabs: [{ id: 'outside', localExternal: true }] })
+          break
+        case 'conversation':
+          await service.setSection(null, 'agentConversations', {
+            conversations: { chat: { id: 'chat', messages: [] } },
+            conversationOrder: ['chat'],
+          })
+          break
+        case 'clear':
+          await service.clear(null)
+          break
+        case 'settings':
+          await service.resolveFixedSpace('settings')
+          break
+        case 'personal':
+          await service.initializePersonalSpace()
+          break
+        case 'register':
+          await service.setSection(workspaceA, 'tabs', { activeTabId: 'first' })
+          break
+      }
+      expect(fault.reads).toBe(1)
+    },
+  )
   it.each(['optional', 'malformed', 'invalid-fixed'])(
     'continues startup with %s central damage and no backup',
     async (kind) => {
@@ -617,25 +792,27 @@ describe('WorkspaceStateService', () => {
       await registry.startAll()
       expect(windowStart).toHaveBeenCalledOnce()
       expect(await readFile(file, 'utf8')).toBe(bytes)
-      if (kind === 'optional') {
-        expect((await service.getSnapshot(null)).sections.layout).toEqual({ activePanel: 'files' })
-        await service.setSection(null, 'tabs', { activeTabId: 'next' })
-        await expect(stat(file + '.bak')).rejects.toMatchObject({ code: 'ENOENT' })
-      } else await expect(service.ensurePersonalSpace()).rejects.toThrow()
+      await expect(service.ensurePersonalSpace()).rejects.toThrow()
+      await expect(service.setSection(null, 'tabs', { activeTabId: 'next' })).rejects.toThrow(
+        '索引及备份',
+      )
+      expect(await readFile(file, 'utf8')).toBe(bytes)
+      await expect(stat(file + '.bak')).rejects.toMatchObject({ code: 'ENOENT' })
     },
   )
   it.each([{ value: [] }, { value: false }])(
-    'loads valid sections despite a malformed optional local index %j',
+    'restores the complete backup after malformed optional local index %j',
     async ({ value: localWorkspaces }) => {
       const file = join(tempDir, 'workspace-state.json')
-      const backup = '{"version":2,"workspaces":{}}'
+      const backup =
+        '{"version":2,"workspaces":{"global":{"sections":{"layout":{"activePanel":"files"}}}}}'
       await writeFile(file + '.bak', backup)
       await writeFile(
         file,
         JSON.stringify({
           version: 2,
           localWorkspaces,
-          workspaces: { global: { sections: { layout: { activePanel: 'files' } } } },
+          workspaces: { global: { sections: { layout: { activePanel: 'search' } } } },
         }),
       )
       const service = new WorkspaceStateService()
@@ -715,12 +892,18 @@ describe('WorkspaceStateService', () => {
       })
     },
   )
-  it('remembers a live upgrade discovered by an otherwise read-only projection', async () => {
+  it('checks a live upgrade on write without probing the disk on a read', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()
     const file = join(tempDir, 'workspace-state.json')
     await writeFile(file, '{"version":99,"workspaces":{}}')
+    fault.reads = 0
     await service.getSnapshot(null)
+    expect(fault.reads).toBe(0)
+    await expect(service.setSection(null, 'layout', { activePanel: 'search' })).rejects.toThrow(
+      '较新版本',
+    )
+    expect(fault.reads).toBe(1)
     await writeFile(file, '{"version":2,"workspaces":{}}')
     await expect(service.initializePersonalSpace()).rejects.toThrow('较新版本')
     await expect(stat(join(tempDir, 'CCLink Studio'))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -1126,6 +1309,29 @@ describe('WorkspaceStateService', () => {
     })
   })
 
+  it('does not publish a legacy tab cleanup after rejected index replacement', async () => {
+    const file = join(tempDir, 'workspace-state.json')
+    const tabs = {
+      tabs: [
+        {
+          id: 'old',
+          type: 'browser',
+          title: '恢复的页面',
+          initialUrl: 'https://example.com',
+          restore: {},
+        },
+      ],
+      activeTabId: 'old',
+    }
+    const bytes = JSON.stringify({ version: 2, workspaces: { global: { sections: { tabs } } } })
+    await writeFile(file, bytes)
+    fault.rename = file
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    expect(fault.count).toBe(1)
+    expect((await service.getSnapshot(null)).sections.tabs).toEqual(tabs)
+    expect(await readFile(file, 'utf8')).toBe(bytes)
+  })
   it('removes browser tabs created by the legacy global restore flow', async () => {
     await writeFile(
       join(tempDir, 'workspace-state.json'),

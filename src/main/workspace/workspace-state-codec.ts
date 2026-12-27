@@ -103,15 +103,6 @@ function validExternalTabs(value: unknown) {
   )
 }
 
-function validatedEntries<T>(value: Record<string, T>, accepts: (entry: unknown) => boolean) {
-  const all = isPlainObject(value) ? Object.entries(value) : []
-  const kept = all.filter(([, entry]) => accepts(entry))
-  return {
-    valid: isPlainObject(value) && all.length === kept.length,
-    entries: Object.fromEntries(kept) as Record<string, T>,
-  }
-}
-
 function migrateWorkspaceStateFile(raw: unknown) {
   const input = (raw ?? {}) as Partial<WorkspaceStateFile>
   if (
@@ -133,45 +124,31 @@ function migrateWorkspaceStateFile(raw: unknown) {
   }
 
   const file = current as Partial<WorkspaceStateFile>
-  // Optional projections may be ignored for startup, but their original bytes are unsafe to rotate.
-  let canRotate = version <= CURRENT_FILE_VERSION
-  if (input.localWorkspaces !== undefined) {
-    const { entries, valid } = validatedEntries(
-      input.localWorkspaces,
-      (entry) =>
-        isPlainObject(entry) &&
-        validIdentityFields(entry) &&
-        typeof entry.workspacePath === 'string' &&
-        isAbsolute(entry.workspacePath) &&
-        (entry.storage === undefined ||
-          entry.storage === 'project' ||
-          entry.storage === 'fallback'),
-    )
-    if (!valid) {
-      canRotate = false
-      if (version === input.version) file.localWorkspaces = entries
-    }
-  }
-  if (input.localExternalTabs !== undefined) {
-    const { entries, valid } = validatedEntries(input.localExternalTabs, validExternalTabs)
-    if (!valid) {
-      canRotate = false
-      if (file.localExternalTabs !== undefined) file.localExternalTabs = entries
-    }
-  }
+  if (
+    (input.localWorkspaces !== undefined &&
+      (!isObjectDictionary(input.localWorkspaces) ||
+        Object.values(input.localWorkspaces).some(
+          (entry) =>
+            !validIdentityFields(entry) ||
+            typeof entry.workspacePath !== 'string' ||
+            !isAbsolute(entry.workspacePath) ||
+            (entry.storage !== undefined &&
+              entry.storage !== 'project' &&
+              entry.storage !== 'fallback'),
+        ))) ||
+    (input.localExternalTabs !== undefined &&
+      (!isPlainObject(input.localExternalTabs) ||
+        !Object.values(input.localExternalTabs).every(validExternalTabs)))
+  )
+    throw Error('工作台本地索引结构无效')
   if (file.fixedSpaces !== undefined) {
     const fixed = file.fixedSpaces
-    if (fixed.hubRepository !== undefined && !hubRepo.safeParse(fixed.hubRepository).success) {
-      canRotate = false
-      delete fixed.hubRepository
-    }
     if (
-      fixed.hubDirectory !== undefined &&
-      (typeof fixed.hubDirectory !== 'string' || !isAbsolute(fixed.hubDirectory))
-    ) {
-      canRotate = false
-      delete fixed.hubDirectory
-    }
+      (fixed.hubRepository !== undefined && !hubRepo.safeParse(fixed.hubRepository).success) ||
+      (fixed.hubDirectory !== undefined &&
+        (typeof fixed.hubDirectory !== 'string' || !isAbsolute(fixed.hubDirectory)))
+    )
+      throw Error('项目管理关联损坏')
     const validRef = (ref: FixedSpaceRef | null): boolean =>
       ref === null ||
       Boolean(
@@ -206,7 +183,7 @@ function migrateWorkspaceStateFile(raw: unknown) {
     workspaces: file.workspaces ?? {},
     localWorkspaces: file.localWorkspaces ?? {},
   }
-  return { state, canRotate }
+  return state
 }
 
 export class FutureWorkspaceStateError extends Error {}
@@ -217,13 +194,6 @@ export function assertSupportedVersion(version: number) {
 }
 
 export function decodeCentralState(bytes: Buffer): WorkspaceStateFile {
-  return inspectCentralState(bytes).state
-}
-
-export function inspectCentralState(bytes: Buffer): {
-  state: WorkspaceStateFile
-  canRotate: boolean
-} {
   const raw: unknown = JSON.parse(bytes.toString('utf8'))
   const version = isPlainObject(raw) ? raw.version : undefined
   // A future format is never evidence of corruption. Keep compatible projections readable.
@@ -231,7 +201,7 @@ export function inspectCentralState(bytes: Buffer): {
     try {
       return migrateWorkspaceStateFile(raw)
     } catch {
-      return { state: { version, workspaces: {}, localWorkspaces: {} }, canRotate: false }
+      return { version, workspaces: {}, localWorkspaces: {} }
     }
   }
   try {
@@ -246,7 +216,7 @@ export function inspectCentralState(bytes: Buffer): {
 export function removeLegacyGlobalBrowserRestores(file: WorkspaceStateFile): boolean {
   let changed = false
 
-  for (const snapshot of Object.values(file.workspaces)) {
+  for (const [id, snapshot] of Object.entries(file.workspaces)) {
     const tabsSection = snapshot.sections.tabs
     if (!tabsSection || typeof tabsSection !== 'object') continue
     const parsedTabs = tabsSection as { tabs?: unknown[]; activeTabId?: unknown }
@@ -278,7 +248,9 @@ export function removeLegacyGlobalBrowserRestores(file: WorkspaceStateFile): boo
       if (!value || typeof value !== 'object') return true
       return !legacyIds.has(String((value as { id?: unknown }).id ?? ''))
     })
-    snapshot.sections.tabs = {
+    const sections = { ...snapshot.sections }
+    file.workspaces[id] = { ...snapshot, sections }
+    sections.tabs = {
       ...parsedTabs,
       tabs,
       activeTabId:
@@ -293,7 +265,7 @@ export function removeLegacyGlobalBrowserRestores(file: WorkspaceStateFile): boo
       if (parsedBrowserTabs.tabs && typeof parsedBrowserTabs.tabs === 'object') {
         const browserTabs = { ...parsedBrowserTabs.tabs }
         for (const id of legacyIds) delete browserTabs[id]
-        snapshot.sections.browserTabs = { ...parsedBrowserTabs, tabs: browserTabs }
+        sections.browserTabs = { ...parsedBrowserTabs, tabs: browserTabs }
       }
     }
     changed = true
