@@ -395,7 +395,7 @@ it('returns to the first page on Escape before the surface closes', async () => 
   await act(async () => surfaceRoot.unmount())
 })
 
-it('starts a fresh session directly when no turn has completed yet', async () => {
+it('switches runtime in place when no turn has completed yet', async () => {
   const onStartNewSession = vi.fn()
   await show({
     canSwitch: false,
@@ -404,16 +404,26 @@ it('starts a fresh session directly when no turn has completed yet', async () =>
     options: [...CORE, CURSOR, ...OTHERS],
     onStartNewSession,
   })
-  expect(banner()).toContain('选择其他 AI 将新建会话')
-  expect(container.textContent).toContain('改用其他 AI 新建会话')
+  expect(banner()).toContain('切换 AI 将保留当前页面')
+  expect(container.textContent).toContain('原位切换其他 AI')
   expect(slot('claude-code')!.disabled).toBe(false)
-  expect(slot('claude-code')!.textContent).toContain('新建')
+  expect(slot('claude-code')!.textContent).toContain('切换')
   expect(slot('cursor-cli')!.disabled).toBe(false)
 
   await press(slot('claude-code'))
   expect(onStartNewSession).toHaveBeenCalledWith(CORE[1], false)
   expect(props.onHandoff).not.toHaveBeenCalled()
   expect(props.close).toHaveBeenCalledTimes(1)
+
+  await show({
+    selected: { id: 'claude-code', name: 'Claude Code' },
+    originalHarness: 'codex',
+    canSwitch: false,
+    canStartNew: true,
+    options: [...CORE, CURSOR, ...OTHERS],
+    onStartNewSession,
+  })
+  expect(slot('codex')!.textContent).toContain('恢复原 AI')
 
   await press(slot('cursor-cli'))
   expect(title()).toBe('使用未验证算力位')

@@ -761,7 +761,7 @@ it('hands a session over from inside the slot menu, reserves while running, and 
   }
 })
 
-it('pivots to a new session with the target AI and carries over prompt or draft when turn 1 is interrupted', async () => {
+it('switches runtime in place on an interrupted turn-1 session, sends with the target AI, and hides the superseded session', async () => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const ref: RemoteWorkspaceRef = {
@@ -781,20 +781,40 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
     createdAt: 1,
     updatedAt: 1,
   }
+  const replacement = {
+    ...session,
+    id: 'n2',
+    harness: 'claude-code',
+    harnessName: 'Claude Code',
+    title: 'replacement',
+    createdAt: 2,
+    updatedAt: 2,
+  }
   const ok = (value: unknown) => ({ success: true, value })
   const handoff = vi.fn()
+  let listed = [session]
+  const createSession = vi.fn(async () => {
+    listed = [replacement, session]
+    return ok({ ...replacement, turnId: 't2' })
+  })
+  const removeSession = vi.fn(async ({ sessionId }: { sessionId: string }) => {
+    listed = listed.filter((item) => item.id !== sessionId)
+    return ok(null)
+  })
   Object.defineProperty(window, 'cclinkStudio', {
     configurable: true,
     value: {
       codexHostWorkspace: {
         handoff,
+        createSession,
+        removeSession,
         listSessions: vi.fn(async () =>
           ok({
             machineName: 'N',
             chatEnabled: true,
             canHandoff: true,
             link: 'online',
-            sessions: [session],
+            sessions: listed,
             harnesses: [
               { id: 'codex', name: 'Codex', ready: true, verified: true },
               { id: 'claude-code', name: 'Claude Code', ready: true, verified: true },
@@ -802,23 +822,40 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
             ],
           }),
         ),
-        readSession: vi.fn(async () =>
-          ok({
-            session,
-            turns: [
-              {
-                id: 't1',
-                state: 'interrupted',
-                interruptReason: 'user',
-                items: [
-                  { kind: 'user', id: 'u1', text: '项目管理的首页，不要做成翻页', images: 1 },
-                ],
-              },
-            ],
-            interactions: [],
-            epoch: 'e',
-            link: 'online',
-          }),
+        readSession: vi.fn(async ({ sessionId }: { sessionId: string }) =>
+          ok(
+            sessionId === 'n2'
+              ? {
+                  session: replacement,
+                  turns: [
+                    {
+                      id: 't2',
+                      state: 'running',
+                      items: [{ kind: 'user', id: 'u2', text: '项目管理的首页，不要做成翻页' }],
+                    },
+                  ],
+                  activeTurnId: 't2',
+                  interactions: [],
+                  epoch: 'e',
+                  link: 'online',
+                }
+              : {
+                  session,
+                  turns: [
+                    {
+                      id: 't1',
+                      state: 'interrupted',
+                      interruptReason: 'user',
+                      items: [
+                        { kind: 'user', id: 'u1', text: '项目管理的首页，不要做成翻页', images: 1 },
+                      ],
+                    },
+                  ],
+                  interactions: [],
+                  epoch: 'e',
+                  link: 'online',
+                },
+          ),
         ),
       },
     },
@@ -829,7 +866,6 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
   useWorkspaceStore.getState().commitActiveWorkspace(ref)
   const store = useCodexHostSessionStore
   const workspaceKey = workspaceRefKey(ref)!
-  const newDraftKey = 'new:' + workspaceKey
   try {
     await act(async () => root.render(<CodexHostAgentPanel workspaceRef={ref} />))
     await act(async () => store.getState().select(ref, 'n1'))
@@ -848,19 +884,28 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
       })),
     )
 
-    expect(host.textContent).toContain('改用其他 AI 新建会话')
+    expect(host.textContent).toContain('原位切换其他 AI')
     const claude = host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!
     expect(claude.disabled).toBe(false)
     await act(async () => claude.click())
 
+    // Stays in place on n1 with runtime staged as claude-code and prompt carried into draft.
     expect(handoff).not.toHaveBeenCalled()
-    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBeNull()
-    expect(store.getState().draftHarness[workspaceKey]?.id).toBe('claude-code')
-    expect(store.getState().drafts[newDraftKey]?.text).toBe('项目管理的首页，不要做成翻页')
+    expect(createSession).not.toHaveBeenCalled()
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n1')
+    expect(store.getState().pendingHarnesses['n1']?.id).toBe('claude-code')
+    expect(store.getState().drafts['n1']?.text).toBe('项目管理的首页，不要做成翻页')
     expect(useToastStore.getState().message).toContain('1 张图片未带入')
-    expect(useToastStore.getState().message).toContain('1 条排队消息保留在原会话')
+    expect(useToastStore.getState().message).toContain('1 条排队消息将保留在原会话')
 
-    // Previously acknowledged unverified AI keeps its acknowledgement when pivoted into.
+    // Switching back to original AI clears pendingHarnesses in place without creating any Thread.
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="codex"]')!.click(),
+    )
+    expect(store.getState().pendingHarnesses['n1']).toBeUndefined()
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n1')
+
+    // Previously acknowledged unverified AI keeps its acknowledgement when staged in place.
     const currentGeneration = useWorkspaceStore.getState().generation
     await act(async () => {
       store.setState((state) => ({
@@ -873,63 +918,56 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
           },
         },
       }))
-      store.getState().select(ref, 'n1')
     })
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[data-runtime-option="cursor-cli"]')!.click(),
     )
-    expect(store.getState().draftHarness[workspaceKey]).toMatchObject({
+    expect(store.getState().pendingHarnesses['n1']).toMatchObject({
       id: 'cursor-cli',
       acknowledgedGeneration: currentGeneration,
     })
 
-    // When the unfinished session already has an unsent draft, prefer it unless new-session draft exists.
+    // Sending with a staged runtime while queued messages remain preserves n1 with a notice.
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
+    )
     await act(async () => {
+      await model.composer.onSubmit()
+    })
+    expect(createSession).toHaveBeenCalledTimes(1)
+    expect(createSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        ref,
+        harness: 'claude-code',
+        text: '项目管理的首页，不要做成翻页',
+      }),
+    )
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n2')
+    expect(store.getState().pendingHarnesses['n1']).toBeUndefined()
+    expect(removeSession).not.toHaveBeenCalled()
+    expect(useToastStore.getState().message).toContain('排队消息')
+
+    // When n1 has no residuals, sending hides n1 automatically and rebinds any pinned tab.
+    listed = [session]
+    createSession.mockClear()
+    removeSession.mockClear()
+    useTabStore.setState({
+      tabs: [
+        {
+          id: 'tab-n1',
+          title: 'first',
+          type: 'remote-conversation',
+          workspaceRef: ref,
+          remoteConversation: { sessionId: 'n1' },
+        } as never,
+      ],
+      activeTabId: 'tab-n1',
+    })
+    await act(async () => {
+      store.getState().updateOutbox('n1', () => ({ items: [] }))
       store.getState().updateDraft('n1', () => ({ text: '改过的草稿', images: [] }))
       store.getState().select(ref, 'n1')
-    })
-    await act(async () =>
-      host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
-    )
-    // Existing new-session draft must not be overwritten.
-    expect(store.getState().drafts[newDraftKey]?.text).toBe('项目管理的首页，不要做成翻页')
-    expect(store.getState().drafts['n1']?.text).toBe('改过的草稿')
-
-    // Clearing the new-session draft allows moving the unfinished session's draft over.
-    await act(async () => {
-      store.getState().updateDraft(newDraftKey, () => ({ text: '', images: [] }))
-      store.getState().select(ref, 'n1')
-    })
-    await act(async () =>
-      host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
-    )
-    expect(store.getState().drafts[newDraftKey]?.text).toBe('改过的草稿')
-    expect(store.getState().drafts['n1']).toBeUndefined()
-
-    // Never mutate the workspace's new-session draft or harness while a new-session submit/hold is active.
-    await act(async () => {
-      store.getState().hold(newDraftKey, { messageId: 'pending-new' })
-      store.getState().updateDraft('n1', () => ({ text: '待切换草稿', images: [] }))
-      store.getState().select(ref, 'n1')
-    })
-    await act(async () =>
-      host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
-    )
-    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n1')
-    expect(store.getState().drafts['n1']?.text).toBe('待切换草稿')
-    expect(useToastStore.getState().message).toContain('新会话正在处理上一条操作')
-
-    // From a pinned workbench tab while the sidebar selects another session, pivoting opens a
-    // new-session tab without hijacking the sidebar's selection.
-    await act(async () => {
-      store.setState((state) => {
-        const held = { ...state.held }
-        delete held[newDraftKey]
-        return { held }
-      })
-      useTabStore.setState({ tabs: [], activeTabId: null })
-      store.getState().select(ref, 'n1')
-      root.render(<CodexHostAgentPanel workspaceRef={ref} pinnedSessionId="n1" />)
+      root.render(<CodexHostAgentPanel workspaceRef={ref} pinnedSessionId="n1" tabId="tab-n1" />)
     })
     await act(async () => {
       await Promise.resolve()
@@ -937,14 +975,43 @@ it('pivots to a new session with the target AI and carries over prompt or draft 
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
     )
-    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n1')
+    expect(store.getState().drafts['n1']?.text).toBe('改过的草稿')
+    expect(store.getState().pendingHarnesses['n1']?.id).toBe('claude-code')
+    await act(async () => {
+      await model.composer.onSubmit()
+    })
+    expect(createSession).toHaveBeenCalledTimes(1)
     expect(
-      useTabStore
-        .getState()
-        .tabs.some(
-          (tab) => tab.type === 'remote-conversation' && tab.remoteConversation?.sessionId === null,
-        ),
-    ).toBe(true)
+      useTabStore.getState().tabs.find((tab) => tab.id === 'tab-n1')?.remoteConversation?.sessionId,
+    ).toBe('n2')
+    // Sidebar was still pointing at n1, so rebinding the pinned tab alone leaves n1 selected;
+    // once sidebar moves off n1, pruning hides n1 cleanly when no residuals remain.
+    await act(async () => {
+      store.getState().select(ref, 'n2')
+      store.setState({
+        pendingHarnesses: { n1: { id: 'claude-code', name: 'Claude Code', path: ref.path } },
+      })
+    })
+    // Now verify sidebar-mode send with zero residuals hides n1 directly.
+    listed = [session]
+    createSession.mockClear()
+    removeSession.mockClear()
+    useTabStore.setState({ tabs: [], activeTabId: null })
+    await act(async () => {
+      store.getState().updateDraft('n1', () => ({ text: '最终重试', images: [] }))
+      store.getState().select(ref, 'n1')
+      root.render(<CodexHostAgentPanel workspaceRef={ref} />)
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    await act(async () => {
+      await model.composer.onSubmit()
+      await Promise.resolve()
+    })
+    expect(createSession).toHaveBeenCalledTimes(1)
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n2')
+    expect(removeSession).toHaveBeenCalledWith({ sessionId: 'n1' })
   } finally {
     await act(async () => {
       useToastStore.getState().dismiss()
@@ -1090,7 +1157,7 @@ it('keeps consecutive AI switches in the same conversation instead of turning in
     expect(store.getState().drafts['s2']?.text).toBe('keep my draft')
 
     // 2nd consecutive switch before sending any turn in s2: must NOT become a new session.
-    expect(host.textContent).not.toContain('改用其他 AI 新建会话')
+    expect(host.textContent).not.toContain('原位切换其他 AI')
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[data-runtime-option="antigravity"]')!.click(),
     )

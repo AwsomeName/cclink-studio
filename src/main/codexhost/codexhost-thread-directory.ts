@@ -237,6 +237,11 @@ export class CodexHostThreadDirectory {
     return true
   }
 
+  /** Inspect open workspaces on this machine once handoff capability is confirmed. */
+  inspectOpen(machineId: string): void {
+    for (const entry of this.openEntries(machineId)) this.inspectNext(machineId, entry.path)
+  }
+
   // Inspect a few new rows per poll, handoff targets the Host named first, without opening/resuming native Threads or
   // delaying the list. Keep the facts only in this live directory, never on disk.
   inspectNext(machineId: string, path: string) {
@@ -255,11 +260,18 @@ export class CodexHostThreadDirectory {
       void Promise.resolve()
         .then(() => inspectHandoff(this.options.client(machineId), target, signal))
         .then((edge) => {
-          if (!signal.aborted && entry.open && entry.rows.get(target.id) === row && edge)
-            this.attach(target, edge)
+          const current = entry.rows.get(target.id)
+          if (
+            !signal.aborted &&
+            entry.open &&
+            current &&
+            current.session.harness === target.harness &&
+            edge
+          )
+            this.attach(current.session, edge)
         })
         .catch(() => {
-          row.inspected = undefined
+          if (entry.rows.get(target.id) === row) row.inspected = undefined
         })
     }
   }

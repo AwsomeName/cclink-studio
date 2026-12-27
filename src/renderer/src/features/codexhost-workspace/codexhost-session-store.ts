@@ -116,8 +116,16 @@ export const EMPTY_DRAFT: Draft = { text: '', images: [] }
 export const codexHostDraftKey = (ref: RemoteWorkspaceRef, sessionId: string | null): string =>
   sessionId ?? 'new:' + workspaceRefKey(ref)
 
+export interface PendingHostHarness {
+  id: CodexHostSessionHarness
+  name: string
+  path: string
+  acknowledgedGeneration?: number
+}
+
 interface CodexHostSessionState {
   handoffs: Record<string, HostSwitch>
+  pendingHarnesses: Record<string, PendingHostHarness>
   steering: Record<
     string,
     {
@@ -660,6 +668,7 @@ function leaveSession(sessionId: string): void {
 
 export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get) => ({
   handoffs: {},
+  pendingHarnesses: {},
   drafts: {},
   terminalMounts: {},
   updateTerminalMounts(key, change) {
@@ -1220,6 +1229,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       drafts: omit(state.drafts, sessionId),
       terminalMounts: omit(state.terminalMounts, sessionId),
       handoffs: omit(state.handoffs, sessionId),
+      pendingHarnesses: omit(state.pendingHarnesses, sessionId),
       pendingActions: omit(state.pendingActions, sessionId),
       outboxes: omit(state.outboxes, sessionId),
       views: omit(state.views, sessionId),
@@ -1339,12 +1349,23 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         return { viewErrors: { ...state.viewErrors, [sessionId]: result.error.message } }
       const landed = landActivity(state, activityTicket, result.value)
       persistSeen = landed.persistSeen
+      const dropPendingHarness = Boolean(
+        state.pendingHarnesses[sessionId] &&
+        (result.value.removed ||
+          result.value.session.archivedAt ||
+          result.value.activeTurnId ||
+          result.value.interactions.length ||
+          result.value.turns.some((turn) => turn.state === 'completed' || isRunning(turn.state))),
+      )
       return {
         ...landed.patch,
         awaitingRead: omit(state.awaitingRead, sessionId),
         ...syncNotice(state, result.value),
         views: { ...state.views, [sessionId]: result.value },
         viewErrors: omit(state.viewErrors, sessionId),
+        ...(dropPendingHarness
+          ? { pendingHarnesses: omit(state.pendingHarnesses, sessionId) }
+          : {}),
       }
     })
     if (persistSeen !== undefined) persistSeenTurn(sessionId, persistSeen)
@@ -1978,8 +1999,19 @@ export function resolveHandoffPivot(
 export function canStartNewHostSession(id: string, ref: RemoteWorkspaceRef): boolean {
   const s = host.getState()
   const listed = codexHostWorkspaceEntry(s, ref)?.data?.sessions.find((row) => row.id === id)
-  if (listed?.handoff || s.views[id]?.session.handoff) return false
+  if (
+    listed?.handoff ||
+    listed?.handoffUnavailable ||
+    s.views[id]?.session.handoff ||
+    s.views[id]?.session.handoffUnavailable
+  )
+    return false
   return switchBlock(id, ref) === NO_COMPLETED_TURN_BLOCK
+}
+
+export function clearPendingHostHarness(sessionId: string): void {
+  if (!host.getState().pendingHarnesses[sessionId]) return
+  host.setState((state) => ({ pendingHarnesses: omit(state.pendingHarnesses, sessionId) }))
 }
 
 function lastUserItem(view?: CodexHostSessionView) {
@@ -2006,13 +2038,22 @@ function hasPinnedTabForSession(sessionId: string, ref: RemoteWorkspaceRef): boo
     )
 }
 
+function hasCompletedOrActiveTurn(view?: CodexHostSessionView): boolean {
+  if (!view) return false
+  return Boolean(
+    view.activeTurnId ||
+    view.interactions.length ||
+    view.turns.some((turn) => turn.state === 'completed' || isRunning(turn.state)),
+  )
+}
+
 function pruneUnusedEmptyHandoff(sessionId: string, ref: RemoteWorkspaceRef): void {
   const state = host.getState()
   const view = state.views[sessionId]
   const entry = codexHostWorkspaceEntry(state, ref)
   if (
     !view?.session.handoff ||
-    view.turns.length > 0 ||
+    hasCompletedOrActiveTurn(view) ||
     entry?.selectedSessionId === sessionId ||
     state.drafts[sessionId]?.text.trim() ||
     state.drafts[sessionId]?.images.length ||
@@ -2020,9 +2061,42 @@ function pruneUnusedEmptyHandoff(sessionId: string, ref: RemoteWorkspaceRef): vo
     state.terminalMounts[sessionId]?.length ||
     state.pendingActions[sessionId] ||
     state.handoffs[sessionId] ||
+    state.held[sessionId] ||
     hasPinnedTabForSession(sessionId, ref)
   )
     return
+  void state.removeSession(sessionId).catch(() => undefined)
+}
+
+/**
+ * Hides a 0-completed-turn standalone session in Studio after an in-place runtime switch created
+ * its replacement Thread. Never deletes anything on CodexHost, and preserves the old row when
+ * drafts, queued messages, terminal mounts or pinned tabs still depend on it.
+ */
+export function pruneSupersededUnfinishedSession(sessionId: string, ref: RemoteWorkspaceRef): void {
+  const state = host.getState()
+  const view = state.views[sessionId]
+  const entry = codexHostWorkspaceEntry(state, ref)
+  if (
+    !view ||
+    view.session.handoff ||
+    hasCompletedOrActiveTurn(view) ||
+    entry?.selectedSessionId === sessionId ||
+    state.pendingActions[sessionId] ||
+    state.handoffs[sessionId] ||
+    state.held[sessionId]
+  )
+    return
+  const kept: string[] = []
+  if (state.drafts[sessionId]?.text.trim() || state.drafts[sessionId]?.images.length)
+    kept.push('草稿')
+  if (state.outboxes[sessionId]?.items.length) kept.push('排队消息')
+  if (state.terminalMounts[sessionId]?.length) kept.push('终端挂载')
+  if (hasPinnedTabForSession(sessionId, ref)) kept.push('固定标签')
+  if (kept.length) {
+    useToastStore.getState().show('原中断会话仍有' + kept.join('、') + '，已保留在列表中', 'info')
+    return
+  }
   void state.removeSession(sessionId).catch(() => undefined)
 }
 
@@ -2095,90 +2169,73 @@ export function returnToHandoffSource(input: {
   return true
 }
 
-/** Pivots from an unfinished session to a new session with another AI, never auto-sending. */
-export function startNewHostSession(input: {
+/**
+ * Stages an in-place runtime switch on a 0-completed-turn standalone session. Keeps the current
+ * scene on screen without creating a second Thread until the user actually sends, and restores
+ * the original runtime when the user switches back.
+ */
+export function stagePendingHostHarness(input: {
   ref: RemoteWorkspaceRef
   sessionId: string
   option: CodexHostHarnessOption
   acknowledgedGeneration?: number
-  canOpenNew?: () => boolean
-  openNew: () => void
+  canSwitch?: () => boolean
 }): boolean {
-  const { ref, sessionId, option, acknowledgedGeneration, canOpenNew, openNew } = input
-  if (!option.ready || !canStartNewHostSession(sessionId, ref) || canOpenNew?.() === false)
+  const { ref, sessionId, option, acknowledgedGeneration, canSwitch } = input
+  if (!option.ready || !canStartNewHostSession(sessionId, ref) || canSwitch?.() === false)
     return false
-  const workspaceKey = workspaceRefKey(ref)
-  if (!workspaceKey) return false
-  const newKey = codexHostDraftKey(ref, null)
-  const before = host.getState()
-  if (before.pendingActions[newKey] || before.held[newKey]) {
-    useToastStore.getState().show('当前项目的新会话正在处理上一条操作，请先核对后再切换', 'info')
-    return false
+  const s = host.getState()
+  const listed = codexHostWorkspaceEntry(s, ref)?.data?.sessions.find((row) => row.id === sessionId)
+  const originalHarness = listed?.harness ?? s.views[sessionId]?.session.harness
+  if (!originalHarness) return false
+
+  if (option.id === originalHarness) {
+    clearPendingHostHarness(sessionId)
+    return true
   }
 
   host.setState((state) => ({
-    draftHarness: {
-      ...state.draftHarness,
-      [workspaceKey]: {
+    pendingHarnesses: {
+      ...state.pendingHarnesses,
+      [sessionId]: {
         id: option.id,
+        name: option.name,
         path: ref.path,
         acknowledgedGeneration,
       },
     },
   }))
 
-  const s = host.getState()
-  const existingNew = s.drafts[newKey]
-  const hasExistingNew = Boolean(existingNew?.text.trim() || existingNew?.images.length)
-  const currentDraft = s.drafts[sessionId]
+  const latest = host.getState()
+  const currentDraft = latest.drafts[sessionId]
   const hasCurrentDraft = Boolean(currentDraft?.text.trim() || currentDraft?.images.length)
   const notices: string[] = []
 
   if (hasCurrentDraft) {
-    if (hasExistingNew) {
-      notices.push('新会话已有草稿，原稿保留在原会话')
-    } else {
-      const supportsImages = CODEXHOST_IMAGE_HARNESSES.includes(option.id)
-      const movedImages = supportsImages ? currentDraft!.images : []
-      const keptImages = supportsImages ? [] : currentDraft!.images
-      const movedText = currentDraft!.text.trim() ? currentDraft!.text : ''
-      if (movedText || movedImages.length) {
-        s.updateDraft(newKey, () => ({ text: movedText, images: movedImages }))
-      }
-      s.updateDraft(sessionId, () => ({ text: '', images: keptImages }))
-      if (keptImages.length) {
-        notices.push('图片保留在原会话，' + option.name + ' 仅支持文字')
-      }
+    if (currentDraft!.images.length && !CODEXHOST_IMAGE_HARNESSES.includes(option.id)) {
+      notices.push(option.name + ' 仅支持文字，发送前请先移除草稿中的图片')
     }
   } else {
-    const userItem = lastUserItem(s.views[sessionId])
+    const userItem = lastUserItem(latest.views[sessionId])
     const userText = userItem?.text ?? ''
     const userImageCount = userItem
       ? Math.max(userItem.images ?? 0, userItem.imageAssetIds?.length ?? 0)
       : 0
     if (userText.trim()) {
-      if (hasExistingNew) {
-        notices.push('新会话已有草稿，未带入上一轮输入')
-      } else {
-        s.updateDraft(newKey, () => ({ text: userText, images: [] }))
-      }
+      latest.updateDraft(sessionId, () => ({ text: userText, images: [] }))
     }
     if (userImageCount > 0) {
-      notices.push('原会话中的 ' + userImageCount + ' 张图片未带入，需要时请重新添加')
+      notices.push('原轮次中的 ' + userImageCount + ' 张图片未带入，需要时请重新添加')
     }
   }
 
-  const queuedCount = s.outboxes[sessionId]?.items.length ?? 0
+  const queuedCount = latest.outboxes[sessionId]?.items.length ?? 0
   if (queuedCount > 0) {
-    notices.push('原会话中的 ' + queuedCount + ' 条排队消息保留在原会话')
-  }
-  if (s.terminalMounts[sessionId]?.length) {
-    notices.push('终端挂载保留在原会话，需要时请重新挂载')
+    notices.push('原会话中的 ' + queuedCount + ' 条排队消息将保留在原会话')
   }
   if (notices.length) {
     useToastStore.getState().show(notices.join('；'), 'info')
   }
-  openNew()
   return true
 }
 

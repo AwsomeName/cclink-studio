@@ -738,5 +738,67 @@ describe('CodexHost remote Threads', () => {
       expect(refreshed.sessions[0]?.handoff).toEqual(edge)
       expect(changed).not.toHaveBeenCalled()
     })
+
+    it('still attaches an inspected handoff edge when a streaming refresh replaced the row in flight', async () => {
+      const changed = vi.fn()
+      let updatedAt = 200
+      let releaseInspect!: (value: unknown) => void
+      const inspectPromise = new Promise((resolve) => {
+        releaseInspect = resolve
+      })
+      const call = vi.fn(async (method: string) => {
+        if (method === 'thread/list') {
+          return {
+            data: [
+              {
+                id: 'th1',
+                cwd: '/w/proj',
+                preview: 'hello',
+                createdAt: 100,
+                updatedAt,
+                status: { type: 'running' },
+              },
+            ],
+            nextCursor: null,
+          }
+        }
+        if (method === 'codexhost/thread/inspect') return inspectPromise
+        throw new CodexHostError('incompatible', 'no tree')
+      })
+      const ac = new AbortController()
+      const dir = new CodexHostThreadDirectory({
+        client: () => ({ call }) as unknown as CodexHostClient,
+        reachable: () => true,
+        handoffSignal: () => ac.signal,
+        changed,
+        describeError: () => 'err',
+      })
+      await dir.list(MACHINE, '/w/proj')
+      dir.inspectOpen(MACHINE)
+      // Streaming update replaces the Row object while inspectHandoff is still in flight.
+      updatedAt = 205
+      await dir.refresh(MACHINE, '/w/proj')
+
+      releaseInspect({
+        harnessId: 'codex',
+        handoff: {
+          sourceThreadId: 'prev',
+          sourceHarnessId: 'claude-code',
+          targetHarnessId: 'codex',
+          totalTurns: 1,
+          boundaryTurnNumber: 1,
+          includedTurnNumbers: [1],
+          omittedTurns: 0,
+          createdAtMs: 150,
+        },
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      const after = await dir.list(MACHINE, '/w/proj')
+      expect(after.sessions[0]?.handoff).toMatchObject({
+        sourceId: scoped('prev'),
+        sourceHarness: 'claude-code',
+        boundary: 1,
+      })
+    })
   })
 })

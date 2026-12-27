@@ -485,10 +485,31 @@ it('locks both current and predecessor sessions during pivoted handoff and keeps
   expect(host.getState().pendingActions.b).toBeUndefined()
   expect(host.getState().pendingActions.a).toBeUndefined()
   expect(host.getState().drafts.c?.text).toBe('重试这句')
-  // Non-empty failed segment must never be pruned.
-  expect(removeSession).not.toHaveBeenCalled()
+  // Failed 0-completed-turn handed-off segment with no residuals is pruned to avoid duplicate rows.
+  expect(removeSession).toHaveBeenCalledWith({ sessionId: 'b' })
+
+  // A handed-off segment whose source is unavailable must not fall back into standalone switching.
+  host.setState({
+    workspaces: {
+      [workspaceRefKey(ref)!]: {
+        selectedSessionId: 'b',
+        data: {
+          ...dataAfter,
+          sessions: [{ ...target, handoff: undefined, handoffUnavailable: true }],
+        },
+      },
+    },
+    views: {
+      b: {
+        ...failedHandedOffView,
+        session: { ...target, handoff: undefined, handoffUnavailable: true },
+      },
+    },
+  })
+  expect(canStartNewHostSession('b', ref)).toBe(false)
 
   // Even for an empty handed-off segment, never prune while a pinned workbench tab points to it.
+  removeSession.mockClear()
   useTabStore.setState({
     tabs: [
       {

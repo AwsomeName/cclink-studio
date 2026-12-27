@@ -4,6 +4,27 @@ import { record, text, type CodexHostEventCursor } from './codexhost-client'
 /** Accommodates a JSON-escaped max-length user message echoed on the NDJSON stream. */
 const MAX_EVENT_LINE_LENGTH = 8 * 1024 * 1024
 
+/** Discrete lifecycle/title notifications that should bypass the 100 ms streaming cooldown. */
+const IMMEDIATE_STREAM_METHODS = new Set([
+  'turn/started',
+  'turn/completed',
+  'turn/failed',
+  'turn/interrupted',
+  'turn/cancelled',
+  'turn/aborted',
+  'turn/stopped',
+  'thread/started',
+  'thread/deleted',
+  'thread/archived',
+  'thread/archive',
+  'thread/unarchived',
+  'thread/unarchive',
+  'thread/name/set',
+  'thread/name/updated',
+  'thread/status/changed',
+  'thread/fork',
+])
+
 interface StreamSnapshot {
   readonly state: CodexHostLinkState
   readonly retries: number
@@ -106,7 +127,7 @@ export function decideCodexHostStreamEvent(
     method,
     isApprovalEvent,
     isFollowUpEvent,
-    immediate: isFollowUpEvent || Boolean(method && /^(?:thread|turn)\//.test(method)),
+    immediate: isFollowUpEvent || Boolean(method && IMMEDIATE_STREAM_METHODS.has(method)),
     noteDirectory: !snapshot.deferBackground,
   }
 }

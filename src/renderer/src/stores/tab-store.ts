@@ -553,6 +553,12 @@ interface TabState {
   /** 改远程桌面标签的简称 / 颜色；传 null 恢复自动。 */
   setDesktopIdentity: (id: string, identity: Tab['desktopIdentity'] | null) => void
   bindRemoteDraft: (ref: RemoteWorkspaceRef, id: string, title?: string) => void
+  rebindRemoteSession: (
+    ref: RemoteWorkspaceRef,
+    fromId: string,
+    toId: string,
+    title?: string,
+  ) => void
   updateTabTitle: (id: string, title: string) => void
   /** 更新 Tab dirty 状态 */
   setRemoteTextPreview: (id: string, available: boolean) => void
@@ -1182,6 +1188,29 @@ export const useTabStore = create<TabState>((set, get) => ({
       tabs: state.tabs.map((tab) =>
         tab === draft
           ? { ...tab, title: title || tab.title, remoteConversation: { sessionId: id } }
+          : tab,
+      ),
+    }))
+  },
+
+  // In-place runtime switch on a 0-completed-turn session creates a replacement Thread; rebind any
+  // pinned tab pointing to the superseded session so the user stays in place without leaving a
+  // stale tab open.
+  rebindRemoteSession: (ref, fromId, toId, title) => {
+    if (!fromId || !toId || fromId === toId) return
+    const source = get().tabs.find((tab) => isConversationTab(tab, ref, fromId))
+    if (!source) return
+    const existing = get().tabs.find((tab) => isConversationTab(tab, ref, toId))
+    if (existing) {
+      const active = get().activeTabId === source.id
+      get().closeTab(source.id)
+      if (active) get().activateTab(existing.id)
+      return
+    }
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab === source
+          ? { ...tab, title: title || tab.title, remoteConversation: { sessionId: toId } }
           : tab,
       ),
     }))

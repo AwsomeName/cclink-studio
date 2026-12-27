@@ -69,8 +69,10 @@ export interface CodexHostSlotMenuProps {
   hostSupportsHandoff: boolean
   /** The Host and the current AI both can. */
   canSwitch: boolean
-  /** No completed turn yet: picking another AI starts a fresh session with the draft/prompt. */
+  /** No completed turn yet: picking another AI switches runtime in place until next send. */
   canStartNew?: boolean
+  /** Original harness of the current session, shown as restore target while switched in place. */
+  originalHarness?: string
   /** The current session was handed off from an earlier segment. */
   hasPreviousSegment?: boolean
   /** Picking this AI returns directly to the verified predecessor segment instead of creating a new one. */
@@ -145,7 +147,10 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
 
   function pick(option: CodexHostHarnessOption) {
     // A kept choice loses its acknowledgement when the workspace or permission mode changes.
-    if (option.id === selected.id && (inSession || !props.needsAcknowledgement(option))) {
+    if (
+      option.id === selected.id &&
+      ((inSession && !startNewMode) || !props.needsAcknowledgement(option))
+    ) {
       close()
     } else if (startNewMode) {
       if (props.needsAcknowledgement(option)) {
@@ -182,10 +187,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
           probe !== 'loading' &&
           (startNewMode ? !current : props.canSwitch && !props.blockReason)))
     const unconfirmed =
-      (!inSession || (startNewMode && !current)) &&
-      ready &&
-      !!option &&
-      props.needsAcknowledgement(option)
+      (!inSession || startNewMode) && ready && !!option && props.needsAcknowledgement(option)
     const meta = ready
       ? (id === 'codex' ? '原生' : unverified ? '未经验证' : '已验证') + ' · ' + capability(id)
       : known
@@ -208,7 +210,9 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
           : startNewMode && pickable
             ? unverified
               ? '未验证'
-              : '新建'
+              : props.originalHarness === id
+                ? '恢复原 AI'
+                : '切换'
             : pickable && inSession && props.returnTarget === id
               ? '返回原段'
               : pickable && inSession && props.running
@@ -316,11 +320,7 @@ export function CodexHostSlotMenu(props: CodexHostSlotMenuProps): ReactElement {
             {banner && <Notice {...banner} />}
             <section>
               <div className="handoff-caption">
-                {startNewMode
-                  ? '改用其他 AI 新建会话'
-                  : inSession
-                    ? '会话内可交接'
-                    : '已验证算力位'}
+                {startNewMode ? '原位切换其他 AI' : inSession ? '会话内可交接' : '已验证算力位'}
               </div>
               {CORE.map((id) => row(id, CODEXHOST_HARNESS_LABEL[id]!))}
               {orphan && row(selected.id, selected.name)}
@@ -518,8 +518,8 @@ function mainBanner(props: CodexHostSlotMenuProps): Banner | undefined {
     return {
       tone: 'info',
       text: props.hasPreviousSegment
-        ? '尚无已完成轮次；选择其他 AI 将新建独立会话，不继承前段交接历史'
-        : '尚无已完成轮次；选择其他 AI 将新建会话，不带入当前未完成内容',
+        ? '尚无已完成轮次；切换其他 AI 将保留当前页面，不继承前段交接历史'
+        : '尚无已完成轮次；切换 AI 将保留当前页面，下次发送由新 AI 执行并收起原中断记录',
     }
   if (!props.canSwitch)
     return {
