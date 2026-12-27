@@ -285,15 +285,20 @@ it.each(['cclink', 'codexhost'] as const)(
       Array.from(host.querySelectorAll('[data-agent-action]'), (el) =>
         el.getAttribute('data-agent-action'),
       ),
-    ).toEqual([
-      'diagnostics',
-      'addContext',
-      'runtime',
-      'permissionMode',
-      'role',
-      'voice-input',
-      'send',
-    ])
+    ).toEqual(
+      transport === 'codexhost'
+        ? [
+            'diagnostics',
+            'addContext',
+            'runtime',
+            'permissionMode',
+            'role',
+            'modelPicker',
+            'voice-input',
+            'send',
+          ]
+        : ['diagnostics', 'addContext', 'runtime', 'permissionMode', 'role', 'voice-input', 'send'],
+    )
   },
 )
 it('reopens a Host turn with a long text file and missing image without exposing the log', async () => {

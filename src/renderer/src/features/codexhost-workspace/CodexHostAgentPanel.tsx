@@ -639,7 +639,7 @@ function CodexHostController({
         const selectCreated =
           bind &&
           isCurrent() &&
-          pinnedSessionId === undefined &&
+          (!activePendingHarness || pinnedSessionId === undefined) &&
           codexHostWorkspaceEntry(current, workspaceRef)?.selectedSessionId === expectedSelection
         if (bind) {
           if (
