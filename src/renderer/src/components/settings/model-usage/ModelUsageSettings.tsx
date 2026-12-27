@@ -233,6 +233,14 @@ export function ModelUsageSettings({
   const recording = pendingRecording ?? snapshot?.enabled ?? false
   const scope = snapshot ? (exclude ? snapshot.excludingDevelopment : snapshot.all) : null
   const cacheShare = scope ? cacheReadShare(scope.tokens, scope.coverage.none) : null
+  const workspaceOptions =
+    workspace && !(snapshot?.workspaces ?? []).includes(workspace)
+      ? [workspace, ...(snapshot?.workspaces ?? [])]
+      : (snapshot?.workspaces ?? [])
+  const modelOptions =
+    model && !(snapshot?.models ?? []).includes(model)
+      ? [model, ...(snapshot?.models ?? [])]
+      : (snapshot?.models ?? [])
   const importMessage = (value: UsageImportResult | null) =>
     value
       ? `新增 ${value.inserted} 条，重复 ${value.replayed} 条；异常行 ${value.invalidLines ?? 0}，待完成行 ${value.pendingLines ?? 0}，无法识别 ${value.unidentifiable ?? 0}。`
@@ -400,7 +408,7 @@ export function ModelUsageSettings({
               onChange={(e) => changeFilter(setWorkspace, e.target.value)}
             >
               <option value="">全部工作空间</option>
-              {(snapshot?.workspaces ?? (workspace ? [workspace] : [])).map((value) => (
+              {workspaceOptions.map((value) => (
                 <option key={value} value={value}>
                   {value}
                 </option>
@@ -412,7 +420,7 @@ export function ModelUsageSettings({
               onChange={(e) => changeFilter(setModel, e.target.value)}
             >
               <option value="">全部模型</option>
-              {(snapshot?.models ?? (model ? [model] : [])).map((value) => (
+              {modelOptions.map((value) => (
                 <option key={value}>{value}</option>
               ))}
             </select>
@@ -910,11 +918,13 @@ function CallRow({
           <select
             aria-label="分类范围"
             value={kind}
+            disabled={busy || !id}
             onChange={(e) => setKind(e.target.value as typeof kind)}
           >
             {row.runId && <option value="run">本次执行</option>}
             {row.taskId && <option value="task">此任务</option>}
             {row.sessionId && <option value="session">此会话</option>}
+            {!id && <option value={kind}>无可归属范围</option>}
           </select>
         </label>
         <label>

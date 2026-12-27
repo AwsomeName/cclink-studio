@@ -517,3 +517,62 @@ it('focuses the search anchor and isolates historical, current and late month re
   await click('设置上限')
   expect(settings).toHaveBeenCalledOnce()
 })
+
+it('ranks model trend legend by known tokens descending instead of alphabetically, and hides empty search provider table', async () => {
+  const mkModel = (name: string, inputTokens: number) =>
+    makeGroup(name, 10, 2, {
+      input: { value: inputTokens, missingCalls: 0 },
+      output: { value: 0, missingCalls: 0 },
+      cacheRead: { value: 0, missingCalls: 0 },
+      cacheWrite: { value: 0, missingCalls: 0 },
+      thinking: { value: 0, missingCalls: 0 },
+    })
+  const byModel = [
+    mkModel('anthropic / claude-a', 100),
+    mkModel('anthropic / claude-b', 200),
+    mkModel('anthropic / claude-c', 300),
+    mkModel('anthropic / claude-d', 400),
+    mkModel('anthropic / claude-e', 500),
+    mkModel('openai / gpt-5.4', 9_000_000),
+  ]
+  api().snapshot.mockResolvedValue({
+    success: true,
+    value: {
+      ...baseSnapshot,
+      all: {
+        ...makeScope(),
+        byModel,
+        byDayModel: [
+          { date: '2026-12-25', model: 'openai / gpt-5.4', knownTokens: 9_000_000 },
+          { date: '2026-12-25', model: 'anthropic / claude-a', knownTokens: 100 },
+        ],
+      },
+    },
+  })
+  const getStatus = vi.fn(async () => ({
+    success: true,
+    data: {
+      enabled: true,
+      monthlyLimit: 5000,
+      usage: { month: '2026-12', search: 0, fetch: 0, failed: 0, bySource: {} },
+    },
+  }))
+  vi.stubGlobal('cclinkStudio', {
+    modelUsage: api(),
+    webSearch: { getStatus, getUsage: vi.fn() },
+  })
+  await act(async () =>
+    root.render(
+      <>
+        <ModelUsageSettings />
+        <WebSearchUsageSection onOpenSettings={vi.fn()} />
+      </>,
+    ),
+  )
+  await click('按模型')
+  const legendText = host.querySelectorAll('.mu-legend')[1].textContent ?? ''
+  expect(legendText).toContain('openai / gpt-5.4')
+  expect(legendText).toContain('其他模型')
+  expect(legendText).not.toContain('anthropic / claude-a')
+  expect(host.querySelector('.web-search-usage table')).toBeNull()
+})

@@ -24,6 +24,9 @@ export function WebSearchUsageSection({
   const { usage, total: billable, providers, limit, percent } = data ?? {}
   const ds = providers?.deepseek
 
+  const providerRows = providers
+    ? SEARCH_IDS.flatMap((id) => (providers[id] ? ([[id, providers[id]]] as const) : []))
+    : []
   const sources = Object.entries(usage?.bySource ?? {}) as Array<
     [WebSearchSource, { search: number; fetch: number }]
   >
@@ -115,35 +118,32 @@ export function WebSearchUsageSection({
               </>
             )}
             <p className="mu-note">{countingNote}费用以各家账单为准。</p>
-            <div className="mu-table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>服务</th>
-                    <th>搜索</th>
-                    <th>读取</th>
-                    <th>失败或空结果</th>
-                    <th>返回积分</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {SEARCH_IDS.map((id) => {
-                    const row = providers[id]
-                    return (
-                      row && (
-                        <tr key={id}>
-                          <td>{SEARCH_NAMES[id]}</td>
-                          <td>{row.search}</td>
-                          <td>{row.fetch}</td>
-                          <td>{row.failed}</td>
-                          <td>{row.credits ?? '—'}</td>
-                        </tr>
-                      )
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+            {providerRows.length > 0 && (
+              <div className="mu-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>服务</th>
+                      <th>搜索</th>
+                      <th>读取</th>
+                      <th>失败或空结果</th>
+                      <th>返回积分</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {providerRows.map(([id, row]) => (
+                      <tr key={id}>
+                        <td>{SEARCH_NAMES[id]}</td>
+                        <td>{row.search}</td>
+                        <td>{row.fetch}</td>
+                        <td>{row.failed}</td>
+                        <td>{row.credits ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             {sources.length > 0 && (
               <>
                 <p className="mu-note">下表按调用来源汇总。</p>

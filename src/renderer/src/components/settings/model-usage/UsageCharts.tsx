@@ -170,7 +170,13 @@ export function UsageTrend({
   const [grain, setGrain] = useState<'day' | 'week' | 'month'>('day')
   const duration = (Date.parse(snapshot.range.to) - Date.parse(snapshot.range.from)) / DAY
   const granularity = duration > 370 ? 'month' : duration > 90 && grain === 'day' ? 'week' : grain
-  const modelNames = useMemo(() => scope.byModel.map((row) => row.name).sort(), [scope.byModel])
+  const modelNames = useMemo(
+    () =>
+      [...scope.byModel]
+        .sort((a, b) => total(b) - total(a) || b.calls - a.calls || a.name.localeCompare(b.name))
+        .map((row) => row.name),
+    [scope.byModel],
+  )
   const displayedModels = modelNames.slice(0, 5)
   const names =
     stack === 'tokens'
@@ -277,7 +283,7 @@ export function UsageTrend({
                     className="mu-bar-hit"
                     {...navigation.item(index)}
                     aria-label={`${label} · ${compact(value)} 已知 Token；查看调用`}
-                    title={`${label}\n${names.map((name, i) => `${name}：${values[i].toLocaleString()} Token`).join('\n')}\n缺失字段未计入柱高`}
+                    title={`${label}\n${names.length ? `${names.map((name, i) => `${name}：${values[i].toLocaleString()} Token`).join('\n')}\n` : ''}缺失字段未计入柱高`}
                     onClick={() =>
                       onSelect({
                         from: new Date(
