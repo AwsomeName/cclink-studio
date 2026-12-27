@@ -85,18 +85,22 @@ export function activityStreak(days: UsageGroup[], endDate: string) {
 
 /**
  * Share of cache-read tokens out of total input context (`input + cacheRead + cacheWrite`).
- * Returns null when required fields are missing or denominator is zero.
+ * Returns null when required fields are missing beyond all-null `noneUsageCalls` calls or denominator is zero.
  */
-export function cacheReadShare(tokens: UsageTotals['tokens']): number | null {
-  // Aggregates are summed independently. Even equal missing counts need not refer to the same calls.
+export function cacheReadShare(
+  tokens: UsageTotals['tokens'],
+  noneUsageCalls = 0,
+): number | null {
+  // Every `coverage.none` call has all token fields missing; equal missing counts matching
+  // `noneUsageCalls` guarantee input, cacheRead and cacheWrite were summed over the exact same calls.
   const { input, cacheRead, cacheWrite } = tokens
   if (
     input.value === null ||
     cacheRead.value === null ||
     cacheWrite.value === null ||
-    input.missingCalls ||
-    cacheRead.missingCalls ||
-    cacheWrite.missingCalls
+    input.missingCalls !== noneUsageCalls ||
+    cacheRead.missingCalls !== noneUsageCalls ||
+    cacheWrite.missingCalls !== noneUsageCalls
   )
     return null
   const denom = input.value + cacheRead.value + cacheWrite.value

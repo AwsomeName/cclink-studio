@@ -193,8 +193,9 @@ export function UsageTrend({
   else
     for (const row of scope.byDayModel) {
       const values = buckets.get(periodKey(row.date, granularity)),
-        found = displayedModels.indexOf(row.model)
-      if (values) values[found >= 0 ? found : 5] += row.knownTokens
+        found = displayedModels.indexOf(row.model),
+        slot = found >= 0 ? found : names.length > 5 ? 5 : -1
+      if (values && slot >= 0) values[slot] += row.knownTokens
     }
   const peak =
     Math.max(1, ...[...buckets.values()].map((values) => values.reduce((a, b) => a + b, 0))) * 1.1

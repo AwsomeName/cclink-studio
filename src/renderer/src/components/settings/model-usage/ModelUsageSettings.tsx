@@ -91,13 +91,17 @@ export function ModelUsageSettings({
   useEffect(() => {
     // Explicit presets roll forward at Beijing midnight. Manually entered dates stay fixed.
     if (!preset) return
-    const timer = window.setTimeout(
-      () => {
+    let timer: number | undefined
+    const rollOrReschedule = () => {
+      const remaining = midnight(to) + DAY - Date.now()
+      if (remaining <= 0) {
         resetDetails()
         setDates(presetRange(preset))
-      },
-      Math.max(0, midnight(to) + DAY - Date.now()),
-    )
+        return
+      }
+      timer = window.setTimeout(rollOrReschedule, Math.max(10, remaining))
+    }
+    timer = window.setTimeout(rollOrReschedule, Math.max(0, midnight(to) + DAY - Date.now()))
     return () => window.clearTimeout(timer)
   }, [preset, to])
   const query = useMemo<UsageQuery | null>(() => {
@@ -228,7 +232,7 @@ export function ModelUsageSettings({
   const currentPreset = preset ?? activeDatePreset(from, to, dateAt(Date.now()))
   const recording = pendingRecording ?? snapshot?.enabled ?? false
   const scope = snapshot ? (exclude ? snapshot.excludingDevelopment : snapshot.all) : null
-  const cacheShare = scope ? cacheReadShare(scope.tokens) : null
+  const cacheShare = scope ? cacheReadShare(scope.tokens, scope.coverage.none) : null
   const importMessage = (value: UsageImportResult | null) =>
     value
       ? `新增 ${value.inserted} 条，重复 ${value.replayed} 条；异常行 ${value.invalidLines ?? 0}，待完成行 ${value.pendingLines ?? 0}，无法识别 ${value.unidentifiable ?? 0}。`
@@ -484,7 +488,7 @@ export function ModelUsageSettings({
             </div>
             <div
               className="mu-kpi-card"
-              title={`已知值：${number(scope.tokens.cacheRead.value)}${cacheShare !== null ? ` · 基于已知输入与缓存读写计算：占总输入 ${cacheShare.toFixed(1)}%` : ''}`}
+              title={`已知值：${number(scope.tokens.cacheRead.value)}${cacheShare !== null ? ` · 基于 ${scope.calls - scope.coverage.none} 次含 usage 调用计算：占总输入 ${cacheShare.toFixed(1)}%` : ''}`}
             >
               <div className="mu-kpi-head">
                 <span>缓存读取 Token</span>

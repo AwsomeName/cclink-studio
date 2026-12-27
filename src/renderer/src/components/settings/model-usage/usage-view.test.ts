@@ -69,7 +69,7 @@ describe('cacheReadShare and activeDatePreset', () => {
     expect(cacheReadShare(mkTokens(0, 10, 0))).toBe(100)
   })
 
-  it('requires complete input components but ignores unrelated missing fields', () => {
+  it('requires complete input components on usage-bearing calls while allowing shared none-usage calls', () => {
     const tokens = mkTokens(10, 20, 10)
     tokens.thinking.missingCalls = 1
     tokens.output.missingCalls = 1
@@ -77,6 +77,22 @@ describe('cacheReadShare and activeDatePreset', () => {
     for (const key of ['input', 'cacheRead', 'cacheWrite'] as const) {
       expect(cacheReadShare({ ...tokens, [key]: { ...tokens[key], missingCalls: 1 } })).toBeNull()
     }
+    // 22 次全缺失（coverage.none = 22）且三个输入字段恰好均只缺这 22 次时，占比严格来自同一调用集合
+    const withSharedNone: UsageTotals['tokens'] = {
+      input: { value: 25_679_633, missingCalls: 22 },
+      output: { value: 4_593_564, missingCalls: 22 },
+      cacheRead: { value: 818_525_393, missingCalls: 22 },
+      cacheWrite: { value: 6_560_102, missingCalls: 22 },
+      thinking: { value: 966_484, missingCalls: 24 },
+    }
+    expect(cacheReadShare(withSharedNone, 22)?.toFixed(1)).toBe('96.2')
+    // 若任一输入字段在部分调用中额外缺失（> coverage.none），仍返回 null
+    expect(
+      cacheReadShare(
+        { ...withSharedNone, cacheWrite: { ...withSharedNone.cacheWrite, missingCalls: 23 } },
+        22,
+      ),
+    ).toBeNull()
   })
 
   it('validates the inclusive Beijing range before calling IPC', () => {
