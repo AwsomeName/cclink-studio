@@ -7,7 +7,7 @@ it('keeps browser allocation and native view creation behind single entry points
   const owners = [
     [/\.webResources\s*\.beginDraft\s*\(/, 'features/web-resources/open-default-browser-tab.ts'],
     [/[{,]\s*browserProfile\s*:\s*null\b/, 'features/web-resources/open-default-browser-tab.ts'],
-    [/\.browser\s*\.createView\s*\(/, 'components/workbench/use-browser-view-lifecycle.ts'],
+    [/\.browser\s*\.createView\s*\(/, 'features/browser/create-browser-tab-view.ts'],
   ] as const
   const files = readdirSync(root, { recursive: true, encoding: 'utf8' })
     .filter((file) => /\.tsx?$/.test(file) && !/\.test\./.test(file))
