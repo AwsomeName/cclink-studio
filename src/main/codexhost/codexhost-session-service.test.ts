@@ -3883,4 +3883,174 @@ describe('CodexHostSessionService', () => {
       vi.useRealTimers()
     }
   })
+
+  it('lists remote models via codexhost/harness/inspect for native Codex and external agy with fallback', async () => {
+    client.call.mockImplementation(async (method, params) => {
+      if (method === 'codexhost/harness/inspect' && params?.['harnessId'] === 'antigravity') {
+        return {
+          status: 'ready',
+          capabilities: { configuration: { selectModel: true } },
+          catalog: {
+            defaultModel: { id: 'gemini-4-neon' },
+            models: [
+              { ref: { id: 'gemini-4-neon' }, label: 'Gemini Neon (High)' },
+              {
+                ref: { id: 'claude-sonnet-4-6' },
+                label: 'Claude Sonnet 4.6',
+                resolvedModelLabel: 'Anthropic Sonnet 4.6',
+              },
+            ],
+          },
+        }
+      }
+      if (method === 'codexhost/harness/inspect' && params?.['harnessId'] === 'codex') {
+        return {
+          status: 'ready',
+          capabilities: { configuration: { selectModel: false } },
+          catalog: {
+            defaultModel: { id: 'gpt-5.4' },
+            models: [
+              {
+                ref: { id: 'gpt-5.4' },
+                label: 'GPT-5.4',
+                fastModel: { id: 'gpt-5.4', serviceTier: 'priority' },
+              },
+            ],
+          },
+        }
+      }
+      throw new CodexHostError('remote-error', 'Method not found', { rpcCode: -32601 })
+    })
+
+    const agyCatalog = await service.listModels({ ref, harness: 'antigravity' })
+    expect(agyCatalog.status).toBe('ready')
+    expect(agyCatalog.supportsLiveSwitch).toBe(true)
+    expect(agyCatalog.defaultModelId).toBe('gemini-4-neon')
+    expect(agyCatalog.models).toEqual([
+      expect.objectContaining({
+        id: 'gemini-4-neon',
+        displayName: 'Gemini Neon (High)',
+        group: 'Gemini 系列',
+        pool: 'gemini',
+        isDefault: true,
+      }),
+      expect.objectContaining({
+        id: 'claude-sonnet-4-6',
+        displayName: 'Claude Sonnet 4.6',
+        description: 'Anthropic Sonnet 4.6',
+        group: 'Claude / GPT 系列',
+        pool: 'claude-gpt',
+      }),
+    ])
+
+    const codexCatalog = await service.listModels({ ref, harness: 'codex', force: true })
+    expect(codexCatalog.status).toBe('ready')
+    expect(codexCatalog.supportsLiveSwitch).toBe(false)
+    expect(codexCatalog.models.map((item) => item.id)).toEqual(['gpt-5.4', 'gpt-5.4 priority'])
+
+    const legacy = await service.listModels({ ref, harness: 'legacy-tool' })
+    expect(legacy.status).toBe('unavailable')
+    expect(legacy.error).toContain('暂不支持')
+  })
+
+  it('passes selected model on createSession for native Codex and external harnesses', async () => {
+    service.setChatEnabled(MACHINE, true)
+    client.call.mockImplementation(async (method) => {
+      if (method === 'codexhost/harness/plugins/list') {
+        return { plugins: [{ id: 'antigravity', name: 'Antigravity' }] }
+      }
+      if (method === 'codexhost/harness/inspect') {
+        return {
+          status: 'ready',
+          permissionModes: { defaultModeId: 'default', modes: [{ id: 'default' }] },
+        }
+      }
+      return {}
+    })
+
+    await service.createSession({
+      ref,
+      harness: 'codex',
+      model: 'gpt-5.4 priority',
+      text: 'hello codex',
+    })
+    expect(client.chat).toHaveBeenCalledWith('thread/start', {
+      cwd: '/w/proj',
+      model: { id: 'gpt-5.4', serviceTier: 'priority' },
+    })
+
+    client.chat.mockClear()
+    client.chat.mockImplementation(async (method) =>
+      method === 'thread/start'
+        ? { thread: { id: 'th2', cwd: '/w/proj' } }
+        : { turn: { id: 't2' } },
+    )
+    await service.createSession({
+      ref,
+      harness: 'antigravity',
+      model: 'gemini-4-neon',
+      text: 'hello agy',
+    })
+    expect(client.chat).toHaveBeenCalledWith('thread/start', {
+      cwd: '/w/proj',
+      model: harnessRoute({
+        harnessId: 'antigravity',
+        model: { id: 'gemini-4-neon' },
+        permissionModeId: 'default',
+      }),
+    })
+
+    await expect(
+      service.createSession({
+        purpose: 'create-home',
+        ref,
+        harness: 'codex',
+        model: 'gpt-5.4',
+        text: 'home',
+      }),
+    ).rejects.toThrow('首页创建仅支持当前项目的 Codex 文本会话')
+  })
+
+  it('switches an existing session model via codexhost/thread/model/select with guards and error mapping', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'x' })
+    client.chat.mockClear()
+    client.chat.mockResolvedValueOnce({
+      effectiveModel: { id: 'gpt-5.4', serviceTier: 'priority' },
+      resolvedModelLabel: 'GPT-5.4 (Fast)',
+    })
+
+    const result = await service.selectModel({
+      sessionId: 'th1',
+      ref,
+      model: 'gpt-5.4 priority',
+    })
+    expect(client.chat).toHaveBeenCalledWith('codexhost/thread/model/select', {
+      threadId: 'th1',
+      model: { id: 'gpt-5.4', serviceTier: 'priority' },
+    })
+    expect(result).toEqual({
+      effectiveModel: 'gpt-5.4 priority',
+      resolvedModelLabel: 'GPT-5.4 (Fast)',
+    })
+
+    client.chat.mockRejectedValueOnce(
+      new CodexHostError('remote-error', 'Method not found', { rpcCode: -32601 }),
+    )
+    await expect(service.selectModel({ sessionId: 'th1', ref, model: 'gpt-5.4' })).rejects.toThrow(
+      '不支持在已有会话中切换模型',
+    )
+
+    client.chat.mockRejectedValueOnce(
+      new CodexHostError('remote-error', 'sessionBusy: active turn'),
+    )
+    await expect(
+      service.selectModel({ sessionId: 'th1', ref, model: 'gpt-5.4' }),
+    ).rejects.toMatchObject({ code: 'BUSY' })
+
+    service.setChatEnabled(MACHINE, false)
+    await expect(
+      service.selectModel({ sessionId: 'th1', ref, model: 'gpt-5.4' }),
+    ).rejects.toMatchObject({ code: 'CHAT_DISABLED' })
+  })
 })

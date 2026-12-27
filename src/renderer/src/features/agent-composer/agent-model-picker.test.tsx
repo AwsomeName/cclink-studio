@@ -2,9 +2,9 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentRuntimeModelCatalog } from '@shared/agent-model'
+import type { AgentModelCatalog, AgentRuntimeModelCatalog } from '@shared/agent-model'
 import { AgentComposerToolbarView, useComposerMenu } from './AgentComposerToolbar'
-import type { AgentComposerModelControl } from './agent-model-picker'
+import { buildLocalModelControl, type AgentComposerModelControl } from './agent-model-picker'
 import { useRuntimeModelStore } from './runtime-model-store'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -100,14 +100,14 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     await act(async () => {
       root.render(
         <ToolbarHarness
-          model={{
+          model={buildLocalModelControl({
             runtimeKey: 'agy',
             modelOverride: undefined,
             defaultRuntimeModels: {},
             running: false,
             onSelectConversationModel,
             onSetDefaultModel,
-          }}
+          })}
         />,
       )
     })
@@ -169,7 +169,7 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     await act(async () => {
       root.render(
         <ToolbarHarness
-          model={{
+          model={buildLocalModelControl({
             runtimeKey: 'agy',
             modelOverride: 'gemini-4-carbon-high',
             defaultRuntimeModels: {},
@@ -177,7 +177,7 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
             running: true,
             onSelectConversationModel: vi.fn(),
             onSetDefaultModel: vi.fn(),
-          }}
+          })}
         />,
       )
     })
@@ -206,14 +206,14 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     await act(async () => {
       root.render(
         <ToolbarHarness
-          model={{
+          model={buildLocalModelControl({
             runtimeKey: 'agy',
             modelOverride: undefined,
             defaultRuntimeModels: {},
             running: false,
             onSelectConversationModel: vi.fn(),
             onSetDefaultModel: vi.fn(),
-          }}
+          })}
         />,
       )
     })
@@ -242,14 +242,14 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     await act(async () => {
       root.render(
         <ToolbarHarness
-          model={{
+          model={buildLocalModelControl({
             runtimeKey: 'agy',
             modelOverride: 'retired-model-v1',
             defaultRuntimeModels: {},
             running: false,
             onSelectConversationModel: vi.fn(),
             onSetDefaultModel: vi.fn(),
-          }}
+          })}
         />,
       )
     })
@@ -281,7 +281,7 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     await act(async () => {
       root.render(
         <ToolbarHarness
-          model={{
+          model={buildLocalModelControl({
             runtimeKey: 'claude-code',
             catalogVersion: 'anthropic\0claude-sonnet-4-6\0https://api.anthropic.com',
             modelOverride: undefined,
@@ -289,7 +289,7 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
             running: false,
             onSelectConversationModel: vi.fn(),
             onSetDefaultModel: vi.fn(),
-          }}
+          })}
         />,
       )
     })
@@ -298,7 +298,7 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     await act(async () => {
       root.render(
         <ToolbarHarness
-          model={{
+          model={buildLocalModelControl({
             runtimeKey: 'agy',
             catalogVersion: undefined,
             modelOverride: undefined,
@@ -306,7 +306,7 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
             running: false,
             onSelectConversationModel: vi.fn(),
             onSetDefaultModel: vi.fn(),
-          }}
+          })}
         />,
       )
     })
@@ -317,7 +317,7 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     await act(async () => {
       root.render(
         <ToolbarHarness
-          model={{
+          model={buildLocalModelControl({
             runtimeKey: 'claude-code',
             catalogVersion: 'glm\0glm-4-flash\0https://open.bigmodel.cn',
             modelOverride: undefined,
@@ -325,11 +325,117 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
             running: false,
             onSelectConversationModel: vi.fn(),
             onSetDefaultModel: vi.fn(),
-          }}
+          })}
         />,
       )
     })
     expect(useRuntimeModelStore.getState().catalogs['claude-code']).toBeUndefined()
     expect(useRuntimeModelStore.getState().catalogs.agy?.status).toBe('ready')
+  })
+
+  it('reuses the same picker for remote CodexHost runtimes without local IPC or set-default controls', async () => {
+    const loadRemoteCatalog = vi.fn<() => Promise<AgentModelCatalog>>().mockResolvedValue({
+      runtimeKey: 'antigravity',
+      status: 'ready',
+      defaultModelId: 'gemini-4-neon',
+      supportsLiveSwitch: true,
+      fetchedAt: Date.now(),
+      models: [
+        {
+          id: 'gemini-4-neon',
+          displayName: 'Gemini Neon (High)',
+          group: 'Gemini 系列',
+          pool: 'gemini',
+          isDefault: true,
+        },
+        {
+          id: 'claude-sonnet-4-6',
+          displayName: 'Claude Sonnet 4.6',
+          group: 'Claude / GPT 系列',
+          pool: 'claude-gpt',
+        },
+      ],
+    })
+    const onSelect = vi.fn().mockResolvedValue(true)
+
+    await act(async () => {
+      root.render(
+        <ToolbarHarness
+          model={{
+            catalogKey: 'codexhost:mac-pro:antigravity',
+            runtimeLabel: '副Mac-Pro · agy',
+            loadCatalog: loadRemoteCatalog,
+            effectiveModelId: 'gemini-4-neon',
+            effectiveModelLabel: 'Gemini Neon (High)',
+            running: false,
+            canFollowToolDefault: 'when-default-known',
+            isExistingSession: true,
+            footerNote: '不修改远端 CLI 默认配置',
+            onSelectConversationModel: onSelect,
+          }}
+        />,
+      )
+    })
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-agent-action="modelPicker"]')!
+    // Displays resolved remote label immediately without triggering a local agent IPC call.
+    expect(trigger.textContent).toContain('Neon High')
+    expect(listModels).not.toHaveBeenCalled()
+
+    await act(async () => trigger.click())
+    expect(loadRemoteCatalog).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain('副Mac-Pro · agy')
+    expect(document.body.textContent).toContain('仅作用于当前远端会话')
+    expect(document.querySelectorAll('.agent-model-picker-set-default')).toHaveLength(0)
+
+    const pickClaude = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.agent-model-picker-pick'),
+    ).find((btn) => btn.textContent?.includes('Claude Sonnet 4.6'))!
+    await act(async () => pickClaude.click())
+    expect(onSelect).toHaveBeenCalledWith('claude-sonnet-4-6')
+  })
+
+  it('keeps the popover open and surfaces switch errors when remote model switching fails', async () => {
+    useRuntimeModelStore.setState({
+      catalogs: {
+        'codexhost:mac-pro:codex': {
+          runtimeKey: 'codex',
+          status: 'ready',
+          fetchedAt: Date.now(),
+          supportsLiveSwitch: true,
+          models: [{ id: 'gpt-5.4', displayName: 'GPT-5.4' }],
+        },
+      },
+    })
+    const onSelect = vi.fn().mockResolvedValue(false)
+
+    await act(async () => {
+      root.render(
+        <ToolbarHarness
+          model={{
+            catalogKey: 'codexhost:mac-pro:codex',
+            runtimeLabel: '副Mac-Pro · Codex',
+            loadCatalog: vi.fn(),
+            effectiveModelId: 'gpt-5.3',
+            running: false,
+            isExistingSession: true,
+            switchError: '远端当前正在生成回复，请待本轮结束后再切换模型',
+            onSelectConversationModel: onSelect,
+          }}
+        />,
+      )
+    })
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-agent-action="modelPicker"]')!
+    await act(async () => trigger.click())
+    expect(document.body.textContent).toContain('远端当前正在生成回复，请待本轮结束后再切换模型')
+
+    const pickGpt = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.agent-model-picker-pick'),
+    ).find((btn) => btn.textContent?.includes('GPT-5.4'))!
+    await act(async () => pickGpt.click())
+    expect(onSelect).toHaveBeenCalledWith('gpt-5.4')
+    // Returning false keeps the dialog open so the user sees the error banner.
+    expect(document.querySelector('.agent-model-picker-surface')).not.toBeNull()
   })
 })

@@ -17,7 +17,9 @@ import type {
 } from '../../shared/codexhost-session'
 import {
   clipCodexHostText as clip,
+  formatCodexHostModelRef,
   MAX_CODEXHOST_MESSAGE_LENGTH,
+  parseCodexHostModelRef,
 } from '../../shared/codexhost-session'
 import { codexHostRequestIdSchema, record, text } from './codexhost-client'
 
@@ -48,6 +50,8 @@ export interface ProjectedSnapshot {
   /** Main-only. Never returned with the session view. */
   newSession?: ParsedNewSessionAction
   epoch?: string
+  effectiveModel?: string
+  resolvedModelLabel?: string
   activeTurnId?: string
   turns: CodexHostTurnView[]
   interactions: CodexHostInteractionView[]
@@ -243,8 +247,14 @@ export function projectSnapshot(
     })
 
   const activeTurnId = text(snapshot['activeTurnId'])
+  const configuration = record(snapshot['configuration'])
+  const effectiveModelRef = parseCodexHostModelRef(configuration['effectiveModel'])
+  const effectiveModel = effectiveModelRef ? formatCodexHostModelRef(effectiveModelRef) : undefined
+  const resolvedModelLabel = text(configuration['resolvedModelLabel'])
   return {
     ...(text(cursor['epoch']) ? { epoch: text(cursor['epoch'])! } : {}),
+    ...(effectiveModel ? { effectiveModel } : {}),
+    ...(resolvedModelLabel ? { resolvedModelLabel } : {}),
     ...(activeTurnId ? { activeTurnId } : {}),
     turns,
     interactions,

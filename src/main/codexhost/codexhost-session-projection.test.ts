@@ -100,3 +100,19 @@ it('restores image-only and pasted drafts without reusing mounted output on retr
     expect(userRequest(sent + '\n后续输入')).toBe(sent + '\n后续输入')
   }
 })
+
+it('projects effectiveModel (with serviceTier) and resolvedModelLabel from snapshot configuration', () => {
+  const view = projectSnapshot(
+    {
+      cursor: { epoch: 'e1' },
+      configuration: {
+        effectiveModel: { id: 'gpt-5.4', serviceTier: 'priority' },
+        resolvedModelLabel: 'GPT-5.4 (Fast)',
+      },
+      turnsPage: { data: [] },
+    },
+    { reasons: new Map(), stopping: new Set() },
+  )
+  expect(view.effectiveModel).toBe('gpt-5.4 priority')
+  expect(view.resolvedModelLabel).toBe('GPT-5.4 (Fast)')
+})

@@ -9,6 +9,7 @@ import {
   HARNESS_ID_PATTERN,
   MAX_CODEXHOST_MESSAGE_LENGTH,
   MAX_CODEXHOST_TERMINAL_MOUNTS,
+  parseCodexHostModelRef,
 } from '../../shared/codexhost-session'
 import { bindIpcParser } from '../../shared/ipc/contract'
 import { agentImagesSchema } from '../../shared/ipc/image-attachment-schema'
@@ -37,6 +38,12 @@ const turnTarget = {
   turnId: sessionIdSchema,
 }
 const textSchema = z.string().max(MAX_CODEXHOST_MESSAGE_LENGTH)
+const modelRefSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(144)
+  .refine((value) => parseCodexHostModelRef(value) !== null)
 const imagesSchema = agentImagesSchema.optional()
 const terminalSelectionsSchema = z
   .array(
@@ -218,6 +225,7 @@ export function registerCodexHostSessionIpc(
             ref: codexHostWorkspaceRefSchema,
             purpose: z.literal('create-home').optional(),
             harness: z.string().regex(HARNESS_ID_PATTERN),
+            model: modelRefSchema.optional(),
             text: textSchema,
             images: imagesSchema,
             terminalMounts: terminalMountsSchema,
@@ -234,6 +242,40 @@ export function registerCodexHostSessionIpc(
           .createSession(input)
           .then((session) => ({ ...projectSession(session), turnId: session.turnId })),
       ),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.listModels,
+      one(
+        z
+          .object({
+            ref: codexHostWorkspaceRefSchema,
+            harness: z.string().regex(HARNESS_ID_PATTERN),
+            force: z.boolean().optional(),
+          })
+          .strict(),
+      ),
+      invalid,
+    ),
+    guard,
+    (_event, input) => result((service) => service.listModels(input)),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.selectModel,
+      one(
+        z
+          .object({
+            sessionId: ownedSession,
+            ref: codexHostWorkspaceRefSchema,
+            model: modelRefSchema,
+          })
+          .strict(),
+      ),
+      invalid,
+    ),
+    guard,
+    (_event, input) => result((service) => service.selectModel(input)),
   )
   registerTrustedIpcContract(
     bindIpcParser(

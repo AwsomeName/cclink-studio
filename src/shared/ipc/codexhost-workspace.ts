@@ -1,3 +1,4 @@
+import type { AgentModelCatalog } from '../agent-model'
 import type { AgentSupplementInput } from '../agent-protocol'
 import type { RemoteCloneInput, RemoteCloneOptions } from '../git/remote-clone'
 import { defineIpcCall } from './contract'
@@ -118,12 +119,23 @@ export interface CodexHostWorkspaceApiContract {
     purpose?: 'create-home'
     ref: RemoteWorkspaceRef
     harness: CodexHostSessionHarness
+    model?: string
     text: string
     /** Sent as data-URL image input; never persisted by Studio. */
     images?: TransientImageAttachment[]
     terminalMounts?: string[]
     terminalSelections?: string[]
   }): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary & CodexHostSendReceipt>>
+  listModels(input: {
+    ref: RemoteWorkspaceRef
+    harness: CodexHostSessionHarness
+    force?: boolean
+  }): Promise<CodexHostWorkspaceResult<AgentModelCatalog>>
+  selectModel(input: {
+    sessionId: string
+    ref: RemoteWorkspaceRef
+    model: string
+  }): Promise<CodexHostWorkspaceResult<{ effectiveModel?: string; resolvedModelLabel?: string }>>
   /** User has reviewed the original thread. Does not send or acknowledge anything on the Host. */
   resolveDelivery(input: {
     sessionId: string
@@ -226,6 +238,14 @@ export const codexHostWorkspaceIpc = {
     Parameters<CodexHostWorkspaceApiContract['createSession']>,
     Awaited<ReturnType<CodexHostWorkspaceApiContract['createSession']>>
   >('codexhost-workspace:create-session'),
+  listModels: defineIpcCall<
+    Parameters<CodexHostWorkspaceApiContract['listModels']>,
+    Awaited<ReturnType<CodexHostWorkspaceApiContract['listModels']>>
+  >('codexhost-workspace:list-models'),
+  selectModel: defineIpcCall<
+    Parameters<CodexHostWorkspaceApiContract['selectModel']>,
+    Awaited<ReturnType<CodexHostWorkspaceApiContract['selectModel']>>
+  >('codexhost-workspace:select-model'),
   resolveDelivery: defineIpcCall<
     [{ sessionId: string; messageId: string }],
     CodexHostWorkspaceResult<null>

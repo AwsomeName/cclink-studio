@@ -604,6 +604,8 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     handoffHistory: (input) => invokeIpcContract(codexHostWorkspaceIpc.handoffHistory, input),
     reconcileHandoff: (input) => invokeIpcContract(codexHostWorkspaceIpc.reconcileHandoff, input),
     createSession: (input) => invokeIpcContract(codexHostWorkspaceIpc.createSession, input),
+    listModels: (input) => invokeIpcContract(codexHostWorkspaceIpc.listModels, input),
+    selectModel: (input) => invokeIpcContract(codexHostWorkspaceIpc.selectModel, input),
     resolveDelivery: (input) => invokeIpcContract(codexHostWorkspaceIpc.resolveDelivery, input),
     sendMessage: (input) => invokeIpcContract(codexHostWorkspaceIpc.sendMessage, input),
     readSession: (input) => invokeIpcContract(codexHostWorkspaceIpc.readSession, input),

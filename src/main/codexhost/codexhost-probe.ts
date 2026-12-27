@@ -162,12 +162,27 @@ export async function inspectCodexHostHarness(
   harnessId: string,
   request: CodexHostRequestOptions,
   refresh = false,
-): Promise<{ status: CodexHostRuntimeStatus; detail?: string; permissionModes?: unknown }> {
+  cwd?: string,
+): Promise<{
+  status: CodexHostRuntimeStatus
+  detail?: string
+  permissionModes?: unknown
+  catalog?: unknown
+  capabilities?: unknown
+}> {
   const method = 'codexhost/harness/inspect'
+  const params = cwd ? { harnessId, cwd } : { harnessId }
   const result = refresh
-    ? await readFreshObservation(client, method, { harnessId }, request)
-    : record(await client.call(method, { harnessId }, request))
-  if (result.status === 'ready') return { status: 'ready', permissionModes: result.permissionModes }
+    ? await readFreshObservation(client, method, params, request)
+    : record(await client.call(method, params, request))
+  if (result.status === 'ready') {
+    return {
+      status: 'ready',
+      permissionModes: result.permissionModes,
+      catalog: result.catalog,
+      capabilities: result.capabilities,
+    }
+  }
   if (result.status === 'notInstalled') {
     return {
       status: 'not-installed',

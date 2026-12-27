@@ -1,3 +1,5 @@
+import type { AgentModelCatalog, AgentRuntimeModelOption } from '../../shared/agent-model'
+import { agyModelPool } from '../agent-core/backends/agy-backend'
 import {
   prepareRemotePrompt,
   withRemoteArtifactHint,
@@ -43,8 +45,11 @@ import {
   CODEXHOST_IMAGE_HARNESSES,
   HARNESS_ID_PATTERN,
   NATIVE_CODEX_OPTION,
+  formatCodexHostModelRef,
+  parseCodexHostModelRef,
   type CodexHostHarnessOption,
   type CodexHostInteractionView,
+  type CodexHostModelRef,
   type CodexHostRequestId,
   type CodexHostDelivery,
   type CodexHostInterruptReason,
@@ -937,10 +942,131 @@ export class CodexHostSessionService {
     }
   }
 
+  async listModels(input: {
+    ref: RemoteWorkspaceRef
+    harness: CodexHostSessionHarness
+    force?: boolean
+  }): Promise<AgentModelCatalog> {
+    const connection = this.connection(input.ref.endpointId)
+    const client = this.createClient(connection)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 15_000)
+    try {
+      let unsupported = false
+      const inspection = await this.remote(connection, async () => {
+        try {
+          return await inspectCodexHostHarness(
+            client,
+            input.harness,
+            { signal: controller.signal },
+            Boolean(input.force),
+            input.ref.path,
+          )
+        } catch (error) {
+          if (
+            error instanceof CodexHostError &&
+            error.code === 'remote-error' &&
+            (error.detail.rpcCode === -32601 || error.detail.rpcCode === -32602)
+          ) {
+            unsupported = true
+            return { status: 'unavailable' as const }
+          }
+          throw error
+        }
+      })
+      if (unsupported) {
+        return {
+          runtimeKey: input.harness,
+          status: 'unavailable',
+          models: [],
+          supportsLiveSwitch: false,
+          error: '该远端 CodexHost 版本暂不支持读取此算力位的模型目录',
+          fetchedAt: this.now(),
+        }
+      }
+      return parseCodexHostModelCatalog(input.harness, inspection, this.now())
+    } catch (error) {
+      const mapped =
+        error instanceof CodexHostSessionError ? error : this.mapError(error, connection)
+      return {
+        runtimeKey: input.harness,
+        status: 'failed',
+        models: [],
+        error:
+          controller.signal.aborted && !(error instanceof CodexHostSessionError)
+            ? '读取远端模型目录超时，请点击刷新重试'
+            : mapped.message,
+        fetchedAt: this.now(),
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async selectModel(input: {
+    sessionId: string
+    ref: RemoteWorkspaceRef
+    model: string
+  }): Promise<{ effectiveModel?: string; resolvedModelLabel?: string }> {
+    const session = this.session(input.sessionId)
+    const key = sessionKey(session)
+    if (
+      session.archivedAt ||
+      session.machineId !== input.ref.endpointId ||
+      session.workspacePath !== input.ref.path ||
+      input.ref.transport !== 'codexhost'
+    ) {
+      throw new CodexHostSessionError('STALE', '仅可切换当前项目的未归档远端会话模型')
+    }
+    const modelRef = parseCodexHostModelRef(input.model)
+    if (!modelRef) {
+      throw new CodexHostSessionError('FAILED', '无效的模型标识')
+    }
+    const { connection, client } = this.chatClient(session.machineId)
+    const link = this.links.get(connection.id)
+    this.assertSendConnection(connection, link?.attempt)
+    this.requireChat(connection.id)
+    try {
+      const response = record(
+        await client.chat('codexhost/thread/model/select', {
+          threadId: session.id,
+          model: modelRef,
+        }),
+      )
+      const effectiveRef = parseCodexHostModelRef(response['effectiveModel'])
+      const effectiveModel = effectiveRef ? formatCodexHostModelRef(effectiveRef) : input.model
+      const resolvedModelLabel = text(response['resolvedModelLabel'])
+      const runtime = this.runtimes.get(key)
+      if (runtime) runtime.refreshRevision += 1
+      this.emitSession(session)
+      return {
+        effectiveModel,
+        ...(resolvedModelLabel ? { resolvedModelLabel } : {}),
+      }
+    } catch (error) {
+      if (error instanceof CodexHostError && error.code === 'remote-error') {
+        if (error.detail.rpcCode === -32601) {
+          throw new CodexHostSessionError(
+            'FAILED',
+            '该远端 CodexHost 版本不支持在已有会话中切换模型',
+          )
+        }
+        if (error.detail.rpcCode === -32602) {
+          throw new CodexHostSessionError('FAILED', '远端不接受该模型选择，请刷新模型列表后重试')
+        }
+        if (/sessionBusy|active turn/i.test(error.message)) {
+          throw new CodexHostSessionError('BUSY', '远端当前正在生成回复，请待本轮结束后再切换模型')
+        }
+      }
+      throw this.mapError(error, connection, link?.attempt)
+    }
+  }
+
   async createSession(input: {
     purpose?: 'create-home'
     ref: RemoteWorkspaceRef
     harness: CodexHostSessionHarness
+    model?: string
     text: string
     images?: TransientImageAttachment[]
     terminalMounts?: string[]
@@ -948,9 +1074,14 @@ export class CodexHostSessionService {
   }): Promise<CodexHostSessionSummary & CodexHostSendReceipt> {
     const { connection, client } = this.chatClient(input.ref.endpointId)
     const home = input.purpose === 'create-home'
+    const selectedModel = input.model ? parseCodexHostModelRef(input.model) : null
+    if (input.model && !selectedModel) {
+      throw new CodexHostSessionError('FAILED', '无效的模型标识')
+    }
     if (
       home &&
       (input.harness !== 'codex' ||
+        selectedModel ||
         input.terminalMounts?.length ||
         input.terminalSelections?.length ||
         input.images?.length ||
@@ -975,8 +1106,11 @@ export class CodexHostSessionService {
     if (input.harness !== 'codex') {
       params['model'] = harnessRoute({
         harnessId: input.harness,
+        ...(selectedModel ? { model: selectedModel } : {}),
         ...(runtime.permissionModeId ? { permissionModeId: runtime.permissionModeId } : {}),
       })
+    } else if (selectedModel) {
+      params['model'] = selectedModel
     }
     this.requireChat(connection.id)
     const attempt = this.links.get(connection.id)?.attempt
@@ -1840,6 +1974,8 @@ export class CodexHostSessionService {
       session: seenTurnId !== undefined ? { ...session, seenTurnId } : session,
       link,
       epoch,
+      ...(projected.effectiveModel ? { effectiveModel: projected.effectiveModel } : {}),
+      ...(projected.resolvedModelLabel ? { resolvedModelLabel: projected.resolvedModelLabel } : {}),
       ...(historyIncomplete ? { historyIncomplete: true } : {}),
       ...(runtime.delivery ? { delivery: runtime.delivery } : {}),
       approval: (projected.activeTurnId && projected.activeTurnId !== runtime.automaticTurn?.id
@@ -3031,7 +3167,9 @@ export class CodexHostSessionService {
         try {
           attempt.signal.throwIfAborted()
           link.supportsKnownTurns = client.supportsKnownTurns
-          link.handoffReady = connection.studioPeer ? false : client.supportsKnownTurns || undefined
+          link.handoffReady = connection.studioPeer
+            ? false
+            : client.supportsKnownTurns || link.handoffReady
           stage = 'rpc'
           if (!prepared && !connection.studioPeer) await verifyCodexHostRpc(client, attempt.signal)
           stage = 'stream'
@@ -3203,6 +3341,11 @@ export class CodexHostSessionService {
         this.clearLagResync(link)
         link.replayThrough = undefined
         link.resets = (link.resets ?? 0) + 1
+        if (epoch && link.cursor?.epoch && epoch !== link.cursor.epoch) {
+          link.handoffReady = this.options.connections.get(machineId)?.studioPeer
+            ? false
+            : link.supportsKnownTurns || undefined
+        }
       }
       if (refreshSessions) {
         if (refreshFiles) this.options.invalidateFileAccess?.(machineId)
@@ -3387,8 +3530,94 @@ function inspectSessionOption(
   }
 }
 
+/** Normalizes a CodexHost `codexhost/harness/inspect` response into the shared AgentModelCatalog shape. */
+export function parseCodexHostModelCatalog(
+  harness: CodexHostSessionHarness,
+  inspection: Awaited<ReturnType<typeof inspectCodexHostHarness>>,
+  fetchedAt: number,
+): AgentModelCatalog {
+  if (inspection.status !== 'ready') {
+    const unavailable =
+      inspection.status === 'not-installed' ||
+      inspection.status === 'not-logged-in' ||
+      inspection.status === 'unavailable'
+    return {
+      runtimeKey: harness,
+      status: unavailable ? 'unavailable' : 'failed',
+      models: [],
+      supportsLiveSwitch: false,
+      error: inspection.detail ?? '远端 CLI 未就绪或无法确认',
+      fetchedAt,
+    }
+  }
+  const catalog = record(inspection.catalog)
+  const capabilities = record(inspection.capabilities)
+  const configuration = record(capabilities['configuration'])
+  const supportsLiveSwitch =
+    typeof configuration['selectModel'] === 'boolean' ? configuration['selectModel'] : true
+  const defaultRef = parseCodexHostModelRef(catalog['defaultModel'])
+  const defaultModelId = defaultRef ? formatCodexHostModelRef(defaultRef) : null
+  const rawModels = Array.isArray(catalog['models']) ? catalog['models'] : []
+  const seen = new Set<string>()
+  const models: AgentRuntimeModelOption[] = []
+  const pushOption = (
+    ref: CodexHostModelRef,
+    label: string,
+    description: string | undefined,
+  ): void => {
+    const id = formatCodexHostModelRef(ref)
+    if (seen.has(id)) return
+    seen.add(id)
+    const pool = harness === 'antigravity' ? agyModelPool(ref.id) : undefined
+    models.push({
+      id,
+      displayName: label,
+      ...(description ? { description } : {}),
+      ...(pool ? { pool, group: pool === 'gemini' ? 'Gemini 系列' : 'Claude / GPT 系列' } : {}),
+      ...(defaultModelId === id ? { isDefault: true } : {}),
+    })
+  }
+  for (const raw of rawModels) {
+    const entry = record(raw)
+    const ref = parseCodexHostModelRef(entry['ref'])
+    if (!ref) continue
+    const label = text(entry['label']) ?? ref.id
+    const resolved = text(entry['resolvedModelLabel'])
+    const description = resolved && resolved !== label ? resolved : undefined
+    pushOption(ref, label, description)
+    const fastRef = parseCodexHostModelRef(entry['fastModel'])
+    if (fastRef) {
+      const tierLabel = fastRef.serviceTier === 'ultrafast' ? 'Ultrafast' : 'Fast'
+      pushOption(fastRef, `${label} (${tierLabel})`, description)
+    }
+  }
+  if (models.length === 0) {
+    return {
+      runtimeKey: harness,
+      status: 'unavailable',
+      models: [],
+      defaultModelId,
+      supportsLiveSwitch,
+      error: '远端当前未返回可选模型',
+      fetchedAt,
+    }
+  }
+  return {
+    runtimeKey: harness,
+    status: 'ready',
+    models,
+    defaultModelId,
+    supportsLiveSwitch,
+    fetchedAt,
+  }
+}
+
 /** Selects an external Harness in `thread/start{model}` (CodexHost plugin route, v1). */
-export function harnessRoute(route: { harnessId: string; permissionModeId?: string }): string {
+export function harnessRoute(route: {
+  harnessId: string
+  model?: CodexHostModelRef
+  permissionModeId?: string
+}): string {
   return `codexhost/plugin-v1@${Buffer.from(JSON.stringify(route), 'utf8').toString('hex')}`
 }
 

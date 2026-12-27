@@ -31,14 +31,19 @@ export interface AgentRuntimeModelOption {
   isDefault?: boolean
 }
 
-export interface AgentRuntimeModelCatalog {
-  runtimeKey: LocalModelRuntimeKey
+export interface AgentRuntimeModelCatalog<K extends string = LocalModelRuntimeKey> {
+  runtimeKey: K
   status: 'ready' | 'unavailable' | 'failed'
   models: AgentRuntimeModelOption[]
   defaultModelId?: string | null
+  /** Whether an already-created conversation supports live model switching. Defaults to true. */
+  supportsLiveSwitch?: boolean
   error?: string
   fetchedAt: number
 }
+
+/** Transport-agnostic model catalog shared by local and remote Agent composers. */
+export type AgentModelCatalog = AgentRuntimeModelCatalog<string>
 
 export const LOCAL_MODEL_RUNTIME_LABELS: Record<LocalModelRuntimeKey, string> = {
   agy: '本机 agy',

@@ -50,6 +50,7 @@ export const CODEXHOST_CHAT_METHODS = [
   'turn/interrupt',
   'turn/steer',
   'codexhost/thread/handoff',
+  'codexhost/thread/model/select',
 ] as const
 export type CodexHostChatMethod = (typeof CODEXHOST_CHAT_METHODS)[number]
 

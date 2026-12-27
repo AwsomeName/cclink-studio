@@ -11,6 +11,47 @@ export const MAX_CODEXHOST_MESSAGE_LENGTH = MAX_AGENT_MESSAGE_LENGTH
 export const MAX_CODEXHOST_TERMINAL_MOUNTS = 8
 export const HARNESS_ID_PATTERN = /^(?=.{1,128}$)[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/u
 export type CodexHostSessionHarness = string
+
+export type CodexHostModelServiceTier = 'priority' | 'ultrafast'
+
+export interface CodexHostModelRef {
+  id: string
+  serviceTier?: CodexHostModelServiceTier
+}
+
+const CODEXHOST_CONTROL_CHAR = /[\x00-\x1f\x7f]/
+
+/** Formats a CodexHost ModelRef using the Host's canonical string form (`id` or `id tier`). */
+export function formatCodexHostModelRef(ref: CodexHostModelRef): string {
+  return ref.serviceTier ? `${ref.id} ${ref.serviceTier}` : ref.id
+}
+
+/** Parses either a canonical CodexHost model string (`id` / `id priority` / `id ultrafast`) or `{ id, serviceTier? }`. */
+export function parseCodexHostModelRef(value: unknown): CodexHostModelRef | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed || trimmed.length > 144 || CODEXHOST_CONTROL_CHAR.test(trimmed)) return null
+    const space = trimmed.lastIndexOf(' ')
+    if (space > 0) {
+      const maybeTier = trimmed.slice(space + 1)
+      if (maybeTier === 'priority' || maybeTier === 'ultrafast') {
+        const id = trimmed.slice(0, space).trim()
+        if (!id || id.length > 128) return null
+        return { id, serviceTier: maybeTier }
+      }
+    }
+    if (trimmed.length > 128) return null
+    return { id: trimmed }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  const id = typeof record['id'] === 'string' ? record['id'].trim() : ''
+  if (!id || id.length > 128 || CODEXHOST_CONTROL_CHAR.test(id)) return null
+  const tier = record['serviceTier']
+  if (tier === undefined) return { id }
+  if (tier === 'priority' || tier === 'ultrafast') return { id, serviceTier: tier }
+  return null
+}
 export interface CodexHostHarnessOption {
   id: string
   name: string
@@ -213,6 +254,10 @@ export interface CodexHostSessionView {
   delivery?: CodexHostDelivery
   approval?: { mode: string; owned: boolean; outcome: string; notice?: string }
   epoch?: string
+  /** Effective model reported by CodexHost snapshot configuration (`id` or `id tier`). */
+  effectiveModel?: string
+  /** Human-readable resolved model label reported by CodexHost snapshot configuration. */
+  resolvedModelLabel?: string
   session: CodexHostSessionSummary
   link: CodexHostLinkState
   turns: CodexHostTurnView[]
