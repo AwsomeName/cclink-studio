@@ -2,6 +2,7 @@ import type { FixedSpaceRole } from '@shared/fixed-spaces'
 import type { LocalWorkspaceRef, WorkspaceRef } from '@shared/workspace-ref'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { create } from 'zustand'
+import { useToastStore } from '../../components/common/Toast'
 import { useAppPageStore } from '../../stores/app-page-store'
 import type { FixedSpaces } from '@shared/ipc/workspace-state'
 import {
@@ -61,8 +62,11 @@ export async function openPersonalSpace(): Promise<LocalWorkspaceRef | null> {
   return showWorkspaceHome(ref) ? ref : null
 }
 
-export async function openBoundCompany(section: CompanySection): Promise<boolean> {
-  return !!(await openFixedSpace('company', section))
+export async function openBoundCompany(
+  section: CompanySection,
+  generation?: number,
+): Promise<boolean> {
+  return !!(await openFixedSpace('company', section, generation))
 }
 
 // Only first-use setup and identity checks depend on the role.
@@ -110,8 +114,8 @@ async function resolveFixedPath(role: FixedSpaceRole, generation: number, sectio
 export async function openFixedSpace(
   role: FixedSpaceRole,
   section: CompanySection = 'overview',
+  generation = beginWorkspaceRuntimeTransition(),
 ): Promise<LocalWorkspaceRef | null> {
-  const generation = beginWorkspaceRuntimeTransition()
   const path = await resolveFixedPath(role, generation, section)
   if (!path || !isWorkspaceRuntimeTransitionCurrent(generation)) return null
   await openWorkspaceRef({ kind: 'local', path }, { generation })
@@ -120,14 +124,23 @@ export async function openFixedSpace(
 }
 
 /** The fixed label does not override the project's explicit type. */
-export async function openCompanySpaceHome(): Promise<boolean> {
+export function openCompanySpaceHome(): Promise<boolean> {
+  return activateCompany('home')
+}
+
+export async function activateCompany(intent: 'activate' | 'home'): Promise<boolean> {
+  const generation = beginWorkspaceRuntimeTransition()
   try {
-    if (!(await openBoundCompany('overview'))) return false
+    if (!(await openBoundCompany('overview', generation))) return false
+    if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
+    if (intent === 'activate') return true
     const ref = useWorkspaceStore.getState().activeWorkspaceRef
     await useWorkspaceStore.getState().refreshSettings()
+    if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
     return showWorkspaceHome(ref)
   } catch (error) {
-    console.warn('[FixedSpaces] 打开公司首页失败', error)
+    if (isWorkspaceRuntimeTransitionCurrent(generation))
+      useToastStore.getState().show(String(error), 'error')
     return false
   }
 }

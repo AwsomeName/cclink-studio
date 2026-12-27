@@ -154,6 +154,163 @@ describe('updater startup lifetime', () => {
     },
   )
   it.each(['start', 'restore'] as const)(
+    'drains stale %s before opening a new partial download',
+    async (stage) => {
+      const data = Buffer.from('new generation download')
+      let finish: () => void = () => {}
+      const { service, cacheRoot } = await createService(availableRelease(data), async () => {
+        const response = new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(data.subarray(0, 8))
+              finish = () => {
+                finish = () => {}
+                controller.enqueue(data.subarray(8))
+                controller.close()
+              }
+            },
+          }),
+          { headers: { 'content-length': String(data.length) } },
+        )
+        Object.defineProperty(response, 'url', {
+          value:
+            'https://release-assets.githubusercontent.com/github-production-release-asset/file',
+        })
+        return response
+      })
+      await service.stop()
+      const cache = service['updateCache']
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let entered!: () => void
+      const pending = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      const block = async () => {
+        entered()
+        await gate
+      }
+      if (stage === 'start') {
+        const start = cache.start.bind(cache)
+        vi.spyOn(cache, 'start').mockImplementationOnce(async () => {
+          await block()
+          await start()
+        })
+      } else {
+        const restore = cache.restore.bind(cache)
+        vi.spyOn(cache, 'restore').mockImplementationOnce(async () => {
+          await block()
+          return restore()
+        })
+      }
+      const target = vi.spyOn(cache, 'createDownloadTarget')
+      const old = service.start()
+      await pending
+      await service.stop()
+      try {
+        await service.start()
+        await service.check()
+        const download = service.startDownload()
+        await new Promise((resolve) => setImmediate(resolve))
+        const early = target.mock.calls.length
+        const partial = () => waitFor(() => service.getSnapshot().progress?.downloadedBytes === 8)
+        // If the transfer raced ahead, resume cleanup with a real .part already open.
+        if (early) await partial()
+        release()
+        await old
+        await partial()
+        const part = target.mock.results[0]!.value.partialPath
+        expect(await fs.readFile(part)).toEqual(data.subarray(0, 8))
+        finish()
+        expect((await download).snapshot.phase).toBe('readyToInstall')
+        expect(early).toBe(0)
+        expect(target).toHaveBeenCalledOnce()
+        expect(
+          await fs.readFile(join(await onlyReleaseDirectory(cacheRoot), 'studio-arm64.dmg')),
+        ).toEqual(data)
+      } finally {
+        finish()
+        release()
+        await old
+        await service.stop()
+      }
+    },
+  )
+  it('bounds a stalled maintenance wait and retries only once the old cache is safe', async () => {
+    const data = Buffer.from('retry after cache cleanup')
+    const fetch = vi.fn(async () => downloadResponse(data))
+    const { service, cacheRoot } = await createService(availableRelease(data), fetch)
+    await service.stop()
+    const cache = service['updateCache']
+    let release!: () => void
+    vi.spyOn(cache, 'start').mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    const target = vi.spyOn(cache, 'createDownloadTarget')
+    const old = service.start()
+    await service.stop()
+    try {
+      await service.start()
+      await service.check()
+      const path = join(cacheRoot, 'protected.dmg.part')
+      await fs.writeFile(path, 'untouched')
+      vi.useFakeTimers()
+      for (let i = 0; i < 2; i++) {
+        const download = service.startDownload()
+        await vi.advanceTimersByTimeAsync(31000)
+        expect(service.getSnapshot().phase).toBe('failed')
+        expect(await download).toMatchObject({
+          ok: false,
+          snapshot: { error: { retryable: true } },
+        })
+        expect(vi.getTimerCount()).toBe(0)
+      }
+      expect(target).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+      expect(await fs.readFile(path, 'utf8')).toBe('untouched')
+      vi.useRealTimers()
+      release()
+      await old
+      expect((await service.startDownload()).snapshot.phase).toBe('readyToInstall')
+      expect(fetch).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+      release()
+      await old
+      await service.stop()
+    }
+  })
+  it('cancels a queued transfer without waiting for old cache cleanup or opening a target', async () => {
+    const { service, cache } = await setup('manual')
+    let release!: () => void
+    vi.spyOn(cache, 'start').mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    const target = vi.spyOn(cache, 'createDownloadTarget')
+    const old = service.start()
+    await service.stop()
+    try {
+      await service.start()
+      await service.check()
+      const download = service.startDownload()
+      expect((await service.cancelDownload()).snapshot.phase).toBe('available')
+      await download
+      expect(target).not.toHaveBeenCalled()
+    } finally {
+      release()
+      await old
+      await service.stop()
+    }
+  })
+  it.each(['start', 'restore'] as const)(
     'ignores stale %s and retains the new promise and timer pair',
     async (stage) => {
       const { service, cache } = await setup()

@@ -1,4 +1,6 @@
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
+import { useToastStore } from '../../../components/common/Toast'
+import { beginWorkspaceRuntimeTransition } from '../../../utils/workspace-transition'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useFsStore } from '../../../stores/fs-store'
 import { openCompanySpaceHome, useFixedSpacesStore } from '../../workspace-open/fixed-spaces-store'
@@ -38,7 +40,9 @@ function run(path: string, id = 'project.activate') {
     .find((c) => c.id === id)!
     .action({ source: 'context-menu', target: { kind: 'project', workspaceKey: path, path } })
 }
+const show = vi.fn()
 beforeEach(() => {
+  useToastStore.setState({ show })
   useFixedSpacesStore.setState({ spaces, setup: null })
   useWorkspaceStore.setState({ ...useWorkspaceStore.getInitialState(), refreshSettings })
   useFsStore.setState({ ...useFsStore.getInitialState(), openRecentWorkspace })
@@ -53,11 +57,41 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  useToastStore.setState(useToastStore.getInitialState())
   vi.clearAllMocks()
   vi.unstubAllGlobals()
 })
-it('refreshes settings before revealing the company home', async () => {
+it('activates the company from the menu without forcing a home tab', async () => {
   await run('/company')
+  expect(openRecentWorkspace).toHaveBeenCalledOnce()
+  expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual({
+    kind: 'local',
+    path: '/company',
+  })
+  expect(refreshSettings).not.toHaveBeenCalled()
+  expect(showWorkspaceHome).not.toHaveBeenCalled()
+})
+it('keeps same-company settings when an earlier home refresh finishes', async () => {
+  let release!: () => void
+  refreshSettings.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      }),
+  )
+  const first = openCompanySpaceHome()
+  await vi.waitFor(() => expect(refreshSettings).toHaveBeenCalledOnce())
+  await run('/company', 'project.settings')
+  release()
+  expect(await first).toBe(false)
+  expect(showWorkspaceHome).toHaveBeenCalledExactlyOnceWith(
+    { kind: 'local', path: '/company' },
+    'user',
+    'workspace',
+  )
+})
+it('refreshes settings before revealing the company home', async () => {
+  expect(await openCompanySpaceHome()).toBe(true)
   expect(refreshSettings).toHaveBeenCalledBefore(vi.mocked(showWorkspaceHome))
   expect(showWorkspaceHome).toHaveBeenCalledWith({ kind: 'local', path: '/company' })
 })
@@ -76,8 +110,26 @@ it.each(['unbound', 'failed'])('does not reveal an unavailable company (%s)', as
       error: 'offline',
     })
   expect(await openCompanySpaceHome()).toBe(false)
+  expect(show).not.toHaveBeenCalled()
   expect(refreshSettings).not.toHaveBeenCalled()
   expect(showWorkspaceHome).not.toHaveBeenCalled()
+})
+it.each(['strip', 'menu'])('reports company IPC failures exactly once via %s', async (entry) => {
+  vi.mocked(window.cclinkStudio.workspaceState.getFixedSpaces).mockRejectedValueOnce(
+    Error('offline'),
+  )
+  if (entry === 'strip') expect(await openCompanySpaceHome()).toBe(false)
+  else await run('/company')
+  expect(show).toHaveBeenCalledExactlyOnceWith('Error: offline', 'error')
+})
+it('ignores a company failure overtaken by another intent', async () => {
+  vi.mocked(window.cclinkStudio.workspaceState.getFixedSpaces).mockRejectedValueOnce(
+    Error('offline'),
+  )
+  const pending = openCompanySpaceHome()
+  beginWorkspaceRuntimeTransition()
+  expect(await pending).toBe(false)
+  expect(show).not.toHaveBeenCalled()
 })
 it('returns false when activation rejects', async () => {
   openRecentWorkspace.mockRejectedValueOnce(Error('superseded'))

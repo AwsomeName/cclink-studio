@@ -69,7 +69,8 @@ export function parseActivationFile(value: unknown): { file: ActivationFile; mig
   if (
     (input.schemaVersion !== 1 && input.schemaVersion !== 2) ||
     !input.activations ||
-    typeof input.activations !== 'object'
+    typeof input.activations !== 'object' ||
+    Array.isArray(input.activations)
   ) {
     throw new Error('本机启用状态版本无效')
   }

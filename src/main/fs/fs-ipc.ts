@@ -60,47 +60,64 @@ export function registerFsIpc(
     watchIds: Set<string>
     pendingCount: number
     navGeneration: number
-    detach: () => void
+    detach: (errors: unknown[]) => void
   }
   let ipcDisposed = false
   const senderWatchGroups = new Map<WebContents, WatchGroup>()
   const watchers = new Map<string, { stop: () => void; sender: WebContents; group: WatchGroup }>()
 
-  function releaseIfIdle(sender: WebContents, group: WatchGroup) {
+  function attemptCleanup(errors: unknown[], release: () => void) {
+    try {
+      release()
+    } catch (error) {
+      errors.push(error)
+    }
+  }
+  function reportFailures(errors: unknown[]) {
+    if (errors.length) console.warn('Directory watcher cleanup failed', new AggregateError(errors))
+  }
+  function releaseIfIdle(sender: WebContents, group: WatchGroup, errors: unknown[]) {
     if (
       group.pendingCount === 0 &&
       group.watchIds.size === 0 &&
       senderWatchGroups.get(sender) === group
     ) {
-      group.detach()
       senderWatchGroups.delete(sender)
+      group.detach(errors)
     }
   }
-  function stopWatcher(watchId: string): boolean {
+  function stopWatcher(watchId: string, errors?: unknown[]): boolean {
     const watcher = watchers.get(watchId)
     if (!watcher) return false
     watchers.delete(watchId)
     watcher.group.watchIds.delete(watchId)
-    releaseIfIdle(watcher.sender, watcher.group)
-    watcher.stop()
+    const failures = errors ?? []
+    releaseIfIdle(watcher.sender, watcher.group, failures)
+    attemptCleanup(failures, watcher.stop)
+    if (!errors && failures.length)
+      throw new AggregateError(failures, 'Directory watcher cleanup failed')
     return true
   }
-  function invalidate(group: WatchGroup) {
+  function invalidate(group: WatchGroup, errors: unknown[]) {
     group.navGeneration++
-    for (const id of group.watchIds) stopWatcher(id)
+    for (const id of group.watchIds) stopWatcher(id, errors)
   }
   function watchGroup(sender: WebContents): WatchGroup {
     const current = senderWatchGroups.get(sender)
     if (current) return current
-    const onReset = () => invalidate(group)
+    const onReset = () => {
+      const errors: unknown[] = []
+      invalidate(group, errors)
+      reportFailures(errors)
+    }
     const group: WatchGroup = {
       watchIds: new Set(),
       pendingCount: 0,
       navGeneration: 0,
-      detach: () => {
-        sender.removeListener('destroyed', onReset)
-        sender.removeListener('render-process-gone', onReset)
-        sender.removeListener('did-navigate', onReset)
+      detach: (errors) => {
+        attemptCleanup(errors, () => sender.removeListener('destroyed', onReset))
+        attemptCleanup(errors, () => sender.removeListener('render-process-gone', onReset))
+        attemptCleanup(errors, () => sender.removeListener('did-navigate', onReset))
       },
     }
     senderWatchGroups.set(sender, group)
@@ -115,9 +132,12 @@ export function registerFsIpc(
     productMockupProtocol.reset(),
   )
   trustedRendererGuard.ipcRegistrations?.onDispose(() => {
+    if (ipcDisposed) return
     ipcDisposed = true
-    offWorkspaceChanged?.()
-    for (const group of senderWatchGroups.values()) invalidate(group)
+    const errors: unknown[] = []
+    if (offWorkspaceChanged) attemptCleanup(errors, offWorkspaceChanged)
+    for (const group of senderWatchGroups.values()) invalidate(group, errors)
+    if (errors.length) throw new AggregateError(errors, 'Filesystem IPC cleanup failed')
   })
   handle(fsIpc.cancelProductScan, ({ sender }, scanId) => {
     const active = scans.get(sender)
@@ -459,7 +479,9 @@ export function registerFsIpc(
       return watchId
     } finally {
       group.pendingCount--
-      releaseIfIdle(sender, group)
+      const errors: unknown[] = []
+      releaseIfIdle(sender, group, errors)
+      reportFailures(errors)
     }
   })
 

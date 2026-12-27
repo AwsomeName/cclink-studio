@@ -1,9 +1,22 @@
+import ts from 'typescript'
 import { it, expect } from 'vitest'
 import { mkdtemp, readFile, writeFile, stat, rm, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { ScheduledTaskDefinitionStore } from './scheduled-task-definition-store'
+
+it('keeps definition storage independent of the runner and service, including type imports', async () => {
+  const source = await readFile(
+    new URL('./scheduled-task-definition-store.ts', import.meta.url),
+    'utf8',
+  )
+  const dependencies = ts.preProcessFile(source).importedFiles.map(({ fileName }) => fileName)
+  expect(
+    dependencies.filter((name) => /scheduled-task-(agent-runner|service)(\.|$)/.test(name)),
+  ).toEqual([])
+})
+
 it.each([
   ['prepared', true, false, false],
   ['prepared', true, true, false],

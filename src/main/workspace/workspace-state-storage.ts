@@ -12,7 +12,7 @@ import {
   type FileReadResult,
   PROJECT_FILE_VERSION,
   assertSupportedVersion,
-  decodeCentralState,
+  inspectCentralState,
   getOwnerStateFileName,
   normalizeSnapshot,
   decodeProjectManifest,
@@ -170,7 +170,20 @@ async function resolveGitCommonDirectory(gitDir: string): Promise<string> {
 }
 
 export async function readStateFile(filePath: string) {
-  return decodeCentralState(await readFile(filePath))
+  return inspectCentralState(await readFile(filePath))
+}
+
+/** Re-read the actual bytes both before side effects and at the head of the save queue. */
+export async function readCentralWriteSource(filePath: string): Promise<Buffer | null> {
+  try {
+    const bytes = await readFile(filePath)
+    const { state, canRotate } = inspectCentralState(bytes)
+    assertSupportedVersion(state.version)
+    return canRotate ? bytes : null
+  } catch (error) {
+    if (isMissingFileError(error) || error instanceof SyntaxError) return null
+    throw error
+  }
 }
 
 export async function writeStateFile(
@@ -180,24 +193,11 @@ export async function writeStateFile(
   const backupFilePath = stateFilePath + '.bak'
   const tempFilePath = stateFilePath + '.' + process.pid + '.tmp'
   assertSupportedVersion(state.version)
-  const bytes = await readFile(stateFilePath).catch((error: unknown) => {
-    if (isMissingFileError(error)) return null
-    throw error
-  })
+  const bytes = await readCentralWriteSource(stateFilePath)
   if (bytes) {
-    let current: WorkspaceStateFile | undefined
-    try {
-      current = decodeCentralState(bytes)
-    } catch (error) {
-      // An invalid primary must never replace a recoverable backup.
-      if (!(error instanceof SyntaxError)) throw error
-    }
-    if (current) {
-      assertSupportedVersion(current.version)
-      const backupTemp = backupFilePath + '.' + process.pid + '.tmp'
-      await writeFile(backupTemp, bytes)
-      await rename(backupTemp, backupFilePath)
-    }
+    const backupTemp = backupFilePath + '.' + process.pid + '.tmp'
+    await writeFile(backupTemp, bytes)
+    await rename(backupTemp, backupFilePath)
   }
   await mkdir(dirname(stateFilePath), { recursive: true })
   await writeFile(tempFilePath, JSON.stringify(state, null, 2), 'utf8')

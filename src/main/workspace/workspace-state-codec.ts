@@ -71,12 +71,54 @@ const FILE_MIGRATIONS: Partial<Record<number, FileMigrator>> = {
   },
 }
 
-function migrateWorkspaceStateFile(raw: unknown): WorkspaceStateFile {
+function isObjectDictionary(value: unknown): value is Record<string, Record<string, unknown>> {
+  return isPlainObject(value) && Object.values(value).every(isPlainObject)
+}
+
+function validIdentityFields(entry: Record<string, unknown>) {
+  return (
+    ['workspaceKey', 'workspacePath', 'ownerKey', 'projectId', 'directoryIdentity'].every(
+      (key) => entry[key] == null || typeof entry[key] === 'string',
+    ) &&
+    (entry.workspaceId === undefined || typeof entry.workspaceId === 'string') &&
+    (entry.updatedAt === undefined || typeof entry.updatedAt === 'number')
+  )
+}
+
+function validExternalTabs(value: unknown) {
+  if (!isPlainObject(value)) return false
+  const { tabs, editorDrafts, browserTabs, recentlyClosedTabs } = value
+  return (
+    (tabs === undefined ||
+      (isPlainObject(tabs) &&
+        Array.isArray(tabs.items) &&
+        tabs.items.every(
+          (item) => isPlainObject(item) && Number.isInteger(item.index) && isPlainObject(item.tab),
+        ) &&
+        (tabs.activeTabId == null || typeof tabs.activeTabId === 'string'))) &&
+    (editorDrafts === undefined || isObjectDictionary(editorDrafts)) &&
+    (browserTabs === undefined || isObjectDictionary(browserTabs)) &&
+    (recentlyClosedTabs === undefined ||
+      (Array.isArray(recentlyClosedTabs) && recentlyClosedTabs.every(isPlainObject)))
+  )
+}
+
+function validatedEntries<T>(value: Record<string, T>, accepts: (entry: unknown) => boolean) {
+  const all = isPlainObject(value) ? Object.entries(value) : []
+  const kept = all.filter(([, entry]) => accepts(entry))
+  return {
+    valid: isPlainObject(value) && all.length === kept.length,
+    entries: Object.fromEntries(kept) as Record<string, T>,
+  }
+}
+
+function migrateWorkspaceStateFile(raw: unknown) {
   const input = (raw ?? {}) as Partial<WorkspaceStateFile>
   if (
-    !input.workspaces ||
-    typeof input.workspaces !== 'object' ||
-    Array.isArray(input.workspaces) ||
+    !isObjectDictionary(input.workspaces) ||
+    Object.values(input.workspaces).some(
+      (snapshot) => !validIdentityFields(snapshot) || !isPlainObject(snapshot.sections),
+    ) ||
     (input.version !== undefined && (!Number.isInteger(input.version) || input.version < 1))
   )
     throw Error('工作台状态版本或结构无效')
@@ -91,15 +133,45 @@ function migrateWorkspaceStateFile(raw: unknown): WorkspaceStateFile {
   }
 
   const file = current as Partial<WorkspaceStateFile>
+  // Optional projections may be ignored for startup, but their original bytes are unsafe to rotate.
+  let canRotate = version <= CURRENT_FILE_VERSION
+  if (input.localWorkspaces !== undefined) {
+    const { entries, valid } = validatedEntries(
+      input.localWorkspaces,
+      (entry) =>
+        isPlainObject(entry) &&
+        validIdentityFields(entry) &&
+        typeof entry.workspacePath === 'string' &&
+        isAbsolute(entry.workspacePath) &&
+        (entry.storage === undefined ||
+          entry.storage === 'project' ||
+          entry.storage === 'fallback'),
+    )
+    if (!valid) {
+      canRotate = false
+      if (version === input.version) file.localWorkspaces = entries
+    }
+  }
+  if (input.localExternalTabs !== undefined) {
+    const { entries, valid } = validatedEntries(input.localExternalTabs, validExternalTabs)
+    if (!valid) {
+      canRotate = false
+      if (file.localExternalTabs !== undefined) file.localExternalTabs = entries
+    }
+  }
   if (file.fixedSpaces !== undefined) {
     const fixed = file.fixedSpaces
-    if (fixed.hubRepository !== undefined && !hubRepo.safeParse(fixed.hubRepository).success)
+    if (fixed.hubRepository !== undefined && !hubRepo.safeParse(fixed.hubRepository).success) {
+      canRotate = false
       delete fixed.hubRepository
+    }
     if (
       fixed.hubDirectory !== undefined &&
       (typeof fixed.hubDirectory !== 'string' || !isAbsolute(fixed.hubDirectory))
-    )
+    ) {
+      canRotate = false
       delete fixed.hubDirectory
+    }
     const validRef = (ref: FixedSpaceRef | null): boolean =>
       ref === null ||
       Boolean(
@@ -127,21 +199,31 @@ function migrateWorkspaceStateFile(raw: unknown): WorkspaceStateFile {
     )
       throw new Error('固定空间身份重复，保留原关联与资料')
   }
-  return {
+  const state: WorkspaceStateFile = {
     version,
-    ...(isPlainObject(file.localExternalTabs) ? { localExternalTabs: file.localExternalTabs } : {}),
+    ...(file.localExternalTabs ? { localExternalTabs: file.localExternalTabs } : {}),
     ...(file.fixedSpaces ? { fixedSpaces: file.fixedSpaces } : {}),
-    workspaces: typeof file.workspaces === 'object' && file.workspaces ? file.workspaces : {},
-    localWorkspaces:
-      typeof file.localWorkspaces === 'object' && file.localWorkspaces ? file.localWorkspaces : {},
+    workspaces: file.workspaces ?? {},
+    localWorkspaces: file.localWorkspaces ?? {},
   }
+  return { state, canRotate }
 }
 
+export class FutureWorkspaceStateError extends Error {}
+
 export function assertSupportedVersion(version: number) {
-  if (version > CURRENT_FILE_VERSION) throw Error('工作台数据来自较新版本，已暂停写回')
+  if (version > CURRENT_FILE_VERSION)
+    throw new FutureWorkspaceStateError('工作台数据来自较新版本，已暂停写回')
 }
 
 export function decodeCentralState(bytes: Buffer): WorkspaceStateFile {
+  return inspectCentralState(bytes).state
+}
+
+export function inspectCentralState(bytes: Buffer): {
+  state: WorkspaceStateFile
+  canRotate: boolean
+} {
   const raw: unknown = JSON.parse(bytes.toString('utf8'))
   const version = isPlainObject(raw) ? raw.version : undefined
   // A future format is never evidence of corruption. Keep compatible projections readable.
@@ -149,7 +231,7 @@ export function decodeCentralState(bytes: Buffer): WorkspaceStateFile {
     try {
       return migrateWorkspaceStateFile(raw)
     } catch {
-      return { version, workspaces: {}, localWorkspaces: {} }
+      return { state: { version, workspaces: {}, localWorkspaces: {} }, canRotate: false }
     }
   }
   try {

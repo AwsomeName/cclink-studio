@@ -104,6 +104,119 @@ async function coldDevice() {
   }
 }
 
+it.each(['local', 'shared', 'reschedule', 'delete'] as const)(
+  'abandons the selected catch-up after concurrent %s mutation',
+  async (mode) => {
+    let now = Date.parse('2026-07-29T00:00:00Z')
+    const run = vi.fn(async () => ({
+      artifact: { relativePath: 'docs/周报/result.md', bytes: 1, sha256: 'a'.repeat(64) },
+    }))
+    const service = createService({ run, cancel: vi.fn() }, () => now)
+    await service.load()
+    const definitionSource = mode === 'local' ? ('local' as const) : ('shared' as const)
+    const input = {
+      ...createInput(true),
+      definitionSource,
+      schedule: { kind: 'daily' as const, time: '00:01', timezone: 'UTC' },
+    }
+    const taskId = (await service.save(input)).task!.definition.id
+    const other = await service.save({
+      ...createInput(true),
+      title: '独立任务',
+      schedule: { ...input.schedule, time: '00:12' },
+    })
+    now += 10 * 60000
+    const store = service['definitionStore']
+    const read = store.readDefinition.bind(store)
+    let resume!: () => void, entered!: () => void
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    const reading = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const spy = vi.spyOn(store, 'readDefinition').mockImplementationOnce(async (...args) => {
+      const old = mode === 'delete' ? null : await read(...args)
+      entered()
+      await gate
+      return old ?? read(...args)
+    })
+    const startup = service.startRuntime({} as never)
+    try {
+      await reading
+      if (mode === 'delete')
+        expect((await service.delete({ workspacePath, taskId, expectedRevision: 1 })).success).toBe(
+          true,
+        )
+      else if (mode === 'reschedule')
+        expect(
+          (
+            await service.save({
+              ...input,
+              taskId,
+              expectedRevision: 1,
+              schedule: { ...input.schedule, time: '10:01' },
+            })
+          ).success,
+        ).toBe(true)
+      else
+        for (const enabled of [false, true])
+          expect((await service.setEnabled({ workspacePath, taskId, enabled })).success).toBe(true)
+      resume()
+      await startup
+      expect(service.getRuntimeStatus().state).toBe('ready')
+      expect((await service.listRuns(workspacePath, taskId)).runs).toEqual([])
+      expect(run).not.toHaveBeenCalled()
+      if (mode !== 'delete')
+        expect((await service.get(workspacePath, taskId)).task?.activation).toMatchObject({
+          enabled: true,
+          suspensionReason: null,
+          nextRunAt: Date.parse(
+            mode === 'reschedule' ? '2026-07-29T10:01:00Z' : '2026-07-30T00:01:00Z',
+          ),
+        })
+      now += 2 * 60000
+      await service['handleDueOccurrences']()
+      await vi.waitFor(async () =>
+        expect(
+          (await service.listRuns(workspacePath, other.task!.definition.id)).runs[0]?.status,
+        ).toBe('completed'),
+      )
+      expect(run).toHaveBeenCalledOnce()
+    } finally {
+      resume()
+      await startup
+      spy.mockRestore()
+      await service.stopRuntime()
+    }
+  },
+)
+
+it.each([1, 2])(
+  'degrades without replacing either file for V%s array activations',
+  async (schemaVersion) => {
+    const file = join(userDataPath, 'scheduled-tasks/activations.json')
+    await mkdir(join(userDataPath, 'scheduled-tasks'), { recursive: true })
+    const broken = JSON.stringify({ schemaVersion, activations: [] })
+    const backup = JSON.stringify({ schemaVersion: 2, activations: {} })
+    await writeFile(file, broken)
+    await writeFile(file + '.bak', backup)
+    const service = createService()
+    await service.load()
+    try {
+      await service.startRuntime({} as never)
+      expect(service.getRuntimeStatus()).toMatchObject({
+        state: 'degraded',
+        lastError: { code: 'SCHEDULED_TASK_STORE_INVALID' },
+      })
+      expect(await readFile(file, 'utf8')).toBe(broken)
+      expect(await readFile(file + '.bak', 'utf8')).toBe(backup)
+    } finally {
+      await service.stopRuntime()
+    }
+  },
+)
+
 describe('cold shared instruction migration', () => {
   it.each(['catch-up', 'scheduled', 'manual'])(
     'adopts before %s without listing',

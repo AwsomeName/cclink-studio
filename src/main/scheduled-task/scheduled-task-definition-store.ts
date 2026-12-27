@@ -24,7 +24,7 @@ import type {
   ScheduledTaskDefinitionSource,
   StoredScheduledTaskDefinitionV2,
 } from '../../shared/scheduled-task/scheduled-task-types'
-import { type ScheduledTaskAgentRunnerOptions } from './scheduled-task-agent-runner'
+import type { EditorSessionState } from '../../shared/ipc/editor'
 import { computeScheduledTaskExecutionDigest } from './scheduled-task-definition-digest'
 import {
   composeDiaryInstruction,
@@ -60,7 +60,7 @@ export class ScheduledTaskDefinitionStore {
     private readonly homePath: string,
     private readonly now: () => number,
     private readonly getProjectId: (path: string) => Promise<string | null>,
-    private readonly editorSessionState?: ScheduledTaskAgentRunnerOptions['editorSessionState'],
+    private readonly editorSessionState?: (filePath: string) => Promise<EditorSessionState>,
   ) {}
   async importShared(
     workspacePath: string,

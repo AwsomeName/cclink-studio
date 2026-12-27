@@ -75,6 +75,64 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     const stop = getHandler('fs:watchDirStop')
     return { start, stop, off, callbacks, dispose: () => callbacks.forEach((fn) => fn()) }
   }
+  it.each(['dispose', 'did-navigate'] as const)(
+    'isolates teardown failures on %s and drops stale events',
+    async (mode) => {
+      const first = vi.fn(() => {
+        throw Error('first stop')
+      })
+      const second = vi.fn()
+      const third = vi.fn(() => {
+        throw Error('third stop')
+      })
+      const watch = vi
+        .fn()
+        .mockResolvedValueOnce({ stop: first })
+        .mockResolvedValueOnce({ stop: second })
+        .mockResolvedValueOnce({ stop: third })
+      const scope = watchScope(watch)
+      const sender = createSender()
+      const other = mode === 'dispose' ? createSender() : sender
+      await scope.start({ sender }, '/a')
+      await scope.start({ sender }, '/b')
+      await scope.start({ sender: other }, '/c')
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        if (mode === 'dispose')
+          scope.off.mockImplementation(() => {
+            throw Error('unsubscribe')
+          })
+        let failure: unknown
+        try {
+          if (mode === 'dispose') scope.dispose()
+          else sender.emit(mode)
+        } catch (error) {
+          failure = error
+        }
+        for (const stop of [first, second, third]) expect(stop).toHaveBeenCalledOnce()
+        for (const target of [sender, other])
+          for (const event of events) expect(target.listenerCount(event)).toBe(0)
+        for (const [, change, invalidated] of watch.mock.calls) {
+          change('change', '/late')
+          invalidated()
+        }
+        expect(sender.send).not.toHaveBeenCalled()
+        expect(other.send).not.toHaveBeenCalled()
+        if (mode !== 'dispose') {
+          expect(failure).toBeUndefined()
+          failure = warning.mock.calls[0]?.[1]
+        }
+        expect(failure).toBeInstanceOf(AggregateError)
+        expect((failure as AggregateError).errors.map((e) => e.message)).toEqual(
+          mode === 'dispose'
+            ? ['unsubscribe', 'first stop', 'third stop']
+            : ['first stop', 'third stop'],
+        )
+      } finally {
+        warning.mockRestore()
+      }
+    },
+  )
   it.each(events)(
     'shares one group per sender and invalidates all pending starts on %s',
     async (event) => {

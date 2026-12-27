@@ -15,7 +15,7 @@ import { openWorkspaceRef } from '../../workspace-open/workspace-open-controller
 import {
   useFixedSpacesStore,
   openBoundCompany,
-  openCompanySpaceHome,
+  activateCompany,
   openFixedSpace,
   openPersonalSpace,
 } from '../../workspace-open/fixed-spaces-store'
@@ -53,7 +53,7 @@ async function activateProjectForMenu(
         ? !!(await openPersonalSpace())
         : !!(await openFixedSpace('personal'))
     case 'company':
-      return intent === 'home' ? openCompanySpaceHome() : openBoundCompany('overview')
+      return intent === 'home' ? activateCompany('activate') : openBoundCompany('overview')
     case 'hub':
       return openResearchBoard()
     case 'hosts':

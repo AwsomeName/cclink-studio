@@ -1,3 +1,4 @@
+import { ServiceRegistry } from '../runtime/service-registry'
 import { writeConversationBody } from './conversation-body-store'
 import {
   utimes,
@@ -541,34 +542,248 @@ describe('WorkspaceStateService', () => {
     })
   })
 
-  it.each(['{broken', '{"version":2,"workspaces":null}', null])(
-    'keeps the recoverable backup through failed repair of %s',
-    async (broken) => {
+  it.each([
+    '{broken',
+    '{"version":2,"workspaces":null}',
+    null,
+    '{"version":2,"workspaces":{},"localWorkspaces":[]}',
+    '{"version":2,"workspaces":{},"localWorkspaces":false}',
+    '{"version":2,"workspaces":{},"localWorkspaces":{"x":null}}',
+    '{"version":2,"workspaces":{},"localExternalTabs":[]}',
+    '{"version":2,"workspaces":{"global":null}}',
+    '{"version":2,"workspaces":{"global":{"sections":[]}}}',
+    '{"version":1,"workspaces":{"global":{}}}',
+  ])('keeps the recoverable backup through failed repair of %s', async (broken) => {
+    const file = join(tempDir, 'workspace-state.json')
+    const initial = new WorkspaceStateService()
+    await initial.loadState()
+    await initial.setSection(null, 'layout', { activePanel: 'files' })
+    await expect(stat(file + '.bak')).rejects.toMatchObject({ code: 'ENOENT' })
+    const good = await readFile(file, 'utf8')
+    await writeFile(file + '.bak', good)
+    if (broken === null) await rm(file)
+    else await writeFile(file, broken)
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    fault.rename = file
+    await expect(service.setSection(null, 'tabs', { activeTabId: 'new' })).rejects.toThrow(
+      'injected',
+    )
+    expect(fault.count).toBe(1)
+    expect(await readFile(file + '.bak', 'utf8')).toBe(good)
+    fault.rename = ''
+    const retry = new WorkspaceStateService()
+    await retry.loadState()
+    expect((await retry.getSnapshot(null)).sections.layout).toEqual({ activePanel: 'files' })
+    await retry.setSection(null, 'tabs', { activeTabId: 'new' })
+    expect(await readFile(file + '.bak', 'utf8')).toBe(good)
+  })
+  it('retains V2 snapshots whose optional local index is absent', async () => {
+    const file = join(tempDir, 'workspace-state.json')
+    const bytes = '{"version":2,"workspaces":{}}'
+    await writeFile(file, bytes)
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    await service.setSection(null, 'layout', { activePanel: 'files' })
+    expect(await readFile(file + '.bak', 'utf8')).toBe(bytes)
+  })
+  it.each(['optional', 'malformed', 'invalid-fixed'])(
+    'continues startup with %s central damage and no backup',
+    async (kind) => {
       const file = join(tempDir, 'workspace-state.json')
-      const initial = new WorkspaceStateService()
-      await initial.loadState()
-      await initial.setSection(null, 'layout', { activePanel: 'files' })
-      await expect(stat(file + '.bak')).rejects.toMatchObject({ code: 'ENOENT' })
-      const good = await readFile(file, 'utf8')
-      await writeFile(file + '.bak', good)
-      if (broken === null) await rm(file)
-      else await writeFile(file, broken)
+      const bytes =
+        kind === 'malformed'
+          ? '{broken'
+          : JSON.stringify({
+              version: 2,
+              workspaces: { global: { sections: { layout: { activePanel: 'files' } } } },
+              ...(kind === 'optional'
+                ? { localExternalTabs: [] }
+                : { fixedSpaces: { version: 1, personal: 7 } }),
+            })
+      await writeFile(file, bytes)
+      const service = new WorkspaceStateService()
+      const registry = new ServiceRegistry()
+      const windowStart = vi.fn()
+      registry.register({
+        name: 'state-services',
+        start: async () => {
+          await service.loadState()
+          expect(service.getFixedSpaces().settings).toBeFalsy()
+          expect(service.listLocalWorkspaces()).toEqual([])
+        },
+      })
+      registry.register({ name: 'window', start: windowStart })
+      await registry.startAll()
+      expect(windowStart).toHaveBeenCalledOnce()
+      expect(await readFile(file, 'utf8')).toBe(bytes)
+      if (kind === 'optional') {
+        expect((await service.getSnapshot(null)).sections.layout).toEqual({ activePanel: 'files' })
+        await service.setSection(null, 'tabs', { activeTabId: 'next' })
+        await expect(stat(file + '.bak')).rejects.toMatchObject({ code: 'ENOENT' })
+      } else await expect(service.ensurePersonalSpace()).rejects.toThrow()
+    },
+  )
+  it.each([{ value: [] }, { value: false }])(
+    'loads valid sections despite a malformed optional local index %j',
+    async ({ value: localWorkspaces }) => {
+      const file = join(tempDir, 'workspace-state.json')
+      const backup = '{"version":2,"workspaces":{}}'
+      await writeFile(file + '.bak', backup)
+      await writeFile(
+        file,
+        JSON.stringify({
+          version: 2,
+          localWorkspaces,
+          workspaces: { global: { sections: { layout: { activePanel: 'files' } } } },
+        }),
+      )
       const service = new WorkspaceStateService()
       await service.loadState()
-      fault.rename = file
-      await expect(service.setSection(null, 'tabs', { activeTabId: 'new' })).rejects.toThrow(
-        'injected',
-      )
-      expect(fault.count).toBe(1)
-      expect(await readFile(file + '.bak', 'utf8')).toBe(good)
-      fault.rename = ''
-      const retry = new WorkspaceStateService()
-      await retry.loadState()
-      expect((await retry.getSnapshot(null)).sections.layout).toEqual({ activePanel: 'files' })
-      await retry.setSection(null, 'tabs', { activeTabId: 'new' })
+      expect((await service.getSnapshot(null)).sections.layout).toEqual({ activePanel: 'files' })
+      await service.setSection(null, 'tabs', { tabs: [] })
+      expect(await readFile(file + '.bak', 'utf8')).toBe(backup)
+    },
+  )
+  it.each(['path', 'items', 'identity', 'tab'])(
+    'keeps backup and restores valid state after nested %s corruption',
+    async (kind) => {
+      const file = join(tempDir, 'workspace-state.json')
+      const good = JSON.stringify({
+        version: 2,
+        workspaces: { global: { sections: { layout: { activePanel: 'files' } } } },
+      })
+      const raw = JSON.parse(good)
+      if (kind === 'path') raw.workspaces.global.workspacePath = 7
+      if (kind === 'identity') raw.workspaces.global.ownerKey = {}
+      if (kind === 'items' || kind === 'tab')
+        raw.localExternalTabs = {
+          global: { tabs: { items: kind === 'items' ? null : [{ index: 0, tab: null }] } },
+        }
+      await writeFile(file, JSON.stringify(raw))
+      await writeFile(file + '.bak', good)
+      const service = new WorkspaceStateService()
+      await service.loadState()
+      expect(service.listLocalWorkspaces()).toEqual([])
+      expect((await service.getSnapshot(null)).sections.layout).toEqual({ activePanel: 'files' })
+      await service.setSection(null, 'tabs', { tabs: [] })
       expect(await readFile(file + '.bak', 'utf8')).toBe(good)
     },
   )
+  it.each(['settings', 'clear', 'replace', 'local', 'initialize'] as const)(
+    'fences %s before side effects after a live upgrade',
+    async (mode) => {
+      const service = new WorkspaceStateService()
+      await service.loadState()
+      const file = join(tempDir, 'workspace-state.json')
+      const section = {
+        conversations: {
+          chat: { id: 'chat', createdAt: 1, messages: [{ id: 'm', rawText: 'intact' }] },
+        },
+        conversationOrder: ['chat'],
+        activeConversationId: 'chat',
+      }
+      await service.setSection(null, 'agentConversations', section)
+      const dir = join(tempDir, 'workspace-conversations', 'global')
+      const names = await readdir(dir)
+      expect(names.length).toBeGreaterThan(0)
+      const body = join(dir, names[0]!)
+      const bytes = await readFile(body)
+      const future = JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), version: 99 })
+      await writeFile(file, future)
+      const actions = {
+        settings: () => service.resolveFixedSpace('settings'),
+        clear: () => service.clear(null),
+        replace: () =>
+          service.setSection(null, 'agentConversations', {
+            ...section,
+            conversations: { chat: { id: 'chat', messages: [{ id: 'new', rawText: 'changed' }] } },
+          }),
+        local: () => service.setSection(workspaceA, 'layout', { activePanel: 'new' }),
+        initialize: () => service.initializePersonalSpace(),
+      }
+      await expect(actions[mode]()).rejects.toThrow('较新版本')
+      expect(await readFile(body)).toEqual(bytes)
+      expect(await readdir(dir)).toEqual(names)
+      expect(await readdir(workspaceA)).toEqual([])
+      await expect(stat(join(tempDir, 'CCLink Studio'))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readFile(file, 'utf8')).toBe(future)
+      const restarted = new WorkspaceStateService()
+      await restarted.loadState()
+      expect((await restarted.getSnapshot(null)).sections.agentConversations).toMatchObject({
+        conversationOrder: ['chat'],
+      })
+    },
+  )
+  it('remembers a live upgrade discovered by an otherwise read-only projection', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const file = join(tempDir, 'workspace-state.json')
+    await writeFile(file, '{"version":99,"workspaces":{}}')
+    await service.getSnapshot(null)
+    await writeFile(file, '{"version":2,"workspaces":{}}')
+    await expect(service.initializePersonalSpace()).rejects.toThrow('较新版本')
+    await expect(stat(join(tempDir, 'CCLink Studio'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+  it.each(['upgrade', 'rename'])(
+    'rejects identical retries without publishing a failed %s projection',
+    async (mode) => {
+      const service = new WorkspaceStateService()
+      await service.loadState()
+      const file = join(tempDir, 'workspace-state.json')
+      await service.setSection(null, 'layout', { activePanel: 'files' })
+      if (mode === 'upgrade')
+        await writeFile(
+          file,
+          JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), version: 3 }),
+        )
+      else fault.rename = file
+      const save = () => service.setSection(null, 'layout', { activePanel: 'search' })
+      for (let i = 0; i < 2; i++)
+        await expect(save()).rejects.toThrow(mode === 'upgrade' ? '较新版本' : 'injected')
+      expect((await service.getSnapshot(null)).sections.layout).toEqual({ activePanel: 'files' })
+      if (mode === 'rename') {
+        fault.rename = ''
+        await save()
+        expect(
+          JSON.parse(await readFile(file, 'utf8')).workspaces.global.sections.layout.activePanel,
+        ).toBe('search')
+      }
+    },
+  )
+  it('keeps retrying a rejected removal of the last external tab', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const file = join(tempDir, 'workspace-state.json')
+    await service.setSection(null, 'tabs', {
+      tabs: [{ id: 'outside', type: 'folder-browser' }],
+      activeTabId: 'outside',
+    })
+    const save = () => service.setSection(null, 'tabs', { tabs: [], activeTabId: null })
+    const before = await readFile(file, 'utf8')
+    expect(JSON.parse(before).localExternalTabs.global.tabs.items).toHaveLength(1)
+    fault.rename = file
+    await expect(save()).rejects.toThrow('injected')
+    await expect(save()).rejects.toThrow('injected')
+    expect(await readFile(file, 'utf8')).toBe(before)
+    fault.rename = ''
+    await save()
+    expect(JSON.parse(await readFile(file, 'utf8')).localExternalTabs?.global).toBeUndefined()
+  })
+  it('retains conversation bodies if central clear cannot commit', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    await service.setSection(null, 'agentConversations', {
+      conversations: { chat: { id: 'chat', messages: [] } },
+      conversationOrder: ['chat'],
+      activeConversationId: 'chat',
+    })
+    fault.rename = join(tempDir, 'workspace-state.json')
+    await expect(service.clear(null)).rejects.toThrow('injected')
+    expect((await service.getSnapshot(null)).sections.agentConversations).toMatchObject({
+      conversationOrder: ['chat'],
+    })
+  })
   it('rotates the actual pre-upgrade V1 bytes', async () => {
     const file = join(tempDir, 'workspace-state.json')
     const v1 = ' { "version":1,"workspaces":{} } '
@@ -646,12 +861,8 @@ describe('WorkspaceStateService', () => {
     await writeFile(file + '.bak', backup)
     const service = new WorkspaceStateService()
     await service.loadState()
-    const trace = JSON.parse(
-      await readFile(join(tempDir, 'workspace-recovery-diagnostics.json'), 'utf8'),
-    )
-    expect(trace.entries.at(-1)).toMatchObject({
-      event: 'state-index-recovered',
-      outcome: 'backup',
+    await expect(stat(join(tempDir, 'workspace-recovery-diagnostics.json'))).rejects.toMatchObject({
+      code: 'ENOENT',
     })
     await expect(service.setSection(null, 'layout', { activePanel: 'files' })).rejects.toThrow()
     expect((await stat(file)).isDirectory()).toBe(true)
@@ -710,6 +921,151 @@ describe('WorkspaceStateService', () => {
     expect((await service.getSnapshot(null)).version).toBe(1)
   })
 
+  it.each(['future', 'unavailable'])(
+    'reads embedded conversations without writing in %s mode',
+    async (mode) => {
+      const file = join(tempDir, 'workspace-state.json')
+      const unavailable = mode === 'unavailable'
+      if (unavailable) await mkdir(file)
+      const embedded = {
+        conversations: {
+          'owner-desk-one': {
+            id: 'owner-desk-one',
+            sessionId: 'expired',
+            createdAt: 1,
+            messages: [{ id: 'm', rawText: 'saved' }],
+          },
+        },
+        conversationOrder: ['owner-desk-one'],
+        activeConversationId: 'owner-desk-one',
+      }
+      const bytes = JSON.stringify({
+        version: unavailable ? 2 : 99,
+        workspaces: {
+          global: {
+            version: 1,
+            workspaceId: 'global',
+            ownerKey: null,
+            workspaceKey: null,
+            workspacePath: null,
+            updatedAt: 1,
+            sections: { agentConversations: embedded },
+          },
+        },
+      })
+      const source = unavailable ? file + '.bak' : file
+      await writeFile(source, bytes)
+      const service = new WorkspaceStateService(() => false)
+      vi.mocked(writeConversationBody).mockClear()
+      const before = await readdir(tempDir)
+      await service.loadState()
+      expect((await service.getWorkbenchSnapshot(null, null)).sections.agentConversations).toEqual(
+        embedded,
+      )
+      expect(writeConversationBody).not.toHaveBeenCalled()
+      const full = await service.getSnapshot(null, null)
+      expect(full.sections.agentConversations).toMatchObject({
+        conversations: {
+          'owner-desk-one': { sessionId: null, messages: [{ id: 'm', rawText: 'saved' }] },
+        },
+      })
+      await service.flush()
+      expect(writeConversationBody).not.toHaveBeenCalled()
+      expect(await readFile(source, 'utf8')).toBe(bytes)
+      expect(await readdir(tempDir)).toEqual(before)
+    },
+  )
+  it('does not initialize a project or write diagnostics from future snapshot queries', async () => {
+    await writeFile(join(tempDir, 'workspace-state.json'), '{"version":99,"workspaces":{}}')
+    const before = await readdir(tempDir)
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    expect((await service.getSnapshot(workspaceA)).sections).toEqual({})
+    await service.flush()
+    expect(await readdir(workspaceA)).toEqual([])
+    expect(await readdir(tempDir)).toEqual(before)
+  })
+  it('projects a registered project without repairing its manifest or splitting its bodies', async () => {
+    const dir = join(workspaceA, '.cclink-studio')
+    const states = join(dir, 'state')
+    await mkdir(states, { recursive: true })
+    const index = join(tempDir, 'workspace-state.json')
+    const id = workspaceId(workspaceA, null)
+    const snapshot = {
+      version: 1,
+      workspaceId: id,
+      workspacePath: workspaceA,
+      workspaceKey: workspaceA,
+      ownerKey: null,
+      updatedAt: 1,
+      sections: {
+        agentConversations: {
+          conversations: { chat: { id: 'chat', createdAt: 1, messages: [] } },
+          conversationOrder: ['chat'],
+          activeConversationId: 'chat',
+        },
+      },
+    }
+    const projectId = 'project'
+    const bytes = JSON.stringify({ version: 1, projectId, snapshot })
+    await writeFile(join(states, 'unowned.json'), bytes)
+    await writeFile(
+      join(dir, 'project.json.bak'),
+      JSON.stringify({ version: 1, projectId, createdAt: 1 }),
+    )
+    await writeFile(
+      index,
+      JSON.stringify({
+        version: 99,
+        workspaces: {},
+        localWorkspaces: {
+          [id]: {
+            projectId,
+            workspacePath: workspaceA,
+            workspaceKey: workspaceA,
+            ownerKey: null,
+            updatedAt: 1,
+            storage: 'project',
+          },
+        },
+      }),
+    )
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    expect((await service.getSnapshot(workspaceA, null)).sections.agentConversations).toMatchObject(
+      { conversationOrder: ['chat'] },
+    )
+    await expect(service.clear(workspaceA, null)).rejects.toThrow('较新版本')
+    expect(await readdir(states)).toEqual(['unowned.json'])
+    expect(await readFile(join(states, 'unowned.json'), 'utf8')).toBe(bytes)
+    expect((await readdir(dir)).sort()).toEqual(['project.json.bak', 'state'])
+  })
+  it('allows verified background inspection on a future index but still blocks creation', async () => {
+    const initial = new WorkspaceStateService()
+    await initial.loadState()
+    await initial.getSnapshot(workspaceA, null)
+    const id = (await initial.getLocalProjectId(workspaceA))!
+    await initial.flush()
+    const file = join(tempDir, 'workspace-state.json')
+    const future = JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), version: 99 })
+    await writeFile(file, future)
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const inspect = vi.fn(async (verify: () => Promise<void>) => {
+      await verify()
+      return 'preview'
+    })
+    await expect(
+      service.withBackgroundWorkScope(workspaceA, id, true, null, inspect),
+    ).resolves.toBe('preview')
+    await expect(
+      service.withBackgroundWorkScope(workspaceA, 'wrong', true, null, inspect),
+    ).rejects.toThrow('登记已变化')
+    expect(inspect).toHaveBeenCalledOnce()
+    await expect(service.initializePersonalSpace()).rejects.toThrow('较新版本')
+    await expect(stat(join(tempDir, 'CCLink Studio'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(file, 'utf8')).toBe(future)
+  })
   it('preserves a future-version state file without downgrading or wiping data', async () => {
     const futureSnapshot = {
       version: 1,
@@ -1283,6 +1639,13 @@ describe('WorkspaceStateService', () => {
 
     const reloaded = new WorkspaceStateService()
     await reloaded.loadState()
+    const trace = JSON.parse(
+      await readFile(join(tempDir, 'workspace-recovery-diagnostics.json'), 'utf8'),
+    )
+    expect(trace.entries.at(-1)).toMatchObject({
+      event: 'state-index-recovered',
+      outcome: 'backup',
+    })
 
     expect((await reloaded.getSnapshot(null)).sections.layout).toEqual({
       activePanel: 'files',

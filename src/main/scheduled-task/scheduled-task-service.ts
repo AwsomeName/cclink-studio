@@ -1181,11 +1181,16 @@ export class ScheduledTaskService {
   private currentActivation(candidate: ScheduledTaskActivation) {
     return this.activationFile.activations[activationKey(candidate.workspaceId, candidate.taskId)]
   }
-  private async readRunnableOccurrence(candidate: ScheduledTaskActivation) {
-    const definition = await this.readDefinition(candidate.workspaceRef.path, candidate.taskId)
-    // Reading can adopt a confirmation, so evaluate and advance the current ledger entry.
+  private async runnableOccurrence(
+    candidate: ScheduledTaskActivation,
+    definition: ScheduledTaskDefinition,
+    timestamp: number,
+  ) {
+    if (this.currentActivation(candidate) !== candidate) return null
+    this.adoptInlineConfirmation(definition)
     const activation = this.currentActivation(candidate)
-    if (!activation || !activation.enabled || activation.nextRunAt === null) return null
+    if (!activation?.enabled || activation.nextRunAt === null || activation.nextRunAt > timestamp)
+      return null
     const decision = occurrenceEligibility(
       activation,
       definition,
@@ -1203,6 +1208,7 @@ export class ScheduledTaskService {
   }
   private async failOccurrence(candidate: ScheduledTaskActivation, error: unknown) {
     const activation = this.currentActivation(candidate)
+    if (!activation || activation !== candidate) return
     activation.enabled = false
     activation.nextRunAt = null
     activation.suspensionReason = 'definition-conflict'
@@ -1216,42 +1222,63 @@ export class ScheduledTaskService {
       if (!candidate.enabled || candidate.nextRunAt === null || candidate.nextRunAt > timestamp) {
         continue
       }
-      try {
-        const occurrence = await this.readRunnableOccurrence(candidate)
-        if (!occurrence) continue
-        const { definition, activation, dueAt } = occurrence
-        const scheduledFor = latestDueOccurrence(definition, dueAt, timestamp)
-        const key = occurrenceKey(activation.workspaceId, definition.id, scheduledFor)
-        if (!this.runStore.findOccurrence(key)) {
-          if (
-            definition.schedule.kind !== 'once' &&
-            (timestamp - scheduledFor <= activation.catchUpPolicy.windowMinutes * 60_000 ||
-              // A missed daily diary draft is still useful later the same day.
-              (isDailyDiaryDraft(definition) &&
-                sameScheduleDay(definition.schedule.timezone, scheduledFor, timestamp)))
-          ) {
-            const run = await this.claimRun(
-              definition,
-              activation.workspaceId,
-              'catch-up',
-              scheduledFor,
-              key,
-            )
-            this.queueRun(run)
-          } else {
-            await this.recordMissed(definition, activation.workspaceId, scheduledFor, key)
+      // Read outside the mutation queue so an edit or deletion can supersede this selection.
+      const { nextRunAt: dueAt, confirmedTaskRevision: revision } = candidate
+      const read = await this.definitionStore
+        .readDefinition(candidate.workspaceRef.path, candidate.taskId)
+        .then(
+          (definition) => ({ definition }),
+          (error: unknown) => ({ error }),
+        )
+      await this.enqueue(async () => {
+        const current = this.currentActivation(candidate)
+        // save and setEnabled replace the record, including for local tasks with no confirmation.
+        if (
+          current !== candidate ||
+          !current.enabled ||
+          current.nextRunAt !== dueAt ||
+          current.confirmedTaskRevision !== revision ||
+          dueAt > timestamp
+        )
+          return
+        try {
+          if ('error' in read) throw read.error
+          const occurrence = await this.runnableOccurrence(candidate, read.definition, timestamp)
+          if (!occurrence) return
+          const { definition, activation } = occurrence
+          const scheduledFor = latestDueOccurrence(definition, dueAt, timestamp)
+          const key = occurrenceKey(activation.workspaceId, definition.id, scheduledFor)
+          if (!this.runStore.findOccurrence(key)) {
+            if (
+              definition.schedule.kind !== 'once' &&
+              (timestamp - scheduledFor <= activation.catchUpPolicy.windowMinutes * 60_000 ||
+                // A missed daily diary draft is still useful later the same day.
+                (isDailyDiaryDraft(definition) &&
+                  sameScheduleDay(definition.schedule.timezone, scheduledFor, timestamp)))
+            ) {
+              const run = await this.claimRun(
+                definition,
+                activation.workspaceId,
+                'catch-up',
+                scheduledFor,
+                key,
+              )
+              this.queueRun(run)
+            } else {
+              await this.recordMissed(definition, activation.workspaceId, scheduledFor, key)
+            }
           }
+          activation.lastEvaluatedAt = timestamp
+          activation.nextRunAt =
+            definition.schedule.kind === 'once'
+              ? null
+              : calculateNextRunAt(definition.schedule, timestamp)
+        } catch (error) {
+          await this.failOccurrence(candidate, error)
         }
-        activation.lastEvaluatedAt = timestamp
-        activation.nextRunAt =
-          definition.schedule.kind === 'once'
-            ? null
-            : calculateNextRunAt(definition.schedule, timestamp)
-      } catch (error) {
-        await this.failOccurrence(candidate, error)
-      }
+      })
     }
-    await this.writeActivationFile()
+    await this.enqueue(() => this.writeActivationFile())
   }
 
   private armScheduler(): void {
@@ -1317,7 +1344,11 @@ export class ScheduledTaskService {
         )
       for (const candidate of due) {
         try {
-          const occurrence = await this.readRunnableOccurrence(candidate)
+          const selected = await this.definitionStore.readDefinition(
+            candidate.workspaceRef.path,
+            candidate.taskId,
+          )
+          const occurrence = await this.runnableOccurrence(candidate, selected, timestamp)
           if (!occurrence) continue
           const { definition, activation, dueAt } = occurrence
           const scheduledFor = dueAt

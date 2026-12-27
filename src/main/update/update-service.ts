@@ -32,6 +32,7 @@ import {
 
 const FIRST_CHECK_DELAY_MS = 60_000
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
+const CACHE_WAIT_TIMEOUT_MS = 30_000
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000
 const DOWNLOAD_SPACE_RESERVE_BYTES = 100 * 1024 * 1024
 const PROGRESS_EMIT_INTERVAL_MS = 200
@@ -96,6 +97,9 @@ export class UpdateService {
   private started = false
   private startPromise: Promise<void> | null = null
   private lifecycleGeneration = 0
+  // stop invalidates publication, but cannot cancel filesystem work already in flight.
+  private readonly cacheMaintenance = new Set<Promise<unknown>>()
+  private readonly cacheIdleWaiters = new Set<() => void>()
   private installConfirmation: {
     token: string
     operationId: string | null
@@ -146,14 +150,24 @@ export class UpdateService {
     return currentPromise
   }
 
+  private trackCacheMaintenance<T>(operation: Promise<T>): Promise<T> {
+    this.cacheMaintenance.add(operation)
+    const done = () => {
+      this.cacheMaintenance.delete(operation)
+      if (!this.cacheMaintenance.size) for (const wake of this.cacheIdleWaiters) wake()
+    }
+    void operation.then(done, done)
+    return operation
+  }
+
   private async initialize(gen: number): Promise<void> {
     const stale = () => this.stopped || this.lifecycleGeneration !== gen
     try {
-      await this.updateCache.start()
+      await this.trackCacheMaintenance(this.updateCache.start())
       if (stale()) return
       if (this.snapshot.phase !== 'disabled' && !this.pendingInstallStartup) {
         this.scheduleBackupCleanup()
-        const restored = await this.updateCache.restore()
+        const restored = await this.trackCacheMaintenance(this.updateCache.restore())
         if (stale()) return
         if (restored) {
           const previousFailure = await this.options.installer
@@ -239,14 +253,17 @@ export class UpdateService {
     )
       return false
     const deadline = Date.now() + 30_000
-    while (Date.now() < deadline && !this.stopped) {
+    const generation = this.lifecycleGeneration
+    const current = () => !this.stopped && generation === this.lifecycleGeneration
+    while (Date.now() < deadline && current()) {
       try {
         await this.options.installLifecycle.flush()
-        if (!(await this.options.installer.acknowledgeStartup(argv))) return false
+        if (!current() || !(await this.options.installer.acknowledgeStartup(argv)) || !current())
+          return false
         this.pendingInstallStartup = false
         this.scheduleBackupCleanup()
         // Only now may the caught-up download be removed. A failed boot must leave it for rollback.
-        await this.updateCache.restore().catch((error) => {
+        await this.trackCacheMaintenance(this.updateCache.restore()).catch((error) => {
           console.warn('[UpdateService] 更新已成功，清理下载缓存失败:', error)
         })
         return true
@@ -334,6 +351,7 @@ export class UpdateService {
   }
 
   startDownload(): Promise<UpdateCommandResult> {
+    if (this.stopped) return Promise.resolve(this.result(false))
     if (this.downloadPromise) return this.downloadPromise
     const canRetryDownload =
       this.snapshot.phase === 'failed' &&
@@ -790,10 +808,45 @@ export class UpdateService {
     release: ResolvedUpdateRelease,
     asset: ResolvedUpdateAsset,
   ): Promise<UpdateCommandResult> {
-    const target = this.updateCache.createDownloadTarget(release, asset)
-    const { directory: releaseDirectory, finalPath, partialPath } = target
+    let partialPath: string | undefined
     let file: fs.FileHandle | null = null
     try {
+      // Both startup cleanup and restore can remove an unverified transfer.
+      const signal = this.downloadController!.signal
+      const deadline = Date.now() + CACHE_WAIT_TIMEOUT_MS
+      while (this.cacheMaintenance.size) {
+        signal.throwIfAborted()
+        await new Promise<void>((resolve, reject) => {
+          const cleanup = () => {
+            clearTimeout(timer)
+            this.cacheIdleWaiters.delete(wake)
+            signal.removeEventListener('abort', wake)
+          }
+          const wake = () => {
+            cleanup()
+            resolve()
+          }
+          const timer = setTimeout(
+            () => {
+              cleanup()
+              reject(
+                new UpdateOperationError(
+                  'provider_unavailable',
+                  '更新缓存清理超时，请稍后重试',
+                  true,
+                ),
+              )
+            },
+            Math.max(0, deadline - Date.now()),
+          )
+          this.cacheIdleWaiters.add(wake)
+          signal.addEventListener('abort', wake, { once: true })
+        })
+      }
+      signal.throwIfAborted()
+      const target = this.updateCache.createDownloadTarget(release, asset)
+      const { directory: releaseDirectory, finalPath } = target
+      partialPath = target.partialPath
       await fs.mkdir(releaseDirectory, { recursive: true, mode: 0o700 })
       await this.assertDiskSpace(releaseDirectory, asset.size)
       await fs.rm(partialPath, { force: true })
@@ -884,7 +937,7 @@ export class UpdateService {
       return this.result(true)
     } catch (error) {
       await file?.close().catch(() => undefined)
-      await fs.rm(partialPath, { force: true }).catch(() => undefined)
+      if (partialPath) await fs.rm(partialPath, { force: true }).catch(() => undefined)
       if (this.snapshot.operationId !== operationId) return this.result(false)
       const mapped = mapOperationError(error, '下载更新失败')
       if (mapped.code === 'download_cancelled') {

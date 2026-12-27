@@ -64,16 +64,27 @@ export function createForegroundSyncScheduler(
     onActive(initial)
     schedule()
   }
+  async function probeInitial() {
+    const gen = scheduleGeneration
+    const current = () => !disposed && !received && gen === scheduleGeneration
+    let foreground: boolean
+    try {
+      foreground = await api.isForeground()
+    } catch {
+      if (cadence && current()) {
+        clear()
+        timer = setTimeout(probeInitial, 5000)
+      }
+      return
+    }
+    if (current()) update(foreground)
+  }
   const off = api.onForegroundChanged((value) => {
+    if (!received && first) clear()
     received = true
     update(value)
   })
-  void api
-    .isForeground()
-    .then((value) => {
-      if (!received) update(value)
-    })
-    .catch(() => {})
+  if (!received) void probeInitial()
   return () => {
     if (disposed) return
     disposed = true
