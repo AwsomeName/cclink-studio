@@ -8,6 +8,7 @@ import {
   type RemoteWaitingNotification,
   type WakeNotificationReason,
 } from '../session-delegation/wake'
+import { WaitGraph, type WaitLease, type WaitNode } from '../session-delegation/wait-graph'
 import { DelegationRecords } from '../session-delegation/records'
 import { randomUUID } from 'node:crypto'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
@@ -91,6 +92,35 @@ export class SessionOpenCoordinator {
     return this.permissions?.pendingFor(conversationId, runId) ?? []
   }
 
+  readonly waits = new WaitGraph()
+  reserveWait(from: WaitNode, targets: WaitNode[], signal: AbortSignal): WaitLease {
+    signal.throwIfAborted()
+    const lease = this.waits.reserve(from, targets)
+    const release = () => {
+      signal.removeEventListener('abort', release)
+      this.listeners.delete(onChange)
+      lease.release()
+    }
+    const onChange = () => {
+      const state = this.options.state?.()
+      if (state?.getActiveRun(from.id)?.runId !== from.turn) {
+        this.waits.turnEnded(from)
+        release()
+        return
+      }
+      for (const node of targets) {
+        // A default wait already exists while its new turn is being prepared.
+        // An unrelated runtime event must not remove that reservation.
+        const run = state.getRun(node.id, node.turn)
+        if (run && run.status !== 'running' && run.status !== 'cancelling')
+          this.waits.turnEnded(node)
+      }
+    }
+    this.listeners.add(onChange)
+    signal.addEventListener('abort', release, { once: true })
+    return { settle: lease.settle, release }
+  }
+
   private localLifetime = new AbortController()
   get localSignal() {
     this.listenForPermissions()
@@ -106,7 +136,11 @@ export class SessionOpenCoordinator {
 
   async requestOpenSession(
     input: Omit<AgentOpenSessionRequest, 'requestId'>,
-    delegation?: { runId: string; prepare: (id: string) => Promise<void> },
+    delegation?: {
+      runId: string
+      prepare: (id: string, turn: string) => Promise<void>
+      check: () => void
+    },
   ): Promise<AgentOpenSessionResult> {
     // A standalone window coordinator can open drafts without a runtime store.
     // Production always supplies state and validates the caller even for drafts.
@@ -145,7 +179,7 @@ export class SessionOpenCoordinator {
       const runtimeBinding =
         toLocalRuntimeBinding(input.harness) ??
         bridge.getStatus(source.conversationId).runtimeBinding
-      await delegation?.prepare(result.sessionId)
+      await delegation?.prepare(result.sessionId, delegation.runId)
       await this.startLocalRun(
         result.sessionId,
         source.workspaceKey,
@@ -156,6 +190,7 @@ export class SessionOpenCoordinator {
           runId: delegation?.runId,
           assertSessionSource: () => {
             signal.throwIfAborted()
+            delegation?.check()
             const current = this.options.state?.()?.getActiveRun(source.conversationId)
             if (
               current?.runId !== source.runId ||

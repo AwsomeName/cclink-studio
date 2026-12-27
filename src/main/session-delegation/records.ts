@@ -175,18 +175,41 @@ function disableRows(data: Data, origin: WatchRecord['origin']) {
   return updateRows(data, (w) => w.origin === origin, [...protectedStates], 'disabled')
 }
 
-// The root is level one. Check both ends so moving an existing subtree cannot
-// create a fourth level. Admission is serialized with the durable update.
-function check(relations: Relation[], parent: string, child: string, submit: boolean) {
+function checkPeer(parent: string, child: string) {
   if (!ordinaryAgentChat(parent) || !ordinaryAgentChat(child))
     throw new DelegationRefusal('special-session', '禁止委派 Bot 托管、主聊天、交办或专用工作会话')
+  if (parent === child) throw new DelegationRefusal('cycle', '不能以自己为目标')
+}
+
+// Walk both creation and (temporarily, for send only) follow-up edges backwards.
+// A follow-up cannot hide an existing parent or a previous sender.
+function checkDirection(
+  relations: Relation[],
+  parent: string,
+  child: string,
+  senders?: Map<string, Set<string>>,
+) {
+  checkPeer(parent, child)
   const parents = new Map(relations.map((r) => [r.child, r.parent]))
-  let depth = 1
-  for (let at: string | undefined = parent; at; at = parents.get(at)) {
-    if (at === child) throw new DelegationRefusal('cycle', '不能委派给自己或上级会话')
-    if (depth++ > 3) throw new DelegationRefusal('depth', '委派最多 3 层')
+  const pending = [parent]
+  const seen = new Set<string>()
+  while (pending.length) {
+    const id = pending.pop()!
+    if (id === child) throw new DelegationRefusal('cycle', '不能反向操作或委派给上级会话')
+    if (seen.has(id)) continue
+    seen.add(id)
+    const creator = parents.get(id)
+    if (creator) pending.push(creator)
+    for (const sender of senders?.get(id) ?? []) pending.push(sender)
   }
-  if (!submit) return
+}
+
+// The root is level one. Admission is serialized with the durable update.
+function checkNewChild(relations: Relation[], parent: string, child: string) {
+  checkDirection(relations, parent, child)
+  if (relations.some((r) => r.child === child))
+    throw new DelegationRefusal('stale', '目标已有创建关系')
+  const parents = new Map(relations.map((r) => [r.child, r.parent]))
   parents.set(child, parent)
   for (const id of parents.keys()) {
     let level = 1
@@ -392,11 +415,32 @@ export class DelegationRecords {
   }
   async assertNewChild(parent: string) {
     await this.load()
-    check(this.data.relations, parent, 'agent-' + randomUUID(), true)
+    checkNewChild(this.data.relations, parent, 'agent-' + randomUUID())
   }
-  async assertTarget(parent: string, child: string) {
+  async assertPeer(parent: string, child: string) {
+    checkPeer(parent, child)
     await this.load()
-    check(this.data.relations, parent, child, false)
+  }
+  async assertInterruptTarget(parent: string, child: string) {
+    await this.load()
+    checkDirection(this.data.relations, parent, child)
+  }
+  // Until shared budgets are enforced, retain successful directions in memory.
+  // Called synchronously after assertPeer / list have loaded the creation tree.
+  private readonly senders = new Map<string, Set<string>>()
+  assertSendTarget(parent: string, child: string) {
+    checkDirection(this.data.relations, parent, child, this.senders)
+  }
+  reserveSend(parent: string, child: string) {
+    this.assertSendTarget(parent, child)
+    const senders = this.senders.get(child) ?? new Set<string>()
+    const added = !senders.has(parent)
+    senders.add(parent)
+    this.senders.set(child, senders)
+    return () => {
+      if (added) senders.delete(parent)
+      if (!senders.size) this.senders.delete(child)
+    }
   }
   async parentOf(child: string) {
     await this.load()
@@ -409,18 +453,19 @@ export class DelegationRecords {
       .reverse()
       .map((r) => r.child)
   }
-  async reserve(input: z.infer<typeof relation> & { source?: Relation['source'] }) {
-    let previous: Relation | undefined
+  async reserve(input: z.infer<typeof relation>) {
+    checkPeer(input.parent, input.child)
+    const created = relationV2.parse({ ...input, source: 'created' })
     await this.change((d) => {
-      check(d.relations, input.parent, input.child, true)
-      previous = d.relations.find((r) => r.child === input.child)
-      d.relations = d.relations.filter((r) => r.child !== input.child)
-      d.relations.push(relationV2.parse({ source: 'legacy', ...input }))
+      checkNewChild(d.relations, created.parent, created.child)
+      d.relations.push(created)
     })
     return () =>
       this.change((d) => {
-        const index = d.relations.findIndex((r) => r.child === input.child && r.turn === input.turn)
-        if (index >= 0) d.relations.splice(index, 1, ...(previous ? [previous] : []))
+        const index = d.relations.findIndex(
+          (r) => r.child === created.child && r.turn === created.turn,
+        )
+        if (index >= 0) d.relations.splice(index, 1)
       })
   }
 }

@@ -202,3 +202,82 @@ it('keeps the local restriction and only forwards this task across A → B → C
   reviews.supplement('c', 'r2', '新要求')
   expect(reviews.inherit('c', 'r2', 'next').messages).toEqual(['新要求'])
 })
+
+it('reviews forwarded tasks, result wakes and sibling follow-ups using only real user messages', async () => {
+  const { reviews, model, broker } = setup()
+  const { AgentBridge } = await import('../../agent/agent-bridge')
+  const { AgentRuntimeStateStore } = await import('../../agent/agent-runtime-state-store')
+  const state = new AgentRuntimeStateStore()
+  const bridge = new AgentBridge(
+    { isDestroyed: () => false, webContents: { send: vi.fn() } } as never,
+    null,
+    {
+      getPort: () => 39876,
+      getAllTools: () => [],
+      getToolSessionTools: () => [],
+      createToolSession: () => 'session',
+      releaseToolSession: vi.fn(),
+      cancelToolSession: vi.fn(),
+    } as never,
+    { getMode: () => 'auto', cancelForRun: vi.fn(), reviews } as never,
+    { composeMcpConfig: () => ({ mcpServers: {} }) } as never,
+    null,
+    { runtimeStateStore: state, claudeConfigDir: dir, sessionCompatibilityFingerprint: 'test' },
+  )
+  const [a, b, c, d] = ['agent-1-origin', 'agent-2-parent', 'agent-3-child', 'agent-4-sibling']
+  const send = vi.spyOn(bridge['runtime'], 'sendMessage').mockResolvedValue(undefined)
+  const submit = async (
+    conversationId: string,
+    runId: string,
+    text: string,
+    expected: string[],
+    from?: string,
+  ) => {
+    await bridge.startStudioRun({
+      origin: 'session-delegation',
+      title: '核对',
+      conversationId,
+      source: from ? { kind: 'delegation', from } : { kind: 'wake' },
+      text,
+      context: {
+        runId,
+        workspaceRef: { kind: 'local', path: dir },
+        runtimeBinding: { kind: 'codex' },
+        interactiveLocalMessage: true,
+      },
+    })
+    await broker.authorizeSdkTool({
+      ...input,
+      context: { conversationId, agentRunId: runId },
+      authorizationId: runId,
+    })
+    const prompt = model.mock.calls.at(-1)![0].prompt
+    expect(prompt).toContain('"用户原话":' + JSON.stringify(expected))
+    expect(prompt).not.toContain('AI 生成')
+    expect(reviews.own(conversationId).messages).not.toContain(text)
+  }
+  try {
+    for (const message of ['旧任务', '本次范围', '核对结果']) reviews.remember(a, message)
+    for (const [id, message] of [
+      [b, 'B 限制'],
+      [c, 'C 限制'],
+      [d, '兄弟限制'],
+    ])
+      reviews.remember(id, message)
+    await state.beginRun({ conversationId: a, runId: 'a', workspaceKey: dir })
+    reviews.begin(a, 'a', reviews.own(a))
+    await submit(b, 'b', 'AI 生成任务', ['B 限制', '本次范围', '核对结果'], a)
+    await submit(c, 'c', 'AI 生成转派', ['C 限制', '本次范围', '核对结果'], b)
+    for (const [id, turn] of [
+      [b, 'b'],
+      [c, 'c'],
+    ])
+      bridge['forwardRunStatus']((await state.finishRun(id, turn, 'succeeded'))!)
+    await submit(b, 'wake', 'AI 生成 C 结果通知', ['B 限制'])
+    await submit(d, 'sibling', 'AI 生成兄弟追问', ['兄弟限制', 'B 限制'], b)
+    expect(model).toHaveBeenCalledTimes(4)
+  } finally {
+    send.mockRestore()
+    await bridge.destroy()
+  }
+})

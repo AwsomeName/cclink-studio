@@ -56,7 +56,7 @@ it('reads v1 without writing until the first actual change and serializes concur
   onDisk(async (file, dir) => {
     const r = new DelegationRecords(file)
     expect(await r.children(parent)).toEqual([child])
-    await expect(r.assertTarget(child, parent)).rejects.toMatchObject({ reason: 'cycle' })
+    await expect(r.assertInterruptTarget(child, parent)).rejects.toMatchObject({ reason: 'cycle' })
     const rows = await track(r, 'pending', 'claimed', 'restart', 'read')
     expect(rows.existing.map((w) => w.outcome)).toEqual(['lost', 'lost', 'lost', 'read'])
     expect(await r.transition([rows.existing[0].id], ['pending'], 'read')).toEqual([])
@@ -348,3 +348,49 @@ it.skipIf(process.platform === 'win32')(
       expect(await readFile(target, 'utf8')).toBe(legacy)
     }),
 )
+
+it('preserves legacy links and writes only creations, even across follow-ups and rollback', () =>
+  onDisk(async (file) => {
+    const records = new DelegationRecords(file)
+    const sibling = 'agent-3-sibling'
+    await records.assertPeer(child, parent)
+    expect(() => records.reserveSend(child, parent)).toThrow('上级')
+    const undo = await records.reserve({ parent, child: sibling, turn: 'new' })
+    const before = await readFile(file, 'utf8')
+    expect(JSON.parse(before).relations).toEqual([
+      { parent, child, turn: 'old', source: 'legacy' },
+      { parent, child: sibling, turn: 'new', source: 'created' },
+    ])
+    records.reserveSend(child, sibling)
+    records.reserveSend(child, sibling)()
+    expect(() => records.reserveSend(sibling, child)).toThrow('反向')
+    await expect(
+      records.reserve({ parent: child, child: sibling, turn: 'replacement' }),
+    ).rejects.toMatchObject({ reason: 'stale' })
+    expect(await readFile(file, 'utf8')).toBe(before)
+    expect(await records.children(parent)).toEqual([sibling, child])
+    await undo()
+    await undo()
+    expect(await records.children(parent)).toEqual([child])
+    expect(await new DelegationRecords(file).parentOf(child)).toBe(parent)
+  }))
+
+it('checks combined creation and follow-up paths without counting follow-ups as depth', async () => {
+  const r = new DelegationRecords()
+  const [a, b, c, d, e] = [1, 2, 3, 4, 5].map((n) => 'agent-' + n + '-chat')
+  await r.reserve({ parent: a, child: b, turn: 'b' })
+  await r.reserve({ parent: c, child: d, turn: 'd' })
+  r.reserveSend(b, c)
+  r.reserveSend(e, c)
+  expect(() => r.reserveSend(d, a)).toThrow('反向')
+  expect(() => r.reserveSend(d, e)).toThrow('反向')
+  const last = 'agent-6-last'
+  await r.reserve({ parent: d, child: last, turn: 'last' })
+  await expect(r.assertNewChild(last)).rejects.toMatchObject({ reason: 'depth' })
+  await expect(r.assertInterruptTarget(d, c)).rejects.toMatchObject({ reason: 'cycle' })
+  await r.assertInterruptTarget(d, a)
+  for (const id of [a, 'bot-worker-1']) {
+    await expect(r.assertPeer(a, id)).rejects.toThrow()
+    await expect(r.assertInterruptTarget(a, id)).rejects.toThrow()
+  }
+})

@@ -120,3 +120,38 @@ it.each(['disable', 'next-turn'])(
     open.dispose()
   },
 )
+
+it('runs prepare with the issued session and turn before launch and propagates an admission refusal', async () => {
+  const { fixture } = await import('../session-delegation/local-test-fixture')
+  const { DelegationRefusal } = await import('../session-delegation/delegation')
+  const { open, c, startStudioRun } = await fixture()
+  const request = {
+    workspaceKind: 'local',
+    workspaceKey: c.path,
+    sourceConversationId: c.id,
+    send: true,
+    focus: false,
+    prompt: '检查',
+    harness: 'codex',
+  } as const
+  const prepare = vi.fn(async (id: string, turn: string) => {
+    expect(id).toMatch(/^agent-/)
+    expect(turn).toBe('new')
+    expect(startStudioRun).not.toHaveBeenCalled()
+  })
+  const delegation = { runId: 'new', prepare, check: vi.fn() }
+  try {
+    prepare.mockRejectedValueOnce(new DelegationRefusal('cycle', '循环等待'))
+    await expect(open.requestOpenSession(request, delegation)).rejects.toMatchObject({
+      reason: 'cycle',
+    })
+    expect(startStudioRun).not.toHaveBeenCalled()
+    const result = await open.requestOpenSession(request, delegation)
+    expect(result.mode).toBe('started')
+    expect(prepare).toHaveBeenLastCalledWith(result.sessionId, 'new')
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    expect(delegation.check).toHaveBeenCalled()
+  } finally {
+    open.dispose()
+  }
+})

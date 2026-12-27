@@ -8,6 +8,7 @@ import type { SessionListResponse } from '../../shared/ipc/agent-session-view'
 import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 import type { AgentBridge } from '../agent/agent-bridge'
 import type { SessionOpenCoordinator } from '../agent/session-open-coordinator'
+import type { WaitLease } from './wait-graph'
 import type { DelegationRecords } from './records'
 import {
   DelegationRefusal,
@@ -164,7 +165,7 @@ export class LocalDelegation {
       const run = this.latest(id)
       let reason: string | undefined
       try {
-        await this.records.assertTarget(c.id, id)
+        this.records.assertSendTarget(c.id, id)
         this.verifyView(run, row)
       } catch (error) {
         if (!(error instanceof DelegationRefusal)) throw error
@@ -196,7 +197,7 @@ export class LocalDelegation {
   }
   private async target(c: LocalCaller, id: string) {
     this.check(c)
-    await this.records.assertTarget(c.id, id)
+    await this.records.assertPeer(c.id, id)
     await this.requireOwned(c, id)
     const runId = this.state.latestRunId(id)
     const view = await this.open.inspect(id, c.path)
@@ -210,10 +211,10 @@ export class LocalDelegation {
     const run = this.latest(id)
     return { view, run, harness: this.verifyView(run, view) }
   }
-  async read(c: LocalCaller, id: string, expected?: string, consume = true) {
+  async read(c: LocalCaller, id: string, expected?: string | null, consume = true) {
     c = this.scoped(c)
     const { view, run, harness } = await this.target(c, id)
-    if (expected && run?.runId !== expected)
+    if (expected !== undefined && (run?.runId ?? null) !== expected)
       throw new DelegationRefusal('stale', '目标会话已进入下一轮')
     const snapshot = this.snapshot(c, id, { view, run, harness })
     if (consume) this.open.wake.read(c.id, id, run?.runId, snapshot.status)
@@ -304,20 +305,39 @@ export class LocalDelegation {
     for (const { child, turn, status } of finished) this.open.wake.read(c.id, child, turn, status)
     return { ...result, sessions }
   }
-  async wait(c: LocalCaller, ids: string[], options: WaitOptions, expected?: string) {
-    c = this.scoped(c)
+  async wait(caller: LocalCaller, ids: string[], options: WaitOptions) {
+    const c = this.scoped(caller)
+    this.check(c)
+    const turns = new Map(sessionIds(ids).map((id) => [id, this.state.latestRunId(id) ?? null]))
+    const targets = [...turns].flatMap(([id, turn]) => (turn ? [{ id, turn }] : []))
+    const lease = this.open.reserveWait({ id: c.id, turn: c.runId }, targets, c.signal)
+    try {
+      return await this.waitReserved(c, turns, options, lease)
+    } finally {
+      lease.release()
+    }
+  }
+  private waitReserved(
+    c: LocalCaller,
+    turns: Map<string, string | null>,
+    options: WaitOptions,
+    lease: WaitLease,
+  ) {
     return waitForSessions(
-      sessionIds(ids).map((id) => meta(id, c.path)),
+      [...turns.keys()].map((id) => meta(id, c.path)),
       { ...options, signal: c.signal },
       {
         local: true,
-        read: (m) => this.read(c, m.sessionId, expected),
+        read: (m) => this.read(c, m.sessionId, turns.get(m.sessionId)),
         subscribe: (notify) => this.open.subscribe(notify),
+        settle: lease.settle,
       },
     )
   }
   async interrupt(c: LocalCaller, id: string) {
     c = this.scoped(c)
+    this.check(c)
+    await this.records.assertInterruptTarget(c.id, id)
     const { run } = await this.target(c, id)
     if (run && (run.status === 'running' || run.status === 'cancelling')) {
       const result = await this.bridge()?.abort(id, run.runId)
@@ -332,13 +352,13 @@ export class LocalDelegation {
     return this.read(c, id, run?.runId)
   }
   async submit(
-    c: LocalCaller,
+    caller: LocalCaller,
     input: WaitOptions & { watch?: boolean } & (
         | { task: string; harness?: AgentOpenSessionHarness; reuseSession?: boolean }
         | { sessionId: string; message: string }
       ),
   ) {
-    c = this.scoped(c)
+    const c = this.scoped(caller)
     this.check(c)
     const turn = 'run-' + randomUUID()
     const text = 'task' in input ? input.task : input.message
@@ -361,29 +381,33 @@ export class LocalDelegation {
     const creating = !id
     if (creating) await this.records.assertNewChild(c.id)
     this.check(c)
-    let rollback: (() => Promise<void>) | undefined
+    let rollback: (() => Promise<void> | void) | undefined
     let reserved = false
-    const prepare = async (child: string) => {
+    let lease: WaitLease | undefined
+    const from = { id: c.id, turn: c.runId }
+    const prepare = async (child: string, runId: string, busy = false) => {
       id = child
       this.check(c)
-      if (this.sending.has(id) || this.state.hasActiveRuns(id))
+      const active = this.state.getActiveRun(id)
+      if (active && this.open.waits.waitsFor({ id, turn: active.runId }, from))
+        throw new DelegationRefusal('busy', '对方正在等你，请直接结束本轮并给出结论。')
+      if (busy || this.sending.has(id) || active) {
+        if (!creating) this.records.assertSendTarget(c.id, id)
         throw new DelegationRefusal('busy', '目标会话正忙，请稍后追问')
+      }
+      if (input.wait !== false) lease = this.open.reserveWait(from, [{ id, turn: runId }], c.signal)
       this.sending.add(id)
       reserved = true
-      rollback = await this.records.reserve({
-        parent: c.id,
-        child: id,
-        turn,
-        source: creating ? 'created' : 'legacy',
-      })
+      rollback = creating
+        ? await this.records.reserve({ parent: c.id, child: id, turn: runId })
+        : this.records.reserveSend(c.id, id)
       this.check(c)
     }
     try {
       if (id) {
         const target = await this.target(c, id)
-        if (target.view.busy) throw new DelegationRefusal('busy', '目标会话正忙，请稍后追问')
         harness = target.harness
-        await prepare(id)
+        await prepare(id, turn, target.view.busy)
         const { runtimeBinding, configuration, modelId, skills, continuity } = target.view
         await this.open.startLocalRun(
           id,
@@ -413,43 +437,49 @@ export class LocalDelegation {
             harness: 'task' in input ? (input.harness ?? 'codex') : 'codex',
             title: text.split('\n')[0].slice(0, 64),
           },
-          { runId: turn, prepare },
+          { runId: turn, prepare, check: () => this.check(c) },
         )
         if (!created.ok || !id) throw Error(created.message ?? '委派启动失败')
       }
     } catch (error) {
+      lease?.release()
       await rollback?.()
       throw error
     } finally {
       if (reserved) this.sending.delete(id)
     }
-    const watchError =
-      input.watch === false
-        ? undefined
-        : c.signal?.aborted
-          ? 'unavailable'
-          : await this.open.wake.track(c, id, turn, 'local').then(() => undefined, watchFailure)
-    const parallel = this.state
-      .activeRuns()
-      .filter((r) => r.workspaceKey === c.path)
-      .map((r) => r.conversationId)
-      .filter((other) => other !== id && ordinaryAgentChat(other))
-    const result = await followSubmitted(
-      meta(id, c.path, harness),
-      input,
-      () => this.read(c, id, turn, false),
-      () => this.wait(c, [id], input, turn),
-      true,
-      watchError,
-    )
-    return {
-      ...result,
-      ...(parallel.length
-        ? {
-            parallelSessions: parallel,
-            warning: '同项目还有其他会话正在运行，请注意并行修改冲突。',
-          }
-        : {}),
+    try {
+      const watchError =
+        input.watch === false
+          ? undefined
+          : c.signal?.aborted
+            ? 'unavailable'
+            : await this.open.wake.track(c, id, turn, 'local').then(() => undefined, watchFailure)
+      if (watchError) lease?.release()
+      const parallel = this.state
+        .activeRuns()
+        .filter((r) => r.workspaceKey === c.path)
+        .map((r) => r.conversationId)
+        .filter((other) => other !== id && ordinaryAgentChat(other))
+      const result = await followSubmitted(
+        meta(id, c.path, harness),
+        input,
+        () => this.read(c, id, turn, false),
+        () => this.waitReserved(c, new Map([[id, turn]]), input, lease!),
+        true,
+        watchError,
+      )
+      return {
+        ...result,
+        ...(parallel.length
+          ? {
+              parallelSessions: parallel,
+              warning: '同项目还有其他会话正在运行，请注意并行修改冲突。',
+            }
+          : {}),
+      }
+    } finally {
+      lease?.release()
     }
   }
 }

@@ -58,7 +58,7 @@ describe('local delegation', () => {
     const [a, b, c, d] = ['agent-1-a', 'agent-2-b', 'agent-3-c', 'agent-4-d']
     await records.reserve({ parent: a, child: b, turn: 'a' })
     await records.reserve({ parent: b, child: c, turn: 'b' })
-    await expect(records.assertTarget(c, a)).rejects.toThrow('上级')
+    await expect(records.assertInterruptTarget(c, a)).rejects.toThrow('上级')
     await expect(records.reserve({ parent: c, child: d, turn: 'c' })).rejects.toThrow('3 层')
     await expect(records.reserve({ parent: d, child: a, turn: 'd' })).rejects.toThrow('3 层')
     const concurrent = new DelegationRecords()
@@ -363,7 +363,6 @@ it('uses real broker decisions and persists disabled watches without restoring t
     })
     expect(JSON.parse((await f.effects()).records!).relations).toMatchObject([
       { source: 'created' },
-      { source: 'legacy' },
     ])
     expect(f.cards).toHaveLength(2)
     expect(f.startStudioRun).toHaveBeenCalledTimes(2)
@@ -461,4 +460,263 @@ it('does not register either submission with watch=false and retains the origina
   } finally {
     vi.useRealTimers()
   }
+})
+
+async function peers() {
+  const f = await fixture()
+  const [a, b, c] = [f.c.id, 'agent-2-peer', 'agent-3-peer'].map((id, i) => ({
+    id,
+    runId: 'run-' + (i + 1),
+    path: f.c.path,
+  }))
+  for (const { id, runId, path } of [b, c])
+    await f.state.beginRun({ conversationId: id, runId, workspaceKey: path })
+  const node = ({ id, runId }: typeof a) => ({ id, turn: runId })
+  return { ...f, a, b, c, node }
+}
+
+it('retains both sibling parents, original depth and reuse candidates after a follow-up', async () => {
+  const { a, b, c, state, open, service, abort, startStudioRun } = await peers()
+  for (const child of [b, c])
+    await open.records.reserve({ parent: a.id, child: child.id, turn: child.runId })
+  await state.finishRun(c.id, c.runId, 'succeeded')
+  const result = await service.submit(b, {
+    sessionId: c.id,
+    message: '追问',
+    wait: false,
+    watch: false,
+  })
+  c.runId = result.activeTurnId!
+  vi.spyOn(open, 'list').mockResolvedValue([row(a.id), row(b.id), row(c.id)])
+  expect((await service.list(a)).sessions.slice(1).map((r) => r.parentSessionId)).toEqual([
+    a.id,
+    a.id,
+  ])
+  expect(await open.records.children(a.id)).toEqual([c.id, b.id])
+  expect(await open.records.children(b.id)).toEqual([])
+  const grandchild = await service.submit(c, { task: '第三层', wait: false, watch: false })
+  const d = { id: grandchild.sessionId, runId: grandchild.activeTurnId!, path: c.path }
+  await expect(service.submit(d, { task: '第四层' })).rejects.toMatchObject({ reason: 'depth' })
+  for (const sessionId of [a.id, c.id])
+    await expect(service.interrupt(d, sessionId)).rejects.toMatchObject({ reason: 'cycle' })
+  expect(abort).not.toHaveBeenCalled()
+  expect((await service.interrupt(c, d.id)).status).toBe('interrupted')
+  expect(abort).toHaveBeenCalledExactlyOnceWith(d.id, d.runId)
+  await state.finishRun(a.id, a.runId, 'succeeded')
+  await state.finishRun(b.id, b.runId, 'succeeded')
+  for (const sessionId of [a.id, b.id])
+    for (const wait of [true, false])
+      await expect(
+        service.submit(c, { sessionId, message: '反向', wait, watch: false }),
+      ).rejects.toMatchObject({ reason: 'cycle' })
+  expect(startStudioRun).toHaveBeenCalledTimes(2)
+  expect((await service.read(c, a.id)).status).toBe('completed')
+  open.dispose()
+})
+
+it.each(['create', 'send'])(
+  'reserves exactly once before %s can immediately wait back',
+  async (kind) => {
+    const { c, service, open, state, startStudioRun, indexed } = await fixture()
+    const reserve = vi.spyOn(open.waits, 'reserve')
+    const target = 'agent-9-existing'
+    indexed.add(target)
+    const start = startStudioRun.getMockImplementation()!
+    startStudioRun.mockImplementationOnce(async (input) => {
+      open.runChanged()
+      const result = await start(input)
+      const child = { id: input.conversationId, runId: result.runId, path: c.path }
+      await expect(service.wait(child, [c.id], {})).rejects.toMatchObject({ reason: 'cycle' })
+      await expect(
+        service.submit(child, { sessionId: c.id, message: '反向' }),
+      ).rejects.toMatchObject({
+        reason: 'busy',
+        message: '对方正在等你，请直接结束本轮并给出结论。',
+      })
+      await state.finishRun(child.id, child.runId, 'succeeded')
+      return result
+    })
+    const args = kind === 'create' ? { task: '任务' } : { sessionId: target, message: '追问' }
+    const result = await service.submit(c, { ...args, watch: false })
+    expect(result.status).toBe('completed')
+    expect(reserve).toHaveBeenCalledTimes(2)
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    open.dispose()
+  },
+)
+
+it('never adds waits for watches or background submissions', async () => {
+  const { a, b, c, service, open, state } = await peers()
+  const reserve = vi.spyOn(open.waits, 'reserve')
+  await service.watch(a, { sessionIds: [b.id] })
+  await service.submit(a, { task: '任务', wait: false })
+  await state.finishRun(c.id, c.runId, 'succeeded')
+  await service.submit(a, { sessionId: c.id, message: '追问', wait: false })
+  expect(reserve).not.toHaveBeenCalled()
+  open.dispose()
+})
+
+it.each(['completed', 'waiting_approval', 'waiting_question', 'unavailable', 'workspace'] as const)(
+  'releases only the %s target while the rest still block the caller',
+  async (reason) => {
+    vi.useFakeTimers()
+    const { a, b, c, node, service, open, state, inspect } = await peers()
+    const controller = new AbortController()
+    try {
+      if (reason === 'completed') await state.finishRun(b.id, b.runId, 'succeeded')
+      if (reason === 'waiting_approval' || reason === 'waiting_question')
+        inspect.mockResolvedValueOnce({ ...(await open.inspect(b.id, b.path))!, waiting: reason })
+      if (reason === 'unavailable') inspect.mockResolvedValueOnce(null)
+      if (reason === 'workspace')
+        await state.rememberSession({
+          conversationId: b.id,
+          workspaceKey: '/other',
+          runtimeBindingKey: 'codex',
+          sessionId: 'foreign',
+          compatibilityFingerprint: 'fp',
+          updatedAt: 1,
+        })
+      const waiting = service.wait({ ...a, signal: controller.signal }, [b.id, c.id], {})
+      await vi.advanceTimersByTimeAsync(1)
+      const reverse = open.waits.reserve(node(b), [node(a)])
+      reverse.release()
+      await expect(service.wait(c, [a.id], {})).rejects.toMatchObject({ reason: 'cycle' })
+      expect(open.waits.waitsFor(node(a), node(c))).toBe(true)
+      controller.abort()
+      expect(open.waits.waitsFor(node(a), node(c))).toBe(false)
+      const [first, last] = await waiting
+      expect(first.status).toBe(
+        reason === 'unavailable' || reason === 'workspace' ? 'unknown' : reason,
+      )
+      expect(last.actionHint).toContain('取消')
+      open.waits.reserve(node(c), [node(a)]).release()
+    } finally {
+      controller.abort()
+      open.dispose()
+      vi.useRealTimers()
+    }
+  },
+)
+
+it.each(['timeout', 'error', 'dispose', 'disable', 'source', 'replacement'] as const)(
+  'clears all blocking edges on %s and never follows a replacement turn',
+  async (reason) => {
+    vi.useFakeTimers()
+    const { a, b, c, node, service, open, state, inspect } = await peers()
+    try {
+      if (reason === 'error') inspect.mockRejectedValueOnce(Error('窗口关闭'))
+      const waiting = service.wait(a, reason === 'error' ? [b.id] : [b.id, c.id], {
+        timeoutMs: 1000,
+      })
+      expect(open.waits.waitsFor(node(a), node(b))).toBe(true)
+      if (reason === 'error') await expect(waiting).rejects.toThrow('窗口关闭')
+      else {
+        await vi.advanceTimersByTimeAsync(1)
+        if (reason === 'dispose') open.dispose()
+        if (reason === 'disable') open.disableLocal()
+        if (reason === 'source' || reason === 'replacement') {
+          const ended = reason === 'source' ? a : b
+          await state.finishRun(ended.id, ended.runId, 'succeeded')
+          await state.beginRun({
+            conversationId: ended.id,
+            runId: 'replacement',
+            workspaceKey: a.path,
+          })
+          open.runChanged()
+          expect(open.waits.waitsFor(node(a), node(b))).toBe(false)
+          expect(open.waits.waitsFor(node(a), node(c))).toBe(reason === 'replacement')
+        }
+        await vi.advanceTimersByTimeAsync(1100)
+        const [snapshot] = await waiting
+        if (reason === 'replacement')
+          expect(snapshot).toMatchObject({
+            status: 'unknown',
+            error: expect.stringContaining('下一轮'),
+          })
+        if (reason === 'timeout') expect(snapshot.actionHint).toContain('超时')
+      }
+      for (const target of [b, c]) open.waits.reserve(node(target), [node(a)]).release()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      open.dispose()
+      vi.useRealTimers()
+    }
+  },
+)
+
+it.each(['create', 'send'])(
+  'rolls back failed %s preparation, including wait and direction',
+  async (kind) => {
+    const { a, b, service, open, startStudioRun, state, node } = await peers()
+    await state.finishRun(b.id, b.runId, 'succeeded')
+    startStudioRun.mockRejectedValueOnce(Error('启动失败'))
+    const args = kind === 'create' ? { task: '任务' } : { sessionId: b.id, message: '追问' }
+    await expect(service.submit(a, args)).rejects.toThrow('启动失败')
+    const [{ conversationId, context }] = startStudioRun.mock.calls[0]
+    open.waits.reserve({ id: conversationId, turn: context.runId }, [node(a)]).release()
+    expect(await open.records.children(a.id)).toEqual([])
+    expect(() => open.records.assertSendTarget(conversationId, a.id)).not.toThrow()
+    open.dispose()
+  },
+)
+
+it('lets B wait on A in the next turn while A still waits for C, then admits the same wait again', async () => {
+  vi.useFakeTimers()
+  const { a, b, c, service, state, open, node } = await peers()
+  const controller = new AbortController()
+  try {
+    const first = service.wait(a, [b.id, c.id], {})
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(service.wait(b, [a.id], {})).rejects.toMatchObject({ reason: 'cycle' })
+    await state.finishRun(b.id, b.runId, 'succeeded')
+    open.runChanged()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(open.waits.waitsFor(node(a), node(b))).toBe(false)
+    b.runId = 'next'
+    await state.beginRun({ conversationId: b.id, runId: b.runId, workspaceKey: b.path })
+    open.runChanged()
+    const reverse = service.wait({ ...b, signal: controller.signal }, [a.id], {})
+    await vi.advanceTimersByTimeAsync(1)
+    expect(open.waits.waitsFor(node(b), node(a))).toBe(true)
+    await expect(service.wait(c, [a.id], {})).rejects.toMatchObject({ reason: 'cycle' })
+    controller.abort()
+    await reverse
+    await state.finishRun(c.id, c.runId, 'succeeded')
+    open.runChanged()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(await first).toMatchObject([{ status: 'completed' }, { status: 'completed' }])
+    await state.finishRun(b.id, b.runId, 'succeeded')
+    expect(await service.wait(a, [b.id, c.id], {})).toMatchObject([
+      { status: 'completed' },
+      { status: 'completed' },
+    ])
+  } finally {
+    controller.abort()
+    open.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('rejects a closing edge before a send can launch, register a watch or retain its direction', async () => {
+  const { a, b, service, open, startStudioRun, state } = await peers()
+  await state.finishRun(b.id, b.runId, 'succeeded')
+  const track = vi.spyOn(open.wake, 'track')
+  const reserve = open.reserveWait.bind(open)
+  // Inject the opposite reservation for the main-issued run id at admission.
+  vi.spyOn(open, 'reserveWait').mockImplementationOnce((from, targets, signal) => {
+    const reverse = open.waits.reserve(targets[0], [from])
+    try {
+      return reserve(from, targets, signal)
+    } finally {
+      reverse.release()
+    }
+  })
+  const args = { sessionId: b.id, message: '追问' }
+  await expect(service.submit(a, args)).rejects.toMatchObject({ reason: 'cycle' })
+  expect(startStudioRun).not.toHaveBeenCalled()
+  expect(track).not.toHaveBeenCalled()
+  expect(await open.records.parentOf(b.id)).toBeUndefined()
+  expect(() => open.records.assertSendTarget(b.id, a.id)).not.toThrow()
+  expect((await service.submit(a, { ...args, wait: false, watch: false })).status).toBe('running')
+  open.dispose()
 })

@@ -231,6 +231,7 @@ export async function waitForSessions<T extends TrackedDelegation>(
     subscribe: (notify: () => void) => () => void
     errorCode?: (error: unknown) => string | undefined
     now?: () => number
+    settle?: (id: string) => void
     submitted?: boolean
     local?: boolean
   },
@@ -249,7 +250,8 @@ export async function waitForSessions<T extends TrackedDelegation>(
     try {
       const snap = await port.read(meta)
       latest.set(meta.sessionId, snap)
-      if (isTerminalOrActionable(snap.status)) settledIds.add(meta.sessionId)
+      if (isTerminalOrActionable(snap.status) || (port.local && snap.status === 'unknown'))
+        settledIds.add(meta.sessionId)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const code = port.errorCode?.(error)
@@ -270,6 +272,8 @@ export async function waitForSessions<T extends TrackedDelegation>(
       // A read failure does not prove that a remote or local turn failed.
       latest.set(meta.sessionId, emptySnapshot(meta, { status: 'unknown', error: message }))
       settledIds.add(meta.sessionId)
+    } finally {
+      if (settledIds.has(meta.sessionId)) port.settle?.(meta.sessionId)
     }
   }
 

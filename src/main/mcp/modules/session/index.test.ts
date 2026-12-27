@@ -288,3 +288,71 @@ it('accepts watch=false for both submissions and rejects forged watch scope and 
     expect(prompt).toMatch(/watch=false.*mcp_studio_delegate_watch.*mode=all/)
     expect(prompt).not.toContain('worktree')
   }))
+
+it.each(['full', 'auto', 'strict'] as const)(
+  'enforces direction and interrupt boundaries after %s authorization',
+  (mode) =>
+    withAuthorization(async (f) => {
+      const token = f.issue(mode)
+      f.decide('allow')
+      const parent = toolCases.studio_delegate_send.sessionId
+      await f.prepare('studio_delegate_send')
+      await f.open.records.reserve({ parent, child: f.c.id, turn: f.c.runId })
+      const before = await f.effects()
+      for (const name of ['studio_delegate_send', 'studio_delegate_interrupt'] as const)
+        expect(await f.call(token, name)).toMatchObject({
+          ok: false,
+          code: 'STUDIO_DELEGATE_FAILED',
+          reason: 'cycle',
+        })
+      expect(await f.effects()).toMatchObject({
+        records: before.records,
+        created: 0,
+        started: 0,
+        interrupted: 0,
+        branches: '',
+        worktrees: [],
+        directories: before.directories,
+      })
+      expect(await f.call(token, 'studio_delegate_read')).toMatchObject({
+        ok: true,
+        status: 'completed',
+      })
+      expect(f.cards).toHaveLength(mode === 'strict' ? 3 : 0)
+    }),
+)
+
+it('refuses a cyclic wait before inspecting any target and leaves the full-access session usable', () =>
+  withAuthorization(async (f) => {
+    const token = f.issue('full')
+    await f.prepare('studio_delegate_interrupt')
+    const id = toolCases.studio_delegate_send.sessionId
+    const lease = f.open.waits.reserve({ id, turn: f.state.latestRunId(id)! }, [
+      { id: f.c.id, turn: f.c.runId },
+    ])
+    try {
+      expect(await f.call(token, 'studio_delegate_wait')).toMatchObject({
+        ok: false,
+        reason: 'cycle',
+      })
+      expect(f.inspect).not.toHaveBeenCalled()
+      expect(await f.call(token, 'studio_delegate_send')).toMatchObject({
+        ok: false,
+        reason: 'busy',
+        message: '对方正在等你，请直接结束本轮并给出结论。',
+      })
+      expect(await f.effects()).toMatchObject({
+        records: null,
+        created: 0,
+        started: 0,
+        interrupted: 0,
+      })
+    } finally {
+      lease.release()
+    }
+    expect(await f.call(token, 'studio_delegate_interrupt')).toMatchObject({
+      ok: true,
+      status: 'interrupted',
+    })
+    expect(f.cards).toHaveLength(0)
+  }))
