@@ -221,6 +221,14 @@ export function appendClosedBatch(
   return next
 }
 
+/** 按关闭前的 Tab ID 找到所在批次；已恢复、已清空或未记录时返回 null。 */
+export function findClosedTabBatch(
+  batches: ClosedTabBatch[],
+  tabId: string,
+): ClosedTabBatch | null {
+  return batches.find((batch) => batch.entries.some((entry) => entry.id === tabId)) ?? null
+}
+
 /** 从记录中移除整批或批次中的若干条；空批次一并移除。 */
 export function removeClosedEntries(
   batches: ClosedTabBatch[],

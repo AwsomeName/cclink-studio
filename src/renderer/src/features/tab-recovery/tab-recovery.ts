@@ -19,6 +19,7 @@ import {
   isLocalFileBatch,
   closedEntryKind,
   describeClosedEntries,
+  findClosedTabBatch,
   type ClosedTabBatch,
   type ClosedTabEntry,
   type TabCloseReason,
@@ -400,6 +401,13 @@ export async function reopenLastClosedTabs(): Promise<RestoreResult> {
   const latest = useRecentlyClosedStore.getState().batches[0]
   if (!latest) return { restored: 0, missing: 0 }
   return restoreClosedBatch(latest.id)
+}
+
+/** 按关闭前的 Tab ID 单独恢复一个 Tab，不影响同批关闭的其他 Tab。 */
+export async function restoreClosedTab(tabId: string): Promise<RestoreResult> {
+  const batch = findClosedTabBatch(useRecentlyClosedStore.getState().batches, tabId)
+  if (!batch) return { restored: 0, missing: 0 }
+  return restoreClosedBatch(batch.id, [tabId])
 }
 
 export function hasRecentlyClosedTabs(): boolean {

@@ -8,7 +8,12 @@ import { useToastStore } from '../../components/common/Toast'
 import { closeTabWithDraftPolicy, closeTabsWithDraftPolicy } from '../../utils/close-tab'
 import { getRendererDiagnosticLogSnapshot } from '../diagnostics/renderer-diagnostic-log'
 import { useRecentlyClosedStore } from './recently-closed-store'
-import { isDraftAlive, reopenLastClosedTabs, restoreClosedBatch } from './tab-recovery'
+import {
+  isDraftAlive,
+  reopenLastClosedTabs,
+  restoreClosedBatch,
+  restoreClosedTab,
+} from './tab-recovery'
 
 const WORKSPACE = { kind: 'local' as const, path: '/ws' }
 
@@ -175,6 +180,20 @@ describe('批量关闭后的撤销与恢复', () => {
     expect(restored).toHaveLength(2)
     expect(restored.every((tab) => tab.webResourceDraftRef?.draftId === 'draft-jlc')).toBe(true)
     expect(cancelDraft).not.toHaveBeenCalled()
+  })
+
+  it('restores one page by its closed tab id with its address and login environment', async () => {
+    await closeTabsWithDraftPolicy(['jlc-1', 'jlc-2'], 'close-right')
+    expect(await restoreClosedTab('jlc-2')).toEqual({ restored: 1, missing: 0 })
+
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({
+      initialUrl: 'https://member.jlc.com/',
+      webResourceDraftRef: { draftId: 'draft-jlc' },
+    })
+    expect(
+      useRecentlyClosedStore.getState().batches.flatMap((batch) => batch.entries.map((e) => e.id)),
+    ).toEqual(['jlc-1'])
+    expect(await restoreClosedTab('jlc-2')).toEqual({ restored: 0, missing: 0 })
   })
 
   it('clears the login environment when its record is cleared and no tab uses it', async () => {

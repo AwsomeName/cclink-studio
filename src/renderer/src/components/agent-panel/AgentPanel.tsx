@@ -41,6 +41,9 @@ import { isOwnerConversationId } from '../../../../shared/owner/profile'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbench-window-store'
 import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
+import { findClosedTabBatch } from '../../features/tab-recovery/recently-closed-model'
+import { useRecentlyClosedStore } from '../../features/tab-recovery/recently-closed-store'
+import { restoreClosedTab } from '../../features/tab-recovery/tab-recovery'
 import { workspaceRefKey } from '../../../../shared/workspace-ref'
 import {
   localSuggestionSource,
@@ -810,6 +813,24 @@ export function LocalAgentPanelController({
     }
     void activateOrFocusTab(tabId)
   }
+  // 误关网页后可在卡片里直接找回；只有“最近关闭”仍保留该页时才提供。
+  const closedTaskTabId =
+    !reading && activeBrowserTask?.failureReason === 'tab_closed' ? activeBrowserTask.tabId : null
+  const canRestoreTaskTab = useRecentlyClosedStore(
+    (s) => closedTaskTabId !== null && findClosedTabBatch(s.batches, closedTaskTabId) !== null,
+  )
+  const restoreTaskTab = async (taskId: string, tabId: string): Promise<void> => {
+    const { restored, missing } = await restoreClosedTab(tabId)
+    if (restored === 0) {
+      // missing > 0 时恢复流程已给出原因。
+      if (missing === 0) showToast('网页未恢复，请回到原项目后重试', 'error')
+      return
+    }
+    useAppPageStore.getState().showWorkbench()
+    revealTabFromConversation()
+    // 本轮已中断时保留卡片，用户还需要“重试”。
+    if (!inlineFailure) dismissBrowserTask(taskId)
+  }
   const boardActivities: AgentPanelActivityModel[] = useBoardActivity((s) => s.entries).flatMap(
     (entry) => {
       if (
@@ -902,6 +923,16 @@ export function LocalAgentPanelController({
                 ...action,
                 onInvoke: () => runBrowserTaskAction(activeBrowserTask.id, action.id),
               })),
+            ...(canRestoreTaskTab
+              ? [
+                  {
+                    id: 'restore-page',
+                    label: '恢复网页',
+                    onInvoke: () =>
+                      void restoreTaskTab(activeBrowserTask.id, activeBrowserTask.tabId),
+                  },
+                ]
+              : []),
             ...(inlineFailure &&
             activeBrowserTask.failureReason === 'tab_closed' &&
             !activeBrowserTask.correlation?.affairId &&
@@ -914,7 +945,7 @@ export function LocalAgentPanelController({
                     disabled: loading || !!input || !!activeConversation?.pendingImages?.length,
                     onInvoke: async () => {
                       const result = await runController.send(
-                        '请重新打开刚才关闭的网页，核实当前状态后继续上次任务，不要重复提交已执行的操作。',
+                        '请回到刚才关闭的网页（已恢复就直接使用，没有则重新打开），核实当前状态后继续上次任务，不要重复提交已执行的操作。',
                       )
                       if (result.status === 'failed') showToast(result.error, 'error')
                     },
