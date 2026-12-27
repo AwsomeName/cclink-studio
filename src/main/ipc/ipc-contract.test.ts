@@ -887,11 +887,24 @@ describe('IPC invoke contracts', () => {
     }
   })
 
+  const inventoriedReferences = new Set(
+    ipcEventFlowInventory.map((entry) => `${entry.definitionName}.${entry.key}`),
+  )
+  const eventFiles = [
+    ...collectFiles(resolve(process.cwd(), 'src/main')),
+    ...collectFiles(resolve(process.cwd(), 'src/preload')),
+  ].filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'))
+  // Bound the AST parsing work per test as the source tree grows.
+  const batchSize = 150
+  for (let start = 0; start < eventFiles.length; start += batchSize) {
+    const batch = eventFiles.slice(start, start + batchSize)
+    it(`checks production event references in files ${start + 1}–${start + batch.length}`, () => {
+      expect(collectUninventoriedEventReferences(batch, inventoriedReferences)).toEqual([])
+    })
+  }
+
   it('rejects unregistered production event references and invalid disposers', () => {
-    const inventoriedReferences = new Set(
-      ipcEventFlowInventory.map((entry) => `${entry.definitionName}.${entry.key}`),
-    )
-    expect(collectUninventoriedEventReferences(inventoriedReferences)).toEqual([])
+    expect(eventFiles.length).toBeGreaterThan(0)
     expect(
       collectEventReferenceViolations(
         'src/preload/rogue-helper.ts',
@@ -1384,13 +1397,13 @@ function collectAstIdentifiers(sourceFile: ts.SourceFile) {
   return identifiers
 }
 
-function collectUninventoriedEventReferences(inventoried: ReadonlySet<string>): string[] {
+function collectUninventoriedEventReferences(
+  files: readonly string[],
+  inventoried: ReadonlySet<string>,
+): string[] {
   const violations: string[] = []
 
-  for (const file of [
-    ...collectFiles(resolve(process.cwd(), 'src/main')),
-    ...collectFiles(resolve(process.cwd(), 'src/preload')),
-  ].filter((candidate) => candidate.endsWith('.ts') && !candidate.endsWith('.test.ts'))) {
+  for (const file of files) {
     violations.push(
       ...collectEventReferenceViolations(
         relative(process.cwd(), file),
