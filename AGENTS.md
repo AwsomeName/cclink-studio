@@ -160,11 +160,12 @@
 
 ## NO_SYSTEM_KEYCHAIN
 
-- 本节约束 Studio 自己的代码和进程。用户本机安装的 Agent CLI（Codex、本机 Claude）用它们自己的
+- 本节约束 Studio 自己的代码和进程，核心目标是**Studio 自身的启动、登录与本地凭证不得强绑定或依赖系统钥匙串**。用户本机安装的 Agent CLI（Codex、本机 Claude）用它们自己的
   登录与凭证存储，不受本节约束，Studio 也不为此限制它们，但不读取、复制或迁移其凭证（ADR 0050）；
 - 本节只约束 Studio 应用运行时、打包进应用的代码以及用户设备，不约束隔离的 GitHub
-  Release runner；禁止应用使用 `safeStorage`、`keytar`、Apple Keychain API、`security`
-  命令及任何系统凭证存储；
+  Release runner；禁止应用使用 `safeStorage`、`keytar`、`security` 命令，禁止将 Studio
+  自身登录、API Key 或第三方凭证写入系统钥匙串或直接读取系统钥匙串明文；
+- **可选网页认证例外（ADR 0098）**：内嵌浏览器等场景在用户显式交互触发的网页标准认证（如 WebAuthn / Passkey）中，允许经受控适配模块按需接入操作系统托管私钥的标准认证能力；必须满足启动零弹窗、缺失或未签名时静默降级、不阻塞本地工作台与常规登录、Agent 不得静默触发；
 - 禁止读取或迁移历史钥匙串数据；旧密文只能隔离并要求重新登录；
 - Session 使用 `userData` 下权限收紧的本地文件；refresh token 可持久化，access token、IM UserSig 和完整远程身份只驻留内存；
 - 正式 Release 必须在受保护的 GitHub Environment 中使用 Developer ID 签名并完成 Apple

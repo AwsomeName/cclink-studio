@@ -1,6 +1,6 @@
 # ADR 0098：纠偏系统钥匙串边界——不得强绑定登录与凭证，允许可选可降级的系统网页认证
 
-- 状态：proposed
+- 状态：accepted（2026-12-27 用户确认；`AGENTS.md` 已同步更新，具体网页认证接入与门禁白名单待选定方案后实施）
 - 日期：2026-12-27
 - 负责人：CCLink Studio Maintainers
 - 修订：ADR 0003、ADR 0011、ADR 0050 及 `AGENTS.md` 中关于 `NO_SYSTEM_KEYCHAIN` “一刀切禁止所有系统钥匙串相关 API”的表述范围
@@ -39,12 +39,12 @@
    - **路径 A（Electron 本机 Touch ID，`app.configureWebAuthn({ touchID })`）**：依赖 `keychain-access-groups` entitlement，凭证仅绑定本机 Secure Enclave 与当前 App，**不通过 iCloud Keychain 同步**，也无法读取用户在 Safari / Chrome / 苹果「密码」App 中已有的网站 Passkey；用户在 Studio 内需为站点单独注册一把本机 Passkey。
    - **路径 B（系统浏览器级 iCloud Keychain Passkey）**：读取用户苹果「密码」/ iCloud 钥匙串中跨浏览器已有的网站 Passkey，需要 Apple Developer Account Holder 向苹果申请受控特权 `com.apple.developer.web-browser.public-key-credential` 并完成原生认证桥接，且仅对官方签名发行版有效。具体采用路径 A 或路径 B 须另行确认范围与原型后再实施。
 
-### 3. 工程门禁的纠偏方式（待本 ADR 获确认后执行）
+### 3. 工程门禁的纠偏方式（随具体能力方案实施）
 
-- `scripts/verify-credential-boundary.mjs` 不再以“全文禁止 `keychain` 单词”作为唯一判据，而是改为**精确守卫**：
+- `scripts/verify-credential-boundary.mjs` 在接入具体网页认证适配模块时，从“全文禁止 `keychain` 单词”改为**精确守卫**：
   - 全仓继续硬禁 `safeStorage`、`keytar`、已退役旧凭证 Store 以及 `/usr/bin/security` 调用；
   - 仅允许白名单内的受控适配模块（例如内嵌浏览器 WebAuthn 配置模块）出现批准的系统认证配置字段，并在测试中验证未授权路径仍会被拒绝。
-- 本 ADR 处于 `proposed` 状态期间，**不修改**现有门禁脚本、entitlements 或应用运行时代码。
+- 在具体 Passkey 实现方案获确认前，现有门禁脚本、entitlements 与应用运行时代码保持不变。
 
 ## 不变量
 
@@ -71,9 +71,9 @@
 
 ## 迁移计划
 
-1. 用户审阅并确认本 ADR，将状态从 `proposed` 更新为 `accepted`。
-2. 同步修订 `AGENTS.md` 中 `NO_SYSTEM_KEYCHAIN` 章节表述，明确区分“Studio 自身凭证/登录不得依赖系统钥匙串”与“可选、可降级的系统标准网页认证”。
-3. 当具体 Passkey 方案（路径 A 或路径 B）获确认后，再按白名单方式调整 `scripts/verify-credential-boundary.mjs`、macOS entitlements 与对应运行时实现。
+1. （已完成，2026-12-27）用户确认本 ADR，状态更新为 `accepted`。
+2. （已完成，2026-12-27）同步修订 `AGENTS.md` 中 `NO_SYSTEM_KEYCHAIN` 章节表述，明确区分“Studio 自身凭证/登录不得依赖系统钥匙串”与“可选、可降级的系统标准网页认证”。
+3. （待后续确认）当具体 Passkey 方案（路径 A 或路径 B）获确认后，再按白名单方式调整 `scripts/verify-credential-boundary.mjs`、macOS entitlements 与对应运行时实现。
 
 ## 回收或复审条件
 
