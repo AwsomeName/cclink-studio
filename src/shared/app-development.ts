@@ -64,7 +64,24 @@ export const productScreenWorkflowSchema = z.object({
   digest: z.string().optional(),
   busy: z.boolean().optional(),
   confirmReason: z.string().optional(),
+  startReason: z.string().optional(),
+  jobId: z.string().optional(),
+  detail: z.string().optional(),
   lastRedraw: productScreenRedrawSchema.optional(),
+})
+
+export const productDevelopJobSchema = z.object({
+  jobId: z.string(),
+  status: z.string(),
+  label: z.string(),
+  screens: z.array(z.string()),
+  outcomes: z.record(z.string(), z.string()),
+  detail: z.string().optional(),
+  startedAt: z.string().optional(),
+  attempt: z.number().int().positive().optional(),
+  requestId: z.string().optional(),
+  canCancel: z.boolean(),
+  canRetry: z.boolean(),
 })
 
 export const productFeatureWorkflowSchema = z.object({
@@ -82,6 +99,7 @@ export const productFeatureWorkflowSchema = z.object({
   finalSigned: z.boolean(),
   badgeText: z.string(),
   badgeTone: z.enum(['done', 'warn', 'muted']),
+  devJobs: z.array(productDevelopJobSchema).optional(),
 })
 
 export const productPrincipleSchema = z.object({
@@ -189,14 +207,55 @@ export const productDefineResultSchema = z.object({
   message: z.string(),
 })
 
+export const productDevelopActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('enqueue'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screens: z.record(z.string().min(1).max(200), z.string().min(1)),
+    requestId: z.string().min(1).max(128),
+  }),
+  z.object({
+    action: z.literal('cancel'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    jobId: z.string().min(1).max(128),
+    expectedStatus: z.string().min(1).max(64),
+  }),
+  z.object({
+    action: z.literal('retry'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    jobId: z.string().min(1).max(128),
+    expectedStatus: z.string().min(1).max(64),
+    expectedAttempt: z.number().int().positive().optional(),
+    decision: z.string().max(4000).optional(),
+  }),
+])
+
+export const productDevelopResultSchema = z.object({
+  ok: z.literal(true),
+  action: z.enum(['enqueue', 'cancel', 'retry']),
+  featurePath: productPathSchema,
+  jobId: z.string(),
+  status: z.string(),
+  deduplicated: z.boolean().optional(),
+  prompt: z.string().optional(),
+  message: z.string(),
+})
+
 export type ProductScan = z.infer<typeof productScanSchema>
 export type ProductSnapshot = z.infer<typeof productSnapshotSchema>
 export type ProductNode = z.infer<typeof productNodeSchema>
 export type ProductScreenSpec = z.infer<typeof productScreenSpecSchema>
 export type ProductScreenState = z.infer<typeof productScreenStateSchema>
 export type ProductScreenWorkflow = z.infer<typeof productScreenWorkflowSchema>
+export type ProductDevelopJob = z.infer<typeof productDevelopJobSchema>
 export type ProductFeatureWorkflow = z.infer<typeof productFeatureWorkflowSchema>
 export type ProductDefineAction = z.infer<typeof productDefineActionSchema>
 type OmitWorkspacePath<T> = T extends unknown ? Omit<T, 'workspacePath'> : never
 export type ProductDefineActionInput = OmitWorkspacePath<ProductDefineAction>
 export type ProductDefineResult = z.infer<typeof productDefineResultSchema>
+export type ProductDevelopAction = z.infer<typeof productDevelopActionSchema>
+export type ProductDevelopActionInput = OmitWorkspacePath<ProductDevelopAction>
+export type ProductDevelopResult = z.infer<typeof productDevelopResultSchema>

@@ -4,6 +4,9 @@ import type {
   ProductDefineAction,
   ProductDefineActionInput,
   ProductDefineResult,
+  ProductDevelopAction,
+  ProductDevelopActionInput,
+  ProductDevelopResult,
   ProductNode,
   ProductScan,
   ProductSnapshot,
@@ -42,6 +45,7 @@ const empty: ProductView = {
   onSelect: () => {},
   onSelectState: () => {},
   onDefineAction: undefined,
+  onDevelopAction: undefined,
   onClearFeedback: () => {},
   onReveal: () => {},
   onOverview: () => {},
@@ -299,12 +303,68 @@ function startSession(root: string, tabId: string, generation: number) {
       return null
     }
   }
+  const onDevelopAction = async (
+    payload: ProductDevelopActionInput,
+  ): Promise<ProductDevelopResult | null> => {
+    const state = useProduct.getState()
+    if (!current() || state.actionBusy || state.checking) return null
+    const startedKey = state.selected?.key
+    useProduct.setState({ actionBusy: true, actionFeedback: null })
+    try {
+      const result = await window.cclinkStudio.fs.productDevelopAction({
+        ...payload,
+        workspacePath: root,
+      } as ProductDevelopAction)
+      if (!current()) return null
+      const stillSameNode = useProduct.getState().selected?.key === startedKey
+      let feedbackText = result.message
+      if (
+        (result.action === 'enqueue' || result.action === 'retry') &&
+        result.prompt &&
+        stillSameNode
+      ) {
+        const agent = useAgentStore.getState()
+        const chatId = agent.activeConversationId
+        if (isEligibleLocalConversation(chatId, root)) {
+          const existing = agent.conversations[chatId]?.input ?? ''
+          if (existing.trim()) {
+            agent.setInput(`${existing.trimEnd()}\n\n---\n${result.prompt}`, chatId)
+            feedbackText = `${result.message}，开发指令已追加到右侧对话草稿末尾`
+          } else {
+            agent.setInput(result.prompt, chatId)
+            feedbackText = `${result.message}，开发指令已填入右侧 Agent 对话框`
+          }
+          showProductPanel()
+        } else {
+          feedbackText = `${result.message}（仅已落盘登记，请切到当前项目的本地会话后再发送）`
+        }
+      }
+      useProduct.setState({
+        actionBusy: false,
+        ...(stillSameNode
+          ? { actionFeedback: { tone: 'ok', text: feedbackText, action: result.action } }
+          : {}),
+      })
+      observer.refresh()
+      return result
+    } catch (error) {
+      if (!current()) return null
+      const stillSameNode = useProduct.getState().selected?.key === startedKey
+      const text = error instanceof Error ? error.message : '开发派工操作失败，请刷新后重试'
+      useProduct.setState({
+        actionBusy: false,
+        ...(stillSameNode ? { actionFeedback: { tone: 'error', text } } : {}),
+      })
+      return null
+    }
+  }
   useProduct.setState({
     ...empty,
     conversationId: useAgentStore.getState().activeConversationId,
     onSelect,
     onSelectState,
     onDefineAction,
+    onDevelopAction,
     onClearFeedback: () => {
       if (current()) useProduct.setState({ actionFeedback: null })
     },

@@ -1,7 +1,12 @@
 import { scanProduct } from './product-scan'
 import { executeProductDefineAction } from './product-define-service'
+import { executeProductDevelopAction } from './product-develop-service'
 import { productMockupProtocol } from './product-mockup-protocol'
-import { productDefineResultSchema, productScanSchema } from '../../shared/app-development'
+import {
+  productDefineResultSchema,
+  productDevelopResultSchema,
+  productScanSchema,
+} from '../../shared/app-development'
 import { externalOpenQueue } from './external-open-queue'
 import { BrowserWindow, dialog, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { fileCopyRevision, readFileClipboard } from './file-clipboard'
@@ -122,6 +127,23 @@ export function registerFsIpc(
     const result = await executeProductDefineAction(input, { assertCurrent })
     assertCurrent()
     return productDefineResultSchema.parse(result)
+  })
+
+  handle(fsIpc.productDevelopAction, async (_event, input) => {
+    const activation = trustedRendererGuard.workspaceActivation?.()
+    const assertCurrent = () => {
+      const ok =
+        input.workspacePath === fs.getCurrentAccessRoot() &&
+        (!activation ||
+          (activation.workspacePath === input.workspacePath &&
+            (!activation.ref || activation.ref.kind === 'local') &&
+            activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
+      if (!ok) throw Error('请在当前本地工作空间执行 App 开发操作')
+    }
+    assertCurrent()
+    const result = await executeProductDevelopAction(input, { assertCurrent })
+    assertCurrent()
+    return productDevelopResultSchema.parse(result)
   })
 
   // 获取用户 Home 目录路径

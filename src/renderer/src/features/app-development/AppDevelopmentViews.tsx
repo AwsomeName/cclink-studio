@@ -3,17 +3,20 @@ import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
 import type {
   ProductDefineActionInput,
   ProductDefineResult,
+  ProductDevelopActionInput,
+  ProductDevelopResult,
   ProductFeatureWorkflow,
   ProductNode,
   ProductSnapshot,
 } from '@shared/app-development'
+import { DevelopStationView } from './DevelopStationView'
 import { MockupViewer } from './MockupViewer'
 import './app-development.css'
 
 export type ProductActionFeedback = {
   tone: 'ok' | 'error'
   text: string
-  action?: ProductDefineResult['action']
+  action?: ProductDefineResult['action'] | ProductDevelopResult['action']
 }
 
 export type AppDevelopmentViewProps = {
@@ -30,6 +33,7 @@ export type AppDevelopmentViewProps = {
   onSelect: (node: ProductNode, via?: ProductNode, stateName?: string | null) => void
   onSelectState?: (node: ProductNode, stateName: string, via?: ProductNode) => void
   onDefineAction?: (input: ProductDefineActionInput) => Promise<ProductDefineResult | null>
+  onDevelopAction?: (input: ProductDevelopActionInput) => Promise<ProductDevelopResult | null>
   onClearFeedback?: () => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
@@ -1074,49 +1078,11 @@ function Overview({
 function StationReadonlyView({
   station,
   feature,
-  screens,
-  onOpenScreen,
 }: {
-  station: Exclude<StationKey, 'define'>
+  station: 'cases' | 'iterate'
   feature: ProductNode
-  screens: ProductNode[]
-  onOpenScreen: (screen: ProductNode) => void
 }): ReactElement {
   const wf = feature.featureWorkflow
-  if (station === 'develop') {
-    return (
-      <div className="appdev-station-panel">
-        <div className="appdev-station-banner">
-          当前为只读状态视图（展示磁盘中已记录的 <code>runs/2-develop/</code>{' '}
-          事实；派工与重试操作将在第二步接入）。
-        </div>
-        <Section title="画面开发状态" count={screens.length}>
-          <div className="appdev-list">
-            {screens.map((screen) => {
-              const swf = screen.screenWorkflow
-              return (
-                <button
-                  type="button"
-                  key={screen.key}
-                  className="appdev-list-row"
-                  onClick={() => onOpenScreen(screen)}
-                >
-                  <KindIcon kind="screen" />
-                  <span className="appdev-list-name">{displayNodeLabel(screen)}</span>
-                  <span className="appdev-list-note">
-                    设计：{swf?.design ?? '未定'} · 开发：{swf?.development ?? '未开始'}
-                  </span>
-                  <span className={`appdev-screen-badge${swf?.confirmed ? ' is-done' : ''}`}>
-                    {swf?.badge ?? '未定'}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </Section>
-      </div>
-    )
-  }
   if (station === 'cases') {
     return (
       <div className="appdev-station-panel">
@@ -1177,6 +1143,8 @@ function ScreenWorkbench({
   onSelect,
   onSelectState,
   onDefineAction,
+  onDevelopAction,
+  onOpenDevelopStation,
   onClearFeedback,
   onReveal,
   onRefresh,
@@ -1193,6 +1161,8 @@ function ScreenWorkbench({
   onSelect: (node: ProductNode, via?: ProductNode) => void
   onSelectState?: (node: ProductNode, stateName: string, via?: ProductNode) => void
   onDefineAction?: AppDevelopmentViewProps['onDefineAction']
+  onDevelopAction?: AppDevelopmentViewProps['onDevelopAction']
+  onOpenDevelopStation?: () => void
   onClearFeedback?: () => void
   onReveal: (node: ProductNode) => void
   onRefresh: () => void
@@ -1206,6 +1176,8 @@ function ScreenWorkbench({
   const [redrawOpen, setRedrawOpen] = useState(false)
   const [redrawNote, setRedrawNote] = useState('')
   const [pendingPick, setPendingPick] = useState<'a' | 'b' | null>(null)
+  const [dispatchPreviewOpen, setDispatchPreviewOpen] = useState(false)
+  const [dispatchRequestId, setDispatchRequestId] = useState<string>('')
 
   useEffect(() => {
     setVariant('a')
@@ -1213,6 +1185,8 @@ function ScreenWorkbench({
     setRedrawOpen(false)
     setRedrawNote('')
     setPendingPick(null)
+    setDispatchPreviewOpen(false)
+    setDispatchRequestId('')
   }, [node.key])
 
   useEffect(() => {
@@ -1310,6 +1284,37 @@ function ScreenWorkbench({
     }
   }
 
+  const openSingleDispatchPreview = (): void => {
+    if (!dispatchPreviewOpen) {
+      const nextId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      setDispatchRequestId(nextId)
+      setRedrawOpen(false)
+    }
+    setDispatchPreviewOpen((v) => !v)
+  }
+
+  const handleSingleDispatchConfirm = async (): Promise<void> => {
+    if (!canMutateOwn || !feature || !node.id || !swf?.digest || !onDevelopAction) return
+    const reqId =
+      dispatchRequestId ||
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `req-${Date.now()}`)
+    const res = await onDevelopAction({
+      action: 'enqueue',
+      featurePath: feature.path,
+      screens: { [node.id]: swf.digest },
+      requestId: reqId,
+    })
+    if (res?.ok) {
+      setDispatchPreviewOpen(false)
+      setDispatchRequestId('')
+    }
+  }
+
   return (
     <div className="appdev-screen-workbench">
       {isLive && via && (
@@ -1388,12 +1393,26 @@ function ScreenWorkbench({
                   确认设计
                 </button>
               )}
+              {onDevelopAction && (
+                <button
+                  type="button"
+                  className={`appdev-button${dispatchPreviewOpen ? ' is-active' : ''}`}
+                  disabled={actionBusy || Boolean(swf.startReason) || !swf.digest}
+                  title={swf.startReason || '预览范围并派发当前画面的开发任务'}
+                  onClick={openSingleDispatchPreview}
+                >
+                  {swf.development === '需重开发' ? '重新开发' : '开始开发'}
+                </button>
+              )}
               <button
                 type="button"
                 className={`appdev-button${redrawOpen ? ' is-active' : ''}`}
                 disabled={actionBusy || Boolean(swf.busy)}
                 title={swf.busy ? '先停下本画面的开发任务' : '登记重画并在右侧对话生成重画指令'}
-                onClick={() => setRedrawOpen((v) => !v)}
+                onClick={() => {
+                  setDispatchPreviewOpen(false)
+                  setRedrawOpen((v) => !v)
+                }}
               >
                 重画
               </button>
@@ -1423,6 +1442,11 @@ function ScreenWorkbench({
                 onClick={() => onSelect(nextUndecidedScreen)}
               >
                 下一张未定：{nextUndecidedScreen.name} →
+              </button>
+            )}
+            {actionFeedback.action === 'enqueue' && onOpenDevelopStation && (
+              <button type="button" className="appdev-link" onClick={onOpenDevelopStation}>
+                查看 ② 开发批次 →
               </button>
             )}
             {onClearFeedback && (
@@ -1486,6 +1510,55 @@ function ScreenWorkbench({
                 </button>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {canMutateOwn && dispatchPreviewOpen && swf && feature && (
+        <div className="appdev-dispatch-box" role="region" aria-label="单张派工预览">
+          <div className="appdev-redraw-head">
+            <strong>单张派工预览 · {node.name}</strong>
+            <span>
+              将冻结当前定稿摘要（<code>{swf.digest?.slice(0, 10)}</code>）写入{' '}
+              <code>runs/2-develop/screens.json</code>，并生成右侧 Agent 开发指令。
+            </span>
+          </div>
+          <div className="appdev-dispatch-meta">
+            <span>纳入画面：{node.name}</span>
+            {feature.references.length > 0 && (
+              <span>跳过只读引用：{feature.references.join('、')}</span>
+            )}
+          </div>
+          <div className="appdev-pick-actions">
+            <button
+              type="button"
+              className="appdev-button is-primary"
+              disabled={actionBusy || Boolean(swf.startReason)}
+              onClick={() => void handleSingleDispatchConfirm()}
+            >
+              确认派工并填入右侧对话
+            </button>
+            {onOpenDevelopStation && siblingScreens.length > 1 && (
+              <button
+                type="button"
+                className="appdev-button"
+                disabled={actionBusy}
+                onClick={() => {
+                  setDispatchPreviewOpen(false)
+                  onOpenDevelopStation()
+                }}
+              >
+                去 ② 开发合批选择
+              </button>
+            )}
+            <button
+              type="button"
+              className="appdev-button"
+              disabled={actionBusy}
+              onClick={() => setDispatchPreviewOpen(false)}
+            >
+              取消
+            </button>
           </div>
         </div>
       )}
@@ -1653,6 +1726,7 @@ function NodeDetail({
   onSelect,
   onSelectState,
   onDefineAction,
+  onDevelopAction,
   onClearFeedback,
   onRefresh,
   onReveal,
@@ -1670,6 +1744,7 @@ function NodeDetail({
   onSelect: (node: ProductNode, via?: ProductNode) => void
   onSelectState?: (node: ProductNode, stateName: string, via?: ProductNode) => void
   onDefineAction?: AppDevelopmentViewProps['onDefineAction']
+  onDevelopAction?: AppDevelopmentViewProps['onDevelopAction']
   onClearFeedback?: () => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
@@ -1744,7 +1819,10 @@ function NodeDetail({
           <StationStepper
             workflow={ownerFeature.featureWorkflow}
             activeStation={station}
-            onChange={setStation}
+            onChange={(next) => {
+              setStation(next)
+              onClearFeedback?.()
+            }}
           />
         )}
         {!showStations && node.kind !== 'group' && (
@@ -1777,16 +1855,22 @@ function NodeDetail({
         </Section>
       )}
 
-      {showStations && ownerFeature && station !== 'define' ? (
-        <StationReadonlyView
-          station={station}
+      {showStations && ownerFeature && station === 'develop' ? (
+        <DevelopStationView
+          key={ownerFeature.key}
           feature={ownerFeature}
           screens={featureScreens}
+          actionBusy={actionBusy}
+          actionFeedback={actionFeedback}
+          onDevelopAction={isLive && !via && ownerFeature.bindable ? onDevelopAction : undefined}
+          onClearFeedback={onClearFeedback}
           onOpenScreen={(screen) => {
             setStation('define')
             onSelect(screen)
           }}
         />
+      ) : showStations && ownerFeature && station !== 'define' ? (
+        <StationReadonlyView station={station} feature={ownerFeature} />
       ) : node.kind === 'screen' ? (
         <ScreenWorkbench
           node={node}
@@ -1800,6 +1884,8 @@ function NodeDetail({
           onSelect={onSelect}
           onSelectState={onSelectState}
           onDefineAction={onDefineAction}
+          onDevelopAction={onDevelopAction}
+          onOpenDevelopStation={showStations ? () => setStation('develop') : undefined}
           onClearFeedback={onClearFeedback}
           onReveal={onReveal}
           onRefresh={onRefresh}
@@ -2037,6 +2123,7 @@ export function AppDevelopmentDetail({
   onSelect,
   onSelectState,
   onDefineAction,
+  onDevelopAction,
   onClearFeedback,
   onRefresh,
   onReveal,
@@ -2087,6 +2174,7 @@ export function AppDevelopmentDetail({
               onSelect={onSelect}
               onSelectState={onSelectState}
               onDefineAction={onDefineAction}
+              onDevelopAction={onDevelopAction}
               onClearFeedback={onClearFeedback}
               onRefresh={onRefresh}
               onReveal={onReveal}

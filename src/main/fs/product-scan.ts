@@ -1,6 +1,7 @@
 import { basename, join } from 'node:path'
 import { parseDocument } from 'yaml'
 import type {
+  ProductDevelopJob,
   ProductFeatureWorkflow,
   ProductNode,
   ProductScreenSpec,
@@ -1062,16 +1063,18 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
 
     const latest = latestJobByScreen.get(sid)
     let devStatus = '未开始'
+    let latestJobTopStatus = '未开始'
     const jobId = latest?.jobId ?? ''
     if (latest) {
       const rawStatus = typeof latest.job.status === 'string' ? latest.job.status : '未开始'
       const detail = typeof latest.job.detail === 'string' ? latest.job.detail : ''
-      devStatus =
+      latestJobTopStatus =
         rawStatus === '需你定' &&
         !('canResumeDraft' in latest.job) &&
         detail.includes('命令执行失败')
           ? '执行失败'
           : rawStatus
+      devStatus = latestJobTopStatus
       if (DEV_DONE.has(devStatus)) {
         const outcomes = isRecord(latest.job.outcomes) ? latest.job.outcomes : {}
         if (typeof outcomes[sid] === 'string') devStatus = outcomes[sid]
@@ -1125,6 +1128,25 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
         : !digest
           ? '缺画面说明或效果图'
           : ''
+    const relatedAskIndices = draft.askLinks?.[sid] ?? []
+    const relatedPending = relatedAskIndices.some((idx) => pendingAskIndices.has(idx))
+    const startReason = hasAlternativeB
+      ? '先挑 A/B'
+      : !confirmed
+        ? '需先确认本画面设计'
+        : relatedPending
+          ? '先在总览选完和本画面有关的待你定'
+          : !DEV_DONE.has(latestJobTopStatus) && DEV_PAUSED.has(devStatus)
+            ? devStatus
+            : devStatus === '排队中' ||
+                devStatus === '开发中' ||
+                devStatus === '待审查' ||
+                DEV_DONE.has(devStatus)
+              ? `本画面${devStatus}`
+              : ''
+    const rawDetail =
+      latest && typeof latest.job.detail === 'string' ? latest.job.detail.trim() : ''
+    const detailFirstLine = rawDetail ? rawDetail.split(/\r?\n/)[0].trim().slice(0, 120) : ''
     const rawRedraw = isRecord(redrawJson?.[sid]) ? redrawJson[sid] : null
     const lastRedraw =
       rawRedraw && typeof rawRedraw.turnId === 'string' && typeof rawRedraw.state === 'string'
@@ -1149,10 +1171,60 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
         ...(digest ? { digest } : {}),
         ...(busy ? { busy: true } : {}),
         ...(confirmReason ? { confirmReason } : {}),
+        ...(startReason ? { startReason } : {}),
+        ...(jobId ? { jobId } : {}),
+        ...(detailFirstLine ? { detail: detailFirstLine } : {}),
         ...(lastRedraw ? { lastRedraw } : {}),
       }
     }
   }
+
+  const devJobs: ProductDevelopJob[] = [...sortedJobs].reverse().map(([jid, job]) => {
+    const rawStatus = typeof job.status === 'string' ? job.status : '未开始'
+    const detail = typeof job.detail === 'string' ? job.detail.trim() : ''
+    const normalizedStatus =
+      rawStatus === '需你定' && !('canResumeDraft' in job) && detail.includes('命令执行失败')
+        ? '执行失败'
+        : rawStatus
+    const jobScreenIds = isRecord(job.screens) ? Object.keys(job.screens) : []
+    const rawOutcomes = isRecord(job.outcomes) ? job.outcomes : {}
+    const outcomes: Record<string, string> = {}
+    for (const [k, v] of Object.entries(rawOutcomes)) {
+      if (typeof v === 'string') outcomes[k] = v
+    }
+    const label =
+      typeof job.label === 'string' && job.label.trim()
+        ? job.label.trim()
+        : jobScreenIds.join('、') || jid.slice(0, 8)
+    const isLatestForAll =
+      jobScreenIds.length > 0 &&
+      jobScreenIds.every((sid) => latestJobByScreen.get(sid)?.jobId === jid)
+    const allConfirmed =
+      jobScreenIds.length > 0 &&
+      jobScreenIds.every((sid) => screenById.get(sid)?.node.screenWorkflow?.confirmed === true)
+    const canCancel =
+      normalizedStatus === '排队中' ||
+      normalizedStatus === '开发中' ||
+      normalizedStatus === '待审查' ||
+      DEV_PAUSED.has(normalizedStatus)
+    const canRetry =
+      (DEV_PAUSED.has(normalizedStatus) || normalizedStatus === '已取消') &&
+      isLatestForAll &&
+      allConfirmed
+    return {
+      jobId: jid,
+      status: normalizedStatus,
+      label,
+      screens: jobScreenIds,
+      outcomes,
+      ...(detail ? { detail: detail.slice(0, 240) } : {}),
+      ...(typeof job.startedAt === 'string' ? { startedAt: job.startedAt } : {}),
+      ...(typeof job.attempt === 'number' && job.attempt >= 1 ? { attempt: job.attempt } : {}),
+      ...(typeof job.requestId === 'string' ? { requestId: job.requestId } : {}),
+      canCancel,
+      canRetry,
+    }
+  })
 
   const total = screenIds.length
   const pendingAsks = pendingAskIndices.size
@@ -1205,6 +1277,7 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     finalSigned,
     badgeText,
     badgeTone,
+    ...(devJobs.length > 0 ? { devJobs } : {}),
   }
 }
 

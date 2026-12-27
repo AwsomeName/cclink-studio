@@ -1539,3 +1539,192 @@
   font: inherit;
   font-size: 12px;
 }
+
+/* ② 开发站：单张/合批派工预览与批次队列 */
+.appdev-dispatch-box,
+.appdev-dev-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+
+.appdev-dispatch-box {
+  border-color: color-mix(in srgb, var(--text-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--text-accent) 7%, var(--bg-secondary));
+}
+
+.appdev-dispatch-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.appdev-dev-box-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.appdev-dev-box-head h2 {
+  margin: 0 0 3px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.appdev-dev-box-head p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.appdev-dev-box-head code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.appdev-dev-checklist {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-color);
+}
+
+.appdev-dev-check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-color);
+  cursor: pointer;
+}
+
+.appdev-dev-check-row:hover {
+  background: var(--bg-hover);
+}
+
+.appdev-dev-check-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.appdev-dev-empty {
+  margin: 0;
+  padding: 8px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.appdev-dev-skipped {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.appdev-dev-subhead {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.appdev-list-row.is-static {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.appdev-job-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.appdev-job-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+
+.appdev-job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.appdev-job-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.appdev-job-title strong {
+  font-size: 13px;
+}
+
+.appdev-status-pill.is-active {
+  border-color: color-mix(in srgb, var(--text-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--text-accent) 16%, transparent);
+  color: var(--text-accent);
+}
+
+.appdev-job-detail {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: var(--bg-workbench);
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.appdev-job-screens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.appdev-detail .appdev-job-screen-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-workbench);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.appdev-detail .appdev-job-screen-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--text-accent) 55%, transparent);
+}
+
+.appdev-job-screen-chip em {
+  font-style: normal;
+  color: var(--text-secondary);
+  font-size: 11px;
+}

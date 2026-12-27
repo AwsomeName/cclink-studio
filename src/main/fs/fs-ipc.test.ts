@@ -100,6 +100,17 @@ describe('registerFsIpc directory watcher lifecycle', () => {
         screenId: 's1',
       }),
     ).rejects.toThrow('请在当前本地工作空间执行 App 开发操作')
+
+    const developAction = getHandler('fs:productDevelopAction')
+    await expect(
+      developAction({ sender }, trustedRendererGuard.workspaceActivation().generation, {
+        action: 'enqueue',
+        workspacePath: '/project',
+        featurePath: 'product/f1',
+        screens: { s1: 'd1' },
+        requestId: 'r1',
+      }),
+    ).rejects.toThrow('请在当前本地工作空间执行 App 开发操作')
   })
 
   it('uses a main-owned native prompt for linked directory approval', async () => {
