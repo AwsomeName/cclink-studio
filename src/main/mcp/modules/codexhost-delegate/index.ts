@@ -457,6 +457,7 @@ export class CodexHostDelegateToolModule implements ToolModule {
             return { ok: false, code: 'INVALID_INPUT', message: '参数 sessionId 必须是非空字符串' }
           }
           const snapshot = await this.service.interruptSession({
+            caller: localCaller(context),
             sessionId: params.sessionId,
             signal,
           })

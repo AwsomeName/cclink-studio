@@ -59,6 +59,7 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
   let service: {
     resolveTargetMachineId: ReturnType<typeof vi.fn>
     listAuthorizedHosts: ReturnType<typeof vi.fn>
+    interruptSession: ReturnType<typeof vi.fn>
     startTask: ReturnType<typeof vi.fn>
   }
   let host: McpToolHost | null = null
@@ -96,6 +97,7 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
         params.host === '线上生产机' ? MAC_PROD : MAC_NORMAL,
       ),
       listAuthorizedHosts: vi.fn(async () => [{ machineId: MAC_NORMAL, name: '副Mac-Pro' }]),
+      interruptSession: vi.fn(async () => ({ status: 'interrupted' })),
       startTask: vi.fn(async () => ({
         sessionId: 'ch1:abc',
         machineId: MAC_NORMAL,
@@ -122,6 +124,28 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
     await host?.stop()
     host = null
     unregisterExposure?.()
+  })
+
+  it('passes the host-issued caller to interrupt so only its own wake is consumed', async () => {
+    const path = '/local'
+    const token = host!.createToolSession(
+      makeContext('full', {
+        conversationId: 'agent-1-parent',
+        agentRunId: 'parent-turn',
+        trustedWorkspace: { kind: 'local', rootPath: path, workspaceKey: path },
+      }),
+    )
+    const result = await callMcp(port, token, 'tools/call', {
+      name: 'codexhost_delegate_interrupt',
+      arguments: { sessionId: 'remote', caller: { id: 'agent-1-other' } },
+    })
+    expect(result.result?.isError).not.toBe(true)
+    expect(service.interruptSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'remote',
+        caller: expect.objectContaining({ id: 'agent-1-parent', path, runId: 'parent-turn' }),
+      }),
+    )
   })
 
   it('executes directly in full mode on non-production hosts without prompting', async () => {

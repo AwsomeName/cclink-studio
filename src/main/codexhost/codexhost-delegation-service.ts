@@ -916,6 +916,7 @@ export class CodexHostDelegationService {
 
   /** Interrupts the active turn of a remote session on an authorized host. */
   async interruptSession(input: {
+    caller?: Initiator
     sessionId: string
     signal?: AbortSignal
   }): Promise<DelegatedSessionSnapshot> {
@@ -927,7 +928,7 @@ export class CodexHostDelegationService {
       await sessions.ensureMachineOnline(machine.id, { timeoutMs: 15_000, signal: input.signal })
       const view = await sessions.readSession(meta.sessionId, false, true)
       if (!view.activeTurnId || !view.epoch) {
-        return this.settlePending(meta, view)
+        return this.settlePending(meta, view, undefined, input.caller)
       }
       this.assertMaySubmit(machine.id, input.signal)
       await sessions.interrupt({
@@ -937,7 +938,7 @@ export class CodexHostDelegationService {
         epoch: view.epoch,
       })
       const after = await sessions.readSession(meta.sessionId, false, true)
-      return this.settlePending(meta, after)
+      return this.settlePending(meta, after, view.activeTurnId, input.caller)
     } finally {
       release()
     }

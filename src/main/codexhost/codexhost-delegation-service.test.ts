@@ -635,3 +635,55 @@ it('notifies once per remote approval or question and still wakes after read and
     vi.useRealTimers()
   }
 })
+
+it.each(['confirmed', 'pending', 'already-completed', 'other-caller'] as const)(
+  'consumes only the initiating caller’s confirmed remote interrupt (%s)',
+  async (outcome) => {
+    vi.useFakeTimers()
+    const { open, c, state, startStudioRun } = await fixture()
+    const { service, sessions, views, emit, pinned } = createHarness({ wake: open.wake })
+    try {
+      const { sessionId } = await service.startTask({
+        host: '副 Mac',
+        project: 'cclink-studio',
+        task: '检查',
+        wait: false,
+        caller: c,
+      })
+      const view = views.get(sessionId)!
+      if (outcome === 'pending')
+        vi.mocked(sessions.interrupt).mockImplementationOnce(async () => {
+          view.turns[0].state = 'stopping'
+        })
+      if (outcome === 'already-completed') {
+        view.activeTurnId = undefined
+        view.turns[0].state = 'completed'
+      }
+      const caller = outcome === 'other-caller' ? { ...c, id: 'agent-2-other' } : c
+      const result = await service.interruptSession({ sessionId, caller })
+      expect(result.status).toBe(
+        outcome === 'pending'
+          ? 'running'
+          : outcome === 'already-completed'
+            ? 'completed'
+            : 'interrupted',
+      )
+      const shouldWake = outcome === 'pending' || outcome === 'other-caller'
+      expect(pinned.size).toBe(shouldWake ? 1 : 0)
+      open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+      if (outcome === 'pending') {
+        await vi.advanceTimersByTimeAsync(500)
+        expect(startStudioRun).not.toHaveBeenCalled()
+        view.activeTurnId = undefined
+        view.turns[0].state = 'interrupted'
+      }
+      emit({ machineId: MAC_B, link: 'online', sessionIds: [sessionId] })
+      await vi.advanceTimersByTimeAsync(550)
+      expect(startStudioRun).toHaveBeenCalledTimes(shouldWake ? 1 : 0)
+      expect(pinned.size).toBe(0)
+    } finally {
+      open.dispose()
+      vi.useRealTimers()
+    }
+  },
+)

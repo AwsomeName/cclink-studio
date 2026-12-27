@@ -135,10 +135,15 @@ export class LocalDelegation {
     const { run } = await this.target(c, id)
     if (run && (run.status === 'running' || run.status === 'cancelling')) {
       const result = await this.bridge()?.abort(id, run.runId)
-      if (!result?.accepted && result?.run?.status !== 'cancelled')
+      // A natural completion can win the race with abort. Only a confirmed
+      // snapshot for the requested turn consumes its wake.
+      if (
+        !result?.accepted &&
+        (!result?.run || result.run.status === 'running' || result.run.status === 'cancelling')
+      )
         throw Error(result?.error ?? '中断未确认')
     }
-    return this.read(c, id, undefined, false)
+    return this.read(c, id, run?.runId)
   }
   async submit(
     c: LocalCaller,

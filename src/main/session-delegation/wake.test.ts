@@ -137,3 +137,29 @@ it('persists a claim before launch, stores no bodies and never replays after res
     await expect(stat(dir)).rejects.toMatchObject({ code: 'ENOENT' })
   }
 })
+
+it.each(['confirmed', 'pending', 'already-completed'] as const)(
+  'consumes a local interrupt only on a terminal snapshot (%s)',
+  async (outcome) => {
+    const { open, service, c, abort, state, startStudioRun } = await fixture()
+    const { sessionId, activeTurnId } = await service.submit(c, { task: '检查', wait: false })
+    if (outcome === 'pending')
+      abort.mockImplementationOnce(async (id, turn) => ({
+        accepted: true,
+        run: await state.markCancelling(id, turn),
+      }))
+    if (outcome === 'already-completed')
+      open.wake.run((await state.finishRun(sessionId, activeTurnId!, 'succeeded'))!)
+    const result = await service.interrupt(c, sessionId)
+    expect(result.status).toBe(
+      outcome === 'pending' ? 'running' : outcome === 'confirmed' ? 'interrupted' : 'completed',
+    )
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    if (outcome === 'pending') await state.finishRun(sessionId, activeTurnId!, 'cancelled')
+    open.wake.run(state.getRun(sessionId, activeTurnId!)!)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledTimes(outcome === 'pending' ? 2 : 1)
+    if (outcome === 'pending')
+      expect(startStudioRun.mock.calls[1][0].text).toContain(sessionId + ' interrupted')
+  },
+)
