@@ -4,6 +4,7 @@
 - 扩展 [0047](0047-agy-delegation-project-folder.md)、[0066](0066-interactive-agent-handoff.md)，不改变 [0045](0045-codexhost-remote-workspace.md) 的远程会话归属，不恢复 0066 已移除的 CodexHost 接手。
 - 与 [0006](0006-owned-agent-runtime-model-service-boundary.md) 的关系：只允许用户会话委派同一项目内的会话，不做通用编排、角色、群聊或任务账本。
 - 验收步骤：[本地会话委派](../design/local-session-delegation-2026-12-27/README.md)。
+- 架构评审与完整补齐路线：[架构评审与路线图](../design/local-session-delegation-2026-12-27/architecture-review-and-roadmap.md)（2026-12-28 采纳，推进 P0 + P1 全部能力补齐）。
 
 ## 问题
 
@@ -61,6 +62,18 @@
 
 ## 未采用的方案
 
-- **本地直接用 CodexHost**：会话归属分裂，本地能力多一个外部依赖，也接近用户 12-25 移除的接手逻辑。
+- **本地直接用 CodexHost**：会话归属分裂，本地能力多一个外部依赖，也接近用户 12-25 移除的接手逻辑；且会割裂 Studio 本地 MCP 工具链（内嵌浏览器、CAD、Android、编辑器、数据源）与主进程统一三档权限（ADR 0062/0066）。
 - **本地另写一套**：违反同类逻辑共用一套实现的规则。
 - **等 CodexHost 向远程连接开放 `watch`**：它不能叫醒 Studio 的本地会话，仍需 Studio 自己送达。
+
+## 2026-12-28 增补决策（拉齐 CodexHost 核心监督与协作体验）
+
+经 2026-12-28 架构评审（Carbon）与用户确认，坚持“Studio 主进程自研、语义对齐 CodexHost”路线，并在首版 5 工具 + 基础自动叫醒之上，补齐以下 P0 + P1 能力以消除本地与远程的体感差距（详细论证见 [architecture-review-and-roadmap.md](../design/local-session-delegation-2026-12-27/architecture-review-and-roadmap.md)）：
+
+1. **会话发现（`studio_delegate_list`）**：只读列出同一本地项目下未归档的普通用户会话（ID、标题、harness、状态、父子关系），排除 Bot/交办/专用会话。
+2. **显式监听与批量聚合叫醒（`studio_delegate_watch`）**：`studio_delegate_start` / `studio_delegate_send` 增加可选 `watch?: boolean`（默认 `true`）；新增 `studio_delegate_watch(sessionIds, mode: 'all' | 'each', unwatch?)`，支持盯防同项目已有会话，并在 `all` 模式下等待多个并行任务全部终态后只聚合叫醒 1 次（失败或待用户处理提前触发）。
+3. **叫醒配额与异常熔断（替代固定 5 次上限）**：用户在父会话主动发言重置配额；`watch-all` 聚合送达仅计 1 次；单轮用户指令后上限放宽至 12～15 次；防失控改由异常熔断兜底（连续 2 次子会话 `failed` 或短窗口高频空转立即熔断并转系统通知）。
+4. **子会话提问统一走文本 + 父会话 `send` 代答**：不新增专用 `answer` 工具；在 `session-delegation` 委派轮次下对内置 Claude 也禁用 `AskUserQuestion`，与本机 Codex/Claude 一致采用文本输出结束本轮，由父会话被叫醒后通过 `studio_delegate_send` 代答常规技术问题，权限审批卡仍严格交由真人处理。
+5. **可选 `worktree` 隔离**：将 `BotWorktreeManager` 下沉为公共 `WorkspaceWorktreeService`，为 `studio_delegate_start` 增加可选 `worktree` 分支短名参数（不自动合并），快照返回 `{ path, branch, base }`；同时做好 worktree 路径与主仓库的同项目归属核验及生命周期/清理约束。
+6. **放开同项目对等互派（A ↔ B）**：解耦“新建子会话创建树（仍限 3 层防窗口裂变）”与“已有普通会话间 `send`/`watch` 协作”，运行时改用**在途等待环检测**防死锁，并由参与协作链路的**共享叫醒配额与速率熔断**防止双 AI 无限乒乓。
+7. **跨重启边界维持不变**：普通会话退出仍回收子进程、重启绝不自动启动 AI；仅对 `outcome === 'restart'` 的中断委派在父会话展示静态续接提示条，由用户手动点击触发汇总。真正跨重启的持久工程督导归属项目 Bot Supervisor。
