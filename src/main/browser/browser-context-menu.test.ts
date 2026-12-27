@@ -368,6 +368,7 @@ describe('renderer native editing context menu', () => {
       mainFrame,
       focusedFrame: mainFrame,
       isFocused: vi.fn(() => true),
+      focus: vi.fn(),
       getZoomFactor: () => 1.5,
       copyImageAt: vi.fn(),
     })
@@ -439,6 +440,42 @@ describe('renderer native editing context menu', () => {
     open()
     menu()
     expect(popup).toHaveBeenCalledOnce()
+  })
+
+  it('reclaims focus from a browser view on direct right-click but never on paste', () => {
+    const { wc, signal, trigger, menu, popup, template, open } = shell()
+    wc.isFocused.mockReturnValue(false)
+    wc.focus.mockImplementation(() => wc.isFocused.mockReturnValue(true))
+    signal(trigger)
+    menu(wc.mainFrame, 'text-area')
+    expect(wc.focus).toHaveBeenCalledOnce()
+    expect(popup).toHaveBeenCalledOnce()
+    template().find((item) => item.id === 'paste')!.click!()
+    expect(wc.paste).toHaveBeenCalledOnce()
+
+    open()
+    expect(popup).toHaveBeenCalledTimes(2)
+    const stalePaste = template().find((item) => item.id === 'paste')!.click!
+    wc.isFocused.mockReturnValue(false)
+    stalePaste()
+    wc.emit('blur')
+    wc.isFocused.mockReturnValue(true)
+    stalePaste()
+    expect(wc.paste).toHaveBeenCalledOnce()
+    expect(wc.focus).toHaveBeenCalledOnce()
+  })
+
+  it('does not reclaim focus for keyboard triggers, background windows or detached frames', () => {
+    const { wc, win, signal, trigger, editFlags, open, popup } = shell()
+    wc.isFocused.mockReturnValue(false)
+    signal({ ...trigger, keyboard: { x: 20, y: 41, editFlags } })
+    win.isFocused.mockReturnValue(false)
+    open()
+    win.isFocused.mockReturnValue(true)
+    wc.mainFrame.detached = true
+    open()
+    expect(wc.focus).not.toHaveBeenCalled()
+    expect(popup).not.toHaveBeenCalled()
   })
 
   it('keeps revealed credentials private and accepts only the applicable read-only commands', () => {

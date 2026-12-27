@@ -557,7 +557,10 @@ export function installRendererContextMenu(
       close = popupNativeContextMenu(win, [nativeImageCopyItem(wc, params, current)])
       return
     }
-    if (target) open(frame, target, params)
+    if (!target || !win.isFocused() || frame.detached) return
+    // A direct right-click can leave native focus in the embedded WebContentsView.
+    if (!wc.isFocused()) wc.focus()
+    open(frame, target, params)
   })
 }
 
