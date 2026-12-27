@@ -61,7 +61,7 @@ import {
   ResourceCandidateMenu,
   SlashCandidateMenu,
 } from '../../features/agent-conversations/context-candidate-menu'
-import { isMessageFile } from '../../features/agent-conversations/payload'
+import { isMessageFile, isTransientMount } from '../../features/agent-conversations/payload'
 import { MountedResourceBar } from '../../features/agent-conversations/mounted-resource-bar'
 import { VoiceInputStrip, VoiceMicButton } from '../../features/voice-input/VoiceInput'
 import { useComposerVoiceInput } from '../../features/voice-input/use-composer-voice-input'
@@ -245,7 +245,8 @@ export interface AgentPanelComposerEnhancements {
 
 export interface AgentPanelComposerModel {
   suggestionSource?: SuggestionSource
-  suggestionBlocked?: boolean
+  suggestionHidden?: boolean
+  suggestionInterrupted?: boolean
   pastedText?: ComposerPastedTextAttachments
   commandTarget?: {
     host?: string
@@ -1247,25 +1248,31 @@ export function ComposerFrame({
     if (picker && picker.selectedIndex >= picker.items.length && picker.selectedIndex !== 0)
       picker.onActiveIndexChange(Math.max(0, picker.items.length - 1))
   }, [picker])
-  const { text: suggestion, dismiss } = usePromptSuggestion(
-    model.suggestionSource,
-    Boolean(
-      model.suggestionBlocked ||
-      model.pastedText ||
-      model.value ||
-      model.disabled ||
-      voice.active ||
-      picker ||
-      model.enhancements?.images?.items.length ||
-      model.enhancements?.mountedResources?.items.length ||
-      model.enhancements?.mountedSkills?.items.length ||
-      model.uploadProgress,
+  const mountedItems = model.enhancements?.mountedResources?.items ?? []
+  const hasTransientMounts = mountedItems.some(isTransientMount)
+  const persistentMountIds = [
+    ...mountedItems.filter((item) => !isTransientMount(item)).map((item) => 'res:' + item.id),
+    ...(model.enhancements?.mountedSkills?.items ?? []).map(
+      (skill) => 'skill:' + skill.skillId + ':' + skill.version,
     ),
-  )
+  ]
+  const { text: suggestion, dismiss } = usePromptSuggestion(model.suggestionSource, {
+    hidden: Boolean(model.suggestionHidden || model.disabled || model.uploadProgress),
+    interrupted: Boolean(
+      model.suggestionInterrupted ||
+        model.pastedText ||
+        model.value ||
+        voice.active ||
+        picker ||
+        model.enhancements?.images?.items.length ||
+        hasTransientMounts,
+    ),
+    persistentMountIds,
+  })
   const acceptSuggestion = useCallback(() => {
     const node = textareaRef.current
     if (!suggestion || !node || node.value) return
-    dismiss()
+    dismiss('accepted')
     model.onChange(suggestion)
     node.focus()
   }, [suggestion, dismiss, model])

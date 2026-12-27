@@ -41,6 +41,8 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import { conversationWorkspaceKey } from './conversation-workspace-state'
 import { browserTarget, openBrowserTabIds, pruneBrowserSnapshot } from './tab-mounts'
 import { isWorkspaceStateRestoring } from '../../utils/workspace-state'
+import { ordinaryAgentChat } from '@shared/agent-handoff'
+import { registerPromptSuggestionTurn } from '../agent-composer/use-prompt-suggestion'
 import { followUpUnavailableReason, queuedSendReason } from './follow-up-actions'
 
 export type ConversationCommandIgnoreReason =
@@ -341,6 +343,32 @@ export function createConversationRunController({
       : images.length || files.length
         ? store.beginRun(conversationId, undefined, conversation.mountedResources, text)
         : store.beginRun(conversationId)
+    const runtimeRef = conversation.runtime?.workspaceRef
+    const runtimeBinding = conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
+    const suggestionWorkspaceKey = runtimeRef ? workspaceRefKey(runtimeRef) : null
+    if (
+      !reading &&
+      !conversation.productContext &&
+      runtimeRef?.kind === 'local' &&
+      suggestionWorkspaceKey &&
+      ordinaryAgentChat(conversationId) &&
+      ['codex', 'claude-code', 'claude-local'].includes(runtimeBinding.kind)
+    ) {
+      registerPromptSuggestionTurn({
+        workspaceKey: suggestionWorkspaceKey,
+        conversationId,
+        runId,
+        runtime: runtimeBinding.kind,
+        persistentMountIds: [
+          ...(conversation.mountedResources ?? [])
+            .filter((item) => !isTransientMount(item))
+            .map((item) => 'res:' + item.id),
+          ...(conversation.mountedSkills ?? []).map(
+            (skill) => 'skill:' + skill.skillId + ':' + skill.version,
+          ),
+        ],
+      })
+    }
     // Auto-dispatch transfers the row to the transcript at launch. A manual selection
     // stays locked in its original position until the provider confirms acceptance.
     if (queued && !selected) {

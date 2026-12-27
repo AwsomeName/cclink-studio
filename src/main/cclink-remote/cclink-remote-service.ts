@@ -2696,15 +2696,21 @@ export class CclinkRemoteService implements RemoteProvider {
           const active = this.activeAgentRequests.get(event.session_id)
           if (
             active?.suggestion &&
-            suggestion &&
             (message.request_id === active.requestId || message.trace_id === active.requestId) &&
             !event.error &&
             !event.code &&
             (event.exit_code ?? 0) === 0 &&
             (!event.final_state ||
               ['final', 'success', 'final_success', 'completed'].includes(event.final_state))
-          )
-            publishSuggestion(active.suggestion, suggestion)
+          ) {
+            const reason = publishSuggestion(active.suggestion, suggestion)
+            console.info('[AgentSuggestion]', {
+              stage: 'backend',
+              provider: 'cclink-remote',
+              source: 'inline',
+              reason,
+            })
+          }
           this.setSessionStatus(event.session_id, 'idle')
           this.settleAgentRequest(event.session_id, message)
         }

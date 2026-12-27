@@ -1,4 +1,8 @@
-import { deliverPromptSuggestion } from '../features/agent-composer/use-prompt-suggestion'
+import {
+  deliverPromptSuggestion,
+  syncPromptSuggestionRuntime,
+} from '../features/agent-composer/use-prompt-suggestion'
+import { workspaceRefKey } from '@shared/workspace-ref'
 import { onHandoffTerminal } from '../features/agent-conversations/handoff'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
@@ -118,6 +122,11 @@ export function applyAgentStreamEventToStore(
   if (!acceptsRunEvent(store, conversationId, event.runId)) return
   if (event.runtimeBinding && conversationId && event.runId) {
     store.applyRunRuntimeBinding(event.runtimeBinding, conversationId, event.runId)
+    const workspaceRef = store.conversations[conversationId]?.runtime?.workspaceRef
+    const workspaceKey = workspaceRef ? workspaceRefKey(workspaceRef) : null
+    if (workspaceKey) {
+      syncPromptSuggestionRuntime(workspaceKey, conversationId, event.runId, event.runtimeBinding.kind)
+    }
   }
 
   if (event.protocol === 'studio-agent-event-v1') {

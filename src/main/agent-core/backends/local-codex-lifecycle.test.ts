@@ -183,9 +183,11 @@ describe('Codex lifecycle and authorization', () => {
       promptSuggestion: { signal: new AbortController().signal, publish },
     })
     await started()
-    expect(
-      fake.messages.find((m) => m.method === 'thread/start')?.params.developerInstructions,
-    ).toContain('CCLINK_NEXT')
+    const dev = String(
+      fake.messages.find((m) => m.method === 'thread/start')?.params.developerInstructions ?? '',
+    )
+    expect(dev).toContain('CCLINK_NEXT')
+    expect(dev.trimEnd().endsWith('敏感操作时省略。')).toBe(true)
     for (const delta of ['第一行', '\n', '第二行\n[[C', 'CLINK_NEXT:', '检查窄屏', ']]', '\n']) {
       fake.incoming?.({ method: 'item/agentMessage/delta', params: { itemId: 'answer', delta } })
     }
@@ -200,6 +202,27 @@ describe('Codex lifecycle and authorization', () => {
     expect(JSON.stringify(events.mock.calls)).not.toContain('CCLINK_NEXT')
     expect(JSON.stringify(events.mock.calls)).not.toContain('检查窄屏')
     expect(fake.stop).toHaveBeenCalledOnce()
+  })
+  it('extracts a trailing suggestion emitted in a separate final Codex message item', async () => {
+    const { backend, events } = fixture()
+    const publish = vi.fn()
+    const run = backend.sendMessage('test', {
+      interactiveLocalMessage: true,
+      promptSuggestion: { signal: new AbortController().signal, publish },
+    })
+    await started()
+    fake.incoming?.({
+      method: 'item/agentMessage/delta',
+      params: { itemId: 'body', delta: '已完成检查。' },
+    })
+    fake.incoming?.({
+      method: 'item/agentMessage/delta',
+      params: { itemId: 'tail', delta: '`[[CCLINK_NEXT:补充移动端测试]]`。' },
+    })
+    complete()
+    await run
+    expect(publish).toHaveBeenCalledExactlyOnceWith('补充移动端测试')
+    expect(JSON.stringify(events.mock.calls)).not.toContain('CCLINK_NEXT')
   })
   it('strips inherited hint metadata on resume even after suggestions are disabled', async () => {
     const { backend, events } = fixture()

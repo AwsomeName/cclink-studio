@@ -509,9 +509,9 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       suggestionsEnabled && workspaceKey && input.suggestionSource
         ? { ...input.suggestionSource, workspaceKey }
         : undefined,
-    suggestionBlocked:
-      // An accepted send can still hold the submit lock during its first read.
-      (!input.available && input.suggestionSource?.completed !== false) ||
+    // 审批、提问、压缩、停止中、直接发送中、图片导入中、队列存在/暂停与临时不可用只隐藏，不永久丢弃。
+    suggestionHidden:
+      !input.available ||
       Boolean(
         session.permissions.length ||
         pendingQuestion ||

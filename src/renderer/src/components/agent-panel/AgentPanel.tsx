@@ -61,6 +61,8 @@ import {
 } from '../../features/agent-conversations/view-model'
 import { useClaudeComponentStatusStore } from '../../stores/claude-component-status-store'
 import { useStudioPermission } from '../../features/agent-composer/use-studio-permission'
+import { buildLocalModelControl } from '../../features/agent-composer/agent-model-picker'
+import { useRuntimeQuotaStore } from '../../features/runtime-quota/runtime-quota-store'
 import { localModelRuntimeKeyOf, type LocalModelRuntimeKey } from '@shared/agent-model'
 import type { BrowserActionLog, BrowserTaskRun } from '@shared/ipc/browser'
 import type { AgentCapabilityStatus } from '@shared/agent-protocol'
@@ -210,6 +212,7 @@ export function LocalAgentPanelController({
     scope,
   } = activeConversation
   const allPendingConfirmations = useAgentStore((s) => s.pendingConfirmations)
+  const quotaBoard = useRuntimeQuotaStore((s) => s.board)
   const permission = useStudioPermission()
   const { permissionMode } = permission
   const setInput = useAgentStore((s) => s.setInput)
@@ -1371,7 +1374,8 @@ export function LocalAgentPanelController({
             !reading &&
             activeWorkspaceRef.kind === 'local' &&
             suggestionRun &&
-            (activeConversation.runStatus === 'running' ||
+            (activeConversation.runStatus === 'starting' ||
+              activeConversation.runStatus === 'running' ||
               activeConversation.runStatus === 'completed')
               ? {
                   conversationId: activeConversationId,
@@ -1490,7 +1494,7 @@ export function LocalAgentPanelController({
                   : localModelRuntimeKeyOf(binding)
               if (!runtimeKey) return {}
               return {
-                model: {
+                model: buildLocalModelControl({
                   runtimeKey,
                   modelOverride: activeConversation.modelOverride,
                   defaultRuntimeModels: settings.defaultRuntimeModels,
@@ -1504,6 +1508,7 @@ export function LocalAgentPanelController({
                       ? activeConversation.runModel.modelId
                       : undefined,
                   running: Boolean(activeConversation.loading || activeConversation.activeRunId),
+                  quotaBoard,
                   onSelectConversationModel: (modelId: string | null) => {
                     setConversationModel(modelId, activeConversationId)
                   },
@@ -1516,7 +1521,7 @@ export function LocalAgentPanelController({
                       setConversationModel(undefined, activeConversationId)
                     }
                   },
-                },
+                }),
               }
             })(),
             roleRef: activeRoleRef,

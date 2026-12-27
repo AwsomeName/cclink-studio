@@ -8,7 +8,12 @@ import { create } from 'zustand'
 import type { CclinkRemoteMessage, CclinkRemoteSession, CclinkServer } from '@shared/cclink'
 import type { AuthServiceStatus, AuthSession } from '@shared/ipc/auth'
 import type { CclinkRealtimeEvent, CclinkRealtimeStatus } from '@shared/ipc/cclink'
-import { sameWorkspaceIdentity, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import {
+  sameWorkspaceIdentity,
+  workspaceRefKey,
+  type RemoteWorkspaceRef,
+} from '@shared/workspace-ref'
+import { registerPromptSuggestionTurn } from '../features/agent-composer/use-prompt-suggestion'
 import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from './workspace-store'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import {
@@ -667,6 +672,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       return
     }
     if (event.type !== 'conversation' || !event.sessionId) return
+    let startedTurn: { workspaceKey: string; sessionId: string; runId: string } | undefined
     set((state) => {
       const sessionId = event.sessionId!
       const row = state.sessions.find(
@@ -675,6 +681,14 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       const ref = event.ref ?? (row && remoteSessionRef(row))
       const remoteMessageQueues = projectRemoteQueueEvent(state.remoteMessageQueues, event)
       if (!ref || ref.endpointId !== event.serverId) return { remoteMessageQueues }
+      const workspaceKey = workspaceRefKey(ref)
+      if (
+        workspaceKey &&
+        event.message?.type === 'user' &&
+        (event.phase === 'started' || event.phase === 'message')
+      ) {
+        startedTurn = { workspaceKey, sessionId, runId: event.message.id }
+      }
       const key = remoteAgentComposerKey(ref, sessionId)
       const current = state.messages[key] ?? []
       const nextMessages = event.message
@@ -705,6 +719,15 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
         ),
       }
     })
+    if (startedTurn) {
+      const target = captureActiveWorkspaceTarget()
+      registerPromptSuggestionTurn({
+        workspaceKey: startedTurn.workspaceKey,
+        conversationId: startedTurn.sessionId,
+        runId: startedTurn.runId,
+        runtime: String(target.generation),
+      })
+    }
   },
 }))
 

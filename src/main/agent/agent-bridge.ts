@@ -731,6 +731,33 @@ export class AgentBridge {
         runtime: effectiveRuntime,
         enabled: settings.promptSuggestions,
       })
+      if (!suggestionKey && context?.interactiveLocalMessage && ordinaryAgentChat(conversationId)) {
+        const skipReason =
+          settings.promptSuggestions === false
+            ? 'disabled'
+            : context.automaticRuntime
+              ? 'automatic'
+              : context.workspaceRef?.kind !== 'local' || !workspaceKey
+                ? 'non-local-workspace'
+                : workTask
+                  ? 'work-task'
+                  : ownerSession
+                    ? 'owner-session'
+                    : browserTask
+                      ? 'browser-task'
+                      : context.articlePublishingPolicy ||
+                          context.imageResearchPolicy ||
+                          context.disableBuiltinTools
+                        ? 'policy-restricted'
+                        : 'unsupported-runtime'
+        console.info('[AgentSuggestion]', {
+          stage: 'eligibility',
+          provider: effectiveRuntime.kind,
+          conversation: conversationId.slice(-8),
+          run: runId.slice(-8),
+          reason: skipReason,
+        })
+      }
       await this.runtime.sendMessage(
         buildAgentMessageWithContext(prefix ? prefix + '\n' + message : message, {
           boardDesign,
@@ -1913,13 +1940,13 @@ export class AgentBridge {
       this.suggestionLifetime.signal,
       () => {
         const run = this.runtimeStateStore.getRun(conversationId, runId)
-        return (
-          run?.status === 'succeeded' &&
-          run.workspaceKey === workspaceKey &&
-          this.runtimeStateStore.latestRunId(conversationId) === runId &&
-          this.conversationWorkspaceKeys.get(conversationId) === workspaceKey &&
-          !this.rendererSuppressedConversationIds.has(conversationId)
-        )
+        if (run?.status !== 'succeeded') return 'not-succeeded'
+        if (run.workspaceKey !== workspaceKey) return 'run-workspace-mismatch'
+        if (this.runtimeStateStore.latestRunId(conversationId) !== runId) return 'not-latest'
+        if (this.conversationWorkspaceKeys.get(conversationId) !== workspaceKey)
+          return 'workspace-mismatch'
+        if (this.rendererSuppressedConversationIds.has(conversationId)) return 'suppressed'
+        return null
       },
     )
   }
@@ -1929,27 +1956,41 @@ export class AgentBridge {
     runId: string,
     workspaceKey: string,
     signal: AbortSignal,
-    current?: () => boolean,
+    rejectReason?: () => string | null,
   ): NonNullable<AgentSendOptions['promptSuggestion']> {
     return {
       signal,
       publish: (suggestion) => {
-        if (
-          signal.aborted ||
-          (current && !current()) ||
-          this.deps.getSettingsSnapshot?.().promptSuggestions === false ||
-          !this.mainWindow ||
-          this.mainWindow.isDestroyed()
-        )
-          return
+        const blocked = signal.aborted
+          ? 'aborted'
+          : this.deps.getSettingsSnapshot?.().promptSuggestions === false
+            ? 'disabled'
+            : (rejectReason?.() ??
+              (!this.mainWindow || this.mainWindow.isDestroyed() ? 'window-unavailable' : null))
+        if (blocked) {
+          console.info('[AgentSuggestion]', {
+            stage: 'bridge',
+            conversation: conversationId.slice(-8),
+            run: runId.slice(-8),
+            reason: blocked,
+          })
+          return blocked
+        }
         // Never route a post-result hint through the active run or the transcript.
-        this.mainWindow.webContents.send(agentIpcEvents.stream, {
+        this.mainWindow!.webContents.send(agentIpcEvents.stream, {
           type: 'prompt_suggestion',
           conversationId,
           runId,
           workspaceKey,
           suggestion,
         } satisfies AgentPromptSuggestion)
+        console.info('[AgentSuggestion]', {
+          stage: 'bridge',
+          conversation: conversationId.slice(-8),
+          run: runId.slice(-8),
+          reason: 'sent',
+        })
+        return 'sent'
       },
     }
   }

@@ -46,6 +46,11 @@ import {
 import type { AgentMountedResource } from '../../types'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useStudioPermission } from '../agent-composer/use-studio-permission'
+import {
+  codexHostModelCatalogKey,
+  loadCodexHostRuntimeModels,
+  useRuntimeModelStore,
+} from '../agent-composer/runtime-model-store'
 import { PERMISSION_MODE_OPTIONS } from '../agent-composer/composer-view-model'
 import {
   captureActiveWorkspaceTarget,
@@ -338,9 +343,19 @@ function CodexHostController({
     mounted: AgentMountedResource[]
     harness: CodexHostSessionHarness
   }>(null)
+  const [draftModels, setDraftModels] = useState<Record<string, string | null>>({})
+  const [switchingModel, setSwitchingModel] = useState(false)
+  const [modelSwitchError, setModelSwitchError] = useState<string | null>(null)
+  const [optimisticModel, setOptimisticModel] = useState<{
+    sessionId: string
+    id: string
+    label?: string
+  } | null>(null)
   useEffect(() => {
     setConsent(null)
     setError(null)
+    setModelSwitchError(null)
+    setOptimisticModel(null)
   }, [selection])
   const machineName = entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost'
   const session = entry?.data?.sessions.find((item) => item.id === sessionId) ?? view?.session
@@ -559,13 +574,16 @@ function CodexHostController({
           return
         }
         if (!result.success) throw new Error(result.error.message)
-        submission.accept(sessionId, result.value.turnId)
+        submission.accept(sessionId, result.value.turnId, workspaceRefKey(workspaceRef) ?? undefined)
         await store.readAfterSend(sessionId)
       } else {
         const terminalMounts = allowedTerminalMounts(draftKey, submission.terminalMounts)
+        const draftModelKey = `${workspaceKey}:${harness}`
+        const draftModel = draftModels[draftModelKey] ?? null
         const result = await api.createSession({
           ref: workspaceRef,
           harness,
+          ...(draftModel ? { model: draftModel } : {}),
           text: message,
           ...withImages,
           ...terminalInput(terminalMounts),
@@ -573,7 +591,15 @@ function CodexHostController({
         // Bind the workspace draft independently of the side selection. A late receipt
         // cannot switch a newer selection or take over subsequent unsent input.
         const createdId = result.success ? result.value.id : result.error.createdSessionId
-        if (createdId) store.moveTerminalMounts(draftKey, createdId, submission.terminalMounts)
+        if (createdId) {
+          store.moveTerminalMounts(draftKey, createdId, submission.terminalMounts)
+          setDraftModels((prev) => {
+            if (!(draftModelKey in prev)) return prev
+            const next = { ...prev }
+            delete next[draftModelKey]
+            return next
+          })
+        }
         const current = useCodexHostSessionStore.getState()
         const bind =
           createdId &&
@@ -614,7 +640,11 @@ function CodexHostController({
           }
           throw new Error(result.error.message)
         }
-        submission.accept(result.value.id, result.value.turnId)
+        submission.accept(
+          result.value.id,
+          result.value.turnId,
+          workspaceRefKey(workspaceRef) ?? undefined,
+        )
         if (selectCreated) store.select(workspaceRef, result.value.id, true)
         else if (bind) void store.readAfterSend(result.value.id)
         await store.loadWorkspace(workspaceRef, true)
@@ -1391,6 +1421,91 @@ function CodexHostController({
           active && view?.approval?.owned
             ? PERMISSION_MODE_OPTIONS.find((m) => m.value === view.approval?.mode)?.value
             : undefined,
+        ...(() => {
+          if (!selectedAI) return {}
+          const modelCatalogKey = codexHostModelCatalogKey(workspaceRef.endpointId, selectedAI)
+          const draftModelKey = `${workspaceKey}:${selectedAI}`
+          const matchedOptimistic =
+            sessionId && optimisticModel?.sessionId === sessionId ? optimisticModel : null
+          const effectiveModelId = sessionId
+            ? (matchedOptimistic?.id ?? view?.effectiveModel ?? null)
+            : (draftModels[draftModelKey] ?? null)
+          const effectiveModelLabel = sessionId
+            ? (matchedOptimistic?.label ?? view?.resolvedModelLabel ?? null)
+            : null
+          const modelDisabledReason = !connected
+            ? `${machineName} 未连接，暂不能切换模型`
+            : session?.archivedAt || view?.removed
+              ? '当前会话不可切换模型'
+              : sessionId && !entry?.data?.chatEnabled
+                ? '请先允许在此主机对话后再切换模型'
+                : undefined
+          const canFollowToolDefault: boolean | 'when-default-known' = sessionId
+            ? 'when-default-known'
+            : true
+          return {
+            model: {
+              catalogKey: modelCatalogKey,
+              runtimeLabel: `${machineName} · ${currentName || selectedName}`,
+              loadCatalog: (force?: boolean) =>
+                loadCodexHostRuntimeModels(workspaceRef, selectedAI, force),
+              effectiveModelId,
+              effectiveModelLabel,
+              running: active,
+              canFollowToolDefault,
+              isExistingSession: Boolean(sessionId),
+              switching: switchingModel,
+              switchError: modelSwitchError,
+              disabled: Boolean(modelDisabledReason),
+              disabledReason: modelDisabledReason,
+              footerNote: '不修改远端 CLI 默认配置',
+              onSelectConversationModel: async (modelId: string | null) => {
+                setModelSwitchError(null)
+                if (!sessionId) {
+                  setDraftModels((prev) => ({ ...prev, [draftModelKey]: modelId }))
+                  return
+                }
+                const targetModel =
+                  modelId ??
+                  useRuntimeModelStore.getState().catalogs[modelCatalogKey]?.defaultModelId ??
+                  null
+                if (!targetModel) {
+                  setModelSwitchError('远端未提供默认模型，请直接选择具体模型')
+                  return false
+                }
+                const targetSessionId = sessionId
+                setSwitchingModel(true)
+                try {
+                  const res = await window.cclinkStudio.codexHostWorkspace.selectModel({
+                    sessionId: targetSessionId,
+                    ref: workspaceRef,
+                    model: targetModel,
+                  })
+                  if (!isCurrent()) return false
+                  if (!res.success) {
+                    setModelSwitchError(res.error.message)
+                    return false
+                  }
+                  const confirmedId = res.value.effectiveModel ?? targetModel
+                  setOptimisticModel({
+                    sessionId: targetSessionId,
+                    id: confirmedId,
+                    label: res.value.resolvedModelLabel,
+                  })
+                  void useCodexHostSessionStore.getState().loadSession(targetSessionId, true)
+                  return true
+                } catch (err) {
+                  if (isCurrent()) {
+                    setModelSwitchError(err instanceof Error ? err.message : String(err))
+                  }
+                  return false
+                } finally {
+                  if (isCurrent()) setSwitchingModel(false)
+                }
+              },
+            },
+          }
+        })(),
         runtime: {
           label: currentName || (sessionId ? 'CodexHost' : selectedName),
           renderMenu: (close) => (
@@ -1435,6 +1550,11 @@ function CodexHostController({
               onCancelReservation={() => sessionId && cancelHostSwitch(sessionId)}
               onRefresh={() => {
                 setProbeRequest({ refresh: true })
+                if (selectedAI) {
+                  useRuntimeModelStore
+                    .getState()
+                    .invalidate(codexHostModelCatalogKey(workspaceRef.endpointId, selectedAI))
+                }
                 if (
                   handoffSourceId &&
                   view &&

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { parseAgentStreamEvent } from '../../../shared/ipc/agent'
 import { parseSettingsUpdate } from '../../../shared/ipc/settings-schema'
 import { DEFAULT_SETTINGS } from '../../../shared/settings-constants'
-import { PromptSuggestionLine, waitForSuggestion } from './prompt-suggestion'
+import { PromptSuggestionLine, publishSuggestion, waitForSuggestion } from './prompt-suggestion'
 
 describe('next prompt boundaries', () => {
   it('defaults on, accepts only a boolean and validates the complete source identity', () => {
@@ -41,8 +41,14 @@ describe('next prompt boundaries', () => {
   )
   it.each([
     ['正文\n[[CCLINK_NEXT：下一步]]', '下一步'],
+    ['正文\n`[[CCLINK_NEXT:带反引号]]`', '带反引号'],
+    ['正文\n**[[CCLINK_NEXT:加粗包裹]]**', '加粗包裹'],
+    ['正文\n[[CCLINK_NEXT:带句号]]。', '带句号'],
+    ['正文\n`[[CCLINK_NEXT:反引号加句号]]`. ', '反引号加句号'],
     ['正文\r\n  [[CCLINK_NEXT:第一句]]\r\n[[CCLINK_NEXT：第二句]]', undefined],
     ['正文\n[[CCLINK_NEXT:第一句]]\n[[CCLINK_NEXT:第二句]]\n', undefined],
+    ['正文\n[[CCLINK_NEXT:第一句]]\n\n[[CCLINK_NEXT:第二句]]\n', undefined],
+    ['正文\n[[CCLINK_NEXT:同一句]]\n\n[[CCLINK_NEXT:同一句]]\n', '同一句'],
   ])('keeps only an unambiguous hint for %j', (value, expected) => {
     for (let cut = 0; cut <= value.length; cut++) {
       const line = new PromptSuggestionLine()
@@ -53,6 +59,27 @@ describe('next prompt boundaries', () => {
     const line = new PromptSuggestionLine()
     expect(Array.from(value, (char) => line.push(char)).join('') + line.finish()).toBe('正文')
     expect(line.suggestion).toBe(expected)
+  })
+  it('strips a standalone marker without leaking, and extracts only when prior body exists', () => {
+    const emptyBody = new PromptSuggestionLine()
+    expect(emptyBody.push('[[CCLINK_NEXT:单独标记]]\n') + emptyBody.finish()).toBe('')
+    expect(emptyBody.suggestion).toBeUndefined()
+
+    const afterBody = new PromptSuggestionLine({ allowStandalone: true })
+    expect(
+      Array.from('**[[CCLINK_NEXT:后续独立段]]**。', (ch) => afterBody.push(ch)).join('') +
+        afterBody.finish(),
+    ).toBe('')
+    expect(afterBody.suggestion).toBe('后续独立段')
+  })
+  it('returns the actual bridge publish reason from publishSuggestion', () => {
+    const controller = new AbortController()
+    expect(
+      publishSuggestion({ signal: controller.signal, publish: () => 'not-latest' }, '继续检查'),
+    ).toBe('not-latest')
+    expect(
+      publishSuggestion({ signal: controller.signal, publish: () => 'sent' }, '继续检查'),
+    ).toBe('sent')
   })
   it('does not mistake the end of an already streamed sentence for a standalone hint', () => {
     const line = new PromptSuggestionLine()
@@ -69,6 +96,9 @@ describe('next prompt boundaries', () => {
       '保留文字\n[[CCLINK_NEXT:不完整',
       '示例\n[[CCLINK_NEXT:保留]]\n后文',
       '示例\n[[CCLINK_NEXT：保留]]\n[[CCLINK_NEXT:也保留]]\n后文',
+      '示例\n[[CCLINK_NEXT:保留]]\n\n[[CCLINK_NEXT:也保留]]\n后文',
+      '正文\n`[[CCLINK_NEXT:不对称反引号]]',
+      '正文\n*列表项',
       '正文和 [[CCLINK_NEXT:示例]]',
       '正文\r\n    [[CCLINK_NEXT:缩进代码]]',
       '正文\r\n  下一行\r\n',

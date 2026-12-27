@@ -1211,7 +1211,16 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           }
           continue
         }
-        if (event.type === 'prompt_suggestion') continue
+        if (event.type === 'prompt_suggestion') {
+          if (target) {
+            console.info('[AgentSuggestion]', {
+              stage: 'backend',
+              provider: 'claude',
+              reason: 'early-native-ignored',
+            })
+          }
+          continue
+        }
         // abort() 期间 run 仍保持 cancelling 所有权，直到迭代器退出。
         // 这些检查仍要保留，防止传输层在 query 被替换或销毁后转发迟到事件。
         if (this.currentQuery !== sdkQuery) break
@@ -1333,7 +1342,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
             this.detachQuery(sdkQuery)
             void this.cleanupMcpConfig()
             if (inline?.suggestion) {
-              finish('received', inline.suggestion)
+              finish('inline', inline.suggestion)
               break
             }
           } else closeInput()
@@ -1342,6 +1351,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           await this.captureContextUsage(sdkQuery, record.subtype === 'compact_boundary')
         }
       }
+      if (prediction) prediction.finish('stream-ended')
       if (this.currentQuery === sdkQuery && !this.aborted && !this.terminalEventEmitted) {
         this.terminalEventEmitted = true
         this.emit('error', {

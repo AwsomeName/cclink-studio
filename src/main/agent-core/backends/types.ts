@@ -96,7 +96,7 @@ export interface AgentSendOptions {
   pdfMounts?: import('../tools/types').ToolExecutionContext['pdfMounts']
   terminalMounts?: import('../tools/types').ToolExecutionContext['terminalMounts']
   /** Bound by main to the source run. Predictions can arrive after its terminal event. */
-  promptSuggestion?: { signal: AbortSignal; publish(text: string): void }
+  promptSuggestion?: { signal: AbortSignal; publish(text: string): string | void }
   /** 用户原始消息，用于工具任务标题。 */
   agentGoal?: string
   ownerSession?: import('../../owner/owner-identity-context').OwnerSession

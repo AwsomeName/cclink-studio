@@ -61,6 +61,7 @@ import {
   type RemoteWorkspaceRef,
 } from '@shared/workspace-ref'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import { registerPromptSuggestionTurn } from '../agent-composer/use-prompt-suggestion'
 
 /**
  * Renderer view of CodexHost conversations (ADR 0045 §3, ADR 0058). CodexHost owns the list and
@@ -188,7 +189,7 @@ interface CodexHostSessionState {
     imageScope: string,
   ): {
     terminalMounts: string[]
-    accept(sessionId: string, turnId: string): void
+    accept(sessionId: string, turnId: string, workspaceKey?: string): void
     cancel(): void
     restore(target?: string): void
   }
@@ -206,6 +207,21 @@ function listTicket(key: string) {
 
 function belongsToRef(session: CodexHostSessionView['session'], ref: RemoteWorkspaceRef) {
   return session.machineId === ref.endpointId && session.workspacePath === ref.path
+}
+
+function codexHostSessionWorkspaceKey(
+  state: Pick<CodexHostSessionState, 'views'>,
+  sessionId: string,
+  fallbackDraftKey?: string,
+): string | undefined {
+  const session = state.views[sessionId]?.session
+  if (session) {
+    for (const [key, ref] of workspaceRefs) {
+      if (belongsToRef(session, ref)) return key
+    }
+  }
+  if (fallbackDraftKey?.startsWith('new:')) return fallbackDraftKey.slice(4)
+  return undefined
 }
 
 // A host can rebind a workspace id to a new directory before its next list arrives.
@@ -1022,6 +1038,15 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         epoch: view.epoch,
       }),
     })
+    const suggestionWorkspaceKey = codexHostSessionWorkspaceKey(latest, id)
+    if (suggestionWorkspaceKey) {
+      registerPromptSuggestionTurn({
+        workspaceKey: suggestionWorkspaceKey,
+        conversationId: id,
+        runId: acceptedTurn,
+        runtime: 'codexhost',
+      })
+    }
     await get().readAfterSend(id)
   },
   workspaces: {},
@@ -1136,10 +1161,19 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     return {
       terminalMounts,
       cancel,
-      accept(sessionId, turnId) {
+      accept(sessionId, turnId, workspaceKey) {
         if (settled || get().pendingActions[key] !== owner) return
         settled = true
         set((state) => ({ localSends: acceptedSends(state, key, sessionId, entry, turnId) }))
+        const resolvedKey = workspaceKey ?? codexHostSessionWorkspaceKey(get(), sessionId, key)
+        if (resolvedKey) {
+          registerPromptSuggestionTurn({
+            workspaceKey: resolvedKey,
+            conversationId: sessionId,
+            runId: turnId,
+            runtime: 'codexhost',
+          })
+        }
       },
       restore(target = key) {
         if (settled) return

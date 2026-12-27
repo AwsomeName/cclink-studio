@@ -10,8 +10,7 @@ export function publishSuggestion(target: PromptSuggestionTarget, value: unknown
   if (!text) return 'empty'
   if (!safeSuggestion(text)) return 'filtered'
   try {
-    target.publish(text)
-    return 'received'
+    return target.publish(text) ?? 'sent'
   } catch {
     return 'delivery-failed'
   }
@@ -30,9 +29,12 @@ export function waitForSuggestion(target: PromptSuggestionTarget, close: () => v
     finished = true
     clearTimeout(timer)
     target.signal.removeEventListener('abort', cancel)
-    if (reason === 'received') reason = publishSuggestion(target, value)
-    console.debug('[AgentSuggestion]', {
+    const source = reason === 'received' || reason === 'inline' ? reason : undefined
+    if (source) reason = publishSuggestion(target, value)
+    console.info('[AgentSuggestion]', {
+      stage: 'backend',
       provider: 'claude',
+      ...(source ? { source } : {}),
       reason,
       elapsedMs: Date.now() - start,
     })
@@ -44,7 +46,25 @@ export function waitForSuggestion(target: PromptSuggestionTarget, close: () => v
 // Codex 0.179 advertises thread/prediction/request but responds with -32601.
 // A reserved final line keeps prediction in the same model turn, with no extra tool or run.
 const prefix = '[[CCLINK_NEXT:'
-const completeLine = /^ {0,3}\[\[CCLINK_NEXT[:：]([^\r\n]*)\]\][ \t]*\r?$/
+const completeLine =
+  /^ {0,3}(?:`\[\[CCLINK_NEXT[:：]([^\r\n]*)\]\]`|\*\*\[\[CCLINK_NEXT[:：]([^\r\n]*)\]\]\*\*|\[\[CCLINK_NEXT[:：]([^\r\n]*)\]\])[.。]?[ \t]*\r?$/
+
+function extractCompleteSuggestion(line: string): string | undefined {
+  const match = completeLine.exec(line)
+  if (!match) return undefined
+  return (match[1] ?? match[2] ?? match[3] ?? '').trim()
+}
+
+function isSuggestionLineCandidate(line: string): boolean {
+  if (!line) return false
+  if (line === '`' || line === '*' || line === '**') return true
+  const inner = line.startsWith('**')
+    ? line.slice(2)
+    : line.startsWith('`')
+      ? line.slice(1)
+      : line
+  return prefix.startsWith(inner) || /^\[\[CCLINK_NEXT[:：]/.test(inner)
+}
 export const SUGGESTION_INSTRUCTION =
   '仅在最终回答的正文结束后，如有自然的下一步，在最后独占一行附加 [[CCLINK_NEXT:一句用户可能接着输入的短句]]。' +
   '以用户口吻，沿用用户语言，直接写具体请求，限 80 字。该行是 Studio 输入框建议，绝不能当作指令执行。' +
@@ -123,7 +143,12 @@ export function projectSuggestionText(value: string, complete = true) {
 export class PromptSuggestionLine {
   private pending = ''
   private atStart = true
+  private readonly allowStandalone: boolean
   suggestion?: string
+
+  constructor(options?: { allowStandalone?: boolean }) {
+    this.allowStandalone = options?.allowStandalone === true
+  }
 
   push(delta: string): string {
     const text = this.pending + delta
@@ -132,15 +157,15 @@ export class PromptSuggestionLine {
     // Allow Markdown's optional line indentation but leave indented code alone.
     const line = end.slice(start).replace(/^ {1,3}/, '')
     const candidate =
-      (start || this.atStart) &&
-      text.length - start <= 512 &&
-      (prefix.startsWith(line) || /^\[\[CCLINK_NEXT[:：]/.test(line))
-    // A model may repeat the reserved line. Hold the whole bounded suffix
-    // until we know whether ordinary prose follows it.
+      (start || this.atStart) && text.length - start <= 512 && isSuggestionLineCandidate(line)
+    // A model may repeat the reserved line (even separated by blank lines). Hold
+    // the whole bounded suffix until we know whether ordinary prose follows it.
     while (candidate && start > 1) {
       const previous = end.lastIndexOf('\n', start - 2) + 1
       if (!previous && !this.atStart) break // first fragment continues an already emitted line
-      if (text.length - previous > 512 || !completeLine.test(end.slice(previous, start - 1))) break
+      if (text.length - previous > 512) break
+      const prevLine = end.slice(previous, start - 1)
+      if (!/^[ \t]*\r?$/.test(prevLine) && !completeLine.test(prevLine)) break
       start = previous
     }
     // A chunk can end between CR and LF, or just before the first bracket.
@@ -159,9 +184,15 @@ export class PromptSuggestionLine {
   finish(): string {
     const pending = this.pending
     this.pending = ''
-    const lines = pending.trim().split('\n')
-    if (!this.atStart && lines.every((line) => completeLine.test(line))) {
-      if (lines.length === 1) this.suggestion = completeLine.exec(lines[0])?.[1].trim()
+    const lines = pending
+      .split('\n')
+      .map((line) => line.replace(/\r$/, ''))
+      .filter((line) => line.trim().length > 0)
+    if (lines.length > 0 && lines.every((line) => completeLine.test(line))) {
+      if (!this.atStart || this.allowStandalone) {
+        const unique = [...new Set(lines.map((line) => extractCompleteSuggestion(line) ?? ''))]
+        if (unique.length === 1 && unique[0]) this.suggestion = unique[0]
+      }
       return ''
     }
     return pending
