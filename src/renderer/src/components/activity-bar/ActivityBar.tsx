@@ -2,10 +2,15 @@ import { BotContext } from '../../features/bot-supervisor/use-bot-supervisor'
 import { isProjectAffairPath } from '@shared/work-task/project-affair'
 import { IconCloud, IconMobile } from '../common/Icons'
 import { openVideo } from '../../features/media-production/video-navigation'
-import { runProjectCommand, useTerminalReason } from '../../features/workspace-open/project-tools'
+import {
+  runProjectCommand,
+  showProjectFiles,
+  useTerminalReason,
+} from '../../features/workspace-open/project-tools'
 import { isRegisteredSite } from '@shared/registered-application'
-import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { useProjectBlockers } from '../../features/owner/owner-signals'
+import { usePublishingHistory } from '../../features/article-publishing/publishing-history'
+import { useProjectNavigationScope } from '../../features/workspace-open/use-project-navigation-scope'
 import { useDetectRegisteredSite } from '../../features/personal-app/RegisteredApplication'
 import { openHosting } from '../../features/personal-app/hosting-navigation'
 import { toggleBrowserPanel } from '../../features/browser/toggle-browser-panel'
@@ -25,13 +30,7 @@ import { useWorkCapabilities } from './project-mode-grid'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import './ActivityBar.css'
 import React, { useEffect, useRef, useState } from 'react'
-import {
-  useUIStore,
-  useTabStore,
-  useCommandStore,
-  useFsStore,
-  useWorkspaceStore,
-} from '../../stores'
+import { useUIStore, useTabStore, useCommandStore, useWorkspaceStore } from '../../stores'
 import {
   IconChevronDown,
   IconChevronRight,
@@ -67,6 +66,7 @@ import {
   ActivityPersonalizationIcon,
   ActivityProductionIcon,
   ActivityProjectsIcon,
+  ActivityPromotionIcon,
   ActivityRolesIcon,
   ActivityScheduledTasksIcon,
   ActivityTerminalIcon,
@@ -142,15 +142,9 @@ export function ActivityBar({
 }
 
 function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): React.ReactElement {
-  const workspaceType = useWorkspaceStore((s) =>
-    s.activeWorkspaceRef.kind === 'local' &&
-    s.settingsSnapshot?.workspacePath === s.activeWorkspaceRef.path
-      ? s.settingsSnapshot.settings.type
-      : 'general',
-  )
+  const { activeRef, workspaceType, fixed, projectRef } = useProjectNavigationScope()
   const terminalReason = useTerminalReason()
   const diaryPage = useDiaryNavigation((state) => state.page)
-  const activeRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const { personalPath, isPersonal, layout, showCalendar } = useDiarySidebarLayout()
   const customRoot = useWorkspaceStore((s) =>
     s.settingsSnapshot?.customSpace ? s.settingsSnapshot.workspacePath : undefined,
@@ -286,10 +280,10 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       useUIStore.getState().showPanel(id)
       return
     }
-    if (agentPanelMode === 'center') {
-      setAgentPanelMode('right', 'user')
-      useUIStore.getState().showPanel(id)
-    } else setActivePanel(id)
+    if (agentPanelMode === 'center') setAgentPanelMode('right', 'user')
+    if (id === 'files') return showProjectFiles()
+    if (agentPanelMode === 'center') useUIStore.getState().showPanel(id)
+    else setActivePanel(id)
     if (
       id === 'handoffs' &&
       activeRef.kind === 'local' &&
@@ -309,20 +303,12 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
       )
         tabs.activateTab(last.tab)
     }
-    // RemoteFileTree reads its own root on mount.
-    if (
-      id === 'files' &&
-      activeRef.kind === 'local' &&
-      activeRef.path === useFsStore.getState().workspacePath
-    )
-      void useFsStore.getState().refreshWorkspace()
   }
 
   useDetectRegisteredSite()
   const nav = isProjectNavPanel(activePanel)
   const homeSelected = nav && activeTab?.type === 'workspace-home' && !activeTab.settingsSection
-  const fixed = useFixedSpacesStore((s) => s.spaces)
-  const hosting = activeRef.kind === 'local' && !isFixedSpacePath(fixed, activeRef.path)
+  const hosting = activeRef.kind === 'local' && !fixed
   const projectTools = activeRef.kind === 'remote' || (hosting && workspaceType !== 'diary')
   // Keep the original sidebar sizing for existing custom spaces.
   const standard = useWorkspaceStore(isStandardProject) && hosting
@@ -343,6 +329,7 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
     workspaceType,
   )
   const { total } = useProjectBlockers()
+  const { pending } = usePublishingHistory()
   const panel = ({ id, Icon, label, hint }: ActivityBarItem): Capability => ({
     id,
     Icon,
@@ -536,6 +523,15 @@ function ProjectActivities({ hasPlanSidebar }: { hasPlanSidebar: boolean }): Rea
     ...panel({ id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' }),
     recommended: !fixedCompany,
   })
+  if (projectRef)
+    entries.push({
+      ...panel({ id: 'promotion', Icon: ActivityPromotionIcon, label: '宣发', hint: '项目宣发' }),
+      badge: pending ? (
+        <span className="activity-bar-badge" role="status" aria-label={pending + ' 项宣发待我处理'}>
+          {pending > 99 ? '99+' : pending}
+        </span>
+      ) : undefined,
+    })
   if (projectTools) entries.push(...hostingEntries)
   if (workspaceType === 'diary' && isPersonal) entries.push(diaryEntry({ id: '个性化' }))
   if (!legacy && workspaceType === 'electronics') {

@@ -5,6 +5,7 @@ import {
   readTaskEdits,
 } from '../features/scheduled-tasks/scheduled-task-draft-registry'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
+import { promotionPage } from '../features/promotion/promotion-stages'
 import { fileExtension } from '@shared/file-types'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import { useWorkspaceStore, workspaceSettingsTitle } from './workspace-store'
@@ -318,6 +319,11 @@ function normalizeTabsSnapshot(
     .map((tab) => (workspaceRef && !tab.workspaceRef ? { ...tab, workspaceRef } : tab))
     .filter(
       (tab) =>
+        tab.type !== 'promotion' ||
+        (tab.workspaceRef?.kind === 'local' && promotionPage(tab.promotionStage)),
+    )
+    .filter(
+      (tab) =>
         tab.type !== 'scheduled-task' ||
         Boolean(readTaskEdits(tab)) ||
         (typeof tab.scheduledTask?.taskId === 'string' && Boolean(tab.scheduledTask.taskId)),
@@ -482,6 +488,7 @@ interface OpenTabOptions {
   webAffair?: Tab['webAffair']
   /** 文章发布事务控制页 */
   articlePublishing?: Tab['articlePublishing']
+  promotionStage?: Tab['promotionStage']
   /** 内置 Agent 角色定义详情 */
   agentRole?: Tab['agentRole']
   /** 宣发视频工程详情 */
@@ -717,6 +724,7 @@ export const useTabStore = create<TabState>((set, get) => ({
       webResource,
       webAffair,
       articlePublishing,
+      promotionStage,
       agentRole,
       mediaProject,
       companyWorkspace,
@@ -728,6 +736,11 @@ export const useTabStore = create<TabState>((set, get) => ({
     } = input
     const active = currentTabWorkspace()
     const resolvedWorkspaceRef = workspaceRef ?? active
+    if (
+      type === 'promotion' &&
+      (resolvedWorkspaceRef.kind !== 'local' || !promotionPage(promotionStage))
+    )
+      return
     const key = workspaceRefKey(active)
     if (
       !tabMatchesWorkspace(
@@ -841,6 +854,12 @@ export const useTabStore = create<TabState>((set, get) => ({
         if (existing) return { activeTabId: existing.id }
       }
       // forceNew 跳过允许多开的 Tab 去重
+      if (type === 'promotion') {
+        const existing = scoped.find(
+          (tab) => tab.type === type && tab.promotionStage === promotionStage,
+        )
+        if (existing) return { activeTabId: existing.id }
+      }
       if (type === 'workspace-frontend') {
         if (!frontendId) return state
         const existing = scoped.find((t) => t.type === type && t.frontendId === frontendId)
@@ -1101,6 +1120,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         webResource,
         webAffair,
         articlePublishing,
+        ...(type === 'promotion' ? { promotionStage } : {}),
         agentRole,
         mediaProject,
         companyWorkspace,

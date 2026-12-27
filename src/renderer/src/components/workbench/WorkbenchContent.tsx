@@ -69,6 +69,7 @@ import { WebResourceDetailTab } from '../../features/web-resources/WebResourceDe
 import { WebAffairTab } from '../../features/web-affairs/WebAffairTab'
 import { WebAffairDraftTab } from '../../features/web-affairs/WebAffairDraftTab'
 import { ArticlePublishingTab } from '../../features/article-publishing/ArticlePublishingTab'
+import { PromotionInfoTab } from '../../features/promotion/PromotionInfoTab'
 import { FilePreview, FilePreviewSurface } from './FilePreview'
 import { MessageImageTabView } from './MessageImageTabView'
 import { AndroidDisplay } from './AndroidDisplay'
@@ -320,6 +321,12 @@ export function WorkbenchContent({
               activeWorkspaceRef.kind === 'local' &&
               activeTab.workspaceRef?.kind === 'local' &&
               activeWorkspaceRef.path === activeTab.workspaceRef.path && <ProductDetail />}
+            {activeTab.type === 'promotion' &&
+              activeWorkspaceRef.kind === 'local' &&
+              activeTab.workspaceRef?.kind === 'local' &&
+              activeWorkspaceRef.path === activeTab.workspaceRef.path && (
+                <PromotionInfoTab stage={activeTab.promotionStage} />
+              )}
             {activeTab.type === 'workspace-progress' &&
               activeTab.workspaceRef?.kind === 'remote' &&
               activeWorkspaceRef.kind === 'remote' &&

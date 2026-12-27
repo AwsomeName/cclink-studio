@@ -40,6 +40,7 @@ import { FileTree } from './FileTree'
 import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSidebar'
 import { WebAffairsSidebar } from '../../features/web-affairs/WebAffairsSidebar'
 import { ArticlePublishingSidebar } from '../../features/article-publishing/ArticlePublishingSidebar'
+import { PromotionSidebar } from '../../features/promotion/PromotionSidebar'
 import { createArticlePublishingDraftTab } from '../../features/article-publishing/article-publishing-tab'
 import { HardwareProductionSection } from './HardwareProductionSection'
 import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
@@ -175,6 +176,13 @@ export function Sidebar(): React.ReactElement {
       </div>
     )
   if (activePanel === 'workspace-home') return <></>
+  if (activePanel === 'promotion')
+    return (
+      <PromotionSidebar
+        key={workspaceRefKey(activeWorkspaceRef)}
+        onNewPublishing={openNewArticlePublishing}
+      />
+    )
   // 短工作面板自带标题栏和按钮（新建、刷新、折叠、筛选）。
   // 工作模式 entries (docs/design/work-entry-2026-12-03/agy-plan.md): this 做法's work on top, the
   // library its existing service owns below. Remote projects keep the plain tool view.

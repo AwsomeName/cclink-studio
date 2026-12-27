@@ -1,0 +1,19 @@
+import { ActivityPromotionIcon } from '../../components/activity-bar/activity-bar-icons'
+import { promotionPage, type PromotionPage } from './promotion-stages'
+import './promotion.css'
+
+export function PromotionInfoTab({ stage }: { stage?: PromotionPage }) {
+  const info = promotionPage(stage)
+  if (!info) return null
+  return (
+    <main className="promotion-page">
+      <div>
+        <ActivityPromotionIcon size={18} />
+        项目宣发 · 环节说明
+      </div>
+      <h1>{info.label}</h1>
+      <p>{info.description}</p>
+      <p>{info.unavailable}</p>
+    </main>
+  )
+}

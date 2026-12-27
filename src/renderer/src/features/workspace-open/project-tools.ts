@@ -5,6 +5,7 @@ import { useToastStore } from '../../components/common/Toast'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFsStore } from '../../stores/fs-store'
+import { useUIStore } from '../../stores/ui-store'
 
 // A tree projection alone never establishes a local workspace.
 // Neither remote provider currently declares repository operations.
@@ -23,6 +24,12 @@ export function currentLocalRoot() {
     useWorkspaceStore.getState().activeWorkspaceRef,
     useFsStore.getState().workspacePath,
   )
+}
+
+export function showProjectFiles() {
+  useUIStore.getState().showPanel('files')
+  // RemoteFileTree reads its own root on mount.
+  if (currentLocalRoot()) void useFsStore.getState().refreshWorkspace()
 }
 
 export async function refreshProjectTree(ref: WorkspaceRef) {

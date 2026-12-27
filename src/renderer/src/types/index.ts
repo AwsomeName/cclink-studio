@@ -8,6 +8,7 @@ import type { TerminalCommandConfirmationRequest, TerminalTabRef } from '@shared
 import type { AgentSkillRef } from '@shared/agent-role'
 import type { WorkspaceHome } from '@shared/owner/affair'
 import type { TabIdentityColor } from '../features/tab-identity/tab-identity'
+import type { PromotionPage } from '../features/promotion/promotion-stages'
 
 export type { LocalIdentity } from '@shared/ipc/identity'
 
@@ -27,6 +28,7 @@ export type ActivityPanel =
   | 'terminal'
   | 'operations'
   | 'affairs'
+  | 'promotion'
   | 'article-publishing'
   | 'sessions'
   | 'handoffs'
@@ -51,6 +53,7 @@ export type TabType =
   | 'workspace-frontend'
   | 'app-development'
   | 'workspace-progress'
+  | 'promotion'
   | 'workspace-home'
   | 'browser'
   | 'editor'
@@ -189,6 +192,7 @@ export interface Tab {
   /** Transient workbench surface. The workspace still owns login and runtime bindings. */
   tabScope?: string
   hubPath?: string[]
+  promotionStage?: PromotionPage
   productSelection?: string
   /** The object whose reference is being read, when the selection was not opened at its source. */
   productVia?: string

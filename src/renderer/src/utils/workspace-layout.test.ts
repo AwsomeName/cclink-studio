@@ -153,6 +153,60 @@ afterEach(async () => {
 })
 
 describe('workspace layout integration', () => {
+  it('restores promotion stages and tabs independently in two local projects', async () => {
+    const topic = {
+      id: 'topic-a',
+      type: 'promotion',
+      title: '选题与排期',
+      icon: '◉',
+      workspaceRef: a,
+      promotionStage: 'topics',
+    }
+    const article = {
+      id: 'article-b',
+      type: 'article-publishing',
+      title: '发布 · B',
+      icon: '📰',
+      workspaceRef: b,
+      articlePublishing: { affairId: 'b' },
+    }
+    snapshots.set(a.path, {
+      tabs: {
+        tabs: [topic, article, { ...topic, id: 'bad', promotionStage: 'invalid' }],
+        activeTabId: topic.id,
+      },
+    })
+    snapshots.set(b.path, {
+      layout: { activePanel: 'files', promotionStage: 'invalid' },
+      tabs: { tabs: [article, topic], activeTabId: article.id },
+    })
+    useUIStore.getState().showPanel('promotion')
+    useUIStore.getState().setPromotionStage('topics')
+    await flushPendingWorkspaceStateWrites()
+    expect(await switchTo(b)).toBe(true)
+    expect(useUIStore.getState()).toMatchObject({ activePanel: 'files', promotionStage: 'drafts' })
+    useUIStore.getState().showPanel('promotion')
+    useUIStore.getState().setPromotionStage('publish')
+    await flushPendingWorkspaceStateWrites()
+    for (const [ref, stage, tab] of [
+      [a, 'topics', topic],
+      [b, 'publish', article],
+    ] as const) {
+      expect(await switchTo(ref)).toBe(true)
+      expect(useUIStore.getState()).toMatchObject({
+        activePanel: 'promotion',
+        promotionStage: stage,
+      })
+      expect(useTabStore.getState().getActiveTab()).toMatchObject(tab)
+      expect(
+        useTabStore
+          .getState()
+          .tabs.filter((t) => t.type !== 'workspace-home')
+          .map((t) => t.id),
+      ).toEqual([tab.id])
+    }
+  })
+
   it('waits for A layout writes made while B commits before reading A on a rapid return', async () => {
     const original = normalizeWorkspaceLayout({ sidebarWidth: 200, agentPanelModeSource: 'user' })
     snapshots.set(a.path, { layout: original })

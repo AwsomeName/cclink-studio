@@ -73,7 +73,23 @@ function isTextEditingElement(target: EventTarget | null): boolean {
   )
 }
 
-export function FileTree({ children }: { children?: React.ReactNode }): React.ReactElement {
+type FileFilter = (path: string) => boolean
+
+function visibleNodes(nodes: FileTreeNode[], filterFile?: FileFilter) {
+  return filterFile
+    ? nodes.filter((node) => node.type === 'directory' || filterFile(node.path))
+    : nodes
+}
+
+export function FileTree({
+  children,
+  filterFile,
+  toolbar,
+}: {
+  children?: React.ReactNode
+  filterFile?: FileFilter
+  toolbar?: React.ReactNode
+}): React.ReactElement {
   const tree = useFsStore((s) => s.tree)
   const workspacePath = useFsStore((s) => s.workspacePath)
   const loading = useFsStore((s) => s.loading)
@@ -125,6 +141,7 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
     if (!hasTree) revealedFileRef.current = null
     const key = `${workspacePath}\n${activeFile}`
     if (!activeFile || !workspacePath || !hasTree || revealedFileRef.current === key) return
+    if (filterFile && !filterFile(activeFile)) return
     if (!activeFile.startsWith(workspacePath + '/')) return
     revealedFileRef.current = key
     let cancelled = false
@@ -146,7 +163,7 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
     return () => {
       cancelled = true
     }
-  }, [activeFile, workspacePath, hasTree])
+  }, [activeFile, workspacePath, hasTree, filterFile])
 
   useEffect(() => {
     if (!workspacePath) return
@@ -343,25 +360,27 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
         }
       }}
     >
-      <div className="file-tree-toolbar">
-        <FileTreeHeading onRefresh={() => void refreshWorkspace()} />
-        <button
-          className="file-tree-toolbar-btn"
-          onClick={() => startCreatingEntry('new-file')}
-          title="新建文件"
-        >
-          <IconFile size={13} />
-          <IconPlus size={9} className="file-tree-toolbar-plus" />
-        </button>
-        <button
-          className="file-tree-toolbar-btn"
-          onClick={() => startCreatingEntry('new-folder')}
-          title="新建文件夹"
-        >
-          <IconFolder size={13} />
-          <IconPlus size={9} className="file-tree-toolbar-plus" />
-        </button>
-      </div>
+      {toolbar ?? (
+        <div className="file-tree-toolbar">
+          <FileTreeHeading onRefresh={() => void refreshWorkspace()} />
+          <button
+            className="file-tree-toolbar-btn"
+            onClick={() => startCreatingEntry('new-file')}
+            title="新建文件"
+          >
+            <IconFile size={13} />
+            <IconPlus size={9} className="file-tree-toolbar-plus" />
+          </button>
+          <button
+            className="file-tree-toolbar-btn"
+            onClick={() => startCreatingEntry('new-folder')}
+            title="新建文件夹"
+          >
+            <IconFolder size={13} />
+            <IconPlus size={9} className="file-tree-toolbar-plus" />
+          </button>
+        </div>
+      )}
       {children}
       {operationError && (
         <button
@@ -432,8 +451,9 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
           void moveEntry(sourcePath, workspacePath)
         }}
       >
-        {tree.map((node) => (
+        {visibleNodes(tree, filterFile).map((node) => (
           <FileTreeNodeView
+            filterFile={filterFile}
             key={node.path}
             node={node}
             highlightedPath={highlightedPath}
@@ -474,6 +494,7 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
 /** 单个树节点 */
 function FileTreeNodeView({
   node,
+  filterFile,
   highlightedPath,
   depth,
   draggingPath,
@@ -487,6 +508,7 @@ function FileTreeNodeView({
 }: {
   highlightedPath?: string | null
   node: FileTreeNode
+  filterFile?: FileFilter
   depth: number
   draggingPath: string | null
   dropTargetPath: string | null
@@ -622,8 +644,9 @@ function FileTreeNodeView({
       {/* 子节点（展开时显示） */}
       {isDir && node.expanded && node.children && (
         <div className="file-tree-children">
-          {node.children.map((child) => (
+          {visibleNodes(node.children, filterFile).map((child) => (
             <FileTreeNodeView
+              filterFile={filterFile}
               key={child.path}
               highlightedPath={highlightedPath}
               node={child}

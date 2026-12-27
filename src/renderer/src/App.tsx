@@ -29,6 +29,8 @@ import { currentSidebarPanel, isProjectNavPanel } from './stores/ui-store'
 import { ActivityBar, useDiarySidebarLayout } from './components/activity-bar/ActivityBar'
 import { SidebarHeightSash } from './components/sidebar/SidebarHeightSash'
 import { Sidebar } from './components/sidebar/Sidebar'
+import { PublishingHistoryProvider } from './features/article-publishing/publishing-history'
+import { useProjectNavigationScope } from './features/workspace-open/use-project-navigation-scope'
 import { Workbench } from './components/workbench/Workbench'
 import { SpaceAgentPanel, useSpacePanel } from './features/personal-app/SpaceAgentPanel'
 import { AgentWorkspace } from './components/agent-panel/agent-workspace'
@@ -156,6 +158,7 @@ function WorkspaceSidebar({
   const diary = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type === 'diary')
   const visible = useUIStore((s) => s.sidebarVisible)
   const panel = useUIStore((s) => currentSidebarPanel(s, inHub))
+  const promotionWorkspace = useProjectNavigationScope().projectRef
   const { source, sourcesPath, path } = useHub()
   const hubSource = inHub ? source : undefined
   const subPanel = !isProjectNavPanel(panel)
@@ -193,7 +196,9 @@ function WorkspaceSidebar({
       </>
     )
   return (
-    <>
+    <PublishingHistoryProvider
+      workspaceRef={inHub ? null : panel === 'article-publishing' ? workspace : promotionWorkspace}
+    >
       {visible && (
         <ActivityBar
           id="workspace-shortcuts"
@@ -267,7 +272,7 @@ function WorkspaceSidebar({
           </button>
         </footer>
       )}
-    </>
+    </PublishingHistoryProvider>
   )
 }
 

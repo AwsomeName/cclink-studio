@@ -148,6 +148,7 @@ describe('ActivityBar', () => {
       })
       await act(async () => root.render(<ActivityBar />))
       const grid = container.querySelector('.space-grid')!
+      expect(button('宣发')).toBeNull()
       expect(container.querySelector('.activity-tools-row')).toBeNull()
       expect(button('工作模式')).toBeNull()
       for (const name of ['写作', '文章发布', '视频创作', '结构设计'])
@@ -257,6 +258,7 @@ describe('ActivityBar', () => {
         '交办',
         '终端',
         '浏览器',
+        '宣发',
         '应用',
         '后台',
         '写作',
@@ -353,6 +355,7 @@ describe('ActivityBar', () => {
       '项目 Bot',
       '终端',
       '浏览器',
+      '宣发',
       '应用',
       '后台',
       '写作',
@@ -686,6 +689,7 @@ describe('ActivityBar', () => {
       await act(async () => root.render(<ActivityBar />))
 
       const handoffs = button('交办')
+      expect(button('宣发')).toBeNull()
       const terminal = button('终端')
       expect(handoffs.disabled).toBe(true)
       expect(handoffs.title).toBe('远程项目暂不支持运行本地交办')

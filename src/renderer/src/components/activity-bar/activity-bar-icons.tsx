@@ -52,6 +52,16 @@ export function ActivityHomeIcon(props: ActivityIconProps): ReactElement {
   )
 }
 
+export function ActivityPromotionIcon(props: ActivityIconProps): ReactElement {
+  return ActivityIcon(
+    props,
+    <>
+      <path d="M4 9h4l9-5v15l-9-5H4a1.5 1.5 0 0 1-1.5-1.5v-2A1.5 1.5 0 0 1 4 9Z" />
+      <path d="M8 9v5l2 6H6l-2-6M20 8a5.5 5.5 0 0 1 0 7" />
+    </>,
+  )
+}
+
 export function ActivityServicesIcon(props: ActivityIconProps): ReactElement {
   return ActivityIcon(
     props,

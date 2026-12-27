@@ -7,6 +7,7 @@ import {
 import { useToastStore } from '../components/common/Toast'
 import { create } from 'zustand'
 import type { ActivityPanel } from '../types'
+import { promotionStages, type PromotionStage } from '../features/promotion/promotion-stages'
 import {
   getWorkspaceStateOwnerKey,
   isWorkspaceStateRestoring,
@@ -55,6 +56,7 @@ export interface WorkspaceLayoutSnapshot {
   hiddenWorkModes: WorkModeKey[]
   /** 当前激活的 Activity Bar 面板 */
   activePanel: ActivityPanel
+  promotionStage: PromotionStage
   /** 侧栏是否展开 */
   sidebarVisible: boolean
   /** Agent 面板是否展开 */
@@ -97,6 +99,7 @@ interface UIState extends WorkspaceLayoutSnapshot {
   setActivePanel: (panel: ActivityPanel) => void
   /** 程序化展示面板；与 Activity Bar 的再次点击折叠语义分离。 */
   showPanel: (panel: ActivityPanel) => void
+  setPromotionStage: (stage: PromotionStage) => void
   toggleSidebar: () => void
   hideSidebar: () => void
   toggleAgentPanel: (preferredMode?: VisibleAgentPanelMode) => void
@@ -143,6 +146,7 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   capabilities: defaultCapabilities(),
   hiddenWorkModes: [],
   activePanel: 'workspace-home' as ActivityPanel,
+  promotionStage: 'drafts',
   sidebarVisible: true,
   agentPanelVisible: true,
   sidebarWidth: 250,
@@ -182,6 +186,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'company-accounts',
   'handoffs',
   'project-bot',
+  'promotion',
   'agent-roles',
   'browser',
   'files',
@@ -277,6 +282,9 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
         : parsed.activePanel === 'bots'
           ? 'project-bot'
           : normalizeActivityPanel(parsed.activePanel),
+    promotionStage:
+      promotionStages.find((stage) => stage.id === parsed.promotionStage)?.id ??
+      UI_DEFAULTS.promotionStage,
     sidebarVisible:
       typeof parsed.sidebarVisible === 'boolean'
         ? parsed.sidebarVisible
@@ -500,6 +508,7 @@ export const useUIStore = create<UIState>((set) => ({
       activePanel: normalizeActivityPanel(panel),
       sidebarVisible: true,
     }),
+  setPromotionStage: (promotionStage) => set({ promotionStage }),
 
   toggleSidebar: () => set((state) => ({ sidebarVisible: !state.sidebarVisible })),
   hideSidebar: () => set({ sidebarVisible: false }),

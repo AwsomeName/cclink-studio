@@ -56,6 +56,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'product-shape': '结构设计',
   longterm: '周期值守',
   handoffs: '交办',
+  promotion: '宣发',
   bots: 'Bot',
   settings: '设置',
 }

@@ -1,4 +1,5 @@
 import type { Tab, TabType } from '../../types'
+import { promotionPage } from '../promotion/promotion-stages'
 
 /** 工作台状态分区：按项目保存的“最近关闭 Tab”记录。 */
 export const RECENTLY_CLOSED_SECTION = 'recentlyClosedTabs'
@@ -72,6 +73,7 @@ const NOT_RECORDED_TYPES = new Set<TabType>(['workspace-home', 'remote-file'])
 const TAB_TYPES = new Set<TabType>([
   'workspace-home',
   'workspace-progress',
+  'promotion',
   'app-development',
   'workspace-apps',
   'workspace-services',
@@ -119,6 +121,7 @@ function isRestorableSnapshot(type: TabType, snapshot: ClosedTabSnapshot): boole
     )
   if (type === 'scheduled-task') return Boolean(snapshot.scheduledTask?.taskId)
   if (type === 'article-publishing') return Boolean(snapshot.articlePublishing?.affairId)
+  if (type === 'promotion') return Boolean(promotionPage(snapshot.promotionStage))
   return true
 }
 
