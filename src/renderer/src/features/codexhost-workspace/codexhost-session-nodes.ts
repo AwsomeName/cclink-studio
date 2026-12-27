@@ -32,7 +32,7 @@ export function codexHostRelation(session: CodexHostSessionSummary): SessionRela
     scope: JSON.stringify([session.machineId, session.workspacePath]),
     harness: session.harness,
     label: harnessLabel(session),
-    handoff: session.handoff,
+    handoff: session.handoffUnavailable ? undefined : session.handoff,
     delegation: session.delegation,
     worktree: session.worktree,
   }

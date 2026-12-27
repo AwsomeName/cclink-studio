@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
   type CodexHostSessionSummary,
@@ -34,9 +34,14 @@ export function useHandoffTimeline(
   const key = JSON.stringify(chain.map((s) => [s.id, s.handoff]))
   const [depth, setDepth] = useState(5)
   const visible = chain.slice(-depth)
-  async function load(target: CodexHostSessionSummary, before?: number, aborted?: () => boolean) {
+  const requests = useRef(new Map<string, object>())
+  async function load(target: CodexHostSessionSummary, before?: number) {
     const sourceId = target.handoff!.sourceId
     const sessionId = target.id
+    if (requests.current.has(sessionId)) return
+    const ticket = {}
+    requests.current.set(sessionId, ticket)
+    const current = () => requests.current.get(sessionId) === ticket
     setPages((p) => ({ ...p, [sessionId]: { ...(p[sessionId] ?? { turns: [] }), loading: true } }))
     try {
       const result = await window.cclinkStudio.codexHostWorkspace.handoffHistory({
@@ -45,7 +50,7 @@ export function useHandoffTimeline(
         before,
       })
       if (!result.success) throw Error()
-      if (aborted?.()) return
+      if (!current()) return
       setPages((p) => ({
         ...p,
         [sessionId]: {
@@ -54,25 +59,28 @@ export function useHandoffTimeline(
         },
       }))
     } catch {
-      if (!aborted?.())
+      if (current())
         setPages((p) => ({
           ...p,
           [sessionId]: { ...(p[sessionId] ?? { turns: [] }), error: true, loading: false },
         }))
+    } finally {
+      if (current()) requests.current.delete(sessionId)
     }
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     let stopped = false
     setPages({})
     if (online)
       void (async () => {
         for (const target of [...visible].reverse()) {
           if (stopped) break
-          await load(target, undefined, () => stopped)
+          await load(target)
         }
       })()
     return () => {
       stopped = true
+      requests.current.clear()
     }
   }, [key, online, depth])
   const timeline: AgentPanelTimelineItem[] = []
@@ -101,7 +109,9 @@ export function useHandoffTimeline(
       })
     if (page?.turns.length) timeline.push(...project(page.turns, edge.sourceId))
     const shown = expanded[target.id]
-    const queued = outboxes[edge.sourceId]?.items.length ?? 0
+    const queue = outboxes[edge.sourceId]
+    const queued = queue?.pauseReason ? queue.items.length : 0
+    const archived = sessions?.find((session) => session.id === edge.sourceId)?.archivedAt
     timeline.push({
       kind: 'status',
       id: prefix,
@@ -124,9 +134,11 @@ export function useHandoffTimeline(
         id: prefix + '-detail',
         label: '交接至原段第 ' + edge.boundary + ' 轮',
         detail:
-          '工具详情和附件保留在原段' +
+          (archived ? '原段已归档，恢复后可查看工具详情和附件' : '工具详情和附件保留在原段') +
           (queued ? '，' + queued + ' 条排队消息也在原段等待处理' : ''),
-        action: { label: '查看原段工具输出', run: () => open(edge.sourceId) },
+        action: archived
+          ? undefined
+          : { label: '查看原段工具输出', run: () => open(edge.sourceId) },
       })
   }
   return timeline
