@@ -361,7 +361,7 @@ export function createConversationRunController({
         runtime: runtimeBinding.kind,
         persistentMountIds: [
           ...(conversation.mountedResources ?? [])
-            .filter((item) => !isTransientMount(item))
+            .filter((item) => !isTransientMount(item) && !item.ref.selectedText?.trim())
             .map((item) => 'res:' + item.id),
           ...(conversation.mountedSkills ?? []).map(
             (skill) => 'skill:' + skill.skillId + ':' + skill.version,

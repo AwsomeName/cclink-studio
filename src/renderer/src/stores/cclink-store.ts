@@ -682,11 +682,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       const remoteMessageQueues = projectRemoteQueueEvent(state.remoteMessageQueues, event)
       if (!ref || ref.endpointId !== event.serverId) return { remoteMessageQueues }
       const workspaceKey = workspaceRefKey(ref)
-      if (
-        workspaceKey &&
-        event.message?.type === 'user' &&
-        (event.phase === 'started' || event.phase === 'message')
-      ) {
+      if (workspaceKey && event.message?.type === 'user' && event.phase === 'started') {
         startedTurn = { workspaceKey, sessionId, runId: event.message.id }
       }
       const key = remoteAgentComposerKey(ref, sessionId)

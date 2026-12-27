@@ -213,6 +213,10 @@ describe('Codex lifecycle and authorization', () => {
     await started()
     fake.incoming?.({
       method: 'item/agentMessage/delta',
+      params: { itemId: 'progress', delta: '先读取文件。' },
+    })
+    fake.incoming?.({
+      method: 'item/agentMessage/delta',
       params: { itemId: 'body', delta: '已完成检查。' },
     })
     fake.incoming?.({
@@ -222,6 +226,13 @@ describe('Codex lifecycle and authorization', () => {
     complete()
     await run
     expect(publish).toHaveBeenCalledExactlyOnceWith('补充移动端测试')
+    expect(events).toHaveBeenCalledWith(
+      'complete',
+      expect.objectContaining({
+        result: '已完成检查。',
+        event: expect.objectContaining({ text: '先读取文件。\n\n已完成检查。' }),
+      }),
+    )
     expect(JSON.stringify(events.mock.calls)).not.toContain('CCLINK_NEXT')
   })
   it('strips inherited hint metadata on resume even after suggestions are disabled', async () => {

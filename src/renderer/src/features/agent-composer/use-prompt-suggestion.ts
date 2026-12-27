@@ -65,6 +65,7 @@ function replace(key: string, slot?: Slot) {
   useSlots.setState(slots, true)
 }
 
+let lastSavedJson: string | null = null
 useSlots.subscribe((slots) => {
   const saved = [...slots.values()]
     .filter((slot) => typeof slot.suggestion === 'string' && slot.suggestion.length > 0)
@@ -75,8 +76,11 @@ useSlots.subscribe((slots) => {
       runtime,
       suggestion,
     }))
+  const nextJson = saved.length ? JSON.stringify(saved) : null
+  if (nextJson === lastSavedJson) return
+  lastSavedJson = nextJson
   try {
-    if (saved.length) localStorage.setItem(storageKey, JSON.stringify(saved))
+    if (nextJson) localStorage.setItem(storageKey, nextJson)
     else localStorage.removeItem(storageKey)
   } catch {
     // Still share suggestions between mounted and background conversations.

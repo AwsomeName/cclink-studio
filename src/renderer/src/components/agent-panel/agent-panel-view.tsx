@@ -1248,10 +1248,13 @@ export function ComposerFrame({
     if (picker && picker.selectedIndex >= picker.items.length && picker.selectedIndex !== 0)
       picker.onActiveIndexChange(Math.max(0, picker.items.length - 1))
   }, [picker])
+  const composingRef = useRef(false)
   const mountedItems = model.enhancements?.mountedResources?.items ?? []
-  const hasTransientMounts = mountedItems.some(isTransientMount)
+  const isDraftAttachment = (item: (typeof mountedItems)[number]) =>
+    isTransientMount(item) || Boolean(item.ref.selectedText?.trim())
+  const hasDraftAttachments = mountedItems.some(isDraftAttachment)
   const persistentMountIds = [
-    ...mountedItems.filter((item) => !isTransientMount(item)).map((item) => 'res:' + item.id),
+    ...mountedItems.filter((item) => !isDraftAttachment(item)).map((item) => 'res:' + item.id),
     ...(model.enhancements?.mountedSkills?.items ?? []).map(
       (skill) => 'skill:' + skill.skillId + ':' + skill.version,
     ),
@@ -1265,16 +1268,22 @@ export function ComposerFrame({
         voice.active ||
         picker ||
         model.enhancements?.images?.items.length ||
-        hasTransientMounts,
+        hasDraftAttachments,
     ),
     persistentMountIds,
   })
   const acceptSuggestion = useCallback(() => {
     const node = textareaRef.current
-    if (!suggestion || !node || node.value) return
+    if (!suggestion || !node || node.value || composingRef.current) return
     dismiss('accepted')
     model.onChange(suggestion)
     node.focus()
+    queueMicrotask(() => {
+      const current = textareaRef.current
+      if (current && current.value === suggestion) {
+        current.setSelectionRange(current.value.length, current.value.length)
+      }
+    })
   }, [suggestion, dismiss, model])
   const submit = useCallback(() => {
     if (model.disabled || !model.canSubmit) return
@@ -1531,7 +1540,13 @@ export function ComposerFrame({
               maxLength={model.maxLength}
               onPointerDown={focusRenderer}
               onFocus={focusRenderer}
-              onCompositionStart={dismiss}
+              onCompositionStart={() => {
+                composingRef.current = true
+                dismiss('composition')
+              }}
+              onCompositionEnd={() => {
+                composingRef.current = false
+              }}
               onChange={(event) => {
                 dismiss()
                 model.onChange(event.target.value)

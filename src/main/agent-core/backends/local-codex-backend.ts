@@ -162,6 +162,7 @@ export class LocalCodexBackend implements IAgentBackend {
   private currentText = ''
   /** Final answer only: the last agent message item, matching Claude Code's `result`. */
   private finalText = ''
+  private pendingParagraphBreak = false
   private textItemId: unknown = null
   private suggestionLine?: PromptSuggestionLine
   private externalTools = new Map<string, Set<string>>()
@@ -238,6 +239,7 @@ export class LocalCodexBackend implements IAgentBackend {
     this.cancelled = false
     this.currentText = ''
     this.finalText = ''
+    this.pendingParagraphBreak = false
     this.textItemId = null
     const target =
       operation === 'message' && !options.promptSuggestion?.signal.aborted
@@ -979,6 +981,11 @@ export class LocalCodexBackend implements IAgentBackend {
 
   private appendMessageDelta(delta: string): void {
     if (!delta) return
+    if (this.pendingParagraphBreak) {
+      if (this.currentText) this.currentText += '\n\n'
+      this.finalText = ''
+      this.pendingParagraphBreak = false
+    }
     this.currentText += delta
     this.finalText += delta
     this.emit({ type: 'text-delta', messageId: this.textItemId, text: delta })
@@ -1050,8 +1057,7 @@ export class LocalCodexBackend implements IAgentBackend {
               allowStandalone: Boolean(this.currentText.trim()),
             })
           }
-          if (this.currentText) this.currentText += '\n\n'
-          this.finalText = ''
+          if (this.currentText) this.pendingParagraphBreak = true
           this.textItemId = params.itemId
         }
         this.appendMessageDelta(this.suggestionLine?.push(text(params.delta)) ?? text(params.delta))

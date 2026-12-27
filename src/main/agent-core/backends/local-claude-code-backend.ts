@@ -1363,6 +1363,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         })
       }
     } catch (err) {
+      if (prediction) prediction.finish('stream-error')
       // Claude Agent SDK 会在已经产出 is_error result 后再次从迭代器抛出同一错误。
       // result 已经是本轮的终态，不能再向 UI 重复发送第二张错误卡。
       if (this.currentQuery === sdkQuery && !this.aborted && !this.terminalEventEmitted) {
