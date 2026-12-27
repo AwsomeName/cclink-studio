@@ -96,7 +96,7 @@ function RepositoryActions({ root, syncPath, generation, dirty, busy, close, ref
   const remote = useGitRemoteState(root)
   const project = useProjectSync(syncPath)
   const auto = project.snapshot?.remoteUrl
-  const diary = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type === 'diary')
+  const settingsLoaded = useWorkspaceStore((s) => s.settingsSnapshot?.workspacePath === root)
   const account = useGitBackupStore((s) => s.accountStatus)
   const [repo, setRepo] = useState('')
   const [running, setRunning] = useState(false)
@@ -106,7 +106,7 @@ function RepositoryActions({ root, syncPath, generation, dirty, busy, close, ref
     currentLocalRoot() === root &&
     useGitStore.getState().workspacePath === root
   const active = useGitStore((s) => s.workspacePath === root)
-  const ready = active && (project.loaded || diary)
+  const ready = active && (syncPath === root ? project.loaded : settingsLoaded)
   const waiting = busy || running || remote.checking || loading || !ready || !current()
   const canCheck = !auto && canCheckUpstream(git)
 
@@ -154,7 +154,7 @@ function RepositoryActions({ root, syncPath, generation, dirty, busy, close, ref
       } else if (action === 'init') {
         const result = await projectRequest(root, 'projectInit')
         if (!result.git) throw Error(result.error || '初始化失败')
-        if (syncPath && current()) await loadProjectSyncPreview(syncPath).catch(() => {})
+        if (syncPath === root && current()) await loadProjectSyncPreview(syncPath).catch(() => {})
       } else {
         const result = await window.cclinkStudio.personalApp.workspace({
           action: 'projectRemote',

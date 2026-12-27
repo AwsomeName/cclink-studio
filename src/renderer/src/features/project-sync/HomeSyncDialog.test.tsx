@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => ({
     typeof localWorkspaceRef | typeof remoteWorkspaceRef
   >,
   generation: 1,
-  diary: false,
+  syncPath: null as string | null | undefined,
+  settingsSnapshot: null as null | { workspacePath: string; settings: { type: string } },
   projectSync: {
     loaded: true,
     busy: false,
@@ -36,7 +37,7 @@ vi.mock('./use-project-tools', () => ({
   useProjectTools: () => ({
     target: { ref: mocks.ref, generation: mocks.generation },
     root: mocks.root,
-    syncPath: mocks.diary ? null : mocks.root,
+    syncPath: mocks.syncPath === undefined ? mocks.root : mocks.syncPath,
     unsaved: false,
     pending: false,
     refresh: vi.fn(async () => {}),
@@ -76,7 +77,7 @@ vi.mock('../../stores/workspace-store', () => ({
   useWorkspaceStore: Object.assign(
     (sel: (s: unknown) => unknown) =>
       sel({
-        settingsSnapshot: mocks.diary ? { settings: { type: 'diary' } } : null,
+        settingsSnapshot: mocks.settingsSnapshot,
         generation: mocks.generation,
       }),
     { getState: () => ({ generation: mocks.generation }) },
@@ -124,7 +125,8 @@ describe('HomeSyncDialog', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     node = document.createElement('div')
     root = createRoot(node)
-    mocks.diary = false
+    mocks.syncPath = undefined
+    mocks.settingsSnapshot = null
     mocks.openProjectSyncSettings.mockReset()
   })
 
@@ -147,15 +149,32 @@ describe('HomeSyncDialog', () => {
   it('keeps manual Git without stale project sync actions after switching to diary mode', async () => {
     mocks.root = '/work/demo'
     mocks.ref = localWorkspaceRef(mocks.root)
+    mocks.settingsSnapshot = { workspacePath: mocks.root, settings: { type: 'general' } }
     mocks.projectSync.snapshot = { remoteUrl: 'https://github.com/u/r.git' }
     const render = () => act(async () => root.render(<HomeSyncDialog close={vi.fn()} />))
     await render()
     expect(node.textContent).toContain('同步设置与记录')
     expect(node.textContent).toContain('立即同步')
-    mocks.diary = true
+    mocks.syncPath = null
+    mocks.settingsSnapshot = { workspacePath: mocks.root, settings: { type: 'diary' } }
     await render()
     expect(node.textContent).not.toContain('同步设置与记录')
     expect(node.textContent).not.toContain('立即同步')
+    expect(node.textContent).toContain('打开项目终端')
+  })
+
+  it('waits for matching workspace settings instead of treating a stale diary snapshot as ready', async () => {
+    mocks.root = '/work/next-project'
+    mocks.ref = localWorkspaceRef(mocks.root)
+    mocks.syncPath = null
+    mocks.settingsSnapshot = { workspacePath: '/work/old-diary', settings: { type: 'diary' } }
+    const render = () => act(async () => root.render(<HomeSyncDialog close={vi.fn()} />))
+    await render()
+    expect(node.textContent).toContain('正在读取项目设置…')
+    expect(node.textContent).not.toContain('打开项目终端')
+    mocks.settingsSnapshot = { workspacePath: mocks.root, settings: { type: 'general' } }
+    await render()
+    expect(node.textContent).not.toContain('正在读取项目设置…')
     expect(node.textContent).toContain('打开项目终端')
   })
 
