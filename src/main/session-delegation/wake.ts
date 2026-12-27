@@ -22,6 +22,8 @@ interface Watch {
   turn: string
   origin: WatchRecord['origin']
   key: string
+  registration?: Promise<void>
+  readDuringRegistration?: DelegatedSessionStatus
   record?: WatchRecord
   ended?: Outcome
   status?: DelegatedSessionStatus
@@ -89,7 +91,8 @@ export class DelegationWake {
     }
     verify()
     const key = watchKey({ parent: caller.id, child, turn, origin })
-    if (this.watches.has(key)) return
+    const current = this.watches.get(key)
+    if (current) return current.registration
     const w: Watch = {
       caller: { id: caller.id, runId: caller.runId, path: caller.path },
       child,
@@ -98,6 +101,15 @@ export class DelegationWake {
       key,
     }
     this.watches.set(key, w)
+    w.registration = this.register(w, verify, subscribe)
+    return w.registration
+  }
+  private async register(
+    w: Watch,
+    verify: () => AgentRuntimeRunRecord | undefined,
+    subscribe?: (update: UpdateDelegation) => () => void,
+  ) {
+    const { caller, key, child, turn, origin } = w
     try {
       // Buffer events immediately. Only a committed record may become ready.
       w.off = subscribe?.((status, requests) => {
@@ -120,10 +132,13 @@ export class DelegationWake {
         if (w.ended) await this.transition([w], ['pending'], w.ended)
         if (w.ended === 'disabled' || this.disposed)
           throw new DelegationRefusal('unavailable', '盯防已停用')
+        verify()
         return
       }
       const run = verify()
       audit(w, 'pending')
+      if (w.readDuringRegistration)
+        this.read(caller.id, child, turn, w.readDuringRegistration, origin)
       if (run) this.run(run)
       if (w.status) this.schedule(caller.id)
     } catch (error) {
@@ -185,6 +200,10 @@ export class DelegationWake {
     if (!turn || !isDelegationTerminal(status)) return
     const target = { parent, child, turn, origin }
     const w = this.watches.get(watchKey(target))
+    if (w && !w.record) {
+      w.readDuringRegistration = status
+      return
+    }
     // A late read must not withdraw a claim that won the race.
     void this.open.records
       .consume(target, w?.record?.generation)
@@ -195,15 +214,17 @@ export class DelegationWake {
         )
           this.remove(w, 'read')
       })
-      .catch(() =>
+      .catch(() => {
+        // The caller has the terminal reply even when persistence fails.
+        if (w) this.remove(w)
         console.warn('[SessionDelegation]', {
           parent,
           child,
           turn,
           origin,
           outcome: 'record-failed',
-        }),
-      )
+        })
+      })
   }
   cancel(
     parent: string,
@@ -302,15 +323,27 @@ export class DelegationWake {
         return
       }
       const text = [
-        '〔委派进展〕请先用对应的 read 工具读取每个结果，核验后再向用户汇总。审批卡和提问卡仅可由用户在子会话处理。',
-        ...items.map(
-          (w) =>
+        '〔委派进展〕有 read 指令时，请先读取对应结果，核验后再向用户汇总。审批卡和提问卡仅可由用户在子会话处理。',
+        ...items.map((w) => {
+          // Local read has no turn parameter. Never present a later reply as
+          // evidence for an earlier unread turn in the same conversation.
+          if (w.origin === 'local' && state.latestRunId(w.child) !== w.turn)
+            return (
+              w.child +
+              ' 历史轮次 ' +
+              w.turn +
+              ' ' +
+              w.status +
+              '，read 只能读取最新轮次，请勿据此推断历史回复。'
+            )
+          return (
             (w.origin === 'local' ? 'studio' : 'codexhost') +
             '_delegate_read ' +
             w.child +
             ' ' +
-            w.status,
-        ),
+            w.status
+          )
+        }),
       ].join('\n')
       const { runtimeBinding, configuration, modelId, skills, continuity } = view
       await this.open.startLocalRun(
@@ -322,7 +355,7 @@ export class DelegationWake {
         '委派进展',
         undefined,
         {
-          links: items.map((w) => w.child),
+          links: [...new Set(items.map((w) => w.child))],
           current: () => {
             batchChangedBeforeStart = live().length !== items.length
             return (

@@ -223,6 +223,19 @@ it('consumes only the specified turn when a parent reads a later result', async 
   expect(startStudioRun).toHaveBeenCalledTimes(3)
   expect(startStudioRun.mock.calls[2][0].context).toBeDefined()
   expect(startStudioRun.mock.calls[2][0].delegationLinks).toEqual([first.sessionId])
+  expect(startStudioRun.mock.calls[2][0].text).toContain(first.activeTurnId!)
+  expect(startStudioRun.mock.calls[2][0].text).not.toContain('studio_delegate_read')
+  const rows = await open.records.trackBatch({
+    parent: c.id,
+    members: [first, next].map((receipt) => ({
+      child: first.sessionId,
+      turn: receipt.activeTurnId!,
+      origin: 'local',
+      kind: 'delegated',
+    })),
+  })
+  expect(rows.existing.map((row) => row.outcome)).toEqual(['delivered', 'read'])
+  open.dispose()
 })
 
 it('carries history into a wake and polls a paused queue slowly', async () => {
@@ -386,4 +399,80 @@ it('keeps claimed records lost and disabled rows inactive after restart until ex
     await rm(dir, { recursive: true, force: true })
     await expect(stat(dir)).rejects.toMatchObject({ code: 'ENOENT' })
   }
+})
+
+it('shares the outcome of an in-flight registration with duplicate callers', async () => {
+  const { open, c } = await fixture()
+  vi.spyOn(open.records, 'trackBatch').mockRejectedValueOnce(Error('write failed'))
+  const register = () => open.wake.track(c, 'remote', 'turn', 'codexhost')
+  const result = await Promise.allSettled([register(), register()])
+  expect(result.map((r) => r.status)).toEqual(['rejected', 'rejected'])
+  expect(open.records.trackBatch).toHaveBeenCalledOnce()
+  open.dispose()
+})
+
+it('reports stale when the user takes over during registration and never follows the new turn', async () => {
+  const { open, c, service, state, startStudioRun } = await fixture()
+  const register = open.records.trackBatch.bind(open.records)
+  vi.spyOn(open.records, 'trackBatch').mockImplementationOnce(async (input) => {
+    const result = await register(input)
+    const { child, turn } = input.members[0]
+    open.wake.run((await state.finishRun(child, turn, 'succeeded'))!)
+    await state.beginRun({ conversationId: child, workspaceKey: c.path, runId: 'manual' })
+    open.wake.takeover(child)
+    return result
+  })
+  const result = await service.submit(c, { task: 'task', wait: false })
+  expect(result).toMatchObject({ watchError: 'stale', status: 'unknown' })
+  open.wake.run((await state.finishRun(result.sessionId, 'manual', 'succeeded'))!)
+  open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  open.dispose()
+})
+
+it('merges distinct unread turns without telling the parent to read the latest reply twice', async () => {
+  const { open, c, service, state, startStudioRun } = await fixture()
+  const first = await service.submit(c, { task: 'task', wait: false })
+  const child = first.sessionId
+  const done = (await state.finishRun(child, first.activeTurnId!, 'failed'))!
+  open.wake.run(done)
+  const second = await service.submit(c, { sessionId: child, message: 'again', wait: false })
+  const later = (await state.finishRun(child, second.activeTurnId!, 'succeeded'))!
+  open.wake.run(later)
+  open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+  await vi.advanceTimersByTimeAsync(500)
+  const wake = startStudioRun.mock.calls[2][0]
+  expect(wake.delegationLinks).toEqual([child])
+  expect(wake.text.match(/studio_delegate_read/g)).toHaveLength(1)
+  expect(wake.text).toContain('failed')
+  expect(wake.text).toContain(child + ' completed')
+  open.wake.run(done)
+  open.wake.run(later)
+  open.wake.run((await state.finishRun(c.id, state.latestRunId(c.id)!, 'succeeded'))!)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).toHaveBeenCalledTimes(3)
+  open.dispose()
+})
+
+it('consumes a terminal read that arrived before the registration write', async () => {
+  const { open, c, state, startStudioRun } = await fixture()
+  const child = 'agent-2-child'
+  await state.beginRun({ conversationId: child, workspaceKey: c.path, runId: 'turn' })
+  const register = open.records.trackBatch.bind(open.records)
+  vi.spyOn(open.records, 'trackBatch').mockImplementationOnce(async (input) => {
+    open.wake.run((await state.finishRun(child, 'turn', 'succeeded'))!)
+    open.wake.read(c.id, child, 'turn', 'completed')
+    return register(input)
+  })
+  await open.wake.track(c, child, 'turn', 'local')
+  open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startStudioRun).not.toHaveBeenCalled()
+  const result = await register({
+    parent: c.id,
+    members: [{ origin: 'local', child, turn: 'turn', kind: 'delegated' }],
+  })
+  expect(result.existing).toMatchObject([{ outcome: 'read' }])
+  open.dispose()
 })

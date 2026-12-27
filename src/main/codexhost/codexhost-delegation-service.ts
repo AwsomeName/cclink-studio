@@ -63,7 +63,8 @@ interface Task extends TrackedDelegation {
   result?: DelegatedSessionSnapshot
   stop?: () => void
   updateWake?: UpdateDelegation
-  verifyWakeTurn?: boolean
+  verifyWakeTurn?: 'registering' | 'committed'
+  watchError?: DelegatedSessionSnapshot['watchError']
   active: AbortController
   cancelled: AbortController
 }
@@ -946,19 +947,19 @@ export class CodexHostDelegationService {
     this.tracked.delete(sessionId)
     this.tracked.set(sessionId, meta)
     this.options.changed?.()
-    let watchError: DelegatedSessionSnapshot['watchError']
     try {
       // Keep the grant's own lifecycle even if writing the wake fails.
       meta.stop = this.subscribeTurn(sessions, meta)
       await wake?.track(caller, sessionId, turnId, 'codexhost', (update) => {
-        meta.verifyWakeTurn = true
+        meta.verifyWakeTurn = 'registering'
         meta.updateWake = update
         return () => {
           meta.updateWake = undefined
         }
       })
+      if (meta.updateWake) meta.verifyWakeTurn = 'committed'
     } catch (error) {
-      watchError = watchFailure(error)
+      meta.watchError = watchFailure(error)
     }
     if (this.tracked.get(sessionId) !== meta) {
       wake?.cancel(caller.id, 'codexhost', sessionId, turnId)
@@ -972,14 +973,17 @@ export class CodexHostDelegationService {
       timeoutMs: input.timeoutMs,
       signal: input.afterSubmit ? input.afterSubmit.waitSignal : input.signal,
     }
-    return followSubmitted(
+    const receipt = await followSubmitted(
       meta,
       waitOptions,
       () => this.readTask(meta),
       () => this.waitSessions({ ...waitOptions, caller, sessionIds: [sessionId], submitted: true }),
-      false,
-      watchError,
     )
+    // The remote MCP adapter spreads the receipt into its existing wire
+    // contract. Keep the diagnostic on the internal receipt only; actionHint
+    // carries the recovery instructions to the caller.
+    if (receipt.watchError) Object.defineProperty(receipt, 'watchError', { enumerable: false })
+    return receipt
   }
 
   private subscribeTurn(sessions: CodexHostDelegationSessionsPort, meta: Task) {
@@ -1002,7 +1006,8 @@ export class CodexHostDelegationService {
       reading = true
       dirty = false
       try {
-        await this.readTask(meta)
+        const snapshot = await this.readTask(meta)
+        if (isDelegationTerminal(snapshot.status) && !meta.result) dirty = true
         backoff = 0
       } catch (error) {
         // A reconnect emits an 'all' change. Other transient errors may be
@@ -1104,13 +1109,17 @@ export class CodexHostDelegationService {
     // A stale cache may not include the receipt yet. Only an ordered snapshot
     // containing both turns proves the remote session has already advanced.
     if (meta.updateWake && meta.verifyWakeTurn && view.turns.some((t) => t.id === turn)) {
-      meta.verifyWakeTurn = false
+      // A background poll before commit cannot replace the post-write check.
+      if (meta.verifyWakeTurn === 'committed') meta.verifyWakeTurn = undefined
       if (view.turns.at(-1)?.id !== turn) {
         this.options.wake?.cancel(meta.usage.conversationId, 'codexhost', sessionId, turn)
-        snapshot.watchError = 'stale'
+        meta.watchError = 'stale'
       }
     }
     if (isDelegationTerminal(snapshot.status)) {
+      // A background terminal snapshot must not freeze the thread before
+      // the registration's authoritative read. Keep the pin for that read.
+      if (!caller && meta.updateWake && meta.verifyWakeTurn === 'registering') return snapshot
       meta.result = snapshot
       meta.active.abort()
       meta.stop?.()

@@ -85,17 +85,25 @@ type Data = z.infer<typeof v2>
 type Relation = z.infer<typeof relationV2>
 
 function migrate(old: z.infer<typeof v1>): Data {
-  // v1 could grow past the limit when every turn was unprocessed. All of
-  // these rows are evictable after migration. Keep the original in the backup.
+  // Apply the v1 restart rule before evicting history. The complete original
+  // (including any excess rows) must be backed up before the first write.
+  const history = old.wakes.map((w) => ({
+    ...w,
+    outcome: protectedStates.has(w.outcome) ? 'lost' : w.outcome,
+  }))
+  if (history.length > limit)
+    console.info('[SessionDelegation]', {
+      outcome: 'v1-history-trimmed',
+      count: history.length - limit,
+    })
   return v2.parse({
     version: 2,
     relations: old.relations.map((r) => ({ ...r, source: 'legacy' })),
-    wakes: old.wakes.slice(-limit).map((w) => ({
+    wakes: history.slice(-limit).map((w) => ({
       ...w,
       id: randomUUID(),
       kind: 'delegated',
       generation: 1,
-      outcome: protectedStates.has(w.outcome) ? 'lost' : w.outcome,
     })),
   })
 }
@@ -134,7 +142,13 @@ async function backupV1(file: string, original: Buffer) {
         return
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-        if ((await lstat(target)).isFile() && digest(await readFile(target)) === hash) return
+        const info = await lstat(target)
+        if (
+          info.isFile() &&
+          (process.platform === 'win32' || (info.mode & 0o777) === 0o600) &&
+          digest(await readFile(target)) === hash
+        )
+          return
       }
     }
     throw Error('备份冲突')
@@ -155,6 +169,10 @@ function updateRows(
     updated.push(w)
   }
   return updated
+}
+
+function disableRows(data: Data, origin: WatchRecord['origin']) {
+  return updateRows(data, (w) => w.origin === origin, [...protectedStates], 'disabled')
 }
 
 // The root is level one. Check both ends so moving an existing subtree cannot
@@ -183,6 +201,9 @@ export class DelegationRecords {
   private loaded?: Promise<void>
   private original?: Buffer
   private diskHash?: string
+  // A failed disable must precede any later re-registration, even when the
+  // module was immediately re-enabled. Only the write queue touches this set.
+  private readonly pendingDisables = new Set<WatchRecord['origin']>()
   constructor(
     private readonly file?: string,
     private readonly succeeded?: (parent: string, runId: string) => boolean,
@@ -240,16 +261,19 @@ export class DelegationRecords {
       throw Error('委派记录写入失败，请检查文件是否变化或磁盘空间是否充足')
     }
   }
-  private change<T>(update: (draft: Data) => T) {
+  private change<T>(update: (draft: Data) => T, disable?: WatchRecord['origin']) {
     const task = this.queue.then(async () => {
       await this.load()
       const draft = structuredClone(this.data)
+      for (const origin of this.pendingDisables) disableRows(draft, origin)
+      if (disable) this.pendingDisables.add(disable)
       const result = update(draft)
       if (!isDeepStrictEqual(draft, this.data)) {
         const next = v2.parse(draft)
         if (this.file) await this.persist(this.file, next)
         this.data = next
       }
+      this.pendingDisables.clear()
       return structuredClone(result)
     })
     this.queue = task.then(
@@ -258,9 +282,9 @@ export class DelegationRecords {
     )
     return task
   }
-  trackBatch(input: z.infer<typeof batch>) {
+  async trackBatch(input: z.infer<typeof batch>) {
+    const { parent, members, group } = batch.parse(input)
     return this.change((d) => {
-      const { parent, members, group } = batch.parse(input)
       const targets = new Map(members.map((m) => [watchKey({ parent, ...m }), m]))
       const index = new Map(d.wakes.map((w) => [watchKey(w), w]))
       const added: WatchRecord[] = [],
@@ -335,14 +359,16 @@ export class DelegationRecords {
     generation?: number | ReadonlyMap<string, number>,
   ) {
     const selected = new Set(ids)
+    const allowed = [...from]
+    const expected = typeof generation === 'object' ? new Map(generation) : generation
     return this.change((d) =>
       updateRows(
         d,
         (w) =>
           selected.has(w.id) &&
-          (generation === undefined ||
-            w.generation === (typeof generation === 'number' ? generation : generation.get(w.id))),
-        from,
+          (expected === undefined ||
+            w.generation === (typeof expected === 'number' ? expected : expected.get(w.id))),
+        allowed,
         to,
       ),
     )
@@ -359,14 +385,7 @@ export class DelegationRecords {
     )
   }
   disable(origin: WatchRecord['origin']) {
-    return this.change((d) =>
-      updateRows(
-        d,
-        (w) => w.origin === origin,
-        ['pending', 'claimed', 'restart', 'resume-unknown', 'resuming'],
-        'disabled',
-      ),
-    )
+    return this.change((d) => disableRows(d, origin), origin)
   }
   flush() {
     return this.queue

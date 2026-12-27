@@ -897,3 +897,45 @@ it('does not follow a later remote turn that appeared during registration', asyn
     vi.useRealTimers()
   }
 })
+
+it.each(['running', 'completed'] as const)(
+  'rechecks after a %s poll during slow registration, keeping MCP fields stable',
+  async (status) => {
+    vi.useFakeTimers()
+    const { open, c, state, startStudioRun } = await fixture()
+    const { service, views, sessions } = createHarness({ wake: open.wake })
+    const register = open.records.trackBatch.bind(open.records)
+    vi.spyOn(open.records, 'trackBatch').mockImplementationOnce(async (input) => {
+      const view = views.get(input.members[0].child)!
+      view.turns[0].state = status
+      if (status === 'completed') view.activeTurnId = undefined
+      await vi.advanceTimersByTimeAsync(450)
+      expect(sessions.readSession).toHaveBeenCalled()
+      view.turns[0].state = 'completed'
+      view.activeTurnId = 'turn-2'
+      view.turns.push({ id: 'turn-2', state: 'running', items: [] })
+      return register(input)
+    })
+    try {
+      const result = await service.startTask({
+        ...authorized,
+        caller: c,
+        host: '副 Mac',
+        project: 'cclink-studio',
+        task: 'test',
+        wait: false,
+      })
+      expect(result).toMatchObject({ watchError: 'stale', status: 'completed' })
+      expect({ ok: true, ...result }).not.toHaveProperty('watchError')
+      const read = await service.readSessionSnapshot({ caller: c, sessionId: result.sessionId })
+      expect(read).not.toHaveProperty('watchError')
+      open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(startStudioRun).not.toHaveBeenCalled()
+    } finally {
+      service.dispose()
+      open.dispose()
+      vi.useRealTimers()
+    }
+  },
+)

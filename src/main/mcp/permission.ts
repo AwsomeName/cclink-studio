@@ -73,6 +73,10 @@ export class PermissionManager {
   private mainWindow: BrowserWindow | null = null
   private pending: Map<string, PendingConfirmation> = new Map()
   private readonly listeners = new Set<(event: PermissionEvent) => void>()
+  private readonly events: {
+    event: PermissionEvent
+    listeners: ((event: PermissionEvent) => void)[]
+  }[] = []
 
   pendingFor(conversationId: string, runId: string): PendingPermission[] {
     return [...this.pending.values()]
@@ -86,12 +90,20 @@ export class PermissionManager {
     }
   }
   private emitPending(event: PermissionEvent) {
-    for (const listener of [...this.listeners]) {
-      try {
-        listener({ ...event, request: { ...event.request } })
-      } catch {
-        // Observers never own the decision or the lifetime of the request.
+    // An opened listener may synchronously abort the request. Finish notifying
+    // the other observers before delivering its closed event.
+    this.events.push({ event, listeners: [...this.listeners] })
+    if (this.events.length > 1) return
+    while (this.events.length) {
+      const { event: next, listeners } = this.events[0]
+      for (const listener of listeners) {
+        try {
+          listener({ ...next, request: { ...next.request } })
+        } catch {
+          // Observers never own the decision or the lifetime of the request.
+        }
       }
+      this.events.shift()
     }
   }
   private close(id: string, outcome: CloseOutcome) {

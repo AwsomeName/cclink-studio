@@ -641,3 +641,22 @@ it('forwards only pending metadata to the coordinator and detaches on dispose', 
   await expect(another).resolves.toBe(false)
   expect(changed).not.toHaveBeenCalled()
 })
+
+it('orders opened before closed for every observer on synchronous abort', async () => {
+  const manager = createManager()
+  const controller = new AbortController()
+  const seen: string[] = []
+  manager.subscribePending((event) => {
+    if (event.type === 'opened') controller.abort()
+  })
+  manager.subscribePending((event) => seen.push(event.type))
+  await expect(
+    manager.requestCommandDecision(
+      { toolName: 'Bash', params: {}, riskLevel: 'write', conversationId: 'chat', runId: 'turn' },
+      controller.signal,
+    ),
+  ).resolves.toBe('cancelled')
+  expect(seen).toEqual(['opened', 'closed'])
+  expect(manager.pendingFor('chat', 'turn')).toEqual([])
+  manager.destroy()
+})

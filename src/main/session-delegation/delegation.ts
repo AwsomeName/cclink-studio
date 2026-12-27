@@ -159,12 +159,12 @@ export function watchFailure(error: unknown): NonNullable<DelegatedSessionSnapsh
   return error instanceof DelegationRefusal ? error.reason : 'execution-failed'
 }
 export async function followSubmitted(
-  meta: TrackedDelegation,
+  meta: TrackedDelegation & Pick<DelegatedSessionSnapshot, 'watchError'>,
   input: WaitOptions,
   read: () => Promise<DelegatedSessionSnapshot>,
   wait: () => Promise<DelegatedSessionSnapshot[]>,
   local = false,
-  watchError?: DelegatedSessionSnapshot['watchError'],
+  watchError = meta.watchError,
 ): Promise<DelegatedSessionSnapshot> {
   const result = await submittedSnapshot(
     meta,
@@ -173,7 +173,8 @@ export async function followSubmitted(
     wait,
     local,
   )
-  watchError ??= result.watchError
+  // The first authoritative read can still invalidate the receipt.
+  watchError ??= meta.watchError
   if (!watchError) return result
   const tool = local ? 'studio_delegate_read' : 'codexhost_delegate_read'
   return {

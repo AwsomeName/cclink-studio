@@ -250,3 +250,101 @@ it('restores pending and uncertain rows without replay and releases them on an e
     expect((await track(r, '7')).reactivated).toMatchObject([{ generation: 2 }])
   }, content)
 })
+
+it('settles oversized v1 history before pruning and backs up every byte before eviction', async () => {
+  const wakes = Array.from({ length: 503 }, (_, i) => ({
+    parent,
+    child,
+    turn: String(i),
+    origin: 'local',
+    outcome: ['pending', 'restart', 'claimed'][i % 3],
+  }))
+  const raw = JSON.stringify({ version: 1, relations: [], wakes })
+  await onDisk(async (file, dir) => {
+    const records = new DelegationRecords(file)
+    await records.load()
+    expect(await readdir(dir)).toEqual([name])
+    vi.mocked(link).mockRejectedValueOnce(Object.assign(Error(), { code: 'ENOSPC' }))
+    await expect(track(records, 'new')).rejects.toThrow('备份失败')
+    expect(await readFile(file, 'utf8')).toBe(raw)
+    const history = await track(records, ...wakes.slice(-500).map((w) => w.turn))
+    expect(history.existing).toHaveLength(500)
+    expect(history.existing.every((w) => w.outcome === 'lost')).toBe(true)
+    expect(await readdir(dir)).toEqual([name])
+    await track(records, 'new')
+    expect(await readFile(join(dir, backup), 'utf8')).toBe(raw)
+    const rows = (await disk(file)).wakes
+    expect(rows).toHaveLength(500)
+    expect(rows[0].turn).toBe('4')
+    expect(rows.at(-1)).toMatchObject({ turn: 'new', outcome: 'pending' })
+  }, raw)
+})
+
+it('rolls back a failed v2 batch including merges and generation changes', () =>
+  onDisk(async (file) => {
+    const records = new DelegationRecords(file)
+    const { added } = await track(records, 'a', 'b')
+    await records.transition([added[1].id], ['pending'], 'disabled')
+    const before = await readFile(file)
+    const input = { parent, members: ['a', 'b', 'c'].map(member), group: randomUUID() }
+    vi.mocked(rename).mockRejectedValueOnce(Object.assign(Error(), { code: 'ENOSPC' }))
+    await expect(records.trackBatch(input)).rejects.toThrow('写入失败')
+    expect(await readFile(file)).toEqual(before)
+    expect(await records.trackBatch(input)).toMatchObject({
+      existing: [{ id: added[0].id, group: input.group }],
+      reactivated: [{ id: added[1].id, generation: 2 }],
+      added: [{ turn: 'c' }],
+    })
+  }))
+
+it('keeps disable ordered before a rapid reactivation even after transient write failure', () =>
+  onDisk(async (file) => {
+    const r = new DelegationRecords(file)
+    const {
+      added: [row],
+    } = await track(r, 'a')
+    expect((await disk(file)).wakes.at(-1)).toMatchObject({ outcome: 'pending', generation: 1 })
+    vi.mocked(rename).mockRejectedValueOnce(Object.assign(Error(), { code: 'ENOSPC' }))
+    const disabled = r.disable('local')
+    const next = track(r, 'a')
+    await expect(disabled).rejects.toThrow('写入失败')
+    expect(await next).toMatchObject({ reactivated: [{ id: row.id, generation: 2 }] })
+    expect((await disk(file)).wakes.at(-1)).toMatchObject({ outcome: 'pending', generation: 2 })
+    expect(await r.transition([row.id], ['pending'], 'failed', 1)).toEqual([])
+  }))
+
+it('freezes queued batch inputs and conditional guards when submitted', async () => {
+  const r = new DelegationRecords()
+  const members = [member('original')]
+  const result = r.trackBatch({ parent, members })
+  members[0].turn = 'replacement'
+  const {
+    added: [row],
+  } = await result
+  expect(row.turn).toBe('original')
+  const generations = new Map([[row.id, 2]])
+  const stale = r.transition([row.id], ['pending'], 'claimed', generations)
+  generations.set(row.id, 1)
+  expect(await stale).toEqual([])
+})
+
+it.skipIf(process.platform === 'win32')(
+  'never relies on a world-readable copy as the v1 backup',
+  () =>
+    onDisk(async (file, dir) => {
+      const target = join(dir, backup)
+      await writeFile(target, legacy, { mode: 0o644 })
+      const { chmod } = await import('node:fs/promises')
+      await chmod(target, 0o644)
+      await track(new DelegationRecords(file), 'new')
+      const alternate = join(
+        dir,
+        'session-delegation.v1.' +
+          createHash('sha256').update(legacy).digest('hex').slice(0, 8) +
+          '.bak',
+      )
+      expect((await stat(alternate)).mode & 0o777).toBe(0o600)
+      expect(await readFile(alternate, 'utf8')).toBe(legacy)
+      expect(await readFile(target, 'utf8')).toBe(legacy)
+    }),
+)
