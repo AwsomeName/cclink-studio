@@ -7,17 +7,17 @@ const platforms = z
   .array(z.enum(topicPlatforms))
   .max(topicPlatforms.length)
   .refine((items) => new Set(items).size === items.length)
-const feature = z
-  .string()
-  .min(1)
-  .max(255)
-  .regex(/^[^/\\\p{Cc}]+$/u)
-  .nullable()
+const feature = assetNameSchema.nullable()
 const date = z.iso.date()
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
 const id = z.uuid()
 const topic = z.strictObject({
-  title: z.string().trim().min(1).max(240),
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(240)
+    .regex(/^[^\p{Cc}]+$/u),
   angle: z.string().trim().max(1200),
   feature,
   platforms,

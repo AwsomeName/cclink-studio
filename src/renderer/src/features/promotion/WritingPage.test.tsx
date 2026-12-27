@@ -17,10 +17,11 @@ import {
 } from '@shared/promotion-writing'
 import { useAgentStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import { buildAgentConversationWorkspaceSnapshot } from '../agent-conversations/conversation-workspace-state'
-import { WritingSidebar, FinalManuscripts } from './WritingSidebar'
+import { SubmissionSidebar } from './SubmissionSidebar'
+import { WritingSidebar } from './WritingSidebar'
 import { WritingPage } from './WritingPage'
 import { useWritingContext, writingMessage } from './writing-context'
-import { handoffEvent, openManuscript } from './writing-store'
+import { handoffEvent, openManuscript, topicProgress } from './writing-store'
 import { setWorkspaceStateRef } from '../../utils/workspace-state'
 
 const container = document.createElement('div')
@@ -60,7 +61,7 @@ function Shell() {
       {stage === 'drafts' ? (
         <WritingSidebar key={workspace.path} workspaceRef={workspace} />
       ) : (
-        <FinalManuscripts workspaceRef={workspace} />
+        <SubmissionSidebar workspaceRef={workspace} onNewPublishing={vi.fn()} />
       )}
       <WritingPage />
     </>
@@ -159,6 +160,20 @@ beforeEach(async () => {
   })
   vi.stubGlobal('cclinkStudio', {
     fs: { promotionWriting: writing, promotionAssets: assets },
+    articlePublishing: {
+      inspectManuscript: async ({ path, platform }: { path: string; platform: string }) => ({
+        success: true,
+        data: {
+          ref: {
+            path,
+            platform,
+            markdownPath: path + '/正文.md',
+            key: 'submission-' + 'a'.repeat(64),
+          },
+          files: [],
+        },
+      }),
+    },
     dialog: { showMessageBox: vi.fn().mockResolvedValue({ response: 1 }) },
   })
   useWorkspaceStore.setState({ activeWorkspaceRef: ref, committing: false })
@@ -177,6 +192,13 @@ afterEach(() => {
   act(() => root.unmount())
   container.remove()
   vi.unstubAllGlobals()
+})
+it('keeps planned platforms without a manuscript in the topic progress', () => {
+  const done = { ...first, final: { outline: 'a'.repeat(64), body: 'b'.repeat(64) } }
+  expect(topicProgress([done], ['知乎', '掘金'])).toEqual({ status: '写作中', done: 1, total: 2 })
+  expect(topicProgress([done, second], ['掘金'])).toEqual({ status: '写作中', done: 0, total: 1 })
+  expect(topicProgress([done, second], ['知乎'])).toEqual({ status: '已定稿', done: 1, total: 1 })
+  expect(topicProgress([done], ['知乎'])).toEqual({ status: '已定稿', done: 1, total: 1 })
 })
 it('filters schedule, opens the grid, creates a temporary topic and initializes one outline Tab', async () => {
   await click('[aria-label="选择主题"]')
@@ -271,6 +293,10 @@ it('edits, orders, inserts at the selected node/caret, saves both files and hand
   await fill('[aria-label="要点 2"]', '正文内容')
   await press('插入', '.pw-box')
   await click('.pw-node:last-of-type [title="上移"]')
+  await click('.pw-node:first-of-type [title="下移"]')
+  expect((find('[aria-label="小标题 2"]') as HTMLInputElement).value).toBe('第二章')
+  await click('.pw-node:first-of-type [title="删除节点"]')
+  expect(container.querySelectorAll('.pw-node')).toHaveLength(1)
   await press('生成正文框架')
   const body = find('.pw-body') as HTMLTextAreaElement
   expect(body.value).toContain('## 第二章')
@@ -297,7 +323,9 @@ it('edits, orders, inserts at the selected node/caret, saves both files and hand
     folderPath: manuscriptPath(first),
     workspacePath: ref.path,
   })
-  expect(find('.pw-ready').textContent).toContain(manuscriptPath(first))
+  expect((find('.submission-ready select') as HTMLSelectElement).value).toBe(manuscriptPath(first))
+  expect(find('.submission-files strong').title).toBe(ref.path + '/' + manuscriptPath(first))
+  expect(find('.submission-platforms [aria-pressed=true]').getAttribute('aria-label')).toBe('知乎')
 })
 it('keeps dirty Markdown on conflict, protects existing body during sync, and ignores late open responses', async () => {
   await click('button.pw-draft')
@@ -339,4 +367,17 @@ it('keeps a dirty tab on cancelled close and never restores discarded text from 
   })
   expect(tabs().getActiveTab()?.writing?.body?.content).toBe('待保存')
   expect(window.cclinkStudio.dialog.showMessageBox).toHaveBeenCalledOnce()
+})
+
+it('requires new consent when the saved body changes during outline confirmation', async () => {
+  packet(first).body.content = '手写文章'
+  await click('button.pw-draft')
+  await press('同步正文框架')
+  expect(find('.pw-sync').textContent).toContain('替换正文框架')
+  packet(first).body = { content: '刚写好的正文', hash: 'c'.repeat(64) }
+  await press('刷新', '.pw-page')
+  expect(find('.pw-sync').textContent).not.toContain('替换正文框架')
+  await press('正文模式', '.pw-modes')
+  expect((find('.pw-body') as HTMLTextAreaElement).value).toBe('刚写好的正文')
+  expect(tabs().getActiveTab()?.dirty).toBe(false)
 })

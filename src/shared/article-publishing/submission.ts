@@ -64,6 +64,7 @@ export function hasUnknownSubmissionResult(publishing: ArticlePublishingState) {
   return (
     publishing.execution.status === 'result-unknown' ||
     publishing.publication.status === 'result-unknown' ||
+    publishing.checkpoints.some((step) => step.status === 'result-unknown') ||
     publishing.sideEffects.some((effect) => effect.status === 'result-unknown') ||
     publishing.assets.some((asset) => asset.status === 'result-unknown')
   )

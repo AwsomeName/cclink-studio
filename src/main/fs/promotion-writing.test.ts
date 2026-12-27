@@ -261,3 +261,92 @@ it('selects the handed S02 topic and reads its actual feature, date and angle wi
   const created = await ok({ action: 'create', topicId: scan.topicId!, platformId: 'juejin' })
   expect(parseOutline(created.packet!.outline.content)?.title).toBe('指定主题')
 })
+
+it('detaches a removed schedule without losing drafts or reviving its old date', async () => {
+  await mkdir(join(root, '宣发'))
+  const path = join(root, '宣发', '选题与排期.json')
+  const topic = { id: 'a', title: '演示', date: '2026-12-29' }
+  await writeFile(path, JSON.stringify({ scheduled: [topic, { ...topic, id: 'b' }] }))
+  const cmd = { action: 'create', topicId: 'schedule:a', platformId: 'zhihu' } as const
+  const results = await Promise.all(Array.from({ length: 8 }, () => ok(cmd)))
+  const target = results[0].target!
+  expect(results.every((r) => r.target?.folder === target.folder)).toBe(true)
+  expect(await readdir(join(root, '宣发稿件', '知乎'))).toEqual([target.folder])
+  await writeFile(path, JSON.stringify({ scheduled: [{ ...topic, date: '2026-12-30' }] }))
+  expect((await ok({ action: 'open', target })).index.topics).toMatchObject([
+    { date: '2026-12-30' },
+  ])
+  await writeFile(path, JSON.stringify({ scheduled: [] }))
+  const { index, packet } = await ok({ action: 'open', target })
+  expect(index.topics).toEqual([{ id: 'schedule:a', title: '演示', scheduled: false }])
+  expect(packet).toEqual(results[0].packet)
+  expect((await run({ ...cmd, topicId: 'schedule:b' })).success).toBe(false)
+  await writeFile(path, '{"version":1,"scheduled":[{"title":"损坏"}]}')
+  const scan = await ok({ action: 'scan' })
+  expect(scan.warning).toContain('选题与排期.json')
+  expect(scan.index.topics).toEqual(index.topics)
+})
+
+it.each(['', '{', '{"version":1,"topics":[]}'])(
+  'protects a broken writing index from mutation (%s)',
+  async (raw) => {
+    const { target, packet, dir } = await create()
+    const index = join(root, '宣发', '写稿.json')
+    await writeFile(index, raw)
+    const result = await run({
+      action: 'save',
+      mode: 'body',
+      content: '不能写入',
+      target,
+      expectedHash: packet.body.hash,
+    })
+    expect(result).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('已保留原文件') },
+    })
+    expect(await readFile(index, 'utf8')).toBe(raw)
+    expect(await readFile(join(dir, '正文.md'), 'utf8')).toBe('')
+  },
+)
+
+it('rechecks the S01 outdated flag, corruption and deletion before copying the selected version', async () => {
+  const { target, dir } = await create()
+  const source = join(root, ASSET_LIBRARY, featureFolder)
+  await mkdir(source, { recursive: true })
+  const name = '演示.png'
+  const path = join(source, name)
+  const metadata = join(source, '.assets-meta.json')
+  await writeFile(path, 'image')
+  const info = await stat(path)
+  const revision = [info.size, info.mtimeMs, info.birthtimeMs].join('-')
+  const command = { action: 'insert', target, featureFolder, name, revision } as const
+  await writeFile(metadata, JSON.stringify({ version: 1, outdated: [{ name, revision }] }))
+  expect((await run(command)).success).toBe(false)
+  expect(await readdir(dir)).not.toContain(name)
+  expect((await ok({ ...command, outdated: true })).inserted).toBe(name)
+  await writeFile(metadata, '{"version":1}')
+  expect((await run(command)).success).toBe(false)
+  expect(await readFile(metadata, 'utf8')).toBe('{"version":1}')
+  await rm(metadata)
+  await rm(path)
+  expect((await run(command)).success).toBe(false)
+})
+
+it('serializes two saves of the same version without losing the first writer', async () => {
+  const { target, packet, dir } = await create()
+  const results = await Promise.all(
+    ['A', 'B'].map((content) =>
+      run({
+        action: 'save',
+        target,
+        mode: 'body',
+        expectedHash: packet.body.hash,
+        content,
+      }),
+    ),
+  )
+  const winner = results.find((result) => result.success)
+  expect(results.filter((result) => result.success)).toHaveLength(1)
+  expect(results.find((result) => !result.success)).toMatchObject({ error: { code: 'CONFLICT' } })
+  expect(await readFile(join(dir, '正文.md'), 'utf8')).toBe(winner?.packet?.body.content)
+})

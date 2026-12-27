@@ -115,6 +115,7 @@ export const writingInputSchema = z.strictObject({
       featureFolder: assetNameSchema,
       name: assetNameSchema.refine((n) => !!assetKind(n)),
       revision: z.string().min(1).max(128),
+      outdated: z.boolean().optional(),
     }),
     z.strictObject({ action: z.literal('finalize'), target, expected: hashes }),
   ]),

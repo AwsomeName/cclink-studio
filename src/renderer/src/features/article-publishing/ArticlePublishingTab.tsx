@@ -26,7 +26,7 @@ import {
 } from '@shared/article-publishing/submission'
 import { useUIStore } from '../../stores/ui-store'
 import type { Tab } from '../../types'
-import { workspaceRefKey } from '@shared/workspace-ref'
+import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { useCommandStore } from '../../stores/command-store'
 import {
@@ -38,6 +38,7 @@ import { resolveAndOpenWebResourceTab } from '../web-resources/web-resource-tab'
 import { notifyWebResourcesChanged } from '../web-resources/web-resource-events'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import {
+  CHECKPOINT_LABELS,
   articlePublishingPreviewDefinitions,
   createArticleMarkdownOpenDialogOptions,
   formatArticlePublishingAccountOption,
@@ -48,19 +49,6 @@ import {
 } from './article-publishing-tab'
 import { articlePlatformForOrigin } from '@shared/article-publishing/final-draft'
 import './article-publishing.css'
-
-const CHECKPOINT_LABELS: Record<string, string> = {
-  pending: '等待',
-  running: '执行中',
-  'waiting-platform': '等待平台',
-  verifying: '核验中',
-  completed: '已完成',
-  'retryable-failed': '可重试失败',
-  'result-unknown': '结果未知',
-  'needs-reconcile': '待对账',
-  'waiting-human': '待人工',
-  failed: '失败',
-}
 
 const ARTICLE_PUBLISHING_PLATFORM_OPTIONS: ReadonlyArray<{
   value: Exclude<ArticlePublishingPlatform, 'xiaohongshu'>
@@ -203,6 +191,12 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
+  const sourceIssue = useSourceIssue(
+    projectSubmission ? workspaceRef : undefined,
+    submission,
+    !affairId || revisionOf ? preview?.source : affair?.articlePublishing?.source,
+    !!affairId && !revisionOf,
+  )
   const refreshTicket = useRef(0)
   const reload = useCallback(async (): Promise<void> => {
     if (!workspaceRef || !affairId) return
@@ -345,6 +339,8 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
     return <div className="article-publishing-state">文章发布只支持当前本地工作空间。</div>
   }
 
+  const reportError = (reason: unknown) =>
+    setError(reason instanceof Error ? reason.message : String(reason))
   const selectMarkdown = async (): Promise<void> => {
     const selected = await window.cclinkStudio.dialog.showOpenDialog(
       createArticleMarkdownOpenDialogOptions(workspaceRef),
@@ -416,11 +412,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
     // the persistent owner instead of applying the launch receipt as a later UI truth: a very
     // fast Agent may already have reached a newer terminal state before this Promise resumes.
     await reload()
-    setNotice(
-      launched.resumed
-        ? 'main 已恢复原 Attempt，并绑定新一代 Agent/Browser Runtime。'
-        : 'main 已创建发布 Attempt，并绑定可见网页与专属 Agent。',
-    )
+    setNotice(launched.resumed ? '已恢复原任务，请查看执行计划。' : '已启动任务，请查看执行计划。')
     // Main already opened the account tab during launch. Replaying focus here after
     // awaited IPC can hide a task the user has returned to and just terminated.
   }
@@ -446,9 +438,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
       }
       await executeTask(affair, retry)
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : String(reason)
-      console.error('[ArticlePublishing] 启动发布失败', { taskId: affair.id, message })
-      setError(message)
+      reportError(reason)
     } finally {
       setBusy(false)
     }
@@ -481,6 +471,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
       const result = await window.cclinkStudio.articlePublishing.createTask({
         workspaceRef,
         markdownPath: preview.source.markdownPath,
+        expectedSourceHash: preview.source.hash,
         ...(binding && { submission: binding }),
         ...(revisionOf ? { reviseDraftFromAffairId: revisionOf } : {}),
         accountId,
@@ -549,14 +540,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
           '发布事务已保存到本机并通过复核；可在下方点击“开始执行”，关闭 Tab 或重启后也可从历史恢复。',
         )
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : String(reason)
-      console.error('[ArticlePublishing] 保存或启动发布失败', {
-        markdownPath: preview.source.markdownPath,
-        accountId,
-        startAfterSave,
-        message,
-      })
-      setError(message)
+      reportError(reason)
     } finally {
       setBusy(false)
     }
@@ -779,16 +763,22 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
       <div className="article-publishing-page">
         <header className="article-publishing-header">
           <div>
-            <span>文章发布</span>
+            <span>{submission ? '分平台投稿管理' : '文章发布'}</span>
             <h1>新建{platformLabel}发布任务</h1>
           </div>
         </header>
         {error ? <div className="article-publishing-alert error">{error}</div> : null}
         {notice ? <div className="article-publishing-alert">{notice}</div> : null}
+        {sourceIssue && (
+          <div role="alert" className="article-publishing-alert error">
+            {sourceIssue}
+          </div>
+        )}
         {resourceError && <div className="article-publishing-alert error">{resourceError}</div>}
         {submission ? (
           <>
             <ManuscriptCard
+              numbered
               workspaceRef={workspaceRef}
               submission={submission}
               platform={submission.platform}
@@ -809,7 +799,11 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
         ) : (
           <section className="article-publishing-card">
             <h2>1. 文章</h2>
-            <button type="button" onClick={() => void selectMarkdown()} disabled={busy}>
+            <button
+              type="button"
+              onClick={() => void selectMarkdown().catch(reportError)}
+              disabled={busy}
+            >
               {preview ? '重新选择 Markdown' : '选择 Markdown…'}
             </button>
             <label>
@@ -1123,7 +1117,12 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
           <button
             type="button"
             disabled={
-              busy || !preview || !accountId || !title.trim() || Boolean(preview?.blockers.length)
+              busy ||
+              !!sourceIssue ||
+              !preview ||
+              !accountId ||
+              !title.trim() ||
+              Boolean(preview?.blockers.length)
             }
             onClick={() => void saveTask(false)}
           >
@@ -1137,7 +1136,12 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
             type="button"
             className="primary"
             disabled={
-              busy || !preview || !accountId || !title.trim() || Boolean(preview?.blockers.length)
+              busy ||
+              !!sourceIssue ||
+              !preview ||
+              !accountId ||
+              !title.trim() ||
+              Boolean(preview?.blockers.length)
             }
             onClick={() => void saveTask(true)}
           >
@@ -1174,7 +1178,10 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
         effect.bilibiliSubmission?.platformCode === 4126021,
     )
   const readOnlyCheck = projectSubmission && hasUnknownSubmissionResult(publishing)
+  const manualCheck =
+    readOnlyCheck && (!!sourceIssue || !canVerifySubmissionOnly(publishing, currentAttempt))
   const canStart =
+    !sourceIssue &&
     publishing.adapterId !== 'xiaohongshu' &&
     ['draft', 'waiting-human', 'interrupted', 'failed', 'result-unknown'].includes(
       publishing.execution.status,
@@ -1206,10 +1213,12 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
                     : publishing.adapterId === 'zhihu'
                       ? '知乎'
                       : 'CSDN'}{' '}
-            · 持久发布事务
+            · 发布任务
           </span>
           <h1>{affair.title}</h1>
-          <p>{publishing.source.markdownPath}</p>
+          <p className="submission-path" title={publishing.source.markdownPath}>
+            {publishing.source.markdownPath}
+          </p>
         </div>
         <div className="article-publishing-actions">
           {publishing.adapterId === 'toutiao' && publishing.publication.status === 'published' && (
@@ -1222,7 +1231,7 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
           </button>
           <button
             type="button"
-            onClick={() => void showWebsiteBesidePlan()}
+            onClick={() => void showWebsiteBesidePlan().catch(reportError)}
             disabled={!publishing.accountId}
           >
             网页独立窗口
@@ -1232,12 +1241,14 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
             disabled={!runtimeBinding?.conversationId}
             onClick={() => {
               if (!runtimeBinding?.conversationId) return
-              void ensurePublishingConversation(affair, runtimeBinding.conversationId, true)
+              void ensurePublishingConversation(affair, runtimeBinding.conversationId, true).catch(
+                reportError,
+              )
             }}
           >
             打开 Agent
           </button>
-          <button type="button" onClick={() => void copyDiagnostics()}>
+          <button type="button" onClick={() => void copyDiagnostics().catch(reportError)}>
             复制完整诊断日志
           </button>
           {!readOnlyCheck &&
@@ -1279,6 +1290,11 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
         </div>
       </header>
       {error ? <div className="article-publishing-alert error">{error}</div> : null}
+      {sourceIssue && (
+        <div role="alert" className="article-publishing-alert error">
+          {sourceIssue}
+        </div>
+      )}
       {projectSubmission && (
         <ManuscriptCard
           workspaceRef={workspaceRef}
@@ -1611,7 +1627,8 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
       ) : null}
       <div className="article-publishing-footer">
         <span>
-          Attempt：{publishing.execution.currentAttemptId?.slice(0, 8) ?? '尚未开始'} ·{' '}
+          {publishing.execution.currentAttemptId &&
+            `执行编号 ${publishing.execution.currentAttemptId.slice(0, 8)} · `}
           {EXECUTION_LABELS[publishing.execution.status] ?? publishing.execution.status}
         </span>
         {!readOnlyCheck && ['running', 'checking-runtime'].includes(publishing.execution.status) ? (
@@ -1641,31 +1658,81 @@ function WebPublishingTab({ tab }: { tab: Tab }) {
           type="button"
           className="primary"
           disabled={busy || (!readOnlyCheck && !canStart)}
-          onClick={() =>
-            readOnlyCheck && !canVerifySubmissionOnly(publishing, currentAttempt)
-              ? void openWebsite()
-              : void startTask()
-          }
+          onClick={() => (manualCheck ? void openWebsite() : void startTask())}
         >
           {busy
             ? '启动中…'
-            : readOnlyCheck
-              ? '只读核查线上结果'
-              : canCarryUnusedBilibiliRetry(publishing)
-                ? '继续已授权的原稿重建'
-                : publishing.execution.status === 'waiting-human'
-                  ? '交还 Agent 并继续'
-                  : publishing.execution.status === 'interrupted'
-                    ? '从中断处继续'
-                    : publishing.execution.status === 'result-unknown'
-                      ? publishing.publication.status === 'result-unknown'
-                        ? '核验发布结果'
-                        : '核验未知网页动作'
-                      : '开始执行'}
+            : manualCheck
+              ? '打开网页只读核查'
+              : readOnlyCheck
+                ? '只读核查线上结果'
+                : canCarryUnusedBilibiliRetry(publishing)
+                  ? '继续已授权的原稿重建'
+                  : publishing.execution.status === 'waiting-human'
+                    ? '交还 Agent 并继续'
+                    : publishing.execution.status === 'interrupted'
+                      ? '从中断处继续'
+                      : publishing.execution.status === 'result-unknown'
+                        ? publishing.publication.status === 'result-unknown'
+                          ? '核验发布结果'
+                          : '核验未知网页动作'
+                        : '开始执行'}
         </button>
       </div>
     </div>
   )
+}
+
+function useSourceIssue(
+  workspaceRef: WorkspaceRef | undefined,
+  submission: WebAffair['submission'],
+  source: ArticlePublishingSourcePreview['source'] | undefined,
+  frozen: boolean,
+) {
+  const [issue, setIssue] = useState('')
+  const { markdownPath, hash, modifiedAt, size } = source ?? {}
+  useEffect(() => {
+    setIssue('')
+    if (workspaceRef?.kind !== 'local' || !markdownPath) return
+    let ticket = 0
+    let live = true
+    const check = async () => {
+      const request = ++ticket
+      try {
+        const result = await window.cclinkStudio.articlePublishing.inspectSource({
+          workspaceRef,
+          markdownPath,
+          submission,
+        })
+        if (!live || ticket !== request) return
+        if (!result.success) throw Error(result.error.message)
+        const next = result.data.source
+        if ((hash && next.hash !== hash) || modifiedAt !== next.modifiedAt || size !== next.size)
+          throw Error(
+            frozen
+              ? '原稿已变化。此任务保留原快照，不能按旧稿继续投稿。请打开原稿核对。'
+              : '原稿已变化，请刷新清单并核对正文和平台字段。',
+          )
+        setIssue('')
+      } catch (e) {
+        if (live && ticket === request) setIssue(e instanceof Error ? e.message : String(e))
+      }
+    }
+    const path = markdownPath.replaceAll('\\', '/')
+    const stop = window.cclinkStudio.fs
+      .watchDir?.(path.slice(0, path.lastIndexOf('/')), ({ filePath, invalidated }) => {
+        if (live && (invalidated || filePath.replaceAll('\\', '/') === path)) void check()
+      })
+      .catch(() => undefined)
+    if (frozen) void check()
+    window.addEventListener('focus', check)
+    return () => {
+      live = false
+      window.removeEventListener('focus', check)
+      void stop?.then((release) => release?.())
+    }
+  }, [workspaceRef, submission, markdownPath, hash, modifiedAt, size, frozen])
+  return issue
 }
 
 function SourcePreview({

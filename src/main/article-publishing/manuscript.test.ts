@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { utimes, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
+import { planPhoneDelivery } from '../android/phone-delivery'
 import { FileService } from '../fs/file-service'
 import { WebAffairService } from '../web-affairs/web-affair-service'
 import { WebAffairStore } from '../web-affairs/web-affair-store'
@@ -33,6 +34,29 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await rm(base, { recursive: true, force: true })
+})
+
+it('rejects links and traversal even for a preview without a submission binding', async () => {
+  const { api, workspaceRef } = service()
+  const linked = join(root, 'link.md')
+  await symlink(markdown, linked)
+  for (const markdownPath of [linked, folder + '/配图/../正文.md']) {
+    expect(await api.inspectSource({ workspaceRef, markdownPath })).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('符号链接') },
+    })
+  }
+})
+
+it('rejects an image link to a workspace file even without a folder binding', async () => {
+  const { api, workspaceRef } = service()
+  await symlink(join(folder, '配图', '截图.png'), join(folder, 'linked.png'))
+  await writeFile(markdown, '![替换](./linked.png)')
+  const preview = await api.inspectSource({ workspaceRef, markdownPath: markdown })
+  expect(preview).toMatchObject({
+    success: true,
+    data: { blockers: [expect.stringContaining('符号链接')] },
+  })
 })
 
 function service(platform = 'csdn') {
@@ -210,7 +234,7 @@ it('only sends supported folder pictures to the Android pipeline and refuses web
     const input = { workspaceRef, submission, markdownPath: markdown }
     const preview = await api.inspectSource(input, workspaceId)
     if (!preview.success) throw Error(preview.error.message)
-    expect(preview.data.phoneImagePaths?.sort()).toEqual(
+    expect(preview.data.phoneImagePaths?.slice().sort()).toEqual(
       [join(folder, '演示.gif'), join(folder, '配图', '截图.png')].sort(),
     )
     expect(
@@ -225,6 +249,32 @@ it('only sends supported folder pictures to the Android pipeline and refuses web
         )
       ).success,
     ).toBe(false)
+    const extra = join(root, '链接.png')
+    await symlink(join(folder, '配图', '截图.png'), extra)
+    for (const path of [extra, join(folder, '录像.mp4')]) {
+      expect(
+        (
+          await owner.createAffair(
+            {
+              workspaceRef,
+              submission,
+              title: '投递',
+              objective: '人工提交',
+              principalId,
+              accountIds: [accountId],
+              materialPaths: [markdown, path],
+              nodeTitles: ['传送', '打开', '提交', '凭据'],
+              phoneDelivery: {
+                platform: 'xiaohongshu',
+                serial: 'USB',
+                packageName: 'com.xingin.xhs',
+              },
+            },
+            workspaceId,
+          )
+        ).success,
+      ).toBe(false)
+    }
     const result = await owner.createAffair(
       {
         workspaceRef,
@@ -243,6 +293,63 @@ it('only sends supported folder pictures to the Android pipeline and refuses web
       success: true,
       data: { submission, kind: 'generic', phoneDelivery: { platform: 'xiaohongshu' } },
     })
+  } finally {
+    await owner.flush()
+  }
+})
+
+it('refuses a changed phone image both before registration and on transfer even with equal size and timestamp', async () => {
+  const { owner, api, workspaceRef } = service('xiaohongshu')
+  await owner.load()
+  try {
+    const image = join(folder, '配图', '截图.png')
+    const write = async (bytes: string) => {
+      await writeFile(image, bytes)
+      await utimes(image, 1735000000, 1735000000)
+    }
+    await write('png')
+    const submission = (await inspectManuscript(root, workspaceId, folder, 'xiaohongshu')).ref
+    const preview = await api.inspectSource(
+      { workspaceRef, submission, markdownPath: markdown },
+      workspaceId,
+    )
+    if (!preview.success) throw Error(preview.error.message)
+    const materialsHash = preview.data.phoneMaterialsHash
+    expect(materialsHash).toMatch(/^[a-f0-9]{64}$/u)
+    const create = () =>
+      owner.createAffair(
+        {
+          workspaceRef,
+          submission,
+          title: '投递',
+          objective: '人工提交',
+          principalId,
+          accountIds: [accountId],
+          materialPaths: [markdown, ...preview.data.phoneImagePaths!],
+          nodeTitles: ['传送', '打开', '提交', '凭据'],
+          phoneDelivery: {
+            platform: 'xiaohongshu',
+            serial: 'USB',
+            packageName: 'com.xingin.xhs',
+            materialsHash,
+          },
+        },
+        workspaceId,
+      )
+    await write('new')
+    expect(await create()).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('已变化') },
+    })
+    await write('png')
+    const result = await create()
+    if (!result.success) throw Error(result.error.message)
+    expect(result.data.phoneDelivery?.materialsHash).toBe(materialsHash)
+    const plan = () =>
+      planPhoneDelivery({ affair: result.data, serial: 'USB', workspacePath: root })
+    expect(await plan()).toHaveLength(3)
+    await write('new')
+    await expect(plan()).rejects.toThrow('投递原稿或图片已变化')
   } finally {
     await owner.flush()
   }
@@ -310,11 +417,106 @@ it('denies fresh attempts for an unknown result even with the correct revision a
       success: false,
       error: { message: expect.stringContaining('只读') },
     })
+    const scope = { workspaceRef, affairId: saved.id }
+    const input = {
+      workspaceRef,
+      accountId,
+      submission,
+      markdownPath: markdown,
+      fields: saved.articlePublishing!.fields,
+    }
+    for (const command of [
+      restarted.owner.startAttempt(
+        { ...scope, nodeId: saved.flow.nodes[0].id, accountId },
+        workspaceId,
+      ),
+      restarted.owner.updateNode(
+        { ...scope, nodeId: saved.flow.nodes[0].id, status: 'completed', resultNote: '绕过' },
+        workspaceId,
+      ),
+      restarted.owner.reviseFlow(
+        { ...scope, expectedVersion: saved.flow.version, nodes: [], edges: [] },
+        workspaceId,
+      ),
+      restarted.api.createTask({ ...input, submission: undefined }, workspaceId),
+      restarted.api.createTask({ ...input, reviseDraftFromAffairId: saved.id }, workspaceId),
+      restarted.api.startTask(
+        {
+          ...scope,
+          csdnRetry: {
+            previousEffectKey: 'old',
+            observedGeneration: 1,
+            acceptPossibleDuplicate: true,
+          },
+        },
+        workspaceId,
+      ),
+    ])
+      await expect(command).resolves.toMatchObject({ success: false })
     expect(restarted.confirmSubmission).not.toHaveBeenCalled()
     expect(restarted.owner.getProjectSnapshot(workspaceId)).toMatchObject({
       data: { affairs: [{ attempts: [] }] },
     })
   } finally {
     await restarted.owner.flush()
+  }
+})
+
+it('compares the reviewed source hash on save, after native confirmation, and on a later start even for identical size and timestamp', async () => {
+  const { owner, api, workspaceRef, confirmSubmission } = service()
+  await owner.load()
+  try {
+    const submission = (await inspectManuscript(root, workspaceId, folder, 'csdn')).ref
+    const input = {
+      workspaceRef,
+      submission,
+      accountId,
+      markdownPath: markdown,
+      fields: { title: '测试投稿', summary: '', category: '', tags: [] },
+    }
+    const write = async (text: string) => {
+      await writeFile(markdown, text)
+      await utimes(markdown, 1735000000, 1735000000)
+    }
+    await write('手写正文甲')
+    const preview = await api.inspectSource(
+      { workspaceRef, submission, markdownPath: markdown },
+      workspaceId,
+    )
+    if (!preview.success) throw Error(preview.error.message)
+    const expectedSourceHash = preview.data.source.hash
+    expect(expectedSourceHash).toMatch(/^[a-f0-9]{64}$/u)
+    await write('手写正文乙')
+    expect(await api.createTask({ ...input, expectedSourceHash }, workspaceId)).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('原稿已变化') },
+    })
+    await write('手写正文甲')
+    expect((await api.createTask(input, workspaceId, () => false)).success).toBe(false)
+    const created = await api.createTask({ ...input, expectedSourceHash }, workspaceId)
+    if (!created.success) throw Error(created.error.message)
+    const start = { workspaceRef, affairId: created.data.id }
+    expect(created.data.articlePublishing?.source.hash).toBe(expectedSourceHash)
+    expect((await api.createTask({ ...input, submission: undefined }, workspaceId)).success).toBe(
+      false,
+    )
+    confirmSubmission.mockImplementationOnce(async () => {
+      await write('手写正文丙')
+      return true
+    })
+    expect(await api.startTask(start, workspaceId)).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('授权期间') },
+    })
+    expect(await api.startTask(start, workspaceId)).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('已变化') },
+    })
+    expect(confirmSubmission).toHaveBeenCalledOnce()
+    expect(owner.getProjectSnapshot(workspaceId)).toMatchObject({
+      data: { affairs: [{ attempts: [] }] },
+    })
+  } finally {
+    await owner.flush()
   }
 })

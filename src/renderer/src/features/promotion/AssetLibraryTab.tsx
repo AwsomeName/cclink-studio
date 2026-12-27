@@ -15,6 +15,7 @@ import {
   IconPlus,
   IconRefresh,
 } from '../../components/common/Icons'
+import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
 import { filters, goToTopics, useAssetLibrary } from './asset-library'
 import { AssetDrawer, AssetPreview, assetSize, copyReference } from './AssetPreview'
@@ -150,12 +151,23 @@ function FolderView({
   const { folder, assets, metadataError } = detail
   const { filter, select, busy, pick, run, error } = state
   const path = `${ASSET_LIBRARY}/${folder}/`
-  const [preview, setPreview] = useState<string>()
+  const { preview, showPreview } = state
+  const draft = state.drafts.get(folder)
+  const conflict =
+    draft && (detail.documentError || draft.expectedHash !== (detail.document?.hash ?? null))
+  async function proceed() {
+    if (draft) {
+      const intent = captureWorkbenchIntent(workspaceRef)
+      if (!(await run({ action: 'save', folder, ...draft })) || !intent.current()) return
+    }
+    goToTopics(workspaceRef, folder)
+  }
+  const [poster, setPoster] = useState<string>()
   const shown = assets.filter((asset) => filter === 'all' || asset.kind === filter)
   const asset = shown.find((item) => item.name === preview)
   useEffect(() => {
-    if (!asset) setPreview(undefined)
-  }, [asset])
+    if (!asset && preview) showPreview()
+  }, [asset, preview, showPreview])
   const expired = assets.filter((item) => item.outdated).length
   return (
     <>
@@ -195,7 +207,18 @@ function FolderView({
         <div className="pa-line">
           <h2>{filter === 'doc' ? '说明文档' : '素材画廊'}</h2>
           <span>
-            {assets.length} 份素材{expired ? ` · ${expired} 项需重录` : ''}
+            {filter === 'doc' ? (
+              detail.document ? (
+                '1 份说明'
+              ) : (
+                '暂无说明'
+              )
+            ) : (
+              <>
+                {filter === 'all' ? '' : shown.length + ' / '}
+                {assets.length} 份素材{expired ? ` · ${expired} 项需重录` : ''}
+              </>
+            )}
           </span>
           {filter !== 'all' && (
             <button
@@ -215,11 +238,14 @@ function FolderView({
                 <button
                   type="button"
                   className="pa-card"
+                  data-kind={item.kind}
+                  onMouseEnter={() => item.kind === 'video' && setPoster(item.name)}
+                  onFocus={() => item.kind === 'video' && setPoster(item.name)}
                   key={item.name + ':' + item.revision}
                   aria-label={'预览 ' + item.name}
-                  onClick={() => setPreview(item.name)}
+                  onClick={() => showPreview(item.name)}
                 >
-                  <AssetPreview asset={item} />
+                  <AssetPreview asset={item} gallery poster={poster === item.name} />
                   <span className="pa-type">
                     {item.name.split('.').pop()?.toUpperCase()} · {filters[item.kind]}
                   </span>
@@ -238,20 +264,21 @@ function FolderView({
                 : '点击「添加素材」导入效果图、GIF 或演示视频。'}
             </div>
           ))}
-        <footer className="pa-line">
-          <span>
-            {metadataError ? '素材状态待核对' : `${assets.length - expired} 份可用素材`}
-            {state.drafts.has(folder) && ' · 功能说明未保存'}
-          </span>
-          <button
-            type="button"
-            className="pa-primary pa-end"
-            onClick={() => goToTopics(workspaceRef, folder)}
-          >
-            基于此功能去选题 <IconArrowRight size={14} />
-          </button>
-        </footer>
       </div>
+      <footer className="pa-line">
+        <span>
+          {metadataError ? '素材状态待核对' : `${assets.length - expired} 份可用素材`}
+          {conflict && ' · 请核对说明文档'}
+        </span>
+        <button
+          type="button"
+          className="pa-primary pa-end"
+          disabled={busy || !!conflict}
+          onClick={() => void proceed()}
+        >
+          {draft ? '保存说明并去选题' : '基于此功能去选题'} <IconArrowRight size={14} />
+        </button>
+      </footer>
       {asset && (
         <AssetDrawer
           key={asset.name + ':' + asset.revision}
@@ -260,7 +287,7 @@ function FolderView({
           busy={busy}
           error={error}
           metadataError={metadataError}
-          onClose={() => setPreview(undefined)}
+          onClose={() => showPreview()}
           onMark={() =>
             void run({
               action: 'mark',

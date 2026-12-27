@@ -146,7 +146,7 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   capabilities: defaultCapabilities(),
   hiddenWorkModes: [],
   activePanel: 'workspace-home' as ActivityPanel,
-  promotionStage: 'drafts',
+  promotionStage: promotionStages[0].id,
   sidebarVisible: true,
   agentPanelVisible: true,
   sidebarWidth: 250,

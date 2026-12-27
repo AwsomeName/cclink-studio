@@ -1,10 +1,16 @@
+import { checkedManuscriptFile, phoneMaterialsHash } from '../article-publishing/manuscript'
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type {
   AndroidPhoneDeliveryResult,
   AndroidPhoneOpenAppResult,
 } from '../../shared/ipc/android'
-import { isPhoneDeliveryImage, phoneAppByPackage } from '../../shared/ipc/android-phone-apps'
+import {
+  isPhoneDeliveryImage,
+  phoneAppByPackage,
+  PHONE_DELIVERY_MAX_BYTES,
+  PHONE_DELIVERY_MAX_FILES,
+} from '../../shared/ipc/android-phone-apps'
 import type { WebAffair } from '../../shared/web-affairs/web-affair-types'
 import {
   isDeviceGoneError,
@@ -22,8 +28,7 @@ import {
 
 /** 设备端固定落盘目录：不接受渲染进程传入的任何设备路径。 */
 export const PHONE_DELIVERY_REMOTE_ROOT = '/sdcard/Download/CCLink'
-export const PHONE_DELIVERY_MAX_FILES = 20
-export const PHONE_DELIVERY_MAX_BYTES = 50 * 1024 * 1024
+export { PHONE_DELIVERY_MAX_BYTES, PHONE_DELIVERY_MAX_FILES }
 
 const MARKDOWN_EXT = new Set(['.md', '.markdown'])
 
@@ -81,6 +86,11 @@ export async function planPhoneDelivery(input: {
       throw new PhoneDeliveryError(`素材已缺失：${material.name}`)
     }
     if (!within(root, real)) throw new PhoneDeliveryError(`素材不在当前工作空间：${material.name}`)
+    try {
+      await checkedManuscriptFile(input.workspacePath, material.path)
+    } catch {
+      throw new PhoneDeliveryError('投递素材路径已变化或包含符号链接，请重新核对')
+    }
     const info = await stat(real)
     if (!info.isFile()) throw new PhoneDeliveryError(`素材不是文件：${material.name}`)
     if (material.state !== 'available' || !material.modifiedAt || material.size === undefined)
@@ -99,6 +109,16 @@ export async function planPhoneDelivery(input: {
       isImage: index > 0,
       remotePath: `${phoneDeliveryRemoteDir(affair.id)}/${name}`,
     })
+  }
+  if (
+    affair.phoneDelivery.materialsHash &&
+    affair.phoneDelivery.materialsHash !==
+      (await phoneMaterialsHash(
+        root,
+        files.map((file) => file.localPath),
+      ))
+  ) {
+    throw new PhoneDeliveryError('投递原稿或图片已变化，请重新核对')
   }
   return files
 }

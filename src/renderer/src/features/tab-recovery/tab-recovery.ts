@@ -3,6 +3,7 @@ import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { toLocalFileUrl } from '../../utils/html-files'
 import { captureClosedBrowserTask } from '../agent-conversations/restored-browser-task'
 import { restoreAttempt } from './restore-attempt'
+import { restorablePublishingTab } from '../article-publishing/article-publishing-tab'
 import { openLocalFile } from '../local-browse/open-local-path'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
@@ -257,14 +258,16 @@ function openSnapshotEntry(entry: ClosedTabEntry, context: RestoreContext): stri
   const snapshot = entry.snapshot
   if (!snapshot) return null
   const tabStore = useTabStore.getState()
-  tabStore.openTab({
+  const tab = {
     ...snapshot,
     background: context.background,
     type: entry.tabType,
     title: entry.title,
     icon: entry.icon,
     workspaceRef: context.workspaceRef,
-  })
+  }
+  if (!restorablePublishingTab({ ...tab, id: entry.id })) return null
+  tabStore.openTab(tab)
   const tabId = context.openedId ?? null
   if (tabId && !context.reused) useTabStore.getState().restoreTabFields(tabId, snapshot)
   return tabId

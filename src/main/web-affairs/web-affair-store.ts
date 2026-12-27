@@ -1,7 +1,8 @@
 import { app } from 'electron'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { access, constants, lstat, mkdir, readFile, unlink } from 'node:fs/promises'
+import { isEnoent, writeAtomicSafe } from '../fs/product-fs-guard'
+import { basename, dirname, join } from 'node:path'
 import {
   EMPTY_WEB_AFFAIR_SNAPSHOT,
   type WebAffairSnapshot,
@@ -29,6 +30,36 @@ interface RecoveryJournal {
   targetRevision: number
   targetHash: string
   affairs: WebAffairSnapshot['affairs']
+}
+
+// Atomic replacement is a directory operation. Check the destination itself before
+// writing the journal, otherwise a rejected save could still replay on startup.
+async function stateFile(path: string, writing = false) {
+  const directory = await lstat(dirname(path))
+  if (!directory.isDirectory()) throw Object.assign(Error('事务目录不可用'), { code: 'ENOTDIR' })
+  const info = await lstat(path)
+  if (!info.isFile())
+    throw Object.assign(Error('事务文件不允许符号链接或特殊文件'), { code: 'EINVAL' })
+  if (writing) {
+    if (!(info.mode & 0o222))
+      throw Object.assign(Error('事务文件只读，已保留原文件'), { code: 'EACCES' })
+    await access(path, constants.W_OK)
+  }
+  return info
+}
+
+async function checkReplacement(path: string) {
+  try {
+    await stateFile(path, true)
+  } catch (error) {
+    if (!isEnoent(error)) throw error
+  }
+}
+
+async function writeState(path: string, serialized: string) {
+  await mkdir(dirname(path), { recursive: true })
+  await checkReplacement(path)
+  await writeAtomicSafe(dirname(path), [], basename(path), serialized, undefined, 0o600)
 }
 
 export class WebAffairStore {
@@ -80,7 +111,7 @@ export class WebAffairStore {
       if (backup.discardedArticleCount > 0) {
         await this.rewriteSanitizedSnapshot(this.backupPath, backup.snapshot)
       }
-      await this.persist(backup.snapshot, false)
+      await this.persist(backup.snapshot)
       console.warn('[WebAffairStore] 主文件不可用，已从备份恢复事务数据', {
         filePath: this.filePath,
         backupPath: this.backupPath,
@@ -134,13 +165,21 @@ export class WebAffairStore {
           affair.articlePublishing.execution.status !== 'draft',
         ),
     )
-    if (articleJournalAffairs.length === changedAffairs.length) {
-      await this.persistRecoveryJournal(compacted, articleJournalAffairs)
-    } else {
+    const commit = async () => {
+      await Promise.all([this.filePath, this.backupPath, this.recoveryPath].map(checkReplacement))
+      const previous = await this.readSnapshot(this.filePath)
+      if (previous.kind === 'invalid') throw previous.error
+      if (articleJournalAffairs.length === changedAffairs.length) {
+        await this.persistRecoveryJournal(compacted, articleJournalAffairs)
+      } else {
+        await this.clearRecoveryJournal()
+      }
+      await this.persist(compacted, previous.kind === 'valid' ? previous.snapshot : undefined)
       await this.clearRecoveryJournal()
     }
-    await this.persist(compacted, true)
-    await this.clearRecoveryJournal()
+    const pending = this.saveQueue.then(commit)
+    this.saveQueue = pending.catch(() => undefined)
+    await pending
     return compacted
   }
 
@@ -150,7 +189,7 @@ export class WebAffairStore {
 
   private async readSnapshot(path: string): Promise<SnapshotReadResult> {
     try {
-      const metadata = await stat(path)
+      const metadata = await stateFile(path)
       if (metadata.size > MAX_STORE_BYTES) {
         throw new WebServiceStartupError(
           'read-state',
@@ -187,37 +226,21 @@ export class WebAffairStore {
   }
 
   private async rewriteSanitizedSnapshot(path: string, snapshot: WebAffairSnapshot): Promise<void> {
-    const temporaryPath = `${path}.sanitize.tmp`
-    await mkdir(dirname(path), { recursive: true })
-    await writeFile(temporaryPath, JSON.stringify(snapshot, null, 2), {
-      encoding: 'utf8',
-      mode: 0o600,
-    })
-    await rename(temporaryPath, path)
+    await writeState(path, JSON.stringify(snapshot, null, 2))
   }
 
-  private async persist(snapshot: WebAffairSnapshot, preservePrimary: boolean): Promise<void> {
+  private async persist(snapshot: WebAffairSnapshot, previous?: WebAffairSnapshot): Promise<void> {
     const serialized = JSON.stringify(snapshot, null, 2)
     if (Buffer.byteLength(serialized, 'utf8') > MAX_STORE_BYTES) {
       throw new Error(`事务文件超过 ${MAX_STORE_BYTES} 字节限制`)
     }
-    const temporaryPath = `${this.filePath}.tmp`
-    const persist = async (): Promise<void> => {
-      await mkdir(dirname(this.filePath), { recursive: true })
-      if (preservePrimary && (await this.readSnapshot(this.filePath)).kind === 'valid') {
-        await copyFile(this.filePath, this.backupPath)
-      }
-      await writeFile(temporaryPath, serialized, { encoding: 'utf8', mode: 0o600 })
-      await rename(temporaryPath, this.filePath)
-      console.info('[WebAffairStore] 事务数据已持久化', {
-        filePath: this.filePath,
-        revision: snapshot.revision,
-        affairCount: snapshot.affairs.length,
-      })
-    }
-    const pending = this.saveQueue.then(persist, persist)
-    this.saveQueue = pending.catch(() => undefined)
-    await pending
+    if (previous) await writeState(this.backupPath, JSON.stringify(previous, null, 2))
+    await writeState(this.filePath, serialized)
+    console.info('[WebAffairStore] 事务数据已持久化', {
+      filePath: this.filePath,
+      revision: snapshot.revision,
+      affairCount: snapshot.affairs.length,
+    })
   }
 
   private async recoverFromJournal(snapshot: WebAffairSnapshot): Promise<WebAffairSnapshot> {
@@ -271,7 +294,7 @@ export class WebAffairStore {
       recoveredAffairCount: journal.journal.affairs.length,
     })
     try {
-      await this.persist(recovered, false)
+      await this.persist(recovered)
     } catch (error) {
       throw classifyWebServiceStartupError(error, 'recover-runtime')
     }
@@ -285,7 +308,7 @@ export class WebAffairStore {
     | { kind: 'invalid'; error: Error }
   > {
     try {
-      const metadata = await stat(this.recoveryPath)
+      const metadata = await stateFile(this.recoveryPath)
       if (metadata.size > MAX_RECOVERY_BYTES) {
         throw new WebServiceStartupError(
           'recover-runtime',
@@ -337,6 +360,7 @@ export class WebAffairStore {
 
   private async clearRecoveryJournal(): Promise<void> {
     try {
+      await stateFile(this.recoveryPath, true)
       await unlink(this.recoveryPath)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -374,10 +398,7 @@ export class WebAffairStore {
     if (Buffer.byteLength(serialized, 'utf8') > MAX_RECOVERY_BYTES) {
       throw new Error(`事务恢复日志超过 ${MAX_RECOVERY_BYTES} 字节限制`)
     }
-    const temporaryPath = `${this.recoveryPath}.tmp`
-    await mkdir(dirname(this.recoveryPath), { recursive: true })
-    await writeFile(temporaryPath, serialized, { encoding: 'utf8', mode: 0o600 })
-    await rename(temporaryPath, this.recoveryPath)
+    await writeState(this.recoveryPath, serialized)
   }
 }
 

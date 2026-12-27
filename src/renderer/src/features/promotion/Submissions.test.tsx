@@ -18,6 +18,10 @@ import {
   publishingTabConversation,
   restorablePublishingTab,
 } from '../article-publishing/article-publishing-tab'
+import {
+  captureClosedTabEntry,
+  normalizeRecentlyClosedSection,
+} from '../tab-recovery/recently-closed-model'
 import { useWriting } from './writing-store'
 import { SubmissionSidebar } from './SubmissionSidebar'
 import { SubmissionRecords, filterRecords } from './SubmissionRecords'
@@ -100,8 +104,18 @@ beforeEach(() => {
   createTask.mockReset()
   writeText.mockReset()
   vi.stubGlobal('cclinkStudio', {
+    fs: {
+      promotionWriting: vi.fn(async () => ({
+        success: true,
+        index: { version: 1, topics: [], drafts: [] },
+      })),
+    },
     dialog: { showOpenDialog: vi.fn(async () => ({ filePaths: [first.path] })) },
     webResources: {
+      resolveLaunch: vi.fn(async () => ({
+        success: false,
+        error: { message: '原账号已移除，请检查网站与账号' },
+      })),
       getSnapshot: async () => ({
         success: true,
         data: {
@@ -173,6 +187,7 @@ it('keeps the dedicated conversation, input and history through tab selection, s
   const firstId = chat()
   expect(firstId).toBe(publishingTabConversation(tab.articlePublishing!))
   expect(useUIStore.getState().promotionStage).toBe('publish')
+  expect(find('.submission-manuscript h2').textContent).toBe('1. 本次投递稿件文件夹')
   expect(find('.submission-files').textContent).toContain('图.gif')
   expect(find('[contenteditable]')).toBeNull()
   expect(find('.article-publishing-page').textContent).not.toContain('重新选择 Markdown')
@@ -254,7 +269,12 @@ it('projects actionable dots, live terminal history, and restores a saved task f
   ).toHaveLength(2)
   await click('button[aria-label="知乎"]')
   expect(find('.submission-sidebar').textContent).not.toContain('投递 /demo/a')
+  expect(find('.submission-files')).toBeNull()
+  await click('button[aria-label="CSDN"]')
+  expect(find('.submission-files strong').title).toBe(first.path)
   await click('[aria-label="全部投稿记录"]')
+  expect(find('.submission-summary').textContent).toContain('全部投稿记录 · 2')
+  expect(find('.submission-pick')).toBeNull()
   await act(async () => openRecords(workspaceRef))
   expect(useTabStore.getState().tabs.filter((t) => t.promotionStage === 'publish')).toHaveLength(1)
 })
@@ -274,10 +294,69 @@ it('filters terminal records, copies only a verified URL and reads evidence by a
   await click('tbody button[title]')
   expect(writeText).toHaveBeenCalledWith(url)
   await click('tbody tr')
+  expect(find('tbody .submission-path').title).toBe(second.path)
+  expect(find('aside .submission-path').title).toBe(second.markdownPath)
   expect(find('aside').textContent).toContain('平台回读证据')
+  expect(find('aside summary').textContent).toContain('核验公开页 · 已完成')
+  expect(find('aside').textContent).toContain('投稿证据快照')
   await click('aside div button:last-child')
   expect(active().articlePublishing?.submission).toEqual(second)
 })
+
+it('follows a legacy task opened from records without inventing a submission or a CSDN conversation', async () => {
+  const legacy = { ...record(third, 'cancelled'), submission: undefined, title: '旧稿件' }
+  const snapshot = { affairs: [record(first, 'failed'), legacy] }
+  getSnapshot.mockResolvedValue({ success: true, data: snapshot })
+  await render(
+    <PublishingHistoryProvider workspaceRef={workspaceRef}>
+      <SubmissionSidebar workspaceRef={workspaceRef} onNewPublishing={vi.fn()} />
+      <Workbench />
+    </PublishingHistoryProvider>,
+  )
+  await click('button[aria-label="CSDN"]')
+  const row = publishingHistory(snapshot as unknown as WebAffairProjectSnapshot).tasks.find(
+    (r) => r.id === legacy.id,
+  )!
+  await act(async () => openSubmission(workspaceRef, row))
+  expect(find('.submission-platforms [aria-pressed=true]').getAttribute('aria-label')).toBe('知乎')
+  expect(find('.article-publishing-history-row small').textContent?.trim()).not.toMatch(/^·/)
+  expect(find('.article-publishing-header .submission-path').title).toBe(third.markdownPath)
+  expect(useAgentStore.getState().conversations[chat()].title).toBe('知乎 · 旧稿件')
+  expect(active().articlePublishing?.submission).toBeUndefined()
+  expect(startTask).not.toHaveBeenCalled()
+})
+
+it('offers to reopen the pending tab when selecting its body instead of the folder', async () => {
+  getSnapshot.mockResolvedValue({ success: true, data: { affairs: [] } })
+  const single = { ...first, key: 'submission-' + 'e'.repeat(64), path: first.markdownPath }
+  openSubmission(workspaceRef, single)
+  const id = active().id
+  await render(
+    <PublishingHistoryProvider workspaceRef={workspaceRef}>
+      <SubmissionSidebar workspaceRef={workspaceRef} onNewPublishing={vi.fn()} />
+    </PublishingHistoryProvider>,
+  )
+  await click('.submission-choices button')
+  expect(find('.submission-open').textContent).toMatch(/^打开/)
+  await click('.submission-open')
+  expect(active().id).toBe(id)
+  expect(useTabStore.getState().tabs).toHaveLength(1)
+})
+it('synchronizes the archive summary with the records table and resets all filters', async () => {
+  openRecords(workspaceRef)
+  await render(
+    <PublishingHistoryProvider workspaceRef={workspaceRef}>
+      <SubmissionSidebar workspaceRef={workspaceRef} onNewPublishing={vi.fn()} />
+      <SubmissionRecords />
+    </PublishingHistoryProvider>,
+  )
+  await click('.submission-summary button:nth-child(2)')
+  expect((find('[aria-label="按状态筛选"]') as HTMLSelectElement).value).toBe('published')
+  expect(container.querySelectorAll('tbody tr')).toHaveLength(1)
+  await click('.submission-summary button:first-child')
+  expect(container.querySelectorAll('tbody tr')).toHaveLength(2)
+})
+
 it('keeps result unknown read-only and separates phone self-report from verified publication', async () => {
   const rows = publishingHistory({
     affairs: [
@@ -303,6 +382,11 @@ it('keeps result unknown read-only and separates phone self-report from verified
   expect(find('.article-publishing-footer').textContent).toContain('只读核查')
   expect(container.querySelectorAll('.article-publishing-footer button')).toHaveLength(1)
   expect(find('.article-publishing-retry-review')).toBeNull()
+  await click('.article-publishing-footer button')
+  expect(find('.article-publishing-alert.error').textContent).toContain('原账号已移除')
+  await click('.article-publishing-header .article-publishing-actions button:nth-child(2)')
+  expect(window.cclinkStudio.webResources.resolveLaunch).toHaveBeenCalledTimes(2)
+  expect(find('.article-publishing-alert.error').textContent).toContain('原账号已移除')
   await act(async () => openSubmission(workspaceRef, phone))
   expect(container.textContent).toContain('Android 真机')
   expect(container.textContent).not.toContain('保存并开始执行')
@@ -417,14 +501,119 @@ it('routes a fresh finalization and a later re-selection through the same verifi
   expect(find('.submission-files strong').title).toBe('/demo/宣发稿件/掘金/联测')
   await click('.submission-open')
   const tab = active()
+  expect(tab.title).toBe('掘金投稿 · 联测')
   expect(tab.articlePublishing?.submission).toMatchObject({
     platform: 'juejin',
     markdownPath: '/demo/宣发稿件/掘金/联测/正文.md',
   })
+  expect(find('.article-publishing-history-row').textContent).toContain('未提交')
+  await click('[aria-label="知乎"]')
+  expect(find('.submission-files')).toBeNull()
+  expect(find('.submission-open')).toBeNull()
+  await click('[aria-label="掘金"]')
+  expect(find('.submission-files strong').title).toBe('/demo/宣发稿件/掘金/联测')
   await click('[aria-label="知乎"]')
   await click('#send')
   await click('.submission-open')
   expect(active().id).toBe(tab.id)
   expect(useTabStore.getState().tabs).toHaveLength(1)
   expect(startTask).not.toHaveBeenCalled()
+})
+
+it('shares one live snapshot across the platform dot, queue and records including out-of-order refreshes', async () => {
+  await render(
+    <PublishingHistoryProvider workspaceRef={workspaceRef}>
+      <SubmissionSidebar workspaceRef={workspaceRef} onNewPublishing={vi.fn()} />
+      <SubmissionRecords />
+    </PublishingHistoryProvider>,
+  )
+  expect(getSnapshot).toHaveBeenCalledOnce()
+  await click('button[aria-label="CSDN"]')
+  let resolve!: () => void
+  getSnapshot.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = () => done({ success: true, data: { affairs: listed() } })
+      }),
+  )
+  const old = changed()
+  for (const [status, pending, terminal] of [
+    ['waiting-human', true, false],
+    ['result-unknown', true, false],
+    ['failed', true, true],
+    ['cancelled', false, true],
+    ['published', false, true],
+  ] as const) {
+    getSnapshot.mockResolvedValue({ success: true, data: { affairs: [record(first, status)] } })
+    await act(async () => changed())
+    expect(!!find('button[aria-label="CSDN"] [role=status]')).toBe(pending)
+    expect(find('.submission-segments').textContent).toContain('进行中 (' + Number(!terminal) + ')')
+    expect(find('.submission-segments').textContent).toContain(
+      '投稿记录 (' + Number(terminal) + ')',
+    )
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(Number(terminal))
+  }
+  await act(async () => {
+    resolve()
+    await old
+  })
+  expect(container.querySelectorAll('tbody tr')).toHaveLength(1)
+  expect(find('.submission-platforms [role=status]')).toBeNull()
+})
+
+it('shows a changed original and disables the frozen submission after returning to the tab', async () => {
+  const saved = record(first, 'draft')
+  Object.assign(saved.articlePublishing.source, { hash: 'a'.repeat(64), size: 12, modifiedAt: 1 })
+  getSnapshot.mockResolvedValue({ success: true, data: { affairs: [saved] } })
+  const check = vi.spyOn(window.cclinkStudio.articlePublishing, 'inspectSource')
+  check.mockResolvedValue({
+    success: true,
+    data: {
+      title: '标题',
+      summary: '',
+      assets: [],
+      warnings: [],
+      blockers: [],
+      source: {
+        markdownPath: first.markdownPath,
+        hash: 'b'.repeat(64),
+        size: 12,
+        modifiedAt: 1,
+      },
+    },
+  })
+  openSubmission(
+    workspaceRef,
+    publishingHistory({ affairs: [saved] } as unknown as WebAffairProjectSnapshot).tasks[0],
+  )
+  await render(<Workbench />)
+  expect(container.textContent).toContain('原稿已变化')
+  expect((find('.article-publishing-footer button.primary') as HTMLButtonElement).disabled).toBe(
+    true,
+  )
+  expect(startTask).not.toHaveBeenCalled()
+})
+
+it('captures and rehydrates a pending submission before the first affair exists', () => {
+  openSubmission(workspaceRef, third)
+  const tab = active()
+  const entry = captureClosedTabEntry(tab, 0, undefined)
+  expect(entry?.snapshot?.articlePublishing).toEqual({ submission: third, affairId: null })
+  const batches = normalizeRecentlyClosedSection(
+    JSON.parse(
+      JSON.stringify({
+        version: 1,
+        batches: [
+          {
+            id: 'test',
+            reason: 'close',
+            closedAt: 123,
+            entries: [entry],
+            activeTabIdBefore: tab.id,
+          },
+        ],
+      }),
+    ),
+  )
+  expect(batches[0].entries[0].snapshot?.articlePublishing).toEqual(tab.articlePublishing)
 })

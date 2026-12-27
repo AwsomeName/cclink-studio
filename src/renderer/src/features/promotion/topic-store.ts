@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { createStore, useStore } from 'zustand'
 import type { LocalWorkspaceRef } from '@shared/workspace-ref'
 import type { TopicCommand, TopicFeature, TopicSnapshot } from '@shared/promotion-topics'
+import { scheduledWritingId } from '@shared/promotion-writing'
 import { selectScheduledWriting } from './writing-store'
 import { isWorkspaceTargetCurrent } from '../../stores/workspace-store'
 import {
@@ -10,7 +11,7 @@ import {
   topicSourceEvent,
   type TopicSource,
 } from './asset-library'
-import { createPromotionProjection } from './promotion-store'
+import { createPromotionProjection, watchPromotionFiles } from './promotion-store'
 
 export const topicViews = { daily: '今日自动出题', scheduled: '已排期主题', calendar: '排期日历' }
 export function topicAssetLabel(feature?: TopicFeature) {
@@ -41,6 +42,7 @@ function createTopicStore(ref: LocalWorkspaceRef, generation: number, ownerRevis
   let cleanup: (() => void) | undefined
   let sequence = 0
   let pendingRead = false
+  let backgroundRead = false
   const active = () => isWorkspaceTargetCurrent({ ref, generation, ownerRevision })
   return createStore<State>((set, get) => ({
     view: 'daily',
@@ -59,13 +61,20 @@ function createTopicStore(ref: LocalWorkspaceRef, generation: number, ownerRevis
     },
     run: async (command) => {
       if (!active()) return false
-      if (get().busy) {
+      // File events can arrive between pointerdown and click. Keep the editor live
+      // during refresh. A write supersedes the read and returns its own full snapshot.
+      if (get().busy || (backgroundRead && command.type === 'read')) {
         if (command.type === 'read') pendingRead = true
         return false
       }
       const request = ++sequence
       const source = get().source
-      set({ busy: command.type, error: undefined, message: undefined })
+      backgroundRead = command.type === 'read' && !!get().data
+      set({
+        busy: backgroundRead ? undefined : command.type,
+        error: undefined,
+        ...(command.type !== 'read' && { message: undefined }),
+      })
       try {
         const response = await window.cclinkStudio.promotionTopics.command(ref.path, command)
         if (!active() || request !== sequence || (get().source && source !== get().source))
@@ -73,6 +82,7 @@ function createTopicStore(ref: LocalWorkspaceRef, generation: number, ownerRevis
         if (!response.ok) throw Error(response.message)
         const data = response.data
         const patch: Partial<State> = { data }
+        if (!data.scheduled.some((t) => t.id === get().selected)) patch.selected = undefined
         if (command.type === 'adopt') {
           const item = data.scheduled.find((item) => item.id === command.id)
           patch.selected = item?.id
@@ -96,10 +106,14 @@ function createTopicStore(ref: LocalWorkspaceRef, generation: number, ownerRevis
         return true
       } catch (e) {
         if (active() && request === sequence)
-          set({ error: e instanceof Error ? e.message : String(e) })
+          set({
+            ...(command.type === 'read' && { data: undefined }),
+            error: e instanceof Error ? e.message : String(e),
+          })
         return false
       } finally {
         if (request === sequence) {
+          backgroundRead = false
           set({ busy: undefined })
           if (pendingRead) {
             pendingRead = false
@@ -133,6 +147,9 @@ function createTopicStore(ref: LocalWorkspaceRef, generation: number, ownerRevis
         }
         window.addEventListener(topicSourceEvent, onSource)
         receive()
+        const unwatch = watchPromotionFiles(ref, (changes) => {
+          if (changes.has('assets') || changes.has('schedule')) refresh()
+        })
         const off = window.cclinkStudio.promotionTopics?.onChanged((path) => {
           if (path === ref.path) refresh()
         })
@@ -147,10 +164,12 @@ function createTopicStore(ref: LocalWorkspaceRef, generation: number, ownerRevis
         window.addEventListener('focus', roll)
         cleanup = () => {
           off?.()
+          unwatch()
           window.removeEventListener(topicSourceEvent, onSource)
           window.removeEventListener('focus', roll)
           window.clearTimeout(midnight)
           sequence++
+          backgroundRead = false
           pendingRead = false
           set({ busy: undefined, creating: false })
         }
@@ -177,5 +196,11 @@ export function useTopicPlan(ref: LocalWorkspaceRef) {
     candidates: data?.candidates.filter(matches) ?? [],
     scheduled: data?.scheduled.filter(matches) ?? [],
   }
+}
+// Writing must use the whole plan, even when S02 is filtered to one feature.
+export function useWritingPlan(ref: LocalWorkspaceRef) {
+  const { data, open } = useTopicPlan(ref)
+  const scheduled = new Map(data?.scheduled.map((t) => [scheduledWritingId(t.id), t]))
+  return { scheduled, open }
 }
 export type TopicState = ReturnType<typeof useTopicPlan> & { data: TopicSnapshot }

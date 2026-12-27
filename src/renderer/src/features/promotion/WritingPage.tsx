@@ -21,7 +21,8 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
 import { PlatformBadge, origin } from './WritingSidebar'
 import { useWritingAgent } from './writing-agent'
-import { editWriting, topicStatus, useWriting } from './writing-store'
+import { useWritingPlan } from './topic-store'
+import { editWriting, topicProgress, useWriting } from './writing-store'
 import './writing.css'
 
 export function WritingPage() {
@@ -38,6 +39,7 @@ export function WritingPage() {
 }
 function Page({ tab, workspaceRef: ref }: { tab: Tab; workspaceRef: LocalWorkspaceRef }) {
   const { index, refresh, error, path, packet, choose, topicId } = useWriting(ref)
+  const { scheduled } = useWritingPlan(ref)
   const committing = useWorkspaceStore((s) => s.committing)
   const w = tab.writing
   const initial = useRef(w)
@@ -62,6 +64,7 @@ function Page({ tab, workspaceRef: ref }: { tab: Tab; workspaceRef: LocalWorkspa
         <div className="pw-grid">
           {index?.topics.map((topic) => {
             const drafts = index.drafts.filter((d) => d.topicId === topic.id)
+            const progress = topicProgress(drafts, scheduled.get(topic.id)?.platforms)
             return (
               <button
                 key={topic.id}
@@ -70,7 +73,7 @@ function Page({ tab, workspaceRef: ref }: { tab: Tab; workspaceRef: LocalWorkspa
               >
                 <div className="pw-row">
                   <strong>{origin(topic)}</strong>
-                  <small>{topicStatus(drafts)}</small>
+                  <small>{progress.status}</small>
                 </div>
                 <h2>{topic.title}</h2>
                 <small>{topic.featureFolder ?? '未关联功能'}</small>
@@ -79,7 +82,7 @@ function Page({ tab, workspaceRef: ref }: { tab: Tab; workspaceRef: LocalWorkspa
                     <PlatformBadge key={manuscriptPath(d)} id={d.platformId} />
                   ))}
                   {drafts.length
-                    ? drafts.filter((d) => d.final).length + '/' + drafts.length + ' 定稿'
+                    ? progress.done + '/' + progress.total + ' 定稿'
                     : '从左栏新增平台'}
                 </div>
               </button>
@@ -127,7 +130,7 @@ function Editor({
   const { busy, error, save, refresh, point, node, caret, index } = useWriting(ref)
   const agentError = useWritingAgent(ref, tab.id, w, topic.title, packet.conversationId)
   const area = useRef<HTMLTextAreaElement>(null)
-  const [confirm, setConfirm] = useState(false)
+  const [confirmedBody, setConfirmedBody] = useState<string>()
   const platform = platforms[w.platformId]
   const body = w.body?.content ?? packet.body.content
   const source = w.outline?.content ?? packet.outline.content
@@ -135,7 +138,7 @@ function Editor({
   const inOutline = w.mode === 'outline'
   const edit = (mode: WritingMode, value: string) => editWriting(tab.id, mode, value, packet[mode])
   const switchMode = (mode: WritingMode) => {
-    setConfirm(false)
+    setConfirmedBody(undefined)
     useTabStore.getState().updateWriting(tab.id, (current) => ({ ...current, mode }))
   }
   const generate = () => {
@@ -182,7 +185,7 @@ function Editor({
             title={!body.trim() ? '请先填写正文' : undefined}
             onClick={() => void save(tab, true)}
           >
-            定稿并送入【{platform.name}】投稿管理
+            定稿并送入【{platform.name}】投稿管理 →
           </button>
         </div>
         {(error || agentError) && <div role="alert">{error || agentError}</div>}
@@ -213,7 +216,7 @@ function Editor({
         })}
       </header>
       <div className="pw-scroll">
-        <fieldset disabled={busy} className="pw-sheet">
+        <fieldset disabled={busy} className="pw-sheet" data-writing-tab-id={tab.id}>
           <small>{platform.style}</small>
           {inOutline ? (
             outline ? (
@@ -250,10 +253,10 @@ function Editor({
           )}
           {inOutline && outline && (
             <div className="pw-sync">
-              {confirm ? (
+              {confirmedBody === body ? (
                 <>
-                  <span>正文已有内容。替换后需保存才会写入文件。</span>
-                  <button onClick={() => setConfirm(false)}>取消</button>
+                  <span>正文已有内容，替换将丢弃当前正文中的手写内容。保存后才会写入文件。</span>
+                  <button onClick={() => setConfirmedBody(undefined)}>取消</button>
                   <button className="pw-primary" onClick={generate}>
                     替换正文框架
                   </button>
@@ -261,21 +264,32 @@ function Editor({
               ) : (
                 <button
                   className="pw-primary"
-                  onClick={() => (body.trim() ? setConfirm(true) : generate())}
+                  onClick={() => (body.length ? setConfirmedBody(body) : generate())}
                 >
-                  按大纲{body.trim() ? '同步' : '生成'}正文框架并切至正文模式 →
+                  按大纲{body.length ? '同步' : '生成'}正文框架并切至正文模式 →
                 </button>
               )}
             </div>
           )}
           <footer>
             <div className="pw-row">
-              <strong>稿件文件夹</strong>
+              <strong>稿件文件夹 · {packet.files.length} 个文件</strong>
               <small>{manuscriptPath(w)}/</small>
             </div>
             <div className="pw-row">
               {packet.files.map((name) => (
-                <span className="pw-chip" key={name}>
+                <span
+                  className="pw-chip"
+                  data-kind={
+                    name === writingFiles.outline
+                      ? 'outline'
+                      : name === writingFiles.body
+                        ? 'body'
+                        : 'media'
+                  }
+                  key={name}
+                  title={name === writingFiles.outline ? '仅用于写作规划' : name}
+                >
                   {name}
                 </span>
               ))}

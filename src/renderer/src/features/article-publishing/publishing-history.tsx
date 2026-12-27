@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import type { WebAffairProjectSnapshot } from '@shared/web-affairs/web-affair-types'
 
@@ -21,8 +21,9 @@ export interface PublishingRow {
   phone?: string
 }
 
+export const recordStatuses = ['published', 'failed', 'cancelled', 'unverified'] as const
 export function isTerminal(row: PublishingRow) {
-  return ['cancelled', 'published', 'failed', 'unverified'].includes(row.status)
+  return recordStatuses.some((status) => status === row.status)
 }
 export function needsAttention({ status }: PublishingRow) {
   return ['waiting-human', 'result-unknown', 'failed', 'interrupted'].includes(status)
@@ -76,7 +77,7 @@ export function publishingHistory(snapshot: WebAffairProjectSnapshot) {
 }
 
 export function submissionTitle(ref: SubmissionRef) {
-  return articlePublishingPlatformLabel(ref.platform) + ' · ' + ref.path.split(/[\\/]/u).at(-1)
+  return articlePublishingPlatformLabel(ref.platform) + '投稿 · ' + ref.path.split(/[\\/]/u).at(-1)
 }
 export function publishingHistoryTab(workspaceRef: WorkspaceRef, row: PublishingRow) {
   const base = runningAffairTab(workspaceRef, {
@@ -120,53 +121,64 @@ export function PublishingHistoryProvider({
   return <HistoryContext.Provider value={history}>{children}</HistoryContext.Provider>
 }
 
-// The workbench can stay mounted after the sidebar goes away. Only the records page
-// retains the selected affair's evidence, the sidebar keeps lightweight projections.
+// The workbench and sidebar are separate React subtrees. Share one immutable
+// projection per activation, and discard it when the last reader leaves.
+type Projection = History & { snapshot?: WebAffairProjectSnapshot }
+function historySource(workspaceRef: WorkspaceRef | null) {
+  const listeners = new Set<() => void>()
+  let state: Projection = {}
+  let unsubscribe: (() => void) | undefined
+  let request = 0
+  const publish = (next: Projection) => {
+    state = next
+    for (const notify of listeners) notify()
+  }
+  const refresh = async () => {
+    if (!listeners.size || workspaceRef?.kind !== 'local') return
+    const ticket = ++request
+    try {
+      unsubscribe ??= window.cclinkStudio.webAffairs.onChanged(refresh)
+      const result = await window.cclinkStudio.webAffairs.getSnapshot({ workspaceRef })
+      if (ticket !== request) return
+      if (!result.success) throw Error(result.error.message)
+      publish({ ...publishingHistory(result.data), snapshot: result.data })
+    } catch (error) {
+      if (ticket === request)
+        publish({ error: error instanceof Error ? error.message : String(error), retry: refresh })
+    }
+  }
+  return {
+    get: () => state,
+    subscribe(notify: () => void) {
+      listeners.add(notify)
+      if (listeners.size === 1) void refresh()
+      return () => {
+        listeners.delete(notify)
+        if (!listeners.size) {
+          request++
+          unsubscribe?.()
+          unsubscribe = undefined
+          state = {}
+        }
+      }
+    },
+  }
+}
+const sources = new WeakMap<WorkspaceRef, ReturnType<typeof historySource>>()
+const empty = historySource(null)
 export function usePublishingSnapshot(
   workspaceRef: WorkspaceRef | null,
   selectedId?: string,
 ): History & { selected?: WebAffairProjectSnapshot['affairs'][number] } {
-  const [history, setHistory] = useState<
-    History & { workspaceRef: WorkspaceRef; selected?: WebAffairProjectSnapshot['affairs'][number] }
-  >()
-  const [attempt, retry] = useState(0)
-  useEffect(() => {
-    setHistory((old) =>
-      old && old.workspaceRef === workspaceRef ? { ...old, selected: undefined } : undefined,
-    )
-    if (workspaceRef?.kind !== 'local') return
-    let request = 0
-    const failed = (error: unknown) =>
-      setHistory({
-        workspaceRef,
-        error: error instanceof Error ? error.message : String(error),
-        retry: () => retry((n) => n + 1),
-      })
-    const refresh = async () => {
-      const current = ++request
-      try {
-        const result = await window.cclinkStudio.webAffairs.getSnapshot({ workspaceRef })
-        if (current !== request) return
-        if (!result.success) throw new Error(result.error.message)
-        setHistory({
-          workspaceRef,
-          ...publishingHistory(result.data),
-          selected: selectedId ? result.data.affairs.find((a) => a.id === selectedId) : undefined,
-        })
-      } catch (error) {
-        if (current === request) failed(error)
-      }
-    }
-    try {
-      const unsubscribe = window.cclinkStudio.webAffairs.onChanged(refresh)
-      void refresh()
-      return () => {
-        request++
-        unsubscribe()
-      }
-    } catch (error) {
-      failed(error)
-    }
-  }, [workspaceRef, attempt, selectedId])
-  return history && history.workspaceRef === workspaceRef ? history : {}
+  let source = workspaceRef ? sources.get(workspaceRef) : empty
+  if (!source && workspaceRef) {
+    source = historySource(workspaceRef)
+    sources.set(workspaceRef, source)
+  }
+  const { subscribe, get } = source ?? empty
+  const { snapshot, ...history } = useSyncExternalStore(subscribe, get)
+  return {
+    ...history,
+    selected: selectedId ? snapshot?.affairs.find((a) => a.id === selectedId) : undefined,
+  }
 }

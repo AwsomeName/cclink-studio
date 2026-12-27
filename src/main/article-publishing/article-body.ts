@@ -1,13 +1,17 @@
 import { finalDraftBody } from '../../shared/article-publishing/final-draft'
-import { readFile, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { readFile, lstat } from 'node:fs/promises'
 import MarkdownIt from 'markdown-it'
 import type { ArticlePublishingState } from '../../shared/article-publishing/article-publishing-types'
 
 async function readFrozenMarkdown(state: ArticlePublishingState): Promise<string> {
-  const info = await stat(state.source.markdownPath)
-  if (info.size !== state.source.size || info.mtimeMs !== state.source.modifiedAt)
+  const info = await lstat(state.source.markdownPath)
+  if (!info.isFile() || info.size !== state.source.size || info.mtimeMs !== state.source.modifiedAt)
     throw new Error('原 Markdown 已变化，不能填写冻结任务')
-  return readFile(state.source.markdownPath, 'utf8')
+  const bytes = await readFile(state.source.markdownPath)
+  if (state.source.hash && createHash('sha256').update(bytes).digest('hex') !== state.source.hash)
+    throw Error('原 Markdown 已变化，不能填写冻结任务')
+  return bytes.toString('utf8')
 }
 
 /** Frozen source + observed image URLs, never Agent-authored replacement HTML. */

@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto'
-import { lstat, opendir, realpath } from 'node:fs/promises'
+import { constants, lstat, open, opendir, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { writingFiles } from '../../shared/promotion-writing'
+import {
+  PHONE_DELIVERY_MAX_BYTES,
+  PHONE_DELIVERY_MAX_FILES,
+  isPhoneDeliveryImage,
+} from '../../shared/ipc/android-phone-apps'
 import { assetKind } from '../../shared/promotion-assets'
 import {
   isManuscript,
@@ -14,6 +19,7 @@ import { resolveSafeSubdir } from '../fs/product-fs-guard'
 function segments(root: string, target: string) {
   const rel = relative(root, target)
   if (
+    !isAbsolute(target) ||
     !rel ||
     isAbsolute(rel) ||
     rel.split(sep).includes('..') ||
@@ -27,14 +33,45 @@ function segments(root: string, target: string) {
 export async function checkedManuscriptFile(root: string, target: string) {
   const parts = segments(root, target)
   const name = parts.pop()!
-  const dir = await resolveSafeSubdir(root, parts, false)
+  // macOS may expose the same workspace as /var and /private/var. Resolve only the trusted root.
+  const canonicalRoot = await realpath(root)
+  const dir = await resolveSafeSubdir(canonicalRoot, parts, false)
   if (!dir) throw Error('稿件目录不存在')
   const path = join(dir, name)
   const stat = await lstat(path)
   if (stat.isSymbolicLink() || !stat.isFile()) throw Error('稿件不允许符号链接或特殊文件')
   const canonical = await realpath(path)
-  segments(root, canonical)
+  segments(canonicalRoot, canonical)
   return { path: canonical, size: stat.size }
+}
+
+// Bind the ordered phone upload to the bytes reviewed in Studio. A replacement
+// can have the same path, file size and modification time.
+export async function phoneMaterialsHash(root: string, paths: string[], reviewedBody?: string) {
+  if (!paths.length || paths.length > PHONE_DELIVERY_MAX_FILES) throw Error('手机投递素材数量无效')
+  const digest = createHash('sha256')
+  let total = 0
+  for (const [index, target] of paths.entries()) {
+    if (index && !isPhoneDeliveryImage(target)) throw Error('手机投递仅支持正文和图片')
+    const { path, size } = await checkedManuscriptFile(root, target)
+    if (total + size > PHONE_DELIVERY_MAX_BYTES) throw Error('素材总大小超过 50MB')
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    const hash = createHash('sha256')
+    try {
+      for await (const chunk of file.createReadStream({ autoClose: false })) {
+        total += chunk.length
+        if (total > PHONE_DELIVERY_MAX_BYTES) throw Error('素材总大小超过 50MB')
+        hash.update(chunk)
+      }
+    } finally {
+      await file.close()
+    }
+    const content = hash.digest('hex')
+    if (index === 0 && reviewedBody && reviewedBody !== content)
+      throw Error('原稿已变化，请重新核对')
+    digest.update(JSON.stringify([relative(root, path), content]))
+  }
+  return digest.digest('hex')
 }
 
 export async function inspectManuscript(

@@ -197,6 +197,7 @@ it.each(['promotion', 'files'])(
   async (panel) => {
     await act(async () => root.render(<Shell />))
     await click(`[data-capability="${panel}"]`)
+    if (panel === 'promotion') await stage(3)
     await click('.file-tree-item.file')
     expect(useFsStore.getState().selectedPath).toBe('/demo/README.md')
     await act(async () => createOperationsDraft())
@@ -228,6 +229,7 @@ it.each(['promotion', 'files'])(
 it('keeps a newer explicit selection while a draft is waiting for its directory', async () => {
   await act(async () => root.render(<Shell />))
   await click(entry)
+  await stage(3)
   await act(async () => createOperationsDraft())
   await click('.file-tree-item[title="/demo/docs"]')
   await act(async () => {
@@ -242,6 +244,7 @@ it('keeps a newer explicit selection while a draft is waiting for its directory'
 it('uses the sidebar context target for pointer and keyboard, preserving file row menus', async () => {
   await act(async () => root.render(<Shell />))
   await click(entry)
+  await stage(3)
   const sidebar = find('.promotion-sidebar')
   const header = find('.promotion-sidebar .sidebar-header-title')
   const row = find('.file-tree-item.file')
@@ -272,16 +275,19 @@ it('uses the sidebar context target for pointer and keyboard, preserving file ro
   }
 })
 
-it('switches all five stages, project navigation and the shared file tree without changing the editor', async () => {
+it('switches the four stages, project navigation and the shared file tree without changing the editor', async () => {
   await act(async () => root.render(<Shell />))
   const editor = active()
   await click(entry)
   expect(
     [...container.querySelectorAll('.promotion-stages button')].map((b) => b.textContent),
-  ).toEqual(['1选题与排期', '2稿件', '3发布', '4素材与产品资料', '5效果与 SEO/GEO 洞察'])
+  ).toEqual(['1素材与产品资料库', '2选题与排期', '3主题多平台写稿', '4分平台投稿管理'])
+  expect(useUIStore.getState().promotionStage).toBe('assets')
+  expect(find('.pa-side')).toBeTruthy()
+  await stage(3)
   expect(find('.file-tree').textContent).toContain('稿.markdown')
   expect(find('.file-tree').textContent).not.toMatch(/index.ts|cover.png|任务.work.md/)
-  for (const n of [1, 2, 3, 4, 5]) {
+  for (const n of [1, 2, 3, 4]) {
     await stage(n)
     expect(find(`.promotion-stages button:nth-child(${n})`).getAttribute('aria-pressed')).toBe(
       'true',
@@ -291,39 +297,18 @@ it('switches all five stages, project navigation and the shared file tree withou
   await click(entry)
   expect(useUIStore.getState().activePanel).toBe('workspace-home')
   await click(entry)
-  expect(useUIStore.getState().promotionStage).toBe('insights')
+  expect(useUIStore.getState().promotionStage).toBe('publish')
   await click('[aria-label="切回项目文件树"]')
   expect(find('.file-tree').textContent).toContain('index.ts')
   expect(active()).toBe(editor)
   await click(entry)
-  await stage(2)
+  await stage(3)
   await click('.file-tree-children .file-tree-item.file')
   expect(active()).toMatchObject({ type: 'editor', filePath: '/demo/docs/稿.markdown' })
   await click('[data-capability="files"]')
   await click('.file-tree-children .file-tree-item.file')
   expect(useTabStore.getState().tabs).toHaveLength(2)
   expect(useTabStore.getState().tabs).toContainEqual(editor)
-})
-
-it('opens one information tab per unavailable stage only on request, alongside the original editor', async () => {
-  await act(async () => root.render(<Shell />))
-  await click(entry)
-  for (const n of [1, 4]) {
-    await stage(n)
-    expect(find('.promotion-info')).toBeNull()
-  }
-  await stage(5)
-  for (let i = 0; i < 2; i++) {
-    expect(find('.promotion-info').textContent).toContain('暂未')
-    await click('.promotion-info button')
-    expect(find('.promotion-page h1').textContent).toBe(active()?.title)
-    expect(find('.promotion-page button')).toBeNull()
-  }
-  expect(useTabStore.getState().tabs.map((tab) => tab.promotionStage)).toEqual([
-    undefined,
-    'insights',
-  ])
-  expect(active()?.promotionStage).toBe('insights')
 })
 
 it('counts only actionable article executions, updates from WebAffair and opens real publishing tabs', async () => {
@@ -344,7 +329,7 @@ it('counts only actionable article executions, updates from WebAffair and opens 
   await act(async () => root.render(<Shell />))
   expect(find(badge).textContent).toBe('4')
   await click(entry)
-  await stage(3)
+  await stage(4)
   expect(find('.promotion-stages .activity-bar-badge').textContent).toBe('4')
   expect(getSnapshot).toHaveBeenCalledTimes(1)
   await click('.article-publishing-history-row')
@@ -406,17 +391,72 @@ it('drops out-of-order changes and late results from the previous workspace', as
 async function enterTopics() {
   await act(async () => root.render(<Shell />))
   await click(entry)
-  await stage(1)
+  await stage(2)
   expect(active()?.type).toBe('editor')
   await press('今日自动出题', '.topic-side nav button')
   expect(active()?.promotionStage).toBe('topics')
 }
+
+it('sends a single generation request on rapid clicks and ignores its late reply after a switch', async () => {
+  await enterTopics()
+  let finish!: () => void
+  topics.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(reply({ ...snapshotPlan(), candidates: [] }))
+      }),
+  )
+  const generate = byText('.topic-page button', '立即生成今日题目')
+  await act(async () => {
+    for (let i = 0; i < 8; i++) generate.click()
+  })
+  expect(topics.mock.calls.filter(([, cmd]) => cmd.type === 'generate')).toHaveLength(1)
+  await act(async () => {
+    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/other') })
+  })
+  await act(async () => finish())
+  expect(topics.mock.calls.filter(([, cmd]) => cmd.type === 'generate')).toHaveLength(1)
+  expect(find('.topic-count')?.textContent).not.toBe('0')
+})
+
+it('lets a platform edit supersede a background plan refresh without disabling the checkbox', async () => {
+  const scheduled = { ...candidate, status: 'ready' as const, date: '2026-12-30' }
+  const plan = { ...snapshotPlan(), candidates: [], scheduled: [scheduled] }
+  topics.mockResolvedValue(reply(plan))
+  await enterTopics()
+  await press('已排期主题', '.topic-side nav button')
+  let finish!: () => void
+  topics.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(reply(plan))
+      }),
+  )
+  await act(async () => topicChanged('/demo'))
+  const selector = '.topic-form input[type=checkbox]'
+  expect(find(selector).matches(':disabled')).toBe(false)
+  const platforms: ['掘金', '知乎'] = ['掘金', '知乎']
+  topics.mockResolvedValue(reply({ ...plan, scheduled: [{ ...scheduled, platforms }] }))
+  await click(selector)
+  expect(topics).toHaveBeenLastCalledWith('/demo', {
+    type: 'edit',
+    id: candidate.id,
+    date: scheduled.date,
+    platforms,
+  })
+  await act(async () => finish())
+  expect(find(selector).matches(':checked')).toBe(true)
+})
 
 it('keeps both selectors on one tab, reflects real command replies and carries a topic to manuscripts', async () => {
   const plan = snapshotPlan()
   await enterTopics()
   expect(find('.topic-count').textContent).toBe('2')
   expect(find('.topic-page').textContent).toContain('未调用模型')
+  expect(find('.topic-warning').textContent).toContain('不授予自动公开发布权限')
+  await click('.topic-card .topic-row:last-child button')
+  expect(container.querySelectorAll('.topic-card')).toHaveLength(1)
+  await press('全部功能', '.topic-side nav button')
   await press('预览', '.topic-side nav button')
   expect(container.querySelectorAll('.topic-card')).toHaveLength(1)
   await press('全部功能', '.topic-side nav button')
@@ -445,7 +485,7 @@ it('keeps both selectors on one tab, reflects real command replies and carries a
     platforms: edited.platforms,
   })
   await press('排期日历')
-  expect(find('.topic-warning').textContent).toContain('排期只做节奏提醒，不自动公开发布')
+  expect(find('.topic-warning').textContent).toContain('排期只做节奏提醒，不授予自动公开发布权限')
   expect(container.querySelectorAll('.topic-grid section')).toHaveLength(7)
   await press('月视图')
   expect(container.querySelectorAll('.topic-grid section')).toHaveLength(35)
@@ -468,11 +508,12 @@ it('keeps both selectors on one tab, reflects real command replies and carries a
   await press('去写各平台文案')
   expect(topics).toHaveBeenCalledWith('/demo', { type: 'handoff', id: 'first' })
   expect(useUIStore.getState().promotionStage).toBe('drafts')
-  expect(find('.topic-context').textContent).toMatch(/预览指南.*先看结果.*2027-01-01.*掘金.*知乎/)
+  expect(find('.topic-context').textContent).toMatch(/预览.*2027-01-01.*先看结果/)
+  expect(find('.pw-current').textContent).toContain('0/2 定稿')
   expect(active()?.promotionStage).toBe('drafts')
   expect(find('.pw-current').textContent).toContain('预览指南')
   expect(find('.pw-box').textContent).toContain('预览')
-  expect(find('.topic-actions').textContent).toContain('新建知乎稿件')
+  expect(find('.topic-actions [aria-label="新建知乎稿件"]')).toBeTruthy()
   expect(useTabStore.getState().tabs.map((t) => t.type)).toEqual([
     'editor',
     'promotion',
@@ -480,6 +521,24 @@ it('keeps both selectors on one tab, reflects real command replies and carries a
   ])
   await press('返回排期', '.topic-context button')
   expect(find('.topic-item').textContent).toContain('已转稿件')
+})
+
+it('locates the selected scheduled theme across months and can jump to the oldest overdue one', async () => {
+  const scheduled = [
+    { ...candidate, id: 'late', status: 'ready' as const, date: '2026-07-11' },
+    { ...candidate, id: 'future', status: 'ready' as const, date: '2027-03-08' },
+  ]
+  topics.mockResolvedValue(reply({ ...snapshotPlan(), scheduled }))
+  await enterTopics()
+  await press('已排期主题')
+  await click('.topic-item:last-child')
+  await press('在日历中查看')
+  expect(find('.topic-grid section[aria-label="2027-03-08"] button')).toBeTruthy()
+  await press('月视图')
+  await click('.topic-late')
+  expect(find('.topic-grid section[aria-label="2026-07-11"] button').textContent).toContain(
+    '已延期',
+  )
 })
 
 it('consumes a live library handoff once, filters both views and keeps the feature on generate and create', async () => {

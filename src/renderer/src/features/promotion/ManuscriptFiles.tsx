@@ -5,6 +5,7 @@ import type {
   SubmissionRef,
 } from '@shared/article-publishing/submission'
 import type { LocalWorkspaceRef } from '@shared/workspace-ref'
+import { getArticlePublishingFileDetails } from '../article-publishing/article-publishing-tab'
 import { openOriginal, openRecords, readManuscript } from './submission-navigation'
 import './submissions.css'
 
@@ -35,12 +36,14 @@ export function ManuscriptCard({
   platform,
   submission,
   onRefresh,
+  numbered,
 }: {
   workspaceRef: LocalWorkspaceRef
   markdownPath: string
   platform: ManuscriptPlatform
   submission?: SubmissionRef
   onRefresh?: () => void
+  numbered?: boolean
 }) {
   const [manuscript, setManuscript] = useState<Manuscript>()
   const [error, setError] = useState('')
@@ -70,7 +73,9 @@ export function ManuscriptCard({
   return (
     <section className="article-publishing-card submission-manuscript">
       <header>
-        <h2>本次投递稿件</h2>
+        <h2>
+          {numbered && '1. '}本次投递稿件{path !== markdownPath && '文件夹'}
+        </h2>
         <div className="article-publishing-actions">
           <button
             type="button"
@@ -92,7 +97,9 @@ export function ManuscriptCard({
           </button>
         </div>
       </header>
-      <p>{path}</p>
+      <p className="submission-path" title={path}>
+        {getArticlePublishingFileDetails(path, workspaceRef.path).workspaceRelativePath ?? path}
+      </p>
       {error ? (
         <div className="article-publishing-error" role="alert">
           {error}

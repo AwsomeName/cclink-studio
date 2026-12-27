@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { topicPlanSchema } from '../../shared/promotion-topics'
+import { verifyPromotionAsset } from './promotion-assets'
 import { ASSET_LIBRARY } from '../../shared/promotion-assets'
 import {
   manuscriptPath,
@@ -37,6 +39,8 @@ const conflict = (name: string) =>
   Object.assign(Error(name + ' 已在其他位置修改，请刷新后核对。'), { code: 'CONFLICT' })
 function schedule(content: string) {
   const value: unknown = JSON.parse(content)
+  // Versioned plans must pass the same validation as S02. Legacy lists are read-only.
+  if (isRecord(value) && 'version' in value) topicPlanSchema.parse(value)
   const rows = isRecord(value)
     ? (value.scheduled ?? value.scheduledTopics ?? value.topics ?? value.themes)
     : value
@@ -132,11 +136,24 @@ export async function runPromotionWriting(
     return await withFeatureLock(join(root, manuscriptRoot), async (): Promise<WritingResult> => {
       current()
       const snapshot = await optional(indexName)
-      const index: WritingIndex = snapshot
-        ? writingIndexSchema.parse(JSON.parse(snapshot.content))
-        : { version: 1, topics: [], drafts: [] }
+      let index: WritingIndex = { version: 1, topics: [], drafts: [] }
+      if (snapshot) {
+        try {
+          index = writingIndexSchema.parse(JSON.parse(snapshot.content))
+        } catch {
+          throw Error('宣发/写稿.json 损坏或版本不支持。已保留原文件，请检查后重试。')
+        }
+      }
       // Scheduled topics are read-only. Keep a fallback only for ones that already own a folder.
-      const topics = new Map(index.topics.map((t) => [t.id, t]))
+      const topics = new Map<string, WritingTopic>()
+      const owners = new Set(index.drafts.map((d) => d.topicId))
+      for (const topic of index.topics) {
+        if (!topic.scheduled) topics.set(topic.id, topic)
+        else if (owners.has(topic.id)) {
+          // A removed schedule no longer supplies a date, but never orphan the user's files.
+          topics.set(topic.id, { ...topic, scheduled: false, date: undefined })
+        }
+      }
       let warning: string | undefined
       let selected: string | undefined
       try {
@@ -157,13 +174,10 @@ export async function runPromotionWriting(
             (t) => !t.scheduled || index.drafts.some((d) => d.topicId === t.id),
           ),
         })
+        const content = JSON.stringify(saved, null, 2) + '\n'
+        if (Buffer.byteLength(content) > limit) throw Error('写稿索引超过 8 MB，未保存。')
         await directory(['宣发'])
-        await write(
-          ['宣发'],
-          indexName,
-          JSON.stringify(saved, null, 2) + '\n',
-          snapshot?.hash ?? null,
-        )
+        await write(['宣发'], indexName, content, snapshot?.hash ?? null)
       }
       const ok = (
         extra: Partial<Extract<WritingResult, { success: true }>> = {},
@@ -252,19 +266,28 @@ export async function runPromotionWriting(
         const feature = topics.get(draft.topicId)?.featureFolder
         if (feature?.normalize('NFC') !== featureFolder.normalize('NFC'))
           throw Error('关联功能已变化，请刷新')
-        const sourcePath = await file([ASSET_LIBRARY, featureFolder], name)
-        const { size, modifiedAt, createdAt } = await fs.stat(sourcePath)
-        if (revision !== [size, modifiedAt, createdAt].join('-')) throw conflict(name)
-        await file(parts, name)
-        const copy = await fs.copyEntry(
-          {
-            sourceWorkspacePath: workspacePath,
-            sourcePath,
-            targetWorkspacePath: workspacePath,
-            targetDirectory: join(workspacePath, ...parts),
-          },
-          current,
-        )
+        const copy = await withFeatureLock(join(root, ASSET_LIBRARY), async () => {
+          const sourcePath = await verifyPromotionAsset(
+            fs,
+            root,
+            workspacePath,
+            current,
+            featureFolder,
+            name,
+            revision,
+            command.outdated,
+          )
+          await file(parts, name)
+          return fs.copyEntry(
+            {
+              sourceWorkspacePath: workspacePath,
+              sourcePath,
+              targetWorkspacePath: workspacePath,
+              targetDirectory: join(workspacePath, ...parts),
+            },
+            current,
+          )
+        })
         inserted = basename(copy.destinationPath)
         packet.files.push(inserted)
       }

@@ -60,6 +60,11 @@ function activeShortcutScopes(target: EventTarget | null): Set<ShortcutScope> {
         ? getEmbeddedEditorSurface()
         : null
   const inEditor = surface?.isFocused?.() ?? false
+  const inManuscript =
+    tab.type === 'promotion' &&
+    tab.writing &&
+    target instanceof Element &&
+    target.closest<HTMLElement>('[data-writing-tab-id]')?.dataset.writingTabId === tab.id
   const inFind =
     target instanceof Element &&
     !!target.closest('.page-bar-find,.markdown-find-bar,.terminal-find-bar,.cm-search')
@@ -67,6 +72,7 @@ function activeShortcutScopes(target: EventTarget | null): Set<ShortcutScope> {
   if (
     isTextEditingTarget(target) &&
     !inEditor &&
+    !inManuscript &&
     !inFind &&
     !(target instanceof Element && surface && target.closest('.ProseMirror')) &&
     !web &&

@@ -6,6 +6,7 @@ import type {
   WebAffairWorkspaceScopeInput,
 } from '../../shared/web-affairs/web-affair-types'
 import {
+  captureForegroundWorkspace,
   registerTrustedIpcContract,
   type TrustedRendererGuard,
 } from '../ipc/trusted-renderer-guard'
@@ -93,10 +94,16 @@ export function registerWebAffairIpc(
   registerTrustedIpcContract(
     webAffairsIpcContracts.createAffair,
     trustedRendererGuard,
-    async (_event, input): Promise<WebAffairOperationResult<WebAffair>> =>
-      invokeScoped(input, getService, getWorkspaceStateService, (service, workspaceId) =>
-        service.createAffair(input, workspaceId),
-      ),
+    async (event, input): Promise<WebAffairOperationResult<WebAffair>> => {
+      const active = captureForegroundWorkspace(trustedRendererGuard, event)
+      const current = () => active(input.workspaceRef)
+      if (!current()) return workspaceRequired()
+      return invokeScoped(input, getService, getWorkspaceStateService, (service, workspaceId) =>
+        current()
+          ? service.createAffair(input, workspaceId, current)
+          : workspaceRequired<WebAffair>(),
+      )
+    },
   )
   registerTrustedIpcContract(
     webAffairsIpcContracts.createImageResearchAffair,

@@ -43,7 +43,7 @@
   outline: 1px solid var(--ink);
   outline-offset: -1px;
 }
-.pw :is(button[aria-pressed='true'], .pw-primary, .pw-current, .pw-ready[aria-current='true']) {
+.pw :is(button[aria-pressed='true'], .pw-primary, .pw-current) {
   background: var(--wash);
   border-color: var(--line);
   color: var(--ink);
@@ -159,12 +159,6 @@
 .pw-box .pa-play {
   width: 22px;
   height: 22px;
-}
-.pw-ready {
-  padding: 7px;
-  margin-top: 6px;
-  border: 1px solid var(--border-color);
-  border-radius: 5px;
 }
 .pw-overview {
   height: 100%;
@@ -360,4 +354,42 @@
   .pw-page header .pw-primary {
     margin-left: 0;
   }
+}
+.pw-side .topic-context {
+  margin-bottom: 6px;
+  padding: 4px 6px;
+  gap: 2px;
+}
+.pw-side .topic-context small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pw-side .topic-actions {
+  gap: 4px;
+  margin-block: 3px;
+}
+.pw-side .topic-actions button {
+  padding: 2px 6px;
+  border-color: var(--line);
+}
+.pw-modes {
+  display: inline-flex;
+  border: 1px solid var(--border-color);
+}
+.pw-modes button[aria-pressed='true'] {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.pw-sheet footer {
+  padding: 8px 12px;
+  gap: 4px;
+}
+.pw-chip[data-kind='outline'] {
+  color: var(--violet);
+  background: color-mix(in srgb, var(--violet) 12%, transparent);
+}
+.pw-chip[data-kind='media'] {
+  color: color-mix(in srgb, #29a372 70%, var(--text-primary));
+  background: color-mix(in srgb, #29a372 12%, transparent);
 }

@@ -23,7 +23,7 @@ function visibleDates(anchor: string, month: boolean) {
 
 export function TopicCalendar({ state, items }: { state: TopicState; items: ScheduledTopic[] }) {
   const { today } = state.data
-  const [browsing, setBrowsing] = useState<string>()
+  const [browsing, setBrowsing] = useState(() => items.find((t) => t.id === state.selected)?.date)
   const [month, setMonth] = useState(false)
   const [editing, setEditing] = useState<string>()
   const current = items.find((t) => t.id === editing)
@@ -41,9 +41,7 @@ export function TopicCalendar({ state, items }: { state: TopicState; items: Sche
   const late = items.filter((t) => t.date < today)
   return (
     <>
-      <div className="topic-notice topic-warning">
-        <strong>排期只做节奏提醒，不自动公开发布。</strong>点击主题可改期或调整目标平台。
-      </div>
+      <small>点击主题修改排期或目标平台，修改自动保存。</small>
       <div className="topic-row">
         <div className="topic-actions">
           <button aria-label="上一期" onClick={() => move(-1)}>
@@ -87,8 +85,9 @@ export function TopicCalendar({ state, items }: { state: TopicState; items: Sche
                 {day.slice(5).replace('-', '/')} {day === today && '今天'}
               </small>
               {events.get(day)?.map((item) => (
-                <button key={item.id} onClick={() => setEditing(item.id)}>
+                <button key={item.id} onClick={() => setEditing(item.id)} title={item.title}>
                   <strong>{item.title}</strong>
+                  <small>{item.platforms.join(' / ') || '待选平台'}</small>
                   <TopicStatus topic={item} today={today} />
                 </button>
               ))}

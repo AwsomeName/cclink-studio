@@ -171,17 +171,18 @@ export async function writeAtomicSafe(
   fileName: string,
   content: string | Uint8Array,
   assertCurrent?: () => void,
+  mode?: number,
 ): Promise<string> {
   assertCurrent?.()
   const targetPath = await resolveSafeFile(featureReal, dirSegments, fileName, true)
   if (!targetPath) throw new Error('目标路径无效')
   const tempPath = `${targetPath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`
   try {
-    await writeFile(tempPath, content)
+    await writeFile(tempPath, content, { flag: 'wx', mode })
     assertCurrent?.()
     await rename(tempPath, targetPath)
   } catch (error) {
-    await unlink(tempPath).catch(() => {})
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') await unlink(tempPath).catch(() => {})
     throw error
   }
   return targetPath

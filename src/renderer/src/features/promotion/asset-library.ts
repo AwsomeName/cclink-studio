@@ -24,6 +24,8 @@ type LibraryState = {
   busy: boolean
   error?: string
   filter: Filter
+  preview?: string
+  showPreview: (name?: string) => void
   drafts: Map<string, Draft>
   edit: (folder: string, draft?: Draft) => void
   run: (command: Command) => Promise<boolean>
@@ -116,6 +118,10 @@ function createLibrary(
   return createStore<LibraryState>((set, get) => ({
     drafts: retainedEdits.get(key)?.drafts ?? new Map(),
     filter: 'all',
+    showPreview(name) {
+      if (!current()) return
+      set({ preview: name })
+    },
     busy: false,
     edit(folder, draft) {
       if (!current()) return
@@ -136,7 +142,8 @@ function createLibrary(
           if (!current()) return false
           warnings.push(...result.warnings)
           if (command.action === 'save') get().edit(command.folder)
-          if (command.action === 'create' || command.action === 'import') set({ filter: 'all' })
+          if (command.action === 'create' || command.action === 'import')
+            set({ filter: 'all', preview: undefined })
         }
         const folder = command.folder ?? retainedEdits.get(key)?.folder
         const result = await request({ action: 'scan', folder })
@@ -168,7 +175,7 @@ function createLibrary(
     },
     select(folder, filter = 'all') {
       if (get().busy || !current()) return
-      set({ filter })
+      set({ filter, preview: undefined })
       if (get().library?.selected?.folder !== folder) void get().run({ action: 'scan', folder })
       openPromotionPage(ref, 'assets')
     },

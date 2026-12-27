@@ -133,6 +133,7 @@ export function buildPhoneDeliveryAffairInput(input: {
   markdownPath: string
   imagePaths: string[]
   binding: PhoneAppBinding
+  materialsHash?: string
 }) {
   const appName = phoneAppLabel(input.binding.packageName)
   return {
@@ -144,6 +145,7 @@ export function buildPhoneDeliveryAffairInput(input: {
     nodeTitles: [...PHONE_DELIVERY_NODE_TITLES],
     workspaceRef: input.workspaceRef,
     phoneDelivery: {
+      ...(input.materialsHash && { materialsHash: input.materialsHash }),
       serial: input.binding.serial,
       packageName: input.binding.packageName,
       platform: input.binding.platform,

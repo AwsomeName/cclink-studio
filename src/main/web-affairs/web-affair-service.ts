@@ -3,7 +3,7 @@ import {
   canVerifySubmissionOnly,
   hasUnknownSubmissionResult,
 } from '../../shared/article-publishing/submission'
-import { verifyManuscript } from '../article-publishing/manuscript'
+import { phoneMaterialsHash, verifyManuscript } from '../article-publishing/manuscript'
 import { articlePlatformForOrigin } from '../../shared/article-publishing/final-draft'
 import {
   projectWebWork,
@@ -435,8 +435,8 @@ export class WebAffairService {
     return { success: true, data: structuredClone(WEB_AFFAIR_CATALOG) }
   }
 
-  createAffair(input: CreateWebAffairInput, workspaceId: string) {
-    return this.enqueue(() => this.createAffairNow(input, workspaceId))
+  createAffair(input: CreateWebAffairInput, workspaceId: string, current?: () => boolean) {
+    return this.enqueue(() => this.createAffairNow(input, workspaceId, current))
   }
 
   createImageResearchAffair(input: CreateImageResearchAffairInput, workspaceId: string) {
@@ -614,8 +614,9 @@ export class WebAffairService {
       workspaceRef: CreateWebAffairInput['workspaceRef']
     },
     workspaceId: string,
+    current?: () => boolean,
   ) {
-    return this.enqueue(() => this.createArticlePublishingAffairNow(input, workspaceId))
+    return this.enqueue(() => this.createArticlePublishingAffairNow(input, workspaceId, current))
   }
 
   relocateArticlePublishingSource(
@@ -639,19 +640,19 @@ export class WebAffairService {
   }
 
   resumeArticlePublishingAttempt(affairId: string, attemptId: string, workspaceId: string) {
-    return this.enqueueScoped(affairId, workspaceId, () =>
+    return this.enqueueWrite(affairId, workspaceId, () =>
       this.resumeArticlePublishingAttemptNow(affairId, attemptId),
     )
   }
 
   resumeArticlePublishingAfterHandoff(affairId: string, attemptId: string, workspaceId: string) {
-    return this.enqueueScoped(affairId, workspaceId, () =>
+    return this.enqueueWrite(affairId, workspaceId, () =>
       this.resumeArticlePublishingAfterHandoffNow(affairId, attemptId),
     )
   }
 
   markArticlePublishingAttemptStarted(affairId: string, attemptId: string, workspaceId: string) {
-    return this.enqueueScoped(affairId, workspaceId, () =>
+    return this.enqueueWrite(affairId, workspaceId, () =>
       this.markArticlePublishingAttemptStartedNow(affairId, attemptId),
     )
   }
@@ -665,8 +666,10 @@ export class WebAffairService {
       acceptPossibleDuplicate: true
     },
     expectedUpdatedAt?: string,
+    current?: () => boolean,
   ) {
     return this.enqueueScoped(affairId, workspaceId, async () => {
+      if (current && !current()) return this.invalid('项目已切换，请重新确认投稿')
       const affair = this.findAffair(affairId)
       const publishing = affair?.articlePublishing
       if (!affair || !publishing || affair.kind !== 'article-publishing') {
@@ -2037,7 +2040,7 @@ export class WebAffairService {
   }
 
   reduceArticlePublishingTags(input: ReduceArticlePublishingTagsInput, workspaceId: string) {
-    return this.enqueueScoped(input.affairId, workspaceId, async () => {
+    return this.enqueueWrite(input.affairId, workspaceId, async () => {
       const found = this.findAttempt(input.affairId, input.attemptId)
       const state = found?.affair.articlePublishing
       if (!found || !state) return this.notFound('发布任务不存在')
@@ -2080,7 +2083,7 @@ export class WebAffairService {
     observation?: { platformUrl: string; isCurrent: () => boolean },
     missingConfirmationIsCurrent?: () => boolean,
   ) {
-    return this.enqueueScoped(affairId, workspaceId, () =>
+    return this.enqueueWrite(affairId, workspaceId, () =>
       this.resolveArticlePublishingAssetNow(
         affairId,
         assetId,
@@ -2120,7 +2123,7 @@ export class WebAffairService {
     browserTaskRunId: string,
     workspaceId: string,
   ) {
-    return this.enqueueScoped(affairId, workspaceId, () =>
+    return this.enqueueWrite(affairId, workspaceId, () =>
       this.consumeArticlePublishingSideEffectNow(
         affairId,
         attemptId,
@@ -2174,7 +2177,7 @@ export class WebAffairService {
   }
 
   updateNode(input: UpdateWebAffairNodeInput, workspaceId: string) {
-    return this.enqueueScoped(input.affairId, workspaceId, () => this.updateNodeNow(input))
+    return this.enqueueWrite(input.affairId, workspaceId, () => this.updateNodeNow(input))
   }
 
   /**
@@ -2238,7 +2241,7 @@ export class WebAffairService {
   }
 
   reviseFlow(input: ReviseWebAffairFlowInput, workspaceId: string) {
-    return this.enqueueScoped(input.affairId, workspaceId, () => this.reviseFlowNow(input))
+    return this.enqueueWrite(input.affairId, workspaceId, () => this.reviseFlowNow(input))
   }
 
   inspectMaterials(input: InspectWebAffairMaterialsInput, workspaceId: string) {
@@ -2246,13 +2249,15 @@ export class WebAffairService {
   }
 
   startAttempt(input: StartWebAffairAttemptInput, workspaceId: string) {
-    return this.enqueueScoped(input.affairId, workspaceId, () =>
-      this.startAttemptNow(input, workspaceId),
-    )
+    return this.enqueueWrite(input.affairId, workspaceId, async () => {
+      if (this.findAffair(input.affairId)?.submission)
+        return this.invalid('请从原投稿核对稿件和发布授权')
+      return this.startAttemptNow(input, workspaceId)
+    })
   }
 
   bindAttempt(input: BindWebAffairAttemptInput, workspaceId: string) {
-    return this.enqueueScoped(input.affairId, workspaceId, () => this.bindAttemptNow(input))
+    return this.enqueueWrite(input.affairId, workspaceId, () => this.bindAttemptNow(input))
   }
 
   handoffAttempt(input: HandoffWebAffairAttemptInput, workspaceId: string) {
@@ -2260,11 +2265,11 @@ export class WebAffairService {
   }
 
   returnAttempt(input: ReturnWebAffairAttemptInput, workspaceId: string) {
-    return this.enqueueScoped(input.affairId, workspaceId, () => this.returnAttemptNow(input))
+    return this.enqueueWrite(input.affairId, workspaceId, () => this.returnAttemptNow(input))
   }
 
   confirmFinalAction(input: ConfirmWebAffairFinalActionInput, workspaceId: string) {
-    return this.enqueueScoped(input.affairId, workspaceId, () => this.confirmFinalActionNow(input))
+    return this.enqueueWrite(input.affairId, workspaceId, () => this.confirmFinalActionNow(input))
   }
 
   finishAttempt(
@@ -2289,11 +2294,11 @@ export class WebAffairService {
   }
 
   proposeFlowDiff(input: ProposeWebAffairFlowDiffInput, workspaceId: string) {
-    return this.enqueueScoped(input.affairId, workspaceId, () => this.proposeFlowDiffNow(input))
+    return this.enqueueWrite(input.affairId, workspaceId, () => this.proposeFlowDiffNow(input))
   }
 
   decideFlowProposal(input: DecideWebAffairFlowProposalInput, workspaceId: string) {
-    return this.enqueueScoped(input.affairId, workspaceId, () => this.decideFlowProposalNow(input))
+    return this.enqueueWrite(input.affairId, workspaceId, () => this.decideFlowProposalNow(input))
   }
 
   async flush(): Promise<void> {
@@ -2306,6 +2311,7 @@ export class WebAffairService {
   private async createAffairNow(
     rawInput: CreateWebAffairInput,
     workspaceId: string,
+    current?: () => boolean,
   ): Promise<WebAffairOperationResult<WebAffair>> {
     if (!this.snapshot) return this.unavailable()
     const parsed = createWebAffairInputSchema.safeParse(rawInput)
@@ -2381,6 +2387,18 @@ export class WebAffairService {
         })
       )
         return this.invalid('手机投递的文件必须属于当前工作空间')
+      try {
+        const hash = await phoneMaterialsHash(root, input.materialPaths)
+        if (phone.materialsHash && phone.materialsHash !== hash)
+          return this.invalid('投递原稿或图片已变化，请刷新清单后重新确认')
+        phone.materialsHash = hash
+      } catch (error) {
+        return this.invalid(
+          error instanceof Error && !('code' in error)
+            ? error.message
+            : '手机投递的稿件或图片路径无效，请重新选择',
+        )
+      }
       const conflict = deliveryConflict(
         this.snapshot.affairs,
         workspaceId,
@@ -2395,6 +2413,7 @@ export class WebAffairService {
     const materials = await Promise.all(
       input.materialPaths.map((path) => this.createMaterial(path, now)),
     )
+    if (current && !current()) return this.invalid('项目已切换，请重新确认投递')
     if (input.phoneDelivery && materials.some((item) => item.state !== 'available'))
       return this.invalid('手机投递的定稿或配图已不可用')
     const template = input.templateRef
@@ -2483,6 +2502,7 @@ export class WebAffairService {
     const publishing = affair?.articlePublishing
     if (!affair || !publishing) return this.notFound('文章发布事务不存在')
     if (
+      affair.submission ||
       publishing.adapterId !== 'bilibili' ||
       publishing.execution.status !== 'result-unknown' ||
       publishing.publication.status !== 'result-unknown' ||
@@ -2490,6 +2510,7 @@ export class WebAffairService {
     )
       return this.transitionError('只有原路径已丢失的 B站结果未知任务可以登记可信搬迁')
     if (
+      (publishing.source.hash && publishing.source.hash !== input.source.hash) ||
       input.source.size !== publishing.source.size ||
       input.assets.length !== publishing.assets.filter((asset) => asset.kind === 'local').length
     )
@@ -2544,6 +2565,7 @@ export class WebAffairService {
           (item.phoneDelivery?.platform === ref.platform &&
             item.materials[0]?.path === ref.markdownPath)) &&
         (!revisionOf ||
+          (item.articlePublishing && hasUnknownSubmissionResult(item.articlePublishing)) ||
           !['cancelled', 'failed'].includes(
             item.articlePublishing?.execution.status ?? item.status,
           )),
@@ -2563,6 +2585,7 @@ export class WebAffairService {
       workspaceRef: CreateWebAffairInput['workspaceRef']
     },
     workspaceId: string,
+    current?: () => boolean,
   ): Promise<WebAffairOperationResult<WebAffair>> {
     if (!this.snapshot) return this.unavailable()
     if (this.snapshot.affairs.length >= AFFAIR_LIMIT) return this.limit('事务数量已达到限制')
@@ -2588,13 +2611,22 @@ export class WebAffairService {
       this.snapshot.affairs.some(
         (item) =>
           item.workspaceId === workspaceId &&
-          item.submission?.platform === adapterId &&
-          item.submission.markdownPath === input.preview.source.markdownPath &&
-          item.articlePublishing &&
+          item.articlePublishing?.adapterId === adapterId &&
+          item.articlePublishing.source.markdownPath === input.preview.source.markdownPath &&
           hasUnknownSubmissionResult(item.articlePublishing),
       )
     )
       return this.invalid('投稿结果未知，请返回原投稿只读核查')
+    if (
+      !input.submission &&
+      this.snapshot.affairs.some(
+        (item) =>
+          item.workspaceId === workspaceId &&
+          item.submission?.platform === adapterId &&
+          item.submission.markdownPath === input.preview.source.markdownPath,
+      )
+    )
+      return this.invalid('同平台稿件已有投稿，请返回原投稿核对')
     if (input.submission) {
       if (
         input.submission.platform !== adapterId ||
@@ -2910,6 +2942,7 @@ export class WebAffairService {
       createdAt: now,
       updatedAt: now,
     }
+    if (current && !current()) return this.invalid('项目已切换，请重新确认投稿')
     return this.persistNewAffair(affair)
   }
 
@@ -7801,6 +7834,25 @@ export class WebAffairService {
     }
     this.mutationQueue = this.mutationQueue.then(mutate, mutate)
     return result
+  }
+
+  // Generic WebAffair controls must respect the same read-only state as submission IPC.
+  // Verification and runtime receipts continue on enqueueScoped.
+  private enqueueWrite(
+    affairId: string,
+    workspaceId: string,
+    operation: () => Promise<WebAffairOperationResult<WebAffair>>,
+  ) {
+    return this.enqueueScoped(affairId, workspaceId, async () => {
+      const affair = this.findAffair(affairId)
+      if (
+        affair?.submission &&
+        affair.articlePublishing &&
+        hasUnknownSubmissionResult(affair.articlePublishing)
+      )
+        return this.transitionError('投稿结果未知，仅允许只读核查原任务')
+      return operation()
+    })
   }
 
   private enqueueScoped(

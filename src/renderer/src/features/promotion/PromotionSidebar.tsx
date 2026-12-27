@@ -4,16 +4,15 @@ import { SubmissionSidebar } from './SubmissionSidebar'
 import { IconFolder, IconRefresh } from '../../components/common/Icons'
 import { FileTree } from '../../components/sidebar/FileTree'
 import { useUIStore } from '../../stores/ui-store'
-import { WritingSidebar, FinalManuscripts } from './WritingSidebar'
+import { WritingSidebar } from './WritingSidebar'
 import { AssetSidebar } from './AssetSidebar'
-import { openPromotionPage } from './asset-library'
 import { useFsStore } from '../../stores/fs-store'
 import { NewOperationsDraftButton } from '../article-publishing/ArticlePublishingSidebar'
 import { usePublishingHistory } from '../article-publishing/publishing-history'
 import { showProjectFiles, useActiveLocalRoot } from '../workspace-open/project-tools'
-import { promotionPage, promotionStages } from './promotion-stages'
+import { promotionStages } from './promotion-stages'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
-import { DraftTopicContext, TopicSidebar } from './TopicSidebar'
+import { TopicSidebar } from './TopicSidebar'
 import './promotion.css'
 
 function Manuscripts() {
@@ -51,7 +50,6 @@ export function PromotionSidebar({ onNewPublishing }: { onNewPublishing: () => v
   const stage = useUIStore((s) => s.promotionStage)
   const select = useUIStore((s) => s.setPromotionStage)
   const { pending, error } = usePublishingHistory()
-  const info = promotionPage(stage)
   if (!workspaceRef) return <div className="project-panel-empty">请先打开本地项目。</div>
 
   return (
@@ -78,9 +76,16 @@ export function PromotionSidebar({ onNewPublishing }: { onNewPublishing: () => v
         </button>
       </div>
       <div className="sidebar-content">
-        <nav className="promotion-stages" aria-label="宣发五环节">
+        <nav className="promotion-stages" aria-label="宣发四环节">
           {promotionStages.map(({ id, label }, index) => (
-            <button type="button" key={id} aria-pressed={stage === id} onClick={() => select(id)}>
+            <button
+              type="button"
+              key={id}
+              title={label}
+              aria-label={label}
+              aria-pressed={stage === id}
+              onClick={() => select(id)}
+            >
               <span className="promotion-index">{index + 1}</span>
               {label}
               {id === 'publish' && pending ? (
@@ -91,36 +96,23 @@ export function PromotionSidebar({ onNewPublishing }: { onNewPublishing: () => v
             </button>
           ))}
         </nav>
-        <div className="promotion-stage-content">
+        <div className="promotion-stage-content" key={stage}>
           {stage === 'topics' && <TopicSidebar workspace={workspaceRef} />}
           {stage === 'drafts' && (
             <>
-              <DraftTopicContext workspace={workspaceRef} />
               <WritingSidebar key={workspaceRef.path} workspaceRef={workspaceRef} />
               <Manuscripts />
             </>
           )}
           {stage === 'publish' && (
-            <>
-              <SubmissionSidebar
-                key={workspaceRef.path}
-                workspaceRef={workspaceRef}
-                onNewPublishing={onNewPublishing}
-              />
-              <FinalManuscripts workspaceRef={workspaceRef} />
-            </>
+            <SubmissionSidebar
+              key={workspaceRef.path}
+              workspaceRef={workspaceRef}
+              onNewPublishing={onNewPublishing}
+            />
           )}
           {stage === 'assets' && (
             <AssetSidebar key={workspaceRef.path} workspaceRef={workspaceRef} />
-          )}
-          {info && 'unavailable' in info && (
-            <section className="promotion-info">
-              <strong>{info.label}</strong>
-              <p>{info.unavailable}</p>
-              <button type="button" onClick={() => openPromotionPage(workspaceRef, info.id)}>
-                查看环节说明
-              </button>
-            </section>
           )}
         </div>
       </div>

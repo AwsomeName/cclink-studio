@@ -17,42 +17,43 @@ export const articlePublishingIpc = {
   reduceTags: defineIpcCall<
     [ReduceArticlePublishingTagsInput],
     WebAffairOperationResult<WebAffair>
-  >('articlePublishing:reduceTags'),
+  >('articlePublishing:reduceTags', 'workspace'),
   verifyPublishedResult: defineIpcCall<
     [ManageArticlePublishingRuntimeInput],
     WebAffairOperationResult<WebAffair>
-  >('articlePublishing:verifyPublishedResult'),
+  >('articlePublishing:verifyPublishedResult', 'workspace'),
   inspectManuscript: defineIpcCall<[InspectManuscriptInput], WebAffairOperationResult<Manuscript>>(
     'articlePublishing:inspectManuscript',
+    'workspace',
   ),
   inspectSource: defineIpcCall<
     [InspectArticlePublishingSourceInput],
     WebAffairOperationResult<ArticlePublishingSourcePreview>
-  >('articlePublishing:inspectSource'),
+  >('articlePublishing:inspectSource', 'workspace'),
   createTask: defineIpcCall<
     [CreateArticlePublishingTaskInput],
     WebAffairOperationResult<WebAffair>
-  >('articlePublishing:createTask'),
+  >('articlePublishing:createTask', 'workspace'),
   startTask: defineIpcCall<
     [StartArticlePublishingTaskInput],
     WebAffairOperationResult<StartArticlePublishingTaskResult>
-  >('articlePublishing:startTask'),
+  >('articlePublishing:startTask', 'workspace'),
   checkRuntime: defineIpcCall<
     [ManageArticlePublishingRuntimeInput],
     WebAffairOperationResult<WebAffair>
-  >('articlePublishing:checkRuntime'),
+  >('articlePublishing:checkRuntime', 'workspace'),
   continueRuntime: defineIpcCall<
     [ManageArticlePublishingRuntimeInput],
     WebAffairOperationResult<WebAffair>
-  >('articlePublishing:continueRuntime'),
+  >('articlePublishing:continueRuntime', 'workspace'),
   terminateRuntime: defineIpcCall<
     [ManageArticlePublishingRuntimeInput],
     WebAffairOperationResult<WebAffair>
-  >('articlePublishing:terminateRuntime'),
+  >('articlePublishing:terminateRuntime', 'workspace'),
   resolveAsset: defineIpcCall<
     [ResolveArticlePublishingAssetInput],
     WebAffairOperationResult<WebAffair>
-  >('articlePublishing:resolveAsset'),
+  >('articlePublishing:resolveAsset', 'workspace'),
 } as const
 
 export type { ArticlePublishingApiContract }

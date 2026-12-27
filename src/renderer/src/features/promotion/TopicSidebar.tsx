@@ -1,7 +1,4 @@
 import type { LocalWorkspaceRef } from '@shared/workspace-ref'
-import { platforms, platformIds, scheduledWritingId } from '@shared/promotion-writing'
-import { useWriting } from './writing-store'
-import { useUIStore } from '../../stores/ui-store'
 import { topicViews, useTopicPlan } from './topic-store'
 import './topics.css'
 
@@ -105,53 +102,5 @@ export function TopicSidebar({ workspace }: { workspace: LocalWorkspaceRef }) {
         </>
       )}
     </div>
-  )
-}
-
-export function DraftTopicContext({ workspace }: { workspace: LocalWorkspaceRef }) {
-  const { data, open } = useTopicPlan(workspace)
-  const { topicId, index, create, busy } = useWriting(workspace)
-  const topic = data?.scheduled.find((t) => scheduledWritingId(t.id) === topicId)
-  if (!topic) return null
-  return (
-    <aside className="topic-context">
-      <div className="topic-row">
-        来自选题与排期
-        <button
-          onClick={() => {
-            useUIStore.getState().setPromotionStage('topics')
-            open({ view: 'scheduled', filter: '', selected: topic.id })
-          }}
-        >
-          返回排期
-        </button>
-      </div>
-      <strong>{topic.title}</strong>
-      {topic.angle && <p>{topic.angle}</p>}
-      <p>
-        {topic.feature && topic.feature + ' · '}
-        {topic.date}
-      </p>
-      <p>各平台独立文案 · {topic.platforms.join(' / ') || '待选平台'}</p>
-      <div className="topic-actions">
-        {platformIds
-          .filter(
-            (id) =>
-              topic.platforms.some((name) => name === platforms[id].name) &&
-              !index?.drafts.some((d) => d.topicId === topicId && d.platformId === id),
-          )
-          .map((platformId) => (
-            <button
-              key={platformId}
-              disabled={busy || !index?.topics.some((t) => t.id === topicId)}
-              onClick={() =>
-                void create({ action: 'create', platformId, topicId: scheduledWritingId(topic.id) })
-              }
-            >
-              新建{platforms[platformId].name}稿件
-            </button>
-          ))}
-      </div>
-    </aside>
   )
 }

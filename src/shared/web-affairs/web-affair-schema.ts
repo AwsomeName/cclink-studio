@@ -71,6 +71,10 @@ const templateRefSchema = z
 
 const phoneDeliverySchema = z
   .object({
+    materialsHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/u)
+      .optional(),
     serial: z.string().trim().min(1).max(256).regex(/^\S+$/u),
     packageName: z.enum(PHONE_APP_PACKAGES).optional(),
     platform: z.enum(PHONE_APP_PLATFORMS).optional(),

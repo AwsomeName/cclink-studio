@@ -27,6 +27,7 @@ function Plan({ workspace }: { workspace: LocalWorkspaceRef }) {
             {label}
           </button>
         ))}
+        <small className="topic-warning">排期只做节奏提醒，不授予自动公开发布权限。</small>
       </nav>
       <div className="topic-body">
         <header className="topic-row">
@@ -110,7 +111,12 @@ function Views({ state }: { state: TopicState }) {
       <>
         <div className="topic-row">
           <span>{items.length} 条主题 · 选择主题可调整日期和目标平台，修改自动保存。</span>
-          <button onClick={() => change({ view: 'calendar' })}>在日历中查看</button>
+          <button
+            disabled={!current}
+            onClick={() => change({ view: 'calendar', selected: current?.id })}
+          >
+            在日历中查看
+          </button>
         </div>
         {current ? (
           <div className="topic-columns">
@@ -214,7 +220,14 @@ function Views({ state }: { state: TopicState }) {
             {item.reason}
           </p>
           <div className="topic-row">
-            <span>{item.feature ?? '项目概览'}</span>
+            {item.feature ? (
+              <button title="只显示此功能的选题" onClick={() => change({ filter: item.feature! })}>
+                {item.feature} ·{' '}
+                {topicAssetLabel(data.features.find((f) => f.name === item.feature))}
+              </button>
+            ) : (
+              <span>项目概览</span>
+            )}
             <div className="topic-actions">
               建议平台
               {item.platforms.map((p) => (

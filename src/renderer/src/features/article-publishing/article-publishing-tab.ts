@@ -12,6 +12,19 @@ import type { WebAffair } from '@shared/web-affairs/web-affair-types'
 import { isWorkspaceFile } from '@shared/tab-workspace'
 import type { Tab } from '../../types'
 
+export const CHECKPOINT_LABELS: Record<string, string> = {
+  pending: '等待',
+  running: '执行中',
+  'waiting-platform': '等待平台',
+  verifying: '核验中',
+  completed: '已完成',
+  'retryable-failed': '可重试失败',
+  'result-unknown': '结果未知',
+  'needs-reconcile': '待对账',
+  'waiting-human': '待人工',
+  failed: '失败',
+}
+
 export function createArticleMarkdownOpenDialogOptions(
   workspaceRef: Extract<WorkspaceRef, { kind: 'local' }>,
 ): OpenDialogOptions {

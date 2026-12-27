@@ -62,7 +62,10 @@ function Platforms({
           </label>
         ))}
       </div>
-      <small>各平台后续需写独立文案，已选 {value.length} 个平台。</small>
+      <small>
+        各平台使用独立文案，
+        {value.length ? '已选 ' + value.length + ' 个平台。' : '选择平台后即可去写稿。'}
+      </small>
     </fieldset>
   )
 }
@@ -120,6 +123,7 @@ export function CreateTopic({ state }: { state: TopicState }) {
           />
         </label>
         <Platforms value={platforms} change={setPlatforms} />
+        <small>加入排期仅用于提醒，不授予自动公开发布权限。</small>
         {error && <div role="alert">{error}</div>}
         <div className="topic-actions">
           <button type="button" onClick={close}>

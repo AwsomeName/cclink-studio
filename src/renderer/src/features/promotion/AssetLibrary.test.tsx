@@ -206,6 +206,7 @@ it('restores the edited folder and original draft per project, including externa
   await activate('/a')
   expect(value()).toBe('draft /a')
   expect(find('.pa-doc [role=alert]').textContent).toContain('磁盘上的说明已变化')
+  expect(find('footer button').hasAttribute('disabled')).toBe(true)
   expect(find('.pa-doc [type=submit]').hasAttribute('disabled')).toBe(true)
   await click('.pa-doc .pa-end')
   await activate('/b')
@@ -220,6 +221,29 @@ it('restores the edited folder and original draft per project, including externa
       },
     ],
   ])
+})
+
+it('opens a file directly from the current feature and protects unsaved descriptions on handoff', async () => {
+  await mount()
+  expect(container.querySelectorAll('.pa-contents button')).toHaveLength(4)
+  await click('.pa-contents [title="流程.gif"]')
+  expect(find('.pa-drawer img').getAttribute('alt')).toBe('流程.gif')
+  await click('.pa-contents button')
+  expect(find('.pa-drawer')).toBeNull()
+  expect(find('.pa-card')).toBeNull()
+  await click('.pa-doc .pa-end')
+  await fill('.pa-doc textarea', '手动修改的说明')
+  expect(find('footer button').textContent).toContain('保存说明并去选题')
+  promotionAssets.mockResolvedValueOnce({ success: false, error: { message: '只读' } })
+  await click('footer button')
+  expect(useUIStore.getState().promotionStage).toBe('assets')
+  expect((find('.pa-doc textarea') as HTMLTextAreaElement).value).toBe('手动修改的说明')
+  await click('.pa-doc form [type=button]')
+  expect(find('footer button').hasAttribute('disabled')).toBe(false)
+  await click('.pa-filters button:first-child')
+  await act(async () => find('.pa-card[data-kind="video"]').focus())
+  expect(find('.pa-card video').getAttribute('src')).toContain('video/mp4')
+  expect(find('.pa-card video').hasAttribute('controls')).toBe(false)
 })
 
 it('loads real preview URLs lazily, filters, copies a relative reference and requests guarded actions', async () => {
@@ -245,6 +269,8 @@ it('loads real preview URLs lazily, filters, copies a relative reference and req
   await click('.pa-drawer > button:not(.pa-primary):not(.pa-delete)')
   expect(find('.pa-expired').textContent).toBe('已过期需重录')
   expect(find('.pa-folder .pa-outdated-count').textContent).toBe('1 项需重录')
+  expect(find('.pa-folder .pa-dot')).toBeTruthy()
+  expect(find('.pa-contents [title="演示.mp4"] .pa-dot')).toBeTruthy()
   expect(find('.pa-folder[aria-pressed=false] .pa-outdated-count')).toBeNull()
   expect(find('.pa-drawer').textContent).toContain('取消过期标记')
   await click('.pa-delete')

@@ -82,6 +82,7 @@ export const webAffairsIpc = {
   ),
   createAffair: defineIpcCall<[CreateWebAffairInput], WebAffairOperationResult<WebAffair>>(
     'webAffairs:createAffair',
+    'workspace',
   ),
   createImageResearchAffair: defineIpcCall<
     [CreateImageResearchAffairInput],

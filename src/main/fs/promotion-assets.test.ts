@@ -170,7 +170,7 @@ it('recovers a missing document and degrades safely on corrupt metadata without 
     await run({ action: 'save', folder, expectedHash: null, content: '补写说明' }),
   ).toMatchObject({ success: true })
   await writeFile(join(dir, 'a.png'), 'image')
-  for (const bad of ['{ broken', '{"version": 2, "outdated": []}']) {
+  for (const bad of ['', '{"version":1}', '{ broken', '{"version": 2, "outdated": []}']) {
     await writeFile(join(dir, ASSET_METADATA), bad)
     const detail = (await scan()).selected!
     expect(detail.metadataError).toBeTruthy()

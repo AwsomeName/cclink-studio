@@ -6,7 +6,12 @@ import {
   type Manuscript,
 } from '../../shared/article-publishing/submission'
 import { isPhoneDeliveryImage } from '../../shared/ipc/android-phone-apps'
-import { checkedManuscriptFile, inspectManuscript, verifyManuscript } from './manuscript'
+import {
+  checkedManuscriptFile,
+  inspectManuscript,
+  verifyManuscript,
+  phoneMaterialsHash,
+} from './manuscript'
 import { MAX_IMAGE_BYTES, SUPPORTED_IMAGE_TYPES } from './publishing-media'
 import { finalDraftBody, readFinalDraftFields } from '../../shared/article-publishing/final-draft'
 import {
@@ -2186,6 +2191,7 @@ export class ArticlePublishingService {
   async createTask(
     rawInput: CreateArticlePublishingTaskInput,
     workspaceId: string,
+    current?: () => boolean,
   ): Promise<
     WebAffairOperationResult<import('../../shared/web-affairs/web-affair-types').WebAffair>
   > {
@@ -2202,6 +2208,11 @@ export class ArticlePublishingService {
       workspaceId,
     )
     if (!previewResult.success) return previewResult
+    if (
+      parsed.data.expectedSourceHash &&
+      parsed.data.expectedSourceHash !== previewResult.data.source.hash
+    )
+      return invalid('原稿已变化，请刷新清单并核对正文后再保存')
     if (previewResult.data.blockers.length > 0) {
       return invalid(previewResult.data.blockers.join('；'))
     }
@@ -2218,6 +2229,7 @@ export class ArticlePublishingService {
         workspaceRef: parsed.data.workspaceRef,
       },
       workspaceId,
+      ...(current ? [current] : []),
     )
   }
 
@@ -2399,10 +2411,11 @@ export class ArticlePublishingService {
   async startTask(
     rawInput: StartArticlePublishingTaskInput,
     workspaceId: string,
+    current?: () => boolean,
   ): Promise<WebAffairOperationResult<StartArticlePublishingTaskResult>> {
     const launchGeneration = this.lifecycleGeneration
     return this.withAdapterLease((adapters) =>
-      this.startTaskWithAdapter(adapters, rawInput, workspaceId, launchGeneration),
+      this.startTaskWithAdapter(adapters, rawInput, workspaceId, launchGeneration, current),
     )
   }
 
@@ -2411,6 +2424,7 @@ export class ArticlePublishingService {
     rawInput: StartArticlePublishingTaskInput,
     workspaceId: string,
     launchGeneration: number,
+    current?: () => boolean,
   ): Promise<WebAffairOperationResult<StartArticlePublishingTaskResult>> {
     const parsed = startArticlePublishingTaskInputSchema.safeParse(rawInput)
     if (!parsed.success || parsed.data.workspaceRef.kind !== 'local') {
@@ -2516,11 +2530,13 @@ export class ArticlePublishingService {
     }
     if (
       !preview ||
+      (publishing.source.hash && preview.source.hash !== publishing.source.hash) ||
       preview.source.modifiedAt !== publishing.source.modifiedAt ||
       preview.source.size !== publishing.source.size
     ) {
       return invalid('源 Markdown 已变化，不能恢复旧 Attempt；请以新内容创建发布任务')
     }
+    if (preview.blockers.length) return invalid(preview.blockers.join('；'))
     const currentAssets = preview.assets
       .map((asset) => {
         const frozen = publishing.assets.find(
@@ -2591,11 +2607,25 @@ export class ArticlePublishingService {
       publishing.composer?.allowPublish !== false &&
       publishing.publication.status === 'not-started'
     ) {
+      if (current && !current()) return invalid('项目已切换，请重新核对')
       const allowed = await this.runtimeDependencies?.confirmSubmission?.(
         publishing,
         parsed.data.workspaceRef.path,
       )
+      if (current && !current()) return invalid('项目已切换，请重新核对')
       if (!allowed) return invalid('未授权公开发布，已保留本地投稿')
+      // The native prompt can stay open while the writer or an external editor saves.
+      const checked = await this.inspectSource(
+        {
+          workspaceRef: parsed.data.workspaceRef,
+          markdownPath: publishing.source.markdownPath,
+          submission: affair.submission,
+        },
+        workspaceId,
+      )
+      if (!checked.success) return checked
+      if (JSON.stringify(checked.data) !== JSON.stringify(preview))
+        return invalid('授权期间原稿或配图已变化，请重新核对')
     }
     const resumed = Boolean(
       publishing.draft?.platformDraftId ||
@@ -2607,6 +2637,7 @@ export class ArticlePublishingService {
       workspaceId,
       parsed.data.csdnRetry ?? parsed.data.bilibiliRetry,
       projectSubmission ? affair.updatedAt : undefined,
+      current,
     )
     if (!result.success) return result
     const attemptId = result.data.articlePublishing?.execution.currentAttemptId
@@ -2620,6 +2651,7 @@ export class ArticlePublishingService {
         ? '\n本次用户另行接受可能重复，授权同一 CSDN 原草稿续发一次。旧提交保持未知，不可声称失败。准备步骤重新核验，禁止重写正文或重传图片；仅分类为空时可用最新 categoryEditor 恢复冻结分类并保存回读，其他冻结内容不匹配则停止。当前代次到 publish 时才按 main 最新 selector 提交一次，失败不得自动再发。'
         : '')
     try {
+      if (current && !current()) throw Error('项目已切换，取消启动')
       if (this.lifecycleGeneration !== launchGeneration) {
         throw new Error('发布服务已关闭，取消启动 Runtime')
       }
@@ -3274,12 +3306,20 @@ export class ArticlePublishingService {
     if (!isPathWithin(realWorkspacePath, realMarkdownPath)) {
       throw new Error('Markdown 必须位于当前工作空间内')
     }
-    const snapshot = await this.fileService.readTextDocument(realMarkdownPath)
+    const sourceRoot = isPathWithin(workspacePath, markdownPath) ? workspacePath : realWorkspacePath
+    if (
+      !isAbsolute(markdownPath) ||
+      markdownPath.split(/[\\/]/u).includes('..') ||
+      resolve(realWorkspacePath, relative(sourceRoot, markdownPath)) !== realMarkdownPath
+    )
+      throw new Error('原稿不能使用符号链接或跨目录路径')
+    const snapshot = await this.fileService.readTextDocument(realMarkdownPath, MAX_SOURCE_BYTES)
     if (snapshot.size > MAX_SOURCE_BYTES) throw new Error('Markdown 超过 10MB 限制')
     const blockers: string[] = []
     const warnings: string[] = []
     const byIdentity = new Map<string, ArticlePublishingAsset>()
     const body = finalDraftBody(snapshot.content)
+    if (manuscript && !body.trim()) blockers.push('正文为空，请先填写正文')
     const skipped = snapshot.content.length - body.length
     for (const reference of collectImageReferences(body)) {
       reference.start += skipped
@@ -3320,6 +3360,10 @@ export class ArticlePublishingService {
           : await this.resolveRealPath(absolutePath)
         if (!isPathWithin(realWorkspacePath, realAssetPath)) {
           blockers.push(`图片超出当前工作空间：${rawPath}`)
+          continue
+        }
+        if (!manuscript && absolutePath !== realAssetPath) {
+          blockers.push('图片路径不允许符号链接：' + rawPath)
           continue
         }
         const metadata = await this.fileService.stat(realAssetPath)
@@ -3365,9 +3409,17 @@ export class ArticlePublishingService {
           ]
         : undefined
     return {
-      ...(phoneImages && { phoneImagePaths: phoneImages }),
+      ...(phoneImages && {
+        phoneImagePaths: phoneImages,
+        phoneMaterialsHash: await phoneMaterialsHash(
+          realWorkspacePath,
+          [snapshot.path, ...phoneImages],
+          snapshot.hash,
+        ),
+      }),
       source: {
         markdownPath: snapshot.path,
+        hash: snapshot.hash,
         modifiedAt: snapshot.modifiedAt,
         size: snapshot.size,
       },

@@ -1,7 +1,9 @@
 import { articlePublishingIpcContracts } from '../../shared/article-publishing/article-publishing-contract'
 import type { WebAffairOperationResult } from '../../shared/web-affairs/web-affair-types'
 import type { WorkspaceRef } from '../../shared/workspace-ref'
+import type { IpcInvokeContract } from '../../shared/ipc/contract'
 import {
+  captureForegroundWorkspace,
   registerTrustedIpcContract,
   type TrustedRendererGuard,
 } from '../ipc/trusted-renderer-guard'
@@ -13,162 +15,60 @@ export function registerArticlePublishingIpc(
   getWorkspaceStateService: () => WorkspaceStateService | null,
   trustedRendererGuard: TrustedRendererGuard,
 ): void {
-  registerTrustedIpcContract(
-    articlePublishingIpcContracts.verifyPublishedResult,
-    trustedRendererGuard,
-    async (_event, input) => {
-      const resolved = await resolveWorkspaceId(input.workspaceRef, getWorkspaceStateService())
+  // Bind every renderer command to the activation that received it, including A → B → A.
+  function register<Input extends { workspaceRef: WorkspaceRef }, Output>(
+    contract: IpcInvokeContract<[Input], WebAffairOperationResult<Output>>,
+    invoke: (
+      service: ArticlePublishingService,
+      input: Input,
+      id: string,
+      current: () => boolean,
+    ) => Promise<WebAffairOperationResult<Output>>,
+  ) {
+    registerTrustedIpcContract(contract, trustedRendererGuard, async (event, input) => {
+      const active = captureForegroundWorkspace(trustedRendererGuard, event)
+      const current = () => active(input.workspaceRef)
+      const workspace = getWorkspaceStateService()
       const service = getService()
-      return resolved.success && service
-        ? service.verifyPublishedResult(input, resolved.data)
-        : resolved.success
-          ? unavailable()
-          : resolved
-    },
-  )
-  registerTrustedIpcContract(
-    articlePublishingIpcContracts.inspectManuscript,
-    trustedRendererGuard,
-    async (_event, input) => {
-      const resolved = await resolveWorkspaceId(
-        input.workspaceRef,
-        getWorkspaceStateService(),
-        true,
-      )
-      if (!resolved.success) return resolved
-      const service = getService()
-      return service ? service.inspectManuscript(input, resolved.data) : unavailable()
-    },
-  )
-  registerTrustedIpcContract(
-    articlePublishingIpcContracts.inspectSource,
-    trustedRendererGuard,
-    async (_event, input) => {
-      const service = getService()
-      if (!service) return unavailable()
-      if (!input.submission) return service.inspectSource(input)
-      const resolved = await resolveWorkspaceId(
-        input.workspaceRef,
-        getWorkspaceStateService(),
-        true,
-      )
-      return resolved.success ? service.inspectSource(input, resolved.data) : resolved
-    },
-  )
-  registerTrustedIpcContract(
-    articlePublishingIpcContracts.createTask,
-    trustedRendererGuard,
-    async (_event, input) => {
-      const resolved = await resolveWorkspaceId(
-        input.workspaceRef,
-        getWorkspaceStateService(),
-        !!input.submission,
-      )
-      const service = getService()
-      return resolved.success && service
-        ? service.createTask(input, resolved.data)
-        : resolved.success
-          ? unavailable()
-          : resolved
-    },
-  )
-  registerTrustedIpcContract(
-    articlePublishingIpcContracts.startTask,
-    trustedRendererGuard,
-    async (_event, input) => {
-      const resolved = await resolveWorkspaceId(input.workspaceRef, getWorkspaceStateService())
-      const service = getService()
-      return resolved.success && service
-        ? service.startTask(input, resolved.data)
-        : resolved.success
-          ? unavailable()
-          : resolved
-    },
-  )
-  registerTrustedIpcContract(
-    articlePublishingIpcContracts.checkRuntime,
-    trustedRendererGuard,
-    async (_event, input) => {
-      const resolved = await resolveWorkspaceId(input.workspaceRef, getWorkspaceStateService())
-      const service = getService()
-      return resolved.success && service
-        ? service.checkRuntime(input, resolved.data)
-        : resolved.success
-          ? unavailable()
-          : resolved
-    },
-  )
-  registerTrustedIpcContract(
-    articlePublishingIpcContracts.continueRuntime,
-    trustedRendererGuard,
-    async (_event, input) => {
-      const resolved = await resolveWorkspaceId(input.workspaceRef, getWorkspaceStateService())
-      const service = getService()
-      return resolved.success && service
-        ? service.continueRuntime(input, resolved.data)
-        : resolved.success
-          ? unavailable()
-          : resolved
-    },
-  )
-  registerTrustedIpcContract(
-    articlePublishingIpcContracts.terminateRuntime,
-    trustedRendererGuard,
-    async (_event, input) => {
-      const resolved = await resolveWorkspaceId(input.workspaceRef, getWorkspaceStateService())
-      const service = getService()
-      return resolved.success && service
-        ? service.terminateRuntime(input, resolved.data)
-        : resolved.success
-          ? unavailable()
-          : resolved
-    },
-  )
-  registerTrustedIpcContract(
-    articlePublishingIpcContracts.reduceTags,
-    trustedRendererGuard,
-    async (_event, input) => {
-      const resolved = await resolveWorkspaceId(input.workspaceRef, getWorkspaceStateService())
-      const service = getService()
-      return resolved.success && service
-        ? service.reduceTags(input, resolved.data)
-        : resolved.success
-          ? unavailable()
-          : resolved
-    },
-  )
-  registerTrustedIpcContract(
-    articlePublishingIpcContracts.resolveAsset,
-    trustedRendererGuard,
-    async (_event, input) => {
-      const resolved = await resolveWorkspaceId(input.workspaceRef, getWorkspaceStateService())
-      const service = getService()
-      return resolved.success && service
-        ? service.resolveAsset(input, resolved.data)
-        : resolved.success
-          ? unavailable()
-          : resolved
-    },
-  )
-}
-
-async function resolveWorkspaceId(
-  workspaceRef: WorkspaceRef,
-  workspaceStateService: WorkspaceStateService | null,
-  requireActive = false,
-): Promise<WebAffairOperationResult<string>> {
-  if (workspaceRef.kind !== 'local' || !workspaceStateService) return workspaceRequired()
-  try {
-    if (
-      requireActive &&
-      workspaceStateService.getActiveLocalWorkspace().workspacePath !== workspaceRef.path
-    )
-      return workspaceRequired()
-    const workspaceId = await workspaceStateService.getLocalProjectId(workspaceRef.path)
-    return workspaceId ? { success: true, data: workspaceId } : workspaceRequired()
-  } catch {
-    return workspaceRequired()
+      if (!service) return unavailable<Output>()
+      if (!workspace || input.workspaceRef.kind !== 'local' || !current())
+        return workspaceRequired<Output>()
+      const id = await workspace.getLocalProjectId(input.workspaceRef.path).catch(() => null)
+      if (!id || !current()) return workspaceRequired<Output>()
+      const result = await invoke(service, input, id, current)
+      return current() ? result : workspaceRequired<Output>()
+    })
   }
+  register(articlePublishingIpcContracts.verifyPublishedResult, (service, input, id) =>
+    service.verifyPublishedResult(input, id),
+  )
+  register(articlePublishingIpcContracts.inspectManuscript, (service, input, id) =>
+    service.inspectManuscript(input, id),
+  )
+  register(articlePublishingIpcContracts.inspectSource, (service, input, id) =>
+    service.inspectSource(input, id),
+  )
+  register(articlePublishingIpcContracts.createTask, (service, input, id, current) =>
+    service.createTask(input, id, current),
+  )
+  register(articlePublishingIpcContracts.startTask, (service, input, id, current) =>
+    service.startTask(input, id, current),
+  )
+  register(articlePublishingIpcContracts.checkRuntime, (service, input, id) =>
+    service.checkRuntime(input, id),
+  )
+  register(articlePublishingIpcContracts.continueRuntime, (service, input, id) =>
+    service.continueRuntime(input, id),
+  )
+  register(articlePublishingIpcContracts.terminateRuntime, (service, input, id) =>
+    service.terminateRuntime(input, id),
+  )
+  register(articlePublishingIpcContracts.reduceTags, (service, input, id) =>
+    service.reduceTags(input, id),
+  )
+  register(articlePublishingIpcContracts.resolveAsset, (service, input, id) =>
+    service.resolveAsset(input, id),
+  )
 }
 
 function workspaceRequired<T>(): WebAffairOperationResult<T> {

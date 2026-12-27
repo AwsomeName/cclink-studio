@@ -356,6 +356,10 @@ export const articlePublishingStateSchema = z
     source: z
       .object({
         markdownPath: absolutePathSchema,
+        hash: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/u)
+          .optional(),
         modifiedAt: z.number().finite().nonnegative(),
         size: z
           .number()
@@ -532,6 +536,10 @@ export const inspectArticlePublishingSourceInputSchema = z
 export const createArticlePublishingTaskInputSchema = z
   .object({
     composer: articlePublishingComposerSchema.optional(),
+    expectedSourceHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/u)
+      .optional(),
     submission: submissionRefSchema.optional(),
     holdPublish: z.literal(true).optional(),
     existingDraft: z

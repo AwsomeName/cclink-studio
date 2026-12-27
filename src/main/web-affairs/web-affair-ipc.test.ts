@@ -36,10 +36,11 @@ describe('registerWebAffairIpc', () => {
     registerWebAffairIpc(() => service as never, createGuard('trusted') as never)
 
     await expect(
-      mockIpcMain.handlers.get('webAffairs:createAffair')?.(
-        { sender: 'trusted' },
-        { title: '', objective: '', principalId: 'unsafe' },
-      ),
+      mockIpcMain.handlers.get('webAffairs:createAffair')?.({ sender: 'trusted' }, 1, {
+        title: '',
+        objective: '',
+        principalId: 'unsafe',
+      }),
     ).resolves.toMatchObject({ success: false, error: { code: 'INVALID_INPUT' } })
     expect(service.createAffair).not.toHaveBeenCalled()
   })

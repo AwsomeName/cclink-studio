@@ -268,6 +268,24 @@ try {
   await resetWidth.waitFor()
   await page.keyboard.press('Escape')
   await resetWidth.waitFor({ state: 'hidden' })
+  const stages = promotion.getByRole('navigation', { name: '宣发四环节' })
+  assert.deepEqual(
+    await stages.locator('button').evaluateAll((nodes) => nodes.map((n) => n.title)),
+    ['素材与产品资料库', '选题与排期', '主题多平台写稿', '分平台投稿管理'],
+  )
+  await stages.locator('button[aria-pressed=true][title="素材与产品资料库"]').waitFor()
+  await stages.getByRole('button', { name: '分平台投稿管理' }).click()
+  const platforms = promotion.locator('.submission-platforms')
+  await platforms.getByRole('button', { name: '全部投稿记录' }).waitFor()
+  const platformGrid = await platforms.evaluate((node) => ({
+    fits: node.scrollWidth <= node.clientWidth,
+    rows: new Set([...node.children].map((item) => item.getBoundingClientRect().top)).size,
+    icons: node.children.length,
+  }))
+  assert.equal(platformGrid.fits, true)
+  assert.equal(platformGrid.icons, 10)
+  assert(platformGrid.rows >= 1 && platformGrid.rows <= 2)
+  await stages.getByRole('button', { name: '主题多平台写稿' }).click()
   await promotion.locator('.file-tree-item.file').first().click()
   await promotion.getByRole('button', { name: '新建运营稿' }).click()
   const selected = promotion.locator('.file-tree-item.file.selected').filter({ hasText: '运营稿-' })

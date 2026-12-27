@@ -1744,7 +1744,13 @@ export class FileService {
           ? await this.markdownDocuments.prepareSave(safe, input.content)
           : null
       const content = prepared?.content ?? input.content
-      const tempPath = join(dirname(diskPath), `.${basename(safe)}.${randomUUID()}.tmp`)
+      // A valid document name may already consume the filesystem's entire component limit.
+      const suffix = `.${randomUUID()}.tmp`
+      const tempName = `.${basename(safe)}${suffix}`
+      const tempPath = join(
+        dirname(diskPath),
+        Buffer.byteLength(tempName) > 255 ? suffix : tempName,
+      )
       const temp = await open(tempPath, 'wx', mode === undefined ? 0o666 : 0o600)
       try {
         try {

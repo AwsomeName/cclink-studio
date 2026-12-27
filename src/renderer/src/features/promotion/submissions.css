@@ -35,9 +35,12 @@
 }
 .submission-platforms {
   display: grid;
-  grid-template-columns: repeat(10, minmax(23px, 1fr));
-  overflow-x: auto;
-  padding-bottom: 6px;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-sidebar);
+  padding-bottom: 3px;
   border-bottom: 1px solid var(--border-color);
 }
 .submission-platforms button {
@@ -75,8 +78,8 @@
   background: #e65252;
 }
 .submission-pick {
-  padding: 6px 0 10px;
-  margin-bottom: 10px;
+  padding: 3px 0 6px;
+  margin-bottom: 5px;
   border-bottom: 1px solid var(--border-color);
 }
 .submission-pick header button,
@@ -93,9 +96,12 @@
 }
 .submission-sidebar .submission-open {
   width: 100%;
-  background: var(--text-accent);
+  background: var(--accent);
   color: white;
   border: 0;
+}
+.submission-sidebar .submission-open:hover {
+  background: var(--accent-hover, var(--accent));
 }
 .submission-segments button[aria-pressed='true'],
 .submission-sidebar .article-publishing-history-row[aria-current='true'] {
@@ -213,6 +219,14 @@
   display: block;
   margin-top: 4px;
 }
+.submission-path[title],
+.submission-manuscript .submission-files strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
 .submission-table tbody tr {
   cursor: pointer;
 }
@@ -248,4 +262,87 @@
   .submission-archive aside {
     flex-basis: 45%;
   }
+}
+
+@container (width < 240px) {
+  .submission-platforms {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+.submission-sidebar {
+  padding-top: 0;
+}
+.submission-inputs,
+.submission-ready,
+.submission-choices button {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.submission-inputs {
+  margin-block: 3px;
+}
+.submission-ready,
+.submission-ready select,
+.submission-choices:only-child {
+  flex: 1;
+  min-width: 0;
+}
+.submission-ready select {
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.submission-choices {
+  margin: 0;
+  gap: 3px;
+}
+.submission-inputs button {
+  padding: 4px;
+  justify-content: center;
+}
+.submission-pick .submission-files {
+  margin-block: 5px;
+}
+.submission-pick .submission-files ul {
+  margin-block: 3px;
+  max-height: clamp(48px, 20cqh, 128px);
+}
+.submission-pick .submission-files li {
+  padding-block: 1px;
+}
+.submission-summary {
+  padding: 10px 4px;
+}
+.submission-summary button[aria-pressed='true'] {
+  background: var(--bg-active);
+  color: var(--titlebar-accent);
+}
+.submission-summary button {
+  display: flex;
+  width: 100%;
+  background: transparent;
+  border-color: transparent;
+  justify-content: space-between;
+  padding-block: 6px;
+}
+.submission-manuscript .submission-files ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr));
+  gap: 6px;
+}
+.submission-manuscript .submission-files li {
+  border: 1px solid var(--border-color);
+  padding: 7px;
+  border-radius: 4px;
+  background: var(--bg-primary);
+}
+.submission-manuscript .submission-files li span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

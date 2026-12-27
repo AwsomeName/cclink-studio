@@ -262,6 +262,7 @@ export class TopicService {
         const body = JSON.stringify(plan, null, 2) + '\n'
         if (Buffer.byteLength(body) > maxBytes) throw Error('排期文件过大，请先移出旧主题。')
         await this.scope.assertWorkspaceOrigin(root)
+        assertActive()
         const target = await resolveSafeFile(root, folder, file, true)
         if (!target) throw Error('排期目录不可用。')
         const saved = await this.files.withAccess(
@@ -272,6 +273,7 @@ export class TopicService {
         if (cmd.type === 'generate' || cmd.type === 'daily' || cmd.type === 'settings')
           this.failures.delete(root)
       }
+      assertActive()
       if (cmd.type === 'settings' || (plan.enabled && !this.flows.has(root)))
         this.schedule(root, plan)
       const scheduleNotice =

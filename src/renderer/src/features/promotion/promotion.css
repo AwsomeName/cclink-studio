@@ -17,10 +17,10 @@
   flex-direction: column;
 }
 
-/* Keep the five stages accessible while scrolling long lists. In very short panes
-   the full panel scrolls so there is still room to reach the content. */
-@container (height >= 320px) {
+/* Leave the stage selector reachable above a long folder or submission list. */
+@container (height >= 190px) {
   .promotion-stage-content {
+    min-height: 0;
     overflow-y: auto;
     flex: 1;
   }
@@ -30,22 +30,23 @@
   flex-shrink: 0;
   display: grid;
   gap: 2px;
-  padding: 0 8px 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0 5px 5px;
   border-bottom: 1px solid var(--border-color);
 }
 
 .promotion-stages button {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  padding: 4px 8px;
+  gap: 3px;
+  min-height: 27px;
+  padding: 3px 2px;
+  font-size: clamp(11px, 4.6cqw, 12px);
   border: none;
   border-radius: 4px;
   color: var(--text-primary);
   background: transparent;
   text-align: left;
-  font-size: 12px;
   cursor: pointer;
 }
 
@@ -83,18 +84,6 @@
   margin-right: auto;
 }
 
-.promotion-info {
-  padding: 12px;
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.promotion-info p {
-  margin: 6px 0;
-  color: var(--text-secondary);
-}
-
-.promotion-info button,
 .promotion-toolbar button:not(.sidebar-header-action) {
   border: none;
   border-radius: 4px;
@@ -105,41 +94,33 @@
   cursor: pointer;
 }
 
-.promotion-info button:hover,
 .promotion-toolbar button:hover {
   background: var(--bg-hover);
-}
-
-.promotion-page {
-  height: 100%;
-  overflow-y: auto;
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 10% 28px 28px;
-  color: var(--text-primary);
-  line-height: 1.65;
-}
-
-.promotion-page div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--titlebar-accent);
-  font-size: 13px;
-}
-
-.promotion-page h1 {
-  margin: 16px 0 8px;
-  font-size: 22px;
-}
-
-.promotion-page p {
-  margin: 6px 0;
-  color: var(--text-secondary);
 }
 
 @container (width < 220px) {
   .promotion-sidebar .sidebar-header small {
     display: none;
+  }
+}
+
+@container (width < 250px) {
+  .promotion-stages button {
+    gap: 2px;
+    padding-inline: 1px;
+  }
+  .promotion-index {
+    width: 12px;
+    border: 0;
+  }
+}
+@container (width < 275px) {
+  .promotion-stages .activity-bar-badge {
+    display: none;
+  }
+}
+@container (width < 212px) {
+  .promotion-stages {
+    grid-template-columns: 1fr;
   }
 }

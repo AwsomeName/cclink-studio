@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -28,6 +28,48 @@ describe('WebAffairService', () => {
   afterEach(async () => {
     await rm(directory, { recursive: true, force: true })
   })
+
+  it('honors read-only WebAffair files and keeps both snapshots private', async () => {
+    const service = createService(filePath)
+    await service.load()
+    expect((await service.createAffair(validInput(), WORKSPACE_ID)).success).toBe(true)
+    const store = new WebAffairStore(filePath)
+    const data = await store.load()
+    const save = () => store.save(data, { changedAffairIds: [data.affairs[0].id] })
+    const bytes = await readFile(filePath)
+    await chmod(filePath, 0o444)
+    await expect(save()).rejects.toMatchObject({ code: 'EACCES' })
+    expect(await readFile(filePath)).toEqual(bytes)
+    await chmod(filePath, 0o600)
+    await save()
+    for (const path of [filePath, store.backupPath])
+      expect((await stat(path)).mode & 0o777).toBe(0o600)
+    await chmod(store.backupPath, 0o444)
+    await expect(save()).rejects.toMatchObject({ code: 'EACCES' })
+    await chmod(store.backupPath, 0o600)
+    await writeFile(filePath, '{"revision":')
+    await expect(save()).rejects.toThrow()
+    expect(await readFile(filePath, 'utf8')).toBe('{"revision":')
+  })
+
+  it.each(['filePath', 'backupPath', 'recoveryPath'] as const)(
+    'refuses a symlink at %s before committing any state',
+    async (key) => {
+      const service = createService(filePath)
+      await service.load()
+      expect((await service.createAffair(validInput(), WORKSPACE_ID)).success).toBe(true)
+      const store = new WebAffairStore(filePath)
+      const snapshot = await store.load()
+      const destination = join(directory, 'keep.json')
+      await writeFile(destination, 'preserve')
+      if (key === 'filePath') await rm(filePath)
+      await symlink(destination, store[key])
+      await expect(
+        store.save(snapshot, { changedAffairIds: [snapshot.affairs[0].id] }),
+      ).rejects.toThrow('符号链接')
+      expect(await readFile(destination, 'utf8')).toBe('preserve')
+    },
+  )
 
   it('archives only the reviewed version, keeps history across startup and rejects late changes', async () => {
     const service = createService(filePath)

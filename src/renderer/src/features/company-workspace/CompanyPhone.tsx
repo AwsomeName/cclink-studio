@@ -396,6 +396,7 @@ export function CompanyPhone({
 }
 
 interface PhoneMaterials {
+  hash?: string
   markdownPath: string
   imagePaths: string[]
   blockers: string[]
@@ -467,7 +468,10 @@ export function CompanyPhoneDelivery({
         })
         if (token !== generation.current) return
         if (!result.success) throw new Error(result.error.message)
-        setMaterials(phoneMaterialsFromInspect(result.data))
+        setMaterials({
+          ...phoneMaterialsFromInspect(result.data),
+          hash: result.data.phoneMaterialsHash,
+        })
       } catch (reason) {
         if (token === generation.current) {
           setMaterials(null)
@@ -584,6 +588,24 @@ export function CompanyPhoneDelivery({
       const picked = materials
       await assertAndroidDeviceOnline(target.serial)
       if (token !== generation.current) return
+      if (submission) {
+        const checked = await window.cclinkStudio.articlePublishing.inspectSource({
+          workspaceRef,
+          markdownPath,
+          submission,
+        })
+        if (token !== generation.current) return
+        if (
+          !checked.success ||
+          !picked.hash ||
+          checked.data.phoneMaterialsHash !== picked.hash ||
+          checked.data.blockers.length ||
+          JSON.stringify(checked.data.phoneImagePaths) !== JSON.stringify(picked.imagePaths)
+        ) {
+          setConfirmed(false)
+          throw Error('投递原稿或图片已变化，请刷新清单后重新确认')
+        }
+      }
       const created = await window.cclinkStudio.webAffairs.createAffair({
         ...(submission && { submission }),
         ...buildPhoneDeliveryAffairInput({
@@ -594,6 +616,7 @@ export function CompanyPhoneDelivery({
           markdownPath: picked.markdownPath,
           imagePaths: picked.imagePaths,
           binding: target,
+          materialsHash: picked.hash,
         }),
       })
       if (!created.success) throw new Error(created.error.message)

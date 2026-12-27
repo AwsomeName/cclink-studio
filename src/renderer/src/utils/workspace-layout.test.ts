@@ -172,19 +172,19 @@ describe('workspace layout integration', () => {
     }
     snapshots.set(a.path, {
       tabs: {
-        tabs: [topic, article, { ...topic, id: 'bad', promotionStage: 'invalid' }],
+        tabs: [topic, article, { ...topic, id: 'bad', promotionStage: 'insights' }],
         activeTabId: topic.id,
       },
     })
     snapshots.set(b.path, {
-      layout: { activePanel: 'files', promotionStage: 'invalid' },
+      layout: { activePanel: 'files', promotionStage: 'insights' },
       tabs: { tabs: [article, topic], activeTabId: article.id },
     })
     useUIStore.getState().showPanel('promotion')
     useUIStore.getState().setPromotionStage('topics')
     await flushPendingWorkspaceStateWrites()
     expect(await switchTo(b)).toBe(true)
-    expect(useUIStore.getState()).toMatchObject({ activePanel: 'files', promotionStage: 'drafts' })
+    expect(useUIStore.getState()).toMatchObject({ activePanel: 'files', promotionStage: 'assets' })
     useUIStore.getState().showPanel('promotion')
     useUIStore.getState().setPromotionStage('publish')
     await flushPendingWorkspaceStateWrites()

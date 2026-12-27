@@ -157,6 +157,27 @@ function assetReader(
   return { directory, file, metadata, inspect, scan }
 }
 
+// Revalidate both the asset revision and the user's choice to insert an old version under the S01 lock.
+export async function verifyPromotionAsset(
+  fs: FileService,
+  root: string,
+  workspacePath: string,
+  current: () => void,
+  folder: string,
+  name: string,
+  revision: string,
+  outdated = false,
+) {
+  const reader = assetReader(fs, root, workspacePath, current, [])
+  const meta = await reader.metadata(folder).catch(() => {
+    throw Error(metadataProblem)
+  })
+  const asset = await reader.inspect(folder, name)
+  const marked = meta.outdated.some((entry) => entry.name === name && entry.revision === revision)
+  if (asset.revision !== revision || marked !== outdated) throw Error(changed)
+  return asset.path
+}
+
 export function readPromotionAssetSummaries(
   fs: FileService,
   root: string,

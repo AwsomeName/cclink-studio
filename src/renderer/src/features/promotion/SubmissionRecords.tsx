@@ -1,19 +1,22 @@
 import { useState } from 'react'
+import type { LocalWorkspaceRef } from '@shared/workspace-ref'
 import type { WebAffair } from '@shared/web-affairs/web-affair-types'
 import { submissionPlatforms } from '@shared/article-publishing/submission'
 import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
 import {
   usePublishingSnapshot,
   isTerminal,
+  recordStatuses,
   type PublishingRow,
 } from '../article-publishing/publishing-history'
 import { usePublishingResources } from '../article-publishing/use-publishing-resources'
 import { articlePublishingPlatformLabel } from '../article-publishing/launch-article-publishing'
+import { CHECKPOINT_LABELS } from '../article-publishing/article-publishing-tab'
 import { STATUS_LABELS } from '../article-publishing/ArticlePublishingSidebar'
 import { WEB_AFFAIR_NODE_STATUS_LABELS } from '../web-affairs/web-affair-view-model'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { useToastStore } from '../../components/common/Toast'
-import { openOriginal, openSubmission } from './submission-navigation'
+import { openOriginal, openSubmission, useRecordFilters } from './submission-navigation'
 import './submissions.css'
 
 function Evidence({ affair }: { affair: WebAffair }) {
@@ -26,7 +29,7 @@ function Evidence({ affair }: { affair: WebAffair }) {
       {publishing?.checkpoints.map((step) => (
         <details key={step.stepId} open={!!step.error || step.stepId === 'verify-publication'}>
           <summary>
-            {step.label} · {step.status}
+            {step.label} · {CHECKPOINT_LABELS[step.status] ?? step.status}
           </summary>
           {step.error && <p>{step.error.message}</p>}
           {step.evidence.map((line, index) => (
@@ -35,7 +38,7 @@ function Evidence({ affair }: { affair: WebAffair }) {
           {step.details?.map((detail) => (
             <p key={detail.id}>
               {detail.evidence} {detail.reason} {detail.recheck?.evidence} {detail.recheck?.reason}{' '}
-              <small>{detail.observedAt}</small>
+              {detail.observedAt && <small>{new Date(detail.observedAt).toLocaleString()}</small>}
             </p>
           ))}
           {!step.details?.length && !step.evidence.length && <small>暂无核验证据</small>}
@@ -102,13 +105,18 @@ async function copyLink(url: string) {
 
 export function SubmissionRecords() {
   const { projectRef } = useProjectNavigationScope()
+  return projectRef ? (
+    <Records key={projectRef.path} projectRef={projectRef} />
+  ) : (
+    <p>请先打开本地项目。</p>
+  )
+}
+
+function Records({ projectRef }: { projectRef: LocalWorkspaceRef }) {
   const [id, select] = useState<string>()
-  const [platform, setPlatform] = useState('')
-  const [status, setStatus] = useState('')
-  const [keyword, search] = useState('')
+  const { platform, status, keyword, change } = useRecordFilters(projectRef)
   const { tasks, selected, error, retry } = usePublishingSnapshot(projectRef, id)
-  const { resources, error: accountError } = usePublishingResources(projectRef ?? undefined)
-  if (!projectRef) return <p>请先打开本地项目。</p>
+  const { resources, error: accountError } = usePublishingResources(projectRef)
   const accounts = new Map(resources?.accounts.map((a) => [a.id, a.label]))
   const rows = filterRecords(tasks ?? [], platform, status, keyword, accounts)
   const current = rows.find((row) => row.id === id)
@@ -122,7 +130,7 @@ export function SubmissionRecords() {
           <select
             aria-label="按平台筛选"
             value={platform}
-            onChange={(e) => setPlatform(e.target.value)}
+            onChange={(e) => change({ platform: e.target.value })}
           >
             <option value="">全部平台</option>
             {submissionPlatforms.map((value) => (
@@ -134,10 +142,10 @@ export function SubmissionRecords() {
           <select
             aria-label="按状态筛选"
             value={status}
-            onChange={(e) => setStatus(e.target.value)}
+            onChange={(e) => change({ status: e.target.value })}
           >
             <option value="">全部状态</option>
-            {(['published', 'failed', 'cancelled', 'unverified'] as const).map((value) => (
+            {recordStatuses.map((value) => (
               <option key={value} value={value}>
                 {STATUS_LABELS[value]}
               </option>
@@ -148,7 +156,7 @@ export function SubmissionRecords() {
             aria-label="搜索投稿记录"
             placeholder="标题、文件夹或账号"
             value={keyword}
-            onChange={(e) => search(e.target.value)}
+            onChange={(e) => change({ keyword: e.target.value })}
           />
         </div>
       </header>
@@ -186,7 +194,10 @@ export function SubmissionRecords() {
                       <button type="button" className="submission-title">
                         {row.title}
                       </button>
-                      <small>
+                      <small
+                        className="submission-path"
+                        title={row.submission?.path ?? row.markdownPath}
+                      >
                         {(row.submission?.path ?? row.markdownPath)?.replace(
                           projectRef.path + '/',
                           '',
@@ -223,14 +234,22 @@ export function SubmissionRecords() {
           {current && (
             <aside aria-label="投稿核验证据">
               <header>
-                <strong>核验证据</strong>
+                <strong>投稿证据快照</strong>
                 <button type="button" onClick={() => select(undefined)}>
                   关闭
                 </button>
               </header>
               <h2>{current.title}</h2>
-              <p>{current.markdownPath}</p>
-              <p>{current.url}</p>
+              <p>
+                {articlePublishingPlatformLabel(current.adapterId)} ·{' '}
+                {accounts.get(current.accountId) ?? current.accountId} ·{' '}
+                {STATUS_LABELS[current.status]}
+              </p>
+              <p>{new Date(current.updatedAt).toLocaleString()}</p>
+              <p className="submission-path" title={current.markdownPath}>
+                {current.markdownPath?.replace(projectRef.path + '/', '')}
+              </p>
+              {current.url && <p>{current.url}</p>}
               <div>
                 <button
                   type="button"

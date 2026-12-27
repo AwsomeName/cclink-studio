@@ -1907,6 +1907,21 @@ describe('FileService registered project access (ADR 0052)', () => {
 })
 
 describe('FileService.saveTextDocument concurrency and pre-rename conflict guard', () => {
+  it.each(['稿'.repeat(80), 'a'.repeat(230), 'a'.repeat(252)])(
+    'saves a long Markdown filename without extending it past the filesystem limit (%#)',
+    async (stem) => {
+      const service = createFileService()
+      const filePath = join(tempDir, stem + '.md')
+      await writeFile(filePath, '旧稿')
+      const { hash } = await service.readTextDocument(filePath)
+      const save = () => service.saveTextDocument({ filePath, content: '新稿', expectedHash: hash })
+      expect(await save()).toMatchObject({ status: 'saved', snapshot: { content: '新稿' } })
+      expect(await save()).toMatchObject({ status: 'conflict' })
+      expect(await readFile(filePath, 'utf8')).toBe('新稿')
+      expect(await readdir(tempDir)).toEqual([stem + '.md'])
+    },
+  )
+
   it('serializes 8 concurrent saves with the same expectedHash so only 1 saves and 7 conflict', async () => {
     const service = createFileService()
     const filePath = join(tempDir, 'Plan.md')

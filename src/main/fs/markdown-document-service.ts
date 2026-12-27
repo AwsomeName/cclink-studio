@@ -925,7 +925,15 @@ async function isDirectory(filePath: string): Promise<boolean> {
   try {
     return (await lstat(filePath)).isDirectory()
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT') return false
+    // An optional ".assets" sibling can exceed NAME_MAX even when the document fits.
+    if (
+      code === 'ENAMETOOLONG' &&
+      filePath.endsWith('.assets') &&
+      Buffer.byteLength(basename(filePath)) > 255
+    )
+      return false
     throw error
   }
 }

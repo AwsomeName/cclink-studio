@@ -335,3 +335,13 @@ it('rejects read-only schedule replacement and preserves private permissions whe
   await run({ ...settings, enabled: false })
   expect((await stat(planPath())).mode & 0o777).toBe(0o600)
 })
+
+it.each(['', '{"version":1,"scheduled":[]}', '{"version":1,"generation":'])(
+  'never regenerates over a damaged plan (%s)',
+  async (raw) => {
+    await mkdir(join(a, '宣发'))
+    await writeFile(planPath(), raw)
+    await expect(run({ type: 'generate' })).rejects.toThrow('已保留原文件')
+    expect(await readFile(planPath(), 'utf8')).toBe(raw)
+  },
+)

@@ -66,7 +66,7 @@ const URL_OR_FILE_TYPES = new Set<TabType>(['browser', 'editor', 'file-preview',
 
 /**
  * 不进最近关闭：项目首页不可关闭；全局设置单独打开；远程文件的修改由远程会话拥有；
- * 尚未保存的新建定时任务和尚未选定事务的文章发布页，Tab 持久化同样不恢复。
+ * 尚未保存的新建定时任务和尚未绑定稿件或事务的文章发布页，Tab 持久化同样不恢复。
  */
 const NOT_RECORDED_TYPES = new Set<TabType>(['workspace-home', 'remote-file'])
 
@@ -120,7 +120,8 @@ function isRestorableSnapshot(type: TabType, snapshot: ClosedTabSnapshot): boole
       snapshot.settingsSection === 'workspace' || snapshot.settingsSection === 'personalization'
     )
   if (type === 'scheduled-task') return Boolean(snapshot.scheduledTask?.taskId)
-  if (type === 'article-publishing') return Boolean(snapshot.articlePublishing?.affairId)
+  if (type === 'article-publishing')
+    return Boolean(snapshot.articlePublishing?.affairId || snapshot.articlePublishing?.submission)
   if (type === 'promotion')
     return Boolean(validPromotion(snapshot.promotionStage, snapshot.writing))
   return true

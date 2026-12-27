@@ -69,6 +69,12 @@ describe('frozen article with observed images', () => {
     state.assets[0].status = 'verifying'
     await expect(prepareArticleBody(state)).rejects.toThrow('图片尚未核验')
   })
+  it('checks frozen bytes again before filling even when size and mtime still match', async () => {
+    const { state } = await fixture()
+    state.source.hash = '0'.repeat(64)
+    await expect(prepareArticleMarkdown(state)).rejects.toThrow('原 Markdown 已变化')
+    await expect(prepareArticleUnresolvedBody(state)).rejects.toThrow('原 Markdown 已变化')
+  })
   it('refuses source edits after freezing instead of writing changed content', async () => {
     const { state, path } = await fixture()
     await writeFile(path, 'changed')

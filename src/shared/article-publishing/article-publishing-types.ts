@@ -317,6 +317,7 @@ export interface ArticlePublishingState {
   adapterVersion: 1
   source: {
     markdownPath: string
+    hash?: string
     modifiedAt: number
     size: number
   }
@@ -373,6 +374,7 @@ export interface ArticlePublishingState {
 
 export interface ArticlePublishingSourcePreview {
   phoneImagePaths?: string[]
+  phoneMaterialsHash?: string
   platformFields?: Partial<Record<'csdn' | 'zhihu', import('./final-draft').FinalDraftFields>>
   source: ArticlePublishingState['source']
   title: string
@@ -389,6 +391,7 @@ export interface InspectArticlePublishingSourceInput {
 }
 
 export interface CreateArticlePublishingTaskInput extends InspectArticlePublishingSourceInput {
+  expectedSourceHash?: string
   composer?: ArticlePublishingComposer
   /** 只做到保存草稿，公开发布需要用户另行授权。 */
   holdPublish?: true

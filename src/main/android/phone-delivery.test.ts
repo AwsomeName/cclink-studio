@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile, stat, realpath, rm } from 'node:fs/promises'
+import { rename, symlink, mkdtemp, mkdir, writeFile, stat, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -69,6 +69,16 @@ describe('phone delivery planning', () => {
     )
   })
 
+  it('refuses a post replaced by a link to the original bytes inside the workspace', async () => {
+    const root = await setup()
+    const affair = await affairFor(root)
+    const file = affair.materials[0].path
+    await rename(file, file + '.bak')
+    await symlink(file + '.bak', file)
+    await expect(planPhoneDelivery({ affair, serial: 'S1', workspacePath: root })).rejects.toThrow(
+      '符号链接',
+    )
+  })
   it('rejects materials outside the workspace', async () => {
     const root = await setup()
     const affair = await affairFor(root)

@@ -1,9 +1,15 @@
 .article-publishing-page {
   height: 100%;
   overflow: auto;
-  padding: 24px 28px 88px;
+  padding: 24px 28px;
   background: var(--bg-primary);
   color: var(--text-primary);
+}
+
+/* A sticky footer already occupies space in the flow. Keep focused inputs above it. */
+.article-publishing-page:has(> .article-publishing-footer) {
+  padding-bottom: 0;
+  scroll-padding-bottom: 88px;
 }
 
 .article-publishing-header {
@@ -273,7 +279,7 @@
   cursor: pointer;
 }
 .article-publishing-page button.primary {
-  background: var(--accent-color);
+  background: var(--accent-color, var(--accent));
   color: white;
   border-color: var(--accent-color);
 }

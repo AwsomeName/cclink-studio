@@ -18,14 +18,31 @@ export function assetSize(size: number) {
     : Math.ceil(size / 1024) + ' KB'
 }
 
-// Materialize visible thumbnails only. Video bytes are requested only in the open drawer.
-export function AssetPreview({ asset, full = false }: { asset: PromotionAsset; full?: boolean }) {
+// Load one video poster on demand. Never preload a whole folder of video data.
+export function AssetPreview({
+  asset,
+  full = false,
+  gallery = false,
+  poster = false,
+}: {
+  asset: PromotionAsset
+  full?: boolean
+  gallery?: boolean
+  poster?: boolean
+}) {
   const host = useRef<HTMLDivElement>(null)
   const [src, setSrc] = useState('')
   const [error, setError] = useState('')
+  const [dimensions, setDimensions] = useState('')
   const video = asset.kind === 'video'
+  const loadVideo = video && (full || poster)
   useEffect(() => {
-    if (video && !full) return
+    if (video && !loadVideo) {
+      setSrc('')
+      setDimensions('')
+      setError('')
+      return
+    }
     let live = true
     const load = async () => {
       try {
@@ -62,27 +79,46 @@ export function AssetPreview({ asset, full = false }: { asset: PromotionAsset; f
       live = false
       observer?.disconnect()
     }
-  }, [asset.path, asset.revision, full, video])
+  }, [asset.path, asset.revision, full, video, loadVideo])
   return (
     <div className="pa-preview" ref={host}>
       {error ? (
         <span>{error}</span>
-      ) : video && !full ? (
-        <span className="pa-play" aria-label="播放视频">
-          ▶
-        </span>
-      ) : !src ? (
+      ) : video && !loadVideo ? null : !src ? (
         <span>读取中…</span>
       ) : video ? (
-        <video src={src} controls preload="metadata" onError={() => setError('当前编码无法播放')} />
+        <video
+          src={src}
+          controls={full}
+          muted={!full}
+          preload="metadata"
+          onLoadedMetadata={({ currentTarget: v }) => {
+            const seconds = Math.floor(v.duration)
+            const time = Number.isFinite(seconds)
+              ? Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ' · '
+              : ''
+            setDimensions(time + v.videoWidth + ' × ' + v.videoHeight)
+            if (!full && v.duration > 0) v.currentTime = Math.min(0.5, v.duration / 2)
+          }}
+          onError={() => setError('当前编码无法播放')}
+        />
       ) : (
         <img
           src={src}
           alt={asset.name}
+          onLoad={({ currentTarget: img }) =>
+            setDimensions(img.naturalWidth + ' × ' + img.naturalHeight)
+          }
           draggable={false}
           onError={() => setError('图片无法显示')}
         />
       )}
+      {video && !full && !error && (
+        <span className="pa-play" aria-label="播放视频">
+          ▶
+        </span>
+      )}
+      {gallery && dimensions && !error && <span className="pa-dimensions">{dimensions}</span>}
     </div>
   )
 }

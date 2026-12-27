@@ -1,32 +1,44 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LocalWorkspaceRef } from '@shared/workspace-ref'
 import type { Manuscript, ManuscriptPlatform } from '@shared/article-publishing/submission'
-import { IconHistory, IconPlus } from '../../components/common/Icons'
+import {
+  IconHistory,
+  IconPlus,
+  IconClipboard,
+  IconFolder,
+  IconFile,
+} from '../../components/common/Icons'
 import { useTabStore } from '../../stores/tab-store'
 import { articlePublishingPlatformLabel } from '../article-publishing/launch-article-publishing'
-import { createArticleMarkdownOpenDialogOptions } from '../article-publishing/article-publishing-tab'
+import {
+  createArticleMarkdownOpenDialogOptions,
+  sameSubmission,
+} from '../article-publishing/article-publishing-tab'
 import { STATUS_LABELS } from '../article-publishing/ArticlePublishingSidebar'
 import {
   isTerminal,
   needsAttention,
+  recordStatuses,
   usePublishingHistory,
 } from '../article-publishing/publishing-history'
-import { matchingRow, openRecords, openSubmission, readManuscript } from './submission-navigation'
-import { useWriting } from './writing-store'
+import {
+  matchingRow,
+  openRecords,
+  openSubmission,
+  readManuscript,
+  useRecordFilters,
+} from './submission-navigation'
+import { manuscriptPath, platforms as writingPlatforms } from '@shared/promotion-writing'
+import { useWritingIndex } from './writing-store'
+import { copyReference } from './AssetPreview'
 import { ManuscriptFiles } from './ManuscriptFiles'
 import './submissions.css'
 
-const platforms: Record<ManuscriptPlatform, [string, string]> = {
-  zhihu: ['知', '#1769e9'],
-  xiaohongshu: ['红', '#e03448'],
-  juejin: ['掘', '#1179ec'],
-  csdn: ['C', '#cc4826'],
-  bilibili: ['B', '#de5181'],
-  weibo: ['微', '#c03423'],
-  toutiao: ['头', '#db3b3b'],
-  jike: ['即', '#946113'],
-  wechat: ['公', '#079756'],
-}
+const platforms = {
+  ...writingPlatforms,
+  weibo: { glyph: '微', color: '#c03423' },
+  toutiao: { glyph: '头', color: '#db3b3b' },
+} satisfies Record<ManuscriptPlatform, { glyph: string; color: string }>
 
 export function SubmissionSidebar({
   workspaceRef,
@@ -36,64 +48,105 @@ export function SubmissionSidebar({
   onNewPublishing: () => void
 }) {
   const { tasks, error, retry } = usePublishingHistory()
-  const active = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
-  const { handoff } = useWriting(workspaceRef)
+  const tabs = useTabStore((s) => s.tabs)
+  const activeId = useTabStore((s) => s.activeTabId)
+  const active = tabs.find((t) => t.id === activeId)
+  const { handoff, index } = useWritingIndex(workspaceRef)
+  const root = workspaceRef.path.replace(/[\\/]+$/, '') + '/'
+  const filters = useRecordFilters(workspaceRef)
+  const recordsTab = active?.promotionStage === 'publish'
+  const [overview, setOverview] = useState(recordsTab)
   const activeRef = active?.articlePublishing?.submission
+  const legacyId =
+    !activeRef && active?.articlePublishing?.fromPromotion
+      ? active.articlePublishing.affairId
+      : undefined
+  const legacyPlatform = legacyId ? tasks?.find((row) => row.id === legacyId)?.adapterId : undefined
   const [platform, setPlatform] = useState<ManuscriptPlatform>(
-    () => activeRef?.platform ?? handoff?.platformId ?? tasks?.[0]?.adapterId ?? 'zhihu',
+    () =>
+      activeRef?.platform ??
+      legacyPlatform ??
+      handoff?.platformId ??
+      tasks?.[0]?.adapterId ??
+      'zhihu',
   )
   const [history, setHistory] = useState<boolean>()
-  const [selection, setSelection] = useState<Manuscript>()
+  const [loaded, setSelection] = useState<Manuscript>()
+  // Render only a verified selection for this platform, including the frame before effects run.
+  const selection = loaded?.ref.platform === platform ? loaded : undefined
   const [problem, setProblem] = useState('')
   const [loading, setLoading] = useState(false)
   const request = useRef(0)
   const rows = tasks?.filter((row) => row.adapterId === platform) ?? []
   const queue = rows.filter((row) => !isTerminal(row))
   const records = rows.filter(isTerminal)
-  const archived = history ?? (!queue.length && !!records.length)
+  const localTabs = tabs.filter((t) => {
+    const ref = t.articlePublishing?.submission
+    return (
+      t.workspaceRef?.kind === 'local' &&
+      t.workspaceRef.path === workspaceRef.path &&
+      ref?.platform === platform &&
+      !t.articlePublishing?.affairId &&
+      !matchingRow(rows, ref)
+    )
+  })
+  const count = queue.length
+  const archived = history ?? (!count && !localTabs.length && !!records.length)
   const target = selection && matchingRow(rows, selection.ref)
-  const pickedPath = useRef<string>(undefined)
+  const ready = index?.drafts.filter((d) => d.platformId === platform && d.final) ?? []
+  const selectedDraft = ready.find((d) => root + manuscriptPath(d) === selection?.ref.path)
+  const defaultPath = ready[0] && root + manuscriptPath(ready[0])
+  // A platform switch must never reinterpret the previous platform's folder as a new target.
+  const picked = useRef(new Map<ManuscriptPlatform, string>())
   const lastHandoff = useRef(handoff)
+  useEffect(() => setOverview(recordsTab), [recordsTab])
   useEffect(() => {
     const changed = lastHandoff.current !== handoff
     lastHandoff.current = handoff
-    if (handoff && (changed || (!activeRef && !pickedPath.current))) {
-      pickedPath.current = workspaceRef.path.replace(/[\\/]+$/, '') + '/' + handoff.folderPath
+    if (handoff && (changed || (!activeRef && !legacyId && !picked.current.size))) {
+      picked.current.set(handoff.platformId, root + handoff.folderPath)
       setPlatform(handoff.platformId)
+      if (changed) setOverview(false)
     } else if (activeRef) {
-      pickedPath.current = activeRef.path
+      picked.current.set(activeRef.platform, activeRef.path)
       setPlatform(activeRef.platform)
+    } else if (legacyPlatform) {
+      setPlatform(legacyPlatform)
     }
     setHistory(undefined)
-  }, [activeRef, handoff, workspaceRef.path])
+  }, [activeRef, handoff, root, legacyId, legacyPlatform])
+  const load = useCallback(
+    async (path: string, ticket: number) => {
+      setLoading(true)
+      setProblem('')
+      try {
+        const result = await readManuscript(workspaceRef, path, platform)
+        if (ticket === request.current) {
+          setSelection(result)
+          picked.current.set(platform, result.ref.path)
+        }
+      } catch (err) {
+        if (ticket === request.current) {
+          setSelection(undefined)
+          setProblem(err instanceof Error ? err.message : String(err))
+        }
+      } finally {
+        if (ticket === request.current) setLoading(false)
+      }
+    },
+    [workspaceRef, platform],
+  )
   useEffect(() => {
     const ticket = ++request.current
     setProblem('')
     setSelection(undefined)
     setLoading(false)
-    const chosen = pickedPath.current
-    if (chosen) void load(chosen, ticket)
+    const chosen = picked.current.get(platform) ?? defaultPath
+    if (chosen && !overview) void load(chosen, ticket)
     return () => {
       request.current++
     }
-  }, [platform, activeRef, handoff, workspaceRef.path])
-  async function load(path: string, ticket: number) {
-    setLoading(true)
-    try {
-      const result = await readManuscript(workspaceRef, path, platform)
-      if (ticket === request.current) {
-        setSelection(result)
-        pickedPath.current = result.ref.path
-      }
-    } catch (err) {
-      if (ticket === request.current) {
-        setSelection(undefined)
-        setProblem(err instanceof Error ? err.message : String(err))
-      }
-    } finally {
-      if (ticket === request.current) setLoading(false)
-    }
-  }
+  }, [platform, activeRef, handoff, defaultPath, load, overview])
   async function choose(folder: boolean) {
     const ticket = ++request.current
     setLoading(true)
@@ -116,7 +169,7 @@ export function SubmissionSidebar({
     <div className="submission-sidebar">
       <nav className="submission-platforms" aria-label="切换投稿平台">
         {(Object.keys(platforms) as ManuscriptPlatform[]).map((id) => {
-          const [glyph, color] = platforms[id]
+          const { glyph, color } = platforms[id]
           const title = articlePublishingPlatformLabel(id)
           const pending = tasks?.filter((row) => row.adapterId === id && needsAttention(row)) ?? []
           return (
@@ -125,8 +178,9 @@ export function SubmissionSidebar({
               key={id}
               title={title + (pending.length ? ' · 待处理 ' + pending.length : '')}
               aria-label={title}
-              aria-pressed={platform === id}
+              aria-pressed={!overview && platform === id}
               onClick={() => {
+                setOverview(false)
                 setPlatform(id)
                 setHistory(undefined)
               }}
@@ -152,104 +206,192 @@ export function SubmissionSidebar({
           type="button"
           title="全部投稿记录"
           aria-label="全部投稿记录"
-          onClick={() => openRecords(workspaceRef)}
+          aria-pressed={overview}
+          onClick={() => {
+            setOverview(true)
+            openRecords(workspaceRef)
+          }}
         >
           <IconHistory size={16} />
         </button>
       </nav>
-      <section className="submission-pick">
-        <header>
-          <strong>选择本次投递稿件</strong>
+      {overview ? (
+        <div className="submission-summary">
           <button
             type="button"
-            title="新建文章发布"
-            aria-label="新建文章发布"
-            onClick={onNewPublishing}
+            aria-pressed={!filters.status && !filters.keyword && !filters.platform}
+            onClick={() => filters.change({ status: '', platform: '', keyword: '' })}
           >
-            <IconPlus size={13} />
+            <strong>全部投稿记录 · {tasks?.filter(isTerminal).length ?? '…'}</strong>
           </button>
-        </header>
-        <div className="submission-choices">
-          <button type="button" disabled={loading} onClick={() => void choose(true)}>
-            选择文件夹
-          </button>
-          <button type="button" disabled={loading} onClick={() => void choose(false)}>
-            Markdown
-          </button>
+          {tasks &&
+            recordStatuses.map((status) => (
+              <button
+                key={status}
+                type="button"
+                aria-pressed={filters.status === status}
+                onClick={() => filters.change({ status, platform: '', keyword: '' })}
+              >
+                <span>{STATUS_LABELS[status]}</span>
+                {tasks.filter((row) => row.status === status).length}
+              </button>
+            ))}
         </div>
-        {problem && (
-          <div role="alert" className="article-publishing-error">
-            {problem}
-          </div>
-        )}
-        {loading && <small>正在核对稿件…</small>}
-        {selection && (
-          <>
-            <ManuscriptFiles manuscript={selection} />
-            <button
-              type="button"
-              className="submission-open"
-              disabled={loading || !tasks || selection.ref.platform !== platform}
-              onClick={() => openSubmission(workspaceRef, target ?? selection.ref)}
-            >
-              {target ? '打开' : '打开 / 新建'}
-              {articlePublishingPlatformLabel(platform)}专属投稿 Tab
-            </button>
-          </>
-        )}
-      </section>
-      <header>
-        <strong>{articlePublishingPlatformLabel(platform)}</strong>
-        <small>
-          {platform === 'wechat'
-            ? '手动投稿'
-            : platform === 'xiaohongshu'
-              ? 'Android 真机'
-              : '本平台队列'}
-        </small>
-      </header>
-      <div className="submission-segments">
-        <button type="button" aria-pressed={!archived} onClick={() => setHistory(false)}>
-          进行中 ({queue.length})
-        </button>
-        <button type="button" aria-pressed={archived} onClick={() => setHistory(true)}>
-          投稿记录 ({records.length})
-        </button>
-      </div>
-      {error ? (
-        <div className="article-publishing-error" role="alert">
-          {error}
-          <button type="button" onClick={retry}>
-            重试
-          </button>
-        </div>
-      ) : !tasks ? (
-        <p>正在读取投稿…</p>
       ) : (
-        <div className="article-publishing-history-list">
-          {(archived ? records : queue).length === 0 && (
-            <p>本平台暂无{archived ? '投稿记录' : '进行中投稿'}</p>
-          )}
-          {(archived ? records : queue).map((row) => (
-            <button
-              type="button"
-              className="article-publishing-history-row"
-              key={row.id}
-              aria-current={active?.articlePublishing?.affairId === row.id}
-              title={row.submission?.path ?? row.markdownPath}
-              onClick={() => openSubmission(workspaceRef, row)}
-            >
-              <span className="article-publishing-history-title">{row.title}</span>
-              <span className={'article-publishing-status ' + row.status}>
-                {STATUS_LABELS[row.status]}
-              </span>
-              <small>
-                {row.phone ?? row.submission?.path.split(/[\\/]/u).at(-1)} ·{' '}
-                {new Date(row.updatedAt).toLocaleString()}
-              </small>
+        <>
+          <section className="submission-pick">
+            <header>
+              <strong>选择投递稿件（文件夹）</strong>
+              <button
+                type="button"
+                title="新建文章发布"
+                aria-label="新建文章发布"
+                onClick={onNewPublishing}
+              >
+                <IconPlus size={13} />
+              </button>
+            </header>
+            <div className="submission-inputs">
+              {ready.length > 0 && (
+                <div className="submission-ready">
+                  <select
+                    aria-label="选择本平台已定稿文件夹"
+                    disabled={loading}
+                    value={selectedDraft ? manuscriptPath(selectedDraft) : ''}
+                    onChange={(e) => void load(root + e.target.value, ++request.current)}
+                  >
+                    {!selectedDraft && (
+                      <option value="" disabled>
+                        本平台已定稿 · {ready.length}
+                      </option>
+                    )}
+                    {ready.map((d) => (
+                      <option key={d.folder} value={manuscriptPath(d)}>
+                        {d.folder}/
+                      </option>
+                    ))}
+                  </select>
+                  {selectedDraft && (
+                    <button
+                      type="button"
+                      aria-label="复制稿件路径"
+                      title="复制稿件路径"
+                      onClick={() => void copyReference(manuscriptPath(selectedDraft))}
+                    >
+                      <IconClipboard size={13} />
+                    </button>
+                  )}
+                </div>
+              )}
+              <div className="submission-choices">
+                <button
+                  type="button"
+                  aria-label="选择文件夹"
+                  title="选择文件夹"
+                  disabled={loading}
+                  onClick={() => void choose(true)}
+                >
+                  <IconFolder size={14} />
+                  {!ready.length && '选择文件夹'}
+                </button>
+                <button
+                  type="button"
+                  aria-label="选择 Markdown"
+                  title="选择 Markdown"
+                  disabled={loading}
+                  onClick={() => void choose(false)}
+                >
+                  <IconFile size={14} />
+                  {!ready.length && 'Markdown'}
+                </button>
+              </div>
+            </div>
+            {problem && (
+              <div role="alert" className="article-publishing-error">
+                {problem}
+              </div>
+            )}
+            {loading && <small>正在核对稿件…</small>}
+            {selection && (
+              <>
+                <ManuscriptFiles manuscript={selection} />
+                <button
+                  type="button"
+                  className="submission-open"
+                  disabled={loading || !tasks || selection.ref.platform !== platform}
+                  onClick={() => openSubmission(workspaceRef, target ?? selection.ref)}
+                >
+                  {target ||
+                  localTabs.some((t) =>
+                    sameSubmission(t.articlePublishing!.submission!, selection.ref),
+                  )
+                    ? '打开'
+                    : '新建'}
+                  {articlePublishingPlatformLabel(platform)}专属投稿 Tab
+                </button>
+              </>
+            )}
+          </section>
+          <div className="submission-segments">
+            <button type="button" aria-pressed={!archived} onClick={() => setHistory(false)}>
+              进行中 ({count}){localTabs.length > 0 && ' · 未提交 ' + localTabs.length}
             </button>
-          ))}
-        </div>
+            <button type="button" aria-pressed={archived} onClick={() => setHistory(true)}>
+              投稿记录 ({records.length})
+            </button>
+          </div>
+          {error ? (
+            <div className="article-publishing-error" role="alert">
+              {error}
+              <button type="button" onClick={retry}>
+                重试
+              </button>
+            </div>
+          ) : !tasks ? (
+            <p>正在读取投稿…</p>
+          ) : (
+            <div className="article-publishing-history-list">
+              {!archived &&
+                localTabs.map((tab) => (
+                  <button
+                    className="article-publishing-history-row"
+                    key={tab.id}
+                    type="button"
+                    aria-current={activeId === tab.id}
+                    title={tab.articlePublishing?.submission?.path}
+                    onClick={() => openSubmission(workspaceRef, tab.articlePublishing!.submission!)}
+                  >
+                    <span className="article-publishing-history-title">{tab.title}</span>
+                    <span className="article-publishing-status">未提交</span>
+                  </button>
+                ))}
+              {(archived ? records.length : count + localTabs.length) === 0 && (
+                <p>本平台暂无{archived ? '投稿记录' : '进行中投稿'}</p>
+              )}
+              {(archived ? records : queue).map((row) => (
+                <button
+                  type="button"
+                  className="article-publishing-history-row"
+                  key={row.id}
+                  aria-current={active?.articlePublishing?.affairId === row.id}
+                  title={row.submission?.path ?? row.markdownPath}
+                  onClick={() => openSubmission(workspaceRef, row)}
+                >
+                  <span className="article-publishing-history-title">{row.title}</span>
+                  <span className={'article-publishing-status ' + row.status}>
+                    {STATUS_LABELS[row.status]}
+                  </span>
+                  <small>
+                    {(row.phone || row.submission) && (
+                      <>{row.phone ?? row.submission?.path.split(/[\\/]/u).at(-1)} · </>
+                    )}
+                    {new Date(row.updatedAt).toLocaleString()}
+                  </small>
+                </button>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   )

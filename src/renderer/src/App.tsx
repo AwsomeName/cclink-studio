@@ -249,7 +249,7 @@ function WorkspaceSidebar({
           hasPanel={hasPanel || hasBelowShortcuts}
           // The calendar home is resizable but keeps the persisted open state in short windows.
           autoCollapse={hasPanel || hasPlanSidebar}
-          defaultExpanded={!diary || hasPanel}
+          defaultExpanded={panel !== 'promotion' && (!diary || hasPanel)}
           revealChatLayout={revealChatLayout}
         />
       )}

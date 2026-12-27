@@ -9,6 +9,9 @@ import {
   type WritingIndex,
   type WritingTopic,
 } from '@shared/promotion-writing'
+import type { ScheduledTopic } from '@shared/promotion-topics'
+import { useWritingPlan } from './topic-store'
+import { useUIStore } from '../../stores/ui-store'
 import { useTabStore } from '../../stores/tab-store'
 import {
   useWorkspaceStore,
@@ -16,12 +19,12 @@ import {
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
 import { IconRefresh } from '../../components/common/Icons'
-import { AssetPreview, copyReference } from './AssetPreview'
+import { AssetPreview } from './AssetPreview'
 import { filters } from './asset-library'
 import {
   openManuscript,
   statusFilters,
-  topicStatus,
+  topicProgress,
   useWritingIndex,
   writingOverview,
 } from './writing-store'
@@ -37,11 +40,24 @@ export function PlatformBadge({ id }: { id: PlatformId }) {
   )
 }
 
-function TopicList({ index, choose }: { index: WritingIndex; choose: (id: string) => void }) {
+function TopicList({
+  index,
+  choose,
+  scheduled,
+}: {
+  index: WritingIndex
+  choose: (id: string) => void
+  scheduled: Map<string, ScheduledTopic>
+}) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<string>('全部')
+  const statusOf = (id: string) =>
+    topicProgress(
+      index.drafts.filter((d) => d.topicId === id),
+      scheduled.get(id)?.platforms,
+    ).status
   const topics = index.topics.filter((topic) => {
-    const status = topicStatus(index.drafts.filter((d) => d.topicId === topic.id))
+    const status = statusOf(topic.id)
     return (
       (filter === '全部' || status === filter) &&
       [topic.title, topic.featureFolder]
@@ -70,7 +86,7 @@ function TopicList({ index, choose }: { index: WritingIndex; choose: (id: string
         <button className="pw-topic" key={t.id} onClick={() => choose(t.id)}>
           {t.title}
           <small>
-            {origin(t)} · {topicStatus(index.drafts.filter((d) => d.topicId === t.id))}
+            {origin(t)} · {statusOf(t.id)}
           </small>
         </button>
       ))}
@@ -85,12 +101,17 @@ export function origin(topic: WritingTopic) {
 export function WritingSidebar({ workspaceRef: ref }: Props) {
   const state = useWritingIndex(ref)
   const { index, choose, create, busy, refresh } = state
-  const tab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
+  const { scheduled, open } = useWritingPlan(ref)
+  const tabs = useTabStore((s) => s.tabs)
+  const activeId = useTabStore((s) => s.activeTabId)
+  const tab = tabs.find((t) => t.id === activeId)
   const writing = tab?.type === 'promotion' ? tab.writing : undefined
   const topic =
     index?.topics.find((t) => t.id === (writing?.topicId ?? state.topicId)) ??
     (!writing ? index?.topics[0] : undefined)
   const drafts = index?.drafts.filter((d) => d.topicId === topic?.id) ?? []
+  const plan = topic && scheduled.get(topic.id)
+  const progress = topicProgress(drafts, plan?.platforms)
   const [panel, setPanel] = useState<'selector' | 'topic' | 'platform'>()
   const [name, setName] = useState('')
   const [feature, setFeature] = useState('')
@@ -109,6 +130,7 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
   useEffect(() => {
     if (committing) return
     let live = true
+    setLibrary(undefined)
     const target = captureActiveWorkspaceTarget()
     const scan = async () => {
       try {
@@ -128,7 +150,7 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
     return () => {
       live = false
     }
-  }, [ref, featureFolder, revision, committing])
+  }, [ref, featureFolder, revision, committing, state.assetRevision])
   const toggle = (value: typeof panel) => setPanel(panel === value ? undefined : value)
   const canInsert = !!writing && state.path === manuscriptPath(writing) && !!state.packet && !busy
   return (
@@ -165,14 +187,15 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
         </span>
         {topic && (
           <small>
-            {origin(topic)} · {topicStatus(drafts)} · {drafts.filter((d) => d.final).length}/
-            {drafts.length} 定稿
+            {origin(topic)} · {progress.status}
+            {progress.total > 0 && ' · ' + progress.done + '/' + progress.total + ' 定稿'}
           </small>
         )}
       </button>
       {panel === 'selector' && index && (
         <TopicList
           index={index}
+          scheduled={scheduled}
           choose={(id) => {
             choose(id)
             setPanel(undefined)
@@ -228,8 +251,26 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
       )}
       {state.error && <div role="alert">{state.error}</div>}
       {state.warning && <small>{state.warning}</small>}
+      {plan && (
+        <aside className="topic-context">
+          <div className="pw-row">
+            <strong>
+              {plan.feature ?? '已排期'} · {plan.date}
+            </strong>
+            <button
+              onClick={() => {
+                useUIStore.getState().setPromotionStage('topics')
+                open({ view: 'scheduled', filter: '', selected: plan.id })
+              }}
+            >
+              返回排期
+            </button>
+          </div>
+          {plan.angle && <small title={plan.angle}>{plan.angle}</small>}
+        </aside>
+      )}
       <div className="pw-row">
-        <strong>平台稿件 · {drafts.length}</strong>
+        <strong>本主题平台稿件 · {drafts.length}</strong>
         <button
           disabled={!topic || busy}
           aria-expanded={panel === 'platform'}
@@ -259,28 +300,62 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
           ))}
         </div>
       )}
+      {plan && (
+        <div className="topic-actions">
+          {platformIds
+            .filter(
+              (id) =>
+                plan.platforms.some((name) => name === platforms[id].name) &&
+                !drafts.some((d) => d.platformId === id),
+            )
+            .map((platformId) => (
+              <button
+                key={platformId}
+                disabled={busy}
+                aria-label={'新建' + platforms[platformId].name + '稿件'}
+                onClick={() => void create({ action: 'create', platformId, topicId: topic!.id })}
+              >
+                + {platforms[platformId].name}
+              </button>
+            ))}
+        </div>
+      )}
       {!drafts.length && (
         <small>{topic ? '新增平台，开始写第一份大纲。' : '选择排期主题，或创建临时主题。'}</small>
       )}
-      {drafts.map((d) => (
-        <button
-          className="pw-draft"
-          key={manuscriptPath(d)}
-          title={manuscriptPath(d)}
-          aria-pressed={!!writing && manuscriptPath(d) === manuscriptPath(writing)}
-          onClick={() => openManuscript(ref, d, topic!.title)}
-        >
-          <PlatformBadge id={d.platformId} />
-          <span>
-            {platforms[d.platformId].name}
-            <small>{d.folder}/</small>
-          </span>
-          <small>{d.final ? '已定稿' : '写作中'}</small>
-        </button>
-      ))}
+      {drafts.map((d) => {
+        const opened = tabs.find(
+          (t) =>
+            t.workspaceRef?.kind === 'local' &&
+            t.workspaceRef.path === ref.path &&
+            t.writing &&
+            manuscriptPath(t.writing) === manuscriptPath(d),
+        )
+        return (
+          <button
+            className="pw-draft"
+            key={manuscriptPath(d)}
+            title={manuscriptPath(d)}
+            aria-pressed={!!writing && manuscriptPath(d) === manuscriptPath(writing)}
+            onClick={() => openManuscript(ref, d, topic!.title)}
+          >
+            <PlatformBadge id={d.platformId} />
+            <span>
+              {platforms[d.platformId].name}
+              {opened?.writing && (opened.writing.mode === 'body' ? ' · 正文' : ' · 大纲')}
+              <small>{d.folder}/</small>
+            </span>
+            <small>{opened?.dirty ? '未保存' : d.final ? '已定稿' : '写作中'}</small>
+          </button>
+        )
+      })}
       <details open className="pw-box">
-        <summary>功能素材箱 {featureFolder && ' · ' + featureFolder}</summary>
+        <summary>
+          功能素材箱 {featureFolder && ' · ' + featureFolder}
+          {matches && featureFolder && selected && ' (' + selected.assets.length + ')'}
+        </summary>
         {problem && <small role="alert">{problem}</small>}
+        {matches && selected?.metadataError && <small role="alert">{selected.metadataError}</small>}
         {!featureFolder ? (
           <small>当前主题未关联功能。</small>
         ) : !matches || !selected?.assets.length ? (
@@ -288,16 +363,19 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
         ) : (
           selected.assets.map((asset) => (
             <div className="pw-draft" key={asset.path}>
-              <AssetPreview asset={asset} />
+              <AssetPreview key={asset.revision} asset={asset} />
               <span title={asset.name}>
                 {asset.name}
                 <small>
-                  {filters[asset.kind]}
-                  {asset.outdated ? ' · 需重录' : ''}
+                  {asset.outdated
+                    ? '过期需重录'
+                    : selected.metadataError
+                      ? '状态待核对'
+                      : filters[asset.kind]}
                 </small>
               </span>
               <button
-                disabled={!canInsert}
+                disabled={!canInsert || !!selected.metadataError}
                 title={
                   canInsert
                     ? writing?.mode === 'body'
@@ -309,44 +387,12 @@ export function WritingSidebar({ workspaceRef: ref }: Props) {
                   if (tab) void state.insert(tab, selected.folder, asset)
                 }}
               >
-                插入
+                {asset.outdated ? '插入旧版' : '插入'}
               </button>
             </div>
           ))
         )}
       </details>
-    </section>
-  )
-}
-
-export function FinalManuscripts({ workspaceRef: ref }: Props) {
-  const { index, handoff, send } = useWritingIndex(ref)
-  const ready = index?.drafts.filter((d) => d.final) ?? []
-  if (!ready.length) return null
-  return (
-    <section className="pw pw-side" aria-label="已定稿稿件">
-      <strong>已定稿 · {ready.length}</strong>
-      {ready.map((d) => {
-        const folderPath = manuscriptPath(d)
-        const platform = d.platformId
-        return (
-          <div
-            key={folderPath}
-            className="pw-ready"
-            data-platform={platform}
-            data-folder={folderPath}
-            aria-current={handoff?.folderPath === folderPath}
-          >
-            <div className="pw-row">
-              <PlatformBadge id={platform} />
-              <strong>{platforms[platform].name}投稿管理</strong>
-            </div>
-            <small>{folderPath}/</small>
-            <button onClick={() => void copyReference(folderPath)}>复制稿件路径</button>
-            <button onClick={() => send(d)}>选用此稿件</button>
-          </div>
-        )
-      })}
     </section>
   )
 }

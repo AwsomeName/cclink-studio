@@ -9,6 +9,7 @@ import type { PhoneAppPackage, PhoneAppPlatform } from '../ipc/android-phone-app
  * 带 packageName/platform 的事务走四步流程，前两步由主进程按设备结果更新。
  */
 export interface WebAffairPhoneDelivery {
+  materialsHash?: string
   serial: string
   packageName?: PhoneAppPackage
   platform?: PhoneAppPlatform

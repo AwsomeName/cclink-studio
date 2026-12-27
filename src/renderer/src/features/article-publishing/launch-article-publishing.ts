@@ -45,11 +45,16 @@ export async function ensurePublishingConversation(
     runtime: createConversationRuntimeForWorkspace(workspaceRef),
     activate: false,
   })
-  if (existing?.archivedAt) await agent.restoreArchivedConversation(conversationId)
-  if (!existing || !affair.submission)
+  if (existing?.archivedAt)
+    await agent.restoreArchivedConversation(conversationId, {
+      archivedAt: existing.archivedAt,
+      updatedAt: existing.updatedAt,
+      activate: false,
+    })
+  if (!existing || (!affair.submission && affair.articlePublishing))
     agent.renameConversation(
       conversationId,
-      affair.submission && !affair.articlePublishing
+      !affair.articlePublishing
         ? affair.title
         : `发布文章 · ${affair.title} · ${articlePublishingPlatformLabel(affair.articlePublishing?.adapterId)}`,
     )
@@ -92,9 +97,11 @@ export async function launchArticlePublishing(
   )
     throw Error('发布会话已切换')
   agent.addUserMessage(
-    publishing.execution.status === 'interrupted'
-      ? `从已核验的中断位置继续发布：${affair.title}`
-      : `开始执行文章发布：${affair.title}`,
+    publishing.execution.status === 'result-unknown' && (affair.submission || options.fromPromotion)
+      ? `只读核查发布结果：${affair.title}`
+      : publishing.execution.status === 'interrupted'
+        ? `从已核验的中断位置继续发布：${affair.title}`
+        : `开始执行文章发布：${affair.title}`,
     conversationId,
   )
   const result = await window.cclinkStudio.articlePublishing.startTask({

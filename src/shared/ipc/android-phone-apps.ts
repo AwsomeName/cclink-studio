@@ -4,6 +4,9 @@
  * 只列出包名已查证的官方客户端。主进程用它判断「已安装的受支持 App」、
  * 核对 App 与账号网站属于同一平台，并作为进入设备 shell 的包名白名单。
  */
+export const PHONE_DELIVERY_MAX_FILES = 20
+export const PHONE_DELIVERY_MAX_BYTES = 50 * 1024 * 1024
+
 export const PHONE_APP_CATALOG = [
   {
     platform: 'zhihu',

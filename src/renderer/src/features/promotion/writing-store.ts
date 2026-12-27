@@ -23,12 +23,18 @@ import {
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/workspace-store'
-import { createPromotionProjection } from './promotion-store'
+import { createPromotionProjection, watchPromotionFiles } from './promotion-store'
 import type { Tab } from '../../types'
 
 export const statusFilters = ['全部', '待写稿', '写作中', '已定稿'] as const
-export function topicStatus(drafts: Manuscript[]) {
-  return !drafts.length ? '待写稿' : drafts.every((d) => d.final) ? '已定稿' : '写作中'
+export function topicProgress(drafts: Manuscript[], planned: string[] = []) {
+  const targets = new Set(planned)
+  const relevant = targets.size
+    ? drafts.filter((d) => targets.has(platforms[d.platformId].name))
+    : drafts
+  const total = targets.size || relevant.length
+  const done = relevant.filter((d) => d.final).length
+  return { total, done, status: !relevant.length ? '待写稿' : done === total ? '已定稿' : '写作中' }
 }
 export function writingTarget({ platformId, folder }: WritingTarget) {
   return { platformId, folder }
@@ -76,6 +82,7 @@ export interface Handoff {
 }
 export const handoffEvent = 'promotion:manuscript-ready'
 interface WritingState {
+  assetRevision: number
   index?: WritingIndex
   topicId?: string
   packet?: WritingPacket
@@ -131,6 +138,7 @@ function createWriting(ref: LocalWorkspaceRef, generation: number, ownerRevision
     }
     return {
       busy: false,
+      assetRevision: 0,
       node: 0,
       point: (node, caret) => set({ node, caret }),
       async refresh(writing) {
@@ -155,7 +163,11 @@ function createWriting(ref: LocalWorkspaceRef, generation: number, ownerRevision
           })
         } catch (error) {
           if (ticket === sequence && current())
-            set({ error: error instanceof Error ? error.message : String(error) })
+            set({
+              index: undefined,
+              packet: undefined,
+              error: error instanceof Error ? error.message : String(error),
+            })
         }
       },
       choose(topicId) {
@@ -199,6 +211,7 @@ function createWriting(ref: LocalWorkspaceRef, generation: number, ownerRevision
             featureFolder,
             name: asset.name,
             revision: asset.revision,
+            outdated: asset.outdated,
           })
           const name = result.inserted
           if (!name || !result.packet) throw Error('未能复制素材')
@@ -298,7 +311,22 @@ export function getWritingSave(tab: Tab) {
     return
   const state = useProjection.getStore(ref).getState()
   if (state?.busy || !state?.packet || state.path !== manuscriptPath(tab.writing)) return
-  return () => state.save(tab)
+  return async () => {
+    // Saving disables the fieldset. Restore the caret only if focus hasn't moved elsewhere.
+    const field = document.activeElement
+    if (
+      !(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) ||
+      field.closest<HTMLElement>('[data-writing-tab-id]')?.dataset.writingTabId !== tab.id
+    )
+      return state.save(tab)
+    const { selectionStart, selectionEnd, selectionDirection } = field
+    const saved = await state.save(tab)
+    if (field.isConnected && document.activeElement === document.body) {
+      field.focus({ preventScroll: true })
+      field.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined)
+    }
+    return saved
+  }
 }
 export function useWriting(ref: LocalWorkspaceRef) {
   return useStore(useProjection(ref).store)
@@ -310,22 +338,12 @@ export function useWritingIndex(ref: LocalWorkspaceRef) {
   useEffect(() => {
     if (committing) return
     const active = () => useTabStore.getState().getActiveTab()?.writing
-    if (!active()) void refresh()
-    const fs = window.cclinkStudio.fs
-    let live = true
-    const stopped = fs
-      .watchDir?.(ref.path, ({ filePath, invalidated }) => {
-        if (
-          live &&
-          (invalidated || filePath.replaceAll('\\', '/').endsWith('/宣发/选题与排期.json'))
-        )
-          void refresh(active())
-      })
-      .catch(() => undefined)
-    return () => {
-      live = false
-      void stopped?.then((stop) => stop?.())
-    }
+    void refresh(active())
+    const store = useProjection.getStore(ref)
+    return watchPromotionFiles(ref, (changes) => {
+      if (changes.has('assets')) store.setState((s) => ({ assetRevision: s.assetRevision + 1 }))
+      if (changes.has('schedule') || changes.has('writing')) void refresh(active())
+    })
   }, [committing, refresh, ref])
   return state
 }

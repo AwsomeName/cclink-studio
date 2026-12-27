@@ -15,6 +15,14 @@ const launch = async () => {
   page = await s.launch()
   page.setDefaultTimeout(15000)
   page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => {
+    // Keep timing diagnostics visible without turning host load into a correctness failure.
+    if (message.type() === 'warning' && message.text().startsWith('[WorkspaceSwitch] 步骤较慢')) {
+      console.warn(message.text())
+      return
+    }
+    if (message.type() === 'error' || message.type() === 'warning') errors.push(message.text())
+  })
   await s.app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setContentSize(1480, 900),
   )
@@ -61,7 +69,7 @@ try {
     .waitFor()
   const promo = button('宣发', view('.activity-bar'))
   if ((await promo.getAttribute('aria-pressed')) !== 'true') await promo.click()
-  await stage('素材与产品资料')
+  await stage('素材与产品资料库')
   await button('新建功能文件夹').click()
   await page.getByLabel('功能文件夹名称').fill(feature)
   await button('创建', view('.pa-side')).click()
@@ -89,8 +97,29 @@ try {
   await button('标记已过期需重录').click()
   await button('取消过期标记').waitFor()
   await button('关闭预览').click()
-  await button('基于此功能去选题').click()
+  await view('.pa-folder .pa-dot').waitFor()
+  await view('.pa-contents [title="旧版.png"] .pa-dot').waitFor()
+  await view('.pa-contents [title="当前.png"]').click()
+  await view('.pa-drawer img[alt="当前.png"]').waitFor()
+  await button('关闭预览').click()
+  await button('基于此功能去选题').waitFor()
+  await s.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(1024, 650),
+  )
+  await page.waitForFunction(() => innerWidth === 1024 && innerHeight === 650)
+  const gallery = await view('.pa-scroll').boundingBox()
+  const actions = await view('.pa-main footer').boundingBox()
+  assert(gallery.y + gallery.height <= actions.y + 1, 'Stage actions must not cover asset cards')
+  assert(actions.y + actions.height <= 650)
+  await s.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(1480, 900),
+  )
+  await button('编辑说明').click()
+  const description = (await readFile(doc, 'utf8')) + '\n- 不承诺远程预览'
+  await page.getByLabel('功能说明.md', { exact: true }).fill(description)
+  await button('保存说明并去选题').click()
   await text('.topic-source', '已跳过 1 份过期素材')
+  assert.equal(await readFile(doc, 'utf8'), description)
   assert.match(await view('.topic-source').innerText(), /01-预览[\s\S]*1 份可用素材/)
   assert.match(await view('nav[aria-label="核心功能"] [aria-pressed=true]').innerText(), /01-预览/)
   console.log('S01 → S02', feature, 'one available, one outdated')
@@ -101,8 +130,35 @@ try {
     await button('采纳并排期').first().click()
     await text('.topic-page [role=status]', '已采纳')
   }
+  await button('跳过').first().click()
+  await view('.topic-card').waitFor({ state: 'detached' })
+  await text('.topic-warning', '不授予自动公开发布权限')
+  const schedule = join(project, '宣发', '选题与排期.json')
+  await page.getByLabel('触发时间').fill('10:35')
+  await view('.topic-side input[type=time]:enabled').waitFor()
+  assert.equal((await read(schedule)).time, '10:35')
+  const toggle = view('.topic-side [role=switch]')
+  for (const enabled of [true, false]) {
+    await toggle.click()
+    await view('.topic-side [role=switch][aria-checked=' + enabled + ']:enabled').waitFor()
+    assert.equal((await read(schedule)).enabled, enabled)
+  }
   await button('已排期主题', view('.topic-page nav')).click()
   await view('.topic-item').filter({ hasText: title }).click()
+  await button('在日历中查看').click()
+  assert.equal(await view('.topic-week section').count(), 7)
+  await view('.topic-grid button').filter({ hasText: title }).click()
+  await page.getByLabel('计划日期', { exact: true }).fill('2020-01-02')
+  await button('完成并查看排期').click()
+  await text('.topic-late', '已延期 1 条')
+  await button('月视图').click()
+  await view('.topic-grid section[aria-label="2020-01-02"] button').click()
+  await button('明天', view('dialog')).click()
+  await button('完成并查看排期').click()
+  await view('.topic-late').waitFor({ state: 'detached' })
+  await button('已排期主题', view('.topic-page nav')).click()
+  await view('.topic-item[aria-pressed=true]').filter({ hasText: title }).waitFor()
+  console.log('S02 skip, schedule settings, week/month rescheduling and overdue reminder passed')
   const planned = ['知乎', '掘金', '小红书', '公众号']
   for (const label of planned) {
     const control = view('.topic-form').getByLabel(label, { exact: true })
@@ -157,6 +213,9 @@ try {
   await add('掘金')
   await page.getByLabel('小标题 1').fill('操作过程')
   await page.getByLabel('要点 1').fill('准备一个空项目')
+  await page.getByLabel('要点 1').press('ControlOrMeta+s')
+  await text('.pw-page header', '已保存')
+  assert(await page.getByLabel('要点 1').evaluate((field) => field === document.activeElement))
   await view('.pw-box .pw-draft').filter({ hasText: '当前.png' }).locator('button').click()
   await text('.pw-node', '当前.png')
   await view('.pw-sync button').click()
@@ -167,11 +226,29 @@ try {
   const folder = await send('掘金')
   const submitting = await activeId()
   assert.notEqual(writing, submitting)
+  await text('.tab[aria-selected=true]', '掘金投稿')
+  const footerGap = await view('.article-publishing-footer').evaluate(
+    (footer) =>
+      footer.parentElement.getBoundingClientRect().bottom - footer.getBoundingClientRect().bottom,
+  )
+  assert(Math.abs(footerGap) <= 1, 'Submission actions must sit at the bottom of the tab')
   assert.equal(await readFile(join(folder, '正文.md'), 'utf8'), body)
   assert.deepEqual(await readFile(join(folder, '当前.png')), png)
   await text('.article-publishing-page', '已识别 1 个去重图片资源')
   await view('.agent-input').fill('掘金投稿未发')
-  await restore(writing, '掘金写稿未发')
+  await text('.submission-sidebar .article-publishing-history-row', '未提交')
+  const platformRows = await view('.submission-platforms button').evaluateAll(
+    (buttons) => new Set(buttons.map((b) => b.offsetTop)).size,
+  )
+  assert(platformRows >= 1 && platformRows <= 2)
+  await button('知乎', view('.submission-platforms')).click()
+  await view('.submission-platforms [aria-pressed=true][aria-label="知乎"]').waitFor()
+  assert.equal(await view('.submission-pick .submission-files').count(), 0)
+  await button('掘金', view('.submission-platforms')).click()
+  await text('.submission-pick .submission-files', '正文.md')
+  await button('打开原稿').click()
+  await checkInput('掘金写稿未发')
+  assert.equal(await activeId(), writing)
   assert.equal(await view('.pw-body').inputValue(), body)
   await restore(submitting, '掘金投稿未发')
   await view('.submission-open').click()
@@ -255,6 +332,24 @@ try {
           }),
         )
         ids[platform] = task.id
+        if (platform === 'csdn') {
+          const { ref } = ok(
+            await articlePublishing.inspectManuscript({
+              workspaceRef,
+              platform,
+              path: folders.juejin,
+            }),
+          )
+          ids.archived = ok(
+            await articlePublishing.createTask({
+              workspaceRef,
+              accountId: account.id,
+              submission: ref,
+              markdownPath: ref.markdownPath,
+              fields: { title: '已归档联测稿', summary: '', category: '', tags: [] },
+            }),
+          ).id
+        }
       }
       return ids
     },
@@ -287,9 +382,16 @@ try {
   // Reproduce offline recovery without sending to external sites. No renderer state is injected.
   const storePath = join(s.profile, 'web-affairs', 'web-affairs.json')
   const snapshot = await read(storePath)
-  assert.equal(snapshot.affairs.length, 3)
+  assert.equal(snapshot.affairs.length, 4)
+  const archiveUrl = 'https://blog.csdn.net/fixture/article/details/123456789'
   for (const item of snapshot.affairs) {
     const p = item.articlePublishing
+    if (item.id === ids.archived) {
+      assert.equal(item.attempts.length, 0)
+      p.execution.status = 'published'
+      p.publication = { status: 'published', observedAt: item.updatedAt, url: archiveUrl }
+      continue
+    }
     const status =
       item.id === ids.juejin ? 'result-unknown' : item.id === ids.zhihu ? 'cancelled' : 'failed'
     p.execution.status = status
@@ -299,7 +401,7 @@ try {
   snapshot.revision++
   await writeFile(storePath, JSON.stringify(snapshot))
   await launch()
-  await stage('发布')
+  await stage('分平台投稿管理')
   await button('掘金', view('.submission-platforms')).click()
   await view('.submission-sidebar .article-publishing-history-row')
     .filter({ hasText: '结果未知' })
@@ -324,24 +426,110 @@ try {
   assert.equal(denied.result.success, false)
   assert.match(denied.result.error.message, /只读/)
   assert.equal(denied.attempts, 0)
+  await button('打开原稿', view('.article-publishing-page')).click()
+  await checkInput('掘金写稿未发')
+  assert.equal(await activeId(), writing)
+  await view('.pw-body').fill(body + '\n修改原稿后必须重新核对。')
+  await view('.pw-body').evaluate((field) => field.setSelectionRange(4, 7))
+  await view('.pw-body').press('ControlOrMeta+s')
+  await text('.pw-page header', '已保存')
+  assert.deepEqual(
+    await view('.pw-body').evaluate((field) => [
+      field === document.activeElement,
+      field.selectionStart,
+      field.selectionEnd,
+    ]),
+    [true, 4, 7],
+  )
+  assert.match(await readFile(join(folder, '正文.md'), 'utf8'), /修改原稿后必须重新核对/)
+  await restore(submitting, '掘金投稿未发')
+  await text('.article-publishing-page', '原稿已变化')
+  console.log('An edited original invalidated the frozen submission without rebinding either tab')
   await button('全部投稿记录', view('.submission-platforms')).click()
-  await view('.submission-records tbody tr').nth(1).waitFor()
-  assert.equal(await view('.submission-records tbody tr').count(), 2)
+  await view('.submission-records tbody tr').nth(2).waitFor()
+  assert.equal(await view('.submission-records tbody tr').count(), 3)
+  assert.equal(await button('复制链接').count(), 1)
+  await view('.submission-summary button').filter({ hasText: '已发布' }).click()
+  await view('.submission-records .submission-title').click()
+  await text('.submission-records aside', '平台结果回读')
+  await text('.submission-records aside', archiveUrl)
+  // Capture the clipboard request without replacing anything on the user's pasteboard.
+  const copied = await page.evaluate(async () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    let copied
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text) => {
+          copied = text
+        },
+      },
+    })
+    try {
+      document.querySelector('.submission-records td:last-child button').click()
+      return copied
+    } finally {
+      if (original) Object.defineProperty(navigator, 'clipboard', original)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+  })
+  assert.equal(copied, archiveUrl)
+  await view('.submission-summary button').first().click()
   for (const [platform, label] of [
     ['zhihu', '知乎'],
     ['csdn', 'CSDN'],
   ]) {
     await page.getByLabel('按平台筛选').selectOption(platform)
+    await page.getByLabel('按状态筛选').selectOption(platform === 'zhihu' ? 'cancelled' : 'failed')
     assert.equal(await view('.submission-records tbody tr').count(), 1)
     await text('.submission-records tbody tr', label)
     await view('.submission-title').click()
-    await view('.submission-records aside').waitFor()
+    await text('.submission-records aside', '投稿证据快照')
+    await page.getByLabel('搜索投稿记录').fill('不存在的记录')
+    await text('.submission-records', '无匹配投稿记录')
+    await page.getByLabel('搜索投稿记录').fill('')
+    await text('.submission-records tbody tr', label)
+    await page.getByLabel('按状态筛选').selectOption('')
   }
   console.log(
-    'Offline WebAffair fixtures: unknown read-only, no fresh attempts, two terminal platforms with filters and evidence',
+    'Offline WebAffair fixtures: unknown read-only, no fresh attempts, two terminal platforms with filters, evidence and verified link copy',
   )
+  await restore(writing, '掘金写稿未发')
+  const assetRow = view('.pw-box .pw-draft').filter({ hasText: '当前.png' })
+  await button('插入', assetRow).waitFor()
+  const marked = await page.evaluate(
+    async ({ workspacePath, folder }) => {
+      const { promotionAssets } = window.cclinkStudio.fs
+      const scan = await promotionAssets({ workspacePath, command: { action: 'scan', folder } })
+      const { name, revision } = scan.library.selected.assets.find(
+        (item) => item.name === '当前.png',
+      )
+      return promotionAssets({
+        workspacePath,
+        command: { action: 'mark', folder, name, revision, outdated: true },
+      })
+    },
+    { workspacePath: project, folder: feature },
+  )
+  assert.equal(marked.success, true)
+  await button('插入旧版', assetRow).waitFor()
+  await rm(join(project, '宣发素材库', feature, '当前.png'))
+  await assetRow.waitFor({ state: 'detached' })
+  await text('.pw-box', '旧版.png')
+  assert.deepEqual(await readFile(join(folder, '当前.png')), png)
+  console.log(
+    'The live S03 asset box followed S01 expiry and removal. The manuscript copy survived',
+  )
+  await button('返回排期').click()
+  await button('移出排期池').click()
+  await button('确认移出').click()
+  await view('.topic-item').filter({ hasText: title }).waitFor({ state: 'detached' })
+  await restore(writing, '掘金写稿未发')
+  await text('.pw-current', '临时主题')
+  assert.ok((await view('.pw-body').inputValue()).includes('修改原稿后必须重新核对'))
+  console.log('Removing a scheduled topic preserved the open edited manuscript as unscheduled')
   // A native selection belongs to the activation that received it.
-  await stage('素材与产品资料')
+  await stage('素材与产品资料库')
   await view('.pa-folder').filter({ hasText: feature }).click()
   await button('编辑说明').click()
   await view('.pa-doc textarea').fill('项目 A 保留的草稿')
