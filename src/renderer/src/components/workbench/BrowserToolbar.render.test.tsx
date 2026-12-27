@@ -1,4 +1,6 @@
+// @vitest-environment jsdom
 import * as React from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserTabState } from '../../stores/browser-store'
@@ -89,7 +91,10 @@ describe('BrowserToolbar PageBar mode', () => {
     expect(bookmarkIdx).toBeGreaterThan(-1)
     expect(downloadsIdx).toBeGreaterThan(bookmarkIdx)
     expect(accountIdx).toBeGreaterThan(downloadsIdx)
-    expect(moreIdx).toBeGreaterThan(accountIdx)
+    const moonIdx = html.indexOf('browser-night-mode-button')
+    expect(moonIdx).toBeGreaterThan(accountIdx)
+    expect(moreIdx).toBeGreaterThan(moonIdx)
+    expect(html).toContain('aria-label="开启网页夜览" aria-pressed="false"')
     expectEveryButtonLabelled(html)
   })
 
@@ -227,4 +232,85 @@ describe('BrowserToolbar PageBar mode', () => {
 
     expect(html).toBe('<div class="browser-toolbar-shell compact"></div>')
   })
+})
+
+it('toggles the global preference from the toolbar, narrow menu and display panel', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('cclinkStudio', {
+    browser: { onDownloadChanged: () => vi.fn(), listDownloads: async () => [] },
+  })
+  let resize!: (width: number) => void
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: (entries: { contentRect: { width: number } }[]) => void) {
+        resize = (width) => callback([{ contentRect: { width } }])
+      }
+      observe() {}
+      disconnect() {}
+    },
+  )
+  const updateSettings = vi.fn(async (partial: Partial<typeof DEFAULT_SETTINGS>) => {
+    useSettingsStore.setState(({ settings }) => ({ settings: { ...settings, ...partial } }))
+    return true
+  })
+  const original = useSettingsStore.getState().updateSettings
+  useSettingsStore.setState({ updateSettings })
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const button = (selector: string) => container.querySelector<HTMLButtonElement>(selector)
+  const moon = () => button('.browser-page-bar .browser-night-mode-button')
+  const click = async (node: HTMLButtonElement | null) => {
+    expect(node).not.toBeNull()
+    await React.act(async () => {
+      node!.click()
+    })
+  }
+  try {
+    await React.act(async () =>
+      root.render(
+        <BrowserToolbar
+          tabId="web-1"
+          tab={createBrowserTab()}
+          browserState={createBrowserState()}
+          onUrlInputChange={vi.fn()}
+          onNavigate={vi.fn()}
+          onOpenUrl={vi.fn()}
+        />,
+      ),
+    )
+    await React.act(async () => resize(541))
+    await click(moon())
+    expect(updateSettings).toHaveBeenCalledWith({ browserNightMode: true })
+    expect(moon()?.title).toBe('关闭网页夜览')
+    expect(moon()?.getAttribute('aria-pressed')).toBe('true')
+    expect(moon()?.classList.contains('active')).toBe(true)
+    for (const width of [541, 540]) {
+      await React.act(async () => resize(width))
+      expect(!!moon()).toBe(width > 540)
+      if (!button('.browser-options-panel')) await click(button('.browser-more-button'))
+      const item = button('.browser-options-panel .browser-night-mode-button')
+      expect(!!item).toBe(width <= 540)
+      if (item) await click(item)
+      await click(
+        [...container.querySelectorAll('button')].find((b) =>
+          b.textContent?.includes('显示与设备'),
+        )!,
+      )
+      const display = button('.browser-options-panel .browser-night-mode-button')
+      expect(display?.textContent).toContain('网页夜览')
+      await click(display)
+      await click(button('.browser-more-button'))
+    }
+    expect(updateSettings.mock.calls.map(([patch]) => patch.browserNightMode)).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ])
+  } finally {
+    await React.act(async () => root.unmount())
+    useSettingsStore.setState({ updateSettings: original })
+  }
 })

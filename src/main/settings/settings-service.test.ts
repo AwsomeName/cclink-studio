@@ -819,3 +819,25 @@ it('never expands an existing auto setting before opt-in', async () => {
   await next.loadState()
   expect(next.getAll().autoProjectAccess).toBe('machine')
 })
+
+it('persists browser night mode across restarts, emits file updates and resets independently', async () => {
+  await writeFile(join(tempDir, 'settings.json'), JSON.stringify({ browserNightMode: 'yes' }))
+  const service = createSettingsService()
+  await service.loadState()
+  expect(service.getAll().browserNightMode).toBe(false)
+  const changed = vi.fn()
+  service.onDidChange(changed)
+  await service.set({ browserNightMode: true })
+  expect(changed).toHaveBeenCalledWith(expect.objectContaining({ browserNightMode: true }), 'ipc')
+  const next = createSettingsService()
+  await next.loadState()
+  expect(next.getAll().browserNightMode).toBe(true)
+  next.onDidChange(changed)
+  await next.applyValidatedFileSync({ browserNightMode: false })
+  expect(changed).toHaveBeenCalledWith(
+    expect.objectContaining({ browserNightMode: false }),
+    'file-sync',
+  )
+  await next.set({ browserNightMode: true })
+  expect((await next.resetKey('browserNightMode')).browserNightMode).toBe(false)
+})

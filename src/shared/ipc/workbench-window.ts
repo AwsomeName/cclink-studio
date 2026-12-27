@@ -94,6 +94,7 @@ export type WorkbenchPlacementChanged = z.infer<typeof workbenchPlacementChanged
 export const workbenchWindowProjectionSchema = z
   .object({
     window: workbenchWindowBootstrapSchema,
+    browserNightMode: z.boolean().optional(),
     tabs: z.array(workbenchBrowserTabProjectionSchema).max(500),
     placements: z.array(workbenchPlacementChangedSchema).max(500),
   })
@@ -156,7 +157,15 @@ export const workbenchAuxiliaryBrowserCommandInputSchema = z
     windowId: stableIdSchema,
     tabId: stableIdSchema,
     generation: generationSchema,
-    action: z.enum(['navigate', 'back', 'forward', 'reload', 'find', 'stop-find']),
+    action: z.enum([
+      'navigate',
+      'back',
+      'forward',
+      'reload',
+      'find',
+      'stop-find',
+      'toggle-night-mode',
+    ]),
     url: z.string().trim().min(1).max(16_384).optional(),
     query: z.string().max(8_000).optional(),
     requestToken: stableIdSchema.optional(),

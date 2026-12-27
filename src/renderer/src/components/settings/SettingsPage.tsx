@@ -1704,6 +1704,21 @@ export function SettingsPage({
               </div>
             </SettingsRow>
 
+            <SettingsRow settingKey="browserNightMode" settings={settings} onReset={resetOne}>
+              <div className="settings-label">
+                <span>网页夜览</span>
+                <span className="settings-description">
+                  将所有浏览器窗口中的浅色网页调暗，保留网站原有的深色主题。也可在本页栏切换。
+                </span>
+              </div>
+              <div className="settings-control">
+                <Toggle
+                  checked={settings.browserNightMode}
+                  onChange={(checked) => update({ browserNightMode: checked })}
+                />
+              </div>
+            </SettingsRow>
+
             <SettingsRow settingKey="browserSearchEngine" settings={settings} onReset={resetOne}>
               <div className="settings-label">
                 <span>地址栏搜索引擎</span>

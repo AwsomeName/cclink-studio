@@ -1,3 +1,4 @@
+import { BrowserNightMode } from './browser-night-mode'
 import { keepViewRendering } from './browser-view-rendering'
 import { chooseSiteAccount } from '../../shared/web-resources/choose-site-account'
 import type { SiteLoginBinding } from '../../shared/web-resources/web-resource-types'
@@ -231,6 +232,7 @@ function stableFitWidthMeasurement(
  * 每个窗口同一时刻只有一个视图 attach（由该 host 的 activeViewId 标记），其余保持 warm。
  */
 interface ViewEntry {
+  nightMode: BrowserNightMode
   observations?: Pick<BrowserPageDiagnosticSummary, 'consoleErrors' | 'networkIssues'>
   navigationRequest?: number
   localSite?: ReturnType<LocalSites['take']>
@@ -386,6 +388,18 @@ export class BrowserManager {
   /** windowId → 明确的 native host；不存在“最后一个窗口”隐式回退。 */
   private readonly hosts = new Map<string, BrowserViewHost>()
   /** 新建视图的默认状态（从设置继承） */
+  private nightMode = false
+
+  get browserNightMode(): boolean {
+    return this.nightMode
+  }
+
+  setBrowserNightMode(enabled: boolean): void {
+    if (this.nightMode === enabled) return
+    this.nightMode = enabled
+    for (const entry of this.views.values()) entry.nightMode.setEnabled(enabled)
+  }
+
   private defaultViewMode: ViewMode = 'desktop'
   private defaultZoomMode: ZoomMode = 'fit'
   /** 自动化 runtime 晚绑定。按需路径只接收显式授权，不跟随可见页。 */
@@ -1082,6 +1096,7 @@ export class BrowserManager {
     }
 
     const entry: ViewEntry = {
+      nightMode: new BrowserNightMode(view),
       localSite,
       view,
       ownerWindowId: MAIN_BROWSER_HOST_ID,
@@ -1135,6 +1150,7 @@ export class BrowserManager {
 
   /** 普通工作台 View 与网页 popup 共用同一套安全、导航和自动化监听。 */
   private installViewListeners(tabId: string, entry: ViewEntry): void {
+    entry.nightMode.setEnabled(this.nightMode)
     const wc = entry.view.webContents
     if (onDemandAutomation && !entry.localSite) {
       const observations: NonNullable<ViewEntry['observations']> = {
@@ -1209,6 +1225,7 @@ export class BrowserManager {
     let imageDocumentUrl: string | undefined
     let imageNavigation = 0
     wc.on('dom-ready', () => {
+      entry.nightMode.sync()
       const url = wc.getURL()
       const generation = imageNavigation
       void isImageDocument(wc)
@@ -1469,6 +1486,7 @@ export class BrowserManager {
     })
     let documentStatus: number | undefined
     wc.on('did-navigate', (_event, url, httpResponseCode) => {
+      entry.nightMode.sync(true)
       if (url !== 'about:blank') entry.agentBlankSourceOrigin = undefined
       documentStatus = httpResponseCode
       const completedOrigin = resolveBrowserHttpAuthOrigin(url)
@@ -1478,6 +1496,7 @@ export class BrowserManager {
     })
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (!isMainFrame) return
+      entry.nightMode.sync()
       this.screenshots.clear(tabId)
       this.onNavigate(tabId, url)
       this.beginFitNavigation(tabId, entry)
@@ -1501,6 +1520,7 @@ export class BrowserManager {
     wc.once('destroyed', () => this.handleWebContentsDestroyed(tabId, entry, closeRequested))
     // 每次页面加载完成后，按当前模式重新计算并应用缩放
     wc.on('did-finish-load', () => {
+      entry.nightMode.sync()
       if (!entry.localSite)
         this.loginTrace?.record(wc, entry, '加载完成', undefined, documentStatus)
       entry.httpAuthNavigationOrigin = null
@@ -1623,6 +1643,7 @@ export class BrowserManager {
     this.sessionDiagnostics.observe(view.webContents.session, sourceEntry.profileId)
 
     const entry: ViewEntry = {
+      nightMode: new BrowserNightMode(view),
       view,
       ownerWindowId: popupOwnerWindowId,
       runtimeGeneration: this.nextRuntimeGeneration++,
@@ -2535,6 +2556,7 @@ export class BrowserManager {
         // 窗口可能已销毁，忽略
       }
     }
+    entry.nightMode.dispose()
     entry.releaseObservations?.()
     entry.releaseDownloads?.()
     entry.localSite?.dispose()

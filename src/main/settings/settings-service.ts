@@ -679,6 +679,7 @@ export class SettingsService {
       }
       if (
         key === 'browserAddressBarAutoHide' ||
+        key === 'browserNightMode' ||
         key === 'tabTwoRowsMigrated' ||
         key === 'tabTwoRowsNoticePending'
       ) {

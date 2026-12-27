@@ -94,6 +94,7 @@ const TAB_DETACH_SESSION_TIMEOUT_MS = 30_000
 interface ControllerOptions {
   mainWindow: BrowserWindow
   browserManager: BrowserManager
+  setNightMode: (enabled: boolean) => Promise<void>
   tabModel: WorkbenchTabModel
   windowService: WorkbenchWindowService
   trustedRenderers: TrustedRendererRegistry
@@ -224,7 +225,23 @@ export class DetachableBrowserWindowController {
       .getPlacementSnapshot()
       .filter((placement) => identity.role === 'main' || placement.windowId === identity.windowId)
       .map((placement) => this.toPlacementPayload(placement))
-    return { window, tabs: auxiliary ? [auxiliary.tabProjection] : [], placements }
+    return {
+      window,
+      tabs: auxiliary ? [auxiliary.tabProjection] : [],
+      placements,
+      browserNightMode: this.options.browserManager.browserNightMode,
+    }
+  }
+
+  publishNightMode(): void {
+    for (const { windowId, handle } of this.auxiliaries.values()) {
+      if (handle.window.isDestroyed() || handle.window.webContents.isDestroyed()) continue
+      const webContents = handle.window.webContents
+      webContents.send(
+        workbenchWindowIpcEvents.projectionChanged,
+        this.getProjection({ windowId, role: 'auxiliary', webContents }),
+      )
+    }
   }
 
   private focusTabWindow({ tabId, workspaceKey }: FocusTabWindowInput): FocusTabWindowResult {
@@ -685,6 +702,8 @@ export class DetachableBrowserWindowController {
     else if (input.action === 'back') this.options.browserManager.goBack(input.tabId)
     else if (input.action === 'forward') this.options.browserManager.goForward(input.tabId)
     else if (input.action === 'reload') this.options.browserManager.reload(input.tabId)
+    else if (input.action === 'toggle-night-mode')
+      await this.options.setNightMode(!this.options.browserManager.browserNightMode)
     else {
       const runtime = this.options.browserManager.getRuntimeIdentity(input.tabId)
       if (!runtime) throw new Error('Browser runtime 已失效')

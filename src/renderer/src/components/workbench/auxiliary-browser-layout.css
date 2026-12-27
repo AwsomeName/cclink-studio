@@ -124,3 +124,12 @@
   min-height: 0;
   background: #fff;
 }
+
+.auxiliary-browser-surface.night-mode {
+  background: #141414;
+}
+
+.auxiliary-browser-toolbar .browser-night-mode-button.active {
+  color: var(--text-accent, #7cc7ff);
+  border-color: currentColor;
+}

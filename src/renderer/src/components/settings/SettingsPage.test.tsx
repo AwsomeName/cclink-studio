@@ -38,6 +38,14 @@ afterEach(() => {
 })
 
 describe('Studio 设置位置', () => {
+  it('locates night mode from browser settings and search', () => {
+    expect(renderToStaticMarkup(<SettingsPage initialSection="browser" />)).toContain('网页夜览')
+    expect(searchSettings('夜间模式')[0]).toMatchObject({
+      sectionId: 'browser',
+      key: 'browserNightMode',
+    })
+  })
+
   it('恢复实际分区，旧版 connections:github 位置平滑迁到 git-backup，明确指定旧入口优先', () => {
     const getItem = vi.fn(() => JSON.stringify({ section: 'connections', service: 'github' }))
     vi.stubGlobal('localStorage', { getItem })

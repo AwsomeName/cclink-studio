@@ -138,6 +138,9 @@ export function createWindowRuntime(
     runtime.detachableBrowserWindows = new DetachableBrowserWindowController({
       mainWindow: runtime.mainWindow,
       browserManager: runtime.browserManager,
+      setNightMode: async (browserNightMode) => {
+        await runtime.settingsService!.set({ browserNightMode })
+      },
       tabModel: runtime.workbenchTabModel,
       windowService: runtime.workbenchWindowService,
       trustedRenderers: runtime.trustedRendererGuard,
@@ -287,6 +290,14 @@ function bootstrapBrowserWindowCapability(runtime: CclinkStudioRuntimeState): vo
       },
     },
   })
+  const browser = runtime.browserManager
+  browser.setBrowserNightMode(settings.browserNightMode)
+  const offNightMode = runtime.settingsService!.onDidChange(({ browserNightMode }) => {
+    if (runtime.browserManager !== browser || browser.browserNightMode === browserNightMode) return
+    browser.setBrowserNightMode(browserNightMode)
+    runtime.detachableBrowserWindows?.publishNightMode()
+  })
+  trustedRendererGuard.ipcRegistrations?.onDispose(offNightMode)
   void runtime.webResourceService
     ?.reconcileDrafts((profileId) => runtime.browserManager!.clearProfileData(profileId))
     .catch((error) => console.error('[CCLink Studio] 遗留网站账号草稿回收失败:', error))

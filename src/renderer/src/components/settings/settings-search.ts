@@ -135,6 +135,13 @@ const SETTINGS_SEARCH_INDEX: SettingHit[] = [
   },
   {
     sectionId: 'browser',
+    key: 'browserNightMode',
+    label: '网页夜览',
+    description: '工作台 › 浏览器',
+    keywords: ['browserNightMode', '夜间模式 深色 暗色 dark night mode'],
+  },
+  {
+    sectionId: 'browser',
     key: 'browserAddressBarAutoHide',
     label: '自动隐藏地址栏',
     description: '工作台 › 浏览器',

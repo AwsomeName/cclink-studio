@@ -37,6 +37,8 @@ const electronMocks = vi.hoisted(() => {
       getBackgroundThrottling: vi.fn(() => true),
       setBackgroundThrottling: vi.fn(),
       executeJavaScriptInIsolatedWorld: vi.fn().mockResolvedValue(800),
+      insertCSS: vi.fn().mockResolvedValue('css'),
+      removeInsertedCSS: vi.fn().mockResolvedValue(undefined),
       currentUrl: '',
       currentTitle: '',
       currentZoom: 1,
@@ -138,6 +140,7 @@ const electronMocks = vi.hoisted(() => {
     focusOnNavigation?: boolean
     setBounds = vi.fn()
     setVisible = vi.fn()
+    setBackgroundColor = vi.fn()
 
     constructor(options: {
       webContents?: ReturnType<typeof makeWebContents>
@@ -981,6 +984,35 @@ describe('BrowserManager popup adoption', () => {
       zoomFactor: 1.2,
     })
     expect(source.currentZoom).toBe(1.2)
+  })
+
+  it('syncs existing and newly adopted popup views without reloading on a settings change', async () => {
+    const { manager, source } = await createSource()
+    const child = electronMocks.makeWebContents(source.session)
+    source.currentUrl = 'https://mp.weixin.qq.com/'
+    child.currentUrl = popupDetails().url
+    for (const wc of [source, child]) {
+      wc.executeJavaScriptInIsolatedWorld.mockResolvedValue({
+        samples: Array(49).fill(255),
+        hasFilters: false,
+      })
+    }
+    try {
+      manager.setBrowserNightMode(true)
+      source.windowOpenHandler?.(popupDetails()).createWindow({ webContents: child })
+      child.emit('dom-ready')
+      await vi.waitFor(() => {
+        expect(source.insertCSS).toHaveBeenCalledTimes(2)
+        expect(child.insertCSS).toHaveBeenCalledTimes(2)
+      })
+      manager.setBrowserNightMode(false)
+      for (const wc of [source, child]) {
+        expect(wc.removeInsertedCSS).toHaveBeenCalled()
+        expect(wc.reload).not.toHaveBeenCalled()
+      }
+    } finally {
+      manager.destroy()
+    }
   })
 
   it('creates a WebContentsView runtime and requests a workbench tab instead of a BrowserWindow', async () => {

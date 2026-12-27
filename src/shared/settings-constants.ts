@@ -135,6 +135,8 @@ export interface AppSettings {
   defaultZoomMode: ZoomMode
   /** 把网页的本页栏并入切页栏（单行紧凑模式）；左右分栏时仍是两行。 */
   browserAddressBarAutoHide: boolean
+  /** 所有内嵌浏览器窗口共享网页夜览。 */
+  browserNightMode: boolean
   /** 是否已完成两行顶栏默认值的升级迁移；新安装默认 true。 */
   tabTwoRowsMigrated: boolean
   /** 升级迁移将单行改为两行后，待在工作台提示一次。 */
@@ -360,6 +362,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   browserAutomationMode: 'on-demand',
   defaultZoomMode: 'fit',
   browserAddressBarAutoHide: false,
+  browserNightMode: false,
   tabTwoRowsMigrated: true,
   tabTwoRowsNoticePending: false,
   downloadLocationMode: 'system',

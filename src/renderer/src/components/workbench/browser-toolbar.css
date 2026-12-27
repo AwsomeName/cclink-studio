@@ -920,3 +920,9 @@
   white-space: nowrap;
   color: var(--accent);
 }
+
+:is(.browser-page-bar, .browser-strip-controls, .browser-options-panel)
+  .browser-night-mode-button.active {
+  color: var(--text-accent);
+  background: var(--bg-active);
+}

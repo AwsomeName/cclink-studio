@@ -77,6 +77,7 @@ const settingsUpdateSchema = z
     browserAutomationMode: z.enum(BROWSER_AUTOMATION_MODES),
     defaultZoomMode: z.enum(['fit', 'manual']),
     browserAddressBarAutoHide: z.boolean(),
+    browserNightMode: z.boolean(),
     tabTwoRowsMigrated: z.boolean(),
     tabTwoRowsNoticePending: z.boolean(),
     downloadLocationMode: z.enum(DOWNLOAD_LOCATION_MODES),

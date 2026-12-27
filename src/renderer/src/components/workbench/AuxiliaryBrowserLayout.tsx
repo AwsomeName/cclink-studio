@@ -4,6 +4,7 @@ import type {
   WorkbenchWindowBootstrap,
   WorkbenchWindowProjection,
 } from '@shared/ipc/workbench-window'
+import { BrowserNightModeButton } from './BrowserNightModeButton'
 import './auxiliary-browser-layout.css'
 import { normalizeBrowserAddress } from '../../features/browser/browser-address'
 
@@ -24,6 +25,7 @@ export function AuxiliaryBrowserLayout({
   const [downloadStatus, setDownloadStatus] = useState<string | null>(null)
   const browserSurfaceRef = useRef<HTMLDivElement>(null)
   const tab = projection?.tabs[0]
+  const nightMode = projection?.browserNightMode ?? false
 
   useEffect(() => {
     let cancelled = false
@@ -50,6 +52,7 @@ export function AuxiliaryBrowserLayout({
     const removeProjection = api.onProjectionChanged((next) => {
       setProjection(next)
       const nextTab = next.tabs[0]
+      if (nextTab?.tabId === tab?.tabId) return
       if (nextTab?.initialUrl) setUrl(nextTab.initialUrl)
       if (nextTab?.title) setTitle(nextTab.title)
     })
@@ -123,7 +126,10 @@ export function AuxiliaryBrowserLayout({
   }, [api, bootstrap])
 
   const runCommand = useCallback(
-    async (action: 'navigate' | 'back' | 'forward' | 'reload', nextUrl?: string) => {
+    async (
+      action: 'navigate' | 'back' | 'forward' | 'reload' | 'toggle-night-mode',
+      nextUrl?: string,
+    ) => {
       if (!bootstrap || !tab || tab.generation === 0) return
       try {
         setError(null)
@@ -218,6 +224,11 @@ export function AuxiliaryBrowserLayout({
         <button type="button" onClick={navigate}>
           前往
         </button>
+        <BrowserNightModeButton
+          enabled={nightMode}
+          disabled={!tab?.generation}
+          onToggle={() => void runCommand('toggle-night-mode')}
+        />
       </nav>
       <div className="auxiliary-browser-notices">
         {findOpen && (
@@ -256,7 +267,10 @@ export function AuxiliaryBrowserLayout({
         )}
         {error && <div className="auxiliary-browser-error">{error}</div>}
       </div>
-      <div ref={browserSurfaceRef} className="auxiliary-browser-surface" />
+      <div
+        ref={browserSurfaceRef}
+        className={`auxiliary-browser-surface${nightMode ? ' night-mode' : ''}`}
+      />
     </div>
   )
 }

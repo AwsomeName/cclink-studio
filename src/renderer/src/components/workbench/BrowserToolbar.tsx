@@ -35,6 +35,7 @@ import {
   IconZoomIn,
   IconZoomOut,
 } from '../common/Icons'
+import { BrowserNightModeButton } from './BrowserNightModeButton'
 import { BrowserHistoryMenu } from './BrowserHistoryMenu'
 import { BrowserDownloadsMenu } from './BrowserDownloadsMenu'
 import { FloatingSurface } from '../common/FloatingSurface'
@@ -226,6 +227,7 @@ export function BrowserToolbar({
   const cancelZoomCommitRef = useRef(false)
   const zoomEditedRef = useRef(false)
   const draftId = tab.webResourceDraftRef?.draftId
+  const browserNightMode = useSettingsStore((state) => state.settings.browserNightMode)
   const compactSetting = useSettingsStore((state) => state.settings.browserAddressBarAutoHide)
   const updateSettings = useSettingsStore((state) => state.updateSettings)
   const pageLoading = useBrowserAddressBarStore((state) => Boolean(state.pages[tabId]?.loading))
@@ -1024,6 +1026,13 @@ export function BrowserToolbar({
     </button>
   )
 
+  const toggleNightMode = (): void => {
+    void updateSettings({ browserNightMode: !browserNightMode })
+  }
+  const nightModeMenuItem = (
+    <BrowserNightModeButton menu enabled={browserNightMode} onToggle={toggleNightMode} />
+  )
+
   const moreButton = (
     <button
       type="button"
@@ -1048,6 +1057,9 @@ export function BrowserToolbar({
       {room > 580 && bookmarkButton}
       {room > 660 && <BrowserDownloadsMenu />}
       {!foldedAccount && accountButton}
+      {room > 540 && (
+        <BrowserNightModeButton enabled={browserNightMode} onToggle={toggleNightMode} />
+      )}
       {moreButton}
     </>
   )
@@ -1332,6 +1344,7 @@ export function BrowserToolbar({
                 </button>
 
                 <p>空间不足时自动使用两行，保留网址与任务控制。</p>
+                {nightModeMenuItem}
               </>
             ) : (
               <>
@@ -1365,6 +1378,7 @@ export function BrowserToolbar({
                     当前账号 · {accountLabel || environmentLabel}
                   </button>
                 )}
+                {room <= 540 && nightModeMenuItem}
                 {room <= 580 && bookmarkable && (
                   <button
                     onClick={() => {

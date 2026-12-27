@@ -555,6 +555,19 @@ export function IconEraser(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 月亮 / 网页夜览 */
+export function IconMoon(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M14 9.2A6.2 6.2 0 0 1 6.8 2 6.2 6.2 0 1 0 14 9.2Z"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
 /** 桌面显示器 */
 export function IconMonitor(p: IconProps = defaults): React.ReactElement {
   return I(

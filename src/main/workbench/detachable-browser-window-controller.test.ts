@@ -81,6 +81,7 @@ function createHarness(
   const registeredHosts = new Set<string>()
   const mainWorkspaceListeners = new Set<(workspaceKey: string | null) => void>()
   const browserManager = {
+    browserNightMode: false,
     getViewOwnerWindowId: vi.fn((tabId: string) => ownerByTab.get(tabId) ?? null),
     getActiveViewIdForWindow: vi.fn(
       (windowId: string) => [...ownerByTab].find(([, owner]) => owner === windowId)?.[0] ?? null,
@@ -191,7 +192,9 @@ function createHarness(
       }),
     }
   })
+  const setNightMode = vi.fn(async (_enabled: boolean) => {})
   const controller = new DetachableBrowserWindowController({
+    setNightMode,
     mainWindow: mainWindow as never,
     browserManager: browserManager as never,
     tabModel: tabModel as never,
@@ -205,6 +208,7 @@ function createHarness(
   controllerRef.current = controller
   return {
     controller,
+    setNightMode,
     mainWindow,
     auxiliaryWindow,
     windowService,
@@ -220,6 +224,41 @@ function createHarness(
 
 describe('DetachableBrowserWindowController', () => {
   beforeEach(() => resetMainDiagnosticLogForTest())
+
+  it('only toggles night mode from an attached auxiliary tab and projects the global value', async () => {
+    const h = createHarness({ ready: true })
+    const result = await h.controller.moveTabToNewWindow({
+      tabId: 'browser-1',
+      workspaceKey: '/workspace/a',
+      sourceWindowId: 'main',
+      expectedGeneration: 0,
+    })
+    if (!result.success) throw new Error(result.error.message)
+    expect(result.projection.browserNightMode).toBe(false)
+    const { windowId } = result.projection.window
+    const identity = {
+      windowId,
+      role: 'auxiliary' as const,
+      webContents: h.auxiliaryWindow.webContents,
+    }
+    h.trustedRenderers.assertRole.mockReturnValue(identity)
+    h.controller.registerIpc()
+    const command = h.trustedRenderers.ipcRegistrations.handle.mock.calls.find(
+      ([channel]) => channel === 'workbenchWindow:browserCommand',
+    )![1]
+    const input = { windowId, tabId: 'browser-1', generation: 2, action: 'toggle-night-mode' }
+    await expect(command({}, { ...input, generation: 1 })).rejects.toThrow('scope')
+    expect(h.setNightMode).not.toHaveBeenCalled()
+    await command({}, input)
+    expect(h.setNightMode).toHaveBeenCalledWith(true)
+    h.browserManager.browserNightMode = true
+    h.controller.publishNightMode()
+    expect(identity.webContents.send).toHaveBeenCalledWith(
+      'workbenchWindow:projectionChanged',
+      expect.objectContaining({ browserNightMode: true }),
+    )
+    h.controller.destroy()
+  })
 
   it.each([true, false])(
     'focuses the owning auxiliary window (minimized=%s)',

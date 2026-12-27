@@ -135,6 +135,7 @@ export const generalDeclarativeSettingsSchema = z
         browserAutomationMode: z.enum(BROWSER_AUTOMATION_MODES),
         defaultZoomMode: z.enum(['fit', 'manual']),
         browserAddressBarAutoHide: z.boolean(),
+        browserNightMode: z.boolean().optional(),
         browserSearchEngine: z.enum(BROWSER_SEARCH_ENGINES),
         defaultDeviceMode: z.enum(['desktop', 'mobile']),
         downloadLocationMode: z.enum(DOWNLOAD_LOCATION_MODES),
@@ -252,6 +253,7 @@ export function toGeneralDeclarativeSettings(settings: AppSettings): GeneralDecl
       browserAutomationMode: settings.browserAutomationMode,
       defaultZoomMode: settings.defaultZoomMode,
       browserAddressBarAutoHide: settings.browserAddressBarAutoHide,
+      browserNightMode: settings.browserNightMode,
       browserSearchEngine: settings.browserSearchEngine,
       defaultDeviceMode: settings.defaultDeviceMode,
       downloadLocationMode: settings.downloadLocationMode,
@@ -415,6 +417,7 @@ export const GENERAL_FIELD_PATHS: Readonly<Record<string, string>> = {
   browserAutomationMode: 'browser.browserAutomationMode',
   defaultZoomMode: 'browser.defaultZoomMode',
   browserAddressBarAutoHide: 'browser.browserAddressBarAutoHide',
+  browserNightMode: 'browser.browserNightMode',
   browserSearchEngine: 'browser.browserSearchEngine',
   defaultDeviceMode: 'browser.defaultDeviceMode',
   downloadLocationMode: 'browser.downloadLocationMode',
@@ -767,7 +770,7 @@ export function buildSettingsAgentsMarkdown(existingContent?: string): string {
    - \`appearance\`：\`themeSource\`（\`"dark" | "light" | "system"\`）、\`appZoomLevel\`（\`-5\` 至 \`5\`）、\`clockTimeZone\`；\`workbenchName\` 与 \`workbenchIconFile\` 仅限外观面板修改。
    - \`editor\`：\`editorFontFamily\`、\`editorFontSize\`（整数 \`11\`–\`24\`）、\`editorTabSize\`（\`1\`–\`16\`）、\`editorWordWrap\`、\`markdownAutoSave\`、\`editorLineNumbers\`、\`showHiddenFiles\`。
    - \`notifications\` / \`voiceInput\` / \`workspace\`（\`startupWorkspaceTarget\`: \`"resume" | "default" | "unfiled"\`，\`updateTrack\`: \`"stable" | "beta"\`）。
-   - \`browser\`：\`browserAutomationMode\`（\`"on-demand" | "legacy-cdp"\`）、\`defaultZoomMode\`（\`"fit" | "manual"\`）、\`browserAddressBarAutoHide\`、\`browserSearchEngine\`、\`defaultDeviceMode\`（\`"desktop" | "mobile"\`）、\`downloadLocationMode\`（\`"system" | "custom" | "ask"\`）；\`customDownloadDirectory\` 仅限系统文件夹选择器修改。
+   - \`browser\`：\`browserAutomationMode\`（\`"on-demand" | "legacy-cdp"\`）、\`defaultZoomMode\`（\`"fit" | "manual"\`）、\`browserAddressBarAutoHide\`、\`browserNightMode\`（网页夜览，布尔值）、\`browserSearchEngine\`、\`defaultDeviceMode\`（\`"desktop" | "mobile"\`）、\`downloadLocationMode\`（\`"system" | "custom" | "ask"\`）；\`customDownloadDirectory\` 仅限系统文件夹选择器修改。
    - \`network\`：\`networkProxyMode\`（\`"off" | "manual" | "direct" | "core"\`）、\`networkProxyUrl\`、\`networkProxyBypass\`。
    - \`cad\` / \`gitBackup\`（\`gitBackupUsername\`）。
    - \`agent\`：\`permissionMode\`（\`"strict" | "auto" | "full"\`，仅允许向更严格档位收窄）、\`autoProjectAccess\`（\`"workspace" | "machine" | "migrated"\`）、\`personalSpaceFullAccess\`、\`promptSuggestions\`、\`disabledAgentToolModules\`（仅允许追加禁用项）、\`defaultAgentRoleRef\`（\`{ roleId, version }\`）、\`defaultRuntimeModels\`（各本机算力位默认模型偏好）、\`claudeRuntimeSource\`（\`"managed" | "system" | "custom" | "bundled"\`）、\`claudeCodePath\`、\`claudeManagedVersion\`。
