@@ -88,6 +88,8 @@ export interface ConversationBranch {
 }
 
 export interface AgentConversationState {
+  managedBy?: 'user' | 'bot'
+  supervisorRef?: import('@shared/bot-supervisor/bot-supervisor-types').SupervisorRef
   branch?: ConversationBranch
   branchPoints?: { messageId: string; runId: string }[]
   id: string
@@ -237,6 +239,7 @@ function createWelcomeMessage(): AgentMessage {
 export function createAgentConversationState(
   id = `agent-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   options: {
+    supervisorRef?: AgentConversationState['supervisorRef']
     surface?: ConversationSurface
     hubSource?: string
     runtime?: ConversationRuntimeRef
@@ -259,6 +262,8 @@ export function createAgentConversationState(
   return {
     id,
     title: '新会话',
+    managedBy: options.supervisorRef ? 'bot' : 'user',
+    supervisorRef: options.supervisorRef,
     hubSource: options.hubSource ?? null,
     surface: options.surface ?? 'assistant-panel',
     runtime,

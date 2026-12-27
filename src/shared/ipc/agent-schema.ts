@@ -3,6 +3,7 @@ import {
   MAX_AGENT_MESSAGE_LENGTH as MAX_MESSAGE_LENGTH,
 } from '../agent-protocol'
 import { z } from 'zod'
+import { parseAgentExternalRunEvent, type AgentExternalRunEvent } from './agent'
 import { MAX_STORED_AGENT_IMAGE_BYTES as MAX_IMAGE_BYTES } from '../agent-image-limits'
 import { agentImagesSchema } from './image-attachment-schema'
 export { agentImagesSchema } from './image-attachment-schema'
@@ -14,6 +15,10 @@ import {
 } from './input-schema'
 import { PERMISSION_MODES } from '../settings-constants'
 import { workspaceRefSchema } from './workspace-ref-schema'
+
+export const agentExternalRunEventSchema = z.custom<AgentExternalRunEvent>(
+  (value) => parseAgentExternalRunEvent(value) !== null,
+)
 
 export const supplementFields = {
   messageId: z.string().uuid(),

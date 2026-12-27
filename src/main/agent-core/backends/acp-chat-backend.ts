@@ -1,3 +1,4 @@
+import { workerId } from '../../../shared/bot-supervisor/bot-supervisor-types'
 import type { SessionNotification } from '@agentclientprotocol/sdk'
 import { ordinaryAgentChat } from '../../../shared/agent-handoff'
 import type { AgentContextUsageSnapshot } from '../../../shared/agent-protocol'
@@ -110,12 +111,13 @@ export abstract class AcpChatBackend implements IAgentBackend {
     await this.pending?.catch(() => {})
   }
 
-  /** The bridge admits only ordinary chats; a policy-bound run must never reach these runtimes. */
+  /** Only ordinary local turns and main-verified workers can use these chat runtimes. */
   protected accepts(o: AgentSendOptions): boolean {
     return !!(
       o.interactiveLocalMessage &&
       o.conversationId &&
-      ordinaryAgentChat(o.conversationId) &&
+      (ordinaryAgentChat(o.conversationId) ||
+        (o.verifiedBotWorker && workerId.safeParse(o.conversationId).success)) &&
       o.runId &&
       !o.ownerSession &&
       !o.ownerExecutionId &&

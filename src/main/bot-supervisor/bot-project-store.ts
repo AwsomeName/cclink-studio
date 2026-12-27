@@ -1,0 +1,402 @@
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { z } from 'zod'
+import {
+  BotFileError,
+  parseBotSupervisionFile,
+  serializeBotSupervisionFile,
+} from '../../shared/bot-supervisor/bot-supervision-file'
+import {
+  botId,
+  managedSessionSchema,
+  workerId,
+  type BotSupervisionDocument,
+  type BotTaskSnapshot,
+} from '../../shared/bot-supervisor/bot-supervisor-types'
+import {
+  containsBriefSecretText,
+  containsObviousSecretText,
+} from '../git/cclink-studio-path-policy'
+
+const stateSchema = z.strictObject({
+  enabled: z.boolean(),
+  projectId: z.string().min(1),
+  rootPath: z.string().min(1),
+  directoryIdentity: z.strictObject({ dev: z.string(), ino: z.string() }),
+  confirmedTaskDigests: z.record(botId, z.string().regex(/^[a-f0-9]{64}$/)),
+})
+const filename = z
+  .string()
+  .min(1)
+  .max(255)
+  .regex(/^[^/\\\0\r\n]+\.bot\.md$/)
+const sessionsSchema = z.record(
+  workerId,
+  managedSessionSchema.extend({ scope: z.literal('project'), file: filename }),
+)
+type State = z.infer<typeof stateSchema>
+const digest = (value: string) => createHash('sha256').update(value).digest('hex')
+class ConfirmationRequired extends BotFileError {
+  constructor(
+    file: string,
+    line: number,
+    readonly hash: string,
+  ) {
+    super('PRIVILEGE_ESCALATION_BLOCKED', '门禁命令或写入范围需重新确认', line, file)
+  }
+}
+
+const limit = 2 * 1024 * 1024
+function unsafe(path: string): never {
+  throw new BotFileError('UNSAFE_PATH', '拒绝不安全的目录或文件', undefined, basename(path))
+}
+function directory(path: string, create = false, privateDir = false) {
+  let info = lstatSync(path, { throwIfNoEntry: false, bigint: true })
+  if (!info && create) {
+    mkdirSync(path, { mode: 0o700 })
+    info = lstatSync(path, { bigint: true })
+  }
+  if (!info) return
+  if (!info.isDirectory() || realpathSync(path) !== path) unsafe(path)
+  if (privateDir && (info.mode & 0o777n) !== 0o700n) chmodSync(path, 0o700)
+  return { dev: String(info.dev), ino: String(info.ino) }
+}
+function read(path: string): string | undefined {
+  if (!directory(dirname(path))) return
+  const before = lstatSync(path, { throwIfNoEntry: false, bigint: true })
+  if (!before) return
+  if (!before.isFile() || before.nlink !== 1n || before.size > limit) unsafe(path)
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const stat = fstatSync(fd, { bigint: true })
+    if (
+      !stat.isFile() ||
+      stat.size > limit ||
+      stat.dev !== before.dev ||
+      stat.ino !== before.ino ||
+      realpathSync(path) !== path
+    )
+      unsafe(path)
+    const bytes = readFileSync(fd)
+    if (
+      bytes.byteLength > limit ||
+      bytes.includes(0) ||
+      !Buffer.from(bytes.toString()).equals(bytes)
+    )
+      unsafe(path)
+    return bytes.toString()
+  } finally {
+    closeSync(fd)
+  }
+}
+function atomic(path: string, content: string, expected: string | undefined) {
+  const parent = dirname(path)
+  if (!directory(parent) || Buffer.byteLength(content) > limit) unsafe(path)
+  const tmp = join(parent, '.bot-' + randomUUID() + '.tmp')
+  writeFileSync(tmp, content, { flag: 'wx', mode: 0o600 })
+  try {
+    if (read(path) !== expected)
+      throw new BotFileError('STALE_REVISION', '文件已变更，请重新读取', undefined, basename(path))
+    renameSync(tmp, path)
+  } catch (error) {
+    unlinkSync(tmp)
+    throw error
+  }
+}
+function scan(file: string, source: string) {
+  const lines = source.split(/\r?\n/)
+  const suspect = (value: string) =>
+    containsBriefSecretText(value) || containsObviousSecretText(value)
+  if (!suspect(source)) return
+  let index = lines.findIndex(suspect)
+  if (index < 0) index = lines.findIndex((line, i) => suspect(line + '\n' + (lines[i + 1] ?? '')))
+  throw new BotFileError(
+    'SECRET_DETECTED_IN_DECLARATIVE_FILE',
+    '疑似包含凭证，已拒绝加载',
+    Math.max(1, index + 1),
+    file,
+  )
+}
+function decode<T>(raw: string, schema: z.ZodType<T>): T {
+  try {
+    return schema.parse(JSON.parse(raw))
+  } catch {
+    throw new BotFileError('INVALID_STATE', '项目 Bot 本机状态损坏')
+  }
+}
+function authority(file: string, task: BotSupervisionDocument) {
+  const writes = task.steps
+    .filter((step) => step.mode !== 'readonly' && step.mode !== 'research')
+    .map(({ id, kind, mode, target }) => ({ id, kind, mode, target }))
+  return {
+    hash: digest(JSON.stringify([file, task.id, task.verify_commands, writes])),
+    needsConfirmation: !!(task.verify_commands.length || writes.length),
+  }
+}
+
+/** Construct only for a host-resolved local project. No watcher, model or filesystem writes on open. */
+export class BotProjectStateStore {
+  private readonly root: string
+  private readonly data: string
+  private readonly initial: State
+  private readonly controls: string[]
+  constructor(userData: string, projectId: string, rootPath: string) {
+    if (!projectId || !isAbsolute(rootPath) || !isAbsolute(userData)) unsafe(rootPath)
+    const canonical = (path: string) =>
+      join(realpathSync(dirname(resolve(path))), basename(resolve(path)))
+    this.root = canonical(rootPath)
+    const identity = directory(this.root)
+    if (!identity) unsafe(this.root)
+    const home = canonical(userData)
+    this.controls = [
+      home,
+      join(home, 'bot'),
+      join(home, 'bot', 'projects'),
+      join(home, 'bot', 'projects', digest(projectId)),
+    ]
+    this.data = this.controls[3]
+    this.initial = {
+      enabled: false,
+      projectId,
+      rootPath: this.root,
+      directoryIdentity: identity,
+      confirmedTaskDigests: {},
+    }
+  }
+  private checkRoot(state: State) {
+    const identity = directory(this.root)
+    if (
+      !identity ||
+      state.projectId !== this.initial.projectId ||
+      state.rootPath !== this.root ||
+      identity.dev !== state.directoryIdentity.dev ||
+      identity.ino !== state.directoryIdentity.ino
+    )
+      throw new BotFileError('PROJECT_IDENTITY_MISMATCH', '项目目录身份已变更')
+  }
+  private load() {
+    this.checkRoot(this.initial)
+    const path = join(this.data, 'state.json')
+    const raw = this.controls.every((dir) => directory(dir)) ? read(path) : undefined
+    const state = raw === undefined ? structuredClone(this.initial) : decode(raw, stateSchema)
+    this.checkRoot(state)
+    return { path, raw, state }
+  }
+  getState() {
+    return this.load().state
+  }
+  private enabled() {
+    const result = this.load()
+    if (!result.state.enabled) throw new BotFileError('NOT_ENABLED', '项目 Bot 未开启')
+    return result
+  }
+  setEnabled(enabled: boolean) {
+    const { path, raw, state } = this.load()
+    if (!enabled && !state.enabled) return
+    if (!enabled) {
+      const sessions = this.sessions()
+      for (const entry of Object.values(sessions.entries)) entry.generation++
+      atomic(sessions.path, JSON.stringify(sessions.entries), sessions.raw)
+    }
+    if (enabled) {
+      this.controls.forEach((dir, i) => directory(dir, true, i > 0))
+      for (const sub of ['', '记忆', '记忆/经验卡', '记忆/复盘日志', '督导事务'])
+        directory(join(this.root, 'Bot', sub), true)
+      for (const file of ['SOUL.md', '记忆/工作规则.md']) {
+        const target = join(this.root, 'Bot', file)
+        const old = read(target)
+        if (old === undefined) atomic(target, '# ' + basename(file, '.md') + '\n', undefined)
+        else scan(file, old)
+      }
+      const sessions = join(this.data, 'sessions.json')
+      if (read(sessions) === undefined) atomic(sessions, '{}', undefined)
+    }
+    atomic(path, JSON.stringify({ ...state, enabled }), raw)
+  }
+  excludeFromGit() {
+    this.enabled()
+    const git = join(this.root, '.git')
+    if (!directory(git)) unsafe(git)
+    directory(join(git, 'info'), true)
+    const path = join(git, 'info', 'exclude')
+    const old = read(path)
+    if (old?.split(/\r?\n/).some((line) => /^\/?Bot\/$/.test(line))) return false
+    const eol = old?.includes('\r\n') ? '\r\n' : '\n'
+    atomic(path, (old ?? '') + (old && !old.endsWith('\n') ? eol : '') + '/Bot/' + eol, old)
+    return true
+  }
+  readMarkdown(file: string) {
+    this.enabled()
+    if (!/^(?:SOUL|记忆\/工作规则|记忆\/(?:经验卡|复盘日志)\/[^/\\\0\r\n]+)\.md$/.test(file))
+      unsafe(file)
+    const path = join(this.root, 'Bot', file)
+    const raw = read(path)
+    if (raw === undefined) unsafe(path)
+    scan(file, raw)
+    return raw
+  }
+  private task(file: string, confirmHash?: string) {
+    const { state, path, raw } = this.enabled()
+    if (!filename.safeParse(file).success) unsafe(file)
+    const target = join(this.root, 'Bot', '督导事务', file)
+    const source = read(target)
+    if (source === undefined) unsafe(file)
+    scan(file, source)
+    const parsed = parseBotSupervisionFile(source)
+    if (parsed.readOnly)
+      throw new BotFileError(parsed.error.code, parsed.error.message, parsed.error.line, file)
+    const task = parsed.document
+    // YAML can encode credential characters via escape sequences.
+    for (const command of task.verify_commands) scan(file, command)
+    if (task.scope !== 'project')
+      throw new BotFileError(
+        'PRIVILEGE_ESCALATION_BLOCKED',
+        '项目账本不能变更作用域',
+        source.slice(0, source.indexOf('scope:')).split('\n').length,
+        file,
+      )
+    const auth = authority(file, task)
+    const confirmed = Object.hasOwn(state.confirmedTaskDigests, task.id)
+      ? state.confirmedTaskDigests[task.id]
+      : undefined
+    if (confirmHash !== undefined) {
+      if (digest(source) !== confirmHash)
+        throw new BotFileError('STALE_REVISION', '请重新确认当前文件', undefined, file)
+      state.confirmedTaskDigests[task.id] = auth.hash
+      atomic(path, JSON.stringify(state), raw)
+    } else if ((auth.needsConfirmation || confirmed) && confirmed !== auth.hash) {
+      const line = source
+        .split(/\r?\n/)
+        .findIndex((line) => /^(?:verify_commands:|- \[.\] )/.test(line))
+      throw new ConfirmationRequired(file, line < 0 ? 2 : line + 1, digest(source))
+    }
+    return { task, target, source }
+  }
+  confirmTask(file: string, expectedHash: string) {
+    this.task(file, expectedHash)
+  }
+  readTask(file: string): BotTaskSnapshot {
+    try {
+      const { task, source } = this.task(file)
+      return { file, hash: digest(source), readOnly: false, document: task }
+    } catch (error) {
+      if (!(error instanceof BotFileError)) throw error
+      const { code, message, line } = error
+      return {
+        file,
+        hash: error instanceof ConfirmationRequired ? error.hash : '',
+        readOnly: true,
+        error: { file, code, message, line },
+      }
+    }
+  }
+  private sessions() {
+    const { state } = this.load()
+    const path = join(this.data, 'sessions.json')
+    const raw = read(path)
+    if (state.enabled && raw === undefined)
+      throw new BotFileError('INVALID_STATE', '缺少托管会话映射')
+    return { path, raw, entries: decode(raw ?? '{}', sessionsSchema), enabled: state.enabled }
+  }
+  private checkWorktree(path: string | undefined) {
+    if (
+      !path ||
+      !isAbsolute(path) ||
+      !directory(path) ||
+      [this.root, this.controls[0]].some((base) => path === base || path.startsWith(base + sep))
+    )
+      unsafe(path ?? 'worktree')
+  }
+  createManagedSession(file: string, stepId: string, worktreePath?: string) {
+    const { task } = this.task(file)
+    const step = task.steps.find((step) => step.id === stepId)
+    const mode = step?.mode
+    if (
+      task.status !== 'running' ||
+      !step ||
+      step.done ||
+      step.kind !== 'session' ||
+      !(mode === 'readonly' || mode === 'worktree' || mode === 'inplace-locked')
+    )
+      throw new BotFileError('INVALID_STATE', '步骤不可派发')
+    if (mode === 'worktree') this.checkWorktree(worktreePath)
+    else if (worktreePath !== undefined) unsafe(worktreePath)
+    const { path, raw, entries } = this.sessions()
+    const id = 'bot-worker-' + randomUUID()
+    const siblings = Object.values(entries).filter((s) => s.taskId === task.id)
+    if (siblings.some((s) => s.file !== file || s.pausedAt))
+      throw new BotFileError('TASK_IDENTITY_MISMATCH', '事务身份冲突或已被接管')
+    entries[id] = {
+      file,
+      managedBy: 'bot',
+      scope: 'project',
+      taskId: task.id,
+      stepId,
+      mode,
+      worktreePath,
+      generation: Math.max(0, ...siblings.map((s) => s.generation)),
+    }
+    atomic(path, JSON.stringify(entries), raw)
+    return id
+  }
+  getManagedSession(id: string) {
+    if (!workerId.safeParse(id).success) return
+    const { entries, enabled } = this.sessions()
+    const entry = entries[id]
+    if (!entry) return
+    if (entry.mode === 'worktree') this.checkWorktree(entry.worktreePath)
+    else if (entry.worktreePath !== undefined) unsafe(entry.worktreePath)
+    return { ...entry, rootPath: this.root, enabled }
+  }
+  assertDispatchable(id: string) {
+    const session = this.getManagedSession(id)
+    if (!session?.enabled || session.pausedAt)
+      throw new BotFileError('SESSION_NOT_MANAGED', '托管会话已失效')
+    const { task } = this.task(session.file)
+    if (
+      task.id !== session.taskId ||
+      task.status !== 'running' ||
+      !task.steps.some((s) => s.id === session.stepId && !s.done && s.mode === session.mode)
+    )
+      throw new BotFileError('TASK_IDENTITY_MISMATCH', '事务或步骤已变更')
+  }
+  /** No await between fencing every sibling and updating the ledger. Failure leaves the fence closed. */
+  pauseOnUserTakeover(id: string) {
+    const { entries, raw, path, enabled } = this.sessions()
+    const session = entries[id]
+    if (!workerId.safeParse(id).success || !session)
+      throw new BotFileError('SESSION_NOT_MANAGED', '会话不属于项目 Bot')
+    const pausedAt = new Date().toISOString()
+    for (const item of Object.values(entries)) {
+      if (item.taskId !== session.taskId) continue
+      item.generation++
+      item.pausedAt = pausedAt
+    }
+    atomic(path, JSON.stringify(entries), raw)
+    if (!enabled) return
+    const { task, target, source } = this.task(session.file)
+    if (task.id !== session.taskId)
+      throw new BotFileError('TASK_IDENTITY_MISMATCH', '事务编号已变更')
+    if (task.status === 'done' || task.status === 'dropped' || task.status === 'paused_by_user')
+      return
+    atomic(
+      target,
+      serializeBotSupervisionFile(task, { status: 'paused_by_user', updated: pausedAt }),
+      source,
+    )
+  }
+}

@@ -1,3 +1,4 @@
+import { supervisorRefSchema, workerId } from '@shared/bot-supervisor/bot-supervisor-types'
 import { z } from 'zod'
 import { switchProductComposer } from './product-composer'
 import { isTransientMount } from './payload'
@@ -175,8 +176,14 @@ export function normalizeConversationSnapshot(
     const hubSource = restoredHubSource(conversation)
     const ref = workspaceRef ?? conversation.runtime?.workspaceRef
     const origin = importedFromSchema.safeParse(conversation.importedFrom).data
+    const supervisorRef =
+      conversation.managedBy === 'bot' && workerId.safeParse(id).success
+        ? supervisorRefSchema.safeParse(conversation.supervisorRef).data
+        : undefined
     conversations[id] = {
       ...conversation,
+      managedBy: supervisorRef ? 'bot' : 'user',
+      supervisorRef,
       deskBaseDraft: undefined,
       productContext: undefined,
       productAttachments: undefined,
@@ -607,8 +614,14 @@ export function buildAgentConversationWorkspaceSnapshot(
           ...general.mountedResources,
         ]
       : conversation.mountedResources
+    const supervisorRef =
+      conversation.managedBy === 'bot' && workerId.safeParse(id).success
+        ? supervisorRefSchema.safeParse(conversation.supervisorRef).data
+        : undefined
     conversations[id] = {
       ...conversation,
+      managedBy: supervisorRef ? 'bot' : 'user',
+      supervisorRef,
       deskBaseDraft: undefined,
       productAttachments: undefined,
       handoff: undefined,

@@ -2,6 +2,11 @@ import type { PromptSuggestionRequest, PromptSuggestionResult } from '../prompt-
 import type { HandoffRequest, HandoffResult } from '../agent-handoff'
 export * from '../agent-protocol'
 
+import {
+  supervisorRefSchema,
+  workerId,
+  type SupervisorRef,
+} from '../bot-supervisor/bot-supervisor-types'
 import { defineIpcCall } from './contract'
 import { reminderLimit, reminderContentLabel } from '../scheduled-task/reminder-limits'
 import { isBoundedIpcEventPayload, isBoundedIpcEventString } from './event-payload'
@@ -365,7 +370,10 @@ export interface AgentIpcEventPayloads {
 export interface AgentExternalRunEvent {
   conversationId: string
   runId: string
-  origin: 'owner'
+  origin: 'owner' | 'bot-supervisor'
+  managedBy?: 'user' | 'bot'
+  supervisorRef?: SupervisorRef
+  workspacePath?: string
   title: string
   text: string
   failed?: string
@@ -375,7 +383,15 @@ export function parseAgentExternalRunEvent(value: unknown): AgentExternalRunEven
   if (!isAgentEventObject(value)) return null
   return isBoundedIpcEventString(value['conversationId'], 512) &&
     isBoundedIpcEventString(value['runId'], 512) &&
-    value['origin'] === 'owner' &&
+    (value.origin === 'owner'
+      ? (value.managedBy === undefined || value.managedBy === 'user') &&
+        value.supervisorRef === undefined &&
+        value.workspacePath === undefined
+      : value.origin === 'bot-supervisor' &&
+        workerId.safeParse(value.conversationId).success &&
+        value.managedBy === 'bot' &&
+        supervisorRefSchema.safeParse(value.supervisorRef).success &&
+        isBoundedIpcEventString(value.workspacePath, 32768)) &&
     isBoundedIpcEventString(value['title'], 200) &&
     isBoundedIpcEventString(value['text'], 200_000) &&
     (value['failed'] === undefined || isBoundedIpcEventString(value['failed'], 4_000))

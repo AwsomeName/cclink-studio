@@ -500,7 +500,10 @@ export function applyAgentExternalRunToStore(
     store.createConversation({
       id: event.conversationId,
       activate: false,
-      runtime: createConversationRuntimeForWorkspace({ kind: 'global' }),
+      ...(event.managedBy === 'bot' ? { supervisorRef: event.supervisorRef } : {}),
+      runtime: createConversationRuntimeForWorkspace(
+        event.workspacePath ? { kind: 'local', path: event.workspacePath } : { kind: 'global' },
+      ),
     })
     store.renameConversation(event.conversationId, event.title)
   }

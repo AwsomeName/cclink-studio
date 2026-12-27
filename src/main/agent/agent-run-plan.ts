@@ -28,11 +28,15 @@ export interface PreparedRunFacts {
   ownerSession: OwnerSession
 }
 
-/** 用户在普通会话里亲自发出、且不带任何产品限制的一轮。 */
-export function isInteractiveChat(conversationId: string, context: Context): boolean {
+/** 普通对话或主进程核实的托管工作轮次，均须没有其他产品限制。 */
+export function isInteractiveChat(
+  conversationId: string,
+  context: Context,
+  verifiedWorker = false,
+): boolean {
   return !!(
     context?.interactiveLocalMessage &&
-    ordinaryAgentChat(conversationId) &&
+    (verifiedWorker || ordinaryAgentChat(conversationId)) &&
     !context.automaticRuntime &&
     !context.ownerSession &&
     !context.ownerExecutionId &&
@@ -44,8 +48,15 @@ export function isInteractiveChat(conversationId: string, context: Context): boo
 }
 
 /** 在 isInteractiveChat 之上要求本地项目。 */
-export function usesOrdinaryLocalTools(conversationId: string, context: Context): boolean {
-  return isInteractiveChat(conversationId, context) && context?.workspaceRef?.kind === 'local'
+export function usesOrdinaryLocalTools(
+  conversationId: string,
+  context: Context,
+  verifiedWorker = false,
+): boolean {
+  return (
+    isInteractiveChat(conversationId, context, verifiedWorker) &&
+    context?.workspaceRef?.kind === 'local'
+  )
 }
 
 /** 本轮挂载且属于当前项目的 PDF。ref 序号取原资源位置。模块开关由调用方核对。 */
@@ -191,8 +202,13 @@ export function usesAutomaticMessageContext(
   conversationId: string,
   context: Context,
   hasWorkTask: boolean,
+  verifiedWorker = false,
 ): boolean {
-  return !!context?.automaticRuntime || hasWorkTask || !ordinaryAgentChat(conversationId)
+  return (
+    !!context?.automaticRuntime ||
+    hasWorkTask ||
+    (!verifiedWorker && !ordinaryAgentChat(conversationId))
+  )
 }
 
 /** 远端评审记录只进普通交互会话。只看 context 自带的 ownerSession，不检查工具限制。 */

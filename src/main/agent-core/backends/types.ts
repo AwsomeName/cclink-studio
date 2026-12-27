@@ -91,8 +91,10 @@ export interface IAgentBackend {
 export interface AgentSendOptions {
   /** Main-issued local PCB run. */
   boardDesign?: import('../tools/types').ToolExecutionContext['boardDesign']
-  /** Main-issued only for an interactive message from the local workbench. */
+  /** Main-issued local chat tool surface, including verified project workers. */
   interactiveLocalMessage?: true
+  /** Set only after AgentBridge verifies the private project session mapping. */
+  verifiedBotWorker?: true
   pdfMounts?: import('../tools/types').ToolExecutionContext['pdfMounts']
   terminalMounts?: import('../tools/types').ToolExecutionContext['terminalMounts']
   /** Bound by main to the source run. Predictions can arrive after its terminal event. */

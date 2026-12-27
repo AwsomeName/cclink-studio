@@ -1,3 +1,5 @@
+import { normalizeConversationSnapshot } from '../features/agent-conversations/conversation-workspace-state'
+import { workspaceRefKey } from '@shared/workspace-ref'
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest'
 import { buildAgentConversationWorkspaceSnapshot, useAgentStore } from '../stores/agent-store'
 import { useUIStore } from '../stores/ui-store'
@@ -798,6 +800,34 @@ describe('applyAgentExternalRunToStore', () => {
     title: '研究员 · 总台',
     text: '比较三款开源核',
   }
+
+  it('projects a verified worker into its own project without focus and restores legacy shards as user', () => {
+    const conversationId = 'bot-worker-537e1825-b6c7-4073-b2ae-cc18a1c60f52'
+    const supervisorRef = { scope: 'project', taskId: 'task', stepId: 'S1' } as const
+    const workspace = { kind: 'local', path: '/workspace/task' } as const
+    const previous = useAgentStore.getState().activeConversationId
+    applyAgentExternalRunToStore({
+      ...announced,
+      conversationId,
+      origin: 'bot-supervisor',
+      managedBy: 'bot',
+      supervisorRef,
+      workspacePath: workspace.path,
+    })
+    const state = useAgentStore.getState()
+    expect(state.activeConversationId).toBe(previous)
+    const snapshot = buildAgentConversationWorkspaceSnapshot(state, workspaceRefKey(workspace), {
+      includeConversationIds: new Set([conversationId]),
+    })
+    expect(
+      normalizeConversationSnapshot(snapshot, workspace)?.conversations[conversationId],
+    ).toMatchObject({ managedBy: 'bot', supervisorRef })
+    delete snapshot.conversations[conversationId].managedBy
+    delete snapshot.conversations[conversationId].supervisorRef
+    expect(
+      normalizeConversationSnapshot(snapshot, workspace)?.conversations[conversationId].managedBy,
+    ).toBe('user')
+  })
 
   it('records a Bot dispatch without the bulk affair plan', () => {
     const plan = JSON.stringify({ goal: '比较三款开源核', plan: { notes: 'q'.repeat(200_000) } })

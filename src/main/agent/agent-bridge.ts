@@ -8,6 +8,12 @@ import {
   type HandoffRequest,
   type HandoffResult,
 } from '../../shared/agent-handoff'
+import {
+  decisionId,
+  workerId,
+  type BotManagedSession,
+  type SupervisorRef,
+} from '../../shared/bot-supervisor/bot-supervisor-types'
 import { forkNativeConversation } from './conversation-branch'
 import type { BranchRequest, BranchResult } from '../../shared/ipc/agent'
 import { requestsBoardDesign } from '../eda/board-design'
@@ -151,6 +157,24 @@ interface AgentRunPreparation {
   done: Promise<void>
   finish: () => void
 }
+
+export interface BotSessionTakeoverGuard {
+  getManagedSession(
+    id: string,
+  ): (BotManagedSession & { rootPath: string; enabled: boolean }) | undefined
+  assertDispatchable(id: string): void
+  pauseOnUserTakeover(id: string): void
+}
+interface BotDispatch {
+  supervisorRef: SupervisorRef
+  generation: number
+}
+type StudioRun = {
+  conversationId: string
+  title: string
+  text: string
+  context?: AgentSendMessageContext
+} & ({ origin: 'owner' } | ({ origin: 'bot-supervisor' } & Partial<BotDispatch>))
 
 export interface AgentBridgeOptions {
   refreshOwnerSessionSnapshots?: (workspaceKey: string | null) => Promise<void>
@@ -439,26 +463,111 @@ export class AgentBridge {
     this.ownerIdentity = context
   }
 
+  private botGuard?: BotSessionTakeoverGuard
+  private readonly botRuns = new Map<string, string>()
+
+  setBotSessionTakeoverGuard(guard: BotSessionTakeoverGuard | undefined): void {
+    this.botGuard = guard
+  }
+
+  private managedWorker(id: string) {
+    if (!id.startsWith('bot-worker-') || !workerId.safeParse(id).success) return
+    const session = this.botGuard?.getManagedSession(id)
+    return session?.managedBy === 'bot' ? session : undefined
+  }
+
+  private requireBotWorker(id: string, dispatch: Partial<BotDispatch>) {
+    const session = this.managedWorker(id)
+    const ref = dispatch.supervisorRef
+    if (
+      !session?.enabled ||
+      session.pausedAt ||
+      !ref ||
+      session.scope !== ref.scope ||
+      session.taskId !== ref.taskId ||
+      session.stepId !== ref.stepId ||
+      session.generation !== dispatch.generation
+    )
+      throw Error('托管会话归属或代次不匹配')
+    this.botGuard!.assertDispatchable(id)
+    return session
+  }
+
+  async abortBotRun(
+    conversationId: string,
+    runId: string,
+    dispatch: BotDispatch,
+  ): Promise<AgentAbortResult> {
+    this.requireBotWorker(conversationId, dispatch)
+    if (this.botRuns.get(conversationId) !== runId) throw Error('目标运行不属于 Bot')
+    return this.abort(conversationId, runId)
+  }
+
   /**
    * Starts a run that Studio itself initiates (ADR 0039: Owner dispatch from the main process).
    * The renderer is told first so it can create the conversation record and show the request;
    * it then adopts the run through the normal run-status and stream events. Conversation records
    * stay renderer-owned: nothing here stores message content.
    */
-  async startStudioRun(input: {
-    conversationId: string
-    title: string
-    text: string
-    origin: 'owner'
-    context?: AgentSendMessageContext
-  }): Promise<{ runId: string; receipt: AgentRunConfigurationReceipt }> {
+  async startStudioRun(
+    input: StudioRun,
+  ): Promise<{ runId: string; receipt: AgentRunConfigurationReceipt }> {
     const runId = input.context?.runId?.trim() || `run-${randomUUID()}`
+    const id = input.conversationId
+    let dispatch: BotDispatch | undefined
+    if (input.origin === 'bot-supervisor') {
+      if (id.startsWith('bot-decide-')) {
+        if (
+          !decisionId.safeParse(id).success ||
+          this.rendererSuppressedConversationIds.has(id) ||
+          this.runtimeStateStore.latestRunId(id) ||
+          this.runtimeStateStore.getSession(id) ||
+          this.runtime.getConversationIds().includes(id)
+        )
+          throw Error('决策轮次必须使用新的临时会话')
+        this.rendererSuppressedConversationIds.add(id)
+        try {
+          const receipt = await this.sendLocalMessage(
+            input.text,
+            id,
+            {
+              runId,
+              runtimeBinding: input.context?.runtimeBinding,
+              modelId: input.context?.modelId,
+              sessionId: null,
+              disableBuiltinTools: true,
+              allowedTools: [],
+            },
+            'decision',
+          )
+          return { runId, receipt }
+        } finally {
+          await this.closeConversation(id).catch(() => undefined)
+          this.rendererSuppressedConversationIds.delete(id)
+        }
+      }
+      const session = this.requireBotWorker(id, input)
+      dispatch = {
+        supervisorRef: { scope: session.scope, taskId: session.taskId, stepId: session.stepId },
+        generation: session.generation,
+      }
+      const ref = input.context?.workspaceRef
+      if (ref?.kind !== 'local' || ref.path !== session.rootPath)
+        throw Error('托管会话不属于该项目')
+    } else if (!isOwnerConversationId(id)) throw Error('旧版 Bot 只能派发到自己的交办会话')
     const announce = (failed?: string): void => {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return
       const event: AgentExternalRunEvent = {
         conversationId: input.conversationId,
         runId,
         origin: input.origin,
+        ...(dispatch && input.context?.workspaceRef?.kind === 'local'
+          ? ({
+              managedBy: 'bot',
+              supervisorRef: dispatch.supervisorRef,
+              workspacePath: input.context.workspaceRef.path,
+            } as const)
+          : {}),
         title: input.title,
         text: input.text,
         ...(failed ? { failed } : {}),
@@ -472,7 +581,7 @@ export class AgentBridge {
     const stored =
       input.context?.sessionId === undefined &&
       !live &&
-      (!input.context?.workspaceRef || input.context.ownerExecutionId)
+      (!input.context?.workspaceRef || input.context.ownerExecutionId || dispatch)
         ? this.runtimeStateStore.getSession(input.conversationId)
         : null
     const trusted =
@@ -486,16 +595,21 @@ export class AgentBridge {
         ? stored
         : null
     try {
-      const receipt = await this.sendMessage(input.text, input.conversationId, {
-        ...input.context,
-        ...(trusted
-          ? {
-              sessionId: trusted.sessionId,
-              sessionCompatibilityFingerprint: trusted.compatibilityFingerprint,
-            }
-          : {}),
-        runId,
-      })
+      const receipt = await this.sendLocalMessage(
+        input.text,
+        input.conversationId,
+        {
+          ...input.context,
+          ...(trusted
+            ? {
+                sessionId: trusted.sessionId,
+                sessionCompatibilityFingerprint: trusted.compatibilityFingerprint,
+              }
+            : {}),
+          runId,
+        },
+        dispatch,
+      )
       return { runId, receipt }
     } catch (error) {
       announce(error instanceof Error ? error.message : String(error))
@@ -508,6 +622,37 @@ export class AgentBridge {
     conversationId = DEFAULT_CONVERSATION_ID,
     context?: AgentSendMessageContext,
   ): Promise<AgentRunConfigurationReceipt> {
+    return this.sendLocalMessage(message, conversationId, context)
+  }
+
+  private async sendLocalMessage(
+    message: string,
+    conversationId: string,
+    context?: AgentSendMessageContext,
+    bot?: BotDispatch | 'decision',
+  ): Promise<AgentRunConfigurationReceipt> {
+    if (conversationId.startsWith('bot-decide-') && bot !== 'decision')
+      throw Error('内部决策会话不接受用户消息')
+    const dispatch = bot !== 'decision' ? bot : undefined
+    const worker = this.managedWorker(conversationId)
+    if (conversationId.startsWith('bot-worker-')) {
+      if (
+        !worker ||
+        context?.workspaceRef?.kind !== 'local' ||
+        context.workspaceRef.path !== worker.rootPath
+      )
+        throw Error('未核实托管会话或项目')
+      if (!dispatch) {
+        if (!context.interactiveLocalMessage) throw Error('托管会话需要本人发送或督导派发')
+        this.botGuard!.pauseOnUserTakeover(conversationId)
+        const active = this.runtimeStateStore.getActiveRun(conversationId)
+        if (active && this.botRuns.get(conversationId) === active.runId)
+          await this.abort(conversationId, active.runId, true)
+      } else {
+        // Only main-verified workers enter the ordinary local backend/tool path.
+        context = { ...context, interactiveLocalMessage: true, automaticRuntime: false }
+      }
+    }
     if (this.switching.has(conversationId)) throw Error('正在切换算力位，请稍候')
     const prediction = this.predictionConversationId === conversationId
     if (this.manualPrediction?.input.conversationId === conversationId)
@@ -519,6 +664,12 @@ export class AgentBridge {
     const effectiveRuntime = normalizeAgentRuntimeBinding(
       requestedRuntime ?? this.conversationRuntimeBindings.get(conversationId),
     )
+    if (
+      bot &&
+      effectiveRuntime.kind === 'claude-code' &&
+      this.defaultAgentConfig.type === 'cclink-agent'
+    )
+      throw Error('项目 Bot 需要本地算力位')
     if (effectiveRuntime.kind === 'claude-local') await this.prepareLocalClaude()
     if (prediction) context?.predictionSignal?.throwIfAborted()
     if (this.switching.has(conversationId)) throw Error('正在切换算力位，请稍候')
@@ -526,6 +677,8 @@ export class AgentBridge {
     if (this.configurationChangePending) {
       throw new Error('Agent 配置正在切换，请稍后重试')
     }
+    if (dispatch) this.requireBotWorker(conversationId, dispatch)
+    const ordinary = !!worker || ordinaryAgentChat(conversationId)
     // beginRun reserves ownership before its persistence await. Check that owner
     // before touching bindings: a rejected duplicate must not change the first run.
     const activeRun = this.runtimeStateStore.getActiveRun(conversationId)
@@ -537,7 +690,7 @@ export class AgentBridge {
     if (isRetiredRuntimeBinding(effectiveRuntime)) throw new Error(RETIRED_ACP_MESSAGE)
     if (
       isAgy(effectiveRuntime) &&
-      (ordinaryAgentChat(conversationId)
+      (ordinary
         ? !context?.interactiveLocalMessage || context.automaticRuntime
         : !(context?.disableBuiltinTools && context.allowedTools?.length === 0))
     )
@@ -546,7 +699,7 @@ export class AgentBridge {
       isOpenCode(effectiveRuntime) &&
       (!context?.interactiveLocalMessage ||
         context.automaticRuntime ||
-        !ordinaryAgentChat(conversationId) ||
+        !ordinary ||
         context.workspaceRef?.kind !== 'local')
     )
       throw Error('OpenCode 仅用于普通本地项目会话')
@@ -558,8 +711,8 @@ export class AgentBridge {
     const resolvedSkills = this.bindConversationSkills(conversationId, context?.skills ?? [])
     const runId = context?.runId?.trim() || `run-${randomUUID()}`
     const workspaceKey = context?.workspaceRef ? workspaceRefKey(context.workspaceRef) : null
-    const interactiveChat = isInteractiveChat(conversationId, context)
-    const ordinaryLocalTools = usesOrdinaryLocalTools(conversationId, context)
+    const interactiveChat = isInteractiveChat(conversationId, context, !!worker)
+    const ordinaryLocalTools = usesOrdinaryLocalTools(conversationId, context, !!worker)
     const boardDesign = !!(
       ordinaryLocalTools &&
       this.runtime.getScope(conversationId).kind === 'all' &&
@@ -580,10 +733,11 @@ export class AgentBridge {
     let workTaskRunId: string | null = null
     let ownerNotes = context?.ownerNotes
     const preparation =
-      context?.automaticRuntime || isOwnerConversationId(conversationId)
+      dispatch || context?.automaticRuntime || isOwnerConversationId(conversationId)
         ? this.createRunPreparation(conversationId, runId)
         : null
     try {
+      if (dispatch) this.botRuns.set(conversationId, runId)
       const startedRun = await this.runtimeStateStore.beginRun(
         {
           permissionMode: this.permissionManager.getMode(),
@@ -666,6 +820,7 @@ export class AgentBridge {
       // Desk identity has already resolved the bound project. Keep its physical path in
       // the tool context while preserving the workspace key used for browser/session routing.
       if (desk) resourceContext.workspace.rootPath = desk.files.workspace
+      if (worker?.worktreePath) resourceContext.workspace.rootPath = worker.worktreePath
       preparation?.controller.signal.throwIfAborted()
       const browserTask = this.startBrowserTaskIfNeeded(
         conversationId,
@@ -789,6 +944,7 @@ export class AgentBridge {
           reason: skipReason,
         })
       }
+      if (dispatch) this.requireBotWorker(conversationId, dispatch)
       await this.runtime.sendMessage(
         buildAgentMessageWithContext(prefix ? prefix + '\n' + message : message, {
           boardDesign,
@@ -796,7 +952,12 @@ export class AgentBridge {
           resources: context?.resources,
           terminalMounts,
           workspaceRef: context?.workspaceRef,
-          automaticRuntime: usesAutomaticMessageContext(conversationId, context, !!workTask),
+          automaticRuntime: usesAutomaticMessageContext(
+            conversationId,
+            context,
+            !!workTask,
+            !!worker,
+          ),
           disableBuiltinTools: context?.disableBuiltinTools,
           allowedTools: context?.allowedTools,
           articlePublishingPolicy: context?.articlePublishingPolicy,
@@ -818,6 +979,7 @@ export class AgentBridge {
         {
           ...(prediction ? { ephemeral: true as const } : {}),
           ...sendPlan.options,
+          ...(worker ? { verifiedBotWorker: true as const } : {}),
           ...(boardDesign ? { boardDesign: {} } : {}),
           ...(pdfMounts?.length ? { pdfMounts } : {}),
           ...(terminalMounts?.length ? { terminalMounts } : {}),
@@ -858,6 +1020,8 @@ export class AgentBridge {
         },
       )
     } catch (error) {
+      if (dispatch && this.botRuns.get(conversationId) === runId)
+        this.botRuns.delete(conversationId)
       if (workTaskRunId)
         void this.workTaskHook
           ?.finishRun({
@@ -1962,6 +2126,8 @@ export class AgentBridge {
     this.activeBrowserTaskIds.clear()
     this.sessionDiagnosticRefs.clear()
     this.runtimeListeners.clear()
+    this.botGuard = undefined
+    this.botRuns.clear()
     this.rendererSuppressedConversationIds.clear()
     this.conversationConfigurations.clear()
     this.conversationSkills.clear()
@@ -2696,6 +2862,13 @@ export class AgentBridge {
 
   private forwardRunStatus(run: AgentRuntimeRunRecord): void {
     if (run.conversationId === this.predictionConversationId) return
+    if (run.conversationId.startsWith('bot-decide-')) return
+    if (
+      run.status !== 'running' &&
+      run.status !== 'cancelling' &&
+      this.botRuns.get(run.conversationId) === run.runId
+    )
+      this.botRuns.delete(run.conversationId)
     try {
       this.onRunStatus?.(run)
     } catch {
@@ -2731,7 +2904,9 @@ export class AgentBridge {
 
   private hasTrustedSession(conversationId: string, runtime: AgentRuntimeBinding): boolean {
     return (
-      runtime.kind !== 'acp' || (isInteractiveAcp(runtime) && ordinaryAgentChat(conversationId))
+      runtime.kind !== 'acp' ||
+      (isInteractiveAcp(runtime) &&
+        (ordinaryAgentChat(conversationId) || !!this.managedWorker(conversationId)))
     )
   }
 
@@ -2864,7 +3039,7 @@ export class AgentBridge {
               selection: binding.selection,
             }
           : isAgy(binding)
-            ? ordinaryAgentChat(conversationId)
+            ? ordinaryAgentChat(conversationId) || this.managedWorker(conversationId)
               ? {
                   type: 'local-agy',
                   agy: { workspaceRoot: this.acpWorkspaceRoot, probeQuota: probeLocalAgy },
