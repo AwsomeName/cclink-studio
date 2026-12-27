@@ -21,7 +21,12 @@ const key = (id: string, run: string) => JSON.stringify([id, run])
 // Only the bridge creates entries. A renderer run id is a hint, never proof of origin.
 export class TurnSources {
   private turns = new Map<string, Turn>()
-  private pending = new Map<string, string>()
+  // An eviction drops the source and review basis. Keep only enough to reject
+  // an unmarked retry until this conversation sends again or closes.
+  private pending = new Map<
+    string,
+    { runId: string; hash?: string; workspaceKey?: string | null }
+  >()
 
   register(
     state: AgentRuntimeStateStore,
@@ -33,10 +38,7 @@ export class TurnSources {
     const { conversationId, runId, workspaceKey } = run
     this.pending.delete(conversationId)
     for (const [k, t] of this.turns) {
-      if (!state.getRun(t.conversationId, t.runId)) {
-        this.turns.delete(k)
-        if (this.pending.get(t.conversationId) === t.runId) this.pending.delete(t.conversationId)
-      }
+      if (!state.getRun(t.conversationId, t.runId)) this.turns.delete(k)
     }
     this.turns.set(key(conversationId, runId), {
       conversationId,
@@ -50,7 +52,8 @@ export class TurnSources {
 
   // Called only after the bridge has verified the quota failure and switched successfully.
   handoff(id: string, runId: string) {
-    this.pending.set(id, runId)
+    const turn = this.turns.get(key(id, runId))
+    this.pending.set(id, { runId, hash: turn?.hash, workspaceKey: turn?.workspaceKey })
   }
 
   resolve(
@@ -60,11 +63,13 @@ export class TurnSources {
     text: string,
     resendOf?: string,
   ) {
-    const run = this.pending.get(id)
-    if (!run && resendOf === undefined) return
+    const pending = this.pending.get(id)
+    if (!pending && resendOf === undefined) return
+    const run = pending?.runId
     const original = run && this.turns.get(key(id, run))
     const hash = digest(text)
-    if (resendOf === undefined && original && original.hash !== hash) return
+    if (resendOf === undefined && pending?.workspaceKey === workspaceKey && pending.hash !== hash)
+      return
     if (
       !original ||
       latest !== run ||

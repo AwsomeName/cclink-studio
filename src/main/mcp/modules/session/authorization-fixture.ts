@@ -92,6 +92,18 @@ async function setup(root: string) {
       ...overrides,
     })
   }
+  async function nextTurn(mode: PermissionMode) {
+    host.finishRun(c.id, c.runId)
+    await state.finishRun(c.id, c.runId, 'succeeded')
+    c.runId = 'source-' + ++sequence
+    await state.beginRun({
+      conversationId: c.id,
+      runId: c.runId,
+      workspaceKey: root,
+      permissionMode: mode,
+    })
+    return issue(mode)
+  }
   async function effects() {
     await open.records.flush()
     return {
@@ -121,6 +133,7 @@ async function setup(root: string) {
     requested,
     created,
     issue,
+    nextTurn,
     prepare,
     effects,
     decide: (value: typeof decision) => {

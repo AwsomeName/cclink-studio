@@ -232,6 +232,24 @@ it('carries history into a wake and polls a paused queue slowly', async () => {
   expect(startStudioRun.mock.calls[1][0].context.continuity).toEqual(continuity)
 })
 
+it('rebuilds a mixed wake if the local module is disabled while issuing access', async () => {
+  const { open, c, state, startStudioRun, notify } = await fixture()
+  await open.wake.track(c, 'agent-4-local', 'local-turn', 'local')
+  await open.wake.track(c, 'remote', 'remote-turn', 'codexhost')
+  open.wake.status('agent-4-local', 'local-turn', 'completed')
+  open.wake.status('remote', 'remote-turn', 'completed')
+  open['options'].issueAccess = vi.fn().mockImplementationOnce(async () => {
+    open.disableLocal()
+  })
+  open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(startStudioRun).toHaveBeenCalledOnce()
+  expect(startStudioRun.mock.calls[0][0].text).toContain('codexhost_delegate_read remote')
+  expect(startStudioRun.mock.calls[0][0].text).not.toContain('agent-4-local')
+  expect(notify).not.toHaveBeenCalled()
+  open.dispose()
+})
+
 it('permanently cancels local watches, timers and waits while preserving remote delivery and v1', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'studio-disabled-'))
   try {

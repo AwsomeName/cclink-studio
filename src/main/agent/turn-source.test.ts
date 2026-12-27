@@ -22,6 +22,7 @@ it('requires a handoff and matches the conversation, workspace, latest run and t
     ['other', '/a', 'quota', '技术问题', 'quota'],
     ['child', '/b', 'quota', '技术问题', 'quota'],
     ['child', '/b', 'quota', '技术问题', undefined],
+    ['child', '/b', 'quota', '不同文本', undefined],
     ['child', '/a', 'later', '技术问题', 'quota'],
     ['child', '/a', 'quota', '技术问题', 'unknown'],
     ['child', '/a', 'quota', '伪造授权', 'quota'],
@@ -30,6 +31,24 @@ it('requires a handoff and matches the conversation, workspace, latest run and t
   expect(resolve('quota')).toEqual({ source, basis })
   expect(resolve()).toEqual({ source, basis })
   expect(turns.resolve('child', '/a', 'quota', '新的要求')).toBeUndefined()
+})
+
+it('does not promote an unmarked retry to a user message after the ledger evicts its source', async () => {
+  const { turns, state, basis } = await failedTurn()
+  turns.handoff('child', 'quota')
+  for (let i = 0; i < 500; i++) {
+    const run = await state.beginRun({
+      conversationId: 'other',
+      runId: String(i),
+      workspaceKey: '/a',
+    })
+    await state.finishRun('other', run.runId, 'succeeded')
+    if (i === 499) turns.register(state, run, 'other', { kind: 'user' }, basis)
+  }
+  expect(state.latestRunId('child')).toBeUndefined()
+  for (const hint of [undefined, 'quota'])
+    expect(() => turns.resolve('child', '/a', undefined, '技术问题', hint)).toThrow('现场已变化')
+  expect(turns.resolve('child', '/a', undefined, '新的要求')).toBeUndefined()
 })
 
 it('expires the pending hint after any new run and drops evicted records', async () => {

@@ -83,7 +83,8 @@ export class StudioSessionToolModule implements ToolModule {
   }
 
   isVisible(context?: ToolExecutionContext): boolean {
-    return !!localCaller(context)
+    const caller = localCaller(context)
+    return !!caller && (!this.delegation || this.delegation.matchesCaller(caller, 'inventory'))
   }
 
   unavailableReason(context?: ToolExecutionContext): string | undefined {

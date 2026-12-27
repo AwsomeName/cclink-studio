@@ -192,6 +192,7 @@ export class DelegationWake {
     if (!state || state.hasActiveRuns(parent)) return
     this.flushing.add(parent)
     let retry = 300
+    let batchChangedBeforeStart = false
     try {
       const latest = state.latestRunId(parent)
       // Respect a stop on the most recent parent turn, including a later turn
@@ -245,18 +246,32 @@ export class DelegationWake {
         undefined,
         {
           links: items.map((w) => w.child),
-          current: () =>
-            !this.disposed &&
-            live().length === items.length &&
-            items.every((w) => this.enabled(w.origin)) &&
-            latest === state.latestRunId(parent) &&
-            !state.hasActiveRuns(parent),
+          current: () => {
+            batchChangedBeforeStart = live().length !== items.length
+            return (
+              !this.disposed &&
+              !batchChangedBeforeStart &&
+              items.every((w) => this.enabled(w.origin)) &&
+              latest === state.latestRunId(parent) &&
+              !state.hasActiveRuns(parent)
+            )
+          },
         },
       )
       this.counts.set(parent, (this.counts.get(parent) ?? 0) + 1)
       this.finish(live(), 'delivered')
     } catch {
       const items = live()
+      // A local disable may invalidate a mixed message during access issuance.
+      // Only retry surviving watches if the pre-start check rejected the message.
+      if (batchChangedBeforeStart && items.length) {
+        try {
+          await this.open.records.mark(items, 'pending')
+          return
+        } catch {
+          // Fall through to the existing failure notification.
+        }
+      }
       this.finish(items, 'failed')
       if (items.length) this.notify(caller, items.length)
     } finally {

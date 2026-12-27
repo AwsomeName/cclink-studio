@@ -65,9 +65,9 @@ describe('StudioSessionToolModule unified authorization regression', () => {
           expect(await f.call(token, name)).toMatchObject({ ok: true })
           expect(f.calls[name].mock.calls.length).toBe(calls + 1)
         }
-        for (const mode of ['auto', 'full'] as const) await execute(f.issue(mode))
+        for (const mode of ['auto', 'full'] as const) await execute(await f.nextTurn(mode))
         expect(f.cards).toHaveLength(0)
-        const strict = f.issue('strict')
+        const strict = await f.nextTurn('strict')
         expect((await f.inventory(strict)).map((t) => t.name)).toContain(name)
         await f.prepare(name)
         const before = await f.effects()
@@ -88,17 +88,19 @@ describe('StudioSessionToolModule unified authorization regression', () => {
         f.decide('allow')
         await execute(strict)
         expect(f.cards).toHaveLength(2)
-        const full = f.issue('full')
+        f.manager.setMode('full')
         f.decide('deny')
         expect(await f.call(strict, name)).toMatchObject({ denied: true })
         expect(f.cards).toHaveLength(3)
+        const full = await f.nextTurn('full')
+        expect(await f.call(strict, name)).toMatchObject({ denied: true, error: -32001 })
         await execute(full)
         expect(f.cards).toHaveLength(3)
         f.decide('always')
-        await execute(f.issue('strict'))
+        await execute(await f.nextTurn('strict'))
         expect(f.cards).toHaveLength(4)
         f.decide('deny')
-        await execute(f.issue('strict'))
+        await execute(await f.nextTurn('strict'))
         expect(f.cards).toHaveLength(4)
         f.host.finishRun(f.c.id, f.c.runId)
         const ended = await f.effects()
@@ -112,6 +114,8 @@ describe('StudioSessionToolModule unified authorization regression', () => {
       const before = await f.effects()
       const invalid: Partial<ToolExecutionContext>[] = [
         { trustedWorkspace: { kind: 'local', rootPath: f.c.path, workspaceKey: '/other' } },
+        { trustedWorkspace: { kind: 'local', rootPath: '/other', workspaceKey: '/other' } },
+        { agentRunId: 'stale' },
         { trustedWorkspace: { kind: 'global', workspaceKey: null } },
         { trustedWorkspace: { kind: 'remote', workspaceKey: 'remote' } },
         { scheduledTaskPolicy: { allowedTools: [] } as never },
@@ -125,6 +129,13 @@ describe('StudioSessionToolModule unified authorization regression', () => {
         for (const name of names) expect(await f.call(token, name)).toMatchObject({ denied: true })
       }
       expect(await f.effects()).toEqual(before)
+      const unknown = f.issue('full', { conversationId: 'agent-5-forged' })
+      for (const name of names) {
+        const result = await f.call(unknown, name)
+        expect(result).toMatchObject(
+          name === 'studio_new_session' ? { denied: true } : { ok: false, reason: 'source' },
+        )
+      }
       const token = f.issue('full')
       for (const name of names) {
         for (const extra of [

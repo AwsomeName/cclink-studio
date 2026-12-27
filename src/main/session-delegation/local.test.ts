@@ -113,6 +113,24 @@ describe('local delegation', () => {
 function row(sessionId: string, updatedAt = 1, title = sessionId) {
   return { sessionId, updatedAt, title, runtimeBinding: { kind: 'codex' as const }, busy: false }
 }
+it('rechecks the target binding after waiting for the renderer', async () => {
+  const { c, state, open, service, inspect, indexed } = await fixture()
+  const id = 'agent-2-target'
+  indexed.add(id)
+  const view = await open.inspect(id, c.path)
+  inspect.mockImplementationOnce(async () => {
+    await state.rememberSession({
+      conversationId: id,
+      workspaceKey: '/else',
+      runtimeBindingKey: 'codex',
+      sessionId: 'foreign',
+      compatibilityFingerprint: 'fp',
+      updatedAt: 1,
+    })
+    return view
+  })
+  await expect(service.read(c, id)).rejects.toMatchObject({ reason: 'workspace' })
+})
 it('requires independent ownership for each item and its parent, including evicted runs', async () => {
   const { c, state, open, indexed, service, inspect } = await fixture()
   const [old, missing, foreign, conflict, child, forged] = [

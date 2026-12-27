@@ -947,7 +947,7 @@ it.each(['delegation', 'omitted', 'user', 'new-session', 'wake'] as const)(
       async () => 'workspace',
       () => true,
     )
-    const prepare = vi.spyOn(memory, 'prepare').mockResolvedValue({ reset: false })
+    const prepare = vi.spyOn(memory, 'prepare')
     const { bridge, send } = createBridge(
       { cancelForRun: vi.fn(), reviews },
       state,
@@ -970,7 +970,7 @@ it.each(['delegation', 'omitted', 'user', 'new-session', 'wake'] as const)(
       runId: 'quota',
       runtimeBinding: { kind: 'claude-code' },
     } as const
-    const text = kind === 'user' ? '本人要求' : '模型生成内容'
+    const text = kind === 'user' ? '记住，回答简洁' : '记住，模型生成内容'
     const delegated = kind === 'delegation' || kind === 'omitted'
     try {
       await state.beginRun({ conversationId: from, runId: 'origin', workspaceKey: '/tmp' })
@@ -991,6 +991,9 @@ it.each(['delegation', 'omitted', 'user', 'new-session', 'wake'] as const)(
               ? { kind: 'wake' }
               : { kind: kind === 'new-session' ? 'new-session' : 'delegation', from },
         })
+      expect(memory.review(id, 'quota', workspaceRef.path)?.source).toBe(
+        kind === 'user' ? '用户要求记住' : undefined,
+      )
       const basis = begin.mock.calls.at(-1)![2].messages
       expect(basis).toEqual(
         kind === 'wake' ? ['本人限制'] : ['本人限制', kind === 'user' ? text : '授权范围'],
@@ -1029,6 +1032,7 @@ it.each(['delegation', 'omitted', 'user', 'new-session', 'wake'] as const)(
         expect(message.includes(DELEGATED_TURN_GUIDANCE)).toBe(delegated)
       expect(begin.mock.calls.at(-1)![2].messages).toEqual(basis)
       expect(prepare.mock.calls.map((call) => call[2])).toEqual([kind === 'user' ? text : '', ''])
+      expect(memory.review(id, 'retry', workspaceRef.path)).toBeUndefined()
       expect(takeover).toHaveBeenCalledTimes(kind === 'user' ? 1 : 0)
       expect(remember).toHaveBeenCalledTimes(kind === 'user' ? 1 : 0)
       expect(JSON.stringify(reviews.own(id))).not.toContain('模型生成内容')

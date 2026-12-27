@@ -80,7 +80,10 @@ export class SessionOpenCoordinator {
     input: Omit<AgentOpenSessionRequest, 'requestId'>,
     delegation?: { runId: string; prepare: (id: string) => Promise<void> },
   ): Promise<AgentOpenSessionResult> {
-    if (input.workspaceKind !== 'local') return this.open(input)
+    // A standalone window coordinator can open drafts without a runtime store.
+    // Production always supplies state and validates the caller even for drafts.
+    if (input.workspaceKind !== 'local' || (!input.send && !this.options.state))
+      return this.open(input)
     const signal = this.localSignal
     const initial = this.options.state?.()?.getActiveRun(input.sourceConversationId)
     if (

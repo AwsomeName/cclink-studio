@@ -88,16 +88,23 @@ export class LocalDelegation {
     private readonly open: SessionOpenCoordinator,
     private readonly bridge: () => AgentBridge | null,
   ) {}
+  // Backends can discover the catalog before a run exists. Never advertise it
+  // against a conflicting binding, and require a live turn for every execution.
+  matchesCaller(c: LocalCaller, phase: 'inventory' | 'execute') {
+    const run = this.state.getActiveRun(c.id)
+    if (phase === 'inventory' && !run && !this.latest(c.id) && !this.state.getSession(c.id))
+      return !c.signal?.aborted && ordinaryAgentChat(c.id)
+    return (
+      !c.signal?.aborted &&
+      ordinaryAgentChat(c.id) &&
+      run?.runId === c.runId &&
+      run.status === 'running' &&
+      run.workspaceKey === c.path
+    )
+  }
   check(c: LocalCaller) {
     c.signal?.throwIfAborted()
-    const run = this.state.getActiveRun(c.id)
-    if (
-      !ordinaryAgentChat(c.id) ||
-      !run ||
-      run.runId !== c.runId ||
-      run.status !== 'running' ||
-      run.workspaceKey !== c.path
-    )
+    if (!this.matchesCaller(c, 'execute'))
       throw new DelegationRefusal('source', '发起会话或本轮项目授权已变化')
   }
   private latest(id: string) {
@@ -178,17 +185,22 @@ export class LocalDelegation {
     this.check(c)
     return { sessions, truncated: seen.size > 200 }
   }
-  private async target(c: LocalCaller, id: string) {
-    this.check(c)
-    await this.records.assertTarget(c.id, id)
+  private async requireOwned(c: LocalCaller, id: string) {
     if (!(await this.owned([id], c.path)).has(id))
       throw new DelegationRefusal('workspace', '无法核验同一项目的目标会话')
     this.check(c)
+  }
+  private async target(c: LocalCaller, id: string) {
+    this.check(c)
+    await this.records.assertTarget(c.id, id)
+    await this.requireOwned(c, id)
     const runId = this.state.latestRunId(id)
     const view = await this.open.inspect(id, c.path)
     this.check(c)
     if (!view)
       throw new DelegationRefusal('unavailable', '目标已关闭、已归档或不属于本项目普通用户会话')
+    // A restored session or a changed draft index need not advance the run id.
+    await this.requireOwned(c, id)
     if (this.state.latestRunId(id) !== runId)
       throw new DelegationRefusal('stale', '目标会话轮次已变化，请核对')
     const run = this.latest(id)
