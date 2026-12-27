@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import {
   orphanText,
   type LogicalSession,
@@ -5,6 +6,12 @@ import {
   type SessionProjection,
 } from './session-groups'
 import { BADGE_CLASS, HarnessTag, useSessionGroupExpansion } from './session-group-view'
+
+function ancestorsOf<T extends SessionNode>(session: LogicalSession<T>) {
+  const ancestors: LogicalSession<T>[] = []
+  for (let at = session.parent; at && ancestors.length < 64; at = at.parent) ancestors.push(at)
+  return ancestors.reverse()
+}
 
 /** Below the title of an open conversation: where it came from and what it delegated. */
 export function SessionRelationStrip<T extends SessionNode>({
@@ -27,19 +34,22 @@ export function SessionRelationStrip<T extends SessionNode>({
   const earlier = viewed !== row
   const waiting = alert && alert !== viewed ? alert : undefined
   if (!parent && !orphan && !children.length && !earlier && !waiting && !worktree) return null
-  const openTask = (child: LogicalSession<T>) => {
-    // Otherwise the session on screen would be hidden inside a folded parent.
-    let root: LogicalSession<T> = session
-    for (let depth = 0; root.parent && depth < 64; depth++) root = root.parent
-    useSessionGroupExpansion.getState().setExpanded(root.key, true)
-    onOpen(child.row.id)
+  const ancestors = ancestorsOf(session)
+  const openTask = (target: LogicalSession<T>, id = target.row.id) => {
+    const path = ancestorsOf(target)
+    if (path.length) {
+      useSessionGroupExpansion.setState((state) => ({
+        expanded: { ...state.expanded, ...Object.fromEntries(path.map(({ key }) => [key, true])) },
+      }))
+    }
+    onOpen(id)
   }
   return (
     <div className="session-relations" aria-label="会话关联">
       {earlier && (
         <div>
           <span>正在查看原段 · {viewed.relation?.label}</span>
-          <button type="button" onClick={() => onOpen(row.id)}>
+          <button type="button" onClick={() => openTask(session)}>
             返回当前段 · {row.relation?.label}
           </button>
         </div>
@@ -50,7 +60,7 @@ export function SessionRelationStrip<T extends SessionNode>({
           <button
             type="button"
             className={BADGE_CLASS[waiting.badge!]}
-            onClick={() => onOpen(waiting.id)}
+            onClick={() => openTask(session, waiting.id)}
           >
             {waiting.relation?.label} · {waiting.badge}
           </button>
@@ -60,15 +70,20 @@ export function SessionRelationStrip<T extends SessionNode>({
         <div>
           {parent ? (
             <>
-              <span>↳ 派生自：</span>
-              <button
-                type="button"
-                title={'返回父会话「' + parent.row.title + '」'}
-                onClick={() => onOpen(parent.row.id)}
-              >
-                <b>{parent.row.title}</b>
-                {parent.row.relation && <small>{parent.row.relation.label}</small>}
-              </button>
+              <span>{ancestors.length === 1 ? '↳ 派生自：' : '↳ 派生路径：'}</span>
+              {ancestors.map((ancestor, index) => (
+                <Fragment key={ancestor.key}>
+                  {index > 0 && <span>→</span>}
+                  <button
+                    type="button"
+                    title={'返回父会话「' + ancestor.row.title + '」'}
+                    onClick={() => openTask(ancestor)}
+                  >
+                    <b>{ancestor.row.title}</b>
+                    {ancestor.row.relation && <small>{ancestor.row.relation.label}</small>}
+                  </button>
+                </Fragment>
+              ))}
             </>
           ) : (
             orphan && <span>↳ {orphanText(orphan)}</span>

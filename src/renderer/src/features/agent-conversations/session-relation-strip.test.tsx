@@ -81,6 +81,48 @@ it('switches to a task and unfolds the parent in the lists', () => {
   expect(useSessionGroupExpansion.getState().expanded).toEqual({ a: true })
 })
 
+it('shows the full path and reveals both folded ancestors when navigating deep tasks', () => {
+  const projection = projectSessions([
+    ...nodes,
+    node('g', '孙任务', { delegation: { parentId: 't' } }),
+    node('gg', '曾孙任务', { delegation: { parentId: 'g' } }),
+  ])
+  const visit = (sessionId: string) =>
+    act(() =>
+      root.render(
+        <SessionRelationStrip projection={projection} sessionId={sessionId} onOpen={open} />,
+      ),
+    )
+  const fold = () => {
+    const { setExpanded } = useSessionGroupExpansion.getState()
+    setExpanded('a', false)
+    setExpanded('t', false)
+  }
+  fold()
+  visit('t')
+  act(() => button('孙任务').click())
+  expect(open).toHaveBeenLastCalledWith('g')
+  expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ a: true, t: true })
+
+  visit('g')
+  expect(host.textContent).toContain('↳ 派生路径：主会话agy→子任务Claude')
+  fold()
+  act(() => button('曾孙任务').click())
+  expect(open).toHaveBeenLastCalledWith('gg')
+  expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ a: true, t: true, g: true })
+
+  visit('gg')
+  expect(host.textContent).toContain('↳ 派生路径：主会话agy→子任务Claude→孙任务Codex')
+  fold()
+  act(() => button('孙任务').click())
+  expect(open).toHaveBeenLastCalledWith('g')
+  expect(useSessionGroupExpansion.getState().expanded).toMatchObject({ a: true, t: true })
+  act(() => button('子任务').click())
+  expect(open).toHaveBeenLastCalledWith('t')
+  act(() => button('主会话').click())
+  expect(open).toHaveBeenLastCalledWith('b')
+})
+
 it('returns from an earlier segment, and stays away from an ordinary session', () => {
   show('a')
   expect(host.textContent).toContain('正在查看原段 · Codex')
@@ -88,4 +130,14 @@ it('returns from an earlier segment, and stays away from an ordinary session', (
   expect(open).toHaveBeenCalledWith('b')
   show('plain')
   expect(host.textContent).toBe('')
+})
+
+it.each(['运行中', '待确认'] as const)('opens the correct earlier segment for %s', (badge) => {
+  const projection = projectSessions([{ ...nodes[0]!, badge }, nodes[1]!])
+  act(() =>
+    root.render(<SessionRelationStrip projection={projection} sessionId="b" onOpen={open} />),
+  )
+  expect(host.textContent).toContain('原段仍有任务')
+  act(() => button('Codex · ' + badge).click())
+  expect(open).toHaveBeenCalledWith('a')
 })

@@ -57,15 +57,28 @@ export interface LogicalSession<T extends SessionNode = SessionNode> {
   alert?: T
   /** The user went on in an earlier segment, or handed it off twice. */
   branch: boolean
+  /** Actual delegation depth within this list, even when the view caps indentation. */
+  depth: number
   /** Session that delegated this one, when it is in the same list. */
   parent?: LogicalSession<T>
   /** Delegated, but the parent is not in this list. */
   orphan?: { reason: 'archived' | 'unlisted' | 'client'; title?: string }
 }
 
+export interface SessionBranch<T extends SessionNode = SessionNode> {
+  session: LogicalSession<T>
+  /** L3 and deeper share the last visible level, ordered by pin and time. */
+  children: LogicalSession<T>[]
+  sortedAt: number
+  pinOrder?: number
+  /** A filter matched a descendant. */
+  open?: boolean
+}
+
 export interface SessionGroup<T extends SessionNode = SessionNode> {
   root: LogicalSession<T>
-  /** Every session delegated below `root`, however deep: the list indents only once. */
+  branches: SessionBranch<T>[]
+  /** All descendants, deepest first so batch archiving never detaches a child. */
   children: LogicalSession<T>[]
   sortedAt: number
   pinOrder?: number
@@ -133,28 +146,39 @@ function mergeHandoffs<T extends SessionNode>(nodes: readonly T[]) {
     if (source && (source.archived || !node.archived))
       next.set(source.id, [...(next.get(source.id) ?? []), node])
   }
-  const handedOffAt = (node: T) => node.relation?.handoff?.createdAt ?? 0
+  const handedOffAt = (node: T) => sessionTimeMs(node.relation?.handoff?.createdAt ?? 0)
+  // Resolve a fork at its own source. A later handoff further down a sibling
+  // branch must not steal that source's pin, alerts or archive actions.
+  const preferred = new Map<string, T>()
+  for (const [id, children] of next) {
+    preferred.set(
+      id,
+      children.sort(
+        (a, b) =>
+          Number(a.archived) - Number(b.archived) ||
+          handedOffAt(b) - handedOffAt(a) ||
+          a.id.localeCompare(b.id),
+      )[0]!,
+    )
+  }
   /** The user went back and sent another message here after the last handoff. */
   const resumed = (node: T) => {
-    const last = Math.max(...(next.get(node.id) ?? []).map(handedOffAt))
+    const last = handedOffAt(preferred.get(node.id)!)
     const { lastUserAt } = node.relation!
     return (
       !node.archived &&
       (lastUserAt
-        ? sessionTimeMs(lastUserAt) > sessionTimeMs(last)
-        : sessionTimeMs(node.updatedAt) > sessionTimeMs(last) + RESUME_MARGIN_MS)
+        ? sessionTimeMs(lastUserAt) > last
+        : sessionTimeMs(node.updatedAt) > last + RESUME_MARGIN_MS)
     )
   }
-  const ends = nodes
-    .filter((node) => !next.has(node.id) || resumed(node))
-    // Shared history belongs to the open branch that was handed off last.
-    .sort((a, b) => Number(a.archived) - Number(b.archived) || handedOffAt(b) - handedOffAt(a))
+  const ends = nodes.filter((node) => !next.has(node.id) || resumed(node))
   const own = new Set(ends.map((node) => node.id))
   const owners = new Map<string, LogicalSession<T>>()
   for (const row of ends) {
     const segments = [row]
     let source = sources.get(row.id)
-    while (source && !own.has(source.id) && !owners.has(source.id)) {
+    while (source && !own.has(source.id) && preferred.get(source.id) === segments[0]) {
       segments.unshift(source)
       source = sources.get(source.id)
     }
@@ -164,6 +188,7 @@ function mergeHandoffs<T extends SessionNode>(nodes: readonly T[]) {
     const pins = segments.flatMap((node) => node.pinOrder || [])
     const session: LogicalSession<T> = {
       key: segments[0]!.id,
+      depth: 0,
       row,
       segments,
       archived: row.archived,
@@ -173,7 +198,11 @@ function mergeHandoffs<T extends SessionNode>(nodes: readonly T[]) {
       sortedAt: Math.max(...segments.map((node) => sessionTimeMs(node.sortedAt))),
       pinOrder: pins.length ? Math.max(...pins) : undefined,
       alert,
-      branch: next.has(row.id) || (!!source && owners.has(source.id)),
+      branch:
+        next.has(row.id) ||
+        (!!source &&
+          (next.get(source.id)?.length ?? 0) > 1 &&
+          preferred.get(source.id) !== segments[0]),
     }
     for (const node of segments) owners.set(node.id, session)
   }
@@ -199,35 +228,53 @@ export function projectSessions<T extends SessionNode>(nodes: readonly T[]): Ses
           ? { reason: 'client', title: client }
           : { reason: 'unlisted' }
   }
-  const rootOf = (session: LogicalSession<T>) => {
-    const seen = new Set([session])
-    let root = session
-    while (root.parent) {
-      if (seen.has(root.parent)) return session
-      root = root.parent
-      seen.add(root)
-    }
-    return root
-  }
-  const children = new Map<LogicalSession<T>, LogicalSession<T>[]>()
+  const direct = new Map<LogicalSession<T>, LogicalSession<T>[]>()
   for (const session of sessions) {
-    const root = rootOf(session)
-    if (root === session) children.set(session, children.get(session) ?? [])
-    else children.set(root, [...(children.get(root) ?? []), session])
+    if (!session.parent) continue
+    const siblings = direct.get(session.parent) ?? []
+    siblings.push(session)
+    direct.set(session.parent, siblings)
   }
-  const order = (items: LogicalSession<T>[]) =>
-    sortedSessionRows(items.map((session) => ({ ...sortKeys(session), session }))).map(
-      (item) => item.session,
+
+  const makeBranch = (session: LogicalSession<T>) => {
+    session.depth = 1
+    const below: LogicalSession<T>[] = []
+    let sortedAt = session.sortedAt
+    let pinOrder = session.pinOrder
+    // Walk the real tree iteratively. Only the view flattens the lower levels.
+    const pending = [session]
+    while (pending.length) {
+      const parent = pending.pop()!
+      for (const child of direct.get(parent) ?? []) {
+        child.depth = parent.depth + 1
+        sortedAt = Math.max(sortedAt, child.sortedAt)
+        if (comparePinOrder(child.pinOrder, pinOrder) < 0) pinOrder = child.pinOrder
+        below.push(child)
+        pending.push(child)
+      }
+    }
+    const children = sortedSessionRows(below.map((item) => ({ ...sortKeys(item), item }))).map(
+      ({ item }) => item,
     )
-  const groups = sortedSessionRows(
-    [...children].map(([root, below]) => ({
-      ...sortKeys(root),
-      root,
-      children: order(below),
-      // A pinned task keeps its place at the top, together with the session it belongs to.
-      pinOrder: [root, ...below].map((item) => item.pinOrder).sort(comparePinOrder)[0],
-    })),
-  ).map(({ id: _, ...group }) => group)
+    return { id: session.row.id, session, children, sortedAt, pinOrder }
+  }
+  const makeGroup = (root: LogicalSession<T>) => {
+    const branches = sortedSessionRows((direct.get(root) ?? []).map(makeBranch))
+    const children = branches
+      .flatMap((branch) => [branch.session, ...branch.children])
+      .sort((a, b) => b.depth - a.depth)
+    const pinOrder = [root.pinOrder, branches[0]?.pinOrder].sort(comparePinOrder)[0]
+    return { ...sortKeys(root), root, branches, children, pinOrder }
+  }
+  // Each session has at most one parent, so a cycle cannot be reached from a root.
+  const roots = sessions.filter((session) => !session.parent).map(makeGroup)
+  for (const session of sessions) {
+    if (session.parent && session.depth === 0) {
+      session.parent = undefined
+      roots.push({ ...sortKeys(session), root: session, branches: [], children: [] })
+    }
+  }
+  const groups = sortedSessionRows(roots).map(({ id: _, ...group }) => group)
   return { groups, sessions, ownerOf: (id) => owners.get(id) }
 }
 
@@ -245,12 +292,16 @@ export function filterSessionGroups<T extends SessionNode>(
   groups: readonly SessionGroup<T>[],
   matches: (session: LogicalSession<T>) => boolean,
 ): (SessionGroup<T> & { open: boolean })[] {
-  return groups.flatMap((group) => {
-    const children = group.children.filter(matches)
-    if (!children.length && !matches(group.root)) return []
-    return [
-      { ...group, children: children.length ? children : group.children, open: !!children.length },
-    ]
+  return groups.flatMap<SessionGroup<T> & { open: boolean }>((group) => {
+    const branches = group.branches.flatMap((branch) => {
+      const children = branch.children.filter(matches)
+      if (children.length) return [{ ...branch, children, open: true }]
+      return matches(branch.session) ? [{ ...branch, open: false }] : []
+    })
+    if (!branches.length) return matches(group.root) ? [{ ...group, open: false }] : []
+    const retained = new Set(branches.flatMap((branch) => [branch.session, ...branch.children]))
+    const children = group.children.filter((child) => retained.has(child))
+    return [{ ...group, branches, children, open: true }]
   })
 }
 

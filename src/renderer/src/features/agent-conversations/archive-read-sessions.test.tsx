@@ -292,6 +292,59 @@ describe('archive read sessions', () => {
     ])
   })
 
+  it.each(['read', 'unread', 'running', 'failed'])(
+    'archives L3 before L2 and L1, protecting ancestors when L3 is %s',
+    async (status) => {
+      const store = codex.useCodexHostSessionStore
+      const sessions = ['root', 'child', 'deep'].map((id, index, ids) => ({
+        machineId: ref.endpointId,
+        workspacePath: ref.path,
+        harness: 'codex',
+        title: id,
+        id,
+        createdAt: 10 - index,
+        updatedAt: 10,
+        delegation: index ? { parentId: ids[index - 1] } : undefined,
+      }))
+      const read = { state: 'completed' as const, turnId: 'seen', waiting: false, preview: '' }
+      const attempts: string[] = []
+      store.setState({
+        loadWorkspace: vi.fn(),
+        loadSession: vi.fn(),
+        workspaces: {
+          [hostKey]: {
+            selectedSessionId: null,
+            data: { link: 'online', machineName: 'm', chatEnabled: true, sessions },
+          },
+        },
+        activities: {
+          root: read,
+          child: read,
+          deep: status === 'running' ? { ...read, state: 'running' } : read,
+        },
+        seenTurns: { root: 'seen', child: 'seen', deep: status === 'unread' ? 'old' : 'seen' },
+        updateSession: async ({ sessionId }) => {
+          attempts.push(sessionId)
+          if (status === 'failed' && sessionId === 'deep') throw new Error('archive failed')
+          const entry = store.getState().workspaces[hostKey]!
+          const updated = entry.data!.sessions.map((item) =>
+            item.id === sessionId ? { ...item, archivedAt: 555 } : item,
+          )
+          store.setState({
+            workspaces: { [hostKey]: { ...entry, data: { ...entry.data!, sessions: updated } } },
+          })
+        },
+      })
+      mountDock(hostWorkspace)
+      const blocked = status === 'unread' || status === 'running'
+      expect(bySelector('.dock-archive-read')!.disabled).toBe(blocked)
+      await click('.dock-archive-read')
+      expect(attempts).toEqual(
+        blocked ? [] : status === 'failed' ? ['deep'] : ['deep', 'child', 'root'],
+      )
+    },
+  )
+
   it('does not archive a CodexHost root when archiving its child fails, and reports partial failure cleanly', async () => {
     const baseThread = {
       machineId: ref.endpointId,

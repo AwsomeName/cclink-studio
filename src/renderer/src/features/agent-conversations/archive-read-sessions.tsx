@@ -220,9 +220,8 @@ async function archiveSingleReadTarget(
     const logical = projection.ownerOf(session.id)
     // Skip if another newer handoff segment has taken over this logical conversation.
     if (!logical || logical.row.id !== session.id) return { status: 'skipped' }
-    // Never archive a root while it still has unarchived delegated children.
-    const liveGroup = projection.groups.find((group) => group.root === logical)
-    if (liveGroup && liveGroup.children.length > 0) return { status: 'skipped' }
+    // A failed or newly arrived child must also protect intermediate parents.
+    if (projection.sessions.some((item) => item.parent === logical)) return { status: 'skipped' }
     const segmentIds = logical.segments.map((node) => node.id)
     const pins = useUIStore.getState().sessionPins
     if (

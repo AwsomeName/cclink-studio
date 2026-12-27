@@ -6,6 +6,7 @@ import {
   opensByDefault,
   orphanText,
   type LogicalSession,
+  type SessionBranch,
   type SessionGroup,
   type SessionNode,
   type SessionRelation,
@@ -53,12 +54,12 @@ export interface SessionRowSlots {
   child: boolean
 }
 
-function relationSlots(session: LogicalSession, root?: LogicalSession): SessionRowSlots {
-  const { row, parent, orphan, branch } = session
+function relationSlots(session: LogicalSession): SessionRowSlots {
+  const { row, parent, orphan, branch, depth } = session
   const { relation } = row
   const line = session.segments.map((node) => node.relation?.label).join(' → ')
   const detail = [
-    root && parent && '由「' + parent.row.title + '」派生给 ' + relation?.label,
+    parent && '由「' + parent.row.title + '」派生给 ' + relation?.label,
     orphan && orphanText(orphan),
     branch && '从较早一段继续的分支',
     session.segments.length > 1 && '接手 ' + line,
@@ -67,11 +68,10 @@ function relationSlots(session: LogicalSession, root?: LogicalSession): SessionR
     .filter(Boolean)
     .join(' · ')
   const { relation: direct } = parent?.row ?? {}
-  const via = root && parent !== root && direct ? shortName(direct) : undefined
   return {
-    child: !!root,
+    child: !!parent,
     detail: detail || undefined,
-    tag: root ? (
+    tag: parent ? (
       relation && <HarnessTag relation={relation} />
     ) : orphan ? (
       <span className="session-origin-tag" title={orphanText(orphan)}>
@@ -82,33 +82,50 @@ function relationSlots(session: LogicalSession, root?: LogicalSession): SessionR
         分支
       </span>
     ) : undefined,
-    via: via && (
-      <span className="session-via-tag" title={'由 ' + via + ' 再次派生'}>
-        ↳ {via}
-      </span>
-    ),
+    via:
+      depth >= 3 ? (
+        <span
+          className="session-via-tag"
+          title={
+            `第 ${depth + 1} 层任务 · 由 L${depth}` +
+            (parent ? `「${parent.row.title}」` : '') +
+            (direct ? ` (${shortName(direct)})` : '') +
+            ' 再次派生'
+          }
+        >
+          ↳ L{depth}
+        </span>
+      ) : undefined,
   }
 }
 
-/** A session and, one level in, everything delegated below it. The lists only draw the rows. */
+/** Only roots and L2 branches can fold. Both use the same expansion state and controls. */
 export function SessionGroupView<T extends SessionNode>({
   group,
   render,
 }: {
-  /** `open` is set while a filter shows matching tasks. */
-  group: SessionGroup<T> & { open?: boolean }
+  group: (SessionGroup<T> & { open?: boolean }) | SessionBranch<T>
   render: (session: LogicalSession<T>, slots: SessionRowSlots) => ReactNode
 }): React.ReactElement {
-  const { root, children, open } = group
+  const { children, open } = group
+  const isRoot = 'root' in group
+  const root = isRoot ? group.root : group.session
   const chosen = useSessionGroupExpansion((state) => state.expanded[root.key])
   const own = relationSlots(root)
-  if (!children.length) return <>{render(root, own)}</>
+  if (!children.length) {
+    const row = render(root, own)
+    return isRoot ? <>{row}</> : <div className="session-node-leaf">{row}</div>
+  }
   const shown = open || (chosen ?? opensByDefault(group))
   const toggle = () => useSessionGroupExpansion.getState().setExpanded(root.key, !shown)
   const { badge, text, detail } = delegationSummary(children)
   const Icon = shown ? IconChevronDown : IconChevronRight
   return (
-    <div className="session-group" role="group" aria-label={root.row.title}>
+    <div
+      className={isRoot ? 'session-group' : 'session-node-branch'}
+      role="group"
+      aria-label={root.row.title}
+    >
       {render(root, {
         ...own,
         caret: (
@@ -137,10 +154,14 @@ export function SessionGroupView<T extends SessionNode>({
         ),
       })}
       {shown && (
-        <div className="session-group-children">
-          {children.map((child) => (
-            <div key={child.key}>{render(child, relationSlots(child, root))}</div>
-          ))}
+        <div className={`session-group-children ${isRoot ? 'depth-1' : 'depth-2'}`}>
+          {isRoot
+            ? group.branches.map((branch) => (
+                <SessionGroupView key={branch.session.key} group={branch} render={render} />
+              ))
+            : children.map((child) => (
+                <div key={child.key}>{render(child, relationSlots(child))}</div>
+              ))}
         </div>
       )}
     </div>

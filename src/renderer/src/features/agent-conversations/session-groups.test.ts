@@ -104,7 +104,7 @@ it('keeps a task with its session whichever segment delegated it', () => {
   expect(shape([...chain, node('t', by('a')), node('u', from('t'))])).toEqual([['a>b', 'u']])
 })
 
-it('indents once and remembers who delegated a nested task', () => {
+it('remembers who delegated a nested task and ignores circular relationships', () => {
   const { groups } = projectSessions([
     node('root'),
     node('child', by('root')),
@@ -118,6 +118,72 @@ it('indents once and remembers who delegated a nested task', () => {
       .flat()
       .sort(),
   ).toEqual(['x', 'y'])
+})
+
+it('keeps actual depths and sorts L2 subtrees by their highest pin and latest activity', () => {
+  const { groups, ownerOf } = projectSessions([
+    node('l4', by('l3'), { sortedAt: T + 8, pinOrder: 3 }),
+    node('l3', by('l2'), { sortedAt: T + 9 }),
+    node('l2', by('root'), { pinOrder: 1 }),
+    node('root'),
+    node('peer', by('root'), { sortedAt: T + 20, pinOrder: 2 }),
+    node('recent', by('root')),
+    node('latest', by('recent'), { sortedAt: T + 30 }),
+    node('leaf', by('root'), { sortedAt: T + 10 }),
+  ])
+  const group = groups[0]!
+  expect(['root', 'l2', 'l3', 'l4'].map((id) => ownerOf(id)?.depth)).toEqual([0, 1, 2, 3])
+  expect(ownerOf('l4')?.parent).toBe(ownerOf('l3'))
+  expect(group.branches.map((branch) => branch.session.key)).toEqual([
+    'l2',
+    'peer',
+    'recent',
+    'leaf',
+  ])
+  const branch = group.branches[0]!
+  expect(branch).toMatchObject({ sortedAt: T + 9, pinOrder: 3 })
+  expect(branch.children.map((child) => child.key)).toEqual(['l4', 'l3'])
+  expect(group.pinOrder).toBe(3)
+  expect(group.children.map((child) => child.depth)).toEqual([3, 2, 2, 1, 1, 1, 1])
+  expect(opensByDefault(branch)).toBe(true)
+  expect(opensByDefault(group)).toBe(true)
+})
+
+it('opens both ancestors for an active capped task even without a status badge', () => {
+  const [group] = projectSessions([
+    node('root'),
+    node('l2', by('root')),
+    node('l3', by('l2')),
+    node('l4', by('l3'), { active: true }),
+  ]).groups
+  expect(opensByDefault(group!)).toBe(true)
+  expect(opensByDefault(group!.branches[0]!)).toBe(true)
+})
+
+it('forces only the matching path open and retains original subtrees on parent-only matches', () => {
+  const { groups } = projectSessions([
+    node('root'),
+    node('l2', by('root')),
+    node('l3', by('l2')),
+    node('l4', by('l3'), { badge: '运行中' }),
+    node('peer', by('root')),
+  ])
+  const match = (id: string) => filterSessionGroups(groups, (item) => item.key === id)[0]!
+  for (const id of ['l3', 'l4']) {
+    const group = match(id)
+    expect(group.open).toBe(true)
+    expect(group.branches).toMatchObject([
+      { session: { key: 'l2' }, open: true, children: [{ key: id }] },
+    ])
+    expect(group.children.map((child) => child.key)).toEqual([id, 'l2'])
+  }
+  const branch = groups[0]!.branches[0]!
+  expect(opensByDefault(branch)).toBe(true)
+  expect(match('l2')).toMatchObject({ open: true, branches: [{ open: false }] })
+  expect(match('l2').branches[0]!.children).toBe(branch.children)
+  expect(match('root').open).toBe(false)
+  expect(match('root').branches).toBe(groups[0]!.branches)
+  expect(match('root').children).toBe(groups[0]!.children)
 })
 
 it('shows tasks without a listed parent on their own, with the reason', () => {
@@ -171,4 +237,29 @@ it('sums up folded tasks by urgency, and a pinned task lifts its group', () => {
     node('t', by('root'), { pinOrder: 3 }),
   ]).groups
   expect(first).toMatchObject({ root: { row: { id: 'root' } }, pinOrder: 3 })
+})
+
+it('keeps fork ownership at the direct handoff and never labels an archive split as a branch', () => {
+  const root = node('a', {}, { badge: '待确认', pinOrder: 4 })
+  const b = node('b', from('a'))
+  const c = node('c', from('a', 70_000))
+  const d = node('d', from('b', 80_000))
+  for (const nodes of [
+    [root, b, c, d],
+    [d, c, b, root],
+  ]) {
+    const { ownerOf, sessions } = projectSessions(nodes)
+    expect(sessions).toHaveLength(2)
+    expect(ownerOf('a')).toMatchObject({
+      row: { id: 'c' },
+      branch: false,
+      pinOrder: 4,
+      alert: { id: 'a' },
+    })
+    expect(ownerOf('b')).toMatchObject({ row: { id: 'd' }, branch: true })
+  }
+  const split = projectSessions([root, { ...b, archived: true }])
+  expect(split.sessions.every((session) => !session.branch)).toBe(true)
+  const resumed = projectSessions([node('a', { lastUserAt: T + 80_000 }), b])
+  expect(resumed.sessions.filter((item) => item.branch).map((item) => item.row.id)).toEqual(['a'])
 })

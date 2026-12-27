@@ -405,7 +405,7 @@ it('shows a handed-off conversation as one row and takes all of it along', async
   expect(host.querySelectorAll('.dock-session-row')).toHaveLength(1)
 })
 
-it('hangs delegated sessions below their parent in the dock and the right-hand list', async () => {
+function mountNestedDock() {
   const store = codex.useCodexHostSessionStore
   const entry = store.getState().workspaces[key]
   const task = (id: string, title: string, parentId: string) => ({
@@ -425,6 +425,8 @@ it('hangs delegated sessions below their parent in the dock and the right-hand l
             hostThread,
             task('task', '子任务', 'one'),
             { ...task('deep', '孙任务', 'task'), harness: 'antigravity' },
+            task('fourth', '第四层', 'deep'),
+            task('leaf', '并列任务', 'one'),
             task('lost', '孤儿', 'gone'),
           ],
         },
@@ -432,17 +434,89 @@ it('hangs delegated sessions below their parent in the dock and the right-hand l
     },
   })
   mount(hostWorkspace)
+  return store
+}
+
+// VITE_SESSION_LAYOUT_CHROME=1 enables pixel checks on machines with Chrome installed.
+it.runIf(import.meta.env.VITE_SESSION_LAYOUT_CHROME === '1')(
+  'aligns L2 siblings and keeps capped rows farther right in Chrome',
+  async () => {
+    mountNestedDock()
+    await click('.session-group-caret')
+    await click('.session-node-branch .session-group-caret')
+    const { chromium } = await import('playwright-core')
+    const browser = await chromium.launch({ channel: 'chrome' })
+    try {
+      const page = await browser.newPage()
+      await page.setContent('<!doctype html>' + bySelector('#project-sessions').outerHTML)
+      const styles = 'src/renderer/src/features/agent-conversations'
+      await page.addStyleTag({ path: 'src/renderer/src/assets/main.css' })
+      await page.addStyleTag({ path: styles + '/session-groups.css' })
+      await page.addStyleTag({ path: styles + '/project-sessions-dock.css' })
+      for (const width of [320, 240, 239, 205]) {
+        const metrics = await page.locator('#project-sessions').evaluate((dock, width) => {
+          dock.style.width = width + 'px'
+          dock.style.height = '500px'
+          const box = (id: string, selector = '.session-harness-tag') =>
+            dock
+              .querySelector(`[data-conversation-id="${id}"] ${selector}`)!
+              .getBoundingClientRect()
+          const title = box('deep', '.dock-session-title')
+          return {
+            width: dock.getBoundingClientRect().width,
+            root: box('one', '.dock-session-title').left,
+            branch: box('task').left,
+            leaf: box('leaf').left,
+            l3: box('deep').left,
+            l4: box('fourth').left,
+            titleWidth: title.width,
+            viaWidth: box('fourth', '.session-via-tag').width,
+          }
+        }, width)
+        expect(metrics.width).toBe(width)
+        expect(metrics.root).toBeLessThan(metrics.branch)
+        expect(metrics.branch).toBe(metrics.leaf)
+        expect(metrics.l3 - metrics.branch).toBe(width < 240 ? 5 : 12)
+        expect(metrics.l4).toBe(metrics.l3)
+        expect(metrics.titleWidth).toBeGreaterThanOrEqual(60)
+        expect(metrics.viaWidth === 0).toBe(width < 240)
+      }
+    } finally {
+      await browser.close()
+    }
+  },
+  20_000,
+)
+
+it('hangs delegated sessions below their parent in the dock and the right-hand list', async () => {
+  const store = mountNestedDock()
   const titles = () =>
     Array.from(host.querySelectorAll('.dock-session-title'), (item) => item.textContent)
   expect(titles()).toEqual(expect.arrayContaining(['主机会话', '孤儿']))
   expect(titles()).toHaveLength(2)
   expect(bySelector('.session-origin-tag').textContent).toBe('派生')
-  expect(bySelector('.session-group-summary').textContent).toBe('2 派生')
+  expect(bySelector('.session-group-summary').textContent).toBe('4 派生')
   // Folded or not, an approval below is never missed.
   const wait = { state: 'waiting-approval' as const, turnId: 't', waiting: true, preview: '' }
   act(() => store.setState({ activities: { deep: wait } }))
-  expect(titles()).toHaveLength(4)
-  expect(bySelector('.session-group-children .session-via-tag').textContent).toBe('↳ Claude')
+  expect(titles()).toHaveLength(6)
+  const nested = '.depth-1 > .session-node-branch > .depth-2'
+  expect(bySelector('.depth-1 > .session-node-leaf .dock-session-title').textContent).toBe(
+    '并列任务',
+  )
+  expect(bySelector('.session-node-leaf .session-group-caret')).toBeNull()
+  expect(bySelector(nested + ' .session-group-caret')).toBeNull()
+  expect(bySelector(nested + ' [data-conversation-id="deep"]').textContent).toContain('孙任务')
+  expect(host.querySelectorAll('.session-via-tag')).toHaveLength(1)
+  const via = bySelector(nested + ' [data-conversation-id="fourth"] .session-via-tag')
+  expect(via.textContent).toBe('↳ L3')
+  expect(via.title).toBe('第 4 层任务 · 由 L3「孙任务」 (agy) 再次派生')
+  await click('.session-node-branch .session-group-caret')
+  expect(bySelector('.depth-2')).toBeNull()
+  expect(bySelector('.session-node-branch .session-group-summary.waiting').textContent).toBe(
+    '1 待确认',
+  )
+  expect(titles()).toContain('并列任务')
   await click('.session-group-caret')
   expect(bySelector('.session-group-summary.waiting').textContent).toBe('1 待确认')
   // Waiting sessions add no filter of their own.
@@ -460,13 +534,31 @@ it('hangs delegated sessions below their parent in the dock and the right-hand l
     )
     search.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  expect(titles()).toEqual(['主机会话', '孙任务'])
+  expect(titles()).toEqual(['主机会话', '子任务', '孙任务'])
+  expect(host.querySelectorAll('.session-group-caret:disabled')).toHaveLength(2)
+  expect(bySelector('.session-via-tag')).toBeNull()
   await click('[aria-label="退出搜索"]')
+  expect(titles()).toHaveLength(2)
   act(() => root.render(<CodexHostSessionsList workspaceRef={hostWorkspace} />))
   expect(host.querySelectorAll('.session-sidebar-row')).toHaveLength(2)
   await click('.session-group-caret')
   expect(host.querySelectorAll('.session-group-children .session-sidebar-row')).toHaveLength(2)
   expect(bySelector('.session-group-children .session-harness-tag').textContent).toBeTruthy()
+  await click('.session-node-branch .session-group-summary')
+  expect(host.querySelectorAll(nested + ' .session-sidebar-row')).toHaveLength(2)
+  expect(bySelector(nested + ' .session-via-tag').textContent).toBe('↳ L3')
+  await click('.session-node-branch .session-group-caret')
+  await click('.session-group-caret')
+  act(() => {
+    store.setState({ activities: { fourth: wait } })
+    useUIStore.getState().setSessionActivityFilter('待确认')
+  })
+  expect(host.querySelectorAll('.session-group-caret:disabled')).toHaveLength(2)
+  expect(
+    Array.from(host.querySelectorAll('.session-sidebar-row'), (row) =>
+      row.getAttribute('data-conversation-id'),
+    ),
+  ).toEqual(['one', 'task', 'fourth'])
 })
 
 it('shows no activity on an archived session', async () => {
