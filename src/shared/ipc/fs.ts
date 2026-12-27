@@ -388,6 +388,12 @@ export interface FsApiContract {
   productCasesAction: (
     input: import('../app-development').ProductCasesAction,
   ) => Promise<import('../app-development').ProductCasesResult>
+  readProductIterate: (
+    input: import('../app-development').ProductIterateReadInput,
+  ) => Promise<import('../app-development').ProductIterateSnapshot>
+  productIterateAction: (
+    input: import('../app-development').ProductIterateAction,
+  ) => Promise<import('../app-development').ProductIterateResult>
   readDir: (dirPath: string) => Promise<FsDirEntry[]>
   browseDirectory: (input: FsBrowseDirectoryInput) => Promise<FsBrowseDirectoryResult>
   resolveLocalFile: (path: string, mode?: LocalFileCheckMode) => Promise<LocalFileInfo>
@@ -455,6 +461,14 @@ export const fsIpc = {
     [import('../app-development').ProductCasesAction],
     import('../app-development').ProductCasesResult
   >('fs:productCasesAction', 'workspace'),
+  readProductIterate: defineIpcCall<
+    [import('../app-development').ProductIterateReadInput],
+    import('../app-development').ProductIterateSnapshot
+  >('fs:readProductIterate'),
+  productIterateAction: defineIpcCall<
+    [import('../app-development').ProductIterateAction],
+    import('../app-development').ProductIterateResult
+  >('fs:productIterateAction', 'workspace'),
   readDir: defineIpcCall<[string], FsDirEntry[]>('fs:readDir'),
   browseDirectory: defineIpcCall<[FsBrowseDirectoryInput], FsBrowseDirectoryResult>(
     'fs:browseDirectory',

@@ -9,11 +9,15 @@ import type {
   ProductDevelopActionInput,
   ProductDevelopResult,
   ProductFeatureWorkflow,
+  ProductIterateActionInput,
+  ProductIterateResult,
+  ProductIterateSnapshot,
   ProductNode,
   ProductSnapshot,
 } from '@shared/app-development'
 import { CasesStationView } from './CasesStationView'
 import { DevelopStationView } from './DevelopStationView'
+import { IterateStationView } from './IterateStationView'
 import { MockupViewer } from './MockupViewer'
 import './app-development.css'
 
@@ -24,6 +28,7 @@ export type ProductActionFeedback = {
     | ProductDefineResult['action']
     | ProductDevelopResult['action']
     | ProductCasesResult['action']
+    | ProductIterateResult['action']
 }
 
 export type AppDevelopmentViewProps = {
@@ -44,6 +49,8 @@ export type AppDevelopmentViewProps = {
   onDevelopAction?: (input: ProductDevelopActionInput) => Promise<ProductDevelopResult | null>
   onReadCases?: (featurePath: string) => Promise<ProductCasesSnapshot | null>
   onCasesAction?: (input: ProductCasesActionInput) => Promise<ProductCasesResult | null>
+  onReadIterate?: (featurePath: string) => Promise<ProductIterateSnapshot | null>
+  onIterateAction?: (input: ProductIterateActionInput) => Promise<ProductIterateResult | null>
   onClearFeedback?: () => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
@@ -1104,28 +1111,6 @@ function Overview({
   )
 }
 
-function StationReadonlyView({ feature }: { feature: ProductNode }): ReactElement {
-  const wf = feature.featureWorkflow
-  return (
-    <div className="appdev-station-panel">
-      <div className="appdev-station-banner">
-        当前为只读状态视图（展示 <code>runs/4-iterate/</code>{' '}
-        事实；真机重测、修复与本人签收将在后续步骤接入）。
-      </div>
-      <dl className="appdev-counts">
-        <div>
-          <dt>迭代状态</dt>
-          <dd>{wf?.iterateStatus ?? '未开始'}</dd>
-        </div>
-        <div>
-          <dt>最终签收</dt>
-          <dd>{wf?.finalSigned ? '已签收' : '未签收'}</dd>
-        </div>
-      </dl>
-    </div>
-  )
-}
-
 function ScreenWorkbench({
   node,
   via,
@@ -1742,6 +1727,8 @@ function NodeDetail({
   onDevelopAction,
   onReadCases,
   onCasesAction,
+  onReadIterate,
+  onIterateAction,
   onClearFeedback,
   onRefresh,
   onReveal,
@@ -1763,6 +1750,8 @@ function NodeDetail({
   onDevelopAction?: AppDevelopmentViewProps['onDevelopAction']
   onReadCases?: AppDevelopmentViewProps['onReadCases']
   onCasesAction?: AppDevelopmentViewProps['onCasesAction']
+  onReadIterate?: AppDevelopmentViewProps['onReadIterate']
+  onIterateAction?: AppDevelopmentViewProps['onIterateAction']
   onClearFeedback?: () => void
   onRefresh: () => void
   onReveal: (node: ProductNode) => void
@@ -1906,8 +1895,27 @@ function NodeDetail({
             onSelect(screen)
           }}
         />
-      ) : showStations && ownerFeature && station !== 'define' ? (
-        <StationReadonlyView feature={ownerFeature} />
+      ) : showStations && ownerFeature && station === 'iterate' ? (
+        <IterateStationView
+          key={ownerFeature.key}
+          feature={ownerFeature}
+          screens={featureScreens}
+          reloadToken={casesReloadToken ?? 0}
+          actionBusy={actionBusy}
+          actionFeedback={actionFeedback}
+          onReadIterate={isLive ? onReadIterate : undefined}
+          onIterateAction={isLive && ownerFeature.bindable ? onIterateAction : undefined}
+          onClearFeedback={onClearFeedback}
+          onOpenScreen={(screen) => {
+            setStation('define')
+            onClearFeedback?.()
+            onSelect(screen)
+          }}
+          onOpenStation={(next) => {
+            onClearFeedback?.()
+            setStation(next)
+          }}
+        />
       ) : node.kind === 'screen' ? (
         <ScreenWorkbench
           node={node}
@@ -2254,6 +2262,8 @@ export function AppDevelopmentDetail({
   onDevelopAction,
   onReadCases,
   onCasesAction,
+  onReadIterate,
+  onIterateAction,
   onClearFeedback,
   onRefresh,
   onReveal,
@@ -2308,6 +2318,8 @@ export function AppDevelopmentDetail({
               onDevelopAction={onDevelopAction}
               onReadCases={onReadCases}
               onCasesAction={onCasesAction}
+              onReadIterate={onReadIterate}
+              onIterateAction={onIterateAction}
               onClearFeedback={onClearFeedback}
               onRefresh={onRefresh}
               onReveal={onReveal}

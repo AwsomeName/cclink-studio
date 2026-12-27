@@ -505,6 +505,275 @@ export const productCasesResultSchema = z.object({
   message: z.string(),
 })
 
+export const PRODUCT_ITERATE_RESULT_STATES = [
+  'NOT_RUN',
+  'PASSED',
+  'FAILED',
+  'SKIPPED',
+  'BLOCKED',
+] as const
+
+export const PRODUCT_ISSUE_STATES = [
+  'PENDING_CONFIRM',
+  'CONFIRMED',
+  'LOCATING',
+  'PLAN_REVIEW',
+  'FIXING',
+  'RETEST',
+  'ACCEPTANCE',
+  'BLOCKED',
+  'CLOSED',
+  'MISJUDGED',
+  'WONTFIX',
+] as const
+
+export const productIterateReadInputSchema = z.object({
+  workspacePath: z.string().min(1),
+  featurePath: productPathSchema,
+})
+
+export const productCaseResultSummarySchema = z.object({
+  state: z.enum(PRODUCT_ITERATE_RESULT_STATES),
+  note: z.string().optional(),
+  at: z.string().optional(),
+  appVersion: z.string().optional(),
+  apkSha256: z.string().optional(),
+  device: z.string().optional(),
+  tester: z.string().optional(),
+  testRunId: z.string().optional(),
+  screenshots: z.array(z.string()).optional(),
+  issueId: z.string().optional(),
+})
+
+export const productWalkSignSchema = z.object({
+  verdict: z.enum(['PASSED', 'FAILED']),
+  note: z.string(),
+  at: z.string(),
+  binding: z.string(),
+  signer: z.string().optional(),
+})
+
+export const productIterateCaseSchema = z.object({
+  id: z.string(),
+  screen: z.string(),
+  screenTitle: z.string(),
+  type: productCaseSituationSchema,
+  round: z.number().int().min(1).max(2),
+  verify: productCaseVerifySchema,
+  name: z.string(),
+  given: z.string(),
+  when: z.string(),
+  then: z.string(),
+  latestResult: productCaseResultSummarySchema,
+  isWalkthrough: z.boolean(),
+  walkBinding: z.string().optional(),
+  walkSign: productWalkSignSchema.optional(),
+  walkPassed: z.boolean(),
+})
+
+export const productComparisonItemSchema = z.object({
+  item: z.string(),
+  target: z.string(),
+  actual: z.string(),
+  verdict: z.enum(['一致', '不一致', '拿不准']),
+  severity: z.enum(['无', '轻微', '一般', '严重']),
+})
+
+export const productScreenComparisonSchema = z.object({
+  screenId: z.string(),
+  valid: z.boolean(),
+  checked: z.boolean(),
+  conclusion: z.string(),
+  note: z.string().optional(),
+  at: z.string().optional(),
+  designDigest: z.string().optional(),
+  build: z.string().optional(),
+  differencesCount: z.number().int().nonnegative(),
+  items: z.array(productComparisonItemSchema),
+})
+
+export const productIterateIssueSchema = z.object({
+  id: z.string(),
+  state: z.enum(PRODUCT_ISSUE_STATES),
+  open: z.boolean(),
+  caseId: z.string(),
+  caseName: z.string(),
+  screenId: z.string().optional(),
+  summary: z.string(),
+  expected: z.string().optional(),
+  diagnosis: z.string().optional(),
+  plan: z.string().optional(),
+  note: z.string().optional(),
+  fixVersion: z.string().optional(),
+  reproductions: z.number().int().nonnegative(),
+  createdAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+  filePath: z.string(),
+})
+
+export const productIterateJobSchema = z.object({
+  jobId: z.string(),
+  kind: z.enum(['retest', 'repair', 'compare', 'install']),
+  status: z.string(),
+  label: z.string(),
+  screens: z.array(z.string()),
+  cases: z.array(z.string()),
+  detail: z.string().optional(),
+  startedAt: z.string().optional(),
+})
+
+export const productIterateBlockSchema = z.object({
+  screenId: z.string(),
+  title: z.string(),
+  isUnassigned: z.boolean(),
+  designDigest: z.string(),
+  casesDigest: z.string(),
+  casesConfirmed: z.boolean(),
+  machineTotal: z.number().int().nonnegative(),
+  machinePassed: z.number().int().nonnegative(),
+  machineFailed: z.number().int().nonnegative(),
+  walkTotal: z.number().int().nonnegative(),
+  walkPassed: z.number().int().nonnegative(),
+  needsComparison: z.boolean(),
+  comparison: productScreenComparisonSchema,
+  openIssues: z.number().int().nonnegative(),
+  testLabel: z.string(),
+  checkLabel: z.string(),
+})
+
+export const productIterateGateCheckSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  ok: z.boolean(),
+  detail: z.string(),
+})
+
+export const productIterateSnapshotSchema = z.object({
+  featurePath: productPathSchema,
+  featureId: z.string(),
+  featureName: z.string(),
+  testedBuild: z.string(),
+  developmentDone: z.boolean(),
+  allCasesConfirmed: z.boolean(),
+  blocks: z.array(productIterateBlockSchema),
+  cases: z.array(productIterateCaseSchema),
+  issuesList: z.array(productIterateIssueSchema),
+  jobs: z.array(productIterateJobSchema),
+  machineTotal: z.number().int().nonnegative(),
+  machinePassed: z.number().int().nonnegative(),
+  machineFailed: z.number().int().nonnegative(),
+  openIssuesCount: z.number().int().nonnegative(),
+  comparedScreens: z.number().int().nonnegative(),
+  totalCompareScreens: z.number().int().nonnegative(),
+  walkTotal: z.number().int().nonnegative(),
+  walkPassed: z.number().int().nonnegative(),
+  gateChecks: z.array(productIterateGateCheckSchema),
+  reasons: z.array(z.string()),
+  revision: z.string(),
+  ready: z.boolean(),
+  accepted: z.boolean(),
+  finalSignedAt: z.string().optional(),
+  finalNote: z.string().optional(),
+  badge: z.string(),
+  issues: z.array(z.string()),
+})
+
+export const productIterateActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('recordResult'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    caseId: z.string().min(1).max(120),
+    state: z.enum(['PASSED', 'FAILED', 'SKIPPED', 'BLOCKED']),
+    note: z.string().max(4000),
+    appVersion: z.string().max(64).optional(),
+    device: z.string().max(128).optional(),
+    openIssue: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal('updateIssue'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    issueId: z.string().regex(/^ISSUE-\d{4,}$/),
+    caseId: z.string().min(1).max(120),
+    nextState: z.enum(PRODUCT_ISSUE_STATES),
+    note: z.string().max(2000).optional(),
+    diagnosis: z.string().max(2000).optional(),
+    plan: z.string().max(2000).optional(),
+    fixVersion: z.string().max(128).optional(),
+  }),
+  z.object({
+    action: z.literal('recordComparison'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screenId: z.string().min(1).max(200),
+    expectedDesignDigest: z.string(),
+    conclusion: z.enum(['可交用户验收', '有差异', '需你定']),
+    note: z.string().max(2000).optional(),
+    items: z.array(productComparisonItemSchema).max(100).optional(),
+  }),
+  z.object({
+    action: z.literal('walkSign'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    caseId: z.string().min(1).max(120),
+    binding: z.string().min(1),
+    verdict: z.enum(['PASSED', 'FAILED']),
+    note: z.string().max(2000),
+  }),
+  z.object({
+    action: z.literal('dispatch'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    kind: z.enum(['retest', 'repair', 'compare', 'install']),
+    screenId: z.string().min(1).max(200).optional(),
+    issueId: z
+      .string()
+      .regex(/^ISSUE-\d{4,}$/)
+      .optional(),
+    note: z.string().max(2000).optional(),
+  }),
+  z.object({
+    action: z.literal('cancelJob'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    jobId: z.string().min(1).max(128),
+  }),
+  z.object({
+    action: z.literal('finish'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    expectedRevision: z.string().min(1),
+    note: z.string().max(2000).optional(),
+  }),
+  z.object({
+    action: z.literal('withdrawFinal'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+  }),
+])
+
+export const productIterateResultSchema = z.object({
+  ok: z.literal(true),
+  action: z.enum([
+    'recordResult',
+    'updateIssue',
+    'recordComparison',
+    'walkSign',
+    'dispatch',
+    'cancelJob',
+    'finish',
+    'withdrawFinal',
+  ]),
+  featurePath: productPathSchema,
+  caseId: z.string().optional(),
+  issueId: z.string().optional(),
+  jobId: z.string().optional(),
+  revision: z.string().optional(),
+  prompt: z.string().optional(),
+  message: z.string(),
+})
+
 export type ProductScan = z.infer<typeof productScanSchema>
 export type ProductSnapshot = z.infer<typeof productSnapshotSchema>
 export type ProductNode = z.infer<typeof productNodeSchema>
@@ -530,3 +799,12 @@ export type ProductCasesSnapshot = z.infer<typeof productCasesSnapshotSchema>
 export type ProductCasesAction = z.infer<typeof productCasesActionSchema>
 export type ProductCasesActionInput = OmitWorkspacePath<ProductCasesAction>
 export type ProductCasesResult = z.infer<typeof productCasesResultSchema>
+export type ProductIterateReadInput = z.infer<typeof productIterateReadInputSchema>
+export type ProductIterateCase = z.infer<typeof productIterateCaseSchema>
+export type ProductIterateIssue = z.infer<typeof productIterateIssueSchema>
+export type ProductIterateBlock = z.infer<typeof productIterateBlockSchema>
+export type ProductIterateJob = z.infer<typeof productIterateJobSchema>
+export type ProductIterateSnapshot = z.infer<typeof productIterateSnapshotSchema>
+export type ProductIterateAction = z.infer<typeof productIterateActionSchema>
+export type ProductIterateActionInput = OmitWorkspacePath<ProductIterateAction>
+export type ProductIterateResult = z.infer<typeof productIterateResultSchema>

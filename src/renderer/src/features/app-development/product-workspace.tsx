@@ -11,6 +11,10 @@ import type {
   ProductDevelopAction,
   ProductDevelopActionInput,
   ProductDevelopResult,
+  ProductIterateAction,
+  ProductIterateActionInput,
+  ProductIterateResult,
+  ProductIterateSnapshot,
   ProductNode,
   ProductScan,
   ProductSnapshot,
@@ -52,6 +56,8 @@ const empty: ProductView = {
   onDevelopAction: undefined,
   onReadCases: undefined,
   onCasesAction: undefined,
+  onReadIterate: undefined,
+  onIterateAction: undefined,
   casesReloadToken: 0,
   onClearFeedback: () => {},
   onReveal: () => {},
@@ -417,6 +423,58 @@ function startSession(root: string, tabId: string, generation: number) {
       return null
     }
   }
+  const onReadIterate = async (featurePath: string): Promise<ProductIterateSnapshot | null> => {
+    if (!current()) return null
+    const result = await window.cclinkStudio.fs.readProductIterate({
+      workspacePath: root,
+      featurePath,
+    })
+    if (!current()) return null
+    return result
+  }
+  const onIterateAction = async (
+    payload: ProductIterateActionInput,
+  ): Promise<ProductIterateResult | null> => {
+    const state = useProduct.getState()
+    if (!current() || state.actionBusy || state.checking) return null
+    const startedKey = state.selected?.key
+    useProduct.setState({ actionBusy: true, actionFeedback: null })
+    try {
+      const result = await window.cclinkStudio.fs.productIterateAction({
+        ...payload,
+        workspacePath: root,
+      } as ProductIterateAction)
+      if (!current()) return null
+      const stillSameNode = useProduct.getState().selected?.key === startedKey
+      let feedbackText = result.message
+      if (result.action === 'dispatch' && result.prompt && stillSameNode) {
+        feedbackText = deliverPromptToLocalComposer(
+          root,
+          result.prompt,
+          result.message,
+          '迭代验收指令',
+        )
+      }
+      useProduct.setState((s) => ({
+        actionBusy: false,
+        casesReloadToken: (s.casesReloadToken ?? 0) + 1,
+        ...(stillSameNode
+          ? { actionFeedback: { tone: 'ok', text: feedbackText, action: result.action } }
+          : {}),
+      }))
+      observer.refresh()
+      return result
+    } catch (error) {
+      if (!current()) return null
+      const stillSameNode = useProduct.getState().selected?.key === startedKey
+      const text = error instanceof Error ? error.message : '迭代验收操作失败，请刷新后重试'
+      useProduct.setState({
+        actionBusy: false,
+        ...(stillSameNode ? { actionFeedback: { tone: 'error', text } } : {}),
+      })
+      return null
+    }
+  }
   useProduct.setState({
     ...empty,
     conversationId: useAgentStore.getState().activeConversationId,
@@ -426,6 +484,8 @@ function startSession(root: string, tabId: string, generation: number) {
     onDevelopAction,
     onReadCases,
     onCasesAction,
+    onReadIterate,
+    onIterateAction,
     onClearFeedback: () => {
       if (current()) useProduct.setState({ actionFeedback: null })
     },

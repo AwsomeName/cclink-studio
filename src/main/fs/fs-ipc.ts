@@ -2,12 +2,15 @@ import { scanProduct } from './product-scan'
 import { executeProductDefineAction } from './product-define-service'
 import { executeProductDevelopAction } from './product-develop-service'
 import { executeProductCasesAction, readProductCases } from './product-cases-service'
+import { executeProductIterateAction, readProductIterate } from './product-iterate-service'
 import { productMockupProtocol } from './product-mockup-protocol'
 import {
   productCasesResultSchema,
   productCasesSnapshotSchema,
   productDefineResultSchema,
   productDevelopResultSchema,
+  productIterateResultSchema,
+  productIterateSnapshotSchema,
   productScanSchema,
 } from '../../shared/app-development'
 import { externalOpenQueue } from './external-open-queue'
@@ -181,6 +184,40 @@ export function registerFsIpc(
     const result = await executeProductCasesAction(input, { assertCurrent })
     assertCurrent()
     return productCasesResultSchema.parse(result)
+  })
+
+  handle(fsIpc.readProductIterate, async (_event, input) => {
+    const activation = trustedRendererGuard.workspaceActivation?.()
+    const assertCurrent = () => {
+      const ok =
+        input.workspacePath === fs.getCurrentAccessRoot() &&
+        (!activation ||
+          (activation.workspacePath === input.workspacePath &&
+            (!activation.ref || activation.ref.kind === 'local') &&
+            activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
+      if (!ok) throw Error('请在当前本地工作空间读取 App 开发验收数据')
+    }
+    assertCurrent()
+    const result = await readProductIterate(input)
+    assertCurrent()
+    return productIterateSnapshotSchema.parse(result)
+  })
+
+  handle(fsIpc.productIterateAction, async (_event, input) => {
+    const activation = trustedRendererGuard.workspaceActivation?.()
+    const assertCurrent = () => {
+      const ok =
+        input.workspacePath === fs.getCurrentAccessRoot() &&
+        (!activation ||
+          (activation.workspacePath === input.workspacePath &&
+            (!activation.ref || activation.ref.kind === 'local') &&
+            activation.generation === trustedRendererGuard.workspaceActivation?.().generation))
+      if (!ok) throw Error('请在当前本地工作空间执行 App 开发操作')
+    }
+    assertCurrent()
+    const result = await executeProductIterateAction(input, { assertCurrent })
+    assertCurrent()
+    return productIterateResultSchema.parse(result)
   })
 
   // 获取用户 Home 目录路径

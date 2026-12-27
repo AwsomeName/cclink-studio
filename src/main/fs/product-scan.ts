@@ -1330,11 +1330,19 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
   const casesStatus = typeof authoringJson?.status === 'string' ? authoringJson.status : undefined
   const iterateStatus =
     typeof iterateStationJson?.status === 'string' ? iterateStationJson.status : undefined
+  const rawFinal = iterateScreensJson?.final
+  const finalRev =
+    typeof rawFinal === 'string'
+      ? rawFinal.trim()
+      : isRecord(rawFinal) && typeof rawFinal.revision === 'string'
+        ? rawFinal.revision.trim()
+        : ''
+  const finalMeta = isRecord(iterateScreensJson?.finalMeta) ? iterateScreensJson.finalMeta : null
+  const finalDevRev =
+    finalMeta && typeof finalMeta.devRevision === 'string' ? finalMeta.devRevision : ''
+  const finalDevMatches = !finalDevRev || finalDevRev === revision
   const finalSigned = Boolean(
-    developmentDone &&
-    casesConfirmed &&
-    iterateScreensJson?.final &&
-    isRecord(iterateScreensJson.final),
+    developmentDone && casesConfirmed && finalRev.length > 0 && finalDevMatches,
   )
 
   let badgeText: string

@@ -127,6 +127,20 @@ describe('registerFsIpc directory watcher lifecycle', () => {
         expectedDigest: 'd1',
       }),
     ).rejects.toThrow('请在当前本地工作空间执行 App 开发操作')
+
+    const readIterate = getHandler('fs:readProductIterate')
+    await expect(
+      readIterate({ sender }, { workspacePath: '/project', featurePath: 'product/f1' }),
+    ).rejects.toThrow('请在当前本地工作空间读取 App 开发验收数据')
+
+    const iterateAction = getHandler('fs:productIterateAction')
+    await expect(
+      iterateAction({ sender }, trustedRendererGuard.workspaceActivation().generation, {
+        action: 'withdrawFinal',
+        workspacePath: '/project',
+        featurePath: 'product/f1',
+      }),
+    ).rejects.toThrow('请在当前本地工作空间执行 App 开发操作')
   })
 
   it('uses a main-owned native prompt for linked directory approval', async () => {

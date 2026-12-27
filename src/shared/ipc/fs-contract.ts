@@ -6,6 +6,8 @@ import {
   productCasesReadInputSchema,
   productDefineActionSchema,
   productDevelopActionSchema,
+  productIterateActionSchema,
+  productIterateReadInputSchema,
 } from '../app-development'
 import {
   fsDocumentPathPairSchema,
@@ -73,6 +75,14 @@ export const fsIpcContracts = {
   productCasesAction: bindIpcParser(fsIpc.productCasesAction, (args) => {
     requireArgs(args, 1, fsIpc.productCasesAction.channel)
     return ipcArgs(productCasesActionSchema.parse(args[0]))
+  }),
+  readProductIterate: bindIpcParser(fsIpc.readProductIterate, (args) => {
+    requireArgs(args, 1, fsIpc.readProductIterate.channel)
+    return ipcArgs(productIterateReadInputSchema.parse(args[0]))
+  }),
+  productIterateAction: bindIpcParser(fsIpc.productIterateAction, (args) => {
+    requireArgs(args, 1, fsIpc.productIterateAction.channel)
+    return ipcArgs(productIterateActionSchema.parse(args[0]))
   }),
   readDir: bindPath(fsIpc.readDir),
   browseDirectory: bindIpcParser(fsIpc.browseDirectory, (args) => {

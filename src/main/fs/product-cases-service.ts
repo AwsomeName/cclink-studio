@@ -931,8 +931,13 @@ function buildAuthoringPrompt(
 
 export async function readProductCases(
   input: ProductCasesReadInput,
+  options?: { strictRead?: boolean },
 ): Promise<ProductCasesSnapshot> {
-  const loaded = await loadFeatureCasesState(input.workspacePath, input.featurePath, false)
+  const loaded = await loadFeatureCasesState(
+    input.workspacePath,
+    input.featurePath,
+    options?.strictRead ?? false,
+  )
   return loaded.snapshot
 }
 

@@ -538,6 +538,31 @@ export async function executeProductDevelopAction(
         { ...devJson, jobs, verifiedRevision, verifiedAt: new Date().toISOString() },
         assertCurrent,
       )
+      // 开发版本复核变化后同步清理过期验收签收标记，防止 ④ 站与顶部进度条出现状态分叉。
+      const iterateJson = await readJsonFileStrict(
+        featureReal,
+        ['runs', '4-iterate'],
+        'screens.json',
+      )
+      if ('final' in iterateJson || 'finalMeta' in iterateJson) {
+        const nextIterate: JsonRecord = { ...iterateJson }
+        delete nextIterate.final
+        delete nextIterate.finalMeta
+        await writeAtomicJsonSafe(
+          featureReal,
+          ['runs', '4-iterate'],
+          'screens.json',
+          nextIterate,
+          assertCurrent,
+        )
+        await writeAtomicJsonSafe(
+          featureReal,
+          ['runs', '4-iterate'],
+          'station.json',
+          { status: '待验收', updatedAt: new Date().toISOString() },
+          assertCurrent,
+        )
+      }
       return {
         ok: true,
         action: 'verifyFeature',
