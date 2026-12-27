@@ -799,3 +799,49 @@ function createGuard(trustedSender: string) {
     isTrusted: (event: { sender: string }) => event.sender === trustedSender,
   }
 }
+
+it('only forwards a resend hint and rejects forged sources and list bodies', async () => {
+  const deps = createDeps()
+  const resolveSessionList = vi.fn()
+  registerAgentIpc({ ...deps, resolveSessionList } as never)
+  const send = mockIpcMain.handlers.get('agent:sendMessage')!
+  const sender = { sender: 'trusted' }
+  const input = {
+    message: 'x',
+    workspaceRef: { kind: 'local', path: '/tmp/project' },
+    resendOf: 'quota',
+  }
+  for (const key of [
+    'source',
+    'delegatedTurn',
+    'reviewUserMessages',
+    'turnSource',
+    'reviewSourceId',
+  ])
+    await expect(async () =>
+      send(sender, 'agent-default', { ...input, [key]: true }),
+    ).rejects.toThrow()
+  await send(sender, 'agent-default', input)
+  expect(deps.agentBridge.sendMessage).toHaveBeenCalledOnce()
+  expect(deps.agentBridge.sendMessage).toHaveBeenCalledWith(
+    'x',
+    'agent-default',
+    expect.objectContaining({ resendOf: 'quota' }),
+  )
+  const list = mockIpcMain.handlers.get('agent:resolveSessionList')!
+  const row = {
+    sessionId: 'agent-default',
+    title: 'test',
+    runtimeBinding: { kind: 'codex' },
+    updatedAt: 1,
+    busy: false,
+  }
+  const response = { requestId: crypto.randomUUID(), sessions: [row] }
+  await expect(async () => list({ sender: 'other' }, response)).rejects.toThrow()
+  for (const key of ['reply', 'messages', 'parentSessionId', 'workspacePath'])
+    await expect(async () =>
+      list(sender, { ...response, sessions: [{ ...row, [key]: 'hidden' }] }),
+    ).rejects.toThrow()
+  await list(sender, response)
+  expect(resolveSessionList).toHaveBeenCalledExactlyOnceWith(response)
+})

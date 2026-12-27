@@ -473,6 +473,12 @@ export interface AgentApiContract {
   resolveSessionView(
     response: import('./ipc/agent-session-view').SessionViewResponse,
   ): Promise<void>
+  onSessionListRequest(
+    callback: (request: import('./ipc/agent-session-view').SessionListRequest) => void,
+  ): () => void
+  resolveSessionList(
+    response: import('./ipc/agent-session-view').SessionListResponse,
+  ): Promise<void>
   onOpenSessionRequest(
     callback: (request: import('./ipc/agent-session-open').AgentOpenSessionRequest) => void,
   ): () => void

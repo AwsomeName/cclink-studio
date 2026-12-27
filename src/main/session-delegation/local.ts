@@ -3,6 +3,8 @@ import { isLocalProjectRun } from '../agent-core/tools/run-access'
 import { randomUUID } from 'node:crypto'
 import { handoffKindOf, ordinaryAgentChat } from '../../shared/agent-handoff'
 import type { AgentOpenSessionHarness } from '../../shared/ipc/agent-session-open'
+import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
+import type { SessionListResponse } from '../../shared/ipc/agent-session-view'
 import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 import type { AgentBridge } from '../agent/agent-bridge'
 import type { SessionOpenCoordinator } from '../agent/session-open-coordinator'
@@ -14,6 +16,7 @@ import {
   sessionIds,
   turnStatus,
   waitForSessions,
+  type DelegatedSessionStatus,
   type WaitOptions,
 } from './delegation'
 
@@ -46,7 +49,38 @@ export interface LocalCaller {
 function meta(sessionId: string, workspacePath: string, harness = '') {
   return { sessionId, workspacePath, machineId: 'local', machineName: '本机', harness }
 }
+type Summary = SessionListResponse['sessions'][number]
+export interface LocalSessionListItem {
+  sessionId: string
+  title: string
+  harness: string
+  status: DelegatedSessionStatus | 'idle'
+  busy: boolean
+  parentSessionId?: string
+  isSelf: boolean
+  isWorktree: boolean
+  addressable: boolean
+  reason?: string
+  updatedAt: number
+}
+
+function statusOf(run: AgentRuntimeRunRecord, waiting: Summary['waiting']): DelegatedSessionStatus {
+  if (run.status === 'running' || run.status === 'cancelling') return waiting ?? 'running'
+  return turnStatus(
+    run.status === 'succeeded'
+      ? 'completed'
+      : run.status === 'cancelled' || run.errorCode === 'runtime_owner_lost'
+        ? 'interrupted'
+        : run.status,
+    'local',
+  )
+}
+
 export class LocalDelegation {
+  private scoped(c: LocalCaller) {
+    const signal = this.open.localSignal
+    return { ...c, signal: c.signal ? AbortSignal.any([c.signal, signal]) : signal }
+  }
   private sending = new Set<string>()
   constructor(
     readonly records: DelegationRecords,
@@ -54,7 +88,7 @@ export class LocalDelegation {
     private readonly open: SessionOpenCoordinator,
     private readonly bridge: () => AgentBridge | null,
   ) {}
-  private check(c: LocalCaller) {
+  check(c: LocalCaller) {
     c.signal?.throwIfAborted()
     const run = this.state.getActiveRun(c.id)
     if (
@@ -66,47 +100,107 @@ export class LocalDelegation {
     )
       throw new DelegationRefusal('source', '发起会话或本轮项目授权已变化')
   }
+  private latest(id: string) {
+    const runId = this.state.latestRunId(id)
+    return runId ? this.state.getRun(id, runId) : null
+  }
+  private async owned(ids: readonly string[], path: string) {
+    const candidates = [...new Set(ids.filter(ordinaryAgentChat))]
+    const missing = candidates.filter((id) => !this.latest(id) && !this.state.getSession(id))
+    const indexed = missing.length
+      ? await this.open.indexed(path, missing).catch(() => new Set<string>())
+      : new Set<string>()
+    return new Set(
+      candidates.filter((id) => {
+        const run = this.latest(id),
+          stored = this.state.getSession(id)
+        return run || stored
+          ? (!run || run.workspaceKey === path) && (!stored || stored.workspaceKey === path)
+          : indexed.has(id)
+      }),
+    )
+  }
+  private verifyView(
+    run: AgentRuntimeRunRecord | null,
+    view: Pick<Summary, 'lastRunId' | 'runtimeBinding'>,
+  ) {
+    if (run && view.lastRunId && view.lastRunId !== run.runId)
+      throw new DelegationRefusal('stale', '目标会话轮次已变化，请核对')
+    const harness = handoffKindOf(view.runtimeBinding)
+    if (!harness) throw new DelegationRefusal('unavailable', '目标 AI 已停用')
+    return harness
+  }
+  async list(c: LocalCaller) {
+    c = this.scoped(c)
+    this.check(c)
+    const rows = await this.open.list(c.path)
+    this.check(c)
+    await this.records.load()
+    const owned = await this.owned(
+      rows.map((row) => row.sessionId),
+      c.path,
+    )
+    const sessions: LocalSessionListItem[] = []
+    const seen = new Set<string>()
+    for (const row of rows.sort(
+      (a, b) => b.updatedAt - a.updatedAt || a.sessionId.localeCompare(b.sessionId),
+    )) {
+      const id = row.sessionId
+      if (!owned.has(id) || seen.has(id)) continue
+      seen.add(id)
+      if (seen.size > 200) break
+      const parent = await this.records.parentOf(id)
+      const run = this.latest(id)
+      let reason: string | undefined
+      try {
+        await this.records.assertTarget(c.id, id)
+        this.verifyView(run, row)
+      } catch (error) {
+        if (!(error instanceof DelegationRefusal)) throw error
+        reason = error.reason
+      }
+      sessions.push({
+        sessionId: id,
+        title: Array.from(row.title.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, ''))
+          .slice(0, 80)
+          .join(''),
+        harness: handoffKindOf(row.runtimeBinding) ?? '',
+        status: run ? statusOf(run, row.waiting) : 'idle',
+        busy: row.busy || this.sending.has(id) || this.state.hasActiveRuns(id),
+        ...(parent && owned.has(parent) ? { parentSessionId: parent } : {}),
+        isSelf: id === c.id,
+        isWorktree: false,
+        addressable: !reason,
+        ...(reason ? { reason } : {}),
+        updatedAt: row.updatedAt,
+      })
+    }
+    this.check(c)
+    return { sessions, truncated: seen.size > 200 }
+  }
   private async target(c: LocalCaller, id: string) {
     this.check(c)
     await this.records.assertTarget(c.id, id)
-    const runId = this.state.latestRunId(id)
-    const run = runId ? this.state.getRun(id, runId) : null
-    const stored = this.state.getSession(id)
-    if (
-      (!run && !stored) ||
-      (run && run.workspaceKey !== c.path) ||
-      (stored && stored.workspaceKey !== c.path)
-    )
+    if (!(await this.owned([id], c.path)).has(id))
       throw new DelegationRefusal('workspace', '无法核验同一项目的目标会话')
+    this.check(c)
+    const runId = this.state.latestRunId(id)
     const view = await this.open.inspect(id, c.path)
     this.check(c)
     if (!view)
       throw new DelegationRefusal('unavailable', '目标已关闭、已归档或不属于本项目普通用户会话')
-    if (
-      this.state.latestRunId(id) !== runId ||
-      (runId && view.lastRunId && view.lastRunId !== runId)
-    )
+    if (this.state.latestRunId(id) !== runId)
       throw new DelegationRefusal('stale', '目标会话轮次已变化，请核对')
-    return { view, run, harness: handoffKindOf(view.runtimeBinding) }
+    const run = this.latest(id)
+    return { view, run, harness: this.verifyView(run, view) }
   }
   async read(c: LocalCaller, id: string, expected?: string, consume = true) {
+    c = this.scoped(c)
     const { view, run, harness } = await this.target(c, id)
     if (expected && run?.runId !== expected)
       throw new DelegationRefusal('stale', '目标会话已进入下一轮')
     const active = run?.status === 'running' || run?.status === 'cancelling'
-    const status =
-      active && view.waiting
-        ? view.waiting
-        : turnStatus(
-            run?.status === 'succeeded'
-              ? 'completed'
-              : run?.status === 'cancelled' || run?.errorCode === 'runtime_owner_lost'
-                ? 'interrupted'
-                : run?.status === 'cancelling'
-                  ? 'stopping'
-                  : (run?.status ?? 'unknown'),
-            'local',
-          )
+    const status = run ? statusOf(run, view.waiting) : 'unknown'
     if (consume) this.open.wake.read(c.id, id, run?.runId, status)
     else if (run) this.open.wake.status(id, run.runId, status)
     return formatSnapshot(meta(id, c.path, harness), {
@@ -121,6 +215,7 @@ export class LocalDelegation {
     })
   }
   async wait(c: LocalCaller, ids: string[], options: WaitOptions, expected?: string) {
+    c = this.scoped(c)
     return waitForSessions(
       sessionIds(ids).map((id) => meta(id, c.path)),
       { ...options, signal: c.signal },
@@ -132,6 +227,7 @@ export class LocalDelegation {
     )
   }
   async interrupt(c: LocalCaller, id: string) {
+    c = this.scoped(c)
     const { run } = await this.target(c, id)
     if (run && (run.status === 'running' || run.status === 'cancelling')) {
       const result = await this.bridge()?.abort(id, run.runId)
@@ -153,6 +249,7 @@ export class LocalDelegation {
         | { sessionId: string; message: string }
       ),
   ) {
+    c = this.scoped(c)
     this.check(c)
     const turn = 'run-' + randomUUID()
     const text = 'task' in input ? input.task : input.message
@@ -173,6 +270,7 @@ export class LocalDelegation {
       }
     }
     if (!id) await this.records.assertNewChild(c.id)
+    this.check(c)
     let rollback: (() => Promise<void>) | undefined
     let reserved = false
     const prepare = async (child: string) => {
@@ -189,7 +287,6 @@ export class LocalDelegation {
       if (id) {
         const target = await this.target(c, id)
         if (target.view.busy) throw new DelegationRefusal('busy', '目标会话正忙，请稍后追问')
-        if (!target.harness) throw new DelegationRefusal('unavailable', '目标 AI 已停用')
         harness = target.harness
         await prepare(id)
         const { runtimeBinding, configuration, modelId, skills, continuity } = target.view
@@ -197,12 +294,17 @@ export class LocalDelegation {
           id,
           c.path,
           text,
-          { runId: turn, runtimeBinding, configuration, modelId, skills, continuity },
+          {
+            runId: turn,
+            runtimeBinding,
+            configuration,
+            modelId,
+            skills,
+            continuity,
+            assertSessionSource: () => this.check(c),
+          },
+          { kind: 'delegation', from: c.id },
           '会话委派',
-          // A follow-up must not move the user's existing session under this one in the list.
-          undefined,
-          undefined,
-          c.id,
         )
       } else {
         const created = await this.open.requestOpenSession(
@@ -226,7 +328,7 @@ export class LocalDelegation {
     } finally {
       if (reserved) this.sending.delete(id)
     }
-    await this.open.wake.track(c, id, turn, 'local')
+    if (!c.signal?.aborted) await this.open.wake.track(c, id, turn, 'local')
     const parallel = this.state
       .activeRuns()
       .filter((r) => r.workspaceKey === c.path)

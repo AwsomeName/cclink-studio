@@ -1,329 +1,179 @@
+import { describe, it, expect, vi } from 'vitest'
 import { localDelegationPrompt } from '../../../agent-core/runtime/local-delegation-guidance'
-import { fixture } from '../../../session-delegation/local-test-fixture'
-import { delegateNames } from './delegate'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { McpToolHost, type ToolPermissionController } from '../../../agent-core/tools/tool-host'
-import type { PermissionMode, ToolExecutionContext } from '../../../agent-core/tools/types'
-import type { SessionOpenCoordinator } from '../../../agent/session-open-coordinator'
-import { StudioSessionToolModule } from './index'
+import type { ToolExecutionContext } from '../../../agent-core/tools/types'
+import { names, toolCases, withAuthorization } from './authorization-fixture'
 
-function makeContext(
-  permissionMode: PermissionMode,
-  overrides: Partial<ToolExecutionContext> = {},
-): ToolExecutionContext {
-  return {
-    agentBackend: 'codex',
-    permissionMode,
-    conversationId: 'agent-1-source',
-    agentRunId: 'run-1',
-    trustedWorkspace: {
-      kind: 'local',
-      rootPath: '/workspace/demo',
-      workspaceKey: '/workspace/demo',
-      ...(permissionMode === 'full' ? { fullLocalAccess: true } : {}),
-    },
-    ...overrides,
-  }
-}
-
-async function callMcp(
-  port: number,
-  token: string,
-  method: 'tools/list' | 'tools/call',
-  params: Record<string, unknown> = {},
-) {
-  const res = await fetch(`http://127.0.0.1:${port}/mcp?session=${encodeURIComponent(token)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-  })
-  return (await res.json()) as {
-    result?: {
-      isError?: boolean
-      tools?: Array<{ name: string }>
-      content?: Array<{ type: string; text?: string }>
-    }
-    error?: { code: number; message: string }
-  }
-}
+vi.mock('electron', () => ({
+  Notification: { isSupported: () => false },
+  shell: { beep: vi.fn() },
+}))
 
 describe('StudioSessionToolModule unified authorization regression', () => {
-  let mode: PermissionMode = 'full'
-  let allowConfirm = true
-  let requestConfirmation: ReturnType<typeof vi.fn>
-  let requestOpenSession: ReturnType<typeof vi.fn>
-  let host: McpToolHost | null = null
-  let port = 0
-  let local: Awaited<ReturnType<typeof fixture>>
-
-  beforeEach(async () => {
-    mode = 'full'
-    allowConfirm = true
-    requestConfirmation = vi.fn(async () => allowConfirm)
-    const permission: ToolPermissionController = {
-      getMode: () => mode,
-      needsConfirmation: (_toolName, annotations, options) => {
-        const effective = options?.permissionMode ?? mode
-        if (effective === 'full') return false
-        if (effective === 'strict') return !annotations?.readOnlyHint
-        return Boolean(annotations?.destructiveHint)
-      },
-      requestConfirmation:
-        requestConfirmation as unknown as ToolPermissionController['requestConfirmation'],
-    }
-    requestOpenSession = vi.fn(async (input) => ({
-      requestId: 'req-1',
-      ok: true,
-      mode: input.send ? ('started' as const) : ('draft' as const),
-      sessionId: 'conv-new',
-      focused: true,
-    }))
-    local = await fixture()
-    host = new McpToolHost(permission)
-    host.registerModule(
-      new StudioSessionToolModule(
-        {
-          requestOpenSession,
-        } as unknown as SessionOpenCoordinator,
-        local.service,
-      ),
-    )
-    port = await host.start()
-  })
-
-  afterEach(async () => {
-    await host?.stop()
-    host = null
-  })
-
-  it('authorizes all five tools through the broker on each turn and runs the local adapter', async () => {
-    const call = (
-      token: string,
-      name = 'studio_delegate_start',
-      args: Record<string, unknown> = { task: '检查', wait: false },
-    ) => callMcp(port, token, 'tools/call', { name, arguments: args })
-    for (const next of ['full', 'auto', 'strict', 'full'] as const) {
-      mode = next
-      allowConfirm = false
-      const token = host!.createToolSession(makeContext(mode))
-      const names = (await callMcp(port, token, 'tools/list')).result!.tools!.map((t) => t.name)
-      expect(names).toEqual(expect.arrayContaining(delegateNames))
-      const res = await call(token)
-      if (mode === 'strict') {
-        expect(res.result?.isError).toBe(true)
-        continue
-      }
-      const result = JSON.parse(res.result!.content![0].text!)
-      expect(result).toMatchObject({ ok: true, status: 'running' })
-      const read = await call(token, 'studio_delegate_read', { sessionId: result.sessionId })
-      expect(JSON.parse(read.result!.content![0].text!)).toMatchObject({
-        ok: true,
-        status: 'running',
-      })
-    }
-    expect(local.startStudioRun).toHaveBeenCalledTimes(3)
-    expect(requestConfirmation).toHaveBeenCalledOnce()
-    const token = host!.createToolSession(makeContext('full'))
-    const forged = await call(token, 'studio_delegate_start', { task: '检查', project: '/other' })
-    expect(JSON.parse(forged.result!.content![0].text!)).toMatchObject({
-      ok: false,
-      code: 'INVALID_INPUT',
-    })
-    for (const override of [
-      {
-        trustedWorkspace: {
-          kind: 'local' as const,
-          workspaceKey: '/other',
-          rootPath: '/workspace/demo',
-        },
-      },
-      { conversationId: 'owner-desk-x' },
-      { conversationId: 'bot-worker-x' },
-      { trustedWorkspace: { kind: 'global' as const, workspaceKey: null } },
-      {},
-    ]) {
-      if (!Object.keys(override).length) host!.setModuleEnabled('studio-session', false)
-      const denied = host!.createToolSession(makeContext('full', override))
-      const names = (await callMcp(port, denied, 'tools/list')).result!.tools!.map((t) => t.name)
-      for (const name of delegateNames) {
-        expect(names).not.toContain(name)
-        expect((await call(denied, name)).result?.isError).toBe(true)
-      }
-    }
-    expect(local.startStudioRun).toHaveBeenCalledTimes(3)
-  })
-
-  it.each(['agy', 'codex', 'claude-code', 'claude-local', 'opencode'] as const)(
-    'lists and executes the same five tools for %s and hides them when disabled',
-    async (harness) => {
-      // Both Claude credential modes use the same Claude Code transport and broker identity.
-      const context = makeContext('full', {
-        agentBackend: harness === 'claude-local' ? 'claude-code' : harness,
-      })
-      const token = host!.createToolSession(context)
-      const tools = (await callMcp(port, token, 'tools/list')).result!.tools!
-      expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(delegateNames))
-      expect(localDelegationPrompt(tools)).toContain('studio_delegate_start')
-      const call = async (verb: string, args: Record<string, unknown>) => {
-        const result = await callMcp(port, token, 'tools/call', {
-          name: 'studio_delegate_' + verb,
-          arguments: args,
+  it.each(['codex', 'claude-code', 'claude-local', 'agy', 'opencode'] as const)(
+    'lists and executes the complete inventory for %s',
+    (harness) =>
+      withAuthorization(async (f) => {
+        // Both Claude credential modes use the Claude Code broker identity.
+        const token = f.issue('full', {
+          agentBackend: harness === 'claude-local' ? 'claude-code' : harness,
         })
-        expect(result.result?.isError).not.toBe(true)
-        return JSON.parse(result.result!.content![0].text!)
-      }
-      const { sessionId } = await call('start', { task: '检查', wait: false })
-      expect(await call('interrupt', { sessionId })).toMatchObject({ status: 'interrupted' })
-      expect(await call('wait', { sessionIds: [sessionId] })).toMatchObject({ allSettled: true })
-      expect(await call('send', { sessionId, message: '请继续', wait: false })).toMatchObject({
-        status: 'running',
-        sessionId,
-      })
-      expect(await call('read', { sessionId })).toMatchObject({ status: 'running', sessionId })
-      host!.setModuleEnabled('studio-session', false)
-      const disabled = host!.createToolSession(context)
-      const hidden = (await callMcp(port, disabled, 'tools/list')).result!.tools!
-      expect(localDelegationPrompt(hidden)).toBe('')
-      for (const name of delegateNames) {
-        expect(hidden.map((t) => t.name)).not.toContain(name)
-        const denied = await callMcp(port, disabled, 'tools/call', {
-          name,
-          arguments: { sessionId },
-        })
-        expect(denied.result?.isError).toBe(true)
-      }
-      expect(local.startStudioRun).toHaveBeenCalledTimes(2)
-      expect(requestConfirmation).not.toHaveBeenCalled()
-    },
+        const tools = await f.inventory(token)
+        expect(tools.map((t) => t.name).sort()).toEqual([...names].sort())
+        expect(localDelegationPrompt(tools)).toContain('studio_delegate_list')
+        for (const name of names) {
+          await f.prepare(name)
+          const before = f.calls[name].mock.calls.length
+          expect(await f.call(token, name)).toMatchObject({ ok: true })
+          expect(f.calls[name].mock.calls.length).toBe(before + 1)
+        }
+        expect(f.requested).toHaveBeenCalledWith(
+          expect.objectContaining({
+            workspaceKind: 'local',
+            workspaceKey: f.c.path,
+            sourceConversationId: f.c.id,
+            prompt: '另起讨论',
+            harness: 'antigravity',
+            send: true,
+            focus: true,
+          }),
+        )
+        expect(f.created).toHaveBeenCalledTimes(2)
+        expect(f.startStudioRun).toHaveBeenCalledTimes(3)
+        expect(f.abort).toHaveBeenCalledOnce()
+        expect(f.cards).toHaveLength(0)
+        f.host.setModuleEnabled('studio-session', false)
+        const before = await f.effects()
+        for (const stale of [token, f.issue('full')]) {
+          expect(await f.inventory(stale)).toEqual([])
+          for (const name of names)
+            expect(await f.call(stale, name)).toMatchObject({ denied: true })
+        }
+        expect(await f.effects()).toEqual(before)
+        f.host.setModuleEnabled('studio-session', true)
+        expect((await f.inventory(f.issue('full'))).length).toBe(names.length)
+        expect(before.records).not.toContain('pending')
+      }),
   )
 
-  it('executes directly in full access mode without confirmation', async () => {
-    mode = 'full'
-    const token = host!.createToolSession(makeContext('full'))
-    const list = await callMcp(port, token, 'tools/list')
-    expect(list.result?.tools?.map((t) => t.name)).toContain('studio_new_session')
-
-    const res = await callMcp(port, token, 'tools/call', {
-      name: 'studio_new_session',
-      arguments: {
-        title: 'Claude SDK 讨论',
-        prompt: '核查 @anthropic-ai/claude-agent-sdk 依赖',
-        send: true,
-        harness: 'agy',
-      },
-    })
-
-    expect(res.result?.isError).not.toBe(true)
-    expect(requestConfirmation).not.toHaveBeenCalled()
-    expect(requestOpenSession).toHaveBeenCalledWith({
-      workspaceKind: 'local',
-      workspaceKey: '/workspace/demo',
-      sourceConversationId: 'agent-1-source',
-      title: 'Claude SDK 讨论',
-      prompt: '核查 @anthropic-ai/claude-agent-sdk 依赖',
-      send: true,
-      harness: 'antigravity',
-      focus: true,
-    })
-  })
-
-  it('executes in auto mode and enforces confirmation after switching to strict mode on next turn', async () => {
-    mode = 'auto'
-    const autoToken = host!.createToolSession(makeContext('auto'))
-    const autoRes = await callMcp(port, autoToken, 'tools/call', {
-      name: 'studio_new_session',
-      arguments: { prompt: '开始讨论架构', send: true },
-    })
-    expect(autoRes.result?.isError).not.toBe(true)
-    expect(requestConfirmation).not.toHaveBeenCalled()
-    expect(requestOpenSession).toHaveBeenCalledTimes(1)
-
-    // Switch to strict mode on the next turn: confirmation is now required.
-    mode = 'strict'
-    allowConfirm = false
-    const strictToken = host!.createToolSession(makeContext('strict'))
-    const deniedRes = await callMcp(port, strictToken, 'tools/call', {
-      name: 'studio_new_session',
-      arguments: { prompt: '开始讨论架构', send: true },
-    })
-    expect(deniedRes.result?.isError).toBe(true)
-    expect(requestConfirmation).toHaveBeenCalledTimes(1)
-    expect(requestOpenSession).toHaveBeenCalledTimes(1)
-
-    // Approved in strict mode executes cleanly.
-    allowConfirm = true
-    const approvedRes = await callMcp(port, strictToken, 'tools/call', {
-      name: 'studio_new_session',
-      arguments: { prompt: '开始讨论架构', send: true },
-    })
-    expect(approvedRes.result?.isError).not.toBe(true)
-    expect(requestOpenSession).toHaveBeenCalledTimes(2)
-  })
-
-  it('denies execution and hides tool when module is disabled', async () => {
-    mode = 'full'
-    host!.setModuleEnabled('studio-session', false)
-    const token = host!.createToolSession(makeContext('full'))
-
-    const list = await callMcp(port, token, 'tools/list')
-    expect(list.result?.tools?.map((t) => t.name) ?? []).not.toContain('studio_new_session')
-
-    const res = await callMcp(port, token, 'tools/call', {
-      name: 'studio_new_session',
-      arguments: { prompt: '讨论问题', send: true },
-    })
-    expect(res.result?.isError).toBe(true)
-    expect(requestOpenSession).not.toHaveBeenCalled()
-  })
-
-  it('rejects non-local, scheduled, and invalid-harness requests', async () => {
-    mode = 'full'
-
-    // Global (non-local) workspace
-    const globalToken = host!.createToolSession(
-      makeContext('full', {
-        trustedWorkspace: { kind: 'global', workspaceKey: null, fullLocalAccess: true },
+  it.each(names)(
+    'applies the real mode, denial, approval, remembered decision and token lifetime to %s',
+    (name) =>
+      withAuthorization(async (f) => {
+        const execute = async (token: string) => {
+          await f.prepare(name)
+          const calls = f.calls[name].mock.calls.length
+          expect(await f.call(token, name)).toMatchObject({ ok: true })
+          expect(f.calls[name].mock.calls.length).toBe(calls + 1)
+        }
+        for (const mode of ['auto', 'full'] as const) await execute(f.issue(mode))
+        expect(f.cards).toHaveLength(0)
+        const strict = f.issue('strict')
+        expect((await f.inventory(strict)).map((t) => t.name)).toContain(name)
+        await f.prepare(name)
+        const before = await f.effects()
+        expect(await f.call(strict, name)).toMatchObject({ denied: true })
+        expect(await f.effects()).toEqual(before)
+        expect(f.cards).toMatchObject([
+          {
+            toolName: name,
+            riskLevel: [
+              'studio_delegate_list',
+              'studio_delegate_read',
+              'studio_delegate_wait',
+            ].includes(name)
+              ? 'read'
+              : 'write',
+          },
+        ])
+        f.decide('allow')
+        await execute(strict)
+        expect(f.cards).toHaveLength(2)
+        const full = f.issue('full')
+        f.decide('deny')
+        expect(await f.call(strict, name)).toMatchObject({ denied: true })
+        expect(f.cards).toHaveLength(3)
+        await execute(full)
+        expect(f.cards).toHaveLength(3)
+        f.decide('always')
+        await execute(f.issue('strict'))
+        expect(f.cards).toHaveLength(4)
+        f.decide('deny')
+        await execute(f.issue('strict'))
+        expect(f.cards).toHaveLength(4)
+        f.host.finishRun(f.c.id, f.c.runId)
+        const ended = await f.effects()
+        expect(await f.call(full, name)).toMatchObject({ denied: true, error: -32001 })
+        expect(await f.effects()).toEqual(ended)
       }),
-    )
-    const globalList = await callMcp(port, globalToken, 'tools/list')
-    expect(globalList.result?.tools?.map((t) => t.name) ?? []).not.toContain('studio_new_session')
-    const globalRes = await callMcp(port, globalToken, 'tools/call', {
-      name: 'studio_new_session',
-      arguments: { prompt: 'hello' },
-    })
-    expect(globalRes.result?.isError).toBe(true)
+  )
 
-    // Scheduled background task
-    const scheduledToken = host!.createToolSession(
-      makeContext('full', {
-        scheduledTaskPolicy: {
-          taskId: 'task-1',
-          runId: 'srun-1',
-          allowedTools: [],
-          allowNetwork: false,
-        } as never,
-      }),
-    )
-    const scheduledList = await callMcp(port, scheduledToken, 'tools/list')
-    expect(scheduledList.result?.tools?.map((t) => t.name) ?? []).not.toContain(
-      'studio_new_session',
-    )
-    const scheduledRes = await callMcp(port, scheduledToken, 'tools/call', {
-      name: 'studio_new_session',
-      arguments: { prompt: 'hello' },
-    })
-    expect(scheduledRes.result?.isError).toBe(true)
-
-    // Unsupported local harness (cursor-cli is remote CodexHost only)
-    const localToken = host!.createToolSession(makeContext('full'))
-    const badHarness = await callMcp(port, localToken, 'tools/call', {
-      name: 'studio_new_session',
-      arguments: { prompt: 'hello', harness: 'cursor-cli' },
-    })
-    expect(JSON.parse(badHarness.result?.content?.[0]?.text ?? '{}')).toMatchObject({
-      ok: false,
-      code: 'INVALID_INPUT',
-    })
-    expect(requestOpenSession).not.toHaveBeenCalled()
-  })
+  it('hides and denies out-of-scope calls, including direct calls and forged fields', () =>
+    withAuthorization(async (f) => {
+      const before = await f.effects()
+      const invalid: Partial<ToolExecutionContext>[] = [
+        { trustedWorkspace: { kind: 'local', rootPath: f.c.path, workspaceKey: '/other' } },
+        { trustedWorkspace: { kind: 'global', workspaceKey: null } },
+        { trustedWorkspace: { kind: 'remote', workspaceKey: 'remote' } },
+        { scheduledTaskPolicy: { allowedTools: [] } as never },
+        ...['bot-worker-x', 'owner-desk-x', 'owner-affair-x', 'work-task-1', 'bot-decide-x'].map(
+          (conversationId) => ({ conversationId }),
+        ),
+      ]
+      for (const context of invalid) {
+        const token = f.issue('full', context)
+        expect(await f.inventory(token)).toEqual([])
+        for (const name of names) expect(await f.call(token, name)).toMatchObject({ denied: true })
+      }
+      expect(await f.effects()).toEqual(before)
+      const token = f.issue('full')
+      for (const name of names) {
+        for (const extra of [
+          { path: '/other' },
+          { project: '/other' },
+          { sourceConversationId: 'agent-1-fake' },
+          { source: 'user' },
+        ])
+          expect(await f.call(token, name, { ...toolCases[name], ...extra })).toMatchObject({
+            ok: false,
+            code: 'INVALID_INPUT',
+          })
+      }
+      expect(await f.call(token, 'studio_new_session', { harness: 'cursor-cli' })).toMatchObject({
+        ok: false,
+        code: 'INVALID_INPUT',
+      })
+      const foreign = 'agent-3-foreign'
+      await f.state.beginRun({ conversationId: foreign, workspaceKey: '/other', runId: 'foreign' })
+      for (const sessionId of [foreign, 'bot-worker-x', 'owner-affair-x', 'agent-3-forged']) {
+        for (const name of [
+          'studio_delegate_send',
+          'studio_delegate_read',
+          'studio_delegate_interrupt',
+          'studio_delegate_wait',
+        ] as const) {
+          const result = await f.call(
+            token,
+            name,
+            name === 'studio_delegate_wait'
+              ? { sessionIds: [sessionId] }
+              : { ...toolCases[name], sessionId },
+          )
+          expect(result).toMatchObject({
+            ok: false,
+            code: 'STUDIO_DELEGATE_FAILED',
+            reason: sessionId.startsWith('agent-') ? 'workspace' : 'special-session',
+          })
+          expect(JSON.stringify(result)).not.toContain(sessionId)
+        }
+      }
+      expect(f.inspect).not.toHaveBeenCalled()
+      expect(await f.effects()).toMatchObject({
+        started: 0,
+        created: 0,
+        interrupted: 0,
+        records: null,
+        worktrees: [],
+        branches: '',
+      })
+    }))
 })

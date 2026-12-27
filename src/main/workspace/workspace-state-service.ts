@@ -2204,6 +2204,60 @@ export class WorkspaceStateService {
   private conversationRevision = 0
   private memoryWorkspaceId?: string
 
+  /** Ownership evidence only. Never initialize a project, repair state or load conversation bodies. */
+  async indexedConversationIds(
+    root: string,
+    ownerKey: string,
+    ids: readonly string[],
+  ): Promise<Set<string>> {
+    const path = await this.resolveLocalWorkspacePath(root)
+    const key = getWorkspaceId(path, ownerKey)
+    return this.trackOperation(
+      this.enqueueWorkspaceMutation(key, async () => {
+        await this.assertWorkspaceOrigin(path)
+        const entry = this.state.localWorkspaces[key]
+        const manifest = await readProjectManifestFile(
+          join(path, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
+        )
+        let snapshot: WorkspaceStateSnapshot | undefined
+        if (entry?.storage === 'fallback') {
+          const stored = this.state.workspaces[key]
+          if (
+            !stored ||
+            entry.workspacePath !== path ||
+            entry.ownerKey !== ownerKey ||
+            stored.ownerKey !== ownerKey ||
+            (stored.workspaceKey ?? stored.workspacePath) !== path ||
+            (entry.directoryIdentity &&
+              entry.directoryIdentity !== workspaceDirectoryIdentity(path)) ||
+            (entry.projectId
+              ? manifest.status !== 'ok' || manifest.value.projectId !== entry.projectId
+              : !entry.directoryIdentity || manifest.status !== 'missing')
+          )
+            return new Set<string>()
+          snapshot = stored
+        } else if (manifest.status === 'ok') {
+          const { projectId } = manifest.value
+          if (await this.findExistingProjectIdConflict(projectId, path)) return new Set<string>()
+          snapshot = (
+            await this.readProjectSnapshotWithSource(
+              path,
+              ownerKey,
+              { workspacePath: path, projectId, writable: false },
+              false,
+              true,
+            )
+          )?.snapshot
+        }
+        const section = snapshot?.sections.agentConversations
+        const order = new Set(
+          isPlainObject(section) ? normalizeStringOrder(section.conversationOrder) : [],
+        )
+        return new Set(ids.filter((id) => order.has(id)))
+      }),
+    )
+  }
+
   /** Resolve storage under the normal workspace queue, release it before reading any bodies. */
   async memoryConversationIndex(root: string, ownerKey: string) {
     const path = await this.resolveLocalWorkspacePath(root)
@@ -4469,6 +4523,7 @@ export class WorkspaceStateService {
     ownerKey: string | null | undefined,
     context: ProjectContext,
     diagnoseSelection: boolean,
+    indexOnly = false,
   ): Promise<ProjectSnapshotRead | null> {
     const stateFilePath = getProjectStateFilePath(workspacePath, ownerKey)
     const primary = await readProjectStateFile(stateFilePath)
@@ -4492,6 +4547,8 @@ export class WorkspaceStateService {
         backupStatus: backup.status,
       }
     }
+    // An unverified index proves no ownership. A lookup must not write recovery diagnostics.
+    if (indexOnly) return null
     const inherited = candidates.some(
       (candidate) =>
         candidate.status === 'ok' && candidate.value.projectId === context.ignoredProjectId,

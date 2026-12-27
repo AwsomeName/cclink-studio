@@ -7,5 +7,7 @@ export const sessionViewRequestSchema = z.strictObject({
   workspacePath: z.string().min(1).max(32768),
 })
 export type SessionViewRequest = z.infer<typeof sessionViewRequestSchema>
+export const sessionListRequestSchema = sessionViewRequestSchema.omit({ conversationId: true })
+export type SessionListRequest = z.infer<typeof sessionListRequestSchema>
 // Preload must not load the main process path validators used by the response.
-export type { SessionViewResponse } from './agent-schema'
+export type { SessionViewResponse, SessionListResponse } from './agent-schema'

@@ -2,6 +2,13 @@ import {
   deliverPromptSuggestion,
   syncPromptSuggestionRuntime,
 } from '../features/agent-composer/use-prompt-suggestion'
+import { ordinaryAgentChat } from '@shared/agent-handoff'
+import { isConversationSendPending } from '../features/agent-conversations/conversation-run-controller'
+import type {
+  SessionListResponse,
+  SessionViewRequest,
+  SessionViewResponse,
+} from '@shared/ipc/agent-session-view'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { onHandoffTerminal } from '../features/agent-conversations/handoff'
 import { isOwnerConversationId } from '@shared/owner/profile'
@@ -488,27 +495,67 @@ export function applyAgentErrorToStore(
   )
 }
 
-export function localSessionView(
-  request: import('@shared/ipc/agent-session-view').SessionViewRequest,
-): import('@shared/ipc/agent-session-view').SessionViewResponse['view'] {
-  const state = useAgentStore.getState()
-  const chat = state.conversations[request.conversationId]
+function ordinaryLocalSession(state: AgentStoreSnapshot, id: string, workspacePath: string) {
+  const chat = state.conversations[id]
   const ref = chat?.runtime.workspaceRef
   if (
+    !ordinaryAgentChat(id) ||
     !chat ||
+    chat.id !== id ||
+    chat.runtime.location !== 'local' ||
     chat.archivedAt ||
     chat.managedBy === 'bot' ||
     chat.supervisorRef ||
     chat.hubSource ||
     chat.surface !== 'assistant-panel' ||
     ref?.kind !== 'local' ||
-    ref.path !== request.workspacePath ||
+    ref.path !== workspacePath ||
     !chat.runtimeBinding
   )
     return null
   const pending = state.pendingConfirmations.find(
     (c) => c.conversationId === chat.id && (!c.runId || c.runId === chat.activeRunId),
   )
+  return {
+    chat,
+    summary: {
+      sessionId: id,
+      title: chat.title.slice(0, 1024),
+      updatedAt: chat.updatedAt,
+      runtimeBinding: chat.runtimeBinding,
+      lastRunId: chat.lastRunId,
+      busy: !!(
+        chat.activeRunId ||
+        chat.loading ||
+        isConversationSendPending(id) ||
+        chat.queuedMessages?.length ||
+        chat.queuedMessageDispatchId
+      ),
+      waiting: pending
+        ? pending.toolName === 'AskUserQuestion'
+          ? ('waiting_question' as const)
+          : ('waiting_approval' as const)
+        : undefined,
+    },
+  }
+}
+
+export function localSessionList(workspacePath: string): SessionListResponse['sessions'] {
+  const state = useAgentStore.getState()
+  return Object.keys(state.conversations).flatMap((id) => {
+    const session = ordinaryLocalSession(state, id, workspacePath)
+    return session ? [session.summary] : []
+  })
+}
+
+export function localSessionView(request: SessionViewRequest): SessionViewResponse['view'] {
+  const session = ordinaryLocalSession(
+    useAgentStore.getState(),
+    request.conversationId,
+    request.workspacePath,
+  )
+  if (!session) return null
+  const { chat, summary } = session
   const messages = chat.messages
   let start = messages.length
   while (start > 0 && messages[start - 1].role !== 'user') start--
@@ -518,25 +565,16 @@ export function localSessionView(
     .map((m) => m.rawText)
     .join('\n\n')
   return {
-    runtimeBinding: chat.runtimeBinding,
+    runtimeBinding: summary.runtimeBinding,
     configuration: chat.configuration,
     skills: chat.mountedSkills,
     modelId: chat.modelOverride,
     lastRunId: chat.lastRunId,
     continuity: buildConversationContinuity(chat, ''),
-    busy: !!(
-      chat.activeRunId ||
-      chat.loading ||
-      chat.queuedMessages?.length ||
-      chat.queuedMessageDispatchId
-    ),
+    busy: summary.busy,
     turnCount: messages.filter((m) => m.role === 'user').length,
-    reply: pending ? '' : reply.slice(0, 24001),
-    waiting: pending
-      ? pending.toolName === 'AskUserQuestion'
-        ? 'waiting_question'
-        : 'waiting_approval'
-      : undefined,
+    reply: summary.waiting ? '' : reply.slice(0, 24001),
+    waiting: summary.waiting,
   }
 }
 
@@ -712,6 +750,14 @@ export function useAgentStreamEvents(): void {
       },
     )
 
+    const offList = window.cclinkStudio.agent.onSessionListRequest(
+      ({ requestId, workspacePath }) => {
+        stream.flush()
+        void window.cclinkStudio.agent
+          .resolveSessionList({ requestId, sessions: localSessionList(workspacePath) })
+          .catch(() => {})
+      },
+    )
     const offView = window.cclinkStudio.agent.onSessionViewRequest((request) => {
       stream.flush()
       void window.cclinkStudio.agent
@@ -770,6 +816,7 @@ export function useAgentStreamEvents(): void {
       offRunStatus()
       offExternalRun()
       offConfirmation()
+      offList()
       offView()
       offOpenSession()
       offInvalidated()

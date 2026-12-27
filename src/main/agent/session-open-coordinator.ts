@@ -1,4 +1,5 @@
-import type { SessionViewResponse } from '../../shared/ipc/agent-session-view'
+import type { TurnSource } from './turn-source'
+import type { SessionListResponse, SessionViewResponse } from '../../shared/ipc/agent-session-view'
 import {
   DelegationWake,
   type Initiator,
@@ -37,6 +38,7 @@ export interface SessionOpenCoordinatorOptions {
   enabled?: (origin: 'local' | 'codexhost') => boolean
   notifyRemoteWaiting?: RemoteWaitingNotification
   notify?: (parent: Initiator, count: number) => void
+  indexed?: (root: string, ids: readonly string[]) => Promise<Set<string>>
   recordsFile?: string
   timeoutMs?: number
 }
@@ -64,12 +66,22 @@ export class SessionOpenCoordinator {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   }
 
+  private localLifetime = new AbortController()
+  get localSignal() {
+    return this.localLifetime.signal
+  }
+  disableLocal() {
+    this.localLifetime.abort()
+    this.localLifetime = new AbortController()
+    this.wake.disable('local')
+  }
+
   async requestOpenSession(
     input: Omit<AgentOpenSessionRequest, 'requestId'>,
     delegation?: { runId: string; prepare: (id: string) => Promise<void> },
   ): Promise<AgentOpenSessionResult> {
-    if (input.workspaceKind !== 'local' || !input.send || !input.prompt?.trim())
-      return this.open(input)
+    if (input.workspaceKind !== 'local') return this.open(input)
+    const signal = this.localSignal
     const initial = this.options.state?.()?.getActiveRun(input.sourceConversationId)
     if (
       !initial ||
@@ -83,9 +95,11 @@ export class SessionOpenCoordinator {
         code: 'CREATE_FAILED',
         message: '无法核验发起方的项目或身份',
       }
+    if (!input.send || !input.prompt?.trim()) return this.open(input)
     const result = await this.open(input)
     if (!result.ok) return result
     try {
+      signal.throwIfAborted()
       const source = this.options.state?.()?.getActiveRun(input.sourceConversationId)
       if (
         !source ||
@@ -109,11 +123,20 @@ export class SessionOpenCoordinator {
           runtimeBinding,
           sessionId: null,
           runId: delegation?.runId,
+          assertSessionSource: () => {
+            signal.throwIfAborted()
+            const current = this.options.state?.()?.getActiveRun(source.conversationId)
+            if (
+              current?.runId !== source.runId ||
+              current.status !== 'running' ||
+              current.workspaceKey !== source.workspaceKey
+            )
+              throw Error('发起会话或本轮项目授权已变化')
+          },
         },
+        { kind: delegation ? 'delegation' : 'new-session', from: source.conversationId },
         input.title,
         delegation ? source.conversationId : undefined,
-        undefined,
-        source.conversationId,
       )
       return { ...result, mode: 'started' }
     } catch (error) {
@@ -133,6 +156,7 @@ export class SessionOpenCoordinator {
     text: string,
     context: Pick<
       AgentSendMessageContext,
+      | 'assertSessionSource'
       | 'runtimeBinding'
       | 'sessionId'
       | 'runId'
@@ -141,16 +165,21 @@ export class SessionOpenCoordinator {
       | 'skills'
       | 'continuity'
     >,
+    source: Exclude<TurnSource, { kind: 'user' | 'automation' }>,
     title = '新会话',
     parentId?: string,
     wake?: { links: string[]; current: () => boolean },
-    reviewSourceId?: string,
   ): Promise<string> {
     const workspaceRef = { kind: 'local', path } as const
     const machineAccess = await this.options.issueAccess?.(id, workspaceRef)
     const bridge = this.options.bridge?.()
     if (!bridge) throw Error('本机 AI 尚未就绪')
-    if (wake && !wake.current()) throw Error('委派送达条件已变化')
+    const assertSessionSource = wake
+      ? () => {
+          if (!wake.current()) throw Error('委派送达条件已变化')
+        }
+      : context.assertSessionSource
+    assertSessionSource?.()
     // Some backends resolve sendMessage only at completion. Return on preparation so
     // the initiating tool can wait, interrupt, or continue independently.
     return new Promise<string>((resolve, reject) => {
@@ -158,13 +187,14 @@ export class SessionOpenCoordinator {
         .startStudioRun({
           origin: 'session-delegation',
           parentId,
-          reviewSourceId,
+          source,
           delegationLinks: wake?.links,
           conversationId: id,
           title,
           text,
           context: {
             ...context,
+            assertSessionSource,
             workspaceRef,
             machineAccess,
             interactiveLocalMessage: true,
@@ -241,31 +271,54 @@ export class SessionOpenCoordinator {
   runChanged() {
     for (const listener of this.listeners) listener()
   }
-  private readonly views = new Map<string, (response?: SessionViewResponse) => void>()
-  inspect(conversationId: string, workspacePath: string) {
+  indexed(path: string, ids: readonly string[]) {
+    return this.options.indexed?.(path, ids) ?? Promise.resolve(new Set<string>())
+  }
+
+  private readonly views = new Map<
+    string,
+    (response?: SessionViewResponse | SessionListResponse) => void
+  >()
+  private query(workspacePath: string, conversationId?: string) {
     const requestId = randomUUID()
-    return new Promise<SessionViewResponse['view']>((resolve, reject) => {
+    return new Promise<SessionViewResponse | SessionListResponse>((resolve, reject) => {
       const window = this.options.getWindow()
       if (!window || window.isDestroyed()) return reject(Error('会话窗口不可用'))
       const timer = setTimeout(() => this.views.get(requestId)?.(), Math.min(this.timeoutMs, 3000))
       this.views.set(requestId, (response) => {
         clearTimeout(timer)
         this.views.delete(requestId)
-        if (response) resolve(response.view)
-        else reject(Error('未收到会话快照'))
+        if (response) resolve(response)
+        else reject(Error('未收到会话快照，窗口已关闭或响应超时'))
       })
       try {
-        window.webContents.send(agentIpcEvents.sessionViewRequest, {
-          requestId,
-          conversationId,
-          workspacePath,
-        })
+        if (conversationId !== undefined)
+          window.webContents.send(agentIpcEvents.sessionViewRequest, {
+            requestId,
+            conversationId,
+            workspacePath,
+          })
+        else
+          window.webContents.send(agentIpcEvents.sessionListRequest, { requestId, workspacePath })
       } catch {
         this.views.get(requestId)?.()
       }
     })
   }
+  async inspect(conversationId: string, workspacePath: string) {
+    const response = await this.query(workspacePath, conversationId)
+    if (!('view' in response)) throw Error('会话响应不匹配')
+    return response.view
+  }
+  async list(path: string) {
+    const response = await this.query(path)
+    if (!('sessions' in response)) throw Error('会话列表响应不匹配')
+    return response.sessions
+  }
   resolveSessionView(response: SessionViewResponse) {
+    this.views.get(response.requestId)?.(response)
+  }
+  resolveSessionList(response: SessionListResponse) {
     this.views.get(response.requestId)?.(response)
   }
 

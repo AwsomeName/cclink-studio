@@ -42,6 +42,7 @@ it('submits only the main-issued id in the active source run’s workspace', asy
   expect(startStudioRun).toHaveBeenCalledWith(
     expect.objectContaining({
       origin: 'session-delegation',
+      source: { kind: 'new-session', from: sourceConversationId },
       conversationId: result.sessionId,
       context: expect.objectContaining({
         workspaceRef: { kind: 'local', path: workspaceKey },
@@ -56,3 +57,66 @@ it('submits only the main-issued id in the active source run’s workspace', asy
   expect((await coordinator.requestOpenSession(request)).ok).toBe(false)
   expect(startStudioRun).toHaveBeenCalledTimes(1)
 })
+
+it('rejects unavailable, timed out and disposed list requests without inventing empty results', async () => {
+  const getWindow = vi.fn(() => null as never)
+  const open = new SessionOpenCoordinator({ getWindow, timeoutMs: 10 })
+  await expect(open.list('/demo')).rejects.toThrow('不可用')
+  const send = vi.fn()
+  getWindow.mockReturnValue({ isDestroyed: () => false, webContents: { send } } as never)
+  await expect(open.list('/demo')).rejects.toThrow('超时')
+  const list = open.list('/demo')
+  expect(send.mock.calls[1]).toEqual([
+    'agent:sessionListRequest',
+    { workspacePath: '/demo', requestId: expect.any(String) },
+  ])
+  open.dispose()
+  await expect(list).rejects.toThrow('窗口')
+})
+
+it.each(['disable', 'next-turn'])(
+  'rechecks the source after asynchronous access issuance on %s',
+  async (reason) => {
+    const state = new AgentRuntimeStateStore()
+    const sourceConversationId = 'agent-1-parent',
+      workspaceKey = '/a'
+    await state.beginRun({ conversationId: sourceConversationId, runId: 'first', workspaceKey })
+    const startStudioRun = vi.fn()
+    const open: SessionOpenCoordinator = new SessionOpenCoordinator({
+      getWindow: () =>
+        ({
+          isDestroyed: () => false,
+          webContents: {
+            send: (_: string, { requestId }: AgentOpenSessionRequest) =>
+              open.resolveOpenSession({ requestId, ok: true, sessionId: 'agent-' + requestId }),
+          },
+        }) as never,
+      state: () => state,
+      bridge: () => ({ startStudioRun }) as never,
+      issueAccess: async () => {
+        if (reason === 'disable') open.disableLocal()
+        else {
+          await state.finishRun(sourceConversationId, 'first', 'succeeded')
+          await state.beginRun({
+            conversationId: sourceConversationId,
+            runId: 'next',
+            workspaceKey,
+          })
+        }
+        return undefined
+      },
+    })
+    const result = await open.requestOpenSession({
+      workspaceKind: 'local',
+      workspaceKey,
+      sourceConversationId,
+      send: true,
+      focus: false,
+      prompt: '检查',
+      harness: 'codex',
+    })
+    expect(result.ok).toBe(false)
+    expect(startStudioRun).not.toHaveBeenCalled()
+    open.dispose()
+  },
+)

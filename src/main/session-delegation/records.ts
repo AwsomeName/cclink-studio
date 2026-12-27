@@ -123,6 +123,10 @@ export class DelegationRecords {
     await this.load()
     check(this.data.relations, parent, child, false)
   }
+  async parentOf(child: string) {
+    await this.load()
+    return this.data.relations.find((r) => r.child === child)?.parent
+  }
   async children(parent: string) {
     await this.load()
     return this.data.relations

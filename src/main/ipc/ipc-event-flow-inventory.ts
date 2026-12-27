@@ -240,7 +240,7 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     evidenceTerms: ['onConfirmationsInvalidated'],
   }),
   ...expandEventGroup({
-    keys: ['openSessionRequest', 'sessionViewRequest'],
+    keys: ['openSessionRequest', 'sessionViewRequest', 'sessionListRequest'],
     definitions: agentIpcEvents,
     owner: 'Agent Session',
     definitionFile: 'src/shared/ipc/agent.ts',
@@ -250,7 +250,7 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     bridgeFiles: ['src/preload/agent-api.ts'],
     consumerFiles: ['src/renderer/src/bootstrap/use-agent-stream-events.ts'],
     payloadBoundary: 'bounded-preload-parser',
-    evidenceTerms: ['onOpenSessionRequest', 'onSessionViewRequest'],
+    evidenceTerms: ['onOpenSessionRequest', 'onSessionViewRequest', 'onSessionListRequest'],
   }),
   ...expandEventGroup({
     keys: ['target'],

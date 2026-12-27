@@ -3818,3 +3818,32 @@ it('reads a sync-marked brief without creating project metadata and rejects a ch
     gitMode: 'project-sync',
   })
 })
+
+it('checks only the existing owner index without creating state or loading bodies', async () => {
+  const service = new WorkspaceStateService()
+  await service.loadState()
+  const id = 'agent-1-old'
+  const owner = 'local:user'
+  const check = () => service.indexedConversationIds(workspaceA, owner, [id, 'agent-2-unknown'])
+  expect(await check()).toEqual(new Set())
+  expect(await readdir(workspaceA)).toEqual([])
+  await service.setSection(
+    workspaceA,
+    'agentConversations',
+    { conversationOrder: [id], conversations: { [id]: { id, messages: [] } } },
+    owner,
+  )
+  vi.clearAllMocks()
+  const before = await readdir(workspaceA, { recursive: true })
+  expect(await check()).toEqual(new Set([id]))
+  expect(await service.indexedConversationIds(workspaceA, 'local:other', [id])).toEqual(new Set())
+  expect(await service.indexedConversationIds(workspaceB, owner, [id])).toEqual(new Set())
+  expect(await readdir(workspaceB)).toEqual([])
+  expect(await readdir(workspaceA, { recursive: true })).toEqual(before)
+  for (const action of [
+    conversationBodyStore.readConversationBody,
+    conversationBodyStore.readAllConversations,
+    conversationBodyStore.writeConversationBody,
+  ])
+    expect(action).not.toHaveBeenCalled()
+})

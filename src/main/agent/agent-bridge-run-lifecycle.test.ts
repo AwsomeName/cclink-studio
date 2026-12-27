@@ -1,3 +1,6 @@
+import { AiReviews } from '../agent-core/tools/ai-review'
+import * as selection from './automatic-agent-selection'
+import { DELEGATED_TURN_GUIDANCE } from '../agent-core/runtime/local-delegation-guidance'
 import { MemoryStore, saveNote } from '../personal-memory/store'
 import { MemoryAgent } from '../personal-memory/agent'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
@@ -87,12 +90,14 @@ function createCancellationRaceQuery(): AsyncIterable<unknown> & {
 function createBridge(
   permissionManager: {
     cancelForRun: ReturnType<typeof vi.fn>
+    reviews?: AiReviews
     getMode?: () => 'auto' | 'strict' | 'full'
   },
   runtimeStateStore?: AgentRuntimeStateStore,
   cancelToolSession: ReturnType<typeof vi.fn> = vi.fn(),
   syncAddressContext?: (path: string) => Promise<string | undefined>,
   personalMemory?: MemoryAgent,
+  onUserMessage?: (id: string) => void,
 ): {
   bridge: AgentBridge
   send: ReturnType<typeof vi.fn>
@@ -118,6 +123,7 @@ function createBridge(
         claudeCodePath: '/usr/local/bin/claude',
         syncAddressContext,
         personalMemory,
+        onUserMessage,
         claudeConfigDir,
         sessionCompatibilityFingerprint: 'runtime-fingerprint',
         ...(runtimeStateStore ? { runtimeStateStore } : {}),
@@ -138,6 +144,7 @@ describe('AgentBridge run lifecycle', () => {
     const { bridge, send } = createBridge({ cancelForRun: vi.fn() }, state)
     const input = {
       origin: 'session-delegation',
+      source: { kind: 'delegation', from: 'agent-1-parent' },
       conversationId: 'agent-1-child',
       title: '委派',
       text: '检查',
@@ -148,11 +155,17 @@ describe('AgentBridge run lifecycle', () => {
         await expect(bridge.startStudioRun({ ...input, conversationId })).rejects.toThrow(
           '普通用户',
         )
+      await state.beginRun({
+        conversationId: input.source.from,
+        runId: 'parent',
+        workspaceKey: '/tmp',
+      })
       const { runId } = await bridge.startStudioRun(input)
       expect(state.getRun(input.conversationId, runId)?.workspaceKey).toBe('/tmp')
       const event = send.mock.calls.find(([name]) => name === agentIpcEvents.externalRun)?.[1]
       expect(parseAgentExternalRunEvent(event)).toMatchObject({
         origin: input.origin,
+        text: input.text,
         workspacePath: '/tmp',
         managedBy: 'user',
       })
@@ -915,4 +928,157 @@ describe('AgentBridge run lifecycle', () => {
       await bridge.destroy()
     }
   })
+})
+
+it.each(['delegation', 'omitted', 'user', 'new-session', 'wake'] as const)(
+  'preserves the verified %s basis and prompt through a quota handoff',
+  async (kind) => {
+    const state = new AgentRuntimeStateStore()
+    const reviews = new AiReviews(
+      join(claudeConfigDir, 'audit'),
+      async () => '',
+      () => {},
+    )
+    const remember = vi.spyOn(reviews, 'remember')
+    const begin = vi.spyOn(reviews, 'begin')
+    const takeover = vi.fn()
+    const memory = new MemoryAgent(
+      new MemoryStore(join(claudeConfigDir, 'replay-memory.json')),
+      async () => 'workspace',
+      () => true,
+    )
+    const prepare = vi.spyOn(memory, 'prepare').mockResolvedValue({ reset: false })
+    const { bridge, send } = createBridge(
+      { cancelForRun: vi.fn(), reviews },
+      state,
+      undefined,
+      undefined,
+      memory,
+      takeover,
+    )
+    const runtime = bridge['runtime']
+    const sent = vi.spyOn(runtime, 'sendMessage').mockResolvedValue(undefined)
+    const choose = vi
+      .spyOn(selection, 'selectAutomaticTaskAgent')
+      .mockResolvedValue({ binding: { kind: 'codex' }, reason: 'ready' })
+    const id = 'agent-9-child',
+      from = 'agent-9-parent'
+    const workspaceRef = { kind: 'local', path: '/tmp' } as const
+    const context = {
+      workspaceRef,
+      interactiveLocalMessage: true,
+      runId: 'quota',
+      runtimeBinding: { kind: 'claude-code' },
+    } as const
+    const text = kind === 'user' ? '本人要求' : '模型生成内容'
+    const delegated = kind === 'delegation' || kind === 'omitted'
+    try {
+      await state.beginRun({ conversationId: from, runId: 'origin', workspaceKey: '/tmp' })
+      reviews.remember(from, '授权范围')
+      reviews.begin(from, 'origin', reviews.own(from))
+      reviews.remember(id, '本人限制')
+      remember.mockClear()
+      if (kind === 'user') await bridge.sendMessage(text, id, context)
+      else
+        await bridge.startStudioRun({
+          origin: 'session-delegation',
+          conversationId: id,
+          title: '检查',
+          text,
+          context,
+          source:
+            kind === 'wake'
+              ? { kind: 'wake' }
+              : { kind: kind === 'new-session' ? 'new-session' : 'delegation', from },
+        })
+      const basis = begin.mock.calls.at(-1)![2].messages
+      expect(basis).toEqual(
+        kind === 'wake' ? ['本人限制'] : ['本人限制', kind === 'user' ? text : '授权范围'],
+      )
+      expect(
+        send.mock.calls
+          .filter(([event]) => event === agentIpcEvents.externalRun)
+          .map(([, event]) => event.text),
+      ).toEqual(kind === 'user' ? [] : [text])
+      const failure = (await state.finishRun(id, 'quota', 'failed', { code: 'quota_exhausted' }))!
+      bridge['forwardRunStatus'](failure)
+      await bridge.handoff(
+        id,
+        { workspaceRef, from: 'claude-code', targets: ['codex'], quotaRunId: 'quota' },
+        () => true,
+      )
+      reviews.forget(from)
+      const replay = {
+        ...context,
+        runId: 'retry',
+        runtimeBinding: { kind: 'codex' } as const,
+        resendOf: 'quota',
+      }
+      await expect(bridge.sendMessage('篡改', id, replay)).rejects.toThrow('现场已变化')
+      await expect(bridge.sendMessage(text, id, { ...replay, resendOf: 'origin' })).rejects.toThrow(
+        '现场已变化',
+      )
+      expect(state.latestRunId(id)).toBe('quota')
+      expect(sent).toHaveBeenCalledOnce()
+      await bridge.sendMessage('  ' + text, id, {
+        ...replay,
+        resendOf: kind === 'omitted' ? undefined : 'quota',
+      })
+      expect(sent).toHaveBeenCalledTimes(2)
+      for (const [message] of sent.mock.calls)
+        expect(message.includes(DELEGATED_TURN_GUIDANCE)).toBe(delegated)
+      expect(begin.mock.calls.at(-1)![2].messages).toEqual(basis)
+      expect(prepare.mock.calls.map((call) => call[2])).toEqual([kind === 'user' ? text : '', ''])
+      expect(takeover).toHaveBeenCalledTimes(kind === 'user' ? 1 : 0)
+      expect(remember).toHaveBeenCalledTimes(kind === 'user' ? 1 : 0)
+      expect(JSON.stringify(reviews.own(id))).not.toContain('模型生成内容')
+      await state.finishRun(id, 'retry', 'succeeded')
+      await expect(bridge.sendMessage(text, id, replay)).rejects.toThrow('现场已变化')
+    } finally {
+      choose.mockRestore()
+      sent.mockRestore()
+      await bridge.destroy()
+    }
+  },
+)
+
+it('accepts only confirmed user supplements for takeover and review', async () => {
+  const state = new AgentRuntimeStateStore()
+  const reviews = new AiReviews(
+    join(claudeConfigDir, 'audit'),
+    async () => '',
+    () => {},
+  )
+  const takeover = vi.fn()
+  const { bridge } = createBridge(
+    { cancelForRun: vi.fn(), reviews },
+    state,
+    undefined,
+    undefined,
+    undefined,
+    takeover,
+  )
+  const runtime = bridge['runtime']
+  const id = 'agent-8-user',
+    runId = 'original'
+  const status = vi.spyOn(runtime, 'getStatus').mockReturnValue({ ...runtime.getStatus(id), runId })
+  const supplement = vi.fn()
+  const backend = vi.spyOn(runtime, 'getBackend').mockReturnValue({ supplement } as never)
+  try {
+    await state.beginRun({ conversationId: id, workspaceKey: '/tmp', runId })
+    reviews.begin(id, runId, reviews.own(id))
+    for (const result of ['rejected', 'unknown', 'received']) {
+      supplement.mockResolvedValueOnce({ status: result })
+      expect(
+        await bridge.supplement(id, { runId, messageId: crypto.randomUUID(), content: result }),
+      ).toEqual({ status: result })
+    }
+    expect(takeover).toHaveBeenCalledExactlyOnceWith(id)
+    expect(reviews.own(id).messages).toEqual(['received'])
+    expect(reviews.inherit(id, runId, 'child').messages).toEqual(['received'])
+  } finally {
+    status.mockRestore()
+    backend.mockRestore()
+    await bridge.destroy()
+  }
 })

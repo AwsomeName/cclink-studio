@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { delegate, delegateNames, delegateTools, localCaller } from './delegate'
 import type { LocalDelegation } from '../../../session-delegation/local'
 import { isInteractiveRun, isLocalProjectRun } from '../../../agent-core/tools/run-access'
@@ -23,6 +24,14 @@ const STUDIO_NEW_SESSION_DESCRIPTION =
   '当用户说“新开一个会话 / 另起一个对话 / 新建窗口单独讨论 xxx”时调用本工具，不要说没有权限，也不要让用户手动点新建再复制粘贴。' +
   '只能作用于当前会话绑定的本地项目，不会跨越到其他项目。' +
   '若用户希望立刻在新会话里开始讨论/排查，把整理好的上下文放进 prompt 且 send=true；若只要空白会话或由用户先编辑再发，则 send=false。'
+
+const newSessionSchema = z.strictObject({
+  title: z.string().optional(),
+  prompt: z.string().max(MAX_AGENT_OPEN_SESSION_PROMPT_CHARS).optional(),
+  send: z.boolean().optional(),
+  harness: z.string().optional(),
+  focus: z.boolean().optional(),
+})
 
 const TOOLS: ToolDefinition[] = [
   {
@@ -67,6 +76,10 @@ export class StudioSessionToolModule implements ToolModule {
     private readonly delegation?: LocalDelegation,
   ) {
     this.tools = delegation ? [...TOOLS, ...delegateTools] : TOOLS
+  }
+
+  onDisabled() {
+    this.coordinator.disableLocal()
   }
 
   isVisible(context?: ToolExecutionContext): boolean {
@@ -134,7 +147,8 @@ export class StudioSessionToolModule implements ToolModule {
       }
     }
 
-    if (!localCaller(context) || !context?.conversationId) {
+    const caller = localCaller(context)
+    if (!caller || !context?.conversationId) {
       return {
         requestId: '',
         ok: false,
@@ -143,6 +157,7 @@ export class StudioSessionToolModule implements ToolModule {
       }
     }
 
+    this.delegation?.check(caller)
     const trustedWorkspace = context.trustedWorkspace
     if (trustedWorkspace?.kind !== 'local' || !trustedWorkspace.rootPath) {
       return {
@@ -163,34 +178,15 @@ export class StudioSessionToolModule implements ToolModule {
       }
     }
 
-    const rawTitle = params['title']
-    if (rawTitle !== undefined && typeof rawTitle !== 'string') {
+    const parsed = newSessionSchema.safeParse(params)
+    if (!parsed.success)
       return {
         requestId: '',
         ok: false,
         code: 'INVALID_INPUT',
-        message: '参数 title 必须是字符串。',
+        message: '新建会话参数无效，项目与身份只由主进程指定',
       }
-    }
-    const rawPrompt = params['prompt']
-    if (rawPrompt !== undefined && typeof rawPrompt !== 'string') {
-      return {
-        requestId: '',
-        ok: false,
-        code: 'INVALID_INPUT',
-        message: '参数 prompt 必须是字符串。',
-      }
-    }
-    if (rawPrompt && rawPrompt.length > MAX_AGENT_OPEN_SESSION_PROMPT_CHARS) {
-      return {
-        requestId: '',
-        ok: false,
-        code: 'INVALID_INPUT',
-        message: `参数 prompt 不能超过 ${MAX_AGENT_OPEN_SESSION_PROMPT_CHARS} 个字符。`,
-      }
-    }
-
-    const rawHarness = params['harness']
+    const { title: rawTitle, prompt: rawPrompt, harness: rawHarness } = parsed.data
     let harness = undefined
     if (rawHarness !== undefined && rawHarness !== '') {
       harness = normalizeAgentOpenSessionHarness(rawHarness)

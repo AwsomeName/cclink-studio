@@ -60,6 +60,9 @@ interface AgentIpcDeps {
   resolveSessionView?: (
     response: import('../../shared/ipc/agent-session-view').SessionViewResponse,
   ) => void
+  resolveSessionList?: (
+    response: import('../../shared/ipc/agent-session-view').SessionListResponse,
+  ) => void
   resolveOpenSession?: (
     response: import('../../shared/ipc/agent-session-open').AgentOpenSessionResult,
   ) => void
@@ -102,6 +105,7 @@ function normalizeSendMessageInput(input: AgentSendMessageInput): AgentSendMessa
       : undefined
   return {
     message: input.message,
+    resendOf: input.resendOf,
     toolAccess: input.toolAccess,
     inputMode: input.inputMode,
     runtimeBinding: input.runtimeBinding,
@@ -398,7 +402,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
           ...(trustedWorkspaceRef.kind === 'local' || trustedWorkspaceRef.kind === 'global'
             ? { interactiveLocalMessage: true }
             : {}),
-          reviewUserMessages: [payload.message],
+          resendOf: payload.resendOf,
           runId: payload.runId,
           runtimeBinding: payload.runtimeBinding,
           ...(payload.modelId !== undefined ? { modelId: payload.modelId } : {}),
@@ -797,6 +801,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
 
   // 渲染进程回传「AI 新建会话」执行结果
   handle(agentIpc.resolveSessionView, (_event, response) => deps.resolveSessionView?.(response))
+  handle(agentIpc.resolveSessionList, (_event, response) => deps.resolveSessionList?.(response))
   handle(agentIpc.resolveOpenSession, (_event, response) => {
     deps.resolveOpenSession?.(response)
   })

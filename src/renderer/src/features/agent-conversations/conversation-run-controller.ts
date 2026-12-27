@@ -143,6 +143,7 @@ export interface ConversationRunController {
   ) => Promise<ConversationCommandResult>
   resumeHandoff: (
     text: string,
+    resendOf: string,
     images?: AgentImageAttachment[],
   ) => Promise<ConversationCommandResult>
   sendQueuedNow: (id: string, expectedRunId: string | null) => Promise<ConversationCommandResult>
@@ -183,7 +184,7 @@ export function createConversationRunController({
     queued?: QueuedAgentMessage
     selected?: boolean
     mode?: 'text-only-now' | ReadingScope | JournalEditScope
-    resume?: AgentImageAttachment[]
+    resume?: { resendOf: string; images: AgentImageAttachment[] }
   }
   const send = async (
     content: string,
@@ -220,7 +221,7 @@ export function createConversationRunController({
         : conversation.hubSource
     )
       return { status: 'failed', error: '研发资料或会话已变化，请核对后重新发送。' }
-    const images = resume ?? conversation.pendingImages ?? []
+    const images = resume?.images ?? conversation.pendingImages ?? []
     if (
       reading &&
       images.length &&
@@ -316,7 +317,8 @@ export function createConversationRunController({
 
     if (
       resume &&
-      (conversation.input ||
+      (conversation.lastRunId !== resume.resendOf ||
+        conversation.input ||
         conversation.loading ||
         conversation.queuedMessages?.length ||
         conversation.pendingImages?.length ||
@@ -519,6 +521,7 @@ export function createConversationRunController({
         },
         runId,
       )
+      if (resume) payload.resendOf = resume.resendOf
       if (noTools) payload.toolAccess = 'none'
       if (journalEdit) {
         const wsPath =
@@ -721,7 +724,8 @@ export function createConversationRunController({
   }
   return {
     send: (content, mode) => guardedSend(content, { mode }),
-    resumeHandoff: (text, images = []) => guardedSend(text, { resume: images }),
+    resumeHandoff: (text, resendOf, images = []) =>
+      guardedSend(text, { resume: { resendOf, images } }),
     sendQueued: (item) => guardedSend(item.content, { queued: item }),
     supplement: (content) => supplement(content),
     sendQueuedNow: async (id, expectedRunId) => {

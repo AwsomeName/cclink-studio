@@ -1,3 +1,4 @@
+import { DELEGATED_TURN_GUIDANCE } from '../runtime/local-delegation-guidance'
 import { AgyToolModule } from '../../mcp/modules/agy'
 import { delegateTools } from '../../mcp/modules/session/delegate'
 import * as commandSandbox from './owner-command-sandbox'
@@ -291,6 +292,20 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     queryMock.mockReset()
     queryMock.mockImplementation(() => createMockQuery())
   })
+
+  it.each(['own-login', 'studio-api-key'] as const)(
+    'keeps AskUserQuestion disabled for normal and delegated turns (%s)',
+    async (credentialMode) => {
+      const { backend } = createBackendFixture(undefined, '/workspace', undefined, {
+        credentialMode,
+      })
+      for (const message of ['普通对话', DELEGATED_TURN_GUIDANCE + '\n委派任务']) {
+        await backend.sendMessage(message)
+        await vi.waitFor(() => expect(backend.getStatus().connected).toBe(false))
+        expect(getLastQueryParams().options.disallowedTools).toContain('AskUserQuestion')
+      }
+    },
+  )
 
   it.each(['own-login', 'studio-api-key'] as const)(
     'includes delegation once in the visible tool table on start and resume (%s)',

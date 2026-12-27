@@ -224,7 +224,7 @@ export class DelegationWake {
         return
       }
       const text = [
-        '〔委派进展〕请先用对应的 read 工具读取每个结果，核验后再向用户汇总。审批和提问仅可由用户在子会话处理。',
+        '〔委派进展〕请先用对应的 read 工具读取每个结果，核验后再向用户汇总。审批卡和提问卡仅可由用户在子会话处理。',
         ...items.map(
           (w) =>
             (w.origin === 'local' ? 'studio' : 'codexhost') +
@@ -240,6 +240,7 @@ export class DelegationWake {
         caller.path,
         text,
         { runtimeBinding, configuration, modelId, skills, continuity },
+        { kind: 'wake' },
         '委派进展',
         undefined,
         {
@@ -261,6 +262,15 @@ export class DelegationWake {
     } finally {
       this.flushing.delete(parent)
       this.schedule(parent, retry)
+    }
+  }
+  disable(origin: Watch['origin']) {
+    const removed = [...this.watches.values()].filter((w) => w.origin === origin)
+    this.finish(removed, 'notified')
+    for (const parent of new Set(removed.map((w) => w.caller.id))) {
+      if (this.ready(parent).length) continue
+      clearTimeout(this.timers.get(parent))
+      this.timers.delete(parent)
     }
   }
   dispose() {

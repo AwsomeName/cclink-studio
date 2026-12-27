@@ -725,3 +725,18 @@ describe('conversation-run-controller', () => {
     expect(agentApi.compactConversation).not.toHaveBeenCalled()
   })
 })
+
+it('only resumes the expected last turn and never re-adds its text as a new message', async () => {
+  const { controller, store, agentApi } = createHarness(
+    createConversation({ input: '', lastRunId: 'quota' }),
+  )
+  expect(await controller.resumeHandoff('检查', 'old')).toMatchObject({ status: 'ignored' })
+  expect(agentApi.sendMessage).not.toHaveBeenCalled()
+  await controller.resumeHandoff('检查', 'quota')
+  expect(agentApi.sendMessage).toHaveBeenCalledWith(
+    'agent-1',
+    expect.objectContaining({ resendOf: 'quota', message: '检查' }),
+  )
+  expect(store.submitUserMessage).not.toHaveBeenCalled()
+  expect(store.addUserMessage).not.toHaveBeenCalled()
+})

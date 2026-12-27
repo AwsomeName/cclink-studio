@@ -251,6 +251,7 @@ export const agentSendMessageInputSchema = z.union([
       profileRef: agentProfileRefSchema.optional(),
       workspaceRef: workspaceRefSchema.optional(),
       continuity: agentContinuitySchema.optional(),
+      resendOf: boundedIdentifierSchema().optional(),
       reviewContext: boundedTextSchema(12_000).trim().min(1).optional(),
     })
     .strict(),
@@ -359,3 +360,26 @@ export const sessionViewResponseSchema = z.strictObject({
     .nullable(),
 })
 export type SessionViewResponse = z.infer<typeof sessionViewResponseSchema>
+
+// The list never carries conversation history, mounted resources or approval details.
+export const sessionListResponseSchema = z.strictObject({
+  requestId: z.string().uuid(),
+  sessions: z
+    .array(
+      sessionViewResponseSchema.shape.view
+        .unwrap()
+        .pick({
+          runtimeBinding: true,
+          busy: true,
+          waiting: true,
+          lastRunId: true,
+        })
+        .extend({
+          sessionId: z.string().min(1).max(512),
+          title: z.string().max(1024),
+          updatedAt: z.number().finite().nonnegative(),
+        }),
+    )
+    .max(10000),
+})
+export type SessionListResponse = z.infer<typeof sessionListResponseSchema>

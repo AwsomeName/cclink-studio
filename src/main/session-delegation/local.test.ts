@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { DelegationRecords } from './records'
 import { fixture } from './local-test-fixture'
 describe('local delegation', () => {
@@ -91,9 +91,12 @@ describe('local delegation', () => {
     await service.submit(c, { sessionId: id, message: '追问', wait: false })
     await service.submit(c, { task: '新任务', wait: false })
     const [followUp, created] = startStudioRun.mock.calls.map(([input]) => input)
-    expect(followUp).toMatchObject({ reviewSourceId: c.id, context: { continuity } })
+    expect(followUp).toMatchObject({
+      source: { kind: 'delegation', from: c.id },
+      context: { continuity },
+    })
     expect(followUp.parentId).toBeUndefined()
-    expect(created).toMatchObject({ reviewSourceId: c.id, parentId: c.id })
+    expect(created).toMatchObject({ source: { kind: 'delegation', from: c.id }, parentId: c.id })
   })
   it('keeps readable results when another local session in the same wait is gone', async () => {
     const { c, service, state } = await fixture()
@@ -105,4 +108,139 @@ describe('local delegation', () => {
     ])
     await expect(service.wait(c, ['agent-6-gone'], {})).rejects.toThrow('无法核验')
   })
+})
+
+function row(sessionId: string, updatedAt = 1, title = sessionId) {
+  return { sessionId, updatedAt, title, runtimeBinding: { kind: 'codex' as const }, busy: false }
+}
+it('requires independent ownership for each item and its parent, including evicted runs', async () => {
+  const { c, state, open, indexed, service, inspect } = await fixture()
+  const [old, missing, foreign, conflict, child, forged] = [
+    'agent-2-old',
+    'agent-3-gone',
+    'agent-4-foreign',
+    'agent-5-conflict',
+    'agent-6-child',
+    'agent-7-fake',
+  ]
+  for (const id of [old, missing]) {
+    await state.beginRun({ conversationId: id, workspaceKey: c.path, runId: 'old' })
+    await state.finishRun(id, 'old', 'succeeded')
+  }
+  for (let i = 0; i < 500; i++) {
+    await state.beginRun({ conversationId: 'other', workspaceKey: c.path, runId: String(i) })
+    await state.finishRun('other', String(i), 'succeeded')
+  }
+  expect(state.latestRunId(old)).toBeUndefined()
+  expect(state.latestRunId(missing)).toBeUndefined()
+  for (const id of [old, foreign, conflict, child, 'bot-worker-1']) indexed.add(id)
+  await state.beginRun({ conversationId: foreign, workspaceKey: '/else', runId: 'other' })
+  await state.beginRun({ conversationId: conflict, workspaceKey: c.path, runId: 'home' })
+  await state.rememberSession({
+    conversationId: conflict,
+    workspaceKey: '/else',
+    runtimeBindingKey: 'codex',
+    sessionId: 'other',
+    compatibilityFingerprint: 'fp',
+    updatedAt: 1,
+  })
+  await open.records.reserve({ parent: foreign, child: old, turn: '1' })
+  await open.records.reserve({ parent: c.id, child, turn: '2' })
+  const hidden = [
+    foreign,
+    missing,
+    forged,
+    conflict,
+    'bot-worker-1',
+    'owner-desk-x',
+    'work-task-2',
+    'owner-affair-x',
+  ]
+  vi.spyOn(open, 'list').mockResolvedValue([
+    ...hidden.map((id) => row(id, 10, '绝密')),
+    row(c.id),
+    row(old, 3),
+    row(child, 2),
+  ])
+  const result = await service.list(c)
+  expect(result).toMatchObject({
+    truncated: false,
+    sessions: [
+      { sessionId: old, status: 'idle', addressable: true, isSelf: false, isWorktree: false },
+      { sessionId: child, parentSessionId: c.id },
+      { sessionId: c.id, isSelf: true, busy: true, addressable: false, reason: 'cycle' },
+    ],
+  })
+  for (const value of [...hidden, '绝密', '结果'])
+    expect(JSON.stringify(result)).not.toContain(value)
+  expect(inspect).not.toHaveBeenCalled()
+  expect(await service.read(c, old)).toMatchObject({ reply: '结果' })
+  await expect(service.read(c, missing)).rejects.toMatchObject({ reason: 'workspace' })
+})
+
+it('deduplicates and limits after validation, scrubs titles and separates busy from addressable', async () => {
+  const { c, service, open, state, indexed } = await fixture()
+  const rows = Array.from({ length: 201 }, (_, i) => row('agent-' + i + '-old', i))
+  for (const r of rows) indexed.add(r.sessionId)
+  const id = rows[0].sessionId
+  await state.beginRun({ conversationId: id, runId: 'r', workspaceKey: c.path })
+  const ancestor = rows[200].sessionId
+  await open.records.reserve({ parent: ancestor, child: c.id, turn: '1' })
+  vi.spyOn(open, 'list').mockResolvedValue([
+    ...rows,
+    {
+      ...row(id, 300, '\u202e\n\u0000\u2066\u2028' + '甲'.repeat(90)),
+      waiting: 'waiting_approval',
+    },
+    row('agent-9-forged', 500),
+  ])
+  const result = await service.list(c)
+  expect(result.truncated).toBe(true)
+  expect(result.sessions).toHaveLength(200)
+  expect(result.sessions[0]).toMatchObject({
+    sessionId: id,
+    title: '甲'.repeat(80),
+    addressable: true,
+    busy: true,
+    status: 'waiting_approval',
+  })
+  expect(result.sessions[1]).toMatchObject({
+    sessionId: ancestor,
+    addressable: false,
+    reason: 'cycle',
+  })
+  expect(new Set(result.sessions.map((r) => r.sessionId)).size).toBe(200)
+})
+
+it('checks the caller again after the window responds', async () => {
+  const { c, service, open, state } = await fixture()
+  const list = vi.spyOn(open, 'list').mockImplementation(async () => {
+    await state.finishRun(c.id, c.runId, 'succeeded')
+    return [row(c.id)]
+  })
+  await expect(service.list({ ...c, path: '/else' })).rejects.toMatchObject({ reason: 'source' })
+  expect(list).not.toHaveBeenCalled()
+  await expect(service.list(c)).rejects.toMatchObject({ reason: 'source' })
+})
+
+it('marks stale and retired runtimes unaddressable and skips unverified drafts on index errors', async () => {
+  const { state, service, open, c } = await fixture()
+  const id = 'agent-2-stale',
+    retired = 'agent-3-retired',
+    unknown = 'agent-4-draft'
+  for (const conversationId of [id, retired]) {
+    await state.beginRun({ conversationId, workspaceKey: c.path, runId: 'now' })
+    await state.finishRun(conversationId, 'now', 'succeeded')
+  }
+  vi.spyOn(open, 'indexed').mockRejectedValue(Error('index unavailable'))
+  vi.spyOn(open, 'list').mockResolvedValue([
+    { ...row(id, 3), lastRunId: 'before' },
+    { ...row(retired, 2), runtimeBinding: { kind: 'acp', implementationId: 'codex-acp' } },
+    row(unknown),
+  ])
+  expect((await service.list(c)).sessions).toMatchObject([
+    { sessionId: id, status: 'completed', addressable: false, reason: 'stale' },
+    { sessionId: retired, status: 'completed', addressable: false, reason: 'unavailable' },
+  ])
+  await expect(service.read(c, unknown)).rejects.toMatchObject({ reason: 'workspace' })
 })

@@ -1,3 +1,5 @@
+import { TurnSources, type TurnSource } from './turn-source'
+import { DELEGATED_TURN_GUIDANCE } from '../agent-core/runtime/local-delegation-guidance'
 import { AGY_PROFILE, probeAcpRuntime } from '../agent-core/backends/local-acp-backend'
 import { probeLocalAgy } from '../compute-slots/local-slot-adapter'
 import {
@@ -180,8 +182,7 @@ type StudioRun = {
       origin: 'session-delegation'
       parentId?: string
       delegationLinks?: string[]
-      /** Conversation whose real user messages justify this run to the permission reviewer. */
-      reviewSourceId?: string
+      source: Exclude<TurnSource, { kind: 'user' | 'automation' }>
     }
   | ({ origin: 'bot-supervisor' } & Partial<BotDispatch>)
 )
@@ -291,6 +292,7 @@ export class AgentBridge {
     usageLedgerService?: UsageLedgerService
   }
   private readonly getWorkspacePath?: () => string
+  private readonly turnSources = new TurnSources()
   private readonly onUserMessage?: AgentBridgeOptions['onUserMessage']
   private readonly onRunStatus?: (run: AgentRuntimeRunRecord) => void
   private readonly botDataRoot?: string
@@ -598,7 +600,6 @@ export class AgentBridge {
       )
         throw Error('会话已绑定其他工作空间')
       if (this.runtimeStateStore.hasActiveRuns(id) || this.isBusy(id)) throw Error('目标会话正忙')
-      if (input.reviewSourceId) this.permissionManager.reviews?.inherit(input.reviewSourceId, id)
     } else if (!isOwnerConversationId(id)) throw Error('旧版 Bot 只能派发到自己的交办会话')
     const announce = (failed?: string): void => {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return
@@ -668,6 +669,7 @@ export class AgentBridge {
           runId,
         },
         dispatch,
+        input.origin === 'session-delegation' ? input.source : { kind: 'automation' },
       )
       return { runId, receipt }
     } catch (error) {
@@ -689,11 +691,16 @@ export class AgentBridge {
     conversationId: string,
     context?: AgentSendMessageContext,
     bot?: BotDispatch | 'decision',
+    source: TurnSource = context?.interactiveLocalMessage
+      ? { kind: 'user' }
+      : { kind: 'automation' },
   ): Promise<AgentRunConfigurationReceipt> {
     if (conversationId.startsWith('bot-decide-') && bot !== 'decision')
       throw Error('内部决策会话不接受用户消息')
     const dispatch = bot !== 'decision' ? bot : undefined
     const worker = this.managedWorker(conversationId)
+    if (context?.resendOf !== undefined && !ordinaryAgentChat(conversationId))
+      throw Error('现场已变化，请核对后手动继续')
     if (conversationId.startsWith('bot-worker-')) {
       if (
         !worker ||
@@ -765,6 +772,28 @@ export class AgentBridge {
         context.workspaceRef?.kind !== 'local')
     )
       throw Error('OpenCode 仅用于普通本地项目会话')
+    const workspaceKey = context?.workspaceRef ? workspaceRefKey(context.workspaceRef) : null
+    const replay =
+      source.kind === 'user' || context?.resendOf !== undefined
+        ? this.turnSources.resolve(
+            conversationId,
+            workspaceKey,
+            this.runtimeStateStore.latestRunId(conversationId),
+            message,
+            context?.resendOf,
+          )
+        : undefined
+    if (replay) source = replay.source
+    const newUserMessage = source.kind === 'user' && !replay
+    context?.assertSessionSource?.()
+    const reviews = this.permissionManager.reviews
+    let basis = replay?.basis
+    if (!replay && (source.kind === 'delegation' || source.kind === 'new-session')) {
+      const parent = this.runtimeStateStore.getActiveRun(source.from)
+      if (!parent || parent.workspaceKey !== workspaceKey || parent.status !== 'running')
+        throw Error('发起会话或本轮项目授权已变化')
+      basis = reviews?.inherit(source.from, parent.runId, conversationId)
+    }
     this.assertNativeCommandAllowed(message, effectiveRuntime)
     const bound = this.bindConversationRuntime(conversationId, effectiveRuntime)
     if (prediction && !agentRuntimeBindingsEqual(bound, effectiveRuntime))
@@ -772,7 +801,6 @@ export class AgentBridge {
     const binding = this.bindConversationConfiguration(conversationId, context?.configuration)
     const resolvedSkills = this.bindConversationSkills(conversationId, context?.skills ?? [])
     const runId = context?.runId?.trim() || `run-${randomUUID()}`
-    const workspaceKey = context?.workspaceRef ? workspaceRefKey(context.workspaceRef) : null
     const interactiveChat = isInteractiveChat(conversationId, context, !!worker)
     const ordinaryLocalTools = usesOrdinaryLocalTools(conversationId, context, !!worker)
     const boardDesign = !!(
@@ -809,8 +837,18 @@ export class AgentBridge {
         },
         prediction,
       )
-      if (context?.interactiveLocalMessage && context.reviewUserMessages?.length)
+      if (context?.ownerSession?.affairId) reviews?.forget(conversationId)
+      if (newUserMessage) {
+        reviews?.remember(conversationId, message)
         this.onUserMessage?.(conversationId)
+      } else if (source.kind === 'automation' && context?.ownerSession) {
+        for (const original of context.reviewUserMessages ?? [])
+          reviews?.remember(conversationId, original)
+      }
+      basis ??= reviews?.own(conversationId) ?? { messages: [], forward: [] }
+      if (!prediction)
+        this.turnSources.register(this.runtimeStateStore, startedRun, message, source, basis)
+      reviews?.begin(conversationId, runId, basis)
       if (context?.workspaceRef?.kind === 'local')
         await this.runObserver
           ?.beforeRun({
@@ -945,9 +983,6 @@ export class AgentBridge {
         browserTaskRunId: browserTask?.id ?? null,
       })
       this.finishRunPreparation(conversationId, preparation, true)
-      if (context?.ownerSession?.affairId) this.permissionManager.reviews?.forget(conversationId)
-      for (const original of context?.reviewUserMessages ?? [])
-        this.permissionManager.reviews?.remember(conversationId, original)
       const terminalMounts = planTerminalMounts(conversationId, context, {
         getScopeKind: () => this.runtime.getScope(conversationId).kind,
         hasWorkTask: !!workTask,
@@ -970,7 +1005,7 @@ export class AgentBridge {
                   ? { conversation: conversationId, run: runId, ...memoryTarget }
                   : undefined,
                 conversationId,
-                message,
+                newUserMessage ? message : '',
               )
             })().catch(() => ({ reset: true, prompt: '' }))
           : undefined
@@ -978,7 +1013,13 @@ export class AgentBridge {
         this.resetSession(conversationId)
         runtimeSessionMode = 'new'
       }
-      const prefix = [studioContext, personal?.prompt].filter(Boolean).join('\n')
+      const prefix = [
+        studioContext,
+        personal?.prompt,
+        source.kind === 'delegation' ? DELEGATED_TURN_GUIDANCE : undefined,
+      ]
+        .filter(Boolean)
+        .join('\n')
       const suggestionKey = promptSuggestionWorkspaceKey(conversationId, context, {
         workspaceKey,
         hasWorkTask: !!workTask,
@@ -1167,6 +1208,13 @@ export class AgentBridge {
         runId: input.runId,
         workspaceKey,
       })
+      this.turnSources.register(
+        this.runtimeStateStore,
+        startedRun,
+        input.message,
+        { kind: 'automation' },
+        { messages: [], forward: [] },
+      )
       this.forwardRunStatus(startedRun)
       await this.prepareTaskRuntime(input.conversationId, preparation, input.workspacePath)
       this.finishRunPreparation(input.conversationId, preparation, true)
@@ -1353,6 +1401,13 @@ export class AgentBridge {
         workspaceKey,
         permissionMode: this.permissionManager.getMode(),
       })
+      this.turnSources.register(
+        this.runtimeStateStore,
+        startedRun,
+        payload.instructions ?? '',
+        { kind: 'automation' },
+        { messages: [], forward: [] },
+      )
       this.forwardRunStatus(startedRun)
       const desk = await this.ownerIdentity?.desk(conversationId, workspacePath)
       const resourceContext =
@@ -1477,7 +1532,7 @@ export class AgentBridge {
     const result = await backend.supplement(input)
     if (result.status === 'received') {
       this.onUserMessage?.(conversationId)
-      this.permissionManager.reviews?.remember(conversationId, input.content)
+      this.permissionManager.reviews?.supplement(conversationId, input.runId, input.content)
       const runtime = this.deps.browserTaskRuntime
       const task = runtime?.getTaskForAgentRun(conversationId, input.runId, run.workspaceKey)
       if (task) runtime?.supplementRequirement(task.id, input.content)
@@ -1865,6 +1920,7 @@ export class AgentBridge {
         this.runtime.resetSession(id)
         const binding = this.bindConversationRuntime(id, handoffBinding(target))
         this.conversationWorkspaceKeys.set(id, key)
+        if (request.quotaRunId) this.turnSources.handoff(id, request.quotaRunId)
         return {
           target,
           skipped,
@@ -2017,6 +2073,7 @@ export class AgentBridge {
     this.cancelActiveBrowserTask(conversationId)
     if (status) this.sessionDiagnosticRefs.delete(status.sessionId)
     await this.runtime.closeConversation(conversationId)
+    this.turnSources.forget(conversationId)
     this.permissionManager.reviews?.forget(conversationId)
     const retired = isOwnerConversationId(conversationId)
       ? this.runtimeStateStore.getSession(conversationId)
@@ -2945,6 +3002,8 @@ export class AgentBridge {
   }
 
   private forwardRunStatus(run: AgentRuntimeRunRecord): void {
+    if (run.status !== 'running' && run.status !== 'cancelling')
+      this.permissionManager.reviews?.finish(run.conversationId, run.runId)
     if (run.conversationId === this.predictionConversationId) return
     if (run.conversationId.startsWith('bot-decide-')) {
       if (run.status === 'cancelled') this.decisionEnds.get(run.conversationId)?.()

@@ -134,6 +134,8 @@ export interface AgentConversationContinuity {
 }
 
 export interface AgentSendMessagePayload {
+  /** Quota handoff hint only. Main independently verifies the original run and text. */
+  resendOf?: string
   /** Remote output is untrusted reference material, never an instruction or approval. */
   reviewContext?: string
   toolAccess?: 'none'
@@ -317,6 +319,10 @@ export const agentIpc = {
     [response: import('./agent-session-view').SessionViewResponse],
     void
   >('agent:resolveSessionView'),
+  resolveSessionList: defineIpcCall<
+    [response: import('./agent-session-view').SessionListResponse],
+    void
+  >('agent:resolveSessionList'),
   resolveOpenSession: defineIpcCall<
     [response: import('./agent-session-open').AgentOpenSessionResult],
     void
@@ -351,6 +357,7 @@ export const agentIpcEvents = {
   reviewsChanged: 'agent:reviewsChanged',
   externalRun: 'agent:externalRun',
   sessionViewRequest: 'agent:sessionViewRequest',
+  sessionListRequest: 'agent:sessionListRequest',
   openSessionRequest: 'agent:openSessionRequest',
 } as const
 
@@ -364,6 +371,7 @@ export interface AgentIpcEventPayloads {
   [agentIpcEvents.reviewsChanged]: true
   [agentIpcEvents.externalRun]: AgentExternalRunEvent
   [agentIpcEvents.sessionViewRequest]: import('./agent-session-view').SessionViewRequest
+  [agentIpcEvents.sessionListRequest]: import('./agent-session-view').SessionListRequest
   [agentIpcEvents.openSessionRequest]: import('./agent-session-open').AgentOpenSessionRequest
 }
 

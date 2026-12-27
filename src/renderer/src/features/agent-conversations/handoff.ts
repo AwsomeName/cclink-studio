@@ -248,6 +248,7 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
     }
     const result = await createConversationRunController({ conversationId: id }).resumeHandoff(
       last.rawText,
+      record.runId,
       current.pendingImages,
     )
     if (result.status === 'ignored') store().addSystemMessage('现场已变化，请确认后手动继续。', id)

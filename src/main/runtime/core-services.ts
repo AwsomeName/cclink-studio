@@ -763,6 +763,11 @@ export async function bootstrapMainProcessServices(
       protectedRoots: [app.getPath('userData')],
     })
   const sessionOpenCoordinator = new SessionOpenCoordinator({
+    indexed: async (root, ids) => {
+      const owner = runtime.localIdentityService?.currentOwnerKey
+      if (!owner || !runtime.workspaceStateService) return new Set()
+      return runtime.workspaceStateService.indexedConversationIds(root, owner, ids)
+    },
     recordsFile: join(app.getPath('userData'), 'session-delegation.json'),
     enabled: (origin) =>
       runtime.toolHost?.isModuleEnabled(
@@ -2086,6 +2091,7 @@ export async function bootstrapMainProcessServices(
     getDefaultAgentRoleRef: () => runtime.settingsService!.getAll().defaultAgentRoleRef,
     permissionManager: runtime.permissionManager,
     resolveSessionView: (response) => runtime.sessionOpenCoordinator?.resolveSessionView(response),
+    resolveSessionList: (response) => runtime.sessionOpenCoordinator?.resolveSessionList(response),
     resolveOpenSession: (response) => runtime.sessionOpenCoordinator?.resolveOpenSession(response),
     getSettingsService: () => runtime.settingsService,
     getMcpClientMgr: () => runtime.mcpClientMgr,

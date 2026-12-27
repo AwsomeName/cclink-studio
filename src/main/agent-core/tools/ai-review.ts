@@ -76,10 +76,19 @@ ${JSON.stringify({ 用户原话: messages.length ? messages : '未提供', 工�
   }
 }
 
+export interface ReviewBasis {
+  messages: string[]
+  /** Only the current task may travel to the next hop. */
+  forward: string[]
+}
+
+const recentUnique = (items: string[]) => [...new Set([...items].reverse())].reverse().slice(-3)
+
 // Single main-process writer. Commit synchronously so cancellation cannot interleave
 // between the final signal check, atomic rename and authorization decision.
 export class AiReviews {
   private messages = new Map<string, string[]>()
+  private active = new Map<string, { run: string; basis: ReviewBasis }>()
   private pending = new Map<AbortController, { row: ReviewRow; runId?: string }>()
   private failed: ReviewRow[] = []
   constructor(
@@ -91,15 +100,38 @@ export class AiReviews {
     if (!message.trim()) return
     this.messages.set(id, [...(this.messages.get(id) ?? []), message].slice(-3))
   }
-  /** Delegated work is judged by what the user told its initiator, never by the Agent's task text. */
-  inherit(from: string, to: string) {
-    const own = this.messages.get(to) ?? []
-    const source = this.messages.get(from) ?? []
-    if (from === to || !source.length) return
-    this.messages.set(to, [...own.filter((m) => !source.includes(m)), ...source].slice(-3))
+  own(id: string): ReviewBasis {
+    const messages = [...(this.messages.get(id) ?? [])]
+    return { messages, forward: messages }
+  }
+  inherit(from: string, run: string, to: string): ReviewBasis {
+    const source = this.active.get(from)
+    const inherited = source?.run === run ? source.basis.forward.slice(-2) : []
+    return {
+      messages: recentUnique([...this.own(to).messages.slice(-1), ...inherited]),
+      forward: inherited,
+    }
+  }
+  begin(id: string, run: string, basis: ReviewBasis) {
+    this.active.set(id, { run, basis })
+  }
+  supplement(id: string, run: string, text: string) {
+    this.remember(id, text)
+    const current = this.active.get(id)
+    if (current?.run !== run) return
+    current.basis.messages = recentUnique([...current.basis.messages, text])
+    current.basis.forward = recentUnique([...current.basis.forward, text])
+  }
+  finish(id: string, run: string) {
+    if (this.active.get(id)?.run === run) this.active.delete(id)
   }
   forget(id: string) {
     this.messages.delete(id)
+    this.active.delete(id)
+  }
+  private effective(id: string, run?: string) {
+    const current = this.active.get(id)
+    return current && current.run === run ? current.basis.messages : this.own(id).messages
   }
   cancel(id?: string, run?: string) {
     for (const [controller, { row, runId }] of this.pending)
@@ -157,7 +189,7 @@ export class AiReviews {
     try {
       const verdict = await reviewOperation(
         input,
-        messages ?? this.messages.get(conversationId) ?? [],
+        messages ?? this.effective(conversationId, input.runId),
         this.request,
         controller,
       )

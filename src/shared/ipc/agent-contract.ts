@@ -18,6 +18,7 @@ import {
 } from './agent'
 import {
   sessionViewResponseSchema,
+  sessionListResponseSchema,
   supplementFields,
   agentCompactPayloadSchema,
   agentConversationConfigurationSchema,
@@ -285,6 +286,10 @@ export const agentIpcContracts = {
   resolveSessionView: bindIpcParser(agentIpc.resolveSessionView, (args) => {
     requireArgs(args, 1, agentIpc.resolveSessionView.channel)
     return ipcArgs(sessionViewResponseSchema.parse(args[0]))
+  }),
+  resolveSessionList: bindIpcParser(agentIpc.resolveSessionList, (args) => {
+    requireArgs(args, 1, agentIpc.resolveSessionList.channel)
+    return ipcArgs(sessionListResponseSchema.parse(args[0]))
   }),
   resolveOpenSession: bindIpcParser(agentIpc.resolveOpenSession, (args) => {
     requireArgs(args, 1, agentIpc.resolveOpenSession.channel)

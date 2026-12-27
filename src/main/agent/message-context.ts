@@ -17,6 +17,10 @@ import type { AgentRuntimeBinding } from '../../shared/agent-runtime'
 export interface AgentSendMessageContext {
   /** Main-issued only for an interactive message from the local workbench. */
   interactiveLocalMessage?: true
+  resendOf?: string
+  /** Recheck the initiating run / wake after asynchronous backend preparation. Main only. */
+  assertSessionSource?: () => void
+  /** Explicit originals supplied by OwnerRuntime for its own affair. */
   reviewUserMessages?: string[]
   /** Studio-owned task only. Never accepted from renderer IPC. */
   /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */

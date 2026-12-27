@@ -26,6 +26,7 @@ it('merges busy results into one wake and ignores duplicate and late terminal ev
   await vi.advanceTimersByTimeAsync(500)
   expect(startStudioRun).toHaveBeenCalledTimes(3)
   const wake = startStudioRun.mock.calls[2][0]
+  expect(wake.source).toEqual({ kind: 'wake' })
   expect(wake.conversationId).toBe(c.id)
   expect(wake.text).toContain(a.sessionId + ' completed')
   expect(wake.text).toContain(b.sessionId + ' failed')
@@ -229,4 +230,39 @@ it('carries history into a wake and polls a paused queue slowly', async () => {
   await vi.advanceTimersByTimeAsync(6_000)
   expect(startStudioRun).toHaveBeenCalledTimes(2)
   expect(startStudioRun.mock.calls[1][0].context.continuity).toEqual(continuity)
+})
+
+it('permanently cancels local watches, timers and waits while preserving remote delivery and v1', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'studio-disabled-'))
+  try {
+    const file = join(dir, 'records.json')
+    const { c, state, open, service, startStudioRun } = await fixture(file)
+    const first = await service.submit(c, { task: '检查', wait: false })
+    const second = await service.submit(c, { task: '等待', wait: false })
+    const subscribed = vi.spyOn(open, 'subscribe')
+    const waiting = service.wait(c, [second.sessionId], {})
+    await vi.waitFor(() => expect(subscribed).toHaveBeenCalled())
+    open.wake.run((await state.finishRun(first.sessionId, first.activeTurnId!, 'succeeded'))!)
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    open.disableLocal()
+    expect(await waiting).toMatchObject([{ actionHint: expect.stringContaining('取消') }])
+    open.wake.run((await state.finishRun(second.sessionId, second.activeTurnId!, 'succeeded'))!)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(startStudioRun).toHaveBeenCalledTimes(2)
+    await open.records.flush()
+    await new DelegationRecords(file).load()
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+      version: 1,
+      wakes: [{ outcome: 'notified' }, { outcome: 'notified' }],
+    })
+    await open.wake.track(c, 'remote', 'task', 'codexhost')
+    open.disableLocal()
+    open.wake.status('remote', 'task', 'completed')
+    await vi.advanceTimersByTimeAsync(500)
+    await vi.waitFor(() => expect(startStudioRun).toHaveBeenCalledTimes(3))
+    await open.records.flush()
+    open.dispose()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

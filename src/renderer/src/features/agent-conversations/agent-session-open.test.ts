@@ -3,6 +3,7 @@ import {
   applyAgentExternalRunToStore,
   applyAgentRunStatusToStore,
   localSessionView,
+  localSessionList,
 } from '../../bootstrap/use-agent-stream-events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef, remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./conversation-run-controller', () => ({
+  isConversationSendPending: () => false,
   createConversationRunController: () => ({
     send: mocks.send,
   }),
@@ -117,6 +119,48 @@ describe('handleAgentOpenSessionRequest', () => {
     expect(mocks.send).not.toHaveBeenCalled()
     expect(created.input).toBe('核查所有 @anthropic-ai/claude-agent-sdk 引用')
     expect(mocks.revealAgentChatAndFocus).toHaveBeenCalledTimes(1)
+  })
+
+  it('shares the ordinary local filter and exposes no messages or hidden metadata', () => {
+    const id = useAgentStore.getState().createConversation({
+      runtime: createConversationRuntimeForWorkspace(localRef),
+      runtimeBinding: { kind: 'codex' },
+    })
+    const base = useAgentStore.getState().conversations[id]
+    const patches: Partial<typeof base>[] = [
+      { archivedAt: 123 },
+      { managedBy: 'bot' },
+      { supervisorRef: { scope: 'project', taskId: 'task', stepId: 'step' } },
+      { hubSource: 'hub' },
+      { surface: 'workbench-tab' },
+      { runtime: createConversationRuntimeForWorkspace(remoteRef) },
+      { runtime: createConversationRuntimeForWorkspace(localWorkspaceRef('/other')) },
+      { runtimeBinding: undefined },
+    ]
+    const hidden = patches.map((patch, i) => ({
+      ...base,
+      id: 'agent-7-hidden' + i,
+      title: '绝密' + i,
+      ...patch,
+    }))
+    for (const special of ['owner-affair-1', 'owner-desk-1', 'bot-worker-x', 'work-task-1'])
+      hidden.push({ ...base, id: special, title: '绝密' })
+    useAgentStore.setState({
+      conversations: {
+        ...Object.fromEntries(hidden.map((c) => [c.id, c])),
+        [id]: { ...base, title: '普通' },
+      },
+    })
+    useAgentStore.getState().addUserMessage('隐藏正文', id)
+    const rows = localSessionList(localKey)
+    expect(rows).toMatchObject([{ sessionId: id, title: '普通' }])
+    expect(JSON.stringify(rows)).not.toMatch(/绝密|隐藏正文|reply|continuity|messages/)
+    for (const chat of hidden) {
+      expect(JSON.stringify(rows)).not.toContain(chat.id)
+      expect(
+        localSessionView({ requestId: 'view', conversationId: chat.id, workspacePath: localKey }),
+      ).toBeNull()
+    }
   })
 
   it.each([remoteRef, { kind: 'global' } as const, localWorkspaceRef('/tmp/other')])(

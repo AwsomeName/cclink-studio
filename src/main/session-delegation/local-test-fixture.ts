@@ -6,11 +6,11 @@ import { agentIpcEvents } from '../../shared/ipc/agent'
 import { createDefaultAgentConversationConfiguration } from '../../shared/agent-role'
 import { LocalDelegation } from './local'
 
-export async function fixture(recordsFile?: string) {
+export async function fixture(recordsFile?: string, path = '/workspace/demo') {
   const notify = vi.fn()
   const notifyRemoteWaiting = vi.fn()
   let sequence = 0
-  const c = { id: 'agent-1-source', runId: 'run-1', path: '/workspace/demo' }
+  const c = { id: 'agent-1-source', runId: 'run-1', path }
   const state = new AgentRuntimeStateStore()
   await state.beginRun({ conversationId: c.id, runId: c.runId, workspaceKey: c.path })
   const startStudioRun = vi.fn(async ({ conversationId, context }) => {
@@ -23,7 +23,9 @@ export async function fixture(recordsFile?: string) {
     run: await state.finishRun(id, runId, 'cancelled'),
   }))
   const bridge = () => ({ startStudioRun, abort }) as never
+  const indexed = new Set<string>()
   const open = new SessionOpenCoordinator({
+    indexed: async (_, ids) => new Set(ids.filter((id) => indexed.has(id))),
     state: () => state,
     notify,
     notifyRemoteWaiting,
@@ -34,6 +36,19 @@ export async function fixture(recordsFile?: string) {
         isDestroyed: () => false,
         webContents: {
           send: (channel: string, { requestId }: AgentOpenSessionRequest) => {
+            if (channel === agentIpcEvents.sessionListRequest)
+              open.resolveSessionList({
+                requestId,
+                sessions: [
+                  {
+                    sessionId: c.id,
+                    title: '本机',
+                    runtimeBinding: { kind: 'codex' },
+                    busy: true,
+                    updatedAt: 1,
+                  },
+                ],
+              })
             if (channel === agentIpcEvents.openSessionRequest)
               open.resolveOpenSession({ requestId, ok: true, sessionId: 'agent-' + requestId })
           },
@@ -49,5 +64,16 @@ export async function fixture(recordsFile?: string) {
     lastRunId: state.latestRunId(id),
   }))
   const service = new LocalDelegation(open.records, state, open, bridge)
-  return { c, open, service, state, inspect, startStudioRun, abort, notify, notifyRemoteWaiting }
+  return {
+    c,
+    open,
+    indexed,
+    service,
+    state,
+    inspect,
+    startStudioRun,
+    abort,
+    notify,
+    notifyRemoteWaiting,
+  }
 }

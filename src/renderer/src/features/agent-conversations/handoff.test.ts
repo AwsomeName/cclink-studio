@@ -84,6 +84,7 @@ it('consumes a terminal quota signal once and sends the exact unfinished request
   expect(handoff).toHaveBeenCalledTimes(1)
   expect(sendMessage).toHaveBeenCalledTimes(1)
   expect(sendMessage.mock.calls[0][1]).toMatchObject({
+    resendOf: run.runId,
     message: '保留中文，禁止改接口',
     runtimeBinding: { kind: 'claude-local' },
     sessionId: null,
