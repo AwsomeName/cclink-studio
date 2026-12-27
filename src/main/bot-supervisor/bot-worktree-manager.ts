@@ -90,7 +90,7 @@ export class BotWorktreeManager {
   }
 
   merge(root: string, tree: BotTree, revision: string, checkCurrent: () => void) {
-    return this.trees.applyReviewed(root, tree, revision, checkCurrent)
+    return this.trees.applyReviewedForBot(root, tree, revision, checkCurrent)
   }
 
   async verify(root: string, tree: BotTree | undefined, commands: string[], signal: AbortSignal) {

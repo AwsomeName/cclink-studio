@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import {
   chmod,
@@ -176,10 +176,16 @@ async function merged(root: string, head: string) {
 }
 
 // Compare and delete, never reset a branch that moved after inspection.
-async function deleteMergedBranch(root: string, branch: string, head: string) {
+async function deleteMergedBranch(root: string, branch: string, head: string, creator?: string) {
   const ref = 'refs/heads/' + branch
   if (!(await merged(root, head)) || (await registrations(root)).some((row) => row.branch === ref))
     return false
+  if (creator) {
+    // Git may have already unwound the checkout and its registration. Only
+    // this invocation's reflog identity proves ownership, even at identical HEAD.
+    const entry = await git(root, ['reflog', 'show', '-1', '--format=%H %ge', ref, '--'])
+    if (entry.trimEnd() !== head + ' ' + creator) return false
+  }
   await git(root, ['update-ref', '--no-deref', '-d', ref, head])
   return true
 }
@@ -324,6 +330,7 @@ export class WorkspaceWorktreeService {
   }
 
   private async checkPath(root: string, tree: WorktreeRef) {
+    if (tree.baseHead !== undefined) this.requireDisposable()
     const name = basename(tree.path)
     const { prefix, legacyCache } = this.policy
     if (
@@ -384,7 +391,8 @@ export class WorkspaceWorktreeService {
       prior?: ReviewedBaseline
     } = {},
   ): Promise<WorktreeRef> {
-    const { base = 'HEAD', branch, signal, prior } = options
+    const { base = 'HEAD', branch, signal } = options
+    const prior = options.prior && { ...options.prior }
     if (prior) this.requireDisposable()
     if (!base || base.length > 200 || invalidRevision.test(base)) throw Error('无效的 Git base')
     return locked(root, async () => {
@@ -403,16 +411,17 @@ export class WorkspaceWorktreeService {
         await git(root, ['check-ref-format', ref])
         if (await branchExists(root, branch)) throw Error('分支已存在，请换名')
       }
+      const creator = branch ? randomUUID() + '@worktree.invalid' : undefined
       const path = await mkdtemp(join(await this.parent(root), this.policy.prefix))
       let attached = false
       try {
-        await git(root, [
-          'worktree',
-          'add',
-          ...(branch ? ['-b', branch] : ['--detach']),
-          path,
-          commit,
-        ])
+        await git(
+          root,
+          ['worktree', 'add', ...(branch ? ['-b', branch] : ['--detach']), path, commit],
+          creator
+            ? { GIT_COMMITTER_NAME: 'CCLink Studio', GIT_COMMITTER_EMAIL: creator }
+            : undefined,
+        )
         attached = true
         signal?.throwIfAborted()
         const reviewed = prior
@@ -431,22 +440,29 @@ export class WorkspaceWorktreeService {
           ...(branch ? { branch } : {}),
         }
       } catch (error) {
-        const registration = (await registrations(root)).find((row) => row.path === path)
-        if (attached || registration) {
-          await git(root, [
-            'worktree',
-            'remove',
-            ...(this.policy.prefix === 'bot-worktree-' ? ['--force'] : []),
-            path,
-          ])
-        } else {
-          await rm(path, { recursive: true, force: true })
+        try {
+          if (attached || (await registrations(root)).some((row) => row.path === path)) {
+            await git(root, [
+              'worktree',
+              'remove',
+              ...(this.policy.prefix === 'bot-worktree-' ? ['--force'] : []),
+              path,
+            ])
+          } else {
+            await rm(path, { recursive: true, force: true })
+          }
+        } catch (cleanup) {
+          if (branch)
+            throw Error('创建失败，隔离目录未能回收，请核对分支 ' + branch, { cause: cleanup })
+          throw cleanup
         }
-        // A concurrent creator may have won -b after the preflight. Existence
-        // and a matching commit alone do not prove that we own that branch.
-        if (branch && (await branchExists(root, branch))) {
-          const created = attached || registration?.branch === 'refs/heads/' + branch
-          if (!created || !(await deleteMergedBranch(root, branch, commit).catch(() => false)))
+        if (branch) {
+          const exists = await branchExists(root, branch).catch(() => undefined)
+          if (
+            exists === undefined ||
+            (exists &&
+              !(await deleteMergedBranch(root, branch, commit, creator).catch(() => false)))
+          )
             throw Error('创建失败，保留分支 ' + branch, { cause: error })
         }
         throw error
@@ -540,13 +556,9 @@ export class WorkspaceWorktreeService {
     this.requireDisposable()
     const top = await git(source, ['rev-parse', '--show-toplevel']).catch(() => '')
     if (top.slice(0, -1) !== source) return
-    const files = await git(source, [
-      'ls-files',
-      '-z',
-      '--cached',
-      '--others',
-      '--exclude-standard',
-    ])
+    const files = await locked(source, () =>
+      git(source, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']),
+    )
     return new Set(files.split('\0'))
   }
 
@@ -582,9 +594,43 @@ export class WorkspaceWorktreeService {
     })
   }
 
-  async applyReviewed(root: string, tree: WorktreeRef, revision: string, checkCurrent: () => void) {
+  async applyReviewed(
+    root: string,
+    tree: WorktreeRef,
+    revision: string,
+    checkCurrent: () => void,
+  ): Promise<void> {
+    await this.applyPatch(root, tree, revision, checkCurrent, async () => {})
+  }
+
+  async applyReviewedForBot(
+    root: string,
+    tree: WorktreeRef,
+    revision: string,
+    checkCurrent: () => void,
+  ) {
+    this.requireDisposable()
+    return this.applyPatch(root, tree, revision, checkCurrent, async (target, scratch, file) => {
+      const env = { GIT_INDEX_FILE: join(scratch, 'approved.index') }
+      await git(root, ['read-tree', target.base], env)
+      await git(root, ['apply', '--cached', '--whitespace=nowarn', file], env)
+      const base = (await git(root, ['write-tree'], env)).trim()
+      // Keep the checkout anchor even if HEAD moved during review.
+      const head = target.baseHead ?? (await git(root, ['rev-parse', 'HEAD'])).trim()
+      return { head, base }
+    })
+  }
+
+  private async applyPatch<T>(
+    root: string,
+    tree: WorktreeRef,
+    revision: string,
+    checkCurrent: () => void,
+    prepare: (target: WorktreeRef, scratch: string, file: string) => Promise<T>,
+  ) {
+    const target = { ...tree }
     return locked(root, async () => {
-      const diff = await this.changes(root, tree)
+      const diff = await this.changes(root, target)
       if (revision !== diff.revision || !diff.files.length)
         throw Error('差异已变化或为空，请重新审阅')
       return this.withScratch(root, 'merge', async (scratch) => {
@@ -592,16 +638,10 @@ export class WorkspaceWorktreeService {
         await writeFile(file, diff.patch, { mode: 0o600, flag: 'wx' })
         try {
           await git(root, ['apply', '--check', '--whitespace=nowarn', file])
-          const env = { GIT_INDEX_FILE: join(scratch, 'approved.index') }
-          await git(root, ['read-tree', tree.base], env)
-          await git(root, ['apply', '--cached', '--whitespace=nowarn', file], env)
-          const base = (await git(root, ['write-tree'], env)).trim()
-          // A parallel commit during review belongs to the next checkout, not
-          // to this patch. Keep the original anchor paired with the new tree.
-          const head = tree.baseHead ?? (await git(root, ['rev-parse', 'HEAD'])).trim()
+          const result = await prepare(target, scratch, file)
           checkCurrent()
           await git(root, ['apply', '--whitespace=nowarn', file])
-          return { head, base }
+          return result
         } catch {
           throw Error('主工作区存在冲突或确认已失效，未强制覆盖，请重新审阅')
         }
@@ -611,6 +651,34 @@ export class WorkspaceWorktreeService {
 
   async inspect(root: string, tree: WorktreeRef): Promise<WorktreeState> {
     return (await this.inspectTree(root, tree)).state
+  }
+
+  private async hiddenChanges(root: string, path: string, head: string) {
+    // status trusts assume-unchanged (lowercase) and skip-worktree (S/s).
+    // A fresh HEAD index sees the actual files without altering the user's flags.
+    const entries = await git(path, ['ls-files', '-v', '-z'])
+    if (!/(?:^|\0)[a-zS] /.test(entries)) return []
+    return this.withScratch(root, 'index', async (scratch) => {
+      const env = { GIT_INDEX_FILE: join(scratch, 'index') }
+      const config = ['-c', 'core.ignoreStat=false', '-c', 'core.sparseCheckout=false']
+      await git(path, [...config, 'read-tree', head], env)
+      const names = await git(
+        path,
+        [
+          ...config,
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-renames',
+          '--name-only',
+          '-z',
+          head,
+          '--',
+        ],
+        env,
+      )
+      return names.split('\0').filter(Boolean)
+    })
   }
 
   private async inspectTree(root: string, tree: WorktreeRef) {
@@ -623,27 +691,38 @@ export class WorkspaceWorktreeService {
       merged: await merged(root, head),
       truncated: false,
     }
-    const status = await git(tree.path, [
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '--no-renames',
-      '--untracked-files=all',
-      '--ignored',
-      '--ignore-submodules=none',
-    ]).catch((error) => {
-      if (error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error
-      state.truncated = true
-      return ''
-    })
-    for (const row of status.split('\0')) {
-      if (!row) continue
-      if (state.dirty.length + state.ignored.length >= 1000) {
-        state.truncated = true
-        break
+    const overLimit = () => {
+      if (state.dirty.length + state.ignored.length >= 1000) state.truncated = true
+      return state.truncated
+    }
+    try {
+      const status = await git(tree.path, [
+        'status',
+        '--porcelain=v1',
+        '-z',
+        '--no-renames',
+        '--untracked-files=all',
+        '--ignored',
+        '--ignore-submodules=none',
+      ])
+      for (const row of status.split('\0')) {
+        if (!row) continue
+        if (overLimit()) break
+        const list = row.startsWith('!! ') ? state.ignored : state.dirty
+        list.push(row.slice(3))
       }
-      const list = row.startsWith('!! ') ? state.ignored : state.dirty
-      list.push(row.slice(3))
+      if (!state.truncated) {
+        const hidden = await this.hiddenChanges(root, tree.path, head)
+        const seen = new Set(state.dirty)
+        for (const path of hidden) {
+          if (seen.has(path)) continue
+          if (overLimit()) break
+          state.dirty.push(path)
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error
+      state.truncated = true
     }
     const removable =
       !occupied &&

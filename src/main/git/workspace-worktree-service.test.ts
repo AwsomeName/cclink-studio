@@ -234,6 +234,15 @@ test('rejects Bot-only inheritance, forced cleanup and missing-tree retirement u
   expect(git(root, 'branch', '--list', branch)).toBe('')
   const tree = await trees.create(root, { branch })
   put(tree.path, 'a', 'pending')
+  await expect(trees.gateInputs(tree.path)).rejects.toThrow('Bot')
+  await expect(trees.assertTree(root, { ...tree, baseHead: head })).rejects.toThrow('Bot')
+  await expect(trees.applyReviewedForBot(root, tree, '', () => {})).rejects.toThrow('Bot')
+  await expect(
+    service({ parent: async () => join(cache, 'other'), legacyCache: cache }).assertTree(
+      root,
+      tree,
+    ),
+  ).rejects.toThrow('失效')
   await expect(trees.removeDisposable(root, tree)).rejects.toThrow('Bot')
   await expect(service({ prefix: 'bot-worktree-' }).removeDisposable(root, tree)).rejects.toThrow()
   expect(read(tree.path, 'a')).toBe('pending')
@@ -329,6 +338,72 @@ test('rolls back only the new worktree and a still merged branch after cancellat
     expect(git(root, 'worktree', 'list')).not.toContain(cache)
   }
 })
+
+test('does not return a Bot baseline when applying a session patch', async ({ repo }) => {
+  const { root, trees } = repo
+  const tree = await trees.create(root, { branch })
+  expect(tree).not.toHaveProperty('baseHead')
+  put(tree.path, 'a', 'approved\n')
+  const { revision } = await trees.changes(root, tree)
+  const objects = git(root, 'count-objects')
+  await expect(trees.applyReviewed(root, tree, revision, () => {})).resolves.toBeUndefined()
+  expect(git(root, 'count-objects')).toBe(objects)
+  expect(read(root, 'a')).toBe('approved\n')
+})
+
+function failCheckout(root: string) {
+  put(root, '.gitattributes', 'a filter=broken\n')
+  git(root, 'add', '.gitattributes')
+  git(root, 'commit', '-qm', 'attributes')
+  git(root, 'config', 'filter.broken.required', 'true')
+  git(root, 'config', 'filter.broken.smudge', 'false')
+}
+
+test('rolls back a new branch when Git fails checkout and drops the registration', async ({
+  repo,
+}) => {
+  const { root, trees, cache } = repo
+  failCheckout(root)
+  await expect(trees.create(root, { branch })).rejects.toThrow(/smudge|filter/)
+  expect(git(root, 'worktree', 'list')).not.toContain(cache)
+  expect(readdirSync(cache)).toEqual([])
+  expect(git(root, 'branch', '--list', branch)).toBe('')
+})
+
+test('names and preserves the branch if a failed checkout left no ownership evidence', async ({
+  repo,
+}) => {
+  const { root, trees, cache } = repo
+  failCheckout(root)
+  git(root, 'config', 'core.logAllRefUpdates', 'false')
+  await expect(trees.create(root, { branch })).rejects.toThrow(branch)
+  expect(git(root, 'worktree', 'list')).not.toContain(cache)
+  expect(readdirSync(cache)).toEqual([])
+  expect(git(root, 'rev-parse', branch)).toBe(git(root, 'rev-parse', 'HEAD'))
+})
+
+for (const flag of ['assume-unchanged', 'skip-worktree'])
+  test(`detects edits hidden by --${flag} without changing the worktree index`, async ({
+    repo,
+  }) => {
+    const { root, trees } = repo
+    const tree = await trees.create(root, { branch })
+    git(tree.path, 'update-index', '--' + flag, 'a')
+    const marked = git(tree.path, 'ls-files', '-v')
+    expect((await trees.inspect(root, tree)).dirty).toEqual([])
+    put(tree.path, 'a', 'edit\n')
+    expect(git(tree.path, 'status', '--porcelain')).toBe('')
+    expect((await trees.changes(root, tree)).patch).toContain('+edit')
+    expect((await trees.snapshot(root, tree)).has('a')).toBe(true)
+    expect((await trees.inspect(root, tree)).dirty).toEqual(['a'])
+    expect(await trees.removeIf(root, tree, removeBoth)).toMatchObject({
+      state: { dirty: ['a'] },
+      directory: false,
+      branch: false,
+    })
+    expect(read(tree.path, 'a')).toBe('edit\n')
+    expect(git(tree.path, 'ls-files', '-v')).toBe(marked)
+  })
 
 test('reports tracked, untracked and ignored paths and refuses unsafe removal even when requested', async ({
   repo,
@@ -458,19 +533,25 @@ test('serializes Bot and session create, apply and removal from both a linked ch
     const [a, b] = await Promise.all([bot.create(root), session.create(linked, { branch })])
     put(a.path, 'a', 'reviewed\n')
     const { revision } = await service({ prefix: 'bot-worktree-' }).changes(root, a)
-    await Promise.all([
-      bot.applyReviewed(root, a, revision, () => {
+    const [prior, inputs] = await Promise.all([
+      bot.applyReviewedForBot(root, a, revision, () => {
         expect(active).toBe(1)
       }),
+      bot.gateInputs(a.path),
       session.removeIf(linked, b, () => {
         expect(active).toBe(1)
         return removeBoth()
       }),
     ])
+    expect(inputs?.has('a')).toBe(true)
     expect(read(root, 'a')).toBe('reviewed\n')
+    git(root, 'commit', '--allow-empty', '-qm', 'parallel')
+    const inherited = await bot.create(root, { prior })
+    expect(read(inherited.path, 'a')).toBe('reviewed\n')
+    await bot.removeDisposable(root, inherited)
     const c = await session.create(linked, { branch })
     await Promise.all([bot.removeDisposable(root, a), session.removeIf(linked, c, removeBoth)])
-    expect(completed).toBe(7)
+    expect(completed).toBe(10)
     expect(keys.size).toBe(1)
     expect([...keys][0]).toContain(realpathSync(join(root, '.git')))
     expect(readdirSync(cache)).toEqual([])
