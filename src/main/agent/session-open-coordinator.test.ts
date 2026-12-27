@@ -194,3 +194,41 @@ it('charges automatic windows before opening, exempts drafts, and preserves slot
     open.dispose()
   }
 })
+
+it('returns all reservations on synchronous window failure and timeout, ignoring a late response', async () => {
+  const state = new AgentRuntimeStateStore()
+  const request = {
+    workspaceKind: 'local',
+    workspaceKey: '/p',
+    sourceConversationId: 'agent-1-parent',
+    prompt: '任务',
+    send: true,
+    focus: false,
+  } as const
+  await state.beginRun({
+    conversationId: request.sourceConversationId,
+    runId: 'auto',
+    workspaceKey: request.workspaceKey,
+  })
+  let id = ''
+  const send = vi.fn((_: string, req: AgentOpenSessionRequest) => {
+    id = req.requestId
+  })
+  const getWindow = vi.fn(() => ({ isDestroyed: () => false, webContents: { send } }) as never)
+  const open = new SessionOpenCoordinator({ getWindow, state: () => state, timeoutMs: 5 })
+  const guard = open.wake.guard
+  guard.waking(request.sourceConversationId, 'auto')
+  try {
+    getWindow.mockImplementationOnce(() => {
+      throw Error('窗口退出')
+    })
+    await expect(open.requestOpenSession(request)).rejects.toThrow('窗口退出')
+    expect(await open.requestOpenSession(request)).toMatchObject({ ok: false, code: 'TIMEOUT' })
+    open.resolveOpenSession({ requestId: id, sessionId: 'agent-' + id, ok: true })
+    expect(guard['flights'].size).toBe(0)
+    expect(guard['scopes'].get(request.sourceConversationId)?.created.size).toBe(0)
+    expect(guard['scopes'].get(request.sourceConversationId)?.advances.size).toBe(0)
+  } finally {
+    open.dispose()
+  }
+})

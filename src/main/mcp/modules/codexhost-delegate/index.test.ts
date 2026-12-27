@@ -765,4 +765,41 @@ describe('CodexHostDelegateToolModule unified authorization regression', () => {
       }
     },
   )
+
+  it.each(['auto', 'strict', 'full'] as const)(
+    'blocks a ninth automatic creation before remote preview or approval in %s',
+    async (m) => {
+      const { open, c, state, service: local, notify } = await fixture()
+      try {
+        service.dispose()
+        mount(open.wake)
+        mode = m
+        const first = await local.submit(c, { task: '自动轮次', wait: false, watch: false })
+        const caller = { ...c, id: first.sessionId, runId: first.activeTurnId! }
+        const t = token({
+          conversationId: caller.id,
+          agentRunId: caller.runId,
+          trustedWorkspace: { kind: 'local', rootPath: c.path, workspaceKey: c.path },
+        })
+        for (let i = 0; i < 8; i++) {
+          const child = await local.submit(caller, { task: '任务', wait: false, watch: false })
+          open.wake.run((await state.finishRun(child.sessionId, child.activeTurnId!, 'succeeded'))!)
+        }
+        for (const reuseSession of [false, true]) {
+          expect(await call(t, 'delegate_start', { ...start, reuseSession })).toMatchObject({
+            ok: false,
+            code: 'CODEXHOST_DELEGATE_FAILED',
+            reason: 'fanout',
+          })
+        }
+        expect(cards).toHaveLength(0)
+        expect(remote.provider.listProjects).not.toHaveBeenCalled()
+        expect(remote.sessions.ensureMachineOnline).not.toHaveBeenCalled()
+        expect(remote.sessions.createSession).not.toHaveBeenCalled()
+        expect(notify).toHaveBeenCalledTimes(1)
+      } finally {
+        open.dispose()
+      }
+    },
+  )
 })

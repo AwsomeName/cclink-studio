@@ -12,6 +12,7 @@ import {
   MAX_DELEGATE_WAIT_MS,
   type CodexHostDelegationService,
 } from '../../../codexhost/codexhost-delegation-service'
+import { ToolPreviewRefusal } from '../../types'
 import type {
   ToolDefinition,
   ToolExecutionContext,
@@ -347,7 +348,22 @@ export class CodexHostDelegateToolModule implements ToolModule {
         describe: async () => {
           prepared.check()
           if (send && req.task) await this.service.requireCompleted(req.task.sessionId, caller)
+          const checkPreview = (reuse: boolean, id?: string) => {
+            try {
+              this.service.checkPreview(caller, req.id, reuse, id)
+            } catch (error) {
+              if (!(error instanceof DelegationRefusal)) throw error
+              throw new ToolPreviewRefusal({
+                ok: false,
+                code: 'CODEXHOST_DELEGATE_FAILED',
+                reason: error.reason,
+                message: error.message,
+              })
+            }
+          }
+          if (send) checkPreview(false, req.task?.sessionId)
           if (start) {
+            checkPreview(params.reuseSession === true)
             try {
               prepared.expected = await this.service.resolveStart(
                 req.id,
@@ -355,11 +371,12 @@ export class CodexHostDelegateToolModule implements ToolModule {
                 harness,
                 params.reuseSession === true,
                 caller,
-                { check: prepared.check, preview: true },
+                { check: prepared.check },
               )
             } catch {
               throw Error('无法核实唯一目标项目和运行时，请指定完整路径或单独申请查看项目列表')
             }
+            checkPreview(false, prepared.expected.sessionId)
           }
           prepared.check()
           const path =

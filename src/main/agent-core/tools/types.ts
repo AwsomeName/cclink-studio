@@ -187,6 +187,14 @@ export interface ToolExecutionContext {
   sessionEndSignal?: AbortSignal
 }
 
+// Preserve a module's structured business refusal during approval preview.
+// Throwing this can only terminate the call, never authorize execution.
+export class ToolPreviewRefusal extends Error {
+  constructor(readonly result: { ok: false; code: string; reason: string; message: string }) {
+    super(result.message)
+  }
+}
+
 export interface ToolExecutionPolicy {
   requireConfirmation: boolean
   /** Main-only, one call. The broker serializes personal decisions by target within a run. */

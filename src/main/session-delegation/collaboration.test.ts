@@ -158,3 +158,71 @@ it('does not permanently trip the circuit on a reservation that never starts', (
   reserve().confirm()
   expect(guard.reserve('a', 'wake')).toEqual({ refused: 'burst' })
 })
+
+it('rolls back provisional edges without losing concurrent charges or joining a refused target', () => {
+  const { guard, reserve } = setup()
+  reserve().confirm()
+  const attempt = guard.reserveRun('a', {
+    automatic: true,
+    target: 'b',
+    turn: 'new',
+    advance: 'reverse-send',
+  })
+  const other = guard.reserveRun('b', {
+    automatic: true,
+    target: 'c',
+    turn: 'live',
+    advance: 'reverse-send',
+  })
+  other.confirm()
+  const fourth = guard.reserve('c', 'wake')
+  if ('refused' in fourth) throw Error(fourth.refused)
+  fourth.confirm()
+  expect(guard.reserve('a', 'wake')).toEqual({ refused: 'burst' })
+  attempt.release()
+  expect(guard['scopes'].get('a')?.advances.size).toBe(1)
+  expect(guard['scopes'].get('c')?.advances.size).toBe(2)
+  reserve().confirm()
+  expect(() =>
+    guard.reserveRun('a', { automatic: true, target: 'b', advance: 'reverse-send' }),
+  ).toThrow('请用户')
+  guard.reset('a')
+  expect(guard['scopes'].get('b')?.advances.size).toBe(2)
+  expect(guard.automatic('c', 'live')).toBe(true)
+})
+
+it.each([
+  ['budget', 8, 40000],
+  ['burst', 3, 10000],
+] as const)(
+  'latches a confirmed %s overflow on merge even before a free automatic creation',
+  (reason, count, delay) => {
+    const guard = new CollaborationGuard()
+    for (let i = 0; i < count; i++) {
+      for (const id of ['a', 'b']) {
+        const r = guard.reserve(id, 'wake')
+        if ('refused' in r) throw Error(r.refused)
+        r.confirm()
+      }
+      vi.advanceTimersByTime(delay)
+    }
+    guard.merge('a', 'b')
+    vi.advanceTimersByTime(BURST_WINDOW_MS)
+    expect(() => guard.reserveRun('b', { automatic: true, create: true })).toThrow('请用户')
+    expect(guard.reserve('a', 'wake')).toEqual({ refused: reason })
+    guard.reserveRun('a', { automatic: false, create: true }).release()
+  },
+)
+
+it('reconnects transitive live waits when the old chain splits, regardless of edge order', () => {
+  const guard = new CollaborationGuard()
+  guard.merge('a', 'old')
+  guard.reset('old', [
+    ['c', 'd'],
+    ['b', 'c'],
+    ['a', 'b'],
+    ['unrelated', 'other'],
+  ])
+  expect(guard['scopes'].get('a')?.members).toEqual(new Set(['a', 'b', 'c', 'd']))
+  expect(guard['scopes'].has('unrelated')).toBe(false)
+})

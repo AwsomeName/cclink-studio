@@ -60,6 +60,8 @@ const MAX_COMMAND_OUTPUT_CHARS = 1500
 const MAX_TRACKED_SESSIONS = 500
 const DELEGATION_ORIGIN_TAG = '[CCLink Studio 跨主机任务]'
 
+type RemoteSlot = RunReservation & { submitting: boolean; accepted: boolean }
+
 interface Task extends TrackedDelegation {
   usage: CodexHostUsage
   turn: string
@@ -101,12 +103,14 @@ export interface CodexHostDelegationSessionsPort {
     listError?: string
   }>
   createSession(input: {
+    onAccepted?: () => void
     ref: RemoteWorkspaceRef
     harness: string
     text: string
     check?: (sessionId?: string) => void
   }): Promise<CodexHostSessionSummary & { turnId?: string }>
   sendMessage(input: {
+    onAccepted?: () => void
     sessionId: string
     text: string
     check?: (sessionId?: string) => void
@@ -758,20 +762,27 @@ export class CodexHostDelegationService {
     )
   }
 
+  private submissionAction(sessionId?: string) {
+    return sessionId
+      ? { target: remoteNode(sessionId), advance: 'reverse-send' as const }
+      : { create: true }
+  }
+
+  checkPreview(caller: Initiator, machineId: string, reuse: boolean, sessionId?: string) {
+    this.options.wake?.checkRemoteCaller(caller)
+    const unresolved = reuse && this.reusable(machineId, caller).length > 0
+    this.guard.checkAutomatic(caller, unresolved ? {} : this.submissionAction(sessionId))
+  }
+
   async resolveStart(
     machineId: string,
     project: string,
     harness: string | undefined,
     reuse: boolean | undefined,
     caller: Initiator,
-    options: { check(): void; preview?: boolean },
+    options: { check(): void },
   ) {
-    const workspacePath = await this.resolveProjectPath(
-      machineId,
-      project,
-      !!options.preview,
-      options.check,
-    )
+    const workspacePath = await this.resolveProjectPath(machineId, project, true, options.check)
     options.check()
     const runtime = await this.resolveHarness(machineId, harness, options.check)
     // Reuse only a thread for which this caller already received a result.
@@ -789,25 +800,35 @@ export class CodexHostDelegationService {
   }
 
   private reserveSubmission(input: Submission, sessionId?: string) {
-    const action = sessionId
-      ? { target: remoteNode(sessionId), advance: 'reverse-send' as const }
-      : { create: true }
-    const slot = this.guard.reserveFor(input.caller, action)
-    // Revocation can precede the receipt. Never retain the slot until a
-    // disconnected transport comes back; settle any charges on the receipt.
-    input.afterSubmit?.invalidated.addEventListener('abort', slot.end, { once: true })
+    const slot: RemoteSlot = {
+      ...this.guard.reserveFor(input.caller, this.submissionAction(sessionId)),
+      submitting: false,
+      accepted: false,
+    }
+    // Before dispatch there is nothing to charge. During dispatch release
+    // concurrency on revocation, but let the receipt settle consumption.
+    input.afterSubmit?.invalidated.addEventListener(
+      'abort',
+      () => {
+        if (slot.submitting) slot.end()
+        else slot.release()
+      },
+      { once: true },
+    )
     return slot
   }
 
   // A lost receipt consumes the advance/creation. Without a verified grant
   // there is no authorized turn to keep pinned or to poll for completion.
-  private failedSubmission(slot: RunReservation | undefined, error: unknown) {
+  private failedSubmission(slot: RemoteSlot | undefined, error: unknown) {
     if (!slot) return
     if (
-      error instanceof CodexHostSessionError &&
-      (error.code === 'DELIVERY_UNKNOWN' ||
-        error.code === 'THREAD_UNKNOWN' ||
-        error.delivery?.createdSessionId)
+      slot.submitting &&
+      (slot.accepted ||
+        (error instanceof CodexHostSessionError &&
+          ((error.code === 'DELIVERY_UNKNOWN' && !error.previousDeliveryUnknown) ||
+            error.code === 'THREAD_UNKNOWN' ||
+            error.delivery?.createdSessionId)))
     ) {
       slot.confirm()
       slot.end()
@@ -837,7 +858,7 @@ export class CodexHostDelegationService {
       throw Error('任务内容与申请不符，未发送')
     const wake = this.options.wake
     let release: (() => void) | undefined
-    let slot: RunReservation | undefined
+    let slot: RemoteSlot | undefined
     const check = (sessionId?: string) => {
       wake?.checkRemoteCaller(input.caller)
       this.assertMaySubmit(machine.id, input.signal)
@@ -853,9 +874,17 @@ export class CodexHostDelegationService {
           ? !!input.expected.sessionId
           : this.reusable(machine.id, input.caller).length > 0)
       if (!canReuse) slot = this.reserveSubmission(input)
-      release = sessions.pinMachine(machine.id)
-      await sessions.ensureMachineOnline(machine.id, { timeoutMs: 15_000, signal: input.signal })
-      check()
+      else
+        this.guard.checkAutomatic(
+          input.caller,
+          input.expected?.sessionId ? this.submissionAction(input.expected.sessionId) : {},
+        )
+      const connect = async () => {
+        release = sessions.pinMachine(machine.id)
+        await sessions.ensureMachineOnline(machine.id, { timeoutMs: 15_000, signal: input.signal })
+        check()
+      }
+      if (slot) await connect()
       const target = await this.resolveStart(
         machine.id,
         input.project,
@@ -868,14 +897,39 @@ export class CodexHostDelegationService {
         throw Error('项目、运行时或复用会话已变化，未执行')
       check()
       const { workspacePath, harness, sessionId, previousTurn } = target
+      // A real path verification may allocate a scope thread. Only run it
+      // for the exact admitted target, after the read-only resolution.
+      const verify = async () => {
+        const raw = input.project.trim()
+        if (!raw.startsWith('/') && raw !== '~' && !raw.startsWith('~/')) return
+        const actual = await this.resolveProjectPath(machine.id, raw, false, check)
+        check()
+        if (actual !== workspacePath) throw Error('项目目录已变化，未执行')
+      }
       if (sessionId) {
         const prior = this.owned(sessionId, input.caller)
         slot?.release()
-        return await this.submitExisting(prior, prompt, previousTurn!, input)
+        return await this.submitExisting(prior, prompt, previousTurn!, input, verify)
       }
       const ref = remoteRefFor(machine.id, workspacePath)
-      slot ??= this.reserveSubmission(input)
-      const created = await sessions.createSession({ ref, harness, text: prompt, check })
+      if (!slot) {
+        slot = this.reserveSubmission(input)
+        await connect()
+      }
+      await verify()
+      check()
+      slot.submitting = true
+      const submitted = slot
+      const created = await sessions.createSession({
+        ref,
+        harness,
+        text: prompt,
+        check,
+        onAccepted: () => {
+          submitted.accepted = true
+        },
+      })
+      slot.accepted = true
       const id = scopedSessionId(created.id) ? created.id : sessionKey(created)
       if (
         created.machineId !== machine.id ||
@@ -933,11 +987,12 @@ export class CodexHostDelegationService {
     message: string,
     previousTurn: string,
     input: Submission & { wait?: boolean; timeoutMs?: number },
+    verify?: () => Promise<void>,
   ) {
     const { sessions } = this.requirePorts()
     const wake = this.options.wake
     let release: (() => void) | undefined
-    let slot: RunReservation | undefined
+    let slot: RemoteSlot | undefined
     const check = () => {
       wake?.checkRemoteCaller(input.caller)
       input.check(meta.sessionId)
@@ -954,9 +1009,24 @@ export class CodexHostDelegationService {
       await this.requireCompleted(meta.sessionId, input.caller)
       check()
       slot ??= this.reserveSubmission(input, meta.sessionId)
+      if (verify) {
+        await verify()
+        check()
+      }
+      slot.submitting = true
+      const submitted = slot
       const receipt = await this.sendInFlightGuarded(meta.sessionId, () =>
-        sessions.sendMessage({ sessionId: meta.sessionId, text: message, check, previousTurn }),
+        sessions.sendMessage({
+          sessionId: meta.sessionId,
+          text: message,
+          check,
+          previousTurn,
+          onAccepted: () => {
+            submitted.accepted = true
+          },
+        }),
       )
+      slot.accepted = true
       return await this.followSubmitted(meta, receipt.turnId, message, input, slot)
     } catch (error) {
       this.failedSubmission(slot, error)
@@ -971,7 +1041,7 @@ export class CodexHostDelegationService {
     turnId: string | undefined,
     task: string,
     input: Submission & { wait?: boolean; timeoutMs?: number },
-    slot: RunReservation,
+    slot: RemoteSlot,
   ): Promise<DelegatedSessionSnapshot> {
     const { sessions } = this.requirePorts()
     const { caller } = input
@@ -997,6 +1067,7 @@ export class CodexHostDelegationService {
     }
     slot.bind(remoteNode(sessionId), turnId)
     slot.confirm()
+    slot.submitting = false
     const meta: Task = {
       ...facts,
       turn: turnId,

@@ -45,7 +45,7 @@ export interface RunReservation extends Reservation {
   bind(target: string, turn: string): void
   end(): void
 }
-type Flight = { parent: string; target?: string; turn?: string }
+type Flight = { parent: string; target?: string; turn?: string; pending: boolean }
 export const remoteNode = (id: string) => 'codexhost:' + id
 
 export class CollaborationGuard {
@@ -73,19 +73,71 @@ export class CollaborationGuard {
     return state
   }
 
-  merge(parent: string, target: string) {
-    const a = this.get(parent)
-    const b = this.get(target)
-    if (a === b) return
-    for (const id of b.members) {
-      a.members.add(id)
-      this.scopes.set(id, a)
-    }
+  private union(a: Scope, b: Scope) {
+    for (const id of b.members) a.members.add(id)
     for (const [id, event] of b.advances) a.advances.set(id, event)
     for (const id of b.created) a.created.add(id)
     for (const reason of b.notified) a.notified.add(reason)
     a.failures = Math.max(a.failures, b.failures)
     a.stopped ??= b.stopped
+  }
+
+  // Include the proposed edge and all concurrent admissions when checking
+  // limits, but only a confirmed submission may permanently join two chains.
+  private projected(parent: string, target?: string) {
+    const base = this.get(parent)
+    let view = base
+    const include = (id: string) => {
+      const other = this.scopes.get(id)
+      if (view.members.has(id)) return
+      if (view === base) {
+        view = {
+          ...base,
+          members: new Set(base.members),
+          advances: new Map(base.advances),
+          created: new Set(base.created),
+          notified: new Set(base.notified),
+        }
+      }
+      if (other) this.union(view, other)
+      else view.members.add(id)
+    }
+    if (target) include(target)
+    let size
+    do {
+      size = view.members.size
+      for (const f of this.flights) {
+        if (!f.pending || !f.target) continue
+        if (view.members.has(f.parent)) include(f.target)
+        if (view.members.has(f.target)) include(f.parent)
+      }
+    } while (size !== view.members.size)
+    return view
+  }
+
+  merge(parent: string, target: string) {
+    const a = this.get(parent)
+    const b = this.get(target)
+    if (a === b) return
+    this.union(a, b)
+    for (const id of b.members) this.scopes.set(id, a)
+    this.latchOverflow(a)
+  }
+
+  private limit(state: Scope, charging: boolean, confirmedOnly = false) {
+    const now = Date.now()
+    const events = [...state.advances.values()].filter(
+      (e) => !confirmedOnly || e.state === 'confirmed',
+    )
+    const next = charging ? 1 : 0
+    if (events.length + next > MAX_AUTO_ADVANCES) return 'budget'
+    if (events.filter((e) => now - e.at < BURST_WINDOW_MS).length + next > MAX_ADVANCES_PER_WINDOW)
+      return 'burst'
+    return undefined
+  }
+
+  private latchOverflow(state: Scope) {
+    state.stopped ??= this.limit(state, false, true)
   }
 
   notifyOnce(id: string, reason: Refusal) {
@@ -101,24 +153,15 @@ export class CollaborationGuard {
     batch: Batch = 'neutral',
   ): Reservation | { refused: Exclude<Refusal, 'fanout'> } {
     const state = this.get(scope)
-    const before = state.advances.size
+    const view = this.projected(scope)
+    const before = view.advances.size
     const entry: AdvanceEvent = { id: randomUUID(), at: Date.now(), kind, batch, state: 'reserved' }
-    const recent = [...state.advances.values()].filter((e) => entry.at - e.at < BURST_WINDOW_MS)
     if (batch === 'failed' && state.failures + 1 >= MAX_CONSECUTIVE_FAILED_BATCHES)
       state.stopped ??= 'circuit'
-    // Reservations block concurrent admissions. Only actual consumption
-    // can latch a stop: an in-progress launch may still roll back.
-    const limit =
-      before >= MAX_AUTO_ADVANCES
-        ? 'budget'
-        : recent.length >= MAX_ADVANCES_PER_WINDOW
-          ? 'burst'
-          : undefined
-    if (limit) {
-      const events = limit === 'budget' ? [...state.advances.values()] : recent
-      const max = limit === 'budget' ? MAX_AUTO_ADVANCES : MAX_ADVANCES_PER_WINDOW
-      if (events.filter((e) => e.state === 'confirmed').length >= max) state.stopped ??= limit
-    }
+    // A temporary reservation may still roll back. Only confirmed events
+    // in this chain can latch a stop until the next user message.
+    state.stopped ??= this.limit(state, true, true)
+    const limit = view.stopped ?? this.limit(view, true)
     const log = (outcome: string) =>
       console.info('[SessionDelegation]', {
         parent: scope,
@@ -139,7 +182,11 @@ export class CollaborationGuard {
         if (settled) return
         settled = true
         entry.state = 'confirmed'
-        if (this.scopes.get(scope)?.advances.has(entry.id)) this.finished(scope, batch)
+        const current = this.scopes.get(scope)
+        if (current?.advances.has(entry.id)) {
+          this.finished(scope, batch)
+          this.latchOverflow(current)
+        }
         log('confirmed')
       },
       release: () => {
@@ -152,7 +199,7 @@ export class CollaborationGuard {
   }
 
   pendingFailure(scope: string) {
-    return [...this.get(scope).advances.values()].some(
+    return [...this.projected(scope).advances.values()].some(
       (e) => e.state === 'reserved' && e.batch === 'failed',
     )
   }
@@ -180,12 +227,24 @@ export class CollaborationGuard {
     for (const f of this.flights) if (f.target === id && f.turn === turn) this.flights.delete(f)
   }
 
-  reserveFor({ id, runId, path }: Initiator, input: RunAdmission, replay = false) {
-    try {
-      return this.reserveRun(id, {
+  reserveFor(caller: Initiator, input: RunAdmission, replay = false) {
+    return this.withNotification(caller, () =>
+      this.reserveRun(caller.id, {
         ...input,
-        automatic: replay || this.automatic(id, runId),
-      })
+        automatic: replay || this.automatic(caller.id, caller.runId),
+      }),
+    )
+  }
+
+  // Automatic limits known before a remote preview must not cause a probe.
+  checkAutomatic(caller: Initiator, input: RunAdmission) {
+    if (!this.automatic(caller.id, caller.runId)) return
+    this.withNotification(caller, () => this.checkRun(caller.id, { ...input, automatic: true }))
+  }
+
+  private withNotification<T>({ id, runId, path }: Initiator, action: () => T) {
+    try {
+      return action()
     } catch (error) {
       if (error instanceof DelegationRefusal) {
         const reason = error.reason
@@ -204,47 +263,51 @@ export class CollaborationGuard {
     }
   }
 
-  reserveRun(parent: string, input: RunAdmission & { automatic: boolean }): RunReservation {
-    const { target, turn, automatic } = input
-    if (target && !input.create) this.merge(parent, target)
-    const state = this.get(parent)
-    const created = automatic && input.create ? randomUUID() : undefined
-    const active = [...this.flights].filter((f) => state.members.has(f.parent)).length
+  private checkRun(parent: string, input: RunAdmission & { automatic: boolean }) {
+    const view = this.projected(parent, input.target)
+    const active = [...this.flights].filter((f) => view.members.has(f.parent)).length
     if (active >= MAX_IN_FLIGHT)
       throw new DelegationRefusal('fanout', '同时运行的委派已达上限，请等待已有任务结束。')
-    if (created && state.created.size >= MAX_AUTO_CREATED)
+    if (!input.automatic) return
+    if (input.create && view.created.size >= MAX_AUTO_CREATED)
       throw new DelegationRefusal('fanout', '自动新建会话已达上限，请用户发一条消息后继续。')
+    const state = this.get(parent)
+    state.stopped ??= this.limit(state, !!input.advance, true)
+    const refusal = state.stopped ?? view.stopped ?? this.limit(view, !!input.advance)
+    if (refusal) throw new DelegationRefusal(refusal, '自动推进已暂停，请用户发一条消息后继续。')
+  }
+
+  reserveRun(parent: string, input: RunAdmission & { automatic: boolean }): RunReservation {
+    this.checkRun(parent, input)
+    const { target, turn, automatic } = input
+    const state = this.get(parent)
+    const created = automatic && input.create ? randomUUID() : undefined
     const advance = automatic && input.advance ? this.reserve(parent, input.advance) : undefined
-    const refusal = advance && 'refused' in advance ? advance.refused : state.stopped
-    if (automatic && refusal)
-      throw new DelegationRefusal(refusal, '自动推进已暂停，请用户发一条消息后继续。')
-    if (target && input.create) this.merge(parent, target)
-    const flight = { parent, target, turn }
+    if (advance && 'refused' in advance)
+      throw new DelegationRefusal(advance.refused, '自动推进已暂停，请用户发一条消息后继续。')
+    const flight = { parent, target, turn, pending: true }
     if (created) state.created.add(created)
     this.flights.add(flight)
     let settled = false
     return {
       bind: (id, run) => {
         if (settled || !this.flights.has(flight)) return
-        this.merge(parent, id)
         flight.target = id
         flight.turn = run
       },
       confirm: () => {
         if (settled) return
         settled = true
-        if (advance && 'confirm' in advance) advance.confirm()
+        flight.pending = false
+        if (flight.target) this.merge(parent, flight.target)
+        advance?.confirm()
       },
       release: () => {
         if (settled) return
         settled = true
-        if (advance && 'release' in advance) advance.release()
+        advance?.release()
         const current = this.scopes.get(parent)
         if (created) current?.created.delete(created)
-        if (target && input.create && current && this.scopes.get(target) === current) {
-          current.members.delete(target)
-          this.scopes.delete(target)
-        }
         this.flights.delete(flight)
       },
       end: () => {
@@ -254,12 +317,22 @@ export class CollaborationGuard {
   }
 
   reset(scope: string, edges: Iterable<[string, string]> = []) {
-    const old = this.scopes.get(scope)
-    if (!old) return
+    // Follow waits off pending targets too, without clearing their independent history.
+    const connected = new Set(this.projected(scope).members)
+    const old = this.get(scope)
     for (const id of old.members) this.scopes.delete(id)
-    for (const { parent, target } of this.flights)
-      if (target && old.members.has(parent)) this.merge(parent, target)
-    for (const [parent, target] of edges)
-      if (old.members.has(parent) || old.members.has(target)) this.merge(parent, target)
+    // Rebuild only live components touching the old chain. Waits may
+    // extend across several previously independent chains in either order.
+    const live = [...edges]
+    for (const f of this.flights) if (!f.pending && f.target) live.push([f.parent, f.target])
+    let size
+    do {
+      size = connected.size
+      for (const [parent, target] of live) {
+        if (!connected.has(parent) && !connected.has(target)) continue
+        this.merge(parent, target)
+        for (const id of this.get(parent).members) connected.add(id)
+      }
+    } while (size !== connected.size)
   }
 }

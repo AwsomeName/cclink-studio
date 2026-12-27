@@ -3493,6 +3493,7 @@ describe('CodexHostSessionService', () => {
     const blocked = send()
     await expect(blocked).rejects.toMatchObject({ code: 'DELIVERY_UNKNOWN' })
     await expect(blocked).rejects.not.toHaveProperty('delivery.pendingMessageId')
+    await expect(blocked).rejects.toMatchObject({ previousDeliveryUnknown: true })
     expect(client.chat).toHaveBeenCalledOnce()
     const receipt = (clientId: string) => ({
       cursor: { epoch: 'e' },

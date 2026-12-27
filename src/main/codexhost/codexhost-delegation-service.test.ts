@@ -1146,3 +1146,152 @@ it('returns a pending slot immediately when revoked during connection and never 
     open.dispose()
   }
 })
+
+it('keeps path resolution read-only until reuse or fallback creation has a slot', async () => {
+  const { open, c, service: local, state } = await fixture()
+  const { service, provider, sessions, views } = createHarness({ wake: open.wake })
+  const first = await local.submit(c, { task: '开始', wait: false, watch: false })
+  const caller = { ...c, id: first.sessionId, runId: first.activeTurnId! }
+  const start = (project: string, reuseSession = true) =>
+    service.startTask({
+      ...authorized,
+      caller,
+      host: MAC_B,
+      project,
+      task: '继续',
+      wait: false,
+      reuseSession,
+    })
+  const path = '/demo'
+  try {
+    const { sessionId } = await start(path, false)
+    const view = views.get(sessionId)!
+    view.activeTurnId = undefined
+    view.turns[0].state = 'completed'
+    await service.readSessionSnapshot({ caller, sessionId })
+    for (let i = 0; i < 7; i++) {
+      const child = await local.submit(caller, { task: '工作', wait: false, watch: false })
+      open.wake.run((await state.finishRun(child.sessionId, child.activeTurnId!, 'succeeded'))!)
+    }
+    provider.prepareOpen.mockClear()
+    await expect(start('/another')).rejects.toMatchObject({ reason: 'fanout' })
+    expect(provider.prepareOpen.mock.calls).toEqual([
+      [MAC_B, '/another', undefined, true, expect.any(Function)],
+    ])
+    expect(sessions.ensureMachineOnline).toHaveBeenCalledOnce()
+    expect(sessions.createSession).toHaveBeenCalledOnce()
+    expect((await start(path)).sessionId).toBe(sessionId)
+    expect(provider.prepareOpen).toHaveBeenLastCalledWith(
+      MAC_B,
+      path,
+      undefined,
+      false,
+      expect.any(Function),
+    )
+    expect(sessions.sendMessage).toHaveBeenCalledOnce()
+  } finally {
+    service.dispose()
+    open.dispose()
+  }
+})
+
+it('charges a lost receipt once and refunds a resend blocked by that earlier receipt', async () => {
+  const { open, c } = await fixture()
+  const { service, sessions, views } = createHarness({ wake: open.wake })
+  const guard = open.wake.guard
+  guard.waking(c.id, c.runId)
+  try {
+    const { sessionId } = await service.startTask({
+      ...authorized,
+      caller: c,
+      host: MAC_B,
+      project: 'cclink-studio',
+      task: '开始',
+      wait: false,
+    })
+    const view = views.get(sessionId)!
+    view.activeTurnId = undefined
+    view.turns[0].state = 'completed'
+    await service.readSessionSnapshot({ caller: c, sessionId })
+    const send = () =>
+      service.sendFollowUp({ ...authorized, caller: c, sessionId, message: '继续', wait: false })
+    vi.mocked(sessions.sendMessage)
+      .mockRejectedValueOnce(
+        new CodexHostSessionError('DELIVERY_UNKNOWN', '回执丢失', { pendingMessageId: 'id' }),
+      )
+      .mockRejectedValueOnce(
+        new CodexHostSessionError('DELIVERY_UNKNOWN', '上次未确认，本次未发送', undefined, true),
+      )
+    await expect(send()).rejects.toThrow('回执丢失')
+    await expect(send()).rejects.toThrow('上次未确认')
+    expect(guard['scopes'].get(c.id)?.advances.size).toBe(1)
+    expect(guard['flights'].size).toBe(0)
+    vi.mocked(sessions.createSession).mockRejectedValueOnce(
+      new CodexHostSessionError('THREAD_UNKNOWN', '创建结果不明'),
+    )
+    await expect(
+      service.startTask({
+        ...authorized,
+        caller: c,
+        host: MAC_B,
+        project: 'cclink-studio',
+        task: '继续',
+        wait: false,
+      }),
+    ).rejects.toThrow('创建结果不明')
+    expect(guard['scopes'].get(c.id)?.created.size).toBe(2)
+    expect(guard['flights'].size).toBe(0)
+  } finally {
+    service.dispose()
+    open.dispose()
+  }
+})
+
+it('keeps the creation charge on a post-receipt error but frees it immediately on pre-submit revocation', async () => {
+  const { open, c } = await fixture()
+  const { service, sessions } = createHarness({ wake: open.wake })
+  const guard = open.wake.guard
+  guard.waking(c.id, c.runId)
+  const request = service.request(c, { host: MAC_B })
+  let resume!: () => void
+  const online = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  const start = () =>
+    service.startTask({
+      ...authorized,
+      caller: c,
+      host: MAC_B,
+      project: 'cclink-studio',
+      task: '准备',
+      wait: false,
+      check: request.check,
+      signal: request.signal,
+      afterSubmit: request.afterSubmit,
+    })
+  try {
+    vi.mocked(sessions.createSession).mockImplementationOnce(async ({ onAccepted }) => {
+      onAccepted?.()
+      throw Error('本地登记失败')
+    })
+    await expect(start()).rejects.toThrow('本地登记失败')
+    const scope = guard['scopes'].get(c.id)!
+    expect(scope.created.size).toBe(1)
+    expect(guard['flights'].size).toBe(0)
+    vi.mocked(sessions.ensureMachineOnline).mockReturnValueOnce(online)
+    const pending = start()
+    expect(scope.created.size).toBe(2)
+    service.accessChanged(MAC_B, c.id)
+    expect(scope.created.size).toBe(1)
+    expect(guard['flights'].size).toBe(0)
+    resume()
+    await expect(pending).rejects.toThrow('取消')
+    expect(scope.created.size).toBe(1)
+    expect(sessions.createSession).toHaveBeenCalledOnce()
+  } finally {
+    resume()
+    request.dispose()
+    service.dispose()
+    open.dispose()
+  }
+})

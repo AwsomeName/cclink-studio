@@ -1237,3 +1237,31 @@ it('defers a concurrent second failure in the same chain until the first deliver
     open.dispose()
   }
 })
+
+it('holds a slot through wait timeout and cancellation, releasing once on the exact terminal event', async () => {
+  const { open, c, state, service, abort } = await fixture()
+  try {
+    const waiting = service.submit(c, { task: '任务', watch: false, timeoutMs: 1000 })
+    await vi.advanceTimersByTimeAsync(1100)
+    const result = await waiting
+    expect(result.actionHint).toContain('超时')
+    const { sessionId, activeTurnId } = result
+    const launch = () => service.submit(c, { task: '工作', wait: false, watch: false })
+    await Promise.all(Array.from({ length: 7 }, launch))
+    await expect(launch()).rejects.toMatchObject({ reason: 'fanout' })
+    abort.mockImplementationOnce(async (id, turn) => ({
+      accepted: true,
+      run: await state.markCancelling(id, turn),
+    }))
+    await service.interrupt(c, sessionId)
+    open.wake.run(state.getRun(sessionId, activeTurnId!)!)
+    await expect(launch()).rejects.toMatchObject({ reason: 'fanout' })
+    const terminal = (await state.finishRun(sessionId, activeTurnId!, 'cancelled'))!
+    open.wake.run(terminal)
+    expect((await launch()).status).toBe('running')
+    open.wake.run(terminal)
+    await expect(launch()).rejects.toMatchObject({ reason: 'fanout' })
+  } finally {
+    open.dispose()
+  }
+})

@@ -22,6 +22,7 @@ import type { ExternalTool } from '../../mcp/external-session'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
+import { ToolPreviewRefusal } from './types.js'
 import type { ToolModule, ToolDefinition, ToolAnnotations, ToolExecutionContext } from './types.js'
 import { canUseTool } from './run-access'
 import { commandReport, isWorkspaceCommand, type WorkspaceCommandResult } from './workspace-command'
@@ -773,6 +774,8 @@ export class McpToolHost {
         content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       }
     } catch (err) {
+      if (err instanceof ToolPreviewRefusal)
+        return { content: [{ type: 'text' as const, text: JSON.stringify(err.result) }] }
       if (command) {
         const message = err instanceof Error ? err.message : ''
         const reason =

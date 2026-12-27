@@ -281,6 +281,8 @@ export class CodexHostSessionError extends Error {
       | 'UNATTENDED',
     message: string,
     readonly delivery?: { createdSessionId?: string; pendingMessageId?: string },
+    /** Main-process only. An earlier lost receipt blocked this call before submission. */
+    readonly previousDeliveryUnknown = false,
   ) {
     super(message)
   }
@@ -1201,6 +1203,7 @@ export class CodexHostSessionService {
   }
 
   async createSession(input: {
+    onAccepted?: () => void
     check?: (sessionId?: string) => void
     purpose?: 'create-home'
     ref: RemoteWorkspaceRef
@@ -1276,6 +1279,8 @@ export class CodexHostSessionService {
         )
       throw failure
     })
+    // Creation already counts even if local validation or persistence fails.
+    input.onAccepted?.()
     const threadId = text(record(started['thread'])['id'])
     if (!threadId)
       throw new CodexHostSessionError(
@@ -1872,6 +1877,7 @@ export class CodexHostSessionService {
   }
 
   async sendMessage(input: {
+    onAccepted?: () => void
     check?: (sessionId?: string) => void
     previousTurn?: string
     sessionId: string
@@ -1895,6 +1901,8 @@ export class CodexHostSessionService {
       throw new CodexHostSessionError(
         'DELIVERY_UNKNOWN',
         '上一条消息送达待核对，本条未发送，请先核对原会话',
+        undefined,
+        true,
       )
     if (runtime.switchingModel)
       throw new CodexHostSessionError('STALE', '正在切换模型，请确认结果后再发送')
@@ -1942,6 +1950,7 @@ export class CodexHostSessionService {
     } finally {
       runtime.submitting = false
     }
+    input.onAccepted?.()
     this.options.store.touch(sessionKey(session))
     const key = sessionKey(session)
     if (this.options.store.withNotes(session).seenTurnId === undefined)

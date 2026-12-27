@@ -266,10 +266,13 @@ export class SessionOpenCoordinator {
       create: true,
       advance: delegation ? undefined : 'new-session',
     })
-    const result = await this.open(input, requestId).catch((error) => {
+    let result: AgentOpenSessionResult
+    try {
+      result = await this.open(input, requestId)
+    } catch (error) {
       slot.release()
       throw error
-    })
+    }
     if (!result.ok) {
       slot.release()
       return result
