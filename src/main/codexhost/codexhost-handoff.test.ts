@@ -6,7 +6,7 @@ import { handoffOf, historyPage } from './codexhost-handoff'
 import { sessionKey } from './codexhost-session-key'
 import { CodexHostSessionService } from './codexhost-session-service'
 import { CodexHostSessionStore } from './codexhost-session-store'
-import type { CodexHostClient } from './codexhost-client'
+import { CodexHostError, type CodexHostClient } from './codexhost-client'
 import { CodexHostThreadDirectory } from './codexhost-thread-directory'
 
 const target = {
@@ -71,9 +71,12 @@ it.each([
   'full',
   'empty-native',
   'lost',
+  'after-write',
+  'many',
   'changed',
   'wrong-project',
   'revoke',
+  'regrant',
   'approval',
   'mismatch',
 ])('checks before and after the single write (%s)', async (mode) => {
@@ -101,7 +104,9 @@ it.each([
     modelProvider: nativeTarget ? 'openai' : 'codexhost',
     preview: '',
   }
-  let failRead = nativeTarget
+  let failRead = nativeTarget || mode === 'after-write'
+  const more =
+    mode === 'many' ? Array.from({ length: 10 }, (_, i) => ({ ...next, id: 'other-' + i })) : []
   const handoff = {
     ...data,
     ...(nativeTarget ? { sourceHarnessId: 'claude-code', targetHarnessId: 'codex' } : {}),
@@ -111,7 +116,7 @@ it.each([
     omittedTurns: 0,
   }
   const chat = vi.fn(async () => {
-    if (mode === 'lost') throw Error('timeout')
+    if (mode === 'lost' || mode === 'many') throw Error('timeout')
     return { threadId: 'next', handoff }
   })
   const client = {
@@ -132,19 +137,31 @@ it.each([
         case 'codexhost/harness/inspect':
           return { status: 'ready' }
         case 'thread/list':
-          return { data: chat.mock.calls.length && !nativeTarget ? [next, source] : [source] }
+          return {
+            data: chat.mock.calls.length && !nativeTarget ? [next, ...more, source] : [source],
+          }
         case 'thread/read':
           if (params.threadId === 'next' && failRead) {
             failRead = false
+            if (mode === 'after-write')
+              throw new CodexHostError('remote-error', 'inspect', { rpcCode: -32602 })
             throw Error('read interrupted')
           }
-          return { thread: params.threadId === 'next' ? next : source }
+          return {
+            thread:
+              params.threadId === 'next'
+                ? next
+                : (more.find((row) => row.id === params.threadId) ?? source),
+          }
         case 'codexhost/thread/ownership/list':
           return {
-            threads: [{ threadId: nativeTarget ? source.id : 'next', harnessId: 'claude-code' }],
+            threads: [
+              { threadId: nativeTarget ? source.id : 'next', harnessId: 'claude-code' },
+              ...more.map(({ id }) => ({ threadId: id, harnessId: 'claude-code' })),
+            ],
           }
         case 'codexhost/thread/inspect':
-          return params.threadId === 'next'
+          return params.threadId === 'next' || params.threadId === 'other-9'
             ? {
                 harnessId: nativeTarget ? 'codex' : 'claude-code',
                 handoff: mode === 'mismatch' ? { ...handoff, sourceThreadId: 'foreign' } : handoff,
@@ -156,6 +173,10 @@ it.each([
     },
     snapshot: async (id: string) => {
       if (mode === 'revoke') store.setChatEnabled(machine, false)
+      if (mode === 'regrant') {
+        service.setChatEnabled(machine, false)
+        service.setChatEnabled(machine, true)
+      }
       return {
         thread: id === 'next' ? next : source,
         cursor: { epoch: 'e' },
@@ -167,7 +188,8 @@ it.each([
   }
   const service = new CodexHostSessionService({
     store,
-    permissionMode: () => (mode === 'full' ? 'full' : 'strict'),
+    permissionMode: () =>
+      ['full', 'many', 'lost', 'after-write'].includes(mode) ? 'full' : 'strict',
     connections: {
       list: () => [],
       get: () => ({
@@ -211,10 +233,19 @@ it.each([
       await expect(
         service.sendMessage({ sessionId: sessionKey(result), text: 'next' }),
       ).rejects.toMatchObject({ code: 'UNATTENDED' })
-    } else if (nativeTarget || mode === 'lost' || mode === 'mismatch') {
+    } else if (nativeTarget || ['lost', 'mismatch', 'many', 'after-write'].includes(mode)) {
       await expect(service.handoff(input)).rejects.toMatchObject({ code: 'HANDOFF_UNKNOWN' })
       await expect(service.handoff(input)).rejects.toMatchObject({ code: 'HANDOFF_UNKNOWN' })
-      expect(await service.reconcileHandoff(sessionId)).toHaveLength(mode === 'mismatch' ? 0 : 1)
+      if (mode === 'many') {
+        await expect(service.reconcileHandoff(sessionId)).rejects.toThrow('候选较多')
+        await expect(service.handoff(input)).rejects.toMatchObject({ code: 'HANDOFF_UNKNOWN' })
+      }
+      const matches = await service.reconcileHandoff(sessionId)
+      expect(matches).toHaveLength(mode === 'many' ? 2 : mode === 'mismatch' ? 0 : 1)
+      for (const match of matches) {
+        if (mode === 'many' || mode === 'lost' || mode === 'after-write')
+          expect(service['coversFollowUps'](match)).toBe(mode === 'after-write')
+      }
     } else {
       await expect(service.handoff(input)).rejects.toThrow()
       expect(chat).not.toHaveBeenCalled()

@@ -5,7 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentModelCatalog, AgentRuntimeModelCatalog } from '@shared/agent-model'
 import { AgentComposerToolbarView, useComposerMenu } from './AgentComposerToolbar'
 import { buildLocalModelControl, type AgentComposerModelControl } from './agent-model-picker'
-import { useRuntimeModelStore } from './runtime-model-store'
+import { useSettingsStore } from '../../stores/settings-store'
+import {
+  saveLocalModelDefault,
+  codexHostModelCatalogKey,
+  invalidateCodexHostModels,
+  useRuntimeModelStore,
+} from './runtime-model-store'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 function ToolbarHarness({ model }: { model: AgentComposerModelControl }) {
@@ -437,5 +443,219 @@ describe('AgentModelPicker in AgentComposerToolbarView', () => {
     expect(onSelect).toHaveBeenCalledWith('gpt-5.4')
     // Returning false keeps the dialog open so the user sees the error banner.
     expect(document.querySelector('.agent-model-picker-surface')).not.toBeNull()
+  })
+
+  const ready = (id: string): AgentModelCatalog => ({
+    runtimeKey: 'codex',
+    status: 'ready',
+    fetchedAt: 1,
+    defaultModelId: id,
+    models: [{ id, displayName: id }],
+  })
+  const trigger = () =>
+    container.querySelector<HTMLButtonElement>('[data-agent-action="modelPicker"]')!
+  const picks = () => [...document.querySelectorAll<HTMLButtonElement>('.agent-model-picker-pick')]
+  const control = (patch: Partial<AgentComposerModelControl> = {}): AgentComposerModelControl => ({
+    catalogKey: 'remote',
+    runtimeLabel: 'Mac · Codex',
+    effectiveModelId: 'x',
+    running: false,
+    isExistingSession: true,
+    canFollowToolDefault: 'when-default-known',
+    loadCatalog: async () => ready('x'),
+    onSelectConversationModel: vi.fn(),
+    ...patch,
+  })
+
+  it('serializes local defaults across runtimes and recovers after a failed write', async () => {
+    const initial = useSettingsStore.getState()
+    const update = vi
+      .fn<typeof initial.updateSettings>()
+      .mockResolvedValueOnce(false)
+      .mockImplementation(async (patch) => {
+        useSettingsStore.setState({ settings: { ...initial.settings, ...patch } })
+        return true
+      })
+    try {
+      useSettingsStore.setState({ updateSettings: update })
+      expect(await saveLocalModelDefault('codex', 'bad')).toBe(false)
+      await Promise.all([saveLocalModelDefault('codex', 'x'), saveLocalModelDefault('agy', 'y')])
+      expect(useSettingsStore.getState().settings.defaultRuntimeModels).toEqual({
+        codex: 'x',
+        agy: 'y',
+      })
+      await saveLocalModelDefault('codex', null)
+      expect(useSettingsStore.getState().settings.defaultRuntimeModels).toEqual({ agy: 'y' })
+    } finally {
+      useSettingsStore.setState(initial, true)
+    }
+  })
+
+  it('joins forced refreshes, discards superseded results and fences pending versions', async () => {
+    const state = useRuntimeModelStore.getState
+    const { load, syncCatalogVersion } = state()
+    let done!: (result: AgentModelCatalog) => void
+    const slow = vi.fn(
+      () =>
+        new Promise<AgentModelCatalog>((resolve) => {
+          done = resolve
+        }),
+    )
+    const fast = vi.fn(async () => ready('fresh'))
+    syncCatalogVersion('k', '1')
+    const old = load('k', slow)
+    const same = load('k', slow)
+    const fresh = load('k', fast, true)
+    const forced = load('k', fast, true)
+    await Promise.all([fresh, forced])
+    done(ready('old'))
+    expect(await Promise.all([old, same])).toEqual([null, null])
+    expect(slow).toHaveBeenCalledTimes(1)
+    expect(fast).toHaveBeenCalledTimes(1)
+    expect(state().catalogs.k).toEqual(ready('fresh'))
+    const pending = load('k', slow, true)
+    const reader = load('k', fast)
+    await Promise.resolve()
+    syncCatalogVersion('k', '2')
+    done(ready('expired'))
+    expect(await Promise.all([pending, reader])).toEqual([null, null])
+    expect(state().catalogs.k).toBeUndefined()
+    expect(state().loading.k).toBeUndefined()
+    await load('k', fast)
+    syncCatalogVersion('k', undefined)
+    expect(state().catalogs.k).toBeUndefined()
+  })
+
+  it('isolates Host cwd and invalidates ready and pending entries only on that machine', async () => {
+    const ref = {
+      kind: 'remote',
+      transport: 'codexhost',
+      workspaceId: 'w',
+      endpointId: 'mac',
+      path: '/a',
+    } as const
+    const first = codexHostModelCatalogKey(ref, 'codex')
+    const second = codexHostModelCatalogKey({ ...ref, path: '/b' }, 'codex')
+    const other = codexHostModelCatalogKey({ ...ref, endpointId: 'mac2' }, 'codex')
+    expect(first).not.toBe(second)
+    const { load } = useRuntimeModelStore.getState()
+    await load(first, async () => ready('a'))
+    await load(other, async () => ready('other'))
+    const pending = load(second, async () => ready('b'))
+    invalidateCodexHostModels('mac')
+    await pending
+    expect(useRuntimeModelStore.getState().catalogs).toEqual({ [other]: ready('other') })
+  })
+
+  it('settles a null refresh without spinning, then retries when reopened', async () => {
+    const loadCatalog = vi
+      .fn<() => Promise<AgentModelCatalog | null>>()
+      .mockResolvedValueOnce(ready('old'))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(ready('new'))
+    await act(async () => root.render(<ToolbarHarness model={control({ loadCatalog })} />))
+    await act(async () => trigger().click())
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('.agent-model-picker-refresh')!.click(),
+    )
+    expect(loadCatalog).toHaveBeenCalledTimes(2)
+    expect(document.body.textContent).toContain('目录暂不可用')
+    expect(picks()).toHaveLength(0)
+    await act(async () => trigger().click())
+    await act(async () => trigger().click())
+    expect(loadCatalog).toHaveBeenCalledTimes(3)
+    expect(picks().at(-1)?.textContent).toContain('new')
+  })
+
+  it('checks only the known default, selects its concrete ID and restores keyboard focus', async () => {
+    const select = vi.fn()
+    await act(async () =>
+      root.render(
+        <ToolbarHarness
+          model={control({
+            onSelectConversationModel: select,
+            running: true,
+            runtimeLabel: 'Mac'.repeat(100),
+          })}
+        />,
+      ),
+    )
+    await act(async () => trigger().click())
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    expect(document.activeElement).toBe(document.querySelector('.agent-model-picker-surface'))
+    expect(document.querySelector('.agent-model-picker-slot')?.getAttribute('title')).toBe(
+      'Mac'.repeat(100),
+    )
+    expect(document.querySelectorAll('.agent-model-picker-row.selected')).toHaveLength(1)
+    expect(picks()[0].closest('.selected')).toBeTruthy()
+    expect(document.body.textContent).toContain('若主机拒绝切换')
+    await act(async () => picks()[0].click())
+    expect(select).toHaveBeenCalledWith('x')
+    expect(document.activeElement).toBe(trigger())
+  })
+
+  it('disables existing-session switches only and never treats an unknown model as default', async () => {
+    const model = control({
+      effectiveModelId: null,
+      loadCatalog: async () => ({ ...ready('x'), supportsLiveSwitch: false }),
+    })
+    await act(async () => root.render(<ToolbarHarness model={model} />))
+    expect(trigger().textContent).toContain('模型未知')
+    await act(async () => trigger().click())
+    expect(picks()).toHaveLength(2)
+    expect(picks().every((button) => button.disabled)).toBe(true)
+    expect(document.querySelector('.agent-model-picker-row.selected')).toBeNull()
+    await act(async () =>
+      root.render(
+        <ToolbarHarness
+          model={{ ...model, isExistingSession: false, canFollowToolDefault: true }}
+        />,
+      ),
+    )
+    await act(async () => picks()[0].click())
+    expect(model.onSelectConversationModel).toHaveBeenCalledWith(null)
+  })
+
+  it('guards double clicks, late receipts and errors across targets and menu lifetimes', async () => {
+    let finish!: () => void
+    const select = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve
+          }),
+      )
+      .mockRejectedValueOnce(new Error('拒绝切换'))
+      .mockReturnValueOnce(false)
+    const render = (targetKey: string, disabled = false) =>
+      act(async () =>
+        root.render(
+          <ToolbarHarness
+            model={control({ targetKey, disabled, onSelectConversationModel: select })}
+          />,
+        ),
+      )
+    await render('a')
+    await act(async () => trigger().click())
+    await act(async () => {
+      picks()[1].click()
+      picks()[0].click()
+    })
+    expect(select).toHaveBeenCalledTimes(1)
+    await render('b')
+    expect(picks()).toHaveLength(0)
+    await act(async () => trigger().click())
+    await act(async () => finish())
+    expect(picks()).toHaveLength(2)
+    await act(async () => picks()[1].click())
+    expect(document.querySelector('[role=alert]')?.textContent).toBe('拒绝切换')
+    await act(async () => trigger().click())
+    await act(async () => trigger().click())
+    expect(document.querySelector('[role=alert]')).toBeNull()
+    await act(async () => picks()[1].click())
+    expect(picks()).toHaveLength(2)
+    await render('b', true)
+    expect(picks()).toHaveLength(0)
   })
 })

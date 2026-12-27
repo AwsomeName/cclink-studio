@@ -105,13 +105,19 @@ it.each([true, false])(
         )
         expect(send().disabled).toBe(true)
         expect(container.textContent).toContain('请在算力位中重新确认')
-        // Full access needs no acknowledgement at all.
+        // A permission change cannot confirm an unverified AI on the user's behalf.
         const settings = useSettingsStore.getState().settings
         await act(async () =>
           useSettingsStore.setState({ settings: { ...settings, permissionMode: 'full' } }),
         )
+        expect(send().disabled).toBe(true)
+        await click('[data-agent-action="runtime"]')
+        await click('[data-runtime-option="cursor-cli"]')
+        await click('.handoff-actions button:last-child')
         expect(send().disabled).toBe(false)
+        expect(createSession).not.toHaveBeenCalled()
         await act(async () => useSettingsStore.setState({ settings }))
+        expect(send().disabled).toBe(true)
         await click('[data-agent-action="runtime"]')
         await click('[data-runtime-option="cursor-cli"]')
         await click('.handoff-actions button:last-child')

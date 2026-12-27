@@ -18,7 +18,11 @@ import { useCclinkStore } from '../../stores/cclink-store'
 import * as attachments from '../../features/agent-conversations/image-attachments'
 import { cancelImageImport } from '../../features/agent-conversations/image-import-jobs'
 import { withPastedText } from '../../features/agent-conversations/pasted-text'
-import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
+import { useRuntimeModelStore } from '../../features/agent-composer/runtime-model-store'
+import {
+  stagePendingHostHarness,
+  useCodexHostSessionStore,
+} from '../../features/codexhost-workspace/codexhost-session-store'
 import { composerCommandTarget } from '../../features/shortcuts/use-shortcut-router'
 import { remoteAgentComposerKey } from '../../features/cclink-remote/remote-message-queue-state'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
@@ -1637,4 +1641,190 @@ it('runs a CodexHost reply code block into a remote terminal tab and shows confi
     useTabStore.setState({ tabs: prevTabs })
     useTerminalStore.setState(prevTerminal, true)
   }
+})
+
+const modelTrigger = () =>
+  host.querySelector<HTMLButtonElement>('[data-agent-action="modelPicker"]')!
+async function pickHostModel(id: string) {
+  await act(async () => modelTrigger().click())
+  const option = [...document.querySelectorAll<HTMLButtonElement>('.agent-model-picker-pick')].find(
+    (button) => button.querySelector('strong')?.textContent === id,
+  )
+  expect(option).toBeTruthy()
+  await act(async () => option!.click())
+}
+
+function hostModelApi() {
+  useRuntimeModelStore.getState().invalidate()
+  const current: Record<string, string> = { a: 'original', b: 'other' }
+  const selectModel = vi.fn(
+    async ({ model }: { model: string }): Promise<unknown> => ok({ effectiveModel: model }),
+  )
+  const option = { id: 'claude-code', name: 'Claude Code', ready: true, verified: true }
+  Object.assign(window.cclinkStudio.codexHostWorkspace, {
+    selectModel,
+    listSessions: async () =>
+      ok({
+        machineName: 'Mac',
+        link: 'online',
+        chatEnabled: true,
+        sessions: [summary('a'), summary('b')],
+        harnesses: [option],
+      }),
+    listModels: async () =>
+      ok({
+        status: 'ready',
+        runtimeKey: 'codex',
+        fetchedAt: 1,
+        defaultModelId: 'base',
+        models: ['base', 'chosen', 'original', 'other', 'web'].map((id) => ({
+          id,
+          displayName: id,
+        })),
+      }),
+    readSession: async ({ sessionId }: { sessionId: string }) =>
+      ok({
+        session: summary(sessionId),
+        link: 'online',
+        epoch: 'test',
+        interactions: [],
+        effectiveModel: current[sessionId],
+        turns: [{ id: 't', state: 'interrupted', items: [] }],
+      }),
+  })
+  return { current, selectModel, option }
+}
+
+it('follows Host snapshots after a switch and releases only the original session on a late reply', async () => {
+  const { current, selectModel } = hostModelApi()
+  const store = useCodexHostSessionStore.getState
+  await show(ref)
+  await act(async () => store().select(ref, 'a'))
+  current.a = 'chosen'
+  await pickHostModel('chosen')
+  expect(modelTrigger().textContent).toContain('chosen')
+  current.a = 'web'
+  await act(async () => store().loadSession('a', true))
+  expect(modelTrigger().textContent).toContain('web')
+  let finish!: () => void
+  selectModel.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(ok({ effectiveModel: 'base' }))
+      }),
+  )
+  await pickHostModel('跟随工具默认')
+  expect(selectModel).toHaveBeenLastCalledWith({ ref, sessionId: 'a', model: 'base' })
+  expect(modelTrigger().textContent).toContain('切换中')
+  await act(async () => store().select(ref, 'b'))
+  expect(modelTrigger().textContent).toContain('other')
+  await act(async () => modelTrigger().click())
+  await act(async () => finish())
+  expect(store().pendingActions.a).toBeUndefined()
+  expect(modelTrigger().textContent).toContain('other')
+  expect(modelTrigger().getAttribute('aria-expanded')).toBe('true')
+})
+
+it('keeps staged models separate from workspace drafts and clears them on return to the original AI', async () => {
+  const { option, selectModel } = hostModelApi()
+  const store = useCodexHostSessionStore.getState
+  await show(ref)
+  await act(async () => store().select(ref, null))
+  await pickHostModel('chosen')
+  await show({ ...ref, endpointId: 'other-machine' })
+  await show(ref)
+  expect(modelTrigger().textContent).toContain('chosen')
+  await act(async () => store().select(ref, 'a'))
+  const stage = (id: string) =>
+    act(async () => {
+      expect(stagePendingHostHarness({ ref, sessionId: 'a', option: { ...option, id } })).toBe(true)
+    })
+  await stage('claude-code')
+  await pickHostModel('other')
+  expect(store().pendingHarnesses.a.model).toBe('other')
+  expect(store().draftHarness[key].model).toBe('chosen')
+  await stage('codex')
+  expect(modelTrigger().textContent).toContain('original')
+  await stage('claude-code')
+  expect(modelTrigger().textContent).toContain('默认模型')
+  expect(selectModel).not.toHaveBeenCalled()
+  await pickHostModel('base')
+  await act(async () => store().updateDraft('a', () => ({ text: 'first', images: [] })))
+  const create = vi
+    .fn()
+    .mockResolvedValueOnce({ success: false, error: { code: 'FAILED', message: 'rejected' } })
+    .mockResolvedValueOnce({
+      success: false,
+      error: { code: 'FAILED', message: 'first failed', createdSessionId: 'created' },
+    })
+  Object.assign(window.cclinkStudio.codexHostWorkspace, { createSession: create })
+  await clickSend()
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({ model: 'base', harness: 'claude-code' }),
+  )
+  expect(store().pendingHarnesses.a.model).toBe('base')
+  expect(store().drafts.a.text).toBe('first')
+  await clickSend()
+  expect(store().drafts.created.text).toBe('first')
+  expect(store().pendingHarnesses.a).toBeUndefined()
+  await act(async () => store().select(ref, null))
+  expect(modelTrigger().textContent).toContain('chosen')
+  await act(async () => store().updateDraft('new:' + key, () => ({ text: 'new', images: [] })))
+  create.mockResolvedValueOnce(ok({ ...summary('newly-created'), turnId: 'first' }))
+  await clickSend()
+  expect(create).toHaveBeenLastCalledWith(
+    expect.objectContaining({ model: 'chosen', harness: 'codex' }),
+  )
+  expect(store().draftHarness[key]?.model).toBeUndefined()
+})
+
+it('does not overwrite an intervening snapshot even if the post-switch refresh fails', async () => {
+  const { current, selectModel } = hostModelApi()
+  const store = useCodexHostSessionStore.getState
+  await show(ref)
+  await act(async () => store().select(ref, 'a'))
+  let finish!: () => void
+  selectModel.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(ok({ effectiveModel: 'chosen', resolvedModelLabel: 'Old receipt' }))
+      }),
+  )
+  await pickHostModel('chosen')
+  current.a = 'web'
+  await act(async () => store().loadSession('a', true))
+  Object.assign(window.cclinkStudio.codexHostWorkspace, {
+    readSession: async () => ({
+      success: false,
+      error: { code: 'FAILED', message: 'unavailable' },
+    }),
+  })
+  await act(async () => finish())
+  expect(store().views.a.effectiveModel).toBe('web')
+  expect(store().pendingActions.a).toBeUndefined()
+  expect(modelTrigger().textContent).toContain('web')
+})
+
+it('consumes the submitted model without navigating another workspace on a late create', async () => {
+  hostModelApi()
+  const store = useCodexHostSessionStore.getState
+  await show(ref)
+  await act(async () => store().select(ref, null))
+  await pickHostModel('chosen')
+  await act(async () => store().updateDraft('new:' + key, () => ({ text: 'first', images: [] })))
+  let finish!: () => void
+  createSession.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(ok({ ...summary('late'), turnId: 'turn' }))
+      }),
+  )
+  await clickSend()
+  await show({ ...ref, endpointId: 'other-machine' })
+  await act(async () => finish())
+  expect(store().draftHarness[key]?.model).toBeUndefined()
+  expect(store().workspaces[key].selectedSessionId).toBeNull()
+  expect(useWorkspaceStore.getState().activeWorkspaceRef).toMatchObject({
+    endpointId: 'other-machine',
+  })
 })

@@ -1,7 +1,11 @@
 import { expect, it, vi } from 'vitest'
 import type { IpcInvokeContract } from '../../shared/ipc/contract'
 import { codexHostWorkspaceIpc } from '../../shared/ipc/codexhost-workspace'
-import { MAX_CODEXHOST_MESSAGE_LENGTH } from '../../shared/codexhost-session'
+import {
+  MAX_CODEXHOST_MESSAGE_LENGTH,
+  parseCodexHostModelRef,
+  formatCodexHostModelRef,
+} from '../../shared/codexhost-session'
 import { registerCodexHostSessionIpc } from './codexhost-session-ipc'
 const contracts = vi.hoisted(() => new Map<string, IpcInvokeContract<unknown[], unknown>>())
 vi.mock('../ipc/trusted-renderer-guard', () => ({
@@ -191,5 +195,50 @@ it('accepts bounded seenTurnId updates (including empty baseline) and rejects in
   ])
   for (const seenTurnId of ['   ', 'x'.repeat(513), 123, null]) {
     expect(() => parse([{ sessionId, seenTurnId }])).toThrow()
+  }
+})
+
+it('round trips canonical model references and enforces the same boundary on both writes', () => {
+  registerCodexHostSessionIpc(() => null, { assert: () => {}, isTrusted: () => true })
+  const ref = {
+    kind: 'remote',
+    transport: 'codexhost',
+    endpointId: 'mac',
+    workspaceId: '/w',
+    path: '/w',
+  }
+  const sessionId = 'ch1:' + 'a'.repeat(43)
+  const select = contracts.get(codexHostWorkspaceIpc.selectModel.channel)!.parseArgs
+  const create = contracts.get(codexHostWorkspaceIpc.createSession.channel)!.parseArgs
+  const list = contracts.get(codexHostWorkspaceIpc.listModels.channel)!.parseArgs
+  const draft = { ref, harness: 'custom-ai', text: 'hello' }
+  expect(list([{ ref, harness: 'custom-ai', force: true }])).toHaveLength(1)
+  expect(() => list([{ ref, harness: '../bad' }])).toThrow()
+  expect(() => select([{ ref, sessionId: 'raw', model: 'a' }])).toThrow()
+  expect(() => select([{ ref, sessionId, model: 'a', permissionModeId: 'extra' }])).toThrow()
+  for (const model of ['provider/model:v1', 'a priority', 'x'.repeat(128) + ' ultrafast']) {
+    const parsed = parseCodexHostModelRef(model)!
+    expect(formatCodexHostModelRef(parsed)).toBe(model)
+    expect(parseCodexHostModelRef(parsed)).toEqual(parsed)
+    expect(select([{ ref, sessionId, model }])).toHaveLength(1)
+    expect(create([{ ...draft, model }])).toHaveLength(1)
+  }
+  for (const model of [
+    '',
+    'a unknown',
+    'a priority priority',
+    'a\n',
+    '\tx',
+    'x'.repeat(129),
+    'codexhost/plugin-v1@61',
+    { id: 'a priority' },
+    { id: 'a', serviceTier: 'bad' },
+    { id: 'a\r' },
+    null,
+    [],
+  ]) {
+    expect(parseCodexHostModelRef(model)).toBeNull()
+    expect(() => select([{ ref, sessionId, model }])).toThrow()
+    expect(() => create([{ ...draft, model }])).toThrow()
   }
 })

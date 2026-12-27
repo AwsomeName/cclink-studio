@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { codexHostSteerReason, steerCodexHost } from './codexhost-steer'
-import type { CodexHostSessionView } from '@shared/codexhost-session'
+import { EDIT_PAUSE, WAIT_FOR_STOP } from '../agent-conversations/conversation-queue'
+import type { CodexHostSessionChangedEvent, CodexHostSessionView } from '@shared/codexhost-session'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import {
@@ -75,6 +76,7 @@ describe('CodexHost session store', () => {
     vi.useFakeTimers()
     try {
       const { readSession, sendMessage, current } = activeSession()
+      useCodexHostSessionStore.setState({ outboxes: {} })
       const state = useCodexHostSessionStore.getState
       const listSessions = vi.fn().mockResolvedValue({
         success: true,
@@ -184,6 +186,386 @@ describe('CodexHost session store', () => {
     success: true,
     value: { ...view(0), epoch: 'e', turns: [{ id: 't', state: 'completed', items: [] }] },
   })
+
+  it.each(['FAILED', 'OFFLINE', 'STALE'])(
+    'recovers a background queue after %s without another event',
+    async (code) => {
+      vi.useFakeTimers()
+      try {
+        const { readSession, sendMessage } = activeSession()
+        const get = useCodexHostSessionStore.getState
+        const data = get().workspaces[workspaceRefKey(ref)!].data
+        Object.assign(window.cclinkStudio.codexHostWorkspace, {
+          listSessions: vi.fn().mockResolvedValue({ success: true, value: data }),
+        })
+        const failure = { success: false, error: { code, message: '读取失败' } }
+        readSession.mockResolvedValueOnce(failure).mockResolvedValue(settledView())
+        if (code === 'STALE') readSession.mockResolvedValueOnce(failure)
+        await get().loadWorkspace(ref)
+        get().select(ref, null)
+        expect(get().viewErrors.th1).toBe('读取失败')
+        expect(get().outboxes.th1.pauseReason).toBeUndefined()
+        expect(sendMessage).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(get().viewErrors.th1).toBeUndefined()
+        expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'th1', text: 'B' })
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('stops retrying a persistent read error and leaves the rows for manual review', async () => {
+    vi.useFakeTimers()
+    try {
+      const { readSession, sendMessage } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      readSession.mockResolvedValue({
+        success: false,
+        error: { code: 'FAILED', message: '读取失败' },
+      })
+      await get().loadSession('th1')
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(readSession).toHaveBeenCalledTimes(2)
+      expect(get().outboxes.th1.pauseReason).toContain('刷新')
+      expect(sendMessage).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rechecks a replacement after a failed read without repeating the interrupt', async () => {
+    vi.useFakeTimers()
+    try {
+      const { target, stopped, readSession, sendMessage, interrupt } = activeSession()
+      readSession
+        .mockResolvedValueOnce({ success: false, error: { code: 'FAILED', message: '重试' } })
+        .mockResolvedValue({ success: true, value: stopped })
+      await stopCodexHost(target, true)
+      expect(useCodexHostSessionStore.getState().outboxes.th1.pauseReason).toBe(WAIT_FOR_STOP)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(interrupt).toHaveBeenCalledTimes(1)
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith({
+        sessionId: 'th1',
+        text: 'D',
+        afterStop: { turnId: 't', epoch: 'e' },
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the stop deadline and ignores stale manual clicks during checking', async () => {
+    vi.useFakeTimers()
+    try {
+      const { target, stopped, readSession, sendMessage } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      await stopCodexHost(target, true)
+      useCodexHostSessionStore.setState({ links: { [ref.endpointId]: 'checking' } })
+      readSession.mockResolvedValue({ success: true, value: stopped })
+      await get().loadSession('th1')
+      await get().advance('th1', () => true)
+      expect(get().outboxes.th1.pauseReason).toBe(WAIT_FOR_STOP)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(get().outboxes.th1.pauseReason).toContain('超时')
+      useCodexHostSessionStore.setState({ links: { [ref.endpointId]: 'online' } })
+      await get().loadSession('th1')
+      expect(sendMessage).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still checks read errors on manual resume', async () => {
+    const { sendMessage } = activeSession()
+    useCodexHostSessionStore.setState({ viewErrors: { th1: '读取失败' } })
+    const get = useCodexHostSessionStore.getState
+    await get().advance('th1', () => true)
+    expect(get().outboxes.th1.pauseReason).toBe('请检查远程连接、会话和对话授权后继续')
+    expect(sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('ignores a stale send-now click while checking, without changing the pause', async () => {
+    const { sendMessage, stopped } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    get().updateOutbox('th1', (box) => ({ ...box, pauseReason: 'paused' }))
+    useCodexHostSessionStore.setState({
+      views: { th1: stopped },
+      links: { [ref.endpointId]: 'checking' },
+    })
+    await get().advance('th1', () => true, get().outboxes.th1.items[1].id)
+    expect(get().outboxes.th1.pauseReason).toBe('paused')
+    expect(sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('wakes queued background turns after checking and lag resync, but pauses on disconnect', async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    try {
+      const { readSession, sendMessage } = activeSession()
+      let emit!: (event: CodexHostSessionChangedEvent) => void
+      Object.assign(window.cclinkStudio.codexHostWorkspace, {
+        watch: vi.fn(),
+        onSessionChanged: (callback: typeof emit) => (emit = callback),
+      })
+      const { useCodexHostSessionStore: store, startCodexHostSessionSync } =
+        await import('./codexhost-session-store')
+      const workspace = await import('../../stores/workspace-store')
+      workspace.useWorkspaceStore.setState({ activeWorkspaceRef: ref })
+      const { views, links, workspaces, outboxes } = useCodexHostSessionStore.getState()
+      store.setState({ views, links, workspaces, outboxes })
+      const get = store.getState
+      get().select(ref, null)
+      startCodexHostSessionSync()
+      const machineId = ref.endpointId
+      emit({ machineId, link: 'checking', sessionIds: [] })
+      emit({ machineId, link: 'online', sessionIds: ['th1'], contentOnly: true })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(readSession).toHaveBeenCalledTimes(1)
+      expect(sendMessage).not.toHaveBeenCalled()
+      emit({ machineId, link: 'checking', sessionIds: [] })
+      readSession.mockResolvedValue(settledView())
+      await get().loadSession('th1', true)
+      expect(get().outboxes.th1.pauseReason).toBeUndefined()
+      expect(sendMessage).not.toHaveBeenCalled()
+      readSession.mockClear()
+      emit({ machineId, link: 'online', sessionIds: [] })
+      await vi.advanceTimersByTimeAsync(150)
+      expect(readSession).toHaveBeenCalledWith({ sessionId: 'th1', recent: true })
+      expect(readSession).toHaveBeenCalledBefore(sendMessage)
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'th1', text: 'B' })
+
+      // The cached view still ends at t, with no active turn or selected session.
+      const next = settledView()
+      next.value.turns[0].id = 'next'
+      readSession.mockResolvedValue(next)
+      emit({ machineId, link: 'online', sessionIds: 'all', contentOnly: true })
+      await vi.advanceTimersByTimeAsync(150)
+      expect(sendMessage).toHaveBeenCalledTimes(2)
+      expect(sendMessage).toHaveBeenLastCalledWith({ sessionId: 'th1', text: 'C' })
+
+      store.setState({ outboxes })
+      emit({ machineId, link: 'checking', sessionIds: [] })
+      emit({ machineId, link: 'reconnecting', sessionIds: [] })
+      expect(get().outboxes.th1.pauseReason).toBe('连接中断，请重新连接后继续')
+      readSession.mockClear()
+      emit({ machineId, link: 'checking', sessionIds: [] })
+      emit({ machineId, link: 'online', sessionIds: [] })
+      await vi.advanceTimersByTimeAsync(150)
+      expect(readSession).not.toHaveBeenCalled()
+
+      // Full recovery already reads the selected conversation immediately.
+      const data = workspaces[workspaceRefKey(ref)!].data
+      Object.assign(window.cclinkStudio.codexHostWorkspace, {
+        listSessions: vi.fn().mockResolvedValue({ success: true, value: data }),
+      })
+      store.setState({ workspaces, views, outboxes })
+      readSession.mockResolvedValue({ success: true, value: views.th1 })
+      await get().loadWorkspace(ref)
+      readSession.mockClear()
+      emit({ machineId, link: 'checking', sessionIds: [] })
+      emit({ machineId, link: 'online', sessionIds: 'all', refreshFiles: true, contentOnly: true })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(readSession).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a list-only archive paused even after the row disappears from page one', async () => {
+    const { readSession, sendMessage, current } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    const data = get().workspaces[workspaceRefKey(ref)!].data
+    const listSessions = vi
+      .fn()
+      .mockResolvedValueOnce({
+        success: true,
+        value: { ...data, sessions: [{ ...current.session, archivedAt: 2 }] },
+      })
+      .mockResolvedValueOnce({ success: true, value: { ...data, sessions: [] } })
+    Object.assign(window.cclinkStudio.codexHostWorkspace, { listSessions })
+    await get().loadWorkspace(ref, true)
+    expect(
+      codexHostSteerReason(
+        {
+          kind: 'codexhost-thread',
+          workspaceKey: workspaceRefKey(ref)!,
+          sessionId: 'th1',
+          turnId: 't',
+          epoch: 'e',
+        },
+        'supplement',
+        get().outboxes.th1.items[1].id,
+      ),
+    ).toBeTruthy()
+    await get().loadWorkspace(ref, true)
+    readSession.mockResolvedValue(settledView())
+    await get().loadSession('th1')
+    expect(sendMessage).not.toHaveBeenCalled()
+    expect(get().outboxes.th1.pauseReason).toContain('归档')
+  })
+
+  it.each(['unlisted', 'archived', 'view-archived', 'removed'])(
+    'checks queue eligibility when %s',
+    async (status) => {
+      const { sendMessage, readSession, current } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      const key = workspaceRefKey(ref)!
+      const entry = get().workspaces[key]
+      const sessions = status === 'archived' ? [{ ...current.session, archivedAt: 2 }] : []
+      useCodexHostSessionStore.setState({
+        workspaces: { [key]: { ...entry, data: { ...entry.data!, sessions } } },
+      })
+      const done = settledView()
+      readSession.mockResolvedValue({
+        ...done,
+        value: {
+          ...done.value,
+          session:
+            status === 'view-archived' ? { ...current.session, archivedAt: 2 } : current.session,
+          removed: status === 'removed',
+        },
+      })
+      await get().loadSession('th1', true)
+      if (status === 'unlisted') {
+        expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'th1', text: 'B' })
+      } else {
+        expect(sendMessage).not.toHaveBeenCalled()
+        expect(get().outboxes.th1.pauseReason).toBeTruthy()
+      }
+    },
+  )
+
+  it('keeps the delivery hold and releases the dispatch marker on an unknown receipt', async () => {
+    const { sendMessage, readSession } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    const queueId = get().outboxes.th1.items[0].id
+    readSession.mockResolvedValue(settledView())
+    sendMessage.mockResolvedValueOnce({
+      success: false,
+      error: { code: 'DELIVERY_UNKNOWN', message: '回执超时', pendingMessageId: 'receipt' },
+    })
+    await get().loadSession('th1')
+    expect(readSession).toHaveBeenLastCalledWith({ sessionId: 'th1', recent: true })
+    expect(get().held.th1).toMatchObject({ messageId: 'receipt', queueId })
+    expect(get().outboxes.th1.pauseReason).toBe('送达待核对，队列已暂停')
+    expect(get().outboxes.th1.dispatchId).toBeUndefined()
+    expect(get().localSends.th1).toBeUndefined()
+    await get().advance('th1', () => true)
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['', '发送失败，请核对后再继续'],
+    [' 。，！ ', '发送失败，请核对后再继续'],
+    ['  RPC failed. ', 'RPC failed，请核对后再继续'],
+    ['Error: timed out!', 'timed out，请核对后再继续'],
+    ['请核对原会话。', '请核对原会话。'],
+    ['确认后继续队列', '确认后继续队列'],
+    ['主机忙。', '主机忙，请核对后再继续'],
+    ['主机忙，', '主机忙，请核对后再继续'],
+    ['主机忙，请核对后再继续', '主机忙，请核对后再继续'],
+  ])('refreshes on queued BUSY and pauses once for “%s”', async (message, reason) => {
+    const { sendMessage, readSession, current } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    readSession.mockResolvedValueOnce(settledView()).mockResolvedValue({
+      success: true,
+      value: { ...current, activeTurnId: 'other' },
+    })
+    sendMessage.mockResolvedValueOnce({ success: false, error: { code: 'BUSY', message } })
+    await get().loadSession('th1')
+    expect(get().outboxes.th1.pauseReason).toBe(reason)
+    expect(get().outboxes.th1.dispatchId).toBeUndefined()
+    expect(get().localSends.th1).toBeUndefined()
+    expect(readSession).toHaveBeenLastCalledWith({ sessionId: 'th1', recent: true })
+    expect(get().views.th1.activeTurnId).toBe('other')
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not replace a hold learned during the send with a generic error', async () => {
+    const { sendMessage, readSession, current } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    sendMessage.mockResolvedValueOnce({
+      success: false,
+      error: { code: 'DELIVERY_UNKNOWN', message: '待核对' },
+    })
+    readSession.mockResolvedValueOnce(settledView()).mockResolvedValue({
+      success: true,
+      value: { ...current, delivery: { state: 'unknown', messageId: 'other' } },
+    })
+    await get().loadSession('th1')
+    expect(get().held.th1).toEqual({ messageId: 'other' })
+    expect(get().outboxes.th1.pauseReason).toBe('送达待核对，队列已暂停')
+    expect(get().outboxes.th1.dispatchId).toBeUndefined()
+  })
+
+  it.each(['FAILED', 'BUSY', 'DELIVERY_UNKNOWN'])(
+    'retains a selected row on %s without reordering or resuming',
+    async (code) => {
+      const { sendMessage, readSession, stopped } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      useCodexHostSessionStore.setState({ views: { th1: stopped } })
+      enqueueCodexHostMessage('th1', 'E', [], stopped)
+      get().updateOutbox('th1', (b) => ({ ...b, pauseReason: 'paused' }))
+      const items = get().outboxes.th1.items
+      const id = items[1].id
+      readSession.mockResolvedValue(settledView())
+      sendMessage.mockResolvedValueOnce({
+        success: false,
+        error: {
+          code,
+          message: '未确认',
+          pendingMessageId: code === 'DELIVERY_UNKNOWN' ? 'receipt' : undefined,
+        },
+      })
+      await get().advance('th1', () => true, id)
+      expect(get().outboxes.th1.items).toEqual(items)
+      expect(get().outboxes.th1.dispatchId).toBeUndefined()
+      expect(get().outboxes.th1.pauseReason).toBeTruthy()
+      if (code === 'DELIVERY_UNKNOWN') {
+        expect(get().changeQueuedMessage('th1', id, 'remove')).toBe(false)
+        Object.assign(window.cclinkStudio.codexHostWorkspace, {
+          resolveDelivery: vi.fn().mockResolvedValue({ success: true }),
+        })
+        await get().resolveHeld('th1', get().held.th1, true)
+        expect(get().held.th1).toBeUndefined()
+        expect(get().outboxes.th1.items).toEqual(items)
+        expect(get().outboxes.th1.pauseReason).toBeTruthy()
+      }
+      await get().loadSession('th1')
+      expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ sessionId: 'th1', text: 'C' })
+      expect(get().drafts.th1.text).toBe('D')
+    },
+  )
+
+  it.each(['success', 'confirmed', 'retry'])(
+    'keeps EDIT_PAUSE after sending the last other row (%s)',
+    async (result) => {
+      const { sendMessage, stopped, readSession } = activeSession()
+      const get = useCodexHostSessionStore.getState
+      useCodexHostSessionStore.setState({ views: { th1: stopped }, drafts: {} })
+      const [first, last] = get().outboxes.th1.items
+      expect(get().changeQueuedMessage('th1', first.id, 'edit')).toBe(true)
+      readSession.mockResolvedValue({ success: true, value: stopped })
+      if (result !== 'success')
+        sendMessage.mockResolvedValueOnce({
+          success: false,
+          error: { code: 'DELIVERY_UNKNOWN', message: '未确认', pendingMessageId: 'receipt' },
+        })
+      await get().advance('th1', () => true, last.id)
+      if (result !== 'success') {
+        Object.assign(window.cclinkStudio.codexHostWorkspace, {
+          resolveDelivery: vi.fn().mockResolvedValue({ success: true }),
+        })
+        await get().resolveHeld('th1', get().held.th1, result === 'retry')
+        if (result === 'retry') await get().advance('th1', () => true, last.id)
+      }
+      expect(get().outboxes.th1).toMatchObject({ items: [], pauseReason: EDIT_PAUSE })
+      expect(get().drafts.th1.text).toBe('B')
+      enqueueCodexHostMessage('th1', 'edited B', [], stopped, get().drafts.th1)
+      expect(get().outboxes.th1.pauseReason).toBe(EDIT_PAUSE)
+    },
+  )
 
   it('sends a queued message with the terminals it was submitted with, minus revoked ones', async () => {
     const { sendMessage, readSession, current } = activeSession()
@@ -1103,7 +1485,23 @@ describe('CodexHost session store', () => {
       listSessions.mockClear()
       emitChanged({ machineId: ref.endpointId, link: 'online', sessionIds: ['th1'] })
       expect(listSessions).toHaveBeenCalledTimes(1)
+      const { codexHostModelCatalogKey, useRuntimeModelStore } =
+        await import('../agent-composer/runtime-model-store')
+      const catalogKey = codexHostModelCatalogKey(ref, 'codex')
+      await useRuntimeModelStore.getState().load(catalogKey, async () => ({
+        runtimeKey: 'codex',
+        status: 'ready',
+        models: [],
+        fetchedAt: 1,
+      }))
+      const releaseOld = freshStore.getState().beginAction('th1', 'model')!
       emitChanged({ machineId: ref.endpointId, link: 'reconnecting', sessionIds: [] })
+      expect(useRuntimeModelStore.getState().catalogs[catalogKey]).toBeUndefined()
+      expect(freshStore.getState().pendingActions.th1).toBeUndefined()
+      const releaseNew = freshStore.getState().beginAction('th1', 'submit')!
+      releaseOld()
+      expect(freshStore.getState().pendingActions.th1.kind).toBe('submit')
+      releaseNew()
       emitChanged({ machineId: ref.endpointId, link: 'online', sessionIds: 'all' })
       expect(listSessions).toHaveBeenCalledTimes(2)
       // Late resolution of the stale pre-disconnect request does not re-trigger another list refresh.

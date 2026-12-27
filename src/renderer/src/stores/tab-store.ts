@@ -555,8 +555,9 @@ interface TabState {
   bindRemoteDraft: (ref: RemoteWorkspaceRef, id: string, title?: string) => void
   rebindRemoteSession: (
     ref: RemoteWorkspaceRef,
-    fromId: string,
+    fromId: string | null,
     toId: string,
+    tabId?: string,
     title?: string,
   ) => void
   updateTabTitle: (id: string, title: string) => void
@@ -1174,31 +1175,14 @@ export const useTabStore = create<TabState>((set, get) => ({
   },
 
   // Only a create receipt can promote a draft. Never reopen a closed tab or change selection.
-  bindRemoteDraft: (ref, id, title) => {
-    const draft = get().tabs.find((tab) => isConversationTab(tab, ref, null))
-    if (!draft || !id) return
-    const existing = get().tabs.find((tab) => isConversationTab(tab, ref, id))
-    if (existing) {
-      const active = get().activeTabId === draft.id
-      get().closeTab(draft.id)
-      if (active) get().activateTab(existing.id)
-      return
-    }
-    set((state) => ({
-      tabs: state.tabs.map((tab) =>
-        tab === draft
-          ? { ...tab, title: title || tab.title, remoteConversation: { sessionId: id } }
-          : tab,
-      ),
-    }))
-  },
+  bindRemoteDraft: (ref, id, title) => get().rebindRemoteSession(ref, null, id, undefined, title),
 
-  // In-place runtime switch on a 0-completed-turn session creates a replacement Thread; rebind any
-  // pinned tab pointing to the superseded session so the user stays in place without leaving a
-  // stale tab open.
-  rebindRemoteSession: (ref, fromId, toId, title) => {
-    if (!fromId || !toId || fromId === toId) return
-    const source = get().tabs.find((tab) => isConversationTab(tab, ref, fromId))
+  // Only the initiating tab follows a replacement. A workspace draft is shared with the sidebar.
+  rebindRemoteSession: (ref, fromId, toId, tabId, title) => {
+    if (!toId || fromId === toId || (fromId !== null && !tabId)) return
+    const source = get().tabs.find(
+      (tab) => (!tabId || tab.id === tabId) && isConversationTab(tab, ref, fromId),
+    )
     if (!source) return
     const existing = get().tabs.find((tab) => isConversationTab(tab, ref, toId))
     if (existing) {

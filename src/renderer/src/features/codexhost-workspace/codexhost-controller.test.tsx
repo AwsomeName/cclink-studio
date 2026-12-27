@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import type { AgentPanelViewModel } from '../../components/agent-panel/agent-panel-view'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useToastStore } from '../../components/common/Toast'
+import { useSettingsStore } from '../../stores/settings-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -519,6 +520,9 @@ it('continues another client’s session: older pages, permission, and a turn al
   const ok = (value: unknown) => ({ success: true, value })
   let more = false
   let state = 'completed'
+  let turnId = 't'
+  let epoch = 'e'
+  let failRead = false
   const listSessions = vi.fn(async (input: { more?: boolean }) => {
     more ||= input.more === true
     return ok({
@@ -541,12 +545,15 @@ it('continues another client’s session: older pages, permission, and a turn al
         listSessions,
         sendMessage,
         readSession: vi.fn(async ({ sessionId }: { sessionId: string }) =>
-          ok({
-            session: item(sessionId, 9),
-            turns: [{ id: 't', state, items: [] }],
-            interactions: [],
-            ...(state === 'running' ? { activeTurnId: 't' } : {}),
-          }),
+          failRead
+            ? refuse('FAILED')
+            : ok({
+                session: item(sessionId, 9),
+                epoch,
+                turns: [{ id: turnId, state, items: [] }],
+                interactions: [],
+                ...(state === 'running' ? { activeTurnId: turnId } : {}),
+              }),
         ),
       },
     },
@@ -589,8 +596,58 @@ it('continues another client’s session: older pages, permission, and a turn al
     })
     expect(model.composer.value).toBe('')
 
+    // The competing turn has already finished by the BUSY re-read. No further event is due.
+    sendMessage
+      .mockClear()
+      .mockImplementationOnce(async () => {
+        turnId = 'competing'
+        return refuse('BUSY')
+      })
+      .mockResolvedValueOnce(ok({ turnId: 'sent' }))
+    await act(async () => model.composer.onChange('already done'))
+    await act(async () => void (await model.composer.onSubmit()))
+    expect(sendMessage).toHaveBeenCalledTimes(2)
+    expect(sendMessage).toHaveBeenLastCalledWith({ sessionId: 'desk', text: 'already done' })
+    expect(useCodexHostSessionStore.getState().outboxes.desk).toBeUndefined()
+
+    // A cached completion, changed epoch or failed read cannot authorize a retry.
+    for (const outcome of ['stale', 'epoch', 'read-error', 'interrupted', 'failed', 'paused']) {
+      sendMessage.mockClear().mockImplementationOnce(async () => {
+        if (outcome !== 'stale') turnId = outcome
+        if (outcome === 'epoch') epoch = 'new'
+        if (outcome === 'read-error') failRead = true
+        if (outcome === 'interrupted' || outcome === 'failed') state = outcome
+        return refuse('BUSY')
+      })
+      await act(async () => model.composer.onChange(outcome))
+      const unsubscribe = useCodexHostSessionStore.subscribe((next, prior) => {
+        if (outcome === 'paused' && next.outboxes.desk && !prior.outboxes.desk)
+          queueMicrotask(() =>
+            next.updateOutbox('desk', (box) => ({ ...box, pauseReason: 'paused' })),
+          )
+      })
+      try {
+        await act(async () => void (await model.composer.onSubmit()))
+      } finally {
+        unsubscribe()
+      }
+      const box = useCodexHostSessionStore.getState().outboxes.desk
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+      expect(box.items.map((row) => row.content)).toEqual([outcome])
+      expect(box.pauseReason).toBeTruthy()
+      if (outcome === 'paused') expect(box.pauseReason).toBe('paused')
+      failRead = false
+      state = 'completed'
+      await act(async () => {
+        const store = useCodexHostSessionStore.getState()
+        store.changeQueuedMessage('desk', box.items[0].id, 'remove')
+        await store.loadSession('desk', true)
+      })
+    }
+
     // Another client started a turn a moment ago: the message waits for it.
     sendMessage.mockImplementationOnce(async () => {
+      turnId = 'active'
       state = 'running'
       return refuse('BUSY')
     })
@@ -761,6 +818,86 @@ it('hands a session over from inside the slot menu, reserves while running, and 
   }
 })
 
+it.each(['permission', 'mount', 'draft', 'model'])(
+  'rechecks %s before dispatch after enabling chat',
+  async (change) => {
+    vi.stubGlobal('React', React)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const ref: RemoteWorkspaceRef = {
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'wait',
+      workspaceId: '/wait',
+      path: '/wait',
+    }
+    const store = useCodexHostSessionStore
+    const previous = store.getState()
+    const workspace = useWorkspaceStore.getState()
+    const settings = useSettingsStore.getState().settings
+    const key = workspaceRefKey(ref)!
+    const draftKey = 'new:' + key
+    const createSession = vi.fn()
+    let enabled = false
+    const setChatEnabled = vi.fn(async () => {
+      enabled = true
+      if (change === 'permission') useSettingsStore.setState({ settings })
+      if (change === 'draft')
+        store.getState().updateDraft(draftKey, () => ({ text: 'later', images: [] }))
+      if (change === 'mount') store.getState().updateTerminalMounts(draftKey, () => [])
+      if (change === 'model')
+        store.setState({
+          draftHarness: { [key]: { path: ref.path, id: 'codex', model: 'different' } },
+        })
+      return { success: true }
+    })
+    Object.defineProperty(window, 'cclinkStudio', {
+      configurable: true,
+      value: {
+        codexHostWorkspace: {
+          setChatEnabled,
+          createSession,
+          listSessions: async () => ({
+            success: true,
+            value: { machineName: 'test', chatEnabled: enabled, sessions: [], link: 'online' },
+          }),
+        },
+      },
+    })
+    const root = createRoot(document.createElement('div'))
+    try {
+      useWorkspaceStore.getState().commitActiveWorkspace(ref)
+      useSettingsStore.setState({ settings: { ...settings, permissionMode: 'full' } })
+      store.getState().updateDraft(draftKey, () => ({ text: 'original', images: [] }))
+      if (change === 'mount')
+        store.getState().updateTerminalMounts(draftKey, () => [
+          {
+            id: 't',
+            kind: 'terminal',
+            label: 't',
+            ref: { type: 'terminal', selectedText: 'output' },
+          },
+        ])
+      await act(async () => root.render(<CodexHostAgentPanel workspaceRef={ref} />))
+      await act(async () => model.composer.onSubmit())
+      expect(setChatEnabled).toHaveBeenCalledOnce()
+      expect(createSession).not.toHaveBeenCalled()
+      expect(store.getState().pendingActions[draftKey]).toBeUndefined()
+      expect(store.getState().drafts[draftKey]?.text).toBe(
+        change === 'draft' ? 'later' : 'original',
+      )
+      if (change === 'draft')
+        expect(store.getState().held[draftKey]?.submitted?.text).toBe('original')
+    } finally {
+      await act(async () => root.unmount())
+      useSettingsStore.setState({ settings })
+      useWorkspaceStore.setState(workspace, true)
+      store.setState(previous, true)
+      Reflect.deleteProperty(window, 'cclinkStudio')
+      vi.unstubAllGlobals()
+    }
+  },
+)
+
 it('switches runtime in place on an interrupted turn-1 session, sends with the target AI, and hides the superseded session', async () => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -792,8 +929,9 @@ it('switches runtime in place on an interrupted turn-1 session, sends with the t
   }
   const ok = (value: unknown) => ({ success: true, value })
   const handoff = vi.fn()
+  const setChatEnabled = vi.fn(async () => ok(null))
   let listed = [session]
-  const createSession = vi.fn(async () => {
+  const createSession = vi.fn(async (): Promise<unknown> => {
     listed = [replacement, session]
     return ok({ ...replacement, turnId: 't2' })
   })
@@ -806,6 +944,7 @@ it('switches runtime in place on an interrupted turn-1 session, sends with the t
     value: {
       codexHostWorkspace: {
         handoff,
+        setChatEnabled,
         createSession,
         removeSession,
         listSessions: vi.fn(async () =>
@@ -927,13 +1066,49 @@ it('switches runtime in place on an interrupted turn-1 session, sends with the t
       acknowledgedGeneration: currentGeneration,
     })
 
+    const settings = useSettingsStore.getState().settings
+    await act(async () => {
+      useSettingsStore.setState({ settings: { ...settings, permissionMode: 'full' } })
+    })
+    expect(model.composer.canSubmit).toBe(false)
+    expect(host.textContent).toContain('请重新确认使用 Cursor CLI')
+    await act(async () => model.composer.onSubmit())
+    expect(createSession).not.toHaveBeenCalled()
+    await act(async () => useSettingsStore.setState({ settings }))
+    expect(model.composer.canSubmit).toBe(false)
+    expect(store.getState().draftHarness[workspaceKey]?.acknowledgedGeneration).toBeUndefined()
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="cursor-cli"]')!.click(),
+    )
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.handoff-actions button:last-child')!.click(),
+    )
+    expect(model.composer.canSubmit).toBe(true)
+    await act(async () => useWorkspaceStore.getState().commitActiveWorkspace(ref))
+    expect(model.composer.canSubmit).toBe(false)
+
     // Sending with a staged runtime while queued messages remain preserves n1 with a notice.
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
     )
-    await act(async () => {
-      await model.composer.onSubmit()
-    })
+    await act(async () =>
+      store.setState((state) => {
+        const entry = state.workspaces[workspaceKey]!
+        return {
+          workspaces: {
+            ...state.workspaces,
+            [workspaceKey]: { ...entry, data: { ...entry.data!, chatEnabled: false } },
+          },
+        }
+      }),
+    )
+    await act(async () => model.composer.onSubmit())
+    expect(createSession).not.toHaveBeenCalled()
+    await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.chs-dialog-actions button:last-child')!.click(),
+    )
+    expect(setChatEnabled).toHaveBeenCalledOnce()
     expect(createSession).toHaveBeenCalledTimes(1)
     expect(createSession).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -947,22 +1122,31 @@ it('switches runtime in place on an interrupted turn-1 session, sends with the t
     expect(removeSession).not.toHaveBeenCalled()
     expect(useToastStore.getState().message).toContain('排队消息')
 
-    // When n1 has no residuals, sending hides n1 automatically and rebinds any pinned tab.
+    // Only the sending tab follows. The other tab still needs the original row.
     listed = [session]
     createSession.mockClear()
     removeSession.mockClear()
-    useTabStore.setState({
-      tabs: [
-        {
-          id: 'tab-n1',
-          title: 'first',
-          type: 'remote-conversation',
-          workspaceRef: ref,
-          remoteConversation: { sessionId: 'n1' },
-        } as never,
-      ],
-      activeTabId: 'tab-n1',
-    })
+    await act(async () =>
+      useTabStore.setState({
+        tabs: [
+          {
+            id: 'other-tab',
+            title: 'first',
+            type: 'remote-conversation',
+            workspaceRef: ref,
+            remoteConversation: { sessionId: 'n1' },
+          } as never,
+          {
+            id: 'tab-n1',
+            title: 'first',
+            type: 'remote-conversation',
+            workspaceRef: ref,
+            remoteConversation: { sessionId: 'n1' },
+          } as never,
+        ],
+        activeTabId: 'tab-n1',
+      }),
+    )
     await act(async () => {
       store.getState().updateOutbox('n1', () => ({ items: [] }))
       store.getState().updateDraft('n1', () => ({ text: '改过的草稿', images: [] }))
@@ -975,6 +1159,11 @@ it('switches runtime in place on an interrupted turn-1 session, sends with the t
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
     )
+    await act(async () => {
+      await model.composer.toolbar.model!.onSelectConversationModel('test-model')
+    })
+    expect(store.getState().pendingHarnesses.n1?.model).toBe('test-model')
+    expect(store.getState().draftHarness[workspaceKey]?.model).toBeUndefined()
     expect(store.getState().drafts['n1']?.text).toBe('改过的草稿')
     expect(store.getState().pendingHarnesses['n1']?.id).toBe('claude-code')
     await act(async () => {
@@ -984,19 +1173,33 @@ it('switches runtime in place on an interrupted turn-1 session, sends with the t
     expect(
       useTabStore.getState().tabs.find((tab) => tab.id === 'tab-n1')?.remoteConversation?.sessionId,
     ).toBe('n2')
-    // Sidebar was still pointing at n1, so rebinding the pinned tab alone leaves n1 selected;
-    // once sidebar moves off n1, pruning hides n1 cleanly when no residuals remain.
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n2')
+    expect(useTabStore.getState().tabs[0]?.remoteConversation?.sessionId).toBe('n1')
+    expect(removeSession).not.toHaveBeenCalled()
+    expect(useToastStore.getState().message).toContain('固定标签')
+    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ model: 'test-model' }))
+    // With just the initiating tab left, the matching sidebar follows and the old row is hidden.
     await act(async () => {
-      store.getState().select(ref, 'n2')
-      store.setState({
-        pendingHarnesses: { n1: { id: 'claude-code', name: 'Claude Code', path: ref.path } },
-      })
+      const original = useTabStore.getState().tabs[0]!
+      useTabStore.setState({ tabs: [original], activeTabId: original.id })
+      store.getState().select(ref, 'n1')
+      root.render(
+        <CodexHostAgentPanel workspaceRef={ref} pinnedSessionId="n1" tabId={original.id} />,
+      )
     })
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
+    )
+    await act(async () => model.composer.onSubmit())
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n2')
+    expect(useTabStore.getState().tabs[0]?.remoteConversation?.sessionId).toBe('n2')
+    expect(removeSession).toHaveBeenCalledExactlyOnceWith({ sessionId: 'n1' })
+
     // Now verify sidebar-mode send with zero residuals hides n1 directly.
     listed = [session]
     createSession.mockClear()
     removeSession.mockClear()
-    useTabStore.setState({ tabs: [], activeTabId: null })
+    await act(async () => useTabStore.setState({ tabs: [], activeTabId: null }))
     await act(async () => {
       store.getState().updateDraft('n1', () => ({ text: '最终重试', images: [] }))
       store.getState().select(ref, 'n1')
@@ -1005,6 +1208,61 @@ it('switches runtime in place on an interrupted turn-1 session, sends with the t
     await act(async () => {
       await Promise.resolve()
     })
+    const stage = () =>
+      act(async () =>
+        host.querySelector<HTMLButtonElement>('[data-runtime-option="claude-code"]')!.click(),
+      )
+    await stage()
+    createSession.mockResolvedValueOnce({
+      success: false,
+      error: { code: 'THREAD_UNKNOWN', message: 'unknown' },
+    })
+    await act(async () => model.composer.onSubmit())
+    expect(store.getState().held.n1?.submitted?.text).toBe('最终重试')
+    expect(store.getState().pendingHarnesses.n1?.id).toBe('claude-code')
+    expect(removeSession).not.toHaveBeenCalled()
+    await act(async () => store.getState().resolveHeld('n1', store.getState().held.n1!, true))
+    createSession.mockImplementationOnce(async () => {
+      listed = [replacement, session]
+      return {
+        success: false,
+        error: { code: 'FAILED', createdSessionId: 'n2', message: 'failed' },
+      }
+    })
+    await act(async () => model.composer.onSubmit())
+    expect(store.getState().drafts.n2?.text).toBe('最终重试')
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n2')
+    expect(removeSession).not.toHaveBeenCalled()
+    await act(async () => store.getState().select(ref, 'n1'))
+    await stage()
+    const readSession = vi.mocked(window.cclinkStudio.codexHostWorkspace.readSession)
+    createSession.mockImplementationOnce(async () => {
+      const source = store.getState().views.n1!
+      readSession.mockResolvedValueOnce({
+        success: true,
+        value: {
+          ...source,
+          turns: [...source.turns, { id: 'remote', state: 'failed', items: [] }],
+        },
+      })
+      await store.getState().loadSession('n1')
+      return ok({ ...replacement, turnId: 'raced' })
+    })
+    await act(async () => model.composer.onSubmit())
+    expect(store.getState().pendingHarnesses.n1).toBeUndefined()
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n1')
+    expect(removeSession).not.toHaveBeenCalled()
+    await stage()
+    createSession.mockImplementationOnce(async () => {
+      store.getState().updateDraft('n1', () => ({ text: '后续输入', images: [] }))
+      return ok({ ...replacement, turnId: 'later' })
+    })
+    await act(async () => model.composer.onSubmit())
+    expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n1')
+    expect(store.getState().drafts.n1?.text).toBe('后续输入')
+    expect(useToastStore.getState().message).toContain('草稿或图片')
+    expect(removeSession).not.toHaveBeenCalled()
+    createSession.mockClear()
     await act(async () => {
       await model.composer.onSubmit()
       await Promise.resolve()
@@ -1012,6 +1270,7 @@ it('switches runtime in place on an interrupted turn-1 session, sends with the t
     expect(createSession).toHaveBeenCalledTimes(1)
     expect(store.getState().workspaces[workspaceKey]?.selectedSessionId).toBe('n2')
     expect(removeSession).toHaveBeenCalledWith({ sessionId: 'n1' })
+    expect(createSession).not.toHaveBeenCalledWith(expect.objectContaining({ model: 'test-model' }))
   } finally {
     await act(async () => {
       useToastStore.getState().dismiss()

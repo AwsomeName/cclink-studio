@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { useSettingsStore } from '../../stores/settings-store'
 import type { AgentModelCatalog, LocalModelRuntimeKey } from '@shared/agent-model'
 import type { CodexHostSessionHarness } from '@shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -10,10 +11,36 @@ export function localModelCatalogKey(runtimeKey: LocalModelRuntimeKey): string {
 }
 
 export function codexHostModelCatalogKey(
-  machineId: string,
+  ref: RemoteWorkspaceRef,
   harness: CodexHostSessionHarness,
 ): string {
-  return `codexhost:${machineId}:${harness}`
+  return `codexhost:${JSON.stringify([ref.endpointId, ref.path, harness])}`
+}
+
+export function invalidateCodexHostModels(machineId: string): void {
+  const prefix = 'codexhost:[' + JSON.stringify(machineId) + ','
+  const { catalogs, loading, invalidate } = useRuntimeModelStore.getState()
+  for (const key of new Set([...Object.keys(catalogs), ...Object.keys(loading)])) {
+    if (key.startsWith(prefix)) invalidate(key)
+  }
+}
+
+// Settings writes replace the whole defaults map. Read it only after the previous write lands.
+let defaultWrite = Promise.resolve(false)
+export function saveLocalModelDefault(
+  key: LocalModelRuntimeKey,
+  modelId: string | null,
+): Promise<boolean> {
+  defaultWrite = defaultWrite
+    .then(async () => {
+      const { settings, updateSettings } = useSettingsStore.getState()
+      const next = { ...settings.defaultRuntimeModels }
+      if (modelId) next[key] = modelId
+      else delete next[key]
+      return updateSettings({ defaultRuntimeModels: next })
+    })
+    .catch(() => false)
+  return defaultWrite
 }
 
 export function loadLocalRuntimeModels(
@@ -55,9 +82,8 @@ interface RuntimeModelStoreState {
   syncCatalogVersion(catalogKey: string, version: string | undefined): void
 }
 
-const inflight = new Map<string, Promise<AgentModelCatalog | null>>()
-const requestSeqs = new Map<string, number>()
-const catalogVersions = new Map<string, string>()
+const inflight = new Map<string, { force: boolean; task: Promise<AgentModelCatalog | null> }>()
+const catalogVersions = new Map<string, string | undefined>()
 
 export const useRuntimeModelStore = create<RuntimeModelStoreState>((set, get) => ({
   catalogs: {},
@@ -70,51 +96,46 @@ export const useRuntimeModelStore = create<RuntimeModelStoreState>((set, get) =>
         : (force) => loadLocalRuntimeModels(catalogKey as LocalModelRuntimeKey, force)
     const force = typeof loaderOrForce === 'boolean' ? loaderOrForce : maybeForce
 
-    const existing = get().catalogs[catalogKey]
-    if (!force && existing && existing.status === 'ready') return existing
     const pending = inflight.get(catalogKey)
-    if (pending && !force) return pending
+    if (pending && (!force || pending.force)) return pending.task
+    const existing = get().catalogs[catalogKey]
+    if (!force && existing?.status === 'ready') return existing
 
-    const seq = (requestSeqs.get(catalogKey) ?? 0) + 1
-    requestSeqs.set(catalogKey, seq)
-    set((state) => ({ loading: { ...state.loading, [catalogKey]: true } }))
     const task = Promise.resolve()
       .then(() => loader(force))
-      .then((catalog) => {
-        if (requestSeqs.get(catalogKey) === seq) {
-          set((state) => ({
-            catalogs: catalog ? { ...state.catalogs, [catalogKey]: catalog } : state.catalogs,
-            loading: { ...state.loading, [catalogKey]: false },
-          }))
-        }
-        return catalog
-      })
-      .catch((error: unknown) => {
-        const failed: AgentModelCatalog = {
+      .catch(
+        (error: unknown): AgentModelCatalog => ({
           runtimeKey: catalogKey,
           status: 'failed',
           models: [],
           error: error instanceof Error ? error.message : String(error),
           fetchedAt: Date.now(),
+        }),
+      )
+      .then((catalog) => {
+        if (inflight.get(catalogKey)?.task !== task) return null
+        inflight.delete(catalogKey)
+        // An absent IPC method is terminal for this attempt. Retry on reopen or refresh.
+        const result: AgentModelCatalog = catalog ?? {
+          runtimeKey: catalogKey,
+          status: 'unavailable',
+          models: [],
+          error: '模型目录暂不可用，请刷新重试',
+          fetchedAt: Date.now(),
         }
-        if (requestSeqs.get(catalogKey) === seq) {
-          set((state) => ({
-            catalogs: { ...state.catalogs, [catalogKey]: failed },
-            loading: { ...state.loading, [catalogKey]: false },
-          }))
-        }
-        return failed
+        set((state) => ({
+          catalogs: { ...state.catalogs, [catalogKey]: result },
+          loading: { ...state.loading, [catalogKey]: false },
+        }))
+        return catalog
       })
-      .finally(() => {
-        if (inflight.get(catalogKey) === task) inflight.delete(catalogKey)
-      })
-    inflight.set(catalogKey, task)
+    inflight.set(catalogKey, { force, task })
+    set((state) => ({ loading: { ...state.loading, [catalogKey]: true } }))
     return task
   },
 
   invalidate(catalogKey) {
     if (catalogKey) {
-      requestSeqs.set(catalogKey, (requestSeqs.get(catalogKey) ?? 0) + 1)
       inflight.delete(catalogKey)
       set((state) => {
         const catalogs = { ...state.catalogs }
@@ -125,18 +146,14 @@ export const useRuntimeModelStore = create<RuntimeModelStoreState>((set, get) =>
       })
       return
     }
-    for (const key of requestSeqs.keys()) requestSeqs.set(key, (requestSeqs.get(key) ?? 0) + 1)
     inflight.clear()
     catalogVersions.clear()
     set({ catalogs: {}, loading: {} })
   },
 
   syncCatalogVersion(catalogKey, version) {
-    if (version === undefined) return
     const previous = catalogVersions.get(catalogKey)
-    catalogVersions.set(catalogKey, version)
-    if (previous !== undefined && previous !== version) {
-      get().invalidate(catalogKey)
-    }
+    if (catalogVersions.has(catalogKey) && previous !== version) get().invalidate(catalogKey)
+    if (version !== undefined || previous !== undefined) catalogVersions.set(catalogKey, version)
   },
 }))

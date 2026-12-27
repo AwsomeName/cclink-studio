@@ -1,3 +1,4 @@
+import { useToastStore } from '../../components/common/Toast'
 import { useHandoffTimeline } from './HostHandoff'
 import { codexHostNodes } from './codexhost-session-nodes'
 import { projectSessions } from '../agent-conversations/session-groups'
@@ -58,7 +59,8 @@ import {
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
 import { scheduleAgentComposerFocus } from '../markdown/markdown-navigation'
-import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
+import { useSettingsStore } from '../../stores/settings-store'
+import { currentTabWorkspace, isConversationTab, useTabStore } from '../../stores/tab-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
   allowedTerminalMounts,
@@ -73,6 +75,7 @@ import {
   reconcileHostSwitch,
   resolveHandoffPivot,
   returnToHandoffSource,
+  selectHostSessionModel,
   stagePendingHostHarness,
   switchBlock,
   codexHostTabSession,
@@ -223,9 +226,15 @@ function CodexHostController({
       live.current = null
     }
   }, [selection])
+  const stillBound = () =>
+    !tabId ||
+    useTabStore
+      .getState()
+      .tabs.some((tab) => tab.id === tabId && isConversationTab(tab, workspaceRef, sessionId))
   const isCurrent = () =>
     live.current === selection &&
     isWorkspaceTargetCurrent(selection) &&
+    stillBound() &&
     (pinnedSessionId === undefined
       ? codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), workspaceRef)
           ?.selectedSessionId === sessionId
@@ -319,7 +328,7 @@ function CodexHostController({
     return () => {
       current = false
     }
-  }, [workspaceRef, sessionId, hasStream, probeRequest])
+  }, [workspaceRef, sessionId, hasStream, probeRequest, view?.epoch])
   useEffect(() => {
     if (link === 'online' && handoffUnsettled) setProbeRequest({ refresh: false })
   }, [link, handoffUnsettled])
@@ -347,20 +356,12 @@ function CodexHostController({
     draft: typeof sourceDraft
     mounted: AgentMountedResource[]
     harness: CodexHostSessionHarness
+    pending: typeof pendingChoice
+    choice: typeof choice
   }>(null)
-  const [draftModels, setDraftModels] = useState<Record<string, string | null>>({})
-  const [switchingModel, setSwitchingModel] = useState(false)
-  const [modelSwitchError, setModelSwitchError] = useState<string | null>(null)
-  const [optimisticModel, setOptimisticModel] = useState<{
-    sessionId: string
-    id: string
-    label?: string
-  } | null>(null)
   useEffect(() => {
     setConsent(null)
     setError(null)
-    setModelSwitchError(null)
-    setOptimisticModel(null)
   }, [selection])
   const machineName = entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost'
   const session = entry?.data?.sessions.find((item) => item.id === sessionId) ?? view?.session
@@ -437,7 +438,6 @@ function CodexHostController({
   const canStartNew = sessionId ? canStartNewHostSession(sessionId, workspaceRef) : false
   const activePendingHarness =
     sessionId &&
-    canStartNew &&
     pendingChoice &&
     pendingChoice.path === workspaceRef.path &&
     pendingChoice.id !== session?.harness
@@ -451,13 +451,16 @@ function CodexHostController({
   )
   const changeQueuedMessage = useCodexHostSessionStore((state) => state.changeQueuedMessage)
   const canSend =
+    (!activePendingHarness ||
+      canStartNew ||
+      canStartNewHostSession(sessionId!, workspaceRef, { beforeConsent: true })) &&
     ((sessionId && !activePendingHarness) ||
       options.some(
         (option) =>
           option.id === targetCreateHarness &&
           option.ready &&
           (option.id === 'codex' || !probing) &&
-          (option.verified || targetCreateAcknowledged || fullAccess),
+          (option.verified || targetCreateAcknowledged),
       )) &&
     connected &&
     (!handoff || (handoff.phase === 'reserved' && active && enqueue)) &&
@@ -465,6 +468,8 @@ function CodexHostController({
     !viewError &&
     (!enqueue || (entry?.data?.chatEnabled && !viewError && !stopping)) &&
     !busy &&
+    !session?.archivedAt &&
+    !view?.session.archivedAt &&
     !view?.removed
   const imageHarness = activePendingHarness?.id ?? (sessionId ? session?.harness : harness)
   const imagesUnavailable =
@@ -495,7 +500,9 @@ function CodexHostController({
       store.pendingActions[draftKey] ||
       (!sessionId && store.draftHarness[workspaceKey] !== choice) ||
       (sessionId && store.pendingHarnesses[sessionId] !== pendingChoice) ||
-      (activePendingHarness && !canStartNewHostSession(sessionId!, workspaceRef)) ||
+      (activePendingHarness &&
+        !canStartNewHostSession(sessionId!, workspaceRef, { beforeConsent: true })) ||
+      useSettingsStore.getState().settings.permissionMode !== permission.permissionMode ||
       (store.drafts[draftKey] ?? EMPTY_DRAFT) !== sourceDraft ||
       (store.terminalMounts[draftKey] ?? NO_MOUNTS) !== mounted
     )
@@ -505,7 +512,13 @@ function CodexHostController({
     if ((!message && attached.length === 0) || !canSend) return
     if (imageImportBlockReason(imageScope) || (attached.length && imagesUnavailable)) return
     if (!fullAccess && !chatConfirmed && !entry?.data?.chatEnabled) {
-      setConsent({ draft: sourceDraft, mounted, harness: targetCreateHarness })
+      setConsent({
+        draft: sourceDraft,
+        mounted,
+        harness: targetCreateHarness,
+        pending: pendingChoice,
+        choice,
+      })
       return
     }
     if (sessionId && enqueue) {
@@ -520,6 +533,8 @@ function CodexHostController({
     const withImages = attached.length > 0 ? { images: attached } : {}
     const finish = store.beginAction(draftKey)
     if (!finish) return
+    const submitting = useCodexHostSessionStore.getState().pendingActions[draftKey]
+    const initialSelection = codexHostWorkspaceEntry(store, workspaceRef)?.selectedSessionId
     const submission = store.submitDraft(draftKey, sourceDraft, imageScope)
     setError(null)
     let pruneSourceId: string | undefined
@@ -539,14 +554,26 @@ function CodexHostController({
           !isCurrent() ||
           (!sessionId && latest.draftHarness[workspaceKey] !== choice) ||
           (sessionId && latest.pendingHarnesses[sessionId] !== pendingChoice) ||
-          (activePendingHarness && !canStartNewHostSession(sessionId!, workspaceRef)) ||
+          latest.pendingActions[draftKey] !== submitting ||
+          latest.held[draftKey] ||
+          latest.viewErrors[draftKey] ||
+          latest.restoring[draftKey] ||
+          latest.handoffs[draftKey] ||
+          (latest.terminalMounts[draftKey] ?? NO_MOUNTS) !== mounted ||
+          useSettingsStore.getState().settings.permissionMode !== permission.permissionMode ||
+          (sessionId &&
+            (latest.views[sessionId]?.epoch !== view?.epoch ||
+              latest.views[sessionId]?.removed ||
+              latest.views[sessionId]?.session.archivedAt)) ||
+          (activePendingHarness &&
+            !canStartNewHostSession(sessionId!, workspaceRef, { submitting })) ||
           latest.drafts[draftKey] !== undefined ||
           imageImportBlockReason(imageScope)
         )
           return
         if (
           latest.links[workspaceRef.endpointId] !== 'online' ||
-          !latest.workspaces[workspaceRefKey(workspaceRef)!]?.data?.chatEnabled
+          !codexHostWorkspaceEntry(latest, workspaceRef)?.data?.chatEnabled
         )
           throw new Error('对话授权尚未确认，草稿已保留')
       }
@@ -572,11 +599,25 @@ function CodexHostController({
           undefined,
           submission.terminalMounts,
         )
-        if (!result.success && result.error.code === 'BUSY') {
+        if (!result.success && result.error.code === 'BUSY' && !result.error.pendingMessageId) {
           // Another client started a turn meanwhile: send after it, not into it.
           await store.loadSession(sessionId, true)
           if (!isCurrent()) return
-          const latest = useCodexHostSessionStore.getState().views[sessionId]
+          const current = useCodexHostSessionStore.getState()
+          const latest = current.views[sessionId]
+          const competing = latest?.activeTurnId ?? latest?.turns.at(-1)?.id
+          const machine = workspaceRef.endpointId
+          // A failed or stale read can still expose the completed turn from before BUSY.
+          const unconfirmed =
+            !latest ||
+            current.viewErrors[sessionId] ||
+            current.restoring[sessionId] ||
+            current.held[sessionId] ||
+            !hasCodexHostStream(current.links[machine]) ||
+            current.interruptedAt[machine] !== store.interruptedAt[machine] ||
+            latest.epoch !== view?.epoch ||
+            !competing ||
+            competing === lastTurn?.id
           enqueueCodexHostMessage(
             sessionId,
             message,
@@ -586,6 +627,25 @@ function CodexHostController({
             submission.terminalMounts,
           )
           submission.cancel()
+          if (unconfirmed) {
+            store.updateOutbox(sessionId, (box) => ({
+              ...box,
+              pauseReason: box.pauseReason ?? '未确认远端新轮次，请刷新会话并核对后继续',
+            }))
+            return
+          }
+          // Changing the side selection does not cancel the original queue. A workspace
+          // switch, on the other hand, must wait for a fresh read on return.
+          const head = useCodexHostSessionStore.getState().outboxes[sessionId]?.items[0]
+          queueMicrotask(() => {
+            const state = useCodexHostSessionStore.getState()
+            if (
+              head &&
+              state.outboxes[sessionId]?.items[0] === head &&
+              isWorkspaceTargetCurrent(selection)
+            )
+              void state.advance(sessionId)
+          })
           return
         }
         if (!result.success && result.error.pendingMessageId) {
@@ -606,8 +666,7 @@ function CodexHostController({
         await store.readAfterSend(sessionId)
       } else {
         const terminalMounts = allowedTerminalMounts(draftKey, submission.terminalMounts)
-        const draftModelKey = `${workspaceKey}:${targetCreateHarness}`
-        const draftModel = draftModels[draftModelKey] ?? null
+        const draftModel = (activePendingHarness ?? draftChoice)?.model
         const result = await api.createSession({
           ref: workspaceRef,
           harness: targetCreateHarness,
@@ -619,44 +678,39 @@ function CodexHostController({
         // Bind the workspace draft independently of the side selection. A late receipt
         // cannot switch a newer selection or take over subsequent unsent input.
         const createdId = result.success ? result.value.id : result.error.createdSessionId
-        if (createdId) {
-          store.moveTerminalMounts(draftKey, createdId, submission.terminalMounts)
-          if (activePendingHarness && sessionId) clearPendingHostHarness(sessionId)
-          setDraftModels((prev) => {
-            if (!(draftModelKey in prev)) return prev
-            const next = { ...prev }
-            delete next[draftModelKey]
-            return next
-          })
-        }
         const current = useCodexHostSessionStore.getState()
-        const bind =
+        const stillOwnsDraft =
+          current.pendingActions[draftKey] === submitting &&
+          (sessionId
+            ? current.pendingHarnesses[sessionId] === activePendingHarness &&
+              canStartNewHostSession(sessionId, workspaceRef, { submitting })
+            : current.draftHarness[workspaceKey] === choice)
+        const consumed =
           createdId &&
+          createdId !== sessionId &&
+          stillOwnsDraft &&
           !current.drafts[draftKey] &&
-          !imageImportBlockReason(imageScope) &&
-          isWorkspaceTargetCurrent(selection)
-        const expectedSelection = activePendingHarness && sessionId ? sessionId : null
+          !imageImportBlockReason(imageScope)
+        const bind = consumed && isWorkspaceTargetCurrent(selection) && stillBound()
         const selectCreated =
           bind &&
           isCurrent() &&
-          (!activePendingHarness || pinnedSessionId === undefined) &&
-          codexHostWorkspaceEntry(current, workspaceRef)?.selectedSessionId === expectedSelection
-        if (bind) {
-          if (
-            !activePendingHarness &&
-            acknowledged &&
-            current.draftHarness[workspaceKey] === choice
-          ) {
+          initialSelection === sessionId &&
+          codexHostWorkspaceEntry(current, workspaceRef)?.selectedSessionId === sessionId
+        if (createdId) store.moveTerminalMounts(draftKey, createdId, submission.terminalMounts)
+        // A receipt can consume the submitted choice even if its tab is no longer active.
+        if (consumed) {
+          if (sessionId) {
+            clearPendingHostHarness(sessionId)
+          } else if (draftChoice && (acknowledged || draftChoice.model)) {
             const draftHarness = { ...current.draftHarness }
-            delete draftHarness[workspaceKey]
+            if (acknowledged) delete draftHarness[workspaceKey]
+            else draftHarness[workspaceKey] = { ...draftChoice, model: undefined }
             useCodexHostSessionStore.setState({ draftHarness })
           }
-          if (activePendingHarness && sessionId) {
-            useTabStore.getState().rebindRemoteSession(workspaceRef, sessionId, createdId)
-          } else {
-            useTabStore.getState().bindRemoteDraft(workspaceRef, createdId)
-          }
         }
+        if (bind)
+          useTabStore.getState().rebindRemoteSession(workspaceRef, sessionId, createdId, tabId)
         if (!result.success) {
           const created = result.error.createdSessionId
           if (created) {
@@ -669,7 +723,6 @@ function CodexHostController({
             } else submission.restore(created)
             if (selectCreated) store.select(workspaceRef, created)
             await store.loadWorkspace(workspaceRef, true)
-            if (activePendingHarness && sessionId) pruneSourceId = sessionId
             return
           }
           if (result.error.code === 'THREAD_UNKNOWN') {
@@ -685,10 +738,18 @@ function CodexHostController({
           result.value.turnId,
           workspaceRefKey(workspaceRef) ?? undefined,
         )
+        if (sessionId && stillOwnsDraft && !consumed && isCurrent())
+          useToastStore
+            .getState()
+            .show('新会话已发送，原会话仍有草稿或图片，已保留在列表中', 'info')
         if (selectCreated) store.select(workspaceRef, result.value.id, true)
         else if (bind) void store.readAfterSend(result.value.id)
         await store.loadWorkspace(workspaceRef, true)
-        if (activePendingHarness && sessionId) pruneSourceId = sessionId
+        if (bind && sessionId && isWorkspaceTargetCurrent(selection)) {
+          const latest = useCodexHostSessionStore.getState().views[sessionId]
+          if (latest?.epoch === view?.epoch && latest?.turns.at(-1)?.id === view?.turns.at(-1)?.id)
+            pruneSourceId = sessionId
+        }
       }
     } catch (sendError) {
       if (isCurrent()) setError(sendError instanceof Error ? sendError.message : String(sendError))
@@ -857,12 +918,19 @@ function CodexHostController({
   }
   const selectNewSessionAI = (chosen: CodexHostHarnessOption, confirmed: boolean) => {
     const option = options.find((item) => item.id === chosen.id && item.ready)
-    if (!option || sessionId) return
+    if (
+      !option ||
+      sessionId ||
+      !isCurrent() ||
+      useCodexHostSessionStore.getState().pendingActions[draftKey]
+    )
+      return
     useCodexHostSessionStore.setState((state) => ({
       draftHarness: {
         ...state.draftHarness,
         [workspaceKey]: {
           id: option.id,
+          ...(option.id === draftChoice?.id ? { model: draftChoice.model } : {}),
           path: workspaceRef.path,
           acknowledgedGeneration: confirmed ? generation : undefined,
         },
@@ -904,7 +972,6 @@ function CodexHostController({
   if (
     (!sessionId || activePendingHarness) &&
     connected &&
-    !fullAccess &&
     !targetCreateAcknowledged &&
     options.some((option) => option.id === targetCreateHarness && option.ready && !option.verified)
   )
@@ -923,7 +990,14 @@ function CodexHostController({
         {
           id: 'cancel-pending-harness',
           label: '恢复 ' + (currentName || '原 AI'),
-          onInvoke: () => clearPendingHostHarness(sessionId),
+          onInvoke: () => {
+            const latest = useCodexHostSessionStore.getState()
+            if (
+              !latest.pendingActions[sessionId] &&
+              latest.pendingHarnesses[sessionId] === activePendingHarness
+            )
+              clearPendingHostHarness(sessionId)
+          },
         },
       ],
     })
@@ -1400,7 +1474,14 @@ function CodexHostController({
               ...queue,
               sendNow: {
                 reason: (id) => {
-                  if (held || restoring || !target || !view || queue.epoch !== view.epoch)
+                  if (
+                    !connected ||
+                    held ||
+                    viewError ||
+                    !target ||
+                    !view ||
+                    queue.epoch !== view.epoch
+                  )
                     return '请先核对远端会话状态'
                   if (queue.items.some((item) => item.afterCancellation))
                     return '请先处理停止后执行的消息'
@@ -1480,88 +1561,78 @@ function CodexHostController({
             : undefined,
         ...(() => {
           if (!selectedAI) return {}
-          const modelCatalogKey = codexHostModelCatalogKey(workspaceRef.endpointId, selectedAI)
-          const draftModelKey = `${workspaceKey}:${selectedAI}`
+          const modelCatalogKey = codexHostModelCatalogKey(workspaceRef, selectedAI)
           const isExistingModelTarget = Boolean(sessionId && !activePendingHarness)
-          const matchedOptimistic =
-            isExistingModelTarget && optimisticModel?.sessionId === sessionId
-              ? optimisticModel
-              : null
+          const switchingModel = pendingAction?.kind === 'model'
           const effectiveModelId = isExistingModelTarget
-            ? (matchedOptimistic?.id ?? view?.effectiveModel ?? null)
-            : (draftModels[draftModelKey] ?? null)
-          const effectiveModelLabel = isExistingModelTarget
-            ? (matchedOptimistic?.label ?? view?.resolvedModelLabel ?? null)
-            : null
+            ? (view?.effectiveModel ?? null)
+            : ((activePendingHarness ?? draftChoice)?.model ?? null)
           const modelDisabledReason = !connected
             ? `${machineName} 未连接，暂不能切换模型`
-            : session?.archivedAt || view?.removed
-              ? '当前会话不可切换模型'
-              : isExistingModelTarget && !entry?.data?.chatEnabled
-                ? '请先允许在此主机对话后再切换模型'
-                : undefined
+            : busy && !switchingModel
+              ? '正在等待上一条操作确认'
+              : session?.archivedAt ||
+                  view?.removed ||
+                  (isExistingModelTarget && (!view || viewError))
+                ? '当前会话不可切换模型'
+                : isExistingModelTarget && !entry?.data?.chatEnabled
+                  ? '请先允许在此主机对话后再切换模型'
+                  : undefined
           const canFollowToolDefault: boolean | 'when-default-known' = isExistingModelTarget
             ? 'when-default-known'
             : true
           return {
             model: {
               catalogKey: modelCatalogKey,
+              targetKey: draftKey,
               runtimeLabel: `${machineName} · ${activePendingHarness ? selectedName : currentName || selectedName}`,
               loadCatalog: (force?: boolean) =>
                 loadCodexHostRuntimeModels(workspaceRef, selectedAI, force),
               effectiveModelId,
-              effectiveModelLabel,
+              effectiveModelLabel: isExistingModelTarget ? view?.resolvedModelLabel : undefined,
               running: active,
               canFollowToolDefault,
               isExistingSession: isExistingModelTarget,
               switching: switchingModel,
-              switchError: modelSwitchError,
               disabled: Boolean(modelDisabledReason),
               disabledReason: modelDisabledReason,
               footerNote: '不修改远端 CLI 默认配置',
               onSelectConversationModel: async (modelId: string | null) => {
-                setModelSwitchError(null)
-                if (!sessionId || activePendingHarness) {
-                  setDraftModels((prev) => ({ ...prev, [draftModelKey]: modelId }))
-                  return
-                }
-                const targetModel =
-                  modelId ??
-                  useRuntimeModelStore.getState().catalogs[modelCatalogKey]?.defaultModelId ??
-                  null
-                if (!targetModel) {
-                  setModelSwitchError('远端未提供默认模型，请直接选择具体模型')
+                const store = useCodexHostSessionStore.getState()
+                if (
+                  !isCurrent() ||
+                  store.links[workspaceRef.endpointId] !== 'online' ||
+                  store.pendingActions[draftKey] ||
+                  modelDisabledReason
+                )
                   return false
-                }
-                const targetSessionId = sessionId
-                setSwitchingModel(true)
-                try {
-                  const res = await window.cclinkStudio.codexHostWorkspace.selectModel({
-                    sessionId: targetSessionId,
-                    ref: workspaceRef,
-                    model: targetModel,
+                if (!sessionId) {
+                  if (store.draftHarness[workspaceKey] !== choice) return false
+                  useCodexHostSessionStore.setState({
+                    draftHarness: {
+                      ...store.draftHarness,
+                      [workspaceKey]: {
+                        ...draftChoice,
+                        id: selectedAI,
+                        path: workspaceRef.path,
+                        model: modelId ?? undefined,
+                      },
+                    },
                   })
-                  if (!isCurrent()) return false
-                  if (!res.success) {
-                    setModelSwitchError(res.error.message)
-                    return false
-                  }
-                  const confirmedId = res.value.effectiveModel ?? targetModel
-                  setOptimisticModel({
-                    sessionId: targetSessionId,
-                    id: confirmedId,
-                    label: res.value.resolvedModelLabel,
-                  })
-                  void useCodexHostSessionStore.getState().loadSession(targetSessionId, true)
                   return true
-                } catch (err) {
-                  if (isCurrent()) {
-                    setModelSwitchError(err instanceof Error ? err.message : String(err))
-                  }
-                  return false
-                } finally {
-                  if (isCurrent()) setSwitchingModel(false)
                 }
+                if (store.pendingHarnesses[sessionId] !== pendingChoice) return false
+                if (activePendingHarness) {
+                  useCodexHostSessionStore.setState({
+                    pendingHarnesses: {
+                      ...store.pendingHarnesses,
+                      [sessionId]: { ...activePendingHarness, model: modelId ?? undefined },
+                    },
+                  })
+                  return true
+                }
+                if (!modelId) return false
+                return selectHostSessionModel(workspaceRef, sessionId, modelId, isCurrent)
               },
             },
           }
@@ -1572,7 +1643,17 @@ function CodexHostController({
             : currentName || (sessionId ? 'CodexHost' : selectedName),
           renderMenu: (close) => (
             <CodexHostSlotMenu
-              key={JSON.stringify([sessionId, generation])}
+              key={JSON.stringify([
+                sessionId,
+                generation,
+                permission.permissionMode,
+                session?.handoff && [
+                  view?.epoch,
+                  lastTurn?.id,
+                  handoffSourceView?.epoch,
+                  handoffSourceView?.turns.at(-1)?.id,
+                ],
+              ])}
               mode={sessionId ? 'session' : 'new'}
               machineName={machineName}
               connected={connected}
@@ -1607,7 +1688,6 @@ function CodexHostController({
               }
               handoff={handoff && { target: handoff.input.target, phase: handoff.phase }}
               needsAcknowledgement={(option) =>
-                !fullAccess &&
                 !option.verified &&
                 !(
                   (activePendingHarness &&
@@ -1626,7 +1706,7 @@ function CodexHostController({
                 if (selectedAI) {
                   useRuntimeModelStore
                     .getState()
-                    .invalidate(codexHostModelCatalogKey(workspaceRef.endpointId, selectedAI))
+                    .invalidate(codexHostModelCatalogKey(workspaceRef, selectedAI))
                 }
                 if (
                   handoffSourceId &&
@@ -1653,6 +1733,8 @@ function CodexHostController({
       {consent &&
         consent.draft === sourceDraft &&
         consent.mounted === mounted &&
+        consent.pending === pendingChoice &&
+        consent.choice === choice &&
         consent.harness === targetCreateHarness && (
           <ChatConsentDialog
             machineName={machineName}

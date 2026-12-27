@@ -8,7 +8,11 @@ import {
 } from '../agent-conversations/conversation-submission'
 import { resolveAgentMessageText } from '../agent-conversations/payload'
 import { messageSummary } from '../agent-conversations/pasted-text'
-import { cancelImageImport, useImageImportJobs } from '../agent-conversations/image-import-jobs'
+import {
+  cancelImageImport,
+  imageImportBlockReason,
+  useImageImportJobs,
+} from '../agent-conversations/image-import-jobs'
 import type { CodexHostHandoffInput } from '@shared/ipc/codexhost-workspace'
 import {
   reserveHandoff,
@@ -16,11 +20,13 @@ import {
   type HandoffReservation,
 } from '../agent-conversations/handoff-reservation'
 import { useToastStore } from '../../components/common/Toast'
+import { useSettingsStore } from '../../stores/settings-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import type { CodexHostStopInput } from '@shared/ipc/codexhost-workspace'
 import {
   changeWaiting,
+  EDIT_PAUSE,
   editingLastQueuedMessage,
   dispatchableHead,
   queueFull,
@@ -61,6 +67,7 @@ import {
   type RemoteWorkspaceRef,
 } from '@shared/workspace-ref'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import { invalidateCodexHostModels } from '../agent-composer/runtime-model-store'
 import { registerPromptSuggestionTurn } from '../agent-composer/use-prompt-suggestion'
 
 /**
@@ -82,6 +89,8 @@ interface SyncNotice {
 }
 
 interface Outbox {
+  /** A delivery error may temporarily replace the visible edit pause. */
+  editingDraft?: boolean
   replacement?: { workspaceKey: string; accepted: boolean }
   items: TerminalQueueMessage[]
   turnId?: string
@@ -89,6 +98,20 @@ interface Outbox {
   previousTurn?: string
   pauseReason?: string
   dispatchId?: string
+}
+
+function needsQueueRead(box: Outbox | undefined) {
+  return Boolean(box?.items.length && !box.dispatchId && (!box.pauseReason || box.replacement))
+}
+
+function sendFailureReason(error: unknown) {
+  const message = (error instanceof Error ? error.message : String(error))
+    .trim()
+    .replace(/^Error:\s*/i, '')
+  if (/继续|请(?:先)?核对/.test(message)) return message
+  if (!message || /^[\p{P}\s]+$/u.test(message)) return '发送失败，请核对后再继续'
+  const reason = message.replace(/[\s。，、；：！？.,;:!?]+$/u, '')
+  return `${reason}，请核对后再继续`
 }
 
 /** Last known state of one session, for list rows. In memory only; CodexHost owns the facts. */
@@ -117,9 +140,12 @@ export const codexHostDraftKey = (ref: RemoteWorkspaceRef, sessionId: string | n
   sessionId ?? 'new:' + workspaceRefKey(ref)
 
 export interface PendingHostHarness {
+  model?: string
   id: CodexHostSessionHarness
   name: string
   path: string
+  epoch?: string
+  turnId?: string
   acknowledgedGeneration?: number
 }
 
@@ -151,7 +177,7 @@ interface CodexHostSessionState {
   moveTerminalMounts(from: string, to: string, submitted: string[]): void
   draftHarness: Record<
     string,
-    { id: CodexHostSessionHarness; path: string; acknowledgedGeneration?: number }
+    { id: CodexHostSessionHarness; path: string; acknowledgedGeneration?: number; model?: string }
   >
   awaitingRead: Record<string, boolean>
   readAfterSend(id: string): Promise<void>
@@ -161,8 +187,12 @@ interface CodexHostSessionState {
   restoring: Record<string, boolean>
   localOffline: Record<string, boolean>
   /** In-flight composer requests survive a panel remount. Never persisted. */
-  pendingActions: Record<string, { kind: 'submit' | 'stop'; questionKey?: string }>
-  beginAction(key: string, kind?: 'submit' | 'stop', questionKey?: string): (() => void) | undefined
+  pendingActions: Record<string, { kind: 'submit' | 'stop' | 'model'; questionKey?: string }>
+  beginAction(
+    key: string,
+    kind?: 'submit' | 'stop' | 'model',
+    questionKey?: string,
+  ): (() => void) | undefined
   updateDraft(key: string, change: (draft: Draft) => Draft): void
   activities: Record<string, CodexHostSessionActivity>
   /** Latest turn the user has seen per session; a completed turn beyond it is「新完成」. */
@@ -202,7 +232,7 @@ interface CodexHostSessionState {
     restore(target?: string): void
   }
   forgetView(sessionId: string): void
-  loadSession(sessionId: string, recent?: boolean): Promise<void>
+  loadSession(sessionId: string, recent?: boolean, retry?: boolean): Promise<void>
 }
 
 const workspaceRefs = new Map<string, RemoteWorkspaceRef>()
@@ -406,6 +436,7 @@ export function enqueueCodexHostMessage(
     ...(sourceDraft ? { drafts: omit(state.drafts, sessionId) } : {}),
     outboxes: withOutbox(state.outboxes, sessionId, {
       ...box,
+      ...(sourceDraft ? { editingDraft: false } : {}),
       ...(!box.items.length
         ? { turnId: view?.activeTurnId ?? view?.turns.at(-1)?.id, epoch: view?.epoch }
         : {}),
@@ -653,6 +684,24 @@ function mapSessions(
   )
 }
 
+// An archive may be visible for only one list refresh before it drops off page one.
+function pauseUnavailableQueues(
+  state: CodexHostSessionState,
+  sessions: CodexHostSessionSummary[],
+  removed = false,
+) {
+  let outboxes = state.outboxes
+  for (const { id, archivedAt } of sessions) {
+    const box = outboxes[id]
+    if ((removed || archivedAt) && box?.items.length && (!box.pauseReason || box.replacement))
+      outboxes = withOutbox(outboxes, id, {
+        ...box,
+        pauseReason: removed ? '远端会话已删除，队列已暂停' : '会话已归档，队列已暂停',
+      })
+  }
+  return outboxes
+}
+
 /** A session left the current list: show the next one there, or a blank draft. */
 function leaveSession(sessionId: string): void {
   const { workspaces, select } = useCodexHostSessionStore.getState()
@@ -828,7 +877,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     }))
     if (input.archived && get().outboxes[input.sessionId])
       get().updateOutbox(input.sessionId, (b) => ({ ...b, pauseReason: '会话已归档，队列已暂停' }))
-    if (input.archived) leaveSession(input.sessionId)
+    if (input.archived) {
+      clearPendingHostHarness(input.sessionId)
+      leaveSession(input.sessionId)
+    }
   },
   async removeSession(sessionId) {
     const result = await window.cclinkStudio.codexHostWorkspace.removeSession({ sessionId })
@@ -852,6 +904,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     set({
       outboxes: withOutbox(state.outboxes, id, {
         ...box,
+        editingDraft: action === 'edit' || (box.editingDraft && Boolean(state.drafts[id])),
         items: change.items,
         pauseReason: change.pauseReason,
       }),
@@ -872,7 +925,12 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     }))
   },
   async advance(id, resumeIfCurrent, selectedId) {
-    if (get().handoffs[id]) return
+    if (
+      get().handoffs[id] ||
+      get().pendingHarnesses[id] ||
+      get().pendingActions[id]?.kind === 'model'
+    )
+      return
     const resume = Boolean(resumeIfCurrent)
     if (resumeIfCurrent && !resumeIfCurrent()) return
     const state = get()
@@ -880,7 +938,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     if (
       state.held[id] ||
       state.restoring[id] ||
-      !box ||
+      !box?.items.length ||
       (resume && state.pendingActions[id]?.kind === 'stop')
     )
       return
@@ -905,7 +963,8 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       if (box.replacement) pause('工作空间已切换，新消息已保留')
       return
     }
-    const workspace = state.workspaces[workspaceRefKey(activeRef)!]?.data
+    if (view && state.links[view.session.machineId] === 'checking') return
+    const workspace = codexHostWorkspaceEntry(state, activeRef)?.data
     if (
       !view ||
       view.removed ||
@@ -913,15 +972,11 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       state.viewErrors[id] ||
       state.links[view.session.machineId] !== 'online' ||
       !workspace?.chatEnabled ||
-      !workspace.sessions.some((s) => s.id === id && !s.archivedAt)
+      !codexHostTabSession(state, activeRef, id)
     )
       return pause('请检查远程连接、会话和对话授权后继续')
     const last = view.turns.at(-1)
-    const running =
-      view.activeTurnId ??
-      (last && ['running', 'waiting-question', 'waiting-approval', 'stopping'].includes(last.state)
-        ? last.id
-        : undefined)
+    const running = view.activeTurnId ?? (isRunning(last?.state) ? last?.id : undefined)
     const turnId = running ?? last?.id
     let items = box.items
     const replacement = box.replacement
@@ -1011,6 +1066,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         item.terminalMounts,
       )
       if (!result.success) {
+        if (get().outboxes[id]?.dispatchId !== item.id) return removeLocalSend(id, marker)
         if (result.error.pendingMessageId) {
           state.hold(id, {
             messageId: result.error.pendingMessageId,
@@ -1018,15 +1074,29 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
             submitted: { text: item.content, images: item.pendingImages },
           })
           void state.loadSession(id, true)
+          state.updateOutbox(id, (b) =>
+            b.dispatchId === item.id ? { ...b, dispatchId: undefined } : b,
+          )
+          removeLocalSend(id, marker)
+          return
         }
+        if (result.error.code === 'BUSY') void state.loadSession(id, true)
         throw new Error(result.error.message)
       }
       acceptedTurn = result.value.turnId
     } catch (error) {
       removeLocalSend(id, marker)
+      const pauseReason = sendFailureReason(error)
       state.updateOutbox(id, (b) =>
         b.dispatchId === item.id
-          ? { ...b, dispatchId: undefined, pauseReason: String(error) + '，请核对后再继续' }
+          ? {
+              ...b,
+              dispatchId: undefined,
+              pauseReason:
+                get().held[id] || !hasCodexHostStream(get().links[view.session.machineId])
+                  ? (b.pauseReason ?? pauseReason)
+                  : pauseReason,
+            }
           : b,
       )
       return
@@ -1098,7 +1168,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       return {
         workspaces: { ...state.workspaces, [key]: entry },
         ...(result.success
-          ? { seenTurns: hydrateSeenTurns(state.seenTurns, result.value.sessions) }
+          ? {
+              seenTurns: hydrateSeenTurns(state.seenTurns, result.value.sessions),
+              outboxes: pauseUnavailableQueues(state, result.value.sessions),
+            }
           : {}),
         // Change notifications own the link state; this answer may be older than the last one,
         // so it only fills in a machine no notification has reported yet.
@@ -1228,7 +1301,11 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       steering: omit(state.steering, sessionId),
       drafts: omit(state.drafts, sessionId),
       terminalMounts: omit(state.terminalMounts, sessionId),
-      handoffs: omit(state.handoffs, sessionId),
+      handoffs: Object.fromEntries(
+        Object.entries(state.handoffs).filter(
+          ([owner, job]) => owner !== sessionId && job.input.sessionId !== sessionId,
+        ),
+      ),
       pendingHarnesses: omit(state.pendingHarnesses, sessionId),
       pendingActions: omit(state.pendingActions, sessionId),
       outboxes: omit(state.outboxes, sessionId),
@@ -1239,7 +1316,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       seenTurns: omit(state.seenTurns, sessionId),
     }))
   },
-  async loadSession(sessionId, recent = false) {
+  async loadSession(sessionId, recent = false, retry = false) {
     // Reads overlap (notifications, sends, approvals). A reply older than the one on screen is
     // dropped, or it could bring back an approval that was already answered. Newer replies always
     // land, so a steady stream of reads cannot starve the view.
@@ -1346,19 +1423,34 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     let persistSeen: string | undefined
     set((state) => {
       if (!result.success)
-        return { viewErrors: { ...state.viewErrors, [sessionId]: result.error.message } }
+        return {
+          viewErrors: {
+            ...state.viewErrors,
+            [sessionId]: result.error.message || '远端消息刷新失败，请重新刷新会话',
+          },
+        }
       const landed = landActivity(state, activityTicket, result.value)
       persistSeen = landed.persistSeen
-      const dropPendingHarness = Boolean(
-        state.pendingHarnesses[sessionId] &&
-        (result.value.removed ||
-          result.value.session.archivedAt ||
-          result.value.activeTurnId ||
-          result.value.interactions.length ||
-          result.value.turns.some((turn) => turn.state === 'completed' || isRunning(turn.state))),
-      )
+      const pending = state.pendingHarnesses[sessionId]
+      const next = result.value
+      const dropPendingHarness =
+        pending &&
+        (next.removed ||
+          next.session.archivedAt ||
+          next.session.handoff ||
+          next.session.handoffUnavailable ||
+          next.session.worktree ||
+          next.session.harness !== state.views[sessionId]?.session.harness ||
+          next.session.harness === pending.id ||
+          next.activeTurnId ||
+          next.interactions.length ||
+          next.delivery?.state === 'unknown' ||
+          next.epoch !== pending.epoch ||
+          next.turns.at(-1)?.id !== pending.turnId ||
+          !onlyUnfinishedTurns(next))
       return {
         ...landed.patch,
+        outboxes: pauseUnavailableQueues(state, [next.session], next.removed),
         awaitingRead: omit(state.awaitingRead, sessionId),
         ...syncNotice(state, result.value),
         views: { ...state.views, [sessionId]: result.value },
@@ -1369,33 +1461,52 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       }
     })
     if (persistSeen !== undefined) persistSeenTurn(sessionId, persistSeen)
-    // A read can time out while events stay healthy. There may be no further events for
-    // a finished turn. Retry only the selected projection, never the operation that failed.
-    if (!result.success && result.error.code === 'OFFLINE') {
-      const selectedOnline = () => {
-        return [...workspaceRefs.values()].some(
-          (ref) =>
-            get().links[ref.endpointId] === 'online' && openedSessions(get(), ref).has(sessionId),
-        )
-      }
-      const retryRead = () => {
-        if (readsStarted.get(sessionId) !== ticket) return
-        if (
-          [...workspaceRefs.values()].some(
-            (ref) =>
-              get().links[ref.endpointId] === 'checking' &&
-              openedSessions(get(), ref).has(sessionId),
-          )
-        ) {
-          setTimeout(retryRead, 5000).unref?.()
+    if (!result.success) {
+      // A terminal event may be the last one. Re-read the projection, never repeat a write.
+      const offline = result.error.code === 'OFFLINE'
+      const box = get().outboxes[sessionId]
+      if (!offline) {
+        if (!needsQueueRead(box) || !['FAILED', 'STALE'].includes(result.error.code)) return
+        if (retry) {
+          // Repeated generic failures need user review. A replacement has its own deadline.
+          if (!box.replacement)
+            get().updateOutbox(sessionId, (b) => ({
+              ...b,
+              pauseReason: '会话读取失败，请刷新并核对后继续',
+            }))
           return
         }
-        if (selectedOnline()) void get().loadSession(sessionId, true)
+      }
+      const retryRead = () => {
+        if (
+          readsStarted.get(sessionId) !== ticket ||
+          (readsLanded.get(sessionId) ?? 0) > ticket ||
+          pending.has(sessionId)
+        )
+          return
+        const state = get()
+        const view = state.views[sessionId]
+        const active = useWorkspaceStore.getState().activeWorkspaceRef
+        const queued =
+          view &&
+          needsQueueRead(state.outboxes[sessionId]) &&
+          active.kind === 'remote' &&
+          active.transport === 'codexhost' &&
+          belongsToRef(view.session, active)
+        const ref = queued
+          ? active
+          : offline &&
+            [...workspaceRefs.values()].find((ref) => openedSessions(state, ref).has(sessionId))
+        if (!ref) return
+        const link = state.links[ref.endpointId]
+        if (link === 'checking') setTimeout(retryRead, 5000).unref?.()
+        else if (link === 'online') void state.loadSession(sessionId, true, true)
       }
       setTimeout(retryRead, 5000).unref?.()
+      return
     }
     if (get().handoffs[sessionId]) {
-      if (result.success) await settleHostSwitch(sessionId)
+      await settleHostSwitch(sessionId)
       return
     }
     await get().advance(sessionId)
@@ -1426,6 +1537,7 @@ function setWorkspaceData(ref: RemoteWorkspaceRef, data: CodexHostWorkspaceSessi
       },
     },
     seenTurns: hydrateSeenTurns(state.seenTurns, data.sessions),
+    outboxes: pauseUnavailableQueues(state, data.sessions),
   }))
 }
 
@@ -1516,12 +1628,14 @@ function syncNotice(state: CodexHostSessionState, next: CodexHostSessionView) {
 }
 
 function withOutbox(outboxes: Record<string, Outbox>, id: string, box: Outbox) {
+  if (!box.items.length) {
+    if (!(box.editingDraft ?? editingLastQueuedMessage(box))) return omit(outboxes, id)
+    box = { ...box, pauseReason: EDIT_PAUSE }
+  }
   if (box.replacement && (box.pauseReason !== WAIT_FOR_STOP || !box.items[0]?.afterCancellation)) {
     box = { ...box, replacement: undefined, items: pauseReplacements(box.items, true) }
   }
-  return box.items.length || editingLastQueuedMessage(box)
-    ? { ...outboxes, [id]: box }
-    : omit(outboxes, id)
+  return { ...outboxes, [id]: box }
 }
 
 let started = false
@@ -1722,16 +1836,31 @@ export function startCodexHostSessionSync(): void {
   })
   window.cclinkStudio.codexHostWorkspace.onSessionChanged((event) => {
     const store = useCodexHostSessionStore.getState()
+    const prevLink = store.links[event.machineId]
     const recovering =
       hasCodexHostStream(event.link) &&
       event.sessionIds === 'all' &&
-      (!hasCodexHostStream(store.links[event.machineId]) ||
+      (!hasCodexHostStream(prevLink) ||
         event.refreshFiles ||
         (event.deferBackground && !store.deferBackground[event.machineId]))
+    if (
+      recovering ||
+      hasCodexHostStream(event.link) !== hasCodexHostStream(store.links[event.machineId])
+    ) {
+      invalidateCodexHostModels(event.machineId)
+    }
     const selectedOnMachine = [...workspaceRefs.values()].flatMap((ref) =>
       ref.endpointId === event.machineId ? [...openedSessions(store, ref)] : [],
     )
     if (!hasCodexHostStream(event.link) || recovering) {
+      for (const [id, action] of Object.entries(store.pendingActions)) {
+        if (action.kind === 'model' && store.views[id]?.session.machineId === event.machineId)
+          useCodexHostSessionStore.setState((state) =>
+            state.pendingActions[id] === action
+              ? { pendingActions: omit(state.pendingActions, id) }
+              : state,
+          )
+      }
       for (const [id, job] of Object.entries(store.handoffs))
         if (job.input.ref.endpointId === event.machineId && job.phase === 'reserved')
           cancelHostSwitch(id)
@@ -1785,7 +1914,7 @@ export function startCodexHostSessionSync(): void {
               : undefined,
       },
     }))
-    if (!hasCodexHostStream(event.link) && event.link !== store.links[event.machineId])
+    if (!hasCodexHostStream(event.link) && event.link !== prevLink)
       for (const [id, box] of Object.entries(store.outboxes)) {
         if (
           store.views[id]?.session.machineId === event.machineId &&
@@ -1809,28 +1938,41 @@ export function startCodexHostSessionSync(): void {
         void store.loadSession(id, true)
       }
     }
-    const ids =
-      event.sessionIds === 'all'
-        ? Object.values(store.views)
-            .filter(
-              (view) =>
-                view.session.machineId === event.machineId &&
-                (!recovering || !selectedOnMachine.includes(view.session.id)) &&
-                (selectedOnMachine.includes(view.session.id) ||
-                  view.activeTurnId ||
-                  view.interactions.length ||
-                  store.held[view.session.id]),
-            )
-            .map((view) => view.session.id)
-        : event.sessionIds
+    const latest = useCodexHostSessionStore.getState()
+    const refresh = new Set(event.sessionIds === 'all' ? [] : event.sessionIds)
+    const checked = prevLink === 'checking' && event.link === 'online'
+    if (checked || event.sessionIds === 'all') {
+      for (const view of Object.values(latest.views)) {
+        if (view.session.machineId !== event.machineId) continue
+        const id = view.session.id
+        const box = latest.outboxes[id]
+        if (
+          (checked && needsQueueRead(box)) ||
+          (event.sessionIds === 'all' &&
+            (shown.has(id) ||
+              view.activeTurnId ||
+              view.interactions.length ||
+              latest.held[id] ||
+              box?.items.length))
+        )
+          refresh.add(id)
+      }
+    }
     const listed = new Set(
       Object.values(store.workspaces).flatMap(
         (entry) => entry.data?.sessions.filter((s) => !s.archivedAt).map((s) => s.id) ?? [],
       ),
     )
-    for (const id of ids)
-      if (shown.has(id) || store.views[id] || listed.has(id))
-        scheduleSessionRefresh(id, !event.contentOnly || event.urgent === true)
+    for (const id of refresh) {
+      if (recovering && shown.has(id)) continue
+      if (shown.has(id) || latest.views[id] || listed.has(id))
+        scheduleSessionRefresh(
+          id,
+          (checked && needsQueueRead(latest.outboxes[id])) ||
+            !event.contentOnly ||
+            event.urgent === true,
+        )
+    }
     if (
       event.contentOnly ||
       event.deferBackground ||
@@ -1870,6 +2012,10 @@ type HostSwitch = {
   input: CodexHostHandoffInput
   /** Segment where the user initiated the switch; equals `input.sessionId` for direct handoff. */
   fromSessionId: string
+  ownerEpoch?: string
+  ownerTurnId?: string
+  sourceHarness: string
+  boundary: number
   phase: 'reserved' | 'sending' | 'unknown'
   reservation: HandoffReservation<CodexHostHandoffInput['target']>
   draft?: Draft
@@ -1878,6 +2024,56 @@ type HostSwitch = {
 }
 
 const host = useCodexHostSessionStore
+
+// A reservation may outlive the panel, but never its project or chat grant.
+useWorkspaceStore.subscribe((next, previous) => {
+  if (sameWorkspaceIdentity(next.activeWorkspaceRef, previous.activeWorkspaceRef)) return
+  for (const [id, job] of Object.entries(host.getState().handoffs))
+    if (job.phase === 'reserved' && !sameWorkspaceIdentity(next.activeWorkspaceRef, job.input.ref))
+      cancelHostSwitch(id)
+})
+host.subscribe((next, previous) => {
+  if (next.workspaces === previous.workspaces) return
+  for (const id of Object.keys(next.pendingHarnesses)) {
+    const row = Object.values(next.workspaces)
+      .flatMap((entry) => entry.data?.sessions ?? [])
+      .find((item) => item.id === id)
+    if (row?.archivedAt || row?.handoff || row?.handoffUnavailable || row?.worktree)
+      clearPendingHostHarness(id)
+  }
+  for (const [id, job] of Object.entries(next.handoffs)) {
+    if (job.phase !== 'reserved') continue
+    const data = codexHostWorkspaceEntry(next, job.input.ref)?.data
+    const row = data?.sessions.find((item) => item.id === id)
+    if (
+      !data?.chatEnabled ||
+      !row ||
+      row.archivedAt ||
+      row.handoffUnavailable ||
+      row.worktree ||
+      row.harness !== job.sourceHarness
+    )
+      cancelHostSwitch(id)
+  }
+})
+
+// Invalidate even if no panel is mounted, including a round trip through full access.
+useSettingsStore.subscribe((next, previous) => {
+  if (next.settings.permissionMode === previous.settings.permissionMode) return
+  const expire = <T extends { acknowledgedGeneration?: number }>(choices: Record<string, T>) =>
+    Object.fromEntries(
+      Object.entries(choices).map(([key, choice]) => [
+        key,
+        choice.acknowledgedGeneration === undefined
+          ? choice
+          : { ...choice, acknowledgedGeneration: undefined },
+      ]),
+    )
+  host.setState((state) => ({
+    draftHarness: expire(state.draftHarness),
+    pendingHarnesses: expire(state.pendingHarnesses),
+  }))
+})
 function clearSwitch(id: string, job: HostSwitch) {
   host.setState((s) => (s.handoffs[id] === job ? { handoffs: omit(s.handoffs, id) } : s))
 }
@@ -1889,37 +2085,68 @@ export function cancelHostSwitch(id: string) {
 const EMPTY_TURNS_BLOCK = '请先完成一轮对话，再切换 AI'
 const NO_COMPLETED_TURN_BLOCK = '尚无已完成轮次，请继续原会话或新建会话'
 
-export function switchBlock(id: string, ref: RemoteWorkspaceRef, settling = false) {
+type StagedSendCheck = {
+  submitting?: CodexHostSessionState['pendingActions'][string]
+  beforeConsent?: boolean
+}
+
+export function switchBlock(
+  id: string,
+  ref: RemoteWorkspaceRef,
+  settling = false,
+  check?: StagedSendCheck,
+) {
   const s = host.getState()
   const view = s.views[id]
-  const info = codexHostWorkspaceEntry(s, ref)?.data
+  const entry = codexHostWorkspaceEntry(s, ref)
+  const info = entry?.data
+  const listed = info?.sessions.find((row) => row.id === id)
   const latest = view?.turns.at(-1)
-  if (!info?.chatEnabled) return '请先开启这台主机的对话授权'
+  // An already staged draft may open the ordinary consent dialog. Dispatch still requires chatEnabled.
+  if (!info || (!info.chatEnabled && !(check?.beforeConsent && s.pendingHarnesses[id])))
+    return '请先开启这台主机的对话授权'
   if (
     s.links[ref.endpointId] !== 'online' ||
     !view?.epoch ||
+    view.session.archivedAt ||
     view.removed ||
     s.restoring[id] ||
     s.viewErrors[id] ||
-    !info.sessions.some((row) => row.id === id && !row.archivedAt) ||
+    !listed ||
+    listed.archivedAt ||
+    listed.harness !== view.session.harness ||
+    entry?.error ||
+    info.cached ||
+    info.listError ||
     !belongsToRef(view.session, ref)
   )
     return '请先核对连接和会话状态'
-  if (info.sessions.some((row) => row.id === id && row.worktree))
+  if (listed.handoffUnavailable || view.session.handoffUnavailable)
+    return '原段不可见或尚未加载，请先核对交接来源'
+  if (view.historyIncomplete) return '会话历史尚未加载完整，请刷新后再切换'
+  if (latest?.state === 'running-elsewhere') return '另一端正在执行，请等待本轮结束'
+  if (listed.worktree || view.session.worktree)
     return '独立 worktree 中的派生会话暂不支持切换算力位'
-  if (!settling && s.handoffs[id]) return '请先处理当前交接'
+  if (
+    !settling &&
+    (s.handoffs[id] ||
+      Object.values(s.handoffs).some(
+        (job) => job.input.sessionId === id && job.phase === 'unknown',
+      ))
+  )
+    return '请先处理当前交接'
   if (view.interactions.length) return '请先处理原段的审批或提问'
   if (
     s.held[id] ||
     view.delivery?.state === 'unknown' ||
     s.awaitingRead[id] ||
-    s.pendingActions[id] ||
+    (s.pendingActions[id] && s.pendingActions[id] !== check?.submitting) ||
     s.outboxes[id]?.dispatchId ||
     s.outboxes[id]?.replacement ||
     ['pending', 'unknown'].includes(s.steering[id]?.status ?? '')
   )
     return '请先核对上一条操作'
-  if (!latest) return EMPTY_TURNS_BLOCK
+  if (!latest) return view.activeTurnId ? '本轮状态未确认，暂不能切换' : EMPTY_TURNS_BLOCK
   if (view.activeTurnId === latest.id && latest.state === 'running') return
   if (view.activeTurnId || !['completed', 'interrupted', 'failed'].includes(latest.state))
     return '本轮状态未确认，暂不能切换'
@@ -1958,6 +2185,22 @@ export function resolveHandoffPivot(
   const listed = info?.sessions.find((row) => row.id === id && !row.archivedAt)
   const edge = listed?.handoff ?? view?.session.handoff
   if (!edge) return
+  if (
+    listed?.handoffUnavailable ||
+    view?.session.handoffUnavailable ||
+    !view ||
+    !onlyUnfinishedTurns(view)
+  )
+    return
+  if (
+    !view.epoch ||
+    (listed?.handoff &&
+      view.session.handoff &&
+      (listed.handoff.sourceId !== view.session.handoff.sourceId ||
+        listed.handoff.boundary !== view.session.handoff.boundary ||
+        listed.handoff.sourceHarness !== view.session.handoff.sourceHarness))
+  )
+    return { kind: 'blocked', reason: '交接来源已变化，请刷新后核对' }
   const block = switchBlock(id, ref, settling)
   if (block !== EMPTY_TURNS_BLOCK && block !== NO_COMPLETED_TURN_BLOCK) return
   if (!isHandoffTarget(edge.sourceHarness))
@@ -1996,17 +2239,90 @@ export function resolveHandoffPivot(
 }
 
 /** True only when a standalone session (without handoff history) has no completed turn yet. */
-export function canStartNewHostSession(id: string, ref: RemoteWorkspaceRef): boolean {
+export function canStartNewHostSession(
+  id: string,
+  ref: RemoteWorkspaceRef,
+  check?: StagedSendCheck,
+): boolean {
   const s = host.getState()
-  const listed = codexHostWorkspaceEntry(s, ref)?.data?.sessions.find((row) => row.id === id)
+  const entry = codexHostWorkspaceEntry(s, ref)
+  const listed = entry?.data?.sessions.find((row) => row.id === id)
+  const view = s.views[id]
   if (
-    listed?.handoff ||
-    listed?.handoffUnavailable ||
-    s.views[id]?.session.handoff ||
-    s.views[id]?.session.handoffUnavailable
+    !view ||
+    !listed ||
+    listed.harness !== view.session.harness ||
+    entry?.error ||
+    entry?.data?.cached ||
+    entry?.data?.listError ||
+    !onlyUnfinishedTurns(view) ||
+    view.session.worktree ||
+    listed.handoff ||
+    listed.handoffUnavailable ||
+    view.session.handoff ||
+    view.session.handoffUnavailable
   )
     return false
-  return switchBlock(id, ref) === NO_COMPLETED_TURN_BLOCK
+  return switchBlock(id, ref, false, check) === NO_COMPLETED_TURN_BLOCK
+}
+
+export async function selectHostSessionModel(
+  ref: RemoteWorkspaceRef,
+  sessionId: string,
+  model: string,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  const state = host.getState()
+  const view = state.views[sessionId]
+  if (
+    !view ||
+    !belongsToRef(view.session, ref) ||
+    state.restoring[sessionId] ||
+    state.pendingHarnesses[sessionId] ||
+    state.links[ref.endpointId] !== 'online' ||
+    !isCurrent()
+  )
+    return false
+  const finish = state.beginAction(sessionId, 'model')
+  if (!finish) return false
+  const owner = host.getState().pendingActions[sessionId]
+  let refresh = false
+  try {
+    const result = await window.cclinkStudio.codexHostWorkspace.selectModel({
+      ref,
+      sessionId,
+      model,
+    })
+    const latest = host.getState()
+    if (latest.pendingActions[sessionId] !== owner || !isCurrent()) return false
+    if (!result.success) throw new Error(result.error.message)
+    // Project a confirmed receipt only until the next snapshot. An intervening read wins.
+    if (latest.views[sessionId] === view && result.value.effectiveModel) {
+      host.setState({
+        views: {
+          ...latest.views,
+          [sessionId]: {
+            ...view,
+            effectiveModel: result.value.effectiveModel,
+            resolvedModelLabel: result.value.resolvedModelLabel,
+          },
+        },
+      })
+    }
+    refresh = true
+    return true
+  } finally {
+    const current = host.getState()
+    const ownsAction = current.pendingActions[sessionId] === owner
+    finish()
+    // A turn may have ended while queue dispatch was waiting for this switch.
+    if (
+      ownsAction &&
+      current.links[ref.endpointId] === 'online' &&
+      (refresh || current.outboxes[sessionId]?.items.length)
+    )
+      void current.loadSession(sessionId, true)
+  }
 }
 
 export function clearPendingHostHarness(sessionId: string): void {
@@ -2038,66 +2354,80 @@ function hasPinnedTabForSession(sessionId: string, ref: RemoteWorkspaceRef): boo
     )
 }
 
-function hasCompletedOrActiveTurn(view?: CodexHostSessionView): boolean {
-  if (!view) return false
-  return Boolean(
-    view.activeTurnId ||
-    view.interactions.length ||
-    view.turns.some((turn) => turn.state === 'completed' || isRunning(turn.state)),
+function onlyUnfinishedTurns(view: CodexHostSessionView): boolean {
+  return (
+    !view.historyIncomplete &&
+    view.turns.every((turn) => turn.state === 'interrupted' || turn.state === 'failed')
   )
 }
 
 function pruneUnusedEmptyHandoff(sessionId: string, ref: RemoteWorkspaceRef): void {
   const state = host.getState()
   const view = state.views[sessionId]
-  const entry = codexHostWorkspaceEntry(state, ref)
-  if (
-    !view?.session.handoff ||
-    hasCompletedOrActiveTurn(view) ||
-    entry?.selectedSessionId === sessionId ||
-    state.drafts[sessionId]?.text.trim() ||
-    state.drafts[sessionId]?.images.length ||
-    state.outboxes[sessionId]?.items.length ||
-    state.terminalMounts[sessionId]?.length ||
-    state.pendingActions[sessionId] ||
-    state.handoffs[sessionId] ||
-    state.held[sessionId] ||
-    hasPinnedTabForSession(sessionId, ref)
+  const listed = codexHostWorkspaceEntry(state, ref)?.data?.sessions.find(
+    (row) => row.id === sessionId,
   )
-    return
-  void state.removeSession(sessionId).catch(() => undefined)
-}
-
-/**
- * Hides a 0-completed-turn standalone session in Studio after an in-place runtime switch created
- * its replacement Thread. Never deletes anything on CodexHost, and preserves the old row when
- * drafts, queued messages, terminal mounts or pinned tabs still depend on it.
- */
-export function pruneSupersededUnfinishedSession(sessionId: string, ref: RemoteWorkspaceRef): void {
-  const state = host.getState()
-  const view = state.views[sessionId]
-  const entry = codexHostWorkspaceEntry(state, ref)
+  const block = switchBlock(sessionId, ref)
   if (
     !view ||
-    view.session.handoff ||
-    hasCompletedOrActiveTurn(view) ||
-    entry?.selectedSessionId === sessionId ||
-    state.pendingActions[sessionId] ||
-    state.handoffs[sessionId] ||
-    state.held[sessionId]
+    !onlyUnfinishedTurns(view) ||
+    !(listed?.handoff ?? view.session.handoff) ||
+    listed?.handoffUnavailable ||
+    view.session.handoffUnavailable ||
+    (block !== EMPTY_TURNS_BLOCK && block !== NO_COMPLETED_TURN_BLOCK)
   )
     return
+  pruneUnreferencedSession(sessionId, ref, false)
+}
+
+export function pruneSupersededUnfinishedSession(sessionId: string, ref: RemoteWorkspaceRef): void {
+  if (canStartNewHostSession(sessionId, ref)) pruneUnreferencedSession(sessionId, ref, true)
+}
+
+function pruneUnreferencedSession(
+  sessionId: string,
+  ref: RemoteWorkspaceRef,
+  notify: boolean,
+): void {
+  const state = host.getState()
+  const entry = codexHostWorkspaceEntry(state, ref)
   const kept: string[] = []
-  if (state.drafts[sessionId]?.text.trim() || state.drafts[sessionId]?.images.length)
-    kept.push('草稿')
+  if (state.drafts[sessionId]?.text) kept.push('草稿')
+  if (
+    state.drafts[sessionId]?.images.length ||
+    imageImportBlockReason('codexhost:' + workspaceRefKey(ref) + ':' + sessionId)
+  )
+    kept.push('图片')
   if (state.outboxes[sessionId]?.items.length) kept.push('排队消息')
   if (state.terminalMounts[sessionId]?.length) kept.push('终端挂载')
   if (hasPinnedTabForSession(sessionId, ref)) kept.push('固定标签')
   if (kept.length) {
-    useToastStore.getState().show('原中断会话仍有' + kept.join('、') + '，已保留在列表中', 'info')
+    if (notify)
+      useToastStore.getState().show('原中断会话仍有' + kept.join('、') + '，已保留在列表中', 'info')
     return
   }
-  void state.removeSession(sessionId).catch(() => undefined)
+  const activity = state.activities[sessionId]
+  const view = state.views[sessionId]
+  if (
+    entry?.selectedSessionId === sessionId ||
+    entry?.error ||
+    entry?.data?.cached ||
+    entry?.data?.listError ||
+    activityRunning.has(sessionId) ||
+    activity?.waiting ||
+    activity?.removed ||
+    isRunning(activity?.state) ||
+    activity?.state === 'completed' ||
+    (activity?.turnId && activity.turnId !== view?.turns.at(-1)?.id) ||
+    (activity?.epoch && activity.epoch !== view?.epoch) ||
+    state.pendingHarnesses[sessionId] ||
+    state.localSends[sessionId]?.length ||
+    (readsStarted.get(sessionId) ?? 0) > (readsLanded.get(sessionId) ?? 0)
+  )
+    return
+  void state
+    .removeSession(sessionId)
+    .catch(() => useToastStore.getState().show('原会话未能收起，已保留在列表中', 'info'))
 }
 
 function transferDraftBetweenSegments(
@@ -2157,6 +2487,7 @@ export function returnToHandoffSource(input: {
   if (pivot?.kind !== 'ready' || pivot.sourceId !== sourceId) return false
   const state = host.getState()
   if (!codexHostTabSession(state, ref, sourceId)) return false
+  pauseHandoffQueue(sessionId)
   transferDraftBetweenSegments(
     sessionId,
     sourceId,
@@ -2200,7 +2531,12 @@ export function stagePendingHostHarness(input: {
       [sessionId]: {
         id: option.id,
         name: option.name,
+        ...(state.pendingHarnesses[sessionId]?.id === option.id
+          ? { model: state.pendingHarnesses[sessionId].model }
+          : {}),
         path: ref.path,
+        epoch: s.views[sessionId]?.epoch,
+        turnId: s.views[sessionId]?.turns.at(-1)?.id,
         acknowledgedGeneration,
       },
     },
@@ -2231,12 +2567,22 @@ export function stagePendingHostHarness(input: {
 
   const queuedCount = latest.outboxes[sessionId]?.items.length ?? 0
   if (queuedCount > 0) {
+    latest.updateOutbox(sessionId, (box) => ({
+      ...box,
+      pauseReason: box.pauseReason ?? '已切换 AI，队列暂停在原会话',
+    }))
     notices.push('原会话中的 ' + queuedCount + ' 条排队消息将保留在原会话')
   }
   if (notices.length) {
     useToastStore.getState().show(notices.join('；'), 'info')
   }
   return true
+}
+
+function pauseHandoffQueue(id: string) {
+  const state = host.getState()
+  if (state.outboxes[id]?.items.length)
+    state.updateOutbox(id, (box) => ({ ...box, pauseReason: box.pauseReason ?? HANDOFF_PAUSE }))
 }
 
 export async function requestHostSwitch(
@@ -2271,8 +2617,23 @@ export async function requestHostSwitch(
     )
       return
   }
+  const source = s.views[id]!
+  const owner = s.views[ownerId]!
+  const boundary = source.activeTurnId
+    ? source.turns.length
+    : source.turns.findLastIndex((turn) => turn.state === 'completed') + 1
+  if (
+    source.turns[boundary - 1]?.id !== input.completedTurnId ||
+    source.session.harness === input.target ||
+    owner.session.harness === input.target
+  )
+    return
   const job: HostSwitch = {
     input,
+    ownerEpoch: owner.epoch,
+    ownerTurnId: owner.turns.at(-1)?.id,
+    sourceHarness: source.session.harness,
+    boundary,
     fromSessionId: ownerId,
     current,
     open,
@@ -2281,8 +2642,8 @@ export async function requestHostSwitch(
     phase: 'reserved',
   }
   host.setState({ handoffs: { ...s.handoffs, [ownerId]: job } })
-  if (s.outboxes[ownerId]?.items.length)
-    s.updateOutbox(ownerId, (b) => ({ ...b, pauseReason: HANDOFF_PAUSE }))
+  pauseHandoffQueue(ownerId)
+  if (ownerId !== id) pauseHandoffQueue(id)
   await settleHostSwitch(ownerId)
 }
 
@@ -2304,7 +2665,16 @@ async function settleHostSwitch(ownerId: string) {
     input.completedTurnId !== input.turnId &&
     latest?.id === input.turnId &&
     (latest.state === 'failed' || latest.state === 'interrupted')
-  if (!pivoted && view?.epoch === input.epoch && verdict === 'wait') return
+  if (
+    !pivoted &&
+    view?.epoch === input.epoch &&
+    verdict === 'wait' &&
+    !view.removed &&
+    !view.session.archivedAt &&
+    !view.session.handoffUnavailable &&
+    latest?.state !== 'running-elsewhere'
+  )
+    return
   const pivot = pivoted ? resolveHandoffPivot(ownerId, input.ref, true) : undefined
   const block = pivoted
     ? pivot?.kind === 'ready' &&
@@ -2350,13 +2720,7 @@ async function settleHostSwitch(ownerId: string) {
         useToastStore.getState().show(reply.error.message, 'error')
         return
       }
-    } else if (
-      reply.value.handoff?.sourceId === input.sessionId &&
-      reply.value.id !== input.sessionId &&
-      reply.value.id !== ownerId &&
-      reply.value.harness === input.target &&
-      belongsToRef(reply.value, input.ref)
-    ) {
+    } else if (matchesHandoff(sending, reply.value)) {
       clearSwitch(ownerId, sending)
       await openHandoffTarget(sending, reply.value)
         .then((opened) => {
@@ -2379,6 +2743,20 @@ async function settleHostSwitch(ownerId: string) {
     }))
 }
 
+function matchesHandoff(job: HostSwitch, target: CodexHostSessionSummary) {
+  const { input } = job
+  return (
+    target.id !== input.sessionId &&
+    target.id !== job.fromSessionId &&
+    target.harness === input.target &&
+    belongsToRef(target, input.ref) &&
+    !target.handoffUnavailable &&
+    target.handoff?.sourceId === input.sessionId &&
+    target.handoff.sourceHarness === job.sourceHarness &&
+    target.handoff.boundary === job.boundary
+  )
+}
+
 async function openHandoffTarget(
   job: HostSwitch,
   target: CodexHostSessionSummary,
@@ -2387,9 +2765,35 @@ async function openHandoffTarget(
   const ownerId = job.fromSessionId
   await host.getState().loadWorkspace(ref, true)
   const state = host.getState()
+  const entry = codexHostWorkspaceEntry(state, ref)
+  const owner = state.views[ownerId]
+  const source = state.views[sourceId]
+  const listedTarget = entry?.data?.sessions.find((row) => row.id === target.id)
   if (
     !job.current() ||
+    !entry?.data?.chatEnabled ||
+    entry.error ||
+    entry.data.cached ||
+    entry.data.listError ||
+    state.links[ref.endpointId] !== 'online' ||
+    !owner ||
+    owner.epoch !== job.ownerEpoch ||
+    owner.turns.at(-1)?.id !== job.ownerTurnId ||
+    owner.activeTurnId ||
+    owner.interactions.length ||
+    (ownerId !== sourceId &&
+      (!onlyUnfinishedTurns(owner) ||
+        owner.session.handoffUnavailable ||
+        entry.data.sessions.find((row) => row.id === ownerId)?.handoff?.sourceId !== sourceId)) ||
+    source?.epoch !== job.input.epoch ||
+    source.turns.at(-1)?.id !== job.input.turnId ||
+    source.turns[job.boundary - 1]?.id !== job.input.completedTurnId ||
+    source.turns[job.boundary - 1]?.state !== 'completed' ||
+    !codexHostTabSession(state, ref, ownerId) ||
+    !codexHostTabSession(state, ref, sourceId) ||
     state.drafts[ownerId] !== job.draft ||
+    !listedTarget ||
+    !matchesHandoff(job, listedTarget) ||
     !codexHostTabSession(state, ref, target.id)
   ) {
     useToastStore.getState().show('交接已完成，请在项目会话中打开新段。原稿保留在原段。', 'info')
@@ -2397,7 +2801,7 @@ async function openHandoffTarget(
   }
   const pivoted = ownerId !== sourceId
   const includeLastUser = pivoted && (state.views[ownerId]?.turns.length ?? 0) > 0
-  transferDraftBetweenSegments(ownerId, target.id, job.draft, includeLastUser)
+  transferDraftBetweenSegments(ownerId, target.id, job.draft, includeLastUser, pivoted)
   job.open(target.id)
   return true
 }
@@ -2428,7 +2832,10 @@ export async function reconcileHostSwitch(
     const result = await window.cclinkStudio.codexHostWorkspace.reconcileHandoff({
       sessionId: job.input.sessionId,
     })
+    if (host.getState().handoffs[ownerId] !== job) return
     if (!result.success) throw Error(result.error.message)
+    if (!result.value.every((row) => matchesHandoff(job, row)))
+      throw Error('交接来源或交接点不匹配，请刷新后重新核对')
     if (!result.value.length) throw Error('尚未找到匹配的目标，请稍后核对，未再次创建')
     clearSwitch(ownerId, job)
     if (
@@ -2436,11 +2843,18 @@ export async function reconcileHostSwitch(
       current() &&
       window.confirm('已找到同一来源和交接点的目标，打开该段？')
     ) {
-      openedPivoted =
-        pivoted && (await openHandoffTarget({ ...job, current, open }, result.value[0]!))
+      const opened = await openHandoffTarget({ ...job, current, open }, result.value[0]!)
+      openedPivoted = pivoted && opened
     } else {
       await s.loadWorkspace(job.input.ref, true)
-      useToastStore.getState().show('请展开项目会话，逐段核对交接记录', 'info')
+      if (current() && result.value.length > 1) {
+        const candidates = result.value.map(
+          (row, i) => i + 1 + '. ' + row.title + ' · ' + row.id.slice(-8),
+        )
+        window.alert(
+          '找到多个匹配段，未自动打开。请在项目会话中核对分支。\n' + candidates.join('\n'),
+        )
+      }
     }
   } catch (e) {
     useToastStore.getState().show(e instanceof Error ? e.message : '核对失败', 'error')

@@ -38,12 +38,7 @@ const turnTarget = {
   turnId: sessionIdSchema,
 }
 const textSchema = z.string().max(MAX_CODEXHOST_MESSAGE_LENGTH)
-const modelRefSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(144)
-  .refine((value) => parseCodexHostModelRef(value) !== null)
+const modelRefSchema = z.string().refine((value) => parseCodexHostModelRef(value) !== null)
 const imagesSchema = agentImagesSchema.optional()
 const terminalSelectionsSchema = z
   .array(

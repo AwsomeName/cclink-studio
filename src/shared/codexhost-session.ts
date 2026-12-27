@@ -28,30 +28,27 @@ export function formatCodexHostModelRef(ref: CodexHostModelRef): string {
 
 /** Parses either a canonical CodexHost model string (`id` / `id priority` / `id ultrafast`) or `{ id, serviceTier? }`. */
 export function parseCodexHostModelRef(value: unknown): CodexHostModelRef | null {
+  let rawId: unknown
+  let tier: unknown
   if (typeof value === 'string') {
-    const trimmed = value.trim()
-    if (!trimmed || trimmed.length > 144 || CODEXHOST_CONTROL_CHAR.test(trimmed)) return null
-    const space = trimmed.lastIndexOf(' ')
-    if (space > 0) {
-      const maybeTier = trimmed.slice(space + 1)
-      if (maybeTier === 'priority' || maybeTier === 'ultrafast') {
-        const id = trimmed.slice(0, space).trim()
-        if (!id || id.length > 128) return null
-        return { id, serviceTier: maybeTier }
-      }
-    }
-    if (trimmed.length > 128) return null
-    return { id: trimmed }
+    if (value.length > 144 || CODEXHOST_CONTROL_CHAR.test(value)) return null
+    const parts = value.trim().split(/ +/)
+    if (parts.length > 2) return null
+    ;[rawId, tier] = parts
+  } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>
+    rawId = record['id']
+    tier = record['serviceTier']
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const record = value as Record<string, unknown>
-  const id = typeof record['id'] === 'string' ? record['id'].trim() : ''
-  if (!id || id.length > 128 || CODEXHOST_CONTROL_CHAR.test(id)) return null
-  const tier = record['serviceTier']
+  if (typeof rawId !== 'string' || CODEXHOST_CONTROL_CHAR.test(rawId)) return null
+  const id = rawId.trim()
+  // Embedded whitespace would change the meaning of the ref after a string round trip.
+  if (!id || id.length > 128 || /\s/u.test(id) || id.startsWith('codexhost/plugin-v1@')) return null
   if (tier === undefined) return { id }
   if (tier === 'priority' || tier === 'ultrafast') return { id, serviceTier: tier }
   return null
 }
+
 export interface CodexHostHarnessOption {
   id: string
   name: string

@@ -43,6 +43,7 @@ import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbe
 import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import { workspaceRefKey } from '../../../../shared/workspace-ref'
 import {
+  localSuggestionSource,
   resolveAgentMessageText,
   stripTrailingMentionToken,
   toMountedResource,
@@ -61,6 +62,7 @@ import {
 } from '../../features/agent-conversations/view-model'
 import { useClaudeComponentStatusStore } from '../../stores/claude-component-status-store'
 import { useStudioPermission } from '../../features/agent-composer/use-studio-permission'
+import { saveLocalModelDefault } from '../../features/agent-composer/runtime-model-store'
 import { buildLocalModelControl } from '../../features/agent-composer/agent-model-picker'
 import { useRuntimeQuotaStore } from '../../features/runtime-quota/runtime-quota-store'
 import { localModelRuntimeKeyOf, type LocalModelRuntimeKey } from '@shared/agent-model'
@@ -1121,7 +1123,6 @@ export function LocalAgentPanelController({
   const permissionModels = studioToolPermissions(pendingConfirmations)
 
   const binding = activeConversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
-  const suggestionRun = activeConversation.activeRunId ?? activeConversation.lastRunId
   const activities = [...browserActivities, ...boardActivities]
   return (
     <ProjectConversation
@@ -1371,18 +1372,8 @@ export function LocalAgentPanelController({
           reviewConversationId: activeConversationId,
           localAttachmentConversationId: activeConversationId,
           suggestionSource:
-            !reading &&
-            activeWorkspaceRef.kind === 'local' &&
-            suggestionRun &&
-            (activeConversation.runStatus === 'starting' ||
-              activeConversation.runStatus === 'running' ||
-              activeConversation.runStatus === 'completed')
-              ? {
-                  conversationId: activeConversationId,
-                  runId: suggestionRun,
-                  runtime: binding.kind,
-                  completed: activeConversation.runStatus === 'completed',
-                }
+            !reading && activeWorkspaceRef.kind === 'local'
+              ? localSuggestionSource(activeConversation)
               : undefined,
           reading: Boolean(reading),
           imageContext: () =>
@@ -1495,6 +1486,7 @@ export function LocalAgentPanelController({
               if (!runtimeKey) return {}
               return {
                 model: buildLocalModelControl({
+                  targetKey: activeConversationId,
                   runtimeKey,
                   modelOverride: activeConversation.modelOverride,
                   defaultRuntimeModels: settings.defaultRuntimeModels,
@@ -1512,12 +1504,19 @@ export function LocalAgentPanelController({
                   onSelectConversationModel: (modelId: string | null) => {
                     setConversationModel(modelId, activeConversationId)
                   },
-                  onSetDefaultModel: (key: LocalModelRuntimeKey, modelId: string | null) => {
-                    const next = { ...useSettingsStore.getState().settings.defaultRuntimeModels }
-                    if (modelId) next[key] = modelId
-                    else delete next[key]
-                    void useSettingsStore.getState().updateSettings({ defaultRuntimeModels: next })
-                    if (activeConversation.modelOverride === modelId) {
+                  onSetDefaultModel: async (key: LocalModelRuntimeKey, modelId: string | null) => {
+                    if (!(await saveLocalModelDefault(key, modelId))) {
+                      showToast('默认模型保存失败，已保留当前会话选择', 'error')
+                      return
+                    }
+                    const current = useAgentStore.getState().conversations[activeConversationId]
+                    if (
+                      activeConversation.modelOverride === modelId &&
+                      current?.modelOverride === modelId &&
+                      localModelRuntimeKeyOf(
+                        current.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
+                      ) === key
+                    ) {
                       setConversationModel(undefined, activeConversationId)
                     }
                   },

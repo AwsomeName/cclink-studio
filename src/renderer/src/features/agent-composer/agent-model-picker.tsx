@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import {
   compactRuntimeModelLabel,
   LOCAL_MODEL_RUNTIME_LABELS,
@@ -31,6 +31,8 @@ export interface AgentModelPoolBadges {
 export interface AgentComposerModelControl {
   /** Cache key for the shared model catalog store (e.g. `agy`, `codexhost:<machine>:<harness>`). */
   catalogKey: string
+  /** Menu lifetime, independent of the shared catalog cache. */
+  targetKey?: string
   /** Display label for the current runtime/slot shown in the popover header. */
   runtimeLabel: string
   /** Loads the real model catalog from the underlying runtime (local IPC or remote host). */
@@ -68,6 +70,7 @@ export interface AgentComposerModelControl {
 /** Builds the shared AgentComposerModelControl for a local Studio runtime. */
 export function buildLocalModelControl(params: {
   runtimeKey: LocalModelRuntimeKey
+  targetKey?: string
   modelOverride?: string | null
   defaultRuntimeModels: DefaultRuntimeModels
   catalogVersion?: string
@@ -113,6 +116,7 @@ export function buildLocalModelControl(params: {
 
   return {
     catalogKey: localModelCatalogKey(runtimeKey),
+    targetKey: params.targetKey,
     runtimeLabel: LOCAL_MODEL_RUNTIME_LABELS[runtimeKey],
     loadCatalog: (force) => loadLocalRuntimeModels(runtimeKey, force),
     effectiveModelId,
@@ -141,6 +145,7 @@ export function AgentModelPicker({
 }): ReactElement {
   const {
     catalogKey,
+    targetKey,
     runtimeLabel,
     loadCatalog: fetchCatalog,
     effectiveModelId,
@@ -162,9 +167,24 @@ export function AgentModelPicker({
   } = control
   const anchorRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const loaderRef = useRef(fetchCatalog)
-  loaderRef.current = fetchCatalog
+  const surfaceRef = useRef<HTMLDivElement>(null)
   const [search, setSearch] = useState('')
+  const [selectionError, setSelectionError] = useState<string | null>(null)
+  const selection = useRef<symbol | null>(null)
+  const scope = JSON.stringify([catalogKey, targetKey, catalogVersion])
+  const previousScope = useRef(scope)
+  useLayoutEffect(() => {
+    if (open && (disabled || previousScope.current !== scope)) onOpenChange(false)
+    previousScope.current = scope
+  }, [disabled, onOpenChange, open, scope])
+
+  useLayoutEffect(() => {
+    setSearch('')
+    setSelectionError(null)
+    return () => {
+      selection.current = null
+    }
+  }, [open, scope])
 
   const catalog = useRuntimeModelStore((state) => state.catalogs[catalogKey])
   const loading = useRuntimeModelStore((state) => Boolean(state.loading[catalogKey]))
@@ -178,21 +198,31 @@ export function AgentModelPicker({
   const prevActiveKeyRef = useRef<string | null>(null)
   // Fetch lazily when menu opens (or runtime changes while open), auto-retrying after earlier failures.
   useEffect(() => {
+    if (disabled) {
+      prevActiveKeyRef.current = null
+      return
+    }
     const activeKey = open ? catalogKey : null
     const justEntered = activeKey !== null && prevActiveKeyRef.current !== activeKey
     prevActiveKeyRef.current = activeKey
     if (justEntered && catalog?.status !== 'ready' && !loading) {
-      void loadCatalog(catalogKey, (force) => loaderRef.current(force))
+      void loadCatalog(catalogKey, fetchCatalog)
       return
     }
     if ((open || (effectiveModelId && !effectiveModelLabel)) && !catalog && !loading) {
-      void loadCatalog(catalogKey, (force) => loaderRef.current(force))
+      void loadCatalog(catalogKey, fetchCatalog)
     }
-  }, [open, effectiveModelId, effectiveModelLabel, catalog, loading, loadCatalog, catalogKey])
-
-  useEffect(() => {
-    if (!open) setSearch('')
-  }, [open])
+  }, [
+    open,
+    disabled,
+    effectiveModelId,
+    effectiveModelLabel,
+    catalog,
+    loading,
+    loadCatalog,
+    catalogKey,
+    fetchCatalog,
+  ])
 
   const selectedOption = useMemo(
     () => catalog?.models.find((item) => item.id === effectiveModelId) ?? null,
@@ -213,11 +243,19 @@ export function AgentModelPicker({
     canFollowToolDefault === 'when-default-known'
       ? Boolean(catalog?.defaultModelId)
       : canFollowToolDefault
+  const useKnownDefault = canFollowToolDefault === 'when-default-known'
+  const followSelected = useKnownDefault
+    ? Boolean(effectiveModelId && effectiveModelId === catalog?.defaultModelId)
+    : effectiveModelId === null
   const supportsDefaults = Boolean(onSetDefaultModel)
   const isPendingNextTurn =
     running && activeRunModelId !== undefined && (activeRunModelId ?? null) !== effectiveModelId
   const displaySource = selectedOption ?? (effectiveModelLabel || effectiveModelId)
-  const shortLabel = displaySource ? compactRuntimeModelLabel(displaySource) : '默认模型'
+  const shortLabel = displaySource
+    ? compactRuntimeModelLabel(displaySource)
+    : isExistingSession
+      ? '模型未知'
+      : '默认模型'
   const buttonLabel = switching
     ? `切换中…`
     : isPendingNextTurn
@@ -256,16 +294,24 @@ export function AgentModelPicker({
     return (pool === 'gemini' ? poolBadges.gemini : poolBadges.claudeGpt) ?? null
   }
 
-  const pickModel = (modelId: string | null) => {
-    if (switching || liveSwitchUnsupported) return
-    const result = onSelectConversationModel(modelId)
-    if (result && typeof (result as Promise<unknown>).then === 'function') {
-      void (result as Promise<unknown>).then((ok) => {
-        if (ok !== false) onOpenChange(false)
-      })
-      return
-    }
+  const closeAndFocus = () => {
     onOpenChange(false)
+    triggerRef.current?.focus({ preventScroll: true })
+  }
+  const pickModel = async (modelId: string | null) => {
+    if (disabled || switching || liveSwitchUnsupported || selection.current) return
+    const request = Symbol()
+    selection.current = request
+    setSelectionError(null)
+    try {
+      const result = await onSelectConversationModel(modelId)
+      if (selection.current === request && result !== false) closeAndFocus()
+    } catch (error) {
+      if (selection.current === request)
+        setSelectionError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (selection.current === request) selection.current = null
+    }
   }
 
   return (
@@ -276,7 +322,7 @@ export function AgentModelPicker({
         className={[
           'agent-mode-btn',
           'agent-model-picker-btn',
-          !effectiveModelId ? 'is-follow-default' : '',
+          followSelected && showFollowToolDefault ? 'is-follow-default' : '',
           isPendingNextTurn ? 'is-next-turn' : '',
         ]
           .filter(Boolean)
@@ -287,7 +333,7 @@ export function AgentModelPicker({
         disabled={disabled}
         title={
           disabledReason ??
-          `模型：${selectedOption?.displayName ?? effectiveModelLabel ?? effectiveModelId ?? '跟随工具默认'}${
+          `模型：${selectedOption?.displayName ?? effectiveModelLabel ?? effectiveModelId ?? (isExistingSession ? '模型未知' : '跟随工具默认')}${
             isPendingNextTurn ? '（将在下一轮发送时生效）' : ''
           }`
         }
@@ -307,22 +353,20 @@ export function AgentModelPicker({
         placement="top-start"
         className="agent-composer-menu agent-model-picker-menu"
         role="dialog"
-        onRequestClose={() => {
-          onOpenChange(false)
-          triggerRef.current?.focus({ preventScroll: true })
-        }}
+        initialFocusRef={surfaceRef}
+        onRequestClose={closeAndFocus}
       >
-        <div className="agent-model-picker-surface">
+        <div className="agent-model-picker-surface" ref={surfaceRef} tabIndex={-1}>
           <header className="agent-model-picker-header">
             <strong>模型</strong>
-            <small className="agent-model-picker-slot">{runtimeLabel}</small>
+            <small className="agent-model-picker-slot" title={runtimeLabel}>
+              {runtimeLabel}
+            </small>
             <button
               type="button"
               className="agent-model-picker-refresh"
-              disabled={loading}
-              onClick={() =>
-                void loadCatalog(catalogKey, (force) => loaderRef.current(force), true)
-              }
+              disabled={loading || switching}
+              onClick={() => void loadCatalog(catalogKey, fetchCatalog, true)}
               title="重新从算力位拉取真实模型列表"
             >
               <IconRefresh size={12} />
@@ -342,9 +386,11 @@ export function AgentModelPicker({
             </div>
           ) : null}
 
-          {running ? (
+          {running && !liveSwitchUnsupported ? (
             <div className="agent-model-picker-banner warn">
-              当前正在生成回复，切换模型将在下一轮发送时生效，不打断本轮。
+              {isExistingSession
+                ? '远端正在生成回复，若主机拒绝切换，请在本轮结束后重试。'
+                : '当前正在生成回复，切换模型将在下一轮发送时生效，不打断本轮。'}
             </div>
           ) : null}
 
@@ -354,8 +400,10 @@ export function AgentModelPicker({
             </div>
           ) : null}
 
-          {switchError ? (
-            <div className="agent-model-picker-banner error">{switchError}</div>
+          {selectionError || switchError ? (
+            <div role="alert" className="agent-model-picker-banner error">
+              {selectionError || switchError}
+            </div>
           ) : null}
 
           {catalog && catalog.status !== 'ready' && catalog.error ? (
@@ -364,17 +412,17 @@ export function AgentModelPicker({
 
           <div className="agent-model-picker-body">
             {showFollowToolDefault ? (
-              <div
-                className={`agent-model-picker-row${effectiveModelId === null ? ' selected' : ''}`}
-              >
+              <div className={`agent-model-picker-row${followSelected ? ' selected' : ''}`}>
                 <button
                   type="button"
                   className="agent-model-picker-pick"
                   disabled={switching || liveSwitchUnsupported}
-                  onClick={() => pickModel(null)}
+                  onClick={() =>
+                    void pickModel(useKnownDefault ? (catalog?.defaultModelId ?? null) : null)
+                  }
                 >
                   <span className="agent-model-picker-check">
-                    {effectiveModelId === null ? <IconCheck size={12} /> : null}
+                    {followSelected ? <IconCheck size={12} /> : null}
                   </span>
                   <span className="agent-model-picker-text">
                     <span className="agent-model-picker-name-line">
@@ -384,9 +432,11 @@ export function AgentModelPicker({
                       ) : null}
                     </span>
                     <em>
-                      {toolDefaultOption
-                        ? `工具默认：${toolDefaultOption.displayName}`
-                        : `由 ${runtimeLabel} 自身决定`}
+                      {useKnownDefault
+                        ? `使用当前默认模型：${toolDefaultOption?.displayName ?? catalog?.defaultModelId}`
+                        : toolDefaultOption
+                          ? `工具默认：${toolDefaultOption.displayName}`
+                          : `由 ${runtimeLabel} 自身决定`}
                     </em>
                   </span>
                 </button>
@@ -402,13 +452,12 @@ export function AgentModelPicker({
               </div>
             ) : null}
 
-            {effectiveModelId && catalog?.status === 'ready' && !selectedOption ? (
+            {effectiveModelId &&
+            !followSelected &&
+            catalog?.status === 'ready' &&
+            !selectedOption ? (
               <div className="agent-model-picker-row selected">
-                <button
-                  type="button"
-                  className="agent-model-picker-pick"
-                  onClick={() => onOpenChange(false)}
-                >
+                <button type="button" className="agent-model-picker-pick" onClick={closeAndFocus}>
                   <span className="agent-model-picker-check">
                     <IconCheck size={12} />
                   </span>
@@ -419,7 +468,7 @@ export function AgentModelPicker({
                         <span className="agent-model-picker-badge">默认</span>
                       ) : null}
                     </span>
-                    <em>不在当前可用目录中，建议改选下方模型或恢复“跟随工具默认”</em>
+                    <em>不在当前可用目录中，建议改选下方模型</em>
                   </span>
                 </button>
               </div>
@@ -446,7 +495,7 @@ export function AgentModelPicker({
                     ) : null}
                   </div>
                   {group.items.map((item) => {
-                    const selected = effectiveModelId === item.id
+                    const selected = !followSelected && effectiveModelId === item.id
                     const isDefault = supportsDefaults && defaultModelId === item.id
                     return (
                       <div
@@ -457,7 +506,7 @@ export function AgentModelPicker({
                           type="button"
                           className="agent-model-picker-pick"
                           disabled={switching || liveSwitchUnsupported}
-                          onClick={() => pickModel(item.id)}
+                          onClick={() => void pickModel(item.id)}
                         >
                           <span className="agent-model-picker-check">
                             {selected ? <IconCheck size={12} /> : null}

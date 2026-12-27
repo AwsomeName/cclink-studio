@@ -7,6 +7,7 @@ import type { ContextTarget } from '../context-actions/context-target'
 import { imageImportBlockReason } from '../agent-conversations/image-import-jobs'
 import {
   allowedTerminalMounts,
+  codexHostTabSession,
   hostDraftText,
   stopCodexHost,
   EMPTY_DRAFT,
@@ -40,6 +41,16 @@ export function codexHostSteerReason(
   if (state.pendingActions[id] || state.outboxes[id]?.dispatchId) return '正在发送上一条消息'
   const last = state.steering[id]
   const item = state.outboxes[id]?.items.find((entry) => entry.id === queuedId)
+  if (queuedId) {
+    const ref = useWorkspaceStore.getState().activeWorkspaceRef
+    if (
+      ref.kind !== 'remote' ||
+      ref.transport !== 'codexhost' ||
+      workspaceRefKey(ref) !== workspaceKey ||
+      !codexHostTabSession(state, ref, id)
+    )
+      return '会话已切换或不可用'
+  }
   if (queuedId && (!item || action !== 'supplement' || state.outboxes[id]?.epoch !== epoch))
     return '排队消息或会话已变化'
   if (queuedId && view.session.harness !== 'codex') return '远端 AI 可能停止本轮，不能直接补充'

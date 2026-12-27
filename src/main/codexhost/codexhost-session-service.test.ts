@@ -17,7 +17,11 @@ import {
   type CodexHostClient,
 } from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
-import { CodexHostSessionService, harnessRoute } from './codexhost-session-service'
+import {
+  CodexHostSessionService,
+  harnessRoute,
+  parseCodexHostModelCatalog,
+} from './codexhost-session-service'
 import { CodexHostSessionStore } from './codexhost-session-store'
 import { CodexHostThreadDirectory } from './codexhost-thread-directory'
 import { RelayFailure } from './relay-v2-transport'
@@ -520,6 +524,21 @@ describe('CodexHostSessionService', () => {
       client.snapshot.mockResolvedValueOnce(snapshot(done))
       await service.readSession('th1', false)
       expect(client.snapshot).toHaveBeenCalledWith('th1', { knownTurns: [] })
+    })
+
+    it('keeps fresh model configuration with cached turns on a recent read', async () => {
+      client.snapshot.mockResolvedValueOnce({
+        ...snapshot(stub),
+        configuration: {
+          effectiveModel: { id: 'x', serviceTier: 'priority' },
+          resolvedModelLabel: 'Fast X',
+        },
+      })
+      expect(await service.readSession('th1', false)).toMatchObject({
+        effectiveModel: 'x priority',
+        resolvedModelLabel: 'Fast X',
+      })
+      expect(client.snapshot).toHaveBeenLastCalledWith('th1', known)
     })
 
     it('restores only offered rows, keeps approvals live, and replaces changed fingerprints', async () => {
@@ -3210,6 +3229,92 @@ describe('CodexHostSessionService', () => {
     }
   })
 
+  it.each(['same', 'epoch', 'origin', 'token', 'peer'])(
+    'scopes handoff readiness across a %s reconnect',
+    async (mode) => {
+      vi.useFakeTimers()
+      const saved = { ...connection }
+      const manifest = vi
+        .fn()
+        .mockResolvedValueOnce({ version: '0.55.0' })
+        .mockResolvedValue({ version: '0.54.0' })
+      Object.assign(client, { manifest, supportsKnownTurns: false })
+      let close!: () => void
+      let epoch = 'e1'
+      client.openEvents.mockImplementation(
+        async () =>
+          new ReadableStream({
+            start(controller) {
+              close = () => controller.close()
+              controller.enqueue(
+                new TextEncoder().encode(
+                  JSON.stringify({ type: 'hello', cursor: { epoch, sequence: 1 } }) + '\n',
+                ),
+              )
+            },
+          }),
+      )
+      try {
+        service.watch([MACHINE])
+        await vi.advanceTimersByTimeAsync(0)
+        expect(await service.checkHandoff(ref)).toBe(true)
+        close()
+        await vi.advanceTimersByTimeAsync(0)
+        expect((await service.listWorkspace(ref)).canHandoff).toBe(false)
+        if (mode === 'epoch') epoch = 'e2'
+        if (mode === 'origin') connection.origin = 'http://127.0.0.1:4411'
+        if (mode === 'token') connection.token = 'replacement'
+        if (mode === 'peer') connection.studioPeer = true
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(service.linkDiagnostics(MACHINE).state).toBe('online')
+        expect(await service.checkHandoff(ref)).toBe(mode === 'same')
+        expect(manifest).toHaveBeenCalledTimes(mode === 'same' || mode === 'peer' ? 1 : 2)
+      } finally {
+        service.dispose()
+        delete connection.studioPeer
+        Object.assign(connection, saved)
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('rejects a late capability probe across an in-band Host restart and allows fresh verification', async () => {
+    let hello!: (epoch: string) => void
+    let resolve!: (value: unknown) => void
+    const manifest = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolve = done
+          }),
+      )
+      .mockResolvedValue({ version: '0.55.0' })
+    Object.assign(client, { manifest })
+    client.openEvents.mockResolvedValue(
+      new ReadableStream({
+        start(controller) {
+          hello = (epoch) =>
+            controller.enqueue(
+              new TextEncoder().encode(
+                JSON.stringify({ type: 'hello', cursor: { epoch, sequence: 1 } }) + '\n',
+              ),
+            )
+        },
+      }),
+    )
+    service.watch([MACHINE])
+    hello('e1')
+    await vi.waitFor(() => expect(service.linkDiagnostics(MACHINE).epoch).toBe('e1'))
+    const pending = service.checkHandoff(ref)
+    hello('e2')
+    await vi.waitFor(() => expect(service.linkDiagnostics(MACHINE).epoch).toBe('e2'))
+    resolve({ version: '0.55.0' })
+    expect(await pending).toBe(false)
+    expect(await service.checkHandoff(ref)).toBe(true)
+    expect(manifest).toHaveBeenCalledTimes(2)
+  })
+
   it('replays from the final event cursor across reconnecting, offline and online', async () => {
     vi.useFakeTimers()
     try {
@@ -4052,5 +4157,159 @@ describe('CodexHostSessionService', () => {
     await expect(
       service.selectModel({ sessionId: 'th1', ref, model: 'gpt-5.4' }),
     ).rejects.toMatchObject({ code: 'CHAT_DISABLED' })
+  })
+
+  it.each(['claude-code', 'custom-ai'])(
+    'deduplicates %s models and validates tiered defaults',
+    (harness) => {
+      const catalog = parseCodexHostModelCatalog(
+        harness,
+        {
+          status: 'ready',
+          catalog: {
+            defaultModel: 'x ultrafast',
+            models: [
+              null,
+              { ref: 'x', label: 'X', fastModel: { id: 'x', serviceTier: 'ultrafast' } },
+              { ref: 'x', fastModel: 'x ultrafast' },
+              { ref: 'bad tier' },
+              { ref: 'y', fastModel: { id: 'y', serviceTier: 'invalid' } },
+            ],
+          },
+        },
+        123,
+      )
+      expect(catalog.models).toEqual([
+        { id: 'x', displayName: 'X' },
+        { id: 'x ultrafast', displayName: 'X (Ultrafast)', isDefault: true },
+        { id: 'y', displayName: 'y' },
+      ])
+      expect(catalog.defaultModelId).toBe('x ultrafast')
+      expect(
+        parseCodexHostModelCatalog(
+          harness,
+          { status: 'ready', catalog: { models: {}, defaultModel: 'bad tier' } },
+          0,
+        ),
+      ).toMatchObject({ status: 'unavailable', defaultModelId: null, models: [] })
+    },
+  )
+
+  it('handles real legacy inspect errors, refresh fallback and caller timeout without enabling chat', async () => {
+    const input = { ref, harness: 'codex' }
+    client.call.mockRejectedValueOnce(
+      new CodexHostError('incompatible', 'old', { rpcCode: -32601 }),
+    )
+    expect(await service.listModels(input)).toMatchObject({
+      status: 'unavailable',
+      supportsLiveSwitch: false,
+    })
+    const invalid = new CodexHostError('remote-error', 'old params', { rpcCode: -32602 })
+    client.call
+      .mockRejectedValueOnce(invalid)
+      .mockResolvedValueOnce({ status: 'ready', catalog: { models: [{ ref: 'x' }] } })
+    expect((await service.listModels({ ...input, force: true })).status).toBe('ready')
+    expect(client.call).toHaveBeenLastCalledWith(
+      'codexhost/harness/inspect',
+      { harnessId: 'codex', cwd: ref.path },
+      expect.anything(),
+    )
+    client.call.mockRejectedValueOnce(invalid)
+    expect((await service.listModels(input)).status).toBe('unavailable')
+    vi.useFakeTimers()
+    try {
+      client.call.mockImplementationOnce(
+        (_method, _params, { signal }) =>
+          new Promise((_, reject) =>
+            signal.addEventListener('abort', () =>
+              reject(new CodexHostError('cancelled', 'cancelled')),
+            ),
+          ),
+      )
+      const pending = service.listModels(input)
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(await pending).toMatchObject({
+        status: 'failed',
+        error: expect.stringContaining('超时'),
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(service.isChatEnabled(MACHINE)).toBe(false)
+    expect(client.chat).not.toHaveBeenCalled()
+  })
+
+  it('never retries model writes or falls back to a silent model on bad parameters', async () => {
+    const input = { ref, harness: 'codex', model: 'x', text: 'hi' }
+    await expect(service.createSession(input)).rejects.toMatchObject({ code: 'CHAT_DISABLED' })
+    service.setChatEnabled(MACHINE, true)
+    await expect(service.createSession({ ...input, model: '' })).rejects.toThrow('无效')
+    const invalid = new CodexHostError('remote-error', 'invalid params', { rpcCode: -32602 })
+    client.chat.mockRejectedValueOnce(invalid)
+    await expect(service.createSession(input)).rejects.toThrow('模型')
+    expect(client.chat).toHaveBeenCalledTimes(1)
+    await service.createSession(input)
+    const target = { sessionId: 'th1', ref, model: 'x' }
+    client.chat.mockClear()
+    await expect(
+      service.selectModel({ ...target, ref: { ...ref, path: '/other' } }),
+    ).rejects.toMatchObject({ code: 'STALE' })
+    client.chat.mockRejectedValueOnce(invalid)
+    await expect(service.selectModel(target)).rejects.toThrow('模型')
+    client.chat.mockRejectedValueOnce(
+      new CodexHostError('remote-error', 'sessionBusy', { rpcCode: -32602 }),
+    )
+    await expect(service.selectModel(target)).rejects.toMatchObject({ code: 'BUSY' })
+    client.chat.mockRejectedValueOnce(new CodexHostError('timeout', 'timeout'))
+    await expect(service.selectModel(target)).rejects.toMatchObject({ code: 'OFFLINE' })
+    expect(events.at(-1)?.sessionIds).toEqual(['th1'])
+    expect(client.chat).toHaveBeenCalledTimes(3)
+  })
+
+  it('serializes switches and rejects a late receipt after chat permission is revoked', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'hi' })
+    const target = { sessionId: 'th1', ref, model: 'x' }
+    let finish!: () => void
+    client.chat.mockClear().mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ effectiveModel: 'x' })
+        }),
+    )
+    const pending = service.selectModel(target)
+    expect(service.connectionBusy(MACHINE)).toBe(true)
+    await expect(service.sendMessage({ sessionId: 'th1', text: 'concurrent' })).rejects.toThrow(
+      '正在切换模型',
+    )
+    await expect(service.selectModel(target)).rejects.toMatchObject({ code: 'BUSY' })
+    service.setChatEnabled(MACHINE, false)
+    finish()
+    await expect(pending).rejects.toMatchObject({ code: 'CHAT_DISABLED' })
+    expect(client.chat).toHaveBeenCalledTimes(1)
+    service.setChatEnabled(MACHINE, true)
+    client.chat.mockResolvedValueOnce({ effectiveModel: { id: 'bad tier' } })
+    await expect(service.selectModel(target)).rejects.toThrow('标识无效')
+    client.chat.mockResolvedValueOnce({})
+    expect(await service.selectModel(target)).not.toHaveProperty('effectiveModel')
+    expect(events.at(-1)?.sessionIds).toEqual(['th1'])
+  })
+
+  it('preserves unloaded thread configuration without requesting a live snapshot', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'hi' })
+    client.call
+      .mockResolvedValueOnce({
+        thread: {
+          status: { type: 'notLoaded' },
+          configuration: { effectiveModel: 'x', resolvedModelLabel: 'Actual X' },
+        },
+      })
+      .mockResolvedValueOnce({ data: [] })
+    expect(await service.readSession('th1', false)).toMatchObject({
+      effectiveModel: 'x',
+      resolvedModelLabel: 'Actual X',
+    })
+    expect(client.snapshot).not.toHaveBeenCalled()
   })
 })

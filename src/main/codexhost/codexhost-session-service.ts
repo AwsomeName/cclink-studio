@@ -166,6 +166,8 @@ interface MachineLink {
   resets?: number
   lagResets?: number
   handoffReady?: boolean
+  handoffConnection?: Pick<CodexHostConnection, 'origin' | 'token' | 'studioPeer'>
+  handoffScope?: AbortController
   supportsKnownTurns?: boolean
   recent?: SnapshotTurns
   steady?: boolean
@@ -206,9 +208,12 @@ interface SessionRuntime {
   unresolvedHandoff?: {
     input: CodexHostHandoffInput
     previous: Set<string>
+    checked: Map<string, CodexHostSessionSummary['handoff']>
+    checkedScope?: AbortController
     targetId?: string
     boundary: number
   }
+  switchingModel?: boolean
   submitting?: boolean
   home?: { command: string; turnId?: string }
   history?: {
@@ -400,7 +405,9 @@ export class CodexHostSessionService {
       client: (machineId) => this.createClient(this.connection(machineId)),
       handoffSignal: (id) => {
         const link = this.links.get(id)
-        return link?.handoffReady && link.state === 'online' ? link.attempt?.signal : undefined
+        return link?.handoffReady && this.currentHandoffLink(id, link)
+          ? link.handoffScope?.signal
+          : undefined
       },
       reachable: (machineId) =>
         !['reconnecting', 'offline', 'incompatible', 'identity-mismatch', 'auth-failed'].includes(
@@ -440,7 +447,7 @@ export class CodexHostSessionService {
       ? await this.remote(connection, () => this.directory.more(connection.id, ref.path))
       : await this.directory.list(connection.id, ref.path)
     return {
-      canHandoff: this.links.get(connection.id)?.handoffReady === true,
+      canHandoff: this.handoffAvailable(connection.id),
       machineName: connection.name,
       ...(parseCodexHostOrigin(connection.origin).kind === 'loopback'
         ? {}
@@ -640,17 +647,41 @@ export class CodexHostSessionService {
     return selectedId ? external : [NATIVE_CODEX_OPTION, ...external]
   }
 
+  private currentHandoffLink(id: string, link: MachineLink): boolean {
+    const current = this.options.connections.get(id)
+    const bound = link.handoffConnection
+    return Boolean(
+      current &&
+      bound &&
+      !current.studioPeer &&
+      !bound.studioPeer &&
+      current.origin === bound.origin &&
+      current.token === bound.token &&
+      link.state === 'online' &&
+      link.attempt &&
+      !link.attempt.signal.aborted &&
+      link.handoffScope &&
+      !link.handoffScope.signal.aborted,
+    )
+  }
+
+  private handoffAvailable(id: string): boolean {
+    const link = this.links.get(id)
+    return !!link?.handoffReady && this.currentHandoffLink(id, link)
+  }
+
   async checkHandoff(ref: RemoteWorkspaceRef) {
     const link = this.links.get(ref.endpointId)
-    if (!link?.attempt || link.state !== 'online') return false
-    const attempt = link.attempt
+    if (!link?.handoffScope || !this.currentHandoffLink(ref.endpointId, link)) return false
+    const { signal } = link.handoffScope
     if (link.handoffReady === undefined) {
       const client = this.createClient(this.connection(ref.endpointId))
-      const manifest = await client.manifest({ signal: attempt.signal }).catch(() => undefined)
-      if (!manifest || attempt.signal.aborted || link.attempt !== attempt) return false
+      const manifest = await client.manifest({ signal }).catch(() => undefined)
+      if (!manifest || signal.aborted || !this.currentHandoffLink(ref.endpointId, link))
+        return false
       link.handoffReady = manifest.version === '0.55.0'
-    }
-    if (link.handoffReady) this.directory.inspectNext(ref.endpointId, ref.path)
+      if (link.handoffReady) this.directory.inspectOpen(ref.endpointId)
+    } else if (link.handoffReady) this.directory.inspectNext(ref.endpointId, ref.path)
     return link.handoffReady
   }
 
@@ -707,6 +738,7 @@ export class CodexHostSessionService {
       if (
         this.machineOf(id) === machineId &&
         (runtime.submitting ||
+          runtime.switchingModel ||
           runtime.starting ||
           runtime.automaticTurn ||
           runtime.hasPendingWork ||
@@ -948,54 +980,37 @@ export class CodexHostSessionService {
     force?: boolean
   }): Promise<AgentModelCatalog> {
     const connection = this.connection(input.ref.endpointId)
-    const client = this.createClient(connection)
+    const { attempt, resets } = this.links.get(connection.id) ?? {}
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 15_000)
     try {
-      let unsupported = false
-      const inspection = await this.remote(connection, async () => {
-        try {
-          return await inspectCodexHostHarness(
-            client,
-            input.harness,
-            { signal: controller.signal },
-            Boolean(input.force),
-            input.ref.path,
-          )
-        } catch (error) {
-          if (
-            error instanceof CodexHostError &&
-            error.code === 'remote-error' &&
-            (error.detail.rpcCode === -32601 || error.detail.rpcCode === -32602)
-          ) {
-            unsupported = true
-            return { status: 'unavailable' as const }
-          }
-          throw error
-        }
-      })
-      if (unsupported) {
-        return {
-          runtimeKey: input.harness,
-          status: 'unavailable',
-          models: [],
-          supportsLiveSwitch: false,
-          error: '该远端 CodexHost 版本暂不支持读取此算力位的模型目录',
-          fetchedAt: this.now(),
-        }
-      }
+      this.checkAccess(connection.id)
+      this.assertSendConnection(connection, attempt, '连接已变化，请刷新后核对远端模型')
+      const inspection = await inspectCodexHostHarness(
+        this.createClient(connection),
+        input.harness,
+        { signal: controller.signal },
+        Boolean(input.force),
+        input.ref.path,
+      )
+      this.assertSendConnection(connection, attempt, '连接已变化，请刷新后核对远端模型')
+      if (this.links.get(connection.id)?.resets !== resets)
+        throw new CodexHostSessionError('STALE', '主机状态已重置，请重新读取模型目录')
       return parseCodexHostModelCatalog(input.harness, inspection, this.now())
     } catch (error) {
-      const mapped =
-        error instanceof CodexHostSessionError ? error : this.mapError(error, connection)
+      const unsupported =
+        error instanceof CodexHostError &&
+        (error.detail.rpcCode === -32601 || error.detail.rpcCode === -32602)
       return {
         runtimeKey: input.harness,
-        status: 'failed',
+        status: unsupported ? 'unavailable' : 'failed',
         models: [],
-        error:
-          controller.signal.aborted && !(error instanceof CodexHostSessionError)
+        ...(unsupported ? { supportsLiveSwitch: false } : {}),
+        error: unsupported
+          ? '该远端 CodexHost 版本暂不支持读取此算力位的模型目录'
+          : controller.signal.aborted
             ? '读取远端模型目录超时，请点击刷新重试'
-            : mapped.message,
+            : this.mapError(error, connection, attempt).message,
         fetchedAt: this.now(),
       }
     } finally {
@@ -1023,9 +1038,12 @@ export class CodexHostSessionService {
       throw new CodexHostSessionError('FAILED', '无效的模型标识')
     }
     const { connection, client } = this.chatClient(session.machineId)
-    const link = this.links.get(connection.id)
-    this.assertSendConnection(connection, link?.attempt)
-    this.requireChat(connection.id)
+    const { attempt, resets } = this.links.get(connection.id) ?? {}
+    this.assertSendConnection(connection, attempt, '连接已变化，请刷新后核对远端模型')
+    const runtime = this.runtime(key)
+    if (runtime.switchingModel || runtime.submitting || runtime.starting)
+      throw new CodexHostSessionError('BUSY', '会话正在提交操作，请稍后再切换模型')
+    runtime.switchingModel = true
     try {
       const response = record(
         await client.chat('codexhost/thread/model/select', {
@@ -1033,32 +1051,48 @@ export class CodexHostSessionService {
           model: modelRef,
         }),
       )
+      this.assertSendConnection(connection, attempt, '连接已变化，请刷新后核对远端模型')
+      this.requireChat(connection.id)
+      if (
+        this.runtimes.get(key) !== runtime ||
+        this.links.get(connection.id)?.resets !== resets ||
+        this.session(key).archivedAt
+      )
+        throw new CodexHostSessionError('STALE', '会话已变化，请重新核对当前模型')
       const effectiveRef = parseCodexHostModelRef(response['effectiveModel'])
-      const effectiveModel = effectiveRef ? formatCodexHostModelRef(effectiveRef) : input.model
       const resolvedModelLabel = text(response['resolvedModelLabel'])
-      const runtime = this.runtimes.get(key)
-      if (runtime) runtime.refreshRevision += 1
+      runtime.refreshRevision += 1
       this.emitSession(session)
+      if (response['effectiveModel'] != null && !effectiveRef)
+        throw new CodexHostSessionError('FAILED', '远端返回的模型标识无效，请刷新会话核对')
       return {
-        effectiveModel,
+        ...(effectiveRef ? { effectiveModel: formatCodexHostModelRef(effectiveRef) } : {}),
         ...(resolvedModelLabel ? { resolvedModelLabel } : {}),
       }
     } catch (error) {
-      if (error instanceof CodexHostError && error.code === 'remote-error') {
+      if (error instanceof CodexHostError) {
         if (error.detail.rpcCode === -32601) {
           throw new CodexHostSessionError(
             'FAILED',
             '该远端 CodexHost 版本不支持在已有会话中切换模型',
           )
         }
+        if (
+          error.code === 'remote-error' &&
+          /sessionBusy|(?<!no )active turn/i.test(error.message)
+        ) {
+          throw new CodexHostSessionError('BUSY', '远端当前正在生成回复，请待本轮结束后再切换模型')
+        }
         if (error.detail.rpcCode === -32602) {
           throw new CodexHostSessionError('FAILED', '远端不接受该模型选择，请刷新模型列表后重试')
         }
-        if (/sessionBusy|active turn/i.test(error.message)) {
-          throw new CodexHostSessionError('BUSY', '远端当前正在生成回复，请待本轮结束后再切换模型')
-        }
       }
-      throw this.mapError(error, connection, link?.attempt)
+      const failure = this.mapError(error, connection, attempt)
+      if (failure instanceof CodexHostSessionError && failure.code === 'OFFLINE')
+        this.emitSession(session)
+      throw failure
+    } finally {
+      runtime.switchingModel = false
     }
   }
 
@@ -1073,9 +1107,11 @@ export class CodexHostSessionService {
     terminalSelections?: string[]
   }): Promise<CodexHostSessionSummary & CodexHostSendReceipt> {
     const { connection, client } = this.chatClient(input.ref.endpointId)
+    const { attempt, resets } = this.links.get(connection.id) ?? {}
+    this.assertSendConnection(connection, attempt)
     const home = input.purpose === 'create-home'
     const selectedModel = input.model ? parseCodexHostModelRef(input.model) : null
-    if (input.model && !selectedModel) {
+    if (input.model !== undefined && !selectedModel) {
       throw new CodexHostSessionError('FAILED', '无效的模型标识')
     }
     if (
@@ -1113,19 +1149,27 @@ export class CodexHostSessionService {
       params['model'] = selectedModel
     }
     this.requireChat(connection.id)
-    const attempt = this.links.get(connection.id)?.attempt
-    const resets = this.links.get(connection.id)?.resets
     this.assertSendConnection(connection, attempt)
-    const started = await this.remote(connection, () => client.chat('thread/start', params)).catch(
-      (error) => {
-        if (error instanceof CodexHostSessionError && error.code === 'OFFLINE')
-          throw new CodexHostSessionError(
-            'THREAD_UNKNOWN',
-            '创建会话未收到确认，首句未发送。请先核对远端会话列表。',
-          )
-        throw error
-      },
-    )
+    if (this.links.get(connection.id)?.resets !== resets)
+      throw new CodexHostSessionError('STALE', '主机状态已重置，请重新选择')
+    const started = await client.chat('thread/start', params).catch((error: unknown) => {
+      if (
+        selectedModel &&
+        error instanceof CodexHostError &&
+        (error.detail.rpcCode === -32601 || error.detail.rpcCode === -32602)
+      )
+        throw new CodexHostSessionError(
+          'FAILED',
+          '远端不支持该模型选择，请刷新模型列表或跟随工具默认',
+        )
+      const failure = this.mapError(error, connection, attempt)
+      if (failure instanceof CodexHostSessionError && failure.code === 'OFFLINE')
+        throw new CodexHostSessionError(
+          'THREAD_UNKNOWN',
+          '创建会话未收到确认，首句未发送。请先核对远端会话列表。',
+        )
+      throw failure
+    })
     const threadId = text(record(started['thread'])['id'])
     if (!threadId)
       throw new CodexHostSessionError(
@@ -1199,7 +1243,11 @@ export class CodexHostSessionService {
     }
   }
 
-  private assertSendConnection(connection: CodexHostConnection, attempt?: AbortController) {
+  private assertSendConnection(
+    connection: CodexHostConnection,
+    attempt?: AbortController,
+    staleMessage = '连接已变化，消息未发送，请核对会话后重试',
+  ) {
     const current = this.connection(connection.id)
     const link = this.links.get(connection.id)
     if (
@@ -1209,7 +1257,7 @@ export class CodexHostSessionService {
       attempt?.signal.aborted ||
       (link && link.state !== 'online')
     )
-      throw new CodexHostSessionError('STALE', '连接已变化，消息未发送，请核对会话后重试')
+      throw new CodexHostSessionError('STALE', staleMessage)
   }
 
   resolveDelivery(sessionId: string, messageId: string) {
@@ -1259,16 +1307,19 @@ export class CodexHostSessionService {
     const attempt = link?.attempt
     const resets = link?.resets
     const runtime = this.runtime(key)
+    const generation = runtime.generation
     const uncertain = () =>
       new CodexHostSessionError('HANDOFF_UNKNOWN', '交接结果待核对，草稿已保留。请勿重复创建。')
     if (runtime.unresolvedHandoff) throw uncertain()
     // The Host would create the target in that worktree, where this project cannot find it again.
+    if (source.handoffUnavailable)
+      throw new CodexHostSessionError('STALE', '原段不可见或尚未加载，请先核对交接来源')
     if (source.worktree)
       throw new CodexHostSessionError('FAILED', '独立 worktree 中的派生会话暂不支持切换算力位')
     if (
       !link ||
       !attempt ||
-      !link.handoffReady ||
+      !this.handoffAvailable(connection.id) ||
       ref.endpointId !== source.machineId ||
       ref.path !== source.workspacePath ||
       ref.transport !== 'codexhost' ||
@@ -1291,6 +1342,8 @@ export class CodexHostSessionService {
       if (
         link.resets !== resets ||
         this.runtimes.get(key) !== runtime ||
+        runtime.generation !== generation ||
+        !this.handoffAvailable(connection.id) ||
         this.ordinaryThread(key).harness !== source.harness
       )
         throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
@@ -1304,7 +1357,16 @@ export class CodexHostSessionService {
           throw new CodexHostSessionError('FAILED', option?.reason || '目标 AI 未就绪')
       }
       const before = await this.directory.refresh(connection.id, ref.path)
-      if (!before.sessions.some((s) => s.id === source.id && s.harness === source.harness))
+      const listed = this.mergeSessions(connection.id, ref.path, before).find(
+        (row) => row.id === source.id,
+      )
+      if (
+        !listed ||
+        listed.harness !== source.harness ||
+        listed.handoffUnavailable ||
+        listed.worktree ||
+        !before.sessions.some((row) => row.id === source.id)
+      )
         throw new CodexHostSessionError('STALE', '主机列表未确认原会话')
       await this.remote(connection, () => this.verifyHandoffThread(client, source))
       const view = await this.readSession(key, true, false)
@@ -1329,9 +1391,11 @@ export class CodexHostSessionService {
       const pending: NonNullable<SessionRuntime['unresolvedHandoff']> = {
         input,
         previous: new Set(before.sessions.map((s) => s.id)),
+        checked: new Map(),
         boundary: index + 1,
       }
       runtime.unresolvedHandoff = pending
+      let acknowledged = false
       try {
         const result = await client.chat(
           'codexhost/thread/handoff',
@@ -1344,6 +1408,7 @@ export class CodexHostSessionService {
           },
           { signal: attempt.signal },
         )
+        acknowledged = true
         current()
         const id = text(result.threadId)
         if (!id || id.length > 128 || pending.previous.has(id)) throw uncertain()
@@ -1376,6 +1441,7 @@ export class CodexHostSessionService {
         return verified
       } catch (error) {
         if (
+          !acknowledged &&
           error instanceof CodexHostError &&
           [-32601, -32602].includes(error.detail.rpcCode ?? 0)
         ) {
@@ -1414,15 +1480,34 @@ export class CodexHostSessionService {
     const source = this.ordinaryThread(key)
     const runtime = this.runtime(key)
     const pending = runtime.unresolvedHandoff
+    const generation = runtime.generation
     if (!pending || runtime.submitting)
       throw new CodexHostSessionError('STALE', '请刷新会话列表核对交接记录')
     const { connection, client } = this.chatClient(source.machineId)
-    const attempt = this.links.get(connection.id)?.attempt
-    this.assertSendConnection(connection, attempt)
+    const link = this.links.get(connection.id)
+    const attempt = link?.attempt
+    const scope = link?.handoffScope
+    const current = () => {
+      this.assertSendConnection(connection, attempt)
+      this.requireChat(connection.id)
+      if (
+        !link ||
+        !this.currentHandoffLink(connection.id, link) ||
+        link.handoffScope !== scope ||
+        runtime.unresolvedHandoff !== pending ||
+        runtime.generation !== generation ||
+        this.runtimes.get(key) !== runtime ||
+        this.ordinaryThread(key).harness !== source.harness
+      )
+        throw new CodexHostSessionError('STALE', '会话状态已变化，请重新核对')
+    }
+    current()
     const list = await this.directory.refresh(source.machineId, source.workspacePath)
+    current()
     const candidates = list.sessions.filter(
       (row) =>
         row.harness === pending.input.target &&
+        !this.options.store.isHidden(sessionKey(row)) &&
         !pending.previous.has(row.id) &&
         (!pending.targetId || pending.targetId === row.id),
     )
@@ -1430,9 +1515,24 @@ export class CodexHostSessionService {
       const candidate = this.pendingCodex(source, pending.targetId)
       if (candidate) candidates.push(candidate)
     }
+    // Read at most ten new candidates per check. A partial scan cannot establish uniqueness.
+    if (pending.checkedScope !== scope) {
+      pending.checked.clear()
+      pending.checkedScope = scope
+    }
+    let remaining = 10
+    for (const row of candidates) {
+      if (pending.checked.has(row.id)) continue
+      if (remaining === 0)
+        throw new CodexHostSessionError('STALE', '候选较多，请继续核对交接结果，未再次创建')
+      remaining--
+      const edge = await inspectHandoff(client, row, scope?.signal)
+      current()
+      pending.checked.set(row.id, edge)
+    }
     const verified: CodexHostSessionSummary[] = []
-    for (const row of candidates.slice(0, 10)) {
-      const edge = await inspectHandoff(client, row, attempt?.signal)
+    for (const row of candidates) {
+      const edge = pending.checked.get(row.id)
       if (
         edge?.sourceId !== key ||
         edge.boundary !== pending.boundary ||
@@ -1440,18 +1540,17 @@ export class CodexHostSessionService {
       )
         continue
       await this.verifyHandoffThread(client, { ...row, handoff: edge })
-      this.assertSendConnection(connection, attempt)
-      this.ordinaryThread(key)
-      this.requireChat(connection.id)
-      if (runtime.unresolvedHandoff !== pending || this.runtimes.get(key) !== runtime) break
+      current()
       if (this.directory.attach(row, edge)) {
         const verifiedRow = this.ordinaryThread(sessionKey(row))
-        this.runtime(sessionKey(verifiedRow)).participated = true
+        // Matching a source and boundary alone cannot prove Studio created this branch.
+        // Without a receipt ID keep ordinary lineage and first-send permission checks.
+        if (pending.targetId === row.id) this.runtime(sessionKey(verifiedRow)).participated = true
         verified.push(verifiedRow)
       }
     }
-    if (verified.length && runtime.unresolvedHandoff === pending)
-      runtime.unresolvedHandoff = undefined
+    pending.checked.clear()
+    if (verified.length) runtime.unresolvedHandoff = undefined
     return verified
   }
 
@@ -1488,7 +1587,13 @@ export class CodexHostSessionService {
       )
       this.assertSendConnection(connection, attempt)
       this.ordinaryThread(input.sourceId, true)
-      if (this.ordinaryThread(input.sessionId, true).handoff?.sourceId !== input.sourceId)
+      const latest = this.ordinaryThread(input.sessionId, true).handoff
+      if (
+        latest?.sourceId !== input.sourceId ||
+        latest.boundary !== edge.boundary ||
+        latest.sourceHarness !== edge.sourceHarness ||
+        latest.createdAt !== edge.createdAt
+      )
         throw new CodexHostSessionError('STALE', '交接来源已变化')
       return historyPage(result, edge, input.before)
     })
@@ -1517,6 +1622,8 @@ export class CodexHostSessionService {
         'DELIVERY_UNKNOWN',
         '上一条消息送达待核对，本条未发送，请先核对原会话',
       )
+    if (runtime.switchingModel)
+      throw new CodexHostSessionError('STALE', '正在切换模型，请确认结果后再发送')
     if (runtime.submitting || runtime.starting)
       throw new CodexHostSessionError('STALE', '消息正在提交，请勿重复发送')
     this.assertSendConnection(connection, attempt)
@@ -1704,6 +1811,7 @@ export class CodexHostSessionService {
       snapshot: {
         cursor: { epoch: this.links.get(session.machineId)?.cursor?.epoch },
         turnsPage: page,
+        configuration: thread['configuration'],
       },
       ...(elsewhere ? { elsewhere } : {}),
     }
@@ -2946,6 +3054,8 @@ export class CodexHostSessionService {
     const link: MachineLink = { retries: 0, state: 'idle', controller: new AbortController() }
     this.links.set(machineId, link)
     if (previous) {
+      link.handoffConnection = previous.handoffConnection
+      link.handoffReady = previous.handoffReady
       link.cursor = previous.cursor
       link.replayThrough = previous.cursor
       link.retries = previous.retries + 1
@@ -3105,6 +3215,19 @@ export class CodexHostSessionService {
         this.stopLink(machineId, link)
         return
       }
+      const bound = link.handoffConnection
+      if (
+        !link.cursor ||
+        bound?.origin !== connection.origin ||
+        bound.token !== connection.token ||
+        bound.studioPeer !== connection.studioPeer
+      )
+        link.handoffReady = undefined
+      link.handoffConnection = {
+        origin: connection.origin,
+        token: connection.token,
+        studioPeer: connection.studioPeer,
+      }
       const kind = parseCodexHostOrigin(connection.origin).kind
       const offline = () =>
         !routes?.managed(machineId) &&
@@ -3141,6 +3264,8 @@ export class CodexHostSessionService {
       const attempt = new AbortController()
       link.recent = undefined
       link.attempt = attempt
+      link.handoffScope = new AbortController()
+      attempt.signal.addEventListener('abort', () => link.handoffScope?.abort(), { once: true })
       const abortAttempt = () => attempt.abort()
       link.controller.signal.addEventListener('abort', abortAttempt, { once: true })
       const monitor =
@@ -3169,7 +3294,7 @@ export class CodexHostSessionService {
           link.supportsKnownTurns = client.supportsKnownTurns
           link.handoffReady = connection.studioPeer
             ? false
-            : client.supportsKnownTurns || link.handoffReady
+            : client.supportsKnownTurns || (connection.remoteNodeId ? false : link.handoffReady)
           stage = 'rpc'
           if (!prepared && !connection.studioPeer) await verifyCodexHostRpc(client, attempt.signal)
           stage = 'stream'
@@ -3320,6 +3445,15 @@ export class CodexHostSessionService {
     }
   }
 
+  private resetHandoffEpoch(link: MachineLink) {
+    link.handoffScope?.abort()
+    link.handoffScope = new AbortController()
+    // An in-band restart invalidates even a manifest read when this stream opened.
+    link.handoffReady = link.handoffConnection?.studioPeer
+      ? false
+      : (!hasCodexHostStream(link.state) && link.supportsKnownTurns) || undefined
+  }
+
   private applyStreamEvent(
     machineId: string,
     link: MachineLink,
@@ -3341,10 +3475,8 @@ export class CodexHostSessionService {
         this.clearLagResync(link)
         link.replayThrough = undefined
         link.resets = (link.resets ?? 0) + 1
-        if (epoch && link.cursor?.epoch && epoch !== link.cursor.epoch) {
-          link.handoffReady = this.options.connections.get(machineId)?.studioPeer
-            ? false
-            : link.supportsKnownTurns || undefined
+        if (link.cursor && epoch !== link.cursor.epoch) {
+          this.resetHandoffEpoch(link)
         }
       }
       if (refreshSessions) {
@@ -3365,6 +3497,8 @@ export class CodexHostSessionService {
       for (const id of this.runtimes.keys()) this.schedulePendingRead(id, machineId)
       return
     }
+    if (decision.cursorToSet && link.cursor && decision.cursorToSet.epoch !== link.cursor.epoch)
+      this.resetHandoffEpoch(link)
     if (decision.clearReplayThrough) link.replayThrough = undefined
     if (decision.cursorToSet) link.cursor = decision.cursorToSet
     const { threadId, method, isApprovalEvent, isFollowUpEvent } = decision
