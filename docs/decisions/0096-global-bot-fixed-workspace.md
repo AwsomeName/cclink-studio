@@ -1,6 +1,6 @@
 # ADR 0096：统一无状态督导 Bot 内核（项目级 Bot 先行与主机级全局 Bot 独立入口）
 
-- 状态：proposed（2026-12-27 修订；按产品交付纪律，新界面与交互改版须先由 agy 基于真实 Studio 界面绘制可操作原型并获用户明确确认后再进入应用开发）
+- 状态：accepted（2026-12-27 用户明确确认项目级 Bot V1 交互原型与本 ADR 方案；按 [V1 开发计划](../design/bot-supervisor-v1-2026-12-27/plan.md) 进入分阶段实施）
 - 日期：2026-12-27
 - 负责人：用户；CCLink Studio Maintainers
 - 关联与拟修订范围：
