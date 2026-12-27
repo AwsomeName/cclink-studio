@@ -157,37 +157,40 @@ export class BotWorktreeManager {
             }
           }
         }
-        const policy = macOwnerCommandPolicy(
-          {
-            cwd,
-            writable: [cache, cwd],
-            protected: deniedRoots,
-            deskFiles: { workspace: cwd, readRoots, deniedRoots },
-          },
-          process.env,
-          true,
-        )
-        const env = {
-          ...policy.env,
-          HOME: cache,
-          TMPDIR: cache,
-          CI: '1',
-          npm_config_offline: 'true',
-          pnpm_config_verify_deps_before_run: 'false',
-          npm_config_manage_package_manager_versions: 'false',
-          PATH: join(cwd, 'node_modules/.bin') + ':' + policy.env.PATH,
-        }
         signal.throwIfAborted()
-        const { exitCode, stdout, stderr } = await withGateLoopback(cache, (nodeOptions) => {
-          const commandEnv = { ...env, NODE_OPTIONS: nodeOptions }
-          return runMacOwnerCommand(
-            { ...policy, env: commandEnv },
-            ['/bin/sh', '-c', command],
-            signal,
-            120000,
-            'tail',
-          )
-        })
+        const { exitCode, stdout, stderr } = await withGateLoopback(
+          cache,
+          (nodeOptions, relayPort) => {
+            const policy = macOwnerCommandPolicy(
+              {
+                cwd,
+                writable: [cache, cwd],
+                protected: deniedRoots,
+                deskFiles: { workspace: cwd, readRoots, deniedRoots },
+              },
+              process.env,
+              relayPort,
+            )
+            const env = {
+              ...policy.env,
+              NODE_OPTIONS: nodeOptions,
+              HOME: cache,
+              TMPDIR: cache,
+              CI: '1',
+              npm_config_offline: 'true',
+              pnpm_config_verify_deps_before_run: 'false',
+              npm_config_manage_package_manager_versions: 'false',
+              PATH: join(cwd, 'node_modules/.bin') + ':' + policy.env.PATH,
+            }
+            return runMacOwnerCommand(
+              { ...policy, env },
+              ['/bin/sh', '-c', command],
+              signal,
+              120000,
+              'tail',
+            )
+          },
+        )
         for (const [name, hash] of original) {
           if ((await inputHash(join(cwd, name), signal).catch(() => null)) !== hash) {
             signal.throwIfAborted()

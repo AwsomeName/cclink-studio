@@ -1,40 +1,44 @@
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
-import { createServer, type Server, type Socket } from 'node:net'
+import { createServer, type Socket } from 'node:net'
 import { join } from 'node:path'
 import listenShim from './bot-gate-listen.cjs?raw'
 
-// On Darwin the Seatbelt "localhost" bind filter also accepts INADDR_ANY.
-// Keep native binds denied. This per-command listener only accepts literal
-// loopback hosts and pairs incoming clients with outbound sandbox sockets.
-// It never connects to an address or opens a path supplied by a command.
-export async function withGateLoopback<T>(cache: string, run: (options: string) => Promise<T>) {
+// Only the control port is real. Virtual listeners live for one command and
+// the relay pairs two authenticated inbound streams, never dials a host port.
+export async function withGateLoopback<T>(
+  cache: string,
+  run: (options: string, relayPort: number) => Promise<T>,
+) {
   const key = randomUUID()
-  const servers = new Set<Server>()
+  const listeners = new Map<string, Socket>()
   const sockets = new Set<Socket>()
   const waiting = new Map<string, Socket>()
-  function track(socket: Socket) {
+  const control = createServer((socket) => {
+    if (sockets.size >= 512) return socket.destroy()
     sockets.add(socket)
     socket.on('error', () => socket.destroy())
     socket.on('close', () => sockets.delete(socket))
-  }
-  const control = createServer((socket) => {
-    if (sockets.size >= 512) return socket.destroy()
-    track(socket)
     socket.setTimeout(5000, () => socket.destroy())
-    let line = ''
+    let header = Buffer.alloc(0)
     const read = (data: Buffer) => {
-      line += data.toString('latin1')
-      if (line.length > 128) return socket.destroy()
-      if (!line.endsWith('\n')) return
+      // The client's first application write may share the header packet.
+      const end = data.indexOf(10)
+      const size = end < 0 ? data.length : end
+      if (header.length + size > 128) return socket.destroy()
+      header = Buffer.concat([header, data.subarray(0, size)])
+      if (end < 0) return
+      socket.pause()
       socket.off('data', read)
       socket.setTimeout(0)
-      const [token, target, value] = line.trimEnd().split(' ')
+      if (end + 1 < data.length) socket.unshift(data.subarray(end + 1))
+      const [token, action, host, value] = header.toString('latin1').split(' ')
       if (token !== key) return socket.destroy()
-      const client = waiting.get(target)
-      if (client) {
-        waiting.delete(target)
+      if (action === 'accept') {
+        const client = waiting.get(host)
+        if (!client) return socket.destroy()
+        waiting.delete(host)
         socket.on('close', () => client.destroy())
         client.on('close', () => socket.destroy())
         socket.write('ready\n')
@@ -42,33 +46,37 @@ export async function withGateLoopback<T>(cache: string, run: (options: string) 
         return
       }
       if (
-        servers.size >= 32 ||
-        (target !== '127.0.0.1' && target !== '::1') ||
+        (host !== '127.0.0.1' && host !== '::1') ||
         !/^\d{1,5}$/.test(value) ||
         Number(value) > 65535
       )
         return socket.destroy()
-      const listener = createServer({ pauseOnConnect: true }, (incoming) => {
-        if (waiting.size >= 128 || sockets.size >= 512 || socket.destroyed)
-          return incoming.destroy()
-        track(incoming)
-        const id = randomUUID()
-        waiting.set(id, incoming)
-        incoming.on('close', () => waiting.delete(id))
-        socket.write(id + '\n')
-      })
-      servers.add(listener)
-      listener.on('error', (error: NodeJS.ErrnoException) =>
-        socket.end((error.code ?? 'EPERM') + '\n'),
-      )
-      socket.on('close', () => {
-        servers.delete(listener)
-        listener.close()
-      })
-      listener.listen(Number(value), target, () => {
-        const address = listener.address()
-        if (address && typeof address !== 'string') socket.write(address.port + '\n')
-      })
+      let port = Number(value)
+      if (action === 'listen' && !port) {
+        do {
+          port = randomInt(49152, 65536)
+        } while (listeners.has(host + ':' + port))
+      }
+      const target = host + ':' + port
+      const listener = listeners.get(target)
+      if (action === 'listen') {
+        if (listener || listeners.size >= 32)
+          return socket.end('EADDRINUSE\n', () => socket.destroy())
+        listeners.set(target, socket)
+        socket.on('close', () => listeners.delete(target))
+        socket.write(port + '\n')
+        socket.on('data', () => socket.destroy())
+        socket.resume()
+        return
+      }
+      if (action === 'check')
+        return socket.end(listener && !listener.destroyed ? 'ok' : 'denied', () => socket.destroy())
+      if (action !== 'dial' || !listener || listener.destroyed || waiting.size >= 128)
+        return socket.destroy()
+      const id = randomUUID()
+      waiting.set(id, socket)
+      socket.on('close', () => waiting.delete(id))
+      listener.write(id + '\n')
     }
     socket.on('data', read)
   })
@@ -83,10 +91,9 @@ export async function withGateLoopback<T>(cache: string, run: (options: string) 
       'const gatePort=' + address.port + ', gateKey=' + JSON.stringify(key) + '\n' + listenShim,
       { flag: 'wx', mode: 0o600 },
     )
-    return await run('--require=' + JSON.stringify(path))
+    return await run('--require=' + JSON.stringify(path), address.port)
   } finally {
     control.close()
-    for (const server of servers) server.close()
     for (const socket of sockets) socket.destroy()
   }
 }

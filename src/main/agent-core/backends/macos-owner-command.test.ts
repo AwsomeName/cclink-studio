@@ -1,4 +1,6 @@
 import { expect, it, vi } from 'vitest'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
 import {
   mkdir,
   mkdtemp,
@@ -46,6 +48,50 @@ it.skipIf(process.platform === 'win32')(
     )
     expect(p.profile).toContain('/project/Library/Keychains')
     expect(p.profile).toContain('(deny network*)')
+  },
+)
+
+it('grants only the allocated gate relay port and rejects invalid port values', () => {
+  const auth = authority('/project', [])
+  const profile = macOwnerCommandPolicy(auth, {}, 54321).profile
+  expect(profile.split('\n').filter((line) => line.startsWith('(allow network'))).toEqual([
+    '(allow network-outbound (remote tcp "localhost:54321"))',
+  ])
+  expect(profile).toContain('(deny network-outbound (remote tcp6))')
+  expect(macOwnerCommandPolicy(auth, {}).profile).not.toContain('(allow network-outbound')
+  for (const port of [0, -1, 65536, 1.25, NaN, Infinity]) {
+    expect(() => macOwnerCommandPolicy(auth, {}, port)).toThrow('中继端口')
+  }
+})
+
+it.skipIf(process.platform !== 'darwin')(
+  'denies an IPv6 listener even on the IPv4 relay port',
+  async () => {
+    const outside = createServer((socket) => socket.end())
+    outside.listen(0, '::1')
+    await once(outside, 'listening')
+    try {
+      const address = outside.address()
+      if (!address || typeof address === 'string') throw Error('Missing TCP address')
+      const policy = macOwnerCommandPolicy(
+        { cwd: '/', writable: [], protected: [] },
+        process.env,
+        address.port,
+      )
+      const result = await runMacOwnerCommand(
+        policy,
+        [
+          'node',
+          '-e',
+          `require('node:net').connect(${address.port},'::1').on('connect',()=>process.exit(1)).on('error',e=>process.exit(['EPERM','EACCES'].includes(e.code)?0:2))`,
+        ],
+        undefined,
+        5000,
+      )
+      expect(result.exitCode, result.stderr).toBe(0)
+    } finally {
+      outside.close()
+    }
   },
 )
 

@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
 import {
   cpSync,
   symlinkSync,
@@ -100,6 +102,49 @@ it('rejects unsafe cache locations', async () => {
       '隔离',
     )
 })
+it.skipIf(process.platform !== 'darwin')(
+  'rejects an unrelated host listener with and without the Node adapter',
+  async () => {
+    let connections = 0
+    const outside = createServer((socket) => {
+      connections++
+      socket.end()
+    })
+    outside.listen(0, '127.0.0.1')
+    await once(outside, 'listening')
+    try {
+      const address = outside.address()
+      if (!address || typeof address === 'string') throw Error('Missing TCP address')
+      const results = []
+      for (const prefix of ['', 'NODE_OPTIONS= ']) {
+        const command =
+          prefix +
+          `node -e "const s=require('node:net').connect(${address.port},'127.0.0.1');s.setTimeout(3000,()=>process.exit(2));s.on('connect',()=>process.exit(3));s.on('error',e=>process.exit(['EPERM','EACCES'].includes(e.code)?0:4))"`
+        results.push(
+          ...(await manager.verify(root, undefined, [command], new AbortController().signal)),
+        )
+      }
+      expect(results).toEqual([
+        { exitCode: 0, detail: '' },
+        { exitCode: 0, detail: '' },
+      ])
+      // The gate may use the same number for its own virtual listener. Only
+      // the socket registered by this command can receive its HTTP request.
+      const [inside] = await manager.verify(
+        root,
+        undefined,
+        [
+          `node -e "const http=require('node:http'); const server=http.createServer((req,res)=>res.end('inside')); server.listen(${address.port},'127.0.0.1',async()=>{try{const r=await fetch('http://127.0.0.1:${address.port}');if(await r.text()!=='inside')process.exitCode=1}finally{server.close()}})"`,
+        ],
+        new AbortController().signal,
+      )
+      expect(inside.exitCode, inside.detail).toBe(0)
+      expect(connections).toBe(0)
+    } finally {
+      outside.close()
+    }
+  },
+)
 it.skipIf(process.platform !== 'darwin')(
   'runs offline gates with real exit codes and protects both checkouts',
   async () => {

@@ -13,8 +13,13 @@ import { ownerCommandFilesystem } from './owner-command-sandbox'
 export function macOwnerCommandPolicy(
   authority: Pick<OwnerToolAuthority, 'cwd' | 'writable' | 'protected' | 'deskFiles'>,
   env: NodeJS.ProcessEnv,
-  gateLoopback = false,
+  gateRelayPort?: number,
 ) {
+  if (
+    gateRelayPort !== undefined &&
+    (!Number.isInteger(gateRelayPort) || gateRelayPort < 1 || gateRelayPort > 65535)
+  )
+    throw Error('无效的门禁中继端口')
   // /usr/bin/python3 is an xcrun launcher. Use the installed developer runtime
   // directly, so Python does not need developer-service IPC inside the sandbox.
   const path = [
@@ -101,13 +106,14 @@ export function macOwnerCommandPolicy(
     // Network is denied below, so the TLS trust lookup is not needed in this sandbox.
     '(deny mach-lookup (global-name "com.apple.SecurityServer"))',
     '(deny network*)',
-    // Only disposable verification gates may run local test servers. Keep all
-    // other network operations, including external DNS, denied.
-    ...(gateLoopback
+    // The relay owns only the IPv4 loopback socket. An unrelated IPv6
+    // service may be listening on the very same port.
+    ...(gateRelayPort !== undefined
       ? [
           '(allow signal (target children))',
           '(allow file-read* (literal "/private/etc/hosts"))',
-          '(allow network-outbound (remote tcp "localhost:*"))',
+          `(allow network-outbound (remote tcp "localhost:${gateRelayPort}"))`,
+          '(deny network-outbound (remote tcp6))',
         ]
       : []),
   )
