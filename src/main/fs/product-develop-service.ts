@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { ProductDevelopAction, ProductDevelopResult } from '../../shared/app-development'
-import { mockupDigest, sha256Text } from './product-digest'
+import { fingerprint, mockupDigest, sha256Text } from './product-digest'
 import {
   assertSafeScreenId,
   fileExistsSafe,
@@ -57,7 +57,9 @@ async function readFeatureContext(featureReal: string): Promise<FeatureContext> 
         ? data.name.trim()
         : featureId
   const declaredScreens = Array.isArray(data.screens)
-    ? data.screens.filter((s): s is string => typeof s === 'string' && s.trim() !== '')
+    ? data.screens
+        .filter((s): s is string => typeof s === 'string' && s.trim() !== '')
+        .map((s) => s.trim())
     : []
   const asks = Array.isArray(data.asks) ? data.asks : []
   const askLinks: Record<string, number[]> = {}
@@ -146,7 +148,11 @@ async function verifyScreenForDevelop(params: {
   if (yamlText === null) throw new Error(`「${screenId}」缺少画面说明文件`)
   const yamlData = parseStrictYamlRecord(yamlText, `画面 ${screenId}.yaml`)
   const screenName =
-    typeof yamlData.name === 'string' && yamlData.name.trim() ? yamlData.name.trim() : screenId
+    typeof yamlData.title === 'string' && yamlData.title.trim()
+      ? yamlData.title.trim()
+      : typeof yamlData.name === 'string' && yamlData.name.trim()
+        ? yamlData.name.trim()
+        : screenId
 
   const htmlText = await readRegularTextStrict(featureReal, ['mockups'], `${screenId}.html`)
   if (htmlText === null) throw new Error(`「${screenId}」缺少效果图 HTML`)
@@ -160,7 +166,7 @@ async function verifyScreenForDevelop(params: {
   const mark = isRecord(reviewScreens[screenId]) ? reviewScreens[screenId] : {}
   const markDigest = typeof mark.digest === 'string' ? mark.digest : ''
   const confirmation = typeof mark.confirmation === 'string' ? mark.confirmation : ''
-  if (!currentDigest || markDigest !== currentDigest || !confirmation) {
+  if (!currentDigest || markDigest !== currentDigest) {
     throw new Error(`请先确认「${screenName}」的设计定稿`)
   }
 
@@ -402,6 +408,143 @@ export async function executeProductDevelopAction(
         jobId: input.jobId,
         status: '已取消',
         message: `已取消开发批次「${label}」`,
+      }
+    }
+
+    if (input.action === 'completeJob') {
+      const rawJob = jobs[input.jobId]
+      if (!isRecord(rawJob)) throw new Error('未找到对应的开发批次')
+      const currentStatus = normalizeJobStatus(rawJob)
+      if (currentStatus !== input.expectedStatus) {
+        throw new Error(`批次状态已变为「${currentStatus}」，请刷新后再操作`)
+      }
+      if (!DEV_CANCELABLE.has(currentStatus)) {
+        throw new Error(`当前状态「${currentStatus}」不可直接标记完成`)
+      }
+      const jobScreenIds = isRecord(rawJob.screens) ? Object.keys(rawJob.screens) : []
+      if (jobScreenIds.length === 0) throw new Error('该批次不包含有效画面')
+      const reviewJson = await readJsonFileStrict(featureReal, ['runs', '1-define'], 'review.json')
+      const verifiedScreens: VerifiedScreen[] = []
+      for (const sid of jobScreenIds) {
+        verifiedScreens.push(
+          await verifyScreenForDevelop({
+            featureReal,
+            ctx,
+            screenId: sid,
+            reviewJson,
+            latestByScreen,
+            allowCurrentJobId: input.jobId,
+          }),
+        )
+      }
+      const screensMap: Record<string, string> = {}
+      const specsMap: Record<string, string> = {}
+      const confirmationsMap: Record<string, string> = {}
+      const outcomesMap: Record<string, string> = {}
+      for (const s of verifiedScreens) {
+        screensMap[s.screenId] = s.digest
+        specsMap[s.screenId] = s.specDigest
+        confirmationsMap[s.screenId] = s.confirmation
+        outcomesMap[s.screenId] = input.outcome
+      }
+      const note = input.note?.trim() ?? ''
+      const nextJob: JsonRecord = {
+        ...rawJob,
+        status: input.outcome,
+        detail: note,
+        screens: screensMap,
+        specs: specsMap,
+        confirmations: confirmationsMap,
+        outcomes: outcomesMap,
+        completedAt: new Date().toISOString(),
+      }
+      delete nextJob.scopePending
+      delete nextJob.canResumeDraft
+      jobs[input.jobId] = nextJob
+      await writeAtomicJsonSafe(
+        featureReal,
+        devSegments,
+        'screens.json',
+        { ...devJson, jobs },
+        assertCurrent,
+      )
+      const label = typeof rawJob.label === 'string' ? rawJob.label : input.jobId.slice(0, 8)
+      return {
+        ok: true,
+        action: 'completeJob',
+        featurePath: input.featurePath,
+        jobId: input.jobId,
+        status: input.outcome,
+        message: `已将批次「${label}」标记为「${input.outcome}」`,
+      }
+    }
+
+    if (input.action === 'verifyFeature') {
+      const reviewJson = await readJsonFileStrict(featureReal, ['runs', '1-define'], 'review.json')
+      const reviewAsks = isRecord(reviewJson.asks) ? reviewJson.asks : {}
+      for (let i = 0; i < ctx.asks.length; i += 1) {
+        if (!reviewAsks[String(i)]) {
+          throw new Error('请先在功能总览完成全部「待你定」决策，再确认整功能复核')
+        }
+      }
+      const screenIds = [...new Set(ctx.declaredScreens)]
+      if (screenIds.length === 0) throw new Error('本功能尚未声明自有画面，无法执行整功能复核')
+      const reviewScreens = isRecord(reviewJson.screens) ? reviewJson.screens : {}
+      const revisionPayload: Record<string, [string, string, string | null]> = {}
+
+      for (const sid of screenIds) {
+        assertSafeScreenId(sid)
+        const hasB =
+          (await fileExistsSafe(featureReal, ['screens'], `${sid}.b.yaml`)) ||
+          (await fileExistsSafe(featureReal, ['mockups', 'b'], `${sid}.html`))
+        if (hasB) throw new Error(`「${sid}」仍有未挑选的方案 B，无法通过复核`)
+        const yamlText = await readRegularTextStrict(featureReal, ['screens'], `${sid}.yaml`)
+        const htmlText = await readRegularTextStrict(featureReal, ['mockups'], `${sid}.html`)
+        if (yamlText === null || htmlText === null) {
+          throw new Error(`「${sid}」缺少画面说明或效果图 HTML`)
+        }
+        const digest = mockupDigest(htmlText)
+        const mark = isRecord(reviewScreens[sid]) ? reviewScreens[sid] : {}
+        const markDigest = typeof mark.digest === 'string' ? mark.digest : ''
+        const markConfirmation = typeof mark.confirmation === 'string' ? mark.confirmation : null
+        if (!digest || markDigest !== digest) {
+          throw new Error(`「${sid}」尚未确认第 1 站设计定稿`)
+        }
+        const latest = latestByScreen.get(sid)
+        if (!latest) throw new Error(`「${sid}」尚未开发完成`)
+        let status = normalizeJobStatus(latest.job)
+        if (DEV_DONE.has(status)) {
+          const outcomes = isRecord(latest.job.outcomes) ? latest.job.outcomes : {}
+          if (typeof outcomes[sid] === 'string') status = outcomes[sid]
+        }
+        const jobSpecs = isRecord(latest.job.specs) ? latest.job.specs : {}
+        const jobConfs = isRecord(latest.job.confirmations) ? latest.job.confirmations : {}
+        const currentSpecDigest = sha256Text(yamlText)
+        const stale =
+          digest !== latest.baseline ||
+          (typeof jobSpecs[sid] === 'string' && jobSpecs[sid] !== currentSpecDigest) ||
+          (typeof jobConfs[sid] === 'string' && jobConfs[sid] !== markConfirmation)
+        if (!DEV_DONE.has(status) || stale) {
+          throw new Error(`「${sid}」当前开发状态为「${stale ? '需重开发' : status}」，尚未完成`)
+        }
+        revisionPayload[sid] = [digest, latest.jobId, markConfirmation]
+      }
+
+      const verifiedRevision = fingerprint(revisionPayload)
+      await writeAtomicJsonSafe(
+        featureReal,
+        devSegments,
+        'screens.json',
+        { ...devJson, jobs, verifiedRevision, verifiedAt: new Date().toISOString() },
+        assertCurrent,
+      )
+      return {
+        ok: true,
+        action: 'verifyFeature',
+        featurePath: input.featurePath,
+        jobId: verifiedRevision.slice(0, 12),
+        status: '已通过',
+        message: `已通过「${ctx.featureTitle}」整功能开发复核（${screenIds.length}/${screenIds.length} 画面）`,
       }
     }
 

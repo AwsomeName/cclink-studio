@@ -878,7 +878,7 @@ function StationStepper({
   const defineCount =
     workflow && workflow.total > 0 ? `${workflow.confirmed}/${workflow.total}` : ''
   const devCount =
-    workflow && workflow.designDone && workflow.total > 0
+    workflow && workflow.total > 0 && (workflow.designDone || workflow.completed > 0)
       ? `${workflow.completed}/${workflow.total}`
       : ''
   const casesCount =
@@ -894,6 +894,7 @@ function StationStepper({
     meta: string
     done: boolean
     locked: boolean
+    title: string
   }> = [
     {
       key: 'define',
@@ -902,6 +903,7 @@ function StationStepper({
       meta: defineCount,
       done: Boolean(workflow?.designDone),
       locked: false,
+      title: '确认功能待你定与各画面设计定稿',
     },
     {
       key: 'develop',
@@ -910,6 +912,7 @@ function StationStepper({
       meta: devCount,
       done: Boolean(workflow?.developmentDone),
       locked: false,
+      title: '单张/合批派工开发并完成整功能复核',
     },
     {
       key: 'cases',
@@ -917,7 +920,12 @@ function StationStepper({
       label: '写用例',
       meta: casesCount,
       done: Boolean(workflow?.casesConfirmed),
-      locked: Boolean(workflow && !workflow.designDone && workflow.casesCount === 0),
+      locked: Boolean(
+        workflow && workflow.confirmed === 0 && !workflow.designDone && workflow.casesCount === 0,
+      ),
+      title: workflow?.casesPreConfirmed
+        ? '已预确认全部用例，② 开发完成后自动通过第 3 站'
+        : '六列覆盖表、缺格检查与确认（支持与 ② 开发并行预确认）',
     },
     {
       key: 'iterate',
@@ -926,6 +934,11 @@ function StationStepper({
       meta: workflow?.finalSigned ? '已签收' : '',
       done: Boolean(workflow?.finalSigned),
       locked: Boolean(workflow && !workflow.casesConfirmed && !workflow.iterateStatus),
+      title: workflow?.casesConfirmed
+        ? '真机测试、对照走查与本人签收'
+        : !workflow?.developmentDone
+          ? '需先完成 ② 开发整功能复核与 ③ 用例确认'
+          : '需先完成 ③ 用例确认',
     },
   ]
 
@@ -940,6 +953,7 @@ function StationStepper({
           )}
           <button
             type="button"
+            title={item.title}
             className={`appdev-station-pill${activeStation === item.key ? ' is-active' : ''}${item.done ? ' is-done' : ''}${item.locked ? ' is-locked' : ''}`}
             onClick={() => onChange(item.key)}
           >
@@ -1439,6 +1453,22 @@ function ScreenWorkbench({
         </div>
       )}
 
+      {swf?.detail && (swf.development === '执行失败' || swf.development === '需你定') && (
+        <div className="appdev-banner is-error" role="status">
+          <span>
+            开发批次（{swf.development}）：{swf.detail}
+          </span>
+          {onOpenDevelopStation && (
+            <>
+              {' '}
+              <button type="button" className="appdev-link" onClick={onOpenDevelopStation}>
+                去 ② 开发查看或重试 →
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {canMutateOwn && hasB && (
         <div className="appdev-pick-bar" role="region" aria-label="方案 A/B 挑选">
           <div className="appdev-pick-copy">
@@ -1589,6 +1619,7 @@ function ScreenWorkbench({
               mockupOrigin={mockupOrigin}
               mockupPath={node.mockupPath}
               alternativeMockupPath={node.alternativeMockupPath}
+              hasAlternativeB={hasB}
               states={states}
               activeState={effectiveStateName}
               onStateChange={handleStateChange}
@@ -1739,10 +1770,6 @@ function NodeDetail({
 }): ReactElement {
   const [station, setStation] = useState<StationKey>('define')
 
-  useEffect(() => {
-    setStation('define')
-  }, [node.key])
-
   const parents = isLive ? ancestorsOf(node, index) : []
   const crumbs = isLive && via ? [...ancestorsOf(via, index), via] : parents
   const children = isLive ? (index.children.get(node.key) ?? []) : []
@@ -1751,6 +1778,11 @@ function NodeDetail({
       ? node
       : ((via?.kind === 'feature' ? via : undefined) ??
         [...parents].reverse().find((parent) => parent.kind === 'feature'))
+  const ownerFeatureKey = ownerFeature?.key ?? node.key
+
+  useEffect(() => {
+    setStation('define')
+  }, [ownerFeatureKey])
   const sourceFeature = [...parents].reverse().find((parent) => parent.kind === 'feature')
   const featureScreens = ownerFeature
     ? (index.children.get(ownerFeature.key) ?? []).filter((c) => c.kind === 'screen')
@@ -1849,10 +1881,11 @@ function NodeDetail({
           screens={featureScreens}
           actionBusy={actionBusy}
           actionFeedback={actionFeedback}
-          onDevelopAction={isLive && !via && ownerFeature.bindable ? onDevelopAction : undefined}
+          onDevelopAction={isLive && ownerFeature.bindable ? onDevelopAction : undefined}
           onClearFeedback={onClearFeedback}
           onOpenScreen={(screen) => {
             setStation('define')
+            onClearFeedback?.()
             onSelect(screen)
           }}
         />
@@ -1865,10 +1898,11 @@ function NodeDetail({
           actionBusy={actionBusy}
           actionFeedback={actionFeedback}
           onReadCases={isLive ? onReadCases : undefined}
-          onCasesAction={isLive && !via && ownerFeature.bindable ? onCasesAction : undefined}
+          onCasesAction={isLive && ownerFeature.bindable ? onCasesAction : undefined}
           onClearFeedback={onClearFeedback}
           onOpenScreen={(screen) => {
             setStation('define')
+            onClearFeedback?.()
             onSelect(screen)
           }}
         />
@@ -1888,7 +1922,14 @@ function NodeDetail({
           onSelectState={onSelectState}
           onDefineAction={onDefineAction}
           onDevelopAction={onDevelopAction}
-          onOpenDevelopStation={showStations ? () => setStation('develop') : undefined}
+          onOpenDevelopStation={
+            showStations
+              ? () => {
+                  onClearFeedback?.()
+                  setStation('develop')
+                }
+              : undefined
+          }
           onClearFeedback={onClearFeedback}
           onReveal={onReveal}
           onRefresh={onRefresh}
@@ -1896,6 +1937,20 @@ function NodeDetail({
         />
       ) : (
         <>
+          {actionFeedback && (
+            <div
+              className={`appdev-feedback${actionFeedback.tone === 'error' ? ' is-error' : ' is-ok'}`}
+              role="status"
+            >
+              <span>{actionFeedback.text}</span>
+              {onClearFeedback && (
+                <button type="button" className="appdev-link" onClick={onClearFeedback}>
+                  知道了
+                </button>
+              )}
+            </div>
+          )}
+
           {isLive && via && (
             <div className="appdev-banner">
               只读引用，由「{sourceFeature?.name ?? '来源功能'}」维护，此处不能修改。{' '}
@@ -2024,14 +2079,83 @@ function NodeDetail({
             </Section>
           )}
 
-          {node.asks && node.asks.length > 0 && (
-            <Section title="待你定" count={node.asks.length}>
-              <ul className="appdev-spec-list">
-                {node.asks.map((ask, idx) => (
-                  <li key={idx}>{ask}</li>
-                ))}
-              </ul>
+          {node.kind === 'feature' && node.askItems && node.askItems.length > 0 ? (
+            <Section title="待你定" count={node.askItems.length}>
+              <div className="appdev-ask-list">
+                {node.askItems.map((ask) => {
+                  const canAnswerAsk = Boolean(isLive && !via && node.bindable && onDefineAction)
+                  const choices = ask.options.length > 0 ? ask.options : ['确认采纳']
+                  return (
+                    <div
+                      key={ask.index}
+                      className={`appdev-ask-card${ask.chosen ? ' is-resolved' : ''}`}
+                    >
+                      <div className="appdev-ask-head">
+                        <strong>
+                          {ask.index + 1}. {ask.text}
+                        </strong>
+                        <span
+                          className={`appdev-screen-badge${ask.chosen ? ' is-done' : ' is-warn'}`}
+                        >
+                          {ask.chosen ? `✓ 已选：${ask.chosen}` : '待决定'}
+                        </span>
+                      </div>
+                      {ask.suggest && <p className="appdev-ask-suggest">推荐方案：{ask.suggest}</p>}
+                      {canAnswerAsk && (
+                        <div className="appdev-ask-actions">
+                          {choices.map((opt) => (
+                            <button
+                              type="button"
+                              key={opt}
+                              className={`appdev-button appdev-btn-xs${ask.chosen === opt ? ' is-primary' : ''}`}
+                              disabled={actionBusy}
+                              onClick={() =>
+                                void onDefineAction?.({
+                                  action: 'answerAsk',
+                                  featurePath: node.path,
+                                  askIndex: ask.index,
+                                  choice: opt,
+                                })
+                              }
+                            >
+                              {opt}
+                            </button>
+                          ))}
+                          {ask.chosen && (
+                            <button
+                              type="button"
+                              className="appdev-button appdev-btn-xs"
+                              disabled={actionBusy}
+                              onClick={() =>
+                                void onDefineAction?.({
+                                  action: 'answerAsk',
+                                  featurePath: node.path,
+                                  askIndex: ask.index,
+                                  choice: '',
+                                })
+                              }
+                            >
+                              撤回选择
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
             </Section>
+          ) : (
+            node.asks &&
+            node.asks.length > 0 && (
+              <Section title="待你定" count={node.asks.length}>
+                <ul className="appdev-spec-list">
+                  {node.asks.map((ask, idx) => (
+                    <li key={idx}>{ask}</li>
+                  ))}
+                </ul>
+              </Section>
+            )
           )}
 
           {node.nodeIssues && node.nodeIssues.length > 0 && (

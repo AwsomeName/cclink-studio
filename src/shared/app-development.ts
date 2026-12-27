@@ -113,6 +113,14 @@ export const productNodeIssueItemSchema = z.object({
   at: z.string().optional(),
 })
 
+export const productAskItemSchema = z.object({
+  index: z.number().int().nonnegative(),
+  text: z.string(),
+  suggest: z.string().optional(),
+  options: z.array(z.string()),
+  chosen: z.string().optional(),
+})
+
 const productNodeSchema = z.object({
   key: z.string(),
   id: z.string().nullable(),
@@ -135,6 +143,7 @@ const productNodeSchema = z.object({
   tags: z.array(z.string()).optional(),
   principles: z.array(productPrincipleSchema).optional(),
   asks: z.array(z.string()).optional(),
+  askItems: z.array(productAskItemSchema).optional(),
   nodeIssues: z.array(productNodeIssueItemSchema).optional(),
   mockupPath: productPathSchema.optional(),
   alternativeMockupPath: productPathSchema.optional(),
@@ -193,11 +202,18 @@ export const productDefineActionSchema = z.discriminatedUnion('action', [
     note: z.string().max(4000).optional(),
     engine: z.string().max(64).optional(),
   }),
+  z.object({
+    action: z.literal('answerAsk'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    askIndex: z.number().int().nonnegative(),
+    choice: z.string().max(500),
+  }),
 ])
 
 export const productDefineResultSchema = z.object({
   ok: z.literal(true),
-  action: z.enum(['confirm', 'withdraw', 'pick', 'redraw']),
+  action: z.enum(['confirm', 'withdraw', 'pick', 'redraw', 'answerAsk']),
   featurePath: productPathSchema,
   screenId: z.string(),
   digest: z.string().optional(),
@@ -232,11 +248,25 @@ export const productDevelopActionSchema = z.discriminatedUnion('action', [
     expectedAttempt: z.number().int().positive().optional(),
     decision: z.string().max(4000).optional(),
   }),
+  z.object({
+    action: z.literal('completeJob'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    jobId: z.string().min(1).max(128),
+    expectedStatus: z.string().min(1).max(64),
+    outcome: z.enum(['已完成', '已完成（原有实现）']),
+    note: z.string().max(2000).optional(),
+  }),
+  z.object({
+    action: z.literal('verifyFeature'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+  }),
 ])
 
 export const productDevelopResultSchema = z.object({
   ok: z.literal(true),
-  action: z.enum(['enqueue', 'cancel', 'retry']),
+  action: z.enum(['enqueue', 'cancel', 'retry', 'completeJob', 'verifyFeature']),
   featurePath: productPathSchema,
   jobId: z.string(),
   status: z.string(),
@@ -444,6 +474,13 @@ export const productCasesActionSchema = z.discriminatedUnion('action', [
     screenId: z.string().min(1).max(200),
     expectedDigest: z.string().min(1),
   }),
+  z.object({
+    action: z.literal('syncDesign'),
+    workspacePath: z.string().min(1),
+    featurePath: productPathSchema,
+    screenId: z.string().min(1).max(200),
+    expectedDigest: z.string().min(1),
+  }),
 ])
 
 export const productCasesResultSchema = z.object({
@@ -458,6 +495,7 @@ export const productCasesResultSchema = z.object({
     'confirmBlock',
     'confirmAll',
     'withdrawConfirm',
+    'syncDesign',
   ]),
   featurePath: productPathSchema,
   caseId: z.string().optional(),

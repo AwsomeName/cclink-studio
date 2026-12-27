@@ -254,4 +254,66 @@ describe('executeProductDevelopAction', () => {
       }),
     ).rejects.toThrow('符号链接')
   })
+
+  it('支持标记开发批次已完成并通过整功能复核写入 verifiedRevision（打通 ② 开发闭环）', async () => {
+    const { ws, featurePath, digestA, digestB } = await createDevelopWorkspace()
+
+    await executeProductDefineAction({
+      action: 'confirm',
+      workspacePath: ws,
+      featurePath,
+      screenId: 'workbench',
+      expectedDigest: digestA,
+    })
+    await executeProductDefineAction({
+      action: 'confirm',
+      workspacePath: ws,
+      featurePath,
+      screenId: 'mode-default',
+      expectedDigest: digestB,
+    })
+
+    const batch = await executeProductDevelopAction({
+      action: 'enqueue',
+      workspacePath: ws,
+      featurePath,
+      screens: { workbench: digestA, 'mode-default': digestB },
+      requestId: 'req-close-loop',
+    })
+
+    // 未完成前整功能复核应被拒
+    await expect(
+      executeProductDevelopAction({
+        action: 'verifyFeature',
+        workspacePath: ws,
+        featurePath,
+      }),
+    ).rejects.toThrow('尚未完成')
+
+    // 标记批次已完成
+    const done = await executeProductDevelopAction({
+      action: 'completeJob',
+      workspacePath: ws,
+      featurePath,
+      jobId: batch.jobId,
+      expectedStatus: '排队中',
+      outcome: '已完成',
+      note: '已核对编译与单测通过',
+    })
+    expect(done).toMatchObject({ ok: true, action: 'completeJob', status: '已完成' })
+
+    // 通过整功能复核并写入 verifiedRevision
+    const verified = await executeProductDevelopAction({
+      action: 'verifyFeature',
+      workspacePath: ws,
+      featurePath,
+    })
+    expect(verified).toMatchObject({ ok: true, action: 'verifyFeature', status: '已通过' })
+
+    const devJson = JSON.parse(
+      await readFile(join(ws, featurePath, 'runs/2-develop/screens.json'), 'utf8'),
+    )
+    expect(typeof devJson.verifiedRevision).toBe('string')
+    expect(devJson.verifiedRevision.length).toBe(64)
+  })
 })

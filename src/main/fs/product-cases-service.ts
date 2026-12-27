@@ -223,7 +223,7 @@ async function loadFeatureCasesState(
   const { featureReal } = await resolveVerifiedFeatureDir(workspacePath, featurePath)
   const issues: string[] = []
 
-  // 读取并核验 node.yaml / feature.yaml（必须为功能节点，防止对分组或 _shared 写入）
+  // 读取并核验 node.yaml / feature.yaml（写盘严格要求 kind === 'feature'；只读容错对齐 product-scan）
   const nodeYamlText = await readRegularTextStrict(featureReal, [], 'node.yaml')
   const featureYamlText =
     nodeYamlText === null ? await readRegularTextStrict(featureReal, [], 'feature.yaml') : null
@@ -232,7 +232,11 @@ async function loadFeatureCasesState(
   }
   const nodeData = parseStrictYamlRecord((nodeYamlText ?? featureYamlText)!, '功能定义文件')
   if (nodeYamlText !== null && nodeData.kind !== 'feature') {
-    throw new Error('目标目录不是功能节点（node.yaml 的 kind 必须为 feature）')
+    const msg = '目标目录不是功能节点（node.yaml 的 kind 必须为 feature）'
+    if (strictRead || (typeof nodeData.kind === 'string' && nodeData.kind.trim() !== '')) {
+      throw new Error(msg)
+    }
+    issues.push('node.yaml 缺少 kind: feature，当前仅供只读查看')
   }
   const fallbackId = basename(featureReal)
   const featureId =
@@ -268,32 +272,35 @@ async function loadFeatureCasesState(
     }
   }
 
-  // 读取各画面标题、设计摘要与 1-define / 2-develop 状态
-  const reviewJson = await readJsonFileStrict(featureReal, ['runs', '1-define'], 'review.json')
+  // 读取各画面标题、设计摘要与 1-define / 2-develop 状态（只读加载时单文件损坏降级到 issues，写盘严格 fail-closed）
+  const readAuxJsonSafe = async (dirSegments: string[], fileName: string): Promise<JsonRecord> => {
+    try {
+      return await readJsonFileStrict(featureReal, dirSegments, fileName)
+    } catch (error) {
+      if (strictRead) throw error
+      if (error instanceof Error && error.message.includes('符号链接')) throw error
+      issues.push(
+        error instanceof Error ? error.message : `${[...dirSegments, fileName].join('/')} 读取失败`,
+      )
+      return {}
+    }
+  }
+  const reviewJson = await readAuxJsonSafe(['runs', '1-define'], 'review.json')
   const reviewScreens = isRecord(reviewJson.screens) ? reviewJson.screens : {}
-  const devJson = await readJsonFileStrict(featureReal, ['runs', '2-develop'], 'screens.json')
-  const authoring = await readJsonFileStrict(featureReal, ['runs', '3-cases'], 'authoring.json')
-  const iterateState = await readJsonFileStrict(featureReal, ['runs', '4-iterate'], 'screens.json')
+  const devJson = await readAuxJsonSafe(['runs', '2-develop'], 'screens.json')
+  const authoring = await readAuxJsonSafe(['runs', '3-cases'], 'authoring.json')
+  const iterateState = await readAuxJsonSafe(['runs', '4-iterate'], 'screens.json')
 
   const screenTitles = new Map<string, string>()
   const screenDesigns = new Map<string, string>()
   const screenSpecDigests = new Map<string, string>()
   const screenDesignConfirmed = new Map<string, boolean>()
 
-  // 计算 pendingAsks（与 product-scan / product-develop-service 保持一致）
+  // 计算 pendingAsks（与 product-scan / product-develop-service 保持一致：按 node.yaml 原始下标对齐 askLinks）
   const pendingAskIndices = new Set<number>()
   const rawAsks = Array.isArray(nodeData.asks) ? nodeData.asks : []
   const rawAskDecisions = isRecord(reviewJson.asks) ? reviewJson.asks : {}
-  const validAsksCount = rawAsks.filter((item) => {
-    if (typeof item === 'string') return item.trim().length > 0
-    if (isRecord(item)) {
-      const text =
-        typeof item.text === 'string' ? item.text : typeof item.q === 'string' ? item.q : ''
-      return text.trim().length > 0
-    }
-    return false
-  }).length
-  for (let i = 0; i < validAsksCount; i += 1) {
+  for (let i = 0; i < rawAsks.length; i += 1) {
     if (!rawAskDecisions[String(i)]) pendingAskIndices.add(i)
   }
 
@@ -1101,15 +1108,34 @@ export async function executeProductCasesAction(
         await writeCasesIndexYaml(featureReal, state.featureId, nextGaps, assertCurrent)
       }
 
-      // 若编辑了带待修改意见的用例，清除该条旧意见
-      const opinions = isRecord(state.authoring.opinions) ? { ...state.authoring.opinions } : null
-      if (isEdit && opinions && caseId in opinions) {
+      // 若编辑/保存了带待修改意见、必须改标记或补写请求的用例，同步清理这些阻塞项
+      let authoringDirty = false
+      const nextAuthoring: JsonRecord = { ...state.authoring }
+      if (isEdit && isRecord(nextAuthoring.opinions) && caseId in nextAuthoring.opinions) {
+        const opinions = { ...nextAuthoring.opinions }
         delete opinions[caseId]
+        nextAuthoring.opinions = opinions
+        authoringDirty = true
+      }
+      if (isEdit && isRecord(nextAuthoring.blocking) && caseId in nextAuthoring.blocking) {
+        const blocking = { ...nextAuthoring.blocking }
+        delete blocking[caseId]
+        nextAuthoring.blocking = blocking
+        authoringDirty = true
+      }
+      const cellKey = `${input.screenId}:${input.situation}`
+      if (isRecord(nextAuthoring.requestedCells) && cellKey in nextAuthoring.requestedCells) {
+        const requestedCells = { ...nextAuthoring.requestedCells }
+        delete requestedCells[cellKey]
+        nextAuthoring.requestedCells = requestedCells
+        authoringDirty = true
+      }
+      if (authoringDirty) {
         await writeAtomicJsonSafe(
           featureReal,
           ['runs', '3-cases'],
           'authoring.json',
-          { ...state.authoring, opinions },
+          nextAuthoring,
           assertCurrent,
         )
       }
@@ -1206,11 +1232,21 @@ export async function executeProductCasesAction(
         if (!deleted.includes(input.caseId)) deleted.push(input.caseId)
         nextAuthoring.deleted = deleted
         if (input.screenId === PRODUCT_CASE_UNASSIGNED) {
+          const remainingUnassignedCases = state.cases.filter(
+            (c) => c.screen === PRODUCT_CASE_UNASSIGNED && c.id !== input.caseId,
+          ).length
+          const remainingUnassignedGaps =
+            state.gaps.filter((g) => g.screen === PRODUCT_CASE_UNASSIGNED).length +
+            (isLastInCell && input.emptyMode === 'gap' ? 1 : 0)
           const retained = Array.isArray(nextAuthoring.retainedScreens)
             ? [...nextAuthoring.retainedScreens.filter((v): v is string => typeof v === 'string')]
             : []
-          if (!retained.includes(PRODUCT_CASE_UNASSIGNED)) retained.push(PRODUCT_CASE_UNASSIGNED)
-          nextAuthoring.retainedScreens = retained
+          if (remainingUnassignedCases > 0 || remainingUnassignedGaps > 0) {
+            if (!retained.includes(PRODUCT_CASE_UNASSIGNED)) retained.push(PRODUCT_CASE_UNASSIGNED)
+            nextAuthoring.retainedScreens = retained
+          } else {
+            nextAuthoring.retainedScreens = retained.filter((s) => s !== PRODUCT_CASE_UNASSIGNED)
+          }
         }
         for (const field of ['opinions', 'items', 'seen', 'blocking'] as const) {
           if (isRecord(nextAuthoring[field])) {
@@ -1366,12 +1402,27 @@ export async function executeProductCasesAction(
         })
       }
 
+      const requestedIds = Object.keys(targetsMap)
+      const prevTargets = Array.isArray(state.authoring.targets)
+        ? state.authoring.targets.filter((t): t is string => typeof t === 'string')
+        : []
+      const prevStatus = typeof state.authoring.status === 'string' ? state.authoring.status : ''
+      const blockingPrevStatus =
+        prevStatus === '执行失败' || prevStatus === '已停止' || prevStatus === '要你看'
+      const remainingBlockedTargets = blockingPrevStatus
+        ? prevTargets.filter((t) => !requestedIds.includes(t))
+        : []
+
       const nextAuthoring: JsonRecord = {
         ...state.authoring,
-        status: '待补写',
-        message: '已生成写用例指令，等待 Agent 执行',
         updatedAt: new Date().toISOString(),
-        targets: Object.keys(targetsMap),
+        // 若其他未涉及画面此前处于执行失败/要你看，保留它们的告警目标，不静默抹除其阻塞状态。
+        status: remainingBlockedTargets.length > 0 ? prevStatus : '待补写',
+        message:
+          remainingBlockedTargets.length > 0
+            ? state.authoring.message
+            : '已生成写用例指令，等待 Agent 执行',
+        targets: remainingBlockedTargets.length > 0 ? remainingBlockedTargets : requestedIds,
         request: {
           mode: input.mode,
           targets: targetsMap,
@@ -1487,6 +1538,46 @@ export async function executeProductCasesAction(
         message: state.developmentDone
           ? '已确认全部用例覆盖，可进入 ④ 迭代与验收'
           : '已预确认全部用例覆盖（② 开发完成后自动通过第 3 站）',
+      }
+    }
+
+    if (input.action === 'syncDesign') {
+      const block = requireBlock(input.screenId, input.expectedDigest)
+      const nextAuthoring: JsonRecord = { ...state.authoring }
+      const reviews = isRecord(nextAuthoring.reviews) ? { ...nextAuthoring.reviews } : {}
+      const prevReview = isRecord(reviews[input.screenId])
+        ? { ...(reviews[input.screenId] as JsonRecord) }
+        : {}
+      reviews[input.screenId] = {
+        ...prevReview,
+        design: block.designDigest,
+        digest: block.digest,
+        syncedAt: new Date().toISOString(),
+      }
+      nextAuthoring.reviews = reviews
+      if (Array.isArray(nextAuthoring.targets)) {
+        const remaining = nextAuthoring.targets.filter(
+          (t): t is string => typeof t === 'string' && t !== input.screenId,
+        )
+        nextAuthoring.targets = remaining
+        if (remaining.length === 0 && nextAuthoring.status !== '已检查') {
+          nextAuthoring.status = '待确认'
+          nextAuthoring.message = '已完成定稿同步'
+        }
+      }
+      await writeAtomicJsonSafe(
+        featureReal,
+        ['runs', '3-cases'],
+        'authoring.json',
+        nextAuthoring,
+        assertCurrent,
+      )
+      return {
+        ok: true,
+        action: 'syncDesign',
+        featurePath: input.featurePath,
+        screenId: input.screenId,
+        message: `已标记「${block.title}」用例已按最新定稿同步`,
       }
     }
 

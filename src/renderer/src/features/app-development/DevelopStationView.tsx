@@ -144,6 +144,37 @@ export function DevelopStationView({
     }
   }
 
+  const handleCompleteJob = async (
+    job: ProductDevelopJob,
+    outcome: '已完成' | '已完成（原有实现）',
+  ): Promise<void> => {
+    if (!onDevelopAction || actionBusy) return
+    await onDevelopAction({
+      action: 'completeJob',
+      featurePath: feature.path,
+      jobId: job.jobId,
+      expectedStatus: job.status,
+      outcome,
+    })
+  }
+
+  const handleVerifyFeature = async (): Promise<void> => {
+    if (!onDevelopAction || actionBusy) return
+    await onDevelopAction({
+      action: 'verifyFeature',
+      featurePath: feature.path,
+    })
+  }
+
+  const canVerifyFeature = Boolean(
+    onDevelopAction &&
+    wf &&
+    wf.designDone &&
+    wf.total > 0 &&
+    wf.completed === wf.total &&
+    !wf.developmentDone,
+  )
+
   const selectedCount = selectedIds.filter((id) => eligibleScreens.some((s) => s.id === id)).length
 
   return (
@@ -189,6 +220,28 @@ export function DevelopStationView({
         </div>
       </dl>
 
+      {canVerifyFeature && (
+        <div className="appdev-pick-bar" role="region" aria-label="整功能开发复核">
+          <div className="appdev-pick-copy">
+            <strong>全部 {wf?.total} 个画面均已开发完成，可确认整功能复核</strong>
+            <span>
+              确认后将写入 <code>runs/2-develop/screens.json</code> 的 <code>verifiedRevision</code>
+              ，打通 ② 开发 并放行 ③ 写用例进入 ④ 迭代与验收。
+            </span>
+          </div>
+          <div className="appdev-pick-actions">
+            <button
+              type="button"
+              className="appdev-button is-primary"
+              disabled={actionBusy}
+              onClick={() => void handleVerifyFeature()}
+            >
+              确认整功能复核通过
+            </button>
+          </div>
+        </div>
+      )}
+
       <section className="appdev-dev-box" aria-label="合批派工预览">
         <div className="appdev-dev-box-head">
           <div>
@@ -226,7 +279,11 @@ export function DevelopStationView({
                   />
                   <span className="appdev-dev-check-name">{screen.name}</span>
                   <code className="appdev-mono">{swf.digest?.slice(0, 10)}</code>
-                  <span className="appdev-screen-badge is-done">{swf.design}</span>
+                  <span
+                    className={`appdev-screen-badge${swf.development === '需重开发' ? ' is-warn' : ' is-done'}`}
+                  >
+                    {swf.development === '需重开发' ? '需重开发' : swf.design}
+                  </span>
                   <button
                     type="button"
                     className="appdev-link"
@@ -307,14 +364,34 @@ export function DevelopStationView({
                     </div>
                     <div className="appdev-actions">
                       {onDevelopAction && job.canCancel && (
-                        <button
-                          type="button"
-                          className="appdev-button"
-                          disabled={actionBusy}
-                          onClick={() => void handleCancelJob(job)}
-                        >
-                          {job.status === '排队中' ? '取消排队' : '取消本批'}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="appdev-button is-primary"
+                            disabled={actionBusy}
+                            title="核对完实现与测试后，将本批全部画面标记为已完成"
+                            onClick={() => void handleCompleteJob(job, '已完成')}
+                          >
+                            标记已完成
+                          </button>
+                          <button
+                            type="button"
+                            className="appdev-button"
+                            disabled={actionBusy}
+                            title="确认现有代码已完整覆盖本批画面设计"
+                            onClick={() => void handleCompleteJob(job, '已完成（原有实现）')}
+                          >
+                            原有实现已涵盖
+                          </button>
+                          <button
+                            type="button"
+                            className="appdev-button"
+                            disabled={actionBusy}
+                            onClick={() => void handleCancelJob(job)}
+                          >
+                            {job.status === '排队中' ? '取消排队' : '取消本批'}
+                          </button>
+                        </>
                       )}
                       {onDevelopAction && job.canRetry && (
                         <button

@@ -29,6 +29,10 @@ interface Draft {
   declaredScreens?: string[]
   /** node.yaml 中的 asks 关联映射（画面 ID -> ask 下标列表）。 */
   askLinks?: Record<string, number[]>
+  /** node.yaml 中的结构化 asks 列表（保留原始下标，用于功能总览直接作答）。 */
+  askEntries?: Array<{ index: number; text: string; suggest?: string; options: string[] }>
+  /** node.yaml 中原始 asks 数组长度，确保 pendingAsks 与 askLinks 索引一致。 */
+  rawAskCount?: number
   /** 屏幕 YAML 原始内容（用于 specDigest）。 */
   rawYaml?: string
   /** 屏幕文件名（不含扩展名），产品书模式下可用于回退为 id。 */
@@ -449,15 +453,50 @@ class ProductScanner {
       if (principles.length > 0) draft.node.principles = principles
     }
     if (Array.isArray(data.asks)) {
-      const asks = data.asks
-        .map((item) => {
-          if (typeof item === 'string') return item.trim()
-          if (isRecord(item) && typeof item.text === 'string') return item.text.trim()
-          if (isRecord(item) && typeof item.q === 'string') return item.q.trim()
-          return ''
-        })
-        .filter(Boolean)
+      const asks: string[] = []
+      const rawAskEntries: Array<{
+        index: number
+        text: string
+        suggest?: string
+        options: string[]
+      }> = []
+      data.asks.forEach((item, index) => {
+        if (typeof item === 'string') {
+          const text = item.trim()
+          if (text) {
+            asks.push(text)
+            rawAskEntries.push({ index, text, options: [] })
+          }
+          return
+        }
+        if (isRecord(item)) {
+          const text =
+            typeof item.text === 'string'
+              ? item.text.trim()
+              : typeof item.q === 'string'
+                ? item.q.trim()
+                : ''
+          if (!text) return
+          asks.push(text)
+          const suggest =
+            typeof item.suggest === 'string' && item.suggest.trim()
+              ? item.suggest.trim()
+              : undefined
+          const options: string[] = []
+          if (suggest) options.push('按推荐')
+          if (Array.isArray(item.other)) {
+            for (const opt of item.other) {
+              if (typeof opt === 'string' && opt.trim()) options.push(opt.trim())
+            }
+          } else if (typeof item.other === 'string' && item.other.trim()) {
+            options.push(item.other.trim())
+          }
+          rawAskEntries.push({ index, text, ...(suggest ? { suggest } : {}), options })
+        }
+      })
       if (asks.length > 0) draft.node.asks = asks
+      if (rawAskEntries.length > 0) draft.askEntries = rawAskEntries
+      draft.rawAskCount = data.asks.length
     }
     if (Array.isArray(data.issues)) {
       const nodeIssues = data.issues
@@ -1039,11 +1078,22 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
       ? [...new Set(draft.declaredScreens)]
       : screens.map((s) => s.node.id).filter((id): id is string => Boolean(id))
 
-  const asks = draft.node.asks ?? []
+  const rawAskCount = draft.rawAskCount ?? draft.node.asks?.length ?? 0
   const reviewAsks = isRecord(reviewJson?.asks) ? reviewJson.asks : {}
   const pendingAskIndices = new Set<number>()
-  for (let i = 0; i < asks.length; i += 1) {
+  for (let i = 0; i < rawAskCount; i += 1) {
     if (!reviewAsks[String(i)]) pendingAskIndices.add(i)
+  }
+  if (draft.askEntries && draft.askEntries.length > 0) {
+    draft.node.askItems = draft.askEntries.map((entry) => {
+      const rawChoice = reviewAsks[String(entry.index)]
+      const chosen =
+        typeof rawChoice === 'string' && rawChoice.trim() ? rawChoice.trim() : undefined
+      return {
+        ...entry,
+        ...(chosen ? { chosen } : {}),
+      }
+    })
   }
 
   const reviewScreens = isRecord(reviewJson?.screens) ? reviewJson.screens : {}
@@ -1222,6 +1272,10 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     const allConfirmed =
       jobScreenIds.length > 0 &&
       jobScreenIds.every((sid) => screenById.get(sid)?.node.screenWorkflow?.confirmed === true)
+    const noRelatedPendingAsks = jobScreenIds.every((sid) => {
+      const linked = draft.askLinks?.[sid] ?? []
+      return !linked.some((idx) => pendingAskIndices.has(idx))
+    })
     const canCancel =
       normalizedStatus === '排队中' ||
       normalizedStatus === '开发中' ||
@@ -1230,7 +1284,8 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
     const canRetry =
       (DEV_PAUSED.has(normalizedStatus) || normalizedStatus === '已取消') &&
       isLatestForAll &&
-      allConfirmed
+      allConfirmed &&
+      noRelatedPendingAsks
     return {
       jobId: jid,
       status: normalizedStatus,
@@ -1275,7 +1330,12 @@ function computeWorkflow(input: ComputeWorkflowInput): ProductFeatureWorkflow {
   const casesStatus = typeof authoringJson?.status === 'string' ? authoringJson.status : undefined
   const iterateStatus =
     typeof iterateStationJson?.status === 'string' ? iterateStationJson.status : undefined
-  const finalSigned = Boolean(iterateScreensJson?.final && isRecord(iterateScreensJson.final))
+  const finalSigned = Boolean(
+    developmentDone &&
+    casesConfirmed &&
+    iterateScreensJson?.final &&
+    isRecord(iterateScreensJson.final),
+  )
 
   let badgeText: string
   let badgeTone: ProductFeatureWorkflow['badgeTone']

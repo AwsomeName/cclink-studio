@@ -59,7 +59,9 @@ async function assertOwnScreen(
   }
 
   const declared = Array.isArray(nodeData.screens)
-    ? nodeData.screens.filter((s): s is string => typeof s === 'string')
+    ? nodeData.screens
+        .filter((s): s is string => typeof s === 'string' && s.trim() !== '')
+        .map((s) => s.trim())
     : []
   if (declared.length > 0 && !declared.includes(screenId)) {
     throw new Error('只能操作本功能自己的画面')
@@ -74,11 +76,42 @@ async function assertOwnScreen(
   let screenName = screenId
   if (screenYamlText !== null) {
     const parsed = parseStrictYamlRecord(screenYamlText, `画面 ${screenId}.yaml`)
-    if (typeof parsed.name === 'string' && parsed.name.trim()) {
+    if (typeof parsed.title === 'string' && parsed.title.trim()) {
+      screenName = parsed.title.trim()
+    } else if (typeof parsed.name === 'string' && parsed.name.trim()) {
       screenName = parsed.name.trim()
     }
   }
   return { screenName, screenYamlText }
+}
+
+/** 撤回设计确认或挑 A/B 后同步清理 runs/4-iterate/screens.json 中对应的过期用例确认与最终签收。 */
+async function clearStaleIterateForScreen(
+  featureReal: string,
+  screenId: string,
+  assertCurrent?: () => void,
+): Promise<void> {
+  const iterate = await readJsonFileStrict(featureReal, ['runs', '4-iterate'], 'screens.json')
+  const rawConfirmed = isRecord(iterate.confirmed) ? iterate.confirmed : null
+  const hasScreenConfirm = Boolean(rawConfirmed && screenId in rawConfirmed)
+  const hasUnassignedConfirm = Boolean(rawConfirmed && 'unassigned' in rawConfirmed)
+  const hasFinal = 'final' in iterate
+  if (!hasScreenConfirm && !hasUnassignedConfirm && !hasFinal) return
+  const nextIterate: JsonRecord = { ...iterate }
+  if (rawConfirmed && (hasScreenConfirm || hasUnassignedConfirm)) {
+    const nextConfirmed = { ...rawConfirmed }
+    delete nextConfirmed[screenId]
+    delete nextConfirmed.unassigned
+    nextIterate.confirmed = nextConfirmed
+  }
+  delete nextIterate.final
+  await writeAtomicJsonSafe(
+    featureReal,
+    ['runs', '4-iterate'],
+    'screens.json',
+    nextIterate,
+    assertCurrent,
+  )
 }
 
 async function computeCurrentDigest(
@@ -137,7 +170,6 @@ export async function executeProductDefineAction(
 ): Promise<ProductDefineResult> {
   const { assertCurrent } = options
   assertCurrent?.()
-  assertSafeScreenId(input.screenId)
   const { workspaceReal, productReal, featureReal } = await resolveVerifiedFeatureDir(
     input.workspacePath,
     input.featurePath,
@@ -145,13 +177,64 @@ export async function executeProductDefineAction(
 
   return withFeatureLock(featureReal, async () => {
     assertCurrent?.()
+    const defineSegments = ['runs', '1-define']
+    const nowIso = new Date().toISOString()
+
+    if (input.action === 'answerAsk') {
+      const nodeYamlText = await readRegularTextStrict(featureReal, [], 'node.yaml')
+      if (!nodeYamlText) throw new Error('功能缺少 node.yaml，无法记录待你定决策')
+      const nodeData = parseStrictYamlRecord(nodeYamlText, '功能 node.yaml')
+      if (nodeData.kind !== 'feature') throw new Error('目标路径不是有效的功能目录')
+      const asks = Array.isArray(nodeData.asks) ? nodeData.asks : []
+      if (input.askIndex < 0 || input.askIndex >= asks.length) {
+        throw new Error('当前没有这项待你定可选')
+      }
+      const rawAsk = asks[input.askIndex]
+      const choice = input.choice.trim()
+      const allowedChoices: string[] = []
+      if (isRecord(rawAsk)) {
+        if (typeof rawAsk.suggest === 'string' && rawAsk.suggest.trim()) {
+          allowedChoices.push('按推荐')
+        }
+        if (Array.isArray(rawAsk.other)) {
+          for (const opt of rawAsk.other) {
+            if (typeof opt === 'string' && opt.trim()) allowedChoices.push(opt.trim())
+          }
+        } else if (typeof rawAsk.other === 'string' && rawAsk.other.trim()) {
+          allowedChoices.push(rawAsk.other.trim())
+        }
+      }
+      if (choice && allowedChoices.length > 0 && !allowedChoices.includes(choice)) {
+        throw new Error('请选择已有的待你定方案')
+      }
+      const review = await readJsonFileStrict(featureReal, defineSegments, 'review.json')
+      const nextAsks = isRecord(review.asks) ? { ...review.asks } : {}
+      if (choice) nextAsks[String(input.askIndex)] = choice
+      else delete nextAsks[String(input.askIndex)]
+      await writeAtomicJsonSafe(
+        featureReal,
+        defineSegments,
+        'review.json',
+        { ...review, asks: nextAsks, at: nowIso },
+        assertCurrent,
+      )
+      return {
+        ok: true,
+        action: 'answerAsk',
+        featurePath: input.featurePath,
+        screenId: `ask-${input.askIndex}`,
+        message: choice
+          ? `已记录第 ${input.askIndex + 1} 项待你定决策：${choice}`
+          : `已撤回第 ${input.askIndex + 1} 项待你定选择`,
+      }
+    }
+
+    assertSafeScreenId(input.screenId)
     const { screenName, screenYamlText } = await assertOwnScreen(featureReal, input.screenId)
     const hasBYaml = await fileExistsSafe(featureReal, ['screens'], `${input.screenId}.b.yaml`)
     const hasBHtml = await fileExistsSafe(featureReal, ['mockups', 'b'], `${input.screenId}.html`)
     const hasB = hasBYaml || hasBHtml
     const busy = await isScreenDevBusy(featureReal, input.screenId)
-    const defineSegments = ['runs', '1-define']
-    const nowIso = new Date().toISOString()
 
     if (input.action === 'confirm') {
       if (busy) throw new Error('先停下本画面的开发任务')
@@ -214,6 +297,7 @@ export async function executeProductDefineAction(
         { ...review, screens, at: nowIso },
         assertCurrent,
       )
+      await clearStaleIterateForScreen(featureReal, input.screenId, assertCurrent)
       return {
         ok: true,
         action: 'withdraw',
@@ -336,6 +420,7 @@ export async function executeProductDefineAction(
         { ...review, screens, at: nowIso },
         assertCurrent,
       )
+      await clearStaleIterateForScreen(featureReal, input.screenId, assertCurrent)
 
       if (hasBYaml) await unlinkSafe(featureReal, ['screens'], `${input.screenId}.b.yaml`)
       if (hasBHtml) await unlinkSafe(featureReal, ['mockups', 'b'], `${input.screenId}.html`)

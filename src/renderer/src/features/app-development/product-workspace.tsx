@@ -253,7 +253,10 @@ function startSession(root: string, tabId: string, generation: number) {
           ? (snapshot as ProductScan).mockupOrigin
           : useProduct.getState().mockupOrigin
       const prevState = useProduct.getState().selectedState
-      const nextStates = selected?.screenSpec?.states.map((s) => s.name) ?? []
+      const nextStates = [
+        ...(selected?.screenSpec?.states.map((s) => s.name) ?? []),
+        ...(selected?.alternativeSpec?.states.map((s) => s.name) ?? []),
+      ]
       const selectedState =
         selected?.key === prior?.key &&
         prevState &&
@@ -392,13 +395,16 @@ function startSession(root: string, tabId: string, generation: number) {
           '写用例指令',
         )
       }
-      useProduct.setState({
+      useProduct.setState((s) => ({
         actionBusy: false,
+        casesReloadToken: (s.casesReloadToken ?? 0) + 1,
         ...(stillSameNode
           ? { actionFeedback: { tone: 'ok', text: feedbackText, action: result.action } }
           : {}),
-      })
-      observer.refresh()
+      }))
+      if (result.action !== 'toggleSeen') {
+        observer.refresh()
+      }
       return result
     } catch (error) {
       if (!current()) return null

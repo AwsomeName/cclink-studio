@@ -634,4 +634,66 @@ describe('product-cases-service', () => {
     ) as { confirmed?: Record<string, unknown> }
     expect(iterateAfterGap.confirmed?.login).toBeUndefined()
   })
+
+  it('supports syncDesign, preserves unrelated screen failure status on author, removes empty unassigned row after deleting last unassigned case, and degrades gracefully on corrupted aux JSON when reading', async () => {
+    const { root, featurePath, featureDir } = await createCasesFixture({ withUnassigned: true })
+    await mkdir(join(featureDir, 'runs', '3-cases'), { recursive: true })
+    await writeFile(
+      join(featureDir, 'runs', '3-cases', 'authoring.json'),
+      JSON.stringify({
+        status: '执行失败',
+        message: 'consent 写作超时',
+        targets: ['consent'],
+        reviews: {
+          login: { design: 'old-design-digest', digest: 'old-digest' },
+        },
+      }),
+    )
+
+    // 1) login 显示设计已改·待同步，syncDesign 后解除 changed 阻塞
+    const beforeSync = await readProductCases({ workspacePath: root, featurePath })
+    expect(beforeSync.blocks[0].changed).toBe(true)
+    expect(beforeSync.blocks[0].confirmReason).toBe('设计已改 · 待同步')
+    await executeProductCasesAction({
+      action: 'syncDesign',
+      workspacePath: root,
+      featurePath,
+      screenId: 'login',
+      expectedDigest: beforeSync.blocks[0].digest,
+    })
+    const afterSync = await readProductCases({ workspacePath: root, featurePath })
+    expect(afterSync.blocks[0].changed).toBe(false)
+
+    // 2) 对 login 发起 author 不应抹除 consent 的执行失败告警目标
+    await executeProductCasesAction({
+      action: 'author',
+      workspacePath: root,
+      featurePath,
+      mode: 'screen',
+      screenId: 'login',
+      expectedDigest: afterSync.blocks[0].digest,
+    })
+    const afterAuthor = await readProductCases({ workspacePath: root, featurePath })
+    expect(afterAuthor.blocks[1].confirmReason).toBe('用例任务执行失败')
+
+    // 3) 删掉最后一条 unassigned 跨画面用例（later）后，空 unassigned 块不再残留阻塞
+    const unassignedBlock = afterAuthor.blocks.find((b) => b.screenId === 'unassigned')!
+    await executeProductCasesAction({
+      action: 'deleteCase',
+      workspacePath: root,
+      featurePath,
+      caseId: 'readiness-02',
+      screenId: 'unassigned',
+      expectedDigest: unassignedBlock.digest,
+      emptyMode: 'later',
+    })
+    const afterDelUnassigned = await readProductCases({ workspacePath: root, featurePath })
+    expect(afterDelUnassigned.blocks.some((b) => b.screenId === 'unassigned')).toBe(false)
+
+    // 4) 只读模式下辅助 JSON 损坏降级到 issues，不阻塞读取 cases/*.yaml
+    await writeFile(join(featureDir, 'runs', '3-cases', 'authoring.json'), '{broken')
+    const degraded = await readProductCases({ workspacePath: root, featurePath })
+    expect(degraded.totalCases).toBe(1)
+    expect(degraded.issues.some((i) => i.includes('authoring.json'))).toBe(true)
+  })
 })

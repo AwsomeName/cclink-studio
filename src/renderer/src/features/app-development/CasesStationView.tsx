@@ -498,6 +498,9 @@ export function CasesStationView({
           </span>
           <h2>{heroHeading}</h2>
           {data.authoringMessage && <p>{data.authoringMessage}</p>}
+          {!data.allCasesConfirmed && data.confirmAllReason && (
+            <p className="appdev-cases-subnote">当前阻塞：{data.confirmAllReason}</p>
+          )}
           {!data.developmentDone && (
             <p className="appdev-cases-subnote">
               支持与 ② 开发并行提前写用例并预确认；② 开发完成后自动放行进入 ④ 迭代与验收。
@@ -505,6 +508,23 @@ export function CasesStationView({
           )}
         </div>
         <div className="appdev-cases-hero-actions">
+          {(() => {
+            const firstUnconfirmedDesign = data.blocks.find(
+              (b) => !b.isUnassigned && !b.designConfirmed,
+            )
+            const unconfirmedScreenNode = firstUnconfirmedDesign
+              ? screenNodeById.get(firstUnconfirmedDesign.screenId)
+              : undefined
+            return unconfirmedScreenNode ? (
+              <button
+                type="button"
+                className="appdev-button"
+                onClick={() => onOpenScreen(unconfirmedScreenNode)}
+              >
+                去 ① 定产品确认「{unconfirmedScreenNode.name}」
+              </button>
+            ) : null
+          })()}
           {canMutate && (
             <>
               <button
@@ -629,17 +649,20 @@ export function CasesStationView({
             </div>
           </div>
           <div className="appdev-cases-questions">
-            {data.questions.map((q) => (
-              <div key={q.id} className="appdev-cases-question-card">
-                <strong>
-                  {blockById.get(q.screen)?.title ?? q.screen} × {q.type}
-                </strong>
-                <p>{q.text}</p>
-                {q.options.length > 0 && (
-                  <div className="appdev-cases-question-opts">备选：{q.options.join(' / ')}</div>
-                )}
-              </div>
-            ))}
+            {data.questions.map((q) => {
+              const targetId = q.targetScreen ?? q.screen
+              return (
+                <div key={q.id} className="appdev-cases-question-card">
+                  <strong>
+                    {blockById.get(targetId)?.title ?? targetId} × {q.type}
+                  </strong>
+                  <p>{q.text}</p>
+                  {q.options.length > 0 && (
+                    <div className="appdev-cases-question-opts">备选：{q.options.join(' / ')}</div>
+                  )}
+                </div>
+              )
+            })}
           </div>
         </section>
       )}
@@ -751,6 +774,24 @@ export function CasesStationView({
                           >
                             {status.text}
                           </span>
+                          {canMutate && block.changed && (
+                            <button
+                              type="button"
+                              className="appdev-button appdev-btn-xs"
+                              disabled={actionBusy}
+                              title="已按最新定稿核对/修改完本画面用例后，标记为已同步"
+                              onClick={() =>
+                                void runAction({
+                                  action: 'syncDesign',
+                                  featurePath: feature.path,
+                                  screenId: block.screenId,
+                                  expectedDigest: block.digest,
+                                })
+                              }
+                            >
+                              标记已同步
+                            </button>
+                          )}
                           {canMutate &&
                             (block.confirmed ? (
                               <button
@@ -1220,6 +1261,10 @@ export function CasesStationView({
                     </div>
                   )}
                 </dl>
+
+                {activeCase.blockingNote && (
+                  <div className="appdev-banner is-error">必须修改：{activeCase.blockingNote}</div>
+                )}
 
                 {activeCase.opinion && (
                   <div className="appdev-banner is-error">待修改意见：{activeCase.opinion}</div>

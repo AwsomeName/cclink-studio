@@ -312,4 +312,78 @@ describe('executeProductDefineAction', () => {
     await expect(stat(join(featureDir, 'screens/workbench.b.yaml'))).resolves.toBeTruthy()
     await expect(stat(join(featureDir, 'runs/1-define/history'))).rejects.toThrow()
   })
+
+  it('支持待你定决策写入与撤回，并在撤回设计定稿时联动清理 runs/4-iterate/screens.json', async () => {
+    const { ws, featurePath, digestA } = await createSampleWorkspace()
+    const featureDir = join(ws, featurePath)
+    await writeFile(
+      join(featureDir, 'node.yaml'),
+      [
+        'id: workbench',
+        'kind: feature',
+        'title: 横屏工作台',
+        'screens: [workbench]',
+        'asks:',
+        '  - q: 离线模式是否允许继续录音',
+        '    suggest: 允许本地缓存并提示稍后同步',
+        '    other:',
+        '      - 禁止录音并提示联网',
+        '',
+      ].join('\n'),
+    )
+
+    // 拒绝非法选项
+    await expect(
+      executeProductDefineAction({
+        action: 'answerAsk',
+        workspacePath: ws,
+        featurePath,
+        askIndex: 0,
+        choice: '不在备选中的方案',
+      }),
+    ).rejects.toThrow('请选择已有的待你定方案')
+
+    // 写入合法决策
+    const answered = await executeProductDefineAction({
+      action: 'answerAsk',
+      workspacePath: ws,
+      featurePath,
+      askIndex: 0,
+      choice: '按推荐',
+    })
+    expect(answered).toMatchObject({ ok: true, action: 'answerAsk' })
+    const reviewAfterAsk = JSON.parse(
+      await readFile(join(featureDir, 'runs/1-define/review.json'), 'utf8'),
+    )
+    expect(reviewAfterAsk.asks['0']).toBe('按推荐')
+
+    // 确认设计后写入 runs/4-iterate/screens.json，再撤回设计定稿应清理过期确认与 final
+    await executeProductDefineAction({
+      action: 'confirm',
+      workspacePath: ws,
+      featurePath,
+      screenId: 'workbench',
+      expectedDigest: digestA,
+    })
+    await mkdir(join(featureDir, 'runs/4-iterate'), { recursive: true })
+    await writeFile(
+      join(featureDir, 'runs/4-iterate/screens.json'),
+      JSON.stringify({
+        confirmed: { workbench: { digest: 'd1', confirmation: 'c1' } },
+        final: { signedAt: '2026-12-27' },
+      }),
+    )
+    await executeProductDefineAction({
+      action: 'withdraw',
+      workspacePath: ws,
+      featurePath,
+      screenId: 'workbench',
+      expectedDigest: digestA,
+    })
+    const iterateAfterWithdraw = JSON.parse(
+      await readFile(join(featureDir, 'runs/4-iterate/screens.json'), 'utf8'),
+    )
+    expect(iterateAfterWithdraw.confirmed?.workbench).toBeUndefined()
+    expect(iterateAfterWithdraw.final).toBeUndefined()
+  })
 })

@@ -6,6 +6,7 @@ export interface MockupViewerProps {
   mockupOrigin?: string
   mockupPath?: string
   alternativeMockupPath?: string
+  hasAlternativeB?: boolean
   states: ProductScreenState[]
   activeState: string
   onStateChange: (name: string) => void
@@ -21,6 +22,7 @@ export function MockupViewer({
   mockupOrigin,
   mockupPath,
   alternativeMockupPath,
+  hasAlternativeB,
   states,
   activeState,
   onStateChange,
@@ -31,7 +33,7 @@ export function MockupViewer({
 }: MockupViewerProps): ReactElement {
   const effectivePath =
     variant === 'b' && alternativeMockupPath ? alternativeMockupPath : mockupPath
-  const hasB = Boolean(alternativeMockupPath)
+  const hasB = Boolean(alternativeMockupPath || hasAlternativeB)
 
   const [reportedStates, setReportedStates] = useState<string[]>([])
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number }>({
@@ -43,15 +45,24 @@ export function MockupViewer({
   const [dragMode, setDragMode] = useState(false)
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
   const [fullscreen, setFullscreen] = useState(false)
-  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
+  const [viewportSize, setViewportSize] = useState<{
+    width: number
+    height: number
+    winHeight: number
+  }>({
     width: 640,
     height: 460,
+    winHeight: typeof window !== 'undefined' ? window.innerHeight : 800,
   })
 
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const fullscreenIframeRef = useRef<HTMLIFrameElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const dragOrigin = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
+  const onStateChangeRef = useRef(onStateChange)
+  const onReportedStatesRef = useRef(onReportedStates)
+  onStateChangeRef.current = onStateChange
+  onReportedStatesRef.current = onReportedStates
   const mountStateRef = useRef<{ path: string | undefined; state: string }>({
     path: effectivePath,
     state: activeState,
@@ -75,24 +86,30 @@ export function MockupViewer({
   // 切换文件或方案时重置尺寸和上报状态
   useEffect(() => {
     setReportedStates([])
+    setNaturalSize({ width: 390, height: 760 })
     setPan({ x: 0, y: 0 })
     setFitMode(true)
   }, [effectivePath])
 
-  // 监听画布容器尺寸以计算自适应缩放比
+  // 监听画布容器尺寸与窗口高度以计算自适应缩放比
   useEffect(() => {
     const el = stageRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
     const update = () => {
-      const rect = el.getBoundingClientRect()
-      if (rect.width > 0 && rect.height > 0) {
-        setViewportSize({ width: rect.width, height: rect.height })
-      }
+      const rect = el?.getBoundingClientRect()
+      setViewportSize((prev) => ({
+        width: rect && rect.width > 0 ? rect.width : prev.width,
+        height: rect && rect.height > 0 ? rect.height : prev.height,
+        winHeight: window.innerHeight,
+      }))
     }
     update()
-    const observer = new ResizeObserver(update)
-    observer.observe(el)
-    return () => observer.disconnect()
+    const observer = el && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    if (observer && el) observer.observe(el)
+    window.addEventListener('resize', update)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', update)
+    }
   }, [])
 
   // 监听隔离壳页回传的状态列表和效果图真实尺寸
@@ -109,11 +126,11 @@ export function MockupViewer({
         const nextStates = data.states.filter((s): s is string => typeof s === 'string' && s !== '')
         if (nextStates.length > 0) {
           setReportedStates(nextStates)
-          onReportedStates?.(nextStates)
+          onReportedStatesRef.current?.(nextStates)
         }
       }
       if (typeof data.state === 'string' && data.state) {
-        onStateChange(data.state)
+        onStateChangeRef.current(data.state)
       }
       if (
         typeof data.width === 'number' &&
@@ -126,7 +143,7 @@ export function MockupViewer({
     }
     window.addEventListener('message', handleMessage)
     return () => window.removeEventListener('message', handleMessage)
-  }, [mockupOrigin, onStateChange, onReportedStates])
+  }, [mockupOrigin])
 
   // 当选中状态、方案或全屏浮层变化时通过 postMessage 通知 iframe 切换，不重新加载页面
   useEffect(() => {
@@ -164,11 +181,11 @@ export function MockupViewer({
 
   const fitZoom = useMemo(() => {
     const padX = 32
-    const maxStageH = Math.max(420, Math.round(window.innerHeight * 0.68))
+    const maxStageH = Math.max(420, Math.round(viewportSize.winHeight * 0.68))
     const availW = Math.max(220, viewportSize.width - padX)
     const ratio = Math.min(availW / naturalSize.width, maxStageH / naturalSize.height, 1)
     return Math.max(0.25, Math.round(ratio * 100) / 100)
-  }, [viewportSize.width, naturalSize])
+  }, [viewportSize.width, viewportSize.winHeight, naturalSize])
 
   const activeZoom = fitMode ? fitZoom : manualZoom
   const zoomPercent = Math.round(activeZoom * 100)

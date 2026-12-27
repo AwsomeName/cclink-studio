@@ -1159,8 +1159,12 @@
   overflow: auto;
   padding: 20px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
+}
+
+.appdev-fullscreen-body > * {
+  margin: auto;
 }
 
 /* 右侧当前状态高亮卡与行为/视觉说明（对齐图 2） */
@@ -2203,4 +2207,45 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.appdev-ask-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.appdev-ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: var(--bg-secondary);
+}
+
+.appdev-ask-card.is-resolved {
+  border-color: color-mix(in srgb, #22c55e 38%, transparent);
+}
+
+.appdev-ask-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.appdev-ask-suggest {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.appdev-ask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
