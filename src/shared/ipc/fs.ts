@@ -1,3 +1,4 @@
+import type { PromotionAssetsInput, PromotionAssetsResult } from '../promotion-assets'
 import type { LocalFileInfo, LocalFileCheckMode } from '../local-open'
 import type { PresentationPreview } from './fs-schema'
 import { defineIpcCall } from './contract'
@@ -370,6 +371,7 @@ export interface ClipboardCopies {
 }
 
 export interface FsApiContract {
+  promotionAssets: (input: PromotionAssetsInput) => Promise<PromotionAssetsResult>
   pathForFile: (file: File) => string
   fileCopyRevision: () => Promise<number>
   pasteFiles: (input: ClipboardTarget) => Promise<ClipboardCopies | null>
@@ -440,6 +442,10 @@ export interface FsApiContract {
 }
 
 export const fsIpc = {
+  promotionAssets: defineIpcCall<[PromotionAssetsInput], PromotionAssetsResult>(
+    'fs:promotionAssets',
+    'local-root',
+  ),
   getHomePath: defineIpcCall<[], string>('fs:getHomePath'),
   scanProduct: defineIpcCall<[string, string], import('../app-development').ProductScan>(
     'fs:scanProduct',

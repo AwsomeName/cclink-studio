@@ -1,3 +1,4 @@
+import { AssetLibraryTab } from './AssetLibraryTab'
 import { ActivityPromotionIcon } from '../../components/activity-bar/activity-bar-icons'
 import { promotionPage, type PromotionPage } from './promotion-stages'
 import './promotion.css'
@@ -5,6 +6,7 @@ import './promotion.css'
 export function PromotionInfoTab({ stage }: { stage?: PromotionPage }) {
   const info = promotionPage(stage)
   if (!info) return null
+  if (info.id === 'assets') return <AssetLibraryTab />
   return (
     <main className="promotion-page">
       <div>

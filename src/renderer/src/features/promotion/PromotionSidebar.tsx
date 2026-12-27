@@ -6,7 +6,8 @@ import { isWorkTaskPath } from '@shared/work-task/work-task-file'
 import { IconFolder, IconPlus, IconRefresh } from '../../components/common/Icons'
 import { FileTree } from '../../components/sidebar/FileTree'
 import { useUIStore } from '../../stores/ui-store'
-import { useTabStore } from '../../stores/tab-store'
+import { AssetSidebar } from './AssetSidebar'
+import { openPromotionPage } from './asset-library'
 import { useFsStore } from '../../stores/fs-store'
 import {
   ArticlePublishingSidebar,
@@ -121,22 +122,14 @@ export function PromotionSidebar({ onNewPublishing }: { onNewPublishing: () => v
               <ArticlePublishingSidebar workspaceRef={workspaceRef} showDraftAction={false} />
             </>
           )}
-          {info && (
+          {stage === 'assets' && (
+            <AssetSidebar key={workspaceRef.path} workspaceRef={workspaceRef} />
+          )}
+          {info && info.id !== 'assets' && (
             <section className="promotion-info">
               <strong>{info.label}</strong>
               <p>{info.unavailable}</p>
-              <button
-                type="button"
-                onClick={() =>
-                  useTabStore.getState().openTab({
-                    type: 'promotion',
-                    promotionStage: info.id,
-                    workspaceRef,
-                    title: info.label,
-                    icon: '◉',
-                  })
-                }
-              >
+              <button type="button" onClick={() => openPromotionPage(workspaceRef, info.id)}>
                 查看环节说明
               </button>
             </section>

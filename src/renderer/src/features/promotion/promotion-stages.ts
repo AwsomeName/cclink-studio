@@ -1,4 +1,4 @@
-/** Only stages without an existing editor have a standalone information tab. */
+/** Stages with a dedicated promotion tab include a description. */
 export const promotionStages = [
   {
     id: 'topics',
@@ -12,7 +12,6 @@ export const promotionStages = [
     id: 'assets',
     label: '素材与产品资料',
     description: '集中查找稿件引用的图片、产品说明和版本资料。',
-    unavailable: '暂未提供素材库和资料导入。现有文件可以从项目文件树打开。',
   },
   {
     id: 'insights',

@@ -1,0 +1,201 @@
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import {
+  ASSET_LIBRARY,
+  ASSET_METADATA,
+  FEATURE_DOCUMENT,
+  assetKind,
+  type PromotionAssetsInput,
+} from '../../shared/promotion-assets'
+import { fsIpcContracts } from '../../shared/ipc/fs-contract'
+import { FileService } from './file-service'
+import { runPromotionAssets } from './promotion-assets'
+
+const trashItem = vi.hoisted(() => vi.fn())
+vi.mock('electron', () => ({ shell: { trashItem } }))
+
+const folder = '01-远程协作'
+let temp: string, root: string, dir: string, files: FileService
+const confirmTrash = vi.fn(async (_relativePath: string) => false)
+const current = vi.fn()
+beforeEach(async () => {
+  temp = await realpath(await mkdtemp(join(tmpdir(), 'studio-promotion-')))
+  root = join(temp, '项目')
+  dir = join(root, ASSET_LIBRARY, folder)
+  await mkdir(root)
+  files = new FileService({ getActiveWorkspace: () => root })
+  trashItem.mockReset().mockImplementation((path) => rename(path, join(temp, 'trash')))
+  confirmTrash.mockClear()
+  current.mockReset()
+})
+afterEach(async () => {
+  await rm(temp, { recursive: true, force: true })
+})
+
+function run(command: PromotionAssetsInput['command'], workspacePath = root) {
+  return files.withAccess({ rendererId: 7 }, () =>
+    runPromotionAssets(files, { workspacePath, command }, confirmTrash, current),
+  )
+}
+async function scan() {
+  const result = await run({ action: 'scan' })
+  if (!result.success || !result.library) throw Error(JSON.stringify(result))
+  return result.library
+}
+const create = () => run({ action: 'create', folder })
+
+it('does not write on scan, initializes once and preserves exact Markdown with conflict detection', async () => {
+  expect(await scan()).toEqual({ folders: [], selected: null })
+  await expect(readFile(join(dir, FEATURE_DOCUMENT))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await create()).toMatchObject({ success: true })
+  const doc = (await scan()).selected!.document!
+  expect(doc.content).toMatch(/核心卖点[\s\S]+宣发红线/)
+  const save = { action: 'save', folder, content: '# 用户说明\n', expectedHash: doc.hash } as const
+  expect(await run(save)).toMatchObject({ success: true })
+  expect(await run({ ...save, content: '旧稿' })).toMatchObject({ success: false })
+  expect(await create()).toMatchObject({ success: false })
+  expect(await readFile(join(dir, FEATURE_DOCUMENT), 'utf8')).toBe(save.content)
+  expect((await scan()).selected?.document?.content).toBe(save.content)
+})
+
+it('rejects other workspaces, traversal, internal and external symlinks at every level', async () => {
+  expect(await run({ action: 'scan' }, temp)).toMatchObject({ success: false })
+  for (const name of ['..', '../escape', 'a/b', 'a\\b', '/tmp', 'C:escape', '.hidden']) {
+    const command = { action: 'create' as const, folder: name }
+    expect(() =>
+      fsIpcContracts.promotionAssets.parseArgs([{ workspacePath: root, command }]),
+    ).toThrow()
+    expect(await run(command)).toMatchObject({ success: false })
+  }
+  const library = join(root, ASSET_LIBRARY)
+  await symlink(temp, library)
+  expect(await create()).toMatchObject({ success: false })
+  expect(await run({ action: 'scan' })).toMatchObject({ success: false })
+  await rm(library)
+  await mkdir(library)
+  await symlink(root, dir)
+  const save = { action: 'save', folder, expectedHash: null, content: 'new' } as const
+  expect(await run(save)).toMatchObject({ success: false })
+  await rm(dir)
+  await mkdir(dir)
+  const original = join(temp, 'secret')
+  await writeFile(original, 'private')
+  for (const name of [FEATURE_DOCUMENT, 'cover.png', ASSET_METADATA])
+    await symlink(original, join(dir, name))
+  expect(await run(save)).toMatchObject({ success: false })
+  expect((await scan()).selected).toMatchObject({
+    assets: [],
+    document: null,
+    documentError: expect.any(String),
+    metadataError: expect.any(String),
+  })
+  expect(await readFile(original, 'utf8')).toBe('private')
+})
+
+it('copies only native selections, keeps duplicate sources intact and recognizes all supported types', async () => {
+  await create()
+  const names = [
+    '图.PNG',
+    'a.jpg',
+    'b.jpeg',
+    'c.svg',
+    'd.webp',
+    '动.GIF',
+    'a.mp4',
+    'b.WEBM',
+    'c.mov',
+  ]
+  const paths = names.map((name) => join(temp, name))
+  await Promise.all(paths.map((path) => writeFile(path, 'source')))
+  const input = { action: 'import', folder, paths } as const
+  expect(await run(input)).toMatchObject({ success: false })
+  files.registerPickerSelection(7, paths, 'file-read')
+  expect(await run({ ...input, paths: [join(temp, 'other.txt')] })).toMatchObject({
+    success: false,
+  })
+  expect(await run(input)).toEqual({ success: true, warnings: [] })
+  expect((await scan()).folders).toEqual([{ name: folder, counts: { image: 5, gif: 1, video: 3 } }])
+  await writeFile(paths[0], 'updated')
+  expect(await run({ ...input, paths: [paths[0]] })).toEqual({ success: true, warnings: [] })
+  expect(await readFile(join(dir, names[0]), 'utf8')).toBe('source')
+  expect(await readFile(join(dir, '图 副本.PNG'), 'utf8')).toBe('updated')
+  expect(await readFile(paths[0], 'utf8')).toBe('updated')
+  expect(assetKind('asset.png.txt')).toBeUndefined()
+})
+
+it('recovers a missing document and degrades safely on corrupt metadata without overwriting it', async () => {
+  await mkdir(dir, { recursive: true })
+  expect((await scan()).selected).toEqual({ folder, document: null, assets: [] })
+  expect(
+    await run({ action: 'save', folder, expectedHash: null, content: '补写说明' }),
+  ).toMatchObject({ success: true })
+  await writeFile(join(dir, 'a.png'), 'image')
+  for (const bad of ['{ broken', '{"version": 2, "outdated": []}']) {
+    await writeFile(join(dir, ASSET_METADATA), bad)
+    const detail = (await scan()).selected!
+    expect(detail.metadataError).toBeTruthy()
+    expect(detail.document?.content).toBe('补写说明')
+    const { name, revision } = detail.assets[0]
+    expect(await run({ action: 'mark', folder, name, revision, outdated: true })).toMatchObject({
+      success: false,
+    })
+    expect(await readFile(join(dir, ASSET_METADATA), 'utf8')).toBe(bad)
+  }
+})
+
+it('serializes flags, survives reopening and never alters original media', async () => {
+  await create()
+  for (const name of ['a.gif', 'b.mp4']) await writeFile(join(dir, name), 'media')
+  const mark = (await scan()).selected!.assets.map(({ name, revision }) => ({
+    action: 'mark' as const,
+    name,
+    revision,
+    folder,
+    outdated: true,
+  }))
+  await Promise.all(mark.map((cmd) => run(cmd)))
+  files = new FileService({ getActiveWorkspace: () => root })
+  expect((await scan()).selected!.assets.map((a) => a.outdated)).toEqual([true, true])
+  await run({ ...mark[0], outdated: false })
+  expect((await scan()).selected!.assets.map((a) => a.outdated)).toEqual([false, true])
+  expect(await readFile(join(dir, 'a.gif'), 'utf8')).toBe('media')
+  await writeFile(join(dir, 'b.mp4'), 'new capture')
+  expect((await scan()).selected!.assets[1].outdated).toBe(false)
+})
+
+it('requires confirmation, rechecks the displayed file and uses system trash', async () => {
+  await create()
+  const name = 'demo.mp4'
+  const path = join(dir, name)
+  await writeFile(path, 'before')
+  const cmd = {
+    action: 'trash',
+    name,
+    folder,
+    revision: (await scan()).selected!.assets[0].revision,
+  } as const
+  await run(cmd)
+  expect(confirmTrash).toHaveBeenCalledWith([ASSET_LIBRARY, folder, name].join('/'))
+  expect(trashItem).not.toHaveBeenCalled()
+  confirmTrash.mockImplementationOnce(async () => {
+    await writeFile(path, 'replaced')
+    return true
+  })
+  expect(await run(cmd)).toMatchObject({ success: false })
+  expect(trashItem).not.toHaveBeenCalled()
+  confirmTrash.mockResolvedValueOnce(true)
+  await run({ ...cmd, revision: (await scan()).selected!.assets[0].revision })
+  expect(trashItem).toHaveBeenCalledWith(path)
+  expect((await scan()).selected!.assets).toHaveLength(0)
+})

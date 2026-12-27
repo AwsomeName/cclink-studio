@@ -81,6 +81,11 @@ beforeEach(() => {
       readDir: vi.fn(async (path: string) =>
         path === '/demo/运营' ? [{ name: '原稿', path: '/demo/运营/原稿', type: 'directory' }] : [],
       ),
+      promotionAssets: async () => ({
+        success: true,
+        warnings: [],
+        library: { folders: [], selected: null },
+      }),
       watchDir: async () => () => {},
       resolveLocalFile: async (path: string) => ({ path, workspacePath: workspace.path, size: 4 }),
     },
@@ -240,7 +245,7 @@ it('switches all five stages, project navigation and the shared file tree withou
 it('opens one information tab per unavailable stage only on request, alongside the original editor', async () => {
   await act(async () => root.render(<Shell />))
   await click(entry)
-  for (const n of [1, 4, 5, 1]) {
+  for (const n of [1, 5, 1]) {
     await stage(n)
     expect(find('.promotion-info').textContent).toContain('暂未')
     await click('.promotion-info button')
@@ -250,7 +255,6 @@ it('opens one information tab per unavailable stage only on request, alongside t
   expect(useTabStore.getState().tabs.map((tab) => tab.promotionStage)).toEqual([
     undefined,
     'topics',
-    'assets',
     'insights',
   ])
   expect(active()?.promotionStage).toBe('topics')

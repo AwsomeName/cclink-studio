@@ -1542,9 +1542,9 @@ export class FileService {
     return this.kicad.exportManufacturing(safe)
   }
 
-  async readTextDocument(filePath: string): Promise<FsTextDocumentSnapshot> {
+  async readTextDocument(filePath: string, maxBytes = Infinity): Promise<FsTextDocumentSnapshot> {
     assertNotAltiumText(filePath)
-    const { path: safe, buffer, fileStat } = await this.readAuthorizedFile(filePath)
+    const { path: safe, buffer, fileStat } = await this.readAuthorizedFile(filePath, maxBytes)
     return textDocumentSnapshot(safe, buffer, Number(fileStat.mtimeMs))
   }
 
@@ -2285,9 +2285,9 @@ export class FileService {
   }
 
   /** 创建目录 */
-  async mkdir(dirPath: string): Promise<void> {
+  async mkdir(dirPath: string, recursive = true): Promise<void> {
     const safe = await this.validatePath(dirPath, 'write')
-    await mkdir(safe, { recursive: true })
+    await mkdir(safe, { recursive })
   }
 
   /** 重命名/移动文件 */
@@ -2329,6 +2329,24 @@ export class FileService {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
     await rename(safeOld, safeNew)
+  }
+
+  /** Redeem only this renderer's native file selections through the existing copy pipeline. */
+  async importPickedFiles(workspacePath: string, directory: string, paths: string[]) {
+    const rendererId = this.accessContexts.getStore()?.rendererId
+    const grants = rendererId === undefined ? [] : this.getLivePickerCapabilities(rendererId)
+    if (
+      paths.some(
+        (path) =>
+          !isAbsolute(path) ||
+          !grants.some((grant) => grant.kind === 'file-read' && grant.path === resolve(path)),
+      )
+    )
+      throw Error('请通过系统文件选择器重新选择素材')
+    return this.pasteFiles(
+      { targetWorkspacePath: workspacePath, targetDirectory: directory },
+      { paths },
+    )
   }
 
   async pasteFiles(

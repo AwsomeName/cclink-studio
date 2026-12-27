@@ -187,6 +187,23 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     expect(close).toHaveBeenCalledOnce()
     for (const key of events) expect(sender.listenerCount(key)).toBe(0)
   })
+  it('binds promotion assets to the foreground local workspace receipt before touching files', () => {
+    const sender = createSender()
+    const fs = withAccess({ getCurrentAccessRoot: vi.fn() }) as unknown as FileService
+    registerFsIpc(fs, {} as SettingsService, trustedRendererGuard as never)
+    const assets = getHandler('fs:promotionAssets')
+    const request = { workspacePath: '/project', command: { action: 'scan' } }
+    expect(() => assets({ sender }, 2, request)).toThrow('工作空间已变化')
+    expect(() => assets({ sender }, 3, { ...request, workspacePath: '/other' })).toThrow(
+      '当前本地项目',
+    )
+    expect(() =>
+      assets({ sender }, 3, { ...request, command: { action: 'create', folder: '..' } }),
+    ).toThrow()
+    expect(fs.getCurrentAccessRoot).not.toHaveBeenCalled()
+    expect(trustedRendererGuard.assert).toHaveBeenCalledTimes(3)
+  })
+
   it('only scans the active local product, dropping results after a workspace switch', async () => {
     const sender = createSender()
     let root = '/project'

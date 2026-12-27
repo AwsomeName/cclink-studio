@@ -1,3 +1,5 @@
+import { runPromotionAssets } from './promotion-assets'
+import { promotionAssetsResultSchema } from '../../shared/promotion-assets'
 import { scanProduct } from './product-scan'
 import { executeProductDefineAction } from './product-define-service'
 import { executeProductDevelopAction } from './product-develop-service'
@@ -126,6 +128,43 @@ export function registerFsIpc(
     sender.on('did-navigate', onReset)
     return group
   }
+
+  handle(fsIpc.promotionAssets, async ({ sender }, input) => {
+    const activation = trustedRendererGuard.workspaceActivation?.()
+    const current = () => {
+      if (
+        sender.isDestroyed() ||
+        !activation ||
+        (activation.ref && activation.ref.kind !== 'local') ||
+        activation.workspacePath !== input.workspacePath ||
+        activation.generation !== trustedRendererGuard.workspaceActivation?.().generation
+      )
+        throw Error('请在当前本地项目中操作素材库')
+    }
+    const result = await runPromotionAssets(
+      fs,
+      input,
+      async (relativePath) => {
+        current()
+        const owner = BrowserWindow.fromWebContents(sender)
+        if (!owner || owner.isDestroyed()) return false
+        const answer = await dialog.showMessageBox(owner, {
+          type: 'warning',
+          title: '删除素材',
+          message: '将此素材移到系统回收站？',
+          detail: relativePath,
+          buttons: ['取消', '移到回收站'],
+          cancelId: 0,
+          defaultId: 0,
+          noLink: true,
+        })
+        return answer.response === 1
+      },
+      current,
+    )
+    return promotionAssetsResultSchema.parse(result)
+  })
+
   let scanSequence = 0
   const scans = new WeakMap<WebContents, { controller: AbortController; scanId: string }>()
   const offWorkspaceChanged = trustedRendererGuard.onWorkspaceChanged?.(() =>

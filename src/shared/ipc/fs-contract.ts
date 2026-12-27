@@ -1,5 +1,6 @@
 import type { IpcInvokeDefinition } from './contract'
 import { bindIpcParser, bindNoArgsIpc, ipcArgs } from './contract'
+import { promotionAssetsInputSchema } from '../promotion-assets'
 import { fsIpc } from './fs'
 import {
   productCasesActionSchema,
@@ -51,6 +52,10 @@ function bindPathPair<Result>(definition: IpcInvokeDefinition<[string, string], 
 }
 
 export const fsIpcContracts = {
+  promotionAssets: bindIpcParser(fsIpc.promotionAssets, (args) => {
+    requireArgs(args, 1, fsIpc.promotionAssets.channel)
+    return ipcArgs(promotionAssetsInputSchema.parse(args[0]))
+  }),
   getHomePath: bindNoArgsIpc(fsIpc.getHomePath),
   scanProduct: bindIpcParser(fsIpc.scanProduct, (args) => {
     requireArgs(args, 2, fsIpc.scanProduct.channel)

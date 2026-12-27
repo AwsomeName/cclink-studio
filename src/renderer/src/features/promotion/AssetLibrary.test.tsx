@@ -1,0 +1,259 @@
+// @vitest-environment jsdom
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { PromotionAssetsInput, PromotionLibrary } from '@shared/promotion-assets'
+import { localWorkspaceRef } from '@shared/workspace-ref'
+import { useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
+import { useProjectNavigationScope } from '../workspace-open/use-project-navigation-scope'
+import { PromotionSidebar } from './PromotionSidebar'
+import { PromotionInfoTab } from './PromotionInfoTab'
+import { takeTopicSource, topicSourceEvent } from './asset-library'
+
+const container = document.createElement('div')
+let root: ReturnType<typeof createRoot>
+let workspace = localWorkspaceRef('/project')
+const first = '01-会话'
+const second = '02-远程'
+const promotionAssets = vi.fn()
+const showOpenDialog = vi.fn()
+const renderFile = vi.fn()
+const copy = vi.fn()
+function library(folder = first): PromotionLibrary {
+  const counts = { image: 1, gif: 1, video: 1 }
+  return {
+    folders: [
+      { name: first, counts },
+      { name: second, counts: { image: 0, gif: 0, video: 0 } },
+    ],
+    selected: {
+      folder,
+      document: { content: '说明 ' + folder, hash: 'a'.repeat(64) },
+      assets:
+        folder === second
+          ? []
+          : (['image', 'gif', 'video'] as const).map((kind, i) => {
+              const name = ['主图.svg', '流程.gif', '演示.mp4'][i]
+              return {
+                kind,
+                name,
+                path: '/project/宣发素材库/' + folder + '/' + name,
+                size: 987,
+                revision: 'v1',
+                outdated: false,
+              }
+            }),
+    },
+  }
+}
+
+function Shell() {
+  const { projectRef } = useProjectNavigationScope()
+  const tab = useTabStore((s) => s.tabs.find((item) => item.id === s.activeTabId))
+  return (
+    <>
+      <PromotionSidebar onNewPublishing={() => {}} />
+      {projectRef && tab?.type === 'promotion' && tab.workspaceRef === projectRef && (
+        <PromotionInfoTab stage={tab.promotionStage} />
+      )}
+    </>
+  )
+}
+
+const find = (selector: string) => container.querySelector<HTMLElement>(selector)!
+const click = async (selector: string) => act(async () => find(selector).click())
+const fill = async (selector: string, value: string) =>
+  act(async () => {
+    const el = find(selector)
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+const mount = async () => act(async () => root.render(<Shell />))
+const response = (data: PromotionLibrary) => ({ success: true, warnings: [], library: data })
+
+beforeEach(() => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  workspace = localWorkspaceRef('/project')
+  useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
+  useUIStore.setState({
+    ...useUIStore.getInitialState(),
+    activePanel: 'promotion',
+    promotionStage: 'assets',
+  })
+  useTabStore.setState(useTabStore.getInitialState())
+  promotionAssets
+    .mockReset()
+    .mockImplementation(async ({ command }: PromotionAssetsInput) =>
+      command.action === 'scan'
+        ? response(library(command.folder))
+        : { success: true, warnings: [] },
+    )
+  showOpenDialog.mockReset()
+  renderFile.mockReset().mockImplementation(async (path: string) => {
+    if (path.endsWith('mp4'))
+      return { kind: 'media', playable: true, content: 'YQ==', mimeType: 'video/mp4' }
+    return {
+      kind: 'image',
+      content: 'YQ==',
+      mimeType: path.endsWith('gif') ? 'image/gif' : 'image/svg+xml',
+    }
+  })
+  vi.stubGlobal('cclinkStudio', { fs: { promotionAssets, renderFile }, dialog: { showOpenDialog } })
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText: copy }, configurable: true })
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  Reflect.deleteProperty(navigator, 'clipboard')
+  vi.unstubAllGlobals()
+})
+
+it('creates from an empty library, focuses a single feature and keeps one workbench tab', async () => {
+  promotionAssets.mockResolvedValueOnce(response({ folders: [], selected: null }))
+  await mount()
+  expect(find('.pa-side').textContent).toContain('宣发素材库/')
+  expect(find('.pa-main')).toBeNull()
+  await click('.pa-new')
+  await fill('.pa-side input', '../escape')
+  expect(find('.pa-side [type=submit]').hasAttribute('disabled')).toBe(true)
+  await fill('.pa-side input', first)
+  await click('.pa-side [type=submit]')
+  expect(promotionAssets).toHaveBeenCalledWith({
+    workspacePath: workspace.path,
+    command: { action: 'create', folder: first },
+  })
+  expect(find('.pa-folder').textContent).toContain('效果图 1 · 动图 1 · 视频 1')
+  expect(find('.pa-main').textContent).toContain('宣发素材库/' + first + '/')
+  await click('.pa-folder[aria-pressed=false]')
+  expect(find('.pa-main').textContent).not.toContain(first)
+  expect(find('.pa-main').textContent).toContain(second)
+  expect(find('.pa-empty')).toBeTruthy()
+  expect(useTabStore.getState().tabs).toHaveLength(1)
+})
+
+it('keeps unsaved drafts separate, submits the original hash and retains the draft after a conflict', async () => {
+  await mount()
+  await click('.pa-folder')
+  await click('.pa-doc .pa-end')
+  await fill('.pa-doc textarea', '## 新卖点')
+  await click('.pa-folder[aria-pressed=false]')
+  expect(find('.pa-doc').textContent).toContain('说明 ' + second)
+  await click('.pa-folder[aria-pressed=false]')
+  expect((find('textarea') as HTMLTextAreaElement).value).toBe('## 新卖点')
+  promotionAssets.mockResolvedValueOnce({
+    success: false,
+    error: { code: 'CONFLICT', message: '说明已修改' },
+  })
+  await click('.pa-doc [type=submit]')
+  expect(find('.pa-main [role=alert]').textContent).toContain('说明已修改')
+  expect((find('textarea') as HTMLTextAreaElement).value).toBe('## 新卖点')
+  await click('.pa-doc [type=submit]')
+  expect(promotionAssets).toHaveBeenCalledWith({
+    workspacePath: workspace.path,
+    command: {
+      action: 'save',
+      folder: first,
+      content: '## 新卖点',
+      expectedHash: 'a'.repeat(64),
+    },
+  })
+  expect(find('textarea')).toBeNull()
+})
+
+it('loads real preview URLs lazily, filters, copies a relative reference and requests guarded actions', async () => {
+  await mount()
+  await click('.pa-folder')
+  expect(container.querySelectorAll('.pa-card')).toHaveLength(3)
+  expect(find('img').getAttribute('src')).toBe('data:image/svg+xml;base64,YQ==')
+  expect(renderFile.mock.calls.some(([path]) => path.endsWith('mp4'))).toBe(false)
+  await click('.pa-filters button:nth-child(3)')
+  expect(container.querySelectorAll('.pa-card')).toHaveLength(1)
+  expect(find('img').getAttribute('src')).toContain('image/gif')
+  await click('.pa-filters button:nth-child(4)')
+  await click('.pa-card')
+  expect(find('.pa-drawer video').getAttribute('src')).toBe('data:video/mp4;base64,YQ==')
+  await click('.pa-drawer .pa-primary')
+  expect(copy).toHaveBeenCalledWith('宣发素材库/' + first + '/演示.mp4')
+  const marked = library()
+  marked.selected!.assets[2].outdated = true
+  promotionAssets
+    .mockResolvedValueOnce({ success: true, warnings: [] })
+    .mockResolvedValueOnce(response(marked))
+  await click('.pa-drawer > button:not(.pa-primary):not(.pa-delete)')
+  expect(find('.pa-expired').textContent).toBe('已过期需重录')
+  expect(find('.pa-drawer').textContent).toContain('取消过期标记')
+  await click('.pa-delete')
+  expect(promotionAssets).toHaveBeenCalledWith({
+    workspacePath: workspace.path,
+    command: { action: 'trash', folder: first, name: '演示.mp4', revision: 'v1' },
+  })
+  await click('[aria-label="关闭预览"]')
+  await click('.pa-filters button:nth-child(5)')
+  expect(find('.pa-card')).toBeNull()
+  expect(find('.pa-doc').textContent).toContain(first)
+  await click('[aria-label="清除筛选"]')
+  expect(container.querySelectorAll('.pa-card')).toHaveLength(3)
+})
+
+it('imports only picker results, shows unknown state on corruption and hands off just the scoped feature identity', async () => {
+  await mount()
+  await click('.pa-folder')
+  showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] })
+  await click('.pa-main header .pa-primary')
+  expect(promotionAssets.mock.calls.some(([input]) => input.command.action === 'import')).toBe(
+    false,
+  )
+  const damaged = library()
+  damaged.selected!.metadataError = '标记损坏'
+  showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/outside/图.svg'] })
+  promotionAssets
+    .mockResolvedValueOnce({ success: true, warnings: [] })
+    .mockResolvedValueOnce(response(damaged))
+  await click('.pa-main header .pa-primary')
+  expect(promotionAssets).toHaveBeenCalledWith({
+    workspacePath: workspace.path,
+    command: {
+      action: 'import',
+      folder: first,
+      paths: ['/outside/图.svg'],
+    },
+  })
+  expect(find('.pa-main').textContent).toContain('标记损坏')
+  expect(find('footer').textContent).not.toContain('份可用素材')
+  const listener = vi.fn()
+  window.addEventListener(topicSourceEvent, listener, { once: true })
+  await click('footer .pa-primary')
+  const source = {
+    workspacePath: workspace.path,
+    featureId: first,
+    relativePath: '宣发素材库/' + first,
+  }
+  expect(listener.mock.calls[0][0].detail).toEqual(source)
+  expect(takeTopicSource(localWorkspaceRef('/other'))).toBeUndefined()
+  expect(takeTopicSource(workspace)).toEqual(source)
+  expect(takeTopicSource(workspace)).toBeUndefined()
+  expect(useUIStore.getState().promotionStage).toBe('topics')
+  expect(useTabStore.getState().getActiveTab()?.promotionStage).toBe('topics')
+})
+
+it('drops a late scan when a different local workspace becomes active', async () => {
+  let finish!: (value: ReturnType<typeof response>) => void
+  promotionAssets.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        finish = done
+      }),
+  )
+  await mount()
+  promotionAssets.mockResolvedValueOnce(response({ folders: [], selected: null }))
+  await act(async () => {
+    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/other') })
+  })
+  await act(async () => finish(response(library())))
+  expect(find('.pa-folder')).toBeNull()
+  expect(find('.pa-side').textContent).not.toContain(first)
+})
