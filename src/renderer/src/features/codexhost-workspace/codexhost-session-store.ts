@@ -868,7 +868,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     }
   },
   async updateSession(input) {
-    const result = await window.cclinkStudio.codexHostWorkspace.updateSession(input)
+    const { title, ...changes } = input
+    const result = await window.cclinkStudio.codexHostWorkspace.updateSession(
+      title === '' && input.annotation !== undefined ? changes : input,
+    )
     if (!result.success) throw new Error(result.error.message)
     set((state) => ({
       workspaces: mapSessions(state, (sessions) =>

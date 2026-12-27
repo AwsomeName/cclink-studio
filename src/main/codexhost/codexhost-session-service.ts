@@ -531,16 +531,30 @@ export class CodexHostSessionService {
     key = sessionKey(remote),
   ): CodexHostSessionSummary {
     const own = this.options.store.get(key)
+    const sources = this.handoffSources(remote, key)
+    let title = remote.title
+    if (title === UNTITLED_SESSION) {
+      title = own?.title || UNTITLED_SESSION
+      for (const source of sources) {
+        if (title !== UNTITLED_SESSION) break
+        if (this.options.store.isHidden(source)) continue
+        const listed = this.directory.get(source)?.title
+        title =
+          listed && listed !== UNTITLED_SESSION
+            ? listed
+            : this.options.store.get(source)?.title || UNTITLED_SESSION
+      }
+    }
     return this.options.store.withNotes(
       {
         ...remote,
+        title,
         ...(own ? { origin: 'studio' } : {}),
-        ...(own && remote.title === UNTITLED_SESSION ? { title: own.title } : {}),
         ...(own && remote.harness === 'external'
           ? { harness: own.harness, harnessName: own.harnessName }
           : {}),
       },
-      this.handoffSources(remote, key),
+      sources,
       key,
     )
   }

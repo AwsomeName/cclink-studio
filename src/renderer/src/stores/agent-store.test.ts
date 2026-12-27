@@ -42,6 +42,16 @@ afterEach(() => {
 })
 
 describe('useAgentStore', () => {
+  it('只保存标注时保留编辑期间更新的本地标题，仍可明确改名', () => {
+    const { activeConversationId: id, renameConversation } = useAgentStore.getState()
+    const current = () => useAgentStore.getState().conversations[id]
+    renameConversation(id, '新自动标题')
+    renameConversation(id, '', '标注')
+    expect(current()).toMatchObject({ title: '新自动标题', annotation: '标注' })
+    renameConversation(id, '手动改名', '')
+    expect(current()).toMatchObject({ title: '手动改名', annotation: '' })
+  })
+
   describe('addUserMessage', () => {
     it('添加一条用户消息', () => {
       const before = useAgentStore.getState().messages.length

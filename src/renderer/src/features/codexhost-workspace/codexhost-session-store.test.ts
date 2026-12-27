@@ -50,6 +50,19 @@ afterEach(() => {
 })
 
 describe('CodexHost session store', () => {
+  it('omits an unchanged editor title from IPC and forwards an explicit rename', async () => {
+    const { current } = activeSession()
+    const updateSession = vi.fn().mockResolvedValue({ success: true, value: current.session })
+    Object.assign(window.cclinkStudio.codexHostWorkspace, { updateSession })
+    const save = useCodexHostSessionStore.getState().updateSession
+    await save({ sessionId: 'th1', title: '', annotation: '标注' })
+    await save({ sessionId: 'th1', title: '手动改名', annotation: '' })
+    expect(updateSession.mock.calls).toStrictEqual([
+      [{ sessionId: 'th1', annotation: '标注' }],
+      [{ sessionId: 'th1', title: '手动改名', annotation: '' }],
+    ])
+  })
+
   it.each([true, false])(
     'drops the old selection after a directory change (list success: %s)',
     async (success) => {

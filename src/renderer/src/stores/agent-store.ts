@@ -1631,7 +1631,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set((state) =>
       updateConversation(state, id, (conversation) => ({
         ...conversation,
-        title: title.trim() || '新会话',
+        ...(title || annotation === undefined ? { title: title.trim() || '新会话' } : {}),
         ...(annotation !== undefined ? { annotation: annotation.trim() } : {}),
         updatedAt: Date.now(),
       })),

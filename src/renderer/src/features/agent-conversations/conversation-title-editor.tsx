@@ -8,10 +8,13 @@ export function ConversationTitleEditor({
 }: {
   title: string
   annotation?: string
+  /** An empty title means the editor is saving only the note. */
   onSave: (title: string, note: string) => void
   onCancel: () => void
 }) {
-  const [name, setName] = useState(title)
+  // The Host can replace the automatic title while the form is open.
+  const [initialTitle] = useState(title)
+  const [name, setName] = useState(initialTitle)
   const [note, setNote] = useState(annotation ?? '')
   return (
     <form
@@ -24,7 +27,8 @@ export function ConversationTitleEditor({
       }}
       onSubmit={(event) => {
         event.preventDefault()
-        if (name.trim()) onSave(name.trim(), note.trim())
+        const next = name.trim()
+        if (next) onSave(next === initialTitle.trim() ? '' : next, note.trim())
       }}
     >
       <label>

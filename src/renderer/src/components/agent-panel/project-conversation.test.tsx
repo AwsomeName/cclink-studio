@@ -1192,9 +1192,41 @@ describe('mounted project conversation', () => {
             .querySelector<HTMLFormElement>('.conversation-inline-form')!
             .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
         )
-        expect(save).toHaveBeenLastCalledWith(data.title, '标注')
+        expect(save).toHaveBeenLastCalledWith('', '标注')
       }
       expect(save).toHaveBeenCalledTimes(2)
+    },
+  )
+  it.each([false, true])(
+    'keeps a live title change unless the user renames (rename: %s)',
+    async (rename) => {
+      const data = session()
+      const save = vi.fn()
+      data.editTitle = { id: 's', save }
+      const render = (title: string) =>
+        React.act(async () => root.render(<ProjectConversation session={{ ...data, title }} />))
+      await render('首句')
+      await React.act(async () =>
+        host.querySelector<HTMLButtonElement>('.conversation-edit-title')!.click(),
+      )
+      const form = host.querySelector<HTMLFormElement>('.conversation-inline-form')!
+      const [name, note] = form.querySelectorAll('input')
+      const change = (field: HTMLInputElement, value: string) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          field,
+          value,
+        )
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      await React.act(async () => {
+        change(note, '新标注')
+        if (rename) change(name, '手动改名')
+      })
+      await render('主机标题')
+      await React.act(async () =>
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+      )
+      expect(save).toHaveBeenCalledWith(rename ? '手动改名' : '', '新标注')
     },
   )
   it('shares unsent answers only among mounted views of the same conversation', async () => {

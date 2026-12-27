@@ -55,6 +55,7 @@ class FakeHost {
   threads: Thread[] = []
   turns: Record<string, Record<string, unknown>[]> = {}
   filters = true
+  harnesses = new Map<string, string>()
   /** Threads another program on that computer has open for writing. */
   held = new Set<string>()
   snapshotExtra: Record<string, unknown> = {
@@ -91,7 +92,7 @@ class FakeHost {
         threads: (params['threadIds'] as string[]).map((threadId) => ({
           threadId,
           owner: 'external',
-          harnessId: 'claude-code',
+          harnessId: this.harnesses.get(threadId) ?? 'claude-code',
         })),
       }
     if (method === 'codexhost/thread/tree/read') {
@@ -197,6 +198,74 @@ describe('CodexHost remote Threads', () => {
     ])
     expect(list).toMatchObject({ hasMore: false, cached: false })
     expect(host.snapshot).not.toHaveBeenCalled()
+  })
+
+  describe('handoff titles', () => {
+    const blank = (id: string, time: number) =>
+      thread(id, time, { modelProvider: 'codexhost', preview: '' })
+    const title = async () =>
+      (await service.listWorkspace(ref)).sessions.find((s) => s.id === 'target')!.title
+    async function attachChain() {
+      const { sessions } = await service.listWorkspace(ref)
+      for (let i = 0; i < sessions.length - 1; i++) {
+        const source = sessions[i + 1]
+        expect(
+          service['directory'].attach(sessions[i], {
+            sourceId: sessionKey(source),
+            sourceHarness: source.harness,
+            boundary: 1,
+            included: 1,
+            omitted: 0,
+            createdAt: sessions[i].createdAt,
+          }),
+        ).toBe(true)
+      }
+    }
+
+    it('follows the nearest usable title until the Host names the target, even after a note', async () => {
+      host.harnesses.set('middle', 'antigravity')
+      const middle = blank('middle', 2)
+      const target = blank('target', 3)
+      host.threads = [thread('source', 1, { name: '原段' }), middle, target]
+      await attachChain()
+      expect(await title()).toBe('原段')
+      service.updateSession({ sessionId: 'target', annotation: '只改标注' })
+      middle.name = '最近一段'
+      await service['directory'].refresh(MACHINE, ref.path)
+      expect(await title()).toBe('最近一段')
+      target.name = '目标标题'
+      await service['directory'].refresh(MACHINE, ref.path)
+      expect(await title()).toBe('目标标题')
+      expect(
+        readFileSync(join(directory, 'codexhost', 'session-notes.json'), 'utf8'),
+      ).not.toContain('"title"')
+    })
+
+    it('keeps manual names ahead of automatic titles, nearest segment first', async () => {
+      const target = blank('target', 2)
+      host.threads = [thread('source', 1), target]
+      await attachChain()
+      service.updateSession({ sessionId: 'source', title: '来源改名' })
+      expect(await title()).toBe('来源改名')
+      target.name = '主机标题'
+      await service['directory'].refresh(MACHINE, ref.path)
+      expect(await title()).toBe('来源改名')
+      service.updateSession({ sessionId: 'target', title: '目标改名' })
+      expect(await title()).toBe('目标改名')
+    })
+
+    it('uses a local first line for a blank source and prefers the target’s own first line', async () => {
+      host.harnesses.set('source', 'antigravity')
+      host.threads = [blank('source', 1), blank('target', 2)]
+      await attachChain()
+      expect(await title()).toBe('未命名会话')
+      const { sessions } = await service.listWorkspace(ref)
+      const [target, source] = sessions
+      store.upsert({ ...source, title: '来源首句' })
+      expect(await title()).toBe('来源首句')
+      store.upsert({ ...target, title: '目标首句' })
+      expect(await title()).toBe('目标首句')
+    })
   })
 
   it('uses the file name for attachment-only thread previews, even when truncated', async () => {
