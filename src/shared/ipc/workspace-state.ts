@@ -52,8 +52,12 @@ export type WorkspaceReadResult = WorkspaceStateSnapshot & {
   conversationRead?: { token: string; count: number }
 }
 
+/** File fingerprint of a saved conversation whose content matches the submitted one. */
+export type SavedConversationVersion = [id: string, version: string, updatedAt: unknown]
+
 export interface WorkspaceStateSetSectionResult {
   success: boolean
+  conversationVersions?: SavedConversationVersion[]
   snapshot?: WorkspaceStateSnapshot
   retryFullConversationSnapshot?: boolean
   error?: string

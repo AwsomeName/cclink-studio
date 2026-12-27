@@ -1747,6 +1747,70 @@ describe('WorkspaceStateService', () => {
     })
   })
 
+  it('reuses an unchanged default chat that its migrated copy replaced in the index', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const save = (id: string) =>
+      service.setSection(workspaceA, 'agentConversations', {
+        conversations: { [id]: { id, messages: [{ id: 'one', rawText: 'history' }] } },
+        conversationOrder: [id],
+        activeConversationId: id,
+      })
+    await save('agent-default')
+    await save('agent-default-abc123')
+    const first = await service.getSnapshot(workspaceA, null, [])
+    const versions = first.conversationFiles!.versions
+    const next = await service.getSnapshot(workspaceA, null, versions)
+    expect(next.conversationFiles?.reused.sort()).toEqual(['agent-default', 'agent-default-abc123'])
+  })
+
+  it('returns versions for exact saves and reuses Bot histories until their session retires', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    let current = true
+    ;(service as any).isOwnerSessionCurrent = () => current
+    const id = 'owner-desk-one'
+    const body = (sessionId: string, texts: string[]) => ({
+      id,
+      sessionId,
+      updatedAt: 5,
+      messages: texts.map((rawText, i) => ({ id: 'm' + i, rawText })),
+    })
+    const save = (conversation: unknown) =>
+      service.setSection(workspaceA, 'agentConversations', {
+        conversations: { [id]: conversation },
+        conversationOrder: [id],
+        activeConversationId: null,
+      })
+    const saved = await save(body('live', ['one', 'two']))
+    const versions = saved.conversationFiles!.versions
+    expect(versions).toHaveLength(1)
+    const reused = await service.getSnapshot(workspaceA, null, versions)
+    expect(reused.conversationFiles).toEqual({ versions, reused: [id] })
+    // A restarted service has no session fields to reconcile, so it reads the body.
+    const restarted = new WorkspaceStateService()
+    await restarted.loadState()
+    const cold = await restarted.getSnapshot(workspaceA, null, versions)
+    expect(cold.conversationFiles?.reused).toEqual([])
+    // Protected history differs from the submitted copy and must be read back.
+    const shorter = await save(body('live', ['one']))
+    expect(shorter.conversationFiles?.versions).toEqual([])
+
+    current = false
+    const latest = (await service.getSnapshot(workspaceA, null, [])).sections as any
+    expect(latest.agentConversations.conversations[id].sessionId).toBeNull()
+    current = true
+    const again = (await save(body('next', ['one', 'two']))).conversationFiles!.versions
+    current = false
+    const retired = await service.getSnapshot(workspaceA, null, again)
+    expect(retired.conversationFiles?.reused ?? []).toEqual([])
+    expect(retired.sections.agentConversations).toMatchObject({
+      conversations: {
+        [id]: { sessionId: null, messages: [{ rawText: 'one' }, { rawText: 'two' }] },
+      },
+    })
+  })
+
   it('merges message deltas in order, rejects missing bases and restores complete history after restart', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()

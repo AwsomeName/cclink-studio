@@ -5,6 +5,7 @@ import {
   type WorkspaceStatePersistenceFailureCode,
   type WorkspaceStateSection,
   type WorkspaceStateSetSectionOptions,
+  type SavedConversationVersion,
   type WorkspaceStateSetSectionResult,
 } from '@shared/ipc/workspace-state'
 import type { WorkspaceRef } from '../../../shared/workspace-ref'
@@ -54,7 +55,7 @@ interface SectionWriteRequest {
   value: unknown
   options?: WorkspaceStateSetSectionOptions
   waiters: Array<{
-    resolve: () => void
+    resolve: (versions?: SavedConversationVersion[]) => void
     reject: (error: Error) => void
   }>
 }
@@ -229,12 +230,26 @@ export function persistWorkspaceSection(
 
 /** 立即提交写入，并等待此前与本次主进程写入确认。 */
 export function persistWorkspaceSectionNow(
+  section: 'agentConversations',
+  value: unknown,
+  workspaceKey?: string | null,
+  ownerKey?: string | null,
+  options?: WorkspaceStateSetSectionOptions,
+): Promise<SavedConversationVersion[] | void>
+export function persistWorkspaceSectionNow(
   section: WorkspaceStateSection,
   value: unknown,
   workspaceKey?: string | null,
   ownerKey?: string | null,
   options?: WorkspaceStateSetSectionOptions,
-): Promise<void> {
+): Promise<void>
+export function persistWorkspaceSectionNow(
+  section: WorkspaceStateSection,
+  value: unknown,
+  workspaceKey?: string | null,
+  ownerKey?: string | null,
+  options?: WorkspaceStateSetSectionOptions,
+): Promise<SavedConversationVersion[] | void> {
   try {
     if (isWorkspaceStateRestoring()) return Promise.resolve()
     if (typeof window === 'undefined' || !window.cclinkStudio?.workspaceState) {
@@ -255,7 +270,7 @@ export function persistWorkspaceSectionNow(
       error: useWorkspacePersistenceStore.getState().sections[queueKey]?.error ?? null,
     })
 
-    const completion = new Promise<void>((resolve, reject) => {
+    const completion = new Promise<SavedConversationVersion[] | void>((resolve, reject) => {
       const latest = queue.pending.at(-1)
       if (
         latest &&
@@ -363,7 +378,7 @@ async function saveConversationBatch(
 async function executeAgentConversationBatches(
   request: SectionWriteRequest,
   allowDelta = true,
-): Promise<void> {
+): Promise<SavedConversationVersion[]> {
   if (!isBatchableConversationSnapshot(request.value)) {
     const normalizedValue = normalizeWorkspaceStateValue(request.value, request.section)
     const result = request.options
@@ -386,8 +401,9 @@ async function executeAgentConversationBatches(
         result.error || `保存 ${request.section} 失败`,
       )
     }
-    return
+    return result.conversationVersions ?? []
   }
+  const versions: SavedConversationVersion[] = []
 
   const batches = buildConversationSaveBatches(
     request.value,
@@ -444,6 +460,8 @@ async function executeAgentConversationBatches(
           result.error || `保存 ${request.section} 失败`,
         )
       }
+      // One conversation may span batches. Only its final file version matches.
+      versions.push(...(result.conversationVersions ?? []))
     } catch (batchError) {
       if (
         batchError instanceof WorkspaceStatePersistenceError &&
@@ -476,6 +494,7 @@ async function executeAgentConversationBatches(
       Array.from(failedConversationIds),
     )
   }
+  return versions
 }
 
 async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue): Promise<void> {
@@ -484,10 +503,11 @@ async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue
     while (queue.pending.length) {
       const request = queue.pending.shift()!
       queue.current = request
+      let versions: SavedConversationVersion[] | undefined
       try {
         assertWorkspaceWritable(request.workspaceKey, request.ownerKey)
         if (request.section === 'agentConversations') {
-          await executeAgentConversationBatches(request)
+          versions = await executeAgentConversationBatches(request)
         } else {
           const normalizedValue = normalizeWorkspaceStateValue(request.value, request.section)
           const result = request.options
@@ -515,7 +535,8 @@ async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue
           status: queue.pending.length ? 'saving' : 'saved',
           error: null,
         })
-        for (const waiter of request.waiters) waiter.resolve()
+        for (const waiter of request.waiters)
+          waiter.resolve(versions?.length ? versions : undefined)
       } catch (error) {
         const normalizedError =
           error instanceof Error ? error : new Error(`保存 ${request.section} 失败`)
@@ -552,7 +573,7 @@ export async function flushPendingWorkspaceSectionWrites(
     const tail = queue?.pending.at(-1) ?? queue?.current
     if (tail) {
       await new Promise<void>((resolve) => {
-        tail.waiters.push({ resolve, reject: () => resolve() })
+        tail.waiters.push({ resolve: () => resolve(), reject: () => resolve() })
       })
     }
     return

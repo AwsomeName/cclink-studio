@@ -89,6 +89,7 @@ import {
   type AgentRunConfigurationReceipt,
 } from '@shared/agent-role'
 import { workspaceRefKey } from '@shared/workspace-ref'
+import { scopeLegacyConversationId, workspaceRefFromKey } from '../utils/conversation-workspace'
 import {
   getWorkspaceStateOwnerKey,
   isWorkspaceStateRestoring,
@@ -840,6 +841,9 @@ const fileVersions = new WeakMap<
   AgentConversationState,
   { ownerKey: string | null; version: string }
 >()
+// The untouched original of a migrated default chat. The live copy already holds its
+// content, and restore prefers the workspace file, so do not read the original twice.
+const legacyDefaultVersions = new Map<string, string>()
 
 export async function readWorkspaceForSwitch(
   key: string | null,
@@ -859,7 +863,21 @@ export async function readWorkspaceForSwitch(
       continue
     known.push([conversation.id, hint.version])
     retained.set(conversation.id, conversation)
-    if (known.length === 1024) break
+    if (known.length === 1023) break
+  }
+  const legacyVersion = legacyDefaultVersions.get(conversationSaveBucketKey(key, ownerKey))
+  const migrated =
+    useAgentStore.getState().conversations[
+      scopeLegacyConversationId(DEFAULT_CONVERSATION_ID, workspaceRefFromKey(key))
+    ]
+  if (
+    legacyVersion &&
+    migrated &&
+    conversationWorkspaceKey(migrated) === key &&
+    !retained.has(DEFAULT_CONVERSATION_ID)
+  ) {
+    known.push([DEFAULT_CONVERSATION_ID, legacyVersion])
+    retained.set(DEFAULT_CONVERSATION_ID, migrated)
   }
   const api = window.cclinkStudio.workspaceState
   if (!known.length) return api.get(key, ownerKey)
@@ -987,10 +1005,15 @@ function persistConversationCollectionNow(
   )
 
   const tracked = writePromise.then(
-    () => {
+    (saved) => {
       const targetAck = getOrCreateAcknowledgedBucket(bucketKey)
+      const versions = new Map(saved?.map(([id, ...entry]) => [id, entry]))
       for (const [id, ref] of attemptedRefs) {
         targetAck.conversations.set(id, ref)
+        // Queued snapshots may merge: the file must hold this exact revision.
+        const [version, updatedAt] = versions.get(id) ?? []
+        if (version && updatedAt === ref.updatedAt && !ref.loading)
+          fileVersions.set(ref, { ownerKey, version })
       }
       const mutation = options?.conversationHistoryMutation
       if (mutation?.type === 'delete-conversation') {
@@ -3081,6 +3104,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     if (rawSnapshot?.conversations && parsed) {
       const ownerKey = getWorkspaceStateOwnerKey()
       const versions = new Map(options?.versions)
+      const legacyVersion = versions.get(DEFAULT_CONVERSATION_ID)
+      const legacyKey = conversationSaveBucketKey(targetWorkspaceKey, ownerKey)
+      if (legacyVersion) legacyDefaultVersions.set(legacyKey, legacyVersion)
+      else if (options?.versions) legacyDefaultVersions.delete(legacyKey)
       const hydratedIdsForTarget: string[] = []
       const allIdsForTarget: string[] = []
       for (const id of next.conversationOrder) {

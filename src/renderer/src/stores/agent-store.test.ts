@@ -1,3 +1,4 @@
+import { scopeLegacyConversationId } from '../utils/conversation-workspace'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   AGENT_CONVERSATION_STREAMING_SAVE_MS,
@@ -1012,6 +1013,76 @@ describe('useAgentStore', () => {
       await readWorkspaceForSwitch(path, null)
       expect(get).toHaveBeenLastCalledWith(path, null)
       await flushPendingWorkspaceStateWrites()
+    })
+
+    it('skips the original of a migrated default chat only while its copy is live', async () => {
+      const path = '/legacy-return'
+      const workspaceRef = localWorkspaceRef(path)
+      const id = scopeLegacyConversationId('agent-default', workspaceRef)
+      const stored = createAgentConversationState(id, { workspaceRef })
+      const get = vi.fn().mockResolvedValue({ sections: {} })
+      vi.stubGlobal('window', {
+        cclinkStudio: {
+          workspaceState: { get, setSection: vi.fn().mockResolvedValue({ success: true }) },
+        },
+      })
+      beginWorkspaceStateRestore()
+      try {
+        useAgentStore.getState().hydrateFromWorkspaceState(
+          {
+            conversations: { [id]: stored },
+            conversationOrder: [id],
+            activeConversationId: id,
+          },
+          { workspaceRef, merge: true, versions: [['agent-default', 'original']] },
+        )
+      } finally {
+        endWorkspaceStateRestore()
+      }
+      const live = useAgentStore.getState().conversations[id]
+      const section = { conversations: { 'agent-default': { id: 'agent-default' } } }
+      get.mockResolvedValue({
+        sections: { agentConversations: section },
+        conversationFiles: { versions: [], reused: ['agent-default'] },
+      })
+      await readWorkspaceForSwitch(path, null)
+      expect(get).toHaveBeenLastCalledWith(path, null, [['agent-default', 'original']])
+      expect(section.conversations['agent-default']).toBe(live)
+      useAgentStore.setState((state) => {
+        const conversations = { ...state.conversations }
+        delete conversations[id]
+        return { conversations }
+      })
+      await readWorkspaceForSwitch(path, null)
+      expect(get).toHaveBeenLastCalledWith(path, null)
+    })
+
+    it('reuses its own saved revision on return but not a later edit', async () => {
+      const path = '/saved-return'
+      const id = 'saved-history'
+      const get = vi.fn().mockResolvedValue({ sections: {} })
+      const setSection = vi.fn(async (_path, _section, value: any) => ({
+        success: true,
+        conversationVersions: Object.values(value.conversations).map((c: any) => [
+          c.id,
+          'saved',
+          c.updatedAt,
+        ]),
+      }))
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { get, setSection } } })
+      const stored = createAgentConversationState(id, { workspaceRef: localWorkspaceRef(path) })
+      useAgentStore.setState((state) => ({
+        conversations: { ...state.conversations, [id]: stored },
+        conversationOrder: [...state.conversationOrder, id],
+      }))
+      await flushPendingWorkspaceStateWrites()
+      await readWorkspaceForSwitch(path, null)
+      expect(get).toHaveBeenLastCalledWith(path, null, [[id, 'saved']])
+      setSection.mockResolvedValue({ success: true, conversationVersions: [] })
+      useAgentStore.getState().setInput('later', id)
+      await flushPendingWorkspaceStateWrites()
+      await readWorkspaceForSwitch(path, null)
+      expect(get).toHaveBeenLastCalledWith(path, null)
     })
 
     it('把旧版 Skill 展示快照迁移为版本化引用', () => {

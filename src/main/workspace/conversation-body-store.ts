@@ -260,6 +260,9 @@ async function fileVersion(path: string, projectId: string | null): Promise<stri
     .digest('hex')
 }
 
+export const conversationBodyVersion = (dir: string, id: string, projectId: string | null) =>
+  fileVersion(conversationFilePath(dir, id), projectId)
+
 export async function readAllConversations(
   dirPath: string,
   expectedProjectId: string | null,

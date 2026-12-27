@@ -89,6 +89,7 @@ import {
 import {
   assembledCharacterCount,
   deleteConversationBody,
+  conversationBodyVersion,
   readAllConversations,
   readConversationBody,
   writeConversationBody,
@@ -2020,10 +2021,13 @@ export class WorkspaceStateService {
                 ? {
                     known: new Map(
                       known.filter(
-                        ([id]) =>
-                          !isOwnerConversationId(id) &&
-                          id !== 'agent-default' &&
-                          section.conversationOrder.includes(id),
+                        ([id, version]) =>
+                          // The migrated original leaves the index but stays on disk.
+                          (id === 'agent-default' || section.conversationOrder.includes(id)) &&
+                          // Bot sessions can retire without a file change. Reuse one only
+                          // while its session fields are on hand for reconciliation.
+                          (!isOwnerConversationId(id) ||
+                            this.ownerSessionFields.get(id)?.version === version),
                       ),
                     ),
                     versions: [],
@@ -2041,6 +2045,7 @@ export class WorkspaceStateService {
                   ? 'project-primary'
                   : 'fallback'
                 : local.source
+            const readStartedAt = performance.now()
             const assembled = await this.assembleConversationSection(
               local.snapshot.sections.agentConversations,
               convDir,
@@ -2051,8 +2056,20 @@ export class WorkspaceStateService {
                 : undefined,
             )
             const snapshot = withAssembledConversations(projected, assembled)
-            if (reuse && assembled)
+            if (reuse && assembled) {
+              for (const id of reuse.reused)
+                if (isOwnerConversationId(id))
+                  assembled.conversations[id] = { id, ...this.ownerSessionFields.get(id)?.fields }
+              for (const [id, version] of reuse.versions)
+                this.rememberOwnerSession(id, version, assembled.conversations[id])
               snapshot.conversationFiles = { versions: reuse.versions, reused: reuse.reused }
+              reportSlowConversationReread(
+                known!,
+                reuse.reused,
+                Object.keys(assembled.conversations),
+                performance.now() - readStartedAt,
+              )
+            }
             if (diagnoseSelection) {
               if (local.source === 'project-primary' || local.source === 'project-backup') {
                 this.recordRecoveryTrace({
@@ -2105,6 +2122,25 @@ export class WorkspaceStateService {
         })
       }),
     )
+  }
+
+  // Only the fields that reconcileSingleConversation reads, never message bodies.
+  private readonly ownerSessionFields = new Map<
+    string,
+    { version: string; fields: Record<string, unknown> }
+  >()
+
+  private rememberOwnerSession(id: string, version: string, conversation: unknown) {
+    if (!isOwnerConversationId(id) || !isPlainObject(conversation)) return
+    const fields: Record<string, unknown> = {}
+    for (const key of [
+      'sessionId',
+      'sessionCompatibilityFingerprint',
+      'archivedAt',
+      'ownerArchived',
+    ])
+      if (Object.hasOwn(conversation, key)) fields[key] = conversation[key]
+    this.ownerSessionFields.set(id, { version, fields })
   }
 
   // Invalidates the active memory reader without retaining conversation bodies.
@@ -3158,6 +3194,8 @@ export class WorkspaceStateService {
     const previousInvolved: Record<string, Record<string, unknown>> = {}
     const nextInvolved: Record<string, Record<string, unknown>> = {}
     const conversationsToWrite: Record<string, Record<string, unknown>> = {}
+    // Saved exactly as submitted: neither protected history nor a replaced session.
+    const faithful: string[] = []
     let protectedAny = false
 
     for (const [convId, rawNext] of Object.entries(incomingConversations)) {
@@ -3212,6 +3250,7 @@ export class WorkspaceStateService {
       if (currentConv) previousInvolved[convId] = currentConv
 
       let candidateConv: Record<string, unknown>
+      let protectedHistory = false
       if (currentConv && convId !== clearTargetId) {
         const merged = await mergeSingleConversation(
           convId,
@@ -3220,6 +3259,7 @@ export class WorkspaceStateService {
           normalizeRedundantRawText,
         )
         candidateConv = merged.conversation
+        protectedHistory = merged.protected
         if (merged.protected) protectedAny = true
       } else {
         candidateConv = sanitizeIncomingConversation(rawNext).conversation
@@ -3227,6 +3267,13 @@ export class WorkspaceStateService {
 
       const finalConv = this.reconcileSingleConversation(convId, candidateConv, currentConv)
       nextInvolved[convId] = finalConv
+      if (
+        !protectedHistory &&
+        finalConv.updatedAt === rawNext.updatedAt &&
+        (finalConv.sessionId ?? null) === (rawNext.sessionId ?? null) &&
+        (finalConv.archivedAt ?? null) === (rawNext.archivedAt ?? null)
+      )
+        faithful.push(convId)
       if (!currentConv || !isDeepStrictEqual(currentConv, finalConv)) {
         conversationsToWrite[convId] = finalConv
       }
@@ -3287,8 +3334,20 @@ export class WorkspaceStateService {
     const indexChanged = !isDeepStrictEqual(rawCurrentSection, nextIndex)
     const hasBodyWrites = Object.keys(conversationsToWrite).length > 0
 
+    // Still inside the workspace queue, so no other Studio write can intervene.
+    const withVersions = async (snapshot: WorkspaceStateSnapshot) => {
+      const versions: [string, string][] = []
+      for (const id of faithful) {
+        const version = await conversationBodyVersion(convDir, id, projectId)
+        if (!version) continue
+        versions.push([id, version])
+        this.rememberOwnerSession(id, version, nextInvolved[id])
+      }
+      return { ...snapshot, conversationFiles: { versions, reused: [] } }
+    }
+
     if (!hasBodyWrites && !deleteTargetId && !indexChanged) {
-      return snapshotWithPartialConversations(current, nextIndex, nextInvolved)
+      return withVersions(snapshotWithPartialConversations(current, nextIndex, nextInvolved))
     }
     const nextIndexSnapshot = this.withSection(
       current,
@@ -3305,7 +3364,7 @@ export class WorkspaceStateService {
       previousInvolved,
     )
     if (!persisted) {
-      return snapshotWithPartialConversations(current, nextIndex, nextInvolved)
+      return withVersions(snapshotWithPartialConversations(current, nextIndex, nextInvolved))
     }
     const removedIndexedConversation = Boolean(
       deleteTargetId && currentIndex?.conversationOrder.includes(deleteTargetId),
@@ -3322,7 +3381,9 @@ export class WorkspaceStateService {
       persisted.source,
       persisted.deletedFromDisk || removedIndexedConversation,
     )
-    return snapshotWithPartialConversations(finalIndexSnapshot, finalIndex, nextInvolved)
+    const saved = snapshotWithPartialConversations(finalIndexSnapshot, finalIndex, nextInvolved)
+    // A failed project write moves the bodies elsewhere; let the next read find them.
+    return persisted.source === input.source ? withVersions(saved) : saved
   }
 
   /** Keep rollback material outside the rotating central .bak and project tree.
@@ -4588,6 +4649,36 @@ function withAssembledConversations(
   const sections = { ...snapshot.sections }
   delete sections.agentConversations
   return { ...snapshot, sections }
+}
+
+/** Content-free evidence for a slow project return: which kinds of files were read again and why. */
+function reportSlowConversationReread(
+  known: [string, string][],
+  reused: string[],
+  ids: string[],
+  elapsedMs: number,
+) {
+  if (elapsedMs < 200) return
+  const hinted = new Set(known.map(([id]) => id))
+  const kept = new Set(reused)
+  const counts: Record<string, number> = {}
+  for (const id of ids) {
+    if (kept.has(id)) continue
+    const kind = id.startsWith('owner-desk-')
+      ? 'bot-desk'
+      : isOwnerConversationId(id)
+        ? 'bot'
+        : id.startsWith('agent-default')
+          ? 'default'
+          : 'normal'
+    const key = kind + (hinted.has(id) ? ':changed' : ':no-hint')
+    counts[key] = (counts[key] ?? 0) + 1
+  }
+  console.info('[WorkspaceSnapshot] 历史读取较慢', {
+    elapsedMs: Math.round(elapsedMs),
+    reused: reused.length,
+    reread: counts,
+  })
 }
 
 function snapshotWithPartialConversations(

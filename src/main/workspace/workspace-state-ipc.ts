@@ -22,8 +22,29 @@ import { generateBrief } from './workspace-brief-ai'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { WorkspaceBriefSnapshot } from '../../shared/workspace-brief'
-import type { DefaultWorkspaceResult } from '../../shared/ipc/workspace-state'
+import type {
+  DefaultWorkspaceResult,
+  SavedConversationVersion,
+  WorkspaceStateSnapshot,
+} from '../../shared/ipc/workspace-state'
 import type { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
+
+function savedVersions(snapshot: WorkspaceStateSnapshot) {
+  const versions = snapshot?.conversationFiles?.versions
+  if (!versions?.length) return {}
+  const section = snapshot.sections.agentConversations as {
+    conversations: Record<string, { updatedAt?: unknown }>
+  }
+  return {
+    conversationVersions: versions.map(
+      ([id, version]): SavedConversationVersion => [
+        id,
+        version,
+        section.conversations[id]?.updatedAt,
+      ],
+    ),
+  }
+}
 
 export function registerWorkspaceStateIpc(
   workspaceStateService: WorkspaceStateService,
@@ -739,9 +760,10 @@ export function registerWorkspaceStateIpc(
         assertWorkspaceAccess(sender.id, workspace)
         if (options && chunk.offset + chunk.data.byteLength !== chunk.totalBytes)
           throw Error('仅最后一块可携带会话操作')
-        return await chunks.receive({ sender, workspace, owner }, chunk, async (value) => {
+        let saved: WorkspaceStateSnapshot | undefined
+        const reply = await chunks.receive({ sender, workspace, owner }, chunk, async (value) => {
           assertWorkspaceAccess(sender.id, workspace)
-          await workspaceStateService.setSection(
+          saved = await workspaceStateService.setSection(
             workspace,
             'agentConversations',
             value,
@@ -749,6 +771,7 @@ export function registerWorkspaceStateIpc(
             options,
           )
         })
+        return saved ? { ...reply, ...savedVersions(saved) } : reply
       } catch (error) {
         return {
           success: false,
@@ -776,7 +799,9 @@ export function registerWorkspaceStateIpc(
         const snapshot = options
           ? await workspaceStateService.setSection(workspaceKey, section, value, ownerKey, options)
           : await workspaceStateService.setSection(workspaceKey, section, value, ownerKey)
-        return section === 'agentConversations' ? { success: true } : { success: true, snapshot }
+        return section === 'agentConversations'
+          ? { success: true, ...savedVersions(snapshot) }
+          : { success: true, snapshot }
       } catch (error: unknown) {
         return {
           success: false,
