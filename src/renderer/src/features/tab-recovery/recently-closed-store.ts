@@ -13,6 +13,8 @@ import {
 } from './recently-closed-model'
 
 interface RecentlyClosedState {
+  /** 恢复过程仅在本窗口有效，不写入历史。 */
+  restoring: ReadonlySet<string>
   /** 当前记录所属项目；远程和未归档仅保存本机外部标签。 */
   workspaceKey: string | null
   /** 最新的批次在前。 */
@@ -43,6 +45,7 @@ function release(
 
 /** 最近关闭记录的唯一所有者；随项目切换整体替换，写入项目工作台状态。 */
 export const useRecentlyClosedStore = create<RecentlyClosedState>((set, get) => ({
+  restoring: new Set(),
   workspaceKey: null,
   batches: [],
   unseen: false,

@@ -6,8 +6,9 @@ import { openLocalFile } from '../local-browse/open-local-path'
 import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { createBrowserTabView } from '../browser/create-browser-tab-view'
 import { useBrowserStore } from '../../stores/browser-store'
-import { belongsToWorkspace, useTabStore } from '../../stores/tab-store'
+import { belongsToWorkspace, generateTabId, useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
 import { reconcileTerminalRuntimeStatuses } from '../../utils/workspace-runtime'
@@ -42,6 +43,7 @@ export interface TabCloseCapture {
   workspaceKey: string | null
   activeTabIdBefore: string | null
   entries: Map<string, ClosedTabEntry>
+  restoring: ReadonlySet<string>
   /** 不进入最近关闭的 Tab 类型计数，只用于诊断。 */
   skipped: number
 }
@@ -80,6 +82,7 @@ export function captureTabsBeforeClose(tabIds: string[], reason: TabCloseReason)
     workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
     activeTabIdBefore: activeTabId,
     entries,
+    restoring: useRecentlyClosedStore.getState().restoring,
     skipped,
   }
 }
@@ -90,7 +93,10 @@ function isStillOpen(tabId: string): boolean {
 
 /** 关闭流程结束后写入最近关闭；批量关闭写诊断并给出撤销提示。 */
 export function recordClosedTabs(capture: TabCloseCapture, requestedCount: number): boolean {
-  const closed = [...capture.entries.values()].filter((entry) => !isStillOpen(entry.id))
+  // 关闭创建中的空壳也要保留登录环境，但应只保留原记录，避免多一次撤销。
+  const closed = [...capture.entries.values()].filter(
+    (entry) => !capture.restoring.has(entry.id) && !isStillOpen(entry.id),
+  )
   if (capture.reason !== 'close') {
     const count = (kind: ReturnType<typeof closedEntryKind>): number =>
       closed.filter((entry) => closedEntryKind(entry) === kind).length
@@ -179,46 +185,49 @@ async function openBrowserEntry(
   if (draftId || accountId) {
     // A closed entry is a historical reference. Its draft may have been promoted
     // in another tab, even across a restart. Never replace it with the site default.
-    if (!entry.browserProfile || (draftId && accountId)) return null
+    if (!entry.browserProfile || (draftId && accountId)) throw Error('原网页登录环境记录不完整')
     const workspaceRef = context.workspaceRef
     const api = window.cclinkStudio.webResources
     let savedId = accountId
     if (draftId) {
       const result = await api.resolveSiteLogin({ workspaceRef, restoreDraftId: draftId })
-      if (
-        !result.success ||
-        result.data.kind === 'choose' ||
-        result.data.browserProfileId !== entry.browserProfile
-      )
-        return null
+      if (!result.success) throw Error(result.error.message || '无法核验原网页登录环境')
+      if (result.data.kind === 'choose' || result.data.browserProfileId !== entry.browserProfile)
+        throw Error('原网页登录环境不匹配')
       if (result.data.kind === 'account') savedId = result.data.accountId
-      else if (result.data.draftId !== draftId) return null
+      else if (result.data.draftId !== draftId) throw Error('原网页登录环境不匹配')
     } else if (accountId) {
       const result = await api.resolveLaunch({ workspaceRef, accountId })
+      if (!result.success) throw Error(result.error.message || '无法核验原网页登录环境')
       if (
-        !result.success ||
         result.data.browserProfileId !== entry.browserProfile ||
         result.data.webResourceRef.accountId !== accountId
       )
-        return null
+        throw Error('登记账号或登录环境不匹配')
     }
-    if (!context.current()) return null
-    tabStore.openTab({
-      ...common,
+    if (!context.current() || !entry.url) return null
+    const id = generateTabId()
+    const accepted = tabStore.adoptBrowserRuntimeTab({
+      id,
+      title: entry.title,
+      initialUrl: entry.url,
+      workspaceRef,
+      activate: false,
       browserProfile: entry.browserProfile,
       ...(savedId
         ? { webResourceRef: { accountId: savedId } }
         : { webResourceDraftRef: { draftId: draftId! } }),
-      forceNew: true,
     })
-    return activeTabId()
+    return accepted ? id : null
   }
   if (!entry.filePath) {
     const result = await openDefaultBrowserTab(context.workspaceRef, {
       initialUrl: entry.url,
       title: entry.title,
       reuseSiteLogin: true,
+      background: true,
     })
+    if (!result.tabId && result.error) throw Error(result.error)
     return result.tabId
   }
   tabStore.openTab(common)
@@ -294,31 +303,55 @@ async function openEntry(entry: ClosedTabEntry, context: RestoreContext): Promis
 export interface RestoreResult {
   restored: number
   missing: number
+  /** 单条恢复成功时返回新 ID，调用方不能从当前选中项反推。 */
+  tabId?: string
+}
+
+export function canRestoreBatch(
+  batch: ClosedTabBatch | null | undefined,
+  workspaceRef: WorkspaceRef,
+  historyKey: string | null,
+  scope?: string,
+): batch is ClosedTabBatch {
+  return (
+    !!batch &&
+    scope === undefined &&
+    workspaceRefKey(workspaceRef) === historyKey &&
+    (workspaceRef.kind === 'local' || isLocalFileBatch(batch))
+  )
+}
+
+function markRestoring(ids: string[], busy: boolean): void {
+  useRecentlyClosedStore.setState((state) => {
+    const restoring = new Set(state.restoring)
+    for (const id of ids) {
+      if (busy) restoring.add(id)
+      else restoring.delete(id)
+    }
+    return { restoring }
+  })
 }
 
 /** 恢复整批（或其中若干条），按原位置插回并回到关闭前的 Tab。 */
 export async function restoreClosedBatch(
   batchId: string,
   entryIds?: string[],
+  shouldFocus: () => boolean = () => true,
 ): Promise<RestoreResult> {
   const store = useRecentlyClosedStore.getState()
   const batch = store.batches.find((candidate) => candidate.id === batchId)
   const workspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
-  if (
-    useTabStore.getState().tabScope !== undefined ||
-    !batch ||
-    (workspaceRef.kind !== 'local' && !isLocalFileBatch(batch)) ||
-    workspaceRefKey(workspaceRef) !== store.workspaceKey
-  ) {
+  if (!canRestoreBatch(batch, workspaceRef, store.workspaceKey, useTabStore.getState().tabScope)) {
     return { restored: 0, missing: 0 }
   }
   const wanted = entryIds ? new Set(entryIds) : null
   const entries = batch.entries.filter(
-    (entry) => (!wanted || wanted.has(entry.id)) && !restoring.has(`${batch.id}:${entry.id}`),
+    (entry) => (!wanted || wanted.has(entry.id)) && !store.restoring.has(entry.id),
   )
   if (entries.length === 0) return { restored: 0, missing: 0 }
   // 连点时不重复恢复；记录在 Tab 打开后才移除，期间登录环境一直被记录保留着。
-  for (const entry of entries) restoring.add(`${batch.id}:${entry.id}`)
+  const ids = entries.map((entry) => entry.id)
+  markRestoring(ids, true)
   // Retain failed browser references for retry. Removing the last reference
   // would otherwise trigger cleanup during a transient service outage.
   const target = captureActiveWorkspaceTarget()
@@ -332,7 +365,7 @@ export async function restoreClosedBatch(
   }
   const consumed = new Set<string>()
   try {
-    return await restoreEntries(batch, entries, context, consumed)
+    return await restoreEntries(batch, entries, context, consumed, shouldFocus)
   } finally {
     if (
       context.current() &&
@@ -340,19 +373,66 @@ export async function restoreClosedBatch(
       useRecentlyClosedStore.getState().workspaceKey === store.workspaceKey
     )
       useRecentlyClosedStore.getState().remove(batch.id, [...consumed])
-    for (const entry of entries) restoring.delete(`${batch.id}:${entry.id}`)
+    markRestoring(ids, false)
   }
 }
 
-const restoring = new Set<string>()
+// 只为这次要显示的网页创建原生视图。其他网页在首次激活时由工作台创建。
+async function prepareRestoredView(tabId: string, context: RestoreContext): Promise<void> {
+  const tab = useTabStore.getState().tabs.find((t) => t.id === tabId)
+  if (!tab) throw Error('恢复中的网页已关闭')
+  if (tab.type !== 'browser' || useBrowserStore.getState().tabs[tabId]?.ready) return
+  const key = workspaceRefKey(context.workspaceRef)
+  const check = () => {
+    if (!context.current()) throw Error('恢复期间项目已切换')
+    if (!isStillOpen(tabId)) throw Error('恢复中的网页已关闭')
+  }
+  let timer: ReturnType<typeof setTimeout>
+  const abort = new AbortController()
+  const cancelIfStale = () => {
+    if (!context.current() || !isStillOpen(tabId)) abort.abort()
+  }
+  markRestoring([tabId], true)
+  const offWorkspace = useWorkspaceStore.subscribe(cancelIfStale)
+  const offTab = useTabStore.subscribe(cancelIfStale)
+  const cancelled = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Error('创建网页视图超时，请重试')), 10000)
+    abort.signal.onabort = () => reject(Error('恢复期间项目已切换或网页已关闭'))
+  })
+  try {
+    await Promise.race([
+      createBrowserTabView(tab, useWorkspaceStore.getState().generation, key).then(() => {
+        // 取消或超时后，主进程可能才创建好视图，早先的 reconcile 已经错过了它。
+        if (!isStillOpen(tabId)) return window.cclinkStudio.browser.destroyView(tabId)
+      }),
+      cancelled,
+    ])
+    check()
+    const identity = await Promise.race([
+      window.cclinkStudio.browser.getRuntimeIdentity(tabId),
+      cancelled,
+    ])
+    check()
+    if (identity?.tabId !== tabId || identity.workspaceKey !== key)
+      throw Error('未能创建原网页视图')
+    useBrowserStore.getState().setReady(tabId)
+  } finally {
+    clearTimeout(timer!)
+    offWorkspace()
+    offTab()
+    markRestoring([tabId], false)
+  }
+}
 
 async function restoreEntries(
   batch: ClosedTabBatch,
   entries: ClosedTabEntry[],
   context: RestoreContext,
   consumed: Set<string>,
+  shouldFocus: () => boolean,
 ): Promise<RestoreResult> {
   const reopened = new Map<string, string>()
+  const reasons = new Set<string>()
   let missing = 0
   for (const entry of entries) {
     if (!context.current()) break
@@ -367,9 +447,14 @@ async function restoreEntries(
       reopened.set(entry.id, tabId)
       const tabStore = useTabStore.getState()
       if (entry.pinned) tabStore.setTabPinned(tabId, true)
-      tabStore.placeTabAt(tabId, entry.index)
+      // 还留在同批历史里的左侧标签没有占位。之后逐条找回时会自然向右推移。
+      const absent = batch.entries.filter(
+        (other) => other.index < entry.index && !consumed.has(other.id),
+      )
+      tabStore.placeTabAt(tabId, entry.index - absent.length)
     } catch (error) {
       missing += 1
+      if (error instanceof Error) reasons.add(error.message)
       recordRendererDiagnosticLog('warn', [
         '[TabClose] 恢复单个 Tab 失败',
         { tabType: entry.tabType, message: error instanceof Error ? error.message : String(error) },
@@ -377,10 +462,25 @@ async function restoreEntries(
     }
   }
   if (!context.current()) return { restored: reopened.size, missing }
-  const focus =
-    (batch.activeTabIdBefore && reopened.get(batch.activeTabIdBefore)) ??
-    [...reopened.values()].at(-1)
-  if (focus) useTabStore.getState().activateTab(focus)
+  const selected =
+    batch.activeTabIdBefore && reopened.has(batch.activeTabIdBefore)
+      ? batch.activeTabIdBefore
+      : [...reopened.keys()].at(-1)
+  const focus = selected && reopened.get(selected)
+  if (selected && focus && shouldFocus()) {
+    try {
+      await prepareRestoredView(focus, context)
+      if (context.current() && shouldFocus()) useTabStore.getState().activateTab(focus)
+    } catch (error) {
+      reopened.delete(selected)
+      consumed.delete(selected)
+      missing++
+      reasons.add(error instanceof Error ? error.message : String(error))
+      if (isStillOpen(focus)) useTabStore.getState().closeTab(focus)
+      useBrowserStore.getState().removeTab(focus)
+    }
+  }
+  if (!context.current()) return { restored: 0, missing: 0 }
   recordRendererDiagnosticLog('info', [
     '[TabClose] restore',
     { reason: batch.reason, requested: entries.length, restored: reopened.size, missing },
@@ -389,11 +489,15 @@ async function restoreEntries(
     useToastStore
       .getState()
       .show(
-        `已恢复 ${reopened.size} 个 Tab，${missing} 个无法恢复（文件已不存在或打开失败）`,
+        `已恢复 ${reopened.size} 个 Tab，${missing} 个无法恢复（${[...reasons].join('；') || '文件已不存在或打开失败'}）`,
         'error',
       )
   }
-  return { restored: reopened.size, missing }
+  return {
+    restored: reopened.size,
+    missing,
+    ...(entries.length === 1 && reopened.size ? { tabId: focus || undefined } : {}),
+  }
 }
 
 /** ⌘⇧T：恢复最近一次关闭（整批或单个）。 */
@@ -404,10 +508,13 @@ export async function reopenLastClosedTabs(): Promise<RestoreResult> {
 }
 
 /** 按关闭前的 Tab ID 单独恢复一个 Tab，不影响同批关闭的其他 Tab。 */
-export async function restoreClosedTab(tabId: string): Promise<RestoreResult> {
+export async function restoreClosedTab(
+  tabId: string,
+  shouldFocus?: () => boolean,
+): Promise<RestoreResult> {
   const batch = findClosedTabBatch(useRecentlyClosedStore.getState().batches, tabId)
   if (!batch) return { restored: 0, missing: 0 }
-  return restoreClosedBatch(batch.id, [tabId])
+  return restoreClosedBatch(batch.id, [tabId], shouldFocus)
 }
 
 export function hasRecentlyClosedTabs(): boolean {

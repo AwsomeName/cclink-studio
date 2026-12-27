@@ -5,6 +5,9 @@ const FINAL_TASK_STATUSES = new Set<BrowserTaskRun['status']>(['completed', 'fai
 
 interface BrowserTaskState {
   tasks: Record<string, BrowserTaskRun>
+  /** 与手动关闭分开，后到的同轮中断仍需显示重试。 */
+  restoredTaskIds: ReadonlySet<string>
+  markRestored: (taskId: string) => void
   actionLogs: Record<string, BrowserActionLog[]>
   upsertTask: (task: BrowserTaskRun) => void
   upsertActionLog: (log: BrowserActionLog) => void
@@ -14,6 +17,11 @@ interface BrowserTaskState {
 
 export const useBrowserTaskStore = create<BrowserTaskState>((set, get) => ({
   tasks: {},
+  restoredTaskIds: new Set(),
+  markRestored: (taskId) =>
+    set((state) => ({
+      restoredTaskIds: new Set([...state.restoredTaskIds, taskId].slice(-200)),
+    })),
   actionLogs: {},
 
   upsertTask: (task) =>

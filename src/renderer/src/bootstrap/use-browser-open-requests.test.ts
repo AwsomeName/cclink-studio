@@ -36,6 +36,12 @@ beforeEach(() => {
       workspaceState: { setSection: vi.fn().mockResolvedValue({ success: true }) },
       webResources: { beginDraft, acknowledgeAgentLaunch: vi.fn() },
       browser: {
+        createView: vi.fn().mockResolvedValue(undefined),
+        getRuntimeIdentity: async (tabId: string) => ({
+          tabId,
+          workspaceKey: workspaceRef.path,
+          runtimeGeneration: 1,
+        }),
         beginPopupAdoption: vi.fn().mockResolvedValue(undefined),
         acceptPopup: vi.fn().mockResolvedValue(undefined),
         rejectPopup: vi.fn().mockResolvedValue(undefined),
@@ -959,7 +965,7 @@ describe('browser popup projection', () => {
     expect(useRecentlyClosedStore.getState().batches).toMatchObject([
       { entries: [{ id: tabId, url, title: 'Detail', webResourceRef: account.webResourceRef }] },
     ])
-    expect(await reopenLastClosedTabs()).toEqual({ restored: 1, missing: 0 })
+    expect(await reopenLastClosedTabs()).toMatchObject({ restored: 1, missing: 0 })
     expect(resolveLaunch).toHaveBeenCalledWith({ workspaceRef, accountId: 'account-a' })
     expect(useTabStore.getState().tabs).toHaveLength(2)
     expect(useTabStore.getState().getActiveTab()).toMatchObject({ initialUrl: url, ...account })

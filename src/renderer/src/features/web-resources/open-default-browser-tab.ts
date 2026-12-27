@@ -1,6 +1,6 @@
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useBrowserStore } from '../../stores/browser-store'
-import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
+import { currentTabWorkspace, generateTabId, useTabStore } from '../../stores/tab-store'
 import { chooseSiteAccount } from '@shared/web-resources/choose-site-account'
 import { useToastStore } from '../../components/common/Toast'
 import { getBrowserTabMode } from '../browser/browser-tab-mode'
@@ -25,6 +25,8 @@ export interface OpenDefaultBrowserTabOptions {
   title?: string
   /** 来自 BrowserManager 的可见新页请求，不能由工具参数指定。 */
   newTabId?: string
+  /** 恢复时由整批结果决定最终激活的网页。 */
+  background?: boolean
   reuseSiteLogin?: boolean
   blankTabId?: string
   /** 仅在用户仍停留在发起连接的标签时打开应用。 */
@@ -169,6 +171,7 @@ async function openBrowserTab(
     ...fields,
   }
   const store = useTabStore.getState()
+  const newTabId = options.newTabId ?? (options.background ? generateTabId() : undefined)
   if (
     !current() ||
     (blankId &&
@@ -176,8 +179,7 @@ async function openBrowserTab(
         store.tabs.find((t) => t.id === blankId)?.webResourceDraftRef?.draftId !== blankDraftId ||
         (useBrowserStore.getState().tabs[blankId]?.url || blank?.initialUrl) !==
           EMPTY_BROWSER_TAB_URL)) ||
-    (options.newTabId &&
-      !store.adoptBrowserRuntimeTab({ ...tab, id: options.newTabId, activate: false }))
+    (newTabId && !store.adoptBrowserRuntimeTab({ ...tab, id: newTabId, activate: false }))
   ) {
     if (ownedDraft) discardUnopened(workspaceRef, ownedDraft)
     return stale
@@ -187,7 +189,7 @@ async function openBrowserTab(
       useToastStore.getState().show('未能共享登录，继续使用当前标签的登录环境', 'warning')
     return { tabId: blankId, saveable: true }
   }
-  if (!options.newTabId)
+  if (!newTabId)
     store.openTab({
       ...tab,
       type: 'browser',
@@ -195,7 +197,7 @@ async function openBrowserTab(
       forceNew: true,
       ...(options.fromGlobalSearch ? { fromGlobalSearch: true } : {}),
     })
-  const tabId = options.newTabId ?? useTabStore.getState().activeTabId
+  const tabId = newTabId ?? useTabStore.getState().activeTabId
   if (!tabId) throw new Error('浏览器 Tab 创建失败')
   return 'browserSaveError' in fields && fields.browserSaveError
     ? { tabId, saveable: false, error: fields.browserSaveError }

@@ -1,3 +1,4 @@
+import { createBrowserTabView } from '../../features/browser/create-browser-tab-view'
 import { useEffect, useMemo, useRef } from 'react'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useBrowserStore } from '../../stores/browser-store'
@@ -117,23 +118,7 @@ export function useBrowserViewLifecycle(
           await ensureBrowserTabBinding(activeTabId, currentTab.workspaceRef)
           return
         }
-        const initialUrl = currentTab.initialUrl
-        const state = ensureBrowserTab(activeTabId, initialUrl)
-        const restore = currentTab?.restore ?? {
-          viewMode: state.viewMode,
-          zoomMode: state.zoomMode,
-          manualZoom: state.zoomFactor,
-          history: state.history,
-          historyIndex: state.historyIndex,
-        }
-
-        await window.cclinkStudio.browser.createView(activeTabId, state.url, {
-          generation,
-          ...(restore ? { restore } : {}),
-          ...(currentTab.localExternal ? { localHtmlPath: currentTab.filePath } : {}),
-          profileId: currentTab?.browserProfile ?? null,
-          workspaceKey: activeWorkspaceKey,
-        })
+        await createBrowserTabView(currentTab, generation, activeWorkspaceKey)
         if (cancelled) return
         setBrowserTabReady(activeTabId)
         await window.cclinkStudio.browser.reconcileViews({

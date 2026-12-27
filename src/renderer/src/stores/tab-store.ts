@@ -61,8 +61,8 @@ export function remoteFileTabWithin(
 let nextId = 1
 const DEFAULT_TABS: Tab[] = []
 
-/** 生成唯一 Tab ID */
-function generateTabId(): string {
+/** 生成唯一 Tab ID，包括需要延迟激活的网页。 */
+export function generateTabId(): string {
   return `tab-${nextId++}-${Date.now()}`
 }
 
@@ -513,7 +513,7 @@ interface TabState {
   clearAddressFocusRequest: (tabId?: string) => void
   /** 打开新 Tab */
   openTab: (options: OpenTabOptions) => void
-  /** 接纳主进程已经创建的 Browser runtime；ID 由 BrowserManager 唯一分配。 */
+  /** 按已分配的 ID 接纳网页，允许先登记后台 Tab，再激活。 */
   adoptBrowserRuntimeTab: (options: {
     id: string
     title: string

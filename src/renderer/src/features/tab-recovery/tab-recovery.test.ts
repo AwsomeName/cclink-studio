@@ -57,6 +57,15 @@ beforeEach(() => {
   cancelDraft = vi.fn().mockResolvedValue({ success: true, data: { cleaned: true } })
   vi.stubGlobal('window', {
     cclinkStudio: {
+      browser: {
+        createView: vi.fn().mockResolvedValue(undefined),
+        destroyView: vi.fn().mockResolvedValue(undefined),
+        getRuntimeIdentity: async (tabId: string) => ({
+          tabId,
+          workspaceKey: WORKSPACE.path,
+          runtimeGeneration: 1,
+        }),
+      },
       dialog: { showMessageBox: vi.fn().mockResolvedValue({ response: 0 }) },
       fs: {
         stat: vi.fn(async (path: string) => {
@@ -184,7 +193,7 @@ describe('批量关闭后的撤销与恢复', () => {
 
   it('restores one page by its closed tab id with its address and login environment', async () => {
     await closeTabsWithDraftPolicy(['jlc-1', 'jlc-2'], 'close-right')
-    expect(await restoreClosedTab('jlc-2')).toEqual({ restored: 1, missing: 0 })
+    expect(await restoreClosedTab('jlc-2')).toMatchObject({ restored: 1, missing: 0 })
 
     expect(useTabStore.getState().getActiveTab()).toMatchObject({
       initialUrl: 'https://member.jlc.com/',
@@ -244,7 +253,7 @@ describe('批量关闭后的撤销与恢复', () => {
       ['jlc-1'],
     ])
     for (const url of [detailUrl, 'https://www.jlc.com/newOrder/']) {
-      expect(await reopenLastClosedTabs()).toEqual({ restored: 1, missing: 0 })
+      expect(await reopenLastClosedTabs()).toMatchObject({ restored: 1, missing: 0 })
       expect(useTabStore.getState().getActiveTab()?.initialUrl).toBe(url)
     }
     expect(cancelDraft).not.toHaveBeenCalled()
@@ -280,7 +289,7 @@ describe('批量关闭后的撤销与恢复', () => {
 
     const result = await reopenLastClosedTabs()
 
-    expect(result).toEqual({ restored: 1, missing: 1 })
+    expect(result).toMatchObject({ restored: 1, missing: 1 })
     expect(useTabStore.getState().tabs.some((tab) => tab.filePath === '/ws/a.md')).toBe(false)
     expect(useToastStore.getState().type).toBe('error')
   })
@@ -404,7 +413,7 @@ it('restores a closed peer with the saved account and the original URL after pro
     success: true,
     data: { kind: 'account', accountId: 'account-jlc', browserProfileId: binding.browserProfile },
   })
-  expect(await reopenLastClosedTabs()).toEqual({ restored: 1, missing: 0 })
+  expect(await reopenLastClosedTabs()).toMatchObject({ restored: 1, missing: 0 })
   expect(useTabStore.getState().getActiveTab()).toMatchObject({
     ...binding,
     initialUrl: 'https://www.jlc.com/newOrder/',
@@ -455,7 +464,7 @@ it.each(['global', 'remote'] as const)(
     }
     useTabStore.setState({ tabs: [tab], activeTabId: tab.id })
     expect(await closeTabWithDraftPolicy(tab.id)).toBe(true)
-    expect(await reopenLastClosedTabs()).toEqual({ restored: 1, missing: 0 })
+    expect(await reopenLastClosedTabs()).toMatchObject({ restored: 1, missing: 0 })
     expect(useTabStore.getState().getActiveTab()).toMatchObject({
       type: 'folder-browser',
       folderBrowser: { path: '/docs' },
@@ -489,3 +498,60 @@ it.each([true, false])(
     expect(tabs.tabs.filter((t) => t.filePath === filePath)).toHaveLength(keepPreview ? 2 : 1)
   },
 )
+
+it.each([
+  ['jlc-2', 'doc', 'jlc-1'],
+  ['doc', 'jlc-1', 'jlc-2'],
+])(
+  'preserves the position relative to the surviving tab starting with %s',
+  async (one, two, three) => {
+    const order = () => useTabStore.getState().tabs.map((t) => t.title)
+    const original = order()
+    await closeTabsWithDraftPolicy(['jlc-2', 'doc', 'jlc-1'], 'close-others')
+    const [batch] = useRecentlyClosedStore.getState().batches
+    await restoreClosedTab(one)
+    expect(order()).toEqual(original.filter((title) => title !== two && title !== three))
+    await restoreClosedBatch(batch.id, [two])
+    expect(order()).toEqual(original.filter((title) => title !== three))
+    await restoreClosedBatch(batch.id)
+    expect(order()).toEqual(original)
+  },
+)
+
+it('creates only the selected view for batch undo, without waiting for background pages', async () => {
+  await closeTabsWithDraftPolicy(['jlc-1', 'doc', 'jlc-2'])
+  expect(await reopenLastClosedTabs()).toEqual({ restored: 3, missing: 0 })
+  expect(window.cclinkStudio.browser.createView).toHaveBeenCalledTimes(1)
+  expect(window.cclinkStudio.browser.createView).toHaveBeenCalledWith(
+    useTabStore.getState().activeTabId,
+    'https://member.jlc.com/',
+    expect.anything(),
+  )
+})
+
+it.each(['timeout', 'close', 'switch'])('stops waiting for view creation on %s', async (reason) => {
+  await closeTabWithDraftPolicy('jlc-2')
+  let finish!: () => void
+  vi.mocked(window.cclinkStudio.browser.createView).mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+  )
+  const pending = restoreClosedTab('jlc-2')
+  await vi.advanceTimersByTimeAsync(0)
+  const tab = useTabStore.getState().tabs.find((t) => t.title === 'jlc-2')!
+  expect(tab).toBeDefined()
+  if (reason === 'timeout') await vi.advanceTimersByTimeAsync(11000)
+  if (reason === 'close') await closeTabWithDraftPolicy(tab.id)
+  if (reason === 'switch')
+    useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/elsewhere' })
+  expect((await pending).restored).toBe(0)
+  expect(useTabStore.getState().tabs.some((t) => t.id === tab.id)).toBe(false)
+  expect(useRecentlyClosedStore.getState().batches[0].entries[0].id).toBe('jlc-2')
+  expect(useRecentlyClosedStore.getState().batches).toHaveLength(1)
+  expect(useRecentlyClosedStore.getState().restoring.size).toBe(0)
+  finish()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(window.cclinkStudio.browser.destroyView).toHaveBeenCalledWith(tab.id)
+})
