@@ -9,6 +9,14 @@
   --titlebar-label: #adb7c6;
   --titlebar-icon: #8996a9;
   --titlebar-accent: #76bbff;
+  --remote-host-blue: #80afff;
+  --remote-host-amber: #efca58;
+  --remote-host-violet: #c5a0ff;
+  --remote-host-mint: #54d5aa;
+  --remote-host-pink: #f391c4;
+  --remote-host-cyan: #53cee9;
+  --remote-host-orange: #ffa16c;
+  --remote-host-lime: #b2d466;
   --bg-activitybar: #333333;
   --bg-sidebar: #252526;
   --bg-workbench: #1e1e1e;
@@ -202,7 +210,7 @@
 .cclink-directory-list > button:hover {
   background: var(--bg-hover);
 }
-.cclink-server-list > button > span:nth-child(2) {
+.cclink-server-info {
   display: flex;
   min-width: 0;
   flex: 1;
@@ -251,6 +259,14 @@
   --titlebar-label: #34445c;
   --titlebar-icon: #516179;
   --titlebar-accent: #145ca5;
+  --remote-host-blue: #225ac0;
+  --remote-host-amber: #896000;
+  --remote-host-violet: #7742bd;
+  --remote-host-mint: #007553;
+  --remote-host-pink: #ad316e;
+  --remote-host-cyan: #006c88;
+  --remote-host-orange: #b3470a;
+  --remote-host-lime: #526d08;
   --bg-activitybar: #f3f3f3;
   --bg-sidebar: #f3f3f3;
   --bg-workbench: #ffffff;

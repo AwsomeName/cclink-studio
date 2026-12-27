@@ -2,6 +2,7 @@ import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
 import { useEffect, useRef, useState } from 'react'
+import { RemoteHostIcon } from '../common/RemoteHostIcon'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import type { Tone } from './compute-slots/compute-slots-view'
 import './compute-slots/compute-slots.css'
@@ -101,6 +102,7 @@ export function HostCard({
     <section ref={root} className="cs-node cs-host" aria-label={name}>
       <header className="cs-node-head">
         <div className="cs-node-title">
+          <RemoteHostIcon host={{ transport, endpointId: machineId }} size={15} />
           <strong>{name}</strong>
           {tags.map((tag) => (
             <span key={tag.label} className={`cs-badge ${tag.className ?? ''}`}>

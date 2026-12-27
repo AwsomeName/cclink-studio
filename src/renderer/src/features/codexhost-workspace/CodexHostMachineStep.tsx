@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import type { CodexHostMachine } from '@shared/codexhost-workspace'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { RemoteHostIcon } from '../../components/common/RemoteHostIcon'
 import { IconChevronRight, IconClose, IconMonitor } from '../../components/common/Icons'
 import {
   cleanMachineDisplayName,
@@ -94,6 +95,12 @@ export function CodexHostMachineStep({
           <div className="chs-picker-body">
             <div className="chs-picker-machine-list">
               {machines.map((item) => {
+                const hostIcon = (
+                  <RemoteHostIcon
+                    host={{ transport: 'codexhost', endpointId: item.id }}
+                    size={15}
+                  />
+                )
                 const cleanName = cleanMachineDisplayName(item.name)
                 const originLabel = formatOriginLabel(item.originKind, 'card')
                 const probe = probes[item.id] ?? { kind: 'probing' }
@@ -119,7 +126,7 @@ export function CodexHostMachineStep({
                     >
                       <div className="chs-picker-machine-top">
                         <span className="chs-picker-machine-name">
-                          <IconMonitor size={15} />
+                          {hostIcon}
                           <strong>{cleanName}</strong>
                         </span>
                         <span className={`chs-picker-pill ${isOnline ? 'online' : 'warn'}`}>
@@ -147,7 +154,7 @@ export function CodexHostMachineStep({
                   <div key={item.id} className="chs-picker-machine-card" title={titleAttr}>
                     <div className="chs-picker-machine-top">
                       <span className="chs-picker-machine-name">
-                        <IconMonitor size={15} />
+                        {hostIcon}
                         <strong>{cleanName}</strong>
                       </span>
                       <div className="chs-picker-machine-actions">

@@ -2,6 +2,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 import { remoteWorkspaceRef } from '@shared/workspace-ref'
+import { remoteHostColor } from '../common/RemoteHostIcon'
 import { CodexHostTerminalInfo } from './CodexHostTerminalInfo'
 
 const ref = remoteWorkspaceRef(
@@ -20,6 +21,7 @@ it.each([
     <CodexHostTerminalInfo workspaceRef={ref} path="/repo" access={access} />,
   )
   expect(html).toContain('CodexHost · Dev Mac')
+  expect(html).toContain(`color:${remoteHostColor(ref)}`)
   expect(html).toContain('/repo')
   expect(html).toContain(`>${label}</span>`)
 })

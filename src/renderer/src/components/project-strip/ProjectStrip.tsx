@@ -24,13 +24,12 @@ import {
   IconBookmark,
   IconBuilding,
   IconChevronDown,
-  IconCloud,
-  IconMonitor,
   IconHome,
   IconPlus,
   IconHosts,
   IconProjects,
 } from '../common/Icons'
+import { RemoteHostIcon } from '../common/RemoteHostIcon'
 import { useToastStore } from '../common/Toast'
 import {
   buildKeyboardContextMenuInput,
@@ -495,14 +494,10 @@ export function ProjectStrip({
                   }}
                   onDragEnd={finishDrag}
                 >
-                  {pinned ? (
+                  {remote ? (
+                    <RemoteHostIcon host={ref} pinned={pinned} size={13} />
+                  ) : pinned ? (
                     <IconBookmark size={13} />
-                  ) : remote ? (
-                    ref.transport === 'codexhost' ? (
-                      <IconMonitor size={13} />
-                    ) : (
-                      <IconCloud size={13} />
-                    )
                   ) : null}
                   {!remote && appPaths.has(path) && (
                     <span title="项目应用">
@@ -611,11 +606,7 @@ export function ProjectStrip({
                           disabled={workspaceBusy}
                           onClick={() => void openHistoryRemoteProject(ref)}
                         >
-                          {ref.transport === 'codexhost' ? (
-                            <IconMonitor size={14} />
-                          ) : (
-                            <IconCloud size={14} />
-                          )}
+                          <RemoteHostIcon host={ref} size={14} />
                           <span className="project-history-item-main">
                             <span>{ref.label || getProjectName(ref.path)}</span>
                             <span>{remoteWorkspaceSubtitle(ref)}</span>

@@ -5,6 +5,8 @@
  * 远程桌面的手动简称和颜色作为 Tab 字段由 tab-store 唯一持有并随工作空间恢复。
  */
 
+import { identityColorIndex } from '../../utils/identity-color'
+
 export const TAB_IDENTITY_COLORS = [
   'teal',
   'orange',
@@ -34,14 +36,8 @@ export function isTabIdentityColor(value: unknown): value is TabIdentityColor {
   return typeof value === 'string' && (TAB_IDENTITY_COLORS as readonly string[]).includes(value)
 }
 
-/** FNV-1a：同一个键每次落在同一个颜色上。 */
 export function identityColorFor(key: string): TabIdentityColor {
-  let hash = 0x811c9dc5
-  for (let index = 0; index < key.length; index += 1) {
-    hash ^= key.charCodeAt(index)
-    hash = Math.imul(hash, 0x01000193)
-  }
-  return TAB_IDENTITY_COLORS[(hash >>> 0) % TAB_IDENTITY_COLORS.length] ?? 'slate'
+  return TAB_IDENTITY_COLORS[identityColorIndex(key, TAB_IDENTITY_COLORS.length)] ?? 'slate'
 }
 
 export function nextIdentityColor(color: TabIdentityColor): TabIdentityColor {

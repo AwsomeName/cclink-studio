@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CclinkServer, CclinkTreeNode } from '@shared/cclink'
 import { useCclinkStore } from '../../stores'
 import { useAppPageStore } from '../../stores/app-page-store'
+import { RemoteHostIcon } from '../../components/common/RemoteHostIcon'
 import { IconChevronRight, IconCloud, IconFolder, IconRefresh } from '../../components/common/Icons'
 import {
   beginWorkspaceRuntimeTransition,
@@ -343,7 +344,8 @@ export function CclinkWorkspacePicker({
                   onClick={() => setSelection(server.id)}
                 >
                   <span className={`cclink-status-dot ${server.status}`} />
-                  <span>
+                  <RemoteHostIcon host={{ transport: 'cclink', endpointId: server.id }} size={15} />
+                  <span className="cclink-server-info">
                     <strong>
                       {server.name}
                       {server.id === localId && ' · 这台电脑'}

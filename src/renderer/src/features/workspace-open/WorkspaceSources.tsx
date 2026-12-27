@@ -6,7 +6,6 @@ import {
   IconFolder,
   IconPlus,
   IconMonitor,
-  IconCloud,
   IconSearch,
   IconClose,
   IconChevronRight,
@@ -14,6 +13,7 @@ import {
   IconList,
   IconArrowLeft,
 } from '../../components/common/Icons'
+import { RemoteHostIcon } from '../../components/common/RemoteHostIcon'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { useFsStore } from '../../stores/fs-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -236,12 +236,6 @@ export function WorkspaceSources({
             ) +
             ' · ' +
             ref.path
-      const Icon =
-        ref.kind === 'remote'
-          ? ref.transport === 'codexhost'
-            ? IconMonitor
-            : IconCloud
-          : typeIcons[data?.type ?? 'general']
       const current = key === workspaceRefKey(active)
       return {
         key,
@@ -249,7 +243,7 @@ export function WorkspaceSources({
         title,
         path,
         displayPath: data?.displayPath ?? path,
-        Icon,
+        LocalIcon: typeIcons[data?.type ?? 'general'],
         current,
         missing: data === null,
       }
@@ -328,14 +322,18 @@ export function WorkspaceSources({
               )}
             </div>
             <div className="workspace-open-recent">
-              {rows.map(({ key, ref, title, path, displayPath, Icon, current, missing }) => (
+              {rows.map(({ key, ref, title, path, displayPath, LocalIcon, current, missing }) => (
                 <button
                   key={key}
                   disabled={busy}
                   title={path}
                   onClick={() => void run(() => openRecent(ref), ref.kind === 'remote')}
                 >
-                  <Icon size={18} />
+                  {ref.kind === 'remote' ? (
+                    <RemoteHostIcon host={ref} size={18} />
+                  ) : (
+                    <LocalIcon size={18} />
+                  )}
                   <span>
                     <strong>{title}</strong>
                     <small>{displayPath}</small>

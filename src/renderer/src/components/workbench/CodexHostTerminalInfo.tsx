@@ -1,6 +1,7 @@
 import React from 'react'
 import { remoteWorkspaceSubtitle, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { TerminalAccess } from '../../stores/terminal-store'
+import { RemoteHostIcon } from '../common/RemoteHostIcon'
 import './CodexHostTerminalInfo.css'
 
 const ACCESS_VIEW: Record<TerminalAccess, { label: string; title: string }> = {
@@ -35,15 +36,7 @@ export function CodexHostTerminalInfo({
   return (
     <span className="codexhost-terminal-info">
       <span className="codexhost-terminal-host" title={host}>
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path
-            d="M2 3h12v8H2zM6 14h4M8 11v3"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+        <RemoteHostIcon host={workspaceRef} size={12} />
         <span>{host}</span>
       </span>
       <span className="codexhost-terminal-path" title={path}>
