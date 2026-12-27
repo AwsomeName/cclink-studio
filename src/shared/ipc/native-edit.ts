@@ -9,6 +9,7 @@ export const nativeEditSchema = z.union([
     .object({
       sensitive: z.boolean(),
       readOnly: z.boolean(),
+      credentialMouse: browserContextSchema.shape.editFlags.optional(),
       keyboard: z
         .object({
           x: z.number().int().min(0).max(131072),
@@ -18,6 +19,7 @@ export const nativeEditSchema = z.union([
         .strict()
         .optional(),
     })
-    .strict(),
+    .strict()
+    .refine((target) => !target.credentialMouse || (target.sensitive && !target.keyboard)),
 ])
 export type NativeEditTarget = Exclude<z.infer<typeof nativeEditSchema>, 'cancel'>

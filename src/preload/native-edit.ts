@@ -19,27 +19,39 @@ export function installNativeEditTarget(): () => void {
     if (!event.isTrusted || (keyboard && (!isContextMenuKeyboardEvent(event) || event.isComposing)))
       return
     cancel()
+    if (event.defaultPrevented) return
+    // Chromium includes the selected plaintext in context-menu params even when
+    // the main process never reads selectionText. Suppress that event at source.
+    const credentialMouse =
+      !keyboard &&
+      event.target instanceof Element &&
+      event.target.hasAttribute('data-studio-credential')
+    if (credentialMouse) event.preventDefault()
     const control = nativeEditControl(event.target)
-    if (!control || control !== document.activeElement || event.defaultPrevented) return
+    if (!control || control !== document.activeElement) return
     const sensitive = control.type === 'password' || control.hasAttribute('data-studio-credential')
     const target: NativeEditTarget = { sensitive, readOnly: control.readOnly }
-    if (keyboard) {
-      // macOS does not generate a context-menu event for Shift+F10. Preserve the
-      // current selection instead of synthesizing a right click at an arbitrary caret.
-      event.preventDefault()
-      const rect = control.getBoundingClientRect()
-      target.keyboard = {
-        x: Math.max(0, Math.round(rect.left + Math.min(24, rect.width / 2))),
-        y: Math.max(0, Math.round(rect.top + Math.min(24, rect.height))),
-        editFlags: {
-          canUndo: document.queryCommandEnabled('undo'),
-          canRedo: document.queryCommandEnabled('redo'),
-          canCut: !sensitive && document.queryCommandEnabled('cut'),
-          canCopy: !sensitive && document.queryCommandEnabled('copy'),
-          canPaste: !control.readOnly,
-          canDelete: document.queryCommandEnabled('delete'),
-          canSelectAll: true,
-        },
+    if (keyboard || credentialMouse) {
+      const editFlags = {
+        canUndo: document.queryCommandEnabled('undo'),
+        canRedo: document.queryCommandEnabled('redo'),
+        canCut: !sensitive && document.queryCommandEnabled('cut'),
+        canCopy: !sensitive && document.queryCommandEnabled('copy'),
+        canPaste: !control.readOnly,
+        canDelete: document.queryCommandEnabled('delete'),
+        canSelectAll: true,
+      }
+      if (keyboard) {
+        // macOS does not generate a context-menu event for Shift+F10.
+        event.preventDefault()
+        const rect = control.getBoundingClientRect()
+        target.keyboard = {
+          x: Math.max(0, Math.round(rect.left + Math.min(24, rect.width / 2))),
+          y: Math.max(0, Math.round(rect.top + Math.min(24, rect.height))),
+          editFlags,
+        }
+      } else {
+        target.credentialMouse = editFlags
       }
     }
     active = true

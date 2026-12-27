@@ -469,7 +469,9 @@ describe('renderer native editing context menu', () => {
     const { wc, win, signal, trigger, editFlags, open, popup } = shell()
     wc.isFocused.mockReturnValue(false)
     signal({ ...trigger, keyboard: { x: 20, y: 41, editFlags } })
+    signal({ ...trigger, credentialMouse: editFlags })
     win.isFocused.mockReturnValue(false)
+    signal({ sensitive: true, readOnly: false, credentialMouse: editFlags })
     open()
     win.isFocused.mockReturnValue(true)
     wc.mainFrame.detached = true
@@ -495,6 +497,38 @@ describe('renderer native editing context menu', () => {
     signal({ sensitive: true, readOnly: true })
     menu()
     expect(popup).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens a credential mouse menu without waiting for a native selection payload', () => {
+    const { wc, signal, editFlags, menu, popup, template } = shell()
+    wc.isFocused.mockReturnValue(false)
+    wc.focus.mockImplementation(() => wc.isFocused.mockReturnValue(true))
+    signal({ sensitive: true, readOnly: false, credentialMouse: editFlags })
+    expect(popup).toHaveBeenCalledOnce()
+    expect(wc.focus).toHaveBeenCalledOnce()
+    expect(
+      template()
+        .map((i) => i.id)
+        .filter(Boolean),
+    ).toEqual(['undo', 'redo', 'paste', 'delete', 'select-all'])
+    template().find((i) => i.id === 'paste')!.click!()
+    expect(wc.paste).toHaveBeenCalledOnce()
+    menu()
+    expect(popup).toHaveBeenCalledOnce()
+  })
+
+  it('revokes dismissed callbacks without letting a late dismissal revoke the next menu', () => {
+    const { open, popup, wc, template } = shell()
+    open()
+    const paste = template().find((i) => i.id === 'paste')!.click!
+    popup.mock.calls[0][0].callback()
+    paste()
+    expect(wc.paste).not.toHaveBeenCalled()
+    open()
+    open()
+    popup.mock.calls[1][0].callback()
+    template().find((i) => i.id === 'paste')!.click!()
+    expect(wc.paste).toHaveBeenCalledOnce()
   })
 
   it('anchors a keyboard menu at the zoomed control and consumes its callback once', () => {
@@ -592,12 +626,14 @@ describe('renderer native editing context menu', () => {
     vi.useFakeTimers()
     vi.stubEnv('CCLINK_STUDIO_TEST_USER_DATA_PATH', '/isolated')
     try {
-      const { open, popup, closePopup, win } = shell()
+      const { open, popup, closePopup, win, template, wc } = shell()
       open()
       popup.mock.calls[0][0].callback()
       open()
       vi.advanceTimersByTime(50)
       expect(closePopup).toHaveBeenCalledOnce()
+      template().find((i) => i.id === 'paste')!.click!()
+      expect(wc.paste).not.toHaveBeenCalled()
       open()
       win.isDestroyed.mockReturnValue(true)
       vi.advanceTimersByTime(50)

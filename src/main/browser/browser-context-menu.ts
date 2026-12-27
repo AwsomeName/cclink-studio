@@ -250,14 +250,17 @@ function popupNativeContextMenu(
   window: Electron.BrowserWindow,
   template: MenuItemConstructorOptions[],
   position?: Electron.Point,
+  onClosed?: () => void,
 ): (() => void) | undefined {
   if (template.length === 0 || window.isDestroyed()) return
   const menu = Menu.buildFromTemplate(template)
   let closed = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const finish = () => {
+    if (closed) return
     closed = true
     clearTimeout(timer)
+    onClosed?.()
   }
   const close = () => {
     if (closed) return
@@ -273,7 +276,7 @@ function popupNativeContextMenu(
     // Playwright's page-level Escape cannot dismiss a native macOS menu.
     timer = setTimeout(close, 50)
   }
-  return close
+  return closed ? undefined : close
 }
 
 export function buildBrowserContextMenuTemplate({
@@ -475,18 +478,25 @@ export function installRendererContextMenu(
     close = undefined
   }
   const trusted = () => !win.isDestroyed() && !wc.isDestroyed() && win.webContents === wc && valid()
+  const activeMainFrame = (frame: Electron.WebFrameMain) =>
+    trusted() && win.isFocused() && !frame.detached && frame === wc.mainFrame
   const focused = (frame: Electron.WebFrameMain) =>
-    trusted() &&
-    win.isFocused() &&
-    wc.isFocused() &&
-    !frame.detached &&
-    frame === wc.mainFrame &&
-    frame === wc.focusedFrame
+    activeMainFrame(frame) && wc.isFocused() && frame === wc.focusedFrame
+  const popup = (template: MenuItemConstructorOptions[], position?: Electron.Point) => {
+    const atOpen = generation
+    close = popupNativeContextMenu(win, template, position, () => {
+      if (generation !== atOpen) return
+      generation++
+      close = undefined
+    })
+  }
   const open = (
     frame: Electron.WebFrameMain,
     target: NativeEditTarget,
     params: Pick<ContextMenuParams, 'isEditable' | 'formControlType' | 'editFlags'>,
   ) => {
+    // A direct right-click can leave native focus in the embedded WebContentsView.
+    if (!target.keyboard && activeMainFrame(frame) && !wc.isFocused()) wc.focus()
     if (!focused(frame)) return
     const atOpen = generation
     const template = buildRendererContextMenuTemplate({
@@ -500,13 +510,13 @@ export function installRendererContextMenu(
       validate: () => {
         if (generation !== atOpen || !focused(frame)) return false
         generation++
+        close = undefined
         return true
       },
     })
     const point = target.keyboard
     const zoom = point ? wc.getZoomFactor() : 1
-    close = popupNativeContextMenu(
-      win,
+    popup(
       template,
       point && {
         x: Math.round(point.x * zoom),
@@ -522,14 +532,15 @@ export function installRendererContextMenu(
     const result = nativeEditSchema.safeParse(value)
     if (!result.success || result.data === 'cancel') return
     const target = result.data
-    if (!target.keyboard) {
+    const editFlags = target.keyboard?.editFlags ?? target.credentialMouse
+    if (!editFlags) {
       pending = target
       return
     }
     open(wc.mainFrame, target, {
       formControlType: 'input-text',
       isEditable: !target.readOnly,
-      editFlags: { ...target.keyboard.editFlags, canEditRichly: false },
+      editFlags: { ...editFlags, canEditRichly: false },
     })
   })
   win.on('blur', invalidate)
@@ -554,13 +565,10 @@ export function installRendererContextMenu(
         params.frame === frame &&
         !frame.detached
       if (!current()) return
-      close = popupNativeContextMenu(win, [nativeImageCopyItem(wc, params, current)])
+      popup([nativeImageCopyItem(wc, params, current)])
       return
     }
-    if (!target || !win.isFocused() || frame.detached) return
-    // A direct right-click can leave native focus in the embedded WebContentsView.
-    if (!wc.isFocused()) wc.focus()
-    open(frame, target, params)
+    if (target) open(frame, target, params)
   })
 }
 

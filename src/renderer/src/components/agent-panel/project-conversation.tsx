@@ -578,6 +578,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     followUps: input.running && !input.reading ? followUpActions(followUp) : undefined,
     onKeyDownBeforeSubmit: history,
     onPaste: (event) => {
+      if (!event.clipboardData) return
       if (hasClipboardFiles(event.clipboardData)) {
         event.preventDefault()
         const files = Array.from(event.clipboardData.files)

@@ -310,6 +310,16 @@ describe('mounted project conversation', () => {
     await render()
     expect(edit().disabled).toBe(false)
   })
+  it('ignores a paste event without clipboard data', async () => {
+    const data = session()
+    await React.act(async () => root.render(<ProjectConversation session={data} />))
+    const event = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'clipboardData', { value: null })
+    host.querySelector('textarea')!.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
+    expect(data.input.onChange).not.toHaveBeenCalled()
+  })
+
   it('never pastes the text fallback of an unavailable Finder file into a remote draft', async () => {
     const data = session()
     data.runtime = 'remote'

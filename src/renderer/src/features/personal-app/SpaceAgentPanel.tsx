@@ -177,6 +177,7 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
           onChange={(e) => update({ draft: e.target.value })}
           onPaste={(event) => {
             const data = event.clipboardData
+            if (!data) return
             const field = event.currentTarget
             const retained = field.value.length - (field.selectionEnd - field.selectionStart)
             // The customize contract accepts text only. Never paste a file's fallback

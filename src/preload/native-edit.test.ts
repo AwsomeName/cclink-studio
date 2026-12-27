@@ -14,18 +14,36 @@ it('binds a trusted right click to the active control without sending its conten
   const other = document.body.appendChild(document.createElement('input'))
   input.value = 'fixture only'
   input.setAttribute('data-studio-credential', '')
+  const queryCommandEnabled = vi.fn(() => true)
+  Object.defineProperty(document, 'queryCommandEnabled', {
+    configurable: true,
+    value: queryCommandEnabled,
+  })
   try {
     const trigger = add.mock.calls.find(([name]) => name === 'contextmenu')![1] as EventListener
-    const click = () => trigger({ target: input, isTrusted: true } as unknown as MouseEvent)
+    const preventDefault = vi.fn()
+    const click = () =>
+      trigger({ target: input, isTrusted: true, preventDefault } as unknown as MouseEvent)
     other.focus()
     click()
+    expect(preventDefault).toHaveBeenCalledOnce()
     input.focus()
     input.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
     expect(ipcRenderer.send).not.toHaveBeenCalled()
     click()
+    expect(preventDefault).toHaveBeenCalledTimes(2)
     expect(ipcRenderer.send).toHaveBeenCalledExactlyOnceWith(nativeEditChannel, {
       sensitive: true,
       readOnly: false,
+      credentialMouse: {
+        canUndo: true,
+        canRedo: true,
+        canCut: false,
+        canCopy: false,
+        canPaste: true,
+        canDelete: true,
+        canSelectAll: true,
+      },
     })
     other.focus()
     expect(ipcRenderer.send).toHaveBeenLastCalledWith(nativeEditChannel, 'cancel')
@@ -34,7 +52,15 @@ it('binds a trusted right click to the active control without sending its conten
     window.dispatchEvent(new Event(invalidateNativeEdit))
     expect(ipcRenderer.send).toHaveBeenCalledTimes(4)
     expect(ipcRenderer.send).toHaveBeenLastCalledWith(nativeEditChannel, 'cancel')
+    input.removeAttribute('data-studio-credential')
+    click()
+    expect(preventDefault).toHaveBeenCalledTimes(3)
+    expect(ipcRenderer.send).toHaveBeenLastCalledWith(nativeEditChannel, {
+      sensitive: false,
+      readOnly: false,
+    })
   } finally {
+    Reflect.deleteProperty(document, 'queryCommandEnabled')
     dispose()
     input.remove()
     other.remove()

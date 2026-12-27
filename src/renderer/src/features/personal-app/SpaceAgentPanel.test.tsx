@@ -20,14 +20,15 @@ it('keeps native text replacement, rejects attachment fallback paths and never t
     await act(async () => root.render(<SpaceAgentPanel panel={panel} />))
     const field = host.querySelector('textarea')!
     field.setSelectionRange(1, 2)
-    const paste = (text: string, files: File[] = []) => {
+    const paste = (text: string | null, files: File[] = []) => {
       const event = new Event('paste', { bubbles: true, cancelable: true })
       Object.defineProperty(event, 'clipboardData', {
-        value: { files, types: [], getData: () => text },
+        value: text === null ? null : { files, types: [], getData: () => text },
       })
       field.dispatchEvent(event)
       return event.defaultPrevented
     }
+    expect(paste(null)).toBe(false)
     expect(paste('/plain/path')).toBe(false)
     expect(paste('中'.repeat(7998))).toBe(false)
     expect(paste('中'.repeat(7999))).toBe(true)
