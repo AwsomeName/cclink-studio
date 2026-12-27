@@ -436,12 +436,12 @@ export class CodexHostSessionService {
       userDataPath: options.userDataPath,
       now: this.now,
       client: (machineId) => this.createClient(this.connection(machineId)),
-      handoffSignal: (id) => {
-        const link = this.links.get(id)
-        return link?.handoffReady && this.currentHandoffLink(id, link)
-          ? link.handoffScope?.signal
-          : undefined
-      },
+      isHidden: (key) => options.store.isHidden(key),
+      // Existing directory reads need cancellation even before capability discovery.
+      handoffSignal: (id, purpose) =>
+        purpose === 'recheck' || this.handoffAvailable(id)
+          ? this.links.get(id)?.handoffScope?.signal
+          : undefined,
       reachable: (machineId) =>
         !['reconnecting', 'offline', 'incompatible', 'identity-mismatch', 'auth-failed'].includes(
           this.links.get(machineId)?.state ?? 'idle',
@@ -674,11 +674,20 @@ export class CodexHostSessionService {
         const inspect = async (fresh: boolean, budget = 8000) => {
           const controller = new AbortController()
           const timer = setTimeout(() => controller.abort(), budget)
+          const request = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+          const read = async () => {
+            try {
+              return await inspectCodexHostHarness(client, id, { signal: request }, fresh)
+            } catch (error) {
+              if (controller.signal.aborted) throw new CodexHostError('timeout', '远端检测超时')
+              throw error
+            }
+          }
           try {
-            const request = signal
-              ? AbortSignal.any([signal, controller.signal])
-              : controller.signal
-            return await inspectCodexHostHarness(client, id, { signal: request }, fresh)
+            if (refresh !== 'if-needed') return await read()
+            return await handoffStage(fresh ? 'refresh' : 'cache', read, (observation) =>
+              inspectSessionOption(id, name, observation).ready ? 'ok' : 'unavailable',
+            )
           } catch (error) {
             if (
               !fresh &&
@@ -687,7 +696,6 @@ export class CodexHostSessionService {
                 (error instanceof CodexHostError && error.code === 'remote-error'))
             )
               return { status: 'error' as const }
-            if (controller.signal.aborted) throw new CodexHostError('timeout', '远端检测超时')
             throw error
           } finally {
             clearTimeout(timer)
@@ -699,11 +707,7 @@ export class CodexHostSessionService {
           if (refresh !== 'if-needed' || option.ready || cached.status === 'not-logged-in')
             return option
           signal?.throwIfAborted()
-          return await handoffStage(
-            'refresh',
-            async () => inspectSessionOption(id, name, await inspect(true)),
-            (option) => (option.ready ? 'ok' : 'unavailable'),
-          )
+          return inspectSessionOption(id, name, await inspect(true))
         } catch (error) {
           if (
             error instanceof CodexHostError &&
@@ -1445,11 +1449,14 @@ export class CodexHostSessionService {
       runtime.elsewhere
     )
       throw new CodexHostSessionError('BUSY', '先核对正在执行或等待确认的操作')
+    const sourceCheck = new AbortController()
+    const signal = AbortSignal.any([sourceCheck.signal, scope.signal])
     const current = (requireListed = true) => {
       this.assertSendConnection(connection, attempt)
       this.requireChat(connection.id)
       const row = this.ordinaryThread(key)
       if (
+        signal.aborted ||
         link.resets !== resets ||
         this.runtimes.get(key) !== runtime ||
         runtime.generation !== generation ||
@@ -1464,7 +1471,7 @@ export class CodexHostSessionService {
     }
     current(false)
     runtime.submitting = true
-    const probe = new AbortController()
+    const stop = this.directory.watchRemoval(key, sourceCheck)
     try {
       const [before, options] = await Promise.all([
         handoffStage('directory', () => this.directory.refresh(connection.id, ref.path, true)),
@@ -1472,13 +1479,7 @@ export class CodexHostSessionService {
           ? undefined
           : handoffStage(
               'readiness',
-              () =>
-                this.discover(
-                  connection.id,
-                  target,
-                  'if-needed',
-                  AbortSignal.any([probe.signal, scope.signal]),
-                ),
+              () => this.discover(connection.id, target, 'if-needed', signal),
               ([option]) => (option?.verified && option.ready ? 'ok' : 'unavailable'),
             ),
       ])
@@ -1555,24 +1556,19 @@ export class CodexHostSessionService {
         // original authorization generation can establish participation.
         pending.targetId = id
         current()
+        // The list may still label this target "external" until ownership resolves.
+        const receipt = handoffOf(result.handoff, { ...source, id, harness: target })
+        if (!this.matchesBoundary(source, pending.boundary, receipt)) throw uncertain()
+        pending.receipt = receipt
         const row = this.pendingTarget(source, id, target)
         if (!row) throw uncertain()
-        const receipt = handoffOf(result.handoff, row)
-        if (
-          !receipt ||
-          receipt.sourceId !== key ||
-          receipt.sourceHarness !== source.harness ||
-          receipt.boundary !== pending.boundary
-        )
-          throw uncertain()
-        pending.receipt = receipt
         const verified = await this.verifyHandoffTarget(
           client,
           source,
           row,
           pending,
           current,
-          scope.signal,
+          signal,
         )
         current()
         if (!verified) throw uncertain()
@@ -1592,6 +1588,9 @@ export class CodexHostSessionService {
               : '主机拒绝了交接参数，请刷新远端 AI 状态并核对目标。仍可继续原会话。',
           )
         }
+        // Losing the source during verification leaves only a read-only candidate.
+        if (sourceCheck.signal.aborted || runtime.generation !== generation)
+          pending.receipt = undefined
         // A runtime error does not prove the Host failed before creating the target.
         pending.checkReadiness =
           !acknowledged &&
@@ -1601,7 +1600,8 @@ export class CodexHostSessionService {
         throw uncertain()
       }
     } finally {
-      probe.abort()
+      stop()
+      sourceCheck.abort()
       runtime.submitting = false
     }
   }
@@ -1630,6 +1630,18 @@ export class CodexHostSessionService {
     }
   }
 
+  private matchesBoundary(
+    source: CodexHostSessionSummary,
+    boundary: number,
+    edge: CodexHostSessionSummary['handoff'],
+  ): edge is NonNullable<CodexHostSessionSummary['handoff']> {
+    return (
+      edge?.sourceId === sessionKey(source) &&
+      edge.sourceHarness === source.harness &&
+      edge.boundary === boundary
+    )
+  }
+
   private async verifyHandoffTarget(
     client: CodexHostClient,
     source: CodexHostSessionSummary,
@@ -1637,6 +1649,7 @@ export class CodexHostSessionService {
     pending: NonNullable<SessionRuntime['unresolvedHandoff']>,
     current: () => void,
     scope: AbortSignal,
+    inspected?: CodexHostSessionSummary['handoff'],
   ) {
     const { machineId, workspacePath, id, harness } = row
     const key = sessionKey(row)
@@ -1647,14 +1660,8 @@ export class CodexHostSessionService {
         (item) => item.workspacePath !== workspacePath || item.worktree || item.harness !== harness,
       )
     if (row.worktree || harness !== pending.input.target || conflict()) return
-    const receipt = pending.receipt ?? pending.checked.get(id)
-    if (
-      !receipt ||
-      receipt.sourceId !== sessionKey(source) ||
-      receipt.sourceHarness !== source.harness ||
-      receipt.boundary !== pending.boundary
-    )
-      return
+    const receipt = pending.receipt ?? inspected ?? pending.checked.get(id)
+    if (!this.matchesBoundary(source, pending.boundary, receipt)) return
     const check = new AbortController()
     const signal = AbortSignal.any([scope, check.signal])
     const stop = this.directory.watchRemoval(key, check)
@@ -1663,11 +1670,12 @@ export class CodexHostSessionService {
         handoffStage('target', () =>
           this.verifyHandoffThread(client, { ...row, handoff: receipt }, signal),
         ),
-        handoffStage(
-          'inspect',
-          () => inspectHandoff(client, row, signal),
-          (edge) => (isDeepStrictEqual(edge, receipt) ? 'ok' : 'mismatch'),
-        ),
+        inspected ??
+          handoffStage(
+            'inspect',
+            () => inspectHandoff(client, row, signal),
+            (edge) => (isDeepStrictEqual(edge, receipt) ? 'ok' : 'mismatch'),
+          ),
         harness === 'codex' ||
           handoffStage(
             'ownership',
@@ -1705,10 +1713,13 @@ export class CodexHostSessionService {
     const attempt = link?.attempt
     const scope = link?.handoffScope
     if (!scope) throw new CodexHostSessionError('STALE', '会话状态已变化，请重新核对')
+    const sourceCheck = new AbortController()
+    const signal = AbortSignal.any([sourceCheck.signal, scope.signal])
     const current = () => {
       this.assertSendConnection(connection, attempt)
       this.requireChat(connection.id)
       if (
+        signal.aborted ||
         !link ||
         !this.currentHandoffLink(connection.id, link) ||
         link.handoffScope !== scope ||
@@ -1720,63 +1731,73 @@ export class CodexHostSessionService {
         throw new CodexHostSessionError('STALE', '会话状态已变化，请重新核对')
     }
     current()
-    const list = await this.directory.refresh(source.machineId, source.workspacePath, true)
-    current()
-    const candidates = list.sessions.filter(
-      (row) =>
-        row.harness === pending.input.target &&
-        !this.options.store.isHidden(sessionKey(row)) &&
-        !pending.previous.has(row.id) &&
-        (!pending.targetId || pending.targetId === row.id),
-    )
-    if (!candidates.length && pending.targetId) {
-      const candidate = this.pendingTarget(source, pending.targetId, pending.input.target)
-      if (candidate) candidates.push(candidate)
-    }
-    // Read at most ten new candidates per check. A partial scan cannot establish uniqueness.
-    if (pending.checkedScope !== scope) {
-      pending.checked.clear()
-      pending.checkedScope = scope
-    }
-    let remaining = 10
-    for (const row of candidates) {
-      if (pending.receipt || pending.checked.has(row.id)) continue
-      if (remaining === 0)
-        throw new CodexHostSessionError('STALE', '候选较多，请继续核对交接结果，未再次创建')
-      remaining--
-      const edge = await inspectHandoff(client, row, scope.signal)
+    const stop = this.directory.watchRemoval(key, sourceCheck)
+    try {
+      const list = await this.directory.refresh(source.machineId, source.workspacePath, true)
       current()
-      pending.checked.set(row.id, edge)
-    }
-    const verified: CodexHostSessionSummary[] = []
-    for (const row of candidates) {
-      if (!pending.targetId && !this.directory.get(sessionKey(row))) continue
-      const match = await this.verifyHandoffTarget(
-        client,
-        source,
-        row,
-        pending,
-        current,
-        scope.signal,
+      const candidates = list.sessions.filter(
+        (row) =>
+          row.harness === pending.input.target &&
+          !this.options.store.isHidden(sessionKey(row)) &&
+          !pending.previous.has(row.id) &&
+          (!pending.targetId || pending.targetId === row.id),
       )
-      current()
-      if (match) verified.push(match)
-    }
-    pending.checked.clear()
-    if (verified.length) runtime.unresolvedHandoff = undefined
-    else if (pending.checkReadiness) {
-      // Only probe again on user-requested reconciliation, never resubmit the write.
-      const [option] = await this.discover(connection.id, pending.input.target, true)
-      current()
-      if (!option?.ready)
-        throw new CodexHostSessionError(
-          'HANDOFF_UNKNOWN',
-          '尚未找到交接目标。' +
-            (option?.reason || '目标 AI 未就绪') +
-            '。原稿已保留，恢复后请再次核对，未重复创建。',
+      if (!candidates.length && pending.targetId) {
+        const candidate = this.pendingTarget(source, pending.targetId, pending.input.target)
+        if (candidate) candidates.push(candidate)
+      }
+      // Read at most ten new candidates per check. A partial scan cannot establish uniqueness.
+      if (pending.checkedScope !== scope) {
+        pending.checked.clear()
+        pending.checkedScope = scope
+      }
+      // Across checks, cached matches still require a fresh inspect in this scope.
+      const inspected = new Map<string, CodexHostSessionSummary['handoff']>()
+      for (const row of candidates) {
+        if (pending.receipt || pending.checked.has(row.id)) continue
+        if (inspected.size === 10)
+          throw new CodexHostSessionError('STALE', '候选较多，请继续核对交接结果，未再次创建')
+        const edge = await inspectHandoff(client, row, signal)
+        current()
+        inspected.set(row.id, edge)
+        pending.checked.set(row.id, edge)
+      }
+      const verified: CodexHostSessionSummary[] = []
+      for (const row of candidates) {
+        if (!pending.targetId && !this.directory.get(sessionKey(row))) continue
+        const match = await this.verifyHandoffTarget(
+          client,
+          source,
+          row,
+          pending,
+          current,
+          signal,
+          inspected.get(row.id),
         )
+        current()
+        if (match) verified.push(match)
+      }
+      pending.checked.clear()
+      if (verified.length) runtime.unresolvedHandoff = undefined
+      else if (pending.checkReadiness) {
+        // Only probe again on user-requested reconciliation, never resubmit the write.
+        const [option] = await this.discover(connection.id, pending.input.target, true)
+        current()
+        if (!option?.ready)
+          throw new CodexHostSessionError(
+            'HANDOFF_UNKNOWN',
+            '尚未找到交接目标。' +
+              (option?.reason || '目标 AI 未就绪') +
+              '。原稿已保留，恢复后请再次核对，未重复创建。',
+          )
+      }
+      return verified
+    } finally {
+      stop()
+      if (sourceCheck.signal.aborted || runtime.generation !== generation)
+        pending.receipt = undefined
+      sourceCheck.abort()
     }
-    return verified
   }
 
   async handoffHistory(input: CodexHostHistoryInput) {
@@ -3755,7 +3776,7 @@ export class CodexHostSessionService {
         noteMethod = 'thread/started'
     }
     if (threadId && owners.length) {
-      if (isFollowUpEvent || method === 'turn/start')
+      if (isApprovalEvent || method === 'turn/start' || method === 'turn/started')
         for (const row of owners) {
           const runtime = this.runtimes.get(sessionKey(row))
           if (runtime?.submitting) runtime.turnRevision = (runtime.turnRevision ?? 0) + 1

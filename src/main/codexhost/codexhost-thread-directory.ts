@@ -126,6 +126,8 @@ interface WorkspaceThreads {
   /** Shown in Studio now; closed workspaces are not polled. */
   open: boolean
   queue: Promise<unknown>
+  lifetime: AbortController
+  recheck?: Promise<void>
 }
 
 /** The Host names an external AI's Thread only once its first turn is over. */
@@ -141,7 +143,8 @@ export interface CodexHostThreadList {
 
 export interface CodexHostThreadDirectoryOptions {
   userDataPath?: string
-  handoffSignal?: (machineId: string) => AbortSignal | undefined
+  isHidden?: (key: string) => boolean
+  handoffSignal?: (machineId: string, purpose?: 'recheck') => AbortSignal | undefined
   client: (machineId: string) => CodexHostClient
   /** False while asking is pointless (offline, invalid token): only the cache is used. */
   reachable: (machineId: string) => boolean
@@ -197,6 +200,8 @@ export class CodexHostThreadDirectory {
   async refresh(machineId: string, path: string, handoff = false) {
     const entry = this.entry(machineId, path)
     await this.sync(entry, true, handoff)
+    // Explicit full refreshes may wait for verification, never hold the list queue for it.
+    if (!handoff) await entry.recheck
     return this.snapshot(entry)
   }
 
@@ -450,6 +455,11 @@ export class CodexHostThreadDirectory {
   }
 
   pause(machineId: string): void {
+    for (const entry of this.workspaces.values()) {
+      if (entry.machineId !== machineId) continue
+      entry.lifetime.abort()
+      entry.lifetime = new AbortController()
+    }
     clearTimeout(this.timers.get(machineId))
     this.timers.delete(machineId)
     clearTimeout(this.refreshes.get(machineId))
@@ -472,6 +482,7 @@ export class CodexHostThreadDirectory {
   }
 
   dispose(): void {
+    for (const entry of this.workspaces.values()) entry.lifetime.abort()
     for (const id of [...this.timers.keys(), ...this.refreshes.keys()]) this.pause(id)
   }
 
@@ -497,16 +508,17 @@ export class CodexHostThreadDirectory {
         fullSyncAt: 0,
         open: false,
         queue: Promise.resolve(),
+        lifetime: new AbortController(),
       }
       this.workspaces.set(key, entry)
     }
     return entry
   }
 
-  private snapshot(entry: WorkspaceThreads, persist = false): CodexHostThreadList {
+  private snapshot(entry: WorkspaceThreads): CodexHostThreadList {
     return {
       sessions: [...entry.rows.values()]
-        .filter((row) => persist || this.byKey.has(row.key))
+        .filter((row) => this.byKey.has(row.key))
         .map((row) => row.session)
         .sort(newestFirst),
       hasMore: Boolean(entry.cursor),
@@ -551,8 +563,12 @@ export class CodexHostThreadDirectory {
   ): Promise<boolean> {
     // A handoff needs the list, not an audit of every other empty target. Leave
     // fullSyncAt alone so the regular background poll still performs that audit.
+    const lifetime = entry.lifetime.signal
+    const scope = this.options.handoffSignal?.(entry.machineId, 'recheck')
     const pending =
-      full && !handoff ? [...entry.rows].filter(([, row]) => row.signature === 'unlisted') : []
+      full && !handoff && !entry.recheck && this.options.reachable(entry.machineId)
+        ? [...entry.rows].filter(([, row]) => row.signature === 'unlisted')
+        : []
     const first = entry.cursor === undefined
     if (full) entry.treeStale = true
     const refreshTree = entry.treeStale
@@ -561,84 +577,34 @@ export class CodexHostThreadDirectory {
       full ? { limit: PAGE_SIZE } : { limit: POLL_SIZE, useStateDbOnly: true },
     )
     const changed: string[] = []
-    const removed = new Set<string>()
-    const recheck = async ([id, row]: [string, Row]) => {
-      if (page.rows.has(id)) return
-      const client = this.options.client(entry.machineId)
-      try {
-        const thread = record(
-          record(await client.call('thread/read', { threadId: id, includeTurns: false })).thread,
-        )
-        if (thread.id !== id) return
-        const cwd = text(thread.cwd)
-        const external = row.session.harness !== 'codex'
-        if (
-          thread.archived === true ||
-          !isUserThread(thread, true) ||
-          (text(thread.modelProvider) && (thread.modelProvider === 'codexhost') !== external) ||
-          (cwd &&
-            normalizeCwd(cwd) !== normalizeCwd(entry.path) &&
-            !entry.cwds.has(normalizeCwd(cwd)))
-        ) {
-          removed.add(id)
-          return
-        }
-        if (!cwd || (external && !text(thread.modelProvider))) return
-        if (external) {
-          const owner = (await this.queryHarnesses(client, [id])).get(id)
-          if (!owner) return
-          if (owner !== row.session.harness) {
-            removed.add(id)
-            return
-          }
-        }
-        if (row.session.handoff) return
-        const edge = await inspectHandoff(client, row.session)
-        if (edge && entry.rows.get(id) === row && !row.session.handoff) {
-          const { handoffUnavailable: _, ...session } = row.session
-          row.session = { ...session, handoff: edge }
-          row.inspected = true
-          this.indexRow(row)
-          changed.push(id)
-        }
-      } catch (error) {
-        if (threadDeleted(error)) removed.add(id)
-      }
+    // A gap starts a new list. Only parents retained in that list can prove a worktree.
+    const gap =
+      !first &&
+      page.cursor !== null &&
+      entry.rows.size > 0 &&
+      ![...page.rows.keys()].some((id) => entry.rows.has(id))
+    const reset = first || gap || entry.cursor === undefined
+    const covered = (row: Row) =>
+      page.cursor === null || !!row.worktreeCwd || row.session.updatedAt > page.floor
+    const known = new Map(page.rows)
+    for (const [id, row] of entry.rows) {
+      if (known.has(id) || row.signature === 'unlisted') continue
+      if (row.worktreeCwd || (!reset && !covered(row))) known.set(id, row)
     }
-    for (let i = 0; i < pending.length; i += 4)
-      await Promise.all(pending.slice(i, i + 4).map(recheck))
-    const listed = [...page.rows.keys()]
-    for (const [id, row] of await this.worktreeRows(
-      entry,
-      new Map([...entry.rows, ...page.rows]),
-      refreshTree,
-    ))
+    for (const [id, row] of await this.worktreeRows(entry, known, refreshTree))
       page.rows.set(id, row)
+    if (this.workspaces.get(keyOf(entry.machineId, entry.path)) !== entry) return false
     // A list can predate an attachment. Absence isn't deletion until the Host
     // has actually listed the target once, including on a later page.
     for (const [id, row] of entry.rows)
-      if (row.signature === 'unlisted' && !page.rows.has(id) && !removed.has(id))
-        page.rows.set(id, row)
-    const missing = [...entry.rows].filter(
-      ([id, row]) =>
-        !page.rows.has(id) &&
-        (removed.has(id) ||
-          page.cursor === null ||
-          !!row.worktreeCwd ||
-          row.session.updatedAt > page.floor),
-    )
+      if (row.signature === 'unlisted' && !page.rows.has(id)) page.rows.set(id, row)
+    const missing = [...entry.rows].filter(([id, row]) => !page.rows.has(id) && covered(row))
     if (missing.length && !full) return true
     for (const [id] of missing) {
       this.deleteRow(entry, id)
       changed.push(id)
     }
-    // Nothing in common with what is shown: a long absence left a gap, start over from here.
-    const gap =
-      !first &&
-      page.cursor !== null &&
-      entry.rows.size > 0 &&
-      !listed.some((id) => entry.rows.has(id))
-    if (first || gap || entry.cursor === undefined) {
+    if (reset) {
       for (const id of [...entry.rows.keys()]) if (!page.rows.has(id)) this.deleteRow(entry, id)
       entry.cursor = page.cursor
     } else if (page.cursor === null) entry.cursor = null
@@ -649,7 +615,86 @@ export class CodexHostThreadDirectory {
     if (changed.length || first) this.persist()
     if (first || gap) this.options.changed(entry.machineId, 'all')
     else if (changed.length) this.options.changed(entry.machineId, changed)
+    if (pending.length && !lifetime.aborted && !entry.recheck) {
+      const signal = scope ? AbortSignal.any([scope, lifetime]) : lifetime
+      entry.recheck = this.recheckUnlisted(entry, pending, signal).finally(() => {
+        entry.recheck = undefined
+      })
+    }
     return false
+  }
+
+  private async recheckUnlisted(
+    entry: WorkspaceThreads,
+    pending: [string, Row][],
+    signal: AbortSignal,
+  ) {
+    const changed: string[] = []
+    const recheck = async ([id, row]: [string, Row]) => {
+      const session = row.session
+      const current = () =>
+        !signal.aborted &&
+        entry.rows.get(id) === row &&
+        row.session === session &&
+        !this.options.isHidden?.(row.key)
+      const remove = () => {
+        if (!current()) return
+        this.deleteRow(entry, id)
+        changed.push(id)
+      }
+      if (!current()) return
+      try {
+        const client = this.options.client(entry.machineId)
+        const thread = record(
+          record(
+            await client.call('thread/read', { threadId: id, includeTurns: false }, { signal }),
+          ).thread,
+        )
+        if (!current() || thread.id !== id) return
+        const cwd = text(thread.cwd)
+        const external = session.harness !== 'codex'
+        if (
+          thread.archived === true ||
+          !isUserThread(thread, true) ||
+          (text(thread.modelProvider) && (thread.modelProvider === 'codexhost') !== external)
+        )
+          return remove()
+        if (!cwd || (external && !text(thread.modelProvider))) return
+        if (normalizeCwd(cwd) !== normalizeCwd(entry.path) && !entry.cwds.has(normalizeCwd(cwd))) {
+          // Another page may still prove this spelling. Keep only an invisible cache hint.
+          if (session.handoff) {
+            const { handoff: _, ...hint } = session
+            this.setRow(entry, id, { key: row.key, session: hint, signature: 'unlisted' })
+            changed.push(id)
+          }
+          return
+        }
+        if (external) {
+          const owner = (await this.queryHarnesses(client, [id], signal)).get(id)
+          if (!owner || !current()) return
+          if (owner !== session.harness) return remove()
+          this.harnesses.set(row.key, owner)
+        }
+        if (session.handoff) return
+        const edge = await inspectHandoff(client, session, signal)
+        if (edge && current()) {
+          const { handoffUnavailable: _, ...confirmed } = session
+          row.session = { ...confirmed, handoff: edge }
+          row.inspected = true
+          this.indexRow(row)
+          changed.push(id)
+        }
+      } catch (error) {
+        if (threadDeleted(error)) remove()
+      }
+    }
+    for (let i = 0; i < pending.length && !signal.aborted; i += 4) {
+      await Promise.all(pending.slice(i, i + 4).map(recheck))
+      if (changed.length && !signal.aborted) {
+        this.persist()
+        this.options.changed(entry.machineId, changed.splice(0))
+      }
+    }
   }
 
   private mergeListed(entry: WorkspaceThreads, id: string, row: Row) {
@@ -836,7 +881,8 @@ export class CodexHostThreadDirectory {
       let ancestor = parents.get(id)
       while (ancestor && !seen.has(ancestor)) {
         const found = known.get(ancestor)
-        if (found && !found.worktreeCwd) break
+        // A receipt absent from the Host list cannot prove a worktree's parent.
+        if (found && !found.worktreeCwd && found.signature !== 'unlisted') break
         seen.add(ancestor)
         ancestor = parents.get(ancestor)
       }
@@ -1023,12 +1069,21 @@ export class CodexHostThreadDirectory {
         machineId: entry.machineId,
         path: entry.path,
         syncedAt: entry.syncedAt,
-        sessions: this.snapshot(entry, true)
+        sessions: [...entry.rows.values()]
           // Without its live edge a worktree Thread would look like one of the project's own.
-          .sessions.filter((s) => !s.worktree)
+          .filter(
+            (row) =>
+              !row.session.worktree &&
+              (row.signature !== 'unlisted' || !this.options.isHidden?.(row.key)),
+          )
+          .sort(
+            (a, b) =>
+              Number(b.signature === 'unlisted') - Number(a.signature === 'unlisted') ||
+              newestFirst(a.session, b.session),
+          )
           .slice(0, MAX_CACHED_ROWS)
-          .map((s) =>
-            entry.rows.get(s.id)?.signature === 'unlisted' ? { ...s, unlisted: true } : s,
+          .map((row) =>
+            row.signature === 'unlisted' ? { ...row.session, unlisted: true } : row.session,
           ),
       }))
     try {
