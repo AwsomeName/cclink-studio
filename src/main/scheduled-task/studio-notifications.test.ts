@@ -194,3 +194,29 @@ it('reserves the timeout warning for timed approvals', () => {
   expect(shown.mock.calls[1][0].body).toContain('60 秒')
   service.dispose()
 })
+
+it('routes a remote waiting notice only to the scoped CodexHost child and respects approval settings', async () => {
+  const { parseReminderEvent } = await import('../../shared/scheduled-task/scheduled-task-contract')
+  const settings = { ...DEFAULT_SETTINGS }
+  const service = new StudioNotifications(() => settings)
+  const deliver = vi.fn()
+  service.bind(
+    {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      show: vi.fn(),
+      focus: vi.fn(),
+    } as unknown as BrowserWindow,
+    deliver,
+  )
+  const target = { kind: 'codexhost', id: 'ch1:' + 'a'.repeat(43) } as const
+  service.send('notifyApproval', '远程委派等待审批', '打开子会话', target)
+  expect(deliver).not.toHaveBeenCalled()
+  shown.mock.calls[0][1].emit('click')
+  expect(parseReminderEvent(deliver.mock.calls[0][0])).toEqual(target)
+  expect(parseReminderEvent({ ...target, id: 'agent-1-child' })).toBeNull()
+  settings.notifyApproval = false
+  service.send('notifyApproval', '远程委派等待回答', '打开子会话', target)
+  expect(shown).toHaveBeenCalledOnce()
+  service.dispose()
+})

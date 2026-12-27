@@ -761,6 +761,14 @@ export async function bootstrapMainProcessServices(
       runtime.toolHost?.isModuleEnabled(
         origin === 'local' ? 'studio-session' : 'codexhost-delegate',
       ) === true,
+    notifyRemoteWaiting: (id, status) => {
+      runtime.scheduledTaskService?.reminders?.notifications.send(
+        'notifyApproval',
+        status === 'waiting_question' ? '远程委派等待回答' : '远程委派等待审批',
+        '点击打开远程子会话并处理。',
+        { kind: 'codexhost', id },
+      )
+    },
     notify: (parent, count) => {
       runtime.scheduledTaskService?.reminders?.notifications.send(
         'notifyMessage',
@@ -1976,14 +1984,7 @@ export async function bootstrapMainProcessServices(
       },
     ),
     runtime.scheduledTaskService?.reminders?.notifications,
-    (id, turn, question) => {
-      sessionOpenCoordinator.wake.status(
-        id,
-        turn,
-        question ? 'waiting_question' : 'waiting_approval',
-      )
-      sessionOpenCoordinator.runChanged()
-    },
+    () => sessionOpenCoordinator.runChanged(),
   )
   runtime.permissionManager.setMode(runtime.settingsService.getAll().permissionMode)
 

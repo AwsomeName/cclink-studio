@@ -103,13 +103,14 @@ export function emptySnapshot(
   }
 }
 
+export function isDelegationTerminal(status: DelegatedSessionStatus): boolean {
+  return status === 'completed' || status === 'interrupted' || status === 'failed'
+}
+
+// A tool may return control to the caller while the delegated turn is still waiting.
 export function isTerminalOrActionable(status: DelegatedSessionStatus): boolean {
   return (
-    status === 'completed' ||
-    status === 'waiting_approval' ||
-    status === 'waiting_question' ||
-    status === 'interrupted' ||
-    status === 'failed'
+    isDelegationTerminal(status) || status === 'waiting_approval' || status === 'waiting_question'
   )
 }
 

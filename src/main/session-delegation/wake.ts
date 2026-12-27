@@ -2,7 +2,7 @@ import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
 import type { SessionOpenCoordinator } from '../agent/session-open-coordinator'
 import type { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
-import { isTerminalOrActionable, type DelegatedSessionStatus } from './delegation'
+import { isDelegationTerminal, type DelegatedSessionStatus } from './delegation'
 import type { WakeRecord } from './records'
 
 export interface Initiator {
@@ -10,12 +10,19 @@ export interface Initiator {
   path: string
   runId: string
 }
+type Waiting = 'waiting_approval' | 'waiting_question'
+export type RemoteWaitingNotification = (sessionId: string, status: Waiting) => void
+export type UpdateDelegation = (
+  status: DelegatedSessionStatus,
+  requests?: (string | number)[],
+) => void
 interface Watch {
   caller: Initiator
   child: string
   turn: string
   origin: WakeRecord['origin']
   status?: DelegatedSessionStatus
+  waiting?: { kind: Waiting; requests: Set<string | number> }
   off?: () => void
 }
 type Outcome = WakeRecord['outcome']
@@ -42,13 +49,14 @@ export class DelegationWake {
     private state: () => AgentRuntimeStateStore | null,
     private enabled: (origin: Watch['origin']) => boolean,
     private notify: (parent: Initiator, count: number) => void,
+    private notifyRemoteWaiting?: RemoteWaitingNotification,
   ) {}
   async track(
     caller: Initiator,
     child: string,
     turn: string,
     origin: Watch['origin'],
-    subscribe?: (update: (status: DelegatedSessionStatus) => void) => () => void,
+    subscribe?: (update: UpdateDelegation) => () => void,
   ) {
     if (
       this.disposed ||
@@ -74,7 +82,7 @@ export class DelegationWake {
       }
       audit(w, 'pending')
       if (subscribe) {
-        const off = subscribe((status) => this.status(child, turn, status))
+        const off = subscribe((status, requests) => this.status(child, turn, status, requests))
         if (this.watches.has(id)) w.off = off
         else off()
       } else {
@@ -100,15 +108,36 @@ export class DelegationWake {
     )
     this.schedule(id)
   }
-  status(child: string, turn: string, status: DelegatedSessionStatus) {
+  status(
+    child: string,
+    turn: string,
+    status: DelegatedSessionStatus,
+    requests: (string | number)[] = [],
+  ) {
     const w = this.watches.get(key(child, turn))
-    if (!w || !isTerminalOrActionable(status)) return
+    if (!w || w.status) return
+    if (status === 'running') w.waiting = undefined
+    if (status === 'waiting_approval' || status === 'waiting_question') {
+      // PermissionManager already notifies for local cards. Remote snapshots can
+      // repeat the same request or expose its id a little after its waiting state.
+      if (w.origin !== 'codexhost') return
+      const previous = w.waiting
+      const changed =
+        !previous ||
+        previous.kind !== status ||
+        (previous.requests.size > 0 && requests.some((id) => !previous.requests.has(id)))
+      if (changed) w.waiting = { kind: status, requests: new Set(requests) }
+      else for (const id of requests) previous.requests.add(id)
+      if (changed) this.notifyRemoteWaiting?.(child, status)
+      return
+    }
+    if (!isDelegationTerminal(status)) return
     w.status = status
     audit(w, 'ready')
     this.schedule(w.caller.id)
   }
   read(parent: string, child: string, turn: string | undefined, status: DelegatedSessionStatus) {
-    if (!turn || !isTerminalOrActionable(status)) return
+    if (!turn || !isDelegationTerminal(status)) return
     const w = this.watches.get(key(child, turn))
     if (w?.caller.id === parent) this.finish([w], 'read')
   }

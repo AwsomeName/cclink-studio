@@ -53,16 +53,43 @@ it.each(['read', 'wait', 'takeover', 'closed', 'shutdown'])(
     expect(notify).toHaveBeenCalledTimes(reason === 'closed' ? 1 : 0)
   },
 )
-it('limits automatic rounds to five until a real user message and wakes on approval only once', async () => {
+it.each(['waiting_approval', 'waiting_question'] as const)(
+  'returns %s from local read and wait without duplicating the permission notice or consuming the turn',
+  async (waiting) => {
+    const { open, c, service, inspect, state, startStudioRun, notify, notifyRemoteWaiting } =
+      await fixture()
+    const { sessionId, activeTurnId } = await service.submit(c, { task: '检查', wait: false })
+    const view = { ...(await open.inspect(sessionId, c.path))!, waiting }
+    inspect.mockResolvedValueOnce(view).mockResolvedValueOnce(view)
+    expect((await service.read(c, sessionId)).status).toBe(waiting)
+    expect((await service.wait(c, [sessionId], {}))[0].status).toBe(waiting)
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    open.wake.status(sessionId, activeTurnId!, waiting)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    expect(notifyRemoteWaiting).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+    const done = (await state.finishRun(sessionId, activeTurnId!, 'succeeded'))!
+    open.wake.run(done)
+    open.wake.run(done)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(startStudioRun).toHaveBeenCalledTimes(2)
+    expect(startStudioRun.mock.calls[1][0].text).toContain(sessionId + ' completed')
+  },
+)
+it('counts only terminal wakes toward the five-round cap and resets on a real user message', async () => {
   const { open, c, state, startStudioRun, notify } = await fixture()
   open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
   for (let i = 0; i < 7; i++) {
     if (i === 6) open.wake.takeover(c.id)
     const id = 'agent-2-child' + i
     await open.wake.track(c, id, 'turn', 'local')
+    const before = startStudioRun.mock.calls.length
     open.wake.status(id, 'turn', 'waiting_approval')
     await vi.advanceTimersByTimeAsync(300)
+    expect(startStudioRun).toHaveBeenCalledTimes(before)
     open.wake.status(id, 'turn', 'completed')
+    await vi.advanceTimersByTimeAsync(300)
     if (i === 5) {
       expect(notify).toHaveBeenCalledOnce()
       expect(startStudioRun).toHaveBeenCalledTimes(5)

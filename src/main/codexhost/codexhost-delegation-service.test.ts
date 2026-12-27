@@ -572,3 +572,66 @@ it('keeps the accepted id when the initial wait cannot read a remote turn', asyn
   expect(result).toMatchObject({ status: 'unknown', sessionId: expect.stringMatching(/^ch1:/) })
   expect(sessions.createSession).toHaveBeenCalledOnce()
 })
+
+it('notifies once per remote approval or question and still wakes after read and wait see the hold', async () => {
+  vi.useFakeTimers()
+  const { open, c, state, startStudioRun, notifyRemoteWaiting, notify } = await fixture()
+  const { service, views, emit, pinned } = createHarness({ wake: open.wake })
+  try {
+    const { sessionId } = await service.startTask({
+      host: '副 Mac',
+      project: 'cclink-studio',
+      task: '检查',
+      wait: false,
+      caller: c,
+    })
+    const view = views.get(sessionId)!
+    const refresh = async () => {
+      emit({
+        machineId: MAC_B,
+        link: 'online',
+        sessionIds: [sessionId],
+        urgent: true,
+        contentOnly: true,
+      })
+      await vi.advanceTimersByTimeAsync(500)
+    }
+    const request = { requestId: 1, title: '审批', description: '', native: true, actions: [] }
+    view.interactions = [request]
+    view.turns[0].state = 'waiting-approval'
+    await refresh()
+    expect(notifyRemoteWaiting).toHaveBeenCalledWith(sessionId, 'waiting_approval')
+    expect((await service.readSessionSnapshot({ sessionId, caller: c })).status).toBe(
+      'waiting_approval',
+    )
+    await refresh()
+    expect(notifyRemoteWaiting).toHaveBeenCalledOnce()
+    // A different request may arrive without an intervening running snapshot.
+    view.interactions = [{ ...request, requestId: '1' }]
+    await refresh()
+    expect(notifyRemoteWaiting).toHaveBeenCalledTimes(2)
+    view.interactions = [{ ...request, requestId: 2, questions: [] }]
+    view.turns[0].state = 'waiting-question'
+    expect((await service.waitSessions({ sessionIds: [sessionId], caller: c }))[0].status).toBe(
+      'waiting_question',
+    )
+    open.wake.run((await state.finishRun(c.id, c.runId, 'succeeded'))!)
+    await refresh()
+    expect(notifyRemoteWaiting).toHaveBeenLastCalledWith(sessionId, 'waiting_question')
+    expect(notifyRemoteWaiting).toHaveBeenCalledTimes(3)
+    expect(pinned.get(MAC_B)).toBe(1)
+    expect(startStudioRun).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+    view.interactions = []
+    view.turns[0].state = 'completed'
+    view.activeTurnId = undefined
+    await refresh()
+    await refresh()
+    expect(startStudioRun).toHaveBeenCalledOnce()
+    expect(startStudioRun.mock.calls[0][0].text).toContain(sessionId + ' completed')
+    expect(pinned.size).toBe(0)
+  } finally {
+    open.dispose()
+    vi.useRealTimers()
+  }
+})

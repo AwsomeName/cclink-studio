@@ -8,6 +8,7 @@ import { LocalDelegation } from './local'
 
 export async function fixture(recordsFile?: string) {
   const notify = vi.fn()
+  const notifyRemoteWaiting = vi.fn()
   let sequence = 0
   const c = { id: 'agent-1-source', runId: 'run-1', path: '/workspace/demo' }
   const state = new AgentRuntimeStateStore()
@@ -25,6 +26,7 @@ export async function fixture(recordsFile?: string) {
   const open = new SessionOpenCoordinator({
     state: () => state,
     notify,
+    notifyRemoteWaiting,
     recordsFile,
     bridge,
     getWindow: () =>
@@ -47,5 +49,5 @@ export async function fixture(recordsFile?: string) {
     lastRunId: state.latestRunId(id),
   }))
   const service = new LocalDelegation(open.records, state, open, bridge)
-  return { c, open, service, state, inspect, startStudioRun, abort, notify }
+  return { c, open, service, state, inspect, startStudioRun, abort, notify, notifyRemoteWaiting }
 }

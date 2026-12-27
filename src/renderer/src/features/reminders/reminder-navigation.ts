@@ -82,6 +82,10 @@ export function useReminderNavigation() {
     () =>
       window.cclinkStudio?.scheduledTasks?.onReminder?.((event) => {
         if (event.kind === 'changed') useReminderFocus.setState((s) => ({ version: s.version + 1 }))
+        else if (event.kind === 'codexhost')
+          void import('../agent-conversations/delegation-link')
+            .then(({ visitDelegation }) => visitDelegation(event.id, null))
+            .catch((error) => useToastStore.getState().show(String(error), 'error'))
         else if (event.kind === 'conversation')
           void visit(event.id, event).catch((error) =>
             useToastStore.getState().show(String(error), 'error'),

@@ -1,5 +1,9 @@
 import type { SessionViewResponse } from '../../shared/ipc/agent-session-view'
-import { DelegationWake, type Initiator } from '../session-delegation/wake'
+import {
+  DelegationWake,
+  type Initiator,
+  type RemoteWaitingNotification,
+} from '../session-delegation/wake'
 import { DelegationRecords } from '../session-delegation/records'
 import { randomUUID } from 'node:crypto'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
@@ -31,6 +35,7 @@ export interface SessionOpenCoordinatorOptions {
     ref: LocalWorkspaceRef,
   ) => Promise<AgentSendMessageContext['machineAccess']>
   enabled?: (origin: 'local' | 'codexhost') => boolean
+  notifyRemoteWaiting?: RemoteWaitingNotification
   notify?: (parent: Initiator, count: number) => void
   recordsFile?: string
   timeoutMs?: number
@@ -54,6 +59,7 @@ export class SessionOpenCoordinator {
       () => options.state?.() ?? null,
       (origin) => options.enabled?.(origin) ?? true,
       (parent, count) => options.notify?.(parent, count),
+      options.notifyRemoteWaiting,
     )
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   }

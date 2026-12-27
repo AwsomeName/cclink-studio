@@ -1,4 +1,4 @@
-import type { Initiator, DelegationWake } from '../session-delegation/wake'
+import type { Initiator, DelegationWake, UpdateDelegation } from '../session-delegation/wake'
 import { hostname } from 'node:os'
 import type { CodexHostPolicy } from '../../shared/hosts'
 import type {
@@ -133,12 +133,21 @@ function remoteRefFor(machineId: string, path: string): RemoteWorkspaceRef {
   }
 }
 
+function turnInteractions(view: CodexHostSessionView, turn = view.activeTurnId) {
+  if (!turn) return view.interactions
+  return view.interactions.filter((item) => (item.turnId ?? view.activeTurnId ?? turn) === turn)
+}
+
+function waitingRequests(view: CodexHostSessionView, turn: string) {
+  return turnInteractions(view, turn).map((item) => item.requestId)
+}
+
 function deriveStatus(view: CodexHostSessionView, expectedTurnId?: string): DelegatedSessionStatus {
   if (view.removed) return 'failed'
-  if (view.interactions.length > 0) {
-    const hasQuestion = view.interactions.some(
-      (item) => item.questions && item.questions.length > 0,
-    )
+  const interactions = turnInteractions(view, expectedTurnId)
+  if (interactions.length > 0) {
+    // An empty questions array means the question requires the Host Web interface.
+    const hasQuestion = interactions.some((item) => item.questions !== undefined)
     return hasQuestion ? 'waiting_question' : 'waiting_approval'
   }
   if (expectedTurnId) {
@@ -745,7 +754,7 @@ export class CodexHostDelegationService {
         this.subscribeTurn(sessions, meta, turnId, update),
       )
     }
-    const snapshot = await followSubmitted(
+    return followSubmitted(
       meta,
       input,
       async () =>
@@ -757,15 +766,13 @@ export class CodexHostDelegationService {
           expectedTurns: turnId ? { [meta.sessionId]: turnId } : undefined,
         }),
     )
-    if (turnId) wake?.status(meta.sessionId, turnId, snapshot.status)
-    return snapshot
   }
 
   private subscribeTurn(
     sessions: CodexHostDelegationSessionsPort,
     meta: TrackedDelegation,
     turn: string,
-    update: (status: DelegatedSessionStatus) => void,
+    update: UpdateDelegation,
   ) {
     const unpin = sessions.pinMachine(meta.machineId)
     let stopped = false,
@@ -798,7 +805,7 @@ export class CodexHostDelegationService {
           this.options.wake?.takeover(meta.sessionId)
           return
         }
-        if (target || view.removed) update(deriveStatus(view, turn))
+        if (target || view.removed) update(deriveStatus(view, turn), waitingRequests(view, turn))
       } catch (error) {
         if (error instanceof CodexHostSessionError && error.code === 'STALE') dirty = true
         // Offline is not a failed turn. A reconnect emits an 'all' change.
@@ -838,13 +845,11 @@ export class CodexHostDelegationService {
     if (current?.pendingTurnId && view.turns.some((turn) => turn.id === current.pendingTurnId))
       current.pendingTurnId = undefined
     const snapshot = this.formatSessionView(view, meta.machineName, false, expectedTurnId)
-    if (caller)
-      this.options.wake?.read(
-        caller.id,
-        meta.sessionId,
-        expectedTurnId ?? view.activeTurnId ?? view.turns.at(-1)?.id,
-        snapshot.status,
-      )
+    const turn = expectedTurnId ?? view.activeTurnId ?? view.turns.at(-1)?.id
+    if (turn) {
+      if (caller) this.options.wake?.read(caller.id, meta.sessionId, turn, snapshot.status)
+      this.options.wake?.status(meta.sessionId, turn, snapshot.status, waitingRequests(view, turn))
+    }
     return snapshot
   }
 
