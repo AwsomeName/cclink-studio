@@ -7,6 +7,7 @@ import {
   type RemoteSuggestionSource,
   type PromptSuggestionTarget,
 } from '../agent-core/backends/prompt-suggestion'
+import { recordMainDiagnosticLog } from '../diagnostics/main-diagnostic-log'
 import { handoffOf, historyPage, inspectHandoff } from './codexhost-handoff'
 import { inspectCodexHostHarness } from './codexhost-probe'
 import type { CodexHostRoutes } from './codexhost-routes'
@@ -91,6 +92,7 @@ import { RECENT_TURNS, readOlderTurns, readTurnPage } from './codexhost-turn-his
 import {
   CodexHostThreadDirectory,
   isUserThread,
+  threadDeleted,
   UNTITLED_SESSION,
   type CodexHostThreadList,
 } from './codexhost-thread-directory'
@@ -212,6 +214,7 @@ interface SessionRuntime {
     checked: Map<string, CodexHostSessionSummary['handoff']>
     checkedScope?: AbortController
     targetId?: string
+    checkReadiness?: boolean
     boundary: number
   }
   switchingModel?: boolean
@@ -270,6 +273,26 @@ export class CodexHostSessionError extends Error {
     readonly delivery?: { createdSessionId?: string; pendingMessageId?: string },
   ) {
     super(message)
+  }
+}
+
+// Stage names are constants. Never include Host replies, thread IDs or exception text.
+async function handoffStage<T>(stage: string, action: () => Promise<T>): Promise<T> {
+  const start = performance.now()
+  let result = 'ok'
+  try {
+    return await action()
+  } catch (error) {
+    result =
+      error instanceof CodexHostSessionError || error instanceof CodexHostError
+        ? error.code
+        : 'error'
+    throw error
+  } finally {
+    recordMainDiagnosticLog('info', [
+      '[CodexHost handoff]',
+      { stage, result, durationMs: Math.round(performance.now() - start) },
+    ])
   }
 }
 
@@ -585,7 +608,11 @@ export class CodexHostSessionService {
     }
   }
 
-  private async discover(machineId: string, selectedId?: string, refresh = false) {
+  private async discover(
+    machineId: string,
+    selectedId?: string,
+    refresh: boolean | 'if-needed' = false,
+  ) {
     const connection = this.connection(machineId)
     const client = this.createClient(connection)
     const { plugins } = record(
@@ -621,13 +648,17 @@ export class CodexHostSessionService {
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), 8000)
         try {
-          const result = await inspectCodexHostHarness(
-            client,
-            id,
-            { signal: controller.signal },
-            refresh,
-          )
-          return inspectSessionOption(id, name, result)
+          const inspect = async (fresh: boolean) =>
+            inspectSessionOption(
+              id,
+              name,
+              await inspectCodexHostHarness(client, id, { signal: controller.signal }, fresh),
+            )
+          const option = await inspect(refresh === true)
+          // Share the eight-second deadline. A failed transport or auth check is never retried.
+          if (refresh === 'if-needed' && !option.ready && !controller.signal.aborted)
+            return await handoffStage('refresh', () => inspect(true))
+          return option
         } catch (error) {
           if (
             error instanceof CodexHostError &&
@@ -1298,15 +1329,40 @@ export class CodexHostSessionService {
       (thread.modelProvider === 'codexhost') !== (row.harness !== 'codex')
     )
       throw new CodexHostSessionError('STALE', '请先核对原会话、执行者和写入状态')
+    // A new external target can be the first row listed under a canonical alias.
+    // Keep the Host's filtered-list proof for unknown spellings (e.g. Darwin /private).
+    if (
+      row.handoff &&
+      !this.directory.get(sessionKey(row)) &&
+      !(await this.directory.ownsCwd(row.machineId, row.workspacePath, text(thread.cwd)!))
+    ) {
+      const list = await handoffStage('alias', () =>
+        this.directory.refresh(row.machineId, row.workspacePath),
+      )
+      if (
+        !list.sessions.some(
+          (item) => item.id === row.id && item.harness === row.harness && !item.worktree,
+        )
+      )
+        throw new CodexHostSessionError('NOT_FOUND', '这个会话不属于当前项目')
+    }
     await this.requireOwnCwd(row, thread)
+    return thread
   }
 
-  async handoff(input: CodexHostHandoffInput) {
+  handoff(input: CodexHostHandoffInput) {
+    return handoffStage('total', () => this.performHandoff(input))
+  }
+
+  private async performHandoff(input: CodexHostHandoffInput) {
     const { sessionId: key, ref, target } = input
     const source = this.ordinaryThread(key)
     const { connection, client } = this.chatClient(source.machineId)
     const link = this.links.get(connection.id)
     const attempt = link?.attempt
+    // Stream cursors are optional. Compare each epoch with its own source:
+    // this connection's stream here and the live session snapshot before submit.
+    const streamEpoch = link?.cursor?.epoch
     const resets = link?.resets
     const runtime = this.runtime(key)
     const generation = runtime.generation
@@ -1338,27 +1394,37 @@ export class CodexHostSessionService {
       runtime.elsewhere
     )
       throw new CodexHostSessionError('BUSY', '先核对正在执行或等待确认的操作')
-    const current = () => {
+    const current = (requireListed = true) => {
       this.assertSendConnection(connection, attempt)
       this.requireChat(connection.id)
+      const row = this.ordinaryThread(key)
       if (
         link.resets !== resets ||
         this.runtimes.get(key) !== runtime ||
         runtime.generation !== generation ||
         !this.handoffAvailable(connection.id) ||
-        this.ordinaryThread(key).harness !== source.harness
+        (streamEpoch !== undefined && link.cursor?.epoch !== streamEpoch) ||
+        row.harness !== source.harness ||
+        row.worktree ||
+        row.handoffUnavailable ||
+        (requireListed && !this.directory.get(key))
       )
         throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
     }
-    current()
+    current(false)
     runtime.submitting = true
     try {
-      if (target !== 'codex') {
-        const option = (await this.discover(connection.id, target, true))[0]
-        if (!option?.verified || !option.ready)
-          throw new CodexHostSessionError('FAILED', option?.reason || '目标 AI 未就绪')
-      }
-      const before = await this.directory.refresh(connection.id, ref.path)
+      const [before] = await Promise.all([
+        handoffStage('directory', () => this.directory.refresh(connection.id, ref.path)),
+        target === 'codex'
+          ? undefined
+          : handoffStage('readiness', async () => {
+              const [option] = await this.discover(connection.id, target, 'if-needed')
+              if (!option?.verified || !option.ready)
+                throw new CodexHostSessionError('FAILED', option?.reason || '目标 AI 未就绪')
+            }),
+      ])
+      current()
       const listed = this.mergeSessions(connection.id, ref.path, before).find(
         (row) => row.id === source.id,
       )
@@ -1370,11 +1436,12 @@ export class CodexHostSessionService {
         !before.sessions.some((row) => row.id === source.id)
       )
         throw new CodexHostSessionError('STALE', '主机列表未确认原会话')
-      await this.remote(connection, () => this.verifyHandoffThread(client, source))
-      const view = await this.readSession(key, true, false)
+      // Check the live boundary last. The same verified thread/read selects snapshot vs history.
+      const view = await handoffStage('source', () => this.readSession(key, true, 'handoff'))
       const last = view.turns.at(-1)
       const index = view.turns.map((t) => t.state).lastIndexOf('completed')
       if (
+        runtime.elsewhere ||
         view.epoch !== input.epoch ||
         view.historyIncomplete ||
         view.removed ||
@@ -1399,27 +1466,29 @@ export class CodexHostSessionService {
       runtime.unresolvedHandoff = pending
       let acknowledged = false
       try {
-        const result = await client.chat(
-          'codexhost/thread/handoff',
-          {
-            sourceThreadId: source.id,
-            lastTurnId: input.completedTurnId,
-            targetHarnessId: target,
-            rebindGroupMembers: false,
-            rebindWatches: false,
-          },
-          { signal: attempt.signal },
+        const result = await handoffStage('submit', () =>
+          client.chat(
+            'codexhost/thread/handoff',
+            {
+              sourceThreadId: source.id,
+              lastTurnId: input.completedTurnId,
+              targetHarnessId: target,
+              rebindGroupMembers: false,
+              rebindWatches: false,
+            },
+            { signal: attempt.signal },
+          ),
         )
         acknowledged = true
-        current()
         const id = text(result.threadId)
         if (!id || id.length > 128 || pending.previous.has(id)) throw uncertain()
         pending.targetId = id
-        let targetRow = (await this.directory.refresh(connection.id, ref.path)).sessions.find(
-          (row) => row.id === id,
-        )
-        if (!targetRow && target === 'codex') targetRow = this.pendingCodex(source, id)
-        if (!targetRow || targetRow.harness !== target) throw uncertain()
+        current()
+        // A stream event may already have listed the new target.
+        const targetRow =
+          this.directory.get(sessionKey({ ...source, id })) ??
+          this.pendingTarget(source, id, target)
+        if (!targetRow || targetRow.harness !== target || targetRow.worktree) throw uncertain()
         const receipt = handoffOf(result.handoff, targetRow)
         if (
           !receipt ||
@@ -1428,13 +1497,25 @@ export class CodexHostSessionService {
           receipt.boundary !== pending.boundary
         )
           throw uncertain()
-        await this.verifyHandoffThread(client, { ...targetRow, handoff: receipt })
-        const edge = await inspectHandoff(client, targetRow, attempt.signal)
+        const [thread, edge, owned] = await Promise.all([
+          handoffStage('target', () =>
+            this.verifyHandoffThread(client, { ...targetRow, handoff: receipt }),
+          ),
+          handoffStage('inspect', () => inspectHandoff(client, targetRow, attempt.signal)),
+          target === 'codex' ||
+            handoffStage('ownership', () =>
+              this.directory.confirmHarness(client, targetRow, attempt.signal),
+            ),
+        ])
         current()
         if (
+          !owned ||
           !edge ||
           JSON.stringify(edge) !== JSON.stringify(receipt) ||
-          !this.directory.attach(targetRow, edge)
+          this.owners(id, connection.id).some(
+            (row) => row.workspacePath !== ref.path || row.worktree,
+          ) ||
+          !this.directory.attach(targetRow, edge, thread)
         )
           throw uncertain()
         const verified = this.ordinaryThread(sessionKey(targetRow))
@@ -1448,8 +1529,19 @@ export class CodexHostSessionService {
           [-32601, -32602].includes(error.detail.rpcCode ?? 0)
         ) {
           runtime.unresolvedHandoff = undefined
-          throw new CodexHostSessionError('FAILED', '该主机不支持当前交接请求，仍可继续原会话')
+          throw new CodexHostSessionError(
+            'FAILED',
+            error.detail.rpcCode === -32601
+              ? '该主机不支持当前交接请求，仍可继续原会话'
+              : '主机拒绝了交接参数，请刷新远端 AI 状态并核对目标。仍可继续原会话。',
+          )
         }
+        // A runtime error does not prove the Host failed before creating the target.
+        pending.checkReadiness =
+          !acknowledged &&
+          target !== 'codex' &&
+          error instanceof CodexHostError &&
+          error.code === 'remote-error'
         throw uncertain()
       }
     } finally {
@@ -1458,10 +1550,11 @@ export class CodexHostSessionService {
   }
 
   // Host 0.55 may omit a new native Thread from thread/list until its first turn.
-  // A receipt ID is only a candidate. Both direct reads must match before attach.
-  private pendingCodex(
+  // A receipt ID is only a candidate. Direct reads must match before attach.
+  private pendingTarget(
     source: CodexHostSessionSummary,
     id: string,
+    harness: CodexHostHandoffInput['target'],
   ): CodexHostSessionSummary | undefined {
     if (this.owners(id, source.machineId).length) return
     const createdAt = this.now()
@@ -1469,8 +1562,8 @@ export class CodexHostSessionService {
       id,
       machineId: source.machineId,
       workspacePath: source.workspacePath,
-      harness: 'codex',
-      harnessName: 'Codex',
+      harness,
+      harnessName: CODEXHOST_HARNESS_LABEL[harness],
       createdAt,
       updatedAt: createdAt,
       title: source.title,
@@ -1514,7 +1607,7 @@ export class CodexHostSessionService {
         (!pending.targetId || pending.targetId === row.id),
     )
     if (!candidates.length && pending.input.target === 'codex' && pending.targetId) {
-      const candidate = this.pendingCodex(source, pending.targetId)
+      const candidate = this.pendingTarget(source, pending.targetId, 'codex')
       if (candidate) candidates.push(candidate)
     }
     // Read at most ten new candidates per check. A partial scan cannot establish uniqueness.
@@ -1553,6 +1646,18 @@ export class CodexHostSessionService {
     }
     pending.checked.clear()
     if (verified.length) runtime.unresolvedHandoff = undefined
+    else if (pending.checkReadiness) {
+      // Only probe again on user-requested reconciliation, never resubmit the write.
+      const [option] = await this.discover(connection.id, pending.input.target, true)
+      current()
+      if (!option?.ready)
+        throw new CodexHostSessionError(
+          'HANDOFF_UNKNOWN',
+          '尚未找到交接目标。' +
+            (option?.reason || '目标 AI 未就绪') +
+            '。原稿已保留，恢复后请再次核对，未重复创建。',
+        )
+    }
     return verified
   }
 
@@ -1766,18 +1871,22 @@ export class CodexHostSessionService {
     session: CodexHostSessionSummary,
     includeHistory: boolean,
     cache?: SnapshotTurns,
+    handoff = false,
   ): Promise<{ snapshot: Record<string, unknown>; elsewhere?: string; fromHistory?: boolean }> {
     let thread: Record<string, unknown> = {}
-    try {
-      thread = record(
-        record(await client.call('thread/read', { threadId: session.id, includeTurns: false }))[
-          'thread'
-        ],
-      )
-    } catch (error) {
-      if (!(error instanceof CodexHostError) || error.code !== 'incompatible') throw error
+    if (handoff) thread = await this.verifyHandoffThread(client, session)
+    else {
+      try {
+        thread = record(
+          record(await client.call('thread/read', { threadId: session.id, includeTurns: false }))[
+            'thread'
+          ],
+        )
+      } catch (error) {
+        if (!(error instanceof CodexHostError) || error.code !== 'incompatible') throw error
+      }
+      await this.requireOwnCwd(session, thread)
     }
-    await this.requireOwnCwd(session, thread)
     if (record(thread['status'])['type'] !== 'notLoaded') {
       const offered = cache?.get(sessionKey(session))
       const read = async (page: typeof offered) => {
@@ -1822,8 +1931,9 @@ export class CodexHostSessionService {
   async readSession(
     sessionId: string,
     includeHistory = true,
-    automatic = true,
+    mode: boolean | 'handoff' = true,
   ): Promise<CodexHostSessionView> {
+    const automatic = mode === true
     const session = this.session(sessionId)
     const connection = this.connection(session.machineId)
     const client = this.createClient(connection)
@@ -1853,7 +1963,13 @@ export class CodexHostSessionService {
           watched.resets !== resets ||
           this.links.get(connection.id) !== watched))
     try {
-      const content = await this.readContent(client, session, includeHistory, cache)
+      const content = await this.readContent(
+        client,
+        session,
+        includeHistory,
+        cache,
+        mode === 'handoff',
+      )
       snapshot = content.snapshot
       elsewhere = content.elsewhere
       const page = record(snapshot['turnsPage'])
@@ -3776,9 +3892,7 @@ function threadGone(error: unknown): boolean {
   return (
     error instanceof CodexHostError &&
     error.code === 'remote-error' &&
-    /\b(?:thread|rollout|conversation)\b[^\n]{0,80}\bnot found\b|\bunknown thread\b|\bno rollout\b|\bthread[^\n]{0,40}\bdoes not exist\b|\bthread not loaded\b/i.test(
-      error.message,
-    )
+    (threadDeleted(error) || /\bno rollout\b|\bthread not loaded\b/i.test(error.message))
   )
 }
 

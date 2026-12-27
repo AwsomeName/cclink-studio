@@ -100,6 +100,7 @@ interface Row {
   session: CodexHostSessionSummary
   /** Anything here changing means the row must be read again. */
   signature: string
+  attachedAtRevision?: number
 }
 
 interface WorkspaceThreads {
@@ -158,6 +159,7 @@ export class CodexHostThreadDirectory {
   private readonly byRawId = new Map<string, Map<string, CodexHostSessionSummary>>()
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly refreshes = new Map<string, ReturnType<typeof setTimeout>>()
+  private receiptRevision = 0
   private readonly harnesses = new Map<string, string>()
   /** Hosts without `thread/tree/read`; asked again after the next reconnect. */
   private readonly treeless = new Set<string>()
@@ -223,10 +225,20 @@ export class CodexHostThreadDirectory {
     this.unindexRow(previous)
   }
 
+  async confirmHarness(
+    client: CodexHostClient,
+    target: CodexHostSessionSummary,
+    signal: AbortSignal,
+  ) {
+    const owners = await this.queryHarnesses(client, [target.id], signal)
+    return owners.get(target.id) === target.harness
+  }
+
   /** Merge a verified receipt into the same directory used by polling and pagination. */
   attach(
     target: CodexHostSessionSummary,
     handoff: NonNullable<CodexHostSessionSummary['handoff']>,
+    verifiedThread?: Record<string, unknown>,
   ) {
     const entry = this.entry(target.machineId, target.workspacePath)
     let row = entry.rows.get(target.id)
@@ -235,15 +247,24 @@ export class CodexHostThreadDirectory {
       // Only a direct read and a matching handoff receipt can create this row.
       row = { key: sessionKey(target), session: target, signature: 'unlisted-codex' }
       this.setRow(entry, target.id, row)
+    } else if (!row && verifiedThread) {
+      // The receipt, ownership, directory and inspect checks have all passed.
+      // Let normal list events and polling reconcile this row with the next Host page.
+      if (verifiedThread.id !== target.id || verifiedThread.modelProvider !== 'codexhost')
+        return false
+      this.harnesses.set(sessionKey(target), target.harness)
+      row = this.row(entry, verifiedThread)
+      this.setRow(entry, target.id, row)
     }
     if (!row || row.session.harness !== target.harness) return false
+    if (verifiedThread) row.attachedAtRevision = ++this.receiptRevision
     row.inspecting = undefined
     row.inspected = true
     if (row.session.handoff) return isDeepStrictEqual(row.session.handoff, handoff)
     const { handoffUnavailable: _, ...session } = row.session
     row.session = { ...session, handoff }
     this.indexRow(row)
-    if (row.signature === 'unlisted-codex') this.persist()
+    if (verifiedThread || row.signature === 'unlisted-codex') this.persist()
     this.options.changed(entry.machineId, [target.id])
     return true
   }
@@ -501,6 +522,7 @@ export class CodexHostThreadDirectory {
 
   /** Returns whether known Threads were missing from a cheap read (nothing is removed then). */
   private async readHead(entry: WorkspaceThreads, full: boolean): Promise<boolean> {
+    const revision = this.receiptRevision
     const first = entry.cursor === undefined
     if (full) entry.treeStale = true
     const refreshTree = entry.treeStale
@@ -510,39 +532,49 @@ export class CodexHostThreadDirectory {
     )
     // An empty native Codex handoff isn't in thread/list. On a cold start
     // recheck only cached receipt IDs, never open or resume file-scope Threads.
-    for (const [id, row] of entry.rows) {
-      if (page.rows.has(id) || row.signature !== 'unlisted-codex') continue
-      if (row.session.handoff) {
+    const removed = new Set<string>()
+    const pending = [...entry.rows].filter(
+      ([id, row]) => !page.rows.has(id) && row.signature === 'unlisted-codex',
+    )
+    const recheck = async ([id, row]: [string, Row]) => {
+      if (row.session.handoff && (!full || (row.attachedAtRevision ?? 0) > revision)) {
         page.rows.set(id, row)
-        continue
+        return
       }
       const client = this.options.client(entry.machineId)
       try {
-        const edge = await inspectHandoff(client, row.session)
-        if (!edge) continue
+        const edge = row.session.handoff ?? (await inspectHandoff(client, row.session))
+        if (!edge) return
         const thread = record(
           record(await client.call('thread/read', { threadId: id, includeTurns: false })).thread,
         )
+        if (thread.id === id && thread.archived === true) {
+          removed.add(id)
+          return
+        }
         if (
           thread.id !== id ||
           !isUserThread(thread, true) ||
-          thread.archived === true ||
           thread.modelProvider === 'codexhost' ||
           !text(thread.cwd) ||
           (normalizeCwd(text(thread.cwd)!) !== normalizeCwd(entry.path) &&
             !entry.cwds.has(normalizeCwd(text(thread.cwd)!)))
         )
-          continue
+          return
         page.rows.set(id, {
           key: row.key,
           session: { ...row.session, handoff: edge },
           signature: 'unlisted-codex',
           inspected: true,
         })
-      } catch {
-        /* An unverified entry cannot expose a new thread. */
+      } catch (error) {
+        if (threadDeleted(error)) removed.add(id)
+        else if (row.session.handoff) page.rows.set(id, row)
       }
     }
+    // Bound the fan-out; never request snapshots or take a Thread's write lease.
+    for (let i = 0; i < pending.length; i += 4)
+      await Promise.all(pending.slice(i, i + 4).map(recheck))
     const listed = [...page.rows.keys()]
     for (const [id, row] of await this.worktreeRows(
       entry,
@@ -550,10 +582,18 @@ export class CodexHostThreadDirectory {
       refreshTree,
     ))
       page.rows.set(id, row)
+    // An in-flight list can predate a receipt attached outside the polling queue.
+    if (revision !== this.receiptRevision) {
+      for (const [id, row] of entry.rows)
+        if ((row.attachedAtRevision ?? 0) > revision && !page.rows.has(id)) page.rows.set(id, row)
+    }
     const missing = [...entry.rows].filter(
       ([id, row]) =>
         !page.rows.has(id) &&
-        (page.cursor === null || !!row.worktreeCwd || row.session.updatedAt > page.floor),
+        (removed.has(id) ||
+          page.cursor === null ||
+          !!row.worktreeCwd ||
+          row.session.updatedAt > page.floor),
     )
     if (missing.length && !full) return true
     const changed: string[] = []
@@ -858,19 +898,27 @@ export class CodexHostThreadDirectory {
           ),
       )
     if (!threadIds.length) return
-    const owners = await client
-      .call('codexhost/thread/ownership/list', { threadIds })
-      .then((value) => record(value)['threads'])
-      .catch(() => [])
+    const owners = await this.queryHarnesses(client, threadIds).catch(
+      () => new Map<string, string>(),
+    )
+    for (const [id, harness] of owners)
+      this.harnesses.set(
+        sessionKey({ id, machineId: entry.machineId, workspacePath: entry.path }),
+        harness,
+      )
+  }
+
+  private async queryHarnesses(client: CodexHostClient, threadIds: string[], signal?: AbortSignal) {
+    const owners = record(
+      await client.call('codexhost/thread/ownership/list', { threadIds }, { signal }),
+    ).threads
+    const result = new Map<string, string>()
     for (const owner of Array.isArray(owners) ? owners.map(record) : []) {
       const id = text(owner['threadId'])
       const harness = text(owner['harnessId'])
-      if (id && harness && HARNESS_ID_PATTERN.test(harness))
-        this.harnesses.set(
-          sessionKey({ id, machineId: entry.machineId, workspacePath: entry.path }),
-          harness,
-        )
+      if (id && harness && HARNESS_ID_PATTERN.test(harness)) result.set(id, harness)
     }
+    return result
   }
 
   private summary(
@@ -951,6 +999,17 @@ export class CodexHostThreadDirectory {
       // A cache that cannot be written must not break the live list.
     }
   }
+}
+
+/** An unloaded Thread or an unreachable Host is not evidence of deletion. */
+export function threadDeleted(error: unknown): boolean {
+  return (
+    error instanceof CodexHostError &&
+    error.code === 'remote-error' &&
+    /\b(?:thread|rollout|conversation)\b[^\n]{0,80}\bnot found\b|\bunknown thread\b|\bthread[^\n]{0,40}\bdoes not exist\b/i.test(
+      error.message,
+    )
+  )
 }
 
 /** Only conversations a person holds: no sub-agents, helper Threads or file-tree scope Threads. */
